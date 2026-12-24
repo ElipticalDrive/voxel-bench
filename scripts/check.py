@@ -577,6 +577,10 @@ def run_tests(files):
         return s, t
     wanted = [m for m in sorted(TARGETS_OF) if not files or m in files]
     tests = listed(flags, sorted({t for m in wanted for t in TARGETS_OF[m]}))
+    # A file named that holds no test (a target's root, a file its root does not list) is said:
+    # beside others that run it would pass unseen.
+    if empty := [m for m in wanted if files and not tests[m]]:
+        return 1, f"test result: FAILED. 0 passed; {len(empty)} failed; 0 ignored (no test of its own in: {' '.join(empty)})\n"
     for old in logs.glob("counts-*-of-*.txt"):
         old.unlink()
     # The longest first, by this machine's history (a module started late that takes as long as
@@ -683,6 +687,8 @@ def tests(name, s, t):
     print(f"{name}: {'ok' if s == 0 else 'FAILED'} passed={p} failed={f} ignored={i} ({took()})")
     if none:
         print(" no test ran")
+    for m in re.finditer(r"\((no test of its own in: .*)\)$", t, re.M):
+        print(f" {m[1]}")
     say_worse(t)
     # A failure's captured output up to the next failure or the list of failures: its first
     # lines and, where it is longer, the panic's (a blank line inside it ends nothing).
@@ -970,6 +976,13 @@ if what[0] == "component":
     sys.exit(component(what[1], "--no-record" not in what))
 if what[0] == "records":
     sys.exit(scan_self_check() if what[1:] else waited("records", records_scan))
+def holds_tests(path):
+    """Whether the test file `path` is there and is no target's root that only lists others."""
+    file = ROOT / path
+    root = any(targets == [file.stem] for m, targets in TARGETS_OF.items() if m != file.stem)
+    return file.is_file() and not (root and "#[test]" not in file.read_text())
+
+
 if what[0] == "changed":
     import changed
     a = changed_args
@@ -985,7 +998,7 @@ if what[0] == "changed":
         changed.paths(ROOT, a[0] if a else None),
         lambda n: (ROOT / changed.COMPONENTS / n / "mod.rs").is_file(),
         lambda n: changed.named_by(ROOT, n), lambda n: changed.judged_by(ROOT, n),
-        *([fallback] if fallback else []), there=lambda p: (ROOT / p).is_file())
+        *([fallback] if fallback else []), there=holds_tests)
     if kind == "none":
         sys.exit(print(f"changed: nothing to gate ({why})"))
     gates = [" ".join(chosen), f"component {' '.join(names)}" if names else "",
