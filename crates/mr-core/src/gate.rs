@@ -250,7 +250,7 @@ impl DynNode for FarCrossing {
                 said(&self.parts)
             );
         }
-        io.outputs[0] = Some((self.stored.download)(&given.words, None));
+        io.outputs[0] = Some((self.stored.download)(&given.words, None, self.stored.held));
     }
 }
 

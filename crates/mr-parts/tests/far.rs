@@ -29,7 +29,7 @@ type Numbers = Arc<Vec<u32>>;
 
 fn numbers(name: &'static str) -> Port {
     let up = |v: &mr_core::Value| v.downcast_ref::<Numbers>().expect("numbers").to_vec();
-    let down = |w: &[u32], _: Option<mr_core::Value>| Box::new(Arc::new(w.to_vec()) as Numbers) as mr_core::Value;
+    let down = |w: &[u32], _: Option<mr_core::Value>, _: u32| Box::new(Arc::new(w.to_vec()) as Numbers) as mr_core::Value;
     Port::of::<Numbers>(name).stored(Stored::new(1, up, down))
 }
 
@@ -54,12 +54,12 @@ fn pair_variant(held: u32) -> Port {
     let port = match held {
         0 => {
             let up = |v: &mr_core::Value| v.downcast_ref::<Arc<Narrow>>().expect("narrow").0.clone();
-            let down = |w: &[u32], _: Option<mr_core::Value>| Box::new(Arc::new(Narrow(w.to_vec()))) as mr_core::Value;
+            let down = |w: &[u32], _: Option<mr_core::Value>, _: u32| Box::new(Arc::new(Narrow(w.to_vec()))) as mr_core::Value;
             Port::of::<Arc<Narrow>>("").stored(Stored::new(1, up, down))
         }
         _ => {
             let up = |v: &mr_core::Value| v.downcast_ref::<Arc<Wide>>().expect("wide").0.clone();
-            let down = |w: &[u32], _: Option<mr_core::Value>| Box::new(Arc::new(Wide(w.to_vec()))) as mr_core::Value;
+            let down = |w: &[u32], _: Option<mr_core::Value>, _: u32| Box::new(Arc::new(Wide(w.to_vec()))) as mr_core::Value;
             Port::of::<Arc<Wide>>("").stored(Stored::new(2, up, down))
         }
     };
