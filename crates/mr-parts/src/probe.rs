@@ -219,7 +219,6 @@ pub fn component<V: Any, E: Meet + 'static, W: Any + Send + Sync>(
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: true,
             apis: vec![api],
             ..FnDecl::new("samples", Domain::Grid(Extent { input: 1, shape }))
         }],

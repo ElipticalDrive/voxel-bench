@@ -110,7 +110,6 @@ $end
 fn give() -> Component {
     let f = FnDecl {
         writes: vec![Write::Output { port: 0, how: Out::Callable }],
-        pure: true,
         apis: vec![apis().0, apis().1],
         ..FnDecl::new("nest", Domain::Open)
     };
@@ -141,7 +140,6 @@ fn reader(
     let f = FnDecl {
         reads: vec![Read::Input { input: 1, how: Access::Calls }],
         writes: vec![Write::Output { port: 0, how: Out::One }],
-        pure: true,
         apis: vec![apis().0, apis().1],
         ..FnDecl::new("read", Domain::Grid(Extent { input: 0, shape: planted::flat }))
     };

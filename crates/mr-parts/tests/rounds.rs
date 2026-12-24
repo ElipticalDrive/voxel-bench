@@ -61,7 +61,7 @@ fn component(inputs: Vec<Port>, outputs: Vec<Port>, functions: Vec<FnDecl>, new:
 }
 
 fn decl(name: &'static str, domain: Domain, reads: Vec<Read>, writes: Vec<Write>) -> FnDecl {
-    FnDecl { reads, writes, pure: true, apis: vec![apis().0, apis().1], ..FnDecl::new(name, domain) }
+    FnDecl { reads, writes, apis: vec![apis().0, apis().1], ..FnDecl::new(name, domain) }
 }
 
 const fn at(input: usize, how: Access) -> Read {

@@ -99,7 +99,6 @@ fn component(input: bool, out: Port) -> Component {
                 port: 0,
                 how: Out::One,
             }],
-            pure: true,
             apis: vec!["native"],
             ..FnDecl::new("f", crate::Domain::Once)
         }],
@@ -150,7 +149,6 @@ fn sum() -> Component {
                 port: 0,
                 how: Out::One,
             }],
-            pure: true,
             apis: vec!["native"],
             ..FnDecl::new("f", crate::Domain::Once)
         }],
@@ -218,7 +216,6 @@ fn halve() -> Component {
                     how: Out::Emit,
                 },
             ],
-            pure: true,
             apis: vec!["native"],
             ..FnDecl::new("f", crate::Domain::Items { input: 0 })
         }],
@@ -269,7 +266,6 @@ fn set_node(input: bool, new: fn(&Knobs) -> Box<dyn DynNode>) -> Component {
                 port: 0,
                 how: if input { Out::One } else { Out::Emit },
             }],
-            pure: true,
             apis: vec!["native"],
             ..FnDecl::new("f", crate::Domain::Once)
         }],
@@ -500,6 +496,7 @@ fn only_a_once_function_writing_only_state_chooses_among_samplings() {
             writes,
             apis: vec!["native"],
             chooses: Some(crate::Samplings { spread }),
+            pure: false,
             ..FnDecl::new("advance", domain)
         });
         check_declaration(&c, &lib)
@@ -822,12 +819,12 @@ fn built_and_queried(built: &[&'static str], queried: &[&'static str]) -> Compon
             FnDecl {
                 writes: vec![Write::State],
                 apis: built.to_vec(),
+                pure: false,
                 ..FnDecl::new("build", crate::Domain::Once)
             },
             FnDecl {
                 reads: vec![Read::State],
                 writes: vec![Write::Output { port: 0, how: Out::Callable }],
-                pure: true,
                 apis: queried.to_vec(),
                 ..FnDecl::new("query", crate::Domain::Open)
             },

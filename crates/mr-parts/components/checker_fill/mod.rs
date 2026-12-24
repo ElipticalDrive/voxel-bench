@@ -77,7 +77,6 @@ pub fn component() -> Component {
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::Input { input: 1, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: true,
             apis: vec!["scalar"],
             ..FnDecl::new("filled", Domain::Grid(Extent { input: 1, shape: camera_data::pixels }))
         }],

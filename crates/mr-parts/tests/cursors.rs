@@ -95,7 +95,6 @@ impl DynNode for Size {
 fn size() -> Component {
     let f = FnDecl {
         writes: vec![Write::Output { port: 0, how: Out::One }],
-        pure: true,
         apis: vec![apis().0],
         ..FnDecl::new("size", Domain::Once)
     };
@@ -237,7 +236,6 @@ fn $self.table.get_at(k: u32, at: ptr<function, $self.table.cursor>) -> u32 {
 fn provider_decl() -> FnDecl {
     FnDecl {
         writes: vec![Write::Output { port: 0, how: Out::Callable }],
-        pure: true,
         apis: vec![apis().0, apis().1],
         ..FnDecl::new("table", Domain::Open)
     }
@@ -313,7 +311,6 @@ fn grid_decl() -> FnDecl {
     FnDecl {
         reads: vec![Read::Input { input: 1, how: Access::Calls }],
         writes: vec![Write::Output { port: 0, how: Out::One }],
-        pure: true,
         apis: vec![apis().0, apis().1],
         ..FnDecl::new("seek", Domain::Grid(Extent { input: 0, shape: planted::flat }))
     }

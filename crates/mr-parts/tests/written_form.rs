@@ -62,7 +62,6 @@ fn bright() -> Component {
         outputs: vec![f.colour.clone()],
         functions: vec![FnDecl {
             writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: true,
             apis: vec![f.apis.0, f.apis.1],
             ..FnDecl::new("bright", f.domain)
         }],
@@ -85,7 +84,6 @@ fn half() -> Component {
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 1, how: Access::AtOwn }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: true,
             apis: vec![f.apis.0, f.apis.1],
             ..FnDecl::new("half", f.domain)
         }],

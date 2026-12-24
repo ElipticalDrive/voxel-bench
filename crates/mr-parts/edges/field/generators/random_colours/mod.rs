@@ -33,7 +33,6 @@ pub fn component() -> Component {
         knobs: vec![KnobDecl { name: "seed", default: 1.0, doc: "which colours", ..Default::default() }],
         functions: vec![FnDecl {
             writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: true,
             apis: vec!["scalar"],
             ..FnDecl::new("colour", Domain::Grid(Extent { input: 0, shape: camera_data::pixels }))
         }],

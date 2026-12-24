@@ -91,7 +91,6 @@ pub fn component() -> Component {
                 Read::Input { input: 3, how: Access::AtAny },
             ],
             writes: vec![Write::Output { port: 0, how: Out::Emit }],
-            pure: true,
             apis: vec!["scalar"],
             ..FnDecl::new("met", Domain::Once)
         }],

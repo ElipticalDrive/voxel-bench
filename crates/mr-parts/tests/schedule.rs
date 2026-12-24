@@ -95,6 +95,7 @@ fn step(seen: &Arc<Seen>, inputs: &'static [&'static str]) -> mr_core::MakeCompo
                 reads: (0..inputs.len()).map(|input| Read::Input { input, how: Access::AtAny }).collect(),
                 writes: vec![Write::Output { port: 0, how: Out::One }],
                 apis: native.clone(),
+                pure: false,
                 ..FnDecl::new("run", Domain::Once)
             }],
             ..Component::new(

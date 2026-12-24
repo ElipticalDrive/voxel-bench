@@ -32,7 +32,6 @@ pub fn sky() -> Component {
         outputs: vec![the_world::port("lights").gives("lighting.sky")],
         functions: vec![FnDecl {
             writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: true,
             apis: vec!["scalar"],
             ..FnDecl::new("lights", Domain::Once)
         }],

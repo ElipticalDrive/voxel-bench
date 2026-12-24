@@ -400,7 +400,6 @@ pub fn component() -> Component {
                 Read::Input { input: 4, how: Access::AtAny },
             ],
             writes: vec![Write::State],
-            pure: true,
             apis: vec!["scalar", "wgsl"],
             ..FnDecl::new("sight", Domain::Once)
         }, FnDecl {
@@ -415,7 +414,6 @@ pub fn component() -> Component {
                 Write::Output { port: 0, how: Out::Work },
                 Write::Output { port: 1, how: Out::Scatter(Combine::Unique, Extent { input: 4, shape: camera_data::pixels }) },
             ],
-            pure: true,
             apis: vec!["scalar", "wgsl"],
             ..FnDecl::new("discover", Domain::Items { input: 3 })
         }],

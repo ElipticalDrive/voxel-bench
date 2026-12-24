@@ -35,7 +35,7 @@ impl DynNode for Kept {
 /// The function of a component of this program, reading what `reads` names.
 fn function(reads: Vec<Read>) -> FnDecl {
     let writes = vec![Write::Output { port: 0, how: Out::One }];
-    FnDecl { reads, writes, pure: true, apis: vec!["scalar"], ..FnDecl::new("view", Domain::Once) }
+    FnDecl { reads, writes, apis: vec!["scalar"], ..FnDecl::new("view", Domain::Once) }
 }
 
 /// A component this program defines: a source of the view [`GIVEN`].

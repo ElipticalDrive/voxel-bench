@@ -21,7 +21,6 @@ pub fn component() -> Component {
         knobs: vec![density],
         functions: vec![FnDecl {
             writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: true,
             apis: vec!["scalar"],
             ..FnDecl::new("media", Domain::Once)
         }],

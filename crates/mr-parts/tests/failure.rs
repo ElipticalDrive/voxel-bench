@@ -773,6 +773,7 @@ fn marks<const BESIDE: bool>() -> Component {
             reads: vec![Read::State],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             apis: vec![api],
+            pure: false,
             ..FnDecl::new("run", Domain::Once)
         }],
         code: vec![(api, "@group(0) @binding($bind.0) var<storage, read_write> $self.a: array<u32>;\n\

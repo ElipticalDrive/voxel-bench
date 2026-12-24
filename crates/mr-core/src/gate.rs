@@ -287,6 +287,7 @@ impl Gate {
                 functions: vec![FnDecl {
                     writes: vec![Write::Output { port: 0, how: self.how }],
                     apis,
+                    pure: false,
                     ..FnDecl::new("cross", Domain::Once)
                 }],
                 ..Component::new(
@@ -304,11 +305,10 @@ impl Gate {
                 inputs: vec![port.clone()],
                 outputs: vec![port],
                 functions: vec![
-                    FnDecl { writes: vec![Write::State], apis: apis.clone(), ..FnDecl::new("cross", Domain::Once) },
+                    FnDecl { writes: vec![Write::State], apis: apis.clone(), pure: false, ..FnDecl::new("cross", Domain::Once) },
                     FnDecl {
                         reads: vec![Read::State],
                         writes: vec![Write::Output { port: 0, how: Out::Callable }],
-                        pure: true,
                         apis,
                         ..FnDecl::new("crossed", Domain::Open)
                     },
@@ -332,6 +332,7 @@ impl Gate {
                     how: self.how,
                 }],
                 apis,
+                pure: false,
                 ..FnDecl::new("cross", Domain::Once)
             }],
             ..Component::new(

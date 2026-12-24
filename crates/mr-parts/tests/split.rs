@@ -281,7 +281,6 @@ fn library() -> Library {
             functions: vec![FnDecl {
                 reads: vec![Read::Input { input: 0, how }],
                 writes: vec![Write::Output { port: 0, how: Out::One }],
-                pure: true,
                 apis: vec!["scalar"],
                 ..FnDecl::new("f", domain)
             }],

@@ -73,7 +73,7 @@ fn stored(name: &'static str) -> Port {
 }
 
 fn decl(name: &'static str, domain: Domain, reads: Vec<Read>, writes: Vec<Write>) -> FnDecl {
-    FnDecl { reads, writes, pure: true, apis: vec![apis().0, apis().1], ..FnDecl::new(name, domain) }
+    FnDecl { reads, writes, apis: vec![apis().0, apis().1], ..FnDecl::new(name, domain) }
 }
 
 fn component(inputs: Vec<Port>, outputs: Vec<Port>, functions: Vec<FnDecl>, new: impl Fn(&mr_core::Knobs) -> Box<dyn DynNode> + Send + Sync + 'static, wgsl: &'static str) -> Component {

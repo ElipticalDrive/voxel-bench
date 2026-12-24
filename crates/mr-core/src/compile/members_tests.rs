@@ -77,7 +77,6 @@ fn read(part: &'static str) -> Component {
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: true,
             apis: vec!["native"],
             ..FnDecl::new("f", crate::Domain::Once)
         }],
@@ -109,7 +108,6 @@ fn give(given: &'static AtomicU32) -> Component {
         outputs: vec![pair("out").gives("a").gives("b")],
         functions: vec![FnDecl {
             writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: true,
             apis: vec!["native"],
             ..FnDecl::new("f", crate::Domain::Once)
         }],
@@ -220,7 +218,6 @@ fn pass() -> Component {
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: true,
             apis: vec!["native"],
             ..FnDecl::new("f", crate::Domain::Once)
         }],
@@ -400,7 +397,6 @@ fn read_nested(path: &'static str, at: fn(&crate::Knobs) -> Option<usize>) -> Co
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: true,
             apis: vec!["native"],
             ..FnDecl::new("f", crate::Domain::Once)
         }],
@@ -434,7 +430,6 @@ fn give_nest() -> Component {
         outputs: vec![nest("out").gives("inner.u").gives("inner.v").gives("plain").gives("plain.extra")],
         functions: vec![FnDecl {
             writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: true,
             apis: vec!["native"],
             ..FnDecl::new("f", crate::Domain::Once)
         }],

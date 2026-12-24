@@ -103,7 +103,6 @@ pub fn component() -> Component {
             FnDecl {
                 reads: vec![Read::State],
                 writes: vec![Write::State],
-                pure: true,
                 apis: vec!["scalar"],
                 chooses: Some(Samplings { spread: 0.03 }),
                 ..FnDecl::new("advance", Domain::Once)
@@ -111,7 +110,6 @@ pub fn component() -> Component {
             FnDecl {
                 reads: vec![Read::State, Read::Input { input: 0, how: Access::Calls }, Read::Input { input: 1, how: Access::Calls }],
                 writes: vec![Write::Output { port: 0, how: Out::One }],
-                pure: true,
                 apis: vec!["scalar"],
                 ..FnDecl::new("hits", Domain::Grid(Extent { input: 2, shape: camera_data::pixels }))
             },

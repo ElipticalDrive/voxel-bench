@@ -123,14 +123,12 @@ pub fn component() -> Component {
             FnDecl {
                 reads: vec![Read::Input { input: 0, how: Access::AtAny }],
                 writes: vec![Write::State],
-                pure: true,
                 apis: vec!["scalar", "wgsl"],
                 ..FnDecl::new("aim", Domain::Once)
             },
             FnDecl {
                 reads: vec![Read::State],
                 writes: vec![Write::Output { port: 0, how: Out::Callable }],
-                pure: true,
                 apis: vec!["scalar", "wgsl"],
                 ..FnDecl::new("camera", Domain::Open)
             },

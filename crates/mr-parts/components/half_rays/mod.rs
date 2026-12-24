@@ -89,7 +89,6 @@ pub fn component() -> Component {
                 Read::Input { input: 2, how: Access::AtAny },
             ],
             writes: vec![Write::Output { port: 0, how: Out::Scatter(Combine::Unique, Extent { input: 2, shape: camera_data::pixels }) }],
-            pure: true,
             apis: vec!["scalar"],
             ..FnDecl::new("hits", Domain::Grid(Extent { input: 2, shape: blocks }))
         }],

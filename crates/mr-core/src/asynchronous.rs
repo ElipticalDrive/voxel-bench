@@ -819,12 +819,13 @@ impl Arrival {
         let mut functions = vec![FnDecl {
             writes: writes(false),
             apis: apis.clone(),
+            pure: false,
             ..FnDecl::new("arrive", Domain::Once)
         }];
         // Open functions arriving are those of the nodes the reading program makes again
         // ([`Arrival::opened`]); the arriving node's own stands for them and is never called.
         if self.outs.contains(&Out::Callable) {
-            functions.push(FnDecl { writes: writes(true), pure: true, apis, ..FnDecl::new("arrived", Domain::Open) });
+            functions.push(FnDecl { writes: writes(true), apis, ..FnDecl::new("arrived", Domain::Open) });
         }
         Component {
             outputs: self.ports.clone(),

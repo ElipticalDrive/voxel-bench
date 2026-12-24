@@ -137,7 +137,6 @@ pub fn component() -> Component {
                 Read::Input { input: 2, how: Access::AtAny },
             ],
             writes: vec![Write::State],
-            pure: true,
             apis: vec!["scalar"],
             ..FnDecl::new("bin", Domain::Once)
         }, FnDecl {
@@ -147,7 +146,6 @@ pub fn component() -> Component {
                 Read::Input { input: 1, how: Access::AtAny },
             ],
             writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: true,
             apis: vec!["scalar"],
             ..FnDecl::new("hits", Domain::Grid(Extent { input: 2, shape: camera_data::pixels }))
         }],

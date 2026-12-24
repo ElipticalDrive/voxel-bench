@@ -51,6 +51,7 @@ fn a_declaration_of_only_the_required_fields_equals_the_one_written_in_full() {
         knobs: vec![KnobDecl { name: "k", default: 1.0, ..Default::default() }],
         functions: vec![FnDecl {
             writes: vec![Write::Output { port: 0, how: Out::One }],
+            pure: false,
             ..FnDecl::new("give", Domain::Once)
         }],
         meta: &[("is", "technique")],
@@ -80,7 +81,7 @@ fn a_declaration_of_only_the_required_fields_equals_the_one_written_in_full() {
     };
     assert!(same(&short, &full));
     let read = Read::Input { input: 0, how: Access::AtOwn };
-    let f = FnDecl { reads: vec![read], pure: true, ..FnDecl::new("f", Domain::Once) };
+    let f = FnDecl { reads: vec![read], ..FnDecl::new("f", Domain::Once) };
     let g = FnDecl { name: "f", domain: Domain::Once, reads: vec![read], writes: vec![], pure: true, apis: vec![], chooses: None, dynamic: None };
     assert_eq!(format!("{f:?}"), format!("{g:?}"));
     let t = NodeType { doc: "A type.", form: &[MetaField::IS_COMPARED], ..Default::default() };
@@ -237,7 +238,6 @@ fn user(domain: Domain, how: Out, code: &'static str, port: &'static str) -> Com
     let f = FnDecl {
         reads: vec![Read::Input { input: 0, how: Access::AtOwn }],
         writes: vec![Write::Output { port: 0, how }],
-        pure: true,
         apis: vec!["host"],
         ..FnDecl::new("f", domain)
     };

@@ -90,7 +90,6 @@ fn once(name: &'static str, reads: &[usize]) -> FnDecl {
     FnDecl {
         reads: reads.iter().map(|&input| Read::Input { input, how: Access::AtAny }).collect(),
         writes: vec![Write::Output { port: 0, how: Out::One }],
-        pure: true,
         apis: vec![apis().0],
         ..FnDecl::new(name, Domain::Once)
     }

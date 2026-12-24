@@ -219,7 +219,6 @@ fn over_frame(name: &'static str, how: Option<Access>, out: Out) -> FnDecl {
     FnDecl {
         reads: how.map(|how| Read::Input { input: 1, how }).into_iter().collect(),
         writes: vec![Write::Output { port: 0, how: out }],
-        pure: true,
         apis: vec![apis().0, apis().1],
         ..FnDecl::new(name, Domain::Grid(FRAME))
     }
@@ -369,7 +368,6 @@ fn hand() -> Component {
     let f = FnDecl {
         reads: vec![Read::Input { input: 0, how: Access::AtAny }],
         writes: vec![Write::Output { port: 0, how: Out::One }],
-        pure: true,
         apis: vec![apis().0],
         ..FnDecl::new("hand", Domain::Once)
     };
@@ -440,6 +438,7 @@ fn counting(c: Counts) -> Component {
         reads: vec![Read::State],
         writes: vec![Write::State, Write::Output { port: 0, how: Out::One }],
         apis: vec![apis().0, apis().1],
+        pure: false,
         ..FnDecl::new("count", Domain::Once)
     };
     let mut c = component(vec![], vec![one("out").gives("twice"), look("look").gives("twice")], count, move |k| {
@@ -448,7 +447,6 @@ fn counting(c: Counts) -> Component {
     c.functions.push(FnDecl {
         reads: vec![Read::State],
         writes: vec![Write::Output { port: 1, how: Out::Callable }],
-        pure: true,
         apis: vec![apis().0, apis().1],
         ..FnDecl::new("looks", Domain::Open)
     });
@@ -495,7 +493,6 @@ fn relay<const N: u32>(seen: Arc<Seen>) -> Component {
     let f = FnDecl {
         reads: vec![Read::State, Read::Input { input: 0, how: Access::AtAny }],
         writes: vec![Write::State, Write::Output { port: 0, how: Out::One }],
-        pure: true,
         apis: vec![apis().0],
         ..FnDecl::new("relay", Domain::Once)
     };
@@ -531,7 +528,6 @@ fn kept<const WORDS: bool>(c: Counts) -> Component {
     let f = FnDecl {
         reads: vec![Read::State],
         writes: vec![Write::State, Write::Output { port: 0, how: Out::One }],
-        pure: true,
         apis: vec![apis().0],
         ..FnDecl::new("count", Domain::Once)
     };
@@ -610,7 +606,6 @@ $end
 fn looks(c: Counts) -> Component {
     let f = FnDecl {
         writes: vec![Write::Output { port: 0, how: Out::Callable }],
-        pure: true,
         apis: vec![apis().0, apis().1],
         ..FnDecl::new("looks", Domain::Open)
     };
@@ -694,7 +689,6 @@ impl DynNode for Roots {
 fn roots(c: Counts) -> Component {
     let f = FnDecl {
         writes: vec![Write::Output { port: 0, how: Out::One }],
-        pure: true,
         apis: vec![apis().0],
         ..FnDecl::new("roots", Domain::Once)
     };
@@ -706,7 +700,6 @@ fn over_items(name: &'static str, writes: Vec<Write>) -> FnDecl {
     FnDecl {
         reads: vec![Read::Input { input: 0, how: Access::AtOwn }],
         writes,
-        pure: true,
         apis: vec![apis().0, apis().1],
         ..FnDecl::new(name, Domain::Items { input: 0 })
     }

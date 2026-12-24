@@ -71,7 +71,6 @@ pub fn component() -> Component {
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::Callable }],
-            pure: true,
             apis: vec!["scalar"],
             ..FnDecl::new("query", Domain::Open)
         }],

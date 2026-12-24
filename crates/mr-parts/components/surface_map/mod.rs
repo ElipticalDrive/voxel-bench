@@ -82,7 +82,6 @@ pub fn component() -> Component {
     let open = |name, port| FnDecl {
         reads: vec![Read::State],
         writes: vec![Write::Output { port, how: Out::Callable }],
-        pure: true,
         apis: vec!["scalar"],
         ..FnDecl::new(name, Domain::Open)
     };
@@ -93,7 +92,6 @@ pub fn component() -> Component {
             FnDecl {
                 reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
                 writes: vec![Write::State],
-                pure: true,
                 apis: vec!["scalar"],
                 ..FnDecl::new("update", Domain::Once)
             },

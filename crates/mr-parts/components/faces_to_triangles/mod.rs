@@ -104,7 +104,6 @@ pub fn component() -> Component {
             // function reads it, so a view that changes runs nothing again.
             reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::Input { input: 1, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::Emit }],
-            pure: true,
             apis: vec!["scalar"],
             ..FnDecl::new("triangles", Domain::Once)
         }],

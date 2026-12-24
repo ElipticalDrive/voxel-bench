@@ -515,7 +515,6 @@ fn pass(ty: Port) -> Component {
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: true,
             apis: mr_parts::library().apis().iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect(),
             ..FnDecl::new("pass", Domain::Once)
         }],
@@ -856,6 +855,7 @@ fn shown_node() -> Component {
             reads: vec![Read::Input { input: 0, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             apis: mr_parts::library().apis().iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect(),
+            pure: false,
             ..FnDecl::new("run", Domain::Once)
         }],
         ..Component::new("Gives on what it read.", mr_core::node_maker(|_| Box::new(Shown)))
@@ -965,6 +965,7 @@ fn count_node(counts: Counts) -> Component {
         functions: vec![FnDecl {
             writes: vec![Write::Output { port: 0, how: Out::One }],
             apis: native(),
+            pure: false,
             ..FnDecl::new("run", Domain::Once)
         }],
         ..Component::new(
@@ -1016,11 +1017,10 @@ fn opens_node(counts: Counts) -> Component {
     Component {
         outputs: vec![opened("out")],
         functions: vec![
-            FnDecl { reads: vec![Read::State], writes: vec![Write::State], apis: native(), ..FnDecl::new("tick", Domain::Once) },
+            FnDecl { reads: vec![Read::State], writes: vec![Write::State], apis: native(), pure: false, ..FnDecl::new("tick", Domain::Once) },
             FnDecl {
                 reads: vec![Read::State],
                 writes: vec![Write::Output { port: 0, how: Out::Callable }],
-                pure: true,
                 apis: native(),
                 ..FnDecl::new("f", Domain::Open)
             },
@@ -1051,6 +1051,7 @@ fn asks_node() -> Component {
             reads: vec![Read::Input { input: 0, how: Access::Calls }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
             apis: native(),
+            pure: false,
             ..FnDecl::new("run", Domain::Once)
         }],
         ..Component::new(

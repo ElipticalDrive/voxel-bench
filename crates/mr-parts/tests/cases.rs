@@ -148,7 +148,7 @@ fn component(doc: &'static str, inputs: Vec<Port>, outputs: Vec<Port>, functions
 
 fn once(name: &'static str, inputs: usize, writes: Vec<Write>) -> FnDecl {
     let reads = (0..inputs).map(|input| Read::Input { input, how: Access::AtAny }).collect();
-    FnDecl { reads, writes, pure: true, apis: vec![apis().0], ..FnDecl::new(name, Domain::Once) }
+    FnDecl { reads, writes, apis: vec![apis().0], ..FnDecl::new(name, Domain::Once) }
 }
 
 const GENERATOR: &[(&str, &str)] = &[("is", "generator")];
@@ -420,7 +420,6 @@ fn land() -> Component {
     let f = FnDecl {
         reads: vec![Read::Input { input: 0, how: Access::AtOwn }],
         writes: vec![Write::Output { port: 0, how: Out::Scatter(Combine::Nearest, Extent { input: 0, shape: eight }) }],
-        pure: true,
         apis: vec![apis().0, apis().1],
         ..FnDecl::new("land", Domain::Items { input: 0 })
     };

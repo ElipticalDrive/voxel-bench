@@ -361,6 +361,7 @@ fn linked() -> mr_core::Library {
                 reads: if calls { vec![Read::Input { input: 0, how: Access::Calls }] } else { vec![] },
                 writes: vec![Write::Output { port: 0, how: out }],
                 apis: native,
+                pure: false,
                 ..FnDecl::new("f", domain)
             }],
             ..Component::new("A planted node.", mr_core::node_maker(new))
@@ -464,7 +465,7 @@ fn counted(ty: &str) -> mr_core::Library {
         Component {
             inputs,
             outputs: vec![output],
-            functions: vec![FnDecl { reads, writes, apis: native, ..FnDecl::new("f", domain) }],
+            functions: vec![FnDecl { reads, writes, apis: native, pure: false, ..FnDecl::new("f", domain) }],
             ..Component::new("A planted node.", mr_core::node_maker(new))
         }
     }

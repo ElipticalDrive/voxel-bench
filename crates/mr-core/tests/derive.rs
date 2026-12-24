@@ -182,10 +182,10 @@ fn source(out: Port, f: FnDecl, kind: u8) -> Component {
 fn lib() -> Library {
     let grid = Domain::Grid(Extent { input: 3, shape });
     let one = |port| vec![Write::Output { port, how: Out::One }];
-    let size = move || source(size_port("out"), FnDecl { writes: one(0), ..FnDecl::new("size", Domain::Once) }, 0);
-    let weights = move || source(weights_port("out"), FnDecl { writes: one(0), ..FnDecl::new("weights", Domain::Once) }, 1);
+    let size = move || source(size_port("out"), FnDecl { writes: one(0), pure: false, ..FnDecl::new("size", Domain::Once) }, 0);
+    let weights = move || source(weights_port("out"), FnDecl { writes: one(0), pure: false, ..FnDecl::new("weights", Domain::Once) }, 1);
     let lookup = move || {
-        let f = FnDecl { writes: vec![Write::Output { port: 0, how: Out::Callable }], ..FnDecl::new("lookup", Domain::Open) };
+        let f = FnDecl { writes: vec![Write::Output { port: 0, how: Out::Callable }], pure: false, ..FnDecl::new("lookup", Domain::Open) };
         source(Port::of::<Looked>("out"), f, 2)
     };
     let scale = move || Component {
@@ -204,7 +204,6 @@ fn lib() -> Library {
                 Read::Input { input: 2, how: Access::Calls },
             ],
             writes: one(0),
-            pure: true,
             apis: vec!["native"],
             dynamic: Some(derived!(scaled)),
             ..FnDecl::new("scaled", grid)
@@ -219,6 +218,7 @@ fn lib() -> Library {
             writes: vec![Write::State, Write::Output { port: 0, how: Out::One }],
             apis: vec!["native"],
             dynamic: Some(derived!(counted)),
+            pure: false,
             ..FnDecl::new("counted", Domain::Items { input: 0 })
         }],
         ..Component::new("Weights counted.", mr_core::node_maker(|_| Box::new(Counter(0))))
@@ -229,7 +229,6 @@ fn lib() -> Library {
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::AtAny }],
             writes: one(0),
-            pure: true,
             apis: vec!["native"],
             dynamic: Some(derived!(total)),
             ..FnDecl::new("total", Domain::Once)

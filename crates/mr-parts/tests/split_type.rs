@@ -109,7 +109,7 @@ fn placed(numbers: &[u32], members: usize) -> Vec<u32> {
 
 fn library() -> Library {
     let mut lib = mr_parts::library();
-    let f = |domain, reads| FnDecl { reads, writes: vec![Write::Output { port: 0, how: Out::One }], pure: true, apis: vec!["scalar"], ..FnDecl::new("f", domain) };
+    let f = |domain, reads| FnDecl { reads, writes: vec![Write::Output { port: 0, how: Out::One }], apis: vec!["scalar"], ..FnDecl::new("f", domain) };
     let counted = Component {
         outputs: vec![numbers("numbers")],
         functions: vec![f(Domain::Once, vec![])],

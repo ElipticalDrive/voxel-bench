@@ -483,7 +483,6 @@ impl Ports {
         d.function(FnDecl {
             reads: vec![camera.read(Access::Calls), heightfield.read(Access::Calls), view.read(Access::AtAny)],
             writes: vec![hits.write(Out::Scatter(Combine::Unique, view.extent(camera_data::pixels)))],
-            pure: true,
             apis: vec!["scalar", "wgsl"],
             ..FnDecl::new("hits", Domain::Grid(view.extent(camera_data::columns)))
         });

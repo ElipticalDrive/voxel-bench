@@ -85,7 +85,6 @@ fn over_grid(name: &'static str, inputs: Vec<Port>, reads: Vec<Read>, code: &'st
         functions: vec![FnDecl {
             reads,
             writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: true,
             apis: vec![native()[0]],
             ..FnDecl::new(name, Domain::Grid(Extent { input: size, shape: planted::flat }))
         }],

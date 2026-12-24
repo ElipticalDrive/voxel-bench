@@ -18,7 +18,6 @@ pub fn function(name: &'static str, shape: fn(&[u32]) -> [u32; 2], apis: Vec<&'s
     FnDecl {
         reads: vec![Read::Input { input: 0, how: Access::AtAny }],
         writes: vec![Write::Output { port: 0, how: Out::One }],
-        pure: true,
         apis,
         ..FnDecl::new(name, Domain::Grid(Extent { input: 1, shape }))
     }

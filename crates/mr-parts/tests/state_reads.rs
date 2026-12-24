@@ -45,7 +45,6 @@ fn counter(declares: bool, reads_it: bool) -> Component {
         functions: vec![FnDecl {
             reads,
             writes: vec![Write::State, Write::Output { port: 0, how: Out::One }],
-            pure: true,
             apis: native,
             ..FnDecl::new("tick", Domain::Once)
         }],

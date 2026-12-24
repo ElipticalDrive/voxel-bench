@@ -298,7 +298,6 @@ fn once(name: &'static str, reads: &[usize], writes: &[usize]) -> FnDecl {
     FnDecl {
         reads: reads.iter().map(|&input| Read::Input { input, how: Access::AtAny }).collect(),
         writes: writes.iter().map(|&port| Write::Output { port, how: Out::One }).collect(),
-        pure: true,
         apis: vec![native(&mr_parts::library())],
         ..FnDecl::new(name, Domain::Once)
     }

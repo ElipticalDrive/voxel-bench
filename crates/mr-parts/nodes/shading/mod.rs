@@ -52,7 +52,6 @@ pub fn function(apis: Vec<&'static str>) -> FnDecl {
         .chain(materials::seen_reads(PICTURES))
         .collect(),
         writes: vec![Write::Output { port: 0, how: Out::One }],
-        pure: true,
         apis,
         ..FnDecl::new("colour", Domain::Grid(Extent { input: 1, shape: camera_data::pixels }))
     }

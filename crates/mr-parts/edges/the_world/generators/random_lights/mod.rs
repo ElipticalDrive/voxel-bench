@@ -26,7 +26,6 @@ pub fn component() -> Component {
         functions: vec![FnDecl {
             reads: vec![Read::State],
             writes: vec![Write::State, Write::Output { port: 0, how: Out::One }],
-            pure: true,
             apis: vec!["scalar"],
             ..FnDecl::new("lights", Domain::Once)
         }],

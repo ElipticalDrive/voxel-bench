@@ -159,7 +159,7 @@ pub fn component() -> Component {
         outputs: vec![field::port::<Rgb>("colour")],
         knobs: crate::edges::the_world::lighting::sky::knobs::BOUNCES.to_vec(),
         functions: vec![
-            FnDecl { reads: vec![Read::State], writes: vec![Write::State], pure: true, apis: vec!["scalar"], ..FnDecl::new("advance", Domain::Once) },
+            FnDecl { reads: vec![Read::State], writes: vec![Write::State], apis: vec!["scalar"], ..FnDecl::new("advance", Domain::Once) },
             {
                 let mut colour = sunlit_shading::function(vec!["scalar"]);
                 colour.reads.insert(0, Read::State);

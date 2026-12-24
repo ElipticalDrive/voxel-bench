@@ -1518,7 +1518,6 @@ impl DynNode for Given {
 pub fn size(words: &'static [u32], apis: (&'static str, &'static str)) -> mr_core::Component {
     let f = mr_core::FnDecl {
         writes: vec![mr_core::Write::Output { port: 0, how: mr_core::Out::One }],
-        pure: true,
         apis: vec![apis.0],
         ..mr_core::FnDecl::new("size", mr_core::Domain::Once)
     };
@@ -1536,7 +1535,6 @@ pub fn over_frame(name: &'static str, reads: &[usize], apis: (&'static str, &'st
     mr_core::FnDecl {
         reads: reads.iter().map(|&input| Read::Input { input, how: Access::AtOwn }).collect(),
         writes: vec![Write::Output { port: 0, how: Out::One }],
-        pure: true,
         apis: vec![apis.0, apis.1],
         ..mr_core::FnDecl::new(name, Domain::Grid(Extent { input: 0, shape: frame }))
     }

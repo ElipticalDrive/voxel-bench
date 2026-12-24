@@ -97,7 +97,6 @@ pub fn plane() -> Component {
         outputs: vec![super::port("query").gives(super::ORIENTATION).gives(MARK)],
         functions: vec![FnDecl {
             writes: vec![Write::Output { port: 0, how: Out::Callable }],
-            pure: true,
             apis: vec!["scalar", "wgsl"],
             ..FnDecl::new("cast", Domain::Open)
         }],
@@ -146,7 +145,6 @@ pub fn reader() -> Component {
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::Calls }],
             writes: vec![Write::Output { port: 0, how: Out::Callable }],
-            pure: true,
             apis: vec!["scalar", "wgsl"],
             ..FnDecl::new("cast", Domain::Open)
         }],
@@ -176,7 +174,6 @@ pub fn batch() -> Component {
         knobs: vec![KnobDecl { name: "count", default: 100.0, ..Default::default() }],
         functions: vec![FnDecl {
             writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: true,
             apis: vec!["scalar"],
             ..FnDecl::new("give", Domain::Once)
         }],
@@ -208,7 +205,6 @@ pub fn cast_batch(how: Access) -> Component {
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how }, Read::Input { input: 1, how: Access::Calls }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: true,
             apis: vec!["scalar"],
             ..FnDecl::new("cast", Domain::Items { input: 0 })
         }],

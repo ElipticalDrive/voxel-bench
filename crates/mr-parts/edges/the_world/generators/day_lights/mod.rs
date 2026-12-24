@@ -34,7 +34,6 @@ pub fn component() -> Component {
         knobs: day::knobs(),
         functions: vec![FnDecl {
             writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: true,
             apis: vec!["scalar"],
             ..FnDecl::new("lights", Domain::Once)
         }],

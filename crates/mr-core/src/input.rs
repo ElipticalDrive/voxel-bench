@@ -415,7 +415,6 @@ impl Input {
                 // Its value, set from outside, is its state.
                 reads: vec![Read::State],
                 writes: vec![Write::Output { port: 0, how: Out::One }],
-                pure: true,
                 apis: lib.apis().iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect(),
                 ..FnDecl::new("give", Domain::Once)
             }],

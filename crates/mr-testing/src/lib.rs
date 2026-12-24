@@ -706,7 +706,7 @@ pub fn unplaceable(lib: &Library) -> (&'static str, Library) {
     let made = lib.made();
     let p = made.parts.iter().find(|p| p.meaning == Some(mr_core::Meaning::Compared)).expect("a technique");
     let (name, mut c) = (p.name, p.component.clone());
-    c.functions.push(mr_core::FnDecl::new("planted_nowhere", mr_core::Domain::Open));
+    c.functions.push(mr_core::FnDecl { pure: false, ..mr_core::FnDecl::new("planted_nowhere", mr_core::Domain::Open) });
     let mut l = lib.clone();
     l.components_mut().iter_mut().find(|(n, _)| *n == name).expect("listed").1 = mr_core::component_maker(move || c.clone());
     (name, l)

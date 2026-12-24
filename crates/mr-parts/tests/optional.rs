@@ -164,7 +164,6 @@ fn $self.table.zero(lo: u32, hi: u32) -> bool {
 fn provider_decl() -> FnDecl {
     FnDecl {
         writes: vec![Write::Output { port: 0, how: Out::Callable }],
-        pure: true,
         apis: vec![apis().0, apis().1],
         ..FnDecl::new("table", Domain::Open)
     }
@@ -233,7 +232,6 @@ fn grid_decl(name: &'static str) -> FnDecl {
     FnDecl {
         reads: vec![Read::Input { input: 1, how: Access::Calls }],
         writes: vec![Write::Output { port: 0, how: Out::One }],
-        pure: true,
         apis: vec![apis().0, apis().1],
         ..FnDecl::new(name, Domain::Grid(Extent { input: 0, shape: planted::flat }))
     }

@@ -63,7 +63,6 @@ fn $self.ask() -> u32 {
 fn table() -> Component {
     let f = FnDecl {
         writes: vec![Write::Output { port: 0, how: Out::Callable }],
-        pure: true,
         apis: vec![apis().0, apis().1],
         ..FnDecl::new("table", Domain::Open)
     };
@@ -74,7 +73,6 @@ fn asker() -> Component {
     let f = FnDecl {
         reads: vec![Read::Input { input: 0, how: Access::Calls }],
         writes: vec![Write::Output { port: 0, how: Out::One }],
-        pure: true,
         apis: vec![apis().0, apis().1],
         ..FnDecl::new("ask", Domain::Once)
     };
@@ -97,7 +95,6 @@ const ITEMS: u32 = 13;
 fn count() -> Component {
     let f = FnDecl {
         writes: vec![Write::Output { port: 0, how: Out::One }],
-        pure: true,
         apis: vec![apis().0],
         ..FnDecl::new("count", Domain::Once)
     };
@@ -108,14 +105,12 @@ fn hoister() -> Component {
     let prime = FnDecl {
         reads: vec![Read::Input { input: 0, how: Access::Calls }],
         writes: vec![Write::State],
-        pure: true,
         apis: vec![apis().0, apis().1],
         ..FnDecl::new("prime", Domain::Once)
     };
     let each = FnDecl {
         reads: vec![Read::State, Read::Input { input: 1, how: Access::AtOwn }],
         writes: vec![Write::Output { port: 0, how: Out::One }],
-        pure: true,
         apis: vec![apis().0, apis().1],
         ..FnDecl::new("each", Domain::Items { input: 1 })
     };

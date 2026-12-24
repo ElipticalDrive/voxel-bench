@@ -68,6 +68,7 @@ pub(super) fn carried_node(m: &mut Making, id: String, port: Port, beside: usize
     let give = FnDecl {
         writes: vec![Write::Output { port: 0, how: Out::One }],
         apis: native_apis(m.lib),
+        pure: false,
         ..FnDecl::new("give", Domain::Once)
     };
     let decl = system_component("Gives a stored value open functions read, as it crossed or arrived.", port.clone(), give, vec![]);
@@ -98,7 +99,6 @@ fn empty_node(port: &Port, empty: crate::Empty, lib: &Library) -> Component {
     }
     let function = FnDecl {
         writes: vec![Write::Output { port: 0, how: Out::Callable }],
-        pure: true,
         apis,
         ..FnDecl::new("empty", Domain::Open)
     };

@@ -203,7 +203,6 @@ pub(crate) fn component_of<T: Layout>(
     let open = outputs.iter().enumerate().map(|(port, o)| FnDecl {
         reads: vec![Read::State],
         writes: vec![Write::Output { port, how: Out::Callable }],
-        pure: true,
         apis: vec!["scalar", "wgsl"],
         ..FnDecl::new(o.name, Domain::Open)
     });
@@ -216,7 +215,6 @@ pub(crate) fn component_of<T: Layout>(
         functions: [FnDecl {
             reads: vec![Read::Input { input: 0, how }, Read::State],
             writes: vec![Write::State],
-            pure: true,
             apis,
             ..FnDecl::new("update", domain)
         }]

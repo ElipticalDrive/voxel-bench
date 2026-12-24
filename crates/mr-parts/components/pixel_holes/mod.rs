@@ -148,7 +148,6 @@ pub fn component() -> Component {
                 Read::State,
             ],
             writes: vec![Write::State, Write::Output { port: 0, how: Out::Emit }],
-            pure: true,
             apis: vec!["scalar"],
             ..FnDecl::new("holes", Domain::Once)
         }],

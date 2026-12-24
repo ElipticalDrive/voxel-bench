@@ -155,11 +155,13 @@ mod tests {
                 first: d.function(FnDecl {
                     reads: vec![b.read(Access::AtAny), Read::State],
                     writes: vec![Write::State],
+                    pure: false,
                     ..FnDecl::new("first", Domain::Once)
                 }),
                 second: d.function(FnDecl {
                     reads: vec![a.read(Access::AtOwn)],
                     writes: vec![out.write(Out::One)],
+                    pure: false,
                     ..FnDecl::new("second", a.items())
                 }),
             }

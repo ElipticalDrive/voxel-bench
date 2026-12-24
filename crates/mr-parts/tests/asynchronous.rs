@@ -155,7 +155,6 @@ fn stream(port: Port) -> Component {
         functions: vec![FnDecl {
             reads: vec![Read::State],
             writes: vec![Write::State, Write::Output { port: 0, how: Out::Emit }],
-            pure: true,
             apis: mr_parts::library().apis().iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect(),
             ..FnDecl::new("changes", Domain::Once)
         }],
@@ -615,7 +614,6 @@ fn relay((input, output, how, apis): RelayPorts, slow: Arc<Slow>) -> Component {
                 how: Access::AtAny,
             }],
             writes: vec![Write::Output { port: 0, how }],
-            pure: true,
             apis,
             ..FnDecl::new("relay", Domain::Once)
         }],
@@ -1047,6 +1045,7 @@ fn once(
             reads,
             writes: vec![Write::Output { port: 0, how: Out::One }],
             apis: native,
+            pure: false,
             ..FnDecl::new("run", Domain::Once)
         }],
         ..Component::new("A planted node.", mr_core::node_maker(new))
@@ -1828,11 +1827,10 @@ fn opened_parts(empty: bool) -> [Component; 3] {
             inputs: if calls { vec![Port { name: "b", ..port.clone() }.asynchronous()] } else { vec![] },
             outputs: vec![port.clone()],
             functions: vec![
-                FnDecl { reads: vec![Read::State], writes: vec![Write::State], apis: native.clone(), ..FnDecl::new("tick", Domain::Once) },
+                FnDecl { reads: vec![Read::State], writes: vec![Write::State], apis: native.clone(), pure: false, ..FnDecl::new("tick", Domain::Once) },
                 FnDecl {
                     reads,
                     writes: vec![Write::Output { port: 0, how: Out::Callable }],
-                    pure: true,
                     apis: both.clone(),
                     ..FnDecl::new("f", Domain::Open)
                 },
@@ -1955,7 +1953,6 @@ fn reading() -> Library {
             functions: vec![FnDecl {
                 reads: vec![Read::Input { input: 0, how: Access::Calls }, Read::Input { input: 1, how: Access::AtAny }],
                 writes: vec![Write::Output { port: 0, how: Out::Callable }],
-                pure: true,
                 apis: both,
                 ..FnDecl::new("f", Domain::Open)
             }],

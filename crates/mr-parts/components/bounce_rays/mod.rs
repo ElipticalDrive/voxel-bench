@@ -150,7 +150,6 @@ pub fn component() -> Component {
             FnDecl {
                 reads: vec![Read::State],
                 writes: vec![Write::State],
-                pure: true,
                 apis: vec!["scalar"],
                 ..FnDecl::new("advance", Domain::Once)
             },

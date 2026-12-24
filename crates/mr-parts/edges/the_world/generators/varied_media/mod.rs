@@ -35,7 +35,6 @@ pub fn component() -> Component {
         outputs: vec![crate::edges::the_world::port("media").gives("lighting.media")],
         functions: vec![FnDecl {
             writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: true,
             apis: vec!["scalar"],
             ..FnDecl::new("media", Domain::Once)
         }],

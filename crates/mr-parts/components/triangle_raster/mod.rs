@@ -114,7 +114,6 @@ pub fn component() -> Component {
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::AtOwn }, Read::Input { input: 1, how: Access::Calls }],
             writes: vec![Write::Output { port: 0, how: Out::Scatter(Combine::Nearest, Extent { input: 2, shape: camera_data::pixels }) }],
-            pure: true,
             apis: vec!["scalar", "wgsl"],
             ..FnDecl::new("hits", Domain::Items { input: 0 })
         }],

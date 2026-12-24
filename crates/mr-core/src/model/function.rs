@@ -193,7 +193,8 @@ pub struct FnDecl {
     pub reads: Vec<Read>,
     /// What it writes.
     pub writes: Vec<Write>,
-    /// No effect beyond what `writes` declares.
+    /// Whether it has no effect beyond what `writes` declares: its result follows from its
+    /// arguments and the node's state it reads, nothing else. True unless stated false.
     pub pure: bool,
     /// The APIs it has code for.
     pub apis: Vec<&'static str>,
@@ -218,11 +219,11 @@ pub struct Samplings {
 }
 
 impl FnDecl {
-    /// The function `name` over `domain`, stating nothing else: no reads, no writes, not pure,
+    /// The function `name` over `domain`, stating nothing else: no reads, no writes, pure,
     /// code for no API, choosing no sampling, its dynamic form its node's own `call`
-    /// (`..FnDecl::new(name, domain)`).
+    /// (`pure: false, ..FnDecl::new(name, domain)`).
     pub fn new(name: &'static str, domain: Domain) -> FnDecl {
-        FnDecl { name, domain, reads: vec![], writes: vec![], pure: false, apis: vec![], chooses: None, dynamic: None }
+        FnDecl { name, domain, reads: vec![], writes: vec![], pure: true, apis: vec![], chooses: None, dynamic: None }
     }
     /// Whether it writes the node's state.
     pub fn writes_state(&self) -> bool {

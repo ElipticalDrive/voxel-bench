@@ -555,7 +555,6 @@ fn hands(inputs: Vec<Port>, output: Port, new: fn(&mr_core::Knobs) -> Box<dyn Dy
         functions: vec![FnDecl {
             reads,
             writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: true,
             apis: mr_parts::library().apis().iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect(),
             ..FnDecl::new("hand", Domain::Once)
         }],

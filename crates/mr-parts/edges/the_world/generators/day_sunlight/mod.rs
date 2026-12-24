@@ -30,7 +30,6 @@ pub fn component() -> Component {
         knobs: day::knobs().into_iter().chain([day::size_knob()]).collect(),
         functions: vec![FnDecl {
             writes: vec![Write::Output { port: 0, how: Out::One }],
-            pure: true,
             apis: vec!["scalar"],
             ..FnDecl::new("sun", Domain::Once)
         }],

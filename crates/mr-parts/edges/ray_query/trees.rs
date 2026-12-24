@@ -83,14 +83,12 @@ pub fn component<I: Items, T: Walk>(
             FnDecl {
                 reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
                 writes: vec![Write::State],
-                pure: true,
                 apis: vec!["scalar"],
                 ..FnDecl::new("update", Domain::Once)
             },
             FnDecl {
                 reads: vec![Read::State],
                 writes: vec![Write::Output { port: 0, how: Out::Callable }],
-                pure: true,
                 apis: vec!["scalar", "wgsl"],
                 ..FnDecl::new("query", Domain::Open)
             },
