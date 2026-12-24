@@ -2,9 +2,8 @@
 //! every pixel the camera bounds it to (the projection of its up to three visible sides is the
 //! bounds' hull of its eight corners, each pixel in it entered by the slab method, as
 //! `box_rays` does), and the nearest hit per pixel wins (a scatter), of equally near ones the
-//! first. A ray starting inside a block does not meet it. Nothing hit: `Hit::miss(gives)`. In WGSL a
-//! ray entering at an edge or corner takes the first axis (x, y, z) of equal entries, where
-//! the scalar code takes the face of least order, as `box_rays` does.
+//! first. A ray starting inside a block does not meet it. Nothing hit: `Hit::miss(gives)`. A ray
+//! entering at an edge or corner takes the face of least order, as `box_rays` does.
 use std::sync::Arc;
 
 use crate::edges::{
@@ -44,6 +43,7 @@ fn $self.hits(i: u32, count: u32, screen: vec2<u32>, blk: Block) {
             var near = -FAR;
             var far = FAR;
             var axis = 3u;
+            var order = 6u;
             var inside = true;
             for (var a = 0u; a < 3u; a++) {
                 let d = ray.dir[a];
@@ -54,7 +54,9 @@ fn $self.hits(i: u32, count: u32, screen: vec2<u32>, blk: Block) {
                 let t1 = (lo[a] - ray.origin[a]) / d;
                 let t2 = (hi[a] - ray.origin[a]) / d;
                 let e = min(t1, t2);
-                if (e > near) { near = e; axis = a; }
+                // Of faces entered at once the least normal: -x, -y, -z, then +z, +y, +x.
+                let rank = select(5u - a, a, d > 0.0);
+                if (e > near || (e == near && rank < order)) { near = e; axis = a; order = rank; }
                 far = min(far, max(t1, t2));
             }
             if (!inside || axis == 3u || near > far || !(near >= 0.0 && near <= tmax)) { continue; }

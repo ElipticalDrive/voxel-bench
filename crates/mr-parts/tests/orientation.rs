@@ -360,3 +360,45 @@ fn voxel_hits_give_the_axis_of_the_face_entered() {
         }
     }
 }
+
+/// The unit block at the origin drawn into one pixel, its ray from (2, 2, 0.5) along
+/// (-1, -1, 0), on the GPU or not.
+fn edge_on(gpu: bool) -> Graph {
+    built(|s| {
+        let unit = gpu.then(|| s.unit(&["gpu"]));
+        let view = [("w", 1.0), ("h", 1.0), ("x", 2.0), ("y", 2.0), ("z", 0.5), ("tx", 0.0), ("ty", 0.0), ("tz", 0.5), ("fov", 60.0)]
+            .into_iter()
+            .fold(s.input("camera data").named("view"), |view, (field, v)| view.field(field, v));
+        let block = [("ex", 1), ("ey", 1), ("ez", 1), ("material", 1)]
+            .into_iter()
+            .fold(s.input("blocks").named("block"), |block, (field, v)| block.field(field, v));
+        let cam = s.node("pinhole_camera").named("cam");
+        cam.read("view", view);
+        let drawn = placed(s.node("box_raster").named("drawn"), unit);
+        drawn.read("camera", cam.out("camera"));
+        drawn.read("blocks", block);
+        drawn.read("view", view);
+        s.output(drawn.out("hits")).named("hits");
+    })
+}
+
+/// A ray entering a block at an edge enters two faces at once: of them the hit's is the one of
+/// least normal, +y here, wherever the block is drawn.
+#[test]
+fn a_block_entered_at_an_edge_gives_the_face_of_least_normal() {
+    for gpu in [false, true] {
+        // Not fed a world: the graph's fields are the block and the view.
+        let options = Options { builds: Builds::Wait, ..Options::default() };
+        let Some(mut prog) = mr_testing::made(&edge_on(gpu), &mr_parts::library(), options) else {
+            eprintln!("gpu {gpu}: no device, skipped");
+            continue;
+        };
+        mr_parts::set_size(&mut prog, [1, 1]).unwrap();
+        let out = prog.next_stored().unwrap_or_else(|e| panic!("{e}"));
+        let (_, hit, stored) = &out[0];
+        let word = |name| hit[stored.fields.iter().find(|f| f.name == name).expect("a field").word];
+        let cell = ["cx", "cy", "cz"].map(word);
+        let normal = ["nx", "ny", "nz"].map(word).map(f32::from_bits);
+        assert_eq!((cell, normal), ([0, 0, 0], [0.0, 1.0, 0.0]), "gpu {gpu}");
+    }
+}
