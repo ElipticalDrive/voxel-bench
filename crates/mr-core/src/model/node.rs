@@ -138,6 +138,22 @@ impl Io<'_> {
     pub fn newer_waits(&self) -> bool {
         self.newer.iter().any(crate::asynchronous::Feed::waiting)
     }
+    /// How many cells of its grid a function over a grid covers: one value per cell of each
+    /// output it writes at its own index.
+    pub fn count(&self) -> usize {
+        self.extent[0] as usize * (self.rows[1] - self.rows[0]) as usize
+    }
+    /// The indices of those cells, each its column and its row, in the order the call writes
+    /// their values.
+    pub fn places(&self) -> impl Iterator<Item = [u32; 2]> + use<> {
+        let (w, [first, end]) = (self.extent[0], self.rows);
+        (first..end).flat_map(move |y| (0..w).map(move |x| [x, y]))
+    }
+    /// The same indices, each as one number, the grid's cells counted row by row.
+    pub fn indices(&self) -> impl Iterator<Item = u32> + use<> {
+        let w = self.extent[0];
+        self.places().map(move |[x, y]| y * w + x)
+    }
     /// The value on input `i` as the system holds it, if connected.
     pub fn value(&self, i: usize) -> Option<&Value> {
         self.inputs[i]

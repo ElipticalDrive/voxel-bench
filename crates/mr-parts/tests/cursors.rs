@@ -266,8 +266,7 @@ struct Seeker<const CURSOR: bool>;
 impl<const CURSOR: bool> DynNode for Seeker<CURSOR> {
     fn call(&mut self, _: usize, io: &mut Io) {
         let t: TableValue = io.input::<TableValue>(1).clone();
-        let (extent, rows) = (io.extent, io.rows);
-        io.put(0, planted::grid::collect(extent, rows, |px| seek::<CURSOR>(&*t, px[0])));
+        io.put(0, io.places().map(|px| seek::<CURSOR>(&*t, px[0])).collect::<Vec<u32>>());
     }
 }
 

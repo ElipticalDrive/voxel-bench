@@ -247,19 +247,15 @@ impl DynNode for Paint {
             io.put(2, vec![total]);
             return;
         }
-        let (w, rows) = (io.extent[0], io.rows);
         let mut o = vec![];
         let mut odd = vec![];
-        for y in rows[0]..rows[1] {
-            for x in 0..w {
-                let i = y * w + x;
-                let v = b[i as usize % b.len()] + self.base;
-                if v % 2 == 1 {
-                    odd.push(i);
-                    self.odd += 1;
-                }
-                o.push(v);
+        for i in io.indices() {
+            let v = b[i as usize % b.len()] + self.base;
+            if v % 2 == 1 {
+                odd.push(i);
+                self.odd += 1;
             }
+            o.push(v);
         }
         io.put(0, o);
         io.put(1, odd);
@@ -659,7 +655,7 @@ struct Bands {
 impl DynNode for Bands {
     fn call(&mut self, _: usize, io: &mut Io) {
         let v: Vec<u32> = if self.grid {
-            assert_eq!(io.rows, [0, io.extent[1]], "a band is never split");
+            assert_eq!(io.count() as u32, io.extent[0] * io.extent[1], "a band is never split");
             let b: &Vec<u32> = io.input(0);
             (0..io.extent[0] * io.extent[1]).map(|i| b[i as usize % b.len()] + i).collect()
         } else {

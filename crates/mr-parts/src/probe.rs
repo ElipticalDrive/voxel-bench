@@ -173,12 +173,10 @@ pub fn nearest<E: Meet>(set: &[E], o: [f32; 3], d: [f32; 3]) -> E::Hit {
     best.map_or_else(Default::default, |(t, e)| e.hit(t))
 }
 
-/// The samples of `set` over the rows `rows` (first, one past the last) of a grid `extent`
-/// wide, row by row, rays chosen by `seed`.
-pub fn samples<E: Meet>(set: &[E], extent: [u32; 2], rows: [u32; 2], seed: u32) -> Vec<E::Hit> {
+/// The samples of `set` at the indices `at` of a grid, in order, rays chosen by `seed`.
+pub fn samples<E: Meet>(set: &[E], at: impl Iterator<Item = u32>, seed: u32) -> Vec<E::Hit> {
     let (lo, hi) = bounds(set);
-    let pixels = (rows[0]..rows[1]).flat_map(|y| (0..extent[0]).map(move |x| y * extent[0] + x));
-    pixels.map(|i| {
+    at.map(|i| {
         let (o, d) = ray(lo, hi, i, seed);
         nearest(set, o, d)
     })
@@ -194,7 +192,7 @@ struct Node<V, E: Meet, W> {
 impl<V: Any, E: Meet + 'static, W: Any + Send + Sync> DynNode for Node<V, E, W> {
     fn call(&mut self, _: usize, io: &mut Io) {
         let set = (self.elements)(io.input::<V>(0));
-        let out = (self.value)(samples(&set, io.extent, io.rows, self.seed));
+        let out = (self.value)(samples(&set, io.indices(), self.seed));
         io.put::<W>(0, out);
     }
 }
@@ -262,16 +260,16 @@ mod tests {
     #[test]
     fn a_planted_set_a_ray_can_meet_is_probed_by_the_shared_loop() {
         static EIGHT: mr_core::Shape = mr_core::Shape::new(|_| [8, 8]);
-        let one = samples(&[Ball([0.5; 3])], [8, 8], [0, 8], 1);
+        let one = samples(&[Ball([0.5; 3])], 0..64, 1);
         assert_eq!(one.len(), 64);
         // Every ray aims at a point inside the box of the one ball; those its sphere meets
         // show it, the others nothing.
         assert!(one.iter().all(|&h| h <= 1) && one.contains(&1) && one.contains(&0), "{one:?}");
         // The nearest of two shows: the far ball is hidden where the near one is met.
-        let two = samples(&[Ball([0.5; 3]), Ball([5.5, 0.5, 0.5])], [16, 16], [0, 16], 2);
+        let two = samples(&[Ball([0.5; 3]), Ball([5.5, 0.5, 0.5])], 0..256, 2);
         assert!(two.contains(&1) && two.contains(&6));
-        // The rows asked for are those of the whole grid.
-        assert_eq!(samples(&[Ball([0.5; 3])], [8, 8], [2, 4], 1), one[16..32]);
+        // The indices asked for are those of the whole grid.
+        assert_eq!(samples(&[Ball([0.5; 3])], 16..32, 1), one[16..32]);
         // Its probe is a component with the ports given and a knob for the rays.
         let c = component(
             "planted",

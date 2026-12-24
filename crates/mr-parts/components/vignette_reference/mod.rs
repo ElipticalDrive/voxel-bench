@@ -35,16 +35,12 @@ impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let colours: &field::Value<Rgb> = io.input(0);
         let [w, h] = io.extent;
-        let (mut values, mut truth) = (vec![], vec![]);
-        for y in io.rows[0]..io.rows[1] {
-            for x in 0..w {
-                let c = colours.values[(y * w + x) as usize];
-                values.push(self.pixel::<f32>(c, [x, y, w, h]));
-                truth.push(self.pixel::<f64>(c, [x, y, w, h]));
-            }
-        }
-        io.put::<field::Value<Rgb>>(0, Arc::new(Field { values }));
-        io.put::<field::Value<Rgb>>(1, Arc::new(Field { values: truth }));
+        let (values, truth) = Field::two_from_fn(io, |[x, y]| {
+            let c = colours.values[(y * w + x) as usize];
+            (self.pixel::<f32>(c, [x, y, w, h]), self.pixel::<f64>(c, [x, y, w, h]))
+        });
+        io.put::<field::Value<Rgb>>(0, Arc::new(values));
+        io.put::<field::Value<Rgb>>(1, Arc::new(truth));
     }
 }
 

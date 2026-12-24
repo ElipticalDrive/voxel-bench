@@ -156,14 +156,12 @@ pub struct Inputs<'a> {
     pub query: &'a (dyn RayQuery<Plain> + Send + Sync),
 }
 
-/// Runs a node's rows made with the features `f`: per pixel `see(colour, ray, inputs)` (the ray
+/// Runs a node made with the features `f`: per pixel `see(colour, ray, inputs)` (the ray
 /// the camera's for the pixel) where the set holds [`Mediated`], else the colour as it is.
 pub fn run(io: &mut Io, f: impl Members, see: impl Fn(Rgb, &Ray, &Inputs) -> Rgb) {
     let colours: field::Value<Rgb> = io.input::<field::Value<Rgb>>(0).clone();
-    let (extent, rows) = (io.extent, io.rows);
-    let row = colours.rows(extent[0], rows);
-    let w = extent[0] as usize;
-    let at = |px: [u32; 2]| row[(px[1] - rows[0]) as usize * w + px[0] as usize];
+    let extent = io.extent;
+    let at = |px: [u32; 2]| colours.values[(px[1] * extent[0] + px[0]) as usize];
     let out = if f.holds::<Mediated>() {
         // Each read only by the components whose function reads it (fog the sky, light
         // shafts the lights): nothing where it is not.
@@ -173,9 +171,9 @@ pub fn run(io: &mut Io, f: impl Members, see: impl Fn(Rgb, &Ray, &Inputs) -> Rgb
         let cam: &camera::Value = io.input(4);
         let query = ray_query::input(io, 5);
         let inputs = Inputs { sky, lights: ls, media: ms, query: &query };
-        Field::from_fn(extent, rows, |px| see(at(px), &cam.ray(px, extent), &inputs))
+        Field::from_fn(io, |px| see(at(px), &cam.ray(px, extent), &inputs))
     } else {
-        Field::from_fn(extent, rows, at)
+        Field::from_fn(io, at)
     };
     io.put::<field::Value<Rgb>>(0, Arc::new(out));
 }

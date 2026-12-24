@@ -55,7 +55,7 @@ pub fn function(apis: Vec<&'static str>) -> FnDecl {
     }
 }
 
-/// Runs a node's rows, made with the features `features`: `shade(px, hit, list, features,
+/// Runs a node made with the features `features`: `shade(px, hit, list, features,
 /// seen)` per pixel (the hit holding what its field holds, `seen` the pictures as the features
 /// chose), read from [`ports`], written to the output `colour`.
 pub fn run<F: Members>(
@@ -65,10 +65,10 @@ pub fn run<F: Members>(
     let list: &materials::Value = io.input(2);
     let f = features.with::<sky::Lit>(|| *io.input::<Lights>(3));
     let seen = Seen::read(io, &f, PICTURES);
-    let (extent, rows) = (io.extent, io.rows);
+    let extent = io.extent;
     let w = extent[0] as usize;
     let at = |px: [u32; 2]| hits.get(px[1] as usize * w + px[0] as usize);
-    let out = Field::from_fn(extent, rows, |px| shade(px, &at(px), list, &f, seen));
+    let out = Field::from_fn(io, |px| shade(px, &at(px), list, &f, seen));
     io.put::<field::Value<Rgb>>(0, Arc::new(out));
 }
 

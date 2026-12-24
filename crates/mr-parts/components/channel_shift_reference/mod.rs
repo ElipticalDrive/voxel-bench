@@ -47,7 +47,7 @@ impl DynNode for Node {
         let n = self.n as isize;
         let moved = |(k, by)| plane(&colours.values, size, k, by);
         let [r, g, b] = [(0, n), (1, 0), (2, -n)].map(moved);
-        let out = field::Field::from_fn(io.extent, io.rows, |[x, y]| {
+        let out = field::Field::from_fn(io, |[x, y]| {
             let i = (y * w + x) as usize;
             Rgb([r[i], g[i], b[i]])
         });

@@ -29,7 +29,7 @@ impl DynNode for Node {
         let column = |x: i64, y: i64| (l(x, y - 1) + l(x, y + 1)) + 2.0 * l(x, y);
         let row = |x: i64, y: i64| (l(x - 1, y) + l(x + 1, y)) + 2.0 * l(x, y);
         let s = self.strength;
-        let out = field::Field::from_fn(io.extent, io.rows, |[x, y]| {
+        let out = field::Field::from_fn(io, |[x, y]| {
             let (x, y) = (i64::from(x), i64::from(y));
             let c = colour(x, y);
             if s == 0.0 {

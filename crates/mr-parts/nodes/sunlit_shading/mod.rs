@@ -12,7 +12,7 @@
 //! bounces, occlusion), each a term or a loop that may be left out; one reference holds them all.
 //!
 //! Its components share their inputs ([`ports`]), their function's reads ([`function`]), the
-//! run over a node's rows ([`run`]) and the hard shadow of one ray ([`shadow`]); those taking
+//! run ([`run`]) and the hard shadow of one ray ([`shadow`]); those taking
 //! transparency the surfaces' light let through ([`Panes`]), which the camera's ray ([`through`])
 //! and the rays towards a light ([`seen`]) go on through.
 use std::sync::Arc;
@@ -163,7 +163,7 @@ impl<'a> Inputs<'a> {
     }
 }
 
-/// Runs a node's rows, made with the features `f`: `shade(px, hit, ray, inputs)` per pixel (the
+/// Runs a node made with the features `f`: `shade(px, hit, ray, inputs)` per pixel (the
 /// hit holding what its field holds, the ray the camera's for the pixel), read from [`ports`],
 /// written to the output `colour`.
 pub fn run(io: &mut Io, f: impl Members, shade: impl Fn([u32; 2], &Hit<Held>, &Ray, &Inputs) -> Rgb) {
@@ -177,10 +177,10 @@ pub fn run(io: &mut Io, f: impl Members, shade: impl Fn([u32; 2], &Hit<Held>, &R
     let behind = f.holds::<Transparent>().then(|| ray_query::input(io, 6));
     let behind = behind.as_ref().map(|q| (q as &Behind, io.input::<transmission::Value>(TRANSMISSION)));
     let inputs = Inputs { list, sky, lights, query: &query, seen, behind };
-    let (extent, rows) = (io.extent, io.rows);
+    let extent = io.extent;
     let w = extent[0] as usize;
     let at = |px: [u32; 2]| hits.get(px[1] as usize * w + px[0] as usize);
-    let out = Field::from_fn(extent, rows, |px| Rgb(shade(px, &at(px), &cam.ray(px, extent), &inputs).0));
+    let out = Field::from_fn(io, |px| Rgb(shade(px, &at(px), &cam.ray(px, extent), &inputs).0));
     io.put::<field::Value<Rgb>>(0, Arc::new(out));
 }
 

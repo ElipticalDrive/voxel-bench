@@ -29,13 +29,10 @@ pub(crate) fn also_whole(map: FnDecl, input: usize) -> FnDecl {
 }
 
 /// A map's run: output 0 the field of `f` of each pixel and its value of the field at input 0,
-/// over the rows the node is given.
+/// over the cells the node is given.
 pub fn run<A: Any, B: Any + Send + Sync>(io: &mut Io, mut f: impl FnMut([u32; 2], &A) -> B) {
-    let (extent, rows) = (io.extent, io.rows);
-    let input: &Value<A> = io.input(0);
-    let row = input.rows(extent[0], rows);
-    let w = extent[0] as usize;
-    let out = Field::from_fn(extent, rows, |px| f(px, &row[(px[1] - rows[0]) as usize * w + px[0] as usize]));
+    let (w, input): (_, &Value<A>) = (io.extent[0], io.input(0));
+    let out = Field::from_fn(io, |px| f(px, &input.values[(px[1] * w + px[0]) as usize]));
     io.put::<Value<B>>(0, Arc::new(out));
 }
 
@@ -50,20 +47,10 @@ pub(crate) fn with_truth(map: FnDecl) -> FnDecl {
 /// A map's run giving a truth beside its output ([`with_truth`]): outputs 0 and 1 the fields of
 /// the two values `f` gives of each pixel and its value of the field at input 0.
 pub(crate) fn run_with_truth<A: Any, B: Any + Send + Sync>(io: &mut Io, mut f: impl FnMut([u32; 2], &A) -> (B, B)) {
-    let (extent, rows) = (io.extent, io.rows);
-    let input: &Value<A> = io.input(0);
-    let row = input.rows(extent[0], rows);
-    let w = extent[0] as usize;
-    let (mut contract, mut truth) = (vec![], vec![]);
-    for y in rows[0]..rows[1] {
-        for x in 0..extent[0] {
-            let (a, b) = f([x, y], &row[(y - rows[0]) as usize * w + x as usize]);
-            contract.push(a);
-            truth.push(b);
-        }
-    }
-    io.put::<Value<B>>(0, Arc::new(Field { values: contract }));
-    io.put::<Value<B>>(1, Arc::new(Field { values: truth }));
+    let (w, input): (_, &Value<A>) = (io.extent[0], io.input(0));
+    let (contract, truth) = Field::two_from_fn(io, |px| f(px, &input.values[(px[1] * w + px[0]) as usize]));
+    io.put::<Value<B>>(0, Arc::new(contract));
+    io.put::<Value<B>>(1, Arc::new(truth));
 }
 
 /// A known answer of a map: with `grid` the value of input 1, the values `input` give `want`,

@@ -31,7 +31,7 @@ impl DynNode for Node {
             })
             .collect();
         let s = self.steps as f64 / 4096.0;
-        let out = field::Field::from_fn(io.extent, io.rows, |[x, y]| {
+        let out = field::Field::from_fn(io, |[x, y]| {
             let i = (y * w + x) as usize;
             let c = colours.values[i];
             let grained = |c: f32| ((c as f64 + s * plane[i]) as f32).max(0.0);

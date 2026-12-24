@@ -128,8 +128,7 @@ struct Reader(usize, fn(&Value) -> &Get);
 impl DynNode for Reader {
     fn call(&mut self, _: usize, io: &mut Io) {
         let get = (self.1)(io.value(self.0).expect("its member given")).clone();
-        let (extent, rows) = (io.extent, io.rows);
-        io.put(0, planted::grid::collect(extent, rows, |px| get(px[0]) + 100));
+        io.put(0, io.places().map(|px| get(px[0]) + 100).collect::<Vec<u32>>());
     }
 }
 

@@ -116,8 +116,7 @@ pub fn ramp(_: &Ramp, px: [u32; 2], extent: [u32; 2]) -> u32 {
 
 impl DynNode for Ramp {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let (w, rows) = (io.extent[0], io.rows);
-        let v: Vec<u32> = (rows[0] * w..rows[1] * w).map(|i| (i * 7 + 3) % 61).collect();
+        let v: Vec<u32> = io.indices().map(|i| (i * 7 + 3) % 61).collect();
         io.put(0, v);
     }
 }
@@ -160,8 +159,7 @@ pub fn split(node: &Split, _: [u32; 2], _: [u32; 2], v: &u32, hi: &mut Vec<u32>,
 impl DynNode for Split {
     fn call(&mut self, _: usize, io: &mut Io) {
         let v: &Vec<u32> = io.input(0);
-        let w = io.extent[0] as usize;
-        let v = &v[io.rows[0] as usize * w..io.rows[1] as usize * w];
+        let v: Vec<u32> = io.indices().map(|i| v[i as usize]).collect();
         let lo: Vec<u32> = v.iter().map(|v| v + 1).collect();
         let hi: Vec<u32> = v.iter().map(|v| 3 * v).collect();
         let big: Vec<u32> = v.iter().copied().filter(|v| v.is_multiple_of(3)).collect();
@@ -211,9 +209,8 @@ impl DynNode for Tally {
         }
         let v: &Vec<u32> = io.input(0);
         let b: &Vec<u32> = io.input(1);
-        let (w, rows) = (io.extent[0], io.rows);
         let (mut out, mut odd) = (vec![], vec![]);
-        for i in rows[0] * w..rows[1] * w {
+        for i in io.indices() {
             let o = v[i as usize] + b[i as usize % b.len()] + self.base;
             if o % 2 == 1 {
                 odd.push(i);
@@ -323,10 +320,9 @@ pub fn picky(_: &Picky, _: [u32; 2], _: [u32; 2], v: &u32) -> u32 {
 impl DynNode for Picky {
     fn call(&mut self, _: usize, io: &mut Io) {
         self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let (w, rows) = (io.extent[0] as usize, io.rows);
         let v: &Vec<u32> = io.input(0);
         let mut out = Vec::new();
-        for &v in &v[rows[0] as usize * w..(rows[1] as usize * w).min(v.len())] {
+        for &v in io.indices().filter_map(|i| v.get(i as usize)) {
             if v == PICKY_REFUSES {
                 mr_core::refuse(picky_refuses(v));
             }
@@ -652,11 +648,6 @@ pub mod parts {
         ((px[1] * extent[0] + px[0]) * 7 + 3) % 61
     }
 
-    /// `px` of every index of `rows` of a grid `w` wide.
-    fn pixels(w: u32, rows: [u32; 2]) -> impl Iterator<Item = [u32; 2]> {
-        (rows[0]..rows[1]).flat_map(move |y| (0..w).map(move |x| [x, y]))
-    }
-
     /// A node object running `run` (chosen by what its ports hold when made), counting the
     /// parts it computes in its [`Counts`].
     pub struct Run(pub fn(&Run, &mut Io), pub Arc<Counts>);
@@ -690,8 +681,8 @@ pub mod parts {
     }
 
     fn give_run<T: Opt>(r: &Run, io: &mut Io) {
-        let (extent, rows) = (io.extent, io.rows);
-        let v: Vec<One<T>> = pixels(extent[0], rows).map(|px| give::<T>(r, px, extent)).collect();
+        let extent = io.extent;
+        let v: Vec<One<T>> = io.places().map(|px| give::<T>(r, px, extent)).collect();
         io.put(0, v);
     }
 
@@ -721,8 +712,8 @@ pub mod parts {
     }
 
     fn give_two_run<P: Opt, Q: Opt>(r: &Run, io: &mut Io) {
-        let (extent, rows) = (io.extent, io.rows);
-        let v: Vec<Two<P, Q>> = pixels(extent[0], rows).map(|px| give_two::<P, Q>(r, px, extent)).collect();
+        let extent = io.extent;
+        let v: Vec<Two<P, Q>> = io.places().map(|px| give_two::<P, Q>(r, px, extent)).collect();
         io.put(0, v);
     }
 
@@ -817,9 +808,9 @@ pub mod parts {
     /// `sum` reading input 1 at any index (its index's element, zero past the end): for an
     /// asynchronous edge, whose value may be empty.
     fn any_run<T: Opt>(_: &Run, io: &mut Io) {
-        let (extent, rows) = (io.extent, io.rows);
+        let extent = io.extent;
         let x = io.input::<Vec<One<T>>>(1);
-        let v: Vec<u32> = pixels(extent[0], rows)
+        let v: Vec<u32> = io.places()
             .map(|[c, r]| x.get((r * extent[0] + c) as usize).map_or(0, |x| x.v + x.twice.word()))
             .collect();
         io.put(0, v);
@@ -964,12 +955,12 @@ pub mod parts {
 
     /// Takes no part of `x` (its value narrowed as built code narrows it), `a` of `y`.
     fn sample_plain_a_run(_: &Run, io: &mut Io) {
-        let (extent, rows) = (io.extent, io.rows);
+        let extent = io.extent;
         let x = look::narrow(io.value(1).expect("an input bound"), 0);
         let x = x.downcast_ref::<Looks<()>>().expect("narrowed");
         let y = words_a(io, 2);
         let at = |[c, r]: [u32; 2]| r * extent[0] + c;
-        let v: Vec<u32> = pixels(extent[0], rows).map(|p| x.look(at(p), extent).v + y[at(p) as usize]).collect();
+        let v: Vec<u32> = io.places().map(|p| x.look(at(p), extent).v + y[at(p) as usize]).collect();
         io.put(0, v);
     }
 
@@ -980,9 +971,9 @@ pub mod parts {
     }
 
     fn sample_run<T: Opt>(io: &mut Io, f: fn(One<T>) -> u32) {
-        let (extent, rows) = (io.extent, io.rows);
+        let extent = io.extent;
         let x = io.input::<Looks<T>>(1).clone();
-        let v: Vec<u32> = pixels(extent[0], rows).map(|[c, r]| f(x.look(r * extent[0] + c, extent))).collect();
+        let v: Vec<u32> = io.places().map(|[c, r]| f(x.look(r * extent[0] + c, extent))).collect();
         io.put(0, v);
     }
 
@@ -1446,8 +1437,7 @@ pub mod asked {
 
     impl DynNode for Asker {
         fn call(&mut self, _: usize, io: &mut Io) {
-            let (w, rows) = (io.extent[0], io.rows);
-            io.put(0, vec![self.0; ((rows[1] - rows[0]) * w) as usize]);
+            io.put(0, vec![self.0; io.count()]);
         }
     }
 
@@ -1482,15 +1472,12 @@ pub struct Words {
     pub download: fn(&[u32], Option<mr_core::Value>, u32) -> mr_core::Value,
 }
 
-/// The colours `f` gives for each index of `rows` of a grid `extent` wide, as a value of the
-/// port's type.
-fn colours(words: Words, extent: [u32; 2], rows: [u32; 2], mut f: impl FnMut(usize) -> crate::image::Rgb) -> mr_core::Value {
+/// The colours `f` gives for each index of the cells the call `io` sees covers, as a value of
+/// the port's type.
+fn colours(words: Words, io: &Io, f: impl Fn(usize) -> crate::image::Rgb) -> mr_core::Value {
     use mr_core::Element;
-    let first = (rows[0] * extent[0]) as usize;
     let mut out = vec![];
-    for i in first..(rows[1] * extent[0]) as usize {
-        f(i).write(&mut out);
-    }
+    io.indices().for_each(|i| f(i as usize).write(&mut out));
     (words.download)(&out, None, 0)
 }
 
@@ -1510,7 +1497,7 @@ pub fn bright(_: &Bright, _: [u32; 2], _: [u32; 2]) -> crate::image::Rgb {
 
 impl DynNode for Bright {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let v = colours(self.0, io.extent, io.rows, |_| crate::image::Rgb(BRIGHT));
+        let v = colours(self.0, io, |_| crate::image::Rgb(BRIGHT));
         io.put_value(0, v);
     }
 }
@@ -1529,7 +1516,7 @@ impl DynNode for Half {
     fn call(&mut self, _: usize, io: &mut Io) {
         use mr_core::Element;
         let c = (self.0.upload)(io.value(1).expect("its colour"));
-        let v = colours(self.0, io.extent, io.rows, |i| {
+        let v = colours(self.0, io, |i| {
             crate::image::Rgb(crate::image::Rgb::read(&c[i * 3..]).map(|x| x * 0.5))
         });
         io.put_value(0, v);
@@ -1716,7 +1703,7 @@ pub fn sum_of(v: u32) -> (u32, Count, Weight) {
     (v % 8, Count(v), Weight(v as f32 / 4.0))
 }
 
-/// Over a grid, `v` read at its own index: each v of the rows it covers into `count` and
+/// Over a grid, `v` read at its own index: each v of the cells it covers into `count` and
 /// `weight` at [`sum_of`], summed as their types state.
 pub struct Sum;
 
@@ -1731,11 +1718,11 @@ pub fn sum(_: &Sum, _: [u32; 2], _: [u32; 2], v: &u32, count: &mut Vec<(u32, f32
 
 impl DynNode for Sum {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let (v, [w, _], rows): (&Vec<u32>, _, _) = (io.input(0), io.extent, io.rows);
+        let v: &Vec<u32> = io.input(0);
         let count = count(io.extent);
         let (mut counts, mut weights) = (vec![Count(0); count], vec![Weight(0.0); count]);
-        for &v in &v[(rows[0] * w) as usize..(rows[1] * w) as usize] {
-            let (i, c, w) = sum_of(v);
+        for i in io.indices() {
+            let (i, c, w) = sum_of(v[i as usize]);
             counts[i as usize].0 += c.0;
             weights[i as usize].0 += w.0;
         }
@@ -1846,8 +1833,7 @@ pub mod changing {
                 self.version += 1;
                 return;
             }
-            let rows = io.rows[0] * io.extent[0]..io.rows[1] * io.extent[0];
-            io.put(0, rows.map(|i| level(self.kept[i as usize], self.off)).collect::<Vec<_>>());
+            io.put(0, io.indices().map(|i| level(self.kept[i as usize], self.off)).collect::<Vec<_>>());
         }
         fn words_version(&self) -> u64 {
             self.version

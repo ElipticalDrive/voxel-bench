@@ -122,13 +122,8 @@ impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let colours: &field::Value<Rgb> = io.input(0);
         let [w, h] = io.extent;
-        let mut values = vec![];
-        for y in io.rows[0]..io.rows[1] {
-            for x in 0..w {
-                values.push(self.pixel(&colours.values, [w as i64, h as i64], x as i64, y as i64));
-            }
-        }
-        io.put::<field::Value<Rgb>>(0, Arc::new(Field { values }));
+        let out = Field::from_fn(io, |[x, y]| self.pixel(&colours.values, [w as i64, h as i64], x as i64, y as i64));
+        io.put::<field::Value<Rgb>>(0, Arc::new(out));
     }
 }
 

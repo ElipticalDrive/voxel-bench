@@ -33,30 +33,27 @@ impl DynNode for Node {
         let hits: laid::Value = io.input::<laid::Value>(1).clone();
         let [w, h] = io.extent;
         let o = &self.knobs;
-        let mut values = vec![];
         let all: Vec<_> = hits.iter().map(|h| h.kept_in(Plain::NONE)).collect();
-        for y in io.rows[0]..io.rows[1] {
-            for x in 0..w {
-                let i = (y * w + x) as usize;
-                let centre = hits.get(i);
-                let c = field::any(&colours.values, i);
-                let n = if centre.material == 0 {
-                    0
-                } else {
-                    let (near, far) = (centre.t - o.bias, centre.t - o.range);
-                    let size = [i64::from(w), i64::from(h)];
-                    let window = field::window::square(&all, size, x.into(), y.into(), o.reach.into());
-                    window.iter().filter(|q| q.material != 0 && q.t < near && q.t >= far).count()
-                };
-                let (keep, dark) = o.weights(n as u32);
-                let rounded = |v: f32| {
-                    let weights = [(v.abs(), keep), (0.0, dark)];
-                    field::mean::rounded(&weights[..1 + usize::from(dark > 0)]).copysign(v)
-                };
-                values.push(Rgb(c.map(rounded)));
-            }
-        }
-        io.put::<field::Value<Rgb>>(0, Arc::new(Field { values }));
+        let out = Field::from_fn(io, |[x, y]| {
+            let i = (y * w + x) as usize;
+            let centre = hits.get(i);
+            let c = field::any(&colours.values, i);
+            let n = if centre.material == 0 {
+                0
+            } else {
+                let (near, far) = (centre.t - o.bias, centre.t - o.range);
+                let size = [i64::from(w), i64::from(h)];
+                let window = field::window::square(&all, size, x.into(), y.into(), o.reach.into());
+                window.iter().filter(|q| q.material != 0 && q.t < near && q.t >= far).count()
+            };
+            let (keep, dark) = o.weights(n as u32);
+            let rounded = |v: f32| {
+                let weights = [(v.abs(), keep), (0.0, dark)];
+                field::mean::rounded(&weights[..1 + usize::from(dark > 0)]).copysign(v)
+            };
+            Rgb(c.map(rounded))
+        });
+        io.put::<field::Value<Rgb>>(0, Arc::new(out));
     }
 }
 

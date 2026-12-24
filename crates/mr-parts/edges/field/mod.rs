@@ -19,7 +19,7 @@ pub mod window;
 use std::sync::Arc;
 
 use crate::image::{Image, Rgb};
-use mr_core::{Across, Category, Element, Family, Parts, Port, Split, Stored};
+use mr_core::{Across, Category, Element, Family, Io, Parts, Port, Split, Stored};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Field<T> {
@@ -28,22 +28,18 @@ pub struct Field<T> {
 }
 
 impl<T> Field<T> {
-    /// What a function over a grid of `extent` (width, height) writes over `rows` (first, one
-    /// past the last; see `Io::rows`): `f` called for every index of those rows. Its values
-    /// are those rows' only; the system joins the shares of a split node into the whole grid.
-    pub(crate) fn from_fn(extent: [u32; 2], rows: [u32; 2], mut f: impl FnMut([u32; 2]) -> T) -> Field<T> {
-        let mut values = Vec::with_capacity(extent[0] as usize * (rows[1] - rows[0]) as usize);
-        for y in rows[0]..rows[1] {
-            for x in 0..extent[0] {
-                values.push(f([x, y]));
-            }
-        }
+    /// What a function over a grid writes in the call `io` sees: `f` called for each index of
+    /// the cells it covers ([`mr_core::Io::places`]). Its values are those cells' only; the
+    /// system joins the shares of a split node into the whole grid.
+    pub(crate) fn from_fn(io: &Io, mut f: impl FnMut([u32; 2]) -> T) -> Field<T> {
+        let mut values = Vec::with_capacity(io.count());
+        io.places().for_each(|px| values.push(f(px)));
         Field { values }
     }
-    /// The values of `rows` of a whole grid's field `w` wide.
-    pub fn rows(&self, w: u32, rows: [u32; 2]) -> &[T] {
-        let w = w as usize;
-        &self.values[rows[0] as usize * w..rows[1] as usize * w]
+    /// Two of them at once, `f` giving the values of both.
+    pub(crate) fn two_from_fn<U>(io: &Io, f: impl FnMut([u32; 2]) -> (T, U)) -> (Field<T>, Field<U>) {
+        let (values, others) = io.places().map(f).unzip();
+        (Field { values }, Field { values: others })
     }
 }
 
@@ -299,7 +295,8 @@ pub fn scattered<T: Element>(extent: [u32; 2], mut f: impl FnMut(u32) -> Option<
 /// by `f`.
 #[inline]
 pub fn collect<T>(extent: [u32; 2], rows: [u32; 2], f: impl FnMut([u32; 2]) -> T) -> Value<T> {
-    Arc::new(Field::from_fn(extent, rows, f))
+    let indices = (rows[0]..rows[1]).flat_map(|y| (0..extent[0]).map(move |x| [x, y]));
+    Arc::new(Field { values: indices.map(f).collect() })
 }
 
 /// Every value of the field `v` in the form of `T` ([`mr_core::Element::FORM`]), by `code`, an

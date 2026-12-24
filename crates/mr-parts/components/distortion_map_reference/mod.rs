@@ -46,7 +46,7 @@ impl DynNode for Node {
         let at = |v: i64| table[(v + self.phase).rem_euclid(self.scale) as usize];
         let across: Vec<i64> = (0..h).map(at).collect();
         let down: Vec<i64> = (0..w).map(at).collect();
-        let out = field::Field::from_fn(io.extent, io.rows, |[x, y]| {
+        let out = field::Field::from_fn(io, |[x, y]| {
             let (x, y) = (i64::from(x), i64::from(y));
             let qx = (x + across[y as usize]).clamp(0, w - 1);
             let qy = (y + down[x as usize]).clamp(0, h - 1);

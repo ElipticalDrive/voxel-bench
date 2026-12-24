@@ -120,7 +120,7 @@ impl DynNode for Node {
         let hits: laid::Value = io.input::<laid::Value>(1).clone();
         let size = io.extent;
         let at = |px: [u32; 2]| field::any(&colours.values, (px[1] * size[0] + px[0]) as usize);
-        let out = Field::from_fn(size, io.rows, |px| darken(&self.knobs, at(px), &*hits, px, size));
+        let out = Field::from_fn(io, |px| darken(&self.knobs, at(px), &*hits, px, size));
         io.put::<field::Value<Rgb>>(0, Arc::new(out));
     }
 }

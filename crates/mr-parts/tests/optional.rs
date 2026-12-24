@@ -199,8 +199,7 @@ struct Seeker<const FAST: bool>;
 impl<const FAST: bool> DynNode for Seeker<FAST> {
     fn call(&mut self, _: usize, io: &mut Io) {
         let t: TableValue = io.input::<TableValue>(1).clone();
-        let (extent, rows) = (io.extent, io.rows);
-        io.put(0, planted::grid::collect(extent, rows, |px| seek::<FAST>(&*t, px[0])));
+        io.put(0, io.places().map(|px| seek::<FAST>(&*t, px[0])).collect::<Vec<u32>>());
     }
 }
 
@@ -251,8 +250,7 @@ struct Zeros;
 impl DynNode for Zeros {
     fn call(&mut self, _: usize, io: &mut Io) {
         let t: TableValue = io.input::<TableValue>(1).clone();
-        let (extent, rows) = (io.extent, io.rows);
-        io.put(0, planted::grid::collect(extent, rows, |px| t.zero(px[0], px[0] + 4) as u32));
+        io.put(0, io.places().map(|px| t.zero(px[0], px[0] + 4) as u32).collect::<Vec<u32>>());
     }
 }
 

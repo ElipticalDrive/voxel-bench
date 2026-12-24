@@ -43,9 +43,12 @@ impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let colours: &field::Value<Rgb> = io.input(0);
         let last: &field::Value<Rgb> = io.input(1);
-        let (w, rows) = (io.extent[0], io.rows);
-        let pairs = colours.rows(w, rows).iter().zip(last.rows(w, rows));
-        let out = Field { values: pairs.map(|(c, l)| Rgb([0, 1, 2].map(|i| blend(c[i], l[i], self.w)))).collect() };
+        let w = io.extent[0];
+        let out = Field::from_fn(io, |[x, y]| {
+            let at = (y * w + x) as usize;
+            let (c, l) = (&colours.values[at], &last.values[at]);
+            Rgb([0, 1, 2].map(|i| blend(c[i], l[i], self.w)))
+        });
         io.put::<field::Value<Rgb>>(0, Arc::new(out));
     }
 }

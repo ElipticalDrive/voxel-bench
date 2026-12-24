@@ -9,16 +9,11 @@ use mr_core::Io;
 
 /// The run of such a function: output 0 the field of `f` of each pixel, given the colours at
 /// input 0, the frame's size and the pixel's colour of the last frame at input 1, over the
-/// rows the node is given.
+/// cells the node is given.
 pub fn run(io: &mut Io, mut f: impl FnMut([u32; 2], &[Rgb], [u32; 2], &Rgb) -> Rgb) {
     let colours: &Value<Rgb> = io.input(0);
     let last: &Value<Rgb> = io.input(1);
-    let (size, rows) = (io.extent, io.rows);
-    let lasts = last.rows(size[0], rows);
-    let mut at = 0;
-    let out = Field::from_fn(size, rows, |px| {
-        at += 1;
-        f(px, &colours.values, size, &lasts[at - 1])
-    });
+    let size = io.extent;
+    let out = Field::from_fn(io, |px| f(px, &colours.values, size, &last.values[(px[1] * size[0] + px[0]) as usize]));
     io.put::<Value<Rgb>>(0, Arc::new(out));
 }

@@ -44,18 +44,13 @@ impl DynNode for Node {
         let colours: field::Value<Rgb> = io.input::<field::Value<Rgb>>(0).clone();
         let hits: laid::Value = io.input::<laid::Value>(1).clone();
         let [w, h] = io.extent;
-        let mut values = vec![];
-        for y in io.rows[0]..io.rows[1] {
-            for x in 0..w {
-                let hit = hits.get((y * w + x) as usize);
-                let size = [i64::from(w), i64::from(h)];
-                let window = field::window::square(&colours.values, size, x.into(), y.into(), self.reach(&hit));
-                values.push(Rgb([0, 1, 2].map(|k| {
-                    field::mean::rounded(&window.iter().map(|p| (p[k], 1)).collect::<Vec<_>>())
-                })));
-            }
-        }
-        io.put::<field::Value<Rgb>>(0, Arc::new(Field { values }));
+        let out = Field::from_fn(io, |[x, y]| {
+            let hit = hits.get((y * w + x) as usize);
+            let size = [i64::from(w), i64::from(h)];
+            let window = field::window::square(&colours.values, size, x.into(), y.into(), self.reach(&hit));
+            Rgb([0, 1, 2].map(|k| field::mean::rounded(&window.iter().map(|p| (p[k], 1)).collect::<Vec<_>>())))
+        });
+        io.put::<field::Value<Rgb>>(0, Arc::new(out));
     }
 }
 

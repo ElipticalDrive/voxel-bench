@@ -68,23 +68,12 @@ impl HitField {
         let layout = layout(bits);
         HitField { layout, words: vec![0; len * layout.size / 4] }
     }
-    /// What a function over a grid of `extent` writes over `rows`, `f` giving the hit at each
-    /// index of those rows, holding the parts of `held` (those it holds but `held` does not
-    /// dropped).
-    pub fn from_fn<S: Members>(
-        held: Held,
-        extent: [u32; 2],
-        rows: [u32; 2],
-        mut f: impl FnMut([u32; 2]) -> Hit<S>,
-    ) -> HitField {
-        let mut out = HitField::new(held.bits(), extent[0] as usize * (rows[1] - rows[0]) as usize);
-        let mut i = 0;
-        for y in rows[0]..rows[1] {
-            for x in 0..extent[0] {
-                out.set(i, &f([x, y]));
-                i += 1;
-            }
-        }
+    /// What a function over a grid writes in the call `io` sees, `f` giving the hit at each
+    /// index of the cells it covers, holding the parts of `held` (those it holds but `held`
+    /// does not dropped).
+    pub fn from_fn<S: Members>(held: Held, io: &Io, mut f: impl FnMut([u32; 2]) -> Hit<S>) -> HitField {
+        let mut out = HitField::new(held.bits(), io.count());
+        io.places().enumerate().for_each(|(i, px)| out.set(i, &f(px)));
         out
     }
     /// The field of `hits` in order, holding the parts set in `bits`.
@@ -172,11 +161,11 @@ impl HitField {
 }
 
 /// The run of a function giving a hit per index of its grid: output 0 the field, its hits
-/// holding the parts set in `bits`, of `f` at each index of the rows the node is given, called
+/// holding the parts set in `bits`, of `f` at each index of the cells the node is given, called
 /// with the index, the grid's size and what its hits hold.
 pub fn run<S: Members>(io: &mut Io, bits: u32, mut f: impl FnMut([u32; 2], [u32; 2], Held) -> Hit<S>) {
     let (screen, held) = (io.extent, Held::new(bits));
-    let out = HitField::from_fn(held, screen, io.rows, |px| f(px, screen, held));
+    let out = HitField::from_fn(held, io, |px| f(px, screen, held));
     io.put::<Value>(0, Arc::new(out));
 }
 

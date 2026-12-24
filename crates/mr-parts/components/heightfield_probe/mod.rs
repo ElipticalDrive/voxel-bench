@@ -62,7 +62,7 @@ impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let h: &heightfield::Value = io.input(0);
         let extent = io.extent;
-        let out = Field::from_fn(io.extent, io.rows, |px| samples(self, px, extent, &**h));
+        let out = Field::from_fn(io, |px| samples(self, px, extent, &**h));
         io.put::<field::Value<Sample>>(0, Arc::new(out));
     }
 }

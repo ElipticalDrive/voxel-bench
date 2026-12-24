@@ -37,20 +37,17 @@ impl DynNode for Node {
                 }
             }
         }
-        // The second, along columns, over the rows asked.
-        let mut values = vec![];
-        for y in io.rows[0]..io.rows[1] {
-            for x in 0..w {
-                let mut sum = [0.0_f64; 3];
-                for (j, k) in KERNEL.iter().enumerate() {
-                    let r = rows[(near(y as i64 + j as i64 - 2, h) * w + x) as usize];
-                    sum = [0, 1, 2].map(|c| sum[c] + k * r[c] / 16.0);
-                }
-                let c = at(x, y);
-                values.push(Rgb([0, 1, 2].map(|k| (c[k] as f64 + sum[k]) as f32)));
+        // The second, along columns, over the cells asked.
+        let out = Field::from_fn(io, |[x, y]| {
+            let mut sum = [0.0_f64; 3];
+            for (j, k) in KERNEL.iter().enumerate() {
+                let r = rows[(near(y as i64 + j as i64 - 2, h) * w + x) as usize];
+                sum = [0, 1, 2].map(|c| sum[c] + k * r[c] / 16.0);
             }
-        }
-        io.put::<field::Value<Rgb>>(0, Arc::new(Field { values }));
+            let c = at(x, y);
+            Rgb([0, 1, 2].map(|k| (c[k] as f64 + sum[k]) as f32))
+        });
+        io.put::<field::Value<Rgb>>(0, Arc::new(out));
     }
 }
 

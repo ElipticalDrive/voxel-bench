@@ -21,7 +21,7 @@ impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let cam: &camera::Value = io.input(0);
         let screen = io.extent;
-        let out = Field::from_fn(io.extent, io.rows, |px| rays(self, px, screen, &**cam));
+        let out = Field::from_fn(io, |px| rays(self, px, screen, &**cam));
         io.put::<field::Value<Sample>>(0, Arc::new(out));
     }
 }

@@ -1006,13 +1006,13 @@ fn counts() -> Component {
     hands(r.inputs, r.outputs[0].clone(), |_| Box::new(Drops(0, |calls| calls > 0)))
 }
 
-/// Hands on the rows of the picture it is called for, the first element of each call another.
+/// Hands on the cells of the picture it is called for, the first element of each call another.
 struct Marks(Stored);
 
 impl DynNode for Marks {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let own = |row: u32| (row * io.extent[0]) as usize * self.0.words;
-        let mut words = (self.0.upload)(io.value(0).expect("connected"))[own(io.rows[0])..own(io.rows[1])].to_vec();
+        let (all, n) = ((self.0.upload)(io.value(0).expect("connected")), self.0.words);
+        let mut words: Vec<u32> = io.indices().flat_map(|i| &all[i as usize * n..][..n]).copied().collect();
         words.iter_mut().take(1).for_each(|w| *w = 7f32.to_bits());
         io.put_value(0, (self.0.download)(&words, None, self.0.held));
     }
@@ -1045,7 +1045,7 @@ fn marks() -> Component {
 
 /// Each [`Change`] is one a fault shows under: a node keeping state it does not declare differs
 /// with every call made, one whose code for the host gives another value differs brought there
-/// from a device, one whose value depends on the rows it is called for differs split; and none
+/// from a device, one whose value depends on the cells it is called for differs split; and none
 /// under a change it is no fault of.
 #[test]
 fn a_fault_planted_for_each_change_is_caught() {

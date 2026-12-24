@@ -24,11 +24,11 @@ pub fn function(name: &'static str, shape: &'static mr_core::Shape, apis: Vec<&'
 }
 
 /// The run of such a function: output 0 the field of `f` of each pixel, the colours at input 0
-/// and the frame's size, over the rows the node is given.
+/// and the frame's size, over the cells the node is given.
 pub fn run(io: &mut Io, mut f: impl FnMut([u32; 2], &[Rgb], [u32; 2]) -> Rgb) {
     let colours: &Value<Rgb> = io.input(0);
     let size = io.extent;
-    let out = Field::from_fn(size, io.rows, |px| f(px, &colours.values, size));
+    let out = Field::from_fn(io, |px| f(px, &colours.values, size));
     io.put::<Value<Rgb>>(0, Arc::new(out));
 }
 

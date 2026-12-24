@@ -332,9 +332,8 @@ struct Any(bool);
 
 impl DynNode for Any {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let (extent, rows) = (io.extent, io.rows);
         let x = elements(io, 1, self.0);
-        let v: Vec<u32> = (rows[0] * extent[0]..rows[1] * extent[0]).map(|i| x.get(i as usize).map_or(0, |x| x.v)).collect();
+        let v: Vec<u32> = io.indices().map(|i| x.get(i as usize).map_or(0, |x| x.v)).collect();
         io.put(0, v);
     }
 }

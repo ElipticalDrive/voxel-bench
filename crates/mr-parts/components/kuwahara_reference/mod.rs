@@ -66,7 +66,7 @@ impl DynNode for Node {
         let l2 = table(&levels.iter().map(|v| v * v).collect::<Vec<_>>(), pw, ph);
         let ch = [0, 1, 2].map(|k| table(&padded.iter().map(|c| f64::from(c[k])).collect::<Vec<_>>(), pw, ph));
         let n = (side * side) as i64;
-        let out = field::Field::from_fn(io.extent, io.rows, |[x, y]| {
+        let out = field::Field::from_fn(io, |[x, y]| {
             let (x, y) = (x as usize, y as usize);
             let corners = [[x, y], [x + r, y], [x, y + r], [x + r, y + r]];
             let spread = |c: [usize; 2]| {

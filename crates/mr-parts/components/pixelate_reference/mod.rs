@@ -38,7 +38,7 @@ impl DynNode for Node {
         let colours: &field::Value<Rgb> = io.input(0);
         let [w, h] = io.extent;
         let whole = blocks(&colours.values, [w as usize, h as usize], self.n);
-        let out = field::Field::from_fn(io.extent, io.rows, |[x, y]| whole[(y * w + x) as usize]);
+        let out = field::Field::from_fn(io, |[x, y]| whole[(y * w + x) as usize]);
         io.put::<field::Value<Rgb>>(0, Arc::new(out));
     }
 }
