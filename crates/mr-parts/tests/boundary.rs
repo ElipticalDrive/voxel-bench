@@ -476,7 +476,7 @@ fn the_same_graph_runs_headless_to_a_file_and_to_a_window() {
 
     // By the binary, the renderer as it is.
     let Some(bin) = mr_testing::binary() else {
-        panic!("the binary multirenderer could not be built");
+        panic!("the binary multirenderer is not beside the test (`cargo test --workspace` builds it)");
     };
     let out = |connection: &str, display: bool| {
         let mut c = Command::new(&bin);

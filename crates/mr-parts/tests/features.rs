@@ -130,21 +130,40 @@ fn the_spine_lit_and_unlit_each_equal_their_reference_on_cpu_and_gpu() {
     assert!(!gpu_unlit_src.is_empty() && gpu_unlit_src.iter().all(|s| !s.contains("ights")), "{gpu_unlit_src:?}");
 }
 
-/// `multirenderer show` lists each output's supported and left-out features.
+/// `multirenderer show` lists each output's supported and left-out features. The binary is the
+/// test build's, its library holding the planted features too: each is looked for by name.
 #[test]
 fn show_lists_each_outputs_features() {
-    let bin = mr_testing::binary().expect("the binary `multirenderer` built");
+    let bin = mr_testing::binary().expect("the binary `multirenderer` beside the test");
     let show = |field: Option<&str>| {
         let out = Command::new(&bin).args(["show", "spine"]).args(field).arg(format!("--world={}", mr_testing::tests_world())).env_remove("LD_LIBRARY_PATH").output().unwrap();
         let said = String::from_utf8_lossy(&out.stdout).into_owned();
         assert!(out.status.success(), "{said}{}", String::from_utf8_lossy(&out.stderr));
         said
     };
-    let said = show(None);
-    assert!(said.contains("// output node image features: supported footprint, lighting; left out footprint; does not apply none; not supported extent, media, mip_levels, textures, transparency\n"), "{said}");
+    // The features of the line of output `image` after each heading, by name.
+    let listed = |said: &str| -> Vec<(String, Vec<String>)> {
+        let line = said.lines().find_map(|l| l.strip_prefix("// output node image features: ")).unwrap_or_else(|| panic!("{said}"));
+        line.split("; ").map(|part| {
+            let at = ["supported ", "left out ", "does not apply ", "not supported "].iter().find(|h| part.starts_with(*h)).unwrap_or_else(|| panic!("{part}"));
+            let names = part[at.len()..].split(", ").filter(|n| *n != "none").map(str::to_owned).collect();
+            (at.trim_end().to_owned(), names)
+        }).collect()
+    };
+    let check = |said: &str, left_out: &[&str]| {
+        let lists = listed(said);
+        let of = |h: &str| lists.iter().find(|(k, _)| k == h).map(|(_, n)| n.clone()).unwrap_or_else(|| panic!("no `{h}`: {said}"));
+        assert_eq!(of("supported"), ["footprint", "lighting"], "{said}");
+        assert_eq!(of("left out"), left_out, "{said}");
+        assert_eq!(of("does not apply"), Vec::<String>::new(), "{said}");
+        let unsupported = of("not supported");
+        for name in ["extent", "media", "mip_levels", "textures", "transparency"] {
+            assert!(unsupported.iter().any(|n| n == name), "`{name}` not among the unsupported: {said}");
+        }
+    };
+    check(&show(None), &["footprint"]);
     // The view not requesting lighting: left out.
-    let said = show(Some("view.lighting=0"));
-    assert!(said.contains("// output node image features: supported footprint, lighting; left out footprint, lighting; does not apply none; not supported extent, media, mip_levels, textures, transparency\n"), "{said}");
+    check(&show(Some("view.lighting=0")), &["footprint", "lighting"]);
 }
 
 /// An output beside the picture supporting no feature the picture leaves out: support holds per

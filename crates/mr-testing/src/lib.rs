@@ -1017,18 +1017,12 @@ pub fn together(g: &mut Graph, lib: &mut Library) {
     g.outputs = vec![("o".into(), End { node: "together".into(), port: INPUT_PORT.into() })];
 }
 
-/// The binary `multirenderer`, built in a target directory of its own (built in the test's,
-/// its libraries would replace those the test runs with, built with other features); `None`:
-/// it could not be.
+/// The binary `multirenderer` the test build made (`cargo test --workspace` builds it with the
+/// libraries the tests run, and puts it, with them, in the profile's directory, which holds this
+/// test binary's build directory): the first directory above this test binary holding it;
+/// `None`: none does (a test build without the workspace's binary).
 pub fn binary() -> Option<std::path::PathBuf> {
-    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let target = std::path::Path::new(root).join("target/boundary/build");
-    let built = std::process::Command::new(std::env::var("CARGO").unwrap_or("cargo".into()))
-        .args(["build", "-q", "--bin", "multirenderer", "--profile", "verify", "--target-dir"])
-        .arg(&target)
-        .current_dir(root)
-        .status()
-        .ok()?;
-    let bin = target.join(format!("verify/multirenderer{}", std::env::consts::EXE_SUFFIX));
-    (built.success() && bin.exists()).then_some(bin)
+    let exe = std::env::current_exe().ok()?;
+    let name = format!("multirenderer{}", std::env::consts::EXE_SUFFIX);
+    exe.ancestors().skip(1).map(|d| d.join(&name)).find(|b| b.is_file())
 }
