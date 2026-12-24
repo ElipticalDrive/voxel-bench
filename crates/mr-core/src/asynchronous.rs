@@ -77,7 +77,10 @@
 //! not held back, a value of changes joins the newest waiting ([`queue::Queue::put`]), none lost or
 //! counted as replaced. That join is the only one. A value waiting stays on its
 //! line, as the producer's state does, across a recompile or a feature switch keeping the
-//! producer ([`Split::install`]). While it works a part may ask whether a newer value waits
+//! producer and the part reading it ([`Split::install`]): a producer is kept where its part holds
+//! the same nodes. One whose nodes are others then starts fresh: its state, what it
+//! finished and what waited for it are gone; the parts beside it go on with it. The caller's part
+//! is kept whatever its nodes. While it works a part may ask whether a newer value waits
 //! for it ([`crate::Io::newer_waits`]); one that never asks pays nothing.
 //!
 //! A type with neither an empty value nor a stored form, or open functions whose type states

@@ -9,7 +9,9 @@
 //! stays within the cap; a member the graph cannot be switched to, a feature the type does not
 //! state and a value other than 0 or 1 are refused by name; no set prepares nothing. A switch
 //! takes over a running asynchronous producer with its state, as a program compiled anew does,
-//! and the values of a type of changes waiting for the part switched: every one arrives after it; what the
+//! and the values of a type of changes waiting for the caller's part, switched: every one arrives
+//! after it; a producer whose own nodes the switch changes starts fresh, what waited for it and
+//! what it finished lost, and the parts beside it go on with it; what the
 //! caller counts (a gate's bytes, calls through open values) goes on being counted.
 use mr_core::{
     Access, Builds, Category, Component, Domain, DynNode, Feature, FnDecl, Graph, Io, Kind, Library,
@@ -335,6 +337,7 @@ fn planted_library() -> Library {
         ("steps_later", mr_core::component_maker(steps_later)),
         ("striding", mr_core::component_maker(striding)),
         ("relays", mr_core::component_maker(|| relaying(true, false))),
+        ("relays_on", mr_core::component_maker(|| Component { outputs: vec![steps("out").carries("x")], ..relaying(true, false) })),
         ("relays_more", mr_core::component_maker(|| relaying(true, true))),
         ("relays_shown", mr_core::component_maker(|| relaying(false, true))),
         ("sums", mr_core::component_maker(summing)),
@@ -565,6 +568,25 @@ impl Giving {
         }
     }
 
+    /// Runs ahead, then gives no more and runs until as many steps as given from now on arrived
+    /// past the `before` there were.
+    fn arrive_since(&mut self, outputs: &[&str], before: u32) {
+        let from = self.given;
+        self.ahead(outputs);
+        STRIDES.set(0);
+        let (least, start) = (before + self.given - from, Instant::now());
+        loop {
+            let got = self.run(outputs)[0];
+            assert!(got <= self.given, "{got} steps arrived of {}", self.given);
+            if got >= least {
+                break;
+            }
+            assert!(start.elapsed() < Duration::from_secs(20), "{got} steps arrived, not {least}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        STRIDES.set(1);
+    }
+
     fn switch(&mut self, feature: &str, on: bool) {
         self.p.set_knob("v", feature, f64::from(u8::from(on))).unwrap();
         self.p.finish_preparing().unwrap();
@@ -726,6 +748,21 @@ fn growing(extra: &str) -> Graph {
     })
 }
 
+/// `graph` with a producer `q` between the steps `d` and the producer `p`, and another, `r`,
+/// between `p` and `sums`.
+fn chained(graph: &mut Graph) {
+    for (id, component) in [("q", "relays"), ("r", "relays_on")] {
+        graph.nodes.push(mr_testing::node_of(id, component));
+    }
+    for (from, to, by) in [("d.out", "p.x", "q"), ("p.out", "sums.p", "r")] {
+        let e = mr_testing::edge_mut(graph, from, to);
+        let mut first = e.clone();
+        e.from = mr_testing::end(&format!("{by}.out"));
+        first.to = mr_testing::end(&format!("{by}.x"));
+        graph.edges.push(first);
+    }
+}
+
 /// A producer started in place of one with other nodes of its own gives the caller's part what
 /// it finishes: each step given from the switch on arrives once, whatever its nodes are named.
 #[test]
@@ -736,6 +773,120 @@ fn a_switch_changes_the_nodes_of_a_producer() {
         for on in [true, false, true] {
             g.switch("shine", on);
             g.all_arrive(&BOTH, true, None);
+        }
+    }
+}
+
+/// A producer with other nodes of its own after a switch starts fresh, whatever its nodes are
+/// named: the steps waiting for it and those it finished are lost, and exactly those given since
+/// arrive.
+#[test]
+fn a_section_with_other_nodes_starts_fresh() {
+    for extra in ["a", "z"] {
+        let mut g = Giving::new(&growing(extra));
+        for on in [true, false, true] {
+            g.ahead(&BOTH);
+            let before = g.run(&BOTH)[0];
+            assert!(before < g.given, "{extra}: none of the {before} steps waited");
+            g.switch("shine", on);
+            g.given = before;
+            g.all_arrive(&BOTH, true, None);
+        }
+    }
+}
+
+/// The parts beside one that starts fresh go on with it: `q`, which it reads, gives it what it
+/// finishes from then on, and `r`, which reads it, takes what it does.
+#[test]
+fn the_parts_beside_a_section_with_other_nodes_go_on_with_it() {
+    for extra in ["a", "z"] {
+        let mut graph = growing(extra);
+        chained(&mut graph);
+        let mut g = Giving::new(&graph);
+        for on in [true, false, true] {
+            g.ahead(&BOTH);
+            let before = g.run(&BOTH)[0];
+            g.switch("shine", on);
+            g.arrive_since(&BOTH, before);
+        }
+    }
+}
+
+/// So they do where the outputs asked for change its nodes: `extra`, after `p` in its part, is
+/// read by the output `more` alone.
+#[test]
+fn the_parts_beside_a_section_narrowed_go_on_with_it() {
+    const ALL: [&str; 3] = ["out", "steps", "more"];
+    for extra in ["a", "z"] {
+        let mut graph = built(|s| {
+            let (c, d) = (s.node("striding").named("c"), s.node("striding").named("d"));
+            let (p, e) = (s.node("relays").named("p"), s.node("passes").named(extra));
+            p.read("x", d.out("out")).asynchronous();
+            e.read("x", p.out("out"));
+            let one = s.node("one").named("one");
+            let sums = |id: &str, from: &mr_core::structure::Node| {
+                let sums = s.node("sums").named(id);
+                sums.read("c", c.out("out"));
+                sums.read("d", d.out("out"));
+                sums.read("p", from.out("out")).asynchronous();
+                sums.read("z", one.out("out"));
+                sums
+            };
+            s.output(sums("sums", &p).out("out")).named("out");
+            s.output(d.out("out")).named("steps");
+            s.output(sums("more", &e).out("out")).named("more");
+        });
+        chained(&mut graph);
+        let mut g = Giving::new(&graph);
+        g.ahead(&ALL);
+        for (asked, outputs) in [(Some(&BOTH[..]), &BOTH[..]), (None, &ALL[..]), (Some(&BOTH[..]), &BOTH[..])] {
+            let (switches, start) = (g.p.asking().switches, Instant::now());
+            g.p.want_outputs(asked).unwrap();
+            let mut before = g.run(outputs)[0];
+            while g.p.asking().switches == switches {
+                assert!(start.elapsed() < Duration::from_secs(20), "{extra}: never compiled for {outputs:?}");
+                std::thread::sleep(Duration::from_millis(1));
+                before = g.run(outputs)[0];
+            }
+            g.arrive_since(outputs, before);
+        }
+    }
+}
+
+/// An input node read asynchronously gives a section started fresh what is set from then on.
+#[test]
+fn an_input_gives_a_section_started_fresh_what_is_set_since() {
+    for extra in ["a", "z"] {
+        let mut graph = growing(extra);
+        graph.inputs.push(mr_testing::input_node("k", "Steps", &[]));
+        mr_testing::edge_mut(&mut graph, "d.out", "p.x").from = mr_testing::end("k");
+        let mut g = Giving::new(&graph);
+        let element = mr_core::InputElement::of("Steps", &[]);
+        let mut expected = 0;
+        for on in [true, false, true] {
+            let mut set = |g: &mut Giving| (0..5).map(|_| {
+                g.p.set_input("k", &element, vec![1]).unwrap();
+                expected += 1;
+                g.p.next_values().unwrap()[0].words[0]
+            }).last().unwrap();
+            let before = set(&mut g);
+            assert!(before < expected, "{extra}: none of the {before} steps waited");
+            g.switch("shine", on);
+            expected = before;
+            let mut set = |g: &mut Giving| (0..5).for_each(|_| {
+                g.p.set_input("k", &element, vec![1]).unwrap();
+                expected += 1;
+                g.p.next_values().unwrap();
+            });
+            set(&mut g);
+            let (start, mut more) = (Instant::now(), 3);
+            while more > 0 {
+                let got = g.p.next_values().unwrap()[0].words[0];
+                assert!(got <= expected, "{extra}: {got} steps arrived of {expected}");
+                assert!(start.elapsed() < Duration::from_secs(20), "{extra}: {got} steps arrived, not all of {expected}");
+                more -= i32::from(got == expected);
+                std::thread::sleep(Duration::from_millis(10));
+            }
         }
     }
 }

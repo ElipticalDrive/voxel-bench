@@ -2,7 +2,7 @@
 //! part reading it, and how values join and are taken.
 use std::{
     any::TypeId,
-    collections::{HashMap, VecDeque},
+    collections::{BTreeSet, HashMap, VecDeque},
     sync::Arc,
 };
 
@@ -35,10 +35,11 @@ pub(crate) fn waiting(e: &EdgeSpec) -> Result<Option<u64>, String> {
 /// A part of a split graph: the caller's, or the producer of that index.
 pub(crate) type PartId = Option<usize>;
 
-/// A part reading a source, as its queue is kept under: the caller's, or the producer whose own
-/// nodes' least id this is, the same in every program compiled anew that has the producer, where
-/// its index is another once one before it comes or goes.
-pub(super) type Reader = Option<Arc<str>>;
+/// A part reading a source, as its queue is kept under: the caller's, or the producer of these
+/// nodes, the same in every program compiled anew that has a producer of just them (its index
+/// there may be another). One of other nodes is another reader: what waited for the one before
+/// is not its.
+pub(super) type Reader = Option<Arc<BTreeSet<String>>>;
 
 /// What a producer and the parts reading it share.
 #[derive(Default)]

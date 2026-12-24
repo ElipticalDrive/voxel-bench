@@ -1,6 +1,6 @@
 //! A producer: its part's program made, changed, compiled anew and stopped.
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     panic::{AssertUnwindSafe, catch_unwind},
     sync::Arc,
 };
@@ -9,11 +9,11 @@ use crate::{
     Library, Port,
     compile::{Checked, EdgeShown, Engine, Invalid, Mapping, Program, panic_text},
     gate::Gate,
-    graph::Graph,
+    graph::{EdgeSpec, End, Graph},
     input::{InputElement, InputSet},
     scheduler::{Scheduler, Work},
 };
-use super::{parts::{Part, invalid}, run::{Given, Gives, PartProgram, Shared, Stopped, drop_contained}};
+use super::{parts::{Part, invalid}, run::{Arrival, Given, Gives, PartProgram, Shared, Stopped, drop_contained}};
 
 /// The producers of a program ([`Program::asked_in_runs`]).
 pub struct AskedInRuns(Vec<Arc<Shared>>);
@@ -54,7 +54,8 @@ impl Drop for Paused {
 
 /// A part of the graph run by the scheduler, producing values for asynchronous edges.
 pub(crate) struct Producer {
-    pub(super) nodes: HashSet<String>,
+    /// The nodes of its part ([`Part::nodes`]).
+    pub(super) nodes: Arc<BTreeSet<String>>,
     /// The nodes of other programs its open functions arriving are made over.
     pub(super) called: HashSet<String>,
     pub(super) shared: Arc<Shared>,
@@ -75,33 +76,59 @@ pub(crate) struct Producer {
     pub(super) sources: Vec<Given>,
     /// Its nodes read asynchronously within it, in lockstep.
     pub(super) inside: Vec<String>,
-    /// The observations of its part's edges and what the graph's ports hold, as its program
-    /// was compiled.
-    pub(super) compiled: Compiled,
+    /// What its program was compiled for.
+    compiled: Compiled,
     /// The engines its program runs on (opened where its part was checked).
     pub(super) engines: Vec<Engine>,
 }
 
-/// The nodes of `part` its producer runs: not the arriving ones standing for the producers it
-/// reads.
-pub(super) fn own_nodes(part: &Part) -> HashSet<String> {
-    part.graph.nodes.iter().map(|n| n.id.clone()).filter(|id| !part.arrivals.iter().any(|a| a.node == *id)).collect()
+/// What the program of a part of given nodes is compiled for, compiled anew where any of it
+/// differs: its graph's edges and what they observe, its outputs, what ports hold
+/// ([`crate::parts`]), and per arriving node the line it takes from (another once the producer
+/// there started fresh).
+struct Compiled {
+    edges: Vec<EdgeSpec>,
+    outputs: Vec<(String, End)>,
+    held: Vec<(String, crate::parts::Held)>,
+    arriving: Vec<(String, Arc<Shared>)>,
 }
 
-/// What a part's program is compiled anew for: what its graph observes, edge by edge, and what
-/// ports hold ([`crate::parts`]).
-type Compiled = (Vec<Option<String>>, Vec<(String, crate::parts::Held)>);
-
-fn compiled(graph: &Graph) -> Compiled {
-    (graph.edges.iter().map(|e| e.observe.clone()).collect(), graph.held.clone())
+impl Compiled {
+    fn of(graph: &Graph, arrivals: &[Arrival]) -> Compiled {
+        Compiled {
+            edges: graph.edges.clone(),
+            outputs: graph.outputs.clone(),
+            held: graph.held.clone(),
+            arriving: arrivals.iter().map(|a| (a.node.clone(), a.shared.clone())).collect(),
+        }
+    }
 }
 
-/// A producer's program compiled anew ([`Producer::remake`]), ready to take over what runs.
-pub(super) struct Anew {
-    made: (Program, Mapping),
-    /// Its edges, its sources and what it was compiled for.
+impl PartialEq for Compiled {
+    fn eq(&self, other: &Compiled) -> bool {
+        self.edges == other.edges
+            && self.outputs == other.outputs
+            && self.held == other.held
+            && self.arriving.len() == other.arriving.len()
+            && self.arriving.iter().zip(&other.arriving).all(|((a, s), (b, t))| a == b && Arc::ptr_eq(s, t))
+    }
+}
+
+/// A producer's part in a program compiled anew ([`Producer::remake`]), ready to take over from
+/// what runs.
+pub(super) struct Remade {
+    /// Its edges, each with its index in the graph split, and its sources, read by the parts
+    /// that read them now.
     edges: Vec<(usize, EdgeShown)>,
     sources: Vec<Given>,
+    /// Its program, where the one that runs is not what the part makes.
+    pub(super) anew: Option<Anew>,
+}
+
+/// A producer's program compiled anew.
+pub(super) struct Anew {
+    made: (Program, Mapping),
+    /// What it was compiled for.
     seen: Compiled,
     /// The sources whose values hold other parts than before.
     changed: HashSet<String>,
@@ -111,7 +138,7 @@ pub(super) struct Anew {
 /// caller's part as their producer, for a program compiled anew from the same graph (other
 /// observations) to go on with them, and the scheduler of them all.
 pub(crate) struct Lines {
-    pub(super) parts: Vec<(HashSet<String>, Arc<Shared>)>,
+    pub(super) parts: Vec<(Arc<BTreeSet<String>>, Arc<Shared>)>,
     pub(super) callers: Option<Arc<Shared>>,
     pub(super) scheduler: Arc<Scheduler>,
 }
@@ -283,17 +310,18 @@ impl Producer {
         self.shared.change(|r| change(&mut r.program)).unwrap_or_else(|e| Err(e.said(node)))
     }
 
-    /// Its program compiled anew from `part`, between two of its runs, where `part` observes
-    /// other edges than its program does or its ports hold other parts; ready to take over what
-    /// runs (its nodes' state, slots, what it finished) where told ([`Producer::take_over`]).
-    /// `changed`: the sources whose values hold other parts than before.
-    pub(super) fn remake(&self, part: Part, lib: &Library, gates: &[Gate], inputs: &[crate::input::Input], changed: HashSet<String>) -> Result<Option<Anew>, Vec<Invalid>> {
-        let seen = compiled(&part.graph);
+    /// `part`, of its nodes, and its program compiled anew from it, between two of its runs,
+    /// where the one that runs was compiled for something else ([`Compiled`]); ready to take over
+    /// what runs (its nodes' state, slots, what it finished) where told
+    /// ([`Producer::take_over`]). `changed`: the sources whose values hold other parts than before.
+    pub(super) fn remake(&self, part: Part, lib: &Library, gates: &[Gate], inputs: &[crate::input::Input], changed: HashSet<String>) -> Result<Remade, Vec<Invalid>> {
+        let Part { graph, edges, arrivals, sources, checked, .. } = part;
+        let seen = Compiled::of(&graph, &arrivals);
         // A part made only of input nodes runs nothing.
         if seen == self.compiled || !self.fed.is_empty() {
-            return Ok(None);
+            let edges = edges.into_iter().zip(self.edges.iter().map(|(_, e)| e.clone())).collect();
+            return Ok(Remade { edges, sources, anew: None });
         }
-        let Part { graph, edges, arrivals, sources, checked, .. } = part;
         let make = checked.expect("checked in the gathering").make;
         let made = self.shared.change(|r| {
             contained_compiler(|| r.program.anew(&graph, lib, (&arrivals, gates, inputs), make))
@@ -305,20 +333,30 @@ impl Producer {
             }])
         })?;
         let edges = edges.into_iter().zip(made.0.edges().to_vec()).collect();
-        Ok(Some(Anew { made, edges, sources, seen, changed }))
+        Ok(Remade { edges, sources, anew: Some(Anew { made, seen, changed }) })
     }
 
-    /// Its program compiled anew takes over what runs; what it finished and has not given yet
+    /// From now on it gives what it finishes to the parts reading it in `remade`, its program
+    /// compiled anew, if one was, taking over what runs; what it finished and has not given yet
     /// is given to the sources still there whose values are made of the same. A crash there
     /// (what it ran before dropped) is its failure, as one in a run.
-    pub(super) fn take_over(&mut self, anew: Anew) {
-        let Anew { made, edges, sources, seen, changed } = anew;
-        let _ = self.shared.change(|r| {
-            r.sources = sources.clone();
-            r.finished.iter_mut().for_each(|f| f.retain(|(node, _)| !changed.contains(node)));
-            r.program.become_anew(made);
-        });
-        (self.edges, self.sources, self.compiled) = (edges, sources, seen);
+    pub(super) fn take_over(&mut self, remade: Remade) {
+        let Remade { edges, sources, anew } = remade;
+        let read = |sources: &[Given]| sources.iter().map(|s| (s.node.clone(), s.readers.clone())).collect::<Vec<_>>();
+        if let Some(Anew { made, seen, changed }) = anew {
+            let _ = self.shared.change(|r| {
+                r.sources = sources.clone();
+                r.finished.iter_mut().for_each(|f| f.retain(|(node, _)| !changed.contains(node)));
+                if r.on_arrival {
+                    seen.arriving.iter().for_each(|(_, from)| from.read_by(&self.shared));
+                }
+                r.program.become_anew(made);
+            });
+            self.compiled = seen;
+        } else if self.fed.is_empty() && read(&sources) != read(&self.sources) {
+            let _ = self.shared.change(|r| r.sources = sources.clone());
+        }
+        (self.edges, self.sources) = (edges, sources);
     }
 
     /// Its input nodes as `inputs` now hold; one of them the caller is the producer of, whose
@@ -358,9 +396,7 @@ impl Drop for Producer {
 /// Starts one producer: its program compiled and handed to the scheduler, which runs it once a
 /// part reading it runs.
 pub(super) fn start(part: Part, lib: &Library, gates: &[Gate], inputs: &[crate::input::Input]) -> Result<Producer, Vec<Invalid>> {
-    // Its own nodes, not the arriving ones standing for the producers it reads.
-    let nodes = own_nodes(&part);
-    let Part { graph, edges, arrivals, sources, inside, shared, checked, .. } = part;
+    let Part { graph, edges, arrivals, sources, inside, shared, nodes, checked } = part;
     let Checked { engines, make } = checked.expect("checked in the gathering");
     let called = arrivals.iter().flat_map(|a| a.opened.iter().flatten().flat_map(|c| &c.nodes)).map(|c| c.origin.clone()).collect();
     let arriving: HashSet<String> = arrivals.iter().map(|a| a.node.clone()).collect();
@@ -391,7 +427,7 @@ pub(super) fn start(part: Part, lib: &Library, gates: &[Gate], inputs: &[crate::
         fed,
         sources: sources.clone(),
         inside,
-        compiled: compiled(&graph),
+        compiled: Compiled::of(&graph, &arrivals),
         engines,
         shared,
     };
