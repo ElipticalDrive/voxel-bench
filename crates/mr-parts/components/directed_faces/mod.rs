@@ -9,10 +9,9 @@ use std::sync::Arc;
 use crate::edges::{
     camera_data::{self, View},
     faces::{self, Face},
+    the_world::geometry::SIDES,
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
-
-const SIDES: [[i8; 3]; 6] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 
 /// The plane of `face` along its axis.
 #[inline]

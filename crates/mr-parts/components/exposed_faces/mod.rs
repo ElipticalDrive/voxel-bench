@@ -8,11 +8,9 @@ use std::sync::Arc;
 
 use crate::edges::{
     faces::{self, Face},
-    the_world::geometry,
+    the_world::geometry::{self, SIDES, beside},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Knobs, Mode, Out, Read, Write};
-
-const SIDES: [[i8; 3]; 6] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 
 #[derive(Default)]
 struct Node {
@@ -22,21 +20,17 @@ struct Node {
     /// Rebuilding: the exposed faces by cell and side (an index into [`SIDES`]), with their
     /// materials.
     exposed: BTreeMap<([i32; 3], u8), u16>,
-    /// Patching: each exposed face's place in `faces`, by cell and side.
-    at: HashMap<([i32; 3], u8), usize>,
+    /// Patching: each exposed face's place in `faces`, by cell and normal.
+    at: HashMap<([i32; 3], [i8; 3]), usize>,
     faces: faces::Value,
-}
-
-fn step(cell: [i32; 3], side: usize) -> [i32; 3] {
-    [0, 1, 2].map(|a| cell[a] + SIDES[side][a] as i32)
 }
 
 impl Node {
     /// Makes the faces of `cell` what the cells say.
     fn refresh(&mut self, cell: [i32; 3]) {
-        for side in 0..SIDES.len() {
+        for (side, &normal) in SIDES.iter().enumerate() {
             match self.cells.get(&cell) {
-                Some(&m) if !self.cells.contains_key(&step(cell, side)) => self.exposed.insert((cell, side as u8), m),
+                Some(&m) if !self.cells.contains_key(&beside(cell, normal)) => self.exposed.insert((cell, side as u8), m),
                 _ => self.exposed.remove(&(cell, side as u8)),
             };
         }
@@ -51,12 +45,12 @@ impl Node {
     /// The list made what the cells say around each changed cell, face by face: one added at
     /// the end, one gone filled by the last. Copied only while a reader keeps it.
     fn patch(&mut self, changed: impl Iterator<Item = [i32; 3]>) {
-        let near: BTreeSet<_> = changed.flat_map(|c| std::iter::once(c).chain((0..SIDES.len()).map(move |s| step(c, s)))).collect();
+        let near: BTreeSet<_> = changed.flat_map(|c| std::iter::once(c).chain(SIDES.map(|s| beside(c, s)))).collect();
         let list = Arc::make_mut(&mut self.faces);
         for cell in near {
-            for (side, &normal) in SIDES.iter().enumerate() {
-                let key = (cell, side as u8);
-                let want = self.cells.get(&cell).filter(|_| !self.cells.contains_key(&step(cell, side)));
+            for normal in SIDES {
+                let key = (cell, normal);
+                let want = self.cells.get(&cell).filter(|_| !self.cells.contains_key(&beside(cell, normal)));
                 match (want, self.at.get(&key).copied()) {
                     (Some(&m), Some(i)) if list[i].material != m => list[i].material = m,
                     (Some(&material), None) => {
@@ -67,8 +61,7 @@ impl Node {
                         self.at.remove(&key);
                         list.swap_remove(i);
                         if let Some(moved) = list.get(i) {
-                            let side = SIDES.iter().position(|&n| n == moved.normal).unwrap();
-                            self.at.insert((moved.cell, side as u8), i);
+                            self.at.insert((moved.cell, moved.normal), i);
                         }
                     }
                     _ => {}

@@ -7,17 +7,9 @@ use std::sync::Arc;
 
 use crate::edges::{
     points::{self, Point},
-    the_world::geometry::{self, Change},
+    the_world::geometry::{self, Change, SIDES, beside},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
-
-/// A cell itself, then its six neighbours.
-const NEAR: [[i32; 3]; 7] =
-    [[0, 0, 0], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
-
-fn step(cell: [i32; 3], by: [i32; 3]) -> [i32; 3] {
-    [0, 1, 2].map(|a| cell[a] + by[a])
-}
 
 #[derive(Default)]
 struct Node {
@@ -33,7 +25,7 @@ impl Node {
     /// its neighbours empty, of the cell's material. The list is copied only while
     /// a reader keeps it.
     fn refresh(&mut self, cell: [i32; 3]) {
-        let open = || NEAR[1..].iter().any(|&s| !self.cells.contains_key(&step(cell, s)));
+        let open = || SIDES.iter().any(|&s| !self.cells.contains_key(&beside(cell, s)));
         let want = self.cells.get(&cell).copied().filter(|_| open());
         let list = Arc::make_mut(&mut self.points);
         match (want, self.at.get(&cell).copied()) {
@@ -57,13 +49,11 @@ impl Node {
         for &Change { cell, material } in changes {
             let was = self.cells.get(&cell).copied().unwrap_or(0);
             geometry::put(&mut self.cells, cell, material);
+            self.refresh(cell);
             // A cell solid before and after hides and shows no neighbour.
-            let near = match (was, material) {
-                _ if was == material => 0,
-                (0, _) | (_, 0) => NEAR.len(),
-                _ => 1,
-            };
-            NEAR[..near].iter().for_each(|&s| self.refresh(step(cell, s)));
+            if (was == 0) != (material == 0) {
+                SIDES.iter().for_each(|&s| self.refresh(beside(cell, s)));
+            }
         }
     }
 }

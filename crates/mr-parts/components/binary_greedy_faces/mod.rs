@@ -10,11 +10,9 @@ use std::sync::Arc;
 
 use crate::edges::{
     quads::{self, Quad},
-    the_world::geometry,
+    the_world::geometry::{self, SIDES, beside},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
-
-const SIDES: [[i8; 3]; 6] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 
 #[derive(Default)]
 struct Node(BTreeMap<[i32; 3], u16>);
@@ -28,8 +26,7 @@ pub(crate) fn merge(cells: &BTreeMap<[i32; 3], u16>) -> Vec<Quad> {
         // Per (plane, material, block of 64 along b): the rows by c, each a word.
         let mut rows: BTreeMap<(i32, u16, i32), BTreeMap<i32, u64>> = BTreeMap::new();
         for (&cell, &material) in cells {
-            let next = [0, 1, 2].map(|k| cell[k] + normal[k] as i32);
-            if !cells.contains_key(&next) {
+            if !cells.contains_key(&beside(cell, normal)) {
                 let word = rows.entry((cell[a], material, cell[b].div_euclid(64))).or_default();
                 *word.entry(cell[c]).or_default() |= 1u64 << cell[b].rem_euclid(64);
             }
@@ -103,7 +100,7 @@ mod tests {
             let mut want = vec![];
             for (&cell, &material) in &cells {
                 for normal in SIDES {
-                    if !cells.contains_key(&[0, 1, 2].map(|a| cell[a] + normal[a] as i32)) {
+                    if !cells.contains_key(&beside(cell, normal)) {
                         want.push((cell, normal, material));
                     }
                 }

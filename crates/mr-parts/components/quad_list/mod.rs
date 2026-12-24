@@ -8,11 +8,9 @@ use std::sync::Arc;
 
 use crate::edges::{
     quads::{self, Quad},
-    the_world::geometry,
+    the_world::geometry::{self, SIDES, beside},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
-
-const SIDES: [[i8; 3]; 6] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 
 #[derive(Default)]
 struct Node(BTreeMap<[i32; 3], u16>);
@@ -24,8 +22,7 @@ impl DynNode for Node {
         let mut out = vec![];
         for (&cell, &material) in &self.0 {
             for normal in SIDES {
-                let next = [0, 1, 2].map(|a| cell[a] + normal[a] as i32);
-                if !self.0.contains_key(&next) {
+                if !self.0.contains_key(&beside(cell, normal)) {
                     out.push(Quad { cell, normal, extent: [1, 1], material });
                 }
             }

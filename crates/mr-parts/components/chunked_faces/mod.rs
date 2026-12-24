@@ -8,11 +8,9 @@ use std::sync::Arc;
 
 use crate::edges::{
     faces::{self, Face},
-    the_world::geometry,
+    the_world::geometry::{self, SIDES, beside},
 };
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Knobs, Out, Read, Write};
-
-const SIDES: [[i8; 3]; 6] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 
 /// A chunk's edge, in cells.
 const CHUNK: i32 = 16;
@@ -31,10 +29,6 @@ struct Node {
     faces: faces::Value,
 }
 
-fn step(cell: [i32; 3], side: usize) -> [i32; 3] {
-    [0, 1, 2].map(|a| cell[a] + SIDES[side][a] as i32)
-}
-
 impl Node {
     /// Makes the list of `chunk` what the cells say: every side of each of its solid cells
     /// whose neighbour is empty; an empty list removes the chunk.
@@ -46,8 +40,8 @@ impl Node {
             if chunk(cell) != at {
                 continue;
             }
-            for (side, &normal) in SIDES.iter().enumerate() {
-                if !self.cells.contains_key(&step(cell, side)) {
+            for normal in SIDES {
+                if !self.cells.contains_key(&beside(cell, normal)) {
                     list.push(Face { cell, normal, material });
                 }
             }
@@ -63,9 +57,7 @@ impl Node {
         let mut dirty = BTreeSet::new();
         for c in changed {
             dirty.insert(chunk(c));
-            for side in 0..SIDES.len() {
-                dirty.insert(chunk(step(c, side)));
-            }
+            dirty.extend(SIDES.map(|side| chunk(beside(c, side))));
         }
         for d in dirty {
             self.remesh(d);
@@ -146,8 +138,8 @@ mod tests {
                 got.sort();
                 let mut want = Vec::new();
                 for (&c, &m) in &n.cells {
-                    for (side, &normal) in SIDES.iter().enumerate() {
-                        if !n.cells.contains_key(&step(c, side)) {
+                    for normal in SIDES {
+                        if !n.cells.contains_key(&beside(c, normal)) {
                             want.push((c, normal, m));
                         }
                     }

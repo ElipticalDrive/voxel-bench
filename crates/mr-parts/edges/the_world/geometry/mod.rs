@@ -19,6 +19,15 @@ impl From<([i32; 3], u16)> for Change {
     }
 }
 
+/// The outward normals of a cell's six sides.
+pub const SIDES: [[i8; 3]; 6] =
+    [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+
+/// The cell across the side of `cell` whose outward normal is `side`.
+pub fn beside(cell: [i32; 3], side: [i8; 3]) -> [i32; 3] {
+    [0, 1, 2].map(|a| cell[a] + side[a] as i32)
+}
+
 /// Applies a change to a map of the cells set: `material` 0 empties `cell`, any other sets it.
 pub fn put(cells: &mut std::collections::HashMap<[i32; 3], u16>, cell: [i32; 3], material: u16) {
     if material == 0 {
