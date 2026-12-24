@@ -165,14 +165,15 @@ fn a_component_of_the_program_meets_the_library_s_checks_there_and_here() {
     assert!(checked.failures.iter().all(|f| !f.contains("own_levels")), "{checked:?}");
 }
 
-/// A component of the program no reference judges (a copy of the library's first such),
+/// A component of the program no reference judges (a copy of the library's first such that is no
+/// probe: a second probe of one edge type is refused as that, before its features are asked),
 /// declaring a feature no input of it reads from a type stating it, fails its checks as never
 /// on: its path would never run.
 #[test]
 fn a_component_of_the_program_no_reference_judges_is_held_to_its_features() {
     const GLOW: mr_core::Feature = mr_core::Feature { name: "glow", doc: "a feature nothing reads", concerns: &[] };
     let lib = mr_parts::library();
-    let unjudged = |c: &Component| !c.outputs.is_empty() && !mr_core::check::has_reference(&lib, c);
+    let unjudged = |c: &Component| !c.outputs.is_empty() && c.probes.is_none() && !mr_core::check::has_reference(&lib, c);
     let (_, make) = lib.components().iter().find(|(_, m)| unjudged(&m())).expect("a component no reference judges").clone();
     let glowing = move || {
         let c = make();

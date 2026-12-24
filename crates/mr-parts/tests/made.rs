@@ -33,23 +33,26 @@ fn the_checker_makes_each_component_once() {
     assert_eq!(copy.components_made() - before, n - 1);
 }
 
-/// A library of more components than a fixed table could hold, each copied twice under its own
-/// name (a copy: a closure giving the original's declaration), is made and checked as the small
-/// one: each declaration made once, every copy of the type and meaning of its original, nothing
-/// refused, and a copied technique scored as its original is in the library itself.
+/// A library of more components than a fixed table could hold, each that judges none copied twice
+/// under its own name (a copy: a closure giving the original's declaration; a reference or a
+/// probe copied would tie with its original, which the library refuses), is made and checked as
+/// the small one: each declaration made once, every copy of the type and meaning of its original,
+/// nothing refused, and a copied technique scored as its original is in the library itself.
 #[test]
 fn a_library_of_copies_is_checked_like_the_library() {
     let small = mr_parts::library();
     let mut lib = mr_parts::library();
+    let judges = |c: &mr_core::Component| c.probes.is_some() || meta::meaning(&small, c) == Some(mr_core::Meaning::Reference);
+    let copied: Vec<_> = small.components().iter().filter(|(_, make)| !judges(&make())).collect();
     for copy in 1..=2 {
-        for (name, make) in small.components().iter() {
+        for (name, make) in &copied {
             let make = make.clone();
             let name: &'static str = format!("{name}_copy{copy}").leak();
             lib.components_mut().push((name, mr_core::component_maker(move || make())));
         }
     }
     let n = lib.components().len();
-    assert!(n > 64 && n == 3 * small.components().len(), "{n} components");
+    assert!(copied.len() > 64 && n == small.components().len() + 2 * copied.len(), "{n} components, {} copied", copied.len());
     let before = lib.components_made();
     let made = lib.made();
     assert_eq!(lib.components_made() - before, n, "made once each");
