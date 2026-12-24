@@ -11,7 +11,7 @@
 use mr_testing::{graph, recorded, stored_words, unopened};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use mr_core::{
     Access, Component, Cursor, CursorValue, Domain, DynNode, Extent, FnDecl, FnGiven, Given, Graph,
@@ -57,11 +57,8 @@ type TableValue = Arc<dyn Table + Send + Sync>;
 /// The planted type's cursor.
 const CURSOR: TypeFn = TypeFn { name: "cursor", ..TypeFn::NONE };
 
-/// The library's (native, text) API names.
-static APIS: OnceLock<(&'static str, &'static str)> = OnceLock::new();
-
 fn apis() -> (&'static str, &'static str) {
-    *APIS.get().expect("set by `library`")
+    mr_parts::planted::apis(&mr_parts::library())
 }
 
 fn table(name: &'static str) -> Port {
@@ -333,8 +330,6 @@ fn plain_seeker() -> Component {
 /// The library with the planted parts, its text API recording shaders.
 fn library(seen: &Arc<Seen>) -> Library {
     let lib = mr_parts::library();
-    let api = |native: bool| lib.apis().iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
-    APIS.get_or_init(|| (api(true), api(false)));
     let mut lib = recorded::recording(lib, &seen.sources, |a| !a.facts.native);
     let table = |make: fn(Arc<Seen>) -> Component| {
         let seen = seen.clone();

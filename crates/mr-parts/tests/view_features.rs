@@ -27,11 +27,8 @@ const LOOK: Kind = Kind { name: "look", doc: "planted" };
 const SHINE: Feature = Feature { name: "shine", doc: "planted", concerns: &[LOOK] };
 const GLEAM: Feature = Feature { name: "gleam", doc: "planted", concerns: &[LOOK] };
 
-/// The library's native API and its API holding words, by their facts.
-static APIS: OnceLock<(&'static str, &'static str)> = OnceLock::new();
-
 fn apis() -> (&'static str, &'static str) {
-    *APIS.get().expect("set by `library`")
+    mr_parts::planted::apis(&mr_parts::library())
 }
 
 // ---- The planted types.
@@ -180,7 +177,6 @@ fn unshining() -> Component {
 
 fn library(sources: &recorded::Sources) -> Library {
     let mut lib = recorded::recording(mr_parts::library(), sources, |_| true);
-    APIS.get_or_init(|| planted::apis(&lib));
     lib.components_mut().extend([
         ("size", mr_core::component_maker(size)),
         ("ramp", mr_core::component_maker(ramp)),

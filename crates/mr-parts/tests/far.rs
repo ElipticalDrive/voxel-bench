@@ -132,9 +132,7 @@ impl DynNode for Shining {
 
 /// The native API and one holding words, of the library.
 fn apis() -> (&'static str, &'static str) {
-    let lib = mr_parts::library();
-    let api = |native: bool| lib.apis().iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
-    (api(true), api(false))
+    mr_parts::planted::apis(&mr_parts::library())
 }
 
 /// Two members: `a` numbers, `b` those numbers doubled.

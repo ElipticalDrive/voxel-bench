@@ -25,7 +25,6 @@
 //! (`tally`: counts its calls over the rounds; its open count equals its stored total).
 use mr_testing::unopened;
 use std::collections::HashMap;
-use std::sync::OnceLock;
 
 use mr_core::{
     Access, Combine, Component, Domain, DynNode, Extent, FnDecl, Graph, Io, Options, Out, Port, Program, Read, Write,
@@ -39,10 +38,8 @@ const N: u32 = 64;
 /// The items `seed` gives.
 const SEEDS: [u32; 3] = [40, 27, 13];
 
-static APIS: OnceLock<(&'static str, &'static str)> = OnceLock::new();
-
 fn apis() -> (&'static str, &'static str) {
-    *APIS.get().expect("set by `library`")
+    mr_parts::planted::apis(&mr_parts::library())
 }
 
 /// A list of words: one `u32` per element.
@@ -424,8 +421,6 @@ fn ask() -> Component {
 
 fn library() -> mr_core::Library {
     let mut lib = mr_parts::library();
-    let api = |native: bool| lib.apis().iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
-    APIS.get_or_init(|| (api(true), api(false)));
     lib.components_mut().extend([("seed", mr_core::component_maker(seed)), ("tree", mr_core::component_maker(tree)), ("tree_near", mr_core::component_maker(tree_near)), ("step", mr_core::component_maker(step)), ("lift", mr_core::component_maker(lift)), ("spot", mr_core::component_maker(spot)), ("pass", mr_core::component_maker(pass)), ("filter", mr_core::component_maker(filter)), ("tally", mr_core::component_maker(tally)), ("ask", mr_core::component_maker(ask)), ("step_bare_a", mr_core::component_maker(step_bare::<0>)), ("step_bare_seen", mr_core::component_maker(step_bare::<2>))]);
     lib.components_mut().extend([("ramp", mr_core::component_maker(ramp)), ("sum", mr_core::component_maker(sum)), ("stray", mr_core::component_maker(stray)), ("ordered_sum", mr_core::component_maker(ordered_sum)), ("pass_counts", mr_core::component_maker(pass_counts))]);
     lib

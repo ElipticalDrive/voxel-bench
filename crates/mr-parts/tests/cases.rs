@@ -36,11 +36,9 @@ use mr_core::{
     Stored, Value, Write, CheckedBy, EdgeOf, Meaning, MetaField, MetaValue, NodeType,
 };
 
-static APIS: OnceLock<(&'static str, &'static str)> = OnceLock::new();
-
 /// The library's first native API and its first other one.
 fn apis() -> (&'static str, &'static str) {
-    *APIS.get().expect("set by `library`")
+    mr_parts::planted::apis(&mr_parts::library())
 }
 
 /// A list of words: one `u32` per element, its one generator `values` ([`values`]).
@@ -467,8 +465,6 @@ fn land_ref() -> Component {
 
 fn library() -> mr_core::Library {
     let mut lib = mr_parts::library();
-    let api = |native: bool| lib.apis().iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
-    APIS.get_or_init(|| (api(true), api(false)));
     lib.types_mut().extend([
         ("planted_values", (|| planted_type(vec![], vec![EdgeOf::of::<Vec<u32>>()])) as fn() -> NodeType),
         ("planted_pick", || planted_type(vec![EdgeOf::of::<Vec<u32>>()], vec![EdgeOf::of::<Vec<u32>>()])),

@@ -5,7 +5,6 @@
 //! reaching one node are refused.
 use mr_testing::{recorded, sorted_words, unopened};
 use mr_core::compile::said;
-use std::sync::OnceLock;
 
 use mr_core::{
     Builds, Component, DynNode, FnDecl, Graph, KnobDecl, Knobs,
@@ -17,11 +16,8 @@ use mr_testing::{built, placed};
 
 const SIZE: [u32; 2] = [16, 12];
 
-/// The library's native API and its API holding words, by their facts.
-static APIS: OnceLock<(&'static str, &'static str)> = OnceLock::new();
-
 fn apis() -> (&'static str, &'static str) {
-    *APIS.get().expect("set by `library`")
+    mr_parts::planted::apis(&mr_parts::library())
 }
 
 /// A list of words over the frame, one `u32` per element.
@@ -81,7 +77,6 @@ fn owning(name: &'static str) -> Component {
 
 fn library(sources: &recorded::Sources) -> Library {
     let mut lib = recorded::recording(mr_parts::library(), sources, |_| true);
-    APIS.get_or_init(|| planted::apis(&lib));
     lib.components_mut().extend([
         ("size", mr_core::component_maker(|| planted::size(&SIZE, apis()))),
         ("asker", mr_core::component_maker(asker)),

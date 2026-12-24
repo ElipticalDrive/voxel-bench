@@ -37,11 +37,8 @@ const A: usize = 50;
 const B: usize = 23;
 
 /// The library's native API and its API holding words (whose code the shapes give), by their
-/// facts, set by [`library`].
-static APIS: OnceLock<(&'static str, &'static str)> = OnceLock::new();
-
 fn apis() -> (&'static str, &'static str) {
-    *APIS.get().expect("set by `library`")
+    mr_parts::planted::apis(&mr_parts::library())
 }
 
 fn upload(v: &Value) -> Vec<u32> {
@@ -646,8 +643,6 @@ fn once_own() -> Component {
 
 fn library() -> mr_core::Library {
     let mut lib = mr_parts::library();
-    let api = |native: bool| lib.apis().iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
-    APIS.get_or_init(|| (api(true), api(false)));
     lib.components_mut().extend([
         ("seed", mr_core::component_maker(seed)),
         ("gather", mr_core::component_maker(gather)),

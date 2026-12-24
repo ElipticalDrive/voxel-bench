@@ -11,7 +11,6 @@
 //! that state; each item's value is the one computed directly, all four ways, and apart on the
 //! CPU the table is called on the first frame only (its reads unchanged after).
 use mr_testing::unopened;
-use std::sync::OnceLock;
 
 use mr_core::{
     Access, Builds, Component, Domain, DynNode, FnDecl, Graph, Library, Options, Out, Port, Program, Read, Write,
@@ -24,10 +23,8 @@ fn direct() -> u32 {
     once::Pick::pick(&once::Table, 5) + once::Pick::pick(&once::Table, 7)
 }
 
-static APIS: OnceLock<(&'static str, &'static str)> = OnceLock::new();
-
 fn apis() -> (&'static str, &'static str) {
-    *APIS.get().expect("set by `library`")
+    mr_parts::planted::apis(&mr_parts::library())
 }
 
 fn list(name: &'static str) -> Port {
@@ -122,8 +119,6 @@ fn hoister() -> Component {
 
 fn library() -> Library {
     let mut lib = mr_parts::library();
-    let api = |native: bool| lib.apis().iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
-    APIS.get_or_init(|| (api(true), api(false)));
     lib.components_mut().extend([("table", mr_core::component_maker(table)), ("asker", mr_core::component_maker(asker))]);
     lib.components_mut().extend([("count", mr_core::component_maker(count)), ("hoister", mr_core::component_maker(hoister))]);
     lib

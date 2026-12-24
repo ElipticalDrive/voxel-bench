@@ -54,11 +54,8 @@ trait Table {
 
 type TableValue = Arc<dyn Table + Send + Sync>;
 
-/// The library's (native, text) API names.
-static APIS: OnceLock<(&'static str, &'static str)> = OnceLock::new();
-
 fn apis() -> (&'static str, &'static str) {
-    *APIS.get().expect("set by `library`")
+    mr_parts::planted::apis(&mr_parts::library())
 }
 
 /// What `zero`'s adapter answers: every value asked.
@@ -290,7 +287,6 @@ fn topper() -> Component {
 /// The library with the planted parts, its text API recording shaders.
 fn library(seen: &Arc<Seen>) -> Library {
     let lib = mr_parts::library();
-    APIS.get_or_init(|| planted::apis(&lib));
     let mut lib = recorded::recording(lib, &seen.sources, |a| !a.facts.native);
     let table = |make: fn(Arc<Seen>) -> Component| {
         let seen = seen.clone();

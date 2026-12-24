@@ -36,11 +36,8 @@ const SIZE: [u32; 2] = [16, 12];
 const PIXELS: u64 = (SIZE[0] * SIZE[1]) as u64;
 const SHINE: Feature = Feature { name: "shine", doc: "planted", concerns: &[] };
 
-/// The library's native API and its API holding words, by their facts.
-static APIS: OnceLock<(&'static str, &'static str)> = OnceLock::new();
-
 fn apis() -> (&'static str, &'static str) {
-    *APIS.get().expect("set by `library`")
+    mr_parts::planted::apis(&mr_parts::library())
 }
 
 /// The parts computed by the nodes of one library ([`Seen::counts`]).
@@ -811,7 +808,6 @@ fn item_sum() -> Component {
 fn library(seen: &Arc<Seen>) -> Library {
     let mut lib = recorded::recording(mr_parts::library(), &seen.sources, |_| true);
     let (r1, r2) = (seen.clone(), seen.clone());
-    APIS.get_or_init(|| planted::apis(&lib));
     // A component counting the parts its nodes compute in this library's counts.
     let counting_in = |make: fn(Counts) -> Component| {
         let c = seen.counts.clone();

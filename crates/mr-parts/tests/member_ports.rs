@@ -4,7 +4,7 @@
 //! as `$self.out.a.get` and `$self.out.inner.u.get`; one reader calls `$t.a.get`, another
 //! `$t.inner.u.get`, over a grid. On the CPU and in a unit on the GPU, every value equals.
 use mr_testing::{stored_words, unopened};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use mr_core::{
     Access, Category, Component, Domain, DynNode, Extent, FnDecl, Graph, Io, Library, Out, Parts, Port, Read,
@@ -15,11 +15,8 @@ use mr_testing::{built, placed};
 
 const N: u32 = 16;
 
-/// The library's (native, text) API names.
-static APIS: OnceLock<(&'static str, &'static str)> = OnceLock::new();
-
 fn apis() -> (&'static str, &'static str) {
-    *APIS.get().expect("set by `library`")
+    mr_parts::planted::apis(&mr_parts::library())
 }
 
 /// Values by index.
@@ -167,7 +164,6 @@ fn read_u() -> Component {
 
 fn library() -> Library {
     let mut lib = mr_parts::library();
-    APIS.get_or_init(|| planted::apis(&lib));
     lib.components_mut().extend([
         ("size", mr_core::component_maker(|| planted::size(&[N, 1], apis()))),
         ("give_nest", mr_core::component_maker(give)),
