@@ -3,9 +3,9 @@
 //! set shows is the cells its blocks cover; two sets covering the same cells show the same,
 //! however they cut them into blocks. A producer gives at least every solid cell through which
 //! the world can be seen; a cell is covered at most once.
-use std::sync::Arc;
+use mr_core::{ApiType, Category, Element, Field, Number, Port};
 
-use mr_core::{ApiType, Category, Field, Number, Port, Stored};
+use crate::list;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Block {
@@ -79,42 +79,43 @@ impl Block {
 }
 
 /// What a boxes edge carries: this frame's set.
-pub type Value = Arc<Vec<Block>>;
+pub type Value = list::Value<Block>;
 
 /// What WGSL code sees of a block.
 const WGSL: &str = "struct Block { cx: i32, cy: i32, cz: i32, ex: u32, ey: u32, ez: u32, material: u32 }\n";
 
-/// A block: the `cx cy cz` least cell, the `ex ey ez` extents and the `material`.
-const FIELDS: &[Field] = &[
-    Field { name: "cx", word: 0, number: Number::I32 },
-    Field { name: "cy", word: 1, number: Number::I32 },
-    Field { name: "cz", word: 2, number: Number::I32 },
-    Field { name: "ex", word: 3, number: Number::U32 },
-    Field { name: "ey", word: 4, number: Number::U32 },
-    Field { name: "ez", word: 5, number: Number::U32 },
-    Field { name: "material", word: 6, number: Number::U32 },
-];
-
-/// A port carrying blocks; stored, one `Block` per item. Scalar code built together reads it with
-/// [`at`] and [`len`].
-pub fn port(name: &'static str) -> Port {
-    const TYPES: &[ApiType] = &[ApiType { api: "wgsl", name: "Block", decls: WGSL }];
-    Port::of::<Value>(name).category(Category::new(
+impl Element for Block {
+    const CATEGORY: Category = Category::new(
         "blocks",
         "Boxes of whole cells of the grid, each of one material.",
-    )).code("scalar", concat!(module_path!(), "::{at, len}")).stored(Stored { types: TYPES, fields: FIELDS, ..Stored::new(7, upload, download) }).generators(&["cell_blocks"])
+    );
+    const WORDS: usize = 7;
+    /// A block: the `cx cy cz` least cell, the `ex ey ez` extents and the `material`.
+    const FIELDS: &'static [Field] = &[
+        Field { name: "cx", word: 0, number: Number::I32 },
+        Field { name: "cy", word: 1, number: Number::I32 },
+        Field { name: "cz", word: 2, number: Number::I32 },
+        Field { name: "ex", word: 3, number: Number::U32 },
+        Field { name: "ey", word: 4, number: Number::U32 },
+        Field { name: "ez", word: 5, number: Number::U32 },
+        Field { name: "material", word: 6, number: Number::U32 },
+    ];
+    const TYPES: &'static [ApiType] = &[ApiType { api: "wgsl", name: "Block", decls: WGSL }];
+    const GENERATORS: &'static [&'static str] = &["cell_blocks"];
+    #[inline]
+    fn write(&self, out: &mut Vec<u32>) {
+        let [x, y, z] = self.cell.map(|c| c as u32);
+        out.extend([x, y, z, self.extent[0], self.extent[1], self.extent[2], self.material as u32]);
+    }
+    #[inline]
+    fn read(w: &[u32]) -> Self {
+        Block { cell: [w[0] as i32, w[1] as i32, w[2] as i32], extent: [w[3], w[4], w[5]], material: w[6] as u16 }
+    }
 }
 
-/// The block at index `i`.
-#[inline]
-pub fn at(v: &Value, i: usize) -> &Block {
-    &v[i]
-}
-
-/// Its number of blocks.
-#[inline]
-pub fn len(v: &Value) -> usize {
-    v.len()
+/// A port carrying blocks: a [`list`] of them.
+pub fn port(name: &'static str) -> Port {
+    list::port::<Block>(name).code("scalar", list::CODE)
 }
 
 /// A cell covered: the cell and its material.
@@ -130,27 +131,6 @@ pub(crate) fn covered(v: &[Block]) -> Vec<Covered> {
     let mut all: Vec<Covered> = v.iter().flat_map(Block::covers).collect();
     all.sort_by_key(key);
     all
-}
-
-fn upload(v: &mr_core::Value) -> Vec<u32> {
-    let blocks = v.downcast_ref::<Value>().expect("blocks");
-    blocks
-        .iter()
-        .flat_map(|b| {
-            let [x, y, z] = b.cell.map(|c| c as u32);
-            [x, y, z, b.extent[0], b.extent[1], b.extent[2], b.material as u32]
-        })
-        .collect()
-}
-
-fn download(words: &[u32], _: Option<mr_core::Value>, _: u32) -> mr_core::Value {
-    let blocks = words
-        .as_chunks::<7>()
-        .0
-        .iter()
-        .map(|w| Block { cell: [w[0] as i32, w[1] as i32, w[2] as i32], extent: [w[3], w[4], w[5]], material: w[6] as u16 })
-        .collect();
-    Box::new(Arc::new(blocks) as Value)
 }
 
 /// For known answers: the cells the set must cover, each once, in any cut and order.

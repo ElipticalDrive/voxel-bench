@@ -1,9 +1,9 @@
 //! A set of faces: unit squares on the cell grid, each one side of a cell, facing out of it,
 //! with that cell's material. A producer gives at least every face through which the solid
 //! world can be seen (faces hidden behind others may be included); a face appears at most once.
-use std::sync::Arc;
+use mr_core::{ApiType, Category, Difference, Element, Field, Number, Port, math::rounding_steps};
 
-use mr_core::{ApiType, Category, Difference, Element, Field, Number, Port, Stored, math::rounding_steps};
+use crate::list;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Face {
@@ -34,74 +34,48 @@ pub(crate) fn tie_key(f: &Face) -> ([i32; 3], [i8; 3]) {
 }
 
 /// What a faces edge carries: this frame's set.
-pub type Value = Arc<Vec<Face>>;
+pub type Value = list::Value<Face>;
 
 /// What WGSL code sees of a face.
 const WGSL: &str = "struct Face { cx: i32, cy: i32, cz: i32, nx: i32, ny: i32, nz: i32, material: u32 }\n";
 
-/// A face: the `cx cy cz` cell, the `nx ny nz` normal and the `material`.
-const FACE_FIELDS: &[Field] = &[
-    Field { name: "cx", word: 0, number: Number::I32 },
-    Field { name: "cy", word: 1, number: Number::I32 },
-    Field { name: "cz", word: 2, number: Number::I32 },
-    Field { name: "nx", word: 3, number: Number::I32 },
-    Field { name: "ny", word: 4, number: Number::I32 },
-    Field { name: "nz", word: 5, number: Number::I32 },
-    Field { name: "material", word: 6, number: Number::U32 },
-];
-
-/// A port carrying faces; stored, one `Face` per item. Scalar code built together reads it with
-/// [`at`] and [`len`] and writes it with [`collect`].
-pub fn port(name: &'static str) -> Port {
-    const TYPES: &[ApiType] = &[ApiType { api: "wgsl", name: "Face", decls: WGSL }];
-    Port::of::<Value>(name).category(Category::new(
+impl Element for Face {
+    const CATEGORY: Category = Category::new(
         "faces",
         "Unit squares on the cell grid, each one side of a cell, with its material.",
-    )).code("scalar", concat!(module_path!(), "::{at, len, collect}")).stored(Stored { types: TYPES, fields: FACE_FIELDS, ..Stored::new(7, upload, download) }).generators(&["every_face"])
-}
-
-/// The face at index `i`.
-#[inline]
-pub fn at(v: &Value, i: usize) -> &Face {
-    &v[i]
-}
-
-/// Its number of faces.
-#[inline]
-pub fn len(v: &Value) -> usize {
-    v.len()
-}
-
-/// The faces emitted, in order.
-#[inline]
-pub fn collect(faces: Vec<Face>) -> Value {
-    Arc::new(faces)
-}
-
-fn upload(v: &mr_core::Value) -> Vec<u32> {
-    let faces = v.downcast_ref::<Value>().expect("faces");
-    faces
-        .iter()
-        .flat_map(|f| {
-            let [x, y, z] = f.cell.map(|c| c as u32);
-            let [a, b, c] = f.normal.map(|n| n as i32 as u32);
-            [x, y, z, a, b, c, f.material as u32]
-        })
-        .collect()
-}
-
-fn download(words: &[u32], _: Option<mr_core::Value>, _: u32) -> mr_core::Value {
-    let faces = words
-        .as_chunks::<7>()
-        .0
-        .iter()
-        .map(|w| Face {
+    );
+    const WORDS: usize = 7;
+    /// A face: the `cx cy cz` cell, the `nx ny nz` normal and the `material`.
+    const FIELDS: &'static [Field] = &[
+        Field { name: "cx", word: 0, number: Number::I32 },
+        Field { name: "cy", word: 1, number: Number::I32 },
+        Field { name: "cz", word: 2, number: Number::I32 },
+        Field { name: "nx", word: 3, number: Number::I32 },
+        Field { name: "ny", word: 4, number: Number::I32 },
+        Field { name: "nz", word: 5, number: Number::I32 },
+        Field { name: "material", word: 6, number: Number::U32 },
+    ];
+    const TYPES: &'static [ApiType] = &[ApiType { api: "wgsl", name: "Face", decls: WGSL }];
+    const GENERATORS: &'static [&'static str] = &["every_face"];
+    #[inline]
+    fn write(&self, out: &mut Vec<u32>) {
+        let [x, y, z] = self.cell.map(|c| c as u32);
+        let [a, b, c] = self.normal.map(|n| n as i32 as u32);
+        out.extend([x, y, z, a, b, c, self.material as u32]);
+    }
+    #[inline]
+    fn read(w: &[u32]) -> Self {
+        Face {
             cell: [w[0] as i32, w[1] as i32, w[2] as i32],
             normal: [w[3] as i32 as i8, w[4] as i32 as i8, w[5] as i32 as i8],
             material: w[6] as u16,
-        })
-        .collect();
-    Box::new(Arc::new(faces) as Value)
+        }
+    }
+}
+
+/// A port carrying faces: a [`list`] of them.
+pub fn port(name: &'static str) -> Port {
+    list::port::<Face>(name).code("scalar", list::CODE)
 }
 
 /// What a probe of faces finds along one ray: the nearest face turned towards it (t as bits,

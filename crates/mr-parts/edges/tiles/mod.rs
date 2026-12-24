@@ -1,7 +1,7 @@
 //! A set of screen tiles: rectangles of pixels `[x0, x1) x [y0, y1)`, none empty.
-use std::sync::Arc;
+use mr_core::{ApiType, Category, Element, Field, Number, Port};
 
-use mr_core::{ApiType, Category, Field, Number, Port, Stored};
+use crate::list;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Tile {
@@ -29,57 +29,39 @@ impl Tile {
 }
 
 /// What a tiles edge carries: this frame's (or round's) set.
-pub type Value = Arc<Vec<Tile>>;
+pub type Value = list::Value<Tile>;
 
 const WGSL: &str = "struct Tile { x0: u32, y0: u32, x1: u32, y1: u32 }\n";
 
-/// A tile's rectangle: `x0 y0` its first pixel, `x1 y1` one past the last.
-const FIELDS: &[Field] = &[
-    Field { name: "x0", word: 0, number: Number::U32 },
-    Field { name: "y0", word: 1, number: Number::U32 },
-    Field { name: "x1", word: 2, number: Number::U32 },
-    Field { name: "y1", word: 3, number: Number::U32 },
-];
-
-/// A port carrying tiles; stored, one `Tile` per item.
-/// A port carrying tiles; stored, one `Tile` per item. Scalar code built together reads it with
-/// [`at`] and [`len`] and writes it with [`collect`].
-pub fn port(name: &'static str) -> Port {
-    const TYPES: &[ApiType] = &[ApiType { api: "wgsl", name: "Tile", decls: WGSL }];
-    let port = Port::of::<Value>(name).category(Category::new(
+impl Element for Tile {
+    const CATEGORY: Category = Category::new(
         "tiles",
         "Rectangles of the frame's points, none empty.",
-    )).code("scalar", concat!(module_path!(), "::{at, len, collect}"));
-    // The whole frame cut up, and only the tiles still to ask, some of the frame left out.
-    port.stored(Stored { types: TYPES, fields: FIELDS, ..Stored::new(4, upload, download) }).generators(&["frame_tiles", "asked_tiles"])
+    );
+    const WORDS: usize = 4;
+    /// A tile's rectangle: `x0 y0` its first pixel, `x1 y1` one past the last.
+    const FIELDS: &'static [Field] = &[
+        Field { name: "x0", word: 0, number: Number::U32 },
+        Field { name: "y0", word: 1, number: Number::U32 },
+        Field { name: "x1", word: 2, number: Number::U32 },
+        Field { name: "y1", word: 3, number: Number::U32 },
+    ];
+    const TYPES: &'static [ApiType] = &[ApiType { api: "wgsl", name: "Tile", decls: WGSL }];
+    /// The whole frame cut up, and only the tiles still to ask, some of the frame left out.
+    const GENERATORS: &'static [&'static str] = &["frame_tiles", "asked_tiles"];
+    #[inline]
+    fn write(&self, out: &mut Vec<u32>) {
+        out.extend([self.x0, self.y0, self.x1, self.y1]);
+    }
+    #[inline]
+    fn read(w: &[u32]) -> Self {
+        Tile { x0: w[0], y0: w[1], x1: w[2], y1: w[3] }
+    }
 }
 
-/// The tile at index `i`.
-#[inline]
-pub fn at(v: &Value, i: usize) -> &Tile {
-    &v[i]
-}
-
-/// Its number of tiles.
-#[inline]
-pub fn len(v: &Value) -> usize {
-    v.len()
-}
-
-/// The tiles emitted, in order.
-#[inline]
-pub fn collect(tiles: Vec<Tile>) -> Value {
-    Arc::new(tiles)
-}
-
-fn upload(v: &mr_core::Value) -> Vec<u32> {
-    let tiles = v.downcast_ref::<Value>().expect("tiles");
-    tiles.iter().flat_map(|t| [t.x0, t.y0, t.x1, t.y1]).collect()
-}
-
-fn download(words: &[u32], _: Option<mr_core::Value>, _: u32) -> mr_core::Value {
-    let tiles = words.as_chunks::<4>().0.iter().map(|w| Tile { x0: w[0], y0: w[1], x1: w[2], y1: w[3] }).collect();
-    Box::new(Arc::new(tiles) as Value)
+/// A port carrying tiles: a [`list`] of them.
+pub fn port(name: &'static str) -> Port {
+    list::port::<Tile>(name).code("scalar", list::CODE)
 }
 
 /// The generators this type supplies: components making its values for the checks of its

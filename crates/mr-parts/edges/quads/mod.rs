@@ -5,9 +5,9 @@
 //! the faces its quads cover; two sets covering the same faces show the same, however they cut
 //! them into quads. A producer gives at least every face through which the solid world can be
 //! seen; a face is covered at most once.
-use std::sync::Arc;
+use mr_core::{ApiType, Category, Element, Field, Number, Port};
 
-use mr_core::{ApiType, Category, Field, Number, Port, Stored};
+use crate::list;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Quad {
@@ -38,45 +38,52 @@ impl Quad {
 }
 
 /// What a quads edge carries: this frame's set.
-pub type Value = Arc<Vec<Quad>>;
+pub type Value = list::Value<Quad>;
 
 /// What WGSL code sees of a quad.
 const WGSL: &str = "struct Quad { cx: i32, cy: i32, cz: i32, nx: i32, ny: i32, nz: i32, eb: u32, ec: u32, material: u32 }\n";
 
-/// A quad: the `cx cy cz` first cell, the `nx ny nz` normal, the extents `eb ec` along the two
-/// axes after the normal's and the `material`.
-const FIELDS: &[Field] = &[
-    Field { name: "cx", word: 0, number: Number::I32 },
-    Field { name: "cy", word: 1, number: Number::I32 },
-    Field { name: "cz", word: 2, number: Number::I32 },
-    Field { name: "nx", word: 3, number: Number::I32 },
-    Field { name: "ny", word: 4, number: Number::I32 },
-    Field { name: "nz", word: 5, number: Number::I32 },
-    Field { name: "eb", word: 6, number: Number::U32 },
-    Field { name: "ec", word: 7, number: Number::U32 },
-    Field { name: "material", word: 8, number: Number::U32 },
-];
-
-/// A port carrying quads; stored, one `Quad` per item. Scalar code built together reads it with
-/// [`at`] and [`len`].
-pub fn port(name: &'static str) -> Port {
-    const TYPES: &[ApiType] = &[ApiType { api: "wgsl", name: "Quad", decls: WGSL }];
-    Port::of::<Value>(name).category(Category::new(
+impl Element for Quad {
+    const CATEGORY: Category = Category::new(
         "quads",
         "Rectangles of unit faces in one plane, all of one material.",
-    )).code("scalar", concat!(module_path!(), "::{at, len}")).stored(Stored { types: TYPES, fields: FIELDS, ..Stored::new(9, upload, download) }).generators(&["cell_quads"])
+    );
+    const WORDS: usize = 9;
+    /// A quad: the `cx cy cz` first cell, the `nx ny nz` normal, the extents `eb ec` along the two
+    /// axes after the normal's and the `material`.
+    const FIELDS: &'static [Field] = &[
+        Field { name: "cx", word: 0, number: Number::I32 },
+        Field { name: "cy", word: 1, number: Number::I32 },
+        Field { name: "cz", word: 2, number: Number::I32 },
+        Field { name: "nx", word: 3, number: Number::I32 },
+        Field { name: "ny", word: 4, number: Number::I32 },
+        Field { name: "nz", word: 5, number: Number::I32 },
+        Field { name: "eb", word: 6, number: Number::U32 },
+        Field { name: "ec", word: 7, number: Number::U32 },
+        Field { name: "material", word: 8, number: Number::U32 },
+    ];
+    const TYPES: &'static [ApiType] = &[ApiType { api: "wgsl", name: "Quad", decls: WGSL }];
+    const GENERATORS: &'static [&'static str] = &["cell_quads"];
+    #[inline]
+    fn write(&self, out: &mut Vec<u32>) {
+        let [x, y, z] = self.cell.map(|c| c as u32);
+        let [a, b, c] = self.normal.map(|n| n as i32 as u32);
+        out.extend([x, y, z, a, b, c, self.extent[0], self.extent[1], self.material as u32]);
+    }
+    #[inline]
+    fn read(w: &[u32]) -> Self {
+        Quad {
+            cell: [w[0] as i32, w[1] as i32, w[2] as i32],
+            normal: [w[3] as i32 as i8, w[4] as i32 as i8, w[5] as i32 as i8],
+            extent: [w[6], w[7]],
+            material: w[8] as u16,
+        }
+    }
 }
 
-/// The quad at index `i`.
-#[inline]
-pub fn at(v: &Value, i: usize) -> &Quad {
-    &v[i]
-}
-
-/// Its number of quads.
-#[inline]
-pub fn len(v: &Value) -> usize {
-    v.len()
+/// A port carrying quads: a [`list`] of them.
+pub fn port(name: &'static str) -> Port {
+    list::port::<Quad>(name).code("scalar", list::CODE)
 }
 
 /// A face covered: its cell, normal and material.
@@ -92,33 +99,6 @@ pub(crate) fn covered(v: &[Quad]) -> Vec<Covered> {
     let mut all: Vec<Covered> = v.iter().flat_map(Quad::covers).collect();
     all.sort_by_key(key);
     all
-}
-
-fn upload(v: &mr_core::Value) -> Vec<u32> {
-    let quads = v.downcast_ref::<Value>().expect("quads");
-    quads
-        .iter()
-        .flat_map(|q| {
-            let [x, y, z] = q.cell.map(|c| c as u32);
-            let [a, b, c] = q.normal.map(|n| n as i32 as u32);
-            [x, y, z, a, b, c, q.extent[0], q.extent[1], q.material as u32]
-        })
-        .collect()
-}
-
-fn download(words: &[u32], _: Option<mr_core::Value>, _: u32) -> mr_core::Value {
-    let quads = words
-        .as_chunks::<9>()
-        .0
-        .iter()
-        .map(|w| Quad {
-            cell: [w[0] as i32, w[1] as i32, w[2] as i32],
-            normal: [w[3] as i32 as i8, w[4] as i32 as i8, w[5] as i32 as i8],
-            extent: [w[6], w[7]],
-            material: w[8] as u16,
-        })
-        .collect();
-    Box::new(Arc::new(quads) as Value)
 }
 
 /// For known answers: the faces the set must cover, each once, in any cut and order.
