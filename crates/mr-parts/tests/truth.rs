@@ -1,27 +1,39 @@
 //! A reference giving, beside its output, the truth that output approximates
 //! (`Port::truth_of`): a technique compared with it is held to the contract as before, and its
 //! score gains the kind `truth` (`mr_core::check::TRUTH`), the largest distance from it. Planted:
-//! a reference whose truth is its own output two steps up, and a copy of that reference
-//! compared with it, exact on the contract and two steps from the truth everywhere. A
+//! a reference whose truth is its own output with every word two up, and a copy of that reference
+//! compared with it, exact on the contract and as far from the truth everywhere as the type's own
+//! measure says those words are apart (two float steps are up to four of a colour's). A
 //! reference giving no truth leaves the scores of its techniques without the kind. Names no
 //! component: the technique is found by its meaning, its reference and its one stored output.
+
+use std::sync::{Arc, atomic::{AtomicU64, Ordering}};
 
 use mr_core::check::{Sampling, TRUTH, Score, check, references_of};
 use mr_core::{Component, DynNode, Io, Library, Meaning, Out, Stored, Write};
 
-/// A node whose output `truth` is its output 0 with every word `by` up, through its stored form.
+/// A node whose output `truth` is its output 0 with every word `by` up, through its stored form;
+/// `far` keeps the largest steps the type's measure finds between an element and the one so made.
 struct Shifted {
     inner: Box<dyn DynNode>,
     stored: Stored,
     truth: usize,
     by: u32,
+    far: Arc<AtomicU64>,
 }
 
 impl DynNode for Shifted {
     fn call(&mut self, function: usize, io: &mut Io) {
         self.inner.call(function, io);
         let Some(value) = io.output(0) else { return };
-        let words: Vec<u32> = (self.stored.upload)(value).into_iter().map(|w| w.wrapping_add(self.by)).collect();
+        let own = (self.stored.upload)(value);
+        let words: Vec<u32> = own.iter().map(|w| w.wrapping_add(self.by)).collect();
+        let (measure, n) = (self.stored.measure.expect("a type stating a measure"), self.stored.words);
+        for (a, b) in own.chunks(n).zip(words.chunks(n)) {
+            for d in measure(a, b, self.stored.held) {
+                self.far.fetch_max(d.steps.expect("a measure in steps"), Ordering::Relaxed);
+            }
+        }
         io.put_value(self.truth, (self.stored.download)(&words, None, self.stored.held));
     }
 }
@@ -46,17 +58,18 @@ fn chosen(lib: &Library) -> (&'static str, &'static str) {
         .expect("a technique with one reference, both of one stored output")
 }
 
-/// The library with reference `r` giving a truth two steps above its output, and a copy of
+/// The library with reference `r` giving a truth every word two above its output's, and a copy of
 /// `r` (its own truth not stated) compared with it, named `copy`, stating technique `t`'s
-/// metadata.
-fn planted(t: &'static str, r: &'static str, copy: &'static str) -> Library {
+/// metadata; and the largest distance of the truths given so far, in the type's own steps.
+fn planted(t: &'static str, r: &'static str, copy: &'static str) -> (Library, Arc<AtomicU64>) {
+    let far = Arc::<AtomicU64>::default();
     let mut lib = mr_parts::library();
     let meta = lib.component(t).unwrap().meta;
     let original = lib.components().iter().find(|(n, _)| *n == r).unwrap().1.clone();
     let plain = original.clone();
     lib.components_mut().push((copy, mr_core::component_maker(move || Component { meta, ..plain() })));
     for (_, make) in lib.components_mut().iter_mut().filter(|(n, _)| *n == r) {
-        let original = original.clone();
+        let (original, far) = (original.clone(), far.clone());
         *make = mr_core::component_maker(move || {
             let c = original();
             let out = c.outputs[0].clone();
@@ -66,16 +79,16 @@ fn planted(t: &'static str, r: &'static str, copy: &'static str) -> Library {
                 f.writes.push(Write::Output { port: 1, how: Out::One });
                 f
             });
-            let new = c.new.clone();
+            let (new, far) = (c.new.clone(), far.clone());
             Component {
                 outputs: vec![out, truth],
                 functions: functions.collect(),
-                new: mr_core::node_maker(move |k| Box::new(Shifted { inner: new(k), stored, truth: 1, by: 2 })),
+                new: mr_core::node_maker(move |k| Box::new(Shifted { inner: new(k), stored, truth: 1, by: 2, far: far.clone() })),
                 ..c
             }
         });
     }
-    lib
+    (lib, far)
 }
 
 /// Per score, per output: (equal, total, the kinds but truth, truth as (count, largest)).
@@ -95,13 +108,17 @@ fn seen(scores: &[Score]) -> Seen {
 #[test]
 fn a_technique_is_held_to_the_contract_and_scored_against_the_truth() {
     let (t, r) = chosen(&mr_parts::library());
-    let lib = planted(t, r, "a_planted_copy");
+    let (lib, far) = planted(t, r, "a_planted_copy");
     let copy = seen(&check(&lib, "a_planted_copy", &Sampling::default()));
     assert!(!copy.is_empty(), "the copy gave no score");
+    let far = far.load(Ordering::Relaxed);
+    assert!(far > 0, "the measure tells the truth from the output");
     for (equal, total, kinds, truth) in &copy {
         assert!(*total > 0 && equal == total && kinds.is_empty(), "the copy is exact on the contract: {equal} of {total}, {kinds:?}");
-        assert_eq!(*truth, Some((*total, Some(2))), "every element two steps from the truth");
+        assert_eq!(truth.map(|t| t.0), Some(*total), "every element is off the truth");
     }
+    let largest = copy.iter().map(|o| o.3.and_then(|t| t.1)).max().flatten();
+    assert_eq!(largest, Some(far), "the largest distance is the one the type's measure finds");
     let before = seen(&check(&mr_parts::library(), t, &Sampling::default()));
     let after = seen(&check(&lib, t, &Sampling::default()));
     assert!(before.iter().all(|o| o.3.is_none()), "no truth stated, no kind truth: {before:?}");
