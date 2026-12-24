@@ -1155,7 +1155,7 @@ macro_rules! holdings_code {
         $crate::edges::ray_query::declared!(holdings_lines, [, "::holds"], [[$f $(, $m)*] [$($($k),*)?]], $hits $(, $q)?)
     };
     ($f:literal, [$($m:literal),*], $hits:literal $(, $q:literal)?; [$($n:ident),*] $(; const [$($k:ident),*])?) => {
-        $crate::featured::featured_lines!([$($n),*] [, "::holds"] [$crate::edges::ray_query::holdings_after]
+        $crate::featured::featured_lines!([$($n),*] [$crate::edges::ray_query::holdings_after]
             [[$f $(, $m)*] [$($($k),*)?]], $hits $(, $q)?)
     };
     ($f:literal, $hits:literal $(, $q:literal)?; const $knobs:tt) => {
@@ -1955,6 +1955,23 @@ pub mod worked {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each feature a `holdings_code!` chooses by adds as many lines to its code, and as many
+    /// choices, as the one before it: one feature more never doubles them.
+    #[test]
+    fn a_feature_adds_as_much_holdings_code_as_the_one_before() {
+        let choice = |l: &str| ["$if ", "$with ", "$holds "].iter().any(|c| l.trim().starts_with(c));
+        let count = |code: &str| [code.lines().count(), code.lines().filter(|l| choice(l)).count()];
+        let [one, two, three] = [
+            holdings_code!("hits", "hits"; [first]),
+            holdings_code!("hits", "hits"; [first, second]),
+            holdings_code!("hits", "hits"; [first, second, third]),
+        ]
+        .map(count);
+        for (k, what) in ["lines", "choices"].iter().enumerate() {
+            assert_eq!(three[k] - two[k], two[k] - one[k], "{what} of one, two and three features: {}, {}, {}", one[k], two[k], three[k]);
+        }
+    }
 
     fn cast(cells: &[[i32; 3]], origin: [f32; 3], dir: [f32; 3], contact: Contact) -> Option<([i32; 3], f32, [i8; 3])> {
         let cells: Vec<([i32; 3], u16)> = cells.iter().map(|&c| (c, 1)).collect();

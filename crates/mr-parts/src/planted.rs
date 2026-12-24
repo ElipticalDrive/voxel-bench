@@ -1209,6 +1209,14 @@ pub mod glint {
     /// Its scalar code: the element function its node's features choose.
     pub const CODE: &str = crate::featured::featured_code!("glint"; [shine, gleam]);
 
+    /// Scalar code choosing by one, two and three features, as `featured_code!` writes it
+    /// (`tests/features.rs`): each feature adds as much as the one before it.
+    pub const GROWN: [&str; 3] = [
+        crate::featured::featured_code!("glint"; [shine]),
+        crate::featured::featured_code!("glint"; [shine, gleam]),
+        crate::featured::featured_code!("glint"; [shine, gleam, glare]),
+    ];
+
     impl DynNode for Glint {
         fn call(&mut self, _: usize, io: &mut Io) {
             let x: &Vec<u32> = io.input(1);

@@ -254,25 +254,18 @@ pub(crate) use featured_leaf;
 /// NAMES])`, in the order stated.
 macro_rules! featured_code {
     ($f:literal; [$($n:ident),*]) => {
-        $crate::featured::featured_lines!([$($n),*] [, "::holds"] [$crate::featured::featured_end] $f)
+        $crate::featured::featured_lines!([$($n),*] [$crate::featured::featured_end] $f)
     };
 }
 pub(crate) use featured_code;
 
-/// The lines choosing per feature, `$with NAME` its module `on`, else `off`; at the end
+/// The lines choosing per feature in turn, `$with NAME` its module `on`, else `off`: each
+/// feature's segment of the path once, however many features stand before it; at the end
 /// `CONT!(@segments [SEGMENTS] ARGS)`, the segments of the path each after a comma.
 macro_rules! featured_lines {
-    ([$n:ident $(, $rest:ident)*] [$($seg:tt)*] [$($cont:tt)*] $($a:tt)*) => {
-        concat!(
-            "$with ", stringify!($n), "\n",
-            $crate::featured::featured_lines!([$($rest),*] [$($seg)*, "::", stringify!($n), "::on"] [$($cont)*] $($a)*),
-            "$else\n",
-            $crate::featured::featured_lines!([$($rest),*] [$($seg)*, "::", stringify!($n), "::off"] [$($cont)*] $($a)*),
-            "$end\n"
-        )
-    };
-    ([] [$($seg:tt)*] [$($cont:tt)*] $($a:tt)*) => {
-        $($cont)*!(@segments [$($seg)*] $($a)*)
+    ([$($n:ident),*] [$($cont:tt)*] $($a:tt)*) => {
+        $($cont)*!(@segments [, "::holds\n" $(, "$with ", stringify!($n), "\n::", stringify!($n), "::on\n$else\n::",
+            stringify!($n), "::off\n$end\n")*] $($a)*)
     };
 }
 pub(crate) use featured_lines;

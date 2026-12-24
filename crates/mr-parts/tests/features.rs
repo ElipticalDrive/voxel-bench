@@ -793,6 +793,18 @@ fn a_producers_fault_is_refused_beside_another() {
     assert!(Program::refused(&fine, &lib, options).is_empty());
 }
 
+/// Each feature a statement supports adds as many lines to its scalar code, and as many
+/// choices, as the one before it: one feature more never doubles them.
+#[test]
+fn a_feature_adds_as_much_scalar_code_as_the_one_before() {
+    let choice = |l: &str| ["$if ", "$with ", "$holds "].iter().any(|c| l.trim().starts_with(c));
+    let count = |code: &str| [code.lines().count(), code.lines().filter(|l| choice(l)).count()];
+    let [one, two, three] = planted::glint::GROWN.map(count);
+    for (k, what) in ["lines", "choices"].iter().enumerate() {
+        assert_eq!(three[k] - two[k], two[k] - one[k], "{what} of one, two and three features: {}, {}, {}", one[k], two[k], three[k]);
+    }
+}
+
 /// The view not requesting `shine`: the output says it left out, the glow's input node is
 /// dropped and no edge binds it.
 #[test]
