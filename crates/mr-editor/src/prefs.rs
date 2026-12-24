@@ -120,8 +120,10 @@ pub fn read_sections(text: &str) -> Result<BTreeMap<String, bool>, String> {
 /// A graph that was open.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Was {
-    /// Its file, if it has one.
+    /// Its file, if it has one; of a copy, what it was read from.
     pub path: Option<PathBuf>,
+    /// It is a copy of what is at `path`, of no file of its own.
+    pub copy: bool,
     /// The settings its program was opened with.
     pub settings: Settings,
     /// It was the one shown.
@@ -135,11 +137,12 @@ pub struct Was {
 
 impl Was {
     fn of(o: &Open, shown: bool) -> Was {
-        // A copy of a Rust program is opened from it again.
+        // A copy of a Rust program is opened from it again, as a copy.
         let from = o.doc.from.as_ref().filter(|f| is_program(f));
         let path = o.doc.path.as_ref().or(from).map(|p| kept_as(p));
         let settings = o.doc.settings().clone();
-        Was { path, settings, shown, layout: o.doc.layout.clone(), around: Around { write: vec![], ..o.around.clone() }, text: o.doc.dirty().then(|| o.doc.draft_text()) }
+        let copy = o.doc.path.is_none() && from.is_some();
+        Was { path, copy, settings, shown, layout: o.doc.layout.clone(), around: Around { write: vec![], ..o.around.clone() }, text: o.doc.dirty().then(|| o.doc.draft_text()) }
     }
 
     /// Its lines, without its text.
@@ -148,6 +151,9 @@ impl Was {
             Some(p) => format!("graph {}\n", p.display()),
             None => "graph\n".into(),
         };
+        if self.copy {
+            out += "copy\n";
+        }
         if !self.settings.is_empty() {
             out += &format!("given {}\n", self.settings.words().join(" "));
         }
@@ -176,6 +182,7 @@ impl Was {
         match words.as_slice() {
             ["given", set @ ..] => self.settings = Settings::parse(set.iter().copied())?,
             ["shown"] => self.shown = true,
+            ["copy"] => self.copy = true,
             ["at", i @ .., x, y] => self.layout.place(command::item(i)?, command::place(x, y)?),
             [on @ ("folded" | "opened"), i @ ..] => self.layout.fold(command::item(i)?, *on == "folded"),
             _ => {
@@ -413,14 +420,14 @@ impl Store {
         } else {
             let was = |p: &String| {
                 let known = graphs.iter().find(|w| w.path.as_ref().is_some_and(|q| same_file(q, Path::new(p))));
-                Was { path: Some(p.into()), shown: false, text: None, ..known.cloned().unwrap_or_default() }
+                Was { path: Some(p.into()), copy: false, shown: false, text: None, ..known.cloned().unwrap_or_default() }
             };
             graphs = paths.iter().map(was).collect();
         }
         let mut files: Vec<Option<PathBuf>> = vec![None; graphs.len()];
         let Left { drafts, dirs } = self.left(editor);
         for (file, draft) in drafts {
-            let of = |w: &Was| w.text.is_none() && matches!((&w.path, &draft.path), (Some(a), Some(b)) if same_file(a, b));
+            let of = |w: &Was| w.text.is_none() && w.copy == draft.copy && matches!((&w.path, &draft.path), (Some(a), Some(b)) if same_file(a, b));
             match graphs.iter().position(of) {
                 Some(i) => {
                     graphs[i] = Was { shown: graphs[i].shown, ..draft };

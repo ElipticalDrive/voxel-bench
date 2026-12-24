@@ -1120,9 +1120,13 @@ impl Document {
 
     /// Read from a file as a copy: of no file, saving it as that file refused.
     pub(crate) fn copy_of(path: impl Into<PathBuf>) -> Result<Document, String> {
-        let mut doc = Document::open(path)?;
-        doc.from = doc.path.take().or(doc.from);
-        Ok(doc)
+        Ok(Document::open(path)?.into_copy())
+    }
+
+    /// This one as a copy of what it was read from: of no file of its own.
+    pub(crate) fn into_copy(mut self) -> Document {
+        self.from = self.path.take().or(self.from);
+        self
     }
 
     /// Of the program's source `path`, given `settings`, with `text` in place of its own, typed.

@@ -1474,6 +1474,7 @@ fn what_is_kept_survives_and_what_does_not_read_is_ignored() {
     assert_eq!(around.lines(), changes);
     let was = Was {
         path: Some("/some where/a.graph".into()),
+        copy: true,
         settings: Settings::parse(["n=c", "n.place=gpu", "i.w=2.5"]).unwrap(),
         shown: true,
         layout: Layout { moved: vec![(Item::Input("i".into()), [0.1, -3e9])], folds: vec![(Item::Output("o".into()), true), (Item::Input("j".into()), false)] },
@@ -1930,6 +1931,45 @@ fn a_copy_never_writes_the_file_it_was_read_from() {
     let key = &copies.iter().find(|g| g.name == "shipped").unwrap().entries[0].key;
     let picked = choose::pick(&e.offer(""), &Choice::Copy, key).unwrap();
     assert!(matches!(&picked.commands[..], [Command::OpenCopy(p)] if p == key));
+}
+
+/// A copy of a source file of the user's own is a copy the next time too: of no file, with the
+/// text typed into it, and saving never writes the file read.
+#[test]
+fn a_copy_of_ones_own_source_is_kept_as_a_copy() {
+    let ctx = egui::Context::default();
+    let dir = config("own-copy");
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("mine.rs");
+    fs::write(&file, common::program_text("spine")).unwrap();
+    let before = fs::read_to_string(&file).unwrap();
+    let start = || {
+        let mut app = App::kept(&[], None, dir.join("config"), Launch::TestThread);
+        run(&mut app, &ctx, &[]);
+        app
+    };
+    let found = |app: &App| {
+        let doc = &app.editor.shown().unwrap().doc;
+        (doc.path.clone(), doc.from.clone(), doc.text())
+    };
+    let mut app = start();
+    run(&mut app, &ctx, &[&format!("open-copy {}", file.display())]);
+    app.editor.push(Command::Quit);
+    app.logic(&ctx);
+    drop(app);
+    let mut app = start();
+    assert_eq!(found(&app), (None, Some(file.clone()), before.clone()));
+    let typed = format!("{before}// typed\n");
+    app.editor.push(Command::Code(Which::Shown, mr_editor::doc::Typing::Text(typed.clone())));
+    run(&mut app, &ctx, &[]);
+    killed(app, &dir.join("config"));
+    let mut app = start();
+    assert_eq!(found(&app), (None, Some(file.clone()), typed));
+    run(&mut app, &ctx, &["save"]);
+    assert!(app.editor.refused.is_some());
+    assert_eq!(fs::read_to_string(&file).unwrap(), before);
+    drop(app);
+    fs::remove_dir_all(dir).unwrap();
 }
 
 /// The scores recorded are read wherever the editor runs (here: in its crate, where no

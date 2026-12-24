@@ -844,6 +844,9 @@ impl Editor {
             (None, Some(path)) => Document::open_with(path, &was.settings)?,
             (_, None) => return Err("it had no file".into()),
         };
+        if was.copy {
+            doc = doc.into_copy();
+        }
         doc.layout = was.layout.clone();
         self.add(doc, was.around.clone());
         Ok(self.opened)
