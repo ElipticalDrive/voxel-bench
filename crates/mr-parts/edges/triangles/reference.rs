@@ -75,12 +75,16 @@ pub struct Rules {
     /// Whether a triangle's edges are its own: one way, or both where free.
     closed: &'static [bool],
     overlap: Overlap,
+    /// Whether a triangle the ray starts on (its `t`, as the hit gives it, 0) is met there: one
+    /// way, or both where free.
+    starts: &'static [bool],
     /// Which of the distinct answers allowed.
     rank: usize,
 }
 
 impl Rules {
-    /// The rules of knobs `edge` and `overlap`, `rank` (the latter two named by the caller).
+    /// The rules of knobs `edge` and `overlap`, `rank` (the latter two named by the caller); a
+    /// triangle the ray starts on is met.
     pub fn of(k: &mr_core::Knobs, overlap: &str, rank: &str) -> Rules {
         let closed: &[bool] = match k.get("edge") {
             0.0 => &[true],
@@ -92,13 +96,24 @@ impl Rules {
             1.0 => Overlap::Last,
             _ => Overlap::Any,
         };
-        Rules { closed, overlap, rank: k.get(rank) as usize }
+        Rules { closed, overlap, starts: &[true], rank: k.get(rank) as usize }
+    }
+
+    /// These, the triangle a ray starts on decided by the value `start` of a knob: 0 met, 1 missed,
+    /// else either.
+    pub fn starting(self, start: f64) -> Rules {
+        let starts: &[bool] = match start {
+            0.0 => &[true],
+            1.0 => &[false],
+            _ => &[true, false],
+        };
+        Rules { starts, ..self }
     }
 }
 
 /// The answer of rank `rules.rank` (the last where there are fewer) of the distinct answers the
-/// `rules` allow along `ray` within `[0, tmax]` over triangles `set`: per rule of the edges, the
-/// equally nearest triangles, each made a hit by `hit` (t, the normal, whether met from the side
+/// `rules` allow along `ray` within `[0, tmax]` over triangles `set`: per rule of the start and of
+/// the edges, the equally nearest triangles, each made a hit by `hit` (t, the normal, whether met from the side
 /// it points to, its index in `set`), those the rule of overlaps keeps added to the answers by `allow`
 /// (none: a miss).
 pub fn nearest<H: Copy>(
@@ -110,11 +125,13 @@ pub fn nearest<H: Copy>(
     allow: impl Fn(&mut Vec<Option<H>>, &[H]),
 ) -> Option<H> {
     let mut answers = vec![];
-    for &closed in rules.closed {
+    let ways = rules.starts.iter().flat_map(|&start| rules.closed.iter().map(move |&closed| (start, closed)));
+    for (start, closed) in ways {
         // The nearest, in the order listed.
         let mut near: Vec<(f64, V, bool, u32)> = vec![];
         for (i, tri) in (0u32..).zip(set.iter()) {
             if let Some((t, n, facing)) = meet(tri, ray, tmax, closed)
+                && (start || t as f32 != 0.0)
                 && near.first().is_none_or(|&(b, ..)| t <= b)
             {
                 near.retain(|&(b, ..)| t == b);

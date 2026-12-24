@@ -177,6 +177,25 @@ mod tests {
                     vec![along(-1.0, 1.0), along(1.0, 1.0), along(-1.0, 0.0), (ray([0.0, 1.0, 4.0], [1.0, 0.0, 1.0]), 100.0, hit(1.0, [1, 1, 5], DOWN, 2, on_t(1.0, 1.0), 1))],
                 )]
             }
+            // From (1, 1, 5), inside T in its plane, T at z = 5 (material 2) and at z = 7 (3): up, T is
+            // met at t = 16 * (5 - 5) / 16 = 0, its cell 1/1024 above, and left out the one at z = 7
+            // is, at t = 2; down, T at t = 0, its cell 1/1024 below, and left out nothing (the other
+            // is behind). From 1/1024 under T, up, it is met at t = 1/1024 either way: only a start on
+            // it is left out.
+            ("start", "met" | "missed") => {
+                let from = |z, dz| ray([1.0, 1.0, z], [0.0, 0.0, dz]);
+                let on = |t, z, side, m| hit(t, [1, 1, z], side, m, on_t(1.0, 1.0), u32::from(m) - 1);
+                let met = mode == "met";
+                let under = 1.0 / 1024.0;
+                vec![frame(
+                    vec![t(0.0, 2), t(2.0, 3)],
+                    vec![
+                        (from(5.0, 1.0), 100.0, if met { on(0.0, 5, DOWN, 2) } else { on(2.0, 7, DOWN, 3) }),
+                        (from(5.0, -1.0), 100.0, if met { on(0.0, 4, UP, 2) } else { None }),
+                        (from(5.0 - under, 1.0), 100.0, on(under, 5, DOWN, 2)),
+                    ],
+                )]
+            }
             _ => panic!("no answers for {case} {mode}"),
         }
     }
@@ -218,6 +237,26 @@ mod tests {
                 let hit = want.and_then(|m| hit(5.0, cell, DOWN, m, on_t(x, y), u32::from(m) - 1));
                 run(&c, &Known { name: "free", frames: vec![frame(three(), vec![(at(x, y), 100.0, hit)])] }).unwrap_or_else(|e| panic!("rank {rank}: {e}"));
             }
+        }
+    }
+    /// From a point of two triangles in one place (materials 2 and 3), a third (4) at t = 2 behind
+    /// them: where the start is free and the overlap too, each of the two is an answer, then the
+    /// third.
+    #[test]
+    fn a_free_start_answers_what_it_starts_on_then_what_is_behind() {
+        let at = |z, m| tri([0.0, 0.0, z], [4.0, 0.0, z], [0.0, 4.0, z], m);
+        for (rank, (t, z, m)) in [(0.0, 5, 2), (0.0, 5, 3), (2.0, 7, 4), (2.0, 7, 4)].into_iter().enumerate() {
+            let mut c = super::super::component();
+            for k in &mut c.knobs {
+                match k.name {
+                    "overlap" | "start" => k.default = 2.0,
+                    "rank" => k.default = rank as f64,
+                    _ => {}
+                }
+            }
+            let asked = (ray([1.0, 1.0, 5.0], [0.0, 0.0, 1.0]), 100.0, hit(t, [1, 1, z], DOWN, m, on_t(1.0, 1.0), u32::from(m) - 1));
+            let frames = vec![frame(vec![at(5.0, 2), at(5.0, 3), at(7.0, 4)], vec![asked])];
+            run(&c, &Known { name: "free", frames }).unwrap_or_else(|e| panic!("rank {rank}: {e}"));
         }
     }
 }

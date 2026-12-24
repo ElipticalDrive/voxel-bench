@@ -5,8 +5,10 @@
 //! Corner cases: `edge`, whether a point on an edge or corner is the triangle's (`closed`, the
 //! default, or `open`; free `any`: the answers of either); `overlap`, which of equally near triangles is hit (the `first`
 //! listed, the default, or the `last`; free `any`: each of them); `plane`, a ray in a triangle's plane: it meets
-//! it nowhere (`miss`, as the edge type says). Of the answers a free case allows it gives the one
-//! of knob `rank`.
+//! it nowhere (`miss`, as the edge type says); `start`, a triangle the ray starts on, so that its
+//! `t` is 0: met there (`met`, the default) or left out, what lies behind it hit (`missed`; free
+//! `any`: the answers of either). Of the answers a free case allows it gives the one of knob
+//! `rank`.
 mod known;
 #[cfg(test)]
 mod mixed;
@@ -68,6 +70,12 @@ pub fn reference() -> Component {
                 ..Default::default()
             },
             mr_core::KnobDecl { name: "plane", doc: "a ray in a triangle's plane: 0 misses it", modes: &[mr_core::Mode { value: 0.0, name: "miss" }], ..Default::default() },
+            mr_core::KnobDecl {
+                name: "start",
+                doc: "a triangle the ray starts on (t = 0): 0 met, 1 missed (what is behind it hit), 2 any",
+                modes: &[mr_core::Mode { value: 0.0, name: "met" }, mr_core::Mode { value: 1.0, name: "missed" }],
+                ..Default::default()
+            },
             ray_query::rank_knob(),
         ],
         functions: vec![FnDecl {
@@ -84,13 +92,15 @@ pub fn reference() -> Component {
                 mr_core::Case { knob: "edge", any: ray_query::any(2.0), made: &[triangles::TOUCHING, ray_query::CONTACTS] },
                 mr_core::Case { knob: "overlap", any: ray_query::any(2.0), ..Default::default() },
                 mr_core::Case { knob: "plane", ..Default::default() },
+                // The rays made for `edge` start on triangles too: none are made for it again.
+                mr_core::Case { knob: "start", any: ray_query::any(2.0), ..Default::default() },
             ],
             rank: Some(ray_query::RANK),
             ..Default::default()
         },
         ..Component::new(
             "Reference: the nearest triangle along the ray, each tried exactly in f64.",
-            mr_core::node_maker(|k| Box::new(Node(Rules::of(k, "overlap", ray_query::RANK.knob)))),
+            mr_core::node_maker(|k| Box::new(Node(Rules::of(k, "overlap", ray_query::RANK.knob).starting(k.get("start"))))),
         )
     }
 }
