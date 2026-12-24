@@ -13,6 +13,7 @@ pub mod occlusion;
 pub(crate) mod radial;
 pub mod exposure;
 pub use crate::mean;
+pub mod space;
 pub mod window;
 
 use std::sync::Arc;
