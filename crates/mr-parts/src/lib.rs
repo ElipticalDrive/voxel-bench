@@ -4,6 +4,13 @@
 //! and components and edge types name the APIs they have code for.
 
 include!(concat!(env!("OUT_DIR"), "/parts.rs"));
+include!(concat!(env!("OUT_DIR"), "/code.rs"));
+
+// What the build derives of the parts' code, tested as the crate's own.
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../build/code.rs"]
+mod build_code;
 
 /// The far value ("infinity"): farther than any distance a ray reaches and greater than any
 /// value compared with it, yet finite, so arithmetic on it stays defined. Every WGSL shader
@@ -35,9 +42,14 @@ impl Written {
         self.assembled().map(|a| a.graph)
     }
 
-    /// What it builds, ready to compile ([`assembled`]).
+    /// What it builds, ready to compile ([`assembled`]); the components it defines running its
+    /// file's code, as the build derived it ([`mr_core::far::Code`]).
     pub fn assembled(&self) -> Result<mr_core::structure::Assembled, String> {
-        assembled(self.program)
+        let mut a = assembled(self.program)?;
+        let runs = PROGRAMS_RUN.iter().find(|(n, _)| *n == self.name).map_or(&[][..], |(_, r)| *r);
+        let code = a.library.code_mut();
+        a.own.iter().for_each(|own| code.runs.push((own.clone(), runs)));
+        Ok(a)
     }
 
     /// What it builds with `settings` applied ([`set`]), ready to compile.

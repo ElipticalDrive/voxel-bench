@@ -1,0 +1,293 @@
+//! The code of the library's parts, as the build derives it (`mr_core::far::Code`): a digest of
+//! each part's files and of each part shared, and per part the parts it runs.
+//!
+//! A part is a directory of a kind of part (`components/NAME`, `edges/NAME`, ...), a module of
+//! the crate's own (`src/NAME`: its file and its directory), the crate's root (`src/lib.rs`), a
+//! renderer of `programs/` (`programs/NAME.rs`), and the core (`mr-core`, its `src/`). Its digest
+//! is of its files' names (relative, joined by `/`) and bytes, a text's line ends `\r\n` read as
+//! `\n`: so two checkouts of the same source agree, on Linux and on Windows, wherever they lie.
+//! Tests (a file named `linked.rs` or ending in `tests.rs`) are no part of what runs.
+//!
+//! What a part runs: itself, the core, and each part a text of it names, and so on: after each
+//! `crate::` (or `mr_parts::`, as code it makes for elsewhere names the crate), the path, a group
+//! in braces taken as each of its paths; `KIND::NAME` is that part where it is one, `NAME` the
+//! crate's module where it is one, anything else the crate's root. A name in a comment counts as
+//! one in code: a part may be held to run a little more than it does, never less.
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+};
+
+/// The core's part.
+pub const CORE: &str = "mr-core";
+/// The crate's root, as a part.
+pub const ROOT: &str = "src/lib.rs";
+
+/// The parts found: each one's digest (32 hexadecimal digits) and the parts its texts name.
+#[derive(Default)]
+pub struct Parts {
+    pub found: BTreeMap<String, (String, Vec<String>)>,
+}
+
+/// Files, each a name relative to its base and its bytes as compared.
+type Files = Vec<(String, Vec<u8>)>;
+
+/// FNV-1a over 128 bits.
+fn fnv(bytes: &[u8], mut h: u128) -> u128 {
+    for b in bytes {
+        h ^= u128::from(*b);
+        h = h.wrapping_mul(0x0000_0000_0100_0000_0000_0000_0000_013B);
+    }
+    h
+}
+
+/// The digest of `files` (each a relative name and its bytes).
+pub fn digest(files: &[(String, Vec<u8>)]) -> String {
+    let mut h = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
+    for (name, bytes) in files {
+        h = fnv(name.as_bytes(), h);
+        h = fnv(&(bytes.len() as u64).to_le_bytes(), fnv(&[0], h));
+        h = fnv(bytes, h);
+    }
+    format!("{h:032x}")
+}
+
+/// A file's bytes as compared: a text's `\r\n` as `\n`.
+pub fn compared(bytes: Vec<u8>) -> Vec<u8> {
+    match String::from_utf8(bytes) {
+        Ok(text) => text.replace("\r\n", "\n").into_bytes(),
+        Err(e) => e.into_bytes(),
+    }
+}
+
+/// Whether a file of this name is a test: no part of what runs.
+fn test(name: &str) -> bool {
+    name == "linked.rs" || name.ends_with("tests.rs")
+}
+
+/// Every file of `dir` and below it but tests and hidden ones, each named relative to `base`
+/// (joined by `/`), with its bytes as compared.
+fn files(dir: &Path, base: &Path, out: &mut Files) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for e in entries.flatten() {
+        let (path, name) = (e.path(), e.file_name().to_string_lossy().to_string());
+        if name.starts_with('.') || test(&name) {
+            continue;
+        }
+        if path.is_dir() {
+            files(&path, base, out);
+        } else if let Ok(bytes) = fs::read(&path) {
+            out.push((relative(&path, base), compared(bytes)));
+        }
+    }
+}
+
+/// `path` relative to `base`, joined by `/`.
+fn relative(path: &Path, base: &Path) -> String {
+    let rel = path.strip_prefix(base).unwrap_or(path);
+    rel.components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect::<Vec<_>>().join("/")
+}
+
+/// The paths of the crate a text names (see the module's doc): each path's first two names, the
+/// second empty where it has one only.
+pub fn named(text: &str) -> Vec<(String, String)> {
+    let mut found = vec![];
+    for root in ["crate::", "mr_parts::"] {
+        let mut from = 0;
+        while let Some(k) = text[from..].find(root) {
+            let at = from + k;
+            from = at + root.len();
+            if text[..at].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                continue;
+            }
+            paths(&text[from..], &[], &mut found);
+        }
+    }
+    found
+}
+
+/// The paths at the head of `text`, each after `prefix`, into `found`; the text after them.
+fn paths<'t>(mut text: &'t str, prefix: &[String], found: &mut Vec<(String, String)>) -> &'t str {
+    let mut path = prefix.to_vec();
+    loop {
+        text = text.trim_start();
+        if let Some(mut rest) = text.strip_prefix('{') {
+            loop {
+                rest = paths(rest, &path, found).trim_start();
+                match (rest.strip_prefix(','), rest.strip_prefix('}')) {
+                    (Some(r), _) => rest = r,
+                    (_, Some(r)) => return r,
+                    _ => return rest,
+                }
+            }
+        }
+        let n = text.find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(text.len());
+        if n == 0 {
+            break;
+        }
+        path.push(text[..n].to_string());
+        text = &text[n..];
+        match text.strip_prefix("::") {
+            Some(r) => text = r,
+            None => break,
+        }
+    }
+    let mut names = path.into_iter().filter(|n| n != "self");
+    if let Some(first) = names.next() {
+        found.push((first, names.next().unwrap_or_default()));
+    }
+    text
+}
+
+impl Parts {
+    /// The parts of the crate at `root` (its directories of `kinds`, `src/` and `programs/`)
+    /// and the core at `core`.
+    pub fn of(root: &Path, kinds: &[&str], core: &Path) -> Parts {
+        let mut made: Vec<(String, Files)> = vec![];
+        let mut one = |name: String, dirs: &[PathBuf], single: &[PathBuf], base: &Path| {
+            let mut all = vec![];
+            dirs.iter().for_each(|d| files(d, base, &mut all));
+            for f in single.iter().filter(|f| f.is_file()) {
+                all.push((relative(f, base), compared(fs::read(f).unwrap_or_default())));
+            }
+            all.sort();
+            made.push((name, all));
+        };
+        for kind in kinds {
+            for name in names(&root.join(kind), |p| p.join("mod.rs").is_file()) {
+                one(format!("{kind}/{name}"), &[root.join(kind).join(&name)], &[], root);
+            }
+        }
+        let src = root.join("src");
+        for file in names(&src, |p| p.extension().is_some_and(|x| x == "rs")) {
+            let module = file.trim_end_matches(".rs");
+            if file == "lib.rs" || test(&file) {
+                continue;
+            }
+            one(format!("src/{module}"), &[src.join(module)], &[src.join(&file)], root);
+        }
+        one(ROOT.into(), &[], &[src.join("lib.rs")], root);
+        for file in names(&root.join("programs"), |p| p.extension().is_some_and(|x| x == "rs")) {
+            one(format!("programs/{file}"), &[], &[root.join("programs").join(&file)], root);
+        }
+        one(CORE.into(), &[core.into()], &[], core);
+        let known: Vec<String> = made.iter().map(|(n, _)| n.clone()).collect();
+        let mut parts = Parts::default();
+        for (name, files) in made {
+            let mut uses = vec![];
+            for (_, bytes) in &files {
+                let Ok(text) = std::str::from_utf8(bytes) else { continue };
+                for (a, b) in named(text) {
+                    let kind = kinds.contains(&a.as_str()).then(|| format!("{a}/{b}"));
+                    let part = [kind, Some(format!("src/{a}"))].into_iter().flatten().find(|p| known.contains(p));
+                    uses.push(part.unwrap_or_else(|| ROOT.into()));
+                }
+            }
+            if name != CORE {
+                uses.push(CORE.into());
+            }
+            uses.sort();
+            uses.dedup();
+            uses.retain(|u| *u != name);
+            parts.found.insert(name, (digest(&files), uses));
+        }
+        parts
+    }
+
+    /// The parts `part` runs: itself first, then the others it names and they name, sorted.
+    pub fn runs(&self, part: &str) -> Vec<String> {
+        let mut all = vec![part.to_string()];
+        let mut k = 0;
+        while k < all.len() {
+            for u in self.found.get(&all[k]).map_or(&[][..], |(_, u)| &u[..]) {
+                if !all.contains(u) {
+                    all.push(u.clone());
+                }
+            }
+            k += 1;
+        }
+        all[1..].sort();
+        all
+    }
+}
+
+/// The names in `dir` whose path `keep` keeps, sorted.
+fn names(dir: &Path, keep: impl Fn(&Path) -> bool) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(dir) else { return vec![] };
+    let mut names: Vec<String> =
+        entries.flatten().filter(|e| keep(&e.path())).map(|e| e.file_name().to_string_lossy().to_string()).collect();
+    names.sort();
+    names
+}
+
+/// The code `parts` derives, as Rust: `code()` giving the library's (`mr_core::far::Code`: each
+/// part's digest, each component's parts run, the core run by every program), and `PROGRAMS_RUN`, per renderer of `programs/`
+/// by name, the parts the components it defines run.
+pub fn written(parts: &Parts) -> String {
+    let mut digests = String::new();
+    let mut runs = String::new();
+    let mut programs = String::new();
+    for (name, (digest, _)) in &parts.found {
+        digests.push_str(&format!("        ({name:?}, {digest:?}),\n"));
+        let ran = parts.runs(name);
+        if let Some(component) = name.strip_prefix("components/") {
+            runs.push_str(&format!("        ({component:?}, &{ran:?}),\n"));
+        } else if let Some(program) = name.strip_prefix("programs/").and_then(|p| p.strip_suffix(".rs")) {
+            programs.push_str(&format!("    ({program:?}, &{ran:?}),\n"));
+        }
+    }
+    format!(
+        "/// What the code of the library's parts is, as the build derived it.\n\
+         pub fn code() -> mr_core::far::Code {{\n    mr_core::far::Code::of(\n        &[\n{digests}        ],\n        \
+         &[\n{runs}        ],\n        &[{CORE:?}],\n    )\n}}\n\n\
+         /// Per renderer of `programs/`, by name, the parts the components it defines run.\n\
+         const PROGRAMS_RUN: &[(&str, &[&str])] = &[\n{programs}];\n"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn line_ends_and_where_a_checkout_lies_change_no_digest() {
+        let unix = vec![("components/a/mod.rs".to_string(), compared(b"fn a() {}\nfn b() {}\n".to_vec()))];
+        let windows = vec![("components/a/mod.rs".to_string(), compared(b"fn a() {}\r\nfn b() {}\r\n".to_vec()))];
+        assert_eq!(digest(&unix), digest(&windows));
+        let other = vec![("components/a/mod.rs".to_string(), compared(b"fn a() {}\nfn c() {}\n".to_vec()))];
+        assert_ne!(digest(&unix), digest(&other));
+        let moved = vec![("components/b/mod.rs".to_string(), unix[0].1.clone())];
+        assert_ne!(digest(&unix), digest(&moved), "a file's name is part of what it is");
+        let base = Path::new("/a/checkout");
+        assert_eq!(relative(&base.join("edges").join("image").join("mod.rs"), base), "edges/image/mod.rs");
+    }
+
+    #[test]
+    fn the_paths_named_are_found_in_groups_and_beside_words() {
+        let text = "use crate::{blend, edges::{self, made::Made, made_up}};\n\
+                    let x = crate::FAR; // see mr_parts::narrowing::{Unchanged::<V>}\n\
+                    my_crate::not_this(); \"crate::grid::cells\"";
+        let named = named(text);
+        let want = [("blend", ""), ("edges", ""), ("edges", "made"), ("edges", "made_up"), ("FAR", ""), ("grid", "cells"), ("narrowing", "Unchanged")];
+        for (a, b) in want {
+            assert!(named.contains(&(a.into(), b.into())), "{a}::{b} in {named:?}");
+        }
+        assert!(!named.iter().any(|(a, _)| a == "not_this"), "{named:?}");
+    }
+
+    #[test]
+    fn a_part_runs_what_it_names_and_they_name() {
+        let mut parts = Parts::default();
+        let mut put = |name: &str, uses: &[&str]| {
+            parts.found.insert(name.into(), ("0".into(), uses.iter().map(|u| u.to_string()).collect()));
+        };
+        put("components/a", &["src/m", CORE]);
+        put("src/m", &["edges/e", CORE]);
+        put("edges/e", &[CORE]);
+        put("components/b", &[CORE]);
+        put(CORE, &[]);
+        assert_eq!(parts.runs("components/a"), ["components/a", "edges/e", CORE, "src/m"]);
+        assert_eq!(parts.runs("components/b"), ["components/b", CORE]);
+    }
+}

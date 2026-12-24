@@ -45,6 +45,8 @@ pub struct Library {
     pub(crate) declared: std::sync::Mutex<Vec<(&'static str, MakeComponent, Component)>>,
     /// How many declarations this library has made so far ([`Library::components_made`]).
     pub(crate) made_count: std::sync::atomic::AtomicUsize,
+    /// What the code of its parts is, as the build derived it ([`Library::code`]).
+    code: crate::far::Code,
 }
 
 /// A copy keeps the identity (its lists are the same) and makes its declarations anew when
@@ -53,6 +55,7 @@ impl Clone for Library {
     fn clone(&self) -> Library {
         let mut copy = Library::new(self.components.clone(), self.types.clone(), self.apis.clone());
         copy.identity = self.identity;
+        copy.code = self.code.clone();
         copy
     }
 }
@@ -68,7 +71,25 @@ impl Library {
     pub fn new(components: Vec<(&'static str, MakeComponent)>, types: Vec<(&'static str, MakeNodeType)>, apis: Vec<(&'static str, crate::ApiDecl)>) -> Library {
         let identity = new_identity();
         let (made, declared, made_count) = Default::default();
-        Library { components, types, apis, identity, made, declared, made_count }
+        Library { components, types, apis, identity, made, declared, made_count, code: Default::default() }
+    }
+
+    /// It, its parts' code being `code` ([`Library::code`]).
+    pub fn with_code(mut self, code: crate::far::Code) -> Library {
+        self.code = code;
+        self
+    }
+
+    /// What the code of its parts is, as the build derived it: what a far machine running them
+    /// is held to ([`crate::far::identity`]). None known of a library made by hand.
+    pub fn code(&self) -> &crate::far::Code {
+        &self.code
+    }
+
+    /// Its parts' code to change in place (a program's own components added): which lists it
+    /// has is not changed by it.
+    pub fn code_mut(&mut self) -> &mut crate::far::Code {
+        &mut self.code
     }
 
     /// Which lists this library has: a number drawn process-wide when it was made and anew at

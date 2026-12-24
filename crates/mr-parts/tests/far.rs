@@ -6,8 +6,11 @@
 //! A type with parts crosses holding what its readers here read: the far side gives exactly that.
 //! A switch and an edit here leave the far side's nodes running, their state kept; an edit of
 //! what runs there is refused, naming the machine and what differs. A work group whose units
-//! are on the far machine runs there, its split and join with it. (What an input node holds,
-//! as the editor asks it, is held beside a work group to what the compiled program holds.)
+//! are on the far machine runs there, its split and join with it. A far side whose components
+//! run other code (as a build of an older source would) is refused before the first value,
+//! naming the part of code that differs; other code of a component it does not run refuses
+//! nothing. (What an input node holds, as the editor asks it, is held beside a work group to
+//! what the compiled program holds.)
 use std::{
     env,
     io::{BufRead, BufReader},
@@ -26,6 +29,8 @@ const CHILD: &str = "MR_FAR_CHILD";
 const KEY: &str = "MR_FAR_KEY";
 /// The components the far side's program is built of: its source and its reader.
 const BUILT: &str = "MR_FAR_BUILT";
+/// The part of code the far side's build is to differ in, as an older source's would.
+const OLDER: &str = "MR_FAR_OLDER";
 
 type Numbers = Arc<Vec<u32>>;
 
@@ -266,10 +271,18 @@ fn child() {
     let Ok(machine) = env::var(CHILD) else { return };
     let key = Key::from_env(KEY).unwrap();
     let built = env::var(BUILT).unwrap_or_else(|_| "counter plus".into());
-    let build = move || match built.split_once(' ') {
-        Some((source, reader)) => Ok(program(Some(&machine), source, reader)),
-        None if built == "grouped" => Ok(grouped(Some(&machine))),
-        None => Ok(switched(&machine, "counted")),
+    let older = env::var(OLDER).ok();
+    let build = move || {
+        let mut built = match built.split_once(' ') {
+            Some((source, reader)) => program(Some(&machine), source, reader),
+            None if built == "grouped" => grouped(Some(&machine)),
+            None if built == "coded" => mr_core::structure::Assembled { library: coded(), ..grouped(Some(&machine)) },
+            None => switched(&machine, "counted"),
+        };
+        // Built of an older source: that part's code another.
+        let code = built.library.code_mut();
+        code.parts.iter_mut().filter(|(p, _)| older.as_deref() == Some(*p)).for_each(|(_, d)| *d = "older");
+        Ok(built)
     };
     far::serve(None, key, build, compile).unwrap();
 }
@@ -291,9 +304,17 @@ fn start(machine: &str, key: &str) -> FarSide {
 /// A far side serving a program of the components `built` names (a source, a space, a reader;
 /// one word: [`switched`]).
 fn start_built(machine: &str, key: &str, built: &str) -> FarSide {
+    start_older(machine, key, built, None)
+}
+
+/// [`start_built`], its build differing in the code of part `older` where one is named.
+fn start_older(machine: &str, key: &str, built: &str, older: Option<&str>) -> FarSide {
     let mut command = Command::new(env::current_exe().unwrap());
     command.args(["--exact", "child", "--nocapture", "--test-threads=1"]);
     command.env(CHILD, machine).env(KEY, key).env(BUILT, built).stdout(Stdio::piped());
+    if let Some(older) = older {
+        command.env(OLDER, older);
+    }
     let mut child = command.spawn().unwrap();
     let lines = BufReader::new(child.stdout.take().unwrap()).lines();
     // The harness may say the test's name first, on the same line.
@@ -539,4 +560,63 @@ fn a_type_of_changes_crosses_to_a_slower_reader_every_value_once_in_order() {
     }
     assert!(all.iter().copied().eq(1..=all.len() as u32), "{all:?}");
     assert!(most > 1, "no run took more than one: {all:?}");
+}
+
+/// The library, its components of this file running code as a build would derive it of the
+/// file: each its own part and the file's.
+fn coded() -> Library {
+    let mut lib = library();
+    let code = lib.code_mut();
+    code.parts.extend([("tests/far.rs", "0"), ("tests/far.rs counter", "1"), ("tests/far.rs piecewise", "2"), ("tests/far.rs plus", "3")]);
+    let runs: [(&str, &'static [&'static str]); 3] = [
+        ("counter", &["tests/far.rs counter", "mr-core", "tests/far.rs"]),
+        ("piecewise", &["tests/far.rs piecewise", "mr-core", "tests/far.rs"]),
+        ("plus", &["tests/far.rs plus", "mr-core", "tests/far.rs"]),
+    ];
+    code.runs.extend(runs.map(|(c, r)| (c.to_string(), r)));
+    lib
+}
+
+#[test]
+fn the_build_derives_what_each_component_of_the_library_runs() {
+    let lib = mr_parts::library();
+    let code = lib.code();
+    assert_eq!(code.always, ["mr-core"]);
+    assert!(code.digest("mr-core").is_some_and(|d| d.len() == 32), "{:?}", code.digest("mr-core"));
+    for (name, _) in lib.components() {
+        let runs = code.runs(name).unwrap_or_else(|| panic!("{name}: no code derived"));
+        assert_eq!(runs[0], format!("components/{name}"));
+        assert!(runs.iter().all(|p| code.digest(p).is_some()), "{name}: {runs:?}");
+    }
+}
+
+#[test]
+fn a_far_side_running_other_code_is_refused_naming_the_part_that_differs() {
+    let code = coded().code().clone();
+    // A part no component on the far machine runs: no refusal of its own.
+    let used: Vec<&str> = ["counter", "piecewise"].iter().flat_map(|c| code.runs(c).unwrap().iter().copied()).collect();
+    let unused = code.parts.iter().map(|(p, _)| *p).find(|p| !used.contains(p)).expect("a part not run there");
+    let coded = |machine: Option<&str>| {
+        let mut a = grouped(machine);
+        a.library = coded();
+        a
+    };
+    for (k, older) in ["tests/far.rs counter", "tests/far.rs", "mr-core", "tests/far.rs plus", unused].into_iter().enumerate() {
+        let machine = format!("far-older-{k}");
+        let side = start_older(&machine, "k", "coded", Some(older));
+        far::reach(&machine, side.1, key("k"));
+        match compile(&coded(Some(&machine))) {
+            Ok(mut two) if !used.contains(&older) => {
+                let mut one = compile(&coded(None)).unwrap();
+                let (a, b) = (values(&mut one).unwrap(), values(&mut two));
+                assert_eq!(Ok(a), b, "{older}");
+            }
+            Ok(_) => panic!("{older}: a far side of other code is not refused"),
+            Err(refused) => {
+                assert!(used.contains(&older), "{older}: refused for a part not run there: {refused}");
+                let said = format!("it has `the code of {older} is older` where this program has `the code of {older} is ");
+                assert!(refused.contains(&format!("machine `{machine}`")) && refused.contains(&said), "{refused}");
+            }
+        }
+    }
 }

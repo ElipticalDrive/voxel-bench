@@ -10,6 +10,9 @@
 //! whose struct `Renderer` builds it (`mr_core::structure::Build`).
 use std::{env, fmt::Write as _, fs, path::Path};
 
+#[path = "build/code.rs"]
+mod code;
+
 fn main() {
     let manifest = env::var("CARGO_MANIFEST_DIR").unwrap();
     let roots = [Path::new(&manifest)];
@@ -124,11 +127,12 @@ fn main() {
     writeln!(code, "}}").unwrap();
     writeln!(code, "/// Every renderer written as a Rust program (`programs/`), by name.\npub fn programs() -> Vec<Written> {{\n    vec![\n{programs}    ]\n}}").unwrap();
     let dirs = kinds.map(|k| k.0);
+    code_of(&manifest, &dirs);
     writeln!(code, "/// The directories whose subdirectories with a `mod.rs` are parts, one per kind of part.\npub const KINDS: &[&str] = &{dirs:?};").unwrap();
     writeln!(code, "/// Every part found, edge types, then components, then node types, then APIs, each kind sorted by name.\npub const PARTS: &[mr_core::Part] = &[\n{list}];").unwrap();
     writeln!(
         code,
-        "/// The library the system uses: every component, node type and API.\npub fn library() -> mr_core::Library {{\n    mr_core::Library::new(\n        vec![\n{components}        ],\n        vec![\n{types}        ],\n        vec![\n{apis}        ],\n    )\n}}"
+        "/// The library the system uses: every component, node type and API.\npub fn library() -> mr_core::Library {{\n    mr_core::Library::new(\n        vec![\n{components}        ],\n        vec![\n{types}        ],\n        vec![\n{apis}        ],\n    )\n    .with_code(code())\n}}"
     )
     .unwrap();
     writeln!(code, "/// Every way an edge type offers to show its values as an image.\npub fn observers() -> Vec<Observer> {{\n    let mut all = vec![];\n{observers}    all\n}}").unwrap();
@@ -143,4 +147,16 @@ fn main() {
         code,
     )
     .unwrap();
+}
+
+/// Writes `code.rs`: what the code of the library's parts is (`build/code.rs`), the parts of the
+/// kinds `kinds`, the crate's own modules and renderers, and the core.
+fn code_of(manifest: &str, kinds: &[&str]) {
+    let root = Path::new(manifest);
+    let core = root.join("..").join("mr-core").join("src");
+    for dir in [root.join("src"), root.join("programs"), core.clone()] {
+        println!("cargo::rerun-if-changed={}", dir.display());
+    }
+    let parts = code::Parts::of(root, kinds, &core);
+    fs::write(Path::new(&env::var("OUT_DIR").unwrap()).join("code.rs"), code::written(&parts)).unwrap();
 }

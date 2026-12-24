@@ -18,8 +18,10 @@
 //! program) and, per edge leaving it, the parts of its type the value holds here (what the
 //! readers here read, [`crate::parts`]); the far side runs the nodes of that machine's units
 //! only, each edge leaving them an output of its own asking those parts ([`cut`]), and states
-//! what it runs (its cut and the library as far as the cut uses it, [`identity`]): a caller whose
-//! program puts other nodes there is refused, naming the machine and what differs. It answers one
+//! what it runs (its cut and the library as far as the cut uses it, the code of its components
+//! too as the build derived it, [`identity`]): a caller whose program puts other nodes there, or
+//! whose components there run other code, is refused before the first value, naming the machine
+//! and what differs (the component, or the part of code it shares with others). It answers one
 //! shot per run of the caller's side as a worker answers its parent; each value crossing states
 //! the parts it holds, and the gate here refuses, by name, one holding other parts than its edge.
 //! Nothing it receives names a path or a command.
@@ -122,15 +124,51 @@ fn reached(machine: &str) -> Option<Reach> {
     reached.iter().find(|(m, _)| m == machine).map(|(_, r)| r.clone())
 }
 
+/// What the code of a library's parts is, as the build derives it (a library's, [`Library::code`]):
+/// each part's digest by name (a part: a component's directory, an edge type's, a module the parts
+/// share, the core), per component, by name, the parts it runs, its own first, and the parts
+/// every program runs (the core, whose components too run there). Its texts as compared, two
+/// checkouts of the same source agree on every machine, wherever they lie.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Code {
+    /// Each part's digest, by name.
+    pub parts: Vec<(&'static str, &'static str)>,
+    /// Per component, by name, the parts it runs.
+    pub runs: Vec<(String, &'static [&'static str])>,
+    /// The parts every program runs.
+    pub always: &'static [&'static str],
+}
+
+impl Code {
+    /// The code of parts `parts` (by name, each one's digest), components running `runs`, every
+    /// program `always`.
+    pub fn of(
+        parts: &[(&'static str, &'static str)],
+        runs: &[(&'static str, &'static [&'static str])],
+        always: &'static [&'static str],
+    ) -> Code {
+        Code { parts: parts.to_vec(), runs: runs.iter().map(|(c, r)| (c.to_string(), *r)).collect(), always }
+    }
+
+    /// The parts component `component` runs, where they are known.
+    pub fn runs(&self, component: &str) -> Option<&'static [&'static str]> {
+        self.runs.iter().rev().find(|(c, _)| c == component).map(|(_, r)| *r)
+    }
+
+    /// The digest of part `part`, where it is known.
+    pub fn digest(&self, part: &str) -> Option<&'static str> {
+        self.parts.iter().find(|(p, _)| *p == part).map(|(_, d)| *d)
+    }
+}
+
 /// What a far machine runs, as both ends of a far edge compare it: `cut` (a program's [`cut`]) as
-/// written, and per component it uses, by name, the ports (name and type) and functions (name and
-/// APIs) the library declares of it. A line per item, so a difference is named by its line.
+/// written; per component it uses, by name, the ports (name and type) and functions (name and
+/// APIs) the library declares of it, and the parts of code it runs ([`Code`]); then the digest
+/// of each of those parts. A line per item, so a difference is named by its line: a component or
+/// a part whose code differs is named, one the cut does not use is not in it.
 pub fn identity(cut: &Graph, lib: &Library) -> String {
     let mut text = cut.to_string();
-    let mut used: Vec<&str> = cut.nodes.iter().map(|n| n.component.as_str()).collect();
-    used.sort_unstable();
-    used.dedup();
-    for name in used {
+    for name in used_components(cut) {
         text.push_str(&format!("\ncomponent {name}:"));
         let Some(c) = lib.component(name) else {
             text.push_str(" none");
@@ -141,7 +179,27 @@ pub fn identity(cut: &Graph, lib: &Library) -> String {
         }
         c.functions.iter().for_each(|f| text.push_str(&format!(" fn {} on {}", f.name, f.apis.join(", "))));
     }
+    let mut parts: Vec<&str> = lib.code().always.to_vec();
+    for name in used_components(cut) {
+        let runs = lib.code().runs(name);
+        let said = runs.map_or("not derived by the build".into(), |r| r.join(" "));
+        text.push_str(&format!("\ncomponent {name} runs the code of {said}"));
+        parts.extend(runs.unwrap_or_default());
+    }
+    parts.sort_unstable();
+    parts.dedup();
+    for part in parts {
+        text.push_str(&format!("\nthe code of {part} is {}", lib.code().digest(part).unwrap_or("not derived")));
+    }
     text
+}
+
+/// The components the nodes of `cut` are of, by name, sorted.
+fn used_components(cut: &Graph) -> Vec<&str> {
+    let mut used: Vec<&str> = cut.nodes.iter().map(|n| n.component.as_str()).collect();
+    used.sort_unstable();
+    used.dedup();
+    used
 }
 
 /// Where what machine `machine` runs (`there`, its [`identity`]) and what this program puts
@@ -154,7 +212,7 @@ fn differs(machine: &str, there: &str, here: &str) -> String {
             (x, y) => {
                 let said = |l: Option<&str>| l.map_or("nothing".into(), |l| format!("`{}`", l.trim()));
                 return format!(
-                    "machine `{machine}` runs other nodes than this program puts there: it has {} where this program has {}",
+                    "machine `{machine}` runs other than this program puts there: it has {} where this program has {}",
                     said(x),
                     said(y)
                 );
