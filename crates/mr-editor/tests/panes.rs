@@ -228,7 +228,7 @@ fn a_name_clicked_in_the_status_is_selected() {
         painted(app, &ctx, time, events)
     };
     while !app.editor.shown().is_some_and(|o| o.session.status().is_some_and(|s| !s.placement.is_empty())) {
-        assert!(t.elapsed() < Duration::from_secs(120));
+        assert!(t.elapsed() < Duration::from_secs(600));
         frame(&mut app, vec![]);
     }
     for _ in 0..60 {

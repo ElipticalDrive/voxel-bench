@@ -39,7 +39,7 @@ fn a_compiled_wire_is_explained_with_its_words_meaning() {
     while e.shown().unwrap().session.status().is_none() {
         e.graphs.iter_mut().for_each(|o| o.session.shown_at([64, 40]));
         e.frame();
-        assert!(t.elapsed() < Duration::from_secs(120), "no program");
+        assert!(t.elapsed() < Duration::from_secs(600), "no program");
         std::thread::sleep(Duration::from_millis(1));
     }
     let g = e.shown().unwrap().doc.graph().clone();

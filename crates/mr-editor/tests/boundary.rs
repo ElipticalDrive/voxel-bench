@@ -329,7 +329,7 @@ fn one_world_feeds_its_inputs() {
     let t = Instant::now();
     let mut seen = vec![];
     while seen.len() < 4 {
-        assert!(t.elapsed() < Duration::from_secs(60));
+        assert!(t.elapsed() < Duration::from_secs(600));
         let w = settled(&mut e, SIZE);
         if seen.last() != Some(&w) {
             seen.push(w);

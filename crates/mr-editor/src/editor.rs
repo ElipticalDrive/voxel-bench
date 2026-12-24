@@ -260,11 +260,13 @@ pub struct Editor {
 }
 
 /// Where a test harness's own programs are written: a directory of the test's own (named by its
-/// thread), emptied the first time this process uses it, never in the crate.
+/// thread) beside the test binary, as checkouts test at once, emptied the first time this process
+/// uses it, never in the crate.
 fn test_programs() -> PathBuf {
     static USED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(vec![]);
     let name: String = std::thread::current().name().unwrap_or("test").chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
-    let dir = std::env::temp_dir().join("mr-editor-programs").join(name);
+    let beside = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.to_path_buf()));
+    let dir = beside.unwrap_or_else(std::env::temp_dir).join("mr-editor-programs").join(name);
     let mut used = USED.lock().unwrap_or_else(|e| e.into_inner());
     if !used.contains(&dir) {
         let _ = std::fs::remove_dir_all(&dir);

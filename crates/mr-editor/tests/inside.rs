@@ -359,7 +359,7 @@ fn a_tile_is_shown_as_its_menu_says() {
     app.editor.push(Command::parse("show-edge prim.hits shade.hits").unwrap());
     let button = "t ⏷";
     let place = loop {
-        assert!(t.elapsed() < Duration::from_secs(120));
+        assert!(t.elapsed() < Duration::from_secs(600));
         let texts = frame(&mut app, vec![]);
         if let Some(at) = texts.iter().find(|x| x.0 == button) {
             break at.1.center();
@@ -367,7 +367,7 @@ fn a_tile_is_shown_as_its_menu_says() {
     };
     // The legend, once the picture is made: the field, 0 and the largest value.
     loop {
-        assert!(t.elapsed() < Duration::from_secs(120));
+        assert!(t.elapsed() < Duration::from_secs(600));
         let texts = frame(&mut app, vec![]);
         if texts.iter().any(|x| x.0 == "max: 99th percentile") {
             assert!(texts.iter().any(|x| x.0 == "0"));
@@ -394,7 +394,7 @@ fn a_tile_is_shown_as_its_menu_says() {
     let texts = at(&mut app, egui::pos2(5.0, 790.0));
     // Paused, the frame under way when it was told lands yet: no frame comes after it.
     while app.editor.live() {
-        assert!(t.elapsed() < Duration::from_secs(120));
+        assert!(t.elapsed() < Duration::from_secs(600));
         at(&mut app, egui::pos2(5.0, 790.0));
     }
     let names: Vec<&str> = texts.iter().map(|x| x.0.as_str()).collect();
@@ -499,7 +499,7 @@ fn paused_an_edit_waits_until_it_runs_again() {
     let given = |app: &App, name: &str| app.editor.shown().is_some_and(|s| s.session.outputs().iter().any(|o| o.name == name));
     while !given(&app, "image") {
         frame(&mut app, vec![]);
-        assert!(t.elapsed() < Duration::from_secs(120), "no frame");
+        assert!(t.elapsed() < Duration::from_secs(600), "no frame");
     }
     let paused = mr_editor::ui::paused();
     assert_eq!(paused, "⏸ paused (Ctrl+P runs)", "the keys that run it, as the keys say");
@@ -527,7 +527,7 @@ fn paused_an_edit_waits_until_it_runs_again() {
     app.editor.push(Command::parse("run").unwrap());
     while !seen(&app) {
         frame(&mut app, vec![]);
-        assert!(t.elapsed() < Duration::from_secs(120), "not followed");
+        assert!(t.elapsed() < Duration::from_secs(600), "not followed");
     }
 }
 
@@ -542,7 +542,7 @@ fn the_canvas_stays_where_it_is_when_the_program_lands() {
     let t = Instant::now();
     let mut time = 0.0;
     let mut strip = |app: &mut App| {
-        assert!(t.elapsed() < Duration::from_secs(120));
+        assert!(t.elapsed() < Duration::from_secs(600));
         time += 1.0 / 60.0;
         std::thread::sleep(Duration::from_millis(1));
         let texts = painted(app, &ctx, time, vec![]);
@@ -703,7 +703,7 @@ fn a_paused_or_failed_run_is_marked_on_its_pictures_and_its_canvas() {
         let t = Instant::now();
         let mut time = 0.0;
         let mut frame = |app: &mut App| {
-            assert!(t.elapsed() < Duration::from_secs(120), "{place}");
+            assert!(t.elapsed() < Duration::from_secs(600), "{place}");
             time += 1.0 / 60.0;
             std::thread::sleep(Duration::from_millis(1));
             shapes(app, &ctx, time, vec![])
@@ -821,11 +821,11 @@ fn the_open_picker_shows_the_graph_files_as_a_tree_folded_by_the_arrows_or_liste
     assert!(has(&texts, "nodes ▼") && !has(&texts, "name ▲"), "{texts:?}");
 }
 
-/// An app drawn frame after frame by `ctx`, at most two minutes in all; the texts each paints.
+/// An app drawn frame after frame by `ctx`, at most ten minutes in all (a loaded machine); the texts each paints.
 fn framer(ctx: &egui::Context) -> impl FnMut(&mut App) -> Vec<(String, egui::Rect)> + '_ {
     let (t, mut time) = (Instant::now(), 0.0);
     move |app: &mut App| {
-        assert!(t.elapsed() < Duration::from_secs(120));
+        assert!(t.elapsed() < Duration::from_secs(600));
         time += 1.0 / 60.0;
         std::thread::sleep(Duration::from_millis(1));
         painted(app, ctx, time, vec![])

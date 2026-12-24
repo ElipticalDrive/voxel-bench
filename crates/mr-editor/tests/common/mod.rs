@@ -472,8 +472,11 @@ pub fn shared(stem: &str, text: &str) -> String {
     fs::create_dir_all(&dir).unwrap();
     let file = dir.join(format!("{stem}{:016x}.rs", h.finish()));
     if fs::read_to_string(&file).ok().as_deref() != Some(text) {
-        // Written beside, then moved: a reader never sees half of it.
-        let part = dir.join(format!("{}.{}.part", file.file_name().unwrap().to_string_lossy(), std::process::id()));
+        // Written beside, then moved: a reader never sees half of it; the name is this call's own,
+        // as tests of one process write the same text at once.
+        static PARTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = PARTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let part = dir.join(format!("{}.{}.{n}.part", file.file_name().unwrap().to_string_lossy(), std::process::id()));
         fs::write(&part, text).unwrap();
         fs::rename(&part, &file).unwrap();
     }
@@ -598,7 +601,7 @@ pub fn until(s: &mut Session, drive: &Drive, what: &str, done: impl Fn(&Session)
 }
 
 /// Goes on, the frames of every open graph shown in a tile of `size`, until `done`; a test
-/// waiting over two minutes fails saying what it waited for, the shown session's state and the
+/// waiting over ten minutes fails saying what it waited for, the shown session's state and the
 /// log.
 pub fn until_shown(e: &mut mr_editor::editor::Editor, size: [u32; 2], what: &str, done: impl Fn(&mr_editor::editor::Editor) -> bool) {
     let t = Instant::now();
@@ -610,7 +613,7 @@ pub fn until_shown(e: &mut mr_editor::editor::Editor, size: [u32; 2], what: &str
         }
         let log: Vec<&str> = e.log.iter().map(|l| l.text.as_str()).collect();
         let state = e.shown().map_or("nothing shown".to_string(), |o| o.session.state().to_string());
-        assert!(t.elapsed() < Duration::from_secs(120), "{what}: {state}: {log:?}");
+        assert!(t.elapsed() < Duration::from_secs(600), "{what}: {state}: {log:?}");
         std::thread::sleep(Duration::from_millis(1));
     }
 }

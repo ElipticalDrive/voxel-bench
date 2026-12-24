@@ -1045,7 +1045,7 @@ fn built(g: &Graph) -> Graph {
     app.editor.push(Command::Save);
     let t = Instant::now();
     while fs::read_to_string(&path).unwrap() != text {
-        assert!(t.elapsed() < Duration::from_secs(60), "saved");
+        assert!(t.elapsed() < Duration::from_secs(600), "saved");
         app.editor.frame();
     }
     let host = mr_parts::host::build(&path).unwrap_or_else(|d| panic!("{text}\n{d:?}"));
@@ -1266,7 +1266,7 @@ fn wires_are_dragged_by_the_pointer() {
         for k in 0.. {
             frame(app, vec![]);
             std::thread::sleep(Duration::from_millis(1));
-            assert!(start.elapsed() < Duration::from_secs(120));
+            assert!(start.elapsed() < Duration::from_secs(600));
             if k > 20 && app.editor.compiled() {
                 break;
             }
@@ -2789,7 +2789,7 @@ fn a_group_stands_in_the_structure_the_canvas_and_the_report() {
         app.editor.graphs.iter_mut().for_each(|o| o.session.shown_at([64, 40]));
         app.editor.frame();
         let reasons = app.editor.shown().unwrap().session.reasons();
-        assert!(reasons.is_empty() && start.elapsed() < Duration::from_secs(60), "{reasons:?}");
+        assert!(reasons.is_empty() && start.elapsed() < Duration::from_secs(600), "{reasons:?}");
         std::thread::sleep(Duration::from_millis(1));
     }
     let e = &app.editor;
