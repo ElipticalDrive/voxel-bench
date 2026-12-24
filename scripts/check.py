@@ -20,7 +20,8 @@ Default: spec build clippy test. `spec`: the lint of the architecture's symbolic
 (`scripts/spec.py`). `build`: the workspace and its tests in the `verify` profile
 (optimised, debug assertions and overflow checks on), warnings count as failures. `clippy`:
 clippy over the workspace, every warning a failure. Clippy brings the cross-check of one Windows
-target with it (code gated by platform is otherwise seen by CI alone). `test`: the workspace's tests in the
+target with it (code gated by platform is otherwise seen by CI alone), begun beside clippy where
+memory allows. `test`: the workspace's tests in the
 `verify` profile, the binding tests among them; `test FILE...` only those test files (e.g.
 `test edits spine` for `crates/*/tests/{edits,spine}.rs`), for a step's own tests; a name may
 carry its directory and `.rs` (dropped), one matching no test file of the workspace is an
@@ -897,9 +898,23 @@ if what[0] == "changed":
     os.execv(sys.executable, [sys.executable, __file__, *chosen])
 
 
+def windows_checks():
+    """The Windows cross-checks of `TARGETS`: [(target, status, text)]."""
+    return [(target, *cargo(["check", "--workspace", "--all-targets", "--message-format=short", "--target", target],
+                            logs / f"check-{target}.log")) for target in TARGETS]
+
+
+# The Windows checks begun while clippy runs, where `BESIDE_GB` of memory is available then
+# (they and clippy write apart, each its own target's directory): the step `windows` takes
+# their results.
+beside = {}
+
+
 def step(w):
     """One step of the run; its exit status (0 passed)."""
     rc = 0
+    if w == "clippy" and "windows" in what and available_gb() >= BESIDE_GB:
+        beside["windows"] = concurrent.futures.ThreadPoolExecutor(1).submit(windows_checks)
     if w == "spec":
         r = subprocess.run([sys.executable, str(ROOT / "scripts/spec.py")], cwd=ROOT)
         rc |= r.returncode != 0
@@ -916,8 +931,7 @@ def step(w):
         s, t = run_tests(files)
         rc |= tests("tests" + (f" {' '.join(files)}" if files else ""), s, t)
     elif w == "windows":
-        for target in TARGETS:
-            s, t = cargo(["check", "--workspace", "--all-targets", "--message-format=short", "--target", target], logs / f"check-{target}.log")
+        for target, s, t in beside.pop("windows").result() if "windows" in beside else windows_checks():
             rc |= compiled(f"check {target}", s, t)
     else:
         print(f"unknown: {w}")
