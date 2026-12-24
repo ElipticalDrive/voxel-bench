@@ -85,28 +85,41 @@ impl Program {
     }
 
     /// The dynamic form of function `f` of node `n` under the fused reads `inline`: the
-    /// writers its reads fuse (and theirs), then itself, each before what reads it.
+    /// writers its reads fuse (and theirs), then itself, each after those of them it reads, by a
+    /// fused read or a stored one (an open function also made at run time is made from stored
+    /// values): what they wrote in the run is set aside, so each reads what they write anew.
     fn beside(&self, n: usize, f: usize, inline: &HashSet<(usize, usize, usize)>) -> Vec<(usize, usize)> {
-        let mut reads: Vec<(usize, usize, usize)> = inline.iter().copied().collect();
-        reads.sort();
+        // The writers of what `(m, g)` reads this run, each by the input it is read on.
+        let writers = |(m, g): (usize, usize)| {
+            let node = &self.plan.nodes[m];
+            let read = (0..node.bound.len()).filter(move |&i| node.decl.functions[g].reads_input(i));
+            let slots = read.filter_map(|i| Some((i, node.bound[i]?)));
+            let now = slots.filter(|(_, s)| !self.plan.late.contains_key(s) && !self.plan.copies.contains_key(s));
+            now.filter_map(|(i, s)| Some((i, *self.plan.writer.get(&s)?))).collect::<Vec<_>>()
+        };
+        let mut members = vec![(n, f)];
+        let mut k = 0;
+        while k < members.len() {
+            let (m, g) = members[k];
+            for (i, w) in writers((m, g)) {
+                if inline.contains(&(m, g, i)) && !members.contains(&w) {
+                    members.push(w);
+                }
+            }
+            k += 1;
+        }
         let mut order = vec![];
-        let mut visit = vec![(n, f, false)];
-        while let Some((m, g, done)) = visit.pop() {
-            if order.contains(&(m, g)) {
+        let mut visit = vec![((n, f), false)];
+        while let Some((c, done)) = visit.pop() {
+            if order.contains(&c) {
                 continue;
             }
             if done {
-                order.push((m, g));
+                order.push(c);
                 continue;
             }
-            visit.push((m, g, true));
-            for &(a, b, i) in &reads {
-                if (a, b) == (m, g) {
-                    let slot = self.plan.nodes[a].bound[i].expect("a fused read is bound");
-                    let (w, h) = self.plan.writer[&slot];
-                    visit.push((w, h, false));
-                }
-            }
+            visit.push((c, true));
+            visit.extend(writers(c).into_iter().filter(|(_, w)| members.contains(w)).map(|(_, w)| (w, false)));
         }
         order
     }

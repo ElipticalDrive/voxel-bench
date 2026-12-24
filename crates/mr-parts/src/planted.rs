@@ -996,6 +996,13 @@ pub mod once {
         }
     }
 
+    impl<T: Pick + ?Sized> Pick for Arc<T> {
+        #[inline]
+        fn pick(&self, k: u32) -> u32 {
+            (**self).pick(k)
+        }
+    }
+
     impl<T: Pick> Pick for Indirect<T> {
         fn pick(&self, k: u32) -> u32 {
             self.tick();
@@ -1035,6 +1042,53 @@ pub mod once {
     impl DynNode for Giver {
         fn call(&mut self, _: usize, io: &mut Io) {
             io.put::<Value>(0, indirect::shared(table(self), io.open_calls()));
+        }
+    }
+
+    /// Another table, asked through the one it reads: `2 pick(k)`.
+    pub struct Twice<P>(P);
+
+    impl<P: Pick> Pick for Twice<P> {
+        #[inline]
+        fn pick(&self, k: u32) -> u32 {
+            2 * self.0.pick(k)
+        }
+    }
+
+    /// The node giving a table made of the one it reads.
+    pub struct Relay;
+
+    pub const RELAY: &str = concat!(module_path!(), "::{twice}");
+
+    /// The table made of `p`, for code built together and the node's own `call` alike.
+    #[inline]
+    pub fn twice<P: Pick>(_: &Relay, p: P) -> Twice<P> {
+        Twice(p)
+    }
+
+    impl DynNode for Relay {
+        fn call(&mut self, _: usize, io: &mut Io) {
+            let p: Value = io.input::<Value>(0).clone();
+            io.put::<Value>(0, indirect::shared(twice(self, p), io.open_calls()));
+        }
+    }
+
+    /// The node of a caller of two tables.
+    pub struct Both;
+
+    pub const BOTH: &str = concat!(module_path!(), "::{both}");
+
+    /// What it makes of them: `pick(5)` of the one plus `pick(7)` of the other.
+    #[inline]
+    pub fn both<P: Pick + ?Sized, Q: Pick + ?Sized>(_: &Both, p: &P, q: &Q) -> u32 {
+        p.pick(5) + q.pick(7)
+    }
+
+    impl DynNode for Both {
+        fn call(&mut self, _: usize, io: &mut Io) {
+            let (p, q): (&Value, &Value) = (io.input(0), io.input(1));
+            let v = both(self, &**p, &**q);
+            io.put::<Vec<u32>>(0, vec![v]);
         }
     }
 

@@ -10,6 +10,9 @@
 //! the table into its own state (declaring no read of it), and whose function over items reads
 //! that state; each item's value is the one computed directly, all four ways, and apart on the
 //! CPU the table is called on the first frame only (its reads unchanged after).
+//!
+//! And the check of built code where a table made of another is made at run time (a caller over
+//! `Once` stating no element function calls it) while a built caller calls both.
 use mr_testing::unopened;
 
 use mr_core::{
@@ -218,4 +221,72 @@ fn calls_made_once_a_frame_into_state_are_read_per_item_whichever_way_it_runs() 
         ran += 1;
     }
     assert!(ran >= 2, "ran {ran} of 4 ways");
+}
+
+/// A graph where `b`, built, calls the table `t` and the table `r` made of it, in either order,
+/// while `a`, stating no element function, calls `r` at run time, so `r` is made there from `t`'s
+/// value.
+fn relayed(swapped: bool) -> Graph {
+    built(|s| {
+        let t = s.node("table").named("t");
+        let r = s.node("relay").named("r");
+        let a = s.node("plain_asker").named("a");
+        let b = s.node("both").named("b");
+        r.read("table", t.out("table"));
+        a.read("table", r.out("table"));
+        let [first, second] = if swapped { [r, t] } else { [t, r] };
+        b.read("first", first.out("table"));
+        b.read("second", second.out("table"));
+        s.output(a.out("out")).named("ask");
+        s.output(b.out("out")).named("both");
+    })
+}
+
+/// A built function is compared with the dynamic form it replaces, its providers run anew each
+/// after those it reads, whether that read is compiled in or, as one also made at run time makes
+/// it, stored: the frames go on and the forms are equal, built before the first run or after it.
+#[test]
+fn a_build_is_checked_beside_providers_reading_each_other_s_values() {
+    let mut lib = library();
+    let relay = || {
+        let f = FnDecl {
+            reads: vec![Read::Input { input: 0, how: Access::Calls }],
+            writes: vec![Write::Output { port: 0, how: Out::Callable }],
+            apis: vec![apis().0],
+            ..FnDecl::new("twice", Domain::Open)
+        };
+        Component { code: vec![(apis().0, once::RELAY)], ..component(vec![table_port("table")], vec![table_port("table")], f, || Box::new(once::Relay), "", "") }
+    };
+    let both = || {
+        let f = FnDecl {
+            reads: (0..2).map(|input| Read::Input { input, how: Access::Calls }).collect(),
+            writes: vec![Write::Output { port: 0, how: Out::One }],
+            apis: vec![apis().0],
+            ..FnDecl::new("both", Domain::Once)
+        };
+        let inputs = vec![table_port("first"), table_port("second")];
+        Component { code: vec![(apis().0, once::BOTH)], ..component(inputs, vec![list("out")], f, || Box::new(once::Both), "", "") }
+    };
+    let plain_asker = || {
+        let mut c = Component { code: vec![], ..asker() };
+        c.functions[0].apis = vec![apis().0];
+        c
+    };
+    lib.components_mut().extend([("relay", mr_core::component_maker(relay)), ("both", mr_core::component_maker(both)), ("plain_asker", mr_core::component_maker(plain_asker))]);
+    let pick = |k| once::Pick::pick(&once::Table, k);
+    for (swapped, want) in [(false, pick(5) + 2 * pick(7)), (true, 2 * pick(5) + pick(7))] {
+        for builds in [Builds::Wait, Builds::Background] {
+            let what = format!("swapped {swapped}, {builds:?}");
+            let options = Options { builds, swap_checks: 2, ..Options::default() };
+            let mut p = Program::compile_with(&relayed(swapped), &lib, options).unwrap_or_else(|e| panic!("{what}: {e:?}"));
+            p.finish_builds();
+            for frame in 0..4 {
+                let out = p.next_stored().unwrap_or_else(|f| panic!("{what}, frame {frame}: {f}"));
+                let of = |name: &str| out.iter().find(|(n, _, _)| n == name).unwrap_or_else(|| panic!("{what}: no output {name}")).1.to_vec();
+                assert_eq!((of("ask"), of("both")), (vec![2 * direct()], vec![want]), "{what}, frame {frame}");
+            }
+            let checks: Vec<_> = p.swap_checks().iter().map(|c| (c.function.as_str(), c.runs, c.equal.clone())).collect();
+            assert_eq!(checks, [("b.both", 2, Ok(1.0))], "{what}");
+        }
+    }
 }
