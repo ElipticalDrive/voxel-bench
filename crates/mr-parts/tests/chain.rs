@@ -223,7 +223,11 @@ fn a_missing_type_is_refused_by_name() {
 fn a_restart_drops_the_history_giving_a_fresh_chains_first_frame() {
     let g = graph("spine");
     let Some(given) = outputs(&g) else { return };
-    let effects = || vec![Effect::new(&effect_where(holding_history), &[("weight", 0.25)])];
+    // One reading nothing this test does not give: the type it refines and the view's.
+    let types = [given_type(&g), view(&g).1.ty];
+    let fed = |c: &Component| c.inputs.iter().all(|i| types.contains(&i.category_name()));
+    let name = effect_where(|c| holding_history(c) && fed(c));
+    let effects = || vec![Effect::new(&name, &[("weight", 0.25)])];
     let fresh = Chain::new(mr_parts::library(), effects()).frame(&g, &given, &[view(&g)]).unwrap().words;
     let mut chain = Chain::new(mr_parts::library(), effects());
     let frames: Vec<_> = (0..4).map(|_| chain.frame(&g, &given, &[view(&g)]).unwrap().words).collect();
