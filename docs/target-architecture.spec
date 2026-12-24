@@ -820,8 +820,9 @@ Q6  o:11-30 must "nodes are checked during development" and "a compiled pipeline
 # Node types and references
 Q7  o:11-29 must all c: Component | scored_against(c, reference(node_type(c)))   -- by a fuzzer or generator; per node, not per graph
 Q7a o:11-30 never some n: Node, g: Graph | "n is tested against the whole graph g"
-Q8  o:11-30 is all n: Node | node_type(n) = ("the edge types of inputs(n)", "the edge types of outputs(n)")
-              -- never its port names or its functions' facts, which say how and not what
+Q8  o:12-24 is all n: Node | node_type(n) = ("inputs(n), each named and of an edge type", "outputs(n), each named and of an edge type")
+              -- as a function's signature; never its functions' facts, which say how and not what
+Q8b p  must   all c: Component | "c uses the port names of node_type(c)"          -- so a component stands in another's place with nothing rewired
 Q8a o:12-23 must "an optional input adds something used where it is connected and never makes another node type; it need not belong to a feature"
 Q9  o:11-30 must all t: NodeType | some r: Reference | r = reference(t)          -- trivial ones too
 Q9a o:11-30 is all t: NodeType | reference(t) = "the type's contract, stated symbolically and functionally"
@@ -830,7 +831,7 @@ Q9k o:12-23 never some t: NodeType | "an existing node type covers the job of t"
 Q9e o:12-01 must all c: Component | declares(c, "what c is within node_type(c): its reference, or one compared with it") and "the checks act on the stated value, never on the name of c, and it is not a role"
 Q9f o:12-01 must "a node type defines a set of metadata present in every node of that type, describing what each one is; whether a node is a reference lives there; the node type describes the metadata's form and each node has its own value of it"
 Q9g o:12-01 may "a node type has several references, to accommodate different subtypes and policies"
-Q9h o:12-01 must "a node type is declared as a library part in one place: its input and output edge types and the form of its nodes' metadata (fields, each with allowed values); a component's type is found from its ports; a component whose ports match no declared type or whose metadata does not fit the form is refused with a plain message"
+Q9h o:12-01 must "a node type is declared as a library part in one place: its named inputs and outputs with their edge types and the form of its nodes' metadata (fields, each with allowed values); a component states its type and takes its ports from it; a component whose code does not fit that type or whose metadata does not fit the form is refused with a plain message"
 Q9j o:12-04 must "a field that is a subtype lists no values in the type's declaration: its allowed values are those the type's references state, so a new value (an effect, a projection) arrives with its reference and touches no file of the type"
 Q9i o:12-01 must "the checks know four meanings of what a node is: reference, compared with it, generator (makes sampled values of an edge type), probe (turns an open output into stored values); a type's metadata form says which of its values carry which meaning and may add fields of its own; what only probes a source's contract is that source type's reference"
 Q15e o:12-01 must "corner cases and edge cases are the same thing and may be the domain of any reference; whatever of a node no reference covers is flagged, so that what has references can be tracked; references may be a little behind"

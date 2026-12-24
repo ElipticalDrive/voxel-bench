@@ -3,8 +3,10 @@
 - Correctness is tested per node, not per graph: each node type has a reference node, and a
   fuzzer or generator compares every component of that type with it (owner, 2026-11-29 and
   2026-11-30).
-- A node type is what a node takes and gives: its inputs' and outputs' edge types, never its
-  port names or its functions' facts, which say how and not what (owner, 2026-11-30). An
+- A node type is what a node takes and gives, as a function's signature is: its inputs and
+  outputs, each named and of an edge type (owner, 2026-12-24). Its functions' facts are no
+  part of it: they say how and not what (owner, 2026-11-30). **◇** Every component of the type
+  uses the type's names, so any of them stands in another's place with nothing rewired. An
   optional input adds something used where it is connected and never makes another node
   type; it need not belong to a feature.
 - Every node type gets a reference, trivial ones too: it states the type's contract,
@@ -19,10 +21,10 @@
   form of that metadata, and each node has its own value of it (owner, 2026-12-01).
 - A node type may have several references, to accommodate different subtypes and policies
   (owner, 2026-12-01).
-- A node type is declared as a library part, in one place: its input and output edge
-  types and the form of its nodes' metadata (the fields, each with its allowed values).
-  The declaration ensures the correctness of what it declares: a component's type is found
-  from its ports, and a component whose ports match no declared type, or whose metadata
+- A node type is declared as a library part, in one place: its named inputs and outputs
+  with their edge types, and the form of its nodes' metadata (the fields, each with its allowed values).
+  The declaration ensures the correctness of what it declares: **◇** a component
+  states its type and takes its ports from it; a component whose code does not fit that type, or whose metadata
   does not fit its type's form, is refused with a plain message (owner, 2026-12-01).
 - A field that is a subtype lists no values in the type's declaration: its allowed values
   are those the type's references state, so a new value (an effect, a projection) arrives
