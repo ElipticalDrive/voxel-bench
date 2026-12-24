@@ -109,7 +109,8 @@ needed so far.
 
 **Splitting.**
 
-- Every type of data may implement its own splitting programs, to provide more specialised
+- An edge type controls the algorithms that split its data (owner, 2026-12-23) and may have
+  several (owner, 2026-12-24): splitting programs of its own, to provide more specialised
   units of work, as well as ways of executing on split types (owner, 2026-12-21). A type still
   exists as a unit of the library, at a lower level than before (owner, 2026-12-21).
 - A group of CPUs may stand in the place of one, a work group: the code running on its members

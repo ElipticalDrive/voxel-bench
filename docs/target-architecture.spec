@@ -316,6 +316,10 @@ G7n o:12-09 never "a graph is edited silently"
 # The world's input
 G7g o:12-09 must "the world's input only provides information: it states what exists and selects nothing for a view; choosing what matters for a view (which lights reach a pixel, how much detail) is rendering, done by components in the graph"
 G7h o:12-09 never "the graph chooses when a part of a world is loaded"   -- at most it gives out, at an output node, information the decision uses
+G8w o:12-24 must   "every technique is agnostic to whether it reads part of a world or all of it, and is never told that something is missing"
+G8x o:12-24 must   "what stands in the place of an absent part of a world is decided by what supplies the world, written in the program's Rust"
+G8y o:12-23 may    "worlds larger than memory are queried and serialised by nodes and by the program's code"
+G8z o:12-24 may    "only what supplies an authoritative world gives a measure of completeness, and only where that world may be compared with another"
 G8e p  must   "which world feeds an input is chosen by the program around the graph (the editor, a command, a test), never by the graph; there is no default world: where several worlds could feed an input and none is chosen, the input is refused, naming it and those worlds; where one could, it does"
 G8c o:11-30 must "the world keeps the data of what it ideally looks like (material colours, sky, lights), itself or in an entity it owns; a shading node's contract is to render that accurately"
 G8d o:11-30 accept "a world lacking some kind of data cannot support the nodes that need it: nothing provides their inputs"
@@ -480,6 +484,8 @@ T16d p is     family(t) = ScreenFields  <=> "values laid over the screen"       
 
 # Splitting
 T20 o:12-21 may "every type implements its own splitting, to give specialised units of work, and ways of executing on split types"
+T20a o:12-23 must "an edge type controls the splitting algorithms for its data"
+T20b o:12-24 may "an edge type has several splitting algorithms"
 T21 o:12-21 may "a group of CPUs in the place of one (a work group): the same code on each member, its input of the group type, split going in and joined coming out"
 T21b o:12-22 is "whatever defines a type defines its split; the split type is a type of its own, and splitting gives a bundle of its values"
 T21c o:12-22 is "a bundle is joined by the opposite of the function that split it, carried with the bundle; the user may override it"

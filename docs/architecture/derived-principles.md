@@ -45,3 +45,7 @@ brief and verdict against it. The owner corrects it by saying so.
     Bloat (code, documents, tests, records, tools) and contrivance (a mechanism more artificial
     than its purpose needs) scale as badly as work per combination, and are looked for in the
     same way (2026-12-23).
+12. **Repeated code is a question to the library.** Wherever boilerplate or commonly repeated
+    code appears, consider if and how the library should change so that less of it exists
+    (2026-12-24), weighed against principle 11: the change must not itself be bloat or
+    contrivance.

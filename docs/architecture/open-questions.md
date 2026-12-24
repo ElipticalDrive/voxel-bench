@@ -5,9 +5,9 @@
 - How the editor shows and edits a structure built by a Rust program (a loop in Rust cannot be
   edited as boxes).
 
-- Worlds larger than memory (in scope, owner 2026-12-13): how a world arrives in pieces, what
-  a renderer may assume of the part it does not hold, and how much of the relation between a
-  server holding the world and the clients viewing it the architecture describes.
+- Worlds larger than memory (in scope, owner 2026-12-13): how a world arrives in pieces, and
+  how much of the relation between a server holding the world and the clients viewing it the
+  architecture describes.
 - The time a crossing takes, shown on its edge in the heat map, as the time of a function is
   shown on its node.
 - The form of the world's lighting part: the kinds of light in its list beside direction

@@ -5,6 +5,13 @@
   how much detail) is rendering, done by components in the graph. When a part of a world is
   loaded is never chosen by the graph: at most it gives out, at an output node, information
   the decision uses.
+- Every technique is agnostic to whether it reads part of a world or all of it, and is never
+  told that something is missing. What stands in the place of an absent part is decided by
+  what supplies the world, written in the program's Rust (owner, 2026-12-24). Worlds larger
+  than memory may be queried and serialised by nodes and by the program's code (owner,
+  2026-12-23).
+- Only what supplies an authoritative world can give a measure of completeness, and only
+  where that world may be compared with another (owner, 2026-12-24).
 - **◇** Which world feeds an input is chosen by the program around the graph (the editor, a
   command, a test), never by the graph. There is no default world: where several worlds could
   feed an input and none is chosen, the input is refused, naming it and those worlds; where
