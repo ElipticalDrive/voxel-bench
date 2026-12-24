@@ -83,7 +83,9 @@ pub enum Command {
     /// Opens a file as a copy: a graph of no file, saving asks where and never writes the file
     /// read.
     OpenCopy(String),
-    New,
+    /// A new program's source, its build empty, written to that file (`None`: the first free
+    /// `new.rs` where the user's own programs are) and opened, not built yet.
+    New(Option<String>),
     Save,
     SaveAs(String),
     /// Closes a graph, asking first if it has unsaved edits.
@@ -552,7 +554,8 @@ impl Command {
             ["open", _, ..] => Command::Open { path: rest.into(), beside: false },
             ["open-beside", _, ..] => Command::Open { path: rest.into(), beside: true },
             ["open-copy", _, ..] => Command::OpenCopy(rest.into()),
-            ["new"] => Command::New,
+            ["new"] => Command::New(None),
+            ["new", _, ..] => Command::New(Some(rest.into())),
             ["save"] => Command::Save,
             ["save-as", _, ..] => Command::SaveAs(rest.into()),
             ["close"] => Command::Close(Which::Shown),

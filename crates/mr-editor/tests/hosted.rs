@@ -91,7 +91,7 @@ fn a_source_runs_in_its_host_and_is_swapped_anew_when_edited() {
     // A structural edit the source cannot take plainly is refused at its line; a knob is taken.
     let text = fs::read_to_string(&file).unwrap();
     let line = text.lines().position(|l| l.contains("s.own_node(")).unwrap() + 1;
-    let refused = doc.edit(&Edit::SetApi { id: "levels".into(), api: Some("scalar".into()) }).unwrap_err();
+    let refused = doc.edit(&Edit::SetComponent { id: "levels".into(), component: "face_shade".into() }).unwrap_err();
     assert!(refused.contains(&format!("posterized.rs:{line}:")), "{refused}");
     let used = text.lines().position(|l| l.contains("s.output(levels")).unwrap() + 1;
     let refused = doc.edit(&Edit::RemoveNode { id: "levels".into() }).unwrap_err();
@@ -477,7 +477,7 @@ fn a_canvas_edit_is_an_edit_of_the_source() {
     let more = "let more = s.node(\"face_shade\").named(\"more\");";
     let added = last(&written, more);
     assert_eq!(text(&app), added, "{:?}", app.editor.refused);
-    assert!(of(&app, &file).doc.graph().nodes.iter().all(|n| n.id != "more"), "shown as built until built");
+    assert!(of(&app, &file).doc.graph().nodes.iter().any(|n| n.id == "more"), "shown at once");
     assert_eq!(of(&app, &file).running(), Some(Running::Unsaved));
     let end = |node: &str, port: &str| mr_core::graph::End { node: node.into(), port: port.into() };
     let input = |name: &str| end(name, mr_core::graph::INPUT_PORT);

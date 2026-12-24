@@ -25,8 +25,10 @@ not saved`. Where the value is no literal (a constant, an expression, a helper's
 the call is in a loop, the knob is set live alone and the pane says at which line it is
 computed. The text is edited where the structure recorded its calls (the places the program's
 calls gave), every other byte kept, comments and formatting with them. A plain structural edit
-is written into the text, not saved, the canvas showing the structure built until the text is
-saved and built. What is added is one call as a program written by hand states it, put where a
+is applied to the structure shown at once, as to any graph, and written into the text, not
+saved; refused by either, neither changes, and undo takes both back. Saved, the structure its
+build gives is shown in place of the one shown, whatever that was; where the canvas edited it
+and the build gives another, the log says so once. What is added is one call as a program written by hand states it, put where a
 paste puts lines (at the end of the function taking the structure, a name it binds made free
 there): a node (`let name = s.node("component").named("name");`), an input
 (`s.input("type").named("name")`), a unit (`s.unit(&["gpu"]).named("name")`), an output

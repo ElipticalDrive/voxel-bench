@@ -191,6 +191,8 @@ pub struct Editor {
     pub picker_sort: crate::choose::Sort,
     /// What starts a worker process.
     pub launch: Launch,
+    /// Where the user's own programs are written: a new one, and an own copy of a shipped one.
+    pub programs: PathBuf,
     pub view: View,
     pub docks: Docks,
     /// A pane whose window is to come in front.
@@ -262,6 +264,21 @@ pub struct Editor {
     outlived: bool,
 }
 
+/// Where a test harness's own programs are written: a directory of the test's own (named by its
+/// thread), emptied the first time this process uses it, never in the crate.
+fn test_programs() -> PathBuf {
+    static USED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(vec![]);
+    let name: String = std::thread::current().name().unwrap_or("test").chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
+    let dir = std::env::temp_dir().join("mr-editor-programs").join(name);
+    let mut used = USED.lock().unwrap_or_else(|e| e.into_inner());
+    if !used.contains(&dir) {
+        let _ = std::fs::remove_dir_all(&dir);
+        used.push(dir.clone());
+    }
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
 impl Default for Editor {
     fn default() -> Editor {
         let leaving = Leaving::default();
@@ -279,6 +296,7 @@ impl Default for Editor {
             picker_sort: Default::default(),
             want: None,
             launch: Launch::default(),
+            programs: PathBuf::from("."),
             view: View { overlays: true, ..View::default() },
             docks: Docks::default(),
             to_focus: None,
@@ -339,6 +357,9 @@ impl Editor {
     pub fn launched(launch: Launch) -> Editor {
         let mut editor = Editor::default();
         editor.launch = launch;
+        if let Launch::TestThread = launch {
+            editor.programs = test_programs();
+        }
         editor
     }
 
@@ -503,7 +524,9 @@ impl Editor {
             open.session.tick(&drive, &mut lines);
             // Its source built anew is shown: the document is its structure from now on.
             if let Some(rebuilt) = open.session.rebuilt() {
-                open.doc.rebuilt(rebuilt.graph, &rebuilt.text);
+                if let Some(other) = open.doc.rebuilt(rebuilt.graph, &rebuilt.text) {
+                    said.push((name.clone(), Said::new(Kind::File, "", other)));
+                }
                 open.followed = open.doc.version();
                 self.library.own(&rebuilt.lib, &rebuilt.reported.own);
             }
@@ -607,6 +630,19 @@ impl Editor {
             }
         }
         refused
+    }
+
+    /// Writes a new program's source to `file` (`None`: the first free `new.rs` where the user's
+    /// own programs are), refused where a file is there, and opens it, not built.
+    fn new_program(&mut self, file: Option<PathBuf>) -> Result<(), String> {
+        let free = |n: usize| self.programs.join(if n == 1 { "new.rs".into() } else { format!("new{n}.rs") });
+        let path = file.unwrap_or_else(|| (1..).map(free).find(|p| !p.exists()).expect("a free name"));
+        let said = |e: std::io::Error| format!("{}: {e}", path.display());
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(said)?;
+        std::io::Write::write_all(&mut f, crate::doc::NEW.as_bytes()).map_err(said)?;
+        self.add(Document::unbuilt(&path)?, Around::default());
+        self.remember(&path);
+        Ok(())
     }
 
     /// Reads the graph at `path` on a thread; it is opened once read (`copy`: as a copy).
@@ -880,7 +916,7 @@ impl Editor {
                 self.remember(&path);
             }
             Command::OpenCopy(path) => self.read(PathBuf::from(path), true),
-            Command::New => self.add(Document::default(), Around::default()),
+            Command::New(file) => self.new_program(file.map(PathBuf::from))?,
             Command::Save => self.write(None)?,
             Command::SaveAs(path) => self.write(Some(PathBuf::from(path)))?,
             Command::Close(which) => {

@@ -1100,13 +1100,18 @@ impl Session {
     }
 
     /// Runs `graph` from now on: what changed goes to the running program (node knobs) or is
-    /// compiled.
+    /// compiled. Of a source, its structure is what it builds: a structure shown that differs
+    /// waits for the build of the text, the knobs of nodes that run set live.
     pub fn follow(&mut self, graph: &Graph, drive: &Drive) {
         if *graph == self.graph {
             return;
         }
-        let knobs = knobs_between(&self.graph, graph, &self.lib);
+        let mut knobs = knobs_between(&self.graph, graph, &self.lib);
         self.graph = graph.clone();
+        if let Some(h) = &self.hosted {
+            let Some(knobs) = knobs.as_mut() else { return };
+            knobs.retain(|k| h.base.nodes.iter().any(|n| n.id == k.0));
+        }
         match (knobs, self.next.as_mut().or(self.current.as_mut())) {
             // Set on a failed program, a knob would be refused: it is in the graph, for the
             // restart.

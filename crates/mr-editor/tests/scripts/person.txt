@@ -33,6 +33,7 @@ choose materials
 rename-input materials colours
 connect colours shade.materials
 fit
+save
 wait compiled
 wait 1 s
 shot target/editor/q-3-unfinished.png
@@ -45,10 +46,12 @@ choose shade.colour
 rename-output colour image
 tidy
 fit
+save
 wait compiled
 wait 2 s
 shot target/editor/q-4-built.png
 unbind cam.camera prim.camera
+save
 wait compiled
 wait 1 s
 shot target/editor/q-5-broken.png
@@ -58,12 +61,14 @@ wait 1 s
 shot target/editor/q-6-reasons.png
 connect cam.camera prim.camera
 knob prim nothing 3
+save
 wait compiled
 wait 1 s
 shot target/editor/q-7-refused.png
 undo
 fold input view off
 input-field view fov 80
+save
 wait compiled
 wait 2 s
 shot target/editor/q-8-mended.png
@@ -73,22 +78,25 @@ fit
 pick -
 show-edge prim.hits shade.hits
 show-as prim_hits_shade by t
+save
 wait compiled
 wait 2 s
 shot target/editor/q-9-field.png
 input-field view lighting 0
 pick output image
+save
 wait compiled
 wait 2 s
 shot target/editor/q-10-unlit.png
 input-field view lighting 1
+save
 wait compiled
 wait 1 s
 check now
 wait 4 s
 pick -
 shot target/editor/q-11-checked.png
-save-as target/editor/q-mine.graph
+save-as target/editor/q-mine.rs
 wait 1 s
 shot target/editor/q-12-saved.png
 knob prim tmax 50

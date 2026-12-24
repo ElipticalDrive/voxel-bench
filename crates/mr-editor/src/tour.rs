@@ -308,7 +308,7 @@ impl crate::editor::Editor {
         match t {
             Touring::Start => {
                 if self.shown().is_none_or(|o| !empty(o.doc.graph())) {
-                    self.push(Command::New);
+                    self.push(Command::New(None));
                 }
                 self.tour = Some(Playing::new(parse(SHIPPED)?));
             }

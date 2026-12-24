@@ -52,8 +52,9 @@ Escape leaves. A command that cannot be made now is dim and says why: nothing to
 nothing selected, nothing copied, no graph shown, or a step only a script takes (`wait`,
 `window`, `shot`).
 
-**The tour.** The command `tour` (in the palette; the empty graph's hint names it) opens an
-empty graph (unless the one shown is empty) and a window at the bottom left that builds a first
+**The tour.** The command `tour` (in the palette; the empty graph's hint names it) opens a
+new program (`new`: its source written, its build empty, not built until it is saved; unless the
+one shown is empty) and a window at the bottom left that builds a first
 graph step by step, up to a picture in the view: each step says what to do and where, in the
 library's own words for what it names, and goes on once the graph or its program is as the step
 says, however it was done. `do it for me` makes the step's script lines, `back` shows the step

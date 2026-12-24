@@ -30,6 +30,7 @@ choose lights
 connect lights shade.lights
 ask output 1300 100
 choose shade.colour
+save
 wait compiled
 wait 1 s
 tidy

@@ -59,13 +59,17 @@ pub fn made(text: &str, mut splices: Vec<Splice>) -> (String, Vec<Splice>) {
     (text, splices)
 }
 
-/// A value written into a call: a number, one of a knob's modes by name, or the object made
-/// by the call at a byte (by the name it is bound to).
+/// A value written into a call: a number, one of a knob's modes by name, words, the object
+/// made by the call at a byte (by the name it is bound to), or nothing.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
     Number(f64),
     Word(String),
+    /// Words in a list (`&["a", "b"]`).
+    Words(Vec<String>),
     Bound(usize),
+    /// No argument: the call stated is all it says (a mark).
+    Nothing,
 }
 
 /// A literal the source states.
@@ -74,6 +78,8 @@ enum Literal {
     Int,
     Float,
     Str,
+    /// Words in a list: `&["a", "b"]`.
+    Words,
 }
 
 /// An argument of a call.
@@ -222,6 +228,9 @@ impl<'t> Source<'t> {
                 return Err((line, format!("{what} is stated in a loop or a closure: not written")));
             }
             let Some(value) = value else { return Ok(vec![Splice { at: call.receiver.end..call.at.end, with: String::new() }]) };
+            if *value == Value::Nothing {
+                return Ok(vec![]);
+            }
             let arg = call.args.get(usize::from(key.is_some())).filter(|_| call.method == method);
             let arg = arg.filter(|a| a.literal.is_some() || matches!(value, Value::Bound(_)));
             let Some(arg) = arg else {
@@ -237,6 +246,46 @@ impl<'t> Source<'t> {
         let last = self.chain(call, gives_back).last().unwrap().at.end;
         let value = text(value, None)?;
         Ok(vec![Splice { at: last..last, with: format!(".{method}({})", key.map_or(value.clone(), |k| format!("{k:?}, {value}"))) }])
+    }
+
+    /// The splices stating the devices of the unit made at `made` `devices`, in its call.
+    pub fn devices(&self, made: usize, devices: &[String]) -> Result<Vec<Splice>, Refused> {
+        let call = self.call(made)?;
+        let arg = call.args.first().filter(|a| a.literal == Some(Literal::Words) && !call.looped);
+        let Some(arg) = arg else { return Err((self.line(made), "its devices are computed there, no literal: not written".into())) };
+        Ok(vec![Splice { at: arg.at.clone(), with: written(&Value::Words(devices.to_vec()), None)? }])
+    }
+
+    /// The splices putting a gate, its knobs at their defaults, on the edge made at `made`, after
+    /// those it has.
+    pub fn add_gate(&self, made: usize) -> Result<Vec<Splice>, Refused> {
+        let call = self.call(made)?;
+        if call.looped {
+            return Err((self.line(made), "made in a loop or a closure: its gates are not written".into()));
+        }
+        let last = self.chain(call, gives_back).last().unwrap().at.end;
+        Ok(vec![Splice { at: last..last, with: format!(".{}(mr_core::structure::Gate::default())", method(Api::Gate)) }])
+    }
+
+    /// The splices setting knob `knob` of the `gate`th gate on the edge made at `made` to
+    /// `value` (`None`: its default, the call setting it taken out).
+    pub fn gate_knob(&self, made: usize, gate: usize, knob: &str, value: Option<&Value>) -> Result<Vec<Splice>, Refused> {
+        let call = self.call(made)?;
+        let gates = method(Api::Gate);
+        let on = self.chain(call, gives_back).into_iter().filter(|c| c.method == gates).nth(gate);
+        let Some(arg) = on.and_then(|c| c.args.first()) else { return Err((self.line(made), format!("no gate {gate} is stated there: set in the source"))) };
+        let knobs = method(Api::Knob);
+        let sets = |c: &&Call| c.method == knobs && arg.at.contains(&c.at.start) && c.args.first().and_then(|a| a.words.as_deref()) == Some(knob);
+        let line = self.line(arg.at.start);
+        match (self.calls.iter().rfind(sets), value) {
+            (Some(c), None) => Ok(vec![Splice { at: c.receiver.end..c.at.end, with: String::new() }]),
+            (Some(c), Some(v)) => match c.args.get(1).filter(|a| a.literal.is_some()) {
+                Some(a) => Ok(vec![Splice { at: a.at.clone(), with: written(v, a.literal.as_ref())? }]),
+                None => Err((line, format!("knob {knob} of the gate is computed there, no literal: not written"))),
+            },
+            (None, None) => Ok(vec![]),
+            (None, Some(v)) => Ok(vec![Splice { at: arg.at.end..arg.at.end, with: format!(".{knobs}({knob:?}, {})", written(v, None)?) }]),
+        }
     }
 
     /// The splices naming the object made at `made` `to`, where `said` is the call that names
@@ -455,6 +504,8 @@ fn ident(name: &str) -> String {
 fn written(value: &Value, was: Option<&Literal>) -> Result<String, Refused> {
     match value {
         Value::Word(w) => Ok(format!("{w:?}")),
+        Value::Words(w) => Ok(format!("&[{}]", w.iter().map(|w| format!("{w:?}")).collect::<Vec<_>>().join(", "))),
+        Value::Nothing => Ok(String::new()),
         Value::Bound(_) => Err((0, "a binding is written by its name".into())),
         Value::Number(v) if !v.is_finite() => Err((0, format!("{v} is written as no literal: not written"))),
         Value::Number(v) if v.fract() == 0.0 && v.abs() < 2f64.powi(31) && was != Some(&Literal::Float) => Ok(format!("{}", *v as i64)),
@@ -487,6 +538,8 @@ fn literal(e: &Expr) -> Option<Literal> {
         },
         Expr::Unary(u) if matches!(u.op, UnOp::Neg(_)) => literal(&u.expr).filter(|l| *l != Literal::Str),
         Expr::Paren(p) => literal(&p.expr),
+        Expr::Reference(r) => literal(&r.expr).filter(|l| *l == Literal::Words),
+        Expr::Array(a) => a.elems.iter().all(|e| literal(e) == Some(Literal::Str)).then_some(Literal::Words),
         _ => None,
     }
 }

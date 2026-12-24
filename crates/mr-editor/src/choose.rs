@@ -712,7 +712,7 @@ pub fn groups(o: &Offer, choice: &Choice) -> Vec<Group> {
             one("devices", "the device slots the library's APIs reach here", known.chain(missing).collect())
         }
         Choice::File { .. } => {
-            let mut out = one("", "", vec![plain(NEW, NEW.into(), "an empty graph".into())]);
+            let mut out = one("", "", vec![plain(NEW, NEW.into(), "a new program, its build empty".into())]);
             out.extend(files(o, true));
             out
         }
@@ -932,7 +932,7 @@ pub fn pick(o: &Offer, choice: &Choice, key: &str) -> Result<Picked, String> {
             vec![edit(Edit::SetUnitDevices { name: name.clone(), devices: toggled(on, &key.to_string()) })]
         }
         Choice::NewUnit { name } => vec![edit(Edit::AddUnit { name: name.clone(), devices: vec![key.into()] })],
-        Choice::File { .. } if key == NEW => vec![Command::New],
+        Choice::File { .. } if key == NEW => vec![Command::New(None)],
         Choice::File { .. } if key.starts_with(COPY) => vec![Command::OpenCopy(key[COPY.len()..].into())],
         Choice::File { beside } => vec![Command::Open { path: key.into(), beside: *beside }],
         Choice::Copy => vec![Command::OpenCopy(key.into())],

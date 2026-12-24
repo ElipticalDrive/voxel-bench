@@ -76,7 +76,12 @@ impl Content {
 /// program's description is its source's head comment, its graph the one it built given
 /// `settings` (refused for graph text).
 fn read(path: &Path, settings: &Settings) -> Result<(Content, usize, Option<Source>, Option<String>), String> {
-    if let Some(b) = built(path, settings)? {
+    read_built(path, settings, true)
+}
+
+/// [`read`]; a source not built where `build` is false, as one that does not build is.
+fn read_built(path: &Path, settings: &Settings, build: bool) -> Result<(Content, usize, Option<Source>, Option<String>), String> {
+    if let Some(b) = built(path, settings, build)? {
         return Ok((Content { header: head(&b.text), graph: b.graph }, 0, b.source, Some(b.text)));
     }
     if !settings.is_empty() {
@@ -106,7 +111,7 @@ fn head(text: &str) -> String {
 /// The graph text of the renderer at `at`: the name of a shipped one, or the path of a file,
 /// holding graph text or (`.rs`) a renderer's source.
 pub fn graph_text(at: impl AsRef<Path>) -> Result<String, String> {
-    let built = built(at.as_ref(), &Settings::default())?;
+    let built = built(at.as_ref(), &Settings::default(), true)?;
     let reasons = built.as_ref().and_then(|b| b.source.as_ref()).map_or(&[][..], |s| &s.reasons[..]);
     if !reasons.is_empty() {
         return Err(reasons.iter().map(|r| r.to_string()).collect::<Vec<_>>().join("\n"));
@@ -125,8 +130,9 @@ struct Built {
 /// host reports it ([`mr_parts::host`], built and started here, the worker kept); `None`: `at`
 /// is no program. A source that does not build, or whose program builds no structure, is read
 /// all the same: its structure empty, nothing started, its reasons why ([`Source`]). Its
-/// structure is given `settings` ([`mr_parts::set`]; a host's, by its worker).
-fn built(at: &Path, settings: &Settings) -> Result<Option<Built>, String> {
+/// structure is given `settings` ([`mr_parts::set`]; a host's, by its worker); not built where
+/// `build` is false.
+fn built(at: &Path, settings: &Settings, build: bool) -> Result<Option<Built>, String> {
     if let Some(p) = mr_parts::program_at(at)? {
         return Ok(Some(Built { text: p.text.into(), graph: p.graph_with(settings)?, source: None }));
     }
@@ -137,6 +143,9 @@ fn built(at: &Path, settings: &Settings) -> Result<Option<Built>, String> {
     let file = at.canonicalize().map_err(|e| format!("{}: {e}", at.display()))?;
     let none = mr_core::worker::Reported { graph: Graph::default(), own: vec![] };
     let mut source = Source { file: file.clone(), host: None, reported: none, started: None, text: text.clone(), reasons: vec![] };
+    if !build {
+        return Ok(Some(Built { text, graph: Graph::default(), source: Some(source) }));
+    }
     match mr_parts::host::build(at) {
         Ok(host) => {
             let worker = mr_parts::host::start_with(&host, &mr_core::Options::default(), settings);
@@ -708,7 +717,8 @@ fn make(c: &mut Content, edit: &Edit) -> Result<(), String> {
             }
         }
         Edit::Replace(text) => *c = Content::parse(text)?,
-        Edit::Paste(_) => return Err("source lines are pasted into a program's source; this has none".into()),
+        // Source lines: the structure they make is the one their source builds.
+        Edit::Paste(_) => {}
         Edit::Several(edits) => {
             for e in edits {
                 make(c, e)?;
@@ -742,7 +752,37 @@ pub struct Document {
     source: Option<Source>,
     /// Of a program: its source's text.
     code: Option<Code>,
+    /// Of a program run by its host: the canvas edited its structure since it was built.
+    shaped: bool,
 }
+
+/// What of `g` a program states, its parts in an order of their own: two programs building the
+/// same structure state the same.
+fn structure(g: &Graph) -> Graph {
+    let mut g = Graph { topology: g.topology.clone(), inputs: g.inputs.clone(), nodes: g.nodes.clone(), groups: g.groups.clone(), edges: g.edges.clone(), outputs: g.outputs.clone(), ..Graph::default() };
+    g.topology.units.sort_by_key(|u| u.name.clone());
+    g.inputs.sort_by_key(|i| i.name.clone());
+    g.nodes.sort_by_key(|n| n.id.clone());
+    g.groups.sort_by_key(|n| n.name.clone());
+    g.edges.sort_by_key(|e| EdgeId::of(e).to_string());
+    g.outputs.sort_by_key(|o| o.0.clone());
+    g
+}
+
+/// A new program's source: a renderer whose build is empty.
+pub const NEW: &str = "//! A new program.
+use mr_core::structure::{Build, Structure};
+
+/// The renderer.
+#[derive(Default)]
+pub struct Renderer;
+
+impl Build for Renderer {
+    /// Builds it in `s`.
+    fn build(&self, s: &Structure) {
+    }
+}
+";
 
 /// Why a shipped program's document takes no edit, and what the user does instead.
 pub const READ_ONLY: &str = "a shipped program's source is read only: open it as your own copy to edit it";
@@ -905,9 +945,18 @@ impl Document {
     /// [`Document::open`], a program's structure given `settings` (the editor's `open PATH
     /// SETTINGS...`: [`opened`]).
     pub fn open_with(path: impl Into<PathBuf>, settings: &Settings) -> Result<(Document, Option<String>), String> {
-        let path = path.into();
+        Document::opened_built(path.into(), settings, true)
+    }
+
+    /// A program's source opened not built: its structure empty, nothing runs until its
+    /// file is written and it built.
+    pub(crate) fn unbuilt(path: &Path) -> Result<Document, String> {
+        Document::opened_built(path.into(), &Settings::default(), false).map(|d| d.0)
+    }
+
+    fn opened_built(path: PathBuf, settings: &Settings, build: bool) -> Result<(Document, Option<String>), String> {
         let said = |e: String| format!("{}: {e}", path.display());
-        let (content, dropped, source, code) = read(&path, settings).map_err(said)?;
+        let (content, dropped, source, code) = read_built(&path, settings, build).map_err(said)?;
         let hosted = source.as_ref().map(|s| s.file.clone());
         let lost = match dropped {
             0 => None,
@@ -1049,7 +1098,11 @@ impl Document {
     /// The structure its source builds now, built from the source's text `text`, its program
     /// shown: its graph from now on, saved as it is; a step of the history before gives back
     /// its source's text alone.
-    pub fn rebuilt(&mut self, graph: Graph, text: &str) {
+    /// Where the canvas edited the structure since it was built and the build gives another,
+    /// that is said (once): the build's is shown whatever was.
+    pub fn rebuilt(&mut self, graph: Graph, text: &str) -> Option<String> {
+        let edited = std::mem::take(&mut self.shaped);
+        let other = edited && structure(&graph) != structure(&self.content.graph);
         self.content.graph = graph;
         self.saved = Some(self.content.text());
         self.builds += 1;
@@ -1059,6 +1112,7 @@ impl Document {
             (code.live, code.added) = (None, vec![]);
         }
         self.version += 1;
+        other.then(|| "the source builds another structure than the canvas showed: the one it builds is shown".into())
     }
 
     /// Read from a file as a copy: of no file, saving it as that file refused.
@@ -1132,15 +1186,20 @@ impl Document {
         if self.code.as_ref().is_some_and(|c| c.shipped) {
             return Err(READ_ONLY.into());
         }
-        let (to, code) = match self.hosted.clone() {
-            Some(file) => self.edit_source(&file, edit)?,
-            None => (apply(&self.content, edit)?, self.code.clone()),
+        // Applied to the structure shown at once, and spliced into its source: refused by
+        // either, neither changes.
+        let to = apply(&self.content, edit)?;
+        let code = match self.hosted.clone() {
+            Some(file) => Some(self.edit_source(&file, edit)?),
+            None if matches!(edit, Edit::Paste(_)) => return Err("source lines are pasted into a program's source; this has none".into()),
+            None => self.code.clone(),
         };
         if to != self.content || code != self.code {
             let code = std::mem::replace(&mut self.code, code);
             self.undo.push(Step { content: std::mem::replace(&mut self.content, to), code, build: self.builds });
             self.redo.clear();
             self.version += 1;
+            self.shaped |= self.hosted.is_some();
         }
         if let Some((from, to)) = edit.renames() {
             self.layout.renamed(&from, &to);
@@ -1148,16 +1207,15 @@ impl Document {
         Ok(())
     }
 
-    /// `edit` made in its source's text, and in its graph where the program takes it live: a
-    /// node's knob is set live and written into the literal of the call setting it (a call
+    /// `edit` made in its source's text (the structure shown takes it as a graph does): a
+    /// built node's knob, set live, is written into the literal of the call setting it (a call
     /// added where none does); where it can be set alone (a value computed, a call in a loop) it
     /// is set live alone and [`Code::said`] says at which line. A structural edit (and a knob of
-    /// a node not built yet) is written into the text alone, the structure shown until the text
-    /// is saved and built ([`Document::structure_splices`]). Anything else is refused at its
+    /// a node not built yet) is written into the text ([`Document::structure_splices`]), the
+    /// next build's structure shown in place of the one shown. Anything else is refused at its
     /// line.
-    fn edit_source(&self, file: &Path, edit: &Edit) -> Result<(Content, Option<Code>), String> {
+    fn edit_source(&self, file: &Path, edit: &Edit) -> Result<Code, String> {
         let mut code = self.code.clone().ok_or("a program run by its host without its source")?;
-        let mut content = self.content.clone();
         code.said = None;
         let mut cut = vec![];
         for e in flat(edit) {
@@ -1167,7 +1225,8 @@ impl Document {
                 _ => None,
             };
             // A node's knob is set live where the node runs (it is built); else written alone.
-            let Some((id, knob, value)) = knob.filter(|k| self.graph().nodes.iter().any(|n| n.id == *k.0)) else {
+            let built = |id: &String| self.graph().nodes.iter().any(|n| n.id == *id && n.places.made.is_some());
+            let Some((id, knob, value)) = knob.filter(|k| built(k.0)) else {
                 let (splices, new) = self.structure_splices(&code, file, e, &mut cut)?;
                 let (text, made) = splice::made(&code.text, splices);
                 // Where what it adds is in the text made.
@@ -1183,7 +1242,6 @@ impl Document {
                 code.live = None;
                 continue;
             };
-            content = apply(&content, e)?;
             let live = code.text == code.built || code.live.as_ref() == Some(&code.text);
             match self.knob_splices(&code, file, id, knob, value.as_ref()) {
                 Ok(splices) => {
@@ -1194,7 +1252,7 @@ impl Document {
                 Err(why) => code.said = Some(format!("knob {knob} of node {id} is set live, not written into the source: {why}")),
             }
         }
-        Ok((content, Some(code)))
+        Ok(code)
     }
 
     /// The splices writing knob `knob` of node `id` into `code` (`None`: its default), by the
@@ -1269,6 +1327,7 @@ impl Document {
         }).collect();
         edges.extend(since);
         edges.retain(|e| !cut.contains(&e.0));
+        let edge = |id: &EdgeId| edges.iter().find(|e| e.0 == *id).ok_or(format!("no edge {id}")).and_then(|e| plain(item(Item::Edge(id.clone())), e.1));
         // The splices, and what they made by the call `call` in their text.
         let making = |splices: Vec<Splice>, m: Made, call: &str| {
             let new = splices.iter().find_map(|s| s.with.find(call).map(|i| (m.clone(), s.clone(), i + 1)));
@@ -1312,6 +1371,46 @@ impl Document {
             Edit::SetKnobMode { id, knob, mode } => {
                 Ok((source.set(node(id)?, None, Call::Knob, Some(knob), Some(&Value::Word(mode.clone()))).map_err(at)?, None))
             }
+            Edit::SetApi { id, api } => {
+                let value = api.clone().map(Value::Word);
+                Ok((source.set(node(id)?, said(places(id), Call::Api, "")?, Call::Api, None, value.as_ref()).map_err(at)?, None))
+            }
+            Edit::SetDevices { id, on } => {
+                let value = (!on.is_empty()).then(|| Value::Words(on.clone()));
+                Ok((source.set(node(id)?, said(places(id), Call::On, "")?, Call::On, None, value.as_ref()).map_err(at)?, None))
+            }
+            Edit::SetUnitDevices { name: n, devices } => Ok((source.devices(unit(n)?, devices).map_err(at)?, None)),
+            Edit::SetTiming { edge: id, timing } => {
+                let made = edge(id)?;
+                let mut splices = vec![];
+                for (call, is) in [(Call::Iterated, Timing::Iterated), (Call::Late, Timing::Late), (Call::Asynchronous, Timing::Async)] {
+                    let value = (*timing == is).then_some(Value::Nothing);
+                    splices.extend(source.set(made, None, call, None, value.as_ref()).map_err(at)?);
+                }
+                Ok((splices, None))
+            }
+            Edit::SetFusion { edge: id, fuse } => {
+                let made = edge(id)?;
+                let mut splices = vec![];
+                for (call, is) in [(Call::Fuse, true), (Call::Apart, false)] {
+                    let value = (*fuse == Some(is)).then_some(Value::Nothing);
+                    splices.extend(source.set(made, None, call, None, value.as_ref()).map_err(at)?);
+                }
+                Ok((splices, None))
+            }
+            Edit::SetEdgeKnob { edge: id, knob, value } => {
+                let value = value.map(Value::Number);
+                Ok((source.set(edge(id)?, None, Call::Knob, Some(knob), value.as_ref()).map_err(at)?, None))
+            }
+            Edit::Observe { edge: id, name: n } => {
+                let value = n.clone().map(Value::Word);
+                Ok((source.set(edge(id)?, None, Call::Observe, None, value.as_ref()).map_err(at)?, None))
+            }
+            Edit::AddGate { edge: id } => Ok((source.add_gate(edge(id)?).map_err(at)?, None)),
+            Edit::SetGateKnob { edge: id, gate, knob, value } => {
+                let value = value.map(Value::Number);
+                Ok((source.gate_knob(edge(id)?, *gate, knob, value.as_ref()).map_err(at)?, None))
+            }
             Edit::RemoveNode { id } => {
                 let made = node(id)?;
                 let touching: Vec<_> = edges.iter().filter(|e| e.0.from.node == *id || e.0.to.node == *id).cloned().collect();
@@ -1320,14 +1419,23 @@ impl Document {
                 Ok((source.remove(made, &at_it).map_err(at)?, None))
             }
             Edit::RenameNode { id, to } => {
+                if to == id {
+                    return Ok((vec![], None));
+                }
                 unused(to)?;
                 Ok((source.rename(node(id)?, said(places(id), Call::Named, "")?, to).map_err(at)?, None))
             }
             Edit::RenameInput { name: n, to } => {
+                if to == n {
+                    return Ok((vec![], None));
+                }
                 unused(to)?;
                 Ok((source.rename(input(n)?, said(inputs(n), Call::Named, "")?, to).map_err(at)?, None))
             }
             Edit::RenameOutput { name: n, to } => {
+                if to == n {
+                    return Ok((vec![], None));
+                }
                 if g.outputs.iter().any(|o| o.0 == *to) || added(&item(Item::Output(to.clone()))).is_some() {
                     return Err(format!("`{to}` is the name of an output already"));
                 }
@@ -1402,7 +1510,7 @@ impl Document {
         if let (Some(code), Some(to)) = (self.code.as_mut(), step.code) {
             // Of the same structure built, how it moved from the text built is the step's.
             match step.build == self.builds {
-                true => (code.text, code.moved, code.live) = (to.text, to.moved, to.live),
+                true => (code.text, code.moved, code.live, code.added) = (to.text, to.moved, to.live, to.added),
                 false => code.retext(to.text),
             }
             code.said = None;

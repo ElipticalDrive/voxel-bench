@@ -75,8 +75,10 @@ do ask output 1100 0
 do choose shade.colour
 done output face_shade.colour
 
-say The graph is compiled and run: the picture is in the view.
-do run
+say Save the program (Ctrl+S): its source is built and run, the picture is in the view. Until
+say then the canvas shows what each edit wrote into the source; the build's structure is shown
+say from then on.
+do save
 done runs
 done picture
 

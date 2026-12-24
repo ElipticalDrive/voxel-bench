@@ -1011,6 +1011,18 @@ fn built(g: &Graph) -> Graph {
         let made = now(&app).outputs.last().unwrap().0.clone();
         s(&mut app, format!("rename-output {made} {name}"));
     }
+    // What the edits wrote into its source builds the structure shown, once.
+    let open = app.editor.shown().unwrap();
+    let (path, text) = (open.doc.path.clone().unwrap(), open.doc.code().unwrap().text.clone());
+    app.editor.push(Command::Save);
+    let t = Instant::now();
+    while fs::read_to_string(&path).unwrap() != text {
+        assert!(t.elapsed() < Duration::from_secs(60), "saved");
+        app.editor.frame();
+    }
+    let host = mr_parts::host::build(&path).unwrap_or_else(|d| panic!("{text}\n{d:?}"));
+    let reported = mr_parts::host::start(&host, &mr_core::Options::default()).structure().wait().unwrap().unwrap();
+    assert_eq!(sorted(&reported.graph), sorted(&now(&app)), "{text}");
     now(&app)
 }
 
@@ -1480,7 +1492,8 @@ fn drafts_are_offered_after_an_improper_end_alone() {
     assert_eq!(drafts(), 0);
     let prim = spine_ids().0;
     run(&mut app, &ctx, &[format!("knob {prim} tmax 3").as_str(), "new", "add-node only some_component", "move node only 5 6"]);
-    let texts = |app: &App| app.editor.graphs.iter().map(|o| o.doc.text()).collect::<Vec<_>>();
+    // A program's source is its text.
+    let texts = |app: &App| app.editor.graphs.iter().map(|o| o.doc.code().map_or(o.doc.text(), |c| c.text.clone())).collect::<Vec<_>>();
     let edited = texts(&app);
     // While it runs, its drafts are nobody else's.
     let other = start(&[]);
@@ -1533,8 +1546,9 @@ fn drafts_are_offered_after_an_improper_end_alone() {
     app.logic(&ctx);
     drop(app);
     assert_eq!(drafts(), 0);
+    // The new program is a file of its own, opened again as it was saved.
     let app = start(&[]);
-    assert!(app.editor.notice.is_none() && app.editor.graphs.is_empty());
+    assert!(app.editor.notice.is_none() && app.editor.graphs.iter().all(|o| !o.doc.dirty()));
     drop(app);
     fs::remove_dir_all(dir).unwrap();
 }
@@ -1938,7 +1952,7 @@ fn a_graph_is_read_off_the_ui_thread_and_what_follows_waits_for_it() {
     assert!(refused.is_empty() && opened == 0, "{refused:?}");
     assert_eq!(words, ["reading held.graph"]);
     assert!(e.settle().is_empty());
-    assert_eq!(e.graphs.iter().map(|o| o.doc.name()).collect::<Vec<_>>(), ["held", "new graph"]);
+    assert_eq!(e.graphs.iter().map(|o| o.doc.name()).collect::<Vec<_>>(), ["held", "new"]);
     assert!(e.files.words().is_empty() && e.files.given == 1);
     // A file that does not read is refused once read, as a command is.
     let bad = pipe("read-bad", "bad.graph");

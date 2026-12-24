@@ -259,7 +259,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("open", "PATH [SETTING...]", "show the graph in that file, opening it if it is not open; a program given settings (NODE=COMPONENT, NODE.place=UNIT, NAME.KEY=VALUE) is opened anew with them"),
     ("open-beside", "PATH", "open the file another time, beside the one open"),
     ("open-copy", "PATH", "open the file as a copy: no file of its own, saving asks where and never writes that file"),
-    ("new", "", "an empty graph"),
+    ("new", "[FILE]", "a new program's source, its build empty, written to FILE (else the first free new.rs) and opened"),
     ("select", "GRAPH", "show the open graph of that name"),
     ("save", "", "save the shown graph in its file"),
     ("save-as", "PATH", "save the shown graph in another file"),
