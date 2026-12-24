@@ -19,10 +19,12 @@
   never beyond it (owner, 2026-12-21).
 - A program may define components of its own: the structure takes a component the program
   defines, a value of the form the library's components have, which the host adds to the library
-  it compiles with; it meets the same checks as a library component (owner, 2026-12-22). An
-  opaque part comes later, if ever (owner, 2026-12-22).
-- **◇** Rust the system cannot see into (streaming from disk, talking to a server) may stand
-  among the parts as an opaque part, joined to them by edges like any other: it is scheduled
+  it compiles with; it meets the same checks as a library component (owner, 2026-12-22).
+- A program may define a node type of its own, as a struct in its Rust, and use its nodes like
+  any other (owner, 2026-12-24). **◇** Such a type may come without a reference; its nodes are
+  then shown as unchecked, never as correct.
+- **◇** Rust the system cannot see into (streaming from disk, talking to a server) stands
+  among the parts as such a node, an opaque part, joined to them by edges like any other: it is scheduled
   but not looked into, so it is neither fused, nor checked part by part, nor moved to another
   device.
 - One program stands for one structure; which component a node runs and where it runs are named
