@@ -9,7 +9,7 @@ exists yet.
 
   scripts/check.py [spec|build|clippy|test [FILE...]|release|windows|all]...
   (a FILE named `units`: every library's and binary's own unit tests, which no tests/ file runs)
-  scripts/check.py one NAME
+  scripts/check.py one NAME...
   scripts/check.py component NAME [--no-record]
   scripts/check.py changed [BASE] [--no-record] [--else ARG...] | changed --self-check
   scripts/check.py records [--self-check]
@@ -28,9 +28,9 @@ target) in processes of its own; `test FILE...` only those test files (e.g.
 carry its directory and `.rs` (dropped), one matching no test file of the workspace is an
 error before anything is built, and a run of names in which no test ran fails. `release`:
 the release build. `windows`: zero-warning cross-checks for both Windows targets (installed by
-`rust-toolchain.toml`) when named (or by `all`). `all`: everything. `one NAME`: component NAME
-alone, as the whole run checks every component (its known answers, its check against its reference, its scores
-printed and guarded against its record: references.rs `the_component_mr_check_one_names`; a
+`rust-toolchain.toml`) when named (or by `all`). `all`: everything. `one NAME...`: the
+components named alone, side by side, as the whole run checks every component (its known answers, its check against its reference, its scores
+printed and guarded against its record: references.rs `the_components_mr_check_one_names`; a
 probe, having no reference of its type, through the first technique whose output it probes,
 said so).
 `component NAME`: everything a new component meets, cheapest first, stopping at the first
@@ -60,7 +60,10 @@ named nowhere outside its own paths (the rule: scripts/changed.py), else the fal
 arguments after `--else` (default: `clippy test units binding`, the test files the change
 touches, and `references` where it touches code every score hangs on); when every path is
 components' own but some are named elsewhere, the fallback also runs `component NAME` for each
-and the test files naming them. With a component go those whose recorded scores it judges. `--self-check`: the choice over made path lists, alone.
+and the test files naming them. Those a changed component judges (their recorded scores are
+against it) and that are not gated themselves are scored against their records in one run of
+the test of `one`, nothing recorded: one worse than recorded fails, as does one not scored, by
+name; not run where `references` is among the fallback's tests, which scores every one. `--self-check`: the choice over made path lists, alone.
 `MR_CHECK_PROGRESS=1` (CI sets it): each cargo run is said as it starts and as it ends, with its
 seconds, its peak resident memory and the memory then available, so a run killed from outside
 names where it was. `MR_CHECK_SHARD=N` (CI sets it): each test module run as processes of at
@@ -97,8 +100,8 @@ what = sys.argv[1:] or ["spec", "build", "clippy", "test"]
 changed_args = []
 if what[0] == "changed":
     what, changed_args = ["changed"], what[1:]
-if what[0] == "one" and len(what) != 2:
-    sys.exit("one: name one component")
+if what[0] == "one" and len(what) < 2:
+    sys.exit("one: name a component")
 if what[0] == "records" and what[1:] not in ([], ["--self-check"]):
     sys.exit("records: no argument but perhaps --self-check")
 if what[0] == "component" and len(what) not in (2, 3) or what[0] == "component" and what[2:] not in ([], ["--no-record"]):
@@ -655,31 +658,47 @@ def compiled(name, s, t):
     return s != 0 or bool(warn)
 
 
-def one(name, alone=True, record=False):
-    """`one NAME` (see the doc): prints what the test printed and the totals; whether it failed,
-    and what the test printed. `alone`: the plain library built again after (what the binary
-    needs); else, a stage of `component`, of its lines only scores below 100 % and verdicts
-    other than equal or new at 100 % printed. `record`: the scores made its record."""
+def one(names, alone=True, record=False, judged=False):
+    """`one NAME...` (see the doc): prints what the test printed and the totals; whether it
+    failed, and what the test printed. `alone`: the plain library built again after (what the
+    binary needs); else, a stage of `component`, of its lines only scores below 100 % and
+    verdicts other than equal or new at 100 % printed (`judged`: of the scores the verdicts
+    alone). `record`: the scores made their record."""
+    log = logs / ("test-judged.log" if judged else "test-one.log")
     flags = ["--workspace", "--profile", "verify"]
-    s, t = cargo(["test", "-q", *flags, *exact("references", "the_component_mr_check_one_names"),
-                  "--ignored", "--nocapture"], logs / "test-one.log",
-                 {"MR_CHECK_ONE": name, **({"MR_CHECK_RECORD": "1"} if record else {})})
+    s, t = cargo(["test", "-q", *flags, *exact("references", "the_components_mr_check_one_names"),
+                  "--ignored", "--nocapture"], log,
+                 {"MR_CHECK_ONE": " ".join(names), **({"MR_CHECK_RECORD": "1"} if record else {})})
     # What the test printed (its scores and verdicts), then the totals and any failure.
     printed = re.search(r"^running 1 test\n(.*?)^test result", t, re.M | re.S)
     text = re.sub(r"\n?[.F]$", "", printed[1].rstrip()) if printed else t[-3000:]
     said = text
     if not alone and printed:
         # Its unstated losses are said last, by `component`.
-        lines = [l for l in text.splitlines() if not l.startswith("unstated loss: ")]
-        plain = re.compile(r": 100\.0000 % |^guard: .*: (equal to the record|no record yet; now [^;]*?(\d+)/\2)$")
+        lines = [l for l in text.splitlines() if not l.startswith(("unstated loss: ", "scored: "))]
+        plain = re.compile(r": 100\.0000 % |^guard: .*: (equal to the record|no record yet; now [^;]*?(\d+)/\2)$"
+                           r"|^cores: |^test \S+ has been running for over"
+                           + (r"|^\w+ vs \w+ \(|^\w+: \d+ known answers passed$" if judged else ""))
         shown = [l[:300] for l in lines if not plain.search(l)]
-        text = "\n".join(shown + [f"({len(lines) - len(shown)} lines at 100 %, equal or new at 100 %: {logs / 'test-one.log'})"])
+        text = "\n".join(shown + [f"({len(lines) - len(shown)} lines at 100 %, equal or new at 100 %: {log})"])
     print(text)
-    failed = tests(f"one {name}", s, t)
+    failed = tests(f"scores of the {len(names)} judged" if judged else f"one {' '.join(names)}", s, t)
     # As after a test run: the plain dylib left in `target/verify`.
     if alone:
         cargo(["build", "-q", *flags], logs / "test-rebuild.log")
     return failed, said
+
+
+def judged_scored(names):
+    """The scores of `names`, which changed components judge, against their records (`changed`),
+    in one run, none recorded; the exit status: failed where one is worse, or one not scored."""
+    failed, said = one(names, alone=False, judged=True)
+    scored = {l.removeprefix("scored: ") for l in said.splitlines() if l.startswith("scored: ")}
+    missing = [n for n in names if n not in scored]
+    # A run that failed before scoring any has said why.
+    if missing and (scored or not failed):
+        print(f" FAIL {len(missing)} of the {len(names)} judged not scored: {' '.join(missing)}")
+    return int(failed or bool(missing))
 
 
 def recorded(path):
@@ -835,7 +854,7 @@ def component(name, record):
     begin("(d) one")
     path = ROOT / "records/node-scores" / f"{name}.txt"
     before = recorded(path)
-    failed, said = one(name, alone=False, record=record)
+    failed, said = one([name], alone=False, record=record)
     stage(failed)
     if record:
         after = recorded(path)
@@ -874,7 +893,7 @@ def waited(name, run):
 
 rc = 0
 if what[0] == "one":
-    sys.exit(waited(" ".join(what), lambda: int(one(what[1])[0])))
+    sys.exit(waited(" ".join(what), lambda: int(one(what[1:])[0])))
 if what[0] == "component":
     sys.exit(component(what[1], "--no-record" not in what))
 if what[0] == "records":
@@ -890,20 +909,22 @@ if what[0] == "changed":
     a = [x for x in a if x != "--no-record"]
     if len(a) > 1 or a and a[0].startswith("-") or fallback == []:
         sys.exit("changed: [BASE] [--no-record] [--else ARG...], or --self-check")
-    kind, chosen, names, why = changed.choose(
+    kind, chosen, names, judged, why = changed.choose(
         changed.paths(ROOT, a[0] if a else None),
         lambda n: (ROOT / changed.COMPONENTS / n / "mod.rs").is_file(),
-        lambda n: changed.named_by(ROOT, n), lambda n: changed.judged_by(ROOT, n))
+        lambda n: changed.named_by(ROOT, n), lambda n: changed.judged_by(ROOT, n),
+        *([fallback] if fallback else []))
     if kind == "none":
         sys.exit(print(f"changed: nothing to gate ({why})"))
-    if kind == "component":
-        print(f"changed: component {' '.join(names)} ({why})")
-        sys.exit(max(component(n, record) for n in names))
-    if fallback is not None:
-        chosen = [*fallback, *(chosen[len(changed.FALLBACK):] if "test" in fallback else [])]
-    print(f"changed: {' '.join(chosen)}" + (f" and component {' '.join(names)}" if names else "") + f" ({why})")
+    gates = [" ".join(chosen), f"component {' '.join(names)}" if names else "",
+             f"the scores of {' '.join(judged)}, judged by what changed" if judged else ""]
+    print(f"changed: {' and '.join(filter(None, gates))} ({why})")
     if names and max(component(n, record) for n in names):
         sys.exit(1)
+    if judged and waited(f"scores of {len(judged)} judged", lambda: judged_scored(judged)):
+        sys.exit(1)
+    if kind == "component":
+        sys.exit(0)
     os.execv(sys.executable, [sys.executable, __file__, *chosen])
 
 

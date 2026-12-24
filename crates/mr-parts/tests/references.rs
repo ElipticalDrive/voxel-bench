@@ -196,7 +196,7 @@ fn every_technique_scores_against_its_reference() {
 
 /// The rules the scores of the whole run (`scores`) are held to for one component `name`, from
 /// this one place for the whole run and for one component alone
-/// ([`the_component_mr_check_one_names`]): what [`mr_core::check::checked`] lists is scored
+/// ([`the_components_mr_check_one_names`]): what [`mr_core::check::checked`] lists is scored
 /// somewhere, not only refused; every declared mode of every knob of it is tried, and the score
 /// names it; a reference against itself is 100 % wherever it runs ([`matches_itself`]); on values
 /// made inside the regions a reference states for a corner case, a technique compared with that
@@ -257,23 +257,26 @@ fn matches_itself(s: &Score) -> Result<(), String> {
     if ideal.total > 0 && ideal.equal == ideal.total { Ok(()) } else { Err(format!("{s}")) }
 }
 
-/// The component `MR_CHECK_ONE` names (`scripts/check.py one NAME`), for one adding it: what
-/// the whole run does for every component, for it alone. Its known answers pass (if it gives
-/// any); it is checked against its reference as [`every_technique_scores_against_its_reference`]
-/// checks it (the reference's known answers and the state it reads among it), its scores
-/// printed; none fails for more than what cannot be reached here, and none is worse than its
-/// record nor any recorded key of it gone or aside. With `MR_CHECK_RECORD` set, these scores
-/// are then its record ([`mr_core::guard::Records::record`], refusing a worse one; one the
-/// whole run does not check gets none, said why), each below 100 % of a component stating no
-/// loss said (`unstated loss: `; `scripts/check.py component` reads these lines). Ignored by the
-/// whole run, which does all of this but record.
+/// The components `MR_CHECK_ONE` names, apart by spaces (`scripts/check.py one NAME...`): what
+/// the whole run does for every component, for them alone, side by side as it does. The known
+/// answers of each pass (if it gives any); each is checked against its reference as
+/// [`every_technique_scores_against_its_reference`] checks it (the reference's known answers and
+/// the state it reads among it), the scores printed; none fails for more than what cannot be
+/// reached here, and none is worse than its record nor any recorded key of theirs gone or aside.
+/// Each that got a score is said (`scored: NAME`; `scripts/check.py changed` holds these lines
+/// against what it asked for). With `MR_CHECK_RECORD` set, these scores are then their records
+/// ([`mr_core::guard::Records::record`], refusing a worse one; one the whole run does not check
+/// gets none, said why), each below 100 % of a component stating no loss said (`unstated loss: `;
+/// `scripts/check.py component` reads these lines). Ignored by the whole run, which does all of
+/// this but record.
 #[test]
-#[ignore = "run by `scripts/check.py one NAME`"]
-fn the_component_mr_check_one_names() {
-    let name = std::env::var("MR_CHECK_ONE").expect("MR_CHECK_ONE names a component");
+#[ignore = "run by `scripts/check.py one NAME...`"]
+fn the_components_mr_check_one_names() {
+    let asked = std::env::var("MR_CHECK_ONE").expect("MR_CHECK_ONE names components");
+    let asked: Vec<&str> = asked.split_whitespace().collect();
     let lib = mr_parts::library();
-    let c = lib.component(&name).unwrap_or_else(|| panic!("`{name}` is no component"));
-    let asked = [name.as_str()];
+    let unknown: Vec<&str> = asked.iter().copied().filter(|n| lib.component(n).is_none()).collect();
+    assert!(!asked.is_empty() && unknown.is_empty(), "no component: {unknown:?} of those named, {asked:?}");
     let (kept, not) = match std::env::var_os("MR_CHECK_RECORD") {
         Some(_) => mr_core::guard::recordable(&lib, &asked),
         None => (vec![], vec![]),
@@ -281,33 +284,44 @@ fn the_component_mr_check_one_names() {
     for n in not {
         println!("{n}");
     }
-    if !(c.known)().is_empty() {
-        let n = trust(&c).unwrap_or_else(|e| panic!("{name}: {e}"));
-        println!("{name}: {n} known answers passed");
-    }
-    // A generator the whole run does not check (its type declares no reference checking it)
-    // is held to what a generator promises, decided by its declared meaning alone.
-    if meaning(&lib, &c) == Some(Meaning::Generator) && !mr_core::check::checked(&lib).contains(&name.as_str()) {
-        println!("{name}: a generator no reference of its type checks: scoring skipped; held to what a generator promises");
-        a_generator_keeps_its_promises(&lib, &name);
-        return;
-    }
-    // A probe has no reference of its type: checked through the first technique whose output
-    // its check turns into stored values by this probe.
-    let name = match through_a_technique(&lib, &name) {
-        Some(t) => {
-            println!("{name}: a probe, checked through `{t}`, whose output it probes");
-            t.to_string()
+    // Each with the component whose check checks it: itself, or a probe's technique.
+    let mut through: Vec<(&str, &str)> = vec![];
+    for &name in &asked {
+        let c = lib.component(name).unwrap();
+        if !(c.known)().is_empty() {
+            let n = trust(&c).unwrap_or_else(|e| panic!("{name}: {e}"));
+            println!("{name}: {n} known answers passed");
         }
-        None => name.clone(),
-    };
-    let scores = check(&lib, &name, &Sampling::default());
+        // A generator the whole run does not check (its type declares no reference checking it)
+        // is held to what a generator promises, decided by its declared meaning alone.
+        if meaning(&lib, &c) == Some(Meaning::Generator) && !mr_core::check::checked(&lib).contains(&name) {
+            println!("{name}: a generator no reference of its type checks: scoring skipped; held to what a generator promises");
+            a_generator_keeps_its_promises(&lib, name);
+            continue;
+        }
+        // A probe has no reference of its type: checked through the first technique whose output
+        // its check turns into stored values by this probe.
+        let by = through_a_technique(&lib, name);
+        if let Some(t) = by {
+            println!("{name}: a probe, checked through `{t}`, whose output it probes");
+        }
+        through.push((name, by.unwrap_or(name)));
+    }
+    let mut names: Vec<&str> = through.iter().map(|t| t.1).collect();
+    names.sort_unstable();
+    names.dedup();
+    let each = |n: &&str| check(&lib, n, &Sampling::default());
+    let scores: Vec<Score> =
+        mr_core::check::in_spans(&names, |some| mr_core::check::each_at_once(some, each)).into_iter().flatten().collect();
     for s in &scores {
         println!("{s}");
     }
+    for (name, _) in through.iter().filter(|(_, by)| scores.iter().any(|s| s.component == *by && s.outcome.is_ok())) {
+        println!("scored: {name}");
+    }
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(mr_core::guard::NODE_SCORES);
     let mut records = mr_core::guard::Records::load(&path).unwrap();
-    let judged = records.judge_of(&lib, &scores, &[&name]);
+    let judged = records.judge_of(&lib, &scores, &names);
     for j in &judged {
         println!("guard: {j}");
     }
@@ -315,9 +329,8 @@ fn the_component_mr_check_one_names() {
     assert!(failed.is_empty(), "checks refused or failed for more than what cannot be reached here:\n{}", failed.join("\n"));
     let worse = mr_core::guard::failures(&judged);
     assert!(worse.is_empty(), "scores worse than recorded, failed, gone or aside:\n{}", worse.join("\n"));
-    if let Err(broken) = its_rules(&lib, &name, &scores) {
-        panic!("{}", broken.join("\n"));
-    }
+    let broken: Vec<String> = names.iter().filter_map(|n| its_rules(&lib, n, &scores).err()).flatten().collect();
+    assert!(broken.is_empty(), "{}", broken.join("\n"));
     if !kept.is_empty() {
         for u in mr_core::guard::unstated(&lib, &judged) {
             println!("{u}");
@@ -326,7 +339,7 @@ fn the_component_mr_check_one_names() {
     }
 }
 
-/// What a generator no reference checks promises, for [`the_component_mr_check_one_names`]:
+/// What a generator no reference checks promises, for [`the_components_mr_check_one_names`]:
 /// each stored output runs natively and gives the same three frames when made again (the same
 /// seed: its knobs at their defaults), and on every GPU API its code offers what it gives
 /// natively ([`stored_differing`]). An output of open functions is skipped, saying so.

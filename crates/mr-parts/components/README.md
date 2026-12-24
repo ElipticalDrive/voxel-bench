@@ -28,8 +28,8 @@ answers, the check against its reference, its scores printed and guarded): secon
    it in the place of a node of its type in the smallest shipped graph that can show it, (g)
    a few sampled graphs grown from it. A new key below 100 % of a component stating no `loss`
    is printed loudly.
-   After a change to a component others are scored against, `scripts/check.py changed` checks
-   those too.
+   After a change to a component others are scored against, `scripts/check.py changed` holds
+   their scores against their records too, in one run.
 
 ## Arguments of a function's code
 
