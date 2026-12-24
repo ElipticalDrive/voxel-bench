@@ -21,9 +21,10 @@
 //! of members an output per member held, `NAME.PART`, both ends naming it by one rule,
 //! [`output_names`]), and states
 //! what it runs (its cut and the library as far as the cut uses it, the code of its components
-//! too as the build derived it, [`identity`]): a caller whose program puts other nodes there, or
-//! whose components there run other code, is refused before the first value, naming the machine
-//! and what differs (the component, or the part of code it shares with others). It answers one
+//! too as the build derived it, and the features the library was built with, [`identity`]): a
+//! caller whose program puts other nodes there, whose components there run other code, or whose
+//! library has other features, is refused before the first value, naming the machine and what
+//! differs (the component, the part of code it shares with others, or the features). It answers one
 //! shot per run of the caller's side as a worker answers its parent; each value crossing states
 //! the parts it holds, and the gate here refuses, by name, one holding other parts than its edge.
 //! Nothing it receives names a path or a command.
@@ -128,48 +129,59 @@ fn reached(machine: &str) -> Option<Reach> {
 
 /// What the code of a library's parts is, as the build derives it (a library's, [`Library::code`]):
 /// each part's digest by name (a part: a component's directory, an edge type's, a module the parts
-/// share, the core), per component, by name, the parts it runs, its own first, and the parts
-/// every program runs (the core, whose components too run there). Its texts as compared, two
-/// checkouts of the same source agree on every machine, wherever they lie.
+/// share, the core, a program's source), per component, by name, the parts it runs, its own
+/// first, the parts every program runs (the core, whose components too run there), and the
+/// features the library was built with. Its texts as compared, two checkouts of the same source
+/// agree on every machine, wherever they lie.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Code {
     /// Each part's digest, by name.
-    pub parts: Vec<(&'static str, &'static str)>,
+    pub parts: Vec<(String, String)>,
     /// Per component, by name, the parts it runs.
-    pub runs: Vec<(String, &'static [&'static str])>,
+    pub runs: Vec<(String, Vec<String>)>,
     /// The parts every program runs.
-    pub always: &'static [&'static str],
+    pub always: Vec<String>,
+    /// The cargo features the library was built with, by name, sorted.
+    pub features: Vec<String>,
 }
 
 impl Code {
     /// The code of parts `parts` (by name, each one's digest), components running `runs`, every
-    /// program `always`.
+    /// program `always`, built with `features`.
     pub fn of(
-        parts: &[(&'static str, &'static str)],
-        runs: &[(&'static str, &'static [&'static str])],
-        always: &'static [&'static str],
+        parts: &[(&str, &str)],
+        runs: &[(&str, &[&str])],
+        always: &[&str],
+        features: &[&str],
     ) -> Code {
-        Code { parts: parts.to_vec(), runs: runs.iter().map(|(c, r)| (c.to_string(), *r)).collect(), always }
+        let owned = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        Code {
+            parts: parts.iter().map(|(p, d)| (p.to_string(), d.to_string())).collect(),
+            runs: runs.iter().map(|(c, r)| (c.to_string(), owned(r))).collect(),
+            always: owned(always),
+            features: owned(features),
+        }
     }
 
     /// The parts component `component` runs, where they are known.
-    pub fn runs(&self, component: &str) -> Option<&'static [&'static str]> {
-        self.runs.iter().rev().find(|(c, _)| c == component).map(|(_, r)| *r)
+    pub fn runs(&self, component: &str) -> Option<&[String]> {
+        self.runs.iter().rev().find(|(c, _)| c == component).map(|(_, r)| &r[..])
     }
 
     /// The digest of part `part`, where it is known.
-    pub fn digest(&self, part: &str) -> Option<&'static str> {
-        self.parts.iter().find(|(p, _)| *p == part).map(|(_, d)| *d)
+    pub fn digest(&self, part: &str) -> Option<&str> {
+        self.parts.iter().find(|(p, _)| p == part).map(|(_, d)| d.as_str())
     }
 }
 
 /// What a far machine runs, as both ends of a far edge compare it: `cut` (a program's [`cut`]) as
 /// written; per component it uses, by name, the ports (name and type) and functions (name and
-/// APIs) the library declares of it, and the parts of code it runs ([`Code`]); then the digest
-/// of each of those parts. A line per item, so a difference is named by its line: a component or
-/// a part whose code differs is named, one the cut does not use is not in it.
+/// APIs) the library declares of it, and the parts of code it runs ([`Code`]); the features the
+/// library was built with; then the digest of each of those parts. A line per item, so a
+/// difference is named by its line: a component, the features or a part whose code differs is
+/// named, one the cut does not use is not in it.
 pub fn identity(cut: &Graph, lib: &Library) -> String {
-    let mut text = cut.to_string();
+    let mut text = unplaced(cut).to_string();
     for name in used_components(cut) {
         text.push_str(&format!("\ncomponent {name}:"));
         let Some(c) = lib.component(name) else {
@@ -181,12 +193,15 @@ pub fn identity(cut: &Graph, lib: &Library) -> String {
         }
         c.functions.iter().for_each(|f| text.push_str(&format!(" fn {} on {}", f.name, f.apis.join(", "))));
     }
-    let mut parts: Vec<&str> = lib.code().always.to_vec();
+    let features = &lib.code().features;
+    let said = if features.is_empty() { "none".into() } else { features.join(" ") };
+    text.push_str(&format!("\nthe library is built with the features {said}"));
+    let mut parts: Vec<&str> = lib.code().always.iter().map(String::as_str).collect();
     for name in used_components(cut) {
         let runs = lib.code().runs(name);
         let said = runs.map_or("not derived by the build".into(), |r| r.join(" "));
         text.push_str(&format!("\ncomponent {name} runs the code of {said}"));
-        parts.extend(runs.unwrap_or_default());
+        parts.extend(runs.unwrap_or_default().iter().map(String::as_str));
     }
     parts.sort_unstable();
     parts.dedup();
@@ -194,6 +209,22 @@ pub fn identity(cut: &Graph, lib: &Library) -> String {
         text.push_str(&format!("\nthe code of {part} is {}", lib.code().digest(part).unwrap_or("not derived")));
     }
     text
+}
+
+/// `graph` without where its program said each thing ([`crate::source::Places`]): no part of
+/// what runs (places compare equal), and a source's path is where its checkout lies.
+fn unplaced(graph: &Graph) -> Graph {
+    let mut g = graph.clone();
+    g.places = Default::default();
+    g.topology.units.iter_mut().for_each(|u| u.places = Default::default());
+    g.inputs.iter_mut().for_each(|i| i.places = Default::default());
+    g.nodes.iter_mut().for_each(|n| n.places = Default::default());
+    g.groups.iter_mut().for_each(|w| w.places = Default::default());
+    for e in &mut g.edges {
+        e.places = Default::default();
+        e.gates.iter_mut().for_each(|t| t.places = Default::default());
+    }
+    g
 }
 
 /// The components the nodes of `cut` are of, by name, sorted.

@@ -6,8 +6,8 @@
 include!(concat!(env!("OUT_DIR"), "/parts.rs"));
 include!(concat!(env!("OUT_DIR"), "/code.rs"));
 
-// What the build derives of the parts' code, tested as the crate's own.
-#[cfg(test)]
+// What the build derives of the parts' code, tested as the crate's own, and derived of a
+// renderer's source as its host's build does ([`host::derived`]).
 #[allow(dead_code)]
 #[path = "../build/code.rs"]
 mod build_code;
@@ -48,7 +48,8 @@ impl Written {
         let mut a = assembled(self.program)?;
         let runs = PROGRAMS_RUN.iter().find(|(n, _)| *n == self.name).map_or(&[][..], |(_, r)| *r);
         let code = a.library.code_mut();
-        a.own.iter().for_each(|own| code.runs.push((own.clone(), runs)));
+        let runs: Vec<String> = runs.iter().map(|r| r.to_string()).collect();
+        a.own.iter().for_each(|own| code.runs.push((own.clone(), runs.clone())));
         Ok(a)
     }
 

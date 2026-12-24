@@ -3,7 +3,9 @@
 //!
 //! A part is a directory of a kind of part (`components/NAME`, `edges/NAME`, ...), a module of
 //! the crate's own (`src/NAME`: its file and its directory), the crate's root (`src/lib.rs`), a
-//! renderer of `programs/` (`programs/NAME.rs`), and the core (`mr-core`, its `src/`). Its digest
+//! renderer of `programs/` (`programs/NAME.rs`), the core (`mr-core`, its `src/`), and a renderer
+//! built through a host from a source elsewhere (`source/NAME.rs`: its file and the directory
+//! of its stem beside it, where it has one; [`source_part`]). Its digest
 //! is of its files' names (relative, joined by `/`) and bytes, a text's line ends `\r\n` read as
 //! `\n`: so two checkouts of the same source agree, on Linux and on Windows, wherever they lie.
 //! Tests (a file named `linked.rs` or ending in `tests.rs`) are no part of what runs.
@@ -140,10 +142,15 @@ fn paths<'t>(mut text: &'t str, prefix: &[String], found: &mut Vec<(String, Stri
     text
 }
 
+/// The part of the renderer source `source`: `source/` and its file's name.
+pub fn source_part(source: &Path) -> String {
+    format!("source/{}", source.file_name().map_or("".into(), |n| n.to_string_lossy()))
+}
+
 impl Parts {
-    /// The parts of the crate at `root` (its directories of `kinds`, `src/` and `programs/`)
-    /// and the core at `core`.
-    pub fn of(root: &Path, kinds: &[&str], core: &Path) -> Parts {
+    /// The parts of the crate at `root` (its directories of `kinds`, `src/` and `programs/`),
+    /// the core at `core`, and the renderer source `source` where one is given ([`source_part`]).
+    pub fn of(root: &Path, kinds: &[&str], core: &Path, source: Option<&Path>) -> Parts {
         let mut made: Vec<(String, Files)> = vec![];
         let mut one = |name: String, dirs: &[PathBuf], single: &[PathBuf], base: &Path| {
             let mut all = vec![];
@@ -172,6 +179,11 @@ impl Parts {
             one(format!("programs/{file}"), &[], &[root.join("programs").join(&file)], root);
         }
         one(CORE.into(), &[core.into()], &[], core);
+        if let Some(source) = source {
+            let beside = source.parent().unwrap_or(Path::new(""));
+            let own = source.file_stem().map(|s| beside.join(s)).into_iter().collect::<Vec<_>>();
+            one(source_part(source), &own, &[source.into()], beside);
+        }
         let known: Vec<String> = made.iter().map(|(n, _)| n.clone()).collect();
         let mut parts = Parts::default();
         for (name, files) in made {
@@ -222,9 +234,10 @@ fn names(dir: &Path, keep: impl Fn(&Path) -> bool) -> Vec<String> {
 }
 
 /// The code `parts` derives, as Rust: `code()` giving the library's (`mr_core::far::Code`: each
-/// part's digest, each component's parts run, the core run by every program), and `PROGRAMS_RUN`, per renderer of `programs/`
-/// by name, the parts the components it defines run.
-pub fn written(parts: &Parts) -> String {
+/// part's digest, each component's parts run, the core run by every program, the library built
+/// with `features`), and `PROGRAMS_RUN`, per renderer of `programs/` by name, the parts the
+/// components it defines run.
+pub fn written(parts: &Parts, features: &[String]) -> String {
     let mut digests = String::new();
     let mut runs = String::new();
     let mut programs = String::new();
@@ -240,9 +253,31 @@ pub fn written(parts: &Parts) -> String {
     format!(
         "/// What the code of the library's parts is, as the build derived it.\n\
          pub fn code() -> mr_core::far::Code {{\n    mr_core::far::Code::of(\n        &[\n{digests}        ],\n        \
-         &[\n{runs}        ],\n        &[{CORE:?}],\n    )\n}}\n\n\
+         &[\n{runs}        ],\n        &[{CORE:?}],\n        &{features:?},\n    )\n}}\n\n\
          /// Per renderer of `programs/`, by name, the parts the components it defines run.\n\
          const PROGRAMS_RUN: &[(&str, &[&str])] = &[\n{programs}];\n"
+    )
+}
+
+/// What the renderer source `source` runs, as `parts` (holding it, [`Parts::of`]) derives it:
+/// its part, that part's digest, and the parts it runs, its own first.
+pub fn source(parts: &Parts, source: &Path) -> (String, String, Vec<String>) {
+    let part = source_part(source);
+    let digest = parts.found.get(&part).map_or(String::new(), |(d, _)| d.clone());
+    let runs = parts.runs(&part);
+    (part, digest, runs)
+}
+
+/// What the renderer source `path` runs ([`source`]), as Rust: `own()` giving it
+/// (`mr_parts::host::Own`).
+pub fn written_source(parts: &Parts, path: &Path) -> String {
+    let (part, digest, runs) = source(parts, path);
+    let runs: Vec<String> = runs.iter().map(|r| format!("{r:?}.into()")).collect();
+    format!(
+        "/// What the components the renderer defines run, as the build derived it.\n\
+         fn own() -> mr_parts::host::Own {{\n    \
+         mr_parts::host::Own {{ part: {part:?}.into(), digest: {digest:?}.into(), runs: vec![{}] }}\n}}\n",
+        runs.join(", ")
     )
 }
 

@@ -10,12 +10,16 @@
 //! run other code (as a build of an older source would) is refused before the first value,
 //! naming the part of code that differs; other code of a component it does not run refuses
 //! nothing. An edge of a type of members leaving the far machine crosses member by member, each
-//! named alike at both ends. (What an input node holds, as the editor asks it, is held beside a
+//! named alike at both ends. A far side built from a renderer's source through its host states
+//! what the components the source defines run as the build derived it, and the features its
+//! library was built with: one built of a changed source is refused naming the source's part, a
+//! caller whose library has other features is refused naming them. (What an input node holds, as the editor asks it, is held beside a
 //! work group to what the compiled program holds.)
 use std::{
     env,
     io::{BufRead, BufReader},
     net::SocketAddr,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::Arc,
 };
@@ -23,6 +27,9 @@ use std::{
 use mr_core::structure::Structure;
 use mr_core::{Category, Component, Domain, DynNode, FnDecl, Io, Library, Options, Out, Parts, Port, Program, Read, Access, Stored, TypePart, Write};
 use mr_core::far::{self, Key};
+
+#[path = "sources/far_own.rs"]
+mod far_own;
 
 /// What a far side started by this test serves: the machine its program names.
 const CHILD: &str = "MR_FAR_CHILD";
@@ -344,7 +351,7 @@ fn child() {
         };
         // Built of an older source: that part's code another.
         let code = built.library.code_mut();
-        code.parts.iter_mut().filter(|(p, _)| older.as_deref() == Some(*p)).for_each(|(_, d)| *d = "older");
+        code.parts.iter_mut().filter(|(p, _)| older.as_deref() == Some(p.as_str())).for_each(|(_, d)| *d = "older".into());
         Ok(built)
     };
     far::serve(None, key, build, compile).unwrap();
@@ -378,7 +385,11 @@ fn start_older(machine: &str, key: &str, built: &str, older: Option<&str>) -> Fa
     if let Some(older) = older {
         command.env(OLDER, older);
     }
-    let mut child = command.spawn().unwrap();
+    listening(command.spawn().unwrap())
+}
+
+/// The far side `child`, once it says where it listens.
+fn listening(mut child: Child) -> FarSide {
     let lines = BufReader::new(child.stdout.take().unwrap()).lines();
     // The harness may say the test's name first, on the same line.
     let said = lines.map_while(Result::ok).find_map(|l| Some(l.split_once("far machine listening on ")?.1.to_string()));
@@ -605,10 +616,7 @@ fn a_type_of_changes_crosses_to_a_slower_reader_every_value_once_in_order() {
     let mut command = Command::new(env::current_exe().unwrap());
     command.args(["--exact", "changes_child", "--nocapture", "--test-threads=1"]);
     command.env(CHANGES_CHILD, "far-changes").env(KEY, "k").stdout(Stdio::piped());
-    let mut child = command.spawn().unwrap();
-    let lines = BufReader::new(child.stdout.take().unwrap()).lines();
-    let said = lines.map_while(Result::ok).find_map(|l| Some(l.split_once("far machine listening on ")?.1.to_string()));
-    let side = FarSide(child, said.expect("the far side says where it listens").parse().unwrap());
+    let side = listening(command.spawn().unwrap());
     far::reach("far-changes", side.1, key("k"));
     let mut p = compile(&changes_program(Some("far-changes"))).unwrap();
     // A reader slower than the far side: each run takes what waits, every value once, in order.
@@ -630,13 +638,14 @@ fn a_type_of_changes_crosses_to_a_slower_reader_every_value_once_in_order() {
 fn coded() -> Library {
     let mut lib = library();
     let code = lib.code_mut();
-    code.parts.extend([("tests/far.rs", "0"), ("tests/far.rs counter", "1"), ("tests/far.rs piecewise", "2"), ("tests/far.rs plus", "3")]);
-    let runs: [(&str, &'static [&'static str]); 3] = [
+    let parts = [("tests/far.rs", "0"), ("tests/far.rs counter", "1"), ("tests/far.rs piecewise", "2"), ("tests/far.rs plus", "3")];
+    code.parts.extend(parts.map(|(p, d)| (p.to_string(), d.to_string())));
+    let runs: [(&str, &[&str]); 3] = [
         ("counter", &["tests/far.rs counter", "mr-core", "tests/far.rs"]),
         ("piecewise", &["tests/far.rs piecewise", "mr-core", "tests/far.rs"]),
         ("plus", &["tests/far.rs plus", "mr-core", "tests/far.rs"]),
     ];
-    code.runs.extend(runs.map(|(c, r)| (c.to_string(), r)));
+    code.runs.extend(runs.map(|(c, r)| (c.to_string(), r.iter().map(|r| r.to_string()).collect())));
     lib
 }
 
@@ -657,8 +666,8 @@ fn the_build_derives_what_each_component_of_the_library_runs() {
 fn a_far_side_running_other_code_is_refused_naming_the_part_that_differs() {
     let code = coded().code().clone();
     // A part no component on the far machine runs: no refusal of its own.
-    let used: Vec<&str> = ["counter", "piecewise"].iter().flat_map(|c| code.runs(c).unwrap().iter().copied()).collect();
-    let unused = code.parts.iter().map(|(p, _)| *p).find(|p| !used.contains(p)).expect("a part not run there");
+    let used: Vec<&str> = ["counter", "piecewise"].iter().flat_map(|c| code.runs(c).unwrap().iter().map(String::as_str)).collect();
+    let unused = code.parts.iter().map(|(p, _)| p.as_str()).find(|p| !used.contains(p)).expect("a part not run there");
     let coded = |machine: Option<&str>| {
         let mut a = grouped(machine);
         a.library = coded();
@@ -695,4 +704,64 @@ fn an_edge_of_a_type_of_members_leaving_a_far_machine_crosses_member_by_member()
         assert_eq!(a, [1000 + 3 * run, 1000 + 6 * run, 1021]);
         assert_eq!(Ok(a), b, "run {run}");
     }
+}
+
+/// The source of a renderer with a component of its own on a far machine.
+fn far_source() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sources/far_own.rs")
+}
+
+/// The program of the host of `source` serving as a far machine, with the key `key`.
+fn start_hosted(source: &Path, key: &str) -> FarSide {
+    let host = mr_parts::host::build(source).unwrap_or_else(|d| panic!("{d:?}"));
+    let mut command = mr_parts::host::far_side(&host, &Options::default());
+    listening(command.env(mr_parts::host::FAR_KEY, key).spawn().unwrap())
+}
+
+/// The renderer of [`far_source`] as built here, its own component running what its host's
+/// build derives of that source.
+fn hosted_here() -> mr_core::structure::Assembled {
+    let mut a = mr_parts::assembled(mr_core::structure::build::<far_own::Renderer>).unwrap();
+    mr_parts::host::derived(&far_source()).put(&mut a);
+    a
+}
+
+#[test]
+fn a_far_side_built_from_source_states_its_own_component_s_code_and_its_features() {
+    let derived = mr_parts::host::derived(&far_source());
+    assert_eq!((derived.part.as_str(), derived.digest.len()), ("source/far_own.rs", 32), "{derived:?}");
+    assert!(derived.runs.iter().any(|p| p == "edges/camera_data") && derived.runs.contains(&"mr-core".to_string()), "{derived:?}");
+    assert_eq!(mr_parts::library().code().features, ["planted"], "the features this test's library is built with");
+    let machine = far_own::MACHINE;
+    // The same source: what it runs there is what runs here.
+    {
+        let side = start_hosted(&far_source(), "k");
+        far::reach(machine, side.1, key("k"));
+        let mut p = compile(&hosted_here()).unwrap_or_else(|e| panic!("{e}"));
+        let given = p.next_stored().map_err(|f| f.to_string()).unwrap().remove(0).1.to_vec();
+        assert!(given.starts_with(&far_own::GIVEN.words()), "{given:?}");
+    }
+    // Here, a library of other features.
+    {
+        let side = start_hosted(&far_source(), "k");
+        far::reach(machine, side.1, key("k"));
+        let mut a = hosted_here();
+        a.library.code_mut().features.clear();
+        let refused = compile(&a).err().expect("a far side of other features is refused");
+        let said = "it has `the library is built with the features planted` where this program has `the library is built with the features none`";
+        assert!(refused.contains(&format!("machine `{machine}`")) && refused.contains(said), "{refused}");
+    }
+    // There, a changed copy of the source: its own component runs other code.
+    let changed = Path::new(env!("CARGO_TARGET_TMPDIR")).join("far-hosted").join("far_own.rs");
+    std::fs::create_dir_all(changed.parent().unwrap()).unwrap();
+    let text = std::fs::read_to_string(far_source()).unwrap().replace("eye: [1.0, 2.0, 3.0]", "eye: [1.0, 2.0, 3.5]");
+    if std::fs::read_to_string(&changed).ok().as_deref() != Some(text.as_str()) {
+        std::fs::write(&changed, &text).unwrap();
+    }
+    let side = start_hosted(&changed, "k");
+    far::reach(machine, side.1, key("k"));
+    let refused = compile(&hosted_here()).err().expect("a far side of a changed source is refused");
+    let said = "it has `the code of source/far_own.rs is ";
+    assert!(refused.contains(&format!("machine `{machine}`")) && refused.contains(said), "{refused}");
+    assert!(refused.contains(&format!("where this program has `the code of source/far_own.rs is {}`", mr_parts::host::derived(&far_source()).digest)), "{refused}");
 }

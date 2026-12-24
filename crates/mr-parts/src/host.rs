@@ -2,13 +2,22 @@
 //! it and the workspace's crates, instantiates its struct of the fixed name
 //! ([`RENDERER`]) and serves it as a worker process ([`serve`]).
 //!
-//! One host per source file, under `<target>/hosts/` (`<name>-<hash of its path>/`, holding
-//! `Cargo.toml` and `main.rs`), all built into one target directory of their own there
-//! (`<target>/hosts/target`, apart from the workspace's, whose lock a running build or test
-//! holds) by cargo, incrementally, in the profile this library was built in. The host's
-//! manifest takes the workspace's patches and profiles, and its build script, so it builds as
+//! One host per source file and set of features, under `<target>/hosts/` (`<name>-<hash of its
+//! path and features>/`, holding `Cargo.toml`, `build.rs` and `main.rs`), all built into target
+//! directories of their own there (`<target>/hosts/target`, apart from the workspace's, whose
+//! lock a running build or test holds) by cargo, incrementally, in the profile this library was
+//! built in. The host's manifest takes the workspace's patches and profiles, and its build
+//! script runs the workspace's, so it builds as
 //! the workspace's own programs do. Its files are written only where they change, so a host
-//! built once is not built again until its source is.
+//! built once is not built again until its source is. It builds the library with the features
+//! this one was built with, a target directory per set of them (`target` with none,
+//! `target-A+B` with A and B), as a far machine running it is held to them.
+//!
+//! What the components a source defines run is derived by its host's build as the library's
+//! build derives it of a renderer of `programs/` ([`Own`]): the source's file is a part
+//! (`source/NAME.rs`), running what it names; so a far machine running a host's program states
+//! its own components' code as a shipped program's does ([`mr_core::far::identity`]). Asked
+//! [`FAR`], a host's program serves as a far machine ([`main`], [`far_side`]).
 //!
 //! A host is built ([`build`]), then started as a worker ([`start`]) compiling with the options
 //! it is handed on its command line, as the workspace's own program takes them
@@ -41,6 +50,41 @@ use mr_core::{
     structure::{self, Assembled, Build, RENDERER, Settings},
     worker::{self, Declared, Reported},
 };
+
+/// What the components a renderer's source defines run, as its host's build derives it of the
+/// source by the library's rule ([`mr_core::far::Code`]): the source's part (`source/NAME.rs`),
+/// its digest, and the parts it runs, its own first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Own {
+    pub part: String,
+    pub digest: String,
+    pub runs: Vec<String>,
+}
+
+impl Own {
+    /// `a` (a source's assembly, [`crate::assembled`]) with the components it defines running
+    /// this code.
+    pub fn put(&self, a: &mut Assembled) {
+        let code = a.library.code_mut();
+        code.parts.push((self.part.clone(), self.digest.clone()));
+        a.own.iter().for_each(|own| code.runs.push((own.clone(), self.runs.clone())));
+    }
+}
+
+/// This library's crate and the core's sources, as the build found them.
+fn crates() -> (PathBuf, PathBuf) {
+    let parts = Path::new(env!("CARGO_MANIFEST_DIR"));
+    (parts.into(), parts.join("..").join("mr-core").join("src"))
+}
+
+/// What the components the renderer source `source` defines run ([`Own`]), derived now by the
+/// rule its host's build follows: what a host built of it as it is now states.
+pub fn derived(source: &Path) -> Own {
+    let (parts, core) = crates();
+    let found = crate::build_code::Parts::of(&parts, crate::KINDS, &core, Some(source));
+    let (part, digest, runs) = crate::build_code::source(&found, source);
+    Own { part, digest, runs }
+}
 
 
 /// What the compiler (or cargo) said of a build.
@@ -159,22 +203,53 @@ fn said(message: String) -> Vec<Diagnostic> {
     vec![Diagnostic { error: true, file: None, line: 0, column: 0, message }]
 }
 
+/// The host's build script: the workspace's (`root`'s `build.rs`), then what the components
+/// `source` defines run ([`Own`]), written beside its output as `own.rs` (`fn own()`), where it
+/// changes.
+fn build_script(root: &Path, source: &Path) -> String {
+    let (parts, core) = crates();
+    let code = parts.join("build").join("code.rs");
+    let stem = source.file_stem().map(|s| source.with_file_name(s));
+    let mut watched: Vec<PathBuf> = crate::KINDS.iter().chain(&["src", "programs"]).map(|k| parts.join(k)).collect();
+    watched.extend([core.clone(), source.to_path_buf()].into_iter().chain(stem));
+    let watched: Vec<String> = watched.iter().map(|p| p.display().to_string()).collect();
+    format!(
+        "//! The build script of the host of the renderer in {source:?}, made by mr_parts::host: the\n\
+         //! workspace's, then what the components it defines run.\n\
+         #[path = {workspace:?}]\nmod workspace;\n#[allow(dead_code)]\n#[path = {code:?}]\nmod code;\n\n\
+         use std::path::Path;\n\n\
+         fn main() {{\n    workspace::main();\n\
+         \x20   let (parts, core, source) = (Path::new({parts:?}), Path::new({core:?}), Path::new({source:?}));\n\
+         \x20   for watched in {watched:?} {{\n        if Path::new(watched).exists() {{\n            \
+         println!(\"cargo::rerun-if-changed={{watched}}\");\n        }}\n    }}\n\
+         \x20   let found = code::Parts::of(parts, &{kinds:?}, core, Some(source));\n\
+         \x20   let text = code::written_source(&found, source);\n\
+         \x20   let own = Path::new(&std::env::var(\"OUT_DIR\").unwrap()).join(\"own.rs\");\n\
+         \x20   if std::fs::read_to_string(&own).ok().as_deref() != Some(text.as_str()) {{\n        \
+         std::fs::write(&own, text).unwrap();\n    }}\n}}\n",
+        workspace = root.join("build.rs"),
+        kinds = crate::KINDS,
+    )
+}
+
 /// Makes the host of the renderer source `source` (a `.rs` file defining [`RENDERER`]) and
-/// builds it; its program, or every diagnostic where it fails.
+/// builds it, the library with the features this one was built with; its program, or every
+/// diagnostic where it fails.
 pub fn build(source: &Path) -> Result<Host, Vec<Diagnostic>> {
     let source = source.canonicalize().map_err(|e| said(format!("{}: {e}", source.display())))?;
     let (root, target, profile) = workspace();
+    let features = crate::code().features;
     let stem = source.file_stem().and_then(|s| s.to_str()).unwrap_or("renderer");
-    let name = format!("host-{}-{:016x}", word(stem), hash(&source.to_string_lossy()));
+    let name = format!("host-{}-{:016x}", word(stem), hash(&format!("{} {features:?}", source.display())));
     let dir = target.join("hosts").join(&name);
     fs::create_dir_all(&dir).map_err(|e| said(format!("{}: {e}", dir.display())))?;
     let manifest = fs::read_to_string(root.join("Cargo.toml")).map_err(|e| said(format!("the workspace's manifest: {e}")))?;
     let at = |p: &str| root.join(p).display().to_string();
     let manifest = format!(
         "[package]\nname = {name:?}\nversion = \"0.0.0\"\nedition = \"2024\"\npublish = false\nbuild = {:?}\n\n\
-         [dependencies]\nmr-core = {{ path = {:?} }}\nmr-parts = {{ path = {:?} }}\n\n\
+         [dependencies]\nmr-core = {{ path = {:?} }}\nmr-parts = {{ path = {:?}, features = {features:?} }}\n\n\
          # Its own workspace, not the one around it.\n[workspace]\n{}",
-        at("build.rs"),
+        dir.join("build.rs").display().to_string(),
         at("crates/mr-core"),
         at("crates/mr-parts"),
         taken_tables(&manifest, &root),
@@ -182,11 +257,13 @@ pub fn build(source: &Path) -> Result<Host, Vec<Diagnostic>> {
     let main = format!(
         "//! The host of the renderer in {0}, made by mr_parts::host: it serves its struct `{RENDERER}`.\n\
          #[path = {0:?}]\nmod renderer;\n\n\
-         fn main() -> Result<(), String> {{\n    mr_parts::host::main::<renderer::{RENDERER}>()\n}}\n",
+         include!(concat!(env!(\"OUT_DIR\"), \"/own.rs\"));\n\n\
+         fn main() -> Result<(), String> {{\n    mr_parts::host::main::<renderer::{RENDERER}>(own())\n}}\n",
         source.display(),
     );
     let lock = dir.join("Cargo.lock");
-    let written = [(dir.join("Cargo.toml"), manifest), (dir.join("src/main.rs"), main)];
+    let script = build_script(&root, &source);
+    let written = [(dir.join("Cargo.toml"), manifest), (dir.join("src/main.rs"), main), (dir.join("build.rs"), script)];
     fs::create_dir_all(dir.join("src")).map_err(|e| said(format!("{}: {e}", dir.display())))?;
     for (path, text) in &written {
         write_changed(path, text).map_err(said)?;
@@ -199,7 +276,7 @@ pub fn build(source: &Path) -> Result<Host, Vec<Diagnostic>> {
     let mut child = Command::new(cargo)
         .args(["build", "--message-format=json", "--profile", &profile, "--manifest-path"])
         .arg(dir.join("Cargo.toml"))
-        .env("CARGO_TARGET_DIR", target.join("hosts/target"))
+        .env("CARGO_TARGET_DIR", target.join("hosts").join(hosts_target(&features)))
         .current_dir(&dir)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -247,6 +324,12 @@ pub fn build(source: &Path) -> Result<Host, Vec<Diagnostic>> {
             Err(said(format!("the build failed ({ended}): {why}")))
         }
     }
+}
+
+/// The target directory, under `<target>/hosts`, of hosts building the library with `features`:
+/// one per set, as a dependency's dylib is named alike whatever its features.
+fn hosts_target(features: &[String]) -> String {
+    if features.is_empty() { "target".into() } else { format!("target-{}", features.join("+")) }
 }
 
 /// The argument giving a compile option, as `--option=NAME=VALUE`.
@@ -310,19 +393,59 @@ pub fn reported(source: &Path) -> Result<Reported, String> {
     worker.structure().wait().map_err(|f| f.to_string())?
 }
 
+/// What `R` builds ([`crate::assembled`]), the components it defines running `own`.
+fn made<R: Build>(own: &Own) -> Result<Assembled, String> {
+    let mut made = crate::assembled(structure::build::<R>)?;
+    own.put(&mut made);
+    Ok(made)
+}
+
 /// Serves the renderer `R` as a worker ([`worker::serve_built`]): its structure, as an instance
 /// of it builds it, given the settings its command line gives ([`crate::set`]), compiled with
-/// this library and the components it defines, and the options its command line gives
-/// ([`options_given`]).
-pub fn serve<R: Build>() -> Result<(), String> {
+/// this library and the components it defines (running `own`), and the options its command
+/// line gives ([`options_given`]).
+pub fn serve<R: Build>(own: Own) -> Result<(), String> {
     let (options, settings) = (options_given()?, Settings::given()?);
     let compile = move |a: &Assembled| Program::compile_with(&a.graph, &a.library, options);
     let made = move || {
-        let mut made = crate::assembled(structure::build::<R>)?;
+        let mut made = made::<R>(&own)?;
         crate::set(&mut made, &settings)?;
         Ok(made)
     };
     worker::serve_built(made, compile)
+}
+
+/// The argument asking a host's program to serve as a far machine ([`main`]).
+pub const FAR: &str = "far";
+
+/// The environment variable holding the key a host's program serving as a far machine takes.
+pub const FAR_KEY: &str = "MR_FAR_KEY";
+
+/// Serves the renderer `R` as a far machine ([`mr_core::far::serve`]), as [`serve`] serves it as
+/// a worker: on the address its argument after [`FAR`] gives, else 127.0.0.1 and a port the
+/// system takes, taking callers showing the key [`FAR_KEY`] holds.
+fn far<R: Build>(own: Own) -> Result<(), String> {
+    let (options, settings) = (options_given()?, Settings::given()?);
+    let key = mr_core::far::Key::from_env(FAR_KEY)?;
+    let address = std::env::args().nth(2).filter(|a| !a.starts_with("--") && !a.contains('='));
+    let address = address.map(|a| a.parse().map_err(|e| format!("`{a}` is no address: {e}"))).transpose()?;
+    let compile = move |a: &Assembled| Program::compile_with(&a.graph, &a.library, options);
+    let made = move || {
+        let mut made = made::<R>(&own)?;
+        crate::set(&mut made, &settings)?;
+        Ok(made)
+    };
+    mr_core::far::serve(address, key, made, compile)
+}
+
+/// The command running the program of `host` as a far machine ([`FAR`]), compiling with
+/// `options`: the caller sets [`FAR_KEY`] on it; it says where it listens on its standard
+/// output, piped.
+pub fn far_side(host: &Host, options: &Options) -> Command {
+    let mut command = Command::new(&host.program);
+    command.env_remove("LD_LIBRARY_PATH").env_remove("DYLD_FALLBACK_LIBRARY_PATH");
+    command.arg(FAR).args(option_args(options)).stdout(Stdio::piped());
+    command
 }
 
 /// The argument asking a host's program for the checks of the components its renderer defines
@@ -379,14 +502,18 @@ pub fn checks(a: &Assembled, sampling: &Sampling) -> Checked {
     out
 }
 
-/// What a host's program runs: asked [`CHECK`] (its first argument), the checks of the
-/// components `R` defines ([`checks`], at the default sampling), each line said on its own
-/// (a failure's led by `failed: `), an error where one fails; else it serves `R` ([`serve`]).
-pub fn main<R: Build>() -> Result<(), String> {
-    if std::env::args().nth(1).as_deref() != Some(CHECK) {
-        return serve::<R>();
+/// What a host's program runs, the components `R` defines running `own` (as its build derived
+/// it): asked [`CHECK`] (its first argument), the checks of the components `R` defines
+/// ([`checks`], at the default sampling), each line said on its own (a failure's led by
+/// `failed: `), an error where one fails; asked [`FAR`], it serves `R` as a far machine; else it
+/// serves `R` as a worker ([`serve`]).
+pub fn main<R: Build>(own: Own) -> Result<(), String> {
+    match std::env::args().nth(1).as_deref() {
+        Some(CHECK) => {}
+        Some(FAR) => return far::<R>(own),
+        _ => return serve::<R>(own),
     }
-    let checked = checks(&crate::assembled(structure::build::<R>)?, &Sampling::default());
+    let checked = checks(&made::<R>(&own)?, &Sampling::default());
     checked.lines.iter().for_each(|l| println!("{}", l.replace('\n', " ")));
     checked.failures.iter().for_each(|f| println!("{FAILED}{}", f.replace('\n', " ")));
     match checked.failures.len() {

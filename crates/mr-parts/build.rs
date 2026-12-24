@@ -12,6 +12,8 @@
 //! whose struct `Renderer` builds it (`mr_core::structure::Build`).
 use std::{env, fmt::Write as _, fs, path::Path};
 
+// Shared with a host's build script (`src/host.rs`), whose part of it this one does not use.
+#[allow(dead_code)]
 #[path = "build/code.rs"]
 mod code;
 
@@ -162,13 +164,30 @@ fn main() {
 }
 
 /// Writes `code.rs`: what the code of the library's parts is (`build/code.rs`), the parts of the
-/// kinds `kinds`, the crate's own modules and renderers, and the core.
+/// kinds `kinds`, the crate's own modules and renderers, and the core, and the features it is
+/// built with ([`features`]).
 fn code_of(manifest: &str, kinds: &[&str]) {
     let root = Path::new(manifest);
     let core = root.join("..").join("mr-core").join("src");
     for dir in [root.join("src"), root.join("programs"), core.clone()] {
         println!("cargo::rerun-if-changed={}", dir.display());
     }
-    let parts = code::Parts::of(root, kinds, &core);
-    fs::write(Path::new(&env::var("OUT_DIR").unwrap()).join("code.rs"), code::written(&parts)).unwrap();
+    let parts = code::Parts::of(root, kinds, &core, None);
+    let written = code::written(&parts, &features(&root.join("Cargo.toml")));
+    fs::write(Path::new(&env::var("OUT_DIR").unwrap()).join("code.rs"), written).unwrap();
+}
+
+/// The features of the manifest `manifest` (its table `[features]`) this build has on, as cargo
+/// tells a build script (`CARGO_FEATURE_NAME`, upper case, `-` as `_`), sorted.
+fn features(manifest: &Path) -> Vec<String> {
+    let text = fs::read_to_string(manifest).unwrap_or_default();
+    let table = text.lines().skip_while(|l| l.trim() != "[features]").skip(1);
+    let table = table.take_while(|l| !l.trim_start().starts_with('[')).filter(|l| !l.trim_start().starts_with('#'));
+    let names = table.filter_map(|l| l.split_once('='));
+    let mut on: Vec<String> = names
+        .map(|(n, _)| n.trim().to_string())
+        .filter(|n| env::var_os(format!("CARGO_FEATURE_{}", n.to_uppercase().replace('-', "_"))).is_some())
+        .collect();
+    on.sort();
+    on
 }

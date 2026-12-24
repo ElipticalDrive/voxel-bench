@@ -8,7 +8,8 @@
 //! that `target/<profile>/multirenderer.exe` runs as built.
 use std::{env, fs, path::Path, process::Command};
 
-fn main() {
+/// Also the first step of a host's build script (`mr_parts::host`).
+pub(crate) fn main() {
     println!("cargo::rerun-if-changed=build.rs");
     let os = env::var("CARGO_CFG_TARGET_OS");
     if !matches!(os.as_deref(), Ok("linux" | "freebsd" | "windows")) {
