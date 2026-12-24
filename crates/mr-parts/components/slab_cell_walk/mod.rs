@@ -4,12 +4,13 @@
 //! least the exit, the lowest axis on a tie), and the ray re-enters at the exit point: the next
 //! cell is the one across the exit face, on the other axes the cell holding the exit point
 //! (within the cell and its neighbour), never found by nudging the point by an epsilon. Where
-//! the ray leaves the cell through an edge or a corner (two distances equal) the exit point
-//! holds the diagonal cell and the zero-length cells between are not visited; so it scores 100 %
-//! except where such a tie decides. It never asks `empty`; where its volume offers a cursor, the
-//! walk keeps it from one lookup to the next.
+//! the ray leaves the cell through an edge or a corner (two distances equal) it crosses one face
+//! at a time, the lowest axis first, so the cells between that the ray is in for no length are
+//! visited, as a walk stepping face by face visits them (the exit point alone would hold the
+//! diagonal cell, passing a cell the ray touches). It never asks `empty`; where its volume offers
+//! a cursor, the walk keeps it from one lookup to the next.
 use crate::edges::{
-    ray_query::{self, Finds, Hit, Members},
+    ray_query::{self, Finds, Hit, Members, Rules},
     voxel_volume::{self, VoxelVolume, stepping::{self, Dda}},
 };
 use mr_core::{
@@ -53,11 +54,14 @@ impl<V: VoxelVolume, C: Choices> Finds for Walk<V, C> {
             if t > w.t_out || t.is_infinite() {
                 return None;
             }
-            // The cell re-entered: across the exit face, else the one holding the exit point.
-            let at_exit = [0, 1, 2].map(|b| (o[b] + d[b] * t).floor() as i32);
+            // The cell re-entered: across the exit face; on an axis whose face is as near, the
+            // same cell (that face is crossed next, at the same distance); else the one holding
+            // the exit point.
+            let (faces, at_exit) = (w.exits(), [0, 1, 2].map(|b| (o[b] + d[b] * t).floor() as i32));
             for b in 0..3 {
                 let (near, past) = (cell[b], cell[b] + w.step[b]);
-                w.cell[b] = if b == a { past } else { at_exit[b].clamp(near.min(past), near.max(past)) };
+                let held = at_exit[b].clamp(near.min(past), near.max(past));
+                w.cell[b] = if b == a { past } else if faces[b] == t { near } else { held };
             }
             (w.t, w.axis) = (t, Some(a));
             if (0..3).any(|b| w.cell[b] < lo[b] || w.cell[b] >= hi[b]) {
@@ -99,7 +103,10 @@ $end
             let near = w.cell[b];
             let past = across[b];
             let inside = floor_within(exit_point[b], min(near, past), max(near, past));
-            w.cell[b] = select(inside, past, b == e.axis);
+            // A face as near as the exit's is crossed next, at the same distance.
+            let face = (f32(near + select(0, 1, w.step[b] > 0)) - o[b]) / d[b];
+            let tied = d[b] != 0.0 && face == e.t;
+            w.cell[b] = select(select(inside, near, tied), past, b == e.axis);
         }
         w.t = e.t;
         w.axis = e.axis;
@@ -155,6 +162,9 @@ pub fn component() -> Component {
         }],
         code: vec![("wgsl", WGSL), ("scalar", SCALAR)],
         meta: &[("is", "technique")],
+        // It visits the cells of a walk stepping face by face; in wgsl, of faces met at once,
+        // the one the device's division rounds nearer.
+        cases: Rules::stepping(&["scalar"], &["wgsl"]),
         ..Component::new(
             "Steps through the volume's bounds to the first non-empty cell, intersecting each cell's box by the slab method and re-entering at the exit point, with no state carried between steps.",
             mr_core::node_maker(|k| {
@@ -204,10 +214,10 @@ mod tests {
         (bad, first)
     }
 
-    /// Its hits are the reference's, bit by bit, rays meeting faces at once among them, but for the ties it skips (at most 3 % of these rays).
+    /// Its hits are the reference's, bit by bit, rays meeting faces at once among them.
     #[test]
     fn it_hits_what_the_references_stepping_hits() {
         let (bad, first) = differing();
-        assert!(bad <= 90, "{bad} differ, the first {first:?}");
+        assert_eq!(bad, 0, "the first {first:?}");
     }
 }
