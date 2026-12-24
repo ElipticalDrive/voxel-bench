@@ -13,6 +13,17 @@
 //! runs once per item of an input holding none and writes nothing but its state. So a function
 //! reading its state, and what reads that, runs in every run it changes.
 //!
+//! An empty change changes nothing: a pure function folding changes into its state (it reads an
+//! input of a type of changes, [`crate::Port::changes`], and the state it writes) is not run
+//! either where every change it reads is empty and what else it reads is as its last run left
+//! it, that run's own write of the state included. A change is known to be empty by its value,
+//! whatever its writer ran. One written on a device in the batch the function would join is not
+//! known yet, so the function runs: nothing is read back or waited for to know it. Left out is a
+//! function an output of which is itself of changes: what that holds where it is not run is
+//! stated nowhere, and the last run's would be a change given twice.
+//! One that has to run regardless (it counts its runs, or reads its own last output over a late
+//! edge that may stand still) states itself not pure.
+//!
 //! Everything runs where these counts do not reach: in rounds and what writes a value read in
 //! them, while built code is compared with what it replaces, split across engines, through
 //! gates, at late or copied slots, in nodes made again for others' state. Built code swapped in
@@ -38,6 +49,8 @@ pub(super) struct Unchanged {
     pub(super) epoch: u64,
     /// Per function, its mark when it last ran.
     marks: HashMap<(usize, usize), Vec<u64>>,
+    /// Per function folding changes, its mark without them as its last run left it.
+    others: HashMap<(usize, usize), Vec<u64>>,
     /// Whether every function runs now, whatever its mark (in rounds).
     pub(super) all: bool,
     /// The functions this run called, in order.
@@ -69,12 +82,16 @@ impl Program {
         {
             return false;
         }
-        let mark = self.mark(n, f, 0);
+        let mark = self.mark(n, f, 0, true);
         let written = super::bind::written(&self.plan.nodes[n], f);
         let kept = written
             .iter()
             .all(|&s| self.last[s].native.is_some() || !self.last[s].held.is_empty());
-        if free && kept && self.unchanged.marks.get(&(n, f)) == Some(&mark) {
+        let folds = self.folds_changes(n, f);
+        // The changes last: whether a value is empty may cost making its stored form.
+        let same = self.unchanged.marks.get(&(n, f)) == Some(&mark)
+            || folds && self.unchanged.others.get(&(n, f)) == Some(&self.mark(n, f, 0, false)) && self.no_changes(n, f);
+        if free && kept && same {
             for s in written {
                 self.slots[s] = std::mem::take(&mut self.last[s]);
                 self.unchanged.kept_slots.push(s);
@@ -87,6 +104,11 @@ impl Program {
         }
         if self.plan.nodes[n].decl.functions[f].writes_state() {
             *self.unchanged.state.entry(n).or_default() += 1;
+        }
+        if folds {
+            // After its own write is counted: only another's differs from it.
+            let others = self.mark(n, f, 0, false);
+            self.unchanged.others.insert((n, f), others);
         }
         self.unchanged.ran.push((n, f));
         true
@@ -103,12 +125,39 @@ impl Program {
         self.unchanged.slot.get(&s).copied().unwrap_or(0)
     }
 
-    /// What function `f` of node `n` reads, as counts (see the module's documentation).
-    fn mark(&self, n: usize, f: usize, depth: usize) -> Vec<u64> {
+    /// Whether the values of `slot` are changes.
+    fn of_changes(&self, slot: usize) -> bool {
+        self.plan.ports[slot].changes.is_some()
+    }
+
+    /// The slots of changes function `f` of node `n` reads.
+    fn changes_read(&self, n: usize, f: usize) -> impl Iterator<Item = usize> + '_ {
+        let node = &self.plan.nodes[n];
+        let read = node.bound.iter().enumerate().filter(move |(input, _)| node.decl.functions[f].reads_input(*input));
+        read.filter_map(|(_, slot)| *slot).filter(move |&s| self.of_changes(s))
+    }
+
+    /// Whether function `f` of node `n` folds changes into its state and gives none.
+    fn folds_changes(&self, n: usize, f: usize) -> bool {
+        let decl = &self.plan.nodes[n].decl.functions[f];
+        decl.writes_state()
+            && decl.reads.contains(&Read::State)
+            && self.changes_read(n, f).next().is_some()
+            && !super::bind::written(&self.plan.nodes[n], f).into_iter().any(|s| self.of_changes(s))
+    }
+
+    /// Whether every change function `f` of node `n` reads is empty now (unknown: no).
+    fn no_changes(&self, n: usize, f: usize) -> bool {
+        self.changes_read(n, f).all(|s| self.holds_none(s))
+    }
+
+    /// What function `f` of node `n` reads, as counts (see the module's documentation); its
+    /// inputs of changes too, or not (`changes`).
+    fn mark(&self, n: usize, f: usize, depth: usize, changes: bool) -> Vec<u64> {
         let decl = &self.plan.nodes[n].decl.functions[f];
         let mut mark = vec![self.unchanged.epoch];
         for (input, slot) in self.plan.nodes[n].bound.iter().enumerate() {
-            if decl.reads_input(input) {
+            if decl.reads_input(input) && (changes || !slot.is_some_and(|s| self.of_changes(s))) {
                 mark.push(slot.map_or(0, |s| self.slot_count(s, depth)));
             }
         }
@@ -140,7 +189,7 @@ impl Program {
             return always;
         }
         let mut h = DefaultHasher::new();
-        self.mark(p, g, depth + 1).hash(&mut h);
+        self.mark(p, g, depth + 1, true).hash(&mut h);
         h.finish()
     }
 

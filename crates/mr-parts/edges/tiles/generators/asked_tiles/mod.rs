@@ -150,6 +150,9 @@ pub fn reference() -> Component {
             ],
             writes: vec![Write::State, Write::Output { port: 0, how: Out::Emit }],
             apis: vec!["scalar"],
+            // It asks the next blocks in turn and learns what is sky from its own last blocks: it
+            // goes on in a frame in which nothing it reads changed.
+            pure: false,
             ..FnDecl::new("holes", Domain::Once)
         }],
         code: vec![("scalar", ray_query::holdings_code!("holes", "hits"))],

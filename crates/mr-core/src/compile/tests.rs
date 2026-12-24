@@ -789,6 +789,138 @@ fn an_output_nothing_wrote_since_it_was_read_is_not_read_again() {
     }
 }
 
+/// A planted set of changes, each a number to add.
+struct Steps(Vec<u32>);
+
+fn steps(name: &'static str) -> Port {
+    let upload = |v: &Value| v.downcast_ref::<Steps>().expect("steps").0.clone();
+    let stored = crate::Stored::new(1, upload, |w, _, _| Box::new(Steps(w.to_vec())));
+    Port::of::<Steps>(name).stored(stored).changes(crate::end_to_end)
+}
+
+/// The changes a test tells a source to give.
+type Told = std::sync::Arc<std::sync::Mutex<Vec<u32>>>;
+
+/// Gives the changes it is told, at each of its runs.
+struct Tells(Told);
+impl DynNode for Tells {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        io.put(0, Steps(self.0.lock().unwrap().clone()));
+    }
+}
+
+/// Adds the changes it reads to its state and gives the sum, its input `base` added where it has
+/// one; its second function adds 100.
+struct Folds(u32);
+impl DynNode for Folds {
+    fn call(&mut self, f: usize, io: &mut Io) {
+        if f == 1 {
+            self.0 += 100;
+            return;
+        }
+        self.0 += io.input::<Steps>(0).0.iter().sum::<u32>();
+        let base = if io.inputs.len() > 1 { *io.input::<u32>(1) } else { 0 };
+        io.put(0, self.0 + base);
+    }
+}
+
+/// Counts the changes it reads and hands them on.
+struct HandsOn(u32);
+impl DynNode for HandsOn {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let all = io.input::<Steps>(0).0.clone();
+        self.0 += all.len() as u32;
+        io.put(0, Steps(all));
+    }
+}
+
+/// The sources `a` and `b`, telling what is told, and the functions folding changes.
+fn folding(a: &Told, b: &Told) -> Library {
+    let once = |name, reads: Vec<Read>, writes: Vec<Write>| FnDecl { reads, writes, apis: vec!["native"], ..FnDecl::new(name, crate::Domain::Once) };
+    let read = |input| Read::Input { input, how: Access::AtAny };
+    let one = Write::Output { port: 0, how: Out::One };
+    let tells = |told: &Told| {
+        let told = told.clone();
+        Component {
+            outputs: vec![steps("out")],
+            functions: vec![FnDecl { pure: false, ..once("tell", vec![], vec![one]) }],
+            ..Component::new("", crate::node_maker(move |_| Box::new(Tells(told.clone()))))
+        }
+    };
+    let folds = Component {
+        inputs: vec![steps("changes")],
+        outputs: vec![num("out")],
+        functions: vec![once("fold", vec![read(0), Read::State], vec![Write::State, one])],
+        ..Component::new("", crate::node_maker(|_| Box::new(Folds(0))))
+    };
+    let mut beside = folds.clone();
+    beside.inputs.push(Port::of::<u32>("base"));
+    beside.functions[0].reads.push(read(1));
+    let mut poked = folds.clone();
+    poked.functions.push(FnDecl { pure: false, ..once("poke", vec![], vec![Write::State]) });
+    let mut regardless = folds.clone();
+    regardless.functions[0].pure = false;
+    let hands_on = Component { outputs: vec![steps("out")], new: crate::node_maker(|_| Box::new(HandsOn(0))), ..folds.clone() };
+    let all = [("a", tells(a)), ("b", tells(b)), ("folds", folds), ("beside", beside), ("poked", poked), ("regardless", regardless), ("hands_on", hands_on)];
+    let made = all.into_iter().map(|(name, c)| (name, crate::component_maker(move || c.clone()))).collect();
+    Library::new(made, vec![], apis())
+}
+
+/// A pure function folding changes into its state runs in no run in which every change it reads
+/// is empty and nothing else it reads differs, its output kept: its changes' source runs each
+/// time all the same. It runs where another input was written or another function wrote its
+/// state, each time where it states itself not pure or gives changes itself (none is given
+/// twice), and at the next change.
+#[test]
+fn an_empty_change_runs_no_function_folding_changes() {
+    let (a, b) = (Told::default(), Told::default());
+    let graph = built(|s| {
+        let (a, b) = (s.node("a").named("a"), s.node("b").named("b"));
+        let fold = |name: &str, id: &str, from: &Node| {
+            let n = s.node(name).named(id);
+            n.read("changes", from.out("out"));
+            s.output(n.out("out")).named(id);
+            n
+        };
+        let base = fold("folds", "base", &b);
+        fold("folds", "folds", &a);
+        fold("beside", "beside", &a).read("base", base.out("out"));
+        fold("poked", "poked", &a);
+        fold("regardless", "regardless", &a);
+        fold("folds", "after", &fold("hands_on", "hands_on", &a));
+    });
+    let tell = |p: &mut Program, to_a: &[u32], to_b: &[u32]| {
+        (*a.lock().unwrap(), *b.lock().unwrap()) = (to_a.to_vec(), to_b.to_vec());
+        let out = p.next_values().unwrap();
+        let of = |name: &str| out.iter().find(|o| o.name == name).expect("an output").words.to_vec();
+        let sums = ["folds", "base", "beside", "after"].map(|name| of(name)[0]);
+        let mut ran: Vec<String> = p.ran().into_iter().filter(|f| !f.ends_with(".tell")).collect();
+        ran.sort();
+        (sums, of("hands_on"), ran)
+    };
+    let always = ["hands_on.fold", "poked.fold", "poked.poke", "regardless.fold"];
+    let and = |more: &[&str]| {
+        let mut all: Vec<String> = always.iter().chain(more).map(|f| f.to_string()).collect();
+        all.sort();
+        all
+    };
+    let every = and(&["after.fold", "base.fold", "beside.fold", "folds.fold"]);
+    let lib = folding(&a, &b);
+    let mut p = Program::compile(&graph, &lib).unwrap();
+    assert_eq!(tell(&mut p, &[1, 2], &[5]), ([3, 5, 8, 3], vec![1, 2], every.clone()));
+    for _ in 0..3 {
+        assert_eq!(tell(&mut p, &[], &[]), ([3, 5, 8, 3], vec![], and(&[])));
+    }
+    assert_eq!(tell(&mut p, &[], &[7]), ([3, 12, 15, 3], vec![], and(&["base.fold", "beside.fold"])));
+    assert_eq!(tell(&mut p, &[], &[]), ([3, 12, 15, 3], vec![], and(&[])));
+    assert_eq!(tell(&mut p, &[3], &[]), ([6, 12, 18, 6], vec![3], and(&["after.fold", "beside.fold", "folds.fold"])));
+    assert_eq!(tell(&mut p, &[], &[]), ([6, 12, 18, 6], vec![], and(&[])));
+    let off = Options { skip_unchanged: false, ..Options::default() };
+    let mut p = Program::compile_with(&graph, &lib, off).unwrap();
+    assert_eq!(tell(&mut p, &[1, 2], &[5]).2, every);
+    assert_eq!(tell(&mut p, &[], &[]), ([3, 5, 8, 3], vec![], every));
+}
+
 /// An output kept from run to run is handed out shared: two runs in which nothing changed
 /// give the very words of the run before (the same allocation, also by
 /// [`Program::next_stored`]); a run after a change gives other words, then shared again.

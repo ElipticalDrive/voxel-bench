@@ -1,5 +1,6 @@
 //! Structures derived from the world are kept while nothing they are made from changes, and
-//! patched by what changed: the spine on the CPU (spine), with its walk on the GPU
+//! patched by what changed: the spine on the CPU (spine), with a storage taking all its changes
+//! in one call (brick_map), with its walk on the GPU
 //! reading the storage kept on the CPU and all on the GPU (settings placing its nodes). The world reaches the storage as a list of changes, which the
 //! storage applies cell by cell. Counted by `Program::ran` (the functions a frame ran) and
 //! `Program::uploaded` (bytes written from the host in a frame): a frame in which no input
@@ -15,7 +16,7 @@
 use mr_testing::unopened;
 use std::collections::BTreeMap;
 
-use mr_core::{Builds, Component, Domain, FnDecl, Graph, InputElement, Library, Need, Options, Port, Program, Write, check};
+use mr_core::{Builds, Component, Domain, FnDecl, Graph, InputElement, Library, Need, Options, Port, Program, Read, Write, check};
 use mr_parts::image::Image;
 
 const SCREEN: [u32; 2] = [160, 100];
@@ -94,7 +95,7 @@ fn kept(ran: &[String]) -> bool {
 fn a_structure_is_kept_while_nothing_changes_and_patched_by_what_changed() {
     let _keep = mr_core::Keep::new();
     let mut shown = 0;
-    for graph in ["spine", "spine walk.place=gpu prim.place=gpu shade.place=gpu", "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu"] {
+    for graph in ["spine", "spine store=brick_map", "spine walk.place=gpu prim.place=gpu shade.place=gpu", "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu"] {
         let mut world = first_world(graph);
         let Some(mut run) = Run::new(graph) else { continue };
         let calls = run.p.calls();
@@ -263,8 +264,9 @@ fn builds(c: &Component) -> Vec<usize> {
 /// Adds node `id` of component `name` to `g`, each of its inputs (but one `given` an output)
 /// read from what stands still: a stored value from an input node, open functions from the
 /// first component giving them that can itself be fed so. Refused, naming the type, where an
-/// input it needs has only makers fed by changes.
-fn fed_still(lib: &Library, g: &mut Graph, id: &str, name: &str, given: Option<(usize, &str)>, path: &[&str]) -> Result<(), String> {
+/// input it needs has only makers fed by changes; with `changing`, an input of changes is read
+/// from an input node too.
+fn fed_still(lib: &Library, g: &mut Graph, id: &str, name: &str, given: Option<(usize, &str)>, path: &[&str], changing: bool) -> Result<(), String> {
     let c = lib.component(name).expect("a component of the library");
     g.nodes.push(mr_testing::node_of(id, name));
     for (i, input) in c.inputs.iter().enumerate() {
@@ -272,7 +274,7 @@ fn fed_still(lib: &Library, g: &mut Graph, id: &str, name: &str, given: Option<(
         let own = format!("{id}_{}", input.name);
         let from = match given {
             Some((at, from)) if at == i => from.to_string(),
-            _ if whole(input) => {
+            _ if whole(input) || changing && port.changes.is_some() => {
                 g.inputs.push(mr_testing::input_node(&own, &input.category_name(), &[]));
                 own
             }
@@ -281,7 +283,7 @@ fn fed_still(lib: &Library, g: &mut Graph, id: &str, name: &str, given: Option<(
                 let made = lib.components().iter().filter(|(n, _)| port.stored.is_none() && *n != name && !path.contains(n)).find_map(|(maker, make)| {
                     let out = gives(&make())?;
                     let mut tried = g.clone();
-                    fed_still(lib, &mut tried, &own, maker, None, &[path, &[name]].concat()).ok()?;
+                    fed_still(lib, &mut tried, &own, maker, None, &[path, &[name]].concat(), changing).ok()?;
                     *g = tried;
                     Some(format!("{own}.{out}"))
                 });
@@ -297,11 +299,12 @@ fn fed_still(lib: &Library, g: &mut Graph, id: &str, name: &str, given: Option<(
     Ok(())
 }
 
-/// The graph of node `c` of component `name` fed by what stands still ([`fed_still`]), each
-/// output shown, an open one through the probe of its type, on the device its code is for.
-fn still_graph(lib: &Library, name: &str) -> Result<Graph, String> {
+/// The graph of node `c` of component `name` fed by what stands still, and with `changing` by
+/// changes ([`fed_still`]), each output shown, an open one through the probe of its type, on the
+/// device its code is for.
+fn still_graph(lib: &Library, name: &str, changing: bool) -> Result<Graph, String> {
     let mut g = Graph::default();
-    fed_still(lib, &mut g, "c", name, None, &[])?;
+    fed_still(lib, &mut g, "c", name, None, &[], changing)?;
     let c = lib.component(name).expect("a component of the library");
     let native: Vec<&str> = lib.apis().iter().filter(|a| a.1.facts.native).map(|a| a.0).collect();
     let mut on_device = vec![];
@@ -314,7 +317,7 @@ fn still_graph(lib: &Library, name: &str) -> Result<Graph, String> {
         let made = lib.made();
         let (probe, at) = check::probe_of(&made, port.typed()).ok_or_else(|| format!("its output `{}` has no probe", port.name))?;
         let id = format!("probe{p}");
-        fed_still(lib, &mut g, &id, probe.name, Some((at, &from)), &[])?;
+        fed_still(lib, &mut g, &id, probe.name, Some((at, &from)), &[], changing)?;
         mr_testing::show(&mut g, port.name, &format!("{id}.{}", probe.component.outputs[0].name));
         if !c.functions.iter().any(|f| f.writes_output(p) && f.apis.iter().any(|a| native.contains(a))) {
             on_device.push(id);
@@ -344,7 +347,7 @@ fn a_state_made_of_a_value_given_whole_is_not_made_again_while_it_stands() {
         if found.is_empty() {
             continue;
         }
-        let g = match still_graph(&lib, name) {
+        let g = match still_graph(&lib, name, false) {
             Ok(g) => g,
             Err(why) => {
                 // Only what cannot be fed without changes is left out: it reads open functions.
@@ -380,4 +383,125 @@ fn a_state_made_of_a_value_given_whole_is_not_made_again_while_it_stands() {
     let stale: Vec<_> = NEED_THEIR_STATE.iter().filter(|(l, _)| !left.iter().any(|(s, ran)| s == l && *ran)).collect();
     assert!(stale.is_empty(), "listed, but not made again: {stale:?}");
     assert!(shown > 0, "no component makes its state of a value given whole");
+}
+
+/// The functions of `c` folding changes into its state: pure, reading changes and the state it
+/// writes, and giving no changes.
+fn folds(c: &Component) -> Vec<usize> {
+    let of_changes = |p: &Port| stood(p).changes.is_some();
+    let fits = |f: &FnDecl| {
+        f.pure
+            && f.reads.contains(&Read::State)
+            && f.writes.contains(&Write::State)
+            && (0..c.inputs.len()).any(|i| f.reads_input(i) && of_changes(&c.inputs[i]))
+            && !(0..c.outputs.len()).any(|o| f.writes_output(o) && of_changes(&c.outputs[o]))
+    };
+    (0..c.functions.len()).filter(|&f| fits(&c.functions[f])).collect()
+}
+
+/// Per frame, every output's name and words, and the functions run.
+type Given = Vec<(Vec<(String, Vec<u32>)>, Vec<String>)>;
+
+/// What `g` gives over the whole world, three empty changes, an edit of a few cells and an empty
+/// change, its other inputs still, skipping what need not run or not. `None` where a device it
+/// needs cannot be opened.
+fn over_changes(lib: &Library, g: &Graph, skip_unchanged: bool) -> Option<Given> {
+    // Nothing built: no build swapped in between frames.
+    let options = Options { fuse: false, skip_unchanged, ..Options::default() };
+    let mut p = mr_testing::made(g, lib, options)?;
+    mr_parts::set_size(&mut p, [16, 16]).unwrap();
+    let inputs = p.inputs();
+    let of_changes = |name: &str| {
+        let (_, ty) = inputs.iter().find(|(n, _)| n == name).expect("an input");
+        mr_core::input::stored_type(lib, ty).unwrap().changes.is_some()
+    };
+    let mut changing = vec![];
+    for (name, element, words) in mr_testing::feeder(&inputs).values() {
+        match of_changes(&name) {
+            true => changing.push((name, element, words)),
+            false => p.set_input(&name, &element, words).unwrap(),
+        }
+    }
+    assert!(!changing.is_empty(), "no input of changes: {inputs:?}");
+    let edit = |world: &[u32]| {
+        let cells = world.as_chunks::<4>().0.iter().map(|c| ([c[0] as i32, c[1] as i32, c[2] as i32], c[3])).collect();
+        few(&cells).iter().flat_map(|(c, &m)| [c[0] as u32, c[1] as u32, c[2] as u32, m]).collect()
+    };
+    let frames = ["world", "none", "none", "none", "edit", "none"].map(|frame| {
+        for (name, element, world) in &changing {
+            let words = match frame {
+                "world" => world.clone(),
+                "edit" => edit(world),
+                _ => vec![],
+            };
+            p.set_input(name, element, words).unwrap();
+        }
+        let out = p.next_values().unwrap_or_else(|e| panic!("{e}"));
+        (out.into_iter().map(|o| (o.name, o.words.to_vec())).collect(), p.ran())
+    });
+    Some(frames.into())
+}
+
+/// The first frame in which skipping gives other outputs than running every function does.
+fn differs(skipping: &Given, all: &Given) -> Option<usize> {
+    skipping.iter().zip(all).position(|(a, b)| a.0 != b.0)
+}
+
+/// Every pure function of the library folding changes into its state gives over empty changes
+/// what it gave before them, so none that counts its runs or learns from its own last output
+/// states itself pure: skipped in the frames of no change and run in the others, its graph
+/// gives what it gives with every function run in every frame.
+#[test]
+fn a_function_folding_changes_gives_the_same_not_run_over_an_empty_one() {
+    let _keep = mr_core::Keep::new();
+    let lib = mr_parts::library();
+    let (mut shown, mut wrong) = (0, vec![]);
+    for (name, make) in lib.components() {
+        let c = make();
+        let found = folds(&c);
+        if found.is_empty() {
+            continue;
+        }
+        // A generator belongs outside a graph: its functions stand in one as a technique's.
+        let mut lib = lib.clone();
+        if c.meta.contains(&("is", "generator")) {
+            let c = Component { meta: &[("is", "technique")], ..c.clone() };
+            lib.components_mut().iter_mut().find(|(n, _)| n == name).unwrap().1 = mr_core::component_maker(move || c.clone());
+        }
+        let g = still_graph(&lib, name, true).unwrap_or_else(|why| panic!("{name}: {why}"));
+        let (Some(skipping), Some(all)) = (over_changes(&lib, &g, true), over_changes(&lib, &g, false)) else {
+            eprintln!("SKIPPED {name}: a device it needs cannot be opened");
+            continue;
+        };
+        if let Some(frame) = differs(&skipping, &all) {
+            wrong.push(format!("{name}: other outputs in frame {frame}"));
+        }
+        for f in found {
+            let function = format!("c.{}", c.functions[f].name);
+            let ran: Vec<bool> = skipping.iter().map(|(_, ran)| ran.contains(&function)).collect();
+            if ran != [true, false, false, false, true, false] {
+                wrong.push(format!("{name}: `{function}` ran in the frames {ran:?}"));
+            }
+            shown += 1;
+        }
+    }
+    eprintln!("{shown} functions folding changes");
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert!(shown > 0, "no function folds changes");
+}
+
+/// A technique asking its blocks in turn, by a count of its runs, planted as pure: it stands
+/// still over empty changes, and its graph gives other blocks than running it does.
+#[test]
+fn a_function_counting_its_runs_planted_as_pure_is_found() {
+    let _keep = mr_core::Keep::new();
+    let mut lib = mr_parts::library();
+    let mut c = lib.component("hole_tiles").unwrap();
+    assert!(folds(&c).is_empty(), "it states that it runs regardless");
+    c.functions[0].pure = true;
+    assert_eq!(folds(&c), [0]);
+    lib.components_mut().iter_mut().find(|(n, _)| *n == "hole_tiles").unwrap().1 = mr_core::component_maker(move || c.clone());
+    let g = still_graph(&lib, "hole_tiles", true).unwrap();
+    let [skipping, all] = [true, false].map(|skip| over_changes(&lib, &g, skip).expect("on the host"));
+    assert!(differs(&skipping, &all).is_some(), "the same blocks, not run: {:?}", skipping[2].1);
 }
