@@ -322,6 +322,34 @@ const REPLAY: &[Held] = &[
             s.output(n1.out("embossed")).named("n1_embossed");
         },
     },
+    Held {
+        found: "split, a value handed on holding more parts than its readers read, fitted to another grid as if it held theirs: Split: frame 4: output n0_colour differs at word 0 (Some(1061855318), was Some(1061664081))",
+        seed: 200,
+        sizes: "i0 12x9; i0 9x30; i0 25x21",
+        program: |s| {
+            let i0 = s.input("camera data").named("i0");
+            let i1 = s.input("world").named("i1");
+            let n0 = s.node("corner_ao").named("n0").api("scalar");
+            let n1 = s.node("query_probe").named("n1").api("scalar").knob("seed", 21860);
+            let n2 = s.node("orthographic_reference").named("n2").api("scalar");
+            let n3 = s.node("height_mip_march").named("n3").api("scalar");
+            let n4 = s.node("top_surface").named("n4").api("scalar").knob("update", 1);
+            n0.read("hits", n1.out("hits"));
+            n0.read("view", i0);
+            n0.read("materials", i1);
+            n0.read("sky", i1);
+            n0.read("lights", i1);
+            n0.read("camera", n2.out("camera"));
+            n0.read("query", n3.out("query"));
+            n1.read("query", n3.out("query"));
+            n1.read("view", i0).late();
+            n2.read("view", i0);
+            n3.read("volume", n4.out("filled"));
+            n4.read("changes", i1).asynchronous();
+            s.output(n0.out("colour")).named("n0_colour");
+            s.output(n1.out("hits")).named("n1_hits");
+        },
+    },
 ];
 
 /// The seed of the graph [`REPLAY`] holds that runs on the host alone: the planted finding's.

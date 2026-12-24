@@ -312,6 +312,14 @@ impl Stored {
     ) -> Stored {
         Stored { words, types: &[], shared: None, upload, download, held: 0, measure: None, fields: &[], input_knobs: &[], form: None, combine: None, elements: None, collect: None }
     }
+    /// `words`, whole elements of this form, in the form `to` of the same type holding fewer
+    /// parts: each element's words those of the fields `to` names, taken from this form's of
+    /// those names; `None` where either names no field for a word of `to`.
+    pub(crate) fn narrowed(&self, to: &Stored, words: &[u32]) -> Option<Vec<u32>> {
+        let word = |f: &Field| self.fields.iter().find(|g| g.name == f.name).map(|g| g.word);
+        let at: Vec<usize> = to.fields.iter().map(word).collect::<Option<_>>()?;
+        (at.len() == to.words).then(|| words.chunks(self.words).flat_map(|e| at.iter().map(|&w| e[w])).collect())
+    }
     /// How code of `api` sees an element.
     pub fn element(&self, api: &'static str) -> Option<ApiType> {
         let shared = self.shared.map(|name| ApiType {

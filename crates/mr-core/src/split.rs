@@ -321,8 +321,17 @@ struct HandsOn(Splitting, Side);
 
 impl DynNode for HandsOn {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let v = self.0.same(io.value(0).expect("a value bound"));
-        io.put_value(0, v);
+        let v = io.value(0).expect("a value bound");
+        // Its writer's holds every part some reader reads; what is handed on, those read here.
+        let out = match (io.facts.inputs[0], io.facts.outputs[0]) {
+            (Some(gives), Some(takes)) if gives.held != takes.held => {
+                let words = gives.narrowed(takes, &(gives.upload)(v));
+                let words = words.expect("a type whose values hold parts names the fields of its elements, to be handed on without some");
+                (takes.download)(&words, None, takes.held)
+            }
+            _ => self.0.same(v),
+        };
+        io.put_value(0, out);
     }
     fn hands_on(&self) -> bool {
         true

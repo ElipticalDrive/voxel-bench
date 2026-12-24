@@ -225,6 +225,24 @@ fn split_and_join_are_placed_and_observed_as_any_part() {
     assert!(out[0].1 == out[1].1, "the value observed is the one joined");
 }
 
+/// A split hands on the parts its readers read, not every part the value's writer gives another
+/// reader: hits of the frame before, of another size than the shading's grid, are fitted to it
+/// as the edge past the split holds them, though an output holds them whole.
+#[test]
+fn a_split_hands_on_the_parts_its_readers_read() {
+    let mut g = graph("spine");
+    let view = mr_testing::input_of(&g, "camera data").to_string();
+    mr_testing::edge_mut(&mut g, &format!("{view}.value"), "prim.view").late = true;
+    let cut = split(&g, "shade", "hits", "colour", 2);
+    let words = |mut g: Graph| {
+        mr_testing::show(&mut g, "hits", "prim.hits");
+        runs(made(&g, &mr_parts::library(), false)).0
+    };
+    let (whole, cut) = (words(g), words(cut));
+    assert!(whole[4].iter().any(|&w| w != whole[4][0]), "nothing to see");
+    assert!(whole == cut, "other values split");
+}
+
 /// A type stating its split by its stored form alone: its pieces are runs of whole elements and
 /// join back, the memory handed for it taken by the form; a program whose fields all split so
 /// gives its values.

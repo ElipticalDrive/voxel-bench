@@ -103,8 +103,7 @@ pub fn stored_type(lib: &Library, name: &str) -> Result<Port, String> {
 
 /// `words`, a value of `port`'s type holding the parts `given` holds, as the value `port` holds:
 /// the parts it holds besides dropped where the value enters, as an edge holds only what its
-/// readers read. Each element's words are those of the fields the narrower stored form names,
-/// taken from the fields of those names in the wider. Refused when `given` lacks a part `port`
+/// readers read ([`Stored::narrowed`]). Refused when `given` lacks a part `port`
 /// holds, or a stored form names no fields to take them by.
 pub fn narrowed(port: &Port, given: &InputElement, words: &[u32]) -> Result<Vec<u32>, String> {
     let Some(parts) = &port.parts else { return Err(format!("`{}` has no parts to drop", given.ty)) };
@@ -114,13 +113,10 @@ pub fn narrowed(port: &Port, given: &InputElement, words: &[u32]) -> Result<Vec<
         return Err(format!("{given} lacks parts the input holds"));
     }
     let (Some(from), Some(to)) = (wide.stored, port.stored) else { return Err(format!("{given} is not stored")) };
-    let at: Vec<usize> = to.fields.iter().map(|f| from.fields.iter().find(|g| g.name == f.name).map(|g| g.word)).collect::<Option<_>>()
-        .filter(|at: &Vec<usize>| at.len() == to.words)
-        .ok_or(format!("{given} names no fields to take `{}`'s words by", port.category_name()))?;
     if !words.len().is_multiple_of(from.words) {
         return Err(format!("{} words are not whole elements of {} words", words.len(), from.words));
     }
-    Ok(words.chunks(from.words).flat_map(|e| at.iter().map(|&w| e[w])).collect())
+    from.narrowed(&to, words).ok_or(format!("{given} names no fields to take `{}`'s words by", port.category_name()))
 }
 
 /// The words of the empty value of `port`'s type: its stored form read from no words, as
