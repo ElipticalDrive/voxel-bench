@@ -166,9 +166,9 @@ pub fn component() -> Component {
         inputs: vec![field::parted::<ray_query::Hits>("hits"), crate::edges::the_world::port("changes").reads("geometry"), camera::port("camera"), camera_data::port("view")],
         outputs: vec![tiles::port("tiles")],
         knobs: vec![
-            KnobDecl { name: "size", default: 8.0, doc: "the side of a block, pixels", kind: mr_core::Numbers::Whole, ..Default::default() },
-            KnobDecl { name: "period", default: 8.0, doc: "one block in this many asked each frame in turn (0: none)", kind: mr_core::Numbers::Whole, ..Default::default() },
-            KnobDecl { name: "jitter", default: 0.0, doc: "1: the grid of blocks shifted each frame by offsets drawn from the count of frames", kind: mr_core::Numbers::Whole, ..Default::default() },
+            KnobDecl { name: "size", default: 8.0, doc: "the side of a block, pixels", step: 1.0, ..Default::default() },
+            KnobDecl { name: "period", default: 8.0, doc: "one block in this many asked each frame in turn (0: none)", step: 1.0, ..Default::default() },
+            KnobDecl { name: "jitter", default: 0.0, doc: "1: the grid of blocks shifted each frame by offsets drawn from the count of frames", step: 1.0, ..Default::default() },
         ],
         functions: vec![FnDecl {
             reads: vec![

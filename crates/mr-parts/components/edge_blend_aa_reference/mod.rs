@@ -4,7 +4,7 @@
 //! south's less north's) has both components below `threshold` in size stays. Otherwise each
 //! channel is the weighted mean of the pixel and its two neighbours across the gradient (west
 //! and east where the south-north component is at least the east-west one in size, north and
-//! south otherwise), each neighbour weighted q = floor(8192 `strength` + 1/2) of 16384
+//! south otherwise), each neighbour weighted q = 8192 `strength` (its steps) of 16384
 //! (`strength` held to 0 ..= 1 in f32, as the knob is stated), the pixel the rest, summed
 //! exactly by f64 expansions and rounded once ([`field::mean::rounded`]). Its loss against an f32
 //! technique: only the comparisons of the lumas' gradient, which rounding can turn where the
@@ -76,7 +76,8 @@ pub fn component() -> Component {
         ..Component::new(
             "Reference: antialiasing by an edge blend on one image, its lumas and gradient in f64, the blend's mean exact and rounded once.",
             mr_core::node_maker(|k| {
-                let q = ((k.get("strength") as f32).clamp(0.0, 1.0) * 8192.0 + 0.5).floor() as i32;
+                let step = crate::edges::field::knobs::step(&crate::edges::field::knobs::EDGE_BLEND, "strength");
+                let q = mr_core::in_steps(k.get("strength").clamp(0.0, 1.0), step) as i32;
                 Box::new(Node { threshold: k.get("threshold"), q })
             }),
         )

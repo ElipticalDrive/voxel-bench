@@ -91,7 +91,7 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     let knob = |name, default, doc| KnobDecl { name, default, doc, ..Default::default() };
-    let whole = |name, default, doc| KnobDecl { kind: mr_core::Numbers::Whole, ..knob(name, default, doc) };
+    let whole = |name, default, doc| KnobDecl { step: 1.0, ..knob(name, default, doc) };
     Component {
         inputs: vec![camera::port("camera"), ray_query::port("query"), camera_data::port("view")],
         outputs: vec![ray_query::casting(field::parted::<ray_query::Hits>("hits").carries("query"))],

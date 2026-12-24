@@ -59,7 +59,7 @@ pub fn component() -> Component {
         meta: &[("is", "technique"), ("effect", "fringing")],
         ..Component::new(
             "Colour fringes: each pixel's red read n pixels to its left and its blue n pixels to its right.",
-            mr_core::node_maker(|k| Box::new(Node { n: field::window::whole(k.get("n"), 0, MOST) })),
+            mr_core::node_maker(|k| Box::new(Node { n: (k.get("n") as u32).clamp(0, MOST) })),
         )
     }
 }

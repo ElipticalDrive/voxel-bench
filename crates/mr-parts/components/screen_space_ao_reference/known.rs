@@ -1,5 +1,5 @@
 //! Known answers, derived by hand at the default knobs (reach 2, so m = 25; bias 0.25; range 4;
-//! strength 64, of 128ths: 1/2), every colour white: a flat distance image gives the input; one pixel at t 8 in
+//! strength 0.5), every colour white: a flat distance image gives the input; one pixel at t 8 in
 //! the middle of a 7 x 7 frame at t 10 (2 nearer: an occluder) darkens each pixel of its 5 x 5
 //! window but itself to 1 - 0.5 / 25 = 0.98, the outer ring and itself stay 1; a step in an 8 x 3
 //! frame, columns 0 to 3 at t 8 and 4 to 7 at t 10: the far column 4 holds near columns 2 and 3

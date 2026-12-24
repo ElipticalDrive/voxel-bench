@@ -135,7 +135,7 @@ pub(crate) fn layers_knob() -> mr_core::KnobDecl {
         default: 8.0,
         doc: "the most surfaces met along one ray, 1 or more (whole); the light let through the last of them is lost",
         range: Some((1.0, 64.0)),
-        kind: mr_core::Numbers::Whole,
+        step: 1.0,
         spacing: mr_core::Spacing::Logarithmic,
         ..Default::default()
     }

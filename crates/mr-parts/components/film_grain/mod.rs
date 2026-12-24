@@ -3,7 +3,7 @@
 //! `seed`, the pixel's column and row and the frame's number read from the view (its part
 //! [`camera_data::FRAME`]), over 4096: another grain each frame, the same for the same number; the result below 0 held at 0 (no negative
 //! light; above 1 left, as the frame's colours are). The strength s is the knob `strength`, 0 to
-//! 1, taken down to a whole number of 4096ths: so s (h - 1/2) is a product of two numbers of 13
+//! 1 in steps of 1/4096: so s (h - 1/2) is a product of two numbers of 13
 //! and 12 bits, exact in f32, and the sum is the only rounding, the same fused or not; scalar
 //! code and WGSL give the same words. `strength` 0 gives the input back bit for bit.
 use crate::edges::{camera_data::{self, View}, field};
@@ -14,9 +14,9 @@ use mr_core::{Component, DynNode, Io};
 /// The largest seed.
 const MOST_SEED: u32 = 1 << 24;
 
-/// The knob `strength` within 0 ..= 1, taken down to a whole number of 4096ths (each step exact).
+/// The knob `strength` held to 0 ..= 1: on its steps of 1/4096, each exact in f32.
 pub fn strength(knob: f64) -> f32 {
-    ((knob as f32).clamp(0.0, 1.0) * 4096.0).floor() * (1.0 / 4096.0)
+    knob.clamp(0.0, 1.0) as f32
 }
 
 /// The offset of pixel `px` at strength `s`, seed `seed` and the frame's number `frame`.
@@ -40,7 +40,7 @@ const WGSL: &str = concat!(
     "\n",
     crate::random::hash_wgsl!(),
     "fn $self.grained(px: vec2<u32>, screen: vec2<u32>, c: Rgb) -> Rgb {
-    let s = floor(clamp(f32($knob.strength), 0.0, 1.0) * 4096.0) * 0.000244140625;
+    let s = clamp(f32($knob.strength), 0.0, 1.0);
     if s == 0.0 {
         return c;
     }
@@ -86,7 +86,7 @@ pub fn component() -> Component {
         ..Component::new(
             "Film grain: each pixel's channels moved by strength times a hash of the pixel, a seed and the frame's number, less 1/2.",
             mr_core::node_maker(|k| {
-                let (strength, seed) = (strength(k.get("strength")), field::window::whole(k.get("seed"), 0, MOST_SEED));
+                let (strength, seed) = (strength(k.get("strength")), (k.get("seed") as u32).clamp(0, MOST_SEED));
                 Box::new(Node { strength, seed })
             }),
         )
@@ -98,11 +98,11 @@ mod tests {
     use crate::image::Rgb;
     use super::{Node, grain, offset, strength};
 
-    /// The strength is taken down to 4096ths within 0 ..= 1.
+    /// The strength is held to 0 ..= 1, a value on its steps kept exactly.
     #[test]
-    fn the_strength_is_taken_down_to_4096ths() {
-        let got = [-1.0, 0.0, 0.0001, 0.1, 0.5, 1.0, 3.0].map(strength);
-        assert_eq!(got, [0.0, 0.0, 0.0, 409.0 / 4096.0, 0.5, 1.0, 1.0]);
+    fn the_strength_is_held_to_0_to_1() {
+        let got = [-1.0, 0.0, 409.0 / 4096.0, 0.5, 1.0, 3.0].map(strength);
+        assert_eq!(got, [0.0, 0.0, 409.0 / 4096.0, 0.5, 1.0, 1.0]);
     }
 
     /// Strength 0 the input bit for bit, a negative zero too; at full strength every offset is

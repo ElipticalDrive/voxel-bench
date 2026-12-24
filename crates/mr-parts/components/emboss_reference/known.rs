@@ -1,4 +1,4 @@
-//! Known answers, derived by hand at the default knobs (strength 256, the upper left less the
+//! Known answers, derived by hand at the default knobs (strength 1, the upper left less the
 //! lower right). A flat frame gives the grey 1/2. A step in one row, 0 0 1 1: each pixel its
 //! left neighbour less its right (the ends their own): 1/2, -1/2, -1/2, 1/2. A dot, 1 in the
 //! middle of 3x3 zeros: the lower right corner reads 1 - 0 (its upper left is the dot) and the

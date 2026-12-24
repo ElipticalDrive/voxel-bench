@@ -9,7 +9,7 @@
 //! it and the column's, its column; else the pixel stays. Along the edge the window of reach r
 //! (the knob's whole part held to 1 ..= 4) gives the 2 r + 1 pixels centred on it, their mean
 //! per channel exact by f64 expansions and rounded once ([`field::mean::rounded`]), then the mean
-//! of the pixel weighted 16384 - q and that mean weighted q, q = floor(16384 `strength` + 1/2)
+//! of the pixel weighted 16384 - q and that mean weighted q, q = 16384 `strength` (its steps)
 //! (`strength` held to 0 ..= 1 in f32, as the knob is stated), rounded once again. Its loss
 //! against an f32 technique: only the comparisons of the second differences, which rounding can
 //! turn where the operands lie within rounding steps of each other.
@@ -90,8 +90,9 @@ pub fn component() -> Component {
         ..Component::new(
             "Reference: directionally localised antialiasing on one image, its lumas and second differences in f64, the line's mean and the mix each exact and rounded once.",
             mr_core::node_maker(|k| {
-                let q = ((k.get("strength") as f32).clamp(0.0, 1.0) * 16384.0 + 0.5).floor() as i32;
-                let reach = i64::from(field::window::whole(k.get("reach"), 1, 4));
+                let step = crate::edges::field::knobs::step(&crate::edges::field::knobs::DIRECTIONAL_AA, "strength");
+                let q = mr_core::in_steps(k.get("strength").clamp(0.0, 1.0), step) as i32;
+                let reach = i64::from((k.get("reach") as u32).clamp(1, 4));
                 Box::new(Node { threshold: k.get("threshold"), reach, q })
             }),
         )

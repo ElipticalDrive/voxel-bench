@@ -6,7 +6,7 @@
 //! differences in f32 as the technique makes them (`bias` held to 0 or more): the comparisons
 //! are made on the same f32 values, so the count n is exact and equal to the technique's. A
 //! miss at the centre counts none. The output is per channel c (1 - s n / m), m = (2 r + 1)^2,
-//! s `strength` in whole 128ths held to 0 ..= 128 as the technique reads it, rounded once to the
+//! s `strength` held to 0 ..= 1 in its steps of 1/128 as the technique reads it, rounded once to the
 //! nearest f32 (ties to even): the exact product c (128 m - 128 s n) held as an f64 expansion
 //! and the nearest f32 to its quotient by 128 m found against the midpoints
 //! ([`field::mean::rounded`], the weights with none of 0 left out), given c's sign. No loss

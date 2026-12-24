@@ -32,12 +32,6 @@ pub fn run(io: &mut Io, mut f: impl FnMut([u32; 2], &[Rgb], [u32; 2]) -> Rgb) {
     io.put::<Value<Rgb>>(0, Arc::new(out));
 }
 
-/// The value of a whole knob `n` held to `lo ..= hi`, the bounds its code is sized for (as the
-/// WGSL holds it; the knob's doc says why): the mosaic's side, the fringes' offset.
-pub fn whole(n: f64, lo: u32, hi: u32) -> u32 {
-    (n as u32).clamp(lo, hi)
-}
-
 /// The eight directions of a knob in eighth turns, clockwise from the upper left, as the offset
 /// of the pixel ahead: upper left, up, upper right, right, lower right, down, lower left, left.
 /// Spelled once, in `directions!`; the WGSL of a technique takes the table from

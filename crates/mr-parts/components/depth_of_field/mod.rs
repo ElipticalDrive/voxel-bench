@@ -112,7 +112,7 @@ pub fn component() -> Component {
                 Box::new(Node {
                     focus: k.get("focus") as f32,
                     range: k.get("range") as f32,
-                    reach: field::window::whole(k.get("reach"), 0, field::focus::MOST),
+                    reach: (k.get("reach") as u32).clamp(0, field::focus::MOST),
                     
                 })
             }),

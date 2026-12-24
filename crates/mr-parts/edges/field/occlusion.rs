@@ -8,7 +8,7 @@ use mr_core::{KnobDecl, Knobs};
 /// The largest reach.
 pub(crate) const MOST: u32 = 4;
 
-/// The steps of `strength`: it is read as a whole number of `1 / STEPS`, so the darkening
+/// The steps of `strength` (its step `1 / STEPS`): counted in them, the darkening
 /// `1 - strength n / m` is a quotient of whole numbers (`STEPS` m at most
 /// [`super::mean::MOST_WEIGHT`]).
 pub(crate) const STEPS: u32 = 128;
@@ -22,7 +22,7 @@ pub const KNOBS: [KnobDecl; 4] = [
         default: 2.0,
         doc: "the window's half side r, 0 to 4 (whole; held to 4, the window its exact mean is sized for): (2 r + 1)^2 pixels around each pixel",
         range: Some((0.0, 4.0)),
-        kind: mr_core::Numbers::Whole,
+        step: 1.0,
         ..KnobDecl::NONE
     },
     KnobDecl {
@@ -39,10 +39,10 @@ pub const KNOBS: [KnobDecl; 4] = [
     },
     KnobDecl {
         name: "strength",
-        default: (STEPS / 2) as f64,
-        doc: "the darkening when every pixel of the window occludes, in 128ths, 0 to 128 (whole; held to 128, the weights its exact mean is sized for)",
-        range: Some((0.0, STEPS as f64)),
-        kind: mr_core::Numbers::Whole,
+        default: 0.5,
+        doc: "the darkening when every pixel of the window occludes, 0 to 1 in steps of 1/128 (held to 0 to 1, the weights its exact mean is sized for)",
+        range: Some((0.0, 1.0)),
+        step: 1.0 / STEPS as f64,
         ..KnobDecl::NONE
     },
 ];
@@ -54,7 +54,7 @@ pub(crate) struct Occlusion {
     /// `bias`, held to 0 or more.
     pub bias: f32,
     pub range: f32,
-    /// `strength`, in whole [`STEPS`]ths, held to 0 ..= [`STEPS`].
+    /// `strength` held to 0 ..= 1, counted in its steps, [`STEPS`]ths: 0 ..= [`STEPS`].
     pub strength: u32,
 }
 
@@ -63,10 +63,10 @@ impl Occlusion {
     /// the exact mean is sized for.
     pub fn of(k: &Knobs) -> Occlusion {
         Occlusion {
-            reach: super::window::whole(k.get("reach"), 0, MOST),
+            reach: (k.get("reach") as u32).clamp(0, MOST),
             bias: (k.get("bias") as f32).max(0.0),
             range: k.get("range") as f32,
-            strength: (k.get("strength") as u32).min(STEPS),
+            strength: mr_core::in_steps(k.get("strength").clamp(0.0, 1.0), 1.0 / STEPS as f64) as u32,
         }
     }
 

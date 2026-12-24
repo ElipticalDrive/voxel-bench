@@ -226,7 +226,7 @@ pub fn component() -> Component {
             name: "stack",
             default: 3.0,
             doc: "entries of the short stack",
-            kind: mr_core::Numbers::Whole,
+            step: 1.0,
             ..Default::default()
         }],
         inputs: vec![CHOICES.iter().fold(stepping::port("volume"), |p, c| p.chooses(c))],

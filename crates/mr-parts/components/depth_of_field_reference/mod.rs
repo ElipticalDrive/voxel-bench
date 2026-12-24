@@ -78,7 +78,7 @@ pub fn component() -> Component {
                 Box::new(Node {
                     focus: k.get("focus"),
                     range: k.get("range"),
-                    most: i64::from(field::window::whole(k.get("reach"), 0, field::focus::MOST)),
+                    most: i64::from((k.get("reach") as u32).clamp(0, field::focus::MOST)),
                     
                 })
             }),

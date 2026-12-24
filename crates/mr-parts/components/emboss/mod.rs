@@ -1,18 +1,15 @@
 //! Post-processing: an emboss of one finished image. Per channel, 1/2 + s (a - b) of two
-//! opposite neighbours of a pixel, s = `strength` / 256 and `direction` in eighth turns clockwise
+//! opposite neighbours of a pixel, s = `strength` (0 to 4, in steps of 1/256) and `direction` in eighth turns clockwise
 //! from the upper left (a the neighbour it points to, b the one behind; 0: upper left less lower
 //! right; all eight kept). A pixel beyond the frame's edge is the edge's own; one past the
 //! colours' end is black. The result is the exact value rounded once to the nearest f32, ties to
 //! even: 256 times it is the one exact sum 256 · 1/2 + n a - n b (`field::mean`, the same words in
-//! scalar code and WGSL), taken over 256, n the whole `strength`, so no compiler fuses or
+//! scalar code and WGSL), taken over 256, n = 256 s the count of `strength`'s steps, so no compiler fuses or
 //! reorders it and it is its reference's value to the bit. `strength` 0 gives the grey. One
 //! function per pixel reading two colours (`Access::AtAny`).
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
 use mr_core::{Component, DynNode, Io};
-
-/// The largest strength a knob gives, in 256ths.
-pub(crate) const STRONGEST: u32 = 1024;
 
 /// The embossed colour of pixel `px` of `colours`, a frame `size` large, by `strength` in 256ths
 /// and `direction` in eighth turns.
@@ -40,7 +37,7 @@ const WGSL: &str = concat!(
     field::window::directions!(wgsl),
     ";
     let k = u32(min(f32($knob.direction), 7.0));
-    let n = i32(min(f32($knob.strength), 1024.0));
+    let n = i32(clamp(f32($knob.strength), 0.0, 4.0) * 256.0);
     let a = $self.at(px, ahead[k].x, ahead[k].y, screen);
     let b = $self.at(px, -ahead[k].x, -ahead[k].y, screen);
     var s0: array<i32, 21>;
@@ -62,7 +59,7 @@ const WGSL: &str = concat!(
 );
 
 pub struct Node {
-    /// The knob `strength`, a whole number of 256ths.
+    /// The knob `strength` counted in its steps, 256ths.
     strength: u32,
     /// The knob `direction`, 0 to 7.
     direction: u32,
@@ -95,8 +92,8 @@ pub fn component() -> Component {
             "Emboss: each channel 1/2 plus the difference of two opposite neighbours times a strength in 256ths, rounded once.",
             mr_core::node_maker(|k| {
                 Box::new(Node {
-                    strength: field::window::whole(k.get("strength"), 0, STRONGEST),
-                    direction: field::window::whole(k.get("direction"), 0, 7),
+                    strength: mr_core::in_steps(k.get("strength").clamp(0.0, 4.0), field::knobs::step(&field::knobs::EMBOSS, "strength")) as u32,
+                    direction: (k.get("direction") as u32).clamp(0, 7),
                 })
             }),
         )

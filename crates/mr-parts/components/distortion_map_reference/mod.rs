@@ -18,10 +18,10 @@ struct Node {
     phase: i64,
 }
 
-/// A knob read as the WGSL reads it (an f32), its whole part, within `lo ..= hi`; 0 where it
+/// A knob (in steps of 1) read as the WGSL reads it (an f32), within `lo ..= hi`; 0 where it
 /// is not a number.
 fn knob(v: f64, lo: f32, hi: f32) -> i64 {
-    let v = (v as f32).floor();
+    let v = v as f32;
     if v.is_nan() { 0 } else { v.clamp(lo, hi) as i64 }
 }
 

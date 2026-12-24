@@ -305,7 +305,7 @@ fn lib() -> Library {
                     name: "k",
                     default: 0.0,
                     doc: "its value",
-                    kind: crate::Numbers::Whole,
+                    step: 1.0,
                     ..crate::KnobDecl::NONE
                 }],
                 new: crate::node_maker(|k| Box::new(Dial(k.get("k") as u32))),
@@ -756,25 +756,20 @@ fn an_unchanged_output_is_handed_out_as_the_same_words() {
     }
 }
 
-/// A value of none of a knob's kind is refused, in the graph before anything runs and set live
-/// (the program running on as it was); a whole one is accepted, inside its range or not.
+/// A value between a knob's steps is read as its nearest step, compiled and set live alike, and
+/// never refused: `k` (step 1) at 2.4 reads 2, set live to 6.6 reads 7, then to 7.2 the same 7.
 #[test]
-fn a_value_of_another_kind_is_refused() {
-    for v in [0.5, -1.0, f64::NAN] {
-        let why = format!("knob `k` takes whole numbers 0 or more: {v} is no whole number 0 or more");
-        let knob = |s: &Structure| {
-            s.output(s.node("dial").named("a").knob("k", v).out("out")).named("o");
-        };
-        assert_eq!(reasons(knob), [format!("a: {why}")]);
-    }
+fn a_value_between_steps_reads_as_its_nearest_step() {
     let graph = built(|s| {
-        s.output(s.node("dial").named("a").out("out")).named("o");
+        s.output(s.node("dial").named("a").knob("k", 2.4).out("out")).named("o");
     });
     let mut p = Program::compile(&graph, &lib()).unwrap();
-    let e = p.set_knob("a", "k", 2.5).unwrap_err();
-    assert!(e.contains("2.5 is no whole number"), "{e}");
-    p.set_knob("a", "k", 7.0).unwrap();
+    assert_eq!(&*p.next_values().unwrap().remove(0).words, &[3][..]);
+    p.set_knob("a", "k", 6.6).unwrap();
     assert_eq!(&*p.next_values().unwrap().remove(0).words, &[8][..]);
+    p.set_knob("a", "k", 7.2).unwrap();
+    assert_eq!(&*p.next_values().unwrap().remove(0).words, &[8][..]);
+    assert_eq!(p.plan.nodes.iter().find(|n| n.id == "a").unwrap().knobs.get("k"), 7.0);
 }
 
 /// An output not asked for is not read back: with two outputs and one asked for, a run

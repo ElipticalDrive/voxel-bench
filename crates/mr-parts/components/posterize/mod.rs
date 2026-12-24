@@ -99,7 +99,7 @@ pub fn component() -> Component {
         meta: &[("is", "technique"), ("effect", "posterizing")],
         ..Component::new(
             "Posterizing: each channel taken to the nearest of levels evenly spaced levels from 0 to 1.",
-            mr_core::node_maker(|k| Box::new(Node { levels: field::window::whole(k.get("levels"), 2, MOST) })),
+            mr_core::node_maker(|k| Box::new(Node { levels: (k.get("levels") as u32).clamp(2, MOST) })),
         )
     }
 }

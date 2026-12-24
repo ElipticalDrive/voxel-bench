@@ -25,7 +25,7 @@ pub const KNOBS: [KnobDecl; 3] = [
         default: 2.0,
         doc: "the largest reach r, 0 to 4 (whole; held to 4, the window its exact means are sized for): a pixel takes the mean of the (2 r + 1)^2 pixels around it; a miss takes the largest",
         range: Some((0.0, 4.0)),
-        kind: mr_core::Numbers::Whole,
+        step: 1.0,
         ..KnobDecl::NONE
     },
 ];

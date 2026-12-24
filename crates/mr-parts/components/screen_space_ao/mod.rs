@@ -6,8 +6,8 @@
 //! t - `range`, t the centre's own, both differences f32 (`bias` held to 0 or more): nearer
 //! than the centre by more than `bias`, by no more than `range` (a far-off foreground casts no
 //! halo). The centre never counts (its t is not below t - `bias`), and a miss at the centre
-//! counts none. With n the occluders, m = (2 r + 1)^2 and s `strength`, a whole number of 128ths
-//! ([`field::occlusion::STEPS`]) held to 0 ..= 128, the
+//! counts none. With n the occluders, m = (2 r + 1)^2 and s `strength` held to 0 ..= 1, counted
+//! in its steps of 1/128 ([`field::occlusion::STEPS`]), the
 //! output per channel is c (1 - s n / m) correctly rounded once (to the nearest f32, ties to
 //! even): the mean of |c| of whole weight 128 m - 128 s n and of 0 of weight 128 s n by
 //! [`field::mean::Exact`] ([`field::mean::exact_wgsl!`] in WGSL, integer arithmetic on the
@@ -81,7 +81,7 @@ fn $self.shade(v: f32, keep: i32, dark: i32) -> f32 {
 
 fn $self.darkened(px: vec2<u32>, screen: vec2<u32>, c: Rgb) -> Rgb {
     let r = i32(min(f32($knob.reach), 4.0));
-    let s = i32(min(f32($knob.strength), 128.0));
+    let s = i32(clamp(f32($knob.strength), 0.0, 1.0) * 128.0);
     let h = $self.hit(px, 0, 0, screen);
     var n = 0;
     if h.material != 0u {
@@ -222,6 +222,6 @@ mod tests {
     /// The WGSL reads `strength` in the same steps and holds it to the same bound.
     #[test]
     fn the_wgsl_steps_are_the_knobs() {
-        assert!(WGSL.contains(&format!("{STEPS}.0));")) && WGSL.contains(&format!("{STEPS} * (2 * r + 1)")));
+        assert!(WGSL.contains(&format!("* {STEPS}.0);")) && WGSL.contains(&format!("{STEPS} * (2 * r + 1)")));
     }
 }

@@ -5,8 +5,8 @@
 //! pixel is given back bit for bit. Otherwise it is blended with the two neighbours along the
 //! edge, across the gradient: west and east where |gy| >= |gx|, north and south otherwise. Each
 //! channel is the exact mean ([`field::mean::Exact`] and its WGSL) of the pixel's with weight
-//! 16384 - 2q and each neighbour's with weight q, q = floor(8192 `strength` + 1/2) for
-//! `strength` held to 0 ..= 1 (the share both neighbours take together, in whole 16384ths),
+//! 16384 - 2q and each neighbour's with weight q, q = 8192 `strength` for
+//! `strength` held to 0 ..= 1 (the share both neighbours take together, in steps of 1/8192),
 //! rounded once to the nearest f32, ties to even; so the blend gives the same words in scalar
 //! code and in WGSL. `strength` 0 gives the input back bit for bit through the same arithmetic,
 //! but for -0 (an exact 0 is +0) and channels not finite (outside the accepted inputs). The
@@ -67,7 +67,7 @@ const WGSL: &str = concat!(
         a = w;
         b = e;
     }
-    let q = i32(floor(clamp(f32($knob.strength), 0.0, 1.0) * 8192.0 + 0.5));
+    let q = i32(clamp(f32($knob.strength), 0.0, 1.0) * 8192.0);
     var r = vec3<f32>(0.0);
     for (var k = 0; k < 3; k++) {
         var sum: array<i32, 21>;
@@ -88,10 +88,10 @@ pub struct Node {
     share: i32,
 }
 
-/// Each neighbour's weight of [`WHOLE`] at `strength`: floor(8192 `strength` + 1/2), the knob
-/// held to 0 ..= 1 (as the WGSL takes it: in f32, every step exact).
+/// Each neighbour's weight of [`WHOLE`] at `strength`: the knob held to 0 ..= 1, counted in its
+/// steps (8192ths), as the WGSL counts it.
 fn share(strength: f64) -> i32 {
-    ((strength as f32).clamp(0.0, 1.0) * 8192.0 + 0.5).floor() as i32
+    mr_core::in_steps(strength.clamp(0.0, 1.0), field::knobs::step(&field::knobs::EDGE_BLEND, "strength")) as i32
 }
 
 /// `smoothed` per pixel, for scalar code built together.

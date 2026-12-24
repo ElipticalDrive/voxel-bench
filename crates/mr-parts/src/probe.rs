@@ -215,7 +215,7 @@ pub fn component<V: Any, E: Meet + 'static, W: Any + Send + Sync>(
     Component {
         inputs: vec![set, view],
         outputs: vec![samples],
-        knobs: vec![KnobDecl { name: "seed", default: 1.0, doc: "which rays", kind: mr_core::Numbers::Whole, ..KnobDecl::NONE }],
+        knobs: vec![KnobDecl { name: "seed", default: 1.0, doc: "which rays", step: 1.0, ..KnobDecl::NONE }],
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::One }],

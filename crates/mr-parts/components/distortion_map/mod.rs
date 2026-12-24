@@ -41,7 +41,7 @@ const WGSL: &str = concat!(
     "fn $self.wave(v: u32) -> i32 {
     let a = i32(min($knob.strength, 32.0));
     let s = i32(clamp($knob.scale, 2.0, 1024.0));
-    let p = i32(clamp(floor($knob.phase), -1048576.0, 1048576.0));
+    let p = i32(clamp($knob.phase, -1048576.0, 1048576.0));
     let t = ((i32(v) + p) % s + s) % s;
     return a * (2 * abs(2 * t - s) - s) / s;
 }
@@ -62,10 +62,10 @@ pub struct Node {
     phase: i32,
 }
 
-/// The phase a knob asks for: its whole part, taken in f32 as the WGSL reads it, clamped to
-/// [`FARTHEST`] (0 where it is not a number).
+/// The phase a knob (in steps of 1) asks for, held to [`FARTHEST`] either way as the WGSL holds
+/// it (0 where it is not a number).
 fn phase(p: f64) -> i32 {
-    (p as f32).floor().clamp(-FARTHEST as f32, FARTHEST as f32) as i32
+    (p as f32).clamp(-FARTHEST as f32, FARTHEST as f32) as i32
 }
 
 /// `distort` per pixel, for scalar code built together.
@@ -93,8 +93,8 @@ pub fn component() -> Component {
             "A distortion map: each pixel read at its place moved by a rippling whole-pixel offset, across by its row's ripple and down by its column's.",
             mr_core::node_maker(|k| {
                 Box::new(Node {
-                    strength: field::window::whole(k.get("strength"), 0, MOST),
-                    scale: field::window::whole(k.get("scale"), 2, LONGEST),
+                    strength: (k.get("strength") as u32).clamp(0, MOST),
+                    scale: (k.get("scale") as u32).clamp(2, LONGEST),
                     phase: phase(k.get("phase")),
                 })
             }),

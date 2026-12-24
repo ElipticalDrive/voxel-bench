@@ -9,7 +9,7 @@ pub(crate) const OCCLUSION_RAYS: [KnobDecl; 1] = [
         default: 4.0,
         doc: "how many occlusion rays per hit (1 to 8, whole)",
         range: Some((1.0, 8.0)),
-        kind: mr_core::Numbers::Whole,
+        step: 1.0,
         spacing: mr_core::Spacing::Logarithmic,
         ..KnobDecl::NONE
     },
@@ -22,7 +22,7 @@ pub(crate) const SOFT_SHADOWS: [KnobDecl; 1] = [
         default: 8.0,
         doc: "how many shadow rays per hit and light towards places across the light's extent, 1 to 16 (whole); a light of no extent takes one",
         range: Some((1.0, 16.0)),
-        kind: mr_core::Numbers::Whole,
+        step: 1.0,
         spacing: mr_core::Spacing::Logarithmic,
         ..KnobDecl::NONE
     },
@@ -35,7 +35,7 @@ pub(crate) const SUNLIT_MEDIUM: [KnobDecl; 1] = [
         default: 8.0,
         doc: "how many equal parts of the ray send a shadow ray towards the sun, 1 to 32 (whole)",
         range: Some((1.0, 32.0)),
-        kind: mr_core::Numbers::Whole,
+        step: 1.0,
         spacing: mr_core::Spacing::Logarithmic,
         ..KnobDecl::NONE
     },
@@ -47,7 +47,7 @@ pub(crate) const BOUNCES: [KnobDecl; 1] = [
         name: "seed",
         default: 1.0,
         doc: "which bounces",
-        kind: mr_core::Numbers::Whole,
+        step: 1.0,
         ..KnobDecl::NONE
     },
 ];

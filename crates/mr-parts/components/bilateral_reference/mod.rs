@@ -59,8 +59,8 @@ pub fn component() -> Component {
             "Reference: the bilateral filter, each window's weights by the tent and a halving table, the mean by exact f64 expansions.",
             mr_core::node_maker(|k| {
                 Box::new(Node {
-                    r: field::window::whole(k.get("radius"), 0, 4).into(),
-                    f: field::window::whole(k.get("falloff"), 1, 255),
+                    r: (k.get("radius") as u32).clamp(0, 4).into(),
+                    f: (k.get("falloff") as u32).clamp(1, 255),
                 })
             }),
         )

@@ -1,12 +1,12 @@
 //! The places of a zoom blur, written once for the radial blur and its reference: its knobs
-//! ([`KNOBS`]: `samples`, `strength`, the centre `x`, `y`), read as whole numbers as the WGSL
-//! reads them ([`Radial::of`]), the centre's pixel ([`Radial::centre`]), each sample's whole
+//! ([`KNOBS`]: `samples`, `strength`, the centre `x`, `y`), counted in their steps as the WGSL
+//! counts them ([`Radial::of`]), the centre's pixel ([`Radial::centre`]), each sample's whole
 //! offset along the line to the centre by integer arithmetic ([`step`]) and, for the reference,
 //! the blurred pixel by another way ([`reference`]: the offsets in f64, the window's indices in
 //! i64, the mean by [`super::mean::rounded`]).
 //!
-//! The rule: `strength` is taken in 256ths (`S = floor(256 strength)`, 0 ..= 256), the centre in
-//! 65536ths of the frame (`C = floor(65536 x)`, its pixel `floor(C w / 65536)`, at most `w - 1`;
+//! The rule: `strength` counted in its steps of 1/256 (`S = 256 strength`, 0 ..= 256), the centre
+//! in its steps of 1/65536 of the frame (`C = 65536 x`, its pixel `floor(C w / 65536)`, at most `w - 1`;
 //! alike in y). With `d` the distance from the pixel to the centre's along an axis and `n` the
 //! samples, sample `i` (0 ..= n - 1) lies `round(d S i / (256 (n - 1)))` pixels towards the
 //! centre, a half rounding away from the pixel (towards the centre): sample 0 is the pixel
@@ -26,29 +26,32 @@ pub const KNOBS: [KnobDecl; 4] = [
         default: 8.0,
         doc: "how many pixels are averaged along the line to the centre, 1 to 16 (whole; held to 1 to 16, the samples its exact mean is sized for); 1 the input given back",
         range: Some((1.0, 16.0)),
-        kind: mr_core::Numbers::Whole,
+        step: 1.0,
         spacing: mr_core::Spacing::Logarithmic,
         ..KnobDecl::NONE
     },
     KnobDecl {
         name: "strength",
         default: 0.25,
-        doc: "the share of the way to the centre the samples cover, 0 to 1 in 256ths (clamped); 0 the input given back",
+        doc: "the share of the way to the centre the samples cover, 0 to 1 in steps of 1/256 (held to 0 to 1); 0 the input given back",
         range: Some((0.0, 1.0)),
+        step: 1.0 / 256.0,
         ..KnobDecl::NONE
     },
     KnobDecl {
         name: "x",
         default: 0.5,
-        doc: "the centre's place across the frame, 0 (left) to 1 (right), in 65536ths (clamped)",
+        doc: "the centre's place across the frame, 0 (left) to 1 (right), in steps of 1/65536 (held to 0 to 1)",
         range: Some((0.0, 1.0)),
+        step: 1.0 / 65536.0,
         ..KnobDecl::NONE
     },
     KnobDecl {
         name: "y",
         default: 0.5,
-        doc: "the centre's place down the frame, 0 (top) to 1 (bottom), in 65536ths (clamped)",
+        doc: "the centre's place down the frame, 0 (top) to 1 (bottom), in steps of 1/65536 (held to 0 to 1)",
         range: Some((0.0, 1.0)),
+        step: 1.0 / 65536.0,
         ..KnobDecl::NONE
     },
 ];
@@ -67,11 +70,12 @@ pub(crate) struct Radial {
 impl Radial {
     /// The knobs `k` as read in f32, as the WGSL reads them.
     pub fn of(k: &Knobs) -> Radial {
-        let part = |v: f64, n: f32| ((v as f32).clamp(0.0, 1.0) * n).floor() as u32;
+        // Each held to 0 ..= 1 and counted in its steps (whole once held).
+        let part = |n: &str| mr_core::in_steps(k.get(n).clamp(0.0, 1.0), super::knobs::step(&KNOBS, n)) as u32;
         Radial {
-            samples: super::window::whole(k.get("samples"), 1, MOST),
-            share: part(k.get("strength"), 256.0),
-            centre: [part(k.get("x"), 65536.0), part(k.get("y"), 65536.0)],
+            samples: (k.get("samples") as u32).clamp(1, MOST),
+            share: part("strength"),
+            centre: [part("x"), part("y")],
         }
     }
 

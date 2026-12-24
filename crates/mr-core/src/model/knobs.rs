@@ -21,9 +21,11 @@ pub struct KnobDecl {
     /// slider over it, and said where the knob is explained). Not a clamp: a value outside it
     /// is accepted unchanged.
     pub range: Option<(f64, f64)>,
-    /// The numbers it takes: any, or whole ones only; a value of another kind is refused
-    /// before the node is made ([`KnobDecl::refuses`]).
-    pub kind: Numbers,
+    /// The size of its steps, in the knob's own unit (1: whole numbers; 1/128: 128ths), 0 none:
+    /// a value is taken to the nearest step before any code reads it, when compiled and when
+    /// set live alike ([`KnobDecl::rounded`]); a value between steps is never refused. Code
+    /// needing the count of steps takes it by [`in_steps`].
+    pub step: f64,
     /// How its range is walked from end to end (by a slider, by whatever picks values within
     /// it): evenly, or evenly in ratio. Only the walk: the value stays the plain number in
     /// code, settings, files and records. A logarithmic range has both ends above 0; a knob
@@ -32,33 +34,10 @@ pub struct KnobDecl {
     pub spacing: Spacing,
 }
 
-/// The numbers a knob takes ([`KnobDecl::kind`]).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Numbers {
-    /// Any number.
-    #[default]
-    Any,
-    /// A whole number, 0 or more: a count, a size or a weight in whole steps, an index.
-    Whole,
-}
-
-impl Numbers {
-    /// Why `value` is none of this kind; none where it is one.
-    pub fn refuses(self, value: f64) -> Option<String> {
-        match self {
-            Numbers::Whole if !(value >= 0.0 && value.fract() == 0.0) => Some(format!("{value} is no whole number 0 or more")),
-            _ => None,
-        }
-    }
-
-    /// The value of this kind nearest `value` (a whole one rounded, ties away from 0, never
-    /// below 0).
-    pub fn nearest(self, value: f64) -> f64 {
-        match self {
-            Numbers::Any => value,
-            Numbers::Whole => value.round().max(0.0),
-        }
-    }
+/// The whole number of steps of size `step` a value on its steps is (a knob's value as code
+/// reads it, [`KnobDecl::step`]): the one way code turns a stepped value into a count.
+pub fn in_steps(value: f64, step: f64) -> i64 {
+    (value / step).round() as i64
 }
 
 /// How a knob's range is walked ([`KnobDecl::spacing`]).
@@ -96,20 +75,21 @@ impl Spacing {
 }
 
 impl KnobDecl {
-    /// A knob stating nothing: no name, 0, no doc, no modes, no range, any number, linear.
+    /// A knob stating nothing: no name, 0, no doc, no modes, no range, no step, linear.
     pub const NONE: KnobDecl =
-        KnobDecl { name: "", default: 0.0, doc: "", modes: &[], range: None, kind: Numbers::Any, spacing: Spacing::Linear };
+        KnobDecl { name: "", default: 0.0, doc: "", modes: &[], range: None, step: 0.0, spacing: Spacing::Linear };
 
-    /// Why `value` may not be set: it is none of the knob's kind. A value outside its range is
-    /// accepted.
-    pub fn refuses(&self, value: f64) -> Option<String> {
-        self.kind.refuses(value).map(|why| format!("knob `{}` takes whole numbers 0 or more: {why}", self.name))
+    /// `value` taken to the nearest of the knob's steps (ties away from 0), unchanged without
+    /// steps or where it is not finite: the one rounding of a knob, applied before any code
+    /// reads its value, when compiled and when set live.
+    pub fn rounded(&self, value: f64) -> f64 {
+        if self.step > 0.0 && value.is_finite() { (value / self.step).round() * self.step } else { value }
     }
 
-    /// The value at `place` (0 to 1) of its range, spaced as it says, then the nearest of its
-    /// kind; none without a range.
+    /// The value at `place` (0 to 1) of its range, spaced as it says, then on its steps; none
+    /// without a range.
     pub fn at(&self, place: f64) -> Option<f64> {
-        Some(self.kind.nearest(self.spacing.at(self.range?, place)))
+        Some(self.rounded(self.spacing.at(self.range?, place)))
     }
 
     /// The place of `value` in its range ([`KnobDecl::at`]'s inverse); none without a range.
@@ -122,6 +102,13 @@ impl Default for KnobDecl {
     fn default() -> KnobDecl {
         KnobDecl::NONE
     }
+}
+
+/// The value code reads for `value` set to knob `knob` of `decls`: on the knob's steps
+/// ([`KnobDecl::rounded`]); as it is for a knob `decls` does not declare. The one place a value
+/// set to a knob is taken to its steps, whether compiled or set live.
+pub fn as_read(decls: &[KnobDecl], knob: &str, value: f64) -> f64 {
+    decls.iter().find(|k| k.name == knob).map_or(value, |k| k.rounded(value))
 }
 
 /// The value `word` gives knob `knob` of `decls`: a number, or the name of one of the modes it
@@ -318,8 +305,8 @@ mod tests {
     use super::*;
 
     /// A walk over a range gives its ends at 0 and 1, its middle (the arithmetic mean evenly, the
-    /// geometric mean in ratio) at 1/2, and its inverse the place back; a whole knob is rounded
-    /// after the spacing; any value of another kind is refused.
+    /// geometric mean in ratio) at 1/2, and its inverse the place back; a stepped knob is taken
+    /// to its nearest step after the spacing, and any value to its nearest step by the rounding.
     #[test]
     fn a_walk_gives_its_ends_middle_and_places_back() {
         let r = (2.0, 512.0);
@@ -332,12 +319,13 @@ mod tests {
         assert_eq!(Spacing::Linear.at(r, 0.5), 257.0);
         assert!((Spacing::Logarithmic.at(r, 0.5) - 32.0).abs() < 1e-12);
         assert!((Spacing::Logarithmic.at(r, 0.25) - 8.0).abs() < 1e-12);
-        let k = KnobDecl { name: "n", range: Some((1.0, 64.0)), kind: Numbers::Whole, spacing: Spacing::Logarithmic, ..KnobDecl::NONE };
+        let k = KnobDecl { name: "n", range: Some((1.0, 64.0)), step: 1.0, spacing: Spacing::Logarithmic, ..KnobDecl::NONE };
         assert_eq!([0.0, 0.3, 0.5, 1.0].map(|p| k.at(p)), [1.0, 3.0, 8.0, 64.0].map(Some));
         assert_eq!(k.place(8.0), Some(0.5));
         assert_eq!(KnobDecl::NONE.at(0.5), None);
-        assert_eq!([0.0, 3.0, 1e9].map(|v| k.refuses(v)), [None, None, None]);
-        assert!([0.5, -1.0, f64::NAN, f64::INFINITY].iter().all(|&v| k.refuses(v).is_some()));
-        assert!([0.5, -1.0].iter().all(|&v| KnobDecl::NONE.refuses(v).is_none()));
+        let k = KnobDecl { step: 1.0 / 128.0, ..KnobDecl::NONE };
+        assert_eq!([0.5, 0.5 + 0.3 / 128.0, 0.5 - 0.4 / 128.0, 0.5 + 0.6 / 128.0].map(|v| k.rounded(v)), [0.5, 0.5, 0.5, 0.5 + 1.0 / 128.0]);
+        assert_eq!(in_steps(k.rounded(0.5 + 0.6 / 128.0), k.step), 65);
+        assert!(k.rounded(f64::NAN).is_nan() && KnobDecl::NONE.rounded(0.3) == 0.3);
     }
 }

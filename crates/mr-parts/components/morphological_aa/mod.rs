@@ -284,7 +284,7 @@ pub fn component() -> Component {
         ..Component::new(
             "Morphological antialiasing: luma edges, their runs and end shapes (L, Z, U) searched up to reach, each pixel mixed with its neighbour across the side of the largest coverage by the shape's line (blend side) or with every covered neighbour (blend full), exactly.",
             mr_core::node_maker(|k| {
-                Box::new(Node { threshold: k.get("threshold") as f32, reach: field::window::whole(k.get("reach"), 0, MOST), full: k.get("blend") != 0.0 })
+                Box::new(Node { threshold: k.get("threshold") as f32, reach: (k.get("reach") as u32).clamp(0, MOST), full: k.get("blend") != 0.0 })
             }),
         )
     }

@@ -13,7 +13,7 @@ pub(crate) const MOST: u32 = 64;
 
 /// The block side the whole knob `n` asks for, held to 1 ..= [`MOST`].
 pub fn side(n: f64) -> u32 {
-    field::window::whole(n, 1, MOST)
+    (n as u32).clamp(1, MOST)
 }
 
 /// The colour of pixel `px` of `colours`, a frame `size` large, in blocks of side `n`.

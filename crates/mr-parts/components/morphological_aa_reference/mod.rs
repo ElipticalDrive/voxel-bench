@@ -148,7 +148,7 @@ pub fn component() -> Component {
         ..Component::new(
             "Reference: morphological antialiasing on one image, each edge's line drawn from its run's end shapes and its area integrated in f64, the mix exact and rounded once.",
             mr_core::node_maker(|k| {
-                let reach = i64::from(field::window::whole(k.get("reach"), 0, 8));
+                let reach = i64::from((k.get("reach") as u32).clamp(0, 8));
                 Box::new(Node { threshold: k.get("threshold") as f32, reach, full: k.get("blend") != 0.0 })
             }),
         )

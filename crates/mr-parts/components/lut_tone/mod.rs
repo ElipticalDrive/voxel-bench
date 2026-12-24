@@ -69,7 +69,7 @@ pub fn component() -> Component {
         outputs: vec![field::port::<Rgb>("toned").carries("colour")],
         knobs: vec![
             KnobDecl { name: "white", default: 2.0, doc: "the brightness the curve maps to 1", ..Default::default() },
-            KnobDecl { name: "size", default: 256.0, doc: "the table's points (2 to 4096)", range: Some((2.0, 4096.0)), kind: mr_core::Numbers::Whole, spacing: mr_core::Spacing::Logarithmic, ..Default::default() },
+            KnobDecl { name: "size", default: 256.0, doc: "the table's points (2 to 4096)", range: Some((2.0, 4096.0)), step: 1.0, spacing: mr_core::Spacing::Logarithmic, ..Default::default() },
             KnobDecl { name: "range", default: 16.0, doc: "the brightness the table reaches", ..Default::default() },
         ],
         functions: vec![FnDecl { apis: vec!["scalar"], ..field::map::function("toned", camera_data::pixels) }],

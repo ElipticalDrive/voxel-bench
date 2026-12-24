@@ -10,8 +10,8 @@
 //! row or column centred on the pixel (clamped at the frame's edge as above), weights equal, r
 //! the whole part of `reach` held to 1 ..= 4, rounded once to the nearest f32, ties to even.
 //! The output is per channel the exact mean of the pixel with weight 16384 - q and the blur
-//! with weight q, q = floor(16384 `strength` + 1/2) for `strength` held to 0 ..= 1 (the blur's
-//! share in whole 16384ths), rounded once again; so the same words in scalar code and in WGSL.
+//! with weight q, q = 16384 `strength` for `strength` held to 0 ..= 1 (the blur's
+//! share, in steps of 1/16384), rounded once again; so the same words in scalar code and in WGSL.
 //! `strength` 0 gives the input back bit for bit through the same arithmetic, but for -0 (an
 //! exact 0 is +0) and channels not finite (outside the accepted inputs). The lumas and the
 //! high-passes are f32 in this order (2 centre exact); the reference's are f64, so a comparison
@@ -79,7 +79,7 @@ const WGSL: &str = concat!(
         return Rgb(c.x, c.y, c.z);
     }
     let r = i32(clamp(f32($knob.reach), 1.0, 4.0));
-    let q = i32(floor(clamp(f32($knob.strength), 0.0, 1.0) * 16384.0 + 0.5));
+    let q = i32(clamp(f32($knob.strength), 0.0, 1.0) * 16384.0);
     var o = vec3<f32>(0.0);
     for (var k = 0; k < 3; k++) {
         var line: array<i32, 21>;
@@ -106,10 +106,10 @@ pub struct Node {
     share: i32,
 }
 
-/// The blur's weight of [`WHOLE`] at `strength`: floor(16384 `strength` + 1/2), the knob held
-/// to 0 ..= 1 (as the WGSL takes it: in f32, every step exact).
+/// The blur's weight of [`WHOLE`] at `strength`: the knob held to 0 ..= 1, counted in its steps
+/// (16384ths), as the WGSL counts it.
 fn share(strength: f64) -> i32 {
-    ((strength as f32).clamp(0.0, 1.0) * 16384.0 + 0.5).floor() as i32
+    mr_core::in_steps(strength.clamp(0.0, 1.0), field::knobs::step(&field::knobs::DIRECTIONAL_AA, "strength")) as i32
 }
 
 /// `smooth` per pixel, for scalar code built together.
@@ -146,7 +146,7 @@ pub fn component() -> Component {
             mr_core::node_maker(|k| {
                 Box::new(Node {
                     threshold: k.get("threshold") as f32,
-                    reach: field::window::whole(k.get("reach"), 1, MOST),
+                    reach: (k.get("reach") as u32).clamp(1, MOST),
                     share: share(k.get("strength")),
                 })
             }),

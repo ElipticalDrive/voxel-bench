@@ -320,8 +320,9 @@ pub fn row(r: &crate::ui::knobs::Row) -> Vec<String> {
         out.push(format!("It takes one of: {}.", r.modes.iter().map(|m| m.name).collect::<Vec<_>>().join(", ")));
     }
     if let Some(d) = r.decl {
-        if d.kind == mr_core::Numbers::Whole {
-            out.push("It takes whole numbers 0 or more; any other value is refused.".into());
+        if d.step > 0.0 {
+            let n = crate::scene::number;
+            out.push(format!("It moves in steps of {}: a value between them is read as the nearest, here {}.", n(d.step), n(d.rounded(r.value))));
         }
         if let Some(range) = d.range {
             out.push(range_said(range));

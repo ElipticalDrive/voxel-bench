@@ -2,6 +2,12 @@
 //! set's knobs, defaults and ranges are the same words for the technique and its reference.
 use mr_core::{KnobDecl, Mode};
 
+/// The step of knob `name` of the set `knobs`: the size of a step its code counts in
+/// ([`mr_core::in_steps`]), stated once, in its declaration.
+pub(crate) fn step(knobs: &[KnobDecl], name: &str) -> f64 {
+    knobs.iter().find(|k| k.name == name).map_or_else(|| panic!("no knob `{name}`"), |k| k.step)
+}
+
 /// The knobs of an edge-keeping blur.
 pub(crate) const BILATERAL: [KnobDecl; 2] = [
     KnobDecl {
@@ -9,7 +15,7 @@ pub(crate) const BILATERAL: [KnobDecl; 2] = [
         default: 2.0,
         doc: "how far the window reaches from the pixel, 0 to 4 (whole; held to 4, the window its exact sums are sized for); 0 the input given back as it is",
         range: Some((0.0, 4.0)),
-        kind: mr_core::Numbers::Whole,
+        step: 1.0,
         ..KnobDecl::NONE
     },
     KnobDecl {
@@ -17,7 +23,7 @@ pub(crate) const BILATERAL: [KnobDecl; 2] = [
         default: 8.0,
         doc: "the levels of luma (of 255) over which a neighbour's weight halves, 1 to 255 (whole; held to 1 to 255, the levels of luma there are); from five times it on a neighbour counts nothing",
         range: Some((1.0, 255.0)),
-        kind: mr_core::Numbers::Whole,
+        step: 1.0,
         spacing: mr_core::Spacing::Logarithmic,
         ..KnobDecl::NONE
     },
@@ -51,7 +57,7 @@ pub(crate) const SHIFT: [KnobDecl; 1] = [
         default: 2.0,
         doc: "how many pixels red is read to the left and blue to the right, 0 to 16 (whole; held to 16, the offsets its window is sized for); 0 the input given back as it is",
         range: Some((0.0, 16.0)),
-        kind: mr_core::Numbers::Whole,
+        step: 1.0,
         ..KnobDecl::NONE
     },
 ];
@@ -80,14 +86,15 @@ pub(crate) const DIRECTIONAL_AA: [KnobDecl; 3] = [
         default: 2.0,
         doc: "the blur's half length r, 1 to 4 (whole; held to 1 to 4, the lines its exact means are sized for): an edge pixel takes the mean of the 2 r + 1 pixels of its row (a horizontal edge) or column (a vertical one) centred on it",
         range: Some((1.0, 4.0)),
-        kind: mr_core::Numbers::Whole,
+        step: 1.0,
         ..KnobDecl::NONE
     },
     KnobDecl {
         name: "strength",
         default: 1.0,
-        doc: "the blur's share of the output, 0 to 1 in whole 16384ths, the pixel the rest (0: unchanged; 1: the blur alone)",
+        doc: "the blur's share of the output, 0 to 1 in steps of 1/16384 (held to 0 to 1, the weights its exact mean is sized for), the pixel the rest (0: unchanged; 1: the blur alone)",
         range: Some((0.0, 1.0)),
+        step: 1.0 / 16384.0,
         ..KnobDecl::NONE
     },
 ];
@@ -103,8 +110,9 @@ pub(crate) const EDGE_BLEND: [KnobDecl; 2] = [
     KnobDecl {
         name: "strength",
         default: 0.5,
-        doc: "the share the two neighbours along the edge take together, 0 to 1 in whole 16384ths, each half of it (0: unchanged; 1/2: 1/4, 1/2, 1/4)",
+        doc: "the share the two neighbours along the edge take together, 0 to 1 in steps of 1/8192 (held to 0 to 1, the weights its exact mean is sized for), each half of it (0: unchanged; 1/2: 1/4, 1/2, 1/4)",
         range: Some((0.0, 1.0)),
+        step: 1.0 / 8192.0,
         ..KnobDecl::NONE
     },
 ];
@@ -124,9 +132,10 @@ pub(crate) const OUTLINE: [KnobDecl; 1] = [
 pub(crate) const GRAIN: [KnobDecl; 2] = [
     KnobDecl {
         name: "strength",
-        default: 0.1,
-        doc: "how far the grain moves a pixel's channels, 0 to 1 (whole 4096ths, taken down): each moved by strength times a number from -1/2 to 1/2; 0 the input given back as it is",
+        default: 409.0 / 4096.0,
+        doc: "how far the grain moves a pixel's channels, 0 to 1 in steps of 1/4096 (held to 0 to 1, so each product is exact in f32): each moved by strength times a number from -1/2 to 1/2; 0 the input given back as it is",
         range: Some((0.0, 1.0)),
+        step: 1.0 / 4096.0,
         ..KnobDecl::NONE
     },
     KnobDecl {
@@ -134,7 +143,7 @@ pub(crate) const GRAIN: [KnobDecl; 2] = [
         default: 0.0,
         doc: "which grain, 0 to 16777216 (whole; held to 2^24, the seeds an f32 holds exactly): the seed of the hash of each pixel's column and row",
         range: Some((0.0, 16777216.0)),
-        kind: mr_core::Numbers::Whole,
+        step: 1.0,
         ..KnobDecl::NONE
     },
 ];
@@ -159,7 +168,7 @@ pub(crate) const EDGE_SEARCH: [KnobDecl; 3] = [
         default: 8.0,
         doc: "how many pixels each way the edge's ends are looked for, 0 to 64 (whole; held to 64, the steps its search is sized for; 0: none smoothed)",
         range: Some((0.0, 64.0)),
-        kind: mr_core::Numbers::Whole,
+        step: 1.0,
         ..KnobDecl::NONE
     },
 ];
@@ -171,7 +180,7 @@ pub(crate) const QUADRANTS: [KnobDecl; 1] = [
         default: 3.0,
         doc: "how far each quadrant window reaches from the pixel, 0 to 8 (whole; held to 8, the windows its exact means are sized for); 0 the input given back as it is",
         range: Some((0.0, 8.0)),
-        kind: mr_core::Numbers::Whole,
+        step: 1.0,
         ..KnobDecl::NONE
     },
 ];
@@ -200,7 +209,7 @@ pub(crate) const RUNS: [KnobDecl; 3] = [
         default: 4.0,
         doc: "the search's reach r, 0 to 8 (whole; held to 8, the search its loops are sized for): an edge's run is searched up to r pixels each way; an end not found within r has no shape (0: the input)",
         range: Some((0.0, 8.0)),
-        kind: mr_core::Numbers::Whole,
+        step: 1.0,
         ..KnobDecl::NONE
     },
     KnobDecl {
@@ -230,7 +239,7 @@ pub(crate) const BLOCKS: [KnobDecl; 1] = [
         default: 4.0,
         doc: "the side of the square blocks in pixels, 1 to 64 (whole; held to 1 to 64: no block is empty, and 64 the largest): each pixel takes its block's top left pixel; 1 the input given back as it is",
         range: Some((1.0, 64.0)),
-        kind: mr_core::Numbers::Whole,
+        step: 1.0,
         spacing: mr_core::Spacing::Logarithmic,
         ..KnobDecl::NONE
     },
@@ -243,7 +252,7 @@ pub(crate) const LEVELS: [KnobDecl; 1] = [
         default: 5.0,
         doc: "how many levels each channel keeps, evenly spaced from 0 to 1, 2 to 256 (whole; held to 2 to 256: one level divides by 0, 256 the input); 256 the input given back as it is",
         range: Some((2.0, 256.0)),
-        kind: mr_core::Numbers::Whole,
+        step: 1.0,
         spacing: mr_core::Spacing::Logarithmic,
         ..KnobDecl::NONE
     },
@@ -253,10 +262,10 @@ pub(crate) const LEVELS: [KnobDecl; 1] = [
 pub(crate) const EMBOSS: [KnobDecl; 2] = [
     KnobDecl {
         name: "strength",
-        default: 256.0,
-        doc: "the weight of the difference of the two neighbours in 256ths, 0 to 1024 (whole; held to 1024, the weights its exact sums are sized for): 256 the difference itself, 0 the grey alone",
-        range: Some((0.0, 1024.0)),
-        kind: mr_core::Numbers::Whole,
+        default: 1.0,
+        doc: "the weight of the difference of the two neighbours, 0 to 4 in steps of 1/256 (held to 0 to 4, the weights its exact sums are sized for): 1 the difference itself, 0 the grey alone",
+        range: Some((0.0, 4.0)),
+        step: 1.0 / 256.0,
         ..KnobDecl::NONE
     },
     KnobDecl {
@@ -264,7 +273,7 @@ pub(crate) const EMBOSS: [KnobDecl; 2] = [
         default: 0.0,
         doc: "the neighbour taken less the one opposite, in eighth turns clockwise from the upper left, 0 to 7 (whole; held to 7, the last of the eight directions): 0 upper left less lower right, 2 upper right, 4 lower right, 6 lower left",
         range: Some((0.0, 7.0)),
-        kind: mr_core::Numbers::Whole,
+        step: 1.0,
         ..KnobDecl::NONE
     },
 ];
@@ -315,7 +324,7 @@ pub(crate) const RIPPLE: [KnobDecl; 3] = [
         default: 3.0,
         doc: "the largest offset in pixels, at the ripple's crests, 0 to 32 (whole; held to 32, the offsets its window is sized for); 0 the input given back as it is",
         range: Some((0.0, 32.0)),
-        kind: mr_core::Numbers::Whole,
+        step: 1.0,
         ..KnobDecl::NONE
     },
     KnobDecl {
@@ -323,15 +332,16 @@ pub(crate) const RIPPLE: [KnobDecl; 3] = [
         default: 24.0,
         doc: "the ripple's period in pixels, 2 to 1024 (whole; held to 2 to 1024: a period of 1 has no crest)",
         range: Some((2.0, 1024.0)),
-        kind: mr_core::Numbers::Whole,
+        step: 1.0,
         spacing: mr_core::Spacing::Logarithmic,
         ..KnobDecl::NONE
     },
     KnobDecl {
         name: "phase",
         default: 0.0,
-        doc: "how many pixels the ripple is moved along, a whole number (its whole part, clamped to 2^20 either way); fed by a graph, it animates the ripple",
+        doc: "how many pixels the ripple is moved along, in steps of 1 (held to 2^20 either way, the offsets its whole arithmetic is sized for); fed by a graph, it animates the ripple",
         range: Some((-1048576.0, 1048576.0)),
+        step: 1.0,
         ..KnobDecl::NONE
     },
 ];

@@ -106,8 +106,8 @@ pub fn component() -> Component {
             "The bilateral filter: each pixel the mean of its window weighted by a whole tent in space times a whole weight halving every falloff levels of luma difference.",
             mr_core::node_maker(|k| {
                 Box::new(Node {
-                    radius: field::window::whole(k.get("radius"), 0, MOST),
-                    falloff: field::window::whole(k.get("falloff"), 1, 255),
+                    radius: (k.get("radius") as u32).clamp(0, MOST),
+                    falloff: (k.get("falloff") as u32).clamp(1, 255),
                 })
             }),
         )

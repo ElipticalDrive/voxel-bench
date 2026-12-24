@@ -117,7 +117,7 @@ pub fn component() -> Component {
         loss: mr_core::Loss::Rounding(&[("cpu", 0), ("gpu", 0)]),
         ..Component::new(
             "Kuwahara's smoothing: each pixel the mean colour of whichever of its four quadrant windows has the least variance of luma.",
-            mr_core::node_maker(|k| Box::new(Node { radius: field::window::whole(k.get("radius"), 0, MOST) })),
+            mr_core::node_maker(|k| Box::new(Node { radius: (k.get("radius") as u32).clamp(0, MOST) })),
         )
     }
 }

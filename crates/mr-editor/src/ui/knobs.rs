@@ -1,7 +1,7 @@
 //! A value's row, the same wherever values are listed: a mark | the value | its name.
 use crate::ui::tip::Tip;
 use egui::{Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2};
-use mr_core::{KnobDecl, Mode, Numbers, Spacing};
+use mr_core::{KnobDecl, Mode, Spacing};
 
 use super::keys;
 use crate::{
@@ -99,14 +99,16 @@ fn tick(modes: &[Mode]) -> bool {
 /// How wide a row's slider is, where its knob declares a range.
 const SLIDER: f32 = 56.0;
 
-/// The tip of a slider over the range from `low` to `high`.
-pub fn slider_tip(low: f64, high: f64) -> String {
-    format!("drag over its range, {} to {}; a value typed may lie outside it", number(low), number(high))
+/// The tip of a slider over the range of `decl`, with its step where it has one.
+pub fn slider_tip(decl: &KnobDecl) -> String {
+    let (low, high) = decl.range.unwrap_or_default();
+    let step = if decl.step > 0.0 { format!(" in steps of {}", number(decl.step)) } else { String::new() };
+    format!("drag over its range, {} to {}{step}; a value typed may lie outside it", number(low), number(high))
 }
 
 /// The value a slider over `decl`'s range sets at `place` (0 its left end, 1 its right): the
-/// core's walk over the range ([`KnobDecl::at`]), a whole knob's whole value as it is, any other
-/// in steps of a power of ten, a hundredth of the range (spaced evenly) or of the value (spaced
+/// core's walk over the range ([`KnobDecl::at`]), a stepped knob's value on its steps as it is,
+/// any other in steps of a power of ten, a hundredth of the range (spaced evenly) or of the value (spaced
 /// in ratio) or finer; none without a range.
 pub fn slid(decl: &KnobDecl, place: f64) -> Option<f64> {
     let ((low, high), v) = (decl.range?, decl.at(place)?);
@@ -116,7 +118,7 @@ pub fn slid(decl: &KnobDecl, place: f64) -> Option<f64> {
     };
     let step = 10f64.powf((span / 100.0).log10().floor());
     let snapped = match () {
-        _ if decl.kind == Numbers::Whole || !(step.is_finite() && step > 0.0) => v,
+        _ if decl.step > 0.0 || !(step.is_finite() && step > 0.0) => v,
         _ if step < 1.0 => (v * (1.0 / step).round()).round() / (1.0 / step).round(),
         _ => (v / step).round() * step,
     };
@@ -135,7 +137,7 @@ pub fn slider_place(decl: &KnobDecl, value: f64) -> f64 {
 /// it is past, never changed by being drawn.
 fn slider(ui: &mut Ui, painter: &egui::Painter, track: Rect, id: Id, value: f64, decl: &KnobDecl, scale: f32) -> Option<Set> {
     let r = ui.interact(track, id, Sense::click_and_drag());
-    let (low, high) = decl.range?;
+    decl.range?;
     let at = |x: f32| slid(decl, ((x - track.min.x) / track.width()).clamp(0.0, 1.0) as f64).unwrap_or(value);
     let pointer = r.interact_pointer_pos().map(|p| at(p.x));
     let held = ui.data(|d| d.get_temp::<f64>(id));
@@ -154,7 +156,7 @@ fn slider(ui: &mut Ui, painter: &egui::Painter, track: Rect, id: Id, value: f64,
     painter.line_segment(ends, Stroke::new(2.0 * scale, Color32::from_gray(if lit { 120 } else { 62 })));
     let t = slider_place(decl, shown) as f32;
     painter.circle_filled(ends[0].lerp(ends[1], t), 3.5 * scale, if lit { BRIGHT } else { DIM });
-    r.tip(slider_tip(low, high));
+    r.tip(slider_tip(decl));
     set
 }
 
@@ -285,7 +287,9 @@ pub fn at(ui: &mut Ui, rect: Rect, id: Id, row: &Row, scale: f32) -> Did {
                 set = Some(Set::To(1.0 - row.value));
             }
         } else {
-            let text = mode.map_or_else(|| number(row.value), |m| m.name.to_string());
+            // A stepped knob shows the value its code reads, on its steps.
+            let read = row.decl.map_or(row.value, |d| d.rounded(row.value));
+            let text = mode.map_or_else(|| number(read), |m| m.name.to_string());
             inside.text(inner.left_center(), Align2::LEFT_CENTER, &text, fitted(&text), colour);
             if !row.modes.is_empty() {
                 let at = inner.right_center();

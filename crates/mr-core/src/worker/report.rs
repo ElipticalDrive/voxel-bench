@@ -6,7 +6,7 @@ use std::io;
 
 use super::{count, list, option, optional, strings_in, strings_out};
 use crate::{
-    Component, Graph, KnobDecl, Library, Mode, Need, Numbers, Port, Spacing, UnitSpec,
+    Component, Graph, KnobDecl, Library, Mode, Need, Port, Spacing, UnitSpec,
     graph::{End, EdgeSpec, GateSpec, GroupSpec, InputSpec, NodeSpec},
     source::{Call, Place, Places},
     wire::{In, Out},
@@ -217,7 +217,7 @@ pub(super) fn declared_out(m: Out, d: &Declared) -> Out {
     let m = count(m, &d.knobs, |m, k| {
         let m = count(m.str(k.name).f64(k.default).str(k.doc), k.modes, |m, mode| m.f64(mode.value).str(mode.name));
         let m = option(m, &k.range, |m, (lo, hi)| m.f64(*lo).f64(*hi));
-        m.u32(u32::from(k.kind == Numbers::Whole)).u32(u32::from(k.spacing == Spacing::Logarithmic))
+        m.f64(k.step).u32(u32::from(k.spacing == Spacing::Logarithmic))
     });
     count(m, d.meta, |m, (field, value)| m.str(field).str(value))
 }
@@ -233,9 +233,9 @@ pub(super) fn declared_in(m: &mut In) -> io::Result<Declared> {
         let (name, default, doc) = (m.name()?, m.f64()?, m.name()?);
         let modes = kept_slice(list(m, |m| Ok(Mode { value: m.f64()?, name: m.name()? }))?);
         let range = optional(m, |m| Ok((m.f64()?, m.f64()?)))?;
-        let kind = if m.u32()? == 1 { Numbers::Whole } else { Numbers::Any };
+        let step = m.f64()?;
         let spacing = if m.u32()? == 1 { Spacing::Logarithmic } else { Spacing::Linear };
-        Ok(KnobDecl { name, default, doc, modes, range, kind, spacing })
+        Ok(KnobDecl { name, default, doc, modes, range, step, spacing })
     })?;
     let meta = kept_slice(list(m, |m| Ok((m.name()?, m.name()?)))?);
     Ok(Declared { name, doc, inputs, outputs, knobs, meta })
@@ -333,7 +333,7 @@ mod tests {
             doc: "a knob",
             modes: &MODES,
             range: Some((1.0, 2.0)),
-            kind: Numbers::Whole,
+            step: 0.25,
             spacing: Spacing::Logarithmic,
         };
         let c = Component {

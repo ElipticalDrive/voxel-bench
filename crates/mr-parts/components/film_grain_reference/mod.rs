@@ -52,7 +52,8 @@ pub fn component() -> Component {
         ..Component::new(
             "Reference: film grain, the frame's plane of offsets hashed with its number made first, then each channel moved by strength times its pixel's.",
             mr_core::node_maker(|k| {
-                let steps = ((k.get("strength") as f32).clamp(0.0, 1.0) * 4096.0).floor() as u32;
+                let step = crate::edges::field::knobs::step(&crate::edges::field::knobs::GRAIN, "strength");
+                let steps = mr_core::in_steps(k.get("strength").clamp(0.0, 1.0), step) as u32;
                 let seed = (k.get("seed") as u32).min(16777216);
                 Box::new(Node { steps, seed })
             }),

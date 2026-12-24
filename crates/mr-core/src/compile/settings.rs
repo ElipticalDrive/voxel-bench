@@ -30,8 +30,8 @@ impl Program {
     /// another program) take the value with the first state made with it, and have no knobs of
     /// their own to set: refused, naming the node they are made again for. If that code does
     /// not build with the new value, the change is refused and the program runs on as before. A crash while changing it fails the program
-    /// ([`Program::failure`]), as a crash in a run does; a failed program refuses changes. A
-    /// value of none of the knob's kind is refused ([`crate::KnobDecl::refuses`]).
+    /// ([`Program::failure`]), as a crash in a run does; a failed program refuses changes. The
+    /// value is taken to the knob's steps first, as when compiled ([`crate::model::as_read`]).
     ///
     /// A knob of a view input switching a feature of the switchable set ([`super::switch`])
     /// remakes nothing: the program compiled for the combination it leads to takes over, at once
@@ -333,13 +333,11 @@ impl Program {
             .iter()
             .position(|(name, _)| *name == knob)
             .ok_or(format!("`{node}` has no knob `{knob}`"))?;
+        let value = crate::model::as_read(&self.plan.nodes[n].decl.knobs, knob, value);
         if self.plan.nodes[n].knobs.values[k].1 == value {
             return Ok(());
         }
         let refused = |e| format!("knob `{knob}` of `{node}` refused: {e}");
-        if let Some(why) = self.plan.nodes[n].decl.knobs.iter().find(|d| d.name == knob).and_then(|d| d.refuses(value)) {
-            return Err(format!("knob `{knob}` of `{node}` refused: {why}"));
-        }
         // The nodes made again for it given its state, made with the value, before anything
         // calls them take the value now; the others, once they are given state made with it.
         let now = self.given_next(n);
