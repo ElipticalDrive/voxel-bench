@@ -90,6 +90,10 @@ fn a_component_of_the_program_runs_among_the_library_s_here_and_through_its_host
 
     let host = mr_parts::host::build(&source("own.rs")).unwrap_or_else(|d| panic!("{d:?}"));
     assert!(host.sources.iter().any(|f| f.ends_with("sources/own.rs")), "{:?}", host.sources);
+    // None the build makes itself (what its build script writes beside the program), which a
+    // build changes: a watch on them would build again what it just built.
+    let made = host.program.parent().unwrap();
+    assert!(!host.sources.iter().any(|f| f.starts_with(made)), "{:?}", host.sources);
     let worker = mr_parts::host::start(&host, &Options::default());
     let reported = worker.structure().wait().unwrap().unwrap();
     let own: Vec<&str> = reported.own.iter().map(|d| d.name).collect();

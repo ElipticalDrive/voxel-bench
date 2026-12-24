@@ -119,7 +119,9 @@ pub struct Host {
     pub program: PathBuf,
     pub warnings: Vec<Diagnostic>,
     /// Every file the program was built from, as cargo lists them beside it (its dep-info):
-    /// the source, the files it includes, the library's.
+    /// the source, the files it includes, the library's; not those the build makes itself (in
+    /// the hosts' directory: the host's crate, what its build script writes), so a build is
+    /// no change of its sources.
     pub sources: Vec<PathBuf>,
 }
 
@@ -314,7 +316,9 @@ pub fn build(source: &Path) -> Result<Host, Vec<Diagnostic>> {
     let cargo_said = cargo_said.join().unwrap_or_default();
     match program {
         Some(program) if ended.success() => {
-            let sources = dep_info(&program.with_extension("d"));
+            let made = target.join("hosts");
+            let mut sources = dep_info(&program.with_extension("d"));
+            sources.retain(|f| !f.starts_with(&made));
             Ok(Host { source, program, warnings: diagnostics, sources })
         }
         _ if diagnostics.iter().any(|d| d.error) => Err(diagnostics),
