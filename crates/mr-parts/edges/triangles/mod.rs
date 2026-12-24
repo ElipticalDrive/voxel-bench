@@ -11,11 +11,7 @@ pub mod trees;
 
 use std::sync::Arc;
 
-use mr_core::{ApiType, Category, Difference, Element, ElementPart, Field, Has, Nil, Not, Number, Parts, PickParts, Port, Set, Stored, TypePart, math::rounding_steps};
-
-use crate::list;
-/// Of a list of triangles, for built code.
-pub use crate::list::{at, len};
+use mr_core::{ApiType, Category, Chosen, Difference, Element, ElementPart, Field, Has, Io, Members, Nil, Not, Number, Parts, Port, Set, Stored, TypePart, math::rounding_steps};
 
 /// The WGSL of a triangle list a component keeps in its storage `$self.tris` (ten words each, as
 /// [`Triangle`]'s stored form): `fn $self.corner(k, c) -> vec3<f32>`, triangle `k`'s corner `c`.
@@ -158,11 +154,6 @@ pub fn rectangle(cell: [i32; 3], normal: [i8; 3], extent: [u32; 2], material: u1
     }
 }
 
-/// Code made of the set of parts whose bits are set in `held` ([`mr_core::pick_parts`]).
-pub fn pick<M: PickParts>(held: u32, make: M) -> M::Out {
-    mr_core::pick_parts::<Full, M>(held, make)
-}
-
 /// A triangle; `S`: the parts it holds ([`Set`], [`PARTS`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Triangle<S = Plain> {
@@ -178,11 +169,6 @@ impl<S: Set> Triangle<S> {
     #[inline]
     pub fn with<X: ElementPart>(self, f: impl FnOnce() -> X::Value) -> Triangle<S> {
         Triangle { parts: self.parts.with::<X>(f), ..self }
-    }
-    /// Part `X`; its value of none where not held.
-    #[inline]
-    pub fn part<X: ElementPart>(&self) -> X::Value {
-        self.parts.get::<X>().unwrap_or(X::NONE)
     }
 }
 
@@ -531,13 +517,13 @@ fn triangle_offer(k: u32, m: vec2<f32>, best: ptr<function, i32>, bt: ptr<functi
 }
 ";
 
-impl<S: Set> Element for Triangle<S> {
+/// The stored form of a triangle's corners and material; the parts' words follow them ([`Value`]).
+impl Element for Triangle {
     const CATEGORY: Category =
         Category::new("triangles", "Three corners in world coordinates and a material.");
-    const WORDS: usize = 10 + S::WORDS;
-    /// Corners `ax ay az`, `bx by bz`, `cx cy cz`, and the `material`; the parts' after them,
-    /// stated per set by its port ([`variant`]).
-    const FIELDS: &'static [Field] = if S::BITS != 0 { &[] } else { &[
+    const WORDS: usize = 10;
+    /// Corners `ax ay az`, `bx by bz`, `cx cy cz`, and the `material`.
+    const FIELDS: &'static [Field] = &[
         Field { name: "ax", word: 0, number: Number::F32 },
         Field { name: "ay", word: 1, number: Number::F32 },
         Field { name: "az", word: 2, number: Number::F32 },
@@ -548,39 +534,89 @@ impl<S: Set> Element for Triangle<S> {
         Field { name: "cy", word: 7, number: Number::F32 },
         Field { name: "cz", word: 8, number: Number::F32 },
         Field { name: "material", word: 9, number: Number::U32 },
-    ] };
-    const TYPES: &'static [ApiType] = if S::BITS != 0 { &[] } else { &[ApiType { api: "wgsl", name: "Triangle", decls: STRUCT }] };
+    ];
+    const TYPES: &'static [ApiType] = &[ApiType { api: "wgsl", name: "Triangle", decls: STRUCT }];
     #[inline]
     fn write(&self, out: &mut Vec<u32>) {
         out.extend(self.corners.iter().flatten().map(|c| c.to_bits()));
         out.push(self.material as u32);
-        self.parts.write(out);
     }
     #[inline]
     fn read(w: &[u32]) -> Self {
         let f = |i: usize| f32::from_bits(w[i]);
         let corners = [[f(0), f(1), f(2)], [f(3), f(4), f(5)], [f(6), f(7), f(8)]];
-        Triangle { corners, material: w[9] as u16, parts: S::read(&w[10..]) }
+        Triangle { corners, material: w[9] as u16, parts: none() }
     }
     /// Another material; else each corner coordinate differing, in rounding steps.
     const MEASURE: Option<fn(&Self, &Self) -> Vec<Difference>> = Some(|a, b| {
         if a.material != b.material {
             return vec![Difference { kind: "material", steps: None }];
         }
-        let mut out: Vec<Difference> = a.corners
+        a.corners
             .iter()
             .flatten()
             .zip(b.corners.iter().flatten())
             .filter(|(x, y)| x.to_bits() != y.to_bits())
             .map(|(x, y)| Difference { kind: "corner", steps: Some(rounding_steps(*x, *y)) })
-            .collect();
-        a.parts.differ(&b.parts, &mut out);
-        out
+            .collect()
     });
 }
 
-/// What a triangles edge carries: this frame's mesh.
-pub type Value<S = Plain> = list::Value<Triangle<S>>;
+/// What a triangles edge carries: this frame's mesh, one type whatever parts its triangles
+/// hold. It reads as its triangles without them (`Deref`); a part is read by [`Value::part`].
+#[derive(Clone, Debug, Default)]
+pub struct Value {
+    triangles: Arc<Vec<Triangle>>,
+    /// The bits of the parts held.
+    held: u32,
+    /// Per triangle its parts (one not held is never read); empty where none is held.
+    parts: Arc<Vec<Full>>,
+}
+
+/// The parts of triangles as a set known at run time.
+type Held = Chosen<Full>;
+
+impl Value {
+    /// The mesh of `triangles`, holding what their type holds (fixtures: known answers, tests).
+    pub fn of<S: Set>(triangles: &[Triangle<S>]) -> Value {
+        Value {
+            triangles: Arc::new(triangles.iter().map(to).collect()),
+            held: S::BITS,
+            parts: Arc::new(if S::BITS == 0 { vec![] } else { triangles.iter().map(|t| t.parts.keep_in(Full::NONE)).collect() }),
+        }
+    }
+    /// Part `X` of triangle `i`; its value of none where not held.
+    pub fn part<X: ElementPart>(&self, i: usize) -> X::Value {
+        let held = Held::new(self.held);
+        self.parts.get(i).and_then(|p| p.keep_in(held).get::<X>()).unwrap_or(X::NONE)
+    }
+    /// It holding, of the parts it holds, those set in `held` alone: nothing copied.
+    pub fn narrowed(&self, held: u32) -> Value {
+        let held = self.held & held;
+        Value { triangles: self.triangles.clone(), held, parts: if held == 0 { Arc::default() } else { self.parts.clone() } }
+    }
+    /// The mesh of `triangles`, made of this one's in order, any number of times over: each holds
+    /// the parts of the one it was made of.
+    pub fn remade(&self, triangles: Vec<Triangle>) -> Value {
+        let parts = self.parts.iter().copied().cycle().take(triangles.len()).collect();
+        Value { triangles: Arc::new(triangles), held: self.held, parts: Arc::new(parts) }
+    }
+}
+
+impl std::ops::Deref for Value {
+    type Target = [Triangle];
+    #[inline]
+    fn deref(&self) -> &[Triangle] {
+        &self.triangles
+    }
+}
+
+/// A mesh holding no part.
+impl From<Vec<Triangle>> for Value {
+    fn from(triangles: Vec<Triangle>) -> Value {
+        Value { triangles: Arc::new(triangles), ..Value::default() }
+    }
+}
 
 /// Meshes that exercise how a ray meets triangles where they touch: right triangles in axis
 /// planes with their corners on the cell grid, in pairs sharing an edge and folded at edges, some
@@ -619,16 +655,16 @@ struct Words {
     types: &'static [ApiType],
 }
 
-fn words<S: Set>() -> Words {
-    if S::BITS == 0 {
-        return Words { fields: Triangle::<S>::FIELDS, types: Triangle::<S>::TYPES };
+fn words(held: u32) -> Words {
+    if held == 0 {
+        return Words { fields: Triangle::<Plain>::FIELDS, types: Triangle::<Plain>::TYPES };
     }
     static MADE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<u32, Words>>> = std::sync::OnceLock::new();
     let mut made = MADE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
-    *made.entry(S::BITS).or_insert_with(|| {
+    *made.entry(held).or_insert_with(|| {
         let mut parts = vec![];
-        S::fields(&mut parts);
-        let names: Vec<&str> = PARTS.iter().enumerate().filter(|(k, _)| S::BITS >> k & 1 == 1).map(|(_, p)| p.name).collect();
+        Full::fields_held(held, &mut parts);
+        let names: Vec<&str> = PARTS.iter().enumerate().filter(|(k, _)| held >> k & 1 == 1).map(|(_, p)| p.name).collect();
         let name: &'static str = Box::leak(format!("Triangle_{}", names.join("_")).into_boxed_str());
         let plain = Triangle::<Plain>::FIELDS.iter().copied();
         let fields: Vec<Field> = plain.chain(parts.iter().enumerate().map(|(k, &(name, number))| Field { name, word: 10 + k, number })).collect();
@@ -644,25 +680,50 @@ fn words<S: Set>() -> Words {
     })
 }
 
-/// The port of each set held.
-struct TrianglesPort;
-
-impl PickParts for TrianglesPort {
-    type Out = Port;
-    fn make<S: Set>(self) -> Port {
-        let w = words::<S>();
-        Port::of::<Value<S>>("").code("wgsl", WGSL).code("scalar", concat!(module_path!(), "::{narrow, to, at, len}")).stored(Stored {
-            types: w.types,
-            fields: w.fields,
-            ..list::stored::<Triangle<S>>()
-        })
+/// The stored form of a mesh: per triangle its ten words, then those of the parts held, in order.
+fn upload(v: &mr_core::Value) -> Vec<u32> {
+    let mesh = v.downcast_ref::<Value>().expect("triangles");
+    let mut out = Vec::with_capacity(mesh.len() * words(mesh.held).fields.len());
+    for (i, t) in mesh.iter().enumerate() {
+        t.write(&mut out);
+        if let Some(parts) = mesh.parts.get(i) {
+            Full::write_held(mesh.held, parts, &mut out);
+        }
     }
+    out
+}
+
+/// The mesh holding the parts set in `held` of its stored form.
+fn download(stored: &[u32], _: Option<mr_core::Value>, held: u32) -> mr_core::Value {
+    let each = stored.chunks_exact(words(held).fields.len());
+    let parts = if held == 0 { vec![] } else { each.clone().map(|w| stored_parts(w, held)).collect() };
+    Box::new(Value { triangles: Arc::new(each.map(Triangle::read).collect()), held, parts: Arc::new(parts) })
+}
+
+/// The parts set in `held` of a triangle's stored words.
+fn stored_parts(w: &[u32], held: u32) -> Full {
+    Full::read_held(held, &w[Triangle::<Plain>::WORDS..], Full::NONE)
+}
+
+/// How two triangles holding the parts set in `held` differ, by their stored words: as declared
+/// ([`Element::MEASURE`]), and where the material is the same each part held in its own measure.
+fn measure(a: &[u32], b: &[u32], held: u32) -> Vec<Difference> {
+    let plain = mr_core::measure_of::<Triangle>().expect("triangles state one");
+    let mut out = plain(a, b, 0);
+    if !out.iter().any(|d| d.kind == "material") {
+        Full::differ_held(held, &stored_parts(a, held), &stored_parts(b, held), &mut out);
+    }
+    out
 }
 
 /// The port of the triangles holding the parts set in `held` ([`mr_core::Parts::variant`]): its
 /// producers give the parts on demand, a value asked for a part of the type holding it.
 fn variant(held: u32) -> Port {
-    pick(held, TrianglesPort)
+    let w = words(held);
+    Port::of::<Value>("")
+        .code("wgsl", WGSL)
+        .code("scalar", concat!(module_path!(), "::{narrow, to, at, len}"))
+        .stored(Stored { types: w.types, fields: w.fields, measure: Some(measure), held, ..Stored::new(w.fields.len(), upload, download) })
         .category(Category::new(
             "triangles",
             "A mesh of triangles in world coordinates, each with a material.",
@@ -682,45 +743,16 @@ pub fn port(name: &'static str) -> Port {
 
 /// Writes `plain` to output `output` of `io` holding the parts set in `held`: with the
 /// coordinates, triangle `k`'s from `coordinates(k, triangle)` (none: all zero).
-pub fn give(io: &mut mr_core::Io, output: usize, held: u32, plain: Vec<Triangle>, coordinates: impl Fn(usize, &Triangle) -> Option<[[f32; 2]; 3]>) {
-    if held == 0 {
-        io.put::<Value>(output, Arc::new(plain));
-        return;
-    }
-    pick(held, Give(io, output, plain, coordinates));
+pub fn give(io: &mut Io, output: usize, held: u32, plain: Vec<Triangle>, coordinates: impl Fn(usize, &Triangle) -> Option<[[f32; 2]; 3]>) {
+    let of = |(k, t)| Held::new(held).with::<Coordinates>(|| coordinates(k, t).unwrap_or(Coordinates::NONE)).keep_in(Full::NONE);
+    let parts = if held == 0 { vec![] } else { plain.iter().enumerate().map(of).collect() };
+    io.put(output, Value { triangles: Arc::new(plain), held, parts: Arc::new(parts) });
 }
 
-/// [`give`] with the set held.
-struct Give<'a, 'b, F>(&'a mut mr_core::Io<'b>, usize, Vec<Triangle>, F);
-
-impl<F: Fn(usize, &Triangle) -> Option<[[f32; 2]; 3]>> PickParts for Give<'_, '_, F> {
-    type Out = ();
-    fn make<S: Set>(self) {
-        let Give(io, output, plain, coordinates) = self;
-        let out: Vec<Triangle<S>> = plain
-            .iter()
-            .enumerate()
-            .map(|(k, t)| {
-                let held = Triangle { corners: t.corners, material: t.material, parts: S::NONE };
-                match coordinates(k, t) {
-                    Some(c) => held.with::<Coordinates>(|| c),
-                    None => held,
-                }
-            })
-            .collect();
-        io.put::<Value<S>>(output, Arc::new(out));
-    }
-}
-
-/// The triangles on input `i` of `io` as declared, holding no part: as given where they hold
-/// none, else each narrowed to its corners and material (a reader not reading a part another
-/// reader of the same value asks for).
-pub fn input(io: &mr_core::Io, i: usize) -> Value {
-    let v = io.value(i).unwrap_or_else(|| panic!("input {i} has no value this frame"));
-    if let Some(t) = v.downcast_ref::<Value>() {
-        return t.clone();
-    }
-    pick((1 << PARTS.len()) - 1, Narrow(&**v)).unwrap_or_else(|| panic!("input {i} is no triangles"))
+/// The triangles on input `i` of `io` as declared, holding no part (a reader not reading a part
+/// another reader of the same value asks for): the triangles given, not copied.
+pub fn input(io: &Io, i: usize) -> Value {
+    io.input::<Value>(i).narrowed(0)
 }
 
 /// Triangle `e` as one holding the parts of `B`, the parts both hold kept, for built code whose
@@ -729,25 +761,55 @@ pub fn to<A: Set, B: Set>(e: &Triangle<A>) -> Triangle<B> {
     Triangle { corners: e.corners, material: e.material, parts: e.parts.keep_in(B::NONE) }
 }
 
-/// The triangles `v` (of any set held) holding the parts set in `held` alone, for built code
-/// whose reader takes fewer parts than the value holds ([`input`] for its node's own code).
+/// The triangles `v` holding the parts set in `held` alone, for built code whose reader takes
+/// fewer parts than the value holds ([`input`] for its node's own code).
 pub fn narrow(v: &mr_core::Value, held: u32) -> mr_core::Value {
-    assert_eq!(held, 0, "triangles narrowed to parts they hold");
-    let t: Value = match v.downcast_ref::<Value>() {
-        Some(t) => t.clone(),
-        None => pick((1 << PARTS.len()) - 1, Narrow(&**v)).expect("triangles"),
-    };
-    Box::new(t)
+    Box::new(v.downcast_ref::<Value>().expect("triangles").narrowed(held))
 }
 
-/// [`input`] for the wider set held.
-struct Narrow<'a>(&'a (dyn std::any::Any + Send + Sync));
+/// Triangle `i`, for built code: without its parts, which a reader of them takes from the whole
+/// mesh ([`Value::part`]).
+#[inline]
+pub fn at(v: &Value, i: usize) -> &Triangle {
+    &v[i]
+}
 
-impl PickParts for Narrow<'_> {
-    type Out = Option<Value>;
-    fn make<S: Set>(self) -> Option<Value> {
-        let w = self.0.downcast_ref::<Value<S>>()?;
-        Some(Arc::new(w.iter().map(|t| Triangle { corners: t.corners, material: t.material, parts: Plain::NONE }).collect()))
+/// Its number of triangles, for built code.
+#[inline]
+pub fn len(v: &Value) -> usize {
+    v.triangles.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A mesh holding any set of the parts is of one type; its stored form is ten words a triangle
+    /// and the words of the parts held, comes back as it was and differs where a part held does;
+    /// narrowed, it shares its triangles.
+    #[test]
+    fn every_set_of_parts_is_one_type_and_comes_back_from_its_words() {
+        let triangle = |k: u8| Triangle { corners: [[f32::from(k); 3]; 3], material: 1 + u16::from(k), parts: none::<Full>() };
+        let whole = Value::of(&[1, 2].map(|k| triangle(k).with::<Coordinates>(|| [[f32::from(k), 0.5]; 3])));
+        let bare = Value::of(&[1, 2].map(triangle));
+        for held in 0..1 << PARTS.len() {
+            let port = variant(held);
+            assert_eq!((port.ty, port.held()), (std::any::TypeId::of::<Value>(), held));
+            let stored = port.stored.unwrap();
+            let mesh = whole.narrowed(held);
+            assert!(Arc::ptr_eq(&mesh.triangles, &whole.triangles));
+            let words = (stored.upload)(&(Box::new(mesh) as mr_core::Value));
+            assert_eq!(words.len(), 2 * stored.words);
+            let back = (stored.download)(&words, None, held);
+            assert_eq!((stored.upload)(&back), words);
+            let has = held & 1 == 1;
+            let coordinates = if has { [[2.0, 0.5]; 3] } else { Coordinates::NONE };
+            assert_eq!(back.downcast_ref::<Value>().unwrap().part::<Coordinates>(1), coordinates);
+            let other = (stored.upload)(&(Box::new(bare.narrowed(held)) as mr_core::Value));
+            let differ = |a: &[u32]| stored.measure.unwrap()(a, &words[..stored.words], held).iter().map(|d| d.kind).collect::<Vec<_>>();
+            assert!(differ(&words[..stored.words]).is_empty());
+            assert_eq!(differ(&other[..stored.words]), if has { vec![COORDINATES] } else { vec![] });
+        }
     }
 }
 

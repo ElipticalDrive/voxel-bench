@@ -21,7 +21,7 @@ use mr_core::known::{Expect, Frame, Known, given};
 fn case(name: &'static str, screen: View, rays: Vec<Ray>, set: Vec<Triangle>, hits: Vec<Hit<Full>>) -> Known {
     let hits = ray_query::placed_along(hits, &rays);
     let cam: camera::Value = Arc::new(Rays(rays));
-    let set: triangles::Value = Arc::new(set);
+    let set: triangles::Value = set.into();
     let want: Vec<Hit<Full>> = hits;
     let want = crate::edges::ray_query::laid::of(&want);
     Known { name, frames: vec![Frame { inputs: vec![given(set), given(cam), given(screen)], expect: vec![Some(Expect::stored(want))] }] }

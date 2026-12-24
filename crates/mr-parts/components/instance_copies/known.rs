@@ -36,8 +36,7 @@ fn instance(row: [f32; 3], shift: [f32; 3]) -> Instance {
 
 fn frame(list: Vec<Instance>, mesh: Vec<Triangle<Full>>, want: Vec<Triangle<Full>>) -> Frame {
     let list: instances::Value = Arc::new(list);
-    let mesh: triangles::Value<Full> = Arc::new(mesh);
-    Frame { inputs: vec![given(list), given(mesh)], expect: vec![Some(Expect::stored::<triangles::Value<Full>>(Arc::new(want)))] }
+    Frame { inputs: vec![given(list), given(triangles::Value::of(&mesh))], expect: vec![Some(Expect::stored(triangles::Value::of(&want)))] }
 }
 
 pub fn answers() -> Vec<Known> {

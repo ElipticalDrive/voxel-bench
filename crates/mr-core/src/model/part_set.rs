@@ -1,6 +1,6 @@
 //! The parts an element holds as a type ([`Set`]): code generic over it gives and reads each
 //! part where held and computes nothing of a part not held, every choice a constant of the type,
-//! so no part is a branch while running; [`pick_parts`] makes the one type of given bits.
+//! so no part is a branch while running.
 //!
 //! The features a node is made with are a set alike, each feature a member with no words whose
 //! value is what it brings (the element of the input existing only with it, or nothing): code
@@ -85,8 +85,6 @@ pub trait Set: Members + Default {
     /// The fields of the parts of this shape set in `bits`, in order: [`Set::fields`] of the
     /// set holding them, for code knowing the set only at run time.
     fn fields_held(bits: u32, out: &mut Vec<(&'static str, Number)>);
-    /// `make` made with the set of this shape holding the parts set in `held`.
-    fn pick_from<M: PickParts>(held: u32, make: M) -> M::Out;
     /// Where the parts of the set of this shape holding those set in `bits` (bit 0 its first)
     /// lie in a value of it, by the rules of `#[repr(C)]` (every set type is): computed from the
     /// bits, for code knowing the set only at run time.
@@ -142,21 +140,6 @@ pub struct Has<X: ElementPart, R>(pub X::Value, pub R);
 /// Part `X` not held; the parts after it `.1`.
 #[repr(C)]
 pub struct Not<X, R>(pub PhantomData<X>, pub R);
-
-/// What is made of a set of parts ([`pick_parts`]): code generic over it.
-pub trait PickParts {
-    /// What it makes.
-    type Out;
-    /// It, made with the set `S`.
-    fn make<S: Set>(self) -> Self::Out;
-}
-
-/// `make` made with the set of shape `Shape` holding the parts set in `held`: one instance of
-/// its code per set, chosen once here.
-pub fn pick_parts<Shape: Set, M: PickParts>(held: u32, make: M) -> M::Out {
-    assert!(held >> Shape::COUNT == 0, "parts held beyond the {} its shape lists", Shape::COUNT);
-    Shape::pick_from(held, make)
-}
 
 /// The bits of the members of shape `Shape` a node is made with, as features by their names
 /// ([`Knobs::with`]).
@@ -290,38 +273,6 @@ impl Set for Nil {
     }
     fn write_held<T: Members>(_: u32, _: &T, _: &mut Vec<u32>) {}
     fn differ_held<T: Members>(_: u32, _: &T, _: &T, _: &mut Vec<Difference>) {}
-    fn pick_from<M: PickParts>(_: u32, make: M) -> M::Out {
-        make.make::<Nil>()
-    }
-}
-
-/// `M`, made with part `X` held before the parts it is given.
-struct WithHas<X, M>(M, PhantomData<X>);
-
-impl<X: ElementPart, M: PickParts> PickParts for WithHas<X, M> {
-    type Out = M::Out;
-    fn make<S: Set>(self) -> M::Out {
-        self.0.make::<Has<X, S>>()
-    }
-}
-
-/// `M`, made with part `X` not held before the parts it is given.
-struct WithNot<X, M>(M, PhantomData<X>);
-
-impl<X: ElementPart, M: PickParts> PickParts for WithNot<X, M> {
-    type Out = M::Out;
-    fn make<S: Set>(self) -> M::Out {
-        self.0.make::<Not<X, S>>()
-    }
-}
-
-/// The part `X` at bit 0 of `held`, then the parts after it, `R`'s.
-fn pick_part<X: ElementPart, R: Set, M: PickParts>(held: u32, make: M) -> M::Out {
-    if held & 1 == 1 {
-        R::pick_from(held >> 1, WithHas::<X, M>(make, PhantomData))
-    } else {
-        R::pick_from(held >> 1, WithNot::<X, M>(make, PhantomData))
-    }
 }
 
 impl<X: ElementPart, R: Set> Members for Has<X, R> {
@@ -414,9 +365,6 @@ impl<X: ElementPart, R: Set> Set for Has<X, R> {
         }
         R::differ_held(bits >> 1, a, b, out);
     }
-    fn pick_from<M: PickParts>(held: u32, make: M) -> M::Out {
-        pick_part::<X, R, M>(held, make)
-    }
 }
 
 impl<X: ElementPart, R: Set> Members for Not<X, R> {
@@ -488,9 +436,6 @@ impl<X: ElementPart, R: Set> Set for Not<X, R> {
     fn differ_held<T: Members>(bits: u32, a: &T, b: &T, out: &mut Vec<Difference>) {
         R::differ_held(bits >> 1, a, b, out);
     }
-    fn pick_from<M: PickParts>(held: u32, make: M) -> M::Out {
-        pick_part::<X, R, M>(held, make)
-    }
 }
 
 // The traits a set needs, written out: derived ones would ask them of the part's marker type.
@@ -540,7 +485,6 @@ impl<X, R: Debug> Debug for Not<X, R> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::any::TypeId;
 
     struct A;
     struct B;
@@ -573,24 +517,14 @@ mod tests {
 
     type Shape = Has<A, Has<B, Nil>>;
 
-    /// Its bits, words and type.
-    struct Seen;
-
-    impl PickParts for Seen {
-        type Out = (u32, usize, TypeId);
-        fn make<S: Set>(self) -> Self::Out {
-            (S::BITS, S::WORDS, TypeId::of::<S>())
-        }
-    }
-
-    /// Every set of a shape is a type of its own, its bits the parts held.
+    /// A set's bits are the parts it holds, its words theirs.
     #[test]
-    fn each_set_is_a_type_of_its_own() {
-        let seen: Vec<_> = (0..4).map(|b| pick_parts::<Shape, _>(b, Seen)).collect();
-        assert_eq!(seen.iter().map(|s| (s.0, s.1)).collect::<Vec<_>>(), [(0, 0), (1, 1), (2, 2), (3, 3)]);
-        let mut types: Vec<TypeId> = seen.iter().map(|s| s.2).collect();
-        types.dedup();
-        assert_eq!(types.len(), 4);
+    fn a_set_knows_its_bits_and_words() {
+        fn seen<S: Set>() -> (u32, usize) {
+            (S::BITS, S::WORDS)
+        }
+        let sets = [seen::<Not<A, Not<B, Nil>>>(), seen::<Has<A, Not<B, Nil>>>(), seen::<Not<A, Has<B, Nil>>>(), seen::<Shape>()];
+        assert_eq!(sets, [(0, 0), (1, 1), (2, 2), (3, 3)]);
     }
 
     /// A part is computed only where held; a set kept in another keeps what both hold.
@@ -607,14 +541,12 @@ mod tests {
     }
 
     /// A set known at run time is one type for every set of its shape: it holds the members its
-    /// bits say, at the values given, and computes nothing of a member not held, as the set of
-    /// those bits as a type does.
+    /// bits say, at the values given, and computes nothing of a member not held.
     #[test]
     fn a_set_chosen_at_run_time_holds_what_its_bits_say() {
         for bits in 0..4 {
             let chosen = Chosen::<Shape>::new(bits).with::<A>(|| 7).with::<B>(|| [1.0, 2.0]);
-            let typed = pick_parts::<Shape, _>(bits, Seen);
-            assert_eq!(chosen.bits(), typed.0);
+            assert_eq!(chosen.bits(), bits);
             assert_eq!((chosen.get::<A>(), chosen.get::<B>()), ((bits & 1 == 1).then_some(7), (bits & 2 == 2).then_some([1.0, 2.0])));
             assert_eq!((chosen.holds::<A>(), chosen.holds::<B>()), (bits & 1 == 1, bits & 2 == 2));
         }

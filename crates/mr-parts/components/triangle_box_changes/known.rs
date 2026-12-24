@@ -10,7 +10,7 @@ fn tri(corners: [[f32; 3]; 3], material: u16) -> Triangle {
 }
 
 fn frame(tris: Vec<Triangle>, changes: Vec<([i32; 3], u16)>) -> Frame {
-    let tris: triangles::Value = Arc::new(tris);
+    let tris: triangles::Value = tris.into();
     let want: Vec<Change> = changes.into_iter().map(Change::from).collect();
     Frame { inputs: vec![given(tris)], expect: vec![Some(Expect::stored::<geometry::Value>(Arc::new(want)))] }
 }

@@ -34,14 +34,13 @@ impl Kept {
 mod tests {
     use super::*;
     use crate::edges::triangles::{Triangle, none};
-    use std::sync::Arc;
 
     /// A mesh differing from the last only in the sign of a zero is another: its words differ.
     #[test]
     fn a_mesh_differing_only_in_a_zeros_sign_is_taken() {
         let one = |z: f32| -> Value {
             let corners = [[0.0, 1.0, z], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
-            Arc::new(vec![Triangle { corners, material: 1, parts: none() }])
+            vec![Triangle { corners, material: 1, parts: none() }].into()
         };
         let mut kept = Kept::default();
         kept.take(&one(0.0));

@@ -286,7 +286,6 @@ mod tests {
     use crate::edges::ray_query::RayQuery;
     use mr_seeded::next;
     use super::*;
-    use std::sync::Arc;
 
     /// Over made triangles and rays (corners on a grid of halves, so edges, corners and planes
     /// are met), hit or not and the side agree bit for bit with Möller and Trumbore's, t within
@@ -331,7 +330,7 @@ mod tests {
     #[test]
     fn a_hit_names_the_triangle_met() {
         let at = |z: f32| Triangle { corners: [[0.0, 0.0, z], [2.0, 0.0, z], [0.0, 2.0, z]], material: 1, parts: crate::edges::triangles::none() };
-        let mesh = Mesh(Arc::new(vec![at(0.0), at(1.0)]), ray_query::BEHIND);
+        let mesh = Mesh(vec![at(0.0), at(1.0)].into(), ray_query::BEHIND);
         for (z, id) in [(-1.0, 1), (2.0, 2)] {
             let ray = Ray { origin: [0.5, 0.5, z], dir: [0.0, 0.0, -z.signum()] };
             let hit: Hit<ray_query::Full> = mesh.cast(&ray, 100.0).unwrap();

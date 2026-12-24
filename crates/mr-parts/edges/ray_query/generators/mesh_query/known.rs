@@ -5,8 +5,6 @@
 //! at the point met, `p = a + w1 (b - a) + w2 (c - a)`: on the right triangle T below (corners
 //! (0, 0), (4, 0), (0, 4)) the point (x, y) weighs `[x / 4, y / 4]`; its id is the index of the
 //! triangle met in the list plus one.
-use std::sync::Arc;
-
 use crate::edges::{
     ray_query::{self, Hit, Full},
     triangles::{self, Triangle},
@@ -23,7 +21,7 @@ fn tri(a: [f32; 3], b: [f32; 3], c: [f32; 3], material: u16) -> Triangle {
 }
 
 fn frame(tris: Vec<Triangle>, asked: Vec<(Ray, f32, Option<Hit<Full>>)>) -> Frame {
-    let tris: triangles::Value = Arc::new(tris);
+    let tris: triangles::Value = tris.into();
     Frame { inputs: vec![given(tris)], expect: vec![Some(ray_query::answers(asked))] }
 }
 

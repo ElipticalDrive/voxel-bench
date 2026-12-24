@@ -149,8 +149,6 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use super::*;
     use crate::edges::ray_query::{Set};
     use crate::edges::ray_query::Full;
@@ -179,7 +177,7 @@ mod tests {
                     Triangle { corners: c, material: 1 + next(5) as u16, parts: crate::edges::triangles::none() }
                 })
                 .collect();
-            let set: triangles::Value = Arc::new(set);
+            let set: triangles::Value = set.into();
             let eye = [next(21) * 0.5 - 5.0, next(21) * 0.5 - 5.0, next(7) - 15.0];
             let cam = Pinhole::looking(eye, [0.0, 0.0, 1.0], 60.0 + next(30), 0.5);
             let view = View { w: 5 + next(20) as u32, h: 3 + next(20) as u32, ..View::EMPTY };

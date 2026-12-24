@@ -30,17 +30,13 @@ pub fn answers() -> Vec<Known> {
         Triangle { corners: [[1.0, 2.0, 3.0], [1.0, 3.0, 4.0], [1.0, 3.0, 3.0]], material: 6, parts: crate::edges::triangles::none() },
         Triangle { corners: [[1.0, 2.0, 3.0], [1.0, 2.0, 4.0], [1.0, 3.0, 4.0]], material: 6, parts: crate::edges::triangles::none() },
     ];
-    let expect = Expect::asked(move |got: &triangles::Value<Full>| {
-        if **got == want { vec![] } else { vec![format!("{got:?}, expected {want:?}")] }
-    });
+    let expect = Expect::stored(triangles::Value::of(&want));
     let up: faces::Value = Arc::new(vec![Face { cell: [0, 0, 0], normal: [0, 1, 0], material: 2 }]);
     let want_up: Vec<Triangle<Full>> = vec![
         Triangle { corners: [[0.0, 1.0, 0.0], [0.0, 1.0, 1.0], [1.0, 1.0, 1.0]], material: 2, parts: crate::edges::triangles::none() },
         Triangle { corners: [[0.0, 1.0, 0.0], [1.0, 1.0, 1.0], [1.0, 1.0, 0.0]], material: 2, parts: crate::edges::triangles::none() },
     ];
-    let expect_up = Expect::asked(move |got: &triangles::Value<Full>| {
-        if **got == want_up { vec![] } else { vec![format!("{got:?}, expected {want_up:?}")] }
-    });
+    let expect_up = Expect::stored(triangles::Value::of(&want_up));
     vec![Known {
         name: "a face towards +y of the origin cell: two triangles",
         frames: vec![Frame { inputs: vec![given(up), None, None], expect: vec![Some(expect_up)] }],
