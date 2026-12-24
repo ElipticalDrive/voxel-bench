@@ -1048,9 +1048,11 @@ fn the_hint_line_says_what_can_be_done_where_the_pointer_is() {
     // A picker's entry: the table's gestures of a picker.
     h.run("palette");
     h.frames(3);
-    h.at(h.find("open PATH").center());
+    let (name, spec, _) = mr_editor::script::COMMANDS.iter().find(|c| c.0 == "open").unwrap();
+    let text = format!("{name} {spec}");
+    h.at(h.find(&text).center());
     h.frames(2);
-    let entry = line(&h, "open PATH  ·  ");
+    let entry = line(&h, &format!("{text}  ·  "));
     assert!(entry.contains(keys::CHOOSE.doc) && entry.contains(keys::CLOSE.doc), "{entry}");
     h.key(Key::Escape);
     // Hidden by the preference.

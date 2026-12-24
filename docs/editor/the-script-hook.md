@@ -12,7 +12,7 @@ A `PATH` read is a graph file's or a shipped renderer's name (always opened as a
 
 | Command | Arguments | Does |
 |---|---|---|
-| `open` | `PATH` | show the graph in that file, opening it if it is not open |
+| `open` | `PATH [SETTING...]` | show the graph in that file, opening it if it is not open; a program given settings (NODE=COMPONENT, NODE.place=UNIT, NAME.KEY=VALUE) is opened anew with them |
 | `open-beside` | `PATH` | open the file another time, beside the one open |
 | `open-copy` | `PATH` | open the file as a copy: no file of its own, saving asks where and never writes that file |
 | `new` |  | an empty graph |
