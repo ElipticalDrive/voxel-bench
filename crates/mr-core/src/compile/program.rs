@@ -442,7 +442,7 @@ impl Program {
                 unsure.insert(n);
             }
         }
-        let lacking = offers(&mut m, &ports, &mut errors);
+        let lacking = offers(&mut m, &ports, &graph.unoffered, &mut errors);
         let mut outputs = outputs(&m, graph, &mut unsure, &mut errors);
         let observed = observed(&m, graph, &edges, &crossed_root, &arriving, &mut outputs, &mut unsure, &mut errors);
         let Edges { mut iterated, ends, .. } = edges;

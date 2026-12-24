@@ -1837,6 +1837,14 @@ impl Candidates {
         fed
     }
 
+    /// [`Candidates::fed_leaving`] leaving nothing, input `hides` of the checked node given none
+    /// of its provider's optional functions.
+    fn fed_hiding(&self, lib: &Library, c: &Component, modes: &[(&'static str, Mode)], k: usize, hides: Option<&str>) -> Generated {
+        let mut fed = self.fed_leaving(lib, c, modes, k, &[]);
+        fed.graph.unoffered.extend(hides.map(|i| End { node: "c".into(), port: i.into() }));
+        fed
+    }
+
     /// The `k`-th graph.
     fn graph(&self, lib: &Library, k: usize) -> Generated {
         let (s, picks) = self.locate(k);
@@ -2300,6 +2308,11 @@ struct Run {
     /// The same graph with a part withheld, each run beside it and held to what remains
     /// ([`Ideal::withheld`]); for the first seed, its program.
     withheld: Vec<(Leave, Option<Program>)>,
+    /// The input of the checked node given none of its provider's optional functions, the
+    /// same value with them hidden ([`crate::graph::Graph::unoffered`]), and the way (by its
+    /// index among those run) it is that way's value of: a run counted into that way's variant,
+    /// never a key of its own.
+    hides: Option<(&'static str, usize)>,
 }
 
 /// The failure, or what cannot be reached here, that `refusals` (each one way's) say where no
@@ -2356,7 +2369,7 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
     let keep = |kept: &mut Vec<Run>, k: usize, p: Program| {
         let choices = p.choices_of("c");
         if !kept.iter().any(|w| w.choices == choices) {
-            kept.push(Run { k, choices, program: Some(p), withheld: vec![] });
+            kept.push(Run { k, choices, program: Some(p), withheld: vec![], hides: None });
         }
     };
     // The first candidate compiling, sought until one is found or a refusal is a fault: a fault
@@ -2402,9 +2415,25 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
         if let Some(p) = compile(j, &[]) {
             if feeds[f].own[w] {
                 let choices = p.choices_of("c");
-                kept.push(Run { k: j, choices, program: Some(p), withheld: vec![] });
+                kept.push(Run { k: j, choices, program: Some(p), withheld: vec![], hides: None });
             } else {
                 keep(&mut kept, j, p);
+            }
+        }
+    }
+    // Each input whose code chooses by optional functions of its type, one at a time, fed a
+    // way's value with them hidden (as from a provider offering none): of the first way kept
+    // where that compiles and gives the node's code a variant no way run gives, counted into
+    // that way's variant. So what the node does without them is checked though every provider
+    // offers them (as on a device where one generator alone feeds it), and never twice.
+    for f in feeds.iter().filter(|f| !c.inputs[f.input].uses.is_empty()) {
+        let ways = kept.len();
+        for w in 0..ways {
+            let Ok(p) = Program::compile_fed(&candidates.fed_hiding(lib, c, modes, kept[w].k, Some(f.c)), lib, options) else { continue };
+            let choices = p.choices_of("c");
+            if !kept.iter().any(|r| r.choices == choices) {
+                kept.push(Run { k: kept[w].k, choices, program: Some(p), withheld: vec![], hides: Some((f.c, w)) });
+                break;
             }
         }
     }
@@ -2440,7 +2469,7 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
             leaves.push(vec![(*o, names.iter().copied().filter(asks).collect())]);
         }
     }
-    for w in &mut kept {
+    for w in kept.iter_mut().filter(|w| w.hides.is_none()) {
         for leave in &leaves {
             if let Some(p) = compile(w.k, leave) {
                 w.withheld.push((leave.clone(), Some(p)));
@@ -2497,7 +2526,9 @@ fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compo
         Err(e) => vec![(vec![], Err(e))],
         Ok(ways) => {
             let contract = probes_contract(c, r);
-            let words: Vec<Vec<String>> = ways.iter().map(|w| variant(c, &w.choices, &ways.iter().map(|v| &v.choices).collect::<Vec<_>>())).collect();
+            // A way hiding an input's optional functions counts into the variant of its way.
+            let all: Vec<&Choices> = ways.iter().filter(|v| v.hides.is_none()).map(|v| &v.choices).collect();
+            let words: Vec<Vec<String>> = ways.iter().map(|w| variant(c, w.hides.map_or(&w.choices, |(_, of)| &ways[of].choices), &all)).collect();
             // Each way run at once: a check's ways are as many as its placements' choices, the
             // longest check of a whole run otherwise its serial tail.
             let ways: Vec<std::sync::Mutex<Option<Run>>> = ways.into_iter().map(|w| std::sync::Mutex::new(Some(w))).collect();
@@ -2550,7 +2581,7 @@ fn run_way(c: &Component, contract: bool, mut way: Run, sampling: &Sampling, set
         if way.k >= candidates.len() {
             return Err(refused(&[]));
         }
-        let fed = candidates.fed_leaving(lib, c, modes, way.k, &[]);
+        let fed = candidates.fed_hiding(lib, c, modes, way.k, way.hides.map(|(i, _)| i));
         let g = &fed.joined();
         let compiled = |fed: &Generated| Program::compile_fed(fed, lib, options).map_err(|e| refused(&[(Refused::of(&e), e.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))]));
         let mut p = match way.program.take() {
@@ -2578,6 +2609,7 @@ fn run_way(c: &Component, contract: bool, mut way: Run, sampling: &Sampling, set
                     Some(api) => format!("{} ({api})", n.component),
                     None => n.component.clone(),
                 })
+                .chain(way.hides.map(|(i, _)| format!("{i}: offering none")))
                 .collect(),
         ];
         ideal.open_only = way.k >= whole;

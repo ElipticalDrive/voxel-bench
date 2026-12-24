@@ -237,6 +237,9 @@ pub struct Graph {
     /// A check's graph: a value made inside it says each knob needing recompilation of its type
     /// at [`crate::InputKnob::checked`], not at its default; set by the checks.
     pub checked: bool,
+    /// The inputs given none of their providers' optional functions, as if their providers
+    /// offered none: a check's run of the same value with them hidden; set by the checks.
+    pub unoffered: Vec<End>,
     /// A reference derived from a pipeline node by node: the corner-case modes each of its nodes
     /// was set to, as the technique it stands in for is checked ([`crate::check::policy`]); set
     /// by the checks. None: a graph as given, set where it is checked ([`crate::check::adopt`]).

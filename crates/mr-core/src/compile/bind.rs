@@ -219,14 +219,16 @@ fn late_slots(m: &mut Making, stored: &[((usize, usize), LateOf)]) -> HashMap<us
 /// function its provider lacks gets the type's adapter where the API it runs in compiles one in,
 /// or is refused without one. Returns the
 /// nodes refused so.
-pub(super) fn offers(m: &mut Making, ports: &[Port], errors: &mut Vec<Invalid>) -> HashSet<usize> {
+/// An input among `unoffered` is given none, as if its provider offered none.
+pub(super) fn offers(m: &mut Making, ports: &[Port], unoffered: &[crate::graph::End], errors: &mut Vec<Invalid>) -> HashSet<usize> {
     let mut refused = HashSet::new();
     for n in 0..m.nodes.len() {
         let mut offered = vec![];
         for (i, inp) in m.nodes[n].decl.inputs.iter().enumerate() {
             // A late edge left unbound by an error found already binds nothing.
             let Some(slot) = m.nodes[n].bound[i].filter(|&s| s < ports.len()) else { continue };
-            let given = &ports[slot].offers;
+            let hidden = unoffered.iter().any(|e| e.node == m.nodes[n].id && e.port == inp.name);
+            let given: &[&str] = if hidden { &[] } else { &ports[slot].offers };
             // Only what the input uses (chooses or requires): code not choosing a function
             // never has its `$if INPUT.NAME` lines chosen, so it needs no stripping by hand.
             let used = |name: &&&str| inp.uses.iter().any(|(u, _)| u == *name);
