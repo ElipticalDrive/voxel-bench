@@ -163,9 +163,10 @@ fn the_days_knobs_leave_the_worlds_own_direction_lights_unmoved() {
     assert!(stating > 0, "no world states a direction light of its own");
 }
 
-/// A world whose lights move by its feed (a light of its list differing from one value to the
-/// next, the sun apart: it moves by the day's knobs): the lit frame of a shipped graph changes
-/// from frame to frame with it, the world's geometry fixed, and agrees with its reference.
+/// Each world whose lights move by its feed (a light of its list differing from one value to the
+/// next, the sun apart: it moves by the day's knobs), at least one: the lit frame of a shipped
+/// graph changes from frame to frame with it, the world's geometry fixed, and agrees with its
+/// reference.
 #[test]
 fn a_world_feeding_a_light_that_moves_changes_the_lit_frame_as_the_reference() {
     let _keep = mr_core::Keep::new();
@@ -182,26 +183,27 @@ fn a_world_feeding_a_light_that_moves_changes_the_lit_frame_as_the_reference() {
             (moved > 0).then_some(*name)
         })
         .collect();
-    assert_eq!(moving.len(), 1, "one world's lights move by its feed: {moving:?}");
-    let world = moving[0];
+    assert!(!moving.is_empty(), "no world's lights move by its feed");
     let (lib, g) = (mr_parts::library(), mr_testing::graph("spine-shadow-rays"));
     let options = mr_core::Options { builds: mr_core::Builds::Wait, ..Default::default() };
-    if let Some(program) = mr_testing::compiled(&g, &lib, options) {
-        let mut fed = mr_parts::Fed::with(program.unwrap_or_else(|e| panic!("{e:?}")), world).unwrap();
-        mr_parts::set_size(&mut fed, SCREEN).unwrap();
-        let mut frame = || mr_parts::images(&fed.frame().unwrap(), Some(SCREEN)).remove(0).1;
-        let (_, second, third) = (frame(), frame(), frame());
-        assert_ne!(second.rgb, third.rgb, "{world}: a light moved, the frame did not");
-    }
-    for name in ["spine-shadow-rays", "spine-soft-shadows", "spine-sunlit-medium"] {
-        // Against the reference derived from the graph itself: what is compared is the
-        // technique, within the bound its own components state given equal inputs.
-        let g = mr_testing::graph(name);
-        let (_, r) = mr_testing::reference_of(name, &g).unwrap_or_else(|e| panic!("{e}"));
-        let g = mr_testing::with_the_camera_of(&g, &r);
-        let steps = mr_testing::rounding_bound(&lib, &g);
-        if let Some(ran) = mr_testing::as_reference_at(&g, &r, world, &[], SCREEN, 3, steps) {
-            ran.unwrap_or_else(|e| panic!("{name} on {world}, within {steps} steps: {e}"));
+    for &world in &moving {
+        if let Some(program) = mr_testing::compiled(&g, &lib, options) {
+            let mut fed = mr_parts::Fed::with(program.unwrap_or_else(|e| panic!("{e:?}")), world).unwrap();
+            mr_parts::set_size(&mut fed, SCREEN).unwrap();
+            let mut frame = || mr_parts::images(&fed.frame().unwrap(), Some(SCREEN)).remove(0).1;
+            let (_, second, third) = (frame(), frame(), frame());
+            assert_ne!(second.rgb, third.rgb, "{world}: a light moved, the frame did not");
+        }
+        for name in ["spine-shadow-rays", "spine-soft-shadows", "spine-sunlit-medium"] {
+            // Against the reference derived from the graph itself: what is compared is the
+            // technique, within the bound its own components state given equal inputs.
+            let g = mr_testing::graph(name);
+            let (_, r) = mr_testing::reference_of(name, &g).unwrap_or_else(|e| panic!("{e}"));
+            let g = mr_testing::with_the_camera_of(&g, &r);
+            let steps = mr_testing::rounding_bound(&lib, &g);
+            if let Some(ran) = mr_testing::as_reference_at(&g, &r, world, &[], SCREEN, 3, steps) {
+                ran.unwrap_or_else(|e| panic!("{name} on {world}, within {steps} steps: {e}"));
+            }
         }
     }
 }
