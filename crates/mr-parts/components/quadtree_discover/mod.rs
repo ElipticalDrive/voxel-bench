@@ -205,6 +205,7 @@ pub fn component() -> Component {
         ],
         meta: &[("is", "technique")],
         known: mr_core::known_maker(known::answers),
+        loss: ray_query::CAST_ON_DEVICE,
         ..Component::new(
             "Tiles split until a pixel or out of the volume's sight; single pixels cast.",
             mr_core::node_maker(|k| {

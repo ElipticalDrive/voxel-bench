@@ -169,6 +169,7 @@ pub fn component() -> Component {
             keeps: ["contact", "crossing"].map(|case| mr_core::Keeps { case, mode: "any", ..Default::default() }).to_vec(),
             ..Default::default()
         },
+        loss: ray_query::DIVIDED,
         ..Component::new(
             "Ray queries answered by the GPU's hardware over one box per non-empty cell.",
             mr_core::node_maker(|_| Box::new(Node::default())),

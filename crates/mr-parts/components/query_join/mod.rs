@@ -56,6 +56,7 @@ pub fn component() -> Component {
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{cast}"))],
         meta: &[("is", "technique")],
         cases: mr_core::Cases { keeps: vec![mr_core::Keeps { case: "join", mode: "first", ..Default::default() }], ..Default::default() },
+        loss: ray_query::DIVIDED,
         ..Component::new(
             "Two ray queries asked as one: the nearer hit, the first's of equally near ones.",
             mr_core::node_maker(|_| Box::new(Node)),

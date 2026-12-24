@@ -95,6 +95,7 @@ pub fn component() -> Component {
             ("scalar", ray_query::holdings_code!("hits", "hits", "query")),
         ],
         meta: &[("is", "technique")],
+        loss: ray_query::CAST_ON_DEVICE,
         ..Component::new(
             "The first hit along the camera's ray through each pixel.",
             mr_core::node_maker(|k| Box::new(Node { tmax: k.get("tmax") as f32, held: ray_query::held_out(k, 0) })),

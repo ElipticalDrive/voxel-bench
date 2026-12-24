@@ -233,6 +233,7 @@ pub fn component() -> Component {
             keeps: ["contact", "crossing"].map(|case| mr_core::Keeps { case, mode: "any", ..Default::default() }).to_vec(),
             ..Default::default()
         },
+        loss: ray_query::DIVIDED,
         ..Component::new(
             "Ray queries over blocks through a uniform grid of binned blocks, walked cell by cell.",
             mr_core::node_maker(|k| {

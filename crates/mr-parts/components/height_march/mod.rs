@@ -175,6 +175,7 @@ pub fn component() -> Component {
         // It hits what a walk stepping face by face through the columns' cells does; in wgsl, of
         // faces met at once, by the one the device's division rounds nearer.
         cases: Rules::stepping(),
+        loss: ray_query::DIVIDED,
         ..Component::new(
             "Steps column by column through the heightfield to the first solid span the ray meets.",
             mr_core::node_maker(|_| Box::new(Node)),

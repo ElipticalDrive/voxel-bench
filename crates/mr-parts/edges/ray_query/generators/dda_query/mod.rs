@@ -165,6 +165,7 @@ pub fn technique() -> Component {
         // It visits exactly the cells of a walk stepping face by face, from outside the bounds
         // too; in wgsl, of faces met at once, the one the device's division rounds nearer.
         cases: Rules::stepping(),
+        loss: crate::edges::ray_query::DIVIDED,
         ..Component::new(
             "Steps cell by cell through the volume's bounds to the first non-empty cell.",
             mr_core::node_maker(|k| {

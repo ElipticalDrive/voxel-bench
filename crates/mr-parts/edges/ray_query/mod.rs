@@ -546,6 +546,10 @@ pub(crate) fn cast_placed<I: Members, O: Members, Q: Finds + ?Sized>(query: &Q, 
     query.find(ray, tmax, asks).map_or(Hit::miss(gives), |h| h.kept_in(gives).placed(ray))
 }
 
+/// The loss of a caster of hits through a camera: a GPU rounds the camera's ray otherwise, which
+/// moves its direction and the hit's `t`, and the cancellation in its place amplifies it.
+pub(crate) const CAST_ON_DEVICE: mr_core::Loss = mr_core::Loss::Rounding(&[("gpu", 720)]);
+
 /// The output of hits `hits` of a caster: stating it gives what every caster gives itself
 /// ([`CAST`]), so a caster states none of them by name.
 pub(crate) fn casting(hits: Port) -> Port {
@@ -1541,6 +1545,10 @@ impl Rules {
         mr_core::Cases { keeps: vec![keeps("contact", "step", &[]), keeps("crossing", "xyz", &["scalar"]), keeps("crossing", "any", &["wgsl"])], ..Default::default() }
     }
 }
+
+/// The loss of a technique whose distances are divided by the device, `(face - origin) / dir`:
+/// on a GPU not rounded correctly, so a hit's `t` is a few rounding steps off.
+pub(crate) const DIVIDED: mr_core::Loss = mr_core::Loss::Rounding(&[("gpu", 2)]);
 
 /// The references' walk, by `rules`: `ray` against the box of every cell of `cells`, the
 /// nearest kept (references list cells in (z, y, x) order). Slow by design and simple enough to

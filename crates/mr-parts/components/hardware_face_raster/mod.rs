@@ -76,6 +76,7 @@ pub fn component() -> Component {
         }],
         code: vec![("wgsl", WGSL)],
         meta: &[("is", "technique")],
+        loss: ray_query::CAST_ON_DEVICE,
         ..Component::new(
             "The nearest front face hit through each pixel, faces drawn by the GPU's rasteriser.",
             mr_core::node_maker(|_| Box::new(Node)),
