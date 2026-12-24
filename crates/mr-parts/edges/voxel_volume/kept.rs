@@ -192,7 +192,8 @@ pub fn component<T: Layout>(
 }
 
 /// A storage's component of several outputs, each a view of its layout ([`Layout::give`]):
-/// as [`component`], with per output a function of the output's name.
+/// as [`component`], with per output a function of the output's name. Its functions run in the
+/// APIs `code` has code for (an update over the whole batch by its node alone, in scalar).
 pub(crate) fn component_of<T: Layout>(
     doc: &'static str,
     changes: Port,
@@ -200,15 +201,18 @@ pub(crate) fn component_of<T: Layout>(
     update: Update,
     code: Vec<(&'static str, &'static str)>,
 ) -> Component {
+    // In one order whatever the code's.
+    let mut stated: Vec<&'static str> = code.iter().map(|(api, _)| *api).collect();
+    stated.sort_unstable();
     let open = outputs.iter().enumerate().map(|(port, o)| FnDecl {
         reads: vec![Read::State],
         writes: vec![Write::Output { port, how: Out::Callable }],
-        apis: vec!["scalar", "wgsl"],
+        apis: stated.clone(),
         ..FnDecl::new(o.name, Domain::Open)
     });
     let (domain, how, apis) = match update {
         Update::Once => (Domain::Once, Access::AtAny, vec!["scalar"]),
-        Update::PerChange => (Domain::Items { input: 0 }, Access::AtOwn, vec!["scalar", "wgsl"]),
+        Update::PerChange => (Domain::Items { input: 0 }, Access::AtOwn, stated.clone()),
     };
     Component {
         inputs: vec![changes],
