@@ -1,5 +1,7 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
-transparent_shadows vs transparent_reference (scalar on cpu)	colour	17882/24552	y=3229 largest 2 by 0,3187,42	x=3274 largest 2 by 0,3196,78	z=1926 largest 2 by 0,1909,17
+transparent_shadows vs transparent_reference (scalar on cpu)	colour	17812/24552	x=3307 largest 2 by 0,3240,67	z=1980 largest 2 by 0,1965,15	y=3190 largest 2 by 0,3156,34
+transparent_shadows vs transparent_reference (scalar on cpu; footprint without)	colour	17882/24552	y=3229 largest 2 by 0,3187,42	x=3274 largest 2 by 0,3196,78	z=1926 largest 2 by 0,1909,17
+transparent_shadows vs transparent_reference (scalar on cpu; mip_levels without)	colour	17882/24552	y=3229 largest 2 by 0,3187,42	x=3274 largest 2 by 0,3196,78	z=1926 largest 2 by 0,1909,17
 transparent_shadows vs transparent_reference (scalar on cpu; textures without)	colour	24552/24552
 transparent_shadows vs transparent_reference (scalar on cpu; transparency without)	colour	24552/24552

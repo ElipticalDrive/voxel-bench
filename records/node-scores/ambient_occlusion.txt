@@ -1,6 +1,10 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
 ambient_occlusion vs occlusion_reference (scalar on cpu)	colour	24552/24552
+ambient_occlusion vs occlusion_reference (scalar on cpu; footprint without)	colour	24552/24552
+ambient_occlusion vs occlusion_reference (scalar on cpu; mip_levels without)	colour	24552/24552
 ambient_occlusion vs occlusion_reference (scalar on cpu; textures without)	colour	24552/24552
-ambient_occlusion vs occlusion_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	colour	24345/24552	x=186 largest 105 by 0,46,64,47,18,5,4,2	y=170 largest 65 by 0,57,41,42,19,6,4,1	z=88 largest 79 by 0,18,30,25,5,7,1,2
+ambient_occlusion vs occlusion_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	colour	24344/24552	x=189 largest 105 by 0,45,64,49,20,5,4,2	y=176 largest 65 by 0,58,44,44,19,6,4,1	z=99 largest 79 by 0,26,32,23,8,7,1,2
+ambient_occlusion vs occlusion_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; footprint without)	colour	24345/24552	x=186 largest 105 by 0,46,64,47,18,5,4,2	y=170 largest 65 by 0,57,41,42,19,6,4,1	z=88 largest 79 by 0,18,30,25,5,7,1,2
+ambient_occlusion vs occlusion_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; mip_levels without)	colour	24345/24552	x=186 largest 105 by 0,46,64,47,18,5,4,2	y=170 largest 65 by 0,57,41,42,19,6,4,1	z=88 largest 79 by 0,18,30,25,5,7,1,2
 ambient_occlusion vs occlusion_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; textures without)	colour	24349/24552	x=188 largest 105 by 0,43,73,44,16,8,2,2	y=160 largest 65 by 0,40,49,48,14,6,2,1	z=175 largest 79 by 0,58,55,33,17,9,1,2
