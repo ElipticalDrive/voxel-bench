@@ -53,14 +53,10 @@ fn the_library_takes_it() {
     let mine = format!("`{name}`");
     let refused: Vec<String> = mr_core::meta::refused(&lib).into_iter().filter(|r| r.contains(&mine)).collect();
     assert!(refused.is_empty(), "{name}: the library refuses:\n{}", refused.join("\n"));
-    for (n, r) in mr_core::check::undeclared_state_reads(&lib) {
-        if n == name {
-            match r {
-                Err(why) => panic!("{name}: reads its state without declaring it: {why}"),
-                Ok(mr_core::known::StateReads::NotCovered(why)) => println!("{name}: state reads not covered: {why}"),
-                Ok(_) => {}
-            }
-        }
+    match mr_core::check::state_reads(&lib, &c) {
+        Err(why) => panic!("{name}: reads its state without declaring it: {why}"),
+        Ok(mr_core::known::StateReads::NotCovered(why)) => println!("{name}: state reads not covered: {why}"),
+        Ok(_) => {}
     }
 }
 
