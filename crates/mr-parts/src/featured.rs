@@ -98,9 +98,18 @@ pub const EXTENT: Feature = Feature {
     concerns: &[COLOUR],
 };
 
+/// Bounces: light reaching a surface off what a ray leaving it meets, beside the light it takes
+/// from the lights and the sky's side. An effect with no input of its own: a component doing it
+/// declares it by the read of the sky's light it works on (`nodes::sunlit_shading::effect`).
+pub(crate) const BOUNCES: Feature = Feature {
+    name: "bounces",
+    doc: "light reaching a surface off other surfaces, by rays leaving it; without it: only the lights' own light and the sky's by side",
+    concerns: &[COLOUR],
+};
+
 /// The features a view can request ([`crate::edges::camera_data`]), in the order its parts
 /// hold them: a feature requested by the view is declared above and listed here, nowhere else.
-pub(crate) const VIEWED: &[Feature] = &[LIGHTING, EXTENT, TEXTURES, MIP_LEVELS, FOOTPRINT, TRANSPARENCY, MEDIA];
+pub(crate) const VIEWED: &[Feature] = &[LIGHTING, EXTENT, TEXTURES, MIP_LEVELS, FOOTPRINT, TRANSPARENCY, MEDIA, BOUNCES];
 
 /// A feature as a part of a type holding it: of a node's set of features
 /// ([`mr_core::ElementPart`]), or of a type stating it ([`mr_core::Parts::stated`](field@mr_core::Parts::stated)).

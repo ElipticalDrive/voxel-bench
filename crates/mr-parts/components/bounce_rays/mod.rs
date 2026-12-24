@@ -1,5 +1,5 @@
-//! Shading with sunlight, one shadow ray and one diffuse bounce per hit (subtype `light`
-//! `bounced`): a miss shows the sky; a hit's colour is the material's colour times the light on
+//! Shading with sunlight, one shadow ray and, with the feature `bounces`, one diffuse bounce
+//! per hit: a miss shows the sky; a hit's colour is the material's colour times the light on
 //! the face's side, plus per light the material's colour times its strength times n . toward where
 //! that is above 0 and a ray from the hit point towards it meets nothing before it,
 //! plus the material's colour times the shaded colour of what a bounce ray meets: the sky on a
@@ -13,18 +13,20 @@
 //! With the feature `textures` (pictures fed on the port `pictures`): a material's colour is
 //! the texel at the place on the side hit where it has a picture there, for the bounce ray's
 //! hit too (its place: where the bounce ray meets the face given it, `ray_query::place`).
+//! Without the feature `bounces`: the ambient and direct terms alone, no bounce ray cast.
 
 use crate::edges::{
     camera::Camera,
     field::self,
-    the_world::lighting::sky::{sun, Lights},
+    the_world::lighting::sky::{self, sun, Lights},
     the_world::materials,
     ray_query::{self, Hit, Orientation, RayQuery, Set},
     the_world::lighting::lights::{self, Light},
 };
-use mr_core::{Members, Component, Domain, DynNode, FnDecl, Io, Ray, Read, Write};
+use mr_core::{Members, Component, DynNode, Io, Ray};
+use crate::featured::BOUNCES;
 use crate::image::Rgb;
-use crate::nodes::sunlit_shading::{self, Inputs};
+use crate::nodes::sunlit_shading::{self, Bounced, Inputs};
 use crate::random::hash;
 use crate::spot::Spot;
 
@@ -67,18 +69,21 @@ fn lit<I: Set, Q: RayQuery<I> + ?Sized>(c: [f32; 3], at: [f32; 3], n: [f32; 3], 
 }
 
 /// The colour of hit `h`, met along `ray` at pixel `px`, its bounce drawn for `seed` and
-/// `frame`, of a query of hits holding `I` (none of its parts read).
+/// `frame` where `bounced`, of a query of hits holding `I` (none of its parts read).
 #[allow(clippy::too_many_arguments)]
-fn shade<S: Members, I: Set, Q: RayQuery<I> + ?Sized>(h: &Hit<S>, ray: &Ray, px: [u32; 2], seed: u32, frame: u32, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, seen: materials::Seen) -> Rgb {
+fn shade<S: Members, I: Set, Q: RayQuery<I> + ?Sized>(h: &Hit<S>, ray: &Ray, px: [u32; 2], bounced: bool, seed: u32, frame: u32, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, seen: materials::Seen) -> Rgb {
     if h.material == 0 {
         return Rgb(l.sky);
     }
     let n = h.part::<Orientation>();
     let c = seen.surface(h, list);
     let (own, origin) = lit(c, sun::at(ray, h.t), n, l, ls, query);
+    if !bounced {
+        return own;
+    }
     let e = drawn(seed, px, frame);
     let dir = if n[0] * e[0] + n[1] * e[1] + n[2] * e[2] < 0.0 { e.map(|x| -x) } else { e };
-    let bounced = match query.cast(&Ray { origin, dir }, BOUNCE) {
+    let brought = match query.cast(&Ray { origin, dir }, BOUNCE) {
         None => l.sky,
         Some(b) => {
             let p = [0, 1, 2].map(|k| origin[k] + dir[k] * b.t);
@@ -89,7 +94,7 @@ fn shade<S: Members, I: Set, Q: RayQuery<I> + ?Sized>(h: &Hit<S>, ray: &Ray, px:
             *lit(seen.surface(at, list), p, m, l, ls, query).0
         }
     };
-    Rgb([0, 1, 2].map(|k| own[k] + c[k] * bounced[k]))
+    Rgb([0, 1, 2].map(|k| own[k] + c[k] * brought[k]))
 }
 
 /// The node: the parts its hits hold, its seed and the frame's number (how many frames
@@ -121,48 +126,36 @@ pub fn colour<O: Members, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F
     ls: &lights::Value,
     cam: &C,
     query: &Q,
-    _: F,
+    f: F,
     seen: materials::Seen,
 ) -> Rgb {
-    Rgb(shade(h, &cam.ray(px, extent), px, node.seed, node.frame, list, l, ls, query, seen).0)
+    Rgb(shade(h, &cam.ray(px, extent), px, f.holds::<Bounced>(), node.seed, node.frame, list, l, ls, query, seen).0)
 }
 materials::seen_holdings!([ray_query::holdings] colour<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
     h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, query: &Q) -> Rgb;
-    []);
+    []; [bounces: Bounced]);
 
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
         if f == 0 {
             advance(self);
         } else {
-            let (seed, frame) = (self.seed, self.frame);
-            sunlit_shading::run(io, self.features, |px, h, ray, i: &Inputs| shade(h, ray, px, seed, frame, i.list, &i.sky, i.lights, i.query, i.seen));
+            let (seed, frame, bounced) = (self.seed, self.frame, self.features.holds::<Bounced>());
+            sunlit_shading::run(io, self.features, |px, h, ray, i: &Inputs| shade(h, ray, px, bounced, seed, frame, i.list, &i.sky, i.lights, i.query, i.seen));
         }
     }
 }
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
-        inputs: sunlit_shading::ports(sunlit_shading::hits(), crate::edges::the_world::port("sky").reads("lighting.sky")),
+        inputs: sunlit_shading::ports(sunlit_shading::hits(), sunlit_shading::effect(sky::lit::port("sky"), BOUNCES)),
         outputs: vec![field::port::<Rgb>("colour")],
-        knobs: crate::edges::the_world::lighting::sky::knobs::BOUNCES.to_vec(),
-        functions: vec![
-            FnDecl {
-                reads: vec![Read::State],
-                writes: vec![Write::State],
-                apis: vec!["scalar"],
-                ..FnDecl::new("advance", Domain::Once)
-            },
-            {
-                let mut colour = sunlit_shading::function(vec!["scalar"]);
-                colour.reads.insert(0, Read::State);
-                colour
-            },
-        ],
-        code: vec![("scalar", materials::seen_code!([ray_query::holdings_code] ("colour", ["advance"], "hits", "query"); []))],
-        meta: &[("is", "technique"), ("light", "bounced")],
+        knobs: sky::knobs::BOUNCES.to_vec(),
+        functions: sunlit_shading::drawing(vec!["scalar"]),
+        code: vec![("scalar", materials::seen_code!([ray_query::holdings_code] ("colour", ["advance"], "hits", "query"); []; [bounces]))],
+        meta: &[("is", "technique"), ("light", "shadowed")],
         ..Component::new(
-            "The material's colour times the side's light, plus times the sun's strength and n . toward where a ray from the hit point to the sun meets nothing, plus times the shaded colour of what a bounce ray drawn per pixel and frame meets; sky on a miss.",
+            "The material's colour times the side's light, plus times the sun's strength and n . toward where a ray from the hit point to the sun meets nothing, plus (with bounces) times the shaded colour of what a bounce ray drawn per pixel and frame meets; sky on a miss.",
             mr_core::node_maker(|k| {
                 let node = Node { seed: k.get("seed") as u32, frame: 0, features: mr_core::made_with::<holds::Features>(k) };
                 Box::new(node)

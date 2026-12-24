@@ -3,7 +3,8 @@
 //! 3 of colour (0.5, 1, 0.5), 4 of colour (1, 0.5, 0.25); material 2 letting through
 //! (0.5, 0.25, 0.75) on every side, material 3 (0.25, 0.5, 0.5) (textures of one texel named
 //! `transmission`), materials 1 and 4 nothing; a query behind meeting the planes a case lists.
-//! Factors are powers of two and their sums, so every step is exact.
+//! Factors are powers of two and their sums, so every step is exact. A bounce ray (reaching
+//! t = 8) meets nothing, so with bounces every surface gains its colour times the sky.
 use std::sync::Arc;
 
 use crate::edges::{
@@ -24,7 +25,10 @@ use mr_core::Ray;
 struct Planes(Vec<Hit<Full>>);
 
 impl RayQuery<Full> for Planes {
-    fn cast(&self, ray: &Ray, _: f32) -> Option<Hit<Full>> {
+    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<Full>> {
+        if tmax <= 8.0 {
+            return None;
+        }
         let z = ray.origin[2];
         let h = self.0.iter().find(|h| h.t > z)?;
         Some(Hit { t: h.t - z, ..*h }.with::<Exit>(|| h.part::<Exit>() - z))
@@ -54,16 +58,21 @@ fn case(name: &'static str, hits: Vec<Hit<Full>>, planes: Vec<Hit<Full>>, colour
     Known { name, frames: vec![Frame { inputs, expect: vec![Some(Expect::stored(want))] }] }
 }
 
-pub fn answers() -> Vec<Known> {
+/// The answers of a node made with bounces, or without.
+pub fn answers(bounces: bool) -> Vec<Known> {
     let pane = ray_query::axis_hit(1.0, [0, 0, 1], [0, 0, -1], 2).with::<Exit>(|| 2.0);
     let solid = ray_query::axis_hit(1.0, [1, 0, 1], [0, 0, -1], 1);
     // Pixel 0: the pane, white times 0.375 times the share it keeps, plus the sky behind times
     // the share it lets through. Pixel 1: the solid block, white times 0.375. Pixel 2: the sky.
+    // With bounces both are shaded 0.375 plus the sky, (0.5, 0.625, 0.875).
     let first = case(
         "a pane before the sky, a solid face, the sky",
         vec![pane, solid, Hit::MISS],
         vec![],
-        vec![Rgb([0.25, 0.34375, 0.46875]), Rgb([0.375; 3]), Rgb([0.125, 0.25, 0.5])],
+        match bounces {
+            false => vec![Rgb([0.25, 0.34375, 0.46875]), Rgb([0.375; 3]), Rgb([0.125, 0.25, 0.5])],
+            true => vec![Rgb([0.3125, 0.53125, 0.59375]), Rgb([0.5, 0.625, 0.875]), Rgb([0.125, 0.25, 0.5])],
+        },
     );
     // Pane 2 (z 1 to 2), pane 3 (z 3 to 4), solid 4 (z 5). Shaded: 0.375 times each colour,
     // so pane 2 (0.375, 0.375, 0.375), pane 3 (0.1875, 0.375, 0.1875), the solid
@@ -71,14 +80,16 @@ pub fn answers() -> Vec<Known> {
     // behind times the share let through: pane 3 (0.1875 * 0.75 + 0.375 * 0.25,
     // 0.375 * 0.5 + 0.1875 * 0.5, 0.1875 * 0.5 + 0.09375 * 0.5) = (0.234375, 0.28125, 0.140625);
     // pane 2 (0.375 * 0.5 + 0.234375 * 0.5, 0.375 * 0.75 + 0.28125 * 0.25,
-    // 0.375 * 0.25 + 0.140625 * 0.75) = (0.3046875, 0.3515625, 0.19921875).
+    // 0.375 * 0.25 + 0.140625 * 0.75) = (0.3046875, 0.3515625, 0.19921875). With bounces, shaded:
+    // pane 2 (0.5, 0.625, 0.875), pane 3 (0.25, 0.625, 0.4375), the solid (0.5, 0.3125, 0.21875);
+    // so pane 3 (0.3125, 0.46875, 0.328125), pane 2 (0.40625, 0.5859375, 0.46484375).
     let back = ray_query::axis_hit(3.0, [0, 0, 3], [0, 0, -1], 3).with::<Exit>(|| 4.0);
     let wall = ray_query::axis_hit(5.0, [0, 0, 5], [0, 0, -1], 4).with::<Exit>(|| 6.0);
     let second = case(
         "two panes of different shares before a coloured solid face",
         vec![pane],
         vec![pane, back, wall],
-        vec![Rgb([0.3046875, 0.3515625, 0.19921875])],
+        vec![Rgb(if bounces { [0.40625, 0.5859375, 0.46484375] } else { [0.3046875, 0.3515625, 0.19921875] })],
     );
     vec![first, second]
 }

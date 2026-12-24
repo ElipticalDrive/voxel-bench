@@ -130,3 +130,24 @@ fn an_area_light_is_seen_across_its_square() {
     let mean = sum / f64::from(m);
     assert!((mean - truth).abs() <= limit, "the square's places: mean {mean}, true {truth}, limit {limit}");
 }
+
+/// Made without some of its features, the node gives the answers of the rest: a statement of
+/// the features left out per feature, each set's answers its own (those with every feature
+/// are the ones it is trusted by).
+#[test]
+fn each_feature_left_out_gives_its_answers() {
+    let bouncing = || known::answers(true).into_iter().chain(known_bounce::answers());
+    let sets: Vec<(Vec<&'static str>, Vec<mr_core::known::Known>)> = vec![
+        (vec!["extent"], bouncing().chain(known_through::answers(true)).collect()),
+        (vec!["transparency"], bouncing().collect()),
+        (vec!["bounces"], known::answers(false).into_iter().chain(known_through::answers(false)).collect()),
+    ];
+    for (without, answers) in sets {
+        let c = component();
+        let (new, off) = (c.new.clone(), without.clone());
+        let c = Component { new: mr_core::node_maker(move |k| new(&mr_core::Knobs { without: off.clone(), ..k.clone() })), ..c };
+        for k in answers {
+            mr_core::known::run(&c, &k).unwrap_or_else(|e| panic!("without {without:?}: {e}"));
+        }
+    }
+}

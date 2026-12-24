@@ -197,6 +197,29 @@ impl ElementPart for Transparent {
     const NONE: () = ();
 }
 
+/// [`crate::featured::BOUNCES`] as a member of the set of features a node is made with.
+pub struct Bounced;
+
+impl ElementPart for Bounced {
+    const PART: TypePart = crate::featured::part(crate::featured::BOUNCES);
+    type Value = ();
+    const NONE: () = ();
+}
+
+/// `sky` (the port of the sky's light) of a component doing `feature`, an effect with no input
+/// of its own: declared by the read of the sky's light it works on.
+pub(crate) fn effect(sky: Port, feature: mr_core::Feature) -> Port {
+    sky.reads_with("lighting.sky", feature)
+}
+
+/// The functions of a component drawing anew each frame: `advance`, once a frame, writing its
+/// state, and [`function`] (in `apis`) reading it.
+pub(crate) fn drawing(apis: Vec<&'static str>) -> Vec<FnDecl> {
+    let mut colour = function(apis.clone());
+    colour.reads.insert(0, Read::State);
+    vec![FnDecl { reads: vec![Read::State], writes: vec![Write::State], apis, ..FnDecl::new("advance", Domain::Once) }, colour]
+}
+
 /// The hits a transparent component reads: as [`hits`], and with transparency where the ray
 /// leaves what it hit.
 fn hits_through() -> Port {
