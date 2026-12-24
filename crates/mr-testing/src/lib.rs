@@ -21,6 +21,14 @@ pub fn shipped() -> Vec<(String, Graph)> {
     mr_parts::programs().iter().map(|p| (p.name.to_string(), graph(p.name))).collect()
 }
 
+/// [`shipped`], and after them the runs `set` says ([`graph`]: `NAME SETTING...`), each by
+/// those words.
+pub fn shipped_and(set: &[&str]) -> Vec<(String, Graph)> {
+    let mut all = shipped();
+    all.extend(set.iter().map(|s| (s.to_string(), graph(s))));
+    all
+}
+
 /// Whether `g`, made with the features its views request ([`mr_core::members::Through`]), has
 /// a node reading the part `part` (its last word, at any depth: `pictures` of
 /// `materials.pictures`) or a port of the stored type of that name.

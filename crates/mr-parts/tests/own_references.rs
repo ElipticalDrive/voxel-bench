@@ -6,7 +6,7 @@
 //! the rounding bound its components state for their devices (`mr_testing::rounding_bound`; none stated: exact), with the check on.
 //! One world, not every one: each world's own tests check what it feeds (its `tests.rs`;
 //! world_pictures.rs: a picture for each material in use), so a new world adds no run here.
-use mr_testing::{as_reference_at, graph, reference_of, rounding_bound, shipped, with_the_camera_of};
+use mr_testing::{as_reference_at, graph, reference_of, rounding_bound, shipped_and, with_the_camera_of};
 
 const SIZE: [u32; 2] = [64, 40];
 const FRAMES: usize = 3;
@@ -18,7 +18,9 @@ fn graphs_reading_pictures_give_their_references_image() {
     let lib = mr_parts::library();
     let reads = |g: &mr_core::Graph| mr_testing::reads_part(&lib, g, PICTURES);
     let reference = |c: &str| lib.component(c).and_then(|c| mr_core::meta::meaning(&lib, &c)) == Some(mr_core::Meaning::Reference);
-    let pipelines: Vec<_> = shipped().into_iter().filter(|(_, g)| reads(g) && !g.nodes.iter().all(|n| reference(&n.component))).collect();
+    // Beside the shipped programs (on the CPU), the textured spine shading on the GPU.
+    let shipped = shipped_and(&["textured walk.place=gpu prim.place=gpu shade.place=gpu"]);
+    let pipelines: Vec<_> = shipped.into_iter().filter(|(_, g)| reads(g) && !g.nodes.iter().all(|n| reference(&n.component))).collect();
     let on_gpu = |g: &mr_core::Graph| !g.topology.units.is_empty();
     assert!(pipelines.iter().any(|p| on_gpu(&p.1)) && pipelines.iter().any(|p| !on_gpu(&p.1)), "{:?}", pipelines.iter().map(|p| &p.0).collect::<Vec<_>>());
     let world = mr_testing::pictured_by_side();

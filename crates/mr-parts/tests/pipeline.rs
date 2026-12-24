@@ -115,8 +115,7 @@ fn every_graph_is_within_its_bound_of_its_derived_reference() {
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
     let recorded = recorded_bounds();
-    let mut shipped = mr_testing::shipped();
-    shipped.extend(SET.iter().map(|s| (s.to_string(), graph(s))));
+    let shipped = mr_testing::shipped_and(SET);
     let (mut failed, mut checked_n) = (vec![], 0);
     for (name, _) in recorded.iter().filter(|(r, _)| !shipped.iter().any(|(n, _)| n == r)) {
         failed.push(format!("{name}: a bound recorded, but no such graph is shipped"));

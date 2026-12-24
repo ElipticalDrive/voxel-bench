@@ -200,7 +200,14 @@ fn each_output_says_its_own_features() {
 #[test]
 fn every_shipped_graph_supports_per_output_what_its_views_request() {
     let lib = mr_parts::library();
-    let graphs = mr_testing::shipped();
+    // Beside the shipped programs, the components a setting chooses in them.
+    let set = &[
+        "spine walk=brute_walk",
+        "spine-sunlit shade=soft_shadows view.extent=1",
+        "faces raster=hardware_face_raster raster.place=gpu shade.place=gpu",
+        "blocks bvh=hardware_box_query prim.place=gpu shade.place=gpu",
+    ];
+    let graphs = mr_testing::shipped_and(set);
     assert!(!graphs.is_empty());
     let refused: Vec<String> = graphs
         .iter()

@@ -3,7 +3,7 @@
 //! form calls none so, every caller built with its providers in place, whatever its domain,
 //! and both give the same images. And every native component offering or calling open
 //! functions states the element function a build needs.
-use mr_testing::shipped;
+use mr_testing::shipped_and;
 
 use mr_core::{Access, Builds, Domain, Graph, Options, Read};
 use mr_parts::image::Image;
@@ -32,7 +32,8 @@ fn counted(g: &Graph, options: Options) -> (Vec<(String, Image)>, u64) {
 fn native_callers_make_no_indirect_call_of_open_functions_compiled_in() {
     let _keep = mr_core::Keep::new();
     let mut seen = 0;
-    for (name, g) in shipped() {
+    // Beside the shipped programs, the native callers of open functions a setting chooses.
+    for (name, g) in shipped_and(&["spine walk=brute_walk", "spine-sunlit shade=soft_shadows view.extent=1"]) {
         let (dynamic, through) = counted(&g, Options { fuse: false, ..Options::default() });
         if through == 0 {
             // No open function called natively (on a device, or none at all).

@@ -18,17 +18,17 @@ use std::any::TypeId;
 use mr_core::compile::{Output, StoredOutput};
 use mr_core::graph::{EdgeSpec, NodeSpec};
 use mr_core::{Component, Graph, Library, Meaning, Options};
-use mr_testing::{compiled, link, node_of, pictured_by_side, reference_of, shipped, show};
+use mr_testing::{compiled, link, node_of, pictured_by_side, reference_of, shipped_and, show};
 
 const SIZE: [u32; 2] = [64, 40];
 const FRAMES: usize = 2;
 const PICTURES: &str = "pictures";
 const DEPTH: usize = 3;
 
-/// The shipped graph reading pictures whose node reading the place runs on the GPU, and that
-/// node's input of hits (node, port).
+/// The shipped graph reading pictures whose node reading the place runs on the GPU (the textured
+/// spine, its shading placed there), and that node's input of hits (node, port).
 fn base(lib: &Library) -> (String, Graph, (String, String)) {
-    let shipped = shipped();
+    let shipped = shipped_and(&["textured walk.place=gpu prim.place=gpu shade.place=gpu"]);
     let reads = |g: &Graph| mr_testing::reads_part(lib, g, PICTURES);
     let found = shipped.iter().filter(|(_, g)| reads(g)).find_map(|(name, g)| {
         let reader = g.nodes.iter().filter(|n| n.unit.is_some()).find_map(|n| {
