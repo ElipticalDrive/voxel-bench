@@ -26,7 +26,6 @@ use mr_editor::{
     editor::Asking,
     layout,
     prefs::{self, Kept, Scales, Was},
-    said::Said,
     scene::{self, Form, Node, Scene, Shown},
     script::{self, Script, Step},
     session::{Drive, Leaving, Session, State},
@@ -220,18 +219,6 @@ fn a_graph_file_is_refused_as_retired() {
     assert_eq!(Content::read(&path).unwrap_err(), mr_editor::doc::OLD_GRAPH);
 }
 
-/// Ticks `s` until `done`.
-fn until(s: &mut Session, drive: &Drive, what: &str, done: impl Fn(&Session) -> bool) -> Vec<Said> {
-    let t = Instant::now();
-    let mut said = vec![];
-    while !done(s) {
-        assert!(t.elapsed() < Duration::from_secs(120), "{what}: {}: {said:?}", s.state());
-        s.tick(drive, &mut said);
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    said
-}
-
 /// A frame asked for after now was given.
 fn another(s: &mut Session, drive: &Drive) {
     s.tick(drive, &mut vec![]);
@@ -404,17 +391,16 @@ fn setting_the_camera_restarts_the_chains_histories() {
         another(&mut s, &drive);
     }
     assert_ne!(value(&s).unwrap(), first, "{effect}: no history used");
-    // Paused, the jump alone asks the one frame.
+    // Paused, the frame under way lands and no other is asked; then the jump alone asks the one
+    // frame, and it is the first again.
     let drive = Drive { paused: true, ..drive };
-    s.tick(&drive, &mut vec![]);
-    let idle = s.counts().1;
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    s.tick(&drive, &mut vec![]);
+    until(&mut s, &drive, "the paused session at rest", |s| !s.busy());
     let n = s.counts().1;
-    assert!(n <= idle + 1, "paused, frames still come");
     s.jump();
     until(&mut s, &drive, "the frame after the jump", |s| s.counts().1 > n);
     assert_eq!(value(&s).unwrap(), first, "{effect}: the history stayed after a jump");
+    until(&mut s, &drive, "the paused session at rest again", |s| !s.busy());
+    assert_eq!(s.counts().1, n + 1, "paused, frames still come");
 }
 
 #[test]

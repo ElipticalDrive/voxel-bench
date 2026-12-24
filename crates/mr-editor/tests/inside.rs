@@ -3,7 +3,7 @@
 //! view's commands, a tile each, the frames unchanged; looks, maxima and a tile's menu.
 mod common;
 
-use common::world_lines;
+use common::{until_shown, world_lines};
 use mr_editor::session::Launch;
 use std::{
     fs,
@@ -174,10 +174,6 @@ fn make(e: &mut Editor, line: &str) -> Vec<String> {
     e.settle()
 }
 
-fn until(e: &mut Editor, what: &str, done: impl Fn(&Editor) -> bool) {
-    common::until_shown(e, SIZE, what, done)
-}
-
 /// A directory of this process's own under the tests' scratch directory: test runs side by side
 /// (two `check.py` in one tree) share `CARGO_TARGET_TMPDIR`, and a file of a fixed name there
 /// is removed or written over by the other run between a save and its reading.
@@ -208,9 +204,9 @@ fn every_edge_of_the_spine_is_seen() {
     }
     make(&mut e, "hold on");
     make(&mut e, "reference reference");
-    until(&mut e, "a frame", |e| e.compiled() && named(e, "image").is_some_and(|o| o.extent == Some(SIZE)));
+    until_shown(&mut e, SIZE, "a frame", |e| e.compiled() && named(e, "image").is_some_and(|o| o.extent == Some(SIZE)));
     let n = e.shown().unwrap().session.counts().1;
-    until(&mut e, "more", |e| e.shown().unwrap().session.counts().1 > n + 1);
+    until_shown(&mut e, SIZE, "more", |e| e.shown().unwrap().session.counts().1 > n + 1);
     let image = named(&e, "image").unwrap().words.clone();
     let g = e.shown().unwrap().doc.graph().clone();
     let (mut seen, mut open) = (0, 0);
@@ -226,9 +222,9 @@ fn every_edge_of_the_spine_is_seen() {
         assert!(said.is_empty(), "{said:?}");
         let name = name.unwrap();
         assert!(name.contains(&edge.to.node) && name.contains(&edge.from.node), "{name}");
-        until(&mut e, &line, |e| e.compiled() && !observed(e, &name).is_empty());
+        until_shown(&mut e, SIZE, &line, |e| e.compiled() && !observed(e, &name).is_empty());
         let n = e.shown().unwrap().session.counts().1;
-        until(&mut e, &line, |e| e.shown().unwrap().session.counts().1 > n + 1);
+        until_shown(&mut e, SIZE, &line, |e| e.shown().unwrap().session.counts().1 > n + 1);
         assert_eq!(named(&e, "image").unwrap().words, image, "{line}: the frame is another");
         assert_eq!(e.shown().unwrap().around.goes(&name), mr_parts::sink::Sink::Window);
         seen += 1;
@@ -246,15 +242,15 @@ fn every_edge_of_the_spine_is_seen() {
     assert!(make(&mut e, "show-port prim.hits").is_empty());
     assert!(e.shown().unwrap().doc.graph().edges.iter().any(|x| x.observe.as_deref() == Some("prim_hits_shade")));
     // What is observed takes no part in the check.
-    until(&mut e, "compiled", |e| e.compiled() && named(e, "prim_hits_shade").is_some());
+    until_shown(&mut e, SIZE, "compiled", |e| e.compiled() && named(e, "prim_hits_shade").is_some());
     std::env::set_current_dir(ROOT).unwrap();
     make(&mut e, "check now");
-    until(&mut e, "checked", |e| matches!(e.shown().unwrap().session.checked(), Some(Checked::Done { .. } | Checked::Not(_))));
+    until_shown(&mut e, SIZE, "checked", |e| matches!(e.shown().unwrap().session.checked(), Some(Checked::Done { .. } | Checked::Not(_))));
     assert!(matches!(e.shown().unwrap().session.checked(), Some(Checked::Done { .. })), "{:?}", e.shown().unwrap().session.checked());
     // An open edge observed by name: the program says what there is of it.
     let edge = g.edges.iter().find(|x| gesture::handed_out(&e.library, &g, &x.from).is_err()).unwrap();
     assert!(make(&mut e, &format!("observe {} {} calls", edge.from, edge.to)).is_empty());
-    until(&mut e, "the handle", |e| e.shown().unwrap().session.status().is_some_and(|s| s.handles.iter().any(|h| h.0 == "calls")));
+    until_shown(&mut e, SIZE, "the handle", |e| e.shown().unwrap().session.status().is_some_and(|s| s.handles.iter().any(|h| h.0 == "calls")));
     // What an edge of the graph is not.
     assert!(make(&mut e, "show-edge prim.hits prim.hits")[0].contains("no edge"));
 }
@@ -274,7 +270,7 @@ fn the_pictures_edge_of_the_textured_graph_is_its_sheet() {
     let name = e.shown().unwrap().doc.graph().edges.iter().find_map(|x| x.observe.clone()).expect("observed");
     // The world's edge is observed as each member held: the pictures among them.
     let pictures = |e: &Editor| observed(e, &name).into_iter().find(|o| o.name.ends_with("pictures")).cloned();
-    until(&mut e, "the pictures", |e| e.compiled() && pictures(e).is_some_and(|o| !o.words.is_empty()));
+    until_shown(&mut e, SIZE, "the pictures", |e| e.compiled() && pictures(e).is_some_and(|o| !o.words.is_empty()));
     let v = pictures(&e).unwrap();
     let s = e.library.value(&v).unwrap();
     let look = values::usual(&v, &s, e.library.shows(&v.ty));

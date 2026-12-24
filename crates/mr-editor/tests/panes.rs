@@ -2,7 +2,7 @@
 //! graphs and of the whole library, and their groups, filters and names by commands.
 mod common;
 
-use common::{make, world_lines};
+use common::{make, until_shown, world_lines};
 use std::{
     collections::BTreeSet,
     fs,
@@ -25,6 +25,7 @@ use mr_editor::session::Launch;
 use mr_parts::flown::Pose;
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+const SIZE: [u32; 2] = [64, 40];
 
 fn refused(e: &mut Editor, line: &str) -> String {
     e.push(Command::parse(line).unwrap());
@@ -46,10 +47,6 @@ fn editor(name: &str, more: &[&str]) -> Editor {
     e
 }
 
-fn until(e: &mut Editor, what: &str, done: impl Fn(&Editor) -> bool) {
-    common::until_shown(e, [64, 40], what, done)
-}
-
 fn group(e: &Editor, key: &str) -> Option<Group> {
     report::groups(open(e), &e.library, e.disk.now()).into_iter().find(|g| g.key == key)
 }
@@ -67,7 +64,7 @@ fn said(e: &Editor, kind: Kind) -> Vec<String> {
 fn the_status_lists_what_the_program_reports() {
     for name in ["spine", "spine-async"] {
         let mut e = editor(name, &[]);
-        until(&mut e, "frames", |e| open(e).session.status().is_some() && open(e).session.over(Duration::from_secs(1)).is_some());
+        until_shown(&mut e, SIZE, "frames", |e| open(e).session.status().is_some() && open(e).session.over(Duration::from_secs(1)).is_some());
         let (g, status) = (open(&e).doc.graph().clone(), open(&e).session.status().unwrap().clone());
         let placed = rows(&e, "placement");
         for n in &g.nodes {
@@ -90,7 +87,7 @@ fn the_status_lists_what_the_program_reports() {
         // Judged once a rate is wanted.
         assert!(rows(&e, "judged").is_empty());
         make(&mut e, &["want 5"]);
-        until(&mut e, "a judgement", |e| !rows(e, "judged").is_empty());
+        until_shown(&mut e, SIZE, "a judgement", |e| !rows(e, "judged").is_empty());
         assert!(rows(&e, "judged")[0][0].text.contains("64x40"));
     }
 }
@@ -98,7 +95,7 @@ fn the_status_lists_what_the_program_reports() {
 #[test]
 fn builds_and_swap_checks_appear_as_they_finish() {
     let mut e = editor("spine", &["option swap_checks 2"]);
-    until(&mut e, "a build and its swap check", |e| {
+    until_shown(&mut e, SIZE, "a build and its swap check", |e| {
         open(e).session.status().is_some_and(|s| s.building.is_empty() && !s.builds.is_empty() && !s.swap_checks.is_empty()) && !said(e, Kind::Swap).is_empty()
     });
     let status = open(&e).session.status().unwrap().clone();
@@ -115,17 +112,17 @@ fn builds_and_swap_checks_appear_as_they_finish() {
 #[test]
 fn a_failure_appears_and_clears_on_restart() {
     let mut e = editor("columns", &[]);
-    until(&mut e, "a frame", |e| !open(e).session.outputs().is_empty());
+    until_shown(&mut e, SIZE, "a frame", |e| !open(e).session.outputs().is_empty());
     assert!(group(&e, "reasons").is_none());
     let level = Pose { pitch: 0.0, ..e.pose.unwrap() };
     e.pose = Some(Pose { pitch: -0.5, ..level });
-    until(&mut e, "the failure", |e| matches!(open(e).session.state(), State::Failed(_)));
+    until_shown(&mut e, SIZE, "the failure", |e| matches!(open(e).session.state(), State::Failed(_)));
     let why = rows(&e, "reasons");
     assert!(why.len() == 1 && why[0][0].item.is_some() && why[0][1].text.starts_with("refused"), "{why:?}");
     assert_eq!(said(&e, Kind::Failure).len(), 1);
     e.pose = Some(level);
     make(&mut e, &["restart"]);
-    until(&mut e, "the restart", |e| e.compiled() && matches!(open(e).session.state(), State::Runs { .. } | State::Building));
+    until_shown(&mut e, SIZE, "the restart", |e| e.compiled() && matches!(open(e).session.state(), State::Runs { .. } | State::Building));
     assert!(group(&e, "reasons").is_none());
     assert_eq!(said(&e, Kind::Restart).len(), 1);
 }
@@ -170,7 +167,7 @@ fn the_library_lists_everything_once() {
 #[test]
 fn the_log_is_filtered_and_copied() {
     let mut e = editor("spine", &[]);
-    until(&mut e, "a frame", |e| !open(e).session.outputs().is_empty());
+    until_shown(&mut e, SIZE, "a frame", |e| !open(e).session.outputs().is_empty());
     let node = open(&e).doc.graph().nodes[0].id.clone();
     assert!(!refused(&mut e, "undo").is_empty());
     let lines = |e: &Editor, k: Kind| e.lines().filter(|l| l.kind == k).count();
@@ -187,7 +184,7 @@ fn the_log_is_filtered_and_copied() {
     // A knob refused is said with its node.
     let k = format!("knob {node} nothing 1");
     make(&mut e, &[&k]);
-    until(&mut e, "the refusal", |e| !said(e, Kind::Refused).is_empty() || !said(e, Kind::Reason).is_empty());
+    until_shown(&mut e, SIZE, "the refusal", |e| !said(e, Kind::Refused).is_empty() || !said(e, Kind::Reason).is_empty());
     assert!(e.log.iter().any(|l| matches!(l.kind, Kind::Refused | Kind::Reason) && l.place.starts_with(&node)));
     // An item of a graph named is selected, its graph shown.
     let name = open(&e).doc.name();
@@ -259,7 +256,7 @@ fn a_name_clicked_in_the_status_is_selected() {
 fn the_canvas_marks_what_the_last_frame_ran() {
     let mut e = editor("spine", &[]);
     let listed = |e: &Editor| open(e).session.status().map(|s| (scene::ran(open(e).doc.graph(), s), s.ran.clone()));
-    until(&mut e, "a frame ran", |e| listed(e).is_some_and(|(_, ran)| !ran.is_empty()));
+    until_shown(&mut e, SIZE, "a frame ran", |e| listed(e).is_some_and(|(_, ran)| !ran.is_empty()));
     let (nodes, ran) = listed(&e).unwrap();
     let ids: BTreeSet<_> = open(&e).doc.graph().nodes.iter().map(|n| n.id.clone()).collect();
     assert_eq!(nodes.iter().map(|n| n.0.clone()).collect::<BTreeSet<_>>(), ids, "every node is placed");
@@ -267,7 +264,7 @@ fn the_canvas_marks_what_the_last_frame_ran() {
         let theirs = ran.iter().filter(|r| r.rsplit_once('.').unwrap().0 == id).count();
         assert!(*most <= theirs && (*most > 0) == (theirs > 0), "{id}: {most} of {ran:?}");
     }
-    until(&mut e, "a node unchanged", |e| listed(e).is_some_and(|(nodes, _)| nodes.iter().any(|n| n.1 == 0)));
+    until_shown(&mut e, SIZE, "a node unchanged", |e| listed(e).is_some_and(|(nodes, _)| nodes.iter().any(|n| n.1 == 0)));
 }
 
 /// The heat map of the canvas from the times the run measured: per node (input, output), its
@@ -314,10 +311,10 @@ fn the_heat_map_shows_each_nodes_share_of_the_frames_measured_time() {
 fn the_heat_map_asks_the_run_for_times_only_while_on() {
     let mut e = editor("spine", &[]);
     let times = |e: &Editor| open(e).session.status().map(|s| s.times.clone());
-    until(&mut e, "a frame ran", |e| open(e).session.status().is_some_and(|s| !s.ran.is_empty()));
+    until_shown(&mut e, SIZE, "a frame ran", |e| open(e).session.status().is_some_and(|s| !s.ran.is_empty()));
     assert!(!open(&e).around.options.time_functions && times(&e).unwrap().is_empty(), "off by default");
     e.push(boundary::timed(true));
-    until(&mut e, "times measured", |e| times(e).is_some_and(|t| !t.is_empty()));
+    until_shown(&mut e, SIZE, "times measured", |e| times(e).is_some_and(|t| !t.is_empty()));
     let status = open(&e).session.status().unwrap().clone();
     let mut heat = scene::Heat::default();
     heat.feed(Some(&status));
@@ -329,7 +326,7 @@ fn the_heat_map_asks_the_run_for_times_only_while_on() {
     let shares: f32 = costs.iter().map(|c| c.1.share).sum();
     assert!(measured.is_zero() || (shares - 1.0).abs() < 1e-4, "{costs:?}");
     e.push(boundary::timed(false));
-    until(&mut e, "times no longer measured", |e| times(e).is_some_and(|t| t.is_empty()));
+    until_shown(&mut e, SIZE, "times no longer measured", |e| times(e).is_some_and(|t| t.is_empty()));
 }
 
 /// The Cost pane: shown, the shown graph's frames are measured and the last one comes as rows,
@@ -339,10 +336,10 @@ fn the_heat_map_asks_the_run_for_times_only_while_on() {
 fn the_cost_pane_accounts_for_the_whole_frame_while_shown() {
     let mut e = editor("spine", &[]);
     let times = |e: &Editor| open(e).session.status().map(|s| s.times.clone());
-    until(&mut e, "a frame ran", |e| open(e).session.status().is_some_and(|s| !s.ran.is_empty()));
+    until_shown(&mut e, SIZE, "a frame ran", |e| open(e).session.status().is_some_and(|s| !s.ran.is_empty()));
     assert!(open(&e).session.cost().is_none() && times(&e).unwrap().is_empty(), "off by default");
     make(&mut e, &["show cost"]);
-    until(&mut e, "a frame measured", |e| open(e).session.cost().is_some_and(|c| !c.status.ran.is_empty()));
+    until_shown(&mut e, SIZE, "a frame measured", |e| open(e).session.cost().is_some_and(|c| !c.status.ran.is_empty()));
     let c = open(&e).session.cost().unwrap().clone();
     let rows = cost::rows(&c);
     for f in &c.status.ran {
@@ -361,7 +358,7 @@ fn the_cost_pane_accounts_for_the_whole_frame_while_shown() {
     // A frame measured that ran no function holds no times either: the measuring is off once
     // the option is, and the cost goes with it.
     let off = |e: &Editor| !open(e).around.options.time_functions && open(e).session.cost().is_none();
-    until(&mut e, "no longer measured", |e| off(e) && times(e).is_some_and(|t| t.is_empty()));
+    until_shown(&mut e, SIZE, "no longer measured", |e| off(e) && times(e).is_some_and(|t| t.is_empty()));
 }
 
 /// The Explain pane: nothing selected, the legend (every mark of the one table); a node

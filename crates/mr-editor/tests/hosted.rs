@@ -21,13 +21,13 @@ use mr_editor::{
     command::{Command, Which},
     doc::{Document, Edit, EdgeId, Item, Typing},
     editor::{Open, Running},
-    said::Said,
     session::{Drive, Launch, Leaving, Session, State},
 };
 
 #[path = "../../mr-parts/tests/sources/own.rs"]
 mod own;
 mod common;
+use common::until;
 
 const SIZE: [u32; 2] = [48, 30];
 
@@ -41,18 +41,6 @@ fn scratch(name: &str) -> PathBuf {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mr-parts/tests/sources/own.rs");
     fs::copy(source, &file).unwrap();
     file
-}
-
-/// Ticks `s` until `done`; what it said meanwhile.
-fn until(s: &mut Session, drive: &Drive, what: &str, done: impl Fn(&Session) -> bool) -> Vec<Said> {
-    let t = Instant::now();
-    let mut said = vec![];
-    while !done(s) {
-        assert!(t.elapsed() < Duration::from_secs(400), "{what}: {}: {said:?}", s.state());
-        s.tick(drive, &mut said);
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    said
 }
 
 /// The words of output `name` of what `s` shows.

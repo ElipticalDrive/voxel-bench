@@ -9,9 +9,9 @@ use mr_editor::{
     command::{Asked, Camera, Command},
     doc::Item,
     script::{self, Script},
-    session::State,
+    said::Said,
+    session::{Drive, Launch, Session, State},
 };
-use mr_editor::session::Launch;
 use std::time::Duration;
 
 use mr_core::{Graph, Invalid};
@@ -582,6 +582,19 @@ pub fn painted_at(size: Vec2, app: &mut App, ctx: &egui::Context, time: f64, eve
     out.shapes.iter().for_each(|s| gather(&s.shape, &mut texts));
     out.drop_without_applying_deltas();
     texts
+}
+
+/// Ticks `s` until `done`; what it said meanwhile. A test waiting over 400 s fails saying what it
+/// waited for, the session's state and what was said.
+pub fn until(s: &mut Session, drive: &Drive, what: &str, done: impl Fn(&Session) -> bool) -> Vec<Said> {
+    let t = Instant::now();
+    let mut said = vec![];
+    while !done(s) {
+        assert!(t.elapsed() < Duration::from_secs(400), "{what}: {}: {said:?}", s.state());
+        s.tick(drive, &mut said);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    said
 }
 
 /// Goes on, the frames of every open graph shown in a tile of `size`, until `done`; a test
