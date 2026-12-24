@@ -23,7 +23,11 @@
 //!   `@group(0) @binding($boxes.K) var $self.NAME: acceleration_structure;` and asked with
 //!   WGSL's ray queries (box candidates met by the code, `rayQueryGenerateIntersection`). Built
 //!   before every run of a shader binding it; a device without hardware ray queries refuses
-//!   the shader.
+//!   the shader;
+//! - `$corners.K`: the same over triangles, their corners the node's `K`-th words (nine floats each:
+//!   a triangle's three; one primitive per triangle, its index the triangle's), met by the device
+//!   itself: a query proceeds without candidates and its committed intersection is the nearest
+//!   strictly within the ray's range (a device may leave out one at either end);
 //! - `$len.K`: the number of words in the node's `K`-th words (as `u32`), as the system knows
 //!   them: never read a count from a binding's size (`arrayLength`), since a buffer may be
 //!   larger than what it holds (an empty value is bound as one element);
@@ -121,6 +125,8 @@ mod gpu;
 #[cfg(test)]
 mod double_on_gpu;
 #[cfg(test)]
+mod structures;
+#[cfg(test)]
 mod fold_planted;
 #[cfg(test)]
 mod naga_patches;
@@ -129,7 +135,7 @@ pub mod extension;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use gpu::{Binding, Gpu, Groups, Held, Instances, Pipeline};
+use gpu::{Binding, Geometry, Gpu, Groups, Held, Instances, Pipeline};
 use mr_core::{
     Access, ApiDecl, ApiFacts, Backend, Bind, Buf, Built, Cache, Calls, Combine, Domain, Invalid, Join, Out,
     Plan, Port, Reach, Read, Tie, Use, Write, chosen,
@@ -276,13 +282,13 @@ impl Backend for Wgsl {
     }
 
     fn build(&self, plan: &Plan, n: usize, f: usize) -> Result<(Built, Vec<Bind>), Invalid> {
-        let Assembled { src, binds, boxes, scatters, pass, raster, lens } = shader(plan, n, f)?;
+        let Assembled { src, binds, structures, scatters, pass, raster, lens } = shader(plan, n, f)?;
         let bindings: Vec<Binding> = binds
             .iter()
             .enumerate()
             .map(|(i, b)| {
-                if boxes.contains(&i) {
-                    Binding::Boxes
+                if let Some(&(_, geometry)) = structures.iter().find(|s| s.0 == i) {
+                    Binding::Structure(geometry)
                 } else if matches!(b, Bind::Output(_) | Bind::State(..) | Bind::Emit(_) | Bind::Count(_))
                     || scatters.iter().filter_map(|s| s.nearest).any(|k| k.contains(&i))
                     || raster.is_some_and(|r| i == r[0])
@@ -294,7 +300,7 @@ impl Backend for Wgsl {
             })
             .collect();
         // A capability the code declares and this device lacks: not reachable here.
-        if !boxes.is_empty() && !self.0.ray_query {
+        if !structures.is_empty() && !self.0.ray_query {
             return Err(Invalid::unreachable(plan.name(n, f), "this device offers no hardware ray queries"));
         }
         let pipeline = if raster.is_some() {
@@ -656,13 +662,13 @@ fn arguments(params: &str) -> Vec<String> {
     names
 }
 
-/// A shader's source, its bindings, which of them are structures over boxes, where its
+/// A shader's source, its bindings, which of them are structures and over what, where its
 /// scatters' are, the nearest-wins pass number's, if drawn its covers' two, and the counts
 /// it reads ([`Shader::lens`]).
 struct Assembled {
     src: String,
     binds: Vec<Bind>,
-    boxes: Vec<usize>,
+    structures: Vec<(usize, Geometry)>,
     scatters: Vec<Scatter>,
     pass: Option<usize>,
     raster: Option<[usize; 2]>,
@@ -752,8 +758,8 @@ fn givers(plan: &Plan, followed: &[(usize, usize)]) -> Result<String, Invalid> {
 fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
     let (nodes, writer, ports) = (&plan.nodes, &plan.writer, &plan.ports);
     let mut binds = vec![];
-    // The bindings that are acceleration structures (`$boxes.K`).
-    let mut boxes: Vec<usize> = vec![];
+    // The bindings that are acceleration structures (`$boxes.K`, `$corners.K`).
+    let mut structures: Vec<(usize, Geometry)> = vec![];
     let mut decls: Vec<&str> = vec![];
     let mut code = String::new();
     let mut entry = String::new();
@@ -833,7 +839,7 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
                     .parse()
                     .map_err(|_| format!("`$bind.{name}` is not a number"))?;
                 let b = Bind::State(m, k);
-                let i = (0..binds.len()).find(|&i| binds[i] == b && !boxes.contains(&i)).unwrap_or_else(|| {
+                let i = (0..binds.len()).find(|&i| binds[i] == b && structures.iter().all(|s| s.0 != i)).unwrap_or_else(|| {
                     binds.push(b);
                     binds.len() - 1
                 });
@@ -844,22 +850,23 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
                     .parse()
                     .map_err(|_| format!("`$len.{name}` is not a number"))?;
                 let b = Bind::State(m, k);
-                let i = (0..binds.len()).find(|&i| binds[i] == b && !boxes.contains(&i)).unwrap_or_else(|| {
+                let i = (0..binds.len()).find(|&i| binds[i] == b && structures.iter().all(|s| s.0 != i)).unwrap_or_else(|| {
                     binds.push(b);
                     binds.len() - 1
                 });
                 Ok((format!("sys_lens[{}]", len_of(&mut lens, i, 1)), false))
             }
-            "boxes" => {
+            "boxes" | "corners" => {
                 let k: usize = name
                     .parse()
-                    .map_err(|_| format!("`$boxes.{name}` is not a number"))?;
+                    .map_err(|_| format!("`${head}.{name}` is not a number"))?;
+                let of = if head == "boxes" { Geometry::Boxes } else { Geometry::Triangles };
                 let b = Bind::State(m, k);
-                let i = match boxes.iter().find(|&&i| binds[i] == b) {
-                    Some(&i) => i,
+                let i = match structures.iter().find(|&&(i, g)| binds[i] == b && g == of) {
+                    Some(&(i, _)) => i,
                     None => {
                         binds.push(b);
-                        boxes.push(binds.len() - 1);
+                        structures.push((binds.len() - 1, of));
                         binds.len() - 1
                     }
                 };
@@ -1023,7 +1030,7 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
     code += &stand_ins(plan, &lacking)?;
     code += &givers(plan, &followed)?;
     // Ray queries are an extension of WGSL.
-    let enable = if boxes.is_empty() { "" } else { "enable wgpu_ray_query;\n" };
+    let enable = if structures.is_empty() { "" } else { "enable wgpu_ray_query;\n" };
     let node = &nodes[n];
     let bind = |b: Bind, binds: &mut Vec<Bind>| {
         binds.push(b);
@@ -1374,7 +1381,7 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
         (l, lens)
     });
     let src = format!("{enable}{PRELUDE}{}{}\n{code}\n{entry}", decls.concat(), converters.concat());
-    Ok(Assembled { src, binds, boxes, scatters, pass, raster: covers, lens })
+    Ok(Assembled { src, binds, structures, scatters, pass, raster: covers, lens })
 }
 
 /// Input `i`, or the member it stands as where it is a port of members holding one member

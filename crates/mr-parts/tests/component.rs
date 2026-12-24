@@ -254,9 +254,9 @@ fn declared(line: &str) -> Vec<String> {
 }
 
 /// The text's `$` forms stood in for: literals where WGSL needs one (`$knob.K` a float,
-/// `$len.K`, `$count.P` and `$boxes.K` an integer, `$bound.P` a bool), else a name made of the
-/// form's words (`$self.query.cast` → `S_self_query_cast`), which WGSL takes wherever a name of
-/// a function, variable or type stands.
+/// `$len.K`, `$count.P`, `$boxes.K` and `$corners.K` an integer, `$bound.P` a bool), else a
+/// name made of the form's words (`$self.query.cast` → `S_self_query_cast`), which WGSL takes
+/// wherever a name of a function, variable or type stands.
 fn stood_in(code: &str) -> String {
     let mut out = String::with_capacity(code.len());
     let mut rest = code;
@@ -268,7 +268,7 @@ fn stood_in(code: &str) -> String {
         let first = form.split('.').next().unwrap_or_default();
         out.push_str(&match first {
             "knob" => "1.0".to_string(),
-            "len" | "count" | "boxes" => "1u".to_string(),
+            "len" | "count" | "boxes" | "corners" => "1u".to_string(),
             "bound" => "true".to_string(),
             _ => format!("S_{}", form.replace('.', "_")),
         });

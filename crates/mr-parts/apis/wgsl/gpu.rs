@@ -35,9 +35,28 @@ type Made = (String, Vec<Binding>, bool, bool);
 pub(crate) enum Binding {
     Read,
     Write,
-    /// An acceleration structure over the boxes in the buffer given for it (six floats each:
-    /// lowest and highest corner), one primitive per box, built before every run.
+    /// An acceleration structure over the primitives in the buffer given for it, built before
+    /// every run.
+    Structure(Geometry),
+}
+
+/// What the primitives of an acceleration structure are, each given as so many floats.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum Geometry {
+    /// Six floats each, lowest and highest corner; the code says where a ray meets one.
     Boxes,
+    /// Nine floats each, its three corners; the device says where a ray meets one.
+    Triangles,
+}
+
+impl Geometry {
+    /// The bytes of one primitive.
+    fn bytes(self) -> u64 {
+        match self {
+            Geometry::Boxes => wgpu::AABB_GEOMETRY_MIN_STRIDE,
+            Geometry::Triangles => 3 * wgpu::VertexFormat::Float32x3.size(),
+        }
+    }
 }
 
 /// The joins of rounds ([`Gpu::join`]): binding 0 the round's grid, 1 the grid joined so far,
@@ -370,7 +389,7 @@ impl Gpu {
     /// Folded (`fold`), the module goes to the device as naga's module; a text that does not
     /// parse or validate goes as text, for the device's build to tell why.
     fn build_anew(&self, src: &str, bindings: &[Binding], render: bool, fold: bool) -> Result<Pipeline, String> {
-        if !self.ray_query && bindings.contains(&Binding::Boxes) {
+        if !self.ray_query && bindings.iter().any(|b| matches!(b, Binding::Structure(_))) {
             return Err("this device offers no hardware ray queries".into());
         }
         let source = match fold.then(|| super::fold::folded(src)) {
@@ -394,7 +413,7 @@ impl Gpu {
                     (true, _) => wgpu::ShaderStages::COMPUTE | wgpu::ShaderStages::VERTEX_FRAGMENT,
                 },
                 ty: match b {
-                    Binding::Boxes => wgpu::BindingType::AccelerationStructure { vertex_return: false },
+                    Binding::Structure(_) => wgpu::BindingType::AccelerationStructure { vertex_return: false },
                     _ => wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Storage { read_only: b == Binding::Read },
                         has_dynamic_offset: false,
@@ -544,7 +563,7 @@ impl Gpu {
 
 impl Gpu {
     /// The bind group of `p` with `buffers` bound in order, a structure in place of each
-    /// buffer of boxes.
+    /// buffer of primitives.
     fn group(&self, p: &Pipeline, buffers: &[&wgpu::Buffer], stand_ins: &[Option<wgpu::Buffer>], structures: &[Option<wgpu::Tlas>]) -> wgpu::BindGroup {
         let entries: Vec<_> = buffers
             .iter()
@@ -572,7 +591,7 @@ impl Gpu {
             .zip(&p.bindings)
             .zip(&p.least)
             .map(|((b, &kind), &least)| {
-                (kind != Binding::Boxes && b.size() < least).then(|| {
+                (!matches!(kind, Binding::Structure(_)) && b.size() < least).then(|| {
                     let stand_in = self.output(least.div_ceil(4) as usize);
                     enc.copy_buffer_to_buffer(b, 0, &stand_in, 0, b.size());
                     stand_in
@@ -593,18 +612,18 @@ impl Gpu {
         }
     }
 
-    /// For each binding of boxes of `p`, the acceleration structure over the boxes in its
-    /// buffer (as many as the words it holds make), built by `enc` (one bottom level of box
-    /// primitives, one instance of it on top).
+    /// For each structure `p` binds, the acceleration structure over the primitives in its
+    /// buffer (as many as the words it holds make), built by `enc` (one bottom level of them,
+    /// one instance of it on top; of none, no instance).
     fn structures(&self, enc: &mut wgpu::CommandEncoder, p: &Pipeline, buffers: &[&wgpu::Buffer], words: &[Option<usize>]) -> Vec<Option<wgpu::Tlas>> {
         let mut out = vec![];
         for (i, (b, &kind)) in buffers.iter().zip(&p.bindings).enumerate() {
-            if kind != Binding::Boxes {
+            let Binding::Structure(geometry) = kind else {
                 out.push(None);
                 continue;
-            }
+            };
             let bytes = words.get(i).copied().flatten().map_or(b.size(), |w| 4 * w as u64);
-            let count = (bytes / wgpu::AABB_GEOMETRY_MIN_STRIDE) as u32;
+            let count = (bytes / geometry.bytes()) as u32;
             let flags = wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE;
             let update_mode = wgpu::AccelerationStructureUpdateMode::Build;
             let mut tlas = self.device.create_tlas(&wgpu::CreateTlasDescriptor {
@@ -614,18 +633,27 @@ impl Gpu {
                 update_mode,
             });
             if count > 0 {
-                let size = wgpu::BlasAABBGeometrySizeDescriptor {
+                let boxes = wgpu::BlasAABBGeometrySizeDescriptor {
                     primitive_count: count,
                     flags: wgpu::AccelerationStructureGeometryFlags::empty(),
                 };
-                let blas = self.device.create_blas(
-                    &wgpu::CreateBlasDescriptor { label: None, flags, update_mode },
-                    wgpu::BlasGeometrySizeDescriptors::AABBs { descriptors: vec![size.clone()] },
-                );
-                // The boxes copied where a structure's build may read them.
+                // Opaque: a triangle met is a hit, no code asked.
+                let triangles = wgpu::BlasTriangleGeometrySizeDescriptor {
+                    vertex_format: wgpu::VertexFormat::Float32x3,
+                    vertex_count: 3 * count,
+                    index_format: None,
+                    index_count: None,
+                    flags: wgpu::AccelerationStructureGeometryFlags::OPAQUE,
+                };
+                let sizes = match geometry {
+                    Geometry::Boxes => wgpu::BlasGeometrySizeDescriptors::AABBs { descriptors: vec![boxes.clone()] },
+                    Geometry::Triangles => wgpu::BlasGeometrySizeDescriptors::Triangles { descriptors: vec![triangles.clone()] },
+                };
+                let blas = self.device.create_blas(&wgpu::CreateBlasDescriptor { label: None, flags, update_mode }, sizes);
+                // The primitives copied where a structure's build may read them.
                 let input = self.device.create_buffer(&wgpu::BufferDescriptor {
                     label: None,
-                    size: count as u64 * wgpu::AABB_GEOMETRY_MIN_STRIDE,
+                    size: count as u64 * geometry.bytes(),
                     usage: wgpu::BufferUsages::BLAS_INPUT | wgpu::BufferUsages::COPY_DST,
                     mapped_at_creation: false,
                 });
@@ -638,12 +666,24 @@ impl Gpu {
                 ));
                 let entry = wgpu::BlasBuildEntry {
                     blas: &blas,
-                    geometry: wgpu::BlasGeometries::AabbGeometries(vec![wgpu::BlasAabbGeometry {
-                        size: &size,
-                        stride: wgpu::AABB_GEOMETRY_MIN_STRIDE,
-                        aabb_buffer: &input,
-                        primitive_offset: 0,
-                    }]),
+                    geometry: match geometry {
+                        Geometry::Boxes => wgpu::BlasGeometries::AabbGeometries(vec![wgpu::BlasAabbGeometry {
+                            size: &boxes,
+                            stride: geometry.bytes(),
+                            aabb_buffer: &input,
+                            primitive_offset: 0,
+                        }]),
+                        Geometry::Triangles => wgpu::BlasGeometries::TriangleGeometries(vec![wgpu::BlasTriangleGeometry {
+                            size: &triangles,
+                            vertex_buffer: &input,
+                            first_vertex: 0,
+                            vertex_stride: geometry.bytes() / 3,
+                            index_buffer: None,
+                            first_index: None,
+                            transform_buffer: None,
+                            transform_buffer_offset: None,
+                        }]),
+                    },
                 };
                 enc.build_acceleration_structures(std::iter::once(&entry), std::iter::once(&tlas));
             } else {
