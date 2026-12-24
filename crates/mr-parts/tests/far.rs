@@ -5,7 +5,8 @@
 //! the edge and both machines; a wrong key is refused; the far process killed is reported, named.
 //! A type with parts crosses holding what its readers here read: the far side gives exactly that.
 //! A switch and an edit here leave the far side's nodes running, their state kept; an edit of
-//! what runs there is refused, naming the machine and what differs.
+//! what runs there is refused, naming the machine and what differs. A work group whose units
+//! are on the far machine runs there, its split and join with it.
 use std::{
     env,
     io::{BufRead, BufReader},
@@ -30,7 +31,8 @@ type Numbers = Arc<Vec<u32>>;
 fn numbers(name: &'static str) -> Port {
     let up = |v: &mr_core::Value| v.downcast_ref::<Numbers>().expect("numbers").to_vec();
     let down = |w: &[u32], _: Option<mr_core::Value>, _: u32| Box::new(Arc::new(w.to_vec()) as Numbers) as mr_core::Value;
-    Port::of::<Numbers>(name).stored(Stored::new(1, up, down))
+    // Split by their stored form where a work group runs over them.
+    Port::of::<Numbers>(name).stored(Stored::new(1, up, down)).splits_as_stored(mr_core::Across::Anywhere)
 }
 
 /// Gives other numbers each run: the run's number, twice it, seven.
@@ -169,7 +171,11 @@ fn library() -> Library {
         functions: vec![f(vec![Read::Input { input: 0, how: Access::AtAny }, Read::Input { input: 1, how: Access::AtAny }], true)],
         ..Component::new("Each number plus 1000, and with shine its glow.", mr_core::node_maker(|k| Box::new(Shining(k.with(SHINE.name)))))
     };
+    // Plus over the items of a piece, on a work group.
+    let items = FnDecl { domain: Domain::Items { input: 0 }, ..f(vec![Read::Input { input: 0, how: Access::AtOwn }], true) };
+    let piecewise = Component { functions: vec![items], ..plus.clone() };
     lib.components_mut().extend([
+        ("piecewise", mr_core::component_maker(move || piecewise.clone())),
         ("shining", mr_core::component_maker(move || shining.clone())),
         ("paired", mr_core::component_maker(move || paired.clone())),
         ("narrow", mr_core::component_maker(move || narrow.clone())),
@@ -217,6 +223,29 @@ fn switched(machine: &str, far: &str) -> mr_core::structure::Assembled {
     s.assembled(library()).unwrap_or_else(|e| panic!("{e}"))
 }
 
+/// The counter, `split`, plus over the pieces on a work group of two units, `join`, all on
+/// machine `machine` (`None`: this one), read by `plus` here.
+fn grouped(machine: Option<&str>) -> mr_core::structure::Assembled {
+    let s = Structure::default();
+    let unit = |name: &str| {
+        let u = s.unit(&["cpu"]).named(name);
+        machine.map_or(u, |m| u.on_machine(m))
+    };
+    let (there, a, b) = (unit("there"), unit("a").cores(1), unit("b").cores(1));
+    let all = s.work_group(&[a, b]).named("all");
+    let counted = s.node("counter").named("counted").within(there);
+    let cut = s.node("split").named("cut").within(there);
+    cut.read("whole", counted.out("numbers"));
+    let pieces = s.node("piecewise").named("pieces").within(all);
+    pieces.read("numbers", cut.out("pieces"));
+    let joined = s.node("join").named("joined").within(there);
+    joined.read("pieces", pieces.out("more"));
+    let more = s.node("plus").named("more");
+    more.read("numbers", joined.out("whole"));
+    s.output(more.out("more")).named("o");
+    s.assembled(library()).unwrap_or_else(|e| panic!("{e}"))
+}
+
 fn compile(a: &mr_core::structure::Assembled) -> Result<Program, String> {
     Program::compile_with(&a.graph, &a.library, Options::default()).map_err(|e| format!("{e:?}"))
 }
@@ -229,6 +258,7 @@ fn child() {
     let built = env::var(BUILT).unwrap_or_else(|_| "counter plus".into());
     let build = move || match built.split_once(' ') {
         Some((source, reader)) => Ok(program(Some(&machine), source, reader)),
+        None if built == "grouped" => Ok(grouped(Some(&machine))),
         None => Ok(switched(&machine, "counted")),
     };
     far::serve(None, key, build, compile).unwrap();
@@ -324,6 +354,21 @@ fn a_type_with_no_stored_form_between_machines_is_refused_before_anything_runs()
     let said = said.join("\n");
     assert!(said.contains("counted.loose -> more.loose"), "{said}");
     assert!(said.contains("no stored form") && said.contains("from machine `far-loose` to this machine"), "{said}");
+}
+
+#[test]
+fn a_work_group_on_a_far_machine_runs_there() {
+    let mut one = compile(&grouped(None)).unwrap();
+    let side = start_built("far-group", "k", "grouped");
+    far::reach("far-group", side.1, key("k"));
+    let mut two = compile(&grouped(Some("far-group"))).unwrap();
+    let shown = two.edges().iter().find(|e| e.edge == "joined.whole -> more.numbers").expect("shown").clone();
+    assert_eq!(shown.gates, ["far end on machine `far-group`"], "{shown:?}");
+    for run in 1..=3 {
+        let (a, b) = (values(&mut one).unwrap(), values(&mut two));
+        assert_eq!(a, [2000 + run, 2000 + 2 * run, 2007]);
+        assert_eq!(Ok(a), b, "run {run}");
+    }
 }
 
 /// The numbers' count this run: the far counter's (the second number less the first).

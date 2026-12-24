@@ -117,7 +117,15 @@ impl Topology {
     pub fn machine_of(&self, node: &crate::graph::NodeSpec) -> &Machine {
         static THIS: Machine = Machine::This;
         let unit = node.unit.as_deref().or(self.default.as_deref());
-        unit.and_then(|u| self.unit(u)).map_or(&THIS, |u| &u.machine)
+        unit.and_then(|u| self.unit(u)).map_or(&THIS, |u| self.machine(u))
+    }
+
+    /// The machine unit `u` is part of: a work group's is its units' (one, else it is refused).
+    pub fn machine<'t>(&'t self, u: &'t UnitSpec) -> &'t Machine {
+        match u.members.first().and_then(|m| self.unit(m)) {
+            Some(member) => &member.machine,
+            None => &u.machine,
+        }
     }
 
     /// The far machines it names, each once, in the order of their units.

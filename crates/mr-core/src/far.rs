@@ -188,7 +188,7 @@ pub(crate) fn machine_of<'g>(graph: &'g Graph, node: &str) -> &'g crate::Machine
 pub fn cut(graph: &Graph, machine: &str, asked: &[(String, Vec<String>)]) -> Result<Graph, String> {
     let ours = |id: &str| machine_of(graph, id).far() == Some(machine);
     let mut topology = graph.topology.clone();
-    topology.units.retain(|u| u.machine.far() == Some(machine));
+    topology.units.retain(|u| graph.topology.machine(u).far() == Some(machine));
     if topology.units.is_empty() {
         return Err(format!("the program has no unit on machine `{machine}`"));
     }
