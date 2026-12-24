@@ -87,8 +87,6 @@ mod asked;
 mod bind;
 mod builds;
 mod carry;
-mod checks;
-mod crossed;
 mod edges;
 mod engines;
 mod extents;
@@ -100,12 +98,14 @@ mod native;
 mod nodes;
 mod options;
 mod order;
+mod over_gates;
 mod place;
 mod program;
 mod rounds;
 mod run;
 mod settings;
 mod shown;
+mod swap_checks;
 mod switch;
 mod system;
 mod take_over;
@@ -129,19 +129,19 @@ use crate::{
 use self::{
     arrived::Arriving,
     builds::Pending,
-    checks::Checking,
-    crossed::Crossed,
+    over_gates::Crossed,
     rounds::{Keys, Rounds},
+    swap_checks::Checking,
 };
 
 pub use asked::Asking;
 pub use builds::{BuildCost, BuildWhen};
-pub use checks::SwapCheck;
 pub use edges::{EdgeHow, EdgeShown, FnGiven, Given, REPLACES};
 pub use failure::{Failure, Invalid, REQUIRE_GPU, not_opened, refuse, said, unreachable};
 pub use keep::Keep;
 pub use options::{Builds, Merge, OptionDecl, Options};
 pub use run::{Lives, Output, StoredOutput};
+pub use swap_checks::SwapCheck;
 pub use switch::{Combination, Member, SWITCHABLE, Switching};
 pub(crate) use arrived::arrived_id;
 pub(crate) use program::{featured, stages};

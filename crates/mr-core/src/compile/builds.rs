@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::{DynNode, Group, backend::{Backend, Bind, Built, Plan}, model::{Bound, Domain}};
-use super::{Program, each_once, checks::{Checking, Shown}, engines::Engine, failure::{Invalid, invalid, panic_text}};
+use super::{Program, each_once, engines::Engine, failure::{Invalid, invalid, panic_text}, swap_checks::{Checking, Shown}};
 
 /// A program dropped while its fused form is being built waits for the build: a build left
 /// running past the program can still be using a device when the process ends and the

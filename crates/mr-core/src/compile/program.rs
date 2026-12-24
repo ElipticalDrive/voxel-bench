@@ -17,7 +17,6 @@ use super::{
     arrived::{Arriving, arrived_shadows},
     bind::{Edges, Slots, bind_edges, observed, offers, outputs, slots},
     builds::{BuildWhen, Form, build_now, to_build, unfit},
-    crossed::{Crossings, crossed_shadows, given_after},
     edges::{EdgeHow, EdgeShown, bound, check_marks, edge_report},
     engines::Engine,
     failure::{Invalid, Refusals, invalid, panic_text},
@@ -26,6 +25,7 @@ use super::{
     nodes::{Given, Making, Planned, make_nodes, plan_nodes, units_refused},
     options::{Builds, Options},
     order::order,
+    over_gates::{Crossings, crossed_shadows, given_after},
     place::{handles, host_reads, place, words_refused},
     rounds::rounds_of,
 };

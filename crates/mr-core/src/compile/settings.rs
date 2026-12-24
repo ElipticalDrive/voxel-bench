@@ -7,8 +7,8 @@ use crate::{input::{InputElement, InputSet}, renderer::Knob};
 use super::{
     Program, each_once,
     builds::{BuildWhen, Made, build_timed},
-    checks::{Checking, Shown},
     failure::{Failure, Invalid, panic_text},
+    swap_checks::{Checking, Shown},
 };
 
 /// Nodes and the values of their knobs.

@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::{ALL, Program, Slot, crossed::Crossed, failure::Failure};
+use super::{ALL, Program, Slot, over_gates::Crossed, failure::Failure};
 
 /// The state words of several nodes ([`Program::closure_of`]) as their layout (per entry its
 /// count of bindings and each one's length) and all their words after each other.
