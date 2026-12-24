@@ -183,7 +183,7 @@ pub fn inputs_of(graph: &mr_core::Graph) -> Vec<(String, String)> {
 pub fn input_held(graph: &mr_core::Graph, lib: &mr_core::Library, name: &str) -> Result<(mr_core::InputElement, mr_core::Port), String> {
     let spec = graph.inputs.iter().find(|i| i.name == name).ok_or(format!("no input node `{name}`"))?;
     let port = mr_core::input::stored_type(lib, &spec.ty)?;
-    let traced = mr_core::features::apply(graph, lib).and_then(|(g, _)| mr_core::parts::apply(&g, lib));
+    let traced = mr_core::members::as_compiled(graph, lib);
     let held = traced.map_or(0, |g| g.held(name).output(mr_core::graph::INPUT_PORT));
     let element = mr_core::InputElement::given(&spec.ty, &port, held);
     Ok((element, port.holding(held)))

@@ -6,7 +6,8 @@
 //! A type with parts crosses holding what its readers here read: the far side gives exactly that.
 //! A switch and an edit here leave the far side's nodes running, their state kept; an edit of
 //! what runs there is refused, naming the machine and what differs. A work group whose units
-//! are on the far machine runs there, its split and join with it.
+//! are on the far machine runs there, its split and join with it. (What an input node holds,
+//! as the editor asks it, is held beside a work group to what the compiled program holds.)
 use std::{
     env,
     io::{BufRead, BufReader},
@@ -174,7 +175,16 @@ fn library() -> Library {
     // Plus over the items of a piece, on a work group.
     let items = FnDecl { domain: Domain::Items { input: 0 }, ..f(vec![Read::Input { input: 0, how: Access::AtOwn }], true) };
     let piecewise = Component { functions: vec![items], ..plus.clone() };
+    // Each number plus 1000, reading the frame's number of camera data (and nothing of it).
+    let camera = mr_core::input::stored_type(&lib, "camera data").expect("camera data");
+    let frame = mr_parts::frame_numbers().into_iter().find(|f| f.ty == camera.ty).expect("its frame's number").part;
+    let framed = Component {
+        inputs: vec![numbers("numbers"), Port { name: "camera", ..camera }.reads(frame)],
+        functions: vec![f(vec![Read::Input { input: 0, how: Access::AtAny }, Read::Input { input: 1, how: Access::AtAny }], true)],
+        ..plus.clone()
+    };
     lib.components_mut().extend([
+        ("framed", mr_core::component_maker(move || framed.clone())),
         ("piecewise", mr_core::component_maker(move || piecewise.clone())),
         ("shining", mr_core::component_maker(move || shining.clone())),
         ("paired", mr_core::component_maker(move || paired.clone())),
@@ -369,6 +379,29 @@ fn a_work_group_on_a_far_machine_runs_there() {
         assert_eq!(a, [2000 + run, 2000 + 2 * run, 2007]);
         assert_eq!(Ok(a), b, "run {run}");
     }
+}
+
+/// What an input node holds, as the editor asks it, is what the compiled program holds, also
+/// where a work group's split and join are among its parts.
+#[test]
+fn an_input_holds_what_the_compiled_program_holds_beside_a_work_group() {
+    let s = Structure::default();
+    let all = s.work_group(&[s.unit(&["cpu"]).cores(1).named("a"), s.unit(&["cpu"]).cores(1).named("b")]).named("all");
+    let cut = s.node("split").named("cut");
+    cut.read("whole", s.node("counter").named("counted").out("numbers"));
+    let pieces = s.node("piecewise").named("pieces").within(all);
+    pieces.read("numbers", cut.out("pieces"));
+    let joined = s.node("join").named("joined");
+    joined.read("pieces", pieces.out("more"));
+    let more = s.node("framed").named("more");
+    more.read("numbers", joined.out("whole"));
+    more.read("camera", s.input("camera data").named("cam"));
+    s.output(more.out("more")).named("o");
+    let a = s.assembled(library()).unwrap_or_else(|e| panic!("{e}"));
+    let p = compile(&a).unwrap();
+    let held = p.input_element("cam").unwrap();
+    assert!(!held.parts.is_empty(), "the camera holds no part: the test shows nothing");
+    assert_eq!(&mr_parts::input_held(&a.graph, &a.library, "cam").unwrap().0, held);
 }
 
 /// The numbers' count this run: the far counter's (the second number less the first).
