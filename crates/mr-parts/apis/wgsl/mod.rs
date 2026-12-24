@@ -1058,15 +1058,18 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
         entry += &format!("@group(0) @binding({out}) var<storage, read_write> sys_grid{port}: array<{element}>;\n");
         let size = len_of(&mut lens, out, words);
         let e = formed(plan, n, port, "e", &mut entry);
-        if how == Combine::Unique {
-            scatters.push(Scatter { out, words, nearest: None });
-            let last = if nearest { " && sys_pass == 2u" } else { "" };
-            entry += &format!(
-                "fn n{n}_scatter_{port}(index: u32, distance: f32, e: {element}) {{\n\
-                 \x20   if (index < sys_lens[{size}]{last}) {{ sys_grid{port}[index] = {e}; }}\n\
-                 }}\n"
-            );
-            continue;
+        match how {
+            Combine::Unique => {
+                scatters.push(Scatter { out, words, nearest: None });
+                let last = if nearest { " && sys_pass == 2u" } else { "" };
+                entry += &format!(
+                    "fn n{n}_scatter_{port}(index: u32, distance: f32, e: {element}) {{\n\
+                     \x20   if (index < sys_lens[{size}]{last}) {{ sys_grid{port}[index] = {e}; }}\n\
+                     }}\n"
+                );
+                continue;
+            }
+            Combine::Nearest => {}
         }
         let keys = bind(Bind::Keys(slot), &mut binds);
         let win = bind(Bind::System, &mut binds);

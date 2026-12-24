@@ -96,7 +96,8 @@ impl Out {
 }
 
 /// How a scatter combines the values landing on one index. The list grows when a technique
-/// needs more.
+/// needs more; every match over it is complete, so a further one is refused by the compiler
+/// wherever it is not yet handled, never taken for another.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Combine {
     /// Each value comes with a distance; the nearest wins (ties: any of them). An index
@@ -108,6 +109,17 @@ pub enum Combine {
     /// Each index is written at most once (by one call, once); an index nothing lands on holds
     /// the empty value.
     Unique,
+}
+
+impl Combine {
+    /// Whether a scatter of it hands the key that won at each index where the system asks
+    /// ([`crate::Io::wants_keys`]): the rounds it is read after join by those keys.
+    pub fn keyed(self) -> bool {
+        match self {
+            Combine::Nearest => true,
+            Combine::Unique => false,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

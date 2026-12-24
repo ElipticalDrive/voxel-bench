@@ -499,7 +499,7 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
                 grids += 1;
                 let scattered = port_fn(plan, slot, "scattered")?;
                 // A nearest-wins scatter's keys, handed where the system asks for them.
-                let keys = if combine == Combine::Nearest {
+                let keys = if combine.keyed() {
                     w.binds.push(Bind::Keys(slot));
                     let kb = w.binds.len() - 1;
                     format!(

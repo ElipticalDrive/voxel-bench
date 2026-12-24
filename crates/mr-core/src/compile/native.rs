@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::{Backend, DynNode, Extent, FnDecl, Group, Io, Value, backend::{Bind, Plan}, model::{Bound, Combine, Out, Write}};
+use crate::{Backend, DynNode, Extent, FnDecl, Group, Io, Value, backend::{Bind, Plan}, model::{Bound, Out, Write}};
 use super::{Call, Program, Slot, rounds::Keys};
 
 impl Program {
@@ -98,7 +98,7 @@ impl Program {
         let mut io = io_of(&self.plan, &self.slots, (n, f), (extent, rows), &fitted, (&self.open_calls, &self.feeds));
         io.keys_wanted = self.plan.nodes[n].slots.iter().enumerate().map(|(p, &s)| {
             matches!(self.plan.nodes[n].decl.functions[f].writes.iter().find(|w| matches!(w, Write::Output { port, .. } if *port == p)),
-                Some(Write::Output { how: Out::Scatter(Combine::Nearest, _), .. })) && self.keyed(s)
+                Some(Write::Output { how: Out::Scatter(c, _), .. }) if c.keyed()) && self.keyed(s)
         }).collect();
         let node = &self.plan.nodes[n];
         let own = self.own_fn.get(&(n, f)).copied().unwrap_or(f);

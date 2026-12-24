@@ -184,34 +184,36 @@ impl Program {
                 // Read back at the round's end check where held as words (a host read).
                 let words = self.host_words(slot);
                 let size = self.plan.ports[slot].stored.expect("checked: a stored form").words;
-                if let Out::Scatter(Combine::Nearest, _) = how {
-                    let mut keys = self.host_keys(slot);
-                    keys.resize(words.len() / size, 0);
-                    let (acc, best) = nearest.entry(slot).or_insert_with(|| (vec![0; words.len()], vec![0; keys.len()]));
-                    assert_eq!(acc.len(), words.len(), "a scatter's grid changed size between rounds");
-                    for (i, &k) in keys.iter().enumerate() {
-                        // Strictly nearer only: among equally near ones the earlier round's.
-                        if k > best[i] {
-                            best[i] = k;
-                            acc[i * size..(i + 1) * size].copy_from_slice(&words[i * size..(i + 1) * size]);
-                        }
-                    }
-                    continue;
-                }
-                match (how, joined.entry(slot)) {
-                    (Out::Emit | Out::Work, entry) => entry.or_default().extend(words),
-                    (_, std::collections::hash_map::Entry::Vacant(v)) => {
-                        v.insert(words);
-                    }
-                    (_, std::collections::hash_map::Entry::Occupied(mut o)) => {
-                        let acc = o.get_mut();
+                match how {
+                    Out::Emit | Out::Work => joined.entry(slot).or_default().extend(words),
+                    Out::Scatter(Combine::Nearest, _) => {
+                        let mut keys = self.host_keys(slot);
+                        keys.resize(words.len() / size, 0);
+                        let (acc, best) = nearest.entry(slot).or_insert_with(|| (vec![0; words.len()], vec![0; keys.len()]));
                         assert_eq!(acc.len(), words.len(), "a scatter's grid changed size between rounds");
-                        for (a, w) in acc.chunks_mut(size).zip(words.chunks(size)) {
-                            if a.iter().all(|&x| x == 0) {
-                                a.copy_from_slice(w);
+                        for (i, &k) in keys.iter().enumerate() {
+                            // Strictly nearer only: among equally near ones the earlier round's.
+                            if k > best[i] {
+                                best[i] = k;
+                                acc[i * size..(i + 1) * size].copy_from_slice(&words[i * size..(i + 1) * size]);
                             }
                         }
                     }
+                    Out::Scatter(Combine::Unique, _) => match joined.entry(slot) {
+                        std::collections::hash_map::Entry::Vacant(v) => {
+                            v.insert(words);
+                        }
+                        std::collections::hash_map::Entry::Occupied(mut o) => {
+                            let acc = o.get_mut();
+                            assert_eq!(acc.len(), words.len(), "a scatter's grid changed size between rounds");
+                            for (a, w) in acc.chunks_mut(size).zip(words.chunks(size)) {
+                                if a.iter().all(|&x| x == 0) {
+                                    a.copy_from_slice(w);
+                                }
+                            }
+                        }
+                    },
+                    Out::One | Out::Callable => unreachable!("not joined"),
                 }
             }
             let fed = self.rounds[k].fed.clone();
@@ -251,11 +253,11 @@ impl Program {
         }
         let words = self.plan.ports[slot].stored.expect("checked: a stored form").words;
         let keys = match how {
-            Out::Scatter(Combine::Nearest, _) => match self.take_keys(slot) {
+            Out::Scatter(c, _) if c.keyed() => match self.take_keys(slot) {
                 Keys::Held(_, buf, _) => Some(buf),
                 Keys::Handed(_) => unreachable!("a value held as words has its keys held there"),
             },
-            _ => None,
+            Out::Scatter(..) | Out::Emit | Out::Work | Out::One | Out::Callable => None,
         };
         let Some(d) = on_device.get_mut(&slot) else {
             let d = match how {
@@ -268,7 +270,8 @@ impl Program {
                     OnDevice { e, buf, len: count, room: count.max(1), best: None }
                 }
                 // The first round's grid is the join so far.
-                _ => OnDevice { e, buf: from, len: count, room: count, best: keys },
+                Out::Scatter(..) => OnDevice { e, buf: from, len: count, room: count, best: keys },
+                Out::One | Out::Callable => unreachable!("not joined"),
             };
             on_device.insert(slot, d);
             return true;
@@ -288,11 +291,14 @@ impl Program {
             }
             Out::Scatter(combine, _) => {
                 assert_eq!(d.len, count, "a scatter's grid changed size between rounds");
-                let join = match (combine, &keys, &d.best) {
-                    (Combine::Nearest, Some(keys), Some(best)) => {
+                let join = match combine {
+                    Combine::Nearest => {
+                        let (Some(keys), Some(best)) = (&keys, &d.best) else {
+                            unreachable!("a nearest-wins scatter joined on its device has its keys there")
+                        };
                         Join::Nearest { from: &from, keys, into: &d.buf, best, count }
                     }
-                    _ => Join::Unique { from: &from, into: &d.buf, count },
+                    Combine::Unique => Join::Unique { from: &from, into: &d.buf, count },
                 };
                 backend.join(join, words);
             }
@@ -303,7 +309,7 @@ impl Program {
 
     /// Whether the rounds ask for the keys of the nearest-wins scatter into `slot`.
     pub(super) fn keyed(&self, slot: usize) -> bool {
-        self.rounds.iter().any(|r| r.collect.iter().any(|&(s, how)| s == slot && matches!(how, Out::Scatter(Combine::Nearest, _))))
+        self.rounds.iter().any(|r| r.collect.iter().any(|&(s, how)| s == slot && matches!(how, Out::Scatter(c, _) if c.keyed())))
     }
 
     /// The keys the last run of `slot`'s writer handed or holds, one per index of its grid.
