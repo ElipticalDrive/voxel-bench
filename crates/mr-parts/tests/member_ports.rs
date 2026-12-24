@@ -6,16 +6,18 @@
 //! And a node giving one stored member alone (`duo`, its member `a`) is known, asked for its
 //! state, compared with its reference, made its dynamic form by the system and drawn into
 //! sampled graphs as one giving a value of that member's type is.
+//! And a node reading two members, each in another member of the value (`tree`: `x.a` and
+//! `y.b`), is handed both, in its dynamic form, built and for its known answers.
 use mr_testing::{stored_words, unopened};
 use std::sync::Arc;
 
 use mr_core::check::{Sampling, Score, check};
 use mr_core::known::{self, Expect, Frame, Known, given};
 use mr_core::{
-    Access, Category, Component, Domain, DynNode, EdgeOf, Extent, FnDecl, Graph, Io, KnobDecl, Library, MetaField, NodeType, Out, Parts,
-    Port, Read, Stored, TypePart, Value, Write,
+    Access, Builds, Category, Component, Domain, DynNode, EdgeOf, Extent, FnDecl, Graph, Io, KnobDecl, Library, MetaField, NodeType, Options,
+    Out, Parts, Port, Read, Stored, TypePart, Value, Write,
 };
-use mr_parts::planted;
+use mr_parts::planted::{self, nested};
 use mr_testing::{built, placed};
 
 const N: u32 = 16;
@@ -547,4 +549,186 @@ fn a_sampled_graph_shows_an_output_standing_as_one_member() {
         }
     }
     assert!(ran > 0, "none was valid");
+}
+
+/// A type of members, each a type of members again: `x` of `a`, `y` of `b`, stored lists.
+struct Tree;
+struct X;
+struct Y;
+
+const TREE: &[TypePart] = &[
+    TypePart { name: "x", doc: "a member of members", needs: &[] },
+    TypePart { name: "y", doc: "a member of members", needs: &[] },
+];
+const TREE_X: &[TypePart] = &[TypePart { name: "a", doc: "a stored member", needs: &[] }];
+const TREE_Y: &[TypePart] = &[TypePart { name: "b", doc: "a stored member", needs: &[] }];
+
+fn members(port: Port, parts: &'static [TypePart], variant: fn(u32) -> Port) -> Port {
+    port.parts(Parts { parts, variant: mr_core::variant(variant), stated: &[], members: true, input_knobs: &[] })
+}
+
+fn x_variant(held: u32) -> Port {
+    let upload = |v: &Value| v.downcast_ref::<nested::A>().expect("its list").0.clone();
+    let download = |w: &[u32], _: Option<Value>, _: u32| Box::new(nested::A(w.to_vec())) as Value;
+    match held {
+        1 => Port::of::<nested::A>("").category(Category::new("tree x a", "a list")).stored(Stored::new(1, upload, download)),
+        _ => Port::of::<X>("").category(Category::new("tree x", "one list")),
+    }
+}
+
+fn y_variant(held: u32) -> Port {
+    let upload = |v: &Value| v.downcast_ref::<nested::B>().expect("its list").0.clone();
+    let download = |w: &[u32], _: Option<Value>, _: u32| Box::new(nested::B(w.to_vec())) as Value;
+    match held {
+        1 => Port::of::<nested::B>("").category(Category::new("tree y b", "a list")).stored(Stored::new(1, upload, download)),
+        _ => Port::of::<Y>("").category(Category::new("tree y", "one list")),
+    }
+}
+
+fn tree_variant(held: u32) -> Port {
+    match held {
+        1 => members(x_variant(0), TREE_X, x_variant),
+        2 => members(y_variant(0), TREE_Y, y_variant),
+        _ => Port::of::<Tree>("").category(Category::new("tree", "two members of members")),
+    }
+}
+
+fn tree(name: &'static str) -> Port {
+    members(Port { name, ..tree_variant(0) }, TREE, tree_variant)
+}
+
+const TREE_SIZE: [u32; 2] = [5, 3];
+const AS: [u32; 2] = [2, 9];
+const BS: [u32; 3] = [4, 1, 6];
+
+/// Gives [`AS`] and [`BS`] at the outputs of its two members.
+struct Plant(usize, usize);
+
+impl DynNode for Plant {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        io.put(self.0, nested::A(AS.to_vec()));
+        io.put(self.1, nested::B(BS.to_vec()));
+    }
+}
+
+fn plant() -> Component {
+    let f = FnDecl {
+        writes: vec![Write::Output { port: 0, how: Out::Emit }],
+        apis: vec![apis().0],
+        ..FnDecl::new("plant", Domain::Once)
+    };
+    let new = |k: &mr_core::Knobs| {
+        let leaf = |member, part| k.member_out(k.member_out(0, member).expect("held"), part).expect("held");
+        Box::new(Plant(leaf("x", "a"), leaf("y", "b"))) as Box<dyn DynNode>
+    };
+    component(vec![], vec![tree("out").gives("x.a").gives("y.b")], f, new, "")
+}
+
+/// A list of words, its elements read and gathered by the forms the system makes.
+fn gathered(name: &'static str) -> Port {
+    let port = list(name);
+    let stored = Stored {
+        elements: Some(|v| {
+            let all = v.downcast_ref::<Vec<u32>>().expect("a list");
+            (all, all.len())
+        }),
+        collect: Some(|e| e.downcast::<Vec<u32>>().expect("a list")),
+        ..port.stored.expect("a list is stored")
+    };
+    port.stored(stored)
+}
+
+fn ramp() -> Component {
+    let f = FnDecl { apis: vec![apis().0], ..planted::over_frame("ramp", &[], apis()) };
+    let c = component(vec![list("size")], vec![gathered("v")], f, |_| Box::new(planted::Ramp), "");
+    Component { code: vec![(apis().0, planted::RAMP)], ..c }
+}
+
+/// The node of [`nested::nested`], its dynamic form made by the system.
+fn read_tree() -> Component {
+    let read = |input, how| Read::Input { input, how };
+    let f = FnDecl {
+        reads: vec![read(1, Access::AtOwn), read(2, Access::AtAny)],
+        apis: vec![apis().0],
+        dynamic: Some(mr_core::derived!(nested::nested)),
+        ..planted::over_frame("nested", &[], apis())
+    };
+    let known = || {
+        let lists = known::by_member(vec![("x.a", given(nested::A(vec![2, 9]))), ("y.b", given(nested::B(vec![4, 1])))]);
+        let frame = Frame {
+            inputs: vec![given(vec![2u32, 1]), given(vec![5u32, 6]), lists],
+            expect: vec![Some(Expect::stored(vec![40_205u32, 10_906]))],
+        };
+        vec![Known { name: "two", frames: vec![frame] }]
+    };
+    let inputs = vec![list("size"), gathered("v"), tree("t").reads("x.a").reads("y.b")];
+    Component {
+        known: mr_core::known_maker(known),
+        code: vec![(apis().0, nested::CODE)],
+        ..component(inputs, vec![gathered("out")], f, |_| Box::new(nested::Nested), "")
+    }
+}
+
+/// The reader of two members in different members, its list fused into it or apart: two frames
+/// give what is worked out here.
+fn reads_two_nested_members(fuse: bool) {
+    let mut lib = mr_parts::library();
+    lib.components_mut().extend([
+        ("size", mr_core::component_maker(|| planted::size(&TREE_SIZE, apis()))),
+        ("ramp", mr_core::component_maker(ramp)),
+        ("plant", mr_core::component_maker(plant)),
+        ("read_tree", mr_core::component_maker(read_tree)),
+    ]);
+    let g = built(|s| {
+        let (size, ramp, plant) = (s.node("size").named("size"), s.node("ramp"), s.node("plant"));
+        let r = s.node("read_tree").named("r");
+        ramp.read("size", size.out("size"));
+        r.read("size", size.out("size"));
+        let edge = r.read("v", ramp.out("v"));
+        if fuse { edge.fuse() } else { edge.apart() };
+        r.read("t", plant.out("out"));
+        s.output(r.out("out")).named("shown");
+    });
+    let wait = Options { builds: Builds::Wait, ..Options::default() };
+    let mut p = mr_core::Program::compile_with(&g, &lib, wait).unwrap_or_else(|e| panic!("{e:?}"));
+    let made: Vec<&str> = p.builds().iter().map(|b| b.function.as_str()).collect();
+    assert_eq!(made, if fuse { vec!["r.nested"] } else { vec![] });
+    let at = |i: u32| (i * 7 + 3) % 61 + 100 * AS[i as usize % 2] + 10_000 * BS[i as usize % 3];
+    let want: Vec<u32> = (0..TREE_SIZE[0] * TREE_SIZE[1]).map(at).collect();
+    for frame in 0..2 {
+        assert_eq!(stored_words(&mut p)["shown"], want, "frame {frame}");
+    }
+}
+
+#[test]
+fn a_made_form_is_handed_two_members_in_different_members() {
+    reads_two_nested_members(false);
+}
+
+#[test]
+fn built_code_is_handed_two_members_in_different_members() {
+    reads_two_nested_members(true);
+}
+
+/// Known answers give each of the members by its name; one the node does not read is refused.
+#[test]
+fn known_answers_give_two_members_in_different_members_by_their_names() {
+    let c = read_tree();
+    assert_eq!(known::trust(&c), Ok(1));
+    let other = known::by_member(vec![("x.b", given(nested::B(vec![1])))]);
+    let inputs = [given(vec![2u32, 1]), given(vec![5u32, 6]), other];
+    let why = known::call(&c, &inputs.each_ref().map(Option::as_ref)).expect_err("no such member");
+    assert_eq!(why, "input `t` holds no member `x.b`");
+}
+
+/// Which ports have a place, and what is read there: a member of a port that stands as no one
+/// member has its own, whatever is beside it.
+#[test]
+fn a_member_has_a_place_where_no_port_above_it_stands_for_it() {
+    use mr_core::members::places;
+    let (x, y) = ((0, "x", 1), (0, "y", 2));
+    assert_eq!(places(5, &[x, y, (1, "a", 3), (2, "b", 4)]), [(0, 0), (1, 3), (2, 4)], "x.a and y.b");
+    assert_eq!(places(4, &[x, y, (1, "a", 3)]), [(0, 0), (1, 3), (2, 2)], "x.a and y");
+    assert_eq!(places(4, &[x, (1, "a", 2), (1, "b", 3)]), [(0, 1), (2, 2), (3, 3)], "x.a and x.b");
+    assert_eq!(places(3, &[x, (1, "a", 2)]), [(0, 2)], "x.a");
 }

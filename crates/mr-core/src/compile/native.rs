@@ -182,7 +182,7 @@ pub(super) fn io_of<'a>(
         facts: crate::derive::Facts {
             decl,
             args: crate::derive::arguments(decl, node.bound.len(), &node.knobs.members_in),
-            written: crate::derive::written(decl, &node.knobs.members_out),
+            written: crate::derive::written(decl, node.slots.len(), &node.knobs.members_out),
             inputs: node.bound.iter().map(|s| s.and_then(|s| plan.ports[s].stored.as_ref())).collect(),
             outputs: node.slots.iter().map(|&s| plan.ports[s].stored.as_ref()).collect(),
         },

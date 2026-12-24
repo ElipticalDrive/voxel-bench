@@ -155,6 +155,17 @@ pub fn standing(members: &[(usize, &'static str, usize)]) -> Vec<(usize, usize)>
     out
 }
 
+/// Of `ports` ports, each having a place of its own among a function's arguments or values, in
+/// order, with the port read or written there: a port of members holding one member stands as
+/// that member ([`standing`]), which, and the members between, have no place of their own. A
+/// member of a port that stands as no one member has its own.
+pub fn places(ports: usize, members: &[(usize, &'static str, usize)]) -> Vec<(usize, usize)> {
+    let standing = standing(members);
+    let stands = |p: usize| standing.iter().find(|s| s.0 == p).map(|s| s.1);
+    let within = |p: usize| members.iter().any(|m| m.2 == p && stands(m.0).is_some());
+    (0..ports).filter(|&p| !within(p)).map(|p| (p, stands(p).unwrap_or(p))).collect()
+}
+
 /// `graph` (after [`crate::parts::apply`]) with each edge, graph output and input node of a
 /// type of members standing as its members held (see the module's doc), and per edge of it the
 /// edge of `graph` it is made from.

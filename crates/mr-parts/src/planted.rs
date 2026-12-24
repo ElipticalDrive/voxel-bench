@@ -162,6 +162,35 @@ impl DynNode for Ramp {
     }
 }
 
+/// A reader of two members, each in another member of the one value it reads.
+pub mod nested {
+    use mr_core::{DynNode, Io};
+
+    /// The carried value of the one member.
+    pub struct A(pub Vec<u32>);
+
+    /// The carried value of the other.
+    pub struct B(pub Vec<u32>);
+
+    /// The reader's node.
+    pub struct Nested;
+
+    pub const CODE: &str = concat!(module_path!(), "::{nested}");
+
+    /// `v` + 100 a + 10000 b, of each list the word at the index, the list repeated.
+    #[inline]
+    pub fn nested(_: &Nested, px: [u32; 2], extent: [u32; 2], v: &u32, a: &A, b: &B) -> u32 {
+        let i = (px[1] * extent[0] + px[0]) as usize;
+        v + 100 * a.0[i % a.0.len()] + 10_000 * b.0[i % b.0.len()]
+    }
+
+    impl DynNode for Nested {
+        fn call(&mut self, _: usize, _: &mut Io) {
+            unreachable!("its dynamic form is made by the system")
+        }
+    }
+}
+
 /// Pure, over the planted grid: `v` = (5 i + 2) % 53.
 pub struct RampGrid;
 

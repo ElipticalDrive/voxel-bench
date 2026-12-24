@@ -41,38 +41,27 @@ pub(crate) struct Facts<'a> {
     pub(crate) outputs: Vec<Option<&'a Stored>>,
 }
 
-/// The inputs `decl` reads as arguments, in input order, each with how it is read; a port of
-/// members holding one member (`members` as [`crate::Knobs::members_in`] lists them) is read at
-/// its place as that member, which, and the members between, have no place of their own.
+/// The inputs `decl` reads as arguments, each at its place ([`crate::members::places`], of
+/// `members` as [`crate::Knobs::members_in`] lists them), with how it is read.
 pub(crate) fn arguments(decl: &FnDecl, inputs: usize, members: &[(usize, &'static str, usize)]) -> Vec<(usize, Access)> {
-    let standing = crate::members::standing(members);
-    (0..inputs)
-        .filter(|&i| !within(&standing, members, i))
-        .map(|i| standing.iter().find(|s| s.0 == i).map_or(i, |s| s.1))
-        .filter_map(|i| {
-            decl.reads.iter().find_map(|r| match *r {
-                Read::Input { input, how } if input == i => Some((i, how)),
-                _ => None,
-            })
+    let read = |i| {
+        decl.reads.iter().find_map(|r| match *r {
+            Read::Input { input, how } if input == i => Some((i, how)),
+            _ => None,
         })
-        .collect()
+    };
+    crate::members::places(inputs, members).into_iter().filter_map(|(_, i)| read(i)).collect()
 }
 
-/// Whether port `p` is the member a port of members stands as, or a member between them.
-fn within(standing: &[(usize, usize)], members: &[(usize, &'static str, usize)], p: usize) -> bool {
-    standing.iter().any(|s| s.1 == p || (s.0 == p && members.iter().any(|m| m.2 == p)))
-}
-
-/// The outputs `decl` writes, each with how it is written; a port of members holding one
-/// member (`members` as [`crate::Knobs::members_out`] lists them) is written at its own place
-/// as that member, which, and the members between, have no place of their own.
-pub(crate) fn written(decl: &FnDecl, members: &[(usize, &'static str, usize)]) -> Vec<(usize, Out)> {
-    let standing = crate::members::standing(members);
-    let outputs = decl.writes.iter().filter_map(|w| match *w {
+/// The outputs `decl` writes that have a place of their own ([`crate::members::places`], of
+/// `members` as [`crate::Knobs::members_out`] lists them), each with how it is written.
+pub(crate) fn written(decl: &FnDecl, outputs: usize, members: &[(usize, &'static str, usize)]) -> Vec<(usize, Out)> {
+    let places = crate::members::places(outputs, members);
+    let written = decl.writes.iter().filter_map(|w| match *w {
         Write::Output { port, how } => Some((port, how)),
         Write::State => None,
     });
-    outputs.filter(|&(p, _)| !within(&standing, members, p)).collect()
+    written.filter(|&(o, _)| places.iter().any(|p| p.0 == o)).collect()
 }
 
 /// An argument of an element function, read from the value on an input: once per call

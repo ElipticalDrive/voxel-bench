@@ -376,22 +376,13 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
             let node = &plan.nodes[n];
             let decl = &node.decl.functions[f];
             let mut args = vec![];
-            // A port of members holding one member is read at its place as that member
-            // ([`mr_core::members::standing`]); that member, and the members between, have no
-            // place of their own.
-            let standing = mr_core::members::standing(&node.knobs.members_in);
-            let member = |i: usize| node.knobs.members_in.iter().any(|m| m.2 == i);
             // An input not given: of open functions, none of the dynamic form its type gives
             // (`open`), the code taking it being generic over what is given.
             let none = |input: usize| {
                 let port = node.decl.inputs[input].holding(taken(node, input).1);
                 named_fn(&port, "open").map_or("None".to_string(), |open| format!("absent({open})"))
             };
-            for input in 0..node.decl.inputs.len() {
-                if standing.iter().any(|s| s.1 == input || (s.0 == input && member(input))) {
-                    continue;
-                }
-                let input = standing.iter().find(|s| s.0 == input).map_or(input, |s| s.1);
+            for (_, input) in mr_core::members::places(node.decl.inputs.len(), &node.knobs.members_in) {
                 let port = &node.decl.inputs[input];
                 // A read its features left out: not given.
                 if node.knobs.left_out.contains(&(decl.name, input)) {
