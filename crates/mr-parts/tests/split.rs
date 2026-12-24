@@ -440,3 +440,31 @@ fn a_program_is_written_with_its_work_groups() {
         assert!(program.contains(statement), "{statement} in\n{program}");
     }
 }
+
+/// Whether `part` holds the frame's number, of any type offering one.
+fn is_the_number(part: &str) -> bool {
+    mr_parts::frame_numbers().iter().any(|f| f.part == part)
+}
+
+/// A graph split over a work group, as a program compiled of it has it, comes with the library
+/// its stages made, and says what each input node holds of itself, its stages not run again
+/// (where a split made nodes they would refuse it): what the graph as written holds, the frame's
+/// number read behind the output among it; before, none.
+#[test]
+fn a_split_graph_as_compiled_holds_its_inputs_as_written() {
+    let lib = mr_parts::library();
+    let reads = |c: &str| lib.listed(c).is_some_and(|(_, make)| make().inputs.iter().any(|p| p.reads.iter().any(|(r, _)| is_the_number(r))));
+    let refines = |c: &str| lib.component(c).is_some_and(|c| c.outputs.len() == 1 && !c.outputs[0].carries.is_empty());
+    let reader = lib.components().iter().map(|(c, _)| *c).find(|c| reads(c) && refines(c)).expect("a reader of the number");
+    let g = mr_testing::behind_the_output(&graph("spine"), reader);
+    let g = split(&g, "shade", "hits", "colour", 2);
+    let traced = mr_core::members::as_compiled(&g, &lib).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut held = 0;
+    for i in traced.graph.inputs.iter().filter(|i| g.inputs.iter().any(|w| w.name == i.name)) {
+        let written = mr_parts::input_held(&g, &lib, &i.name).unwrap();
+        let none = mr_core::InputElement::given(&i.ty, &mr_core::input::stored_type(&lib, &i.ty).unwrap(), 0);
+        held += usize::from(written.0 != none);
+        assert_eq!(traced.input_held(&i.name).unwrap().0, written.0, "{}", i.name);
+    }
+    assert!(held > 0, "no input holds a part");
+}

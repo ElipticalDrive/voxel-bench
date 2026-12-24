@@ -211,19 +211,20 @@ pub type Feed = Box<dyn FnMut() -> Vec<u32> + Send>;
 /// are not traced in (it does not compile) has them as written.
 pub fn inputs_of(graph: &mr_core::Graph) -> Vec<(String, String)> {
     let traced = mr_core::members::as_compiled(graph, &library()).ok();
-    traced.as_ref().unwrap_or(graph).inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect()
+    traced.as_ref().map_or(graph, |t| &t.graph).inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect()
 }
 
-/// What input node `name` of `graph` holds (its type and the parts of it its readers read, as
-/// a program compiled of the graph holds), and the port of that element: a value set at it
-/// whole is of that. A graph the parts are not traced in (it does not compile) holds none.
+/// What input node `name` of `graph`, as written, holds (its type and the parts of it its
+/// readers read, as a program compiled of the graph holds), and the port of that element: a
+/// value set at it whole is of that. A graph the parts are not traced in (it does not compile)
+/// holds none. A graph as compiled says it of itself ([`mr_core::members::AsCompiled::input_held`]).
 pub fn input_held(graph: &mr_core::Graph, lib: &mr_core::Library, name: &str) -> Result<(mr_core::InputElement, mr_core::Port), String> {
+    if let Ok(traced) = mr_core::members::as_compiled(graph, lib) {
+        return traced.input_held(name);
+    }
     let spec = graph.inputs.iter().find(|i| i.name == name).ok_or(format!("no input node `{name}`"))?;
     let port = mr_core::input::stored_type(lib, &spec.ty)?;
-    let traced = mr_core::members::as_compiled(graph, lib);
-    let held = traced.map_or(0, |g| g.held(name).output(mr_core::graph::INPUT_PORT));
-    let element = mr_core::InputElement::given(&spec.ty, &port, held);
-    Ok((element, port.holding(held)))
+    Ok((mr_core::InputElement::given(&spec.ty, &port, 0), port.holding(0)))
 }
 
 /// The input nodes among `inputs` (name, type as [`mr_core::Port::category_name`] names it) whose

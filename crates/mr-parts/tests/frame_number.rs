@@ -31,7 +31,7 @@ fn reads_the_number(lib: &Library, component: &str) -> bool {
 
 /// The ports of `g` (node or input node, port, whether an output) holding the frame's number.
 fn holding_the_number(g: &Graph, lib: &Library) -> Vec<(String, &'static str)> {
-    let (traced, lib) = mr_core::members::through(g, lib, mr_core::members::Through::Members).unwrap();
+    let mr_core::members::AsCompiled { graph: traced, library: lib } = mr_core::members::as_compiled(g, lib).unwrap();
     let mut out = vec![];
     for n in &traced.nodes {
         let held = traced.held(&n.id);

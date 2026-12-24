@@ -202,11 +202,13 @@ pub struct Check {
 /// The input nodes `graph` reads, name and type: those an edge reads once its features are
 /// traced with `lib` (an input read only where a feature is left out is dropped, as any unread
 /// one), an input of a type of members standing as its members read ([`mr_core::members`]);
-/// and the graph so traced, which declares them.
-fn read_inputs(graph: &Graph, lib: &Library) -> (Vec<(String, String)>, Graph) {
-    let read = mr_core::members::as_compiled(graph, lib).unwrap_or_else(|_| graph.clone());
+/// and the graph so traced, which declares them, with its library (none where it does not
+/// compile: the graph as written is read).
+fn read_inputs(graph: &Graph, lib: &Library) -> (Vec<(String, String)>, Option<mr_core::members::AsCompiled>) {
+    let traced = mr_core::members::as_compiled(graph, lib).ok();
+    let read = traced.as_ref().map_or(graph, |t| &t.graph);
     let inputs = read.inputs.iter().filter(|i| read.edges.iter().any(|e| e.from.node == i.name));
-    (inputs.map(|i| (i.name.clone(), i.ty.clone())).collect(), read)
+    (inputs.map(|i| (i.name.clone(), i.ty.clone())).collect(), traced)
 }
 
 /// How the inputs `pi` (name, type) a pipeline reads differ from those `ri` its reference
@@ -374,7 +376,10 @@ impl Check {
         if !differ.is_empty() {
             return Err(format!("not checked: {}", differ.join("; ")));
         }
-        let held = |(name, _): &(String, String)| crate::input_held(&traced, lib, name).map(|(e, _)| (name.clone(), e));
+        let held = |(name, _): &(String, String)| {
+            let held = traced.as_ref().map_or_else(|| crate::input_held(&reference, lib, name), |t| t.input_held(name));
+            held.map(|(e, _)| (name.clone(), e))
+        };
         let inputs = read.iter().map(held).collect::<Result<_, _>>()?;
         let as_given = |n: &&mr_core::graph::NodeSpec| graph.nodes.iter().any(|m| m.id == n.id && m.component == n.component);
         let given = reference.nodes.iter().filter(as_given).map(|n| n.id.clone()).collect();

@@ -25,7 +25,7 @@ pub fn shipped() -> Vec<(String, Graph)> {
 /// a node reading the part `part` (its last word, at any depth: `pictures` of
 /// `materials.pictures`) or a port of the stored type of that name.
 pub fn reads_part(lib: &Library, g: &Graph, part: &str) -> bool {
-    let Ok((g, lib)) = mr_core::members::through(g, lib, mr_core::members::Through::Features) else { return false };
+    let Ok(mr_core::members::AsCompiled { graph: g, library: lib }) = mr_core::members::through(g, lib, mr_core::members::Through::Features) else { return false };
     let lib = &lib;
     let ty = mr_core::input::stored_type(lib, part).ok().map(|p| p.ty);
     g.edges.iter().any(|e| {

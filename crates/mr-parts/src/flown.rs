@@ -150,9 +150,10 @@ impl Given {
         let mut values = vec![];
         // An input of a type of members is given as its members ([`mr_core::members`]).
         let traced = mr_core::members::as_compiled(graph, lib).ok();
-        let graph = traced.as_ref().unwrap_or(graph);
+        let (graph, lib) = traced.as_ref().map_or((graph, lib), |t| (&t.graph, &t.library));
         for i in &graph.inputs {
-            let (mut element, mut port) = crate::input_held(graph, lib, &i.name)?;
+            let held = traced.as_ref().map(|t| t.input_held(&i.name));
+            let (mut element, mut port) = held.unwrap_or_else(|| crate::input_held(graph, lib, &i.name))?;
             if whole {
                 let of = input::stored_type(lib, &i.ty)?;
                 let all = of.parts.as_ref().map_or(0, |p| ((1u64 << p.parts.len()) - 1) as u32);
