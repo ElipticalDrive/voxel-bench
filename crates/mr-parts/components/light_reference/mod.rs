@@ -254,7 +254,7 @@ impl Node {
         &self, f: &impl Members, c: [f32; 3], n: [f32; 3], p: [f32; 3], open: f32, a: &Around<Q, B>,
     ) -> Rgb {
         let across = f.holds::<Extended>();
-        sun::lit(c, n, a.l, open, a.ls, p, self.faintest, |li, _| {
+        sun::lit(c, n, a.l, open, a.ls, p, self.faintest, |_, li, _| {
             sampled(a.query, a.panes.as_ref(), p, li, self.rays, across, |i| lights::shape(li).place(a.px, i)).map(|s| s as f32)
         })
     }

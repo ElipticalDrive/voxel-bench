@@ -58,7 +58,7 @@ fn through<I: Set, Q: RayQuery<I> + ?Sized>(c: Rgb, ray: &Ray, length: f32, m: &
     let n = steps as f32;
     let fade = m.depth(ray, a, span);
     let kept = [0, 1, 2].map(|k| c[k] * (-fade[k]).exp());
-    Rgb(lights::summed(kept, m.scattering, ls, sun::at(ray, a + span * 0.5), faintest, |li| {
+    Rgb(lights::summed(kept, m.scattering, ls, sun::at(ray, a + span * 0.5), faintest, |_, li| {
         let mut shares = [crate::mean::Exact::default(); 3];
         for i in 0..steps {
             let p = sun::at(ray, a + span * ((i as f32 + 0.5) / n));

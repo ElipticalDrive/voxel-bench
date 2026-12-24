@@ -78,7 +78,7 @@ fn shade<S: Members, I: Set, Q: RayQuery<I> + ?Sized>(
     let c = seen.surface(h, list);
     let origin = sun::point(sun::at(ray, h.t), n);
     let share = if occluded && n != [0.0; 3] { corner_share(query, h.cell, n, origin) } else { 1.0 };
-    sun::lit(c, n, l, share, ls, origin, faintest, |li, d| [sunlit_shading::shadow(query, origin, li, d); 3])
+    sun::lit(c, n, l, share, ls, origin, faintest, |_, li, d| [sunlit_shading::shadow(query, origin, li, d); 3])
 }
 
 /// The same per pixel, in WGSL.

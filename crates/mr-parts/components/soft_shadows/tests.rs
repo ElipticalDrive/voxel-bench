@@ -72,7 +72,7 @@ fn angular_size_0_is_one_shadow_ray() {
         let got = shade::<Full, Plain, _, Plain, Roof>(&h, &ray, px, rays, true, &list, &LIGHTS, &[sun], 0.0, &roof, None, crate::edges::the_world::materials::Seen::default());
         let c = if h.material == 0 { LIGHTS.sky } else { materials::colour(&list, h.material) };
         let n = h.part::<crate::edges::ray_query::Orientation>();
-        let one = if h.material == 0 { LIGHTS.sky } else { *sun::shade(c, n, h.t, &ray, &LIGHTS, &[sun], 0.0, |origin, _, dir| if roof.cast(&Ray { origin, dir }, sun::TMAX).is_none() { [1.0; 3] } else { [0.0; 3] }) };
+        let one = if h.material == 0 { LIGHTS.sky } else { *sun::shade(c, n, h.t, &ray, &LIGHTS, &[sun], 0.0, |origin, _, _, dir| if roof.cast(&Ray { origin, dir }, sun::TMAX).is_none() { [1.0; 3] } else { [0.0; 3] }) };
         assert_eq!(got.map(f32::to_bits), one.map(f32::to_bits), "case {i}");
     }
 }

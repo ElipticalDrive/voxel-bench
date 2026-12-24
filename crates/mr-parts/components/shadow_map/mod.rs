@@ -61,10 +61,7 @@ fn shade<S: Members>(node: &Node, h: &Hit<S>, ray: &Ray, list: &[materials::Mate
     if h.material == 0 {
         return Rgb(l.sky);
     }
-    sun::shade(pics.surface(h, list), h.part::<Orientation>(), h.t, ray, l, ls, node.faintest, |p, light, _| {
-        let k = ls.iter().position(|x| std::ptr::eq(x, light)).expect("a light of the list");
-        [node.maps[k].share(p, &node.knobs); 3]
-    })
+    sun::shade(pics.surface(h, list), h.part::<Orientation>(), h.t, ray, l, ls, node.faintest, |p, i, _, _| [node.maps[i].share(p, &node.knobs); 3])
 }
 
 /// `colour` per pixel, for scalar code built together (one function per holding of its hits and

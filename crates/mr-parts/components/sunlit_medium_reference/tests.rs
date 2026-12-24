@@ -37,7 +37,7 @@ fn in_the_open_the_closed_form() {
         let all = 1.0 - (-m.depth_exact(&ray, 0.0, length)[0]).exp();
         let s = scattered(&ray, 0.0, length, &m, steps, &sun, &Open)[0];
         assert!((s - all).abs() < 1.0e-12, "{density} {steps}: {s} {all}");
-        let surface = if material == 0 { Rgb(LIGHTS.sky) } else { sun::shade([0.5, 0.25, 1.0], [0.0, 1.0, 0.0], h.t, &ray, &LIGHTS, &ls, 0.0, |_, _, _| [1.0; 3]) };
+        let surface = if material == 0 { Rgb(LIGHTS.sky) } else { sun::shade([0.5, 0.25, 1.0], [0.0, 1.0, 0.0], h.t, &ray, &LIGHTS, &ls, 0.0, |_, _, _, _| [1.0; 3]) };
         let c = through(surface, &ray, length, &Medium::everywhere(0.0), steps, &ls, 0.0, &Open);
         assert_eq!(c.map(f32::to_bits), surface.map(f32::to_bits));
         let got = through(surface, &ray, length, &m, steps, &ls, 0.0, &Open);

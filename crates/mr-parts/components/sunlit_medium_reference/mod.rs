@@ -68,7 +68,7 @@ fn through<I: Set, Q: RayQuery<I> + ?Sized>(c: Rgb, ray: &Ray, length: f64, m: &
     let middle = at(ray, a + s * 0.5);
     let kept = m.depth_exact(ray, a, s);
     let mut out = [0, 1, 2].map(|k| f64::from(c[k]) * (-kept[k]).exp());
-    for (li, strength) in lights::reaching(ls, middle, faintest) {
+    for (_, li, strength) in lights::reaching(ls, middle, faintest) {
         let lit = scattered(ray, a, s, m, steps, li, query);
         (0..3).for_each(|k| out[k] += f64::from(strength[k]) * f64::from(m.scattering[k]) * lit[k]);
     }

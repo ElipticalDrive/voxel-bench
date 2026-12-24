@@ -54,7 +54,7 @@ fn shade<S: Members, I: Set, Q: RayQuery<I> + ?Sized>(
         share = free as f32 / rays as f32;
     }
     let c = seen.surface(h, list);
-    sun::lit(c, n, l, share, ls, origin, faintest, |li, d| [sunlit_shading::shadow(query, origin, li, d); 3])
+    sun::lit(c, n, l, share, ls, origin, faintest, |_, li, d| [sunlit_shading::shadow(query, origin, li, d); 3])
 }
 
 /// The same per pixel, in WGSL: the side's light times the share of free occlusion rays, the

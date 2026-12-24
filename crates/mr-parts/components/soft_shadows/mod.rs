@@ -65,7 +65,7 @@ fn shade<S: Members, I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?
     }
     let n = h.part::<Orientation>();
     let c = pics.surface(h, list);
-    sun::shade(c, n, h.t, ray, l, ls, faintest, |o, li, d| seen(query, panes, o, li, d, px, rays, across))
+    sun::shade(c, n, h.t, ray, l, ls, faintest, |o, _, li, d| seen(query, panes, o, li, d, px, rays, across))
 }
 
 /// The same per pixel, in WGSL: the side's light unoccluded, each light seen by the share of

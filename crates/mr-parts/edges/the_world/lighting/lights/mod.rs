@@ -134,26 +134,27 @@ pub fn faintest(k: &mr_core::Knobs) -> f32 {
     f32::from_bits((127 - stops as u32) << 23)
 }
 
-/// The lights of `list` that count at `p`, each with its [`strength`] there: those of which some
-/// colour's reaches `faintest` ([`faintest()`]).
+/// The lights of `list` that count at `p`, each with its index in the list and its [`strength`]
+/// there: those of which some colour's reaches `faintest` ([`faintest()`]).
 #[inline]
-pub fn reaching(list: &[Light], p: Vec3, faintest: f32) -> impl Iterator<Item = (&Light, Vec3)> {
-    list.iter().map(move |l| (l, strength(l, p))).filter(move |(_, s)| s.iter().any(|&c| c >= faintest))
+pub fn reaching(list: &[Light], p: Vec3, faintest: f32) -> impl Iterator<Item = (usize, &Light, Vec3)> {
+    list.iter().enumerate().map(move |(i, l)| (i, l, strength(l, p))).filter(move |(_, _, s)| s.iter().any(|&c| c >= faintest))
 }
 
 /// `first` plus, per light of `list` counting at `p` ([`reaching`]), `weight` times its strength
-/// there times its `share(light)`, per colour, each product an f32 one: the one statement of the
-/// sum over the lights, for whatever they shine on. All terms summed exactly and rounded once
+/// there times its `share(index, light)` (the index in `list`, for what is kept per light), per
+/// colour, each product an f32 one: the one statement of the sum over the lights, for whatever
+/// they shine on. All terms summed exactly and rounded once
 /// ([`crate::mean::Exact`]), so in any order; a light whose share is 0 adds nothing.
 #[inline]
-pub fn summed(first: Vec3, weight: Vec3, list: &[Light], p: Vec3, faintest: f32, mut share: impl FnMut(&Light) -> Vec3) -> Vec3 {
+pub fn summed(first: Vec3, weight: Vec3, list: &[Light], p: Vec3, faintest: f32, mut share: impl FnMut(usize, &Light) -> Vec3) -> Vec3 {
     let mut sums = first.map(|x| {
         let mut sum = crate::mean::Exact::default();
         sum.add(x, 1);
         sum
     });
-    for (light, s) in reaching(list, p, faintest) {
-        let share = share(light);
+    for (i, light, s) in reaching(list, p, faintest) {
+        let share = share(i, light);
         if share != [0.0; 3] {
             (0..3).for_each(|k| sums[k].add(weight[k] * s[k] * share[k], 1));
         }
@@ -510,11 +511,11 @@ mod tests {
                 toward([0.0; 3]),
             ];
             let mut asked = vec![];
-            let sum = summed([0.0; 3], [1.0; 3], &list, [0.0; 3], least, |l| {
-                asked.push(*l);
+            let sum = summed([0.0; 3], [1.0; 3], &list, [0.0; 3], least, |i, l| {
+                asked.push((i, *l));
                 [1.0; 3]
             });
-            assert_eq!((sum, asked), ([least, 2.0 * least, least], vec![list[1], list[2]]), "{stops} stops");
+            assert_eq!((sum, asked), ([least, 2.0 * least, least], vec![(1, list[1]), (2, list[2])]), "{stops} stops");
         }
     }
 

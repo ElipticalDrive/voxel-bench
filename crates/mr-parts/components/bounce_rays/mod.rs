@@ -65,7 +65,7 @@ fn face(p: [f32; 3], cell: [i32; 3]) -> [f32; 3] {
 /// oriented `n`, its point moved off the face, and that point.
 fn lit<I: Set, Q: RayQuery<I> + ?Sized>(c: [f32; 3], at: [f32; 3], n: [f32; 3], l: &Lights, ls: &[Light], faintest: f32, query: &Q) -> (Rgb, [f32; 3]) {
     let origin = sun::point(at, n);
-    (sun::lit(c, n, l, 1.0, ls, origin, faintest, |li, d| [sunlit_shading::shadow(query, origin, li, d); 3]), origin)
+    (sun::lit(c, n, l, 1.0, ls, origin, faintest, |_, li, d| [sunlit_shading::shadow(query, origin, li, d); 3]), origin)
 }
 
 /// The colour of hit `h`, met along `ray` at pixel `px`, its bounce drawn for `seed` and
