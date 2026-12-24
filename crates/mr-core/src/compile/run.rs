@@ -418,7 +418,7 @@ impl Program {
             } else if self.plan.nodes[n].decl.functions[f].domain == Domain::Open {
                 self.open_call(n, f, true);
             } else if let [e] = self.exec[n][..]
-                && !(0..self.plan.nodes[n].bound.len()).any(|i| self.of_split_type(n, i))
+                && !(0..self.plan.nodes[n].bound.len()).any(|i| self.of_split_type(n, i) || self.given_pieces(n, i).is_some())
             {
                 if !self.runs_now(n, f) {
                     continue;
@@ -542,6 +542,7 @@ impl Program {
             if let Read::Input { input, how } = r
                 && how != Access::Calls
                 && let Some(slot) = self.plan.nodes[n].bound[input]
+                && self.given_pieces(n, input).is_none()
             {
                 self.bring_native(slot);
             }
@@ -560,20 +561,22 @@ impl Program {
             Domain::Items { input } => Some(input),
             _ => None,
         };
-        // Over a set, as its own type divides.
+        // Over a set, as its own type divides; over the pieces its members wrote, those.
         let by = match (items, outs.first()) {
-            (Some(input), _) => self.splitting(n, input).clone(),
-            (None, Some(&slot)) => self.joined_by(slot).expect("checked: what is split says how"),
+            (Some(input), _) if self.given_pieces(n, input).is_some() => None,
+            (Some(input), _) => Some(self.splitting(n, input).clone()),
+            (None, Some(&slot)) => Some(self.joined_by(slot).expect("checked: what is split says how")),
             (None, None) => return,
         };
         let lines = match items {
             Some(input) => {
                 self.bring_read(n, f);
-                self.read_by(n, input).map_or(0, |v| by.count(v) as u32)
+                self.read_by(n, input).zip(by.as_ref()).map_or(0, |(v, by)| by.count(v) as u32)
             }
             None => self.known_extent(n, f)[1],
         };
-        let shares = by.shares(lines, engines.len());
+        // Pieces given whole share no lines.
+        let shares = by.map_or_else(|| vec![[0, 0]; engines.len()], |by| by.shares(lines, engines.len()));
         let mut pieces: Vec<Vec<Value>> = vec![];
         if !members.is_empty() && engines.iter().all(|&e| self.engines[e].facts.native) {
             pieces = self.at_once(n, f, &shares, &members);
@@ -594,7 +597,8 @@ impl Program {
         for slot in outs {
             let own = pieces.iter_mut().map(|p| p.next().expect("a piece of every output")).collect();
             self.slots[slot] = Slot::default();
-            if self.joined_by_a_part(slot) {
+            // Of a type stating no split, nothing but the join the bundle carries joins them.
+            if self.joined_by_a_part(slot) || self.plan.ports[slot].splitting.is_none() {
                 self.pieces.insert(slot, own);
             } else {
                 self.slots[slot].native = Some(self.joined(slot, own));
@@ -624,6 +628,13 @@ impl Program {
             && readers.all(|m| self.dynamic[m].hands_on())
             && !self.outputs.iter().any(|o| o.1 == slot)
             && !self.plan.late.values().chain(self.plan.copies.values()).any(|&s| s == slot)
+    }
+
+    /// The pieces on input `input` of node `n`, one per member of its work group, where they
+    /// are those the members of a group of the same members wrote: member k reads piece k.
+    fn given_pieces(&self, n: usize, input: usize) -> Option<&[Value]> {
+        let pieces = self.pieces.get(&self.plan.nodes[n].bound[input]?)?;
+        (!self.members[n].is_empty() && pieces.len() == self.members[n].len()).then_some(&pieces[..])
     }
 
     /// How the value on input `input` of node `n` splits: as the split of what is bound says,
@@ -664,7 +675,7 @@ impl Program {
             Read::Input { input, .. } if self.of_split_type(n, input) => Some(input),
             _ => None,
         });
-        let mut own: Vec<usize> = own.collect();
+        let mut own: Vec<usize> = own.filter(|&i| self.given_pieces(n, i).is_none()).collect();
         own.sort_unstable();
         own.dedup();
         let cut = |&share: &[u32; 2]| -> Vec<(usize, Value)> {
@@ -678,7 +689,13 @@ impl Program {
         for (k, (mate, member)) in mates.iter_mut().zip(members).enumerate() {
             let given = if own.is_empty() { &fitted } else { &cut[k] };
             let rows = shares[k].map(|r| r.min(extent[1]));
-            let io = io_of(&self.plan, &self.slots, (n, f), (extent, rows), given, (&self.open_calls, &self.feeds));
+            let mut io = io_of(&self.plan, &self.slots, (n, f), (extent, rows), given, (&self.open_calls, &self.feeds));
+            for (i, slot) in node.bound.iter().enumerate() {
+                let piece = slot.and_then(|s| self.pieces.get(&s)).filter(|p| p.len() == members.len());
+                if let Some(piece) = piece.map(|p| &p[k]) {
+                    io.inputs[i] = Some(piece);
+                }
+            }
             calls.push((member.share().clone(), (member, &*self.engines[self.exec[n][k]].backend, mate, io)));
         }
         let run = |(member, backend, mate, mut io): (&Placed, &dyn Backend, &mut Box<dyn DynNode>, Io)| {

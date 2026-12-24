@@ -469,7 +469,8 @@ impl Program {
             .cloned()
             .chain(observed.iter().map(|o| (o.0.clone(), plan.nodes[o.1.0].slots[o.1.1])))
             .collect();
-        let ((full, blocks), refused) = order(&plan, &iterated, &given_after(&plan, &crossings), &unsure);
+        let after = [given_after(&plan, &crossings), pieces_first(&plan, graph)].concat();
+        let ((full, blocks), refused) = order(&plan, &iterated, &after, &unsure);
         errors.extend(refused);
         let (rounds, refused) = rounds_of(&plan, &iterated, blocks, &outputs);
         errors.extend(refused);
@@ -674,3 +675,32 @@ pub(crate) struct Checked {
 
 /// What makes a checked part's objects, code and program ([`Checked`]).
 pub(crate) type Make = Box<dyn FnOnce(&Graph, &Library, Around) -> Result<Program, Vec<Invalid>> + Send>;
+
+/// What must run before what for the pieces a work group's members write of a type stating no
+/// split, kept as pieces: a node on a group of the same members, each member reading its own,
+/// before any other reader (what joins them) takes them all. Each pair: the later call, the
+/// earlier; per edge.
+fn pieces_first(plan: &Plan, graph: &Graph) -> Vec<(Call, Call)> {
+    let group = |s: &crate::graph::NodeSpec| graph.topology.unit(s.unit.as_deref()?).filter(|u| u.is_group());
+    let by_id: HashMap<&str, &Vec<String>> = graph.nodes.iter().filter_map(|s| Some((s.id.as_str(), &group(s)?.members))).collect();
+    let on: Vec<Option<&Vec<String>>> = plan.nodes.iter().map(|n| by_id.get(n.id.as_str()).copied()).collect();
+    // Per slot of pieces, its readers on a group of its writer's members, and the others.
+    let mut readers: HashMap<usize, [Vec<usize>; 2]> = HashMap::new();
+    for (m, node) in plan.nodes.iter().enumerate() {
+        for &slot in node.bound.iter().flatten() {
+            let Some(&(w, _)) = plan.writer.get(&slot) else { continue };
+            if on[w].is_none() || plan.ports[slot].splitting.is_some() || plan.late.contains_key(&slot) {
+                continue;
+            }
+            readers.entry(slot).or_default()[usize::from(on[m] != on[w])].push(m);
+        }
+    }
+    let calls = |n: usize| (0..plan.nodes[n].decl.functions.len()).map(move |f| (n, f));
+    let mut after = vec![];
+    for [each, all] in readers.values() {
+        for (&a, &e) in all.iter().flat_map(|a| each.iter().map(move |e| (a, e))) {
+            after.extend(calls(a).flat_map(|later| calls(e).map(move |earlier| (later, earlier))));
+        }
+    }
+    after
+}

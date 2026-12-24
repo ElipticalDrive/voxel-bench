@@ -26,7 +26,9 @@
 //! split going into its group made has no join: refused. A program may override the join on
 //! the joining part ([`Joins`], [`joining`]), checked to take that piece type and give that
 //! whole; nothing is stated or paid without one. A bundle of a type of no split of its own is
-//! read only by a join: a node of the same group reading it is refused.
+//! read by a join, or by a node on a work group of the same members, each member given the piece
+//! its own member wrote: nothing joins it or divides it anew. Read on a group of other members it
+//! would be, and is refused.
 //!
 //! **What a program states.** A work group is a unit ([`crate::UnitSpec::members`]): units standing
 //! in the place of one, a node on it run by each of them. What such a node reads at its own index
@@ -435,9 +437,9 @@ pub(crate) fn typed<'a>(graph: &'a Graph, lib: &'a Library) -> (Made<'a>, Vec<In
         return ((Cow::Borrowed(graph), Cow::Borrowed(lib)), vec![]);
     }
     let direct = crate::groups::direct(graph);
-    // Per work group, the splits going into it.
+    // Per work group, the splits going into it or a group of its members.
     let into = |group: &str| -> Vec<&str> {
-        let on = |node: &str| group_of(graph, node) == Some(group);
+        let on = |node: &str| group_of(graph, node).is_some_and(|g| alike(graph, g, group));
         let split = |e: &&crate::graph::EdgeSpec| sides.get(e.from.node.as_str()) == Some(&Side::Split) && on(&e.to.node);
         direct.edges.iter().filter(split).map(|e| e.from.node.as_str()).collect()
     };
@@ -525,6 +527,13 @@ fn group_of<'a>(graph: &'a Graph, node: &str) -> Option<&'a str> {
     graph.topology.unit(unit).filter(|u| u.is_group()).map(|u| u.name.as_str())
 }
 
+/// Whether work groups `a` and `b` of `graph` divide alike: the same members in the same order,
+/// so the piece member k of the one wrote is member k's of the other.
+fn alike(graph: &Graph, a: &str, b: &str) -> bool {
+    let members = |g: &str| graph.topology.unit(g).map(|u| &u.members);
+    a == b || members(a) == members(b)
+}
+
 /// Why `gives` cannot be bound to `takes` where the one is a whole and the other a piece of it,
 /// by name.
 pub(crate) fn whole_or_piece(gives: &Port, takes: &Port) -> Option<String> {
@@ -574,6 +583,10 @@ impl<'a> Pieces<'a> {
         }
     }
 
+    fn alike(&self, a: &str, b: &str) -> bool {
+        alike(self.graph, a, b)
+    }
+
     /// What reading `end` gives; a group of values with a member in pieces is in pieces.
     fn read(&self, end: &End) -> In<'a> {
         let all = self.graph.sources(end);
@@ -593,10 +606,13 @@ impl<'a> Pieces<'a> {
                 (Some(Side::Join), _, In::One) => "is one value, and a `join` takes the pieces of one".into(),
                 (Some(_), ..) => continue,
                 (None, Some(_), In::One | In::Split) if read == In::One || !values => continue,
-                (None, Some(on), In::Group(of)) if on == of && !values => continue,
+                (None, Some(on), In::Group(of)) if self.alike(on, of) && !values => continue,
                 (None, None, In::One) => continue,
-                (None, Some(on), In::Group(of)) if on != of => {
-                    format!("is in the pieces of work group `{of}`, and is read on `{on}`: put a `join` and a `split` between")
+                (None, Some(on), In::Group(of)) if !self.alike(on, of) => {
+                    let port = crate::groups::output(self.graph, self.lib, &e.from).ok();
+                    let lacks = port.filter(|p| p.splitting.is_none()).map(|p| format!(" ({})", no_split(&p)));
+                    let lacks = lacks.unwrap_or_default();
+                    format!("is in the pieces of work group `{of}`, and is read on `{on}`, of other members{lacks}: put a `join` and a `split` between")
                 }
                 _ => whole.into(),
             };
@@ -627,12 +643,6 @@ impl<'a> Pieces<'a> {
         }
         // What is bound, as its writer declares it.
         let given: Vec<Option<Port>> = decl.inputs.iter().map(|p| crate::groups::output(self.graph, self.lib, &bound(p)?.from).ok()).collect();
-        for (i, port) in decl.inputs.iter().enumerate() {
-            let (Some(In::Group(_)), Some(by)) = (read[i], &given[i]) else { continue };
-            if by.splitting.is_none() {
-                out.push(format!("`{}` is a bundle of `{}`, a split type of no split of its own, which only a `join` reads", port.name, by.category_name()));
-            }
-        }
         for f in &decl.functions {
             let items = matches!(f.domain, Domain::Items { .. });
             for r in &f.reads {

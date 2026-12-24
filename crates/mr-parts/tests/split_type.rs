@@ -235,3 +235,64 @@ fn every_type_stating_a_split_gives_its_values_back_word_for_word() {
     assert!(wrong.len() == 1 && wrong[0].0 == all[0].0, "{wrong:?}");
     assert!(wrong[0].1.as_ref().unwrap_err().contains("the pieces are not the value split"), "{wrong:?}");
 }
+
+/// The numbers split over the `members` first of units `u0`.., placed by a node on that work
+/// group, and placed again by one on the work group of the `other` first, given what the first
+/// wrote (the same group where `other` is none), joined.
+fn twice(members: usize, other: Option<usize>) -> (Graph, Library) {
+    let s = Structure::default();
+    let units: Vec<_> = (0..members.max(other.unwrap_or(0))).map(|k| s.unit(&["cpu"]).cores(1).named(&format!("u{k}"))).collect();
+    let first = s.work_group(&units[..members]).named("all");
+    let second = other.map_or(first, |m| s.work_group(&units[..m]).named("other"));
+    let cut = s.node("split").named("cut");
+    cut.read("whole", s.node("counted").named("source").out("numbers"));
+    let placed = s.node("placed").named("placed").within(first);
+    placed.read("run", cut.out("pieces"));
+    let again = s.node("placed").named("again").within(second);
+    again.read("run", placed.out("placed"));
+    let joined = s.node("join").named("joined");
+    joined.read("pieces", again.out("placed"));
+    s.output(joined.out("whole")).named("o");
+    let lib = library();
+    (s.graph_in(&lib).unwrap_or_else(|e| panic!("{e}")), lib)
+}
+
+/// A node on a work group given the pieces another node of the same members wrote takes piece k
+/// on member k: no join between and no split asked of the runs, which state none. On a work
+/// group of other members the pieces would be joined and divided anew: refused, saying which type
+/// lacks what.
+#[test]
+fn a_member_is_given_the_piece_its_own_member_wrote_of_a_type_stating_no_split() {
+    let numbers: Vec<u32> = (0..COUNT).collect();
+    for members in [1, 2, 3] {
+        let want: Vec<u32> = placed(&numbers, members).iter().zip(&numbers).map(|(p, n)| 2 * p - n).collect();
+        assert_eq!(run(&twice(members, None)), want, "{members} members");
+        assert_eq!(run(&twice(members, Some(members))), want, "{members} members, another group of them");
+    }
+    // The pieces the first wrote joined too, by a join said before the second: the second is
+    // given them all the same, the join taking them after.
+    let s = Structure::default();
+    let group = all(&s, 3);
+    let cut = s.node("split").named("cut");
+    cut.read("whole", s.node("counted").named("source").out("numbers"));
+    let first = s.node("placed").named("placed").within(group);
+    first.read("run", cut.out("pieces"));
+    let early = s.node("join").named("early");
+    early.read("pieces", first.out("placed"));
+    s.output(early.out("whole")).named("first");
+    let again = s.node("placed").named("again").within(group);
+    again.read("run", first.out("placed"));
+    let joined = s.node("join").named("joined");
+    joined.read("pieces", again.out("placed"));
+    s.output(joined.out("whole")).named("o");
+    let lib = library();
+    let g = s.graph_in(&lib).unwrap_or_else(|e| panic!("{e}"));
+    let mut p = Program::compile_with(&g, &lib, Options::default()).unwrap_or_else(|e| panic!("{e:?}"));
+    let out = p.next_stored().unwrap_or_else(|f| panic!("{f}"));
+    let of = |name: &str| out.iter().find(|o| o.0 == name).map(|o| o.1.to_vec());
+    let once = placed(&numbers, 3);
+    assert_eq!(of("first"), Some(once.clone()));
+    assert_eq!(of("o"), Some(once.iter().zip(&numbers).map(|(p, n)| 2 * p - n).collect()));
+    let why = said(&twice(2, Some(3)));
+    assert!(why.contains("work group `all`, and is read on `other`") && why.contains("states no split"), "{why}");
+}
