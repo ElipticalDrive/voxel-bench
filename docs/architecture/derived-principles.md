@@ -2,29 +2,28 @@
 
 The owner's general way of judging the work, as the agent reads it from what the owner says.
 This is a reading, not the owner's text: [Philosophy](philosophy.md) and the rest of this
-document win where they differ. Each principle quotes the words it comes from. The agent
-refines this page as the owner speaks, and holds every brief and verdict against it. The owner
-corrects it by saying so.
+document win where they differ. Each principle puts what the owner meant into the agent's words,
+with the date it was said. The agent refines this page as the owner speaks, and holds every
+brief and verdict against it. The owner corrects it by saying so.
 
 1. **Work grows with what is added, never with what can be combined.** N techniques give a
    combinatorial number of pipelines; adding one costs one unit of work: code, tests, records,
-   references, review. "We can't be doing any of this exponential work nonsense" (2026-12-22).
+   references, review. A hard requirement: what grows per combination is removed, not weighed
+   (2026-12-22).
 2. **Test the pieces, not the structures.** If every piece is right and every joint between
    pieces is right, the structure is taken as right: a weak guarantee in practice, kept
-   because it keeps testing linear. "We don't test structures, we test the pieces of that
-   structure" (2026-12-23). What a structure adds beyond its pieces (a crossing between
+   because it keeps testing linear (2026-12-23). What a structure adds beyond its pieces (a crossing between
    devices) is a piece of its own, tested once per kind.
 3. **Derive, don't hand-write.** What can be computed from what is already stated is computed
    (a pipeline's reference from its nodes; a check's inputs from its name), so nothing has to
-   be kept in step by hand. "Every node defines its own testing sequence, or has its testing
-   sequence derived in a way that is deterministic. That way a test is just a test"
-   (2026-12-23).
+   be kept in step by hand. A node states its own test
+   sequence, or the sequence is derived from it deterministically, so that no test needs
+   knowledge from elsewhere (2026-12-23).
 4. **A name means one thing, everywhere.** A test, a record or a component is identified by
    what it is, not by the incidental means used to produce it; changing a means renames
    nothing (2026-12-23, on record keys).
-5. **Generic by default; a special case only when the owner names it.** "I dislike things that
-   are still not generic" (2026-11-15); "I will tell you when we do non generic things"
-   (2026-11-29). A concept that serves only an old special case is removed, not renamed.
+5. **Generic by default; a special case only when the owner names it** (2026-11-15,
+   2026-11-29). A concept that serves only an old special case is removed, not renamed.
    Names too: a name narrower than the thing (sun, for any light) suggests a difference that
    does not exist; only distinctions that should exist are made (2026-12-23).
 6. **Correctness is tested, never guessed** (2026-11-24); full sweeps at scale are
@@ -34,9 +33,12 @@ corrects it by saying so.
 8. **Small parts that point to each other.** Files, documents and items each with a narrow
    scope, never one wall (2026-12-22); what is void goes at once (2026-11-30).
 9. **Judge by purpose, not by the letter.** The owner states the aim and expects the agent to
-   find "the best, smartest thing" under it (2026-12-23), to say when a step is wrong or could
+   find the best way to it (2026-12-23), to say when a step is wrong or could
    be better, and to stop and ask when the meaning is the owner's.
 10. **A guarantee is offered, and paid for only by who requires it.** A joined value (the view)
     is read by many at whatever time suits them; only the few that need the alignment ask for it
-    and are held to it. "It's a node that just provides a joined output that many read but few
-    actually require the joinedness" (2026-12-23).
+    and are held to it (2026-12-23).
+11. **Nothing grows without matching gain, and nothing is more elaborate than its purpose.**
+    Bloat (code, documents, tests, records, tools) and contrivance (a mechanism more artificial
+    than its purpose needs) scale as badly as work per combination, and are looked for in the
+    same way (2026-12-23).
