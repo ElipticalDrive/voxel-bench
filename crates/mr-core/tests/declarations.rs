@@ -59,6 +59,7 @@ fn a_declaration_of_only_the_required_fields_equals_the_one_written_in_full() {
     };
     let full = Component {
         doc: "Gives a number.",
+        is: None,
         inputs: vec![],
         outputs: vec![Port::of::<u32>("out")],
         knobs: vec![KnobDecl { name: "k", default: 1.0, doc: "", ..KnobDecl::NONE }],
@@ -87,11 +88,16 @@ fn a_declaration_of_only_the_required_fields_equals_the_one_written_in_full() {
     let g = FnDecl { name: "f", domain: Domain::Once, reads: vec![read], writes: vec![], pure: true, apis: vec![], chooses: None, dynamic: None, band: 1 };
     assert_eq!(format!("{f:?}"), format!("{g:?}"));
     let t = NodeType { doc: "A type.", form: &[MetaField::IS_COMPARED], ..Default::default() };
-    let u = NodeType { doc: "A type.", inputs: vec![], optional: vec![], outputs: vec![], checked_by: vec![], form: &[MetaField::IS_COMPARED] };
+    let u = NodeType { doc: "A type.", is: None, inputs: vec![], optional: vec![], outputs: vec![], checked_by: vec![], form: &[MetaField::IS_COMPARED] };
     assert_eq!(format!("{t:?}"), format!("{u:?}"));
     let s = Stored { fields: &[], ..Stored::new(2, upload, download) };
     let full = Stored { words: 2, types: &[], shared: None, upload, download, held: 0, measure: None, fields: &[], input_knobs: &[], form: None, combine: None, elements: None, collect: None };
     assert_eq!(format!("{s:?}"), format!("{full:?}"));
+}
+
+/// The identity of the node type a test's library declares, one to a library.
+fn number() -> Option<std::any::TypeId> {
+    Some(std::any::TypeId::of::<u32>())
 }
 
 /// A type of components giving a number, its form `is` and a field `subtype` defaulting to
@@ -104,11 +110,11 @@ fn typed() -> NodeType {
         default: Some("plain"),
         subtype: false,
     };
-    NodeType { doc: "Gives a number.", outputs: vec![EdgeOf::of::<u32>()], form: &[MetaField::IS_COMPARED, SUBTYPE], ..Default::default() }
+    NodeType { doc: "Gives a number.", is: number(), outputs: vec![("out", EdgeOf::of::<u32>())], form: &[MetaField::IS_COMPARED, SUBTYPE], ..Default::default() }
 }
 
 fn stating(meta: &'static [(&'static str, &'static str)]) -> Component {
-    Component { outputs: vec![Port::of::<u32>("out")], meta, ..Component::new("Gives a number.", maker()) }
+    Component { is: number(), outputs: vec![Port::of::<u32>("out")], meta, ..Component::new("Gives a number.", maker()) }
 }
 
 #[test]
@@ -209,7 +215,7 @@ fn parted(code: &'static str) -> Port {
 }
 
 fn tinted() -> NodeType {
-    NodeType { doc: "Gives a tinted number.", outputs: vec![EdgeOf::of::<u32>()], form: &[MetaField::IS_COMPARED], ..Default::default() }
+    NodeType { doc: "Gives a tinted number.", is: number(), outputs: vec![("out", EdgeOf::of::<u32>())], form: &[MetaField::IS_COMPARED], ..Default::default() }
 }
 
 /// A type with parts is refused, by name, where its scalar code states no `narrow` or no `to`: a
@@ -217,7 +223,7 @@ fn tinted() -> NodeType {
 /// without them the node would run unfused.
 #[test]
 fn a_type_with_parts_without_narrow_or_to_is_refused_with_its_name() {
-    let giving = |code: &'static str| Component { outputs: vec![parted(code)], meta: &[("is", "technique")], ..Component::new("Gives a number.", maker()) };
+    let giving = |code: &'static str| Component { is: number(), outputs: vec![parted(code)], meta: &[("is", "technique")], ..Component::new("Gives a number.", maker()) };
     let lib = |code: &'static str| Library::new(vec![("tinted", mr_core::component_maker(move || giving(code)))], vec![("tinted", tinted)], fusing());
     let refused = meta::refused(&lib("m::{at}"));
     assert_eq!(refused.len(), 1, "{refused:?}");
@@ -230,8 +236,8 @@ fn a_type_with_parts_without_narrow_or_to_is_refused_with_its_name() {
 }
 
 fn passing() -> NodeType {
-    let number = || EdgeOf::of::<u32>();
-    NodeType { doc: "Passes a number.", inputs: vec![number()], outputs: vec![number()], form: &[MetaField::IS_COMPARED], ..Default::default() }
+    let port = |name| vec![(name, EdgeOf::of::<u32>())];
+    NodeType { doc: "Passes a number.", is: number(), inputs: port("a"), outputs: port("out"), form: &[MetaField::IS_COMPARED], ..Default::default() }
 }
 
 /// A component whose function `f` (`domain`, writing `out` as `how`) reads its input at its own
@@ -244,6 +250,7 @@ fn user(domain: Domain, how: Out, code: &'static str, port: &'static str) -> Com
         ..FnDecl::new("f", domain)
     };
     Component {
+        is: number(),
         inputs: vec![Port::of::<u32>("a").code("host", port)],
         outputs: vec![Port::of::<u32>("out").code("host", port)],
         functions: vec![f],

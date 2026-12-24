@@ -817,7 +817,12 @@ pub fn formless(lib: &Library) -> (&'static str, &'static str, Library, Library)
         ..mr_core::MetaField::NONE
     };
     fn ty() -> mr_core::NodeType {
-        mr_core::NodeType { doc: "planted", outputs: vec![mr_core::EdgeOf::of::<Formless>()], ..Default::default() }
+        mr_core::NodeType {
+            doc: "planted",
+            is: Some(std::any::TypeId::of::<Formless>()),
+            outputs: vec![("out", mr_core::EdgeOf::of::<Formless>())],
+            ..Default::default()
+        }
     }
     fn stated() -> mr_core::NodeType {
         mr_core::NodeType { form: &[IS], ..ty() }
@@ -825,7 +830,7 @@ pub fn formless(lib: &Library) -> (&'static str, &'static str, Library, Library)
     let component = |meta: &'static [(&'static str, &'static str)]| {
         let new = mr_core::node_maker(|_| -> Box<dyn mr_core::DynNode> { panic!("planted: never made") });
         let c = mr_core::Component { outputs: vec![mr_core::Port::of::<Formless>("out")], meta, ..mr_core::Component::new("planted", new) };
-        mr_core::component_maker(move || c.clone())
+        mr_core::component_of::<Formless>(move || c.clone())
     };
     let with = |t: mr_core::MakeNodeType, c: mr_core::MakeComponent| {
         let mut l = lib.clone();

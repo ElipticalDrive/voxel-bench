@@ -94,6 +94,9 @@ pub struct Declared {
     pub name: &'static str,
     /// What it is and does ([`Component::doc`]).
     pub doc: &'static str,
+    /// The library's name of its node type ([`Component::is`](field@Component::is)), a type's
+    /// identity being one process's own; none where it states none the library declares.
+    pub node_type: Option<&'static str>,
     /// Its inputs, in order.
     pub inputs: Vec<DeclaredPort>,
     /// Its outputs, in order.
@@ -127,8 +130,8 @@ pub struct DeclaredPort {
 struct Unknown;
 
 impl Declared {
-    /// The declaration of the component `c` named `name`.
-    pub fn of(name: &str, c: &Component) -> Declared {
+    /// The declaration of the component `c` of `lib` named `name`.
+    pub fn of(name: &str, c: &Component, lib: &Library) -> Declared {
         let port = |p: &Port| DeclaredPort {
             name: p.name,
             ty: p.ty_name,
@@ -140,6 +143,7 @@ impl Declared {
         Declared {
             name: crate::wire::kept(name),
             doc: c.doc,
+            node_type: crate::meta::type_of(lib, c).map(|t| t.0),
             inputs: c.inputs.iter().map(port).collect(),
             outputs: c.outputs.iter().map(port).collect(),
             knobs: c.knobs.clone(),
@@ -161,6 +165,7 @@ impl Declared {
         };
         let name = self.name;
         Component {
+            is: made.types.iter().find(|(n, _)| Some(*n) == self.node_type).and_then(|(_, t)| t.is),
             inputs: self.inputs.iter().map(port).collect(),
             outputs: self.outputs.iter().map(port).collect(),
             knobs: self.knobs.clone(),
@@ -213,7 +218,7 @@ pub(super) fn declared_out(m: Out, d: &Declared) -> Out {
         let m = need_out(m.str(p.name).str(p.ty), &p.need).u32(p.asynchronous as u32);
         names_out(names_out(m, &p.carries), &p.gives)
     };
-    let m = count(count(m.str(d.name).str(d.doc), &d.inputs, port), &d.outputs, port);
+    let m = count(count(option(m.str(d.name).str(d.doc), &d.node_type, |m, t| m.str(t)), &d.inputs, port), &d.outputs, port);
     let m = count(m, &d.knobs, |m, k| {
         let m = count(m.str(k.name).f64(k.default).str(k.doc), k.modes, |m, mode| m.f64(mode.value).str(mode.name));
         let m = option(m, &k.range, |m, (lo, hi)| m.f64(*lo).f64(*hi));
@@ -228,7 +233,8 @@ pub(super) fn declared_in(m: &mut In) -> io::Result<Declared> {
         let (name, ty, need, asynchronous) = (m.name()?, m.name()?, need_in(m)?, m.u32()? != 0);
         Ok(DeclaredPort { name, ty, need, asynchronous, carries: names_in(m)?, gives: names_in(m)? })
     };
-    let (name, doc, inputs, outputs) = (m.name()?, m.name()?, list(m, port)?, list(m, port)?);
+    let (name, doc, node_type) = (m.name()?, m.name()?, optional(m, In::name)?);
+    let (inputs, outputs) = (list(m, port)?, list(m, port)?);
     let knobs = list(m, |m| {
         let (name, default, doc) = (m.name()?, m.f64()?, m.name()?);
         let modes = kept_slice(list(m, |m| Ok(Mode { value: m.f64()?, name: m.name()? }))?);
@@ -238,7 +244,7 @@ pub(super) fn declared_in(m: &mut In) -> io::Result<Declared> {
         Ok(KnobDecl { name, default, doc, modes, range, step, spacing })
     })?;
     let meta = kept_slice(list(m, |m| Ok((m.name()?, m.name()?)))?);
-    Ok(Declared { name, doc, inputs, outputs, knobs, meta })
+    Ok(Declared { name, doc, node_type, inputs, outputs, knobs, meta })
 }
 
 fn numbers_out(m: Out, v: &[(String, f64)]) -> Out {
@@ -284,8 +290,10 @@ fn places_in(m: &mut In) -> io::Result<Places> {
 
 #[cfg(test)]
 mod tests {
+    use std::any::TypeId;
+
     use super::*;
-    use crate::Structure;
+    use crate::{NodeType, Structure};
 
     /// A structure stating units, a group of units, the default unit, an input node, a node of
     /// every call, a group, an edge of every mark and gate, and an output comes back equal,
@@ -323,7 +331,8 @@ mod tests {
     }
 
     /// A component's declaration comes back equal, and as a component of another library its
-    /// ports are named, needed and typed as declared.
+    /// ports are named, needed and typed as declared, and it is of the node type of that name
+    /// there, whatever its identity.
     #[test]
     fn a_declaration_comes_back_and_is_held_by_another_library() {
         static MODES: [Mode; 2] = [Mode { value: 0.0, name: "off" }, Mode { value: 1.0, name: "on" }];
@@ -336,22 +345,25 @@ mod tests {
             step: 0.25,
             spacing: Spacing::Logarithmic,
         };
+        let types = |make: crate::MakeNodeType| Library::new(vec![], vec![("numbers", make)], vec![]);
         let c = Component {
+            is: Some(TypeId::of::<u32>()),
             inputs: vec![Port { need: Need::OneOf("either"), asynchronous: true, ..Port::of::<u32>("a") }],
             outputs: vec![Port { carries: vec!["a"], ..Port::of::<f32>("b") }],
             knobs: vec![knob],
             meta: &[("is", "technique")],
             ..Component::new("Gives b.", crate::node_maker(|_| unimplemented!()))
         };
-        let declared = Declared::of("mine", &c);
+        let declared = Declared::of("mine", &c, &types(|| NodeType { is: Some(TypeId::of::<u32>()), ..Default::default() }));
         let mut bytes = vec![];
         declared_out(Out::new(), &declared).send(&mut bytes).unwrap();
         let back = declared_in(&mut In::receive(&mut bytes.as_slice()).unwrap()).unwrap();
         assert_eq!(back, declared);
-        let lib = Declared::added(Library::new(vec![], vec![], vec![]), &[back]);
+        let lib = Declared::added(types(|| NodeType { is: Some(TypeId::of::<f32>()), ..Default::default() }), &[back]);
         let held = lib.component("mine").unwrap();
         let ports = |c: &Component| c.inputs.iter().chain(&c.outputs).map(|p| (p.name, p.ty_name, p.need, p.asynchronous, p.carries.clone())).collect::<Vec<_>>();
         assert_eq!(ports(&held), ports(&c));
+        assert_eq!((declared.node_type, held.is), (Some("numbers"), Some(TypeId::of::<f32>())));
         assert_eq!((held.doc, held.knobs, held.meta), (c.doc, c.knobs, c.meta));
     }
 }

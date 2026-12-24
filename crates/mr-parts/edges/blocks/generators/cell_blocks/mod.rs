@@ -38,6 +38,8 @@ pub fn reference() -> Component {
     }
 }
 
+pub type Is<'s> = crate::nodes::changes_blocks::ChangesBlocks<'s>;
+
 /// The generator the type lists: the reference itself, so that its known answers vouch for what
 /// it feeds.
 pub fn component() -> Component {

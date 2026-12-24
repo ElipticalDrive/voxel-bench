@@ -9,6 +9,12 @@ pub fn component_maker(f: impl Fn() -> Component + Send + Sync + 'static) -> Mak
     std::sync::Arc::new(f)
 }
 
+/// `f` held as a [`MakeComponent`], its component of the node type whose placed node is `T`
+/// ([`NodeType::is`](field@NodeType::is)).
+pub fn component_of<T: Any>(f: impl Fn() -> Component + Send + Sync + 'static) -> MakeComponent {
+    component_maker(move || Component { is: Some(TypeId::of::<T>()), ..f() })
+}
+
 /// Gives a component's hand-checked cases ([`Component::known`]).
 pub type MakeKnown = std::sync::Arc<dyn Fn() -> Vec<crate::known::Known> + Send + Sync>;
 

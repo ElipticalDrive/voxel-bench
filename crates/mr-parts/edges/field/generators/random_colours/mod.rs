@@ -26,6 +26,8 @@ impl DynNode for Node {
     }
 }
 
+pub type Is<'s> = crate::nodes::view_colours::ViewColours<'s>;
+
 pub fn component() -> Component {
     Component {
         inputs: vec![camera_data::port("view")],

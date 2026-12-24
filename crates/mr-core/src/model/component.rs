@@ -8,6 +8,9 @@ use super::*;
 pub struct Component {
     /// What the component is and does.
     pub doc: &'static str,
+    /// Its node type, by the type's identity ([`NodeType::is`](field@NodeType::is)): the library's
+    /// parts are given it where they are listed ([`component_of`]); none is of no type.
+    pub is: Option<TypeId>,
     /// Its inputs, in order.
     pub inputs: Vec<Port>,
     /// Its outputs, in order.
@@ -150,12 +153,13 @@ impl Default for Keeps {
 }
 
 impl Component {
-    /// A component described by `doc`, its nodes made by `new`, stating nothing else: no
-    /// ports, knobs, functions, code or metadata, no known answers ([`crate::known::none`]),
+    /// A component described by `doc`, its nodes made by `new`, stating nothing else: no node
+    /// type, ports, knobs, functions, code or metadata, no known answers ([`crate::known::none`]),
     /// no cases, no loss. A declaration states what differs from it (`..Component::new(doc, new)`).
     pub fn new(doc: &'static str, new: MakeNode) -> Component {
         Component {
             doc,
+            is: None,
             inputs: vec![],
             outputs: vec![],
             knobs: vec![],

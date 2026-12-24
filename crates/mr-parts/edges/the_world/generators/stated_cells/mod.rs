@@ -45,6 +45,8 @@ const NAMES: [[&str; 7]; 2] = [
     ["b_x0", "b_y0", "b_z0", "b_x1", "b_y1", "b_z1", "b_material"],
 ];
 
+pub type Is<'s> = crate::nodes::changes_source::ChangesSource<'s>;
+
 pub fn component() -> Component {
     // By default a floor of 8 x 8 cells (a) and one cell on it (b).
     let defaults = [[0.0, 0.0, 0.0, 8.0, 1.0, 8.0, 1.0], [3.0, 1.0, 3.0, 4.0, 2.0, 4.0, 2.0]];

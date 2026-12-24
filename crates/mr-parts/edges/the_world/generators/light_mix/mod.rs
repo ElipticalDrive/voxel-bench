@@ -27,6 +27,8 @@ impl DynNode for Node {
     }
 }
 
+pub type Is<'s> = crate::nodes::light_list_source::LightListSource<'s>;
+
 pub fn component() -> Component {
     let sky = KnobDecl { name: "sky_size", default: 0.2, doc: "the second direction light's angular size, radians", range: Some((0.0, 1.5)), ..Default::default() };
     Component {

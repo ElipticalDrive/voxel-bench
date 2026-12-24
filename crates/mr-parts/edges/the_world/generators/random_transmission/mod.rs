@@ -22,6 +22,8 @@ impl DynNode for Node {
     }
 }
 
+pub type Is<'s> = crate::nodes::transmission_source::TransmissionSource<'s>;
+
 pub fn component() -> Component {
     let whole = |name, default, doc| KnobDecl { name, default, doc, step: 1.0, ..Default::default() };
     Component {

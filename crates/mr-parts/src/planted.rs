@@ -1908,6 +1908,8 @@ fn types(api: &'static str, name: &'static str) -> &'static [ApiType] {
 /// frames' readings it misses, natively, the lower it scores), and the same giving each level
 /// [`OFF`](changing::OFF) rounding steps up, as it states ([`ROUNDED`](changing::ROUNDED)).
 pub mod changing {
+    use std::any::TypeId;
+
     use mr_core::known::{Expect, Frame, Known, given};
     use mr_core::{
         Access, Component, Difference, Domain, DynNode, EdgeOf, Extent, FnDecl, Io, KnobDecl, Library, Loss, MetaField, NodeType, Out, Port, Read,
@@ -2099,23 +2101,25 @@ fn $self.give(px: vec2<u32>, extent: vec2<u32>) -> f32 {
         lib.types_mut().extend([
             ("planted_readings", (|| NodeType {
                 doc: "Gives readings.",
-                outputs: vec![EdgeOf::of::<Vec<Reading>>()],
+                is: Some(TypeId::of::<Source>()),
+                outputs: vec![("readings", EdgeOf::of::<Vec<Reading>>())],
                 form: &[MetaField::IS_SOURCE],
                 ..Default::default()
             }) as mr_core::MakeNodeType),
             ("planted_levels", || NodeType {
                 doc: "Gives readings as levels.",
-                inputs: vec![EdgeOf::of::<Vec<Reading>>()],
-                outputs: vec![EdgeOf::of::<Vec<Level>>()],
+                is: Some(TypeId::of::<Whole>()),
+                inputs: vec![("readings", EdgeOf::of::<Vec<Reading>>())],
+                outputs: vec![("levels", EdgeOf::of::<Vec<Level>>())],
                 form: &[MetaField::IS_COMPARED],
                 ..Default::default()
             }),
         ]);
         lib.components_mut().extend([
-            (SOURCE, mr_core::component_maker(source)),
-            (WHOLE, mr_core::component_maker(whole)),
-            (KEPT, mr_core::component_maker(|| kept(0, give!("0u"), Loss::None))),
-            (ROUNDED, mr_core::component_maker(|| kept(OFF, give!("3u"), Loss::Rounding(&[("cpu", OFF), ("gpu", OFF)])))),
+            (SOURCE, mr_core::component_of::<Source>(source)),
+            (WHOLE, mr_core::component_of::<Whole>(whole)),
+            (KEPT, mr_core::component_of::<Whole>(|| kept(0, give!("0u"), Loss::None))),
+            (ROUNDED, mr_core::component_of::<Whole>(|| kept(OFF, give!("3u"), Loss::Rounding(&[("cpu", OFF), ("gpu", OFF)])))),
         ]);
         lib
     }

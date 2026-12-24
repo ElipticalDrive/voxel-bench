@@ -1532,6 +1532,21 @@ fn a_technique_is_scored_through_each_features_path() {
             assert_eq!(i.equal < i.total, left_out != wrong_on, "wrong with {FEATURE} {}: {s}", if wrong_on { "on" } else { "left out" });
         }
     }
+    // A copy with an optional input more, existing only with the feature, which the reference and
+    // their type lack: of the type all the same, and scored fully with the feature and without.
+    let feature = r.inputs.iter().chain(&r.outputs).flat_map(Port::features).find(|f| f.name == FEATURE).expect("declared");
+    let mut more = r.clone();
+    more.inputs.push(Port { name: "planted_more", ..r.inputs[0].clone() }.only_with(feature).optional());
+    let mut planted = lib.clone();
+    planted.components_mut().push(("planted_more", mr_core::component_maker(move || Component { meta: &[("is", "technique")], known: mr_core::known_maker(Vec::new), ..more.clone() })));
+    let scores = mr_core::check::check(&planted, "planted_more", &sampling);
+    for left_out in [true, false] {
+        assert!(scores.iter().any(|s| s.modes.contains(&(FEATURE, "without")) == left_out), "{FEATURE} left out {left_out}: no score");
+    }
+    for s in &scores {
+        let i = s.outcome.as_ref().unwrap_or_else(|e| panic!("{s}: {e:?}"));
+        assert!(i.total > 0 && i.equal == i.total && s.reference == REFERENCE, "{s}");
+    }
     // A copy whose inputs read the feature from none of them: never on, refused by name.
     let mut unread = r.clone();
     for p in &mut unread.inputs {

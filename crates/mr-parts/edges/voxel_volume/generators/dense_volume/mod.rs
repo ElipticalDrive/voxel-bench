@@ -287,6 +287,8 @@ pub fn technique() -> Component {
     }
 }
 
+pub type Is<'s> = crate::nodes::changes_volume::ChangesVolume<'s>;
+
 /// The generator of voxel volumes with code on every device the technique has, for the checks where no
 /// reference of a node type giving the type has code where the input is read (a GPU): the
 /// technique `dense_grid` itself, its one declaration ([`technique`]), as a generator. It may be

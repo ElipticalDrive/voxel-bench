@@ -2,8 +2,8 @@
 //! `component.rs` (for one part): code outside a part's directory never names it (an edge type
 //! may be named by components, node types, worlds, renderers' sources and the generators an edge
 //! type supplies (in its `generators/`, components as any), an API by components
-//! and edge types, a node type by the components of that type, as the library finds their
-//! types).
+//! and edge types, a node type by renderers' sources and by the components of that type,
+//! generators among them, as the library finds their types).
 //! "Names" means, in code (comments and text for people left out, see [`code_of`]): the string
 //! `"name"`, or `name` joined to a path by `::`, or a component's Rust value (`parts::Name`).
 // Each test binary including this module uses a part of it.
@@ -33,8 +33,8 @@ pub const NOT_CODE: &[&str] = &["md", "tour", "lock", "ppm", "png", "txt"];
 pub const PROGRAMS: &[&str] = &["crates/mr-parts/programs"];
 
 /// The renderers' sources besides [`PROGRAMS`]: those the tests build through a host. A source
-/// may define components of its own, which name the edge types of their ports as a component
-/// of the library does; so a source may name edge types.
+/// may define components of its own, which name the edge types of their ports and their node type
+/// as a component of the library does; so a source may name both.
 pub const SOURCES: &[&str] = &["crates/mr-parts/tests/sources"];
 
 /// Whether `file` (its path in the tree) is test code, read as a program is: tests state
@@ -224,11 +224,12 @@ pub fn violations_typed(root: &Path, only: Option<(&str, &str)>, types: &[(&str,
             let under = |k: &str| file.starts_with(root.join(PARTS).join(k));
             let source = PROGRAMS.iter().chain(SOURCES).any(|p| file.starts_with(root.join(p)));
             // A generator an edge type supplies is a component: it names its ports' edge types.
-            let generator = file.strip_prefix(root.join(PARTS).join("edges")).is_ok_and(|f| f.iter().any(|c| c == "generators"));
+            let within = file.strip_prefix(root.join(PARTS).join("edges")).unwrap_or(Path::new(""));
+            let generator = within.iter().skip_while(|c| *c != "generators").nth(1).and_then(|c| c.to_str());
             let user = match *kind {
-                "edges" => under("components") || under("nodes") || under("worlds") || source || generator,
+                "edges" => under("components") || under("nodes") || under("worlds") || source || generator.is_some(),
                 "apis" => under("components") || under("edges"),
-                "nodes" => types.iter().any(|(c, t)| t == name && file.starts_with(root.join(PARTS).join("components").join(c))),
+                "nodes" => source || types.iter().any(|(c, t)| t == name && (generator == Some(c) || file.starts_with(root.join(PARTS).join("components").join(c)))),
                 _ => false,
             };
             // A component's Rust value is its name too, said by what states graphs alone.

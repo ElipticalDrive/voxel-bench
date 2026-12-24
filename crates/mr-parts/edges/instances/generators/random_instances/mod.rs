@@ -69,6 +69,8 @@ impl DynNode for Node {
     }
 }
 
+pub type Is<'s> = crate::nodes::instances_source::InstancesSource<'s>;
+
 pub fn component() -> Component {
     let whole = |name, default, doc| KnobDecl { name, default, doc, step: 1.0, ..Default::default() };
     Component {

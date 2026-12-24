@@ -385,12 +385,16 @@ pub fn item(editor: &Editor, open: &Open, item: &Item) -> Vec<String> {
             }
         }
         Item::Edge(e) => {
-            let Some(spec) = g.edges.iter().find(|s| EdgeId::of(s) == *e) else { return out };
+            let Some(k) = g.edges.iter().position(|s| EdgeId::of(s) == *e) else { return out };
+            let spec = &g.edges[k];
             let ty = lib.edge_type(g, spec);
             out.push(format!("The wire from `{}` to `{}` carries {}.", e.from, e.to, type_of(ty.as_deref())));
             let doc = ty.as_deref().and_then(|t| lib.edge_types.iter().find(|x| x.name == t)?.doc.clone());
             out.extend(doc.map(|d| format!("  {}: {d}", type_of(ty.as_deref()))));
             out.push(format!("It is {}.", timing(Timing::of(spec))));
+            if !mr_core::meta::taken(g, open.session.library()).1.contains(&k) {
+                out.push(format!("It is left out: `{}` is an optional input the component there does without.", e.to));
+            }
             let name = e.to_string();
             if let Some(how) = open.session.status().and_then(|s| s.edge_shown(&name)) {
                 out.push(format!("Compiled: {how}."));

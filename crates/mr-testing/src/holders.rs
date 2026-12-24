@@ -3,47 +3,17 @@
 //! code runs. What is asked of every component once goes through here, so that a component adds
 //! its own graph and a graph none.
 use mr_core::check::Place;
-use mr_core::graph::End;
 use mr_core::meta::{Made, Part};
-use mr_core::{Component, Graph, Meaning, Need, Port, UnitSpec};
+use mr_core::{Component, Graph, Meaning, UnitSpec};
 
-/// The port of `to` standing where `from`'s port `port` stood: of the same type and the same
-/// rank among `from`'s ports of that type.
-fn port_of(from: &Component, to: &Component, port: &str) -> Option<String> {
-    let at = |ports: &[Port]| ports.iter().position(|p| p.name == port).map(|i| (ports[i].ty, ports[..i].iter().filter(|p| p.ty == ports[i].ty).count()));
-    let find = |ports: &[Port], (ty, rank): (std::any::TypeId, usize)| ports.iter().filter(|p| p.ty == ty).nth(rank).map(|p| p.name.to_string());
-    match (at(&from.inputs), at(&from.outputs)) {
-        (Some(i), _) => find(&to.inputs, i),
-        (_, Some(o)) => find(&to.outputs, o),
-        _ => None,
-    }
-}
-
-/// `g` with component `name` (`c`) at node `at` instead of what stands there (`was`), knobs set
-/// to `knobs` (those it declares of the node's own when `None`), its ports renamed. An edge into
-/// an optional input of what stood there goes where `c` has no such input: `c` does without it.
-/// A reference standing in a technique's place gets the node's knobs it declares, then its
-/// policy's setting.
-pub fn swapped(g: &Graph, at: usize, was: &Component, (name, c): (&str, &Component), knobs: Option<Vec<(String, f64)>>) -> Graph {
+/// `g` with component `name` (`c`) at node `at` instead of what stands there, knobs set to `knobs`
+/// (those it declares of the node's own when `None`). Its ports have the names of its type's, so
+/// every edge stays as it is; one into an optional input it lacks the compiler leaves out.
+pub fn swapped(g: &Graph, at: usize, (name, c): (&str, &Component), knobs: Option<Vec<(String, f64)>>) -> Graph {
     let mut g = g.clone();
-    let id = g.nodes[at].id.clone();
     let node = &mut g.nodes[at];
     node.component = name.to_string();
     node.knobs = knobs.unwrap_or_else(|| node.knobs.iter().filter(|(k, _)| c.knobs.iter().any(|d| d.name == k)).cloned().collect());
-    let optional = |port: &str| was.inputs.iter().any(|p| p.name == port && p.need == Need::Optional);
-    g.edges.retain(|e| e.to.node != id || !optional(&e.to.port) || port_of(was, c, &e.to.port).is_some());
-    let rename = |end: &mut End| {
-        if end.node == id {
-            end.port = port_of(was, c, &end.port).unwrap_or_else(|| panic!("`{name}` has a port where `{}` stood", end.port));
-        }
-    };
-    for e in &mut g.edges {
-        rename(&mut e.from);
-        rename(&mut e.to);
-    }
-    for (_, end) in &mut g.outputs {
-        rename(end);
-    }
     g
 }
 

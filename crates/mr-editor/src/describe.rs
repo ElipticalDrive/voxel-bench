@@ -367,7 +367,7 @@ impl Described {
             WorldAbout { name, doc: w.doc, settings: w.settings, feeds, types, made, picture: Default::default() }
         };
         let node_type = |(name, t): &(&'static str, NodeType)| {
-            let all = |ends: &[EdgeOf]| ends.iter().map(|e| made.edge_named(e)).collect();
+            let all = |ports: &[(&str, EdgeOf)]| ports.iter().map(|(_, e)| made.edge_named(e)).collect();
             NodeTypeAbout { name, doc: t.doc, takes: all(&t.inputs), gives: all(&t.outputs), form: t.form }
         };
         let observers = mr_parts::observers();

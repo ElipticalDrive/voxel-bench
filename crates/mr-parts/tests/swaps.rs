@@ -188,12 +188,11 @@ fn stranded(ty: &str, held: &[&str], t: &Tally) -> Option<String> {
 
 /// The swaps of node `at` of `g` (named `file`) by component `q` into `t`.
 fn node_swaps(lib: &Library, made: &Made, records: &Records, (file, g, at): Holder, q: &mr_core::meta::Part, t: &mut Tally) {
-    let Some(was) = made.part(&g.nodes[at].component) else { return };
     let mut seen = vec![];
-    one(lib, made, records, (file, g, at, &was.component), q, t, &mut seen);
+    one(lib, made, records, (file, g, at), q, t, &mut seen);
     for place in mr_core::check::placements(lib, &q.component) {
         if !seen.contains(&place.shown) {
-            one(lib, made, records, (file, &placed(g, at, &place), at, &was.component), q, t, &mut seen);
+            one(lib, made, records, (file, &placed(g, at, &place), at), q, t, &mut seen);
         }
     }
 }
@@ -207,9 +206,9 @@ fn swaps_at(lib: &Library, records: &Records, held: Holder, name: &str) -> Tally
 
 /// One swap at the placement `g` gives node `at`, unless it ran there already (`seen`, the
 /// placements it ran at).
-fn one(lib: &Library, made: &Made, records: &Records, (file, g, at, was): (&str, &Graph, usize, &Component), q: &mr_core::meta::Part, t: &mut Tally, seen: &mut Vec<String>) {
+fn one(lib: &Library, made: &Made, records: &Records, (file, g, at): Holder, q: &mr_core::meta::Part, t: &mut Tally, seen: &mut Vec<String>) {
     let id = &g.nodes[at].id;
-    let standing = swapped(g, at, was, (q.name, &q.component), None);
+    let standing = swapped(g, at, (q.name, &q.component), None);
     let (place, ours) = match frames(&standing, lib, id) {
         Ok(f) => f,
         Err(e) if e.iter().all(lacking) => {
@@ -235,7 +234,7 @@ fn one(lib: &Library, made: &Made, records: &Records, (file, g, at, was): (&str,
     let knobs: Vec<(String, f64)> = own.chain(policy.setting.iter().map(|(k, v)| (k.to_string(), *v))).collect();
     // The reference where the technique ran, else where the compiler puts it; given what the
     // technique is given (an optional input the technique lacks is bound for neither).
-    let judge = swapped(&standing, at, &q.component, (policy.reference, r), Some(knobs));
+    let judge = swapped(&mr_core::meta::taken(&standing, lib).0, at, (policy.reference, r), Some(knobs));
     let theirs = match frames(&judge, lib, id) {
         Err(e) if e.iter().all(lacking) => frames(&unplaced(&judge, at), lib, id),
         f => f,
@@ -288,37 +287,37 @@ fn every_component_of_a_nodes_type_stands_in_its_place() {
     assert!(t.compared > 0 && t.exact > 0, "{t:?}");
 }
 
-/// Planted: a component lacking an optional input that a shipped graph binds stands there without
-/// that edge, everything else as it was; one lacking an input always needed is no swap of it.
+/// A component lacking an optional input that a shipped graph binds stands there with that edge
+/// left out, giving what it gives in the graph without it; an edge into an input no component of
+/// its type has is refused, naming it.
 #[test]
 fn a_component_without_an_optional_input_stands_there_without_its_edge() {
+    let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
     let made = lib.made();
-    let graphs = mr_testing::shipped();
-    // The last input of its type a component has, of the need asked for, bound in a shipped
-    // graph: the graph, the node, its component and the input.
-    let bound = |need: mr_core::Need| {
-        let found = |g: &Graph, e: &mr_core::graph::EdgeSpec| {
-            let at = g.nodes.iter().position(|n| n.id == e.to.node)?;
-            let c = &made.part(&g.nodes[at].component)?.component;
-            let i = c.inputs.iter().position(|p| p.name == e.to.port && p.need == need)?;
-            c.inputs[i + 1..].iter().all(|p| p.ty != c.inputs[i].ty).then(|| (g.clone(), at, c.clone(), i))
-        };
-        graphs.iter().find_map(|(_, g)| g.edges.iter().find_map(|e| found(g, e))).expect("a bound input")
+    // A shipped graph binding an input that another component of its node's type does without:
+    // the graph with that component there, the node and the edge. Its inputs request no feature
+    // (they state their size alone), as that component may support fewer.
+    let found = |g: &Graph, k: usize| {
+        let to = &g.edges[k].to;
+        let at = g.nodes.iter().position(|n| n.id == to.node)?;
+        let ty = made.type_name(made.part(&g.nodes[at].component)?)?;
+        let q = standing(&made, ty).find(|q| mr_core::meta::does_without(&lib, &q.component, &to.port))?;
+        let mut g = swapped(&unplaced(g, at), at, (q.name, &q.component), None);
+        g.inputs.iter_mut().for_each(|i| i.fields.retain(|(f, _)| ["w", "h"].contains(&f.as_str())));
+        Some((g, at, k))
     };
-    let without = |(g, at, was, i): &(Graph, usize, Component, usize)| {
-        let mut less = was.clone();
-        less.inputs.remove(*i);
-        swapped(g, *at, was, (&g.nodes[*at].component, &less), None)
-    };
-    let held = bound(mr_core::Need::Optional);
-    let (g, at, was, i) = &held;
-    let mut wanted = g.clone();
-    wanted.edges.retain(|e| e.to.node != g.nodes[*at].id || e.to.port != was.inputs[*i].name);
-    assert!(wanted.edges.len() < g.edges.len());
-    assert_eq!(without(&held), wanted, "without `{}`", was.inputs[*i].name);
-    let needed = bound(mr_core::Need::Always);
-    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| without(&needed))).is_err());
+    let (g, at, k) = mr_testing::shipped().iter().find_map(|(_, g)| (0..g.edges.len()).find_map(|k| found(g, k))).expect("such an input");
+    let mut without = g.clone();
+    without.edges.remove(k);
+    let (left, of) = mr_core::meta::taken(&g, &lib);
+    assert!(left.edges == without.edges && !of.contains(&k), "{left}");
+    let words = |g: &Graph| frames(g, &lib, &g.nodes[at].id).unwrap_or_else(|e| panic!("{}", said(&e))).1.into_iter().flatten().map(|(n, w, _)| (n, w)).collect::<Vec<_>>();
+    assert!(words(&g) == words(&without), "`{}` without its edge {k}", g.nodes[at].component);
+    let mut misspelt = g.clone();
+    misspelt.edges[k].to.port = "planted_port".into();
+    let why = said(&frames(&misspelt, &lib, &g.nodes[at].id).expect_err("no input of that name"));
+    assert!(why.contains("no input `planted_port`"), "{why}");
 }
 
 /// A type whose context graph moved to one where all its swaps lack code, as they do in every

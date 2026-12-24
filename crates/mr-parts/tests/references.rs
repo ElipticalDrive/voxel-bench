@@ -2069,12 +2069,16 @@ impl DynNode for Source {
     }
 }
 
-/// A source (code in the library's first native API only) of contract `name`'s input types,
+/// A source (code in the library's first native API only) of a node type contract `name` checks,
 /// giving the inputs of its case `case`.
 fn breaking(name: &'static str, case: usize) -> Component {
     let lib = mr_parts::library();
     let native = lib.apis().iter().find(|(_, d)| d.facts.native).expect("a native API").0;
     let contract = lib.component(name).unwrap();
+    let made = lib.made();
+    let checked = |c: &&Component| c.inputs.is_empty() && mr_core::check::references_of(&lib, c).contains(&name);
+    let source = made.parts.iter().map(|p| &p.component).find(checked).expect("a source it checks");
+    let named = |p: &Port| source.outputs.iter().find(|o| o.typed() == p.typed()).expect("an output of each type it takes").name;
     let functions = (0..contract.inputs.len())
         .map(|p| {
             let port = &contract.inputs[p];
@@ -2087,12 +2091,13 @@ fn breaking(name: &'static str, case: usize) -> Component {
         .collect();
     let mut planted = Component {
         doc: "a planted source",
+        is: source.is,
         inputs: vec![],
         // Each giving the parts its input reads (a port of members gives the members read).
         outputs: contract
             .inputs
             .iter()
-            .map(|p| Port { within: vec![], gives: p.reads.iter().map(|r| r.0).collect(), reads: vec![], ..p.clone() })
+            .map(|p| Port { name: named(p), within: vec![], gives: p.reads.iter().map(|r| r.0).collect(), reads: vec![], ..p.clone() })
             .collect(),
         knobs: vec![],
         functions,
@@ -2272,7 +2277,7 @@ fn a_component_naming_an_api_wrongly_is_refused() {
 /// only in where it runs.
 fn fed_by_a_generator(lib: &Library) -> (&'static str, &'static str, Library, Library, Component) {
     let (api, broken, mended) = mr_testing::unbuildable(lib, KEPT);
-    (KEPT, api, broken, mended, changing::source())
+    (KEPT, api, broken, mended, lib.component(changing::SOURCE).expect("listed"))
 }
 
 /// `l` with technique `name`'s first input listing the generators `first` before its own.

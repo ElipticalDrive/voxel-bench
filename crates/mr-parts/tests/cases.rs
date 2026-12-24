@@ -21,6 +21,7 @@
 //! kind added to that type alone touches no other type or node. A source is checked by the
 //! references of the node types its own type declares, by their edge types: one of each type,
 //! every one judging (two planted contracts, each catching its own planted flaw).
+use std::any::{Any, TypeId};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
@@ -105,7 +106,7 @@ const TOTAL_FORM: &[MetaField] = &[
 ];
 
 fn total_type() -> NodeType {
-    NodeType { doc: "planted: a list's sum", inputs: vec![EdgeOf::of::<Vec<u32>>()], outputs: vec![EdgeOf::of::<Total>()], form: TOTAL_FORM, ..Default::default() }
+    NodeType { doc: "planted: a list's sum", form: TOTAL_FORM, ..planted_type::<Total>(&[words("v")], &[("sum", EdgeOf::of::<Total>())]) }
 }
 
 struct Sum(u32);
@@ -120,6 +121,7 @@ impl DynNode for Sum {
 
 fn total(meta: &'static [(&'static str, &'static str)], new: fn(&mr_core::Knobs) -> Box<dyn DynNode>) -> Component {
     let mut c = component("Planted: a list's sum.", vec![list("v")], vec![total_port("sum")], vec![once("sum", 1, vec![ONE])], new, meta);
+    c.is = is::<Total>();
     c.known = mr_core::known_maker(|| {
         let frame = |v: Vec<u32>, s: u32| Frame { inputs: vec![given(v)], expect: vec![Some(Expect::stored(Total(vec![s])))] };
         vec![Known { name: "three", frames: vec![frame(vec![1, 2, 3], 6)] }, Known { name: "one", frames: vec![frame(vec![7], 7)] }]
@@ -160,9 +162,27 @@ const FORM: &[MetaField] = &[MetaField {
     ..MetaField::NONE
 }];
 
-/// A planted node type of the form [`FORM`].
-fn planted_type(inputs: Vec<EdgeOf>, outputs: Vec<EdgeOf>) -> NodeType {
-    NodeType { doc: "planted", inputs, outputs, form: FORM, ..Default::default() }
+/// The ports of a planted node type, or some of them.
+type Ports = [(&'static str, EdgeOf)];
+
+/// A planted node type of the form [`FORM`], known by `T`.
+fn planted_type<T: Any>(inputs: &Ports, outputs: &Ports) -> NodeType {
+    NodeType { doc: "planted", is: is::<T>(), inputs: inputs.to_vec(), outputs: outputs.to_vec(), form: FORM, ..Default::default() }
+}
+
+/// The planted node type known by `T`, as a component states it.
+fn is<T: Any>() -> Option<TypeId> {
+    Some(TypeId::of::<T>())
+}
+
+/// A port `name` of a planted node type, carrying a list ([`list`]).
+fn words(name: &'static str) -> (&'static str, EdgeOf) {
+    (name, EdgeOf::of::<Vec<u32>>())
+}
+
+/// The planted type of sources of lists.
+fn values_type() -> NodeType {
+    planted_type::<Values>(&[], &[words("values")])
 }
 
 const ONE: Write = Write::Output { port: 0, how: Out::One };
@@ -199,6 +219,7 @@ fn values() -> Component {
         |k| Box::new(Values { seed: k.get("seed") as u32, ties: k.get("ties") == 1.0, frame: 0 }),
         GENERATOR,
     );
+    c.is = is::<Values>();
     c.knobs = vec![
         KnobDecl { name: "seed", default: 1.0, doc: "which values", ..Default::default() },
         KnobDecl { name: "ties", doc: "1: a value twice, the largest three times", ..Default::default() },
@@ -278,6 +299,7 @@ impl DynNode for Pick {
 /// A `pick` keeping the last of ties if `last`, stating `keeps`.
 fn pick(new: fn(&mr_core::Knobs) -> Box<dyn DynNode>, keeps: Vec<Keeps>) -> Component {
     let mut c = component("Planted technique: the index of the largest value.", vec![list("v")], vec![list("at")], vec![once("pick", 1, vec![ONE])], new, TECHNIQUE);
+    c.is = is::<Pick>();
     c.cases.keeps = keeps;
     c
 }
@@ -357,6 +379,7 @@ fn pick_ref() -> Component {
         |k| Box::new(PickRef(Tied::of(k))),
         REFERENCE,
     );
+    c.is = is::<Pick>();
     tie(&mut c);
     c.known = mr_core::known_maker(pick_answers);
     c
@@ -372,6 +395,7 @@ fn pick_ref_empty() -> Component {
         |k| Box::new(Pick { last: false, nothing: k.get("empty") == 1.0 }),
         REFERENCE,
     );
+    c.is = is::<Pick>();
     c.knobs.push(KnobDecl { name: "empty", doc: "an empty list gives 0 index 0, 1 nothing", modes: &[Mode { value: 0.0, name: "zero" }, Mode { value: 1.0, name: "nothing" }], ..Default::default() });
     c.cases.decides.push(Case { knob: "empty", ..Default::default() });
     c.known = mr_core::known_maker(pick_answers);
@@ -417,6 +441,7 @@ fn land() -> Component {
         ..FnDecl::new("land", Domain::Items { input: 0 })
     };
     let mut c = component("Planted technique: items land by value, the nearest wins.", vec![list("v")], vec![near("near")], vec![f], |_| Box::new(Land), TECHNIQUE);
+    c.is = is::<Land>();
     c.code = vec![(apis().1, LAND)];
     c
 }
@@ -447,6 +472,7 @@ fn land_ref() -> Component {
         |k| Box::new(LandRef(Tied::of(k))),
         REFERENCE,
     );
+    c.is = is::<Land>();
     tie(&mut c);
     c.known = mr_core::known_maker(|| {
         let frame = |v: Vec<u32>, at: Vec<u32>| Frame { inputs: vec![given(v)], expect: vec![Some(Expect::stored(Near(at)))] };
@@ -461,9 +487,9 @@ fn land_ref() -> Component {
 fn library() -> mr_core::Library {
     let mut lib = mr_parts::library();
     lib.types_mut().extend([
-        ("planted_values", (|| planted_type(vec![], vec![EdgeOf::of::<Vec<u32>>()])) as fn() -> NodeType),
-        ("planted_pick", || planted_type(vec![EdgeOf::of::<Vec<u32>>()], vec![EdgeOf::of::<Vec<u32>>()])),
-        ("planted_land", || planted_type(vec![EdgeOf::of::<Vec<u32>>()], vec![EdgeOf::of::<Near>()])),
+        ("planted_values", values_type as fn() -> NodeType),
+        ("planted_pick", || planted_type::<Pick>(&[words("v")], &[words("at")])),
+        ("planted_land", land_type),
         ("planted_total", total_type),
     ]);
     lib.components_mut().extend([
@@ -722,13 +748,13 @@ fn metadata_not_fitting_its_form_and_ports_of_no_type_are_refused() {
         println!("{r}");
     }
     let says = |what: &str| refused.iter().any(|r| r.contains(what));
-    assert!(says("node types `planted_total` and `planted_total_again` both declare"));
+    assert!(says("node types `planted_total` and `planted_total_again` are one type"));
     assert!(says("component `total_sideways`: its metadata does not fit the form of its node type `planted_total`: field `carry` allows no value `sideways` (it allows: wide, dropped)"));
     assert!(says("component `total_unstated`: its metadata does not fit the form of its node type `planted_total`: it states no value of field `carry`"));
     assert!(says("component `total_foreign`: its metadata does not fit the form of its node type `planted_total`: its type has no field `tie` (its fields: role, carry)"));
     assert!(says("component `total_twice`: its metadata does not fit the form of its node type `planted_total`: it states field `role` more than once"));
-    assert!(says("component `no_type` takes"), "{refused:?}");
-    assert!(says("no node type of the library declares nodes taking and giving that"));
+    assert!(says("component `no_type`, taking"), "{refused:?}");
+    assert!(says("states no node type the library declares"));
     assert_eq!(refused.len(), 6, "nothing else: {refused:?}");
     // The check refuses them too, saying why, and scores nothing.
     for name in ["total_sideways", "no_type"] {
@@ -737,15 +763,63 @@ fn metadata_not_fitting_its_form_and_ports_of_no_type_are_refused() {
     }
 }
 
+/// Two node types of equal ports stand side by side: a component is of the one it states, and is
+/// judged by that one's reference alone.
+#[test]
+fn node_types_of_equal_ports_stand_side_by_side() {
+    struct Twin;
+    let mut lib = library();
+    lib.types_mut().push(("planted_twin", || planted_type::<Twin>(&[words("v")], &[words("at")])));
+    lib.components_mut().extend([("twin_ref", mr_core::component_of::<Twin>(pick_ref)), ("twin_last", mr_core::component_of::<Twin>(pick_last))]);
+    assert_eq!(mr_core::meta::refused(&lib), Vec::<String>::new());
+    for (name, ty, reference) in [("pick_last", "planted_pick", "pick_ref"), ("twin_last", "planted_twin", "twin_ref")] {
+        let c = lib.component(name).unwrap();
+        assert_eq!(mr_core::meta::type_of(&lib, &c).map(|t| t.0), Some(ty), "{name}");
+        assert_eq!(mr_core::check::references_of(&lib, &c), vec![reference], "{name}");
+    }
+}
+
+/// A component has the ports of the type it states, by name and edge type: lacking one, giving one
+/// another name or needing one more it is refused, naming the port; an optional input more, under
+/// a name of its own, is no misfit, under a name the type uses it is one.
+#[test]
+fn a_component_has_the_ports_of_the_type_it_states() {
+    let mut lib = library();
+    let refusal = |change: fn(&mut Component)| {
+        let mut c = pick_last();
+        change(&mut c);
+        mr_core::meta::refusal(&lib, "odd", &c)
+    };
+    assert_eq!(refusal(|c| c.inputs.push(list("hint").optional())), None);
+    type Change = fn(&mut Component);
+    let odd: [(Change, &str); 5] = [
+        (|c| c.inputs.clear(), "it has the input `v` (Vec<u32>) of its type 0 times, not once"),
+        (|c| c.inputs.push(list("v")), "it has the input `v` (Vec<u32>) of its type 2 times, not once"),
+        (|c| c.outputs[0].name = "index", "its output `index` (Vec<u32>) is none its type names: `at` (Vec<u32>)"),
+        (|c| c.inputs.push(list("more")), "its input `more` (Vec<u32>) is none its type names: `v` (Vec<u32>)"),
+        (|c| c.inputs.push(near("v").optional()), "its input `v` (Near) is none its type names: `v` (Vec<u32>)"),
+    ];
+    for (change, why) in odd {
+        assert_eq!(refusal(change), Some(format!("component `odd` of node type `planted_pick`: {why}")));
+    }
+    lib.types_mut().push(("planted_nameless", || NodeType { is: None, ..planted_type::<Pick>(&[], &[]) }));
+    assert_eq!(mr_core::meta::refused(&lib), ["node type `planted_nameless` has no identity (`is`), so no component could state it"]);
+}
+
 /// The planted source's type, checked by nodes taking `T` and giving `G`.
 fn values_checked_by<T: 'static, G: 'static>() -> NodeType {
     let checked_by = vec![CheckedBy { inputs: vec![EdgeOf::of::<T>()], outputs: vec![EdgeOf::of::<G>()] }];
-    NodeType { checked_by, ..planted_type(vec![], vec![EdgeOf::of::<Vec<u32>>()]) }
+    NodeType { checked_by, ..values_type() }
+}
+
+/// The planted type of what [`land`] does.
+fn land_type() -> NodeType {
+    planted_type::<Land>(&[words("v")], &[("near", EdgeOf::of::<Near>())])
 }
 
 /// A type with inputs declaring checks.
 fn land_checked() -> NodeType {
-    NodeType { checked_by: values_checked_by::<Vec<u32>, Near>().checked_by, ..planted_type(vec![EdgeOf::of::<Vec<u32>>()], vec![EdgeOf::of::<Near>()]) }
+    NodeType { checked_by: values_checked_by::<Vec<u32>, Near>().checked_by, ..land_type() }
 }
 
 #[test]
@@ -771,7 +845,7 @@ fn a_source_is_checked_by_what_its_type_declares() {
     lib.components_mut().push(("pick_ref_empty", mr_core::component_maker(pick_ref_empty)));
     assert_eq!(found(&lib), vec!["pick_ref", "pick_ref_empty"]);
     // None declared: no reference of its type, as any other part.
-    let lib = with("planted_values", || planted_type(vec![], vec![EdgeOf::of::<Vec<u32>>()]));
+    let lib = with("planted_values", values_type);
     assert_eq!(mr_core::meta::refused(&lib), Vec::<String>::new());
     let s = check(&lib, "source", &SAMPLING);
     assert!(s.len() == 1 && s[0].outcome.as_ref().is_err_and(|e| e.why == "no reference of its type"), "{s:?}");
@@ -823,6 +897,7 @@ impl<const K: u8> DynNode for Contract<K> {
 fn contract_of<const K: u8>() -> Component {
     let out = Port::of::<Breaches<K>>("breaches").stored(Stored::new(1, breaches_upload::<K>, breaches_download::<K>));
     let mut c = component("Planted contract of lists.", vec![list("v")], vec![out], vec![once("probe", 1, vec![ONE])], |_| Box::new(Contract::<K>), REFERENCE);
+    c.is = is::<Contract<K>>();
     c.known = mr_core::known_maker(|| {
         let frame = |v: Vec<u32>, n: u32| Frame { inputs: vec![given(v)], expect: vec![Some(Expect::stored(Breaches::<K>(vec![n])))] };
         let flaw = if K == 0 { 200 } else { 0 };
@@ -845,14 +920,20 @@ impl<const F: u32> DynNode for Lists<F> {
 
 /// A planted source technique of lists adding `F` (1: kept by both contracts).
 fn lists<const F: u32>() -> Component {
-    component("Planted source of lists.", vec![], vec![list("values")], vec![once("values", 0, vec![ONE])], |_| Box::new(Lists::<F>(0)), TECHNIQUE)
+    let c = component("Planted source of lists.", vec![], vec![list("values")], vec![once("values", 0, vec![ONE])], |_| Box::new(Lists::<F>(0)), TECHNIQUE);
+    Component { is: is::<Values>(), ..c }
 }
 
 /// The planted source's type, checked by the types of contract `A` and of contract `B`, in that
 /// order.
 fn checked_by_two<const A: u8, const B: u8>() -> NodeType {
     let by = |out: EdgeOf| CheckedBy { inputs: vec![EdgeOf::of::<Vec<u32>>()], outputs: vec![out] };
-    NodeType { checked_by: vec![by(EdgeOf::of::<Breaches<A>>()), by(EdgeOf::of::<Breaches<B>>())], ..planted_type(vec![], vec![EdgeOf::of::<Vec<u32>>()]) }
+    NodeType { checked_by: vec![by(EdgeOf::of::<Breaches<A>>()), by(EdgeOf::of::<Breaches<B>>())], ..values_type() }
+}
+
+/// The type of planted contract `K`.
+fn contract_type<const K: u8>() -> NodeType {
+    planted_type::<Contract<K>>(&[words("v")], &[("breaches", EdgeOf::of::<Breaches<K>>())])
 }
 
 #[test]
@@ -863,8 +944,8 @@ fn a_source_is_checked_by_every_type_its_type_declares_each_judging() {
             let mut lib = library();
             lib.types_mut().iter_mut().find(|(n, _)| *n == "planted_values").unwrap().1 = of;
             lib.types_mut().extend([
-                ("planted_bounds", (|| planted_type(vec![EdgeOf::of::<Vec<u32>>()], vec![EdgeOf::of::<Breaches<0>>()])) as fn() -> NodeType),
-                ("planted_form", || planted_type(vec![EdgeOf::of::<Vec<u32>>()], vec![EdgeOf::of::<Breaches<1>>()])),
+                ("planted_bounds", contract_type::<0> as fn() -> NodeType),
+                ("planted_form", contract_type::<1>),
             ]);
             let mut contracts = vec![("bounds", mr_core::component_maker(contract_of::<0>)), ("form", mr_core::component_maker(contract_of::<1>))];
             if swapped {
@@ -913,7 +994,7 @@ fn a_source_is_checked_by_every_type_its_type_declares_each_judging() {
 fn a_generator_is_checked_by_the_contract_its_type_declares() {
     let mut lib = library();
     lib.types_mut().iter_mut().find(|(n, _)| *n == "planted_values").unwrap().1 = values_checked_by::<Vec<u32>, Breaches<0>>;
-    lib.types_mut().push(("planted_bounds", || planted_type(vec![EdgeOf::of::<Vec<u32>>()], vec![EdgeOf::of::<Breaches<0>>()])));
+    lib.types_mut().push(("planted_bounds", contract_type::<0>));
     lib.components_mut().extend([
         ("bounds", mr_core::component_maker(contract_of::<0>)),
         ("generator_right", mr_core::component_maker(|| Component { meta: GENERATOR, ..lists::<1>() })),
@@ -932,7 +1013,7 @@ fn a_generator_is_checked_by_the_contract_its_type_declares() {
     let large = judged("generator_large");
     assert!(large.iter().all(|f| *f < 1.0), "the breaching generator: {large:?}");
     // A type declaring no checks: its generator is not checked.
-    lib.types_mut().iter_mut().find(|(n, _)| *n == "planted_values").unwrap().1 = || planted_type(vec![], vec![EdgeOf::of::<Vec<u32>>()]);
+    lib.types_mut().iter_mut().find(|(n, _)| *n == "planted_values").unwrap().1 = values_type;
     let checked = mr_core::check::checked(&lib);
     assert!(!checked.contains(&"generator_right") && !checked.contains(&"generator_large"), "{checked:?}");
 }

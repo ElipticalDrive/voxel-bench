@@ -2,11 +2,16 @@
 //! `own.rs`'s renderer lit by `own_sky`, a source this program defines (a still evening sky,
 //! reading nothing), not by the world's lights, and posterized by a component of its own,
 //! `own_levels`.
+use std::any::TypeId;
+
 use mr_core::{
     Component, Domain, DynNode, FnDecl, Io, Out, Write,
     structure::{Build, Structure},
 };
-use mr_parts::edges::the_world::{self, lighting::sky::Lights};
+use mr_parts::{
+    edges::the_world::{self, lighting::sky::Lights},
+    nodes::lights_source::LightsSource,
+};
 
 #[allow(dead_code)]
 #[path = "own.rs"]
@@ -29,6 +34,7 @@ impl DynNode for Sky {
 /// The source this program defines: the sky, the same every frame.
 pub fn sky() -> Component {
     Component {
+        is: Some(TypeId::of::<LightsSource>()),
         outputs: vec![the_world::port("sky").gives("lighting.sky")],
         functions: vec![FnDecl {
             writes: vec![Write::Output { port: 0, how: Out::One }],

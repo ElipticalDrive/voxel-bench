@@ -1,11 +1,12 @@
-//! What a node is within its node type: the type found from a component's ports among the
-//! library's declared node types ([`NodeType`]), its metadata checked against the type's form,
+//! What a node is within its node type: the type a component states, among the library's declared
+//! ones ([`NodeType`]), its ports and metadata checked against what the type declares,
 //! and the meaning to the checks its values carry ([`Meaning`]). Nothing here knows a value or
 //! a field by name: a type's form says what each value means.
 use std::any::TypeId;
+use std::borrow::Cow;
 use std::sync::Arc;
 
-use crate::{ApiDecl, Component, EdgeOf, Library, Meaning, MetaField, Need, NodeType, Takes};
+use crate::{ApiDecl, CheckedBy, Component, EdgeOf, Graph, Library, Meaning, MetaField, Need, NodeType, Port, Takes};
 
 /// Sorted types.
 fn sorted(t: impl Iterator<Item = TypeId>) -> Vec<TypeId> {
@@ -14,19 +15,17 @@ fn sorted(t: impl Iterator<Item = TypeId>) -> Vec<TypeId> {
     t
 }
 
-/// Whether `c`'s ports take and give exactly what is declared (port names and order aside).
-/// Whether the input `p` counts among what its node takes, for its node type and its kind: an
-/// optional input does not, existing with features or without (it adds something used where it
-/// is connected, not a kind of node).
-pub(crate) fn taken(p: &crate::Port) -> bool {
-    p.need != Need::Optional
+/// Whether `c` takes and gives the edge types of what checks a source (its optional inputs aside,
+/// and its outputs giving another's truth, [`Port::truth_of`](field@Port::truth_of)).
+fn fits(d: &CheckedBy, c: &Component) -> bool {
+    let taken = c.inputs.iter().filter(|p| p.need != Need::Optional);
+    let given = c.outputs.iter().filter(|p| p.truth_of.is_none());
+    sorted(d.inputs.iter().map(|e| e.ty)) == sorted(taken.map(|p| p.typed())) && sorted(d.outputs.iter().map(|e| e.ty)) == sorted(given.map(|p| p.typed()))
 }
 
-/// Whether `c` takes and gives the edge types of a node type (its inputs [`taken`], its outputs
-/// but those giving another's truth, [`crate::Port::truth_of`](field@crate::Port::truth_of)).
-fn fits(inputs: &[EdgeOf], outputs: &[EdgeOf], c: &Component) -> bool {
-    let taken = c.inputs.iter().filter(|p| taken(p));
-    sorted(inputs.iter().map(|e| e.ty)) == sorted(taken.map(|p| p.typed())) && sorted(outputs.iter().map(|e| e.ty)) == sorted(c.outputs.iter().filter(|p| p.truth_of.is_none()).map(|p| p.typed()))
+/// Whether `a` and `b` state one node type; one stating none is of no other's.
+pub(crate) fn same_type(a: &Component, b: &Component) -> bool {
+    a.is.is_some() && a.is == b.is
 }
 
 /// The library's declarations, each made once ([`Library::made`]).
@@ -56,7 +55,7 @@ pub struct Part {
 impl Made {
     /// The index into [`Made::types`] of `c`'s node type.
     pub(crate) fn type_at(&self, c: &Component) -> Option<usize> {
-        self.types.iter().position(|(_, t)| fits(&t.inputs, &t.outputs, c))
+        c.is.and_then(|is| self.types.iter().position(|(_, t)| t.is == Some(is)))
     }
 
     /// The name of `p`'s node type.
@@ -69,8 +68,7 @@ impl Made {
     /// no component carries by its Rust type's name, paths cut.
     pub fn edge_named(&self, e: &EdgeOf) -> String {
         let mut ports = self.parts.iter().flat_map(|p| p.component.inputs.iter().chain(&p.component.outputs));
-        let own = || e.category.map_or_else(|| crate::input::shortened(e.ty_name), |c| c.named());
-        ports.find(|p| p.typed() == e.ty).map_or_else(own, crate::Port::category_name)
+        ports.find(|p| p.typed() == e.ty).map_or_else(|| crate::input::shortened(e.ty_name), crate::Port::category_name)
     }
 
     /// The components of node type `ty`, in the library's order.
@@ -119,11 +117,32 @@ impl Library {
     }
 }
 
-/// The node type of `c`, found from its ports: the declared type of the library taking and
-/// giving what it does.
+/// The node type `c` states, where the library declares it.
 pub fn type_of(lib: &Library, c: &Component) -> Option<(&'static str, NodeType)> {
     let made = lib.made();
     made.type_at(c).map(|t| made.types[t].clone())
+}
+
+/// Whether `c` does without its node type's input `port`: it has no such input, and a component of
+/// its type has it as an optional one. An edge into it is left out where a graph is compiled
+/// ([`taken`]); one into an input no component of the type has stays, and is refused.
+pub fn does_without(lib: &Library, c: &Component, port: &str) -> bool {
+    let optional = |p: &Part| p.component.inputs.iter().any(|i| i.name == port && i.need == Need::Optional);
+    !c.inputs.iter().any(|i| i.name == port) && lib.made().parts.iter().any(|p| same_type(&p.component, c) && optional(p))
+}
+
+/// `graph` without the edges into inputs its nodes' components do without ([`does_without`]), and
+/// per edge of it the edge of `graph` it is.
+pub fn taken<'g>(graph: &'g Graph, lib: &Library) -> (Cow<'g, Graph>, Vec<usize>) {
+    let component = |id: &str| graph.nodes.iter().find(|n| n.id == id).and_then(|n| lib.component(&n.component));
+    let kept: Vec<usize> = (0..graph.edges.len())
+        .filter(|&k| !component(&graph.edges[k].to.node).is_some_and(|c| does_without(lib, &c, &graph.edges[k].to.port)))
+        .collect();
+    if kept.len() == graph.edges.len() {
+        return (Cow::Borrowed(graph), kept);
+    }
+    let edges = kept.iter().map(|&k| graph.edges[k].clone()).collect();
+    (Cow::Owned(Graph { edges, ..graph.clone() }), kept)
 }
 
 /// The meaning `meta` carries under `t`'s form, or why it does not fit the form: every field of
@@ -223,37 +242,36 @@ pub(crate) fn checks(made: &Made, name: &str, t: &NodeType) -> (Vec<Vec<&'static
     for d in &t.checked_by {
         let said = format!("node type `{name}` declares it is checked by nodes taking {} and giving {}", types(made, &d.inputs), types(made, &d.outputs));
         if !t.inputs.is_empty() {
-            wrong.push(format!("{said}, but it takes {}: only a source's type declares that", types(made, &t.inputs)));
-        } else if sorted(d.inputs.iter().map(|e| e.ty)) != sorted(t.outputs.iter().map(|e| e.ty)) {
-            wrong.push(format!("{said}, but its nodes give {}: what checks them takes exactly that", types(made, &t.outputs)));
-        } else if !references.iter().any(|(_, r, _)| fits(&d.inputs, &d.outputs, r)) {
+            wrong.push(format!("{said}, but it takes {}: only a source's type declares that", types(made, t.inputs.iter().map(|p| &p.1))));
+        } else if sorted(d.inputs.iter().map(|e| e.ty)) != sorted(t.outputs.iter().map(|p| p.1.ty)) {
+            wrong.push(format!("{said}, but its nodes give {}: what checks them takes exactly that", types(made, t.outputs.iter().map(|p| &p.1))));
+        } else if !references.iter().any(|(_, r, _)| fits(d, r)) {
             wrong.push(format!("{said}: the library has no reference taking and giving that"));
         } else {
             of.push(d);
         }
     }
-    let found = of.iter().map(|d| references.iter().filter(|(_, r, _)| fits(&d.inputs, &d.outputs, r)).map(|(n, _, _)| *n).collect()).collect();
+    let found = of.iter().map(|d| references.iter().filter(|(_, r, _)| fits(d, r)).map(|(n, _, _)| *n).collect()).collect();
     (found, wrong)
 }
 
-/// What the library refuses, each in plain words: a component whose ports match no declared
-/// node type, one whose metadata does not fit its type's form, one of a type whose form offers
-/// no value carrying a meaning ([`offers_meaning`]), one reading a part only with a
-/// feature that is none of its own, a technique whose subtype no reference of its type states
-/// ([`subtype`]), two node types declaring the
-/// same edge types (a type is declared in one place), a declared check of a source's type that
-/// is none ([`checks`]), a component compared that two references judge equally, two probes of
-/// one edge type ([`undecided`]).
+/// What the library refuses, each in plain words: a component stating no declared node type, one
+/// whose ports are not named and typed as its type's, one whose metadata does not fit its type's
+/// form, one of a type whose form offers no value carrying a meaning ([`offers_meaning`]), one
+/// reading a part only with a feature that is none of its own, a technique whose subtype no
+/// reference of its type states ([`subtype`]), a node type without an identity, one listed twice, a
+/// declared check of a source's type that is none ([`checks`]), a component compared that two
+/// references judge equally, two probes of one edge type ([`undecided`]).
 pub fn refused(lib: &Library) -> Vec<String> {
     let made = lib.made();
     let types = &made.types;
     let mut out = vec![];
     for (i, (a, t)) in types.iter().enumerate() {
-        for (b, u) in &types[i + 1..] {
-            let same = sorted(t.inputs.iter().map(|e| e.ty)) == sorted(u.inputs.iter().map(|e| e.ty)) && sorted(t.outputs.iter().map(|e| e.ty)) == sorted(u.outputs.iter().map(|e| e.ty));
-            if same {
-                out.push(format!("node types `{a}` and `{b}` both declare what nodes taking {} and giving {} are: a node type is declared in one place", self::types(&made, &t.inputs), self::types(&made, &t.outputs)));
-            }
+        if t.is.is_none() {
+            out.push(format!("node type `{a}` has no identity (`is`), so no component could state it"));
+        }
+        for (b, _) in types[i + 1..].iter().filter(|(_, u)| t.is.is_some() && u.is == t.is) {
+            out.push(format!("node types `{a}` and `{b}` are one type: a node type is declared in one place"));
         }
     }
     out.extend(types.iter().flat_map(|(n, t)| checks(&made, n, t).1));
@@ -305,12 +323,12 @@ pub fn unfed(lib: &Library) -> Vec<String> {
     out
 }
 
-/// Why the library refuses component `name` (`c`), if it does: its ports match no declared node
-/// type, its metadata does not fit its type's form, its type's form offers no value carrying a
-/// meaning ([`offers_meaning`]), it reads a part only with a feature none of its ports declares
-/// ([`Port::features`](crate::Port::features)), no reference of its type states its subtype
-/// ([`subtype`]), it names an API wrongly ([`api_misfit`]), its type declares a check that is
-/// none, or nothing says which part checks it ([`undecided`]).
+/// Why the library refuses component `name` (`c`), if it does: it states no declared node type, its
+/// ports are not its type's, its metadata does not fit its type's form, its type's form offers no
+/// value carrying a meaning ([`offers_meaning`]), it reads a part only with a feature none of its
+/// ports declares ([`Port::features`](crate::Port::features)), no reference of its type states its
+/// subtype ([`subtype`]), it names an API wrongly ([`api_misfit`]), its type declares a check that
+/// is none, or nothing says which part checks it ([`undecided`]).
 pub fn refusal(lib: &Library, name: &str, c: &Component) -> Option<String> {
     let made = lib.made();
     misfit(&made, lib.apis(), name, c).or_else(|| {
@@ -320,11 +338,11 @@ pub fn refusal(lib: &Library, name: &str, c: &Component) -> Option<String> {
     })
 }
 
-/// Why component `name` (`c`) does not fit the library's node types (its type found, its
-/// metadata not fitting the form, or the form offering no value carrying a meaning), or a region it states names
-/// a knob it does not declare, or a case it leaves free has no rank ([`crate::Cases::rank`]), or
-/// it reads a part only with a feature none of its ports declares, or it names an API
-/// wrongly ([`api_misfit`]), if so.
+/// Why component `name` (`c`) does not fit the library's node types (the type it states, its ports
+/// not the type's, its metadata not fitting the form, or the form offering no value carrying a
+/// meaning), or a region it states names a knob it does not declare, or a case it leaves free has
+/// no rank ([`crate::Cases::rank`]), or it reads a part only with a feature none of its ports
+/// declares, or it names an API wrongly ([`api_misfit`]), if so.
 fn misfit(made: &Made, apis: &[(&'static str, ApiDecl)], name: &str, c: &Component) -> Option<String> {
     api_misfit(apis, name, c)
         .or_else(|| narrow_misfit(apis, name, c))
@@ -587,17 +605,26 @@ fn free_conditions(code: &str) -> Vec<String> {
     all.into_iter().filter(|c| free.contains(c)).collect()
 }
 
-/// Why component `name` (`c`) of node type `t` (`ty`) has a port not named as its type names one
-/// of that edge type, where the type labels its ports ([`EdgeOf::labelled`]).
-fn label_misfit(made: &Made, t: &str, ty: &NodeType, name: &str, c: &Component) -> Option<String> {
-    let inputs: Vec<&EdgeOf> = ty.inputs.iter().chain(&ty.optional).collect();
-    let outputs: Vec<&EdgeOf> = ty.outputs.iter().collect();
-    let given = c.outputs.iter().filter(|p| p.truth_of.is_none());
-    let ports = c.inputs.iter().map(|p| (p, "input", &inputs)).chain(given.map(|p| (p, "output", &outputs)));
-    ports.filter(|(_, _, of)| of.iter().any(|e| e.label.is_some())).find_map(|(p, what, of)| {
-        let there = of.iter().any(|e| e.label == Some(p.name) && e.ty == p.typed());
-        let labels: Vec<String> = of.iter().map(|e| format!("`{}` ({})", e.label.unwrap_or("unnamed"), made.edge_named(e))).collect();
-        (!there).then(|| format!("component `{name}` of node type `{t}`: its {what} `{}` ({}) is none its type names: {}", p.name, p.category_name(), labels.join(", ")))
+/// Why the ports of component `name` (`c`) are not those of its node type `t` (`ty`), by name and
+/// edge type, if they are not: it has each input the type takes and each output it gives, once,
+/// and no other but optional inputs, the type's or under names the type does not use.
+fn port_misfit(made: &Made, t: &str, ty: &NodeType, name: &str, c: &Component) -> Option<String> {
+    let given: Vec<&Port> = c.outputs.iter().filter(|p| p.truth_of.is_none()).collect();
+    let sides = [("input", c.inputs.iter().collect(), &ty.inputs, &ty.optional[..]), ("output", given, &ty.outputs, &[])];
+    sides.into_iter().find_map(|(what, ports, needed, optional)| {
+        let is = |p: &Port, (label, e): &(&str, EdgeOf)| p.name == *label && p.typed() == e.ty;
+        let fits = |p: &&Port| match p.need {
+            Need::Optional => optional.iter().any(|n| is(p, n)) || !needed.iter().chain(optional).any(|(label, _)| *label == p.name),
+            _ => needed.iter().any(|n| is(p, n)),
+        };
+        let said = |(label, e): &(&str, EdgeOf)| format!("`{label}` ({})", made.edge_named(e));
+        let stray = ports.iter().find(|p| !fits(p)).map(|p| {
+            let names: Vec<String> = needed.iter().map(said).chain(optional.iter().map(|n| said(n) + ", optional")).collect();
+            format!("its {what} `{}` ({}) is none its type names: {}", p.name, p.category_name(), names.join(", "))
+        });
+        let has = |n: &&(&str, EdgeOf)| ports.iter().filter(|p| is(p, n)).count();
+        let why = stray.or_else(|| needed.iter().find(|n| has(n) != 1).map(|n| format!("it has the {what} {} of its type {} times, not once", said(n), has(&n))))?;
+        Some(format!("component `{name}` of node type `{t}`: {why}"))
     })
 }
 
@@ -605,7 +632,7 @@ fn label_misfit(made: &Made, t: &str, ty: &NodeType, name: &str, c: &Component) 
 fn misfit_in_type(made: &Made, name: &str, c: &Component) -> Option<String> {
     match made.type_at(c).map(|t| &made.types[t]) {
         None => Some(format!(
-            "component `{name}` takes {} and gives {}: no node type of the library declares nodes taking and giving that",
+            "component `{name}`, taking {} and giving {}, states no node type the library declares",
             names(c.inputs.iter().map(|p| p.category_name())),
             names(c.outputs.iter().map(|p| p.category_name()))
         )),
@@ -613,7 +640,7 @@ fn misfit_in_type(made: &Made, name: &str, c: &Component) -> Option<String> {
             (!offers_meaning(ty)).then(|| {
                 format!("component `{name}` of node type `{t}`: the form of its type offers no value carrying a meaning to the checks, so no node of it is compared, nor stated unchecked by a value of the form")
             })
-        }).or_else(|| label_misfit(made, t, ty, name, c)).or_else(|| {
+        }).or_else(|| port_misfit(made, t, ty, name, c)).or_else(|| {
             let probe = fit(ty, c.meta).ok().flatten() == Some(Meaning::Probe);
             match c.probes {
                 None if probe => Some(format!("component `{name}`: a probe stating no input it probes (`probes`)")),
@@ -683,8 +710,8 @@ fn names(t: impl Iterator<Item = String>) -> String {
     if t.is_empty() { "nothing".into() } else { t.join(", ") }
 }
 
-fn types(made: &Made, ends: &[EdgeOf]) -> String {
-    names(ends.iter().map(|e| made.edge_named(e)))
+fn types<'a>(made: &Made, ends: impl IntoIterator<Item = &'a EdgeOf>) -> String {
+    names(ends.into_iter().map(|e| made.edge_named(e)))
 }
 
 #[cfg(test)]

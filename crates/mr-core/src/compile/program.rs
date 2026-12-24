@@ -106,14 +106,17 @@ pub(crate) struct Featured<'a> {
     pub(crate) lacking: usize,
 }
 
-/// The first of [`stages`]: its generic parts made for the types bound to them
+/// The first of [`stages`]: the edges into optional inputs its components do without left out
+/// ([`crate::meta::taken`]), its generic parts made for the types bound to them
 /// ([`crate::split::typed`]), its features traced; what each refuses gathered.
 pub(crate) fn featured<'a>(graph: &'a Graph, lib: &'a Library) -> Featured<'a> {
-    let ((typed, lib), mut refused) = crate::split::typed(graph, lib);
-    let ((featured, features, origins, lacking), wrong) = crate::features::gathered(&typed, &lib);
+    let (graph, kept) = crate::meta::taken(graph, lib);
+    let ((typed, made_with), mut refused) = crate::split::typed(&graph, lib);
+    let ((featured, features, origins, lacking), wrong) = crate::features::gathered(&typed, &made_with);
+    let origins = origins.into_iter().map(|k| kept[k]).collect();
     let count = lacking.len();
     refused.extend(wrong.into_iter().chain(lacking));
-    Featured { lib, featured, features, origins, refused, lacking: count }
+    Featured { lib: made_with, featured, features, origins, refused, lacking: count }
 }
 
 /// The stages a graph goes through before its inputs are expanded, in their order: the first

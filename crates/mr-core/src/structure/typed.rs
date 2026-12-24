@@ -178,11 +178,12 @@ impl<'s> Node<'s> {
     }
 }
 
-/// Declares a node type, once: `node_type()` (its [`NodeType`](crate::NodeType), each edge type
-/// labelled) and a struct, a placed node of the type, with a method per input and a field per
-/// output, by those labels, beside a node's own (`named`, `knob`, `within`, `api`, `on`; a label
-/// that is one of them is refused by the compiler). `may_take` lists the inputs its components
-/// may have beside those it takes (optional).
+/// Declares a node type, once: `node_type()` (its [`NodeType`](crate::NodeType)) and a struct, a
+/// placed node of the type, which is the type's identity, with a method per input and a field per
+/// output, by their names, beside a node's own (`named`, `knob`, `within`, `api`, `on`, `read`; a
+/// port of such a name is refused by the compiler). `may_take` lists the inputs its components
+/// may have beside those it takes (optional), `checked_by` the node types checking a source's
+/// contract ([`CheckedBy`](crate::CheckedBy)), each as `(what it takes) -> (what it gives)`.
 #[macro_export]
 macro_rules! node_type {
     (
@@ -190,17 +191,22 @@ macro_rules! node_type {
         takes { $($input:ident: $takes:ty),* $(,)? }
         $(may_take { $($more:ident: $may:ty),* $(,)? })?
         gives { $($output:ident: $gives:ty),* $(,)? }
+        $(checked_by { $(($($checks:ty),*) -> ($($finds:ty),*)),* $(,)? })?
         form: $form:expr $(,)?
     ) => {
         #[doc = $doc]
         pub fn node_type() -> $crate::NodeType {
             $crate::NodeType {
                 doc: $doc,
-                inputs: vec![$($crate::EdgeOf::of::<$takes>().labelled(stringify!($input))),*],
-                optional: vec![$($($crate::EdgeOf::of::<$may>().labelled(stringify!($more))),*)?],
-                outputs: vec![$($crate::EdgeOf::of::<$gives>().labelled(stringify!($output))),*],
+                is: Some(std::any::TypeId::of::<$name<'static>>()),
+                inputs: vec![$((stringify!($input), $crate::EdgeOf::of::<$takes>())),*],
+                optional: vec![$($((stringify!($more), $crate::EdgeOf::of::<$may>())),*)?],
+                outputs: vec![$((stringify!($output), $crate::EdgeOf::of::<$gives>())),*],
+                checked_by: vec![$($($crate::CheckedBy {
+                    inputs: vec![$($crate::EdgeOf::of::<$checks>()),*],
+                    outputs: vec![$($crate::EdgeOf::of::<$finds>()),*],
+                }),*)?],
                 form: $form,
-                ..Default::default()
             }
         }
 
@@ -222,6 +228,13 @@ macro_rules! node_type {
 
         impl<'s> $name<'s> {
             $crate::node_type!(@inputs $($input: $takes,)* $($($more: $may,)*)?);
+
+            /// Hands its input `port`, an optional one its component has beside its type's, the
+            /// value `from`: the edge between them.
+            #[track_caller]
+            pub fn read(self, port: &str, from: impl Into<$crate::structure::Output<'s>>) -> $crate::structure::Edge<'s> {
+                self.node.read(port, from)
+            }
 
             /// Names it.
             #[track_caller]

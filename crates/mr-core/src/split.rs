@@ -514,7 +514,7 @@ fn name(word: &str, of: &Port) -> &'static str {
 }
 
 /// A graph and the library its nodes are made from.
-type Made<'a> = (Cow<'a, Graph>, Cow<'a, Library>);
+type Made<'g, 'l> = (Cow<'g, Graph>, Cow<'l, Library>);
 
 /// Whether node `n` is a generic part no type is known for: refused where it is given its type
 /// ([`typed`]), or for what is bound to it, so by no check after.
@@ -542,7 +542,7 @@ fn sides<'a>(graph: &'a Graph, lib: &Library) -> (HashMap<&'a str, Side>, HashMa
 /// library returned; and what is refused, the checks after it going on. Refused: one bound to
 /// nothing (it stays [`untyped`]) or to a type stating no split, and whatever is read in pieces
 /// where a whole value is taken, or the other way round ([`Pieces::refused`]).
-pub(crate) fn typed<'a>(graph: &'a Graph, lib: &'a Library) -> (Made<'a>, Vec<Invalid>) {
+pub(crate) fn typed<'g, 'l>(graph: &'g Graph, lib: &'l Library) -> (Made<'g, 'l>, Vec<Invalid>) {
     let (sides, rejoins) = sides(graph, lib);
     if sides.is_empty() && !graph.topology.units.iter().any(|u| u.is_group()) {
         return ((Cow::Borrowed(graph), Cow::Borrowed(lib)), vec![]);

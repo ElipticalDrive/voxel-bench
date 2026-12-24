@@ -1,17 +1,18 @@
-//! Finds the library's parts: every directory under `components/`, `nodes/`, `edges/`, `apis/`
-//! and `worlds/` with a `mod.rs` is one, named by its directory. Adding a part is adding its directory; no other
-//! file lists it. A component's `mod.rs` has `pub fn component() -> mr_core::Component`, and where it says
-//! `pub type Is<'s>` (its node type's placed node) it is a Rust value in `parts` too; a node
-//! type's `pub fn node_type() -> mr_core::NodeType`; an edge type's directory may hold
-//! `generators/`, every subdirectory of it with a `mod.rs` a generator the type supplies (a
-//! component making its values, listed in the library with the others; the type's module
-//! includes their modules, `pub mod generators { include!(...) }`, as written here); an edge
-//! type's `mod.rs` may have `pub fn observers() -> Vec<crate::Observer>` and
-//! `pub fn viewpoints() -> Vec<crate::Viewpoint>`, `pub fn dimensions() ->
-//! Vec<crate::Dimensions>`, `pub fn frame_numbers() -> Vec<crate::FrameNumber>`, `pub fn uses() -> Vec<crate::Uses>`; an API's has `pub fn api() -> mr_core::ApiDecl`; a world's
-//! `pub fn world() -> crate::World` (worlds are the program's, not the library's: not in `PARTS`).
-//! Beside the parts, every `programs/<name>.rs` is a renderer written as a Rust program: a module
-//! whose struct `Renderer` builds it (`mr_core::structure::Build`).
+//! Finds the library's parts: every directory under `components/`, `nodes/`, `edges/`, `apis/` and
+//! `worlds/` with a `mod.rs` is one, named by its directory. Adding a part is adding its directory;
+//! no other file lists it. A component's `mod.rs` has `pub fn component() -> mr_core::Component`
+//! and `pub type Is<'s>` (its node type's placed node, which is the type it is listed as of), and
+//! it is a Rust value in `parts`; a node type's `pub fn node_type() -> mr_core::NodeType`; an edge
+//! type's directory may hold `generators/`, every subdirectory of it with a `mod.rs` a generator
+//! the type supplies (a component making its values, written as any and listed in the library with
+//! the others; the type's module includes their modules, `pub mod generators { include!(...) }`, as
+//! written here); an edge type's `mod.rs` may have `pub fn observers() -> Vec<crate::Observer>` and
+//! `pub fn viewpoints() -> Vec<crate::Viewpoint>`, `pub fn dimensions() -> Vec<crate::Dimensions>`,
+//! `pub fn frame_numbers() -> Vec<crate::FrameNumber>`, `pub fn uses() -> Vec<crate::Uses>`; an
+//! API's has `pub fn api() -> mr_core::ApiDecl`; a world's `pub fn world() -> crate::World` (worlds
+//! are the program's, not the library's: not in `PARTS`). Beside the parts, every
+//! `programs/<name>.rs` is a renderer written as a Rust program: a module whose struct `Renderer`
+//! builds it (`mr_core::structure::Build`).
 use std::{env, fmt::Write as _, fs, path::Path};
 
 // Shared with a host's build script (`src/host.rs`), whose part of it this one does not use.
@@ -97,12 +98,10 @@ fn main() {
                 )
                 .unwrap();
                 if dir == "components" {
-                    writeln!(components, "            ({name:?}, mr_core::component_maker(components::{name}::component)),").unwrap();
-                    if fs::read_to_string(&path).unwrap_or_default().contains("pub type Is<'s>") {
-                        let value: String = name.split('_').map(|w| w[..1].to_uppercase() + &w[1..]).collect();
-                        writeln!(typed, "    /// The component `{name}`.\n    #[derive(Clone, Copy, Debug)]\n    pub struct {value};\n    impl mr_core::structure::Part for {value} {{\n        const NAME: &'static str = {name:?};\n        type Is<'s> = crate::components::{name}::Is<'s>;\n    }}").unwrap();
-                        writeln!(placed, "    ({name:?}, {value:?}),").unwrap();
-                    }
+                    writeln!(components, "            ({name:?}, mr_core::component_of::<components::{name}::Is<'static>>(components::{name}::component)),").unwrap();
+                    let value: String = name.split('_').map(|w| w[..1].to_uppercase() + &w[1..]).collect();
+                    writeln!(typed, "    /// The component `{name}`.\n    #[derive(Clone, Copy, Debug)]\n    pub struct {value};\n    impl mr_core::structure::Part for {value} {{\n        const NAME: &'static str = {name:?};\n        type Is<'s> = crate::components::{name}::Is<'s>;\n    }}").unwrap();
+                    writeln!(placed, "    ({name:?}, {value:?}),").unwrap();
                 } else if dir == "nodes" {
                     writeln!(types, "            ({name:?}, nodes::{name}::node_type as fn() -> mr_core::NodeType),").unwrap();
                 } else if dir == "apis" {
@@ -126,7 +125,7 @@ fn main() {
                         }
                         let at = supplied.join(g).join("mod.rs").display().to_string();
                         writeln!(modules, "#[path = {at:?}]\npub mod {g};").unwrap();
-                        writeln!(generators, "    all.push(({g:?}, mr_core::component_maker(edges::{name}::generators::{g}::component)));").unwrap();
+                        writeln!(generators, "    all.push(({g:?}, mr_core::component_of::<edges::{name}::generators::{g}::Is<'static>>(edges::{name}::generators::{g}::component)));").unwrap();
                     }
                     if !own.is_empty() {
                         println!("cargo::rerun-if-changed={}", supplied.display());
@@ -147,7 +146,7 @@ fn main() {
         writeln!(code, "}}").unwrap();
         writeln!(linked, "}}").unwrap();
     }
-    writeln!(code, "/// The components stating their node type (`pub type Is<'s>`), each as the Rust value a\n/// program places ([`mr_core::Structure::add`]).\npub mod parts {{\n{typed}}}").unwrap();
+    writeln!(code, "/// The components, each as the Rust value a program places ([`mr_core::Structure::add`]).\npub mod parts {{\n{typed}}}").unwrap();
     writeln!(code, "/// Every component of [`parts`] with the name of its value there.\npub const PLACED: &[(&str, &str)] = &[\n{placed}];").unwrap();
     let mut programs = String::new();
     let base = Path::new(&manifest).join("programs");

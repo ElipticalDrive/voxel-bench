@@ -1,6 +1,8 @@
 //! A renderer built through its host in the tests with a component of its own: the world's
 //! exposed faces scattered, nearest wins, shaded, then posterized by `own_levels`, a component
 //! this program defines (the nearest level found among two, as the library's techniques do not).
+use std::any::TypeId;
+
 use mr_core::{
     Component, DynNode, FnDecl, Io, KnobDecl,
     structure::{Build, Structure},
@@ -8,6 +10,7 @@ use mr_core::{
 use mr_parts::{
     edges::{camera_data, field},
     image::Rgb,
+    nodes::tone::Tone,
 };
 
 /// The levels the renderer posterizes to.
@@ -56,6 +59,7 @@ pub fn component() -> Component {
         ..KnobDecl::NONE
     };
     Component {
+        is: Some(TypeId::of::<Tone>()),
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("colour").carries("colour")],
         knobs: vec![levels],

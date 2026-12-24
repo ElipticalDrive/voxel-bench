@@ -849,12 +849,13 @@ fn generator() -> Component {
     Component { meta: &[("is", "generator")], ..hands(vec![], out, new) }
 }
 
-/// The node type of [`generator`]: a source of [`parted`]'s type.
+/// The node type of [`generator`], known by [`Hands`]: a source of [`parted`]'s type.
 fn source() -> NodeType {
     let port = &parted().1;
     NodeType {
         doc: "Gives values of the type.",
-        outputs: vec![EdgeOf { ty: port.ty, ty_name: port.ty_name, category: None, label: None }],
+        is: Some(std::any::TypeId::of::<Hands>()),
+        outputs: vec![("out", EdgeOf { ty: port.ty, ty_name: port.ty_name })],
         form: &[MetaField { name: "is", doc: "A generator.", values: &[MetaValue { name: "generator", meaning: Some(Meaning::Generator) }], ..MetaField::NONE }],
         ..Default::default()
     }
@@ -875,7 +876,7 @@ type Makes = fn() -> Component;
 /// listing that generator alone.
 fn giving(parts: &[(&'static str, Makes)]) -> Library {
     let mut lib = mr_parts::library();
-    lib.components_mut().push(("gives", mr_core::component_maker(generator)));
+    lib.components_mut().push(("gives", mr_core::component_of::<Hands>(generator)));
     lib.components_mut().extend(parts.iter().map(|(n, c)| (*n, mr_core::component_maker(*c))));
     lib.types_mut().push(("planted_source", source));
     for (_, make) in lib.components_mut() {

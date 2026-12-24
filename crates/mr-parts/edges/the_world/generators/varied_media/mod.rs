@@ -30,6 +30,8 @@ impl DynNode for Node {
     }
 }
 
+pub type Is<'s> = crate::nodes::media_source::MediaSource<'s>;
+
 pub fn component() -> Component {
     Component {
         outputs: vec![crate::edges::the_world::port("media").gives("lighting.media")],

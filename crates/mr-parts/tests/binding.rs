@@ -24,7 +24,7 @@ use std::{
 };
 
 use crate::naming;
-use naming::{PARTS, SKIP, code_of, files, parts, root, violations, violations_typed};
+use naming::{PARTS, SKIP, code_of, files, parts, root, types, violations, violations_typed};
 
 /// Files of a copy by their path, each with the file it copies.
 type Files = BTreeMap<PathBuf, PathBuf>;
@@ -93,6 +93,19 @@ fn no_part_named_outside_itself() {
     assert!(v.is_empty(), "{}", v.join("\n"));
 }
 
+/// The node types of the library's components ([`types`]) and of the fixture components among
+/// `added`, which this build's library lacks: each states its own in its line `Is`.
+fn types_with<'a>(added: &'a [(&'static str, String, PathBuf)]) -> Vec<(&'a str, &'a str)> {
+    let mut all: Vec<(&str, &str)> = types();
+    for (_, component, dir) in added.iter().filter(|p| p.0 == "components") {
+        let text = fs::read_to_string(dir.join("mod.rs")).unwrap();
+        let line = text.lines().find(|l| l.starts_with("pub type Is")).expect("a component states its node type");
+        let stated = added.iter().find(|(k, n, _)| *k == "nodes" && line.contains(&format!("::{n}::")));
+        all.extend(stated.map(|(_, node, _)| (component.as_str(), node.as_str())));
+    }
+    all
+}
+
 #[test]
 fn adding_parts_touches_only_their_files() {
     let tree = tree_copy("add");
@@ -131,7 +144,7 @@ fn adding_parts_touches_only_their_files() {
             "`{line}` not listed:\n{listed}"
         );
     }
-    let v = violations(&tree);
+    let v = violations_typed(&tree, None, &types_with(&added));
     assert!(v.is_empty(), "{}", v.join("\n"));
 }
 
@@ -162,7 +175,7 @@ fn naming_a_part_outside_it_is_caught() {
         )
         .unwrap();
     }
-    let v = violations(&tree);
+    let v = violations_typed(&tree, None, &types_with(&added));
     assert_eq!(v.len(), 2 * added.len(), "{}", v.join("\n"));
 }
 

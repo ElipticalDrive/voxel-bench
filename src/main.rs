@@ -848,7 +848,9 @@ fn run(args: &[String]) -> Result<(), String> {
             let (graph, mut program) = compile(&args[1]).map_err(|u| u.text)?;
             print!("{}", shipped(&args[1])?.rewritten()?);
             println!();
-            // Each edge with what is made from it (an edge the view's features leave out: nothing).
+            // Each edge with what is made from it (one left out: nothing).
+            let library = shipped(&args[1])?.assembled()?.library;
+            let (_, kept) = mr_core::meta::taken(&graph, &library);
             for (at, edge) in graph.edges.iter().enumerate() {
                 let noted = program.edge_shown(at).map(|e| {
                     let mut said = how(&e.how);
@@ -877,7 +879,10 @@ fn run(args: &[String]) -> Result<(), String> {
                     }
                     said
                 });
-                let noted = noted.unwrap_or("left out: made only with a feature its view does not request".into());
+                let noted = noted.unwrap_or_else(|| match kept.contains(&at) {
+                    true => "left out: made only with a feature its view does not request".into(),
+                    false => format!("left out: `{}` is an optional input the component there does without", edge.to),
+                });
                 println!("// edge {} -> {}: {noted}", edge.from, edge.to);
             }
             for join in program.joins() {

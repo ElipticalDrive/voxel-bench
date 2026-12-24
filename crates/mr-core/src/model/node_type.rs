@@ -2,7 +2,7 @@
 use super::*;
 
 /// What a node is to the checks of components ([`crate::check`]): the four meanings the checks
-/// know. A component's type is the edge types of its inputs and outputs (port names aside);
+/// know. A component states its type ([`Component::is`](field@Component::is));
 /// the checks compare each node with a reference of its type, on inputs generators make, open
 /// outputs turned into stored values by probes. A node type's metadata form says which of its
 /// values carry which meaning ([`MetaValue::meaning`]).
@@ -130,33 +130,19 @@ pub struct EdgeOf {
     pub ty: TypeId,
     /// Its name, for diagnostics.
     pub ty_name: &'static str,
-    /// The category its type is shown as where no component's port carries it (a node type
-    /// whose components are not made yet), stated by [`EdgeOf::shown`]; else the ports' own.
-    pub category: Option<crate::Category>,
-    /// The name every component of the node type gives the port carrying it, where the type
-    /// states one ([`EdgeOf::labelled`]).
-    pub label: Option<&'static str>,
 }
 
 impl EdgeOf {
     /// The edge type of Rust type `T`.
     pub fn of<T: Any>() -> EdgeOf {
-        EdgeOf { ty: TypeId::of::<T>(), ty_name: std::any::type_name::<T>(), category: None, label: None }
-    }
-    /// The edge type of Rust type `T`, shown as `category` where no component's port carries it.
-    pub fn shown<T: Any>(category: crate::Category) -> EdgeOf {
-        EdgeOf { category: Some(category), ..EdgeOf::of::<T>() }
-    }
-    /// It, its port named `label` by every component of the node type.
-    pub fn labelled(self, label: &'static str) -> EdgeOf {
-        EdgeOf { label: Some(label), ..self }
+        EdgeOf { ty: TypeId::of::<T>(), ty_name: std::any::type_name::<T>() }
     }
 }
 
-/// A node type, declared once as a part of the library: what its nodes take and give (edge
-/// types, order aside; the name of each port where it states them, [`EdgeOf::labelled`], which
-/// tells no two types apart) and the form of the metadata every node of it states
-/// ([`Component::meta`]). A component's type is found from its ports ([`crate::meta`]). Its
+/// A node type, declared once as a part of the library: what its nodes take and give, each port
+/// by its name and edge type, in no order, and the form of the metadata every node of it states
+/// ([`Component::meta`]). A component states which type it is of
+/// ([`Component::is`](field@Component::is)), and its ports have the names of the type's. Its
 /// `Default` states nothing (no edge types, checks or form): a declaration states what differs
 /// (`..Default::default()`), its form always: it offers a value carrying a meaning to the checks
 /// (one of the fields `is`, such as [`MetaField::IS_COMPARED`]), else every component of the
@@ -166,13 +152,17 @@ impl EdgeOf {
 pub struct NodeType {
     /// What the node type is.
     pub doc: &'static str,
-    /// The edge types its nodes take, in no order of ports.
-    pub inputs: Vec<EdgeOf>,
-    /// The optional inputs a component of the type may have beside those: stated where the type
-    /// labels its ports, no part of what the type is.
-    pub optional: Vec<EdgeOf>,
-    /// The edge types its nodes give.
-    pub outputs: Vec<EdgeOf>,
+    /// Which type it is, whatever its ports: the Rust type of its placed node, which
+    /// [`node_type!`](crate::node_type) declares with it (of one made by hand, any type of its
+    /// own). One without is refused ([`crate::meta::refused`]).
+    pub is: Option<TypeId>,
+    /// The inputs its nodes take.
+    pub inputs: Vec<(&'static str, EdgeOf)>,
+    /// Optional inputs a component of the type may have beside those. One may have others too,
+    /// under names of its own: no optional input makes another type.
+    pub optional: Vec<(&'static str, EdgeOf)>,
+    /// The outputs its nodes give.
+    pub outputs: Vec<(&'static str, EdgeOf)>,
     /// On a source's type (no inputs): the node types whose references check that its outputs
     /// keep their contract; empty where none does, and on every other type.
     pub checked_by: Vec<CheckedBy>,
@@ -181,8 +171,8 @@ pub struct NodeType {
     pub form: &'static [MetaField],
 }
 
-/// A node type whose references check the contract of a source, named by what a node type is:
-/// the edge types it takes (the source's outputs) and gives.
+/// A node type whose references check the contract of a source, named by the edge types alone:
+/// those it takes (the source's outputs) and gives.
 #[derive(Clone, Debug)]
 pub struct CheckedBy {
     /// The edge types it takes, in no order of ports.

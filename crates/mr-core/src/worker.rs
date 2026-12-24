@@ -604,7 +604,7 @@ pub fn serve_built<E: Into<Unmade>>(
         // Said where the building ends the program's making, a panic say.
         *lock(&kept) = Some(Err("its building did not end: see the program's failure".into()));
         let assembled = build();
-        let declared = |a: &Assembled| a.own.iter().filter_map(|n| Some(Declared::of(n, &a.library.component(n)?))).collect();
+        let declared = |a: &Assembled| a.own.iter().filter_map(|n| Some(Declared::of(n, &a.library.component(n)?, &a.library))).collect();
         let reported = assembled.as_ref().map(|a| Reported { graph: a.graph.clone(), own: declared(a) });
         *lock(&kept) = Some(reported.map_err(Clone::clone));
         let assembled = assembled?;

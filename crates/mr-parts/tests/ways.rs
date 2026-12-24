@@ -2,7 +2,7 @@
 //! tries) of its sampling, the sampler's size of graph. One way compares fewer
 //! elements of a component with several providers of an input than the default, none more.
 use mr_core::check::{Sampling, check};
-use mr_core::{Library, Meaning, MetaField, NodeType, component_maker, guard, meta};
+use mr_core::{Library, Meaning, MetaField, NodeType, component_maker, component_of, guard, meta};
 use std::collections::BTreeMap;
 
 fn total(name: &str, ways: usize) -> usize {
@@ -40,6 +40,8 @@ fn keyed(lib: &Library, name: &str) -> BTreeMap<String, usize> {
 /// what each compares. Listed by the type, the planted generator adds its runs and no key.
 #[test]
 fn a_part_added_feeds_no_check_until_a_type_lists_it() {
+    /// The planted node type.
+    struct Planted;
     const NAME: &str = "depth_of_field";
     let lib = mr_parts::library();
     let made = lib.made();
@@ -52,13 +54,13 @@ fn a_part_added_feeds_no_check_until_a_type_lists_it() {
     hits.inputs.retain(|i| i.name == "view");
     hits.functions.clear();
     hits.code.clear();
-    planted.components_mut().insert(0, ("a_planted_reference", component_maker(move || hits.clone())));
+    planted.components_mut().insert(0, ("a_planted_reference", component_of::<Planted>(move || hits.clone())));
     planted.types_mut().push(("planted_hits", || {
         // The node type of hits of a query, taking the view alone.
         let types = mr_parts::library();
         let of = types.types().iter().find(|(n, _)| *n == "query_hits").expect("a node type").1();
         let view = *of.inputs.last().expect("the view");
-        NodeType { inputs: vec![view], outputs: of.outputs, form: &[MetaField::IS_COMPARED], ..Default::default() }
+        NodeType { is: Some(std::any::TypeId::of::<Planted>()), inputs: vec![view], outputs: of.outputs, form: &[MetaField::IS_COMPARED], ..Default::default() }
     }));
     let colour = made.part("random_colours").expect("a generator").component.clone();
     planted.components_mut().insert(0, ("a_planted_generator", component_maker(move || colour.clone())));

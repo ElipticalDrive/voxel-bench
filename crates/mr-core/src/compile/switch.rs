@@ -125,10 +125,8 @@ fn neighbours(c: &[bool]) -> impl Iterator<Item = Combination> + '_ {
 /// The input nodes `graph` has as compiled: those of its members among them, those nothing reads
 /// or a feature off leaves out not; no code made.
 fn input_nodes(graph: &Graph, lib: &Library) -> Vec<String> {
-    let ((typed, made_with), _) = crate::split::typed(graph, lib);
-    let ((featured, ..), _) = crate::features::gathered(&typed, &made_with);
-    let ((traced, _), _) = crate::members::gathered(&featured, &made_with);
-    let ((_, inputs), _) = crate::input::expand(&traced, &made_with);
+    let made = super::stages(graph, lib, &[]);
+    let ((_, inputs), _) = crate::input::expand(&made.traced, &made.lib);
     inputs.into_iter().map(|i| i.node).collect()
 }
 

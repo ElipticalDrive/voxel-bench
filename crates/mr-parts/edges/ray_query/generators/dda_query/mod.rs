@@ -176,6 +176,8 @@ pub fn technique() -> Component {
 }
 
 
+pub type Is<'s> = crate::nodes::volume_query::VolumeQuery<'s>;
+
 /// The generator of ray queries with code on every device the technique has, for the checks where no
 /// reference of a node type giving the type has code where the input is read (a GPU): the
 /// technique `dda` itself, its one declaration ([`technique`]), as a generator. It may be

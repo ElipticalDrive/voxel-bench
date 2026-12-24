@@ -24,6 +24,8 @@ impl DynNode for Node {
     }
 }
 
+pub type Is<'s> = crate::nodes::light_list_source::LightListSource<'s>;
+
 pub fn component() -> Component {
     Component {
         outputs: vec![crate::edges::the_world::port("lights").gives("lighting.lights")],

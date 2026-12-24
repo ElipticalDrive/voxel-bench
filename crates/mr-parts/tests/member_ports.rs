@@ -9,6 +9,7 @@
 //! And a node reading two members, each in another member of the value (`tree`: `x.a` and
 //! `y.b`), is handed both, in its dynamic form, built and for its known answers.
 use mr_testing::{stored_words, unopened};
+use std::any::{Any, TypeId};
 use std::sync::Arc;
 
 use mr_core::check::{Sampling, Score, check};
@@ -314,20 +315,28 @@ fn up(is: &'static [(&'static str, &'static str)], off: u32) -> Component {
     }
 }
 
+/// The ports a planted node type takes or gives.
+type Ports = Vec<(&'static str, EdgeOf)>;
+
+/// A planted node type known by `T`.
+fn planted_type<T: Any>(inputs: Ports, outputs: Ports, form: &'static [MetaField]) -> NodeType {
+    NodeType { doc: "planted", is: Some(TypeId::of::<T>()), inputs, outputs, form, ..Default::default() }
+}
+
 fn duo_library() -> Library {
-    fn ty(inputs: Vec<EdgeOf>) -> NodeType {
-        NodeType { doc: "planted", inputs, outputs: vec![EdgeOf::of::<Listed>()], form: &[MetaField::IS_COMPARED], ..Default::default() }
+    fn ty<T: Any>(inputs: Ports) -> NodeType {
+        planted_type::<T>(inputs, vec![("out", EdgeOf::of::<Listed>())], &[MetaField::IS_COMPARED])
     }
     let mut lib = mr_parts::library();
     lib.types_mut().extend([
-        ("planted_duo", (|| NodeType { form: &[MetaField::IS_SOURCE], ..ty(vec![]) }) as fn() -> NodeType),
-        ("planted_up", || ty(vec![EdgeOf::of::<Listed>()])),
+        ("planted_duo", (|| NodeType { form: &[MetaField::IS_SOURCE], ..ty::<Duo>(vec![]) }) as fn() -> NodeType),
+        ("planted_up", || ty::<Up>(vec![("in", EdgeOf::of::<Listed>())])),
     ]);
     lib.components_mut().extend([
-        ("duo_values", mr_core::component_maker(|| up(&[("is", "generator")], 0))),
-        ("up_reference", mr_core::component_maker(|| up(&[("is", "reference")], 0))),
-        ("up_right", mr_core::component_maker(|| up(&[("is", "technique")], 0))),
-        ("up_wrong", mr_core::component_maker(|| up(&[("is", "technique")], 3))),
+        ("duo_values", mr_core::component_of::<Duo>(|| up(&[("is", "generator")], 0))),
+        ("up_reference", mr_core::component_of::<Up>(|| up(&[("is", "reference")], 0))),
+        ("up_right", mr_core::component_of::<Up>(|| up(&[("is", "technique")], 0))),
+        ("up_wrong", mr_core::component_of::<Up>(|| up(&[("is", "technique")], 3))),
     ]);
     lib
 }
@@ -442,18 +451,80 @@ fn hinted<const HINTED: bool>() -> Component {
 fn an_optional_input_the_reference_lacks_is_fed_to_the_checked_node_alone() {
     let mut lib = duo_library();
     lib.components_mut().retain(|(name, _)| !name.starts_with("up_"));
-    let words = || NodeType { doc: "planted", outputs: vec![EdgeOf::of::<Vec<u32>>()], form: &[MetaField::IS_SOURCE], ..Default::default() };
+    let words = || planted_type::<Seeded<false>>(vec![], vec![("out", EdgeOf::of::<Vec<u32>>())], &[MetaField::IS_SOURCE]);
     lib.types_mut().push(("planted_words", words));
     lib.components_mut().extend([
-        ("seeded_member", mr_core::component_maker(seeded::<true>)),
-        ("seeded_words", mr_core::component_maker(seeded::<false>)),
-        ("hinted_reference", mr_core::component_maker(hinted::<false>)),
-        ("hinted", mr_core::component_maker(hinted::<true>)),
+        ("seeded_member", mr_core::component_of::<Duo>(seeded::<true>)),
+        ("seeded_words", mr_core::component_of::<Seeded<false>>(seeded::<false>)),
+        ("hinted_reference", mr_core::component_of::<Up>(hinted::<false>)),
+        ("hinted", mr_core::component_of::<Up>(hinted::<true>)),
     ]);
     let made = lib.made();
     let ty = |name| made.type_name(made.parts.iter().find(|p| p.name == name).expect("planted"));
     assert_eq!((ty("hinted"), ty("hinted_reference")), (Some("planted_up"), Some("planted_up")));
     let scores = check(&lib, "hinted", &Sampling { seeds: vec![1, 2], frames: 2, ways: Sampling::WAYS });
+    assert!(!scores.is_empty(), "no score");
+    for s in scores {
+        let ideal = s.outcome.as_ref().unwrap_or_else(|e| panic!("{s}: {e}"));
+        assert!(ideal.total > 0 && ideal.equal == ideal.total, "{s}");
+    }
+}
+
+/// Its input `a` less its input `b`, item by item; `a` the input of index `FIRST`.
+struct Apart<const FIRST: usize>;
+
+impl<const FIRST: usize> DynNode for Apart<FIRST> {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let less = |(a, b): (&u32, &u32)| a.wrapping_sub(*b);
+        let v = io.input::<Listed>(FIRST).0.iter().zip(&io.input::<Listed>(1 - FIRST).0).map(less).collect();
+        io.put(0, Listed(v));
+    }
+}
+
+fn apart<const FIRST: usize>(is: &'static [(&'static str, &'static str)]) -> Component {
+    let read = |input| Read::Input { input, how: Access::AtAny };
+    let f = FnDecl {
+        reads: vec![read(0), read(1)],
+        writes: vec![Write::Output { port: 0, how: Out::Emit }],
+        apis: vec![apis().0],
+        ..FnDecl::new("apart", Domain::Once)
+    };
+    let known = || {
+        let answer = |name, a: &[u32], b: &[u32], out: &[u32]| Known {
+            name,
+            frames: vec![Frame {
+                inputs: vec![given(Listed(a.to_vec())), given(Listed(b.to_vec()))],
+                expect: vec![Some(Expect::stored(Listed(out.to_vec())))],
+            }],
+        };
+        vec![answer("two", &[5, 9], &[1, 2], &[4, 7]), answer("one", &[3], &[1], &[2])]
+    };
+    let port = |name| listed(name).generators(&["seeded_member"]);
+    let inputs = if FIRST == 0 { vec![port("a"), port("b")] } else { vec![port("b"), port("a")] };
+    Component {
+        meta: is,
+        known: mr_core::known_maker(if FIRST == 0 { known } else { mr_core::known::none }),
+        ..component(inputs, vec![listed("out")], f, |_| Box::new(Apart::<FIRST>), "")
+    }
+}
+
+/// Two inputs of one edge type pair with the reference's by their names: a component listing
+/// them in the other order is fed what the reference is, each value under its name.
+#[test]
+fn inputs_of_one_edge_type_pair_by_their_names_in_whatever_order() {
+    let mut lib = duo_library();
+    lib.components_mut().retain(|(name, _)| !name.starts_with("up_"));
+    let ty = || {
+        let port = |name| (name, EdgeOf::of::<Listed>());
+        planted_type::<Apart<0>>(vec![port("a"), port("b")], vec![port("out")], &[MetaField::IS_COMPARED])
+    };
+    lib.types_mut().push(("planted_apart", ty));
+    lib.components_mut().extend([
+        ("seeded_member", mr_core::component_of::<Duo>(seeded::<true>)),
+        ("apart_reference", mr_core::component_of::<Apart<0>>(|| apart::<0>(&[("is", "reference")]))),
+        ("apart_other_order", mr_core::component_of::<Apart<0>>(|| apart::<1>(&[("is", "technique")]))),
+    ]);
+    let scores = check(&lib, "apart_other_order", &Sampling { seeds: vec![1, 2], frames: 2, ways: Sampling::WAYS });
     assert!(!scores.is_empty(), "no score");
     for s in scores {
         let ideal = s.outcome.as_ref().unwrap_or_else(|e| panic!("{s}: {e}"));

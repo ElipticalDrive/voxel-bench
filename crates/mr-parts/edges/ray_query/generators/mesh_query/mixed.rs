@@ -72,5 +72,5 @@ fn planted(new: fn(&Knobs) -> Box<dyn DynNode>, mode: &'static str) -> Component
 
 #[test]
 fn a_free_edge_allows_each_ray_its_own_mode_and_no_answer_of_none() {
-    free_of_each_ray(|| planted(mixed, "any"), [|| planted(mixed, "closed"), || planted(mixed, "open")], || planted(off, "any"));
+    free_of_each_ray::<super::Is<'static>>(|| planted(mixed, "any"), [|| planted(mixed, "closed"), || planted(mixed, "open")], || planted(off, "any"));
 }

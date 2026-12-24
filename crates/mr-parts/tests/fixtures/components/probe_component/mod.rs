@@ -10,6 +10,8 @@ impl DynNode for Probe {
     }
 }
 
+pub type Is<'s> = crate::nodes::probe_node::ProbeNode<'s>;
+
 pub fn component() -> Component {
     Component {
         outputs: vec![Port::of::<ProbeValue>("value")],

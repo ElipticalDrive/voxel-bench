@@ -1,5 +1,7 @@
 //! That a free case is free of each element, with planted queries: one deciding one ray by one
 //! mode of a free case and the next by another, one giving an answer of no mode.
+use std::any::Any;
+
 use mr_core::check::{Sampling, Score, check};
 use mr_core::{Cases, Component, DynNode, Keeps, Knobs, Ray};
 
@@ -77,10 +79,10 @@ fn made(scores: &[Score]) -> Vec<Made> {
 /// its reference at a ray where its two modes give one answer of the parts held (by a rounding
 /// step of t, as a reference deciding each mode may round otherwise), where off is right; and
 /// which rays its modes differ at depends on the parts held (a part such as the orientation may
-/// differ alone), so the variants differ in it.
-pub(crate) fn free_of_each_ray(mixed: fn() -> Component, decided: [fn() -> Component; 2], off: fn() -> Component) {
+/// differ alone), so the variants differ in it. `T` is the struct of the techniques' node type.
+pub(crate) fn free_of_each_ray<T: Any>(mixed: fn() -> Component, decided: [fn() -> Component; 2], off: fn() -> Component) {
     let mut lib = crate::library();
-    lib.components_mut().extend([("planted_mixed", mr_core::component_maker(mixed)), ("planted_first", mr_core::component_maker(decided[0])), ("planted_second", mr_core::component_maker(decided[1])), ("planted_off", mr_core::component_maker(off))]);
+    lib.components_mut().extend([("planted_mixed", mr_core::component_of::<T>(mixed)), ("planted_first", mr_core::component_of::<T>(decided[0])), ("planted_second", mr_core::component_of::<T>(decided[1])), ("planted_off", mr_core::component_of::<T>(off))]);
     let s = scores(&lib, "planted_mixed");
     for s in &s {
         assert!(s.outcome.as_ref().unwrap_or_else(|e| panic!("{s}: {e}")).fraction() == 1.0, "{s}");

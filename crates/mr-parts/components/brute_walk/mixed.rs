@@ -42,5 +42,5 @@ fn planted(new: fn(&Knobs) -> Box<dyn DynNode>, mode: &'static str) -> Component
 
 #[test]
 fn a_free_contact_allows_each_ray_its_own_mode_and_no_answer_of_none() {
-    free_of_each_ray(|| planted(mixed, "any"), [|| planted(mixed, "touch"), || planted(mixed, "step")], || planted(off, "any"));
+    free_of_each_ray::<super::Is<'static>>(|| planted(mixed, "any"), [|| planted(mixed, "touch"), || planted(mixed, "step")], || planted(off, "any"));
 }
