@@ -17,6 +17,7 @@
 //! string `"name"`, or `name` joined to a path by `::`.
 //! The fixture parts are read from `tests/fixtures/` by directory, so this file names none.
 use std::{
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
     process::Command,
@@ -25,26 +26,64 @@ use std::{
 mod naming;
 use naming::{PARTS, SKIP, files, parts, root, violations, violations_typed};
 
-fn copy(from: &Path, to: &Path, top: bool) {
-    fs::create_dir_all(to).unwrap();
+/// Files of a copy by their path, each with the file it copies.
+type Files = BTreeMap<PathBuf, PathBuf>;
+
+/// The files under `from` (at the top, [`SKIP`] left out) by their path below `to`, into
+/// `files`, and the directories into `dirs`.
+fn wanted(from: &Path, to: &Path, top: bool, files: &mut Files, dirs: &mut BTreeSet<PathBuf>) {
+    dirs.insert(to.to_path_buf());
     for e in fs::read_dir(from).unwrap().flatten() {
         let name = e.file_name();
         if top && SKIP.contains(&name.to_str().unwrap_or_default()) {
             continue;
         }
         if e.path().is_dir() {
-            copy(&e.path(), &to.join(&name), false);
+            wanted(&e.path(), &to.join(&name), false, files, dirs);
         } else {
-            fs::copy(e.path(), to.join(&name)).unwrap();
+            files.insert(to.join(&name), e.path());
         }
     }
 }
 
-/// A fresh copy of the tree under `target/binding/<what>`.
+/// What lies under `dir` and is neither in `files` nor `dirs`, removed.
+fn unwanted(dir: &Path, files: &Files, dirs: &BTreeSet<PathBuf>) {
+    for e in fs::read_dir(dir).unwrap().flatten() {
+        let path = e.path();
+        if dirs.contains(&path) && path.is_dir() {
+            unwanted(&path, files, dirs);
+        } else if path.is_dir() {
+            fs::remove_dir_all(&path).unwrap();
+        } else if !files.contains_key(&path) {
+            fs::remove_file(&path).unwrap();
+        }
+    }
+}
+
+/// A copy of the tree under `target/binding/<what>`, the fixture parts laid over its library,
+/// made equal to them file by file: a file already holding the same bytes is left as it was, so
+/// the build of the copy (`adding_parts_touches_only_their_files`) finds new what changed since
+/// its last run and nothing else (copied anew, every crate of the workspace and the vendored
+/// crate it patches were built again on each run, 60 s of CPU); a file in neither is
+/// removed.
 fn tree_copy(what: &str) -> PathBuf {
     let dir = root().join("target/binding").join(what);
-    let _ = fs::remove_dir_all(&dir);
-    copy(&root(), &dir, true);
+    let (mut files, mut dirs) = (BTreeMap::new(), BTreeSet::new());
+    wanted(&root(), &dir, true, &mut files, &mut dirs);
+    let fixtures = root().join(PARTS).join("tests/fixtures");
+    wanted(&fixtures, &dir.join(PARTS), false, &mut files, &mut dirs);
+    for d in &dirs {
+        if !d.is_dir() {
+            let _ = fs::remove_file(d);
+            fs::create_dir_all(d).unwrap();
+        }
+    }
+    unwanted(&dir, &files, &dirs);
+    for (to, from) in &files {
+        if fs::read(to).ok() != Some(fs::read(from).unwrap()) {
+            fs::copy(from, to).unwrap();
+        }
+    }
     dir
 }
 
@@ -58,7 +97,6 @@ fn no_part_named_outside_itself() {
 fn adding_parts_touches_only_their_files() {
     let tree = tree_copy("add");
     let fixtures = root().join(PARTS).join("tests/fixtures");
-    copy(&fixtures, &tree.join(PARTS), false);
     let added = parts(&tree)
         .into_iter()
         .filter(|(k, n, _)| fixtures.join(k).join(n).is_dir())
@@ -66,7 +104,9 @@ fn adding_parts_touches_only_their_files() {
     assert!(added.iter().any(|p| p.0 == "components") && added.iter().any(|p| p.0 == "nodes") && added.iter().any(|p| p.0 == "edges"));
 
     let out = Command::new(env!("CARGO"))
-        .args(["run", "-q", "--", "parts"])
+        // The core optimised: unoptimised, its checks of every part's code took 110 s of CPU
+        // (12 s so), more than building it does.
+        .args(["run", "-q", "--config", "profile.dev.package.mr-core.opt-level=2", "--", "parts"])
         .current_dir(&tree)
         .env("CARGO_TARGET_DIR", root().join("target/binding/build"))
         .env_remove("RUSTFLAGS")
@@ -99,7 +139,6 @@ fn adding_parts_touches_only_their_files() {
 fn naming_a_part_outside_it_is_caught() {
     let tree = tree_copy("leak");
     let fixtures = root().join(PARTS).join("tests/fixtures");
-    copy(&fixtures, &tree.join(PARTS), false);
     let added = parts(&tree)
         .into_iter()
         .filter(|(k, n, _)| fixtures.join(k).join(n).is_dir())
