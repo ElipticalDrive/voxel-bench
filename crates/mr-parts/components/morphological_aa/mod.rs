@@ -35,14 +35,12 @@
 //! found) or a `threshold` at or past every luma difference gives the input back bit for bit
 //! through the same arithmetic, but for -0 (an exact 0 is +0) and channels not finite (outside
 //! the accepted inputs).
-use std::sync::Arc;
-
 use crate::edges::{
     camera_data,
-    field::{self, Field, mean::Exact},
+    field::{self, mean::Exact},
 };
 use crate::image::Rgb;
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
+use mr_core::{Component, DynNode, Io};
 
 /// The largest reach.
 const MOST: u32 = 8;
@@ -261,10 +259,7 @@ pub fn smoothed(node: &Node, px: [u32; 2], size: [u32; 2], colours: &field::Valu
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let colours: &field::Value<Rgb> = io.input(0);
-        let size = io.extent;
-        let out = Field::from_fn(size, io.rows, |px| smooth(&colours.values, px, size, self));
-        io.put::<field::Value<Rgb>>(0, Arc::new(out));
+        field::window::run(io, |px, colours, size| smooth(colours, px, size, self));
     }
 }
 
@@ -273,12 +268,7 @@ pub fn component() -> Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("smoothed").carries("colour")],
         knobs: crate::edges::field::knobs::RUNS.to_vec(),
-        functions: vec![FnDecl {
-            reads: vec![Read::Input { input: 0, how: Access::AtAny }],
-            writes: vec![Write::Output { port: 0, how: Out::One }],
-            apis: vec!["scalar", "wgsl"],
-            ..FnDecl::new("smoothed", Domain::Grid(Extent { input: 1, shape: &camera_data::PIXELS }))
-        }],
+        functions: vec![field::window::function("smoothed", &camera_data::PIXELS, vec!["scalar", "wgsl"])],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{smoothed}"))],
         meta: &[("is", "technique"), ("effect", "morphological")],
         ..Component::new(

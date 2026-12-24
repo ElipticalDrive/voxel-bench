@@ -8,14 +8,9 @@
 //! The colours are taken to lie on the frame's grid, row by row; nothing states that a field
 //! read at any index has its reader's grid (a late edge's first frame gives an empty one), so a
 //! pixel past the field's end is black.
-use std::sync::Arc;
-
-use crate::edges::{
-    camera_data,
-    field::{self, Field},
-};
+use crate::edges::{camera_data, field};
 use crate::image::Rgb;
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
+use mr_core::{Component, DynNode, Io};
 
 const KERNEL: [f32; 5] = [1.0, 4.0, 6.0, 4.0, 1.0];
 
@@ -68,10 +63,7 @@ pub fn bloomed(node: &Node, px: [u32; 2], size: [u32; 2], colours: &field::Value
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let colours: &field::Value<Rgb> = io.input(0);
-        let size = io.extent;
-        let out = Field::from_fn(size, io.rows, |px| glow(&colours.values, px, size, self.t));
-        io.put::<field::Value<Rgb>>(0, Arc::new(out));
+        field::window::run(io, |px, colours, size| glow(colours, px, size, self.t));
     }
 }
 
@@ -80,12 +72,7 @@ pub fn component() -> Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("bloomed").carries("colour")],
         knobs: crate::edges::field::knobs::BLOOM.to_vec(),
-        functions: vec![FnDecl {
-            reads: vec![Read::Input { input: 0, how: Access::AtAny }],
-            writes: vec![Write::Output { port: 0, how: Out::One }],
-            apis: vec!["scalar", "wgsl"],
-            ..FnDecl::new("bloomed", Domain::Grid(Extent { input: 1, shape: &camera_data::PIXELS }))
-        }],
+        functions: vec![field::window::function("bloomed", &camera_data::PIXELS, vec!["scalar", "wgsl"])],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{bloomed}"))],
         meta: &[("is", "technique"), ("effect", "glow")],
         loss: mr_core::Loss::Rounding(&[("cpu", 1), ("gpu", 1)]),

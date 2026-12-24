@@ -12,14 +12,9 @@
 //! maxima, the clamp, the flat cross), so no rounding turns a choice. The weight is one
 //! quotient, `strength` · ((|max| + |min| - `adapt` · (max - min)) / (|max| + |min|)), whose
 //! numerator is exactly 0 where the weight is (`adapt` 1, a cross reaching 0) and never below.
-use std::sync::Arc;
-
-use crate::edges::{
-    camera_data,
-    field::{self, Field},
-};
+use crate::edges::{camera_data, field};
 use crate::image::Rgb;
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
+use mr_core::{Component, DynNode, Io};
 
 /// The sharpened colour of pixel `px` of `colours`, a frame `size` large, with the knobs of
 /// `node`.
@@ -100,10 +95,7 @@ pub fn sharpened(node: &Node, px: [u32; 2], size: [u32; 2], colours: &field::Val
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let colours: &field::Value<Rgb> = io.input(0);
-        let size = io.extent;
-        let out = Field::from_fn(size, io.rows, |px| sharpen(&colours.values, px, size, self));
-        io.put::<field::Value<Rgb>>(0, Arc::new(out));
+        field::window::run(io, |px, colours, size| sharpen(colours, px, size, self));
     }
 }
 
@@ -112,12 +104,7 @@ pub fn component() -> Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("sharpened").carries("colour")],
         knobs: crate::edges::field::knobs::SHARPENING.to_vec(),
-        functions: vec![FnDecl {
-            reads: vec![Read::Input { input: 0, how: Access::AtAny }],
-            writes: vec![Write::Output { port: 0, how: Out::One }],
-            apis: vec!["scalar", "wgsl"],
-            ..FnDecl::new("sharpened", Domain::Grid(Extent { input: 1, shape: &camera_data::PIXELS }))
-        }],
+        functions: vec![field::window::function("sharpened", &camera_data::PIXELS, vec!["scalar", "wgsl"])],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{sharpened}"))],
         meta: &[("is", "technique"), ("effect", "sharpening")],
         ..Component::new(

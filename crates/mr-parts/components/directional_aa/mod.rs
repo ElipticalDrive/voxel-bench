@@ -17,14 +17,12 @@
 //! high-passes are f32 in this order (2 centre exact); the reference's are f64, so a comparison
 //! whose operands lie within rounding steps of each other can turn (the threshold, or which way
 //! the edge runs): a rounding loss, none in the blur and the mix themselves.
-use std::sync::Arc;
-
 use crate::edges::{
     camera_data,
-    field::{self, Field, mean::Exact},
+    field::{self, mean::Exact},
 };
 use crate::image::Rgb;
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
+use mr_core::{Component, DynNode, Io};
 
 /// The weights' sum of the mix of the pixel and its blur.
 const WHOLE: i32 = field::mean::MOST_WEIGHT;
@@ -120,10 +118,7 @@ pub fn smoothed(node: &Node, px: [u32; 2], size: [u32; 2], colours: &field::Valu
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let colours: &field::Value<Rgb> = io.input(0);
-        let size = io.extent;
-        let out = Field::from_fn(size, io.rows, |px| smooth(&colours.values, px, size, self));
-        io.put::<field::Value<Rgb>>(0, Arc::new(out));
+        field::window::run(io, |px, colours, size| smooth(colours, px, size, self));
     }
 }
 
@@ -132,12 +127,7 @@ pub fn component() -> Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("smoothed").carries("colour")],
         knobs: crate::edges::field::knobs::DIRECTIONAL_AA.to_vec(),
-        functions: vec![FnDecl {
-            reads: vec![Read::Input { input: 0, how: Access::AtAny }],
-            writes: vec![Write::Output { port: 0, how: Out::One }],
-            apis: vec!["scalar", "wgsl"],
-            ..FnDecl::new("smoothed", Domain::Grid(Extent { input: 1, shape: &camera_data::PIXELS }))
-        }],
+        functions: vec![field::window::function("smoothed", &camera_data::PIXELS, vec!["scalar", "wgsl"])],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{smoothed}"))],
         meta: &[("is", "technique"), ("effect", "directional")],
         loss: mr_core::Loss::Rounding(&[("cpu", 0), ("gpu", 0)]),
