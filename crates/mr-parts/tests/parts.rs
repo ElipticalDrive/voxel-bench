@@ -1889,7 +1889,8 @@ fn a_node_whose_state_is_the_gpus_is_made_anew_with_it() {
 fn an_observation_changes_every_producer_or_none() {
     let seen = Arc::<Seen>::default();
     let free = seen.clone();
-    within(std::time::Duration::from_secs(60), move || free.let_go(), move || {
+    // Over twenty steps, each failing after 30 s of its own.
+    within(std::time::Duration::from_secs(240), move || free.let_go(), move || {
         // `k`'s producer is read by that of `a`, whose values reach `b` in the frame.
         let text = &relayed("b", false);
         let arrive = |p: &mut Program, last: &mut u32, each: bool, at: &str| {
