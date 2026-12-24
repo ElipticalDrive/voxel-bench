@@ -909,8 +909,7 @@ fn a_knob_typed_on_a_node_is_set_live_and_a_refused_one_shown() {
         std::thread::sleep(Duration::from_millis(1));
         assert!(t.elapsed() < Duration::from_secs(900)); // a guard against never ending, not a statement of speed
     };
-    // Of a source: its worker refused it, said at the node.
-    assert!(texts.iter().any(|t| t.0 == format!("`{prim}` has no knob `some_knob`")), "{texts:?}");
+    assert!(texts.iter().any(|t| t.0 == "`primary` has no knob `some_knob`"), "{texts:?}");
     assert!(text(&app).contains("\"some_knob\", 3"), "{}", text(&app));
 }
 

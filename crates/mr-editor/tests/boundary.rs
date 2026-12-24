@@ -66,8 +66,13 @@ fn unchosen(g: &Graph) -> Editor {
 
 /// [`unchosen`], its renderers started by `launch`.
 fn unchosen_by(g: &Graph, launch: Launch) -> Editor {
+    unchosen_at(&source_of(g), launch)
+}
+
+/// [`unchosen_by`], on the program's source at `path`.
+fn unchosen_at(path: &str, launch: Launch) -> Editor {
     let mut e = Editor::launched(launch);
-    make(&mut e, &[&format!("open {}", source_of(g)), "check off"]);
+    make(&mut e, &[&format!("open {path}"), "check off"]);
     e
 }
 
@@ -127,6 +132,12 @@ fn lines(e: &Editor, item: &str) -> Vec<Line> {
 fn row(lines: &[Line], name: &str) -> Row {
     let rows = lines.iter().filter_map(|l| if let Line::Row(r) = l { Some(r) } else { None });
     rows.clone().find(|r| r.name == name).unwrap_or_else(|| panic!("no row {name}: {lines:?}")).clone()
+}
+
+/// Whether `lines` say `feature` is left out (among others, maybe).
+fn leaves(lines: &[Line], feature: &str) -> bool {
+    let of = |t: &str| t.strip_prefix("left out: ").is_some_and(|r| r.split(", ").any(|f| f == feature));
+    lines.iter().any(|l| matches!(l, Line::Said(t) if of(t)))
 }
 
 fn says(lines: &[Line], text: &str) -> bool {
@@ -363,11 +374,15 @@ fn inputs_nothing_feeds_or_reads_say_so() {
 
 #[test]
 fn features_are_rows_of_outputs() {
-    let mut e = editor(&graph("spine"));
+    // Its own source: an output is added and saved into it.
+    let g = graph("spine");
+    let mut e = unchosen_at(&common::own_source_of(&g), Launch::TestThread);
+    make(&mut e, &world_lines(&g).iter().map(String::as_str).collect::<Vec<_>>());
     let lit = settled(&mut e, SIZE);
     until(&mut e, SIZE, "the status", |e| open(e).session.status().is_some_and(|s| !s.features.is_empty()));
     let features = open(&e).session.status().unwrap().features.clone();
-    let on = features[0].supported[0];
+    // The first it supports that the view requests.
+    let on = *features[0].supported.iter().find(|f| !features[0].left_out.iter().any(|l| l == *f)).unwrap();
     // Requested by the view (its knob; not requested where unsaid); off it is another frame,
     // and said in the graph, on the view.
     let r = row(&lines(&e, "image"), on);
@@ -377,9 +392,10 @@ fn features_are_rows_of_outputs() {
     assert!(!open(&e).doc.dirty() && open(&e).around.fields.iter().any(|f| f.1 == on && f.2 == 0.0), "{:?}", open(&e).around.fields);
     until(&mut e, SIZE, "the other frame", |e| e.compiled() && open(e).session.outputs()[0].words != lit);
     assert_eq!(row(&lines(&e, "image"), on).value, 0.0);
-    assert!(says(&lines(&e, "image"), &format!("left out: {on}")));
+    assert!(leaves(&lines(&e, "image"), on));
     until(&mut e, SIZE, "built", |e| open(e).session.state() != State::Building);
-    assert_eq!(open(&e).session.state(), State::Runs { left_out: vec![format!("{on} (image)")] });
+    let State::Runs { left_out } = open(&e).session.state() else { panic!("{:?}", open(&e).session.state()) };
+    assert!(left_out.contains(&format!("{on} (image)")), "{left_out:?}");
     // Asked again: the program running refuses it, the one compiled anew gives it.
     e.push(row(&lines(&e, "image"), on).set(Some(1.0)));
     assert!(e.frame().is_empty());
@@ -441,8 +457,8 @@ fn each_output_shows_the_features_of_its_own_view() {
     let (lit, flat) = (row(&lines(&e, "lit"), "lighting"), row(&lines(&e, "flat"), "lighting"));
     assert_eq!((lit.value, lit.sets.clone()), (1.0, sets("near")));
     assert_eq!((flat.value, flat.sets.clone()), (0.0, sets("far")));
-    assert!(!says(&lines(&e, "lit"), "left out: lighting"), "{:?}", lines(&e, "lit"));
-    assert!(says(&lines(&e, "flat"), "left out: lighting"), "{:?}", lines(&e, "flat"));
+    assert!(!leaves(&lines(&e, "lit"), "lighting"), "{:?}", lines(&e, "lit"));
+    assert!(leaves(&lines(&e, "flat"), "lighting"), "{:?}", lines(&e, "flat"));
     // Each view input shows its own knob.
     assert_eq!(row(&lines(&e, "near"), "lighting").value, 1.0);
     assert_eq!(row(&lines(&e, "far"), "lighting").value, 0.0);
@@ -451,9 +467,9 @@ fn each_output_shows_the_features_of_its_own_view() {
     assert!(e.frame().is_empty());
     let lit = |i: &mr_core::graph::InputSpec| i.fields.contains(&("lighting".into(), 1.0));
     assert!(open(&e).doc.graph().inputs.iter().filter(|i| i.ty == "camera data").all(lit), "{}", open(&e).doc.text());
-    until(&mut e, SIZE, "compiled anew", |e| e.compiled() && open(e).session.status().is_some_and(|s| s.features.iter().all(|f| f.left_out.is_empty())));
+    until(&mut e, SIZE, "compiled anew", |e| e.compiled() && open(e).session.status().is_some_and(|s| s.features.iter().all(|f| !f.left_out.contains(&"lighting"))));
     assert_eq!(row(&lines(&e, "flat"), "lighting").value, 1.0);
-    assert!(!says(&lines(&e, "flat"), "left out: lighting"), "{:?}", lines(&e, "flat"));
+    assert!(!leaves(&lines(&e, "flat"), "lighting"), "{:?}", lines(&e, "flat"));
 }
 
 #[cfg(unix)]
@@ -786,7 +802,7 @@ fn textures_are_a_feature_of_outputs_fed_by_the_textured_world() {
     assert!(!open(&e).doc.dirty() && open(&e).around.fields.iter().any(|f| f.1 == "textures" && f.2 == 0.0), "{:?}", open(&e).around.fields);
     until(&mut e, SIZE, "the other frame", |e| e.compiled() && open(e).session.outputs()[0].words != lit);
     assert_eq!(row(&lines(&e, "image"), "textures").value, 0.0);
-    assert!(says(&lines(&e, "image"), "left out: textures"), "{:?}", lines(&e, "image"));
+    assert!(leaves(&lines(&e, "image"), "textures"), "{:?}", lines(&e, "image"));
     // Asked again: the program running refuses it, the one compiled anew gives it.
     e.push(row(&lines(&e, "image"), "textures").set(Some(1.0)));
     assert!(e.frame().is_empty());

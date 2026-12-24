@@ -768,6 +768,9 @@ pub struct Session {
     leaving: Leaving,
     /// Of a program built from its source by a host: the host, and the watch on its files.
     hosted: Option<Hosted>,
+    /// Of a source, whether the program compiled last was not handed the graph shown (it could
+    /// not be: [`Worker::start_graph`]), its knobs set on its own structure.
+    unhanded: bool,
     /// Of a shipped program: its name, all a worker process started by [`Launch`] is handed.
     shipped: Option<String>,
     /// How its renderers are started: its reference's too, where the code of its components is.
@@ -995,6 +998,7 @@ impl Session {
             again: false,
             leaving,
             hosted: None,
+            unhanded: false,
             shipped: None,
             launch: drive.launch,
             rebuilt: None,
@@ -1014,7 +1018,9 @@ impl Session {
                 // place of the one built: no build. One it cannot be handed (what only the
                 // system sets), its own, the knobs of its nodes set on it.
                 let command = || host::command(&host.program, &options);
-                match Worker::start_graph(name, command(), "", &self.graph) {
+                let handed = Worker::start_graph(name, command(), "", &self.graph);
+                self.unhanded = handed.is_err();
+                match handed {
                     Ok(worker) => (Box::new(worker), vec![]),
                     Err(_) => {
                         let mut knobs = knobs_between(base, &self.graph, &self.lib).unwrap_or_default();
@@ -1382,18 +1388,20 @@ impl Session {
     }
 
     /// Knobs the current program refused: the graph is compiled anew with them, unless that is
-    /// under way. Of a source, a worker compiled anew would be set them and refuse them again:
-    /// they are the reasons the program does not run as shown, on their nodes.
+    /// under way. Of a source whose worker could not be handed the graph shown, one compiled
+    /// anew would be set them and refuse them again: they are the reasons the program does not
+    /// run as shown, on their nodes.
     fn refused(&mut self, refused: Vec<(String, String)>, drive: &Drive, say: &mut Vec<Said>) {
+        let again = self.hosted.is_some() && self.unhanded;
         if !refused.is_empty() {
-            if self.hosted.is_some() {
+            if again {
                 for (node, why) in &refused {
                     self.reasons.retain(|r| (&r.at, &r.reason) != (node, why));
                     self.reasons.push(Invalid::new(node.clone(), why));
                 }
             }
             say.extend(refused.into_iter().map(|(node, why)| Said::new(Kind::Refused, node, why)));
-            if self.next.is_none() && self.hosted.is_none() {
+            if self.next.is_none() && !again {
                 self.compile(drive);
             }
         }

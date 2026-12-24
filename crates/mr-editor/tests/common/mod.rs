@@ -415,6 +415,16 @@ pub fn program_text(name: &str) -> &'static str {
     mr_parts::program(name).unwrap_or_else(|| panic!("no program {name}")).text
 }
 
+/// [`source_of`], in a file of the test's own (by its thread's name): one it may save into.
+pub fn own_source_of(g: &Graph) -> String {
+    let test: String = std::thread::current().name().unwrap_or("test").chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("own").join(test);
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("made.rs");
+    fs::write(&file, made_text(g)).unwrap();
+    file.to_string_lossy().into_owned()
+}
+
 /// A program's source building `g`, written by the canvas's own edits into a new program's
 /// (no host built for it), in a file every test shares.
 pub fn source_of(g: &Graph) -> String {
