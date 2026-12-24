@@ -25,6 +25,10 @@ pub struct Component {
     /// declares ([`NodeType::form`]), as (field, value) pairs, one per field of the form. The
     /// checks read what it is from here ([`crate::meta`]), never from its name.
     pub meta: &'static [(&'static str, &'static str)],
+    /// For a probe ([`Meaning::Probe`]): the input (by index) whose value it probes, the others
+    /// fed by generators; none for any other component. The checks find a type's probe by it,
+    /// never by the order of the library or by its other inputs' types.
+    pub probes: Option<usize>,
     /// Hand-checked cases with known answers ([`crate::known`]): a reference is trusted
     /// through them; others give [`crate::known::none`].
     pub known: MakeKnown,
@@ -159,6 +163,7 @@ impl Component {
             new,
             code: vec![],
             meta: &[],
+            probes: None,
             known: crate::known_maker(crate::known::none),
             cases: Cases::default(),
             loss: Loss::None,

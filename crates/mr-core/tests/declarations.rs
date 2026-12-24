@@ -76,6 +76,7 @@ fn a_declaration_of_only_the_required_fields_equals_the_one_written_in_full() {
         new,
         code: vec![],
         meta: &[("is", "technique")],
+        probes: None,
         known: known_maker(known::none),
         cases: Cases { decides: vec![], rank: None, keeps: vec![] },
         loss: Loss::None,

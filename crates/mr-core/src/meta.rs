@@ -568,6 +568,14 @@ fn misfit_in_type(made: &Made, name: &str, c: &Component) -> Option<String> {
                 format!("component `{name}` of node type `{t}`: the form of its type offers no value carrying a meaning to the checks, so no node of it is compared, nor stated unchecked by a value of the form")
             })
         }).or_else(|| label_misfit(made, t, ty, name, c)).or_else(|| {
+            let probe = fit(ty, c.meta).ok().flatten() == Some(Meaning::Probe);
+            match c.probes {
+                None if probe => Some(format!("component `{name}`: a probe stating no input it probes (`probes`)")),
+                Some(i) if probe && i >= c.inputs.len() => Some(format!("component `{name}`: probes its input {i}, and has {} inputs", c.inputs.len())),
+                Some(_) if !probe => Some(format!("component `{name}`: states an input it probes (`probes`), and is no probe")),
+                _ => None,
+            }
+        }).or_else(|| {
             let stated = c.inputs.iter().chain(&c.outputs).flat_map(|p| p.within.iter().map(|w| w.region));
             stated.chain(c.cases.decides.iter().flat_map(|d| d.made.iter().copied())).find_map(|r| match r.takes {
                 Takes::Knob(k) if !c.knobs.iter().any(|d| d.name == k) => {

@@ -220,6 +220,7 @@ pub fn component<V: Any, E: Meet + 'static, W: Any + Send + Sync>(
             ..FnDecl::new("samples", Domain::Grid(Extent { input: 1, shape }))
         }],
         meta: &[("is", "probe")],
+        probes: Some(0),
         ..Component::new(
             doc,
             mr_core::node_maker(move |k| {

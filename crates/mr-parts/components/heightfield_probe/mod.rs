@@ -82,6 +82,7 @@ pub fn component() -> Component {
         }],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{samples}"))],
         meta: &[("is", "probe")],
+        probes: Some(0),
         ..Component::new(
             "Samples a heightfield: the columns at random places, and any outside its bounds.",
             mr_core::node_maker(|k| Box::new(Node { seed: k.get("seed") as u32, range: (k.get("range") as u32).max(1) })),

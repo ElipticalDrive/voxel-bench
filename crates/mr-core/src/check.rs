@@ -1170,14 +1170,21 @@ fn generated(made: &crate::meta::Made, port: &crate::Port) -> Option<Value> {
     give(made, port, &[])
 }
 
-/// A value of open functions of the type of `port` as words: what a probe of the library
-/// taking one input of its type gives of it (its stored outputs, one after another), its other
+/// The probe of edge type `ty` and the input it probes: the first probe stating
+/// ([`Component::probes`](field@Component::probes)) an input of that type.
+pub fn probe_of(made: &crate::meta::Made, ty: TypeId) -> Option<(&crate::meta::Part, usize)> {
+    let mut probes = made.parts.iter().filter(|p| p.meaning == Some(Meaning::Probe));
+    probes.find_map(|p| p.component.probes.filter(|&i| p.component.inputs.get(i).is_some_and(|i| i.typed() == ty)).map(|i| (p, i)))
+}
+
+/// A value of open functions of the type of `port` as words: what the probe of its type
+/// ([`probe_of`]) gives of it (its stored outputs, one after another), its other
 /// inputs made by generators; `None` without such a probe or where it fails.
 fn probed(made: &crate::meta::Made, port: &crate::Port, v: &Value) -> Option<Vec<u32>> {
-    let probe = made.parts.iter().filter(|p| p.meaning == Some(Meaning::Probe)).find(|p| p.component.inputs.iter().filter(|i| i.typed() == port.typed()).count() == 1)?;
+    let (probe, at) = probe_of(made, port.typed())?;
     let pc = &probe.component;
-    let others: Vec<Option<Value>> = pc.inputs.iter().map(|i| if i.typed() == port.typed() { None } else { generated(made, i) }).collect();
-    let inputs: Vec<Option<&Value>> = pc.inputs.iter().zip(&others).map(|(i, o)| if i.typed() == port.typed() { Some(v) } else { o.as_ref() }).collect();
+    let others: Vec<Option<Value>> = pc.inputs.iter().enumerate().map(|(k, i)| if k == at { None } else { generated(made, i) }).collect();
+    let inputs: Vec<Option<&Value>> = others.iter().enumerate().map(|(k, o)| if k == at { Some(v) } else { o.as_ref() }).collect();
     let outputs = crate::known::call(pc, &inputs).ok()?;
     let words: Vec<u32> = pc.outputs.iter().zip(&outputs).filter_map(|(o, v)| Some((o.stored?.upload)(v.as_ref()?))).flatten().collect();
     Some(words)
@@ -1672,7 +1679,7 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
         let unasked = unasked(port, &c.inputs, &r.outputs[rk]);
         let parts = |p: &crate::Port| parts(p).into_iter().filter(|q| !unasked.contains(q)).collect::<Vec<_>>();
         // A probe of the type: one input of it; its other inputs fed by providers.
-        let probe = lib.made().parts.iter().find(|p| p.meaning == Some(Meaning::Probe) && p.component.inputs.iter().filter(|i| i.typed() == port.ty).count() == 1).map(|p| (p.name, p.component.clone()));
+        let probe = probe_of(&lib.made(), port.ty).map(|(p, at)| (p.name, p.component.clone(), at));
         if port.stored.is_some() && probe.is_none() {
             base.output(lib, port.name.into(), End { node: "c".into(), port: port.name.into() });
             let mut names = vec![(port.name.to_string(), parts(port))];
@@ -1691,8 +1698,7 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
             alike.extend(alike_inputs(port, &c.inputs).map(|i| (port.name, i)));
             continue;
         }
-        let (probe, pc) = probe.ok_or(format!("no probe of {}", port.category_name()))?;
-        let probed = pc.inputs.iter().position(|i| i.typed() == port.ty).expect("found by it");
+        let (probe, pc, probed) = probe.ok_or(format!("no probe of {}", port.category_name()))?;
         // The probe asks inside the regions of a corner case made of what it asks.
         let made: Vec<Region> = setup.made.iter().filter(|m| (m.ty)() == port.ty).copied().collect();
         let stay = staying(&pc.inputs[probed], &made).ok_or_else(|| format!("the probe {probe} cannot ask inside {}", made.iter().map(|m| m.name).collect::<Vec<_>>().join(", ")))?;
@@ -2041,7 +2047,7 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
             for made in made {
                 let mut regions = own.clone();
                 for m in &made {
-                    let probed = |p: &&crate::Port| probes.parts.iter().any(|q| q.meaning == Some(Meaning::Probe) && q.component.inputs.iter().any(|i| i.typed() == p.ty));
+                    let probed = |p: &&crate::Port| probe_of(&probes, p.ty).is_some();
                     for p in c.inputs.iter().chain(c.outputs.iter().filter(probed)).filter(|p| p.typed() == (m.ty)()) {
                         if !regions.contains(&(p.name, m.name)) {
                             regions.push((p.name, m.name));

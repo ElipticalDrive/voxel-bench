@@ -286,6 +286,7 @@ pub fn component() -> Component {
             ("scalar", concat!(module_path!(), "::{samples, empties, walks}")),
         ],
         meta: &[("is", "probe")],
+        probes: Some(0),
         ..Component::new(
             "Samples a voxel volume: the materials of random cells, and any outside its bounds; \
              what its `empty` says of random boxes, and walks with its cursor, where offered.",

@@ -21,10 +21,11 @@ pub enum Meaning {
     /// Makes sampled values of its outputs' types for the checks: no input it needs; a knob
     /// `seed`, if declared, chooses the sample, and every run may give new values.
     Generator,
-    /// Turns the value on its one input (a type of open functions) into stored values by
-    /// calling it at sampled points, the same points for the same knobs and grid size (a
-    /// knob `seed`, if declared, chooses them). Placed with the component it probes, so it
-    /// has code in every API it is offered for.
+    /// Turns the value on the input it states ([`Component::probes`](field@Component::probes);
+    /// mostly a type of open functions) into stored values by calling it at sampled points,
+    /// the same points for the same knobs and grid size (a knob `seed`, if declared, chooses
+    /// them). Placed with the component it probes, so it has code in every API it is offered
+    /// for.
     Probe,
 }
 

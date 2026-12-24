@@ -133,6 +133,7 @@ pub fn component() -> Component {
         }],
         code: vec![("wgsl", WGSL), ("scalar", ray_query::holdings_code!("hits", "hits", "query"))],
         meta: &[("is", "probe")],
+        probes: Some(0),
         ..Component::new(
             "Samples a ray query: the hits of random rays.",
             mr_core::node_maker(|k| Box::new(Node { seed: k.get("seed") as u32, range: (k.get("range") as u32).max(1), aim: k.get("aim") == 1.0, held: ray_query::held_out(k, 0) })),

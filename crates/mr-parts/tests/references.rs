@@ -355,15 +355,13 @@ fn a_generator_keeps_its_promises(lib: &Library, name: &str) {
 }
 
 /// Where `name` is a probe: the library's first technique with an output its check probes by
-/// `name` (the first probe taking exactly one value of the output's type, as the check picks it).
-/// None for any other part; a probe no technique's check draws on panics.
+/// `name` (the probe stating an input of the output's type, as the check picks it:
+/// [`mr_core::check::probe_of`]). None for any other part; a probe no technique's check draws on panics.
 fn through_a_technique(lib: &Library, name: &str) -> Option<&'static str> {
     let made = lib.made();
-    let probe = made.parts.iter().find(|p| p.name == name && p.meaning == Some(Meaning::Probe))?;
-    let picked = |ty| made.parts.iter().find(|p| p.meaning == Some(Meaning::Probe) && p.component.inputs.iter().filter(|i| i.typed() == ty).count() == 1).map(|p| p.name);
-    let t = made.parts.iter().filter(|p| p.meaning == Some(Meaning::Compared)).find(|p| {
-        p.component.outputs.iter().any(|o| probe.component.inputs.iter().any(|i| i.typed() == o.typed()) && picked(o.typed()) == Some(name))
-    });
+    made.parts.iter().find(|p| p.name == name && p.meaning == Some(Meaning::Probe))?;
+    let picked = |ty| mr_core::check::probe_of(&made, ty).map(|(p, _)| p.name);
+    let t = made.parts.iter().filter(|p| p.meaning == Some(Meaning::Compared)).find(|p| p.component.outputs.iter().any(|o| picked(o.typed()) == Some(name)));
     Some(t.unwrap_or_else(|| panic!("{name}: a probe no technique's check draws on: nothing checks it")).name)
 }
 
@@ -2035,6 +2033,7 @@ fn breaking(name: &'static str, case: usize) -> Component {
         new: mr_core::node_maker(move |_| Box::new(Source(name, case))),
         code: vec![],
         meta: &[],
+        probes: None,
         known: mr_core::known_maker(mr_core::known::none),
         cases: Default::default(),
         loss: Default::default(),

@@ -45,6 +45,7 @@ pub fn component() -> Component {
         }],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{rays}"))],
         meta: &[("is", "probe")],
+        probes: Some(0),
         ..Component::new(
             "Probe of cameras: the ray through every pixel.",
             mr_core::node_maker(|_| Box::new(Node)),
