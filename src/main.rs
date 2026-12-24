@@ -679,7 +679,7 @@ fn newer_source() -> Option<std::path::PathBuf> {
 /// `names` (none: every technique); `record`: the new and better ones written into it, the
 /// gone keys dropped, only the files of the components checked written. Fails when one is
 /// worse, or gone and not recorded anew. The record holds what the tests compare: written by a
-/// build with the feature `planted` (`scripts/check.py component`), whose library states a
+/// build with the feature `planted` (as the tests are built), whose library states a
 /// part more; a plain build neither judges nor drops the keys naming it. `gained`: the worse
 /// keys whose score gains that kind of difference alone remade instead ([`mr_core::remake`]),
 /// the other worse ones refused.
@@ -729,8 +729,7 @@ fn scores(record: bool, gained: Option<&str>, moved: Option<&str>, names: &[Stri
         let u: Vec<String> = s.uncovered.iter().map(|(c, m)| format!("case {c} {m}")).collect();
         println!("flagged: {}: no reference of its type decides {}", mr_core::guard::key(s), u.join(", "));
     }
-    // A key below 100 % of a component stating no loss: shown (`scripts/check.py component`
-    // reads these lines).
+    // A key below 100 % of a component stating no loss: shown.
     for u in mr_core::guard::unstated(&lib, &judged) {
         println!("{u}");
     }
@@ -774,15 +773,9 @@ fn scores(record: bool, gained: Option<&str>, moved: Option<&str>, names: &[Stri
     }
     let dropped = |v: &mr_core::guard::Verdict| matches!(v, mr_core::guard::Verdict::Gone);
     if record {
-        let refused = mr_core::guard::unrecordable(&judged);
-        if !refused.is_empty() {
-            return Err(format!("nothing recorded: {} scores worse than recorded or failed:\n{}", refused.len(), refused.join("\n")));
+        for key in records.record(&judged, &path, (!names.is_empty()).then_some(&only[..]))? {
+            println!("dropped (recorded anew): {key}");
         }
-        records.take(&judged);
-        for j in judged.iter().filter(|j| dropped(&j.verdict)) {
-            println!("dropped (recorded anew): {}", j.key);
-        }
-        records.write(&path, (!names.is_empty()).then_some(&only[..]))?;
         println!("recorded in {}", path.display());
     }
     let failed = |j: &&mr_core::guard::Judged| !(record && dropped(&j.verdict));

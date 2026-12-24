@@ -627,6 +627,19 @@ impl Records {
         judged
     }
 
+    /// Records what was judged of the components `only` (all when none) into directory `dir`
+    /// ([`Records::take`], [`Records::write`]); the keys dropped, gone now. While one judged is
+    /// worse or failed ([`unrecordable`]) nothing is taken nor written, and those are said.
+    pub fn record(&mut self, judged: &[Judged], dir: &Path, only: Option<&[&str]>) -> Result<Vec<String>, String> {
+        let refused = unrecordable(judged);
+        if !refused.is_empty() {
+            return Err(format!("nothing recorded: {} scores worse than recorded or failed:\n{}", refused.len(), refused.join("\n")));
+        }
+        self.take(judged);
+        self.write(dir, only)?;
+        Ok(judged.iter().filter(|j| j.verdict == Verdict::Gone).map(|j| j.key.clone()).collect())
+    }
+
     /// Records the new and the better scores judged; a worse one leaves its record as it was;
     /// a gone key is dropped, as is one judged by its stated loss ([`Verdict::Within`]) (recorded anew: its component's keys now are new); keys
     /// not judged now (a device not reached here, a component not run) stay.

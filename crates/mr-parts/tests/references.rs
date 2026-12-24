@@ -262,13 +262,25 @@ fn matches_itself(s: &Score) -> Result<(), String> {
 /// any); it is checked against its reference as [`every_technique_scores_against_its_reference`]
 /// checks it (the reference's known answers and the state it reads among it), its scores
 /// printed; none fails for more than what cannot be reached here, and none is worse than its
-/// record nor any recorded key of it gone or aside. Ignored by the whole run, which does all of this.
+/// record nor any recorded key of it gone or aside. With `MR_CHECK_RECORD` set, these scores
+/// are then its record ([`mr_core::guard::Records::record`], refusing a worse one; one the
+/// whole run does not check gets none, said why), each below 100 % of a component stating no
+/// loss said (`unstated loss: `; `scripts/check.py component` reads these lines). Ignored by the
+/// whole run, which does all of this but record.
 #[test]
 #[ignore = "run by `scripts/check.py one NAME`"]
 fn the_component_mr_check_one_names() {
     let name = std::env::var("MR_CHECK_ONE").expect("MR_CHECK_ONE names a component");
     let lib = mr_parts::library();
     let c = lib.component(&name).unwrap_or_else(|| panic!("`{name}` is no component"));
+    let asked = [name.as_str()];
+    let (kept, not) = match std::env::var_os("MR_CHECK_RECORD") {
+        Some(_) => mr_core::guard::recordable(&lib, &asked),
+        None => (vec![], vec![]),
+    };
+    for n in not {
+        println!("{n}");
+    }
     if !(c.known)().is_empty() {
         let n = trust(&c).unwrap_or_else(|e| panic!("{name}: {e}"));
         println!("{name}: {n} known answers passed");
@@ -287,14 +299,15 @@ fn the_component_mr_check_one_names() {
             println!("{name}: a probe, checked through `{t}`, whose output it probes");
             t.to_string()
         }
-        None => name,
+        None => name.clone(),
     };
     let scores = check(&lib, &name, &Sampling::default());
     for s in &scores {
         println!("{s}");
     }
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(mr_core::guard::NODE_SCORES);
-    let judged = mr_core::guard::Records::load(&path).unwrap().judge_of(&lib, &scores, &[&name]);
+    let mut records = mr_core::guard::Records::load(&path).unwrap();
+    let judged = records.judge_of(&lib, &scores, &[&name]);
     for j in &judged {
         println!("guard: {j}");
     }
@@ -304,6 +317,12 @@ fn the_component_mr_check_one_names() {
     assert!(worse.is_empty(), "scores worse than recorded, failed, gone or aside:\n{}", worse.join("\n"));
     if let Err(broken) = its_rules(&lib, &name, &scores) {
         panic!("{}", broken.join("\n"));
+    }
+    if !kept.is_empty() {
+        for u in mr_core::guard::unstated(&lib, &judged) {
+            println!("{u}");
+        }
+        records.record(&judged, &path, Some(&kept)).unwrap_or_else(|e| panic!("{e}"));
     }
 }
 

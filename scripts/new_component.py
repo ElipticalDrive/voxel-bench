@@ -16,7 +16,7 @@ the type's other techniques (a technique giving fewer than the others cannot sta
 place in a graph whose readers read them), by the test `the_parts_of_its_type` of
 tests/component.rs (a build of that test where it is not built yet); how the unit test's helper
 is imported; and the checks it will meet (`scripts/check.py component NAME`). Nothing outside
-the new directory is written; records are made by the check (stage e). `--dry-run`: prints the
+the new directory is written; records are made by the check (stage d). `--dry-run`: prints the
 plan, writes nothing."""
 import os
 import pathlib
@@ -141,7 +141,7 @@ The unit test's helper: `use crate::same_bits::{{Made, same_bits}};` (in the tes
 To write, then drop each mark; the code places by
    grep -n 'NEW({name}) code' {dst.relative_to(ROOT)}/
  (the statements in words, facts and unit tests by `doc`, `fact`, `test` for `code`):
- 1. the module doc and the component's doc (say `lossy` in it if it is so by design: stage (e)
+ 1. the module doc and the component's doc (say `lossy` in it if it is so by design: the check
     then does not call a score below 100 % a finding);
  2. the facts: cases (stepping, contact, crossing: Rules), regions, knobs, apis it has code for;
  3. its scalar code, and its WGSL where {pattern} has WGSL;
@@ -151,8 +151,7 @@ Checks it will meet, cheapest first, each said with its seconds:
    scripts/check.py component {name}
  (0) clippy, failing on a lint in its directory; (a) its unit tests; (b) the naming rule for its directory, the library's refusals, its state
  reads; (c) its WGSL: directive lines, builtin names at module scope, the grammar; (d) `one`:
- known answers, its check against the reference, the guard; (f) it in the place of each node
- of its type in the shipped graphs, at every placement; (g) the sampled graphs drawing it among
- the first seeds (a few); (e) its records written, a new key
- below 100 % said loudly unless its doc says `lossy`. Then commit; the batch's gate is the
+ known answers, its check against the reference, the guard, its records written, a new key
+ below 100 % said loudly unless its doc says `lossy`; (f) it in the place of a node of its
+ type in a shipped graph, at every placement; (g) a few sampled graphs grown from it. Then commit; the batch's gate is the
  whole `scripts/check.py clippy test`.""")

@@ -23,11 +23,13 @@ answers, the check against its reference, its scores printed and guarded): secon
    `use crate::same_bits::{Made, same_bits};` in the test module.
 4. `scripts/check.py component NAME`: everything it meets, cheapest first, stopping at the
    first failure: (0) clippy, (a) its unit tests, (b) naming and metadata rules, (c) its WGSL,
-   (d) `one NAME` (a probe through the first technique whose output it probes), (f) the
-   shipped graphs of its type with it in each node's place, (g) sampled graphs drawing it,
-   (e) its score records written by `multirenderer scores record NAME` from the binary just
-   built (`records/node-scores/NAME.txt`; `--no-record`: not). A new key below 100 % of a
-   component stating no `loss` is printed loudly.
+   (d) `one NAME` (a probe through the first technique whose output it probes), the scores it
+   made then written as its record (`records/node-scores/NAME.txt`; `--no-record`: not), (f)
+   it in the place of a node of its type in the smallest shipped graph that can show it, (g)
+   a few sampled graphs grown from it. A new key below 100 % of a component stating no `loss`
+   is printed loudly.
+   After a change to a component others are scored against, `scripts/check.py changed` checks
+   those too.
 
 ## Arguments of a function's code
 

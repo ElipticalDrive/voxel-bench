@@ -396,6 +396,16 @@ fn nothing_is_recorded_while_a_score_is_worse_or_failed() {
     let worse = records.judge(&lib, &check(&planted(name, function, |calls| calls % 2 == 0), name, &sampling()));
     let refused = mr_core::guard::unrecordable(&worse);
     assert!(!refused.is_empty() && refused.len() == worse.iter().filter(|j| matches!(j.verdict, Verdict::Worse(_))).count(), "{refused:?}");
+    // Asked to record it, the one way there is writes nothing and keeps the record; the good
+    // scores it writes.
+    let dir = std::env::temp_dir().join(format!("mr-guard-refused-{}", std::process::id()));
+    let kept = records.scores.clone();
+    let said = records.record(&worse, &dir, Some(&[name])).expect_err("a worse score recorded");
+    assert!(said.contains(&refused[0]) && records.scores == kept && !dir.exists(), "{said}");
+    let judged = records.judge(&lib, &good);
+    assert_eq!(records.record(&judged, &dir, Some(&[name])), Ok(vec![]));
+    assert_eq!(Records::load(&dir).unwrap().scores, kept);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// A component the whole run does not check (a reference, found by the meaning its metadata

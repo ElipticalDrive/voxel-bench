@@ -41,15 +41,15 @@ tests included; a lint elsewhere is said, not failed); (a) its own unit tests
 and metadata rules asked of its directory alone (tests/component.rs: the naming rule, the
 library's refusals, undeclared state reads); (c) its WGSL linted (directive lines, builtin
 names at module scope, WGSL's grammar); (d) `one NAME`; (f) it stands in the place of its
-type's one context in the shipped graphs, at every placement its code offers (swaps.rs for the
-one name); (g) the sampled graphs drawing it among the first seeds (sampled.rs for the one
-name, at most a few graphs); (e) its score records written by
-`multirenderer scores record NAME` from the binary just built with the feature `planted`, as
-the tests build the library, so the record holds the keys they compare (`--no-record`: not), each new
-key below 100 % of a component whose declaration states no loss (`Component::loss`; the binary
-says `unstated loss:`) printed loudly, last.
+type's context in the shipped graphs or, where that cannot show it, of the smallest other that
+can, at every placement its code offers (swaps.rs for the one name); (g) sampled graphs grown
+from it (sampled.rs for the one name, a few). The scores (d) made are its record, written by (d)
+once all of it passed (`--no-record`: not; guard.rs refuses a worse one), each key below 100 %
+of a component whose declaration states no loss (`Component::loss`; the test says
+`unstated loss:`) printed loudly, last. Nothing is built after the tests' own build: that is what
+`target/verify` holds then.
 `records`: the scan of the score records against what the checks give now, by the binary built
-as (e) builds it, every component checked: each component whose record lacks keys its checks
+with the feature `planted` as the tests build the library, every component checked: each component whose record lacks keys its checks
 give now (`no record yet`), and each failure of the guard (worse, failed, gone), per
 component; it fails on any (record anew: `component NAME`). `--self-check`: its reading of the
 binary's lines, on made lines, alone.
@@ -57,9 +57,10 @@ binary's lines, on made lines, alone.
 origin/main; `git diff --name-only BASE` and the untracked files), one line saying which and
 why: `component NAME` for each component when every path is a component's own and each is
 named nowhere outside its own paths (the rule: scripts/changed.py), else the fallback, the
-arguments after `--else` (default: `clippy test units binding` and the test files the
-change touches); when every path is components' own but some are named elsewhere, the fallback
-also runs `component NAME` for each and the test files naming them. With a component go those whose recorded scores it judges. `--self-check`: the choice over made path lists, alone.
+arguments after `--else` (default: `clippy test units binding`, the test files the change
+touches, and `references` where it touches code every score hangs on); when every path is
+components' own but some are named elsewhere, the fallback also runs `component NAME` for each
+and the test files naming them. With a component go those whose recorded scores it judges. `--self-check`: the choice over made path lists, alone.
 `MR_CHECK_PROGRESS=1` (CI sets it): each cargo run is said as it starts and as it ends, with its
 seconds, its peak resident memory and the memory then available, so a run killed from outside
 names where it was. `MR_CHECK_SHARD=N` (CI sets it): each test module run as processes of at
@@ -690,28 +691,31 @@ def compiled(name, s, t):
     return s != 0 or bool(warn)
 
 
-def one(name, rebuild=True, quiet=False):
-    """`one NAME` (see the doc): prints what the test printed and the totals; True if it failed.
-    `rebuild`: the plain library built again after (what the binary needs); `quiet`: of its
-    lines only scores below 100 % and verdicts other than equal or new at 100 % printed."""
+def one(name, alone=True, record=False):
+    """`one NAME` (see the doc): prints what the test printed and the totals; whether it failed,
+    and what the test printed. `alone`: the plain library built again after (what the binary
+    needs); else, a stage of `component`, of its lines only scores below 100 % and verdicts
+    other than equal or new at 100 % printed. `record`: the scores made its record."""
     flags = ["--workspace", "--profile", "verify"]
     s, t = cargo(["test", "-q", *flags, *exact("references", "the_component_mr_check_one_names"),
                   "--ignored", "--nocapture"], logs / "test-one.log",
-                 {"MR_CHECK_ONE": name})
+                 {"MR_CHECK_ONE": name, **({"MR_CHECK_RECORD": "1"} if record else {})})
     # What the test printed (its scores and verdicts), then the totals and any failure.
     printed = re.search(r"^running 1 test\n(.*?)^test result", t, re.M | re.S)
     text = re.sub(r"\n?[.F]$", "", printed[1].rstrip()) if printed else t[-3000:]
-    if quiet and printed:
-        lines = text.splitlines()
+    said = text
+    if not alone and printed:
+        # Its unstated losses are said last, by `component`.
+        lines = [l for l in text.splitlines() if not l.startswith("unstated loss: ")]
         plain = re.compile(r": 100\.0000 % |^guard: .*: (equal to the record|no record yet; now [^;]*?(\d+)/\2)$")
         shown = [l[:300] for l in lines if not plain.search(l)]
         text = "\n".join(shown + [f"({len(lines) - len(shown)} lines at 100 %, equal or new at 100 %: {logs / 'test-one.log'})"])
     print(text)
     failed = tests(f"one {name}", s, t)
     # As after a test run: the plain dylib left in `target/verify`.
-    if rebuild:
+    if alone:
         cargo(["build", "-q", *flags], logs / "test-rebuild.log")
-    return failed
+    return failed, said
 
 
 def recorded(path):
@@ -865,7 +869,13 @@ def component(name, record):
                  logs / "test-component-wgsl.log", env)
     stage(tests(f"(c) {name}: its WGSL", s, t))
     begin("(d) one")
-    stage(one(name, rebuild=False, quiet=True))
+    path = ROOT / "records/node-scores" / f"{name}.txt"
+    before = recorded(path)
+    failed, said = one(name, alone=False, record=record)
+    stage(failed)
+    if record:
+        after = recorded(path)
+        print(f"(d) {name}: {len(after.keys() - before.keys())} keys recorded anew, {len(after)} in {path.relative_to(ROOT)}")
     begin("(f) shipped graphs")
     s, t = cargo(["test", "-q", *flags, *exact("swaps", "one_component_stands_in_its_place"), "--ignored",
                   "--nocapture"], logs / "test-component-swaps.log", env)
@@ -882,30 +892,8 @@ def component(name, record):
     if s:
         panicked(t)
     stage(tests(f"(g) {name}: in sampled graphs", s, t))
-    begin("rebuild")
-    stage(planted())
-    if not record:
-        print(f"component {name}: ok (stages: {', '.join(stages)}; scores not recorded)")
-        return 0
-    # (e) The records, by the binary just built (it refuses itself where older than the
-    # sources: a stale one writes keys of another library).
-    binary = ROOT / "target/verify/multirenderer"
-    path = ROOT / "records/node-scores" / f"{name}.txt"
-    before = recorded(path)
-    begin("(e) records")
-    r = subprocess.run([str(binary), "scores", "record", name], cwd=ROOT, capture_output=True, text=True)
-    (logs / "scores-record.log").write_text(r.stdout + r.stderr)
-    if r.returncode != 0:
-        print(f"(e) {name}: scores record FAILED\n" + "\n".join((r.stdout + r.stderr).splitlines()[-20:]))
-    stage(r.returncode != 0)
-    for line in (l for l in r.stdout.splitlines() if ": not recorded: " in l):
-        print(f"(e) {line}")
-    after = recorded(path)
-    new = [k for k in after if k not in before]
-    unstated = [l.removeprefix("unstated loss: ") for l in r.stdout.splitlines() if l.startswith("unstated loss: ")]
-    print(f"(e) {name}: {len(new)} keys recorded anew, {len(after)} in {path.relative_to(ROOT)}")
-    print(f"component {name}: ok (stages: {', '.join(stages)})")
-    if unstated:
+    print(f"component {name}: ok (stages: {', '.join(stages)}{'' if record else '; scores not recorded'})")
+    if unstated := [l.removeprefix("unstated loss: ") for l in said.splitlines() if l.startswith("unstated loss: ")]:
         print(f"!!! {name}: {len(unstated)} NEW KEYS BELOW 100 % and its declaration states no loss (`loss`):")
         print("!!! " + "\n!!! ".join(unstated))
     return 0
@@ -922,7 +910,7 @@ def waited(name, run):
 
 rc = 0
 if what[0] == "one":
-    sys.exit(waited(" ".join(what), lambda: int(one(what[1]))))
+    sys.exit(waited(" ".join(what), lambda: int(one(what[1])[0])))
 if what[0] == "component":
     sys.exit(component(what[1], "--no-record" not in what))
 if what[0] == "records":
