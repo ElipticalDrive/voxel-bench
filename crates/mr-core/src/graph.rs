@@ -80,6 +80,14 @@ pub struct NodeSpec {
     pub places: Places,
 }
 
+impl NodeSpec {
+    /// A node of the system's own, standing for something of the graph in a compiled program (a
+    /// gate, or a value arriving): it names no component, as what it stands for declares it.
+    pub(crate) fn system(id: String, places: Places) -> NodeSpec {
+        NodeSpec { id, component: String::new(), knobs: vec![], unit: None, api: None, on: vec![], places }
+    }
+}
+
 /// One end of an edge: a node's port by name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct End {

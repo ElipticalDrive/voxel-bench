@@ -71,7 +71,7 @@ impl Line {
 
 /// What a source's values are made of, per output read asynchronously: its type and, for open
 /// functions, what the ports of the nodes they are made over hold ([`crate::parts`]).
-pub(super) type Carries = Vec<(TypeId, Vec<crate::parts::Held>)>;
+type Carries = Vec<(TypeId, Vec<crate::parts::Held>)>;
 
 /// Per output read asynchronously, where its type's values are changes ([`Port::changes`]), how
 /// they join.
@@ -79,7 +79,7 @@ pub(super) fn changes(ports: &[Port], closures: &[Option<HandedClosure>]) -> Vec
     ports.iter().zip(closures).map(|(p, c)| p.changes.filter(|_| c.is_none())).collect()
 }
 
-pub(super) fn carries(ports: &[Port], closures: &[Option<HandedClosure>]) -> Carries {
+fn carries(ports: &[Port], closures: &[Option<HandedClosure>]) -> Carries {
     let over = |c: &Option<HandedClosure>| c.iter().flat_map(|c| &c.nodes).map(|n| n.held.clone()).collect();
     ports.iter().zip(closures).map(|(p, c)| (p.ty, over(c))).collect()
 }
@@ -99,41 +99,76 @@ pub(super) struct Queue {
     pub(super) carries: Carries,
     /// Per output, where its type's values are changes, how they join: where one is, a run of
     /// the reader takes every value waiting ([`Queue::take`]).
-    pub(super) changes: Vec<Option<crate::ChangesJoin>>,
+    changes: Vec<Option<crate::ChangesJoin>>,
     /// The producer runs only while fewer values than this wait here.
-    pub(super) most: Option<u64>,
+    most: Option<u64>,
     /// Where values of changes pile on the newest waiting ([`Queue::put`]): the pile's words, and
     /// what they were after it was last joined (0: not yet).
-    pub(super) pile: Option<(usize, usize)>,
+    pile: Option<(usize, usize)>,
     /// How many values joined into one in the pile, besides that one, since the last take.
-    pub(super) piled: u64,
+    piled: u64,
     /// How many the part took so far.
     pub(super) taken: u64,
     /// How many were replaced untaken by a newer value (only where the caller's part gives them).
     pub(super) replaced: u64,
     /// The value the part took when its run started, until its arriving node hands it on.
     pub(super) held: Option<Vec<Words>>,
-    /// The part reading it is a producer the producer reaches back through asynchronous edges:
-    /// the producer starts a run whatever waits here, and gives the value it finished once
-    /// there is room (its reader takes one whenever it starts a run, never waiting for it).
-    pub(super) in_cycle: bool,
     /// The part reading it started a run (on a cycle, its first run reads the empty value).
     pub(super) started: bool,
-    /// An observed edge's values for the caller: they never hold the producer, the
-    /// newest replacing the oldest where as many as may wait are waiting.
-    pub(super) observed: bool,
-    /// Its values cross an edge as drawn, so are reported per source node: not those of an
-    /// observation or of an output made by a producer, which reach the caller.
-    pub(super) drawn: bool,
+    pub(super) by: ReadBy,
     /// The node its values are reported under: the source of the edge as drawn (a gate's
     /// values: its edge's source, [`Graph::gated`]).
     pub(super) shown: String,
-    /// Read by a part made only of gates: what that part took has not yet arrived at the
-    /// edge's reader, so is reported as no arrival.
-    pub(super) to_gates: bool,
+}
+
+/// What reads the values of a queue.
+#[derive(Clone, Copy)]
+pub(super) enum ReadBy {
+    /// The reader of an edge as drawn, whose values are reported per source node.
+    Edge {
+        /// A part made only of gates: what that part took has not yet arrived at the edge's
+        /// reader, so is reported as no arrival.
+        to_gates: bool,
+        /// A producer the producer reaches back through asynchronous edges: the producer starts a
+        /// run whatever waits here, and gives the value it finished once there is room (its
+        /// reader takes one whenever it starts a run, never waiting for it).
+        in_cycle: bool,
+    },
+    /// The caller, observing an edge: its values never hold the producer, the newest replacing
+    /// the oldest where as many as may wait are waiting, and none joined: the last value made.
+    Observation,
+    /// The caller, taking an output a producer makes.
+    Output,
 }
 
 impl Queue {
+    /// One nothing waits in yet, for the values of `ports` (`closures`: what those of open
+    /// functions are made over).
+    pub(super) fn new(ports: &[Port], closures: &[Option<HandedClosure>], most: Option<u64>, shown: String, by: ReadBy) -> Queue {
+        Queue {
+            values: VecDeque::new(),
+            carries: carries(ports, closures),
+            changes: match by {
+                ReadBy::Observation => vec![None; ports.len()],
+                _ => changes(ports, closures),
+            },
+            most,
+            pile: None,
+            piled: 0,
+            taken: 0,
+            replaced: 0,
+            held: None,
+            started: false,
+            by,
+            shown,
+        }
+    }
+
+    /// Whether the part reading it is on a cycle with the producer.
+    pub(super) fn in_cycle(&self) -> bool {
+        matches!(self.by, ReadBy::Edge { in_cycle: true, .. })
+    }
+
     fn has_room(&self) -> bool {
         self.most.is_none_or(|most| (self.values.len() as u64) < most)
     }
@@ -141,7 +176,7 @@ impl Queue {
     /// Whether the producer may give its next value here: there is room, or the queue never
     /// holds it.
     pub(super) fn takes(&self) -> bool {
-        self.observed || self.has_room()
+        matches!(self.by, ReadBy::Observation) || self.has_room()
     }
 
     /// Whether an output's type states that its values are changes.

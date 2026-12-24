@@ -2,7 +2,8 @@
 //! makes them again.
 use std::collections::HashMap;
 
-use crate::{Component, Domain, Library, Port, gate::Gate, graph::{EdgeSpec, End, Graph, NodeSpec}};
+use crate::{Domain, Port, graph::{EdgeSpec, End}};
+use super::whole::Whole;
 
 /// What a source hands on for one output read asynchronously: the stored form of one of its
 /// program's outputs (by name; an observed edge's: the observation's), or, for open functions,
@@ -83,39 +84,26 @@ impl HandedClosure {
     }
 }
 
-/// The node of `graph` whose output `end` hands on, across any gates, and that output's index.
-fn source_of<'a>(
-    graph: &'a Graph,
-    component: &dyn Fn(&NodeSpec) -> Option<Component>,
-    at: &dyn Fn(&End) -> Option<usize>,
-    gates: &[Gate],
-    mut end: &'a End,
-) -> Result<(usize, usize), String> {
-    while let Some(g) = gates.iter().find(|g| g.node == end.node) {
+/// The node of the graph whose output `end` hands on, across any gates, and that output's index.
+fn source_of<'a>(whole: &Whole<'a>, mut end: &'a End) -> Result<(usize, usize), String> {
+    let graph = whole.graph;
+    while let Some(g) = whole.gates.iter().find(|g| g.node == end.node) {
         end = &graph.edges.iter().find(|e| e.to.node == g.node).ok_or(format!("nothing reaches {}", g.node))?.from;
     }
-    let n = at(end).ok_or(format!("no node `{}`", end.node))?;
-    let decl = component(&graph.nodes[n]).ok_or(format!("no component `{}` in the library", graph.nodes[n].component))?;
+    let n = whole.at(end).ok_or(format!("no node `{}`", end.node))?;
+    let decl = whole.component(&graph.nodes[n]).ok_or(format!("no component `{}` in the library", graph.nodes[n].component))?;
     let output = decl.outputs.iter().position(|o| o.name == end.port).ok_or(format!("no output `{}`", end.port))?;
     Ok((n, output))
 }
 
 /// What the open functions output `end` gives are made over ([`closure`]).
-pub(super) fn closure_of(
-    lib: &Library,
-    graph: &Graph,
-    component: &dyn Fn(&NodeSpec) -> Option<Component>,
-    at: &dyn Fn(&End) -> Option<usize>,
-    gates: &[Gate],
-    arrives: &dyn Fn(usize) -> bool,
-    end: &End,
-) -> Result<HandedClosure, String> {
-    let (_, output) = source_of(graph, component, at, gates, end)?;
-    let f = at(end).ok_or(format!("no node `{}`", end.node))?;
-    Ok(HandedClosure { nodes: closure(lib, graph, component, at, gates, arrives, f)?, output })
+pub(super) fn closure_of(whole: &Whole, arrives: &dyn Fn(usize) -> bool, end: &End) -> Result<HandedClosure, String> {
+    let (_, output) = source_of(whole, end)?;
+    let f = whole.at(end).ok_or(format!("no node `{}`", end.node))?;
+    Ok(HandedClosure { nodes: closure(whole, arrives, f)?, output })
 }
 
-/// The nodes the open functions of node `f` of `graph` are made over: `f` first, then every
+/// The nodes the open functions of node `f` are made over: `f` first, then every
 /// node they call, at any depth, each once; or why they cannot be handed between programs.
 /// Open functions that crossed a gate are made over the nodes made again on its far side
 /// ([`gate::across`]): those of the open functions it carries. Open functions called through
@@ -123,17 +111,9 @@ pub(super) fn closure_of(
 /// ([`crate::compile::late_id`]); through an asynchronous edge (`arrives`: by its index, one
 /// its reader's program takes from another), over the nodes made again as they arrived
 /// ([`crate::compile::arrived_id`]); either may hold its type's empty value ([`Called::empties`]).
-fn closure(
-    lib: &Library,
-    graph: &Graph,
-    component: &dyn Fn(&NodeSpec) -> Option<Component>,
-    at: &dyn Fn(&End) -> Option<usize>,
-    gates: &[Gate],
-    arrives: &dyn Fn(usize) -> bool,
-    f: usize,
-) -> Result<Vec<Called>, String> {
+fn closure(whole: &Whole, arrives: &dyn Fn(usize) -> bool, f: usize) -> Result<Vec<Called>, String> {
     let mut called = vec![];
-    visit(lib, graph, component, at, gates, arrives, (f, Made::Itself), &mut called, &mut HashMap::new(), &mut vec![])?;
+    visit(whole, arrives, (f, Made::Itself), &mut called, &mut HashMap::new(), &mut vec![])?;
     Ok(called)
 }
 
@@ -175,13 +155,8 @@ fn append(called: &mut Vec<Called>, read: &mut Vec<Option<End>>, made: Vec<Calle
 /// (once each, `index`: per node and how it is made, its place there; `read`: per stored value
 /// read so far, the output it comes from, or `None` for one read past a gate or late or as it
 /// arrived); returns its place.
-#[allow(clippy::too_many_arguments)]
 fn visit(
-    lib: &Library,
-    graph: &Graph,
-    component: &dyn Fn(&NodeSpec) -> Option<Component>,
-    at: &dyn Fn(&End) -> Option<usize>,
-    gates: &[Gate],
+    whole: &Whole,
     arrives: &dyn Fn(usize) -> bool,
     (n, how): (usize, Made),
     called: &mut Vec<Called>,
@@ -191,11 +166,12 @@ fn visit(
     if let Some(&k) = index.get(&(n, how)) {
         return Ok(k);
     }
+    let graph = whole.graph;
     let spec = &graph.nodes[n];
     if how != Made::Itself {
         // The nodes made again over what its program holds for it: the state it ended the
         // run before with, or the state that arrived.
-        let made = closure(lib, graph, component, at, gates, arrives, n)?;
+        let made = closure(whole, arrives, n)?;
         let first = match how {
             Made::Late => append(called, read, made, crate::compile::late_id),
             _ => append(called, read, made, crate::compile::arrived_id),
@@ -203,23 +179,23 @@ fn visit(
         index.insert((n, how), first);
         return Ok(first);
     }
-    if gates.iter().any(|g| g.node == spec.id) {
+    if whole.gates.iter().any(|g| g.node == spec.id) {
         // The nodes made again across the gate, over what crossed it: what reached it, made as
         // the edge into it says (an asynchronous one from another program: as they arrived).
         let (j, into) = graph.edges.iter().enumerate().find(|(_, e)| e.to.node == spec.id).ok_or(format!("nothing reaches {}", spec.id))?;
-        let source = at(&into.from).ok_or(format!("no node `{}`", into.from.node))?;
+        let source = whole.at(&into.from).ok_or(format!("no node `{}`", into.from.node))?;
         let through = made_through(into, j, arrives);
         let mut made = vec![];
-        visit(lib, graph, component, at, gates, arrives, (source, through), &mut made, &mut HashMap::new(), &mut vec![])?;
+        visit(whole, arrives, (source, through), &mut made, &mut HashMap::new(), &mut vec![])?;
         if through != Made::Itself {
-            let (_, port) = source_of(graph, component, at, gates, &into.from)?;
+            let (_, port) = source_of(whole, &into.from)?;
             made[0].empties.push(port);
         }
         let first = append(called, read, made, |id| crate::gate::across(id, &spec.id));
         index.insert((n, how), first);
         return Ok(first);
     }
-    let decl = component(spec).ok_or(format!("no component `{}` in the library", spec.component))?;
+    let decl = whole.component(spec).ok_or(format!("no component `{}` in the library", spec.component))?;
     let (decl, ..) = crate::features::strip(decl, &graph.without(&spec.id));
     let k = called.len();
     index.insert((n, how), k);
@@ -254,11 +230,11 @@ fn visit(
                 }
                 continue;
             }
-            let Some(p) = at(&e.from) else { continue };
+            let Some(p) = whole.at(&e.from) else { continue };
             // Across gates, the output called is their source's.
-            let (_, port) = source_of(graph, component, at, gates, &e.from)?;
+            let (_, port) = source_of(whole, &e.from)?;
             let made = made_through(e, j, arrives);
-            let to = visit(lib, graph, component, at, gates, arrives, (p, made), called, index, read)?;
+            let to = visit(whole, arrives, (p, made), called, index, read)?;
             if made != Made::Itself && !called[to].empties.contains(&port) {
                 called[to].empties.push(port);
             }

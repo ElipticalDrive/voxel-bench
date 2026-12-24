@@ -242,8 +242,8 @@ impl Producer {
     /// `words` join the values of input node `node` waiting for each part reading it.
     fn put(&self, node: &str, words: &[u32]) {
         let mut line = self.shared.lock();
-        for (_, _, readers) in self.sources.iter().filter(|(n, ..)| n == node) {
-            for r in readers {
+        for source in self.sources.iter().filter(|s| s.node == node) {
+            for r in &source.readers {
                 let queue = line.queues.get_mut(&(node.to_string(), *r)).expect("made with the producer");
                 queue.put(vec![(Arc::from(words), None)], true);
             }

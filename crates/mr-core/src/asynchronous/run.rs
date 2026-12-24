@@ -13,7 +13,7 @@ use crate::{
     model::{Out, Write},
     scheduler::{Scheduler, Step, Task, Work, waiting as waiting_for},
 };
-use super::{open::{Gift, HandedClosure}, queue::{Line, PartId, Queue, Words, changes}};
+use super::{open::{Gift, HandedClosure}, queue::{Line, PartId, Queue, ReadBy, Words, changes}};
 
 /// A part as the scheduler and the parts reading it see it: its line and what runs it.
 pub(super) struct Shared {
@@ -147,7 +147,7 @@ impl Shared {
     /// only of gates is not the edge's reader: its gates hand the values on; an observation is
     /// an output of the caller's part, no edge's queue).
     pub(super) fn arrived(&self) -> Vec<(String, u64)> {
-        self.per_node(|q| (!q.to_gates).then_some(q.taken), u64::min)
+        self.per_node(|q| (!matches!(q.by, ReadBy::Edge { to_gates: true, .. })).then_some(q.taken), u64::min)
     }
 
     /// Per source node as drawn ([`Queue::shown`]) with any queue of an edge `of` counts, `of`
@@ -158,7 +158,7 @@ impl Shared {
     pub(super) fn per_node(&self, of: impl Fn(&Queue) -> Option<u64>, join: impl Fn(u64, u64) -> u64) -> Vec<(String, u64)> {
         let line = self.lock();
         let mut per: HashMap<&str, u64> = HashMap::new();
-        for queue in line.queues.values().filter(|q| q.drawn) {
+        for queue in line.queues.values().filter(|q| matches!(q.by, ReadBy::Edge { .. })) {
             let Some(n) = of(queue) else { continue };
             let k = per.entry(&queue.shown).or_insert(n);
             *k = join(*k, n);
@@ -217,7 +217,7 @@ impl PartProgram {
         if self.on_arrival && line.started {
             self.program.start_producers();
         }
-        let room = line.queues.values().all(|q| q.in_cycle || q.takes());
+        let room = line.queues.values().all(|q| q.in_cycle() || q.takes());
         if line.failed.is_some() || !line.started || !room || (self.on_arrival && !self.program.value_waits()) {
             return Step::Waits;
         }
@@ -287,7 +287,7 @@ impl PartProgram {
             Gift::Open(ids, values, empties) => program.closure_words(ids, values, empties).map(|w| (w.into(), None)),
         };
         let mut all = vec![];
-        for (node, gifts, _) in &self.sources {
+        for Given { node, gifts, .. } in &self.sources {
             all.push((node.clone(), gifts.iter().map(&mut words).collect::<Result<_, _>>()?));
         }
         Ok(all)
@@ -300,7 +300,7 @@ impl PartProgram {
             return false;
         }
         let values = self.finished.take().expect("finished");
-        for (node, _, readers) in &self.sources {
+        for Given { node, readers, .. } in &self.sources {
             let Some((_, words)) = values.iter().find(|(n, _)| n == node) else { continue };
             for r in readers {
                 let queue = line.queues.get_mut(&(node.clone(), *r)).expect("made with the producer");
@@ -316,26 +316,19 @@ impl PartProgram {
 /// The caller's part as the producer of the producers reading it: what its runs give them.
 pub(crate) struct Gives {
     pub(super) shared: Arc<Shared>,
-    /// Its source nodes read by producers: id, what it hands on per output read so (stored:
-    /// the name among the caller's outputs, [`given_name`]), the producers reading it.
+    /// Its source nodes read by producers.
     pub(super) sources: Vec<Given>,
-}
-
-/// The name under which the caller's program keeps output `port` of `node` that a producer
-/// reads: no name of the graph's outputs, which are words.
-pub(crate) fn given_name(node: &str, port: &str) -> String {
-    format!("given {node}.{port}")
 }
 
 impl Gives {
     /// Whether `node` is one of its sources.
     pub(crate) fn gives(&self, node: &str) -> bool {
-        self.sources.iter().any(|(n, ..)| n == node)
+        self.sources.iter().any(|s| s.node == node)
     }
 
     /// The names of the caller's outputs it gives.
     pub(crate) fn names(&self) -> impl Iterator<Item = &String> {
-        self.sources.iter().flat_map(|(_, gifts, _)| gifts).filter_map(|g| match g {
+        self.sources.iter().flat_map(|s| &s.gifts).filter_map(|g| match g {
             Gift::Stored(name) => Some(name),
             Gift::Open(..) => None,
         })
@@ -348,10 +341,10 @@ impl Gives {
         let values: Vec<Vec<Words>> = self
             .sources
             .iter()
-            .map(|(_, gifts, _)| gifts.iter().map(&mut words).collect())
+            .map(|s| s.gifts.iter().map(&mut words).collect())
             .collect();
         let mut line = self.shared.lock();
-        for ((node, _, readers), value) in self.sources.iter().zip(values) {
+        for (Given { node, readers, .. }, value) in self.sources.iter().zip(values) {
             for r in readers {
                 let queue = line.queues.get_mut(&(node.clone(), *r)).expect("made with the caller's gives");
                 queue.put(value.clone(), true);
@@ -387,7 +380,7 @@ impl Feed {
         for key in &self.1 {
             let queue = line.queues.get_mut(key).expect("made with the arriving node");
             let first = !std::mem::replace(&mut queue.started, true);
-            queue.held = if first && queue.in_cycle { None } else { queue.take() };
+            queue.held = if first && queue.in_cycle() { None } else { queue.take() };
         }
         self.0.rouse(&line);
         line.failed.clone()
@@ -566,9 +559,15 @@ impl DynNode for Receiver {
     }
 }
 
-/// A source node read asynchronously as its producer gives it: its id, what it hands on per
-/// output read so ([`Gift`]) and the parts reading it.
-pub(super) type Given = (String, Vec<Gift>, Vec<PartId>);
+/// A source node read asynchronously as its producer gives it.
+#[derive(Clone)]
+pub(super) struct Given {
+    pub(super) node: String,
+    /// What it hands on per output read so.
+    pub(super) gifts: Vec<Gift>,
+    /// The parts reading it.
+    pub(super) readers: Vec<PartId>,
+}
 
 /// Where a reading program takes the state words of open functions that arrived: the value
 /// its part took this run, at one output.

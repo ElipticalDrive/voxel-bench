@@ -568,15 +568,7 @@ pub(crate) fn expand(
             }
             drop(shared);
             let identity = identities.iter().find(|(m, _)| m == machine).map(|(_, i)| i.as_str());
-            out.graph.nodes.push(NodeSpec {
-                id: node.clone(),
-                component: String::new(),
-                knobs: vec![],
-                unit: None,
-                api: None,
-                on: vec![],
-                places: e.places.clone(),
-            });
+            out.graph.nodes.push(NodeSpec::system(node.clone(), e.places.clone()));
             out.gates.push(Gate {
                 node: node.clone(),
                 port: port.clone(),
@@ -604,15 +596,7 @@ pub(crate) fn expand(
             if same > 0 {
                 node += &format!(" ({})", same + 1);
             }
-            out.graph.nodes.push(NodeSpec {
-                id: node.clone(),
-                component: String::new(),
-                knobs: vec![],
-                unit: None,
-                api: None,
-                on: vec![],
-                places: e.gates[i].places.clone(),
-            });
+            out.graph.nodes.push(NodeSpec::system(node.clone(), e.gates[i].places.clone()));
             out.gates.push(Gate {
                 node: node.clone(),
                 port: port.clone(),

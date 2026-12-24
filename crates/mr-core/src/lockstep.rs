@@ -23,17 +23,7 @@
 //! fusion, observing) holds across them, by the same code, and a chain of any length is one part.
 use std::collections::HashSet;
 
-use crate::{Component, Merge, asynchronous::PartId, graph::Graph};
-
-/// An asynchronous edge between two parts.
-pub(crate) struct Crossed {
-    /// Its index in the graph.
-    pub(crate) edge: usize,
-    pub(crate) from: PartId,
-    pub(crate) to: PartId,
-    /// How many finished values may wait on it (`None`: any number).
-    pub(crate) waiting: Option<u64>,
-}
+use crate::{Component, Merge, asynchronous::{AsyncEdge, PartId}, graph::Graph};
 
 /// A graph as split, for [`apart`].
 pub(crate) struct Parts<'a> {
@@ -41,7 +31,7 @@ pub(crate) struct Parts<'a> {
     /// Per node of the graph, its part.
     pub(crate) of: &'a [PartId],
     /// Every asynchronous edge between two parts.
-    pub(crate) crossed: &'a [Crossed],
+    pub(crate) edges: &'a [AsyncEdge],
     /// What a node of the graph declares.
     pub(crate) component: &'a dyn Fn(usize) -> Option<Component>,
     pub(crate) is_gate: &'a dyn Fn(usize) -> bool,
@@ -59,33 +49,39 @@ impl Parts<'_> {
         self.of.iter().enumerate().filter(move |&(_, &p)| p == part).map(|(n, _)| n)
     }
 
+    /// The parts of `e`'s source and of its reader.
+    fn ends(&self, e: &AsyncEdge) -> (PartId, PartId) {
+        (self.of[e.from], self.of[e.to])
+    }
+
     /// Whether what `from` finishes reaches `to` through asynchronous edges.
     fn reaches(&self, from: PartId, to: PartId) -> bool {
         let (mut seen, mut next) = (HashSet::from([from]), vec![from]);
         while let Some(at) = next.pop() {
-            next.extend(self.crossed.iter().filter(|c| c.from == at).map(|c| c.to).filter(|&p| seen.insert(p)));
+            next.extend(self.edges.iter().map(|e| self.ends(e)).filter(|ends| ends.0 == at).map(|ends| ends.1).filter(|&p| seen.insert(p)));
         }
         seen.contains(&to)
     }
 }
 
-/// Why the two parts asynchronous edge `c` joins stay apart: they are not provably in lockstep,
+/// Why the two parts asynchronous edge `e` joins stay apart: they are not provably in lockstep,
 /// or merging them is not asked for; `None` where they run as one. It speaks of the two parts,
 /// so says the same of every edge from the one to the other.
-pub(crate) fn apart(parts: &Parts, c: &Crossed) -> Option<String> {
-    let why = unmerged(parts, c);
+pub(crate) fn apart(parts: &Parts, e: &AsyncEdge) -> Option<String> {
+    let why = unmerged(parts, e);
     match parts.merge {
         Merge::Off => Some(why.unwrap_or_else(|| "they are in lockstep, but the option `merge` is off".into())),
         _ => why,
     }
 }
 
-/// Why the two parts `c` joins are not to be merged at a setting of [`Merge`] merging some.
-fn unmerged(parts: &Parts, c: &Crossed) -> Option<String> {
+/// Why the two parts `e` joins are not to be merged at a setting of [`Merge`] merging some.
+fn unmerged(parts: &Parts, e: &AsyncEdge) -> Option<String> {
     let graph = parts.graph;
     let id = |n: usize| &graph.nodes[n].id;
-    let source = |c: &Crossed| &graph.edges[c.edge].from.node;
-    let (Some(from), Some(to)) = (c.from, c.to) else {
+    let source = |e: &AsyncEdge| id(e.from);
+    let (writer, reader) = parts.ends(e);
+    let (Some(from), Some(to)) = (writer, reader) else {
         return Some("the caller asks for its part's values at its own pace".into());
     };
     // The program placed them apart: each runs under the control of its own unit.
@@ -93,17 +89,17 @@ fn unmerged(parts: &Parts, c: &Crossed) -> Option<String> {
         return Some("its two parts run on the cores of two units".into());
     }
     let gate = |part| parts.nodes(part).any(parts.is_gate);
-    if gate(c.to) || parts.nodes(c.from).all(parts.is_gate) {
+    if gate(reader) || parts.nodes(writer).all(parts.is_gate) {
         return Some("it passes a gate, whose waits cannot be known in advance".into());
     }
-    if parts.nodes(c.from).all(parts.is_input) {
-        return Some(format!("the caller sets `{}` at its own pace", source(c)));
+    if parts.nodes(writer).all(parts.is_input) {
+        return Some(format!("the caller sets `{}` at its own pace", source(e)));
     }
     // Back to the writer: each would need the other's value first.
-    if parts.reaches(c.to, c.from) {
+    if parts.reaches(reader, writer) {
         return Some("its two parts are on a cycle".into());
     }
-    let between = || parts.crossed.iter().filter(|d| (d.from, d.to) == (c.from, c.to));
+    let between = || parts.edges.iter().filter(|d| parts.ends(d) == (writer, reader));
     if let Some(join) = between().find_map(|d| (parts.joined)(source(d))) {
         return Some(format!("it carries what the {join} joins, the one place that waits"));
     }
@@ -112,15 +108,15 @@ fn unmerged(parts: &Parts, c: &Crossed) -> Option<String> {
         let most = d.waiting.map_or("any number".into(), |n| n.to_string());
         return Some(format!("{most} of the values of `{}` may wait: it may run ahead of its reader", source(d)));
     }
-    if let Some(d) = parts.crossed.iter().find(|d| d.to == c.to && d.from != c.from) {
+    if let Some(d) = parts.edges.iter().find(|d| parts.of[d.to] == reader && parts.of[d.from] != writer) {
         return Some(format!("its reader's part also reads `{}`, made at another pace", source(d)));
     }
-    if let Some(d) = parts.crossed.iter().find(|d| d.from == c.from && d.to != c.to) {
-        let by = &graph.edges[d.edge].to.node;
+    if let Some(d) = parts.edges.iter().find(|d| parts.of[d.from] == writer && parts.of[d.to] != reader) {
+        let by = id(d.to);
         return Some(format!("its writer's part is also read by `{by}`, at another pace"));
     }
     // What the writer's part makes for the caller, the caller takes at its own pace.
-    let makes = |(_, e): &&(String, crate::graph::End)| parts.nodes(c.from).any(|n| graph.nodes[n].id == e.node);
+    let makes = |(_, e): &&(String, crate::graph::End)| parts.nodes(writer).any(|n| graph.nodes[n].id == e.node);
     if let Some((name, _)) = graph.outputs.iter().find(makes) {
         return Some(format!("its writer's part also makes the output `{name}`, which the caller takes at its own pace"));
     }
@@ -128,18 +124,18 @@ fn unmerged(parts: &Parts, c: &Crossed) -> Option<String> {
     let at = |node: &str| graph.nodes.iter().position(|m| m.id == node);
     let input_read = graph.edges.iter().filter(|e| !e.asynchronous).find_map(|e| {
         let (from, to) = (at(&e.from.node)?, at(&e.to.node)?);
-        ((parts.is_input)(from) && parts.of[to] == c.to).then_some(from)
+        ((parts.is_input)(from) && parts.of[to] == reader).then_some(from)
     });
     if let Some(n) = input_read {
         return Some(format!("its reader's part reads `{}`, which the caller sets at its own pace", id(n)));
     }
     // A reader keeping something from run to run is another after a run on no value.
-    let within = |n: &str| graph.nodes.iter().position(|m| m.id == n).is_some_and(|n| parts.of[n] == c.to);
+    let within = |n: &str| graph.nodes.iter().position(|m| m.id == n).is_some_and(|n| parts.of[n] == reader);
     let mut own = graph.edges.iter().filter(|e| within(&e.from.node) && within(&e.to.node));
     if let Some(e) = own.find(|e| e.late || e.asynchronous) {
         return Some(format!("its reader's part keeps the value of `{}` from run to run", e.from.node));
     }
-    parts.nodes(c.to).find_map(|n| {
+    parts.nodes(reader).find_map(|n| {
         // A node of an unknown component is refused where its part is checked.
         let declared = (parts.component)(n)?;
         let f = declared.functions.iter().find(|f| !f.pure || f.writes_state())?;
