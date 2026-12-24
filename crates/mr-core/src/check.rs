@@ -606,7 +606,8 @@ fn paired(from: &[crate::Port], i: usize, to: &[crate::Port]) -> usize {
 /// `c` with nothing to pair with in `r` (its inputs with `r`'s inputs, its outputs with `r`'s
 /// outputs, or with `r`'s inputs where `r` probes a source's contract), named with its type and,
 /// where it exists only with features, those features. Kinds of node alike may still differ so:
-/// an optional input existing only with a feature is no part of a kind ([`crate::meta::taken`]).
+/// an optional input is no part of a kind ([`crate::meta::taken`]). One existing without a
+/// feature needs no counterpart in `r`: it is fed to `c` alone.
 /// And each part an output of `c` leaves to its type ([`crate::Follows`]) that the output paired
 /// with it gives itself: what `r` gives is then not what follows, and as `c` gives none the
 /// comparison would ask it of neither ([`unasked`]) while the readers of `c` are given another.
@@ -627,6 +628,9 @@ fn unpaired(name: &str, c: &Component, reference: &str, r: &Component) -> Result
                         format!("its output `{}` does not give the part `{q}`, which its reference `{reference}` gives itself: its type would give what follows from the rest, which is not the reference's; it gives the part too", p.name)
                     }));
                 }
+                continue;
+            }
+            if side == "input" && p.need == Need::Optional && p.only_with.is_empty() {
                 continue;
             }
             let with = p.only_with.iter().map(|f| format!("`{}`", f.name)).collect::<Vec<_>>();
@@ -1659,7 +1663,8 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
     let mut feeds = vec![];
     let deep = deep(c, setup.made);
     for (i, input) in c.inputs.iter().enumerate() {
-        let ri = r.inputs[paired(&c.inputs, i, &r.inputs)].name;
+        // None where the input is optional and the reference lacks it ([`unpaired`]).
+        let ri = pairing(&c.inputs, i, &r.inputs).map(|k| r.inputs[k].name);
         let mut inside = regions(c, modes, i);
         for m in setup.made.iter().filter(|m| (m.ty)() == input.typed()) {
             if !inside.contains(m) {
@@ -1667,7 +1672,11 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
             }
         }
         // Inputs of one type are fed different samples, so that a node telling them apart is seen to.
-        let like = c.inputs[..i].iter().filter(|p| p.typed() == input.typed()).count() as u32;
+        // One the reference lacks takes a seed no paired input has, of whatever type.
+        let like = match ri {
+            Some(_) => c.inputs[..i].iter().filter(|p| p.typed() == input.typed()).count(),
+            None => c.inputs.len() + i,
+        } as u32;
         let asked = reads_kept(c, modes, input);
         let mut ways = providers(lib, &asked, &inside, &deep, place, seed.wrapping_add(like.wrapping_mul(0x1_0001)), cap);
         // An input made from none of it is sampled as usual.
@@ -1684,7 +1693,7 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
         }
         let (ways, own) = ways.into_iter().unzip();
         let member = input.standing().map(|_| input.reads[0].0.to_string());
-        feeds.push(Feed { input: i, member, c: input.name, r: ri, refs: refs.clone(), ways, own });
+        feeds.push(Feed { input: i, member, c: input.name, refs: ri.map_or(vec![], |r| refs.iter().map(|id| (id.clone(), r)).collect()), ways, own });
     }
     Ok(Candidates { sets: vec![(base, feeds)], shown, alike })
 }
@@ -1692,15 +1701,14 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
 /// A node's iterated edges, as [`iterations`] gives them.
 type Pairs = Vec<(usize, usize)>;
 
-/// One input's ways of being fed: input `input` of `c` (port `c`), port `r` of the reference.
+/// One input's ways of being fed: input `input` of `c` (port `c`).
 struct Feed {
     input: usize,
     /// The member the input stands as ([`crate::Port::standing`]), by its path.
     member: Option<String>,
     c: &'static str,
-    r: &'static str,
-    /// The reference's nodes reading it.
-    refs: Vec<String>,
+    /// The reference's nodes reading it, each with its port; none where the reference lacks it.
+    refs: Vec<(String, &'static str)>,
     ways: Vec<Way>,
     /// Per way, whether it is a case of its own ([`Provided`]): a run of its own wherever it
     /// compiles, not only where its variant is new.
@@ -1840,8 +1848,8 @@ impl Candidates {
                 g.output(lib, fed_output(feed.c), End { node: from.clone(), port: port.to_string() });
                 g.graph.asked.push((fed_output(feed.c), feed.member.iter().cloned().collect()));
             }
-            for id in &feed.refs {
-                g.edge(lib, edge((&from, port), (id, feed.r)));
+            for (id, r) in &feed.refs {
+                g.edge(lib, edge((&from, port), (id, r)));
             }
         }
         g

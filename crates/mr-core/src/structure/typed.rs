@@ -182,7 +182,7 @@ impl<'s> Node<'s> {
 /// labelled) and a struct, a placed node of the type, with a method per input and a field per
 /// output, by those labels, beside a node's own (`named`, `knob`, `within`, `api`, `on`; a label
 /// that is one of them is refused by the compiler). `may_take` lists the inputs its components
-/// may have beside those it takes (optional, existing only with features).
+/// may have beside those it takes (optional).
 #[macro_export]
 macro_rules! node_type {
     (

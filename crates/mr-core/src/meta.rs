@@ -16,10 +16,10 @@ fn sorted(t: impl Iterator<Item = TypeId>) -> Vec<TypeId> {
 
 /// Whether `c`'s ports take and give exactly what is declared (port names and order aside).
 /// Whether the input `p` counts among what its node takes, for its node type and its kind: an
-/// optional input existing only with features does not (it adds a feature to the node, which a
-/// graph uses only where it is bound, not a kind of node).
+/// optional input does not, existing with features or without (it adds something used where it
+/// is connected, not a kind of node).
 pub(crate) fn taken(p: &crate::Port) -> bool {
-    p.only_with.is_empty() || p.need != Need::Optional
+    p.need != Need::Optional
 }
 
 /// Whether `c` takes and gives the edge types of a node type (its inputs [`taken`], its outputs

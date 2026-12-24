@@ -168,8 +168,8 @@ pub struct NodeType {
     pub doc: &'static str,
     /// The edge types its nodes take, in no order of ports.
     pub inputs: Vec<EdgeOf>,
-    /// The inputs a component of the type may have beside those, existing only with features:
-    /// stated where the type labels its ports, no part of what the type is.
+    /// The optional inputs a component of the type may have beside those: stated where the type
+    /// labels its ports, no part of what the type is.
     pub optional: Vec<EdgeOf>,
     /// The edge types its nodes give.
     pub outputs: Vec<EdgeOf>,

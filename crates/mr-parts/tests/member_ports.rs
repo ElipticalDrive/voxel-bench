@@ -12,7 +12,7 @@ use std::sync::Arc;
 use mr_core::check::{Sampling, Score, check};
 use mr_core::known::{self, Expect, Frame, Known, given};
 use mr_core::{
-    Access, Category, Component, Domain, DynNode, EdgeOf, Extent, FnDecl, Graph, Io, Library, MetaField, NodeType, Out, Parts,
+    Access, Category, Component, Domain, DynNode, EdgeOf, Extent, FnDecl, Graph, Io, KnobDecl, Library, MetaField, NodeType, Out, Parts,
     Port, Read, Stored, TypePart, Value, Write,
 };
 use mr_parts::planted;
@@ -377,6 +377,87 @@ fn a_technique_giving_one_stored_member_is_scored_against_its_reference() {
     assert!(total > 0 && equal == total, "{equal} of {total}");
     let (equal, total) = fraction("up_wrong");
     assert_eq!(equal * 9, total * 8, "one item of nine wrong: {equal} of {total}");
+}
+
+/// Nine times its seed, as the member's value (`MEMBER`) or as a list of words.
+struct Seeded<const MEMBER: bool>(u32);
+
+impl<const MEMBER: bool> DynNode for Seeded<MEMBER> {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let v = vec![self.0; 9];
+        if MEMBER { io.put(0, Listed(v)) } else { io.put(0, v) }
+    }
+}
+
+fn seeded<const MEMBER: bool>() -> Component {
+    let f = FnDecl {
+        writes: vec![Write::Output { port: 0, how: Out::Emit }],
+        apis: vec![apis().0],
+        ..FnDecl::new("seeded", Domain::Once)
+    };
+    let out = if MEMBER { listed("out") } else { list("out") };
+    Component {
+        meta: &[("is", "generator")],
+        knobs: vec![KnobDecl { name: "seed", default: 1.0, doc: "which values", ..Default::default() }],
+        ..component(vec![], vec![out], f, |k| Box::new(Seeded::<MEMBER>(k.get("seed") as u32)), "")
+    }
+}
+
+/// Each item of its first input plus one; `HINTED`, plus two unless its optional second input is
+/// bound and holds another value than the first.
+struct Hinted<const HINTED: bool>;
+
+impl<const HINTED: bool> DynNode for Hinted<HINTED> {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let v = io.input::<Listed>(0).0.clone();
+        let told = !HINTED || io.value(1).is_some() && io.input::<Vec<u32>>(1)[0] != v[0];
+        io.put(0, Listed(v.iter().map(|x| x + if told { 1 } else { 2 }).collect()));
+    }
+}
+
+fn hinted<const HINTED: bool>() -> Component {
+    let read = |input| Read::Input { input, how: Access::AtAny };
+    let mut inputs = vec![listed("in").generators(&["seeded_member"])];
+    if HINTED {
+        inputs.push(list("hint").generators(&["seeded_words"]).optional());
+    }
+    let f = FnDecl {
+        reads: (0..inputs.len()).map(read).collect(),
+        writes: vec![Write::Output { port: 0, how: Out::Emit }],
+        apis: vec![apis().0],
+        ..FnDecl::new("hinted", Domain::Once)
+    };
+    Component {
+        meta: if HINTED { &[("is", "technique")] } else { &[("is", "reference")] },
+        known: mr_core::known_maker(if HINTED { mr_core::known::none } else { answers }),
+        ..component(inputs, vec![listed("out")], f, |_| Box::new(Hinted::<HINTED>), "")
+    }
+}
+
+/// An optional input the reference lacks, of no feature, makes no other node type: the node is
+/// compared with the reference, and fed that input alone, with a value other than the paired
+/// one's (every item is wrong where it is not).
+#[test]
+fn an_optional_input_the_reference_lacks_is_fed_to_the_checked_node_alone() {
+    let mut lib = duo_library();
+    lib.components_mut().retain(|(name, _)| !name.starts_with("up_"));
+    let words = || NodeType { doc: "planted", outputs: vec![EdgeOf::of::<Vec<u32>>()], form: &[MetaField::IS_SOURCE], ..Default::default() };
+    lib.types_mut().push(("planted_words", words));
+    lib.components_mut().extend([
+        ("seeded_member", mr_core::component_maker(seeded::<true>)),
+        ("seeded_words", mr_core::component_maker(seeded::<false>)),
+        ("hinted_reference", mr_core::component_maker(hinted::<false>)),
+        ("hinted", mr_core::component_maker(hinted::<true>)),
+    ]);
+    let made = lib.made();
+    let ty = |name| made.type_name(made.parts.iter().find(|p| p.name == name).expect("planted"));
+    assert_eq!((ty("hinted"), ty("hinted_reference")), (Some("planted_up"), Some("planted_up")));
+    let scores = check(&lib, "hinted", &Sampling { seeds: vec![1, 2], frames: 2, ways: Sampling::WAYS });
+    assert!(!scores.is_empty(), "no score");
+    for s in scores {
+        let ideal = s.outcome.as_ref().unwrap_or_else(|e| panic!("{s}: {e}"));
+        assert!(ideal.total > 0 && ideal.equal == ideal.total, "{s}");
+    }
 }
 
 struct Minus;
