@@ -8,24 +8,10 @@ relief_mapping vs height_walk (scalar on cpu)
 	query.hits	kind orientation	4
 	query.hits	kind t	4-5
 	query.hits	kind wrong cell	4-5
-relief_mapping vs height_walk (scalar on cpu; query contacts)
-	query.hits	equal	4-5
-		1936/4092	1
-		2055/4092	1
-	query.hits	kind orientation	4-5
-	query.hits	kind t	4-5
-	query.hits	kind wrong cell	4-5
 relief_mapping vs height_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)
 	query.hits	equal	4-5
 		1900/4092	1
 		1957/4092	1
-	query.hits	kind orientation	4-5
-	query.hits	kind t	4-5
-	query.hits	kind wrong cell	4-5
-relief_mapping vs height_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts)
-	query.hits	equal	4-5
-		1883/4092	1
-		2021/4092	1
 	query.hits	kind orientation	4-5
 	query.hits	kind t	4-5
 	query.hits	kind wrong cell	4-5

@@ -1,5 +1,6 @@
 //! Relief mapping's search (Policarpo, Oliveira and Comba, I3D 2005) over a heightfield: a
-//! linear search in fixed steps (the knob `step`, in cells of the plane) along the ray for the
+//! linear search in fixed steps (the knob `step`, in cells of the plane) along the ray, the
+//! last point its end, for the
 //! first point inside a column's solid span, then a binary search (`refine` halvings) between
 //! it and the step before. Cheap per step, no column-by-column stepping.
 //! Lossy by design: a feature thinner than a step is missed, the distance of a hit is the
@@ -78,17 +79,19 @@ impl<H: Heightfield> Finds for March<H> {
         }
         let dt = self.2.max(LEAST) / along;
         let at = |t: f32| [o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t];
-        let samples = ((t1 - t0) / dt).clamp(0.0, MOST) as u32;
-        let mut found = None;
+        // The last point is the end: no point past it, and none more where a step ends on it.
+        let samples = ((t1 - t0) / dt).ceil().clamp(0.0, MOST) as u32;
+        let (mut found, mut before) = (None, t0);
         for k in 0..=samples {
-            let t = t0 + k as f32 * dt;
+            let t = (t0 + k as f32 * dt).min(t1);
             if self.solid(at(t)).0 != 0 {
                 found = Some((t, k));
                 break;
             }
+            before = t;
         }
         let (t, first) = found?;
-        let (mut below, mut upper) = ((t - dt).max(t0), t);
+        let (mut below, mut upper) = (before, t);
         for _ in 0..self.3.min(HALVINGS) {
             let mid = 0.5 * (below + upper);
             if self.solid(at(mid)).0 != 0 {
@@ -159,16 +162,18 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
     if (along == 0.0) { along = abs(d.y); }
     if (along == 0.0) { return miss; }
     let dt = max(f32($knob.step), 0.015625) / along;
-    let samples = u32(clamp((t1 - t0) / dt, 0.0, 16384.0));
+    let samples = u32(clamp(ceil((t1 - t0) / dt), 0.0, 16384.0));
     var t = 0.0;
+    var before = t0;
     var found = false;
     var first = 0u;
     for (var k = 0u; k <= samples; k++) {
-        t = t0 + f32(k) * dt;
+        t = min(t0 + f32(k) * dt, t1);
         if ($self.solid(o + d * t, lo, hi) != 0u) { found = true; first = k; break; }
+        before = t;
     }
     if (!found) { return miss; }
-    var below = max(t - dt, t0);
+    var below = before;
     var upper = t;
     let halvings = min(u32($knob.refine), 30u);
     for (var k = 0u; k < halvings; k++) {
@@ -286,6 +291,15 @@ mod tests {
             let hit: Hit<Full> = march(h, 0.5, 6).cast(&Ray { origin, dir }, 1000.0).unwrap();
             assert_eq!((hit.t, hit.cell, hit.part::<ray_query::Orientation>()), (t, cell, normal), "{origin:?}");
         }
+    }
+
+    #[test]
+    fn a_ray_ending_on_a_surface_hits_it() {
+        let column = heightfield::Column { bottom: 0, top: 0, material: 3 };
+        let h = heightfield::Given { bounds: ([0, 0], [1, 1]), columns: vec![([0, 0], column)] };
+        let ray = Ray { origin: [0.5, -2.25, 0.5], dir: [0.0, 1.0, 0.0] };
+        let hit: Hit<Full> = march(h, 0.5, 6).cast(&ray, 2.25).unwrap();
+        assert_eq!((hit.t, hit.cell, hit.part::<ray_query::Orientation>()), (2.25, [0, 0, 0], [0.0, -1.0, 0.0]));
     }
 
     /// Every hit is in a solid cell; of the rays the reference hits, at least 80 % name its cell (measured 86 %: steep rays step far in y).
