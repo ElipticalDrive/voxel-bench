@@ -4,8 +4,9 @@
 //! adapter; a provider offering `zero` and one not; a reader with code with `zero` and code
 //! without (which code is built follows the provider: its calls of `get` on the CPU, its shader
 //! on the GPU, where the other code leaves no trace), a reader requiring `zero` (the
-//! provider's own or the adapter, equal results), a reader requiring `top` of a provider
-//! lacking it refused. With the library: the spine's walk over a storage offering `empty` and
+//! provider's own or, on the GPU, the adapter, equal results; on the CPU, which compiles in no
+//! adapter, refused with a provider lacking it), a reader requiring `top` of a provider lacking
+//! it refused. With the library: the spine's walk over a storage offering `empty` and
 //! one not, on the CPU and the GPU, fused and not, equal to the reference, the choice reported
 //! per edge and seen in the shader.
 use mr_testing::{graph, recorded, stored_words, unopened};
@@ -60,7 +61,7 @@ fn apis() -> (&'static str, &'static str) {
     *APIS.get().expect("set by `library`")
 }
 
-/// `zero`'s adapter: every value asked.
+/// What `zero`'s adapter answers: every value asked.
 fn zero_adapted(t: &(dyn Table + Send + Sync), lo: u32, hi: u32) -> bool {
     (lo..hi.min(N)).all(|k| t.get(k) == 0)
 }
@@ -81,13 +82,13 @@ fn $self.PORT.zero(lo: u32, hi: u32) -> bool {
 fn type_fns() -> [TypeFn; 2] {
     static FNS: OnceLock<[TypeFn; 2]> = OnceLock::new();
     *FNS.get_or_init(|| {
-        let (native, text) = apis();
+        let (_, text) = apis();
         let leak = |v: Vec<(&'static str, &'static str)>| -> &'static [(&'static str, &'static str)] { Vec::leak(v) };
         [
             TypeFn {
                 name: "zero",
                 default: leak(vec![(text, ZERO_DEFAULT)]),
-                adapter: leak(vec![(native, "zero_adapted"), (text, ZERO_ADAPTED)]),
+                adapter: leak(vec![(text, ZERO_ADAPTED)]),
             },
             TypeFn { name: "top", ..Default::default() },
         ]
@@ -249,15 +250,14 @@ fn seeker() -> Component {
     )
 }
 
-/// Per index `k`: 1 if `zero(k, k + 4)`, else 0; `zero` the provider's own or the adapter,
-/// chosen when the node is made.
-struct Zeros(fn(&(dyn Table + Send + Sync), u32, u32) -> bool);
+/// Per index `k`: 1 if `zero(k, k + 4)`, else 0; `zero` the provider's own.
+struct Zeros;
 
 impl DynNode for Zeros {
     fn call(&mut self, _: usize, io: &mut Io) {
         let t: TableValue = io.input::<TableValue>(1).clone();
         let (extent, rows) = (io.extent, io.rows);
-        io.put(0, planted::grid::collect(extent, rows, |px| self.0(&*t, px[0], px[0] + 4) as u32));
+        io.put(0, planted::grid::collect(extent, rows, |px| t.zero(px[0], px[0] + 4) as u32));
     }
 }
 
@@ -273,10 +273,7 @@ fn zeros() -> Component {
         vec![list("size"), table("table").requires("zero")],
         vec![list("out")],
         grid_decl("zeros"),
-        |k| {
-            let own: fn(&(dyn Table + Send + Sync), u32, u32) -> bool = |t, lo, hi| t.zero(lo, hi);
-            Box::new(Zeros(if k.offered(1, "zero") { own } else { zero_adapted }))
-        },
+        |_| Box::new(Zeros),
         ZEROS_WGSL,
     )
 }
@@ -313,26 +310,28 @@ fn library(seen: &Arc<Seen>) -> Library {
 }
 
 /// A graph of the planted parts over provider `table`, the readers in unit `gpu` with it if
-/// `gpu`.
-fn planted_graph(table: &str, gpu: bool) -> Graph {
+/// `gpu`, the reader requiring `zero` among them if `zeros`.
+fn planted_graph(table: &str, gpu: bool, zeros: bool) -> Graph {
     built(|s| {
         let gpu = gpu.then(|| s.unit(&["gpu"]));
         let n = s.node("size").named("n");
         let t = placed(s.node(table).named("t"), gpu);
         let seek = placed(s.node("seeker").named("s"), gpu);
-        let zeros = placed(s.node("zeros").named("z"), gpu);
-        for reader in [seek, zeros] {
+        let zeros = zeros.then(|| placed(s.node("zeros").named("z"), gpu));
+        for reader in [Some(seek), zeros].into_iter().flatten() {
             reader.read("size", n.out("size"));
             reader.read("table", t.out("table"));
         }
         s.output(seek.out("out")).named("seek");
-        s.output(zeros.out("out")).named("zeros");
+        if let Some(z) = zeros {
+            s.output(z.out("out")).named("zeros");
+        }
     })
 }
 
 /// Whether a GPU opens here.
 fn gpu_opens(lib: &Library) -> bool {
-    match mr_core::Program::compile(&planted_graph("plain_table", true), lib) {
+    match mr_core::Program::compile(&planted_graph("plain_table", true, true), lib) {
         Ok(_) => true,
         Err(e) => {
             assert!(unopened(&e), "{e:?}");
@@ -350,7 +349,9 @@ fn given(p: &mr_core::Program, edge: &str) -> Vec<FnGiven> {
 /// The reader choosing gets the code with `zero` from the provider offering it and the code
 /// without from the other, chosen at compile time: on the CPU its node object (seen by its
 /// calls of `get`), on the GPU its shader holding the chosen code only; the reader requiring
-/// `zero` gets the provider's own or the type's adapter; every result equals.
+/// `zero` gets the provider's own or, on the GPU, the type's adapter; on the CPU, which compiles
+/// in no adapter, it is refused with the provider lacking `zero`, naming it and the API; every
+/// result equals.
 #[test]
 fn the_reader_s_code_follows_what_its_input_offers() {
     let seen = Arc::new(Seen::default());
@@ -365,20 +366,32 @@ fn the_reader_s_code_follows_what_its_input_offers() {
         }
         for (table, fast) in [("plain_table", false), ("fast_table", true)] {
             let what = format!("{table}, {}", if on_gpu { "gpu" } else { "cpu" });
+            let adapted = on_gpu && !fast;
+            let required = fast || on_gpu;
+            if !required {
+                let e = mr_core::Program::compile(&planted_graph(table, false, true), &lib).err().expect("refused");
+                let said = "requires `zero` of z.table, which its provider does not offer and its type has no adapter for in";
+                assert!(e.iter().any(|e| e.reason.contains(&format!("{said} {}", apis().0))), "{what}: {e:?}");
+            }
             seen.recorded();
-            let mut p = mr_core::Program::compile(&planted_graph(table, on_gpu), &lib).unwrap_or_else(|e| panic!("{what}: {e:?}"));
+            let g = planted_graph(table, on_gpu, required);
+            let mut p = mr_core::Program::compile(&g, &lib).unwrap_or_else(|e| panic!("{what}: {e:?}"));
             let sources = seen.recorded();
             let (choose, require) = if fast { (Given::Own, Given::Own) } else { (Given::Without, Given::Adapter) };
             assert_eq!(given(&p, "t.table -> s.table"), vec![FnGiven { name: "zero", how: choose }], "{what}");
-            assert_eq!(given(&p, "t.table -> z.table"), vec![FnGiven { name: "zero", how: require }], "{what}");
+            if required {
+                assert_eq!(given(&p, "t.table -> z.table"), vec![FnGiven { name: "zero", how: require }], "{what}");
+            }
             let shown = p.edges().iter().map(|e| e.to_string()).collect::<Vec<_>>().join("\n");
             assert!(shown.contains(if fast { "`zero` offered" } else { "`zero` not offered" }), "{what}: {shown}");
-            assert_eq!(shown.contains("adapter"), !fast, "{what}: the adapter in use is named: {shown}");
+            assert_eq!(shown.contains("adapter"), adapted, "{what}: the adapter in use is named: {shown}");
             seen.gets.store(0, Ordering::Relaxed);
             for frame in 0..2 {
                 let out = stored_words(&mut p);
                 assert_eq!(out["seek"], seek, "{what}, frame {frame}");
-                assert_eq!(out["zeros"], zeros, "{what}, frame {frame}");
+                if required {
+                    assert_eq!(out["zeros"], zeros, "{what}, frame {frame}");
+                }
             }
             if on_gpu {
                 let seeking: Vec<&String> = sources.iter().filter(|s| s.contains("the code with zero")).collect();

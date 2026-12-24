@@ -15,11 +15,11 @@ pub struct TypeFn {
     /// function written as the provider's (`$self.PORT.NAME`, `PORT` standing for the port's
     /// name). For a native API the default is the type's own code (a trait's default method).
     pub default: &'static [(&'static str, &'static str)],
-    /// Per API, the adapter: code giving the function from the type's other functions, which
-    /// works for every provider but slower; given to a reader that requires the function
-    /// where its provider lacks it. Text as for `default`; for a native API the entry names
-    /// the type's own code (the reader's node object calls it). Empty: none, and a reader
-    /// requiring it is refused with a provider lacking it.
+    /// Per API whose code is text, the adapter: code giving the function from the type's other
+    /// functions, which works for every provider but slower; compiled in for a reader that
+    /// requires the function where its provider lacks it. Text as for `default`. A reader
+    /// requiring it of a provider lacking it is refused in an API with none here (a native API
+    /// compiles nothing in, so it never has one).
     pub adapter: &'static [(&'static str, &'static str)],
 }
 

@@ -216,7 +216,8 @@ fn late_slots(m: &mut Making, stored: &[((usize, usize), LateOf)]) -> HashMap<us
 
 /// Gives each node what its inputs' providers offer of their types' optional functions; its
 /// object, made from its knobs once the program is checked, chooses its code by them; a reader requiring a
-/// function its provider lacks gets the type's adapter, or is refused without one. Returns the
+/// function its provider lacks gets the type's adapter where the API it runs in compiles one in,
+/// or is refused without one. Returns the
 /// nodes refused so.
 pub(super) fn offers(m: &mut Making, ports: &[Port], errors: &mut Vec<Invalid>) -> HashSet<usize> {
     let mut refused = HashSet::new();
@@ -231,13 +232,23 @@ pub(super) fn offers(m: &mut Making, ports: &[Port], errors: &mut Vec<Invalid>) 
             let used = |name: &&&str| inp.uses.iter().any(|(u, _)| u == *name);
             offered.extend(given.iter().filter(used).map(|&name| (i, name)));
             for &(name, how) in &inp.uses {
-                let adapter = inp.type_fn_named(name).is_some_and(|f| !f.adapter.is_empty());
-                if how == crate::Use::Requires && !given.contains(&name) && !adapter {
+                // An adapter counts in an API that compiles it in (one whose code is text); the
+                // first engine of the node's lacking one is named.
+                let f = inp.type_fn_named(name);
+                let applies = |e: &usize| {
+                    let engine = &m.engines[*e];
+                    !engine.facts.native && f.is_some_and(|f| f.adapter.iter().any(|(a, _)| *a == engine.api))
+                };
+                let lacking = m.exec[n].iter().find(|e| !applies(e));
+                if let (crate::Use::Requires, false, Some(&e)) = (how, given.contains(&name), lacking) {
                     let id = &m.nodes[n].id;
                     refused.insert(n);
                     errors.push(invalid(
                         id,
-                        format!("requires `{name}` of {id}.{}, which its provider does not offer and its type has no adapter for", inp.name),
+                        format!(
+                            "requires `{name}` of {id}.{}, which its provider does not offer and its type has no adapter for in {}",
+                            inp.name, m.engines[e].api
+                        ),
                     ));
                 }
             }

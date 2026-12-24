@@ -82,7 +82,7 @@ const EMPTY_SIDE: TypeFn = TypeFn {
 pub(crate) const EMPTY: TypeFn = TypeFn {
     name: "empty",
     default: &[("wgsl", "fn $self.PORT.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool { return false; }\n")],
-    adapter: &[("scalar", concat!(module_path!(), "::empty_adapted")), ("wgsl", EMPTY_ADAPTED_WGSL)],
+    adapter: &[("wgsl", EMPTY_ADAPTED_WGSL)],
 };
 
 /// [`EMPTY`]'s adapter in WGSL, as [`empty_adapted`].
@@ -101,8 +101,9 @@ fn $self.PORT.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool {
 }
 ";
 
-/// [`EMPTY`]'s adapter: from the volume's other functions, every cell of the box inside the
-/// bounds asked its material (slow, always exact).
+/// What [`EMPTY`]'s adapter answers in WGSL: from the volume's other functions, every cell of
+/// the box inside the bounds asked its material (slow, always exact); for code that wants an
+/// exact `empty` of any volume (the scalar API compiles in no adapter).
 pub fn empty_adapted(v: &(dyn VoxelVolume + Send + Sync), lo: [i32; 3], hi: [i32; 3]) -> bool {
     let (blo, bhi) = v.bounds();
     let (a, b) = ([0, 1, 2].map(|i| lo[i].max(blo[i])), [0, 1, 2].map(|i| hi[i].min(bhi[i])));
