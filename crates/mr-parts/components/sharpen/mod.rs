@@ -121,18 +121,14 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use mr_seeded::unit;
     use crate::image::Rgb;
     use super::{Node, field, sharpen};
 
     /// Random colours from -1 to 3 in frames from 1x1 to 9x7.
     fn frames() -> Vec<([u32; 2], Vec<Rgb>)> {
-        let mut s = 0x1234_5678_u32;
-        let mut next = || {
-            s ^= s << 13;
-            s ^= s >> 17;
-            s ^= s << 5;
-            s as f32 / u32::MAX as f32
-        };
+        let mut s = 0x1234_5678_u64;
+        let mut next = || unit(&mut s);
         let sizes = [[1, 1], [2, 1], [5, 1], [9, 7], [3, 8]];
         let mut colour = || [0, 1, 2].map(|_| next() * 4.0 - 1.0);
         sizes.map(|[w, h]| ([w, h], (0..w * h).map(|_| colour()).map(Rgb).collect())).to_vec()

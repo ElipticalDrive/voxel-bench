@@ -75,18 +75,14 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use mr_seeded::below;
     use crate::image::Rgb;
     use super::{Node, field, morph};
 
     /// Colours of few distinct values (many ties) in frames from 1x1 to 9x7.
     fn frames() -> Vec<([u32; 2], Vec<Rgb>)> {
-        let mut s = 0x7f4a_7c15_u32;
-        let mut next = || {
-            s ^= s << 13;
-            s ^= s >> 17;
-            s ^= s << 5;
-            [-1.0, 0.0, 0.25, 0.5, 1.5, 3.0][(s % 6) as usize]
-        };
+        let mut s = 0x7f4a_7c15_u64;
+        let mut next = || [-1.0, 0.0, 0.25, 0.5, 1.5, 3.0][below(&mut s, 6) as usize];
         let sizes = [[1, 1], [2, 1], [1, 3], [5, 2], [9, 7], [3, 8], [6, 6]];
         let mut colour = || [0, 1, 2].map(|_| next());
         let frames = sizes.iter().flat_map(|&[w, h]| (0..20).map(move |_| [w, h]));

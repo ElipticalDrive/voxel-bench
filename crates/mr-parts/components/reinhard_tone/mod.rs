@@ -72,6 +72,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use mr_seeded::unit;
     use super::channel;
 
     /// The curve in f64, rounded once (as the tone type's reference works it).
@@ -84,13 +85,10 @@ mod tests {
     /// f32 order of work stays within 3 rounding steps of the once-rounded f64 curve.
     #[test]
     fn within_rounding_of_the_plain_curve() {
-        let mut s = 0x2545_f491_u32;
+        let mut s = 0x2545_f491_u64;
         let mut inputs = vec![0.0, -0.0, -1.0, 2.0, 1.0, 0.5, 3.0, 1e-30, 1e6];
         for _ in 0..5000 {
-            s ^= s << 13;
-            s ^= s >> 17;
-            s ^= s << 5;
-            inputs.push((s as f32 / u32::MAX as f32) * 64.0 - 1.0);
+            inputs.push(unit(&mut s) * 64.0 - 1.0);
         }
         for w in [2.0_f32, 1.0, 5.5] {
             for &c in &inputs {

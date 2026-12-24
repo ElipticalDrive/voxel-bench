@@ -89,6 +89,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use mr_seeded::unit;
     use super::{channel, formula, table};
 
     fn curve(c: f64, w: f64) -> f64 {
@@ -103,12 +104,9 @@ mod tests {
         let (w, range) = (2.0_f64, 16.0_f32);
         let t = table(w, 256, range as f64);
         let w2 = (w * w) as f32;
-        let mut s = 0x2545_f491_u32;
+        let mut s = 0x2545_f491_u64;
         for k in 0..4000 {
-            s ^= s << 13;
-            s ^= s >> 17;
-            s ^= s << 5;
-            let r = s as f32 / u32::MAX as f32;
+            let r = unit(&mut s);
             let c = if k % 2 == 0 { r * 20.0 } else { (r * 255.0).floor() * range / 255.0 };
             let (got, want) = (channel(c, &t, range, w2) as f64, curve(c as f64, w));
             assert!((got - want).abs() <= 1e-3 * want + 1e-3, "c {c}: {got} against {want}");

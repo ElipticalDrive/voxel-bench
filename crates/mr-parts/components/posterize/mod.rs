@@ -106,6 +106,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use mr_seeded::unit;
     use crate::image::Rgb;
     use super::{MOST, channel, posterize};
 
@@ -121,13 +122,7 @@ mod tests {
     /// levels with theirs, and random channels from -0.5 to 1.5: the nearest level, bit for bit.
     #[test]
     fn every_channel_takes_the_nearest_level() {
-        let mut s = 0x9e37_79b9_u32;
-        let mut next = || {
-            s ^= s << 13;
-            s ^= s >> 17;
-            s ^= s << 5;
-            s
-        };
+        let mut s = 0x9e37_79b9_u64;
         let around = |v: f32| (-2..=2).map(move |d: i32| f32::from_bits((v.to_bits() as i32 + d).max(0) as u32));
         for n in 1..MOST {
             let mut cs: Vec<f32> = vec![-1.0, -0.0, 2.0, 1e-30];
@@ -135,7 +130,7 @@ mod tests {
                 cs.extend(around(k as f32 / n as f32));
                 cs.extend(around(((k as f64 + 0.5) / n as f64) as f32));
             }
-            cs.extend((0..200).map(|_| next() as f32 / u32::MAX as f32 * 2.0 - 0.5));
+            cs.extend((0..200).map(|_| unit(&mut s) * 2.0 - 0.5));
             for c in cs {
                 assert_eq!(channel(c, n).to_bits(), nearest(c, n).to_bits(), "{c} at n {n}");
             }

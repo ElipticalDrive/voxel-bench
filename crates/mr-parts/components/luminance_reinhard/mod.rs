@@ -84,6 +84,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use mr_seeded::unit;
     use crate::image::Rgb;
     use super::pixel;
 
@@ -98,13 +99,8 @@ mod tests {
     /// gives 0.625.
     #[test]
     fn grey_as_the_reference_and_hues_kept() {
-        let mut s = 0x2545_f491_u32;
-        let mut next = || {
-            s ^= s << 13;
-            s ^= s >> 17;
-            s ^= s << 5;
-            s as f32 / u32::MAX as f32
-        };
+        let mut s = 0x2545_f491_u64;
+        let mut next = || unit(&mut s);
         let (mut same, n) = (0, 4000);
         for _ in 0..n {
             let c = next() * 8.0;

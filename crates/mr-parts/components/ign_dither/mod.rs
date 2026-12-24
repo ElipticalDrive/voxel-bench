@@ -69,6 +69,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use mr_seeded::{below, unit};
     use crate::image::Rgb;
     use super::{level, noise};
 
@@ -77,16 +78,10 @@ mod tests {
     #[test]
     fn levels_within_one_with_the_mean_kept() {
         assert_eq!(noise([0, 0]), 0.0);
-        let mut s = 0x1234_5678_u32;
-        let mut next = || {
-            s ^= s << 13;
-            s ^= s >> 17;
-            s ^= s << 5;
-            s
-        };
+        let mut s = 0x1234_5678_u64;
         for k in 0..4000 {
-            let px = [next() % 64, next() % 64];
-            let r = next() as f32 / u32::MAX as f32;
+            let px = [below(&mut s, 64), below(&mut s, 64)];
+            let r = unit(&mut s);
             let c = if k % 2 == 0 { r } else { (r * 255.0).floor() / 255.0 };
             let got = level(px, &Rgb([c, c, c])).levels()[0] as i32;
             let base = (c * 255.0).floor() as i32;

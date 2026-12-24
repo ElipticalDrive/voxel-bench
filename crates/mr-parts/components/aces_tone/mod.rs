@@ -65,19 +65,17 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use mr_seeded::unit;
     use super::channel;
 
     /// Over a few thousand inputs up to 16 (zero, negatives, the clamp), within 4 rounding steps
     /// of the once-rounded f64 curve.
     #[test]
     fn within_rounding_of_the_plain_curve() {
-        let mut s = 0x7f4a_7c15_u32;
+        let mut s = 0x7f4a_7c15_u64;
         let mut inputs = vec![0.0, -1.0, 1.0, 0.5, 10.0, 1e-30, 1e6];
         for _ in 0..5000 {
-            s ^= s << 13;
-            s ^= s >> 17;
-            s ^= s << 5;
-            inputs.push((s as f32 / u32::MAX as f32) * 17.0 - 1.0);
+            inputs.push(unit(&mut s) * 17.0 - 1.0);
         }
         for &c in &inputs {
             let x = (c as f64).max(0.0);

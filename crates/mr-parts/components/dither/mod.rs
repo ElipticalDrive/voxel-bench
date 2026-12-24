@@ -77,6 +77,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use mr_seeded::unit;
     use crate::image::Rgb;
     use super::{bayer, level};
 
@@ -92,13 +93,10 @@ mod tests {
                 assert_eq!(bayer([x, y]), TABLE[y as usize % 4][x as usize % 4], "at {x}, {y}");
             }
         }
-        let mut s = 0x1234_5678_u32;
+        let mut s = 0x1234_5678_u64;
         let mut cs: Vec<f32> = vec![0.0, 1.0, -1.0, 2.0, 0.5, 127.5 / 255.0, 1.0 / 255.0];
         for k in 0..4000 {
-            s ^= s << 13;
-            s ^= s >> 17;
-            s ^= s << 5;
-            let r = s as f32 / u32::MAX as f32;
+            let r = unit(&mut s);
             cs.push(if k % 2 == 0 { r * 1.2 - 0.1 } else { (r * 255.0).floor() / 255.0 });
         }
         for &c in &cs {

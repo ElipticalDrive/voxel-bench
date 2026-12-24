@@ -72,6 +72,7 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use mr_seeded::unit;
     use super::{channel, curve};
 
     /// 0 and negatives give 0, white gives 1, a ramp rises; over a few thousand inputs within
@@ -86,12 +87,9 @@ mod tests {
         let ramp: Vec<f32> = (0..4096).map(|i| channel(i as f32 / 64.0, 2.0, top)).collect();
         assert!(ramp.windows(2).all(|w| w[0] < w[1]), "not rising");
         let f = |x: f64| x * (0.042 * x + 0.005) / (x * (0.045 * x + 0.15) + 0.018);
-        let mut s = 0x7f4a_7c15_u32;
+        let mut s = 0x7f4a_7c15_u64;
         for _ in 0..5000 {
-            s ^= s << 13;
-            s ^= s >> 17;
-            s ^= s << 5;
-            let c = (s as f32 / u32::MAX as f32) * 40.0;
+            let c = unit(&mut s) * 40.0;
             let b = (f(c as f64 * 2.0) / f(11.2_f32 as f64)) as f32;
             let a = channel(c, 2.0, top);
             assert!((a.to_bits() as i64 - b.to_bits() as i64).abs() <= 4, "c {c}: {a} against {b}");
