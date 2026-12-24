@@ -47,8 +47,8 @@ impl Program {
             None => self.change_knob(node, knob, value).map(|()| false)?,
         };
         self.unchanged.epoch += 1;
-        self.knobs_set.retain(|(n, k, _)| (n.as_str(), k.as_str()) != (node, knob));
-        self.knobs_set.push((node.into(), knob.into(), value));
+        self.caller.knobs.retain(|(n, k, _)| (n.as_str(), k.as_str()) != (node, knob));
+        self.caller.knobs.push((node.into(), knob.into(), value));
         if !switched {
             self.knobs_changed();
         }
@@ -65,8 +65,8 @@ impl Program {
             self.known_outputs(names)?;
         }
         let wanted = names.map(|n| n.iter().map(|n| n.to_string()).collect());
-        let changed = wanted != self.wanted;
-        self.wanted = wanted;
+        let changed = wanted != self.caller.wanted;
+        self.caller.wanted = wanted;
         self.not_read();
         self.follow_asked(changed);
         Ok(())
@@ -79,7 +79,7 @@ impl Program {
     /// all the same. A name of no output is refused, the outputs handed out as before.
     pub fn take_where_it_lives(&mut self, names: &[&str]) -> Result<(), String> {
         self.known_outputs(names)?;
-        self.lives = names.iter().map(|n| n.to_string()).collect();
+        self.caller.lives = names.iter().map(|n| n.to_string()).collect();
         self.not_read();
         Ok(())
     }
@@ -95,7 +95,7 @@ impl Program {
     /// Sets the slots a batch writing one does not read back at its end: those of outputs not
     /// handed out as words, unless an output handed out as words has the same slot.
     pub(super) fn not_read(&mut self) {
-        let words = |name: &str| self.wants(name) && self.computes(name) && !self.lives.contains(name);
+        let words = |name: &str| self.wants(name) && self.computes(name) && !self.caller.lives.contains(name);
         let kept: HashSet<usize> =
             self.outputs.iter().filter(|o| words(&o.0)).map(|o| o.1).collect();
         self.unwanted = self.outputs.iter().map(|o| o.1).filter(|s| !kept.contains(s)).collect();
@@ -103,12 +103,12 @@ impl Program {
 
     /// Whether output `name` is handed out where it lives ([`Program::take_where_it_lives`]).
     pub(super) fn lives(&self, name: &str) -> bool {
-        self.lives.contains(name)
+        self.caller.lives.contains(name)
     }
 
     /// Whether the runs give output `name` ([`Program::want_outputs`]).
     pub(super) fn wants(&self, name: &str) -> bool {
-        self.wanted.as_ref().is_none_or(|w| w.contains(name))
+        self.caller.wanted.as_ref().is_none_or(|w| w.contains(name))
     }
 
     /// What input node `name` holds: its type and the parts of it its readers read. A value
@@ -136,11 +136,11 @@ impl Program {
     pub fn set_input(&mut self, name: &str, element: &InputElement, words: Vec<u32>) -> Result<(), String> {
         let words: Arc<[u32]> = words.into();
         if self.switched_away(name) {
-            crate::input::set_whole(&mut self.inputs_set, name, element, words);
+            crate::input::set_whole(&mut self.caller.inputs, name, element, words);
             return Ok(());
         }
         self.give_input(name, element, words.clone())?;
-        crate::input::set_whole(&mut self.inputs_set, name, element, words);
+        crate::input::set_whole(&mut self.caller.inputs, name, element, words);
         Ok(())
     }
 
@@ -175,7 +175,7 @@ impl Program {
         if !self.switched_away(name) {
             self.give_input_field(name, field, value)?;
         }
-        crate::input::set_field(&mut self.inputs_set, name, field, value);
+        crate::input::set_field(&mut self.caller.inputs, name, field, value);
         Ok(())
     }
 
@@ -190,7 +190,7 @@ impl Program {
     /// What the caller set at its input nodes since compilation, each once, in the order of
     /// their latest change: what a program compiled anew needs to be given as this one is.
     pub(crate) fn inputs_set(&self) -> &[InputSet] {
-        &self.inputs_set
+        &self.caller.inputs
     }
 
     /// [`Program::set_input_field`], without keeping what was set.
@@ -226,13 +226,13 @@ impl Program {
     /// the program around gives each its first value again (of a world's changes: the whole
     /// world), as it did at the first run. Asking takes them.
     pub fn restarted(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.restarted)
+        std::mem::take(&mut self.caller.restarted)
     }
 
     /// Input node `input` is one of [`Program::restarted`], named once.
     fn restart(&mut self, input: String) {
-        if !self.restarted.contains(&input) {
-            self.restarted.push(input);
+        if !self.caller.restarted.contains(&input) {
+            self.caller.restarted.push(input);
         }
     }
 
@@ -240,7 +240,7 @@ impl Program {
     /// in the order of their latest change: what a program compiled anew needs to be set as
     /// this one is.
     pub fn knobs_set(&self) -> &[Knob] {
-        &self.knobs_set
+        &self.caller.knobs
     }
 
     /// [`Program::set_knob`], without keeping what was set.
@@ -497,7 +497,7 @@ impl Program {
         for &key @ (m, f, e) in self.built.keys().filter(|k| rebuild.contains(&k.2)) {
             let engine = &self.engines[e];
             let (b, cost) = build_timed(&*engine.backend, engine.api, &self.plan, (m, f), BuildWhen::Knob);
-            self.build_costs.push(cost);
+            self.counted.build_costs.push(cost);
             match b {
                 Ok(b) => made.push((key, b)),
                 Err(err) => {

@@ -1,10 +1,10 @@
 //! Compiling: a graph and its library made into a program, step by step.
 
-use std::{collections::{HashMap, HashSet}, sync::Arc};
+use std::{collections::{HashMap, HashSet}, panic::{AssertUnwindSafe, catch_unwind}, sync::Arc};
 
 use crate::{
     Library,
-    asynchronous::{self, Arrival, Lines},
+    asynchronous::{self, Arrival, Lines, Producer},
     backend::Plan,
     gate,
     graph::Graph,
@@ -12,7 +12,7 @@ use crate::{
     scheduler::{Placed, Scheduler},
 };
 use super::{
-    Call, Node, NodeState, Program, Slot, each_once,
+    Call, CallerSet, Counted, Node, NodeState, Program, Slot, Source, each_once,
     asked::Asked,
     arrived::{Arriving, arrived_shadows},
     bind::{Edges, Slots, bind_edges, observed, offers, outputs, slots},
@@ -22,12 +22,13 @@ use super::{
     failure::{Invalid, Refusals, invalid, panic_text},
     fuse::{fused_schedule, fusions},
     late::{LATE, Late, shadow_copies},
-    nodes::{Given, Making, Planned, make_nodes, plan_nodes, units_refused},
+    nodes::{Given, Making, Planned, SystemNode, make_nodes, plan_nodes, units_refused},
     options::{Builds, Options},
     order::order,
     over_gates::{OverGates, crossed_shadows, given_after},
     place::{handles, host_reads, place, words_refused},
     rounds::rounds_of,
+    take_over::Mapping,
 };
 
 /// The nodes made again for what arrives, late or across a gate.
@@ -49,7 +50,7 @@ fn made_again(m: &mut Making, given: Given, late: &mut Late, errors: &mut Vec<In
         vec![]
     });
     let arrived_own: HashMap<Call, usize> = arriving.iter().flat_map(|a| a.own.iter().copied()).collect();
-    let (over_gates, refused) = crossed_shadows(m, given.gates, given.arrivals, late, &arrived_own);
+    let (over_gates, refused) = crossed_shadows(m, given, late, &arrived_own);
     errors.extend(refused);
     if let Err(e) = late.make(m, &late.rest()) {
         errors.extend(e);
@@ -130,26 +131,62 @@ pub(crate) fn stages<'a>(graph: &'a Graph, lib: &'a Library, knobs: &[Knob]) -> 
     Staged { lib, featured, features, origins, traced, split_of, refused, lacking: count }
 }
 
-/// What a program is compiled from besides its graph.
-pub(super) enum Base<'a> {
-    /// Nothing: a program of its own.
-    New,
-    /// A running program, which the new one takes over from ([`Program::compile_from`]).
-    Old(&'a mut Program),
-    /// A running program's engines, the knobs set on it, its producers' lines and the outputs
-    /// to compute: a program compiled beside it, to take over from it later ([`super::switch`],
-    /// [`super::asked`]).
-    Beside(Vec<Engine>, &'a [Knob], Lines, Asked),
+/// What a program compiled anew from a running one takes of it as it is compiled
+/// ([`Program::running`]).
+pub(super) struct Running {
+    pub(super) engines: Vec<Engine>,
+    /// Its producers' lines.
+    pub(super) lines: Lines,
+    /// The knobs set on it: the nodes made anew take the values its nodes run with.
+    pub(super) knobs: Vec<Knob>,
+    /// The outputs it computes.
+    pub(super) computes: Asked,
+    /// Where its gates count, and its nodes' open values.
+    pub(super) traffic: Arc<gate::Traffic>,
+    pub(super) open_calls: Arc<crate::OpenCalls>,
+}
+
+/// A program made that does not run yet: its producers are neither started nor taken over.
+pub(super) struct Beside {
+    program: Program,
+    unstarted: Unstarted,
 }
 
 /// What a program made still does once it is to run: its producers started, or taken over from
 /// the program it takes over from and compiled anew as a recompile does, and its edges shown.
-pub(super) struct Unstarted {
+struct Unstarted {
     split: asynchronous::Split,
     gated: gate::Expanded,
     inputs: Vec<crate::input::Input>,
     lib: Library,
     joined: Vec<crate::groups::Joined>,
+}
+
+impl Beside {
+    /// The program, its producers started.
+    fn starts(mut self) -> Result<Program, Vec<Invalid>> {
+        self.program.finish(self.unstarted, None)?;
+        Ok(self.program)
+    }
+
+    /// The program, taking over what runs in `old` ([`Program::take_over`]); refused where it
+    /// cannot be made ready, `old` then unchanged.
+    pub(super) fn takes_over(mut self, old: &mut Program) -> Result<Program, Vec<Invalid>> {
+        let refused = |e| vec![invalid("the program", e)];
+        let map = self.program.mapping(old).map_err(refused)?;
+        self.program.make_ready(old, &map).map_err(refused)?;
+        self.program.finish(self.unstarted, Some((old, &map)))?;
+        Ok(self.program)
+    }
+}
+
+/// `make`, compiling `graph`, counted; a crash in it a refusal of the compiler's.
+fn compiling<T>(graph: &Graph, make: impl FnOnce() -> Result<T, Vec<Invalid>>) -> Result<T, Vec<Invalid>> {
+    let key = crate::tally::key(&graph.to_string());
+    crate::tally::time("compile", Some(key), || {
+        catch_unwind(AssertUnwindSafe(make))
+            .unwrap_or_else(|panic| Err(vec![invalid("the compiler", format!("panicked: {}", panic_text(&*panic)))]))
+    })
 }
 
 impl Program {
@@ -167,13 +204,18 @@ impl Program {
         lib: &Library,
         options: Options,
     ) -> Result<Program, Vec<Invalid>> {
-        Program::compile_from(graph, lib, options, None).map(|p| p.expect("made"))
+        Program::compile_from(graph, lib, options, None)
     }
 
     /// Every refusal of `graph` as [`Program::compile_with`] gathers them before any code of it
     /// is made; none if it is made. No code is made.
     pub fn refused(graph: &Graph, lib: &Library, options: Options) -> Vec<Invalid> {
-        Program::gathered(graph, lib, options, Base::New, Some(graph), false).err().unwrap_or_default()
+        Program::refused_in(graph, lib, options, Some(graph))
+    }
+
+    /// [`Program::refused`], the nodes of `outer` refused where they are generators.
+    fn refused_in(graph: &Graph, lib: &Library, options: Options, outer: Option<&Graph>) -> Vec<Invalid> {
+        compiling(graph, || Program::gathered(graph, lib, options, None, outer, false)).err().unwrap_or_default()
     }
 
     /// A graph fed from outside ([`crate::feed::Generated`]): it and the generators feeding its
@@ -190,9 +232,9 @@ impl Program {
         lib: &Library,
         options: Options,
         old: Option<&mut Program>,
-    ) -> Result<Option<Program>, Vec<Invalid>> {
+    ) -> Result<Program, Vec<Invalid>> {
         let outer = old.is_none().then_some(graph);
-        Program::with_set(graph, lib, options, old, outer).map(Some)
+        Program::with_set(graph, lib, options, old, outer)
     }
 
     /// `graph` gathered and made ([`Program::gathered`]), with the switchable set it states
@@ -207,12 +249,21 @@ impl Program {
         outer: Option<&Graph>,
     ) -> Result<Program, Vec<Invalid>> {
         let (set, mut refused) = super::switch::stated(graph, lib);
-        let from = old.map_or(Base::New, Base::Old);
+        let made = || {
+            compiling(graph, || {
+                let running = old.as_deref().map(|o| (o.running(), &o.producers[..]));
+                let made = Program::gathered(graph, lib, options, running, outer, true)?.expect("made");
+                match old {
+                    Some(old) => made.takes_over(old),
+                    None => made.starts(),
+                }
+            })
+        };
         if set.is_empty() && refused.is_empty() {
-            return Program::gathered(graph, lib, options, from, outer, true).map(|p| p.expect("made"));
+            return made();
         }
         // The graph's refusals and the set's together, before any code is made; then the members'.
-        let mut errors = Program::gathered(graph, lib, options, Base::New, outer, false).err().unwrap_or_default();
+        let mut errors = Program::refused_in(graph, lib, options, outer);
         errors.append(&mut refused);
         if errors.is_empty() {
             errors = super::switch::unswitchable(graph, lib, options, &set);
@@ -220,127 +271,97 @@ impl Program {
         if !errors.is_empty() {
             return Err(errors);
         }
-        let mut program = Program::gathered(graph, lib, options, from, outer, true)?.expect("made");
+        let mut program = made()?;
         program.switch = Some(Box::new(super::switch::Switches::start(&program, set, graph, options, lib)));
         Ok(program)
     }
 
+    /// [`Program::compile_with`] of `graph`, beside a running program (`running`), to take over
+    /// from it later ([`super::switch`], [`super::asked`]): no switchable set of its own.
+    pub(super) fn compiled_beside(graph: &Graph, lib: &Library, options: Options, running: Running) -> Result<Beside, Vec<Invalid>> {
+        // It counts apart from the running one.
+        let running = Running { traffic: Arc::default(), open_calls: Arc::default(), ..running };
+        let made = || Program::gathered(graph, lib, options, Some((running, &[])), Some(graph), true);
+        compiling(graph, made).map(|p| p.expect("made"))
+    }
+
     /// Every refusal of `graph` gathered ([`Refusals`]), directly before any code of it is made;
-    /// with none, its program made if `make` (nothing made else). The nodes of `outer` refused
-    /// where they are generators.
-    pub(super) fn gathered(
+    /// with none, its program made if `make` (nothing made else): compiled anew from the program
+    /// `running` where one is given, whose producers `producers` are there to be compiled anew
+    /// with it. The nodes of `outer` refused where they are generators.
+    fn gathered(
         graph: &Graph,
         lib: &Library,
         options: Options,
-        from: Base,
+        running: Option<(Running, &[Producer])>,
         outer: Option<&Graph>,
         make: bool,
-    ) -> Result<Option<Program>, Vec<Invalid>> {
-        // The outputs it computes: all as a program starts, those of the program it takes over.
-        let (old, beside, beside_lines, asked) = match from {
-            Base::New => (None, None, None, None),
-            Base::Old(old) => {
-                let asked = old.computes.clone();
-                (Some(old), None, None, asked)
-            }
-            Base::Beside(engines, knobs, lines, asked) => (None, Some((engines, knobs)), Some(lines), asked),
-        };
-        let is_beside = beside.is_some();
-        let tk = crate::tally::key(&graph.to_string());
-        crate::tally::time("compile", Some(tk), || std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let mut refused = Refusals::default();
-            refused.add(outer.map(|g| no_generator(g, lib)).and_then(Result::err).into_iter().flatten());
-            // Compiled anew, the program goes on with the running one's producers' lines.
-            // Compiled beside it, those of the running one it is to take over from.
-            let lines = match (&old, beside_lines) {
-                (Some(o), _) => o.lines(),
-                (None, Some(lines)) => lines,
-                // First: what a topology cannot be depends on nothing else of the graph.
-                (None, None) => {
-                    let topology = &graph.topology;
-                    let machine = crate::cores::Pool::machine();
-                    let mut driven = topology.driven(lib, machine.size());
-                    refused.add(std::mem::take(&mut driven.refused));
-                    refused.add(units_refused(graph, lib));
-                    let units = topology.units.iter().map(|u| &u.name);
-                    Lines::of(&[], None, Arc::new(Scheduler::new(driven, units, options.deterministic).sharing(machine.group())))
-                }
-            };
-            // The generic parts made for the types bound to them; the graph as given is kept.
-            let given_graph = graph;
-            // What it puts on each far machine it names, as that machine is asked.
-            let far: Vec<(String, String)> = graph
-                .topology
-                .far_machines()
-                .into_iter()
-                .filter_map(|m| Some((m.to_string(), crate::far::identity(&crate::far::cut(graph, m, &[]).ok()?, lib))))
-                .collect();
-            refused.add(crate::far::underived(graph, lib));
-            // The knobs as set since, on the nodes as made: the nodes made anew take the values
-            // the old ones run with.
-            let knobs = old.as_ref().map(|o| &o.knobs_set[..]).or(beside.as_ref().map(|b| b.1));
-            let Staged { lib: made_with, featured, features, origins, traced, split_of, refused: wrong, .. } =
-                stages(graph, lib, knobs.unwrap_or(&[]));
-            refused.add(wrong);
-            let lib = &*made_with;
-            let joined = crate::groups::joins(&featured, &traced, &split_of);
-            // The name each edge leaving a far machine has there.
-            let far_names = if far.is_empty() { vec![] } else { crate::far::output_names(&featured, &traced, &split_of) };
-            let featured = traced;
-            let origins: Vec<usize> = split_of.iter().map(|&k| origins[k]).collect();
-            let (expanded, inputs) = &refused.of(crate::input::expand(&featured, lib));
-            let mut gated = refused.of(gate::expand(expanded, lib, options.gates_async, inputs, (&far, &far_names)));
-            let together = gated.together(&joined);
-            // Its gates count in what the running one's counted in.
-            let traffic = old.as_ref().map_or_else(Default::default, |o| o.traffic.clone());
-            gated.counting_in(&traffic);
-            let mut split = refused.of(asynchronous::split(&gated.graph, lib, &gated.gates, inputs, &lines, &together, options.merge));
-            let reuse = old.as_ref().map(|o| o.engines.clone()).or(beside.map(|b| b.0)).unwrap_or_default();
-            // Every producer's part and the caller's checked, no code made: what makes each,
-            // kept for where it is made.
-            let producers = old.as_ref().map_or(&[][..], |o| &o.producers[..]);
-            refused.add(split.check_parts(lib, options, (&gated.gates, inputs), producers));
-            let given = (&split.arrivals[..], &gated.gates[..], &inputs[..]);
-            let planned = refused.of(plan_nodes(&split.callers, lib, given));
-            // What the caller's part gives its producers is read by another part: always asked.
-            let given_on: Vec<String> = split.gives.iter().flat_map(|g| g.names()).cloned().collect();
-            let caller = (lines.scheduler(), Some((asked.as_deref(), &given_on[..])));
-            let callers = Program::checked(&split.callers, lib, options, given, &reuse, &planned, caller);
-            let make_callers = callers.map_err(|e| refused.add(e));
-            // Directly before any code is made: every refusal of the graph, or none.
-            refused.done()?;
-            let Ok(make_callers) = make_callers else { unreachable!("not made only where something is refused") };
-            if !make {
-                return Ok(None);
-            }
-            // What fails from here on is no validity fault of the graph: a build, what the
-            // machine gives, what the running program can take over.
-            let mut program = (make_callers.make)(&split.callers, lib, given)?;
-            program.traffic = traffic;
-            if let Some(o) = &old {
-                program.open_calls = o.open_calls.clone();
-            }
-            let unstarted = Unstarted { split, gated, inputs: inputs.clone(), lib: lib.clone(), joined };
-            match old {
-                Some(old) => {
-                    let refused = |e| vec![invalid("the program", e)];
-                    let map = program.mapping(old).map_err(refused)?;
-                    program.make_ready(old, &map).map_err(refused)?;
-                    program.finish(unstarted, Some((old, &map)))?;
-                }
-                // Started where it is to run: in its place, taking over from the one it was
-                // compiled beside.
-                None if is_beside => program.unstarted = Some(Box::new(unstarted)),
-                None => program.finish(unstarted, None)?,
-            }
-            program.edge_of = origins;
-            program.source = Some((given_graph.clone(), options));
-            program.features = features;
-            Ok(Some(program))
-        }))
-        .unwrap_or_else(|panic| {
-            Err(vec![invalid("the compiler", format!("panicked: {}", panic_text(&*panic)))])
-        }))
+    ) -> Result<Option<Beside>, Vec<Invalid>> {
+        let mut refused = Refusals::default();
+        refused.add(outer.map(|g| no_generator(g, lib)).and_then(Result::err).into_iter().flatten());
+        // Compiled anew, the program goes on with the running one's producers' lines.
+        let (running, producers) = running.unwrap_or_else(|| {
+            // First: what a topology cannot be depends on nothing else of the graph.
+            let topology = &graph.topology;
+            let machine = crate::cores::Pool::machine();
+            let mut driven = topology.driven(lib, machine.size());
+            refused.add(std::mem::take(&mut driven.refused));
+            refused.add(units_refused(graph, lib));
+            let units = topology.units.iter().map(|u| &u.name);
+            let scheduler = Scheduler::new(driven, units, options.deterministic).sharing(machine.group());
+            let lines = Lines::of(&[], None, Arc::new(scheduler));
+            (Running { engines: vec![], lines, knobs: vec![], computes: None, traffic: Arc::default(), open_calls: Arc::default() }, &[])
+        });
+        let Running { engines, lines, knobs, computes, traffic, open_calls } = running;
+        // The generic parts made for the types bound to them; the graph as given is kept.
+        let given_graph = graph;
+        // What it puts on each far machine it names, as that machine is asked.
+        let far: Vec<(String, String)> = graph
+            .topology
+            .far_machines()
+            .into_iter()
+            .filter_map(|m| Some((m.to_string(), crate::far::identity(&crate::far::cut(graph, m, &[]).ok()?, lib))))
+            .collect();
+        refused.add(crate::far::underived(graph, lib));
+        let Staged { lib: made_with, featured, features, origins, traced, split_of, refused: wrong, .. } =
+            stages(graph, lib, &knobs);
+        refused.add(wrong);
+        let lib = &*made_with;
+        let joined = crate::groups::joins(&featured, &traced, &split_of);
+        // The name each edge leaving a far machine has there.
+        let far_names = if far.is_empty() { vec![] } else { crate::far::output_names(&featured, &traced, &split_of) };
+        let featured = traced;
+        let origins: Vec<usize> = split_of.iter().map(|&k| origins[k]).collect();
+        let (expanded, inputs) = &refused.of(crate::input::expand(&featured, lib));
+        let mut gated = refused.of(gate::expand(expanded, lib, options.gates_async, inputs, (&far, &far_names)));
+        let together = gated.together(&joined);
+        gated.counting_in(&traffic);
+        let mut split = refused.of(asynchronous::split(&gated.graph, lib, &gated.gates, inputs, &lines, &together, options.merge));
+        // Every producer's part and the caller's checked, no code made: what makes each,
+        // kept for where it is made.
+        refused.add(split.check_parts(lib, options, (&gated.gates, inputs), producers));
+        let given = (&split.arrivals[..], &gated.gates[..], &inputs[..]);
+        let planned = refused.of(plan_nodes(&split.callers, lib, given));
+        // What the caller's part gives its producers is read by another part: always asked.
+        let given_on: Vec<String> = split.gives.iter().flat_map(|g| g.names()).cloned().collect();
+        let caller = (lines.scheduler(), Some((computes.as_deref(), &given_on[..])));
+        let callers = Program::checked(&split.callers, lib, options, given, &engines, &planned, caller);
+        let make_callers = callers.map_err(|e| refused.add(e));
+        // Directly before any code is made: every refusal of the graph, or none.
+        refused.done()?;
+        let Ok(make_callers) = make_callers else { unreachable!("not made only where something is refused") };
+        if !make {
+            return Ok(None);
+        }
+        // What fails from here on is no validity fault of the graph: a build, what the
+        // machine gives, what the running program can take over.
+        let mut program = (make_callers.make)(&split.callers, lib, given)?;
+        (program.counted.traffic, program.counted.open_calls) = (traffic, open_calls);
+        program.edge_of = origins;
+        program.source = Source::Graph(Box::new(given_graph.clone()));
+        program.features = features;
+        let unstarted = Unstarted { split, gated, inputs: inputs.clone(), lib: lib.clone(), joined };
+        Ok(Some(Beside { program, unstarted }))
     }
 
     /// Does what `unstarted` says is still to do ([`Unstarted`]): over `over` (the running program
@@ -349,7 +370,7 @@ impl Program {
     /// what it runs, and the queues no longer needed removed (nothing changed where any part
     /// cannot take over); with none, its producers started. A recompile and a switch both
     /// take over so.
-    pub(super) fn finish(&mut self, unstarted: Unstarted, over: Option<(&mut Program, &super::take_over::Mapping)>) -> Result<(), Vec<Invalid>> {
+    fn finish(&mut self, unstarted: Unstarted, over: Option<(&mut Program, &Mapping)>) -> Result<(), Vec<Invalid>> {
         let Unstarted { mut split, gated, inputs, lib, joined } = unstarted;
         let (lib, inputs) = (&lib, &inputs[..]);
         let gives = split.gives.take();
@@ -392,13 +413,20 @@ impl Program {
             j.reads.iter().flatten().for_each(|&e| self.edges[e].joined = Some(j.join.name.clone()));
         }
         self.joins = joined.into_iter().map(|j| j.join).collect();
+        self.not_read();
         Ok(())
     }
 
-    /// The lines its producers and what its part gives them run on, for a program compiled
-    /// beside it ([`Base::Beside`]).
-    pub(super) fn lines(&self) -> Lines {
-        Lines::of(&self.producers, self.gives.as_ref().map(|g| &g.0), self.scheduler.clone())
+    /// What a program compiled anew from it takes of it as it is compiled ([`Running`]).
+    pub(super) fn running(&self) -> Running {
+        Running {
+            engines: self.engines.clone(),
+            lines: Lines::of(&self.producers, self.gives.as_ref().map(|g| &g.0), self.scheduler.clone()),
+            knobs: self.caller.knobs.clone(),
+            computes: self.computes.clone(),
+            traffic: self.counted.traffic.clone(),
+            open_calls: self.counted.open_calls.clone(),
+        }
     }
 
     /// Holds what the caller's part gives its readers, of `graph` (its gates expanded):
@@ -467,7 +495,7 @@ impl Program {
         // An input left with no first value starts no rounds.
         iterated.retain(|it| m.nodes[it.input.0].bound[it.input.1].is_some());
         let Making { nodes, mut objects, exec, engines, slot_count, empty, feature_own, .. } = m;
-        let is_gate = |n: &Node| gates.iter().any(|g| g.node == n.id) && !arrivals.iter().any(|a| a.node == n.id);
+        let is_gate = |n: &Node| matches!(SystemNode::of(given, &n.id), Some(SystemNode::Gate(_)));
         let mut hands_on: HashSet<usize> = (0..nodes.len()).filter(|&n| is_gate(&nodes[n])).collect();
         let mut plan = Plan {
             nodes,
@@ -525,7 +553,7 @@ impl Program {
         // Where the calls of the nodes the program placed run; the system's own run where their
         // part does.
         let place = |spec: &crate::graph::NodeSpec| {
-            (!given.systems(&spec.id)).then(|| (spec.id.clone(), scheduler.placed(&spec.id, spec.unit.as_deref(), callers)))
+            SystemNode::of(given, &spec.id).is_none().then(|| (spec.id.clone(), scheduler.placed(&spec.id, spec.unit.as_deref(), callers)))
         };
         let by_id: HashMap<String, Placed> = graph.nodes.iter().filter_map(place).collect();
         let places: Vec<Option<Placed>> = plan.nodes.iter().map(|n| by_id.get(&n.id).cloned()).collect();
@@ -630,7 +658,6 @@ impl Program {
                 native_open,
                 shadow_engines,
                 shadow_copy,
-                runs_begun: 0,
                 empty_now: HashSet::new(),
                 own_fn: arriving.iter().flat_map(|a| a.own.iter().copied()).chain(crossed_own).chain(feature_own).collect(),
                 over_gates,
@@ -645,14 +672,12 @@ impl Program {
                 read: HashMap::new(),
                 outputs_read: 0,
                 words_copied: 0,
-                wanted: None,
-                lives: HashSet::new(),
                 unwanted: HashSet::new(),
                 host_reads: form.host_reads,
                 outputs,
                 hands_on,
                 handles,
-                source: None,
+                source: Source::Part,
                 features: vec![],
                 edge_of: vec![],
                 joins: vec![],
@@ -672,7 +697,6 @@ impl Program {
                 edges,
                 fused_build: None,
                 build_failures: vec![],
-                build_costs,
                 knob_changes: 0,
                 checking: None,
                 swap_checks: options.swap_checks,
@@ -685,15 +709,11 @@ impl Program {
                 producers: vec![],
                 feeds: asynchronous::feeds(arrivals),
                 gives: None,
-                knobs_set: vec![],
-                restarted: vec![],
-                inputs_set: vec![],
-                traffic: Default::default(),
-                open_calls: Default::default(),
+                caller: CallerSet::default(),
+                counted: Counted { build_costs, ..Counted::default() },
                 lib: lib.clone(),
                 unchanged: Default::default(),
                 switch: None,
-                unstarted: None,
                 computes,
                 asking: Default::default(),
             };

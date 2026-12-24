@@ -121,7 +121,7 @@ impl Program {
     /// The count of `slot` (see the module's documentation); one changing every run where
     /// counts do not reach.
     fn slot_count(&self, slot: usize, depth: usize) -> u64 {
-        let always = u64::MAX - self.runs_begun;
+        let always = u64::MAX - self.counted.runs_begun;
         let plan = &self.plan;
         if depth > DEPTH
             || plan.late.contains_key(&slot)
@@ -147,7 +147,7 @@ impl Program {
     /// The count of node `n`'s state: the runs that changed it.
     fn state_count(&self, n: usize) -> u64 {
         if !self.made_by_its_own_runs(n) {
-            return u64::MAX - self.runs_begun;
+            return u64::MAX - self.counted.runs_begun;
         }
         self.unchanged.state.get(&n).copied().unwrap_or(0)
     }

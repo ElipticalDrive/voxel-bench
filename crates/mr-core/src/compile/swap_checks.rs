@@ -66,7 +66,7 @@ impl Program {
                     }
                     let engine = &self.engines[e];
                     let (b, cost) = build_timed(&*engine.backend, engine.api, &self.plan, (m, g), when);
-                    self.build_costs.push(cost);
+                    self.counted.build_costs.push(cost);
                     match b {
                         Ok(b) => made.push(((m, g, e), b)),
                         Err(err) => why = Some(format!("its dynamic form did not build: {err}")),

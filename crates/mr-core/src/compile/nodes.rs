@@ -26,12 +26,33 @@ pub(super) struct Given<'a> {
     pub(super) inputs: &'a [Input],
 }
 
-impl Given<'_> {
-    /// Whether node `node` is one of them: on the device the system itself runs on, whatever the
-    /// program places where.
-    pub(super) fn systems(&self, node: &str) -> bool {
-        let arrives = self.arrivals.iter().any(|a| a.node == node);
-        arrives || self.gates.iter().any(|g| g.node == node) || self.inputs.iter().any(|i| i.node == node)
+/// What a node of the system's own stands for, by its place in [`Given`]'s list.
+#[derive(Clone, Copy)]
+pub(super) enum SystemNode {
+    Arrival(usize),
+    Input(usize),
+    Gate(usize),
+}
+
+impl SystemNode {
+    /// What node `id` stands for, if it is the system's own: on the device the system itself runs
+    /// on, whatever the program places where. A gate or an input node another program reads
+    /// arrives here as its values: an arrival, whatever else bears its id.
+    pub(super) fn of(given: Given, id: &str) -> Option<SystemNode> {
+        let Given { arrivals, gates, inputs } = given;
+        let arrival = arrivals.iter().position(|a| a.node == id).map(SystemNode::Arrival);
+        let input = || inputs.iter().position(|i| i.node == id).map(SystemNode::Input);
+        let gate = || gates.iter().position(|g| g.node == id).map(SystemNode::Gate);
+        arrival.or_else(input).or_else(gate)
+    }
+
+    /// What it declares.
+    fn component(self, given: Given, lib: &Library) -> Component {
+        match self {
+            SystemNode::Arrival(a) => given.arrivals[a].component(lib),
+            SystemNode::Input(i) => given.inputs[i].component(lib),
+            SystemNode::Gate(g) => given.gates[g].component(lib),
+        }
     }
 }
 
@@ -43,10 +64,8 @@ pub(super) enum Object {
     /// Made already: a node of the system's own.
     Made(Box<dyn DynNode>),
     /// The receiver of what arrives from another program, the giver of an input node, a gate's
-    /// crossing (by index in [`Given`]'s).
-    Arrival(usize),
-    Input(usize),
-    Gate(usize),
+    /// crossing.
+    System(SystemNode),
 }
 
 impl Object {
@@ -62,9 +81,9 @@ impl Object {
                 }
             }
             Object::Made(object) => object,
-            Object::Arrival(a) => given.arrivals[a].receiver(),
-            Object::Input(i) => given.inputs[i].giver(),
-            Object::Gate(g) => given.gates[g].crossing().map_err(|e| invalid(&node.id, e))?,
+            Object::System(SystemNode::Arrival(a)) => given.arrivals[a].receiver(),
+            Object::System(SystemNode::Input(i)) => given.inputs[i].giver(),
+            Object::System(SystemNode::Gate(g)) => given.gates[g].crossing().map_err(|e| invalid(&node.id, e))?,
         })
     }
 
@@ -304,22 +323,18 @@ fn made_of(
 ) -> Result<MadeOf, Invalid> {
     let wrong = |e: String| invalid(&spec.id, e);
     let id = &spec.id;
-    let decl = given
-        .arrivals
-        .iter()
-        .find(|a| a.node == *id)
-        .map(|a| a.component(lib))
-        .or_else(|| given.gates.iter().find(|g| g.node == *id).map(|g| g.component(lib)))
-        .or_else(|| given.inputs.iter().find(|i| i.node == *id).map(|i| i.component(lib)))
+    let system = SystemNode::of(given, id);
+    let decl = system
+        .map(|s| s.component(given, lib))
         .or_else(|| crate::parts::component(lib, graph, spec))
         .ok_or_else(|| wrong(format!("no component `{}` in the library", spec.component)))?;
     check_declaration(&decl, lib).map_err(|e| wrong(format!("component `{}` declares itself wrongly: {e}", spec.component)))?;
     let (decl, own, left_out) = crate::features::strip(decl, &graph.without(id));
-    let unit = if given.systems(id) { Some(&units.host) } else { units.by_name.get(&spec.unit.as_deref()) };
+    let unit = if system.is_some() { Some(&units.host) } else { units.by_name.get(&spec.unit.as_deref()) };
     if unit.is_none() {
         errors.push(wrong(format!("no unit `{}`", spec.unit.as_deref().unwrap_or_default())));
     }
-    let group = !given.systems(id) && spec.unit.as_deref().and_then(|u| graph.topology.unit(u)).is_some_and(UnitSpec::is_group);
+    let group = system.is_none() && spec.unit.as_deref().and_then(|u| graph.topology.unit(u)).is_some_and(UnitSpec::is_group);
     let mut chosen = vec![];
     for member in unit.into_iter().flatten() {
         let on = match choose(lib, devices, member, spec, &decl) {
@@ -409,15 +424,7 @@ fn knobs_of(lib: &Library, graph: &Graph, spec: &NodeSpec, decl: &Component, err
 
 /// Adds node `spec`, declared as `decl` with `knobs`, on `engines`; its object is made later.
 fn add_node(m: &mut Making, given: Given, spec: &NodeSpec, decl: Component, knobs: Knobs, engines: Vec<usize>) {
-    // As the declaration: an input node a producer reads arrives here as its values.
-    let object = given
-        .arrivals
-        .iter()
-        .position(|a| a.node == spec.id)
-        .map(Object::Arrival)
-        .or_else(|| given.inputs.iter().position(|i| i.node == spec.id).map(Object::Input))
-        .or_else(|| given.gates.iter().position(|g| g.node == spec.id).map(Object::Gate))
-        .unwrap_or(Object::Component);
+    let object = SystemNode::of(given, &spec.id).map_or(Object::Component, Object::System);
     m.add(spec.id.clone(), decl, knobs, object, engines);
 }
 

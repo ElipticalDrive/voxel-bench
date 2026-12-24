@@ -7,7 +7,7 @@ use std::{
 };
 
 use crate::{Component, DynNode, Library, backend::Plan, graph::Graph, input::InputElement};
-use super::{NodeState, Program, failure::{Invalid, invalid, panic_text}};
+use super::{Counted, NodeState, Program, Source, failure::{Invalid, invalid, panic_text, said}};
 
 /// Per node and per slot of a program compiled anew, the same one of the running program it
 /// takes over from ([`Program::mapping`]).
@@ -149,9 +149,11 @@ impl Program {
 
     /// Takes over what runs in `old` by `map`, made ready ([`Program::make_ready`]): node
     /// objects, state copies, slots (late values among them), the words nodes made again were
-    /// given, producers, knobs and input values set, failure. A node or slot `old` has not
-    /// starts as compiled; so does a slot whose value holds other parts than before, and an
-    /// input node whose value was set whole before it did: no value of those parts is there.
+    /// given, producers, what the caller set and asked for, what was counted, failure. A node or
+    /// slot `old` has not starts as compiled; so does a slot whose value holds other parts than
+    /// before, and an input node whose value was set whole before it did: no value of those parts
+    /// is there. A value set at an input node this has not is kept for a program that has it,
+    /// and set at one `old` had not.
     pub(super) fn take_over(&mut self, old: &mut Program, map: &Mapping) {
         let mut dynamic: Vec<Option<Box<dyn DynNode>>> = std::mem::take(&mut old.dynamic).into_iter().map(Some).collect();
         let mut states: Vec<Option<NodeState>> = std::mem::take(&mut old.states).into_iter().map(Some).collect();
@@ -188,17 +190,23 @@ impl Program {
         self.kept_nodes = old.kept_nodes.iter().filter_map(|m| back.get(m).copied()).collect();
         self.producers = std::mem::take(&mut old.producers);
         self.gives = old.gives.take();
-        self.knobs_set = std::mem::take(&mut old.knobs_set);
-        self.restarted = std::mem::take(&mut old.restarted);
         self.failed = old.failed.take();
-        self.runs_begun = old.runs_begun;
-        let mut costs = std::mem::take(&mut old.build_costs);
-        costs.append(&mut self.build_costs);
-        self.build_costs = costs;
-        for set in std::mem::take(&mut old.inputs_set) {
+        let Counted { build_costs, runs_begun, .. } = std::mem::take(&mut old.counted);
+        let own = std::mem::replace(&mut self.counted.build_costs, build_costs);
+        self.counted.build_costs.extend(own);
+        self.counted.runs_begun = runs_begun;
+        self.caller = std::mem::take(&mut old.caller);
+        let known = |n: &String| self.outputs.iter().any(|o| o.0 == *n);
+        self.caller.wanted.iter_mut().for_each(|w| w.retain(known));
+        self.caller.lives.retain(known);
+        for set in std::mem::take(&mut self.caller.inputs) {
             let was = map.held.iter().find(|(n, _)| *n == set.name).map(|(_, e)| e);
-            if self.input_element(&set.name).ok() == was {
-                self.inputs_set.push(set);
+            let now = self.input_element(&set.name).ok();
+            if now.is_none() || now == was {
+                // Held as it was; or for a program that has the input node again.
+                self.caller.inputs.push(set);
+            } else if was.is_none() {
+                let _ = self.set_input_again(&set);
             } else if set.words.is_none() {
                 // Fields set over the value the text gives: set again over it.
                 for (field, value) in &set.fields {
@@ -247,15 +255,17 @@ impl Program {
     /// (as in the graph's text), a node to be made anew takes its state from no words, or making
     /// it anew fails (in the caller's part or in any producer).
     pub fn observe(&mut self, edge: usize, name: Option<&str>) -> Result<(), String> {
-        let Some((mut graph, options)) = self.source.clone() else {
+        let Source::Graph(graph) = &self.source else {
             return Err("a producer's program is observed through the program holding the run".into());
         };
+        let mut graph = graph.clone();
         let e = graph.edges.get_mut(edge).ok_or_else(|| format!("no edge {edge}"))?;
         e.observe = name.map(str::to_string);
-        let lib = self.lib.clone();
-        *self = Program::compile_from(&graph, &lib, options, Some(self)).map(|p| p.expect("made")).map_err(|errors| {
-            errors.iter().map(|e| format!("{}: {}", e.at, e.reason)).collect::<Vec<_>>().join("; ")
-        })?;
+        let (lib, options) = (self.lib.clone(), self.options);
+        *self = Program::compile_from(&graph, &lib, options, Some(self)).map_err(|e| said(&e))?;
+        // Every output is handed out as words again.
+        (self.caller.wanted, self.caller.lives) = Default::default();
+        self.not_read();
         Ok(())
     }
 }

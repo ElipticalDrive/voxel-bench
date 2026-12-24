@@ -89,8 +89,8 @@ impl Program {
     /// runs on: those words themselves, or a copy where they are written in place before a
     /// caller runs ([`Program::shadow_copy`]).
     pub(super) fn carry_open(&mut self) {
-        let first = self.runs_begun == 0;
-        self.runs_begun += 1;
+        let first = self.counted.runs_begun == 0;
+        self.counted.runs_begun += 1;
         let held_empty = std::mem::take(&mut self.empty_now);
         // Latest made first, as below: each takes its original's knobs and words with its state.
         let mut late: Vec<(usize, usize)> = self.plan.shadow.iter().map(|(&s, &o)| (s, o)).filter(|(s, o)| s != o).collect();
@@ -153,7 +153,7 @@ impl Program {
             };
             let copy = self.states[s].copies.entry(e).or_default();
             copy.buffers = words;
-            copy.version = Some(self.runs_begun);
+            copy.version = Some(self.counted.runs_begun);
         }
     }
 
@@ -206,7 +206,7 @@ impl Program {
                 let buffers = self.upload_all(e, &words);
                 let copy = self.states[s].copies.entry(e).or_default();
                 copy.buffers = buffers;
-                copy.version = Some(self.runs_begun);
+                copy.version = Some(self.counted.runs_begun);
             }
             if states.is_some() {
                 self.given.insert(s, words);

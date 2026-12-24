@@ -234,7 +234,7 @@ impl Program {
                 let why = format!("panicked: {}", panic_text(&*panic));
                 (Err(vec![invalid("the fused build", why)]), vec![])
             });
-            self.build_costs.extend(costs);
+            self.counted.build_costs.extend(costs);
             if p.knob_changes != self.knob_changes {
                 self.build_later(p.form, p.keys);
                 begun_again = true;
@@ -297,7 +297,7 @@ impl Program {
     /// changes; failed ones too), in order, with what each cost. A background build shows
     /// once it is taken in, between runs or by [`Program::finish_builds`].
     pub fn builds(&self) -> &[BuildCost] {
-        &self.build_costs
+        &self.counted.build_costs
     }
 }
 

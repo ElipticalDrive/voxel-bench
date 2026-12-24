@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use crate::{asynchronous, backend::Plan, graph::{EdgeSpec, Graph}, model::{Access, Read}};
-use super::{Program, engines::Engine, failure::{Invalid, invalid}, fuse::Refusals};
+use super::{Program, Source, engines::Engine, failure::{Invalid, invalid}, fuse::Refusals};
 
 /// How an edge of the graph came out of compilation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -284,7 +284,7 @@ impl Program {
     /// Per edge shown ([`Program::edges`]), the edge of the graph compiled it is made from,
     /// `A.x -> B.y`.
     pub fn made_from(&self) -> Vec<String> {
-        let Some((graph, _)) = &self.source else { return vec![] };
+        let Source::Graph(graph) = &self.source else { return vec![] };
         let of = |i: &usize| format!("{} -> {}", graph.edges[*i].from, graph.edges[*i].to);
         self.edge_of.iter().map(of).collect()
     }

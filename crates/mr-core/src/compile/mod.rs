@@ -115,7 +115,7 @@ mod values;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{HashMap, HashSet};
+use std::{collections::{HashMap, HashSet}, sync::Arc};
 
 use crate::{
     DynNode, Library, Value,
@@ -212,6 +212,45 @@ struct NodeState {
     changes: u64,
 }
 
+/// What a program's caller set and asked for since compilation: a program taking over from it
+/// takes it whole ([`Program::take_over`]).
+#[derive(Default)]
+struct CallerSet {
+    /// The knobs set ([`Program::knobs_set`]).
+    knobs: Vec<Knob>,
+    /// The inputs set ([`Program::inputs_set`]).
+    inputs: Vec<InputSet>,
+    /// The input nodes read by a node a knob remade, not yet asked ([`Program::restarted`]).
+    restarted: Vec<String>,
+    /// The outputs a run gives, by name: all when none are named ([`Program::want_outputs`]).
+    wanted: Option<HashSet<String>>,
+    /// The outputs a run hands out where they live, by name ([`Program::take_where_it_lives`]).
+    lives: HashSet<String>,
+}
+
+/// What a program counted: a program taking over from it goes on counting there
+/// ([`Program::take_over`]).
+#[derive(Default)]
+struct Counted {
+    /// What its gates' relays did ([`Program::traffic`]).
+    traffic: Arc<crate::gate::Traffic>,
+    /// Calls through open values' dynamic forms its nodes' values make ([`Program::open_calls`]).
+    open_calls: Arc<crate::OpenCalls>,
+    /// Every build made for the program, in order, and what it cost.
+    build_costs: Vec<BuildCost>,
+    /// How many runs began.
+    runs_begun: u64,
+}
+
+/// What a program was compiled from.
+enum Source {
+    /// The graph as given: the program holding the run, compiled anew from it
+    /// ([`Program::observe`]).
+    Graph(Box<Graph>),
+    /// A part of one: a producer's program, compiled anew by the program holding the run.
+    Part,
+}
+
 impl Program {
     /// The plan its code is built from: its nodes (the checked node of a check's graph is
     /// `c`), their functions and the slots between them.
@@ -257,8 +296,6 @@ pub struct Program {
     /// and is written before a caller runs. Elsewhere the original's words of the run's
     /// start are the shadow's.
     shadow_copy: HashSet<(usize, usize)>,
-    /// How many runs began.
-    runs_begun: u64,
     /// The slots of [`Plan::empty`] holding their type's empty value this run.
     empty_now: HashSet<usize>,
     /// Open functions arriving from another program: where their words arrive, the slot they
@@ -299,10 +336,6 @@ pub struct Program {
     /// How many words this run copied into the values it read back for its outputs and
     /// producers.
     words_copied: usize,
-    /// The outputs a run gives, by name: all when none are named ([`Program::want_outputs`]).
-    wanted: Option<HashSet<String>>,
-    /// The outputs a run hands out where they live, by name ([`Program::take_where_it_lives`]).
-    lives: HashSet<String>,
     /// The slots of outputs not given that no given output reads: a batch writing one does not
     /// read it back at its end; asked for later, it is read then.
     unwanted: HashSet<usize>,
@@ -316,9 +349,8 @@ pub struct Program {
     /// Observed edges carrying open functions: name, and the slot whose callable value is
     /// handed out, or why none can be.
     handles: Vec<(String, Result<usize, String>)>,
-    /// The graph as given and the options it was compiled with, for compiling it anew
-    /// ([`Program::observe`]); `None` for a producer's program.
-    source: Option<(Graph, Options)>,
+    /// What it was compiled from.
+    source: Source,
     built: HashMap<(usize, usize, usize), (Built, Vec<Bind>)>,
     states: Vec<NodeState>,
     /// Per slot written by emission in an API that cannot allocate while it runs, and round of
@@ -359,8 +391,6 @@ pub struct Program {
     fused_build: Option<FusedBuild>,
     /// Why the fused form could not be built (the dynamic form runs on).
     build_failures: Vec<Invalid>,
-    /// Every build made for the program, in order, and what it cost.
-    build_costs: Vec<BuildCost>,
     /// Counts knob changes, so a build begun before one is not swapped in.
     knob_changes: u64,
     /// Built code being compared with the dynamic form it replaces.
@@ -387,17 +417,10 @@ pub struct Program {
     /// What the caller's part gives the producers reading it, and the slots of the outputs it
     /// gives.
     gives: Option<(asynchronous::Gives, Vec<(String, usize)>)>,
-    /// The knobs set since compilation ([`Program::knobs_set`]).
-    knobs_set: Vec<Knob>,
-    /// The input nodes read by a node a knob remade, not yet asked ([`Program::restarted`]).
-    restarted: Vec<String>,
-    /// The inputs set since compilation ([`Program::inputs_set`]).
-    inputs_set: Vec<InputSet>,
-    /// What its gates' relays did ([`Program::traffic`]): a program compiled from it goes on
-    /// counting there.
-    traffic: std::sync::Arc<crate::gate::Traffic>,
-    /// Calls through open values' dynamic forms its nodes' values make ([`Program::open_calls`]).
-    open_calls: std::sync::Arc<crate::OpenCalls>,
+    /// What the caller set and asked for.
+    caller: CallerSet,
+    /// What is counted across the programs compiled from it.
+    counted: Counted,
     /// The library it was compiled with, for naming types.
     lib: Library,
     /// What need not run again ([`unchanged`]).
@@ -405,9 +428,6 @@ pub struct Program {
     /// The switchable set its graph states, and what is compiled for it ([`switch`]); none
     /// where it states none.
     switch: Option<Box<switch::Switches>>,
-    /// Compiled beside a running program: what it still does once it is to run, taking over from
-    /// that one ([`program::Unstarted`]).
-    unstarted: Option<Box<program::Unstarted>>,
     /// The outputs it computes, by name: all where none are named ([`asked`]).
     computes: asked::Asked,
     /// The programs compiled for other outputs asked for ([`asked`]).

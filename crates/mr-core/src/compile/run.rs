@@ -155,7 +155,7 @@ impl Program {
     /// slot's scratch memory and copied once into the shared words: into the memory of the words
     /// read last if nothing outside holds them and they are as long, else into new memory.
     fn output_words(&mut self, slot: usize) -> Arc<[u32]> {
-        let (writes, run) = (self.unwritten(slot), self.runs_begun);
+        let (writes, run) = (self.unwritten(slot), self.counted.runs_begun);
         let last = self.read.remove(&slot);
         if let Some((w, f, words)) = &last && (*f == run || Some(*w) == writes) {
             let words = words.clone();
@@ -305,13 +305,13 @@ impl Program {
     /// What the relays of its gates did so far, its producers' and those of the programs it
     /// was compiled from included: shared, so read while it runs.
     pub fn traffic(&self) -> std::sync::Arc<crate::gate::Traffic> {
-        self.traffic.clone()
+        self.counted.traffic.clone()
     }
 
     /// The count of calls through open values' dynamic forms that its nodes' values make: shared,
     /// kept by a program compiled from it.
     pub fn open_calls(&self) -> std::sync::Arc<crate::OpenCalls> {
-        self.open_calls.clone()
+        self.counted.open_calls.clone()
     }
 
     /// Its producers as they are now, to count the changes asked of them while they ran:
@@ -734,7 +734,7 @@ impl Program {
         for (k, (mate, member)) in mates.iter_mut().zip(members).enumerate() {
             let given = if own.is_empty() { &fitted } else { &cut[k] };
             let rows = shares[k].map(|r| r.min(extent[1]));
-            let mut io = io_of(&self.plan, &self.slots, (n, f), (extent, rows), given, (&self.open_calls, &self.feeds));
+            let mut io = io_of(&self.plan, &self.slots, (n, f), (extent, rows), given, (&self.counted.open_calls, &self.feeds));
             for (i, slot) in node.bound.iter().enumerate() {
                 let piece = slot.and_then(|s| self.pieces.get(&s)).filter(|p| p.len() == members.len());
                 if let Some(piece) = piece.map(|p| &p[k]) {

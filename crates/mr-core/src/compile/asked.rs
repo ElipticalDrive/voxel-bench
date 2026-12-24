@@ -9,7 +9,7 @@
 //! reads, asked for again, the value of the run before, the empty value where its source did not
 //! run then, as every late edge does. Asked for an output it does not compute, it is compiled
 //! anew for the outputs asked for. The program compiled takes over what runs as a switch does
-//! ([`Program::takes_over`]).
+//! ([`Beside::takes_over`]).
 //!
 //! Work is linear in what is asked: one compile per set of outputs asked for, made when asked,
 //! none for a set never asked. Compiled in the background ([`Options::builds`]), the present
@@ -28,8 +28,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::renderer::Knob;
-use super::{Builds, Invalid, Program};
+use super::{Builds, Invalid, Program, Source, program::{Beside, Running}};
 
 /// The outputs a program computes, by name, in order: all where none are named.
 pub(crate) type Asked = Option<Vec<String>>;
@@ -64,14 +63,14 @@ impl Asking {
 
 /// What comes back from the background: the set, the generation it was asked in, how long it
 /// took and the program or why there is none.
-type Arrived = (Asked, u64, Duration, Result<Program, Vec<Invalid>>);
+type Arrived = (Asked, u64, Duration, Result<Beside, Vec<Invalid>>);
 
 /// The programs compiled for outputs asked for, and what is being compiled.
 pub(crate) struct Asks {
     /// The runs since the outputs asked for last changed.
     steady: u32,
     /// Compiled and not switched to, the oldest first.
-    prepared: Vec<(Asked, Program)>,
+    prepared: Vec<(Asked, Beside)>,
     preparing: Vec<(Asked, u64)>,
     switches: usize,
     compiles: Vec<Duration>,
@@ -161,7 +160,7 @@ impl Program {
 
     /// The outputs asked for ([`Program::want_outputs`]), in order: all where none are named.
     fn asked(&self) -> Asked {
-        let mut names: Vec<String> = self.wanted.as_ref()?.iter().cloned().collect();
+        let mut names: Vec<String> = self.caller.wanted.as_ref()?.iter().cloned().collect();
         names.sort();
         Some(names)
     }
@@ -171,7 +170,7 @@ impl Program {
     /// unless this one computes them and they have not been asked for long enough yet.
     /// Nothing for a producer's program.
     pub(super) fn follow_asked(&mut self, changed: bool) {
-        if self.source.is_none() {
+        if matches!(self.source, Source::Part) {
             return;
         }
         let cap = self.options.kept_paths as usize;
@@ -205,19 +204,15 @@ impl Program {
         if self.asking.preparing.iter().any(|p| (&p.0, p.1) == (&asked, generation)) {
             return;
         }
-        let (graph, options) = self.source.clone().expect("the program holding the run");
-        // The knobs switching a member of the switchable set are the graph's own.
-        let switch = self.switch.as_ref();
-        let member = |k: &&Knob| switch.is_some_and(|s| s.member(&k.0, &k.1).is_some());
-        let knobs: Vec<Knob> = self.knobs_set.iter().filter(|k| !member(k)).cloned().collect();
-        let (lib, engines, lines) = (self.lib.clone(), self.engines.clone(), self.lines());
+        let Source::Graph(graph) = &self.source else { return };
+        let (graph, lib, options) = (graph.clone(), self.lib.clone(), self.options);
+        let running = Running { computes: asked.clone(), ..self.running() };
         let send = self.asking.send.clone();
         self.asking.preparing.push((asked.clone(), generation));
         let thread = std::thread::Builder::new().name("outputs asked for compiled".into());
         let spawned = thread.spawn(move || {
             let begun = Instant::now();
-            let beside = (engines, lines, asked.clone());
-            let made = Program::compiled_beside(&graph, &lib, options, beside, &knobs);
+            let made = Program::compiled_beside(&graph, &lib, options, running);
             let _ = send.send((asked, generation, begun.elapsed(), made));
         });
         if let Err(e) = spawned {
@@ -227,8 +222,8 @@ impl Program {
     }
 
     /// Becomes `new`, compiled for the outputs asked for, which takes over what runs.
-    fn become_asked(&mut self, mut new: Program) -> Result<(), String> {
-        new.takes_over(self).map_err(|e| format!("taking over for the outputs asked for: {e}"))?;
+    fn become_asked(&mut self, new: Beside) -> Result<(), String> {
+        let mut new = new.takes_over(self).map_err(|e| format!("taking over for the outputs asked for: {}", super::said(&e)))?;
         new.switch = self.switch.take();
         std::mem::swap(&mut new.asking, &mut self.asking);
         new.asking.switches += 1;

@@ -2,14 +2,14 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::{asynchronous::{Arrival, stored_beside}, backend::Plan, gate::{self, Gate}, model::{Access, Read}};
+use crate::{asynchronous::stored_beside, backend::Plan, gate, model::{Access, Read}};
 use super::{
     Call,
     arrived::{Again, empties_again, remake},
     bind::output_of,
     failure::{Invalid, invalid},
     late::{LATE, Late, called_inputs},
-    nodes::{Making, open_functions},
+    nodes::{Given, Making, SystemNode, open_functions},
 };
 
 /// Open functions carried across a gate, as the program holds them.
@@ -69,7 +69,7 @@ enum Walk {
     Late(usize),
 }
 
-/// Per gate carrying open functions ([`Gate::open`]): the nodes those functions are made over
+/// Per gate carrying open functions ([`gate::Gate::open`]): the nodes those functions are made over
 /// (their node, then every node they call, at any depth: through a late edge the nodes made as
 /// its source ended the run before ([`Late::make_one`], made here when a gate needs them),
 /// through an asynchronous one those made as they arrived (`arrived_shadows`)), made again past
@@ -83,12 +83,11 @@ enum Walk {
 /// component's own. With them, what is refused.
 pub(super) fn crossed_shadows(
     m: &mut Making,
-    gates: &[Gate],
-    arrivals: &[Arrival],
+    given: Given,
     late: &mut Late,
     arrived_own: &HashMap<Call, usize>,
 ) -> (OverGates, Vec<Invalid>) {
-    let is = |id: &String| gates.iter().any(|g| g.open && g.node == *id) && !arrivals.iter().any(|a| a.node == *id);
+    let is = |id: &str| matches!(SystemNode::of(given, id), Some(SystemNode::Gate(g)) if given.gates[g].open);
     let pending = (0..m.nodes.len()).filter(|&n| is(&m.nodes[n].id)).collect();
     let mut walker = Walker { m, late, arrived_own, pending, done: OverGates::default() };
     let mut errors = vec![];
