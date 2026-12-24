@@ -5,6 +5,9 @@
 //! of one group of cores ([`crate::scheduler`]), the pool's: a program's units stating no cores
 //! run on the machine's.
 //!
+//! Turns are shared among processes, not threads: of each process one thread at a time looks for
+//! a token come free, its others wait behind it.
+//!
 //! A thread waiting for a token holds no core of the group, and one waiting for a core may hold a
 //! token: always in this order, so neither waits for the other.
 //!
@@ -12,16 +15,28 @@
 //! directory, else the temporary one), one file per core. Where the directory cannot be made
 //! nothing is shared: every token is given at once.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use crate::scheduler::{Group, waiting};
 
 /// How long a thread waits for a core token before it says what it waits for, once.
-const WAITED: std::time::Duration = std::time::Duration::from_secs(30);
+const WAITED: Duration = Duration::from_secs(30);
+
+/// How long the waiting thread of a process sleeps between looking for a free token.
+const PAUSE: Duration = Duration::from_millis(1);
+
+/// How long after a thread got its token by waiting it takes one again at once, others of its
+/// process waiting or not; after that it waits behind them.
+const SLICE: Duration = Duration::from_millis(25);
+
+/// The waiting thread looks whether another process waits at its first look for a token and then
+/// at every so many.
+const OTHERS: u32 = 4;
 
 /// A pool of tokens: the files of a directory, one per token; and the group of as many cores
 /// whose threads do the work.
@@ -30,6 +45,12 @@ pub struct Pool {
     dir: Option<PathBuf>,
     size: usize,
     next: AtomicUsize,
+    /// Held by the one thread of those waiting that looks for a free token.
+    queue: Mutex<()>,
+    /// The threads waiting.
+    waiters: AtomicUsize,
+    /// Whether the thread looking last saw no other process waiting.
+    alone: AtomicBool,
     group: Arc<Group>,
 }
 
@@ -44,6 +65,8 @@ pub struct Token {
 thread_local! {
     /// The token the thread holds while it does a piece of work for [`Pool::run`].
     static HELD: RefCell<Option<Token>> = const { RefCell::new(None) };
+    /// When the thread last got a token by waiting.
+    static TURN: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
 impl Pool {
@@ -74,7 +97,9 @@ impl Pool {
 
     /// A pool of `size` tokens in `dir`, its threads called `name`.
     fn of(dir: Option<PathBuf>, size: usize, name: &str) -> Pool {
-        Pool { dir, size, next: AtomicUsize::new(0), group: Group::new(name, size) }
+        let (next, waiters) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let (queue, alone) = (Mutex::new(()), AtomicBool::new(false));
+        Pool { dir, size, next, queue, waiters, alone, group: Group::new(name, size) }
     }
 
     /// The group of its cores.
@@ -87,10 +112,15 @@ impl Pool {
         self.size
     }
 
-    /// A token: the first free one, else, waiting, the first to come free. The threads waiting,
-    /// of every process, queue on one more file (`wait.lock`), blocked in the system; the first
-    /// of them looks for a free token every millisecond, so a token given back anywhere is taken
-    /// at once and no other thread spins. A thread waiting gives up the core it holds.
+    /// A token: the first free one, else, waiting, one come free. The threads waiting queue on a
+    /// lock of the pool's own, and the first of them looks for a free token every millisecond. So
+    /// each process asks as one, however many of its threads wait. A thread giving back a token
+    /// would take it again before any waiting thread looks, leaving the other processes none, and
+    /// a token left free until one looks is idle meanwhile. So while threads of the pool wait, a
+    /// thread takes one at once only where no other process waits, or for 25 ms after it got one
+    /// by waiting; then it queues behind them. A process waiting holds a shared lock on the file
+    /// `waiting` of the directory, by which the others know of it. A thread waiting gives up the
+    /// core it holds.
     pub fn take(self: &Arc<Self>) -> Token {
         let token = |file| Token { _file: file, pool: self.clone() };
         let Some(dir) = &self.dir else { return token(None) };
@@ -105,10 +135,24 @@ impl Pool {
         let free =
             |slots: &[File]| (0..n).map(|k| (first + k) % n).find(|&k| slots[k].try_lock().is_ok());
         let wait = || {
-            let began = std::time::Instant::now();
+            let began = Instant::now();
             let mut said = false;
-            let _queue = open("wait.lock").ok().filter(|q| q.lock().is_ok());
+            self.waiters.fetch_add(1, Ordering::SeqCst);
+            let _waiter = Waiter(&self.waiters);
+            // A panic of a waiter before leaves nothing to repair.
+            let _queue = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
+            let mark = open("waiting");
+            let mut look = 0u32;
             loop {
+                // Every waiting process holds the mark shared: exclusive, it is this one's alone.
+                if let Ok(m) = &mark
+                    && look.is_multiple_of(OTHERS)
+                {
+                    let _ = m.unlock();
+                    self.alone.store(m.try_lock().is_ok(), Ordering::SeqCst);
+                    let _ = m.unlock();
+                    let _ = m.lock_shared();
+                }
                 if let Some(k) = free(&slots) {
                     return k;
                 }
@@ -123,10 +167,18 @@ impl Pool {
                         WAITED.as_secs()
                     );
                 }
-                std::thread::sleep(std::time::Duration::from_millis(1));
+                look = look.wrapping_add(1);
+                std::thread::sleep(PAUSE);
             }
         };
-        let found = free(&slots).unwrap_or_else(|| waiting(wait));
+        let may = self.waiters.load(Ordering::SeqCst) == 0
+            || self.alone.load(Ordering::SeqCst)
+            || TURN.get().is_some_and(|t| t.elapsed() < SLICE);
+        let found = may.then(|| free(&slots)).flatten().unwrap_or_else(|| {
+            let k = waiting(wait);
+            TURN.set(Some(Instant::now()));
+            k
+        });
         token(Some(slots.swap_remove(found)))
     }
 
@@ -150,6 +202,15 @@ impl Pool {
             HELD.set(Some(pool.take()));
         }
         r
+    }
+}
+
+/// Counts its thread out of the waiting ones when dropped (also on a panic).
+struct Waiter<'a>(&'a AtomicUsize);
+
+impl Drop for Waiter<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 

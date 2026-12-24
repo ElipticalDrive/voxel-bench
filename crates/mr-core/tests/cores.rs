@@ -155,3 +155,63 @@ fn a_crash_in_an_item_is_raised_in_the_caller_after_the_others_end() {
     assert_eq!(ended.into_inner(), items.len() - 1);
     assert_eq!(each_at_once_in(&pool, &items, |&i| i), items);
 }
+
+/// A process gets its turn however many threads of another wait: two pools in one directory, as
+/// two processes have; 40 threads of the first always wanting a token for a piece of a few ms,
+/// a chain of pieces on the second. Counted in turns, not time: the first's pieces ended while a
+/// piece of the chain waits. One queue over both would make that about 40.
+#[test]
+fn a_chain_of_pieces_waits_a_few_turns_however_many_threads_of_another_pool_wait() {
+    const TOKENS: usize = 2;
+    const CROWD: usize = 40;
+    const CHAIN: usize = 50;
+    let dir = std::env::temp_dir().join(format!("mr-cores-test-turns-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (crowd, chain) = (Arc::new(Pool::at(&dir, TOKENS)), Arc::new(Pool::at(&dir, TOKENS)));
+    let piece = || std::thread::sleep(Duration::from_millis(3));
+    let ended = AtomicUsize::new(0);
+    let done = std::sync::atomic::AtomicBool::new(false);
+    let waited = std::thread::scope(|s| {
+        for _ in 0..CROWD {
+            s.spawn(|| {
+                while !done.load(Ordering::SeqCst) {
+                    crowd.run(|| {
+                        piece();
+                        ended.fetch_add(1, Ordering::SeqCst);
+                    });
+                }
+            });
+        }
+        while ended.load(Ordering::SeqCst) < CROWD {
+            piece();
+        }
+        let mut waited = 0;
+        // A crowd that never lets the chain in is stopped, the count saying so.
+        for _ in 0..CHAIN {
+            let asked = ended.load(Ordering::SeqCst);
+            let (tx, rx) = std::sync::mpsc::channel();
+            let (chain, ended) = (&chain, &ended);
+            s.spawn(move || {
+                chain.run(|| {
+                    let _ = tx.send(ended.load(Ordering::SeqCst));
+                    piece();
+                })
+            });
+            let got = loop {
+                if let Ok(got) = rx.recv_timeout(Duration::from_millis(10)) {
+                    break got;
+                }
+                if ended.load(Ordering::SeqCst) - asked > 2000 {
+                    done.store(true, Ordering::SeqCst);
+                }
+            };
+            waited += got - asked;
+            if done.load(Ordering::SeqCst) || waited > 20 * CHAIN {
+                break;
+            }
+        }
+        done.store(true, Ordering::SeqCst);
+        waited
+    });
+    assert!(waited <= 20 * CHAIN, "the chain's {CHAIN} pieces waited {waited} turns of the crowd");
+}

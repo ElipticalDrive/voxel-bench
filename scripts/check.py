@@ -304,8 +304,8 @@ def builder(args):
 
 # A test binary (with its children) using next to no CPU time (under 0.5 s: threads that only
 # poll) for HANG seconds, while none of
-# its processes waits for a core token of another checkout (it holds the queue file `wait.lock`
-# of the core tokens then, the one wait that may last long), is hung: its running tests named,
+# its processes waits for a core token of another checkout (it holds the file `waiting` of the
+# core tokens open then, the one wait that may last long), is hung: its running tests named,
 # its threads' stacks shown as far as our own crates, and it is stopped (cargo counts it failed).
 # 180 s: a test using the GPU waits seconds on it, and its driver threads spin meanwhile.
 HANG = float(os.environ.get("MR_CHECK_HANG", "180"))
@@ -330,7 +330,7 @@ def hang_watch(pid, limit, stop, log=None, poll=5.0):
         return out
     def locked(k):
         try:
-            return any(os.readlink(f"/proc/{k}/fd/{d}").endswith("mr-cores/wait.lock")
+            return any(os.readlink(f"/proc/{k}/fd/{d}").endswith("mr-cores/waiting")
                        for d in os.listdir(f"/proc/{k}/fd"))
         except OSError:
             return False
@@ -359,14 +359,14 @@ def hang_watch(pid, limit, stop, log=None, poll=5.0):
 
 
 def hang_self_check():
-    """A planted process blocked on a pipe is stopped; one spinning, one holding the queue file
-    of the core tokens are not."""
+    """A planted process blocked on a pipe is stopped; one spinning, one marking that it waits for
+    a core token are not."""
     import tempfile
     here = pathlib.Path(tempfile.mkdtemp()) / "mr-cores"
     here.mkdir()
     code = {"pipe": "import os; os.read(os.pipe()[0], 1)",
             "spin": "while True: pass",
-            "token": f"import fcntl, time; f = open({str(here / 'wait.lock')!r}, 'w'); fcntl.flock(f, 2); time.sleep(60)"}
+            "token": f"import time; f = open({str(here / 'waiting')!r}, 'w'); time.sleep(60)"}
     got = {}
     for k, c in code.items():
         p = subprocess.Popen(["sh", "-c", f"{sys.executable} -c \"$0\"; true", c],
