@@ -3,9 +3,11 @@
 //! root is a cube of 2^L cells a side from its lowest cell (its origin) holding the bounds. A
 //! node is eight words, its children in order of digit (z, y, x bits): of a node of level >= 2,
 //! an entry `((node + 1) << S::BITS) | m` (0: an empty cube), m the turn ([`Sharing::turned`])
-//! taking the child's stored contents to the actual ones; of level 1, the cell's material. Of
-//! the turns of a content the least is stored, once however many cubes of its level have it in
-//! some turn; the root is stored as it is.
+//! taking the child's stored contents to the actual ones; of level 1, what is shared of the
+//! cell's material ([`Sharing::leaf`]: all of it, or less for a storage keeping the rest beside
+//! the graph, by the cells' ranks: [`Dag::rank`]). Of the turns of a content the least is
+//! stored, once however many cubes of its level have it in some turn; the root is stored as it
+//! is.
 //!
 //! A change copies the path from the root to its cell, each node of it looked up in a kept
 //! table of the nodes by level and contents and stored only where no equal node is; each node
@@ -31,6 +33,13 @@ pub trait Sharing: Clone + Default + Send + Sync + 'static {
     /// The contents `words` of a node of `level` turned by `m` (turning twice by `m` gives
     /// them back; turn 0 leaves them).
     fn turned(words: &[u32; 8], m: u32, level: u32) -> [u32; 8];
+    /// Whether each node counts the solid cells below it, for [`Dag::rank`] (`BITS` 0 only: a
+    /// turned node's cells are in another order).
+    const COUNTED: bool = false;
+    /// What a node of level 1 holds of a cell of `material` (0 for 0 alone).
+    fn leaf(material: u16) -> u32 {
+        material as u32
+    }
 }
 
 /// A cell's offset and material.
@@ -58,6 +67,8 @@ pub struct Dag<S> {
     level: Vec<u32>,
     /// Per node, the entries naming it (the root's own counted once).
     refs: Vec<u32>,
+    /// Per node, the solid cells below it (none kept unless [`Sharing::COUNTED`]).
+    solid: Vec<u32>,
     /// The nodes stored, by level and contents.
     table: Table,
     /// Per axis, how many cells lie at each coordinate: the bounds are its first and last.
@@ -105,7 +116,7 @@ fn build<S: Sharing>(
     let mut words = [0u32; 8];
     for (d, group) in by_digit.iter().enumerate() {
         words[d] = if level == 1 {
-            group.first().map_or(0, |c| c.1 as u32)
+            group.first().map_or(0, |c| S::leaf(c.1))
         } else {
             build::<S>(group, level - 1, nodes, seen, false)
         };
@@ -132,6 +143,47 @@ impl<S: Sharing> Dag<S> {
         (e >> S::BITS) as usize - 1
     }
 
+    /// Times all were made afresh.
+    pub fn made(&self) -> u64 {
+        self.made
+    }
+
+    /// Whether the nodes wait to be made afresh when the batch settles: until then only `cells`
+    /// holds its changes.
+    pub fn pending(&self) -> bool {
+        self.afresh
+    }
+
+    /// The solid cells before `cell` in the graph's order (depth first, by digit), where it is
+    /// solid; for a counted sharing, the nodes not [`Dag::pending`]. A root grown keeps the
+    /// order: the cells it held stay within one child.
+    pub fn rank(&self, cell: [i32; 3]) -> Option<usize> {
+        debug_assert!(S::COUNTED && !self.afresh);
+        let r = [0, 1, 2].map(|a| cell[a] as i64 - self.org[a] as i64);
+        if r.iter().any(|&v| v < 0 || v >= 1 << self.levels) {
+            return None;
+        }
+        let r = r.map(|v| v as i32);
+        let (mut node, mut before) = (self.root as usize, 0);
+        for level in (1..=self.levels).rev() {
+            let (words, d) = (self.stored(node), digit(r, level));
+            before += self.solid_in(&words[..d], level) as usize;
+            match words[d] {
+                0 => return None,
+                _ if level == 1 => return Some(before),
+                e => node = Self::node(e),
+            }
+        }
+        None
+    }
+
+    /// The solid cells below `words`, of a node of `level`, its children counted.
+    fn solid_in(&self, words: &[u32], level: u32) -> u32 {
+        const { assert!(!S::COUNTED || S::BITS == 0) };
+        let set = words.iter().filter(|&&w| w != 0);
+        set.map(|&w| if level == 1 { 1 } else { self.solid[Self::node(w)] }).sum()
+    }
+
     /// The nodes made afresh from the cells, the origin and root given (`levels` >= 1, the
     /// cells within).
     fn made_at(&mut self, org: [i32; 3], levels: u32) {
@@ -151,6 +203,14 @@ impl<S: Sharing> Dag<S> {
         refs[root] += 1;
         (self.org, self.levels, self.nodes, self.root) = (org, levels, nodes, root as u32);
         (self.level, self.refs, self.table, self.free) = (level, refs, table, vec![]);
+        self.solid.clear();
+        if S::COUNTED {
+            // Each node lies after its children.
+            for i in 0..n {
+                let solid = self.solid_in(&self.stored(i), self.level[i]);
+                self.solid.push(solid);
+            }
+        }
     }
 
     /// The nodes made afresh from the cells: the origin the bounds' lowest cell, the root the
@@ -162,6 +222,7 @@ impl<S: Sharing> Dag<S> {
         if self.cells.is_empty() {
             (self.org, self.levels, self.nodes, self.root) = ([0; 3], 0, vec![], 0);
             (self.level, self.refs, self.table, self.free) = (vec![], vec![], Table::new(), vec![]);
+            self.solid.clear();
             return;
         }
         let mut levels = 1;
@@ -193,6 +254,10 @@ impl<S: Sharing> Dag<S> {
             self.level.len() - 1
         });
         self.nodes[8 * n..8 * n + 8].copy_from_slice(&words);
+        if S::COUNTED {
+            self.solid.resize(self.level.len(), 0);
+            self.solid[n] = self.solid_in(&words, level);
+        }
         (self.level[n], self.refs[n]) = (level, 1);
         self.touched += 8;
         self.table.insert((level, words), n as u32 + 1);
@@ -240,7 +305,7 @@ impl<S: Sharing> Dag<S> {
         let mut words = self.contents(e, level);
         let d = digit(c, level);
         if level == 1 {
-            words[d] = m as u32;
+            words[d] = S::leaf(m);
             return self.intern(level, words, top);
         }
         let child = self.put(words[d], level - 1, c, m, false);
@@ -360,7 +425,8 @@ impl<S: Sharing> Layout for Dag<S> {
         if (old == 0) != (material == 0) {
             self.counts.count(cell, old == 0);
         }
-        self.afresh = self.afresh || self.levels == 0 || !self.set(cell, material);
+        let kept = S::leaf(old) == S::leaf(material);
+        self.afresh = self.afresh || self.levels == 0 || !(kept || self.set(cell, material));
     }
     fn settle(&mut self, _: &Self::By) {
         let unused = 2 * self.free.len() > self.level.len();
@@ -465,9 +531,10 @@ pub(crate) use dag_wgsl;
 /// (the root growing, now and then by far cells), the nodes kept by the changes answer every
 /// lookup, the bounds and `empty` as nodes made afresh; they are exactly as many as those made
 /// afresh at the same origin and root level (sharing kept: equal subtrees stored once, none
-/// unnamed kept in use); a change writes at most eight words per level of the root after it
-/// and two nodes per level it grew; and all is made afresh in few batches. Gives the most
-/// times made afresh in a round (of 40 batches) and the most words a change wrote.
+/// unnamed kept in use), and rank the cells as they do where counted; a change writes at most
+/// eight words per level of the root after it and two nodes per level it grew; and all is made
+/// afresh in few batches. Gives the most times made afresh in a round (of 40 batches) and the
+/// most words a change wrote.
 #[cfg(test)]
 pub(crate) fn kept_as_made_afresh<S: Sharing>(seed: u64) -> (u64, u64) {
     let (mut s, mut most, mut wrote) = (seed, 0, 0);
@@ -504,6 +571,11 @@ pub(crate) fn kept_as_made_afresh<S: Sharing>(seed: u64) -> (u64, u64) {
                 let live = kept.level.len() - kept.free.len();
                 assert_eq!(live, same.level.len(), "round {round} batch {batch}");
                 assert_eq!(kept.table.len(), live, "round {round}");
+                if S::COUNTED {
+                    for &c in kept.cells.keys() {
+                        assert_eq!(kept.rank(c), same.rank(c), "round {round} batch {batch}");
+                    }
+                }
             }
             let (lo, hi) = fresh.bounds();
             for z in lo[2] - 1..=hi[2] {
