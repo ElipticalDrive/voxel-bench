@@ -130,10 +130,10 @@ pub struct Score {
     /// exercised by values made inside it: every way making them has a node without code at its
     /// placement, so no score inside it is made there; said, neither scored nor failed.
     pub unfed: Vec<(&'static str, &'static str)>,
-    /// The variant of its code it ran in, in words: what the way it was fed and read lacks of
-    /// the choices its code tests that another variant checked with it has (a function an
-    /// input's provider does not offer, a part an input does not hold or an output does not
-    /// give); none where it lacks none.
+    /// The variant of its code it ran in, in words: of the choices its code tests, what the way
+    /// it was fed and read lacks of what its ports' types declare (a function an input's
+    /// provider does not offer, a part an input does not hold or an output does not give), and
+    /// of the rest what another variant checked with it has; none where it lacks none.
     pub variant: Vec<String>,
     /// Whether it was made at an end of a knob's declared range ([`crate::KnobDecl::range`],
     /// named among its modes) or leaving out a feature (mode `without`): an output giving its
@@ -2579,18 +2579,29 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
     Ok(kept)
 }
 
-/// The variant of `c`'s code `choices` say, in words, for its scores' keys: what it lacks that
-/// another of the variants run (`all`) has, each choice its code tests answered no here and yes
-/// there (a function an input's provider does not offer, a part an input does not hold or an
-/// output does not give). The variant given the most has none, so where only one variant runs
-/// its key is the one a component testing no choice has, and a choice answered alike in every
-/// variant run (such as of a part a test's own library adds, never read) changes no key.
+/// The variant of `c`'s code `choices` say, in words, for its scores' keys. Of what its ports'
+/// types declare (an optional function of an input's type, a part of an input's or an output's
+/// type), each choice its code tests answered no here: what the type declares and not what
+/// the other ways run give, so a provider added, changed or removed renames no key and adds
+/// none (one offering what none did adds the variant with it). Of the rest (a knob reaching it,
+/// a feature it is made with), each answered no here and yes in another variant run (`all`), so
+/// a choice answered alike in every variant changes no key.
 fn variant(c: &Component, choices: &[(crate::Choice, bool)], all: &[&Choices]) -> Vec<String> {
     use crate::Choice::{InputHolds, Offered, OutputHolds, Recompiled, With};
     let input = |i: usize| c.inputs.get(i).map_or("?", |p| p.name);
+    let states = |p: Option<&crate::Port>, part: &str| {
+        let of = |t: &crate::Parts| t.parts.iter().any(|q| part == q.name || part.strip_prefix(q.name).is_some_and(|r| r.starts_with('.')));
+        p.and_then(|p| p.parts.as_ref()).is_some_and(of)
+    };
+    let declared = |choice: &crate::Choice| match choice {
+        Offered(i, name) => c.inputs.get(*i).is_some_and(|p| p.type_fns.iter().any(|f| f.name == name)),
+        InputHolds(i, part) => states(c.inputs.get(*i), part),
+        OutputHolds(o, part) => states(c.outputs.get(*o), part),
+        Recompiled(_) | With(_) => false,
+    };
     choices
         .iter()
-        .filter(|(choice, yes)| !yes && all.iter().any(|w| w.contains(&(choice.clone(), true))))
+        .filter(|(choice, yes)| !yes && (declared(choice) || all.iter().any(|w| w.contains(&(choice.clone(), true)))))
         .map(|(choice, _)| match choice {
             Offered(i, name) => format!("{} offers no {name}", input(*i)),
             InputHolds(i, part) => format!("{} holds no {part}", input(*i)),
@@ -2942,6 +2953,24 @@ mod tests {
         assert_eq!(ways_named("c: runs on `cpu` and has no `scalar` code"), []);
         assert_eq!(without_ways(hits), without_ways(&hits.replace("i0w3_p", "i0w7_p")));
         assert!(without_ways(carried).contains("`i0w*_i6w*_p`"), "{}", without_ways(carried));
+    }
+
+    /// A key's variant words are what the ports' types declare and the way lacks, whatever the
+    /// other ways run: a function no provider offers is named alone (a provider offering it,
+    /// added later, adds its own variant and renames none); a feature answered alike in every
+    /// variant names nothing.
+    #[test]
+    fn the_words_of_a_variant_are_of_what_its_type_declares() {
+        use crate::Choice::{Offered, With};
+        let fns = crate::TypeFn { name: "planted_fn", ..crate::TypeFn::NONE };
+        let c = Component { inputs: vec![crate::Port::of::<Vec<u32>>("x").type_fn(fns)], ..Component::new("", crate::node_maker(|_| unreachable!())) };
+        let lacking: Choices = vec![(Offered(0, "planted_fn".into()), false), (With("planted_feature".into()), false)];
+        let offering: Choices = vec![(Offered(0, "planted_fn".into()), true), (With("planted_feature".into()), false)];
+        assert_eq!(variant(&c, &lacking, &[&lacking]), ["x offers no planted_fn"], "run alone");
+        assert_eq!(variant(&c, &lacking, &[&lacking, &offering]), ["x offers no planted_fn"], "beside a way offering it");
+        assert!(variant(&c, &offering, &[&lacking, &offering]).is_empty());
+        let with: Choices = vec![(With("planted_feature".into()), true)];
+        assert_eq!(variant(&c, &lacking[1..], &[&lacking[1..].to_vec(), &with]), ["without planted_feature"]);
     }
 
     /// A technique with a port its reference lacks (an optional input existing only with a

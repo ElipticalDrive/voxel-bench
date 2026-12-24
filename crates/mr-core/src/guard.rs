@@ -3,8 +3,7 @@
 //! device it ran on (with the device's own name where results may differ by device in
 //! rounding), the mode of each knob declaring modes, the regions sampled, the corner cases the
 //! reference was set to (the component's policy, [`crate::Cases`]), the variant of its code
-//! that ran (what it lacks that another variant checked with it has:
-//! [`crate::check::Score::variant`]); a knob trading quality is therefore another key, and a
+//! that ran (what it lacks of what its ports' types declare: [`crate::check::Score::variant`]); a knob trading quality is therefore another key, and a
 //! trade never a failure. Nothing of what fed its inputs is in it: a check is its name, its
 //! inputs the sequence the check derives from that name and the type's declared inputs
 //! ([`crate::check`]), so a provider added, changed or removed renames no key and adds none. It
