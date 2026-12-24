@@ -58,7 +58,7 @@ impl DynNode for Node {
             .map(|i| {
                 let x = (i % pw).saturating_sub(r).min(w.max(1) - 1);
                 let y = (i / pw).saturating_sub(r).min(h.max(1) - 1);
-                colours.values.get(y * w + x).copied().unwrap_or_default()
+                field::any(&colours.values, y * w + x)
             })
             .collect();
         let levels: Vec<i64> = padded.iter().map(|&c| i64::from(field::level(c))).collect();

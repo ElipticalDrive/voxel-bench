@@ -31,7 +31,7 @@ impl Node {
     /// The colour of pixel `x`, `y` of `colours` in a frame `w` x `h` from the frame's `lumas`.
     fn pixel(&self, colours: &[Rgb], lumas: &[f64], [w, h]: [i64; 2], x: i64, y: i64) -> [f64; 3] {
         let index = |x: i64, y: i64| (y.clamp(0, h - 1) * w + x.clamp(0, w - 1)) as usize;
-        let colour = |x: i64, y: i64| colours.get(index(x, y)).copied().unwrap_or_default().map(f64::from);
+        let colour = |x: i64, y: i64| field::any(colours, index(x, y)).map(f64::from);
         let l = |x: i64, y: i64| lumas[index(x, y)];
         let c = colour(x, y);
         let cross = [l(x, y), l(x, y - 1), l(x, y + 1), l(x - 1, y), l(x + 1, y)];
@@ -91,7 +91,7 @@ impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let colours: &field::Value<Rgb> = io.input(0);
         let [w, h] = io.extent;
-        let colour = |i: u32| colours.values.get(i as usize).copied().unwrap_or_default().map(f64::from);
+        let colour = |i: u32| field::any(&colours.values, i as usize).map(f64::from);
         let lumas: Vec<f64> = (0..w * h).map(colour).map(|c| 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]).collect();
         let mut values = vec![];
         for y in io.rows[0]..io.rows[1] {

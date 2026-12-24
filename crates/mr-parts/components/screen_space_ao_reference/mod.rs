@@ -39,7 +39,7 @@ impl DynNode for Node {
             for x in 0..w {
                 let i = (y * w + x) as usize;
                 let centre = hits.get(i);
-                let c = colours.values.get(i).copied().unwrap_or_default();
+                let c = field::any(&colours.values, i);
                 let n = if centre.material == 0 {
                     0
                 } else {

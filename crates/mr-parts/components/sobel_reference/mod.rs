@@ -22,7 +22,7 @@ impl DynNode for Node {
         let [w, h] = io.extent.map(i64::from);
         let colour = |x: i64, y: i64| {
             let i = (y.clamp(0, h - 1) * w + x.clamp(0, w - 1)) as usize;
-            colours.values.get(i).copied().unwrap_or_default()
+            field::any(&colours.values, i)
         };
         let lumas: Vec<f32> = (0..w * h).map(|i| field::luma(colour(i % w, i / w))).collect();
         let l = |x: i64, y: i64| lumas[(y.clamp(0, h - 1) * w + x.clamp(0, w - 1)) as usize];

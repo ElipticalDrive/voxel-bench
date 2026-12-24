@@ -18,7 +18,7 @@ struct Node {
 /// Plane `k` of `colours`, a frame `w` x `h`, each row moved by `by` pixels (right where
 /// positive), its edge value repeated into the gap.
 fn plane(colours: &[Rgb], [w, h]: [usize; 2], k: usize, by: isize) -> Vec<f32> {
-    let flat: Vec<f32> = (0..w * h).map(|i| colours.get(i).map_or(0.0, |c| c[k])).collect();
+    let flat: Vec<f32> = (0..w * h).map(|i| field::any(colours, i)[k]).collect();
     let mut out = Vec::with_capacity(w * h);
     // A frame without columns has no rows to move (and chunks of none are refused).
     for row in flat.chunks(w.max(1)) {

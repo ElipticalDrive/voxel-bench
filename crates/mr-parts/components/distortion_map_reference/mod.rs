@@ -50,7 +50,7 @@ impl DynNode for Node {
             let (x, y) = (i64::from(x), i64::from(y));
             let qx = (x + across[y as usize]).clamp(0, w - 1);
             let qy = (y + down[x as usize]).clamp(0, h - 1);
-            colours.values.get((qy * w + qx) as usize).copied().unwrap_or_default()
+            field::any(&colours.values, (qy * w + qx) as usize)
         });
         io.put::<field::Value<Rgb>>(0, Arc::new(out));
     }

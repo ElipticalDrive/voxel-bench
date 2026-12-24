@@ -24,7 +24,7 @@ impl DynNode for Node {
         let colours: &field::Value<Rgb> = io.input(0);
         let [w, h] = io.extent;
         let near = |p: i64, n: u32| p.clamp(0, n as i64 - 1) as u32;
-        let at = |x: u32, y: u32| colours.values.get((y * w + x) as usize).copied().unwrap_or_default();
+        let at = |x: u32, y: u32| field::any(&colours.values, (y * w + x) as usize);
         let bright = |x: u32, y: u32| at(x, y).map(|c| (c as f64 - self.threshold).max(0.0));
         // The first pass, along rows, over every row of the frame.
         let mut rows = vec![[0.0_f64; 3]; (w * h) as usize];

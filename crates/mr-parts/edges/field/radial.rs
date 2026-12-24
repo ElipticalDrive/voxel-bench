@@ -117,7 +117,7 @@ pub fn reference(colours: &[Rgb], [w, h]: [i64; 2], x: i64, y: i64, r: &Radial) 
     for i in 0..n {
         let (px, py) = (x + offset(cx - x, i), y + offset(cy - y, i));
         let index = (py.clamp(0, h - 1) * w + px.clamp(0, w - 1)) as usize;
-        let c = colours.get(index).copied().unwrap_or_default();
+        let c = super::any(colours, index);
         (0..3).for_each(|k| values[k].push((c[k], 1)));
     }
     Rgb(values.map(|v| super::mean::rounded(&v)))

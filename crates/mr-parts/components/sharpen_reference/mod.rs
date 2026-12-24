@@ -28,7 +28,7 @@ impl Node {
     /// The colour of pixel `x`, `y` of `colours` in a frame `w` x `h`.
     fn pixel<R: Real>(&self, colours: &[Rgb], [w, h]: [i64; 2], x: i64, y: i64) -> Rgb {
         let index = |x: i64, y: i64| (y.clamp(0, h - 1) * w + x.clamp(0, w - 1)) as usize;
-        let colour = |x: i64, y: i64| colours.get(index(x, y)).copied().unwrap_or_default().map(|v| R::of(v as f64));
+        let colour = |x: i64, y: i64| field::any(colours, index(x, y)).map(|v| R::of(v as f64));
         let c = colour(x, y);
         let (strength, adapt) = (R::of(self.strength), R::of(self.adapt));
         if strength == R::of(0.0) {

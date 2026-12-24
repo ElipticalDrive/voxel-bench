@@ -19,7 +19,7 @@ fn blocks(colours: &[Rgb], [w, h]: [usize; 2], n: usize) -> Vec<Rgb> {
     let mut out = vec![Rgb::default(); w * h];
     for top in (0..h).step_by(n) {
         for left in (0..w).step_by(n) {
-            let colour = colours.get(top * w + left).copied().unwrap_or_default();
+            let colour = field::any(colours, top * w + left);
             for row in out[top * w..(top + n).min(h) * w].chunks_mut(w) {
                 row[left..(left + n).min(w)].fill(colour);
             }

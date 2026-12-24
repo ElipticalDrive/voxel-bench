@@ -37,7 +37,7 @@ fn clamped(colours: &[Rgb], px: [u32; 2], size: [u32; 2], last: &Rgb, w: f32, sp
             }
         }
     }
-    let own = colours.get((px[1] * size[0] + px[0]) as usize).copied().unwrap_or_default();
+    let own = field::any(colours, (px[1] * size[0] + px[0]) as usize);
     Rgb([0, 1, 2].map(|k| blend(own[k], last[k].clamp(lo[k], hi[k]), w)))
 }
 
@@ -78,7 +78,7 @@ fn clamped_in(colours: &[Rgb], px: [u32; 2], size: [u32; 2], last: &Rgb, w: f32,
             None
         }
     });
-    let own = colours.get((px[1] * size[0] + px[0]) as usize).copied().unwrap_or_default();
+    let own = field::any(colours, (px[1] * size[0] + px[0]) as usize);
     let h = if held.iter().all(Option::is_none) {
         *last
     } else {
@@ -99,22 +99,16 @@ fn clamped_in(colours: &[Rgb], px: [u32; 2], size: [u32; 2], last: &Rgb, w: f32,
 const WGSL: &str = concat!(
     crate::blend::blend_wgsl!(),
     field::sum_at_least_zero_wgsl!(),
+    field::clamped_wgsl!("colour"),
     field::space::space_wgsl!(),
     "
-fn $self.colour_at(x: u32, y: u32, screen: vec2<u32>) -> vec3<f32> {
-    let i = y * screen.x + x;
-    if i >= $count.colour { return vec3<f32>(0.0); }
-    let c = $any.colour(i);
-    return vec3<f32>(c.x, c.y, c.z);
-}
 fn $self.at_most(a: vec3<f32>, b: vec3<f32>) -> bool {
     return $self.sum_at_least_zero(array<f32, 9>(b.x, b.y, b.z, -a.x, -a.y, -a.z, 0.0, 0.0, 0.0));
 }
 fn $self.blended_in(px: vec2<u32>, screen: vec2<u32>, last: Rgb, w: f32, space: f32) -> Rgb {
     var near: array<mat3x3<f32>, 9>;
     for (var n = 0; n < 9; n++) {
-        let q = clamped_px(px, vec2<i32>(n % 3 - 1, n / 3 - 1), screen);
-        near[n] = $self.space_terms($self.colour_at(q.x, q.y, screen), space);
+        near[n] = $self.space_terms($self.at(px, n % 3 - 1, n / 3 - 1, screen), space);
     }
     var lo = vec3<i32>(0);
     var hi = vec3<i32>(0);
@@ -124,7 +118,7 @@ fn $self.blended_in(px: vec2<u32>, screen: vec2<u32>, last: Rgb, w: f32, space: 
             if !$self.at_most(near[n][k], near[hi[k]][k]) { hi[k] = n; }
         }
     }
-    let own = $self.colour_at(px.x, px.y, screen);
+    let own = $self.at(px, 0, 0, screen);
     let l = vec3<f32>(last.x, last.y, last.z);
     var y = $self.space_terms(l, space);
     var inside = true;
@@ -158,13 +152,12 @@ fn $self.blended(px: vec2<u32>, screen: vec2<u32>, last: Rgb) -> Rgb {
     var hi = vec3<f32>(-FAR);
     for (var j = 0; j < 3; j++) {
         for (var i = 0; i < 3; i++) {
-            let q = clamped_px(px, vec2<i32>(i - 1, j - 1), screen);
-            let c = $self.colour_at(q.x, q.y, screen);
+            let c = $self.at(px, i - 1, j - 1, screen);
             lo = min(lo, c);
             hi = max(hi, c);
         }
     }
-    let own = $self.colour_at(px.x, px.y, screen);
+    let own = $self.at(px, 0, 0, screen);
     let h = clamp(vec3<f32>(last.x, last.y, last.z), lo, hi);
     return Rgb($self.blend(own.x, h.x, w), $self.blend(own.y, h.y, w), $self.blend(own.z, h.z, w));
 }

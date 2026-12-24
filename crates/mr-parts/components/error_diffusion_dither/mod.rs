@@ -27,7 +27,7 @@ fn diffuse(w: usize, h: usize, colours: &[Rgb]) -> Vec<[u8; 3]> {
         let step: isize = if y % 2 == 0 { 1 } else { -1 };
         for k in 0..w {
             let x = if step == 1 { k } else { w - 1 - k };
-            let colour = colours.get(y * w + x).copied().unwrap_or_default();
+            let colour = field::any(colours, y * w + x);
             // The neighbour `by` pixels ahead, where the frame has it.
             let ahead = |by: isize| x.checked_add_signed(by * step).filter(|&n| n < w);
             for c in 0..3 {

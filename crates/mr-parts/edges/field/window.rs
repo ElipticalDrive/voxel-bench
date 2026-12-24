@@ -94,7 +94,7 @@ pub(crate) fn square<T: Copy + Default>(colours: &[T], [w, h]: [i64; 2], x: i64,
     let mut v = Vec::new();
     for dy in -r..=r {
         for dx in -r..=r {
-            v.push(colours.get(index(x + dx, y + dy)).copied().unwrap_or_default());
+            v.push(super::any(colours, index(x + dx, y + dy)));
         }
     }
     v

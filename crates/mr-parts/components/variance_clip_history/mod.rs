@@ -56,22 +56,17 @@ fn clipped(colours: &[Rgb], px: [u32; 2], size: [u32; 2], last: &Rgb, w: f32, ga
     let mean = [0, 1, 2].map(|k| space::mean(&near, k, width));
     let sigma = [0, 1, 2].map(|k| double::sqrt(space::variance(&near, k, width, mean[k])));
     let h = clip(mean, sigma, &space.terms(last), width, gamma).map_or(*last, |h| space.colour(h));
-    let own = colours.get((px[1] * size[0] + px[0]) as usize).copied().unwrap_or_default();
+    let own = field::any(colours, (px[1] * size[0] + px[0]) as usize);
     Rgb([0, 1, 2].map(|k| blend(own[k], h[k], w)))
 }
 
 const WGSL: &str = concat!(
     crate::blend::blend_wgsl!(),
     crate::double::double_wgsl!(9),
+    field::clamped_wgsl!("colour"),
     field::space::space_wgsl!(),
     field::space::space_double_wgsl!(),
     "
-fn $self.colour_at(x: u32, y: u32, screen: vec2<u32>) -> vec3<f32> {
-    let i = y * screen.x + x;
-    if i >= $count.colour { return vec3<f32>(0.0); }
-    let c = $any.colour(i);
-    return vec3<f32>(c.x, c.y, c.z);
-}
 fn $self.blended(px: vec2<u32>, screen: vec2<u32>, last: Rgb) -> Rgb {
     let w = f32($knob.weight);
     let gamma = f32($knob.gamma);
@@ -79,8 +74,7 @@ fn $self.blended(px: vec2<u32>, screen: vec2<u32>, last: Rgb) -> Rgb {
     let width = $self.space_width(space);
     var near: array<mat3x3<f32>, 9>;
     for (var n = 0; n < 9; n++) {
-        let q = clamped_px(px, vec2<i32>(n % 3 - 1, n / 3 - 1), screen);
-        near[n] = $self.space_terms($self.colour_at(q.x, q.y, screen), space);
+        near[n] = $self.space_terms($self.at(px, n % 3 - 1, n / 3 - 1, screen), space);
     }
     var mean: array<vec2<f32>, 3>;
     var d: array<vec2<f32>, 3>;
@@ -113,7 +107,7 @@ fn $self.blended(px: vec2<u32>, screen: vec2<u32>, last: Rgb) -> Rgb {
         }
         h = $self.space_colour(y, space);
     }
-    let own = $self.colour_at(px.x, px.y, screen);
+    let own = $self.at(px, 0, 0, screen);
     return Rgb($self.blend(own.x, h.x, w), $self.blend(own.y, h.y, w), $self.blend(own.z, h.z, w));
 }
 "

@@ -24,7 +24,7 @@ impl DynNode for Node {
             let at = |sign: i64| {
                 let (x, y) = (i64::from(x) + sign * ahead[0], i64::from(y) + sign * ahead[1]);
                 let i = (y.clamp(0, i64::from(h) - 1) * i64::from(w) + x.clamp(0, i64::from(w) - 1)) as usize;
-                colours.get(i).copied().unwrap_or_default()
+                field::any(colours, i)
             };
             let (a, b) = (at(1), at(-1));
             Rgb([0, 1, 2].map(|k| {

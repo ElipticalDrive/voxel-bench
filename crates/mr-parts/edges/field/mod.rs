@@ -130,12 +130,20 @@ pub(crate) fn parted<F: Family>(name: &'static str) -> Port {
     Port { name, ..parted_variant::<F>(0) }
 }
 
+/// The value at index `i` of `values`, a field's, at any index: past their end the default, a
+/// field read so being handed over as it is, of whatever size (a late one, one written over
+/// another grid). The scalar side of `$any.PORT(i)` in WGSL.
+#[inline]
+pub fn any<T: Copy + Default>(values: &[T], i: usize) -> T {
+    values.get(i).copied().unwrap_or_default()
+}
+
 /// The value of the pixel `d` away from `px` in a frame `size` large, the pixel clamped to
-/// the frame (a border pixel repeats outward); the default where `values` ends short. The
-/// scalar side of `clamped_px` in WGSL.
+/// the frame (a border pixel repeats outward), read by [`any`]. The scalar side of
+/// `clamped_px` in WGSL.
 #[inline]
 pub fn clamped_at<T: Copy + Default>(values: &[T], px: [u32; 2], d: [i32; 2], size: [u32; 2]) -> T {
-    values.get(clamped_index(px, d, size)).copied().unwrap_or_default()
+    any(values, clamped_index(px, d, size))
 }
 
 /// The index of the pixel [`clamped_at`] reads.
@@ -154,9 +162,7 @@ macro_rules! clamped_wgsl {
         concat!(
             "fn $self.at(px: vec2<u32>, dx: i32, dy: i32, screen: vec2<u32>) -> vec3<f32> {\n",
             "    let q = clamped_px(px, vec2<i32>(dx, dy), screen);\n",
-            "    let i = q.y * screen.x + q.x;\n",
-            "    if i >= $count.", $port, " { return vec3<f32>(0.0); }\n",
-            "    let c = $any.", $port, "(i);\n",
+            "    let c = $any.", $port, "(q.y * screen.x + q.x);\n",
             "    return vec3<f32>(c.x, c.y, c.z);\n",
             "}\n"
         )

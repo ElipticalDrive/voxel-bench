@@ -61,7 +61,7 @@ impl Node {
     /// The colour of pixel `x`, `y` of `colours` in a frame `size` large.
     fn pixel(&self, colours: &[Rgb], size: [i64; 2], x: i64, y: i64) -> Rgb {
         let inside = |p: [i64; 2]| (0..size[0]).contains(&p[0]) && (0..size[1]).contains(&p[1]);
-        let colour = |p: [i64; 2]| colours.get((p[1] * size[0] + p[0]) as usize).copied().unwrap_or_default();
+        let colour = |p: [i64; 2]| field::any(colours, (p[1] * size[0] + p[0]) as usize);
         let edge = |p: [i64; 2], q: [i64; 2]| inside(p) && inside(q) && field::across(colour(p), colour(q), self.threshold);
         let c = colour([x, y]);
         let mut chosen = (0i64, 8i64, c);

@@ -31,35 +31,29 @@ fn glow(colours: &[Rgb], px: [u32; 2], size: [u32; 2], t: f32) -> Rgb {
         }
         sum = [0, 1, 2].map(|k| sum[k] + kj * row[k]);
     }
-    let c = colours.get((px[1] * size[0] + px[0]) as usize).copied().unwrap_or_default();
+    let c = field::any(colours, (px[1] * size[0] + px[0]) as usize);
     Rgb([0, 1, 2].map(|k| c[k] + sum[k] / 256.0))
 }
 
-const WGSL: &str = "
-fn $self.bright(x: u32, y: u32, screen: vec2<u32>, t: f32) -> vec3<f32> {
-    let i = y * screen.x + x;
-    if i >= $count.colour { return vec3<f32>(0.0); }
-    let c = $any.colour(i);
-    return max(vec3<f32>(c.x, c.y, c.z) - vec3<f32>(t), vec3<f32>(0.0));
-}
-fn $self.bloomed(px: vec2<u32>, screen: vec2<u32>) -> Rgb {
+const WGSL: &str = concat!(
+    field::clamped_wgsl!("colour"),
+    "fn $self.bloomed(px: vec2<u32>, screen: vec2<u32>) -> Rgb {
     let t = f32($knob.threshold);
     let kernel = array<f32, 5>(1.0, 4.0, 6.0, 4.0, 1.0);
     var sum = vec3<f32>(0.0);
     for (var j = 0; j < 5; j++) {
         var row = vec3<f32>(0.0);
         for (var i = 0; i < 5; i++) {
-            let q = clamped_px(px, vec2<i32>(i - 2, j - 2), screen);
-            row = row + kernel[i] * $self.bright(q.x, q.y, screen, t);
+            let c = $self.at(px, i - 2, j - 2, screen);
+            row = row + kernel[i] * max(c - vec3<f32>(t), vec3<f32>(0.0));
         }
         sum = sum + kernel[j] * row;
     }
-    let i = px.y * screen.x + px.x;
-    var c = Rgb(0.0, 0.0, 0.0);
-    if i < $count.colour { c = $any.colour(i); }
+    let c = $any.colour(px.y * screen.x + px.x);
     return Rgb(c.x + sum.x / 256.0, c.y + sum.y / 256.0, c.z + sum.z / 256.0);
 }
-";
+"
+);
 
 pub struct Node {
     /// The knob `threshold`.
