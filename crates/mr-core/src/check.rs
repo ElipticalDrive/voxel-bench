@@ -2427,10 +2427,13 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
     // The last refusal's text, for the search below to read while `compile` holds the list.
     let last = std::cell::RefCell::new(String::new());
     let mut tried = std::collections::BTreeSet::new();
+    // The graphs compiled, for `MR_CHECK_WAYS`.
+    let compiled = std::cell::Cell::new(0usize);
     let mut compile = |k: usize, leave: &[(usize, Vec<&'static str>)]| -> Option<Program> {
         if !tried.insert((k, leave.to_vec())) {
             return None;
         }
+        compiled.set(compiled.get() + 1);
         match Program::compile_fed(&candidates.fed_leaving(lib, c, modes, k, leave), lib, options) {
             Ok(p) => Some(p),
             Err(e) => {
@@ -2471,8 +2474,9 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
             }
         },
     );
-    if std::env::var_os("MR_CHECK_WAYS").is_some() {
-        eprintln!("check ways: built {}, skipped {}, found {}", walked.built, walked.skipped, walked.first.is_some());
+    let (built, skipped) = (walked.built, walked.skipped);
+    if std::env::var_os("MR_CHECK_WAYS").is_some() && walked.first.is_none() {
+        eprintln!("check ways: built {built}, skipped {skipped}, found false, compiled {}, run 0", compiled.get());
     }
     if let Some(why) = walked.failure {
         return Err(Unscored::failed(why));
@@ -2506,6 +2510,7 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
     for f in feeds.iter().filter(|f| !c.inputs[f.input].uses.is_empty()) {
         let ways = kept.len();
         for w in 0..ways {
+            compiled.set(compiled.get() + 1);
             let Ok(p) = Program::compile_fed(&candidates.fed_hiding(lib, c, modes, kept[w].k, Some(f.c)), lib, options) else { continue };
             let choices = p.choices_of("c");
             if !kept.iter().any(|r| r.choices == choices) {
@@ -2552,6 +2557,12 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
                 w.withheld.push((leave.clone(), Some(p)));
             }
         }
+    }
+    // What the check costs: the candidates walked to the first that compiles, every graph
+    // compiled, and the graphs run per seed (each way kept and each with a part withheld).
+    if std::env::var_os("MR_CHECK_WAYS").is_some() {
+        let runs: usize = kept.iter().map(|w| 1 + w.withheld.len()).sum();
+        eprintln!("check ways: built {built}, skipped {skipped}, found true, compiled {}, run {runs}", compiled.get());
     }
     if refusals.iter().any(|(r, _)| *r == Refused::Fault) {
         return Err(refused(&refusals));
