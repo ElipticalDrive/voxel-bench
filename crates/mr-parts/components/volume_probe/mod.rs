@@ -21,8 +21,8 @@ use crate::edges::{
     voxel_volume::{self, BoxSample, Sample, VoxelVolume, WalkSample},
 };
 use mr_core::{
-    Access, Choices, Component, Cursor, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, No, Off, Out,
-    Pick, Read, Write, is_on,
+    Access, Component, Cursor, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, No, Off, Out,
+    Pick, Read, Typed, Write, is_on,
 };
 
 /// The optional functions of its volume it asks where offered, in the order of its choices.
@@ -65,7 +65,7 @@ fn box_of(i: u32, seed: u32, range: u32) -> ([i32; 3], [i32; 3]) {
     }
 }
 
-fn empty_box<C: Choices, T>(v: &T, i: u32, seed: u32, range: u32) -> BoxSample
+fn empty_box<C: Typed, T>(v: &T, i: u32, seed: u32, range: u32) -> BoxSample
 where
     T: VoxelVolume + ?Sized,
 {
@@ -74,7 +74,7 @@ where
     BoxSample { lo, hi, wrong: wrong as u32 }
 }
 
-fn walk<C: Choices, T: VoxelVolume + ?Sized>(v: &T, i: u32, seed: u32, range: u32) -> WalkSample {
+fn walk<C: Typed, T: VoxelVolume + ?Sized>(v: &T, i: u32, seed: u32, range: u32) -> WalkSample {
     let s = hash(hash(seed) ^ 0x68e3_1da4);
     let start = cell(s, 32 * i, range);
     let mut wrong = 0;
@@ -188,7 +188,7 @@ pub struct Node<C> {
 /// build gives it as its provider's own value, the choices its volume's offers make given
 /// first) and its node's own `call` alike.
 #[inline]
-pub fn samples<C: Choices, T: VoxelVolume + ?Sized>(
+pub fn samples<C: Typed, T: VoxelVolume + ?Sized>(
     _: C,
     node: &Node<C>,
     px: [u32; 2],
@@ -200,7 +200,7 @@ pub fn samples<C: Choices, T: VoxelVolume + ?Sized>(
 
 /// The box asked at pixel `px` and what `empty` said of it, as [`samples`].
 #[inline]
-pub fn empties<C: Choices, T: VoxelVolume + ?Sized>(
+pub fn empties<C: Typed, T: VoxelVolume + ?Sized>(
     _: C,
     node: &Node<C>,
     px: [u32; 2],
@@ -212,7 +212,7 @@ pub fn empties<C: Choices, T: VoxelVolume + ?Sized>(
 
 /// The walk with a cursor from pixel `px`'s cell, as [`samples`].
 #[inline]
-pub fn walks<C: Choices, T: VoxelVolume + ?Sized>(
+pub fn walks<C: Typed, T: VoxelVolume + ?Sized>(
     _: C,
     node: &Node<C>,
     px: [u32; 2],
@@ -222,7 +222,7 @@ pub fn walks<C: Choices, T: VoxelVolume + ?Sized>(
     walk::<C, T>(v, px[1] * extent[0] + px[0], node.seed, node.range)
 }
 
-impl<C: Choices> DynNode for Node<C> {
+impl<C: Typed> DynNode for Node<C> {
     fn call(&mut self, f: usize, io: &mut Io) {
         let v: &voxel_volume::Value = io.input(0);
         let extent = io.extent;
@@ -252,7 +252,7 @@ struct Make(u32, u32);
 
 impl Pick for Make {
     type Out = Box<dyn DynNode>;
-    fn make<C: Choices>(self) -> Box<dyn DynNode> {
+    fn make<C: Typed>(self) -> Box<dyn DynNode> {
         Box::new(Node::<C> { seed: self.0, range: self.1, choices: PhantomData })
     }
 }

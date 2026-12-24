@@ -12,8 +12,8 @@ use crate::edges::{
     voxel_volume::{self, VoxelVolume, stepping::{self, Dda}},
 };
 use mr_core::{
-    Access, Choices, Component, Cursor, Domain, DynNode, FnDecl, Io, KnobDecl, No, Off, Out, Pick,
-    Ray, Read, Write, is_on,
+    Access, Component, Cursor, Domain, DynNode, FnDecl, Io, KnobDecl, No, Off, Out, Pick,
+    Ray, Read, Typed, Write, is_on,
 };
 use std::marker::PhantomData;
 
@@ -28,7 +28,7 @@ const CURSOR: u32 = 1;
 /// is a power of two) asked once when it is made (once a frame), not per ray.
 pub struct Walk<V, C>(V, ([i32; 3], [i32; 3]), u32, PhantomData<C>);
 
-impl<V: VoxelVolume, C: Choices> Walk<V, C> {
+impl<V: VoxelVolume, C: Typed> Walk<V, C> {
     /// Asking `empty` of cubes of side `side` ([`Node`]'s).
     fn over(volume: V, side: i32) -> Walk<V, C> {
         let bounds = volume.bounds();
@@ -38,7 +38,7 @@ impl<V: VoxelVolume, C: Choices> Walk<V, C> {
     }
 }
 
-impl<V: VoxelVolume, C: Choices> Finds for Walk<V, C> {
+impl<V: VoxelVolume, C: Typed> Finds for Walk<V, C> {
     fn find<O: Members>(&self, ray: &Ray, tmax: f32, none: O) -> Option<Hit<O>> {
         let (skip, cursor) = const { (is_on::<C>(EMPTY), is_on::<C>(CURSOR)) };
         let ((lo, hi), shift) = (self.1, self.2);
@@ -128,14 +128,14 @@ pub struct Node<C>(i32, PhantomData<C>);
 /// as its provider's own value, the choices its volume's offers make given first) and its
 /// node's own `call` alike: the walk over the volume.
 #[inline]
-pub fn cast<C: Choices, V: VoxelVolume>(_: C, node: &Node<C>, volume: V) -> Walk<V, C> {
+pub fn cast<C: Typed, V: VoxelVolume>(_: C, node: &Node<C>, volume: V) -> Walk<V, C> {
     Walk::over(volume, node.0)
 }
 
 /// Its scalar code: its element function.
 const SCALAR: &str = concat!(module_path!(), "::{cast}");
 
-impl<C: Choices> DynNode for Node<C> {
+impl<C: Typed> DynNode for Node<C> {
     fn call(&mut self, _: usize, io: &mut Io) {
         let volume: &voxel_volume::Value = io.input(0);
         ray_query::put(io, 0, cast(C::VALUE, self, volume.clone()));
@@ -147,7 +147,7 @@ struct Make(i32);
 
 impl Pick for Make {
     type Out = Box<dyn DynNode>;
-    fn make<C: Choices>(self) -> Box<dyn DynNode> {
+    fn make<C: Typed>(self) -> Box<dyn DynNode> {
         Box::new(Node::<C>(self.0, PhantomData))
     }
 }

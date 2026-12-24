@@ -9,7 +9,7 @@ use crate::edges::{
 };
 use mr_core::{
     Access, Choices, Component, Cursor, Domain, DynNode, FnDecl, Io, Knobs, Out, Pick, Ray, Read, Write,
-    is_on, named,
+    Typed, named,
 };
 use std::marker::PhantomData;
 
@@ -20,7 +20,7 @@ pub trait Stepping: Copy + Send + Sync + 'static {
     /// next by [`Walk::empty`] and [`Walk::material`]).
     const CHOOSES: &'static [&'static str];
     /// A type of as many choices.
-    type Shape: Choices;
+    type Shape: Typed;
     /// The first non-empty cell `ray` steps to within `[0, tmax]` ([`Finds::find`]).
     fn find<V: VoxelVolume, C: Choices, O: Members>(
         walk: &Walk<V, Self, C>,
@@ -36,41 +36,49 @@ pub struct Walk<V, S, C> {
     pub volume: V,
     pub bounds: ([i32; 3], [i32; 3]),
     pub steps: S,
-    choices: PhantomData<C>,
+    choices: C,
 }
 
-/// Whether the choices `C` of a walk stepping as `S` have the volume's `function` on (off where
-/// it does not choose by it).
-const fn chosen<S: Stepping, C: Choices>(function: &str) -> bool {
+/// The choice by the volume's `function` among those of a walk stepping as `S`; none where it
+/// does not choose by it.
+const fn choice<S: Stepping>(function: &str) -> Option<u32> {
     let mut i = 0;
     while i < S::CHOOSES.len() {
         if named(S::CHOOSES[i], function) {
-            return is_on::<C>(i as u32);
+            return Some(i as u32);
         }
         i += 1;
     }
-    false
+    None
+}
+
+impl<V: VoxelVolume, S: Stepping, C: Typed> Walk<V, S, C> {
+    #[inline]
+    pub fn over(volume: V, steps: S) -> Walk<V, S, C> {
+        Walk { bounds: volume.bounds(), volume, steps, choices: C::VALUE }
+    }
 }
 
 impl<V: VoxelVolume, S: Stepping, C: Choices> Walk<V, S, C> {
-    #[inline]
-    pub fn over(volume: V, steps: S) -> Walk<V, S, C> {
-        Walk { bounds: volume.bounds(), volume, steps, choices: PhantomData }
-    }
-    /// Whether its code asks the volume's `empty`: a constant of its type.
+    /// Whether its code asks the volume's `empty`.
     #[inline]
     pub fn skips(&self) -> bool {
-        const { chosen::<S, C>("empty") }
+        const { choice::<S>("empty") }.is_some_and(|i| self.choices.on(i))
+    }
+    /// Whether it keeps a cursor.
+    #[inline]
+    fn keeps(&self) -> bool {
+        const { choice::<S>("cursor") }.is_some_and(|i| self.choices.on(i))
     }
     /// Whether the box `lo..hi` is empty, asked with the cursor where the walk keeps one.
     #[inline]
     pub fn empty(&self, lo: [i32; 3], hi: [i32; 3], at: &mut Cursor) -> bool {
-        if const { chosen::<S, C>("cursor") } { self.volume.empty_at(lo, hi, at) } else { self.volume.empty(lo, hi) }
+        if self.keeps() { self.volume.empty_at(lo, hi, at) } else { self.volume.empty(lo, hi) }
     }
     /// The material of `cell`, asked with the cursor where the walk keeps one.
     #[inline]
     pub fn material(&self, cell: [i32; 3], at: &mut Cursor) -> u16 {
-        if const { chosen::<S, C>("cursor") } { self.volume.material_at(cell, at) } else { self.volume.material(cell) }
+        if self.keeps() { self.volume.material_at(cell, at) } else { self.volume.material(cell) }
     }
 }
 
@@ -84,7 +92,7 @@ impl<V: VoxelVolume, S: Stepping, C: Choices> Finds for Walk<V, S, C> {
 /// The node of a walk stepping as `S`, of the choices `C`.
 pub struct Node<S, C>(S, PhantomData<C>);
 
-impl<S: Stepping, C: Choices> Node<S, C> {
+impl<S: Stepping, C: Typed> Node<S, C> {
     /// Its query, for scalar code built together (the volume compiled in where the build gives
     /// it as its provider's own value, the choices its volume's offers make given first) and its
     /// node's own `call` alike: the walk over the volume.
@@ -94,7 +102,7 @@ impl<S: Stepping, C: Choices> Node<S, C> {
     }
 }
 
-impl<S: Stepping, C: Choices> DynNode for Node<S, C> {
+impl<S: Stepping, C: Typed> DynNode for Node<S, C> {
     fn call(&mut self, _: usize, io: &mut Io) {
         let volume: &voxel_volume::Value = io.input(0);
         ray_query::put(io, 0, Node::cast(C::VALUE, self, volume.clone()));
@@ -106,7 +114,7 @@ struct Make<S>(S);
 
 impl<S: Stepping> Pick for Make<S> {
     type Out = Box<dyn DynNode>;
-    fn make<C: Choices>(self) -> Box<dyn DynNode> {
+    fn make<C: Typed>(self) -> Box<dyn DynNode> {
         Box::new(Node::<S, C>(self.0, PhantomData))
     }
 }

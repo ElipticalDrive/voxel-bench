@@ -142,7 +142,7 @@ fn choices(plan: &Plan, n: usize) -> String {
     let ty = on.iter().rev().fold("::mr_core::No".to_string(), |inner, &on| {
         format!("::mr_core::{}<{inner}>", if on { "On" } else { "Off" })
     });
-    format!("<{ty} as ::mr_core::Choices>::VALUE, ")
+    format!("<{ty} as ::mr_core::Typed>::VALUE, ")
 }
 
 /// Edge type function `name` (`at` or `collect`) of the type in `slot`.
