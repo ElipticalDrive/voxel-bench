@@ -14,27 +14,10 @@ use crate::edges::{
 use crate::side::side;
 use mr_core::{PickParts, Ray, Set, Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
-/// The two triangles of `face`: the square's corners p00, p10, p01, p11 (steps along the axes
-/// after the normal's, `b` then `c`, in the cell's own order), (p00, p10, p11) and (p00, p11,
-/// p01) turn from `b` to `c`, which is towards +a; a face towards -a takes the other turn.
+/// The two triangles of `face`: its square's, one cell each way ([`triangles::rectangle`]).
 #[inline]
 fn triangles_of(face: &Face) -> [Triangle; 2] {
-    let a = face.axis();
-    let (b, c) = ((a + 1) % 3, (a + 2) % 3);
-    let corner = |u: f32, v: f32| {
-        let mut p = face.cell.map(|v| v as f32);
-        p[a] += (face.normal[a] > 0) as i32 as f32;
-        p[b] += u;
-        p[c] += v;
-        p
-    };
-    let [p00, p10, p01, p11] = [corner(0.0, 0.0), corner(1.0, 0.0), corner(0.0, 1.0), corner(1.0, 1.0)];
-    let m = face.material;
-    if face.normal[a] > 0 {
-        [Triangle { corners: [p00, p10, p11], material: m, parts: crate::edges::triangles::none() }, Triangle { corners: [p00, p11, p01], material: m, parts: crate::edges::triangles::none() }]
-    } else {
-        [Triangle { corners: [p00, p11, p10], material: m, parts: crate::edges::triangles::none() }, Triangle { corners: [p00, p01, p11], material: m, parts: crate::edges::triangles::none() }]
-    }
+    triangles::rectangle(face.cell, face.normal, [1, 1], face.material)
 }
 
 /// The triangles of `face` ([`triangles_of`]) holding the parts `S`: with the coordinates, each

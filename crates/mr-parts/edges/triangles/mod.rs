@@ -126,6 +126,33 @@ pub const fn none<S: Set>() -> S {
     S::NONE
 }
 
+/// The two triangles of the rectangle on the side `normal` (one axis, plus or minus one) of
+/// cells: from `cell`, `extent[0]` cells along the axis `b` after the normal's and `extent[1]`
+/// along the one after, `c` (in the cycle x, y, z). Their corners are the rectangle's, p00, p10,
+/// p01, p11 (steps along `b` then `c`): (p00, p10, p11) and (p00, p11, p01) turn from `b` to
+/// `c`, which is towards +a; a normal towards -a takes the other turn. So the cross product of
+/// each points along `normal`.
+#[inline]
+pub fn rectangle(cell: [i32; 3], normal: [i8; 3], extent: [u32; 2], material: u16) -> [Triangle; 2] {
+    let a = usize::from(normal[0] == 0) + usize::from(normal[0] == 0 && normal[1] == 0);
+    let (b, c) = ((a + 1) % 3, (a + 2) % 3);
+    let corner = |u: u32, v: u32| {
+        let mut p = cell;
+        p[a] += i32::from(normal[a] > 0);
+        p[b] += u as i32;
+        p[c] += v as i32;
+        p.map(|x| x as f32)
+    };
+    let [eb, ec] = extent;
+    let [p00, p10, p01, p11] = [corner(0, 0), corner(eb, 0), corner(0, ec), corner(eb, ec)];
+    let tri = |corners| Triangle { corners, material, parts: none() };
+    if normal[a] > 0 {
+        [tri([p00, p10, p11]), tri([p00, p11, p01])]
+    } else {
+        [tri([p00, p11, p10]), tri([p00, p01, p11])]
+    }
+}
+
 /// Code made of the set of parts whose bits are set in `held` ([`mr_core::pick_parts`]).
 pub fn pick<M: PickParts>(held: u32, make: M) -> M::Out {
     mr_core::pick_parts::<Full, M>(held, make)
