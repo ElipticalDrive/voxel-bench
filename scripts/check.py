@@ -839,9 +839,7 @@ def component(name, record):
     ran = sum(int(m[1]) + int(m[2]) for m in re.finditer(r"test result: \w+\. (\d+) passed; (\d+) failed", t))
     stage(tests(f"(a) {name}: its unit tests", s, t))
     if not ran:
-        print(f" {name}: no unit test of its own: write one first (known answers on made inputs with"
-              " ties; a technique's scalar code also against its type's reference, `crate::same_bits`):"
-              " seconds, where (d) takes minutes")
+        print(f" {name}: no unit test of its own; none is required, (d) judges it")
     begin("(b) rules")
     env = {"MR_CHECK_COMPONENT": name}
     s, t = cargo(["test", "-q", *flags, *exact("component", "its_directory_keeps_the_naming_rule",
