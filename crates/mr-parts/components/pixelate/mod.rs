@@ -11,8 +11,7 @@ use mr_core::{Component, DynNode, Io};
 /// The largest block side; the knob is clamped to 1 ..= this.
 pub(crate) const MOST: u32 = 64;
 
-/// The block side the knob `n` asks for: its whole part (taken in f32, as the WGSL reads it)
-/// clamped to 1 ..= [`MOST`].
+/// The block side the whole knob `n` asks for, held to 1 ..= [`MOST`].
 pub fn side(n: f64) -> u32 {
     field::window::whole(n, 1, MOST)
 }
@@ -27,7 +26,7 @@ const WGSL: &str = concat!(
     "\n",
     field::clamped_wgsl!("colour"),
     "fn $self.pixelated(px: vec2<u32>, screen: vec2<u32>) -> Rgb {
-    let n = u32(clamp(floor($knob.n), 1.0, 64.0));
+    let n = u32(clamp($knob.n, 1.0, 64.0));
     let c = $self.at(px, -i32(px.x % n), -i32(px.y % n), screen);
     return Rgb(c.x, c.y, c.z);
 }

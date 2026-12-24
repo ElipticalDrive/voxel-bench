@@ -45,7 +45,7 @@ pub fn component() -> Component {
     Component {
         inputs: vec![camera_data::port("view")],
         outputs: vec![tiles::port("tiles")],
-        knobs: vec![KnobDecl { name: "size", default: 64.0, doc: "edge of a tile, pixels (at least 1)", ..Default::default() }],
+        knobs: vec![KnobDecl { name: "size", default: 64.0, doc: "edge of a tile, pixels (at least 1)", kind: mr_core::Numbers::Whole, ..Default::default() }],
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::Emit }],

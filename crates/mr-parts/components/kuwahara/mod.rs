@@ -52,7 +52,7 @@ const WGSL: &str = concat!(
     field::level_wgsl!("colour"),
     field::mean::exact_wgsl!(),
     "fn $self.smoothed(px: vec2<u32>, screen: vec2<u32>) -> Rgb {
-    let r = i32(clamp(floor($knob.radius), 0.0, 8.0));
+    let r = i32(min($knob.radius, 8.0));
     let side = r + 1;
     let n = side * side;
     var best = 0;

@@ -69,10 +69,11 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     let knob = |name, default, doc| KnobDecl { name, default, doc, ..Default::default() };
+    let whole = |name, default, doc| KnobDecl { kind: mr_core::Numbers::Whole, ..knob(name, default, doc) };
     Component {
         inputs: vec![heightfield::port("heightfield"), camera_data::port("view")],
         outputs: vec![field::port::<Sample>("samples")],
-        knobs: vec![knob("seed", 1.0, "which places"), knob("range", 12.0, "places sampled within this many cells of the origin")],
+        knobs: vec![whole("seed", 1.0, "which places"), whole("range", 12.0, "places sampled within this many cells of the origin")],
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::Calls }],
             writes: vec![Write::Output { port: 0, how: Out::One }],

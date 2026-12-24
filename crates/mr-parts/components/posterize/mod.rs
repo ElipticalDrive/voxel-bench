@@ -37,7 +37,7 @@ const WGSL: &str = concat!(
     "\n",
     field::map::quotient_wgsl!(),
     "fn $self.channel(c: f32) -> f32 {
-    let levels = clamp(floor(f32($knob.levels)), 2.0, 256.0);
+    let levels = clamp(f32($knob.levels), 2.0, 256.0);
     if levels == 256.0 {
         return c;
     }

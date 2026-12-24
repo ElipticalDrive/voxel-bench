@@ -39,8 +39,8 @@ const WGSL: &str = concat!(
     "\n",
     field::clamped_wgsl!("colour"),
     "fn $self.wave(v: u32) -> i32 {
-    let a = i32(clamp(floor($knob.strength), 0.0, 32.0));
-    let s = i32(clamp(floor($knob.scale), 2.0, 1024.0));
+    let a = i32(min($knob.strength, 32.0));
+    let s = i32(clamp($knob.scale, 2.0, 1024.0));
     let p = i32(clamp(floor($knob.phase), -1048576.0, 1048576.0));
     let t = ((i32(v) + p) % s + s) % s;
     return a * (2 * abs(2 * t - s) - s) / s;

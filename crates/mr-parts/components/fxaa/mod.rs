@@ -88,7 +88,7 @@ const WGSL: &str = concat!(
     field::luma_wgsl!("colour"),
     field::sum_at_least_zero_wgsl!(),
     "fn $self.smoothed(px: vec2<u32>, screen: vec2<u32>) -> Rgb {
-    let search = i32(clamp($knob.search, 0.0, 64.0));
+    let search = i32(min($knob.search, 64.0));
     let c = $self.at(px, 0, 0, screen);
     let m = $self.luma(px, 0, 0, screen);
     let n = $self.luma(px, 0, -1, screen);
@@ -207,7 +207,7 @@ pub fn component() -> Component {
                 Box::new(Node {
                     contrast: k.get("contrast") as f32,
                     floor: k.get("floor") as f32,
-                    search: k.get("search").clamp(0.0, LONGEST as f64) as u32,
+                    search: (k.get("search") as u32).min(LONGEST),
                 })
             }),
         )

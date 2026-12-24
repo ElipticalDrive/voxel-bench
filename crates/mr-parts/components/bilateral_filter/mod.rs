@@ -48,8 +48,8 @@ const WGSL: &str = concat!(
     field::level_wgsl!("colour"),
     field::mean::exact_wgsl!(),
     "fn $self.filtered(px: vec2<u32>, screen: vec2<u32>) -> Rgb {
-    let r = i32(clamp(floor($knob.radius), 0.0, 4.0));
-    let f = i32(clamp(floor($knob.falloff), 1.0, 255.0));
+    let r = i32(min($knob.radius, 4.0));
+    let f = i32(clamp($knob.falloff, 1.0, 255.0));
     let here = $self.at(px, 0, 0, screen);
     if r == 0 {
         return Rgb(here.x, here.y, here.z);

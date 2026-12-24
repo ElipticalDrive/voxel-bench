@@ -24,8 +24,10 @@ pub const KNOBS: [KnobDecl; 4] = [
     KnobDecl {
         name: "samples",
         default: 8.0,
-        doc: "how many pixels are averaged along the line to the centre, 1 to 16 (its whole part, clamped); 1 the input given back",
+        doc: "how many pixels are averaged along the line to the centre, 1 to 16 (whole; held to 1 to 16, the samples its exact mean is sized for); 1 the input given back",
         range: Some((1.0, 16.0)),
+        kind: mr_core::Numbers::Whole,
+        spacing: mr_core::Spacing::Logarithmic,
         ..KnobDecl::NONE
     },
     KnobDecl {

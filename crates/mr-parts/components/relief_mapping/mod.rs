@@ -228,7 +228,7 @@ pub fn component() -> Component {
         outputs: vec![ray_query::port("query").gives(ray_query::ORIENTATION)],
         knobs: vec![
             KnobDecl { name: "step", default: STEP, doc: "the distance between points of the linear search, in cells of the plane (at least 1/64)", ..Default::default() },
-            KnobDecl { name: "refine", default: REFINE, doc: "the halvings of the binary search", ..Default::default() },
+            KnobDecl { name: "refine", default: REFINE, doc: "the halvings of the binary search", kind: mr_core::Numbers::Whole, ..Default::default() },
         ],
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::Calls }],

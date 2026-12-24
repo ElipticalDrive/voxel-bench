@@ -193,7 +193,7 @@ fn $self.share(k: i32, n: i32) -> i32 {
 
 fn $self.smoothed(px: vec2<u32>, screen: vec2<u32>) -> Rgb {
     let c = $self.at(px, 0, 0, screen);
-    let r = i32(clamp(floor(f32($knob.reach)), 0.0, 8.0));
+    let r = i32(min(f32($knob.reach), 8.0));
     var best = 0;
     var whole = 8;
     var other = c;

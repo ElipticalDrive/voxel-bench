@@ -74,6 +74,7 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     let knob = |name, default, doc| KnobDecl { name, default, doc, ..Default::default() };
+    let whole = |name, default, doc| KnobDecl { kind: mr_core::Numbers::Whole, ..knob(name, default, doc) };
     Component {
         // A world of the default size lies near the origin.
         outputs: vec![
@@ -82,9 +83,9 @@ pub fn component() -> Component {
                 .within(geometry::NEAR_2_29, &[("size", 16.0)]),
         ],
         knobs: vec![
-            knob("seed", 1.0, "which sample"),
-            knob("size", 16.0, "the world's box, cells a side, around the origin"),
-            knob("edits", 48.0, "changes a frame after the first"),
+            whole("seed", 1.0, "which sample"),
+            whole("size", 16.0, "the world's box, cells a side, around the origin"),
+            whole("edits", 48.0, "changes a frame after the first"),
         ],
         functions: vec![FnDecl {
             reads: vec![Read::State],
@@ -96,7 +97,7 @@ pub fn component() -> Component {
         ..Component::new(
             "Random worlds and random edits, for the checks of components.",
             mr_core::node_maker(|k: &Knobs| {
-                Box::new(Node { seed: k.get("seed") as u32, size: (k.get("size") as i32).max(1), edits: k.get("edits").max(0.0) as u32, frame: 0, world: BTreeMap::new() })
+                Box::new(Node { seed: k.get("seed") as u32, size: (k.get("size") as i32).max(1), edits: k.get("edits") as u32, frame: 0, world: BTreeMap::new() })
             }),
         )
     }

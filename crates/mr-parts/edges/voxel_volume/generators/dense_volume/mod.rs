@@ -289,6 +289,7 @@ pub fn technique() -> Component {
             name: "brick",
             default: BRICK,
             doc: "the side of a brick, in cells (rounded down to a power of two, at least 1)",
+            kind: mr_core::Numbers::Whole,
             ..Default::default()
         }],
         new: mr_core::node_maker(|k| Box::new(Kept::new(Grid::empty(k.get("brick") as i32)))),

@@ -391,7 +391,7 @@ pub fn component() -> Component {
         outputs: vec![tiles::port("children"), ray_query::casting(field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION))],
         knobs: vec![
             KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go", ..Default::default() },
-            KnobDecl { name: "sky", default: 4.0, doc: "the largest side (pixels) of a tile whose corners all miss accepted as empty", ..Default::default() },
+            KnobDecl { name: "sky", default: 4.0, doc: "the largest side (pixels) of a tile whose corners all miss accepted as empty", kind: mr_core::Numbers::Whole, ..Default::default() },
         ],
         functions: vec![FnDecl {
             reads: vec![

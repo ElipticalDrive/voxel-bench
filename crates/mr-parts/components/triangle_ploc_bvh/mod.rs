@@ -22,9 +22,10 @@ fn rule() -> Rule<tree::Tree> {
             default: 8.0,
             doc: "how many places on each side of a cluster in the Morton order its nearest \
                   neighbour is looked for (1 to 32)",
+            kind: mr_core::Numbers::Whole,
             ..Default::default()
         }],
-        build: |c, k| tree::build(&boxes(c), k.get("radius").round().clamp(1.0, 32.0) as usize),
+        build: |c, k| tree::build(&boxes(c), (k.get("radius") as usize).clamp(1, 32)),
     }
 }
 

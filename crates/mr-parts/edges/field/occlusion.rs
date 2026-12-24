@@ -20,8 +20,9 @@ pub const KNOBS: [KnobDecl; 4] = [
     KnobDecl {
         name: "reach",
         default: 2.0,
-        doc: "the window's half side r, 0 to 4 (its whole part, clamped): (2 r + 1)^2 pixels around each pixel",
+        doc: "the window's half side r, 0 to 4 (whole; held to 4, the window its exact mean is sized for): (2 r + 1)^2 pixels around each pixel",
         range: Some((0.0, 4.0)),
+        kind: mr_core::Numbers::Whole,
         ..KnobDecl::NONE
     },
     KnobDecl {
@@ -38,9 +39,10 @@ pub const KNOBS: [KnobDecl; 4] = [
     },
     KnobDecl {
         name: "strength",
-        default: 0.5,
-        doc: "0 to 1 (clamped), in whole 128ths (the nearest, ties to even): the darkening when every pixel of the window occludes",
-        range: Some((0.0, 1.0)),
+        default: (STEPS / 2) as f64,
+        doc: "the darkening when every pixel of the window occludes, in 128ths, 0 to 128 (whole; held to 128, the weights its exact mean is sized for)",
+        range: Some((0.0, STEPS as f64)),
+        kind: mr_core::Numbers::Whole,
         ..KnobDecl::NONE
     },
 ];
@@ -52,19 +54,19 @@ pub(crate) struct Occlusion {
     /// `bias`, held to 0 or more.
     pub bias: f32,
     pub range: f32,
-    /// `strength`, held to 0 ..= 1, in whole [`STEPS`]ths: 0 ..= [`STEPS`].
+    /// `strength`, in whole [`STEPS`]ths, held to 0 ..= [`STEPS`].
     pub strength: u32,
 }
 
 impl Occlusion {
-    /// The knobs `k` as read in f32, as the WGSL reads them; `strength` times [`STEPS`] (exact,
-    /// a power of two) rounded to the nearest whole number, ties to even (WGSL's `round`).
+    /// The knobs `k` as read in f32, as the WGSL reads them; the whole ones held to the bounds
+    /// the exact mean is sized for.
     pub fn of(k: &Knobs) -> Occlusion {
         Occlusion {
             reach: super::window::whole(k.get("reach"), 0, MOST),
             bias: (k.get("bias") as f32).max(0.0),
             range: k.get("range") as f32,
-            strength: ((k.get("strength") as f32).clamp(0.0, 1.0) * STEPS as f32).round_ties_even() as u32,
+            strength: (k.get("strength") as u32).min(STEPS),
         }
     }
 

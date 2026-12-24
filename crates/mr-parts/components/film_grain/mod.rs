@@ -44,7 +44,7 @@ const WGSL: &str = concat!(
     if s == 0.0 {
         return c;
     }
-    let seed = u32(clamp(floor(f32($knob.seed)), 0.0, 16777216.0));
+    let seed = u32(min(f32($knob.seed), 16777216.0));
     let h = $self.hash3(seed, i32(px.x), i32(px.y), i32($any.view(0u).frame)) >> 20u;
     let g = s * (f32(h) * 0.000244140625 - 0.5);
     let o = max(vec3<f32>(c.x + g, c.y + g, c.z + g), vec3<f32>(0.0));

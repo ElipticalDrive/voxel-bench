@@ -78,7 +78,7 @@ const WGSL: &str = concat!(
     } else if !(h > t && h > v) {
         return Rgb(c.x, c.y, c.z);
     }
-    let r = i32(clamp(floor(f32($knob.reach)), 1.0, 4.0));
+    let r = i32(clamp(f32($knob.reach), 1.0, 4.0));
     let q = i32(floor(clamp(f32($knob.strength), 0.0, 1.0) * 16384.0 + 0.5));
     var o = vec3<f32>(0.0);
     for (var k = 0; k < 3; k++) {

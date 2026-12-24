@@ -25,9 +25,10 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     let knob = |name, default, doc| KnobDecl { name, default, doc, ..Default::default() };
+    let whole = |name, default, doc| KnobDecl { kind: mr_core::Numbers::Whole, ..knob(name, default, doc) };
     Component {
         outputs: vec![crate::edges::the_world::port("materials").gives("materials.colours")],
-        knobs: vec![knob("seed", 1.0, "which colours"), knob("count", 8.0, "materials coloured")],
+        knobs: vec![whole("seed", 1.0, "which colours"), whole("count", 8.0, "materials coloured")],
         functions: vec![FnDecl {
             reads: vec![Read::State],
             writes: vec![Write::State, Write::Output { port: 0, how: Out::Emit }],
@@ -37,7 +38,7 @@ pub fn component() -> Component {
         meta: &[("is", "generator")],
         ..Component::new(
             "Random material colours, for the checks of components.",
-            mr_core::node_maker(|k: &Knobs| Box::new(Node { seed: k.get("seed") as u32, count: k.get("count").max(0.0) as u32, frame: 0 })),
+            mr_core::node_maker(|k: &Knobs| Box::new(Node { seed: k.get("seed") as u32, count: k.get("count") as u32, frame: 0 })),
         )
     }
 }

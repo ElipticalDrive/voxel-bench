@@ -147,6 +147,7 @@ fn rule() -> Rule<grid::Grid> {
                 default: 2.0,
                 doc: "about how many sub-cells per triangle (at most 8 along an axis, 0.1 to 16)",
                 range: Some((0.1, 16.0)),
+                spacing: mr_core::Spacing::Logarithmic,
                 ..Default::default()
             },
         ],

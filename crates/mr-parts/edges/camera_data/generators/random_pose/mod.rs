@@ -37,13 +37,14 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     let knob = |name, default, doc| KnobDecl { name, default, doc, ..Default::default() };
+    let whole = |name, default, doc| KnobDecl { kind: mr_core::Numbers::Whole, ..knob(name, default, doc) };
     Component {
         outputs: vec![camera_data::port("view").gives(camera_data::FRAME).within(camera_data::ODD, &[("w", 33.0), ("h", 33.0)])],
         knobs: vec![
-            knob("seed", 1.0, "which poses and lenses"),
+            whole("seed", 1.0, "which poses and lenses"),
             knob("distance", 30.0, "eyes within this many cells of the origin"),
-            knob("w", 33.0, "the output's width"),
-            knob("h", 31.0, "the output's height"),
+            whole("w", 33.0, "the output's width"),
+            whole("h", 31.0, "the output's height"),
         ],
         functions: vec![FnDecl {
             reads: vec![Read::State],

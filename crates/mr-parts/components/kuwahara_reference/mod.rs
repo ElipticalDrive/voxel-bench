@@ -16,9 +16,9 @@ struct Node {
     r: usize,
 }
 
-/// The radius `n` read as the WGSL reads it (an f32), its whole part, within 0 ..= 8.
+/// The whole radius `n` held to 8, as the WGSL holds it.
 fn radius(n: f64) -> usize {
-    (n as f32).clamp(0.0, 8.0) as usize
+    (n as usize).min(8)
 }
 
 /// A summed-area table of `w` x `h` values: entry (x, y) the sum of those left of x and above y.

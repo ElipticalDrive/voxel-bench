@@ -3,7 +3,10 @@
 Wherever values are listed (node knobs, input fields, world settings, an edge's and a gate's
 knobs, features, compile options) they are rows: a mark that says who sets the value (empty
 where nothing applies), the value, the name (its documentation on hover). A knob with declared
-modes is a menu of their names; on/off is a tick; a number is a text field. A number applies
+modes is a menu of their names; on/off is a tick; a number is a text field, with a slider beside
+it where the knob declares a range: the slider walks the range as the knob says (evenly, or
+evenly in ratio, its middle then the geometric mean of the ends), a knob of whole numbers in
+whole steps, and a value typed may lie outside the range. A number applies
 on Enter or when the field loses focus, never per keystroke; Esc takes the typing back. A value
 that differs from its default is bright, one at its default dim; right-click on a row opens
 `back to default`. A refused value stays in the field, red, with the reason under the row, until

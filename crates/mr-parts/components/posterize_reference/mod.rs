@@ -16,10 +16,9 @@ struct Node {
     levels: Vec<f32>,
 }
 
-/// The levels of the knob `levels` read as the WGSL reads it (an f32), its whole part within
-/// 2 ..= 256; none at 256.
+/// The levels of the whole knob `levels` held to 2 ..= 256 as the WGSL holds it; none at 256.
 fn levels(knob: f64) -> Vec<f32> {
-    let count = (knob as f32).floor().clamp(2.0, 256.0) as u32;
+    let count = (knob as u32).clamp(2, 256);
     if count == 256 {
         return vec![];
     }

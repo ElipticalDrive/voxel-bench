@@ -6,7 +6,8 @@
   (owner, 2026-12-23).
 - Whatever could be tuned is a knob or is derived, never a number fixed in code, in
   components too; the fixed numbers of a component's own layout may stay, each named with why.
-  A knob whose nature is logarithmic is logarithmic (owner, 2026-12-23).
+  A knob whose nature is logarithmic is logarithmic (owner, 2026-12-23): its range is walked
+  evenly in ratio, its value still the plain number.
 - **◇** A knob that works in steps states its step; the system rounds to it in one place, never
   the component on its own and never silently.
 - Its functions may loop. Every loop is bounded and every call finishes in finite time, so

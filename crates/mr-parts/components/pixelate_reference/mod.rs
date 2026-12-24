@@ -28,10 +28,9 @@ fn blocks(colours: &[Rgb], [w, h]: [usize; 2], n: usize) -> Vec<Rgb> {
     out
 }
 
-/// The block side the knob `n` asks for: read as the WGSL reads it (an f32), truncated, within
-/// 1 ..= 64.
+/// The block side the whole knob `n` asks for, held to 1 ..= 64 as the WGSL holds it.
 fn block(n: f64) -> usize {
-    (n as f32).clamp(1.0, 64.0) as usize
+    (n as usize).clamp(1, 64)
 }
 
 impl DynNode for Node {

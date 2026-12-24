@@ -34,9 +34,9 @@ fn plane(colours: &[Rgb], [w, h]: [usize; 2], k: usize, by: isize) -> Vec<f32> {
     out
 }
 
-/// The knob `n` read as the WGSL reads it (an f32), truncated, within 0 ..= 16.
+/// The whole knob `n` held to 16, as the WGSL holds it.
 fn offset(n: f64) -> usize {
-    (n as f32).clamp(0.0, 16.0) as usize
+    (n as usize).min(16)
 }
 
 impl DynNode for Node {

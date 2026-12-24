@@ -128,7 +128,7 @@ pub fn component() -> Component {
         outputs: vec![ray_query::casting(field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION))],
         knobs: vec![
             KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go", ..Default::default() },
-            KnobDecl { name: "size", default: 16.0, doc: "the tiles' side in pixels", ..Default::default() },
+            KnobDecl { name: "size", default: 16.0, doc: "the tiles' side in pixels", kind: mr_core::Numbers::Whole, ..Default::default() },
         ],
         functions: vec![FnDecl {
             reads: vec![
@@ -155,7 +155,7 @@ pub fn component() -> Component {
         ..Component::new(
             "The nearest front face hit through each pixel, faces binned into screen tiles.",
             mr_core::node_maker(|k| {
-                let size = k.get("size").max(1.0) as u32;
+                let size = (k.get("size") as u32).max(1);
                 let held = ray_query::held_out(k, 0);
                 Box::new(Node { tmax: k.get("tmax") as f32, size, held, across: 0, bins: vec![] })
             }),

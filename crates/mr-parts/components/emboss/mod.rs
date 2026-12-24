@@ -39,8 +39,8 @@ const WGSL: &str = concat!(
     let ahead = ",
     field::window::directions!(wgsl),
     ";
-    let k = u32(clamp(floor(f32($knob.direction)), 0.0, 7.0));
-    let n = i32(clamp(floor(f32($knob.strength)), 0.0, 1024.0));
+    let k = u32(min(f32($knob.direction), 7.0));
+    let n = i32(min(f32($knob.strength), 1024.0));
     let a = $self.at(px, ahead[k].x, ahead[k].y, screen);
     let b = $self.at(px, -ahead[k].x, -ahead[k].y, screen);
     var s0: array<i32, 21>;

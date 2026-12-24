@@ -24,7 +24,7 @@ const WGSL: &str = concat!(
     "\n",
     field::clamped_wgsl!("colour"),
     "fn $self.shifted(px: vec2<u32>, screen: vec2<u32>) -> Rgb {
-    let n = i32(clamp(floor($knob.n), 0.0, 16.0));
+    let n = i32(min($knob.n, 16.0));
     let r = $self.at(px, -n, 0, screen).x;
     let g = $self.at(px, 0, 0, screen).y;
     return Rgb(r, g, $self.at(px, n, 0, screen).z);

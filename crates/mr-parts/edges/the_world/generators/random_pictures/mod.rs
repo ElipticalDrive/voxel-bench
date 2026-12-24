@@ -51,12 +51,13 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     let knob = |name, default, doc| KnobDecl { name, default, doc, ..Default::default() };
+    let whole = |name, default, doc| KnobDecl { kind: mr_core::Numbers::Whole, ..knob(name, default, doc) };
     Component {
         outputs: vec![crate::edges::the_world::port("pictures").gives("materials.pictures")],
         knobs: vec![
-            knob("seed", 1.0, "which textures"),
-            knob("count", 8.0, "materials given textures"),
-            knob("pictures", 4.0, "pictures the faces choose from (0: none)"),
+            whole("seed", 1.0, "which textures"),
+            whole("count", 8.0, "materials given textures"),
+            whole("pictures", 4.0, "pictures the faces choose from (0: none)"),
         ],
         functions: vec![FnDecl {
             reads: vec![Read::State],

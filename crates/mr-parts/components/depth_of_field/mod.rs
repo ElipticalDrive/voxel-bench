@@ -55,7 +55,7 @@ const WGSL: &str = concat!(
     "\n",
     field::window::square_mean_wgsl!("colour"),
     "fn $self.blurred(px: vec2<u32>, screen: vec2<u32>, h: $type.hits) -> Rgb {
-    let most = i32(clamp(floor(f32($knob.reach)), 0.0, 4.0));
+    let most = i32(min(f32($knob.reach), 4.0));
     let range = f32($knob.range);
     var r = most;
     if h.material != 0u && range > 0.0 {

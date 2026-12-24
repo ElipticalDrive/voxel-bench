@@ -259,6 +259,7 @@ impl Pick for Make {
 
 pub fn component() -> Component {
     let knob = |name, default, doc| KnobDecl { name, default, doc, ..Default::default() };
+    let whole = |name, default, doc| KnobDecl { kind: mr_core::Numbers::Whole, ..knob(name, default, doc) };
     Component {
         inputs: vec![
             CHOICES.iter().fold(voxel_volume::port("volume"), |p, c| p.chooses(c)),
@@ -269,7 +270,7 @@ pub fn component() -> Component {
             field::port::<BoxSample>("empty"),
             field::port::<WalkSample>("cursor"),
         ],
-        knobs: vec![knob("seed", 1.0, "which cells"), knob("range", 12.0, "cells sampled within this many of the origin")],
+        knobs: vec![whole("seed", 1.0, "which cells"), whole("range", 12.0, "cells sampled within this many of the origin")],
         functions: ["samples", "empties", "walks"]
             .into_iter()
             .enumerate()

@@ -226,6 +226,7 @@ pub fn component() -> Component {
             name: "stack",
             default: 3.0,
             doc: "entries of the short stack",
+            kind: mr_core::Numbers::Whole,
             ..Default::default()
         }],
         inputs: vec![CHOICES.iter().fold(stepping::port("volume"), |p, c| p.chooses(c))],
@@ -244,7 +245,7 @@ pub fn component() -> Component {
         ..Component::new(
             "Steps through the volume's bounds to the first non-empty cell, descending an implicit octree by the volume's empty-cube function from a short stack of the cubes last found not empty, from the root when it runs dry.",
             mr_core::node_maker(|k| {
-                let stack = k.get("stack").round().clamp(1.0, STACK_MAX as f64) as usize;
+                let stack = (k.get("stack") as usize).clamp(1, STACK_MAX);
                 let made = Make(stack);
                 mr_core::pick::<Off<Off<No>>, _, 2>(CHOICES.map(|c| k.offered(0, c)), made)
             }),

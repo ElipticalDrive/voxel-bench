@@ -123,7 +123,7 @@ pub fn component() -> Component {
                 Box::new(Node {
                     contrast: k.get("contrast"),
                     floor: k.get("floor"),
-                    search: k.get("search").clamp(0.0, 64.0) as i64,
+                    search: (k.get("search") as i64).min(64),
                 })
             }),
         )

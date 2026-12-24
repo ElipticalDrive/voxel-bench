@@ -178,6 +178,7 @@ pub fn component() -> Component {
             name: "size",
             default: 8.0,
             doc: "the side of a brick, in cells (at least 1)",
+            kind: mr_core::Numbers::Whole,
             ..Default::default()
         }],
         functions: vec![FnDecl {

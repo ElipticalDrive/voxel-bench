@@ -133,8 +133,10 @@ pub(crate) fn layers_knob() -> mr_core::KnobDecl {
     mr_core::KnobDecl {
         name: "layers",
         default: 8.0,
-        doc: "the most surfaces met along one ray; the light let through the last of them is lost",
+        doc: "the most surfaces met along one ray, 1 or more (whole); the light let through the last of them is lost",
         range: Some((1.0, 64.0)),
+        kind: mr_core::Numbers::Whole,
+        spacing: mr_core::Spacing::Logarithmic,
         ..Default::default()
     }
 }

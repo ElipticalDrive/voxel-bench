@@ -36,7 +36,7 @@ const WGSL: &str = concat!(
 }
 
 fn $self.blurred(px: vec2<u32>, screen: vec2<u32>) -> Rgb {
-    let n = i32(clamp(floor(f32($knob.samples)), 1.0, 16.0));
+    let n = i32(clamp(f32($knob.samples), 1.0, 16.0));
     let s = i32(floor(clamp(f32($knob.strength), 0.0, 1.0) * 256.0));
     let cx = u32(floor(clamp(f32($knob.x), 0.0, 1.0) * 65536.0));
     let cy = u32(floor(clamp(f32($knob.y), 0.0, 1.0) * 65536.0));

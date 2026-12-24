@@ -90,13 +90,14 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     let knob = |name, default, doc| KnobDecl { name, default, doc, ..Default::default() };
+    let whole = |name, default, doc| KnobDecl { kind: mr_core::Numbers::Whole, ..knob(name, default, doc) };
     Component {
         outputs: vec![triangles::port("triangles").gives(triangles::COORDINATES).within(triangles::TOUCHING, &[("touch", 1.0)]).within(triangles::CROWDED, &[("touch", 2.0)])],
         knobs: vec![
-            knob("seed", 1.0, "which sample"),
-            knob("count", 24.0, "triangles a frame"),
-            knob("range", 8.0, "the box of corners, cells each side of the origin"),
-            knob("touch", 0.0, "1: triangles on the cell grid that touch (share edges, fold, lie on each other); 2: the same, near the origin, so that meshes lie on each other"),
+            whole("seed", 1.0, "which sample"),
+            whole("count", 24.0, "triangles a frame"),
+            whole("range", 8.0, "the box of corners, cells each side of the origin"),
+            whole("touch", 0.0, "1: triangles on the cell grid that touch (share edges, fold, lie on each other); 2: the same, near the origin, so that meshes lie on each other"),
         ],
         functions: vec![FnDecl {
             reads: vec![Read::State],
@@ -107,7 +108,7 @@ pub fn component() -> Component {
         meta: &[("is", "generator")],
         ..Component::new(
             "Random meshes, for the checks of components.",
-            mr_core::node_maker(|k: &Knobs| Box::new(Node { seed: k.get("seed") as u32, count: k.get("count").max(0.0) as u32, range: k.get("range").max(1.0) as u32, touch: k.get("touch") as u32, frame: 0, held: triangles::held_out(k, 0) })),
+            mr_core::node_maker(|k: &Knobs| Box::new(Node { seed: k.get("seed") as u32, count: k.get("count") as u32, range: (k.get("range") as u32).max(1), touch: k.get("touch") as u32, frame: 0, held: triangles::held_out(k, 0) })),
         )
     }
 }

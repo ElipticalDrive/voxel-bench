@@ -159,7 +159,7 @@ O1  o  is     all c: Component | c = (state(c), functions(c), inputs(c), outputs
 O1z o:12-23 must all c: Component | "c states the default value of each of its knobs; it may be any value, not necessarily off"
 O1y o:12-23 never some x | builtin(x) and "x could be tuned"   -- it is a knob or is derived, in components too; a component's own layout may keep fixed numbers, each named with why
 O1w p  must all k: Knob | "k works in steps" => declares(k, "its step") and "the system rounds k to its step in one place, never the component on its own, and never silently"
-O1x o:12-23 must all k: Knob | "the nature of k is logarithmic" => "k is logarithmic"
+O1x o:12-23 must all k: Knob | "the nature of k is logarithmic" => "k is logarithmic"   -- its range walked evenly in ratio; its value the plain number
 O2  o  is     all n: Node | "n is an instance, like an instance of a struct, of" component(n) and not has_control(n)
 O3  o  is     all e: Edge | e = (src(e), dst(e), timing(e))   -- a binding of an output to an input, with a timing
 O4  o  is     all t: EdgeType | t = "a contract of what an edge carries: an interface, not one piece of data"
