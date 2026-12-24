@@ -323,9 +323,13 @@ G8h o:12-07 must "a node states which parts of the world it reads [T14d]; a part
 G8i o:12-08 is  "lighting is one thing: the world's lighting part is what it stores and gives of its light, and the feature lighting requested with the view is what makes a node read it"
 G8j o:12-08 never some g: Graph | "g is lit" and "the world fed to g states no lighting part"
 G8k o:12-08 never "an edge type for lights or lighting of any kind"   -- light reaches a node only as the world edge's lighting part
+G8q o:12-23 must "the world is the only distributor of lights; a node may stand as a filter taking the lights and giving a new, pruned version of them, or the list of the ids of the lights taken into account"
 G8l o:12-08 is  "the lighting part holds a list of lights; a sun is a direction light with an angular size in it; sunlight is no concept within the graph"
 G8m o:12-13 is  "a light's size is one feature (extent), stated by the view beside lighting, read only by the lights input of a shading casting rays across a light; without it every light is seen at its centre by one reduction; a view asking it is refused for a graph holding a reader that sees lights only at their centre, a medium included"   -- [G8l]
 G8n o:12-23 is  "bounced light and ambient occlusion are features of the one shading by the world's lights, as a light's size is, not meanings of their own; where both are asked only the bounces are rendered"
+G8r o:12-23 must "the picture, the reference too, always follows the threshold of faint lights, with no toggle for it; the view requests the threshold, a tunable number on a logarithmic knob"
+G8s p is  "the threshold's unit is stops below the view's white"
+G8t p is  "a light counts at a point where its strength there reaches the threshold; leaving out lights that nowhere reach it changes nothing in the picture"
 G8o o:12-23 is  "the medium type is one meaning, what a medium between the eye and a surface does to the light; the light it scatters in (the sky's, the lights') are features that may be left out"
 G8p p  is  "the sky's light is scattered evenly and unshadowed (closed form), a light's by a shadow ray from each part of the ray (a march)"
 
@@ -462,8 +466,11 @@ T14h p  may    "a part has parts by the same rule: a member is a type with parts
 T15 p  may    all v: Value | cursor(v) => not looks_inside("the caller", v)
               -- handed back, kept and passed in again: walks through hierarchies do not restart at the top
 
+T15a o:12-23 is "the placements of repeated meshes are an edge type of their own, an instance buffer"
+T15b p may   "an instance buffer is an optional input of the techniques that support it; without it a mesh stands once, in place"
+
 # A first taxonomy (incomplete by nature; not yet checked against today's techniques)
-T16 p  is     family(t) = Sources       <=> "t enters the system from outside"          -- camera, the world and its changes, chunk supply, mesh instances
+T16 p  is     family(t) = Sources       <=> "t enters the system from outside"          -- camera, the world and its changes, chunk supply, instance buffer
 T16a p is     family(t) = Volumes       <=> "t answers questions about space"           -- voxel volume, heightfield
 T16b p is     family(t) = PrimitiveSets <=> "things to enumerate, then draw or trace"   -- quads, boxes, points, triangles
 T16c p is     family(t) = Queries       <=> "asked along a ray, answers with a hit"     -- ray query
@@ -596,7 +603,7 @@ D5c p  must   all a: Api, x | touches(a, x) => x in files(a)
 D5d p  must   "value types of the core itself are declared by every API that needs them"
 D6  o  may    all a, b | shares_resources(a, b) and "nodes n, m of a, b in one kernel" => share_data(n, m)   -- CUDA with Vulkan
 
-# Kernels
+# Units
 D7  o  must   all k: Kernel, n: Node | kernel(n) = k => devices(n) in devices(k)
 D7a o  never  some n: Node | "n carries a device outside kernel(n)"
 D7b o  must   all n: Node | decides(n, api(n)) and (count(devices(kernel(n))) > 1 => decides(n, devices(n)))
@@ -604,7 +611,7 @@ D8  p  must   all g: Graph, k: Kernel, n: Node | drives(k, n) => declares(g, dri
 D8a p  never  some n: Node, k: Kernel | drives(k, n) and knows(n, k)
 D9  o  may    all k: Kernel, x | not offers(k, x) => refuses(k, x)          -- "you can't do that here"
 D9a p  must   all k: Kernel, x | offers(k, x) <=> "x follows from the APIs devices(k) support"   -- never from a kind of device
-D10 p  must   all f: Function | open_fn(f) => runs_where(f, caller(f)) and compiled_into_caller(f)   -- whatever kernel its node is in
+D10 p  must   all f: Function | open_fn(f) => runs_where(f, caller(f)) and compiled_into_caller(f)   -- whatever unit its node is in
 D10a p must   all f: Function | open_fn(f) => "its component has code for the caller's API" and
                 "the state it reads reaches the caller's device in a form the component itself gives"   -- [T12]
 D11 p  is     unit(u) <=> "u is consecutive calls on one back end b" and holds_words(b)

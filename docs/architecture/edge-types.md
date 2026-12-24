@@ -87,11 +87,15 @@ needed so far.
 - **◇** A function may hand back a position (a cursor) that the caller keeps and passes in
   again without looking inside, so walks through hierarchies do not restart at the top.
 
+- The placements of repeated meshes are an edge type of their own, an instance buffer (owner,
+  2026-12-23). **◇** It is an optional input of the techniques that support it; without it a
+  mesh stands once, in place.
+
 **◇ A first taxonomy,** incomplete by nature and not yet checked against today's techniques:
 
 | Family | Types | What defines the family |
 |---|---|---|
-| Sources | camera, the world and its changes, chunk supply, mesh instances | Enters the system from outside |
+| Sources | camera, the world and its changes, chunk supply, instance buffer | Enters the system from outside |
 | Volumes | voxel volume, heightfield | Answers questions about space |
 | Primitive sets | quads, boxes, points, triangles | Things to enumerate, then draw or trace |
 | Queries | ray query | Asked along a ray, answers with a hit |

@@ -23,7 +23,9 @@
   its light, and the feature lighting requested with the view is what makes a node read it,
   so a world stating no lighting part supports no lit graph. Light reaches a node only as
   this part of the world edge: there is no edge type for lights or lighting of any kind. The
-  part holds a list of lights; a sun is a direction light with an angular size in it, and
+  world is the only distributor of lights (owner, 2026-12-23): a node may stand as a filter
+  that takes the lights and gives a new, pruned version of them, or the list of the ids of
+  the lights to take into account. The part holds a list of lights; a sun is a direction light with an angular size in it, and
   sunlight is no concept within the graph.
   A light's size is one feature, extent, stated by the view beside lighting and read only by
   the lights input of a shading that casts rays across a light (owner, 2026-12-13). Without
@@ -33,6 +35,11 @@
   Bounced light and ambient occlusion are features of the one shading by the world's lights,
   as a light's size is, not meanings of their own; where both are asked, only the bounces are
   rendered (owner, 2026-12-23).
+  The picture always follows the threshold of faint lights, the reference too, with no toggle
+  for whether it does; the view requests the threshold, a tunable number on a logarithmic knob
+  (owner, 2026-12-23). **◇** Its unit is stops below the view's white.
+  **◇** A light counts at a point where its strength there reaches the threshold, so leaving
+  out lights that nowhere reach it changes nothing in the picture.
   Media are a job of their own (owner, 2026-12-10): the lighting part also describes the
   world's media, as data of the world beside its lights: each a participating medium fully
   described, where it lies (a box), what it takes away of the light per unit of distance and

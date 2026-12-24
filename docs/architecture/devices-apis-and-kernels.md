@@ -44,22 +44,22 @@
 - Some APIs share resources across APIs (CUDA with Vulkan, for example), so nodes of
   different APIs in one kernel can share data.
 
-**Kernels.** The graph has the concept of a kernel: a domain of separate executive control,
-such as a coprocessor.
+**Units.** A unit of the topology is a domain of separate executive control, such as a
+coprocessor.
 
-- A kernel lives on one or more specific devices, and every node within it runs on that
-  kernel's devices. Nodes carry no device outside their kernel: inside it a node chooses its
-  API (how it interfaces with that kernel's hardware) and, when the kernel has several
-  devices, which of them it runs on.
-- **◇** A graph says which kernel drives which nodes, the compiler places control accordingly,
-  and no node knows which kernel drives it.
-- Rules may say which features of the graph a kind of kernel offers; a GPU kernel, for one, may
-  simply refuse something ("you can't do that here"). **◇** What a kernel offers follows from
+- A unit lives on one or more specific devices, and every node within it runs on that unit's
+  devices. Nodes carry no device outside their unit: inside it a node chooses its API (how it
+  interfaces with that unit's hardware) and, when the unit has several devices, which of them
+  it runs on.
+- **◇** A graph says which unit drives which nodes, the compiler places control accordingly,
+  and no node knows which unit drives it.
+- Rules may say which features of the graph a kind of unit offers; a GPU unit, for one, may
+  simply refuse something ("you can't do that here"). **◇** What a unit offers follows from
   the APIs its devices support, not from naming a kind of device.
-- **◇** An open function runs where its caller runs, compiled into it, whatever kernel its node
+- **◇** An open function runs where its caller runs, compiled into it, whatever unit its node
   is in: its component needs code for the caller's API, and the state it reads reaches the
   caller's device in a form the component itself gives (its layout stays private).
-- **◇** A kernel's control runs on its device: consecutive calls on one back end that holds
+- **◇** A unit's control runs on its device: consecutive calls on one back end that holds
   words run as one batch with no host step between them. A count the device wrote (items
   emitted) is read there by the calls after it; the checks (an emission outgrowing its room, a
   state needing to grow) are made once at the batch's end, in one wait, and the batch runs again
