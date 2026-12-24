@@ -168,3 +168,54 @@ pub fn ray(i: u32, seed: u32, range: u32, aim: bool) -> (Ray, f32) {
     };
     (Ray { origin, dir }, tmax)
 }
+
+/// An end of what a touching ray may meet (`0 <= t <= tmax`), asked of ray `i` of seed `seed`.
+enum End {
+    /// Up to exactly the `t` it meets something at.
+    Last,
+    /// From exactly where this ray, along an axis, meets something, on that axis (the index).
+    First(Ray, usize),
+}
+
+/// The end ray `i` of seed `seed` is asked at: one in four the last, one in four the first, along
+/// a random axis from a point of the box of `range` cells each side of the origin, off any grid
+/// (so it meets faces, not edges).
+fn end(i: u32, seed: u32, range: u32) -> Option<End> {
+    let s = hash(seed);
+    let r = |k: u32| hash(s ^ (16 * i + k));
+    let e = r(10);
+    match e % 4 {
+        0 => Some(End::Last),
+        1 => {
+            let (a, mut dir) = ((e / 4 % 3) as usize, [0.0; 3]);
+            dir[a] = if (e / 12).is_multiple_of(2) { 1.0 } else { -1.0 };
+            Some(End::First(Ray { origin: [11, 12, 13].map(|k| exact(r(k), range)), dir }, a))
+        }
+        _ => None,
+    }
+}
+
+/// The ray `i` of seed `seed`, drawn as `ray` up to `tmax`, moved to the end it is asked at
+/// ([`end`]), by where `meets` (the `t` a query itself gives along a ray, of any length) says
+/// something is: so the end is the query's own number to the bit. As drawn where nothing is met. A
+/// start is taken to the nearest 1/1024 on the axis it was found along, which undoes the rounding
+/// of `t` for a face on that grid; its other coordinates are the drawn ones.
+pub(crate) fn at_an_end(
+    i: u32,
+    seed: u32,
+    range: u32,
+    (mut ray, mut tmax): (Ray, f32),
+    meets: impl Fn(&Ray) -> Option<f32>,
+) -> (Ray, f32) {
+    match end(i, seed, range) {
+        Some(End::Last) => tmax = meets(&ray).unwrap_or(tmax),
+        Some(End::First(along, a)) => {
+            if let Some(t) = meets(&along) {
+                ray.origin = along.origin;
+                ray.origin[a] = ((along.origin[a] + along.dir[a] * t) * 1024.0).round_ties_even() * (1.0 / 1024.0);
+            }
+        }
+        None => {}
+    }
+    (ray, tmax)
+}

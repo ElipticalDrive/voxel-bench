@@ -5,4 +5,4 @@ octree_stack_walk vs brute_walk (scalar on cpu; case contact step; case crossing
 octree_stack_walk vs brute_walk (scalar on cpu; query contacts; case contact step; case crossing xyz; volume offers no cursor)	query.hits	12276/12276
 octree_stack_walk vs brute_walk (scalar on cpu; query contacts; case contact step; case crossing xyz; volume offers no cursor; volume offers no empty)	query.hits	12276/12276
 octree_stack_walk vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case contact step; case crossing any; volume offers no cursor)	query.hits	19550/24552	t=5002 largest 2 by 0,4994,8
-octree_stack_walk vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; case contact step; case crossing any; volume offers no cursor)	query.hits	20362/24552	t=4190 largest 2 by 0,4182,8
+octree_stack_walk vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; case contact step; case crossing any; volume offers no cursor)	query.hits	20704/24552	t=3848 largest 2 by 0,3840,8

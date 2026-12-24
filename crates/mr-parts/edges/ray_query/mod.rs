@@ -1514,8 +1514,10 @@ impl Allowed {
 const TIE_MODES: &[mr_core::Mode] = &[mr_core::Mode { value: 0.0, name: "held" }, mr_core::Mode { value: 1.0, name: "first" }];
 
 /// The rays asked of a ray query that exercise [`Contact`]: from points on faces, through edges
-/// and corners between cells, along faces. A region of what is asked of the query, not of the
-/// query itself (every query lies inside); a probe states the knobs making its rays so.
+/// and corners between cells, along faces; and the ends of what a hit may be at, a share of them
+/// asked up to exactly the `t` of a hit, a share from exactly where something is met. A region of
+/// what is asked of the query, not of the query itself (every query lies inside); a probe states
+/// the knobs making its rays so.
 pub(crate) const CONTACTS: mr_core::Region = mr_core::Region { name: "contacts", ty: std::any::TypeId::of::<Value>, takes: mr_core::Takes::Nothing, test: |_, _| true };
 
 impl Rules {
@@ -1829,6 +1831,8 @@ pub fn answers(asked: Vec<(Ray, f32, Option<Hit<Full>>)>) -> mr_core::known::Exp
     })
 }
 
+#[cfg(test)]
+mod ends;
 #[cfg(test)]
 pub(crate) mod mixed;
 #[cfg(feature = "planted")]

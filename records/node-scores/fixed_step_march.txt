@@ -1,6 +1,6 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
 fixed_step_march vs brute_walk (scalar on cpu)	query.hits	7872/24552	wrong cell=15979	t=701 largest 15863605 by 0,0,0,0,0,0,0,0,0,0,0,0,0,6,0,2,22,53,38,98,209,139,94,32,8
-fixed_step_march vs brute_walk (scalar on cpu; query contacts)	query.hits	8990/24552	wrong cell=14801	t=749 largest 15863605 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,14,6,8,27,24,143,179,148,120,72,8	orientation=14 largest 16777216 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,14
+fixed_step_march vs brute_walk (scalar on cpu; query contacts)	query.hits	10134/24552	wrong cell=13735	t=671 largest 15863605 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,14,6,8,27,18,129,159,130,108,64,8	orientation=14 largest 16777216 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,14
 fixed_step_march vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	query.hits	3865/12276	wrong cell=7985	t=426 largest 15863605 by 0,73,0,0,0,0,0,0,0,0,0,0,0,3,0,1,11,28,19,49,105,70,47,16,4
-fixed_step_march vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts)	query.hits	4439/12276	wrong cell=7398	t=434 largest 15863605 by 0,58,0,0,0,0,0,0,0,0,0,0,0,0,7,3,4,14,12,73,89,74,60,36,4	orientation=6 largest 16777216 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,6
+fixed_step_march vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts)	query.hits	5016/12276	wrong cell=6864	t=391 largest 15863605 by 0,53,0,0,0,0,0,0,0,0,0,0,0,0,7,3,4,14,9,66,80,65,54,32,4	orientation=6 largest 16777216 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,6
