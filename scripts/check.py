@@ -531,6 +531,40 @@ def opened(path, binary):
 ALONE = {"builds": [], "timing": ["--test-threads=1"]}
 
 
+# GPU memory (GB) that must be free for a test process to start: one takes up to 0.7 (2026-12-24),
+# and those just started may not have taken theirs. Three checkouts' tests and four workers' filled
+# 8 GB, and a device that cannot be opened reads as a fault of the code.
+GPU_FREE_GB = 2
+
+
+def gpu_free_gb():
+    """The GPU memory free, by the driver's tool; None where there is none (no NVIDIA GPU)."""
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+                             capture_output=True, text=True, timeout=20).stdout
+        return min(int(l) for l in out.split()) / 1024
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+
+
+def gpu_room(name, longest=600):
+    """Returns once the GPU has room for one more test process, among all checkouts, or after
+    `longest` seconds (what fills it may be no test of ours). They are let through one at a time,
+    each given a moment to take its memory where little is left."""
+    if (free := gpu_free_gb()) is None:
+        return
+    import fcntl
+    began = time.monotonic()
+    with open(pathlib.Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "mr-check-gpu.lock", "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        while (free := gpu_free_gb()) is not None and free < GPU_FREE_GB and time.monotonic() - began < longest:
+            time.sleep(2)
+        if free is not None and free < 2 * GPU_FREE_GB:
+            time.sleep(3)
+    if (waited := time.monotonic() - began) >= 10:
+        print(f"{name} waited {waited:.0f} s for room on the GPU", flush=True)
+
+
 def run_tests(files):
     """Runs the tests' modules (every `tests/*.rs` of the workspace, or just `files`), each in
     processes of its own, and, for all, the libraries' and documentation's tests, concurrently;
@@ -573,6 +607,7 @@ def run_tests(files):
         name = module + (f"-part{(every + divided).index(job)}" if count[module] > 1 else "")
         opens = logs / f"opens-{name}.txt"
         opens.unlink(missing_ok=True)
+        gpu_room(name)
         began = time.monotonic()
         s, t = cargo(["test", "-q", "--no-fail-fast", *flags, *more], logs / f"test-{name}.log",
                      {"MR_OPENS": str(opens), "MR_CHECK_COUNTS": str(logs)})
