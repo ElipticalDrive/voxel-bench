@@ -2,6 +2,7 @@
 
 pub mod drawn;
 pub mod exact;
+pub mod holders;
 pub mod recorded;
 
 use mr_core::compile::Output;
