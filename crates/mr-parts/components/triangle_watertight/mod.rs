@@ -10,10 +10,9 @@
 //! the device as words.
 use crate::edges::{
     ray_query::{self, Finds, Hit, Members},
-    triangles::{self, Triangle},
+    triangles::{self, Triangle, kept::Kept},
 };
 use crate::edges::triangles::meet::sub;
-use crate::tree_mesh::Items;
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Ray, Read, Write};
 /// Where the ray from `o` along `d` meets `tri` within `[0, tmax]` by the watertight
 /// intersection: t, and whether from the side its normal points to.
@@ -205,48 +204,35 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
 /// it was given last.
 #[inline]
 pub fn query(node: &Node) -> Mesh {
-    Mesh(node.tris.clone(), node.behind)
+    Mesh(node.kept.tris.clone(), node.behind)
 }
 
 #[derive(Default)]
 pub struct Node {
-    tris: triangles::Value,
-    /// How many times the triangles changed.
-    version: u64,
+    kept: Kept,
     /// How far past a hit the point naming its cell is taken.
     behind: f32,
-}
-
-impl Node {
-    /// Takes the triangles given, when they are not those held word for word ([`Items::same`]).
-    fn take(&mut self, tris: &triangles::Value) {
-        if !self.tris.same(tris) {
-            self.tris = tris.clone();
-            self.version += 1;
-        }
-    }
 }
 
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
         if f == 0 {
-            self.take(&triangles::input(io, 0));
+            self.kept.take(&triangles::input(io, 0));
         } else {
             ray_query::put(io, 0, query(self));
         }
     }
     fn words_version(&self) -> u64 {
-        self.version
+        self.kept.version
     }
     fn words(&self) -> Vec<Vec<u32>> {
-        vec![self.tris.words()]
+        vec![self.kept.words()]
     }
     fn takes_words(&self) -> bool {
         true
     }
     fn take_words(&mut self, words: Vec<Vec<u32>>) {
-        self.tris = Items::read(&words[0]);
-        self.version += 1;
+        self.kept.take_words(&words[0]);
     }
 }
 

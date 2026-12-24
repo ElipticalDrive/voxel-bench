@@ -7,9 +7,9 @@
 //! device as words.
 use crate::edges::{
     ray_query::{self, Finds, Hit, Members},
-    triangles,
+    triangles::{self, kept::Kept},
 };
-use crate::tree_mesh::{Items, Nearest};
+use crate::tree_mesh::Nearest;
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Ray, Read, Write};
 
 /// The triangles, and how far past a hit the point naming its cell is taken.
@@ -61,48 +61,35 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
 /// it was given last.
 #[inline]
 pub fn query(node: &Node) -> Mesh {
-    Mesh(node.tris.clone(), node.behind)
+    Mesh(node.kept.tris.clone(), node.behind)
 }
 
 #[derive(Default)]
 pub struct Node {
-    tris: triangles::Value,
-    /// How many times the triangles changed.
-    version: u64,
+    kept: Kept,
     /// How far past a hit the point naming its cell is taken.
     behind: f32,
-}
-
-impl Node {
-    /// Takes the triangles given, when they are not those held word for word ([`Items::same`]).
-    fn take(&mut self, tris: &triangles::Value) {
-        if !self.tris.same(tris) {
-            self.tris = tris.clone();
-            self.version += 1;
-        }
-    }
 }
 
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
         if f == 0 {
-            self.take(&triangles::input(io, 0));
+            self.kept.take(&triangles::input(io, 0));
         } else {
             ray_query::put(io, 0, query(self));
         }
     }
     fn words_version(&self) -> u64 {
-        self.version
+        self.kept.version
     }
     fn words(&self) -> Vec<Vec<u32>> {
-        vec![self.tris.words()]
+        vec![self.kept.words()]
     }
     fn takes_words(&self) -> bool {
         true
     }
     fn take_words(&mut self, words: Vec<Vec<u32>>) {
-        self.tris = Items::read(&words[0]);
-        self.version += 1;
+        self.kept.take_words(&words[0]);
     }
 }
 
@@ -143,26 +130,5 @@ pub fn component() -> Component {
             "The nearest of a mesh's triangles along the ray, every triangle tried.",
             mr_core::node_maker(|k| Box::new(Node { behind: k.get("behind") as f32, ..Node::default() })),
         )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::edges::triangles::Triangle;
-    use super::*;
-    use std::sync::Arc;
-
-    /// A mesh differing from the last only in the sign of a zero is another: its words differ.
-    #[test]
-    fn a_mesh_differing_only_in_a_zeros_sign_is_taken() {
-        let one = |z: f32| -> triangles::Value { Arc::new(vec![Triangle { corners: [[0.0, 1.0, z], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]], material: 1, parts: crate::edges::triangles::none() }]) };
-        let mut node = Node::default();
-        node.take(&one(0.0));
-        let version = node.version;
-        node.take(&one(0.0));
-        assert_eq!(node.version, version);
-        node.take(&one(-0.0));
-        assert_eq!(node.version, version + 1);
-        assert_eq!(node.words()[0][2], (-0.0f32).to_bits());
     }
 }

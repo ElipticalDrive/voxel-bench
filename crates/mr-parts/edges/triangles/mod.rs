@@ -4,6 +4,7 @@
 //! a technique states otherwise (the corner case `overlap` of its reference).
 #[cfg(test)]
 mod exact;
+pub mod kept;
 pub(crate) mod meet;
 pub mod reference;
 pub mod trees;
