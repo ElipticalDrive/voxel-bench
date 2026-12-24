@@ -156,6 +156,7 @@ rel requested(Frame)
 enum Hardware = Rasteriser | RayQueries
 
 O1  o  is     all c: Component | c = (state(c), functions(c), inputs(c), outputs(c), knobs(c))   -- a reusable unit
+O1z o:12-23 must all c: Component | "c states the default value of each of its knobs; it may be any value, not necessarily off"
 O2  o  is     all n: Node | "n is an instance, like an instance of a struct, of" component(n) and not has_control(n)
 O3  o  is     all e: Edge | e = (src(e), dst(e), timing(e))   -- a binding of an output to an input, with a timing
 O4  o  is     all t: EdgeType | t = "a contract of what an edge carries: an interface, not one piece of data"
@@ -559,6 +560,7 @@ fn checks : Any -> Nat                     -- waits for the device made by a uni
 # Topology
 D20 o:12-21 is "a topology states the machines and devices used, how they connect and what data is transferred, described through the API"
 D21 o:12-21 is "a unit is a CPU, a group of CPUs standing in its place, or a GPU"
+D21a o:12-23 may "units together own more cores than the machine has; it is said where it happens (probably more processes than cores, balanced by the operating system)"
 D22 o:12-21 may "GPU code invoked through draw calls"
 D22a o:12-21 must "GPU code with a domain of control of its own runs as a specialised unit, its data bridge optimised in compilation"
 D22b o:12-21 never "persistent GPU kernels relied on everywhere"
@@ -853,6 +855,7 @@ Q17j o:12-22 accept "the derived reference checks the combination and does not g
 Q17k o:12-22 never "correctness is tested where the work would grow beyond linear in the techniques"
 Q17l o:12-23 never "a test enumerates placements"   -- the pieces are tested, not the structures: each component on each device by its own checks, each edge type crossing once each way, of the rest a fixed seeded number per run
 Q17c o:12-02 must "the pipeline check sets the reference renderer to the corner-case policy the pipeline's techniques state [Q15b]: for each case on whose mode the pipeline's nodes stating one agree, every knob of that case the reference graph's nodes declare is set to that mode; where they disagree the reference's default stays and the result says so; the result names the modes set; only declared facts are read, by the case's name [Q16]"
+Q17z o:12-23 must "in a reference derived from the pipeline node by node, each node is set to the corner-case policy of the technique it stands in for; techniques that disagree are each judged by their own [Q15b]; Q17c holds for a reference graph named by hand"
 Q18 o  must   all p: Pipeline | idealness(p, ReferenceRenderer) and "judgements of speed, timing and consistency against" wanted(User)
 Q18a o must   ReferenceRenderer in Graph and made_of(ReferenceRenderer, "CPU scalar reference components")
                 and guaranteed_correct(ReferenceRenderer) and "trusted through tests on small worlds with known answers"

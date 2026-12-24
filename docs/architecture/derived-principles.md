@@ -25,6 +25,8 @@ corrects it by saying so.
 5. **Generic by default; a special case only when the owner names it.** "I dislike things that
    are still not generic" (2026-11-15); "I will tell you when we do non generic things"
    (2026-11-29). A concept that serves only an old special case is removed, not renamed.
+   Names too: a name narrower than the thing (sun, for any light) suggests a difference that
+   does not exist; only distinctions that should exist are made (2026-12-23).
 6. **Correctness is tested, never guessed** (2026-11-24); full sweeps at scale are
    impossible by nature, not a defect to fix.
 7. **Foundation before scale.** Scaling waits until the ground it stands on is verified,

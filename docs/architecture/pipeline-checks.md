@@ -38,6 +38,9 @@
   the reference's default stays, and the result says so; the result names the modes set.
   Only declared facts are read, by the case's name: the check still reaches into neither
   graph (proposal accepted by the owner, 2026-12-02).
+- That is the rule for a reference graph named by hand. In a reference derived from the
+  pipeline node by node, each node follows the policy of the technique it stands in for, so
+  techniques that disagree on a case are each judged by their own (owner, 2026-12-23).
 - The same inputs for both are the pipeline's input nodes: the check feeds the pipeline and
   the reference renderer through them. The check can be
   turned off, since running the slow reference renderer slows a switch of pipelines (owner,

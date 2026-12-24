@@ -7,6 +7,9 @@
 - Its items are units of two kinds, CPUs and GPUs. A CPU unit is one CPU, or a group of CPUs
   standing in its place (a work group, under Splitting in [Edge types](edge-types.md)) (owner,
   2026-12-21). **◇** How many cores a unit owns is the program's choice.
+  Units may together own more cores than the machine has: it is allowed, and said where it
+  happens. It probably means more processes than cores, balanced by the operating system
+  (owner, 2026-12-23).
 - GPU code invoked through draw calls is no breach of the architecture. Where GPU code has a
   domain of control of its own, it runs as a different, very specialised unit of the
   topology, the data bridge to it optimised in compilation. Persistent GPU kernels are not

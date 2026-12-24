@@ -2,6 +2,8 @@
 
 - A node owns state and exposes callable functions. It has no loop of its own and no executive
   control: it never decides when it runs.
+- A node states the default value of each of its knobs: any value, not necessarily off
+  (owner, 2026-12-23).
 - Its functions may loop. Every loop is bounded and every call finishes in finite time, so
   control returns to the caller.
 - **◇** It knows its inputs only as things it can read or call through their types, never which
