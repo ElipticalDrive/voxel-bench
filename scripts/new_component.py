@@ -10,7 +10,8 @@ left in place so the copy builds and passes PATTERN's checks until rewritten, ea
 its kind: `// NEW(NAME) code:` a code place (every function body, text code `const ...: &str`),
 `// NEW(NAME) doc:` a statement in words (the module doc, the component's doc), `// NEW(NAME)
 fact:` a fact of the component (`component()`, cases, regions), `// NEW(NAME) test:` a unit
-test. Then prints what must be written; the parts each port of the node type gives or reads in
+test. Of a reference, what makes it one stays behind: its known answers and the fact `reference`
+(the copy is a technique). Then prints what must be written; the parts each port of the node type gives or reads in
 the type's other techniques (a technique giving fewer than the others cannot stand in their
 place in a graph whose readers read them), by the test `the_parts_of_its_type` of
 tests/component.rs (a build of that test where it is not built yet); how the unit test's helper
@@ -44,6 +45,12 @@ dst = PARTS / "components" / name
 
 def camel(n):
     return "".join(w.capitalize() for w in n.split("_"))
+
+
+def technique(text):
+    """A reference's `text` as a technique's: without its known answers."""
+    text = re.sub(r"^mod known;\n+|^ *known: mr_core::known_maker\(.*\),\n", "", text, flags=re.M)
+    return text.replace('("is", "reference")', '("is", "technique")')
 
 
 def renamed(text):
@@ -102,12 +109,13 @@ def ports():
 
 
 parts = ports()
-files = sorted(p for p in src.rglob("*") if p.is_file())
+reference = '("is", "reference")' in (src / "mod.rs").read_text()
+files = sorted(p for p in src.rglob("*") if p.is_file() and not (reference and p.name == "known.rs"))
 plan = []
 for f in files:
     rel = f.relative_to(src)
     text = f.read_text()
-    new = renamed(text)
+    new = renamed(technique(text) if reference else text)
     if f.suffix == ".rs":
         new, marks = marked(new)
         plan.append((rel, marks, text.count("\n")))
