@@ -2,11 +2,14 @@
 //! form calls open functions through their values (per pixel, per step, per item), the built
 //! form calls none so, every caller built with its providers in place, whatever its domain,
 //! and both give the same images. And every native component offering or calling open
-//! functions states the element function a build needs.
+//! functions states the element function a build needs. With planted parts: open functions that
+//! may be missing are compiled in where given, and where not (left unbound, or their feature off)
+//! their caller, generic over them, is built too.
 use mr_testing::shipped_and;
 
-use mr_core::{Access, Builds, Domain, Graph, Options, Read};
+use mr_core::{Access, Builds, Component, Domain, Feature, FnDecl, Graph, Options, Out, Port, Program, Read, Write};
 use mr_parts::image::Image;
+use mr_parts::planted::{self, once};
 use mr_testing::{built, edge_mut, end, link};
 
 const SCREEN: [u32; 2] = [64, 40];
@@ -157,5 +160,61 @@ fn an_open_read_called_at_run_time_by_a_fusing_caller_says_why() {
     assert!(joined.to_string().contains("made at run time"), "{joined}");
     for e in called {
         assert!(matches!(&e.how, mr_core::EdgeHow::Called(Some(_))), "called without its reason: {e}");
+    }
+}
+
+/// A planted caller of a table and of a second one, which may be left unbound and exists only
+/// with a planted feature: bound, left unbound, and bound with its feature off, it is built, the
+/// tables given compiled in, and gives what the dynamic form gives.
+#[test]
+fn a_caller_of_open_functions_that_may_be_missing_is_built_with_and_without_them() {
+    const SHINE: Feature = Feature { name: "shine", doc: "planted", concerns: &[] };
+    let _keep = mr_core::Keep::new();
+    let mut lib = mr_parts::library();
+    let apis = planted::apis(&lib);
+    let table = move |name| Port::of::<once::Value>(name).code(apis.0, once::OPEN);
+    let gives = move || Component {
+        outputs: vec![table("table")],
+        functions: vec![FnDecl { writes: vec![Write::Output { port: 0, how: Out::Callable }], apis: vec![apis.0], ..FnDecl::new("table", Domain::Open) }],
+        code: vec![(apis.0, once::GIVE)],
+        ..Component::new("A planted part.", mr_core::node_maker(|_| Box::new(once::Giver)))
+    };
+    let maybe = move || Component {
+        inputs: vec![table("p"), table("q").only_with(SHINE).optional(), planted::sight::sight("view", apis.0, apis.1).reads("shine")],
+        outputs: vec![planted::list("out", apis)],
+        functions: vec![FnDecl {
+            reads: [0, 1].map(|input| Read::Input { input, how: Access::Calls }).to_vec(),
+            writes: vec![Write::Output { port: 0, how: Out::One }],
+            apis: vec![apis.0],
+            ..FnDecl::new("maybe", Domain::Once)
+        }],
+        code: vec![(apis.0, once::MAYBE)],
+        ..Component::new("A planted part.", mr_core::node_maker(|_| Box::new(once::Maybe)))
+    };
+    lib.components_mut().extend([("table", mr_core::component_maker(gives)), ("maybe", mr_core::component_maker(maybe))]);
+    for (bound, shine, want) in [(true, 1, 38 + 52), (false, 1, 38 + 1), (true, 0, 38 + 1)] {
+        let g = built(|s| {
+            let view = s.input("Vec<Sight<0>>").named("v").field("shine", shine);
+            let [p, q] = ["p", "q"].map(|n| s.node("table").named(n));
+            let m = s.node("maybe").named("m");
+            m.read("p", p.out("table"));
+            if bound {
+                m.read("q", q.out("table"));
+            }
+            m.read("view", view);
+            s.output(m.out("out")).named("out");
+        });
+        for fuse in [false, true] {
+            let options = Options { fuse, builds: Builds::Wait, swap_checks: 0, ..Options::default() };
+            let mut p = Program::compile_with(&g, &lib, options).unwrap_or_else(|e| panic!("{e:?}"));
+            let open = p.open_calls();
+            open.counting(true);
+            let out = p.next_values().unwrap();
+            let calls = open.calls();
+            open.counting(false);
+            let what = format!("bound {bound}, shine {shine}, fuse {fuse}");
+            assert_eq!(out[0].words[..], [want], "{what}");
+            assert_eq!(calls == 0, fuse, "{what}: {calls} calls through dynamic forms");
+        }
     }
 }

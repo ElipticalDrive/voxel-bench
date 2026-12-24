@@ -1234,6 +1234,26 @@ pub mod once {
         }
     }
 
+    /// The node of a caller of a table and of another that may be missing.
+    pub struct Maybe;
+
+    /// The same code with the feature the second table exists with (`shine`) and without it.
+    pub const MAYBE: &str = concat!("$with shine\n", module_path!(), "::{maybe}\n$else\n", module_path!(), "::{maybe}\n$end\n");
+
+    /// What it makes of them: `pick(5)` of the one plus `pick(7)` of the other, 1 without it.
+    #[inline]
+    pub fn maybe<P: Pick + ?Sized, Q: Pick + ?Sized>(_: &Maybe, p: &P, q: Option<&Q>) -> u32 {
+        p.pick(5) + q.map_or(1, |q| q.pick(7))
+    }
+
+    impl DynNode for Maybe {
+        fn call(&mut self, _: usize, io: &mut Io) {
+            let (p, q): (&Value, Option<&Value>) = (io.input(0), io.input_if(1));
+            let v = maybe(self, &**p, q.map(open));
+            io.put::<Vec<u32>>(0, vec![v]);
+        }
+    }
+
     /// The hoisting caller's node: its state `pick(5) + pick(7)`, made once a frame, read per
     /// item.
     #[derive(Default)]

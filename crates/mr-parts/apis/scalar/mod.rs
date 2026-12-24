@@ -381,6 +381,12 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
             // place of their own.
             let standing = mr_core::members::standing(&node.knobs.members_in);
             let member = |i: usize| node.knobs.members_in.iter().any(|m| m.2 == i);
+            // An input not given: of open functions, none of the dynamic form its type gives
+            // (`open`), the code taking it being generic over what is given.
+            let none = |input: usize| {
+                let port = node.decl.inputs[input].holding(taken(node, input).1);
+                named_fn(&port, "open").map_or("None".to_string(), |open| format!("absent({open})"))
+            };
             for input in 0..node.decl.inputs.len() {
                 if standing.iter().any(|s| s.1 == input || (s.0 == input && member(input))) {
                     continue;
@@ -389,7 +395,7 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
                 let port = &node.decl.inputs[input];
                 // A read its features left out: not given.
                 if node.knobs.left_out.contains(&(decl.name, input)) {
-                    args.push("None".into());
+                    args.push(none(input));
                     continue;
                 }
                 let Some(how) = decl.reads.iter().find_map(|r| match *r {
@@ -400,7 +406,7 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
                 };
                 let optional = port.need != Need::Always;
                 let Some(slot) = node.bound[input] else {
-                    args.push("None".into());
+                    args.push(none(input));
                     continue;
                 };
                 let get = if optional { "input_if" } else { "input" };
@@ -632,7 +638,7 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
         rest.iter().map(|l| format!("{l}\n")).collect::<String>()
     );
     let text = format!(
-        "// Built for `{}`.\n{TYPED}#[unsafe(no_mangle)]\n#[allow(unused_variables, clippy::all)]\npub fn mr_built(g: &mut ::mr_core::Group) {{\n    \
+        "// Built for `{}`.\n{HELPERS}#[unsafe(no_mangle)]\n#[allow(unused_variables, clippy::all)]\npub fn mr_built(g: &mut ::mr_core::Group) {{\n    \
          let extent = g.extent;\n{pre}{lists}{looped}{counted}{after}}}\n",
         plan.name(n, f),
     );
@@ -649,8 +655,10 @@ fn formed(plan: &Plan, n: usize, slot: usize, e: &str) -> String {
     format!("::{}::extension::formed({e}, {at}, &[{}])", module_path!(), knobs.join(", "))
 }
 
-/// Gives `e`, its type the element `at` gives (what a fused writer's value is pinned by).
-const TYPED: &str = "#[allow(dead_code)]\n#[inline(always)]\nfn typed<V: ?Sized, E>(_: for<'a> fn(&'a V, usize) -> &'a E, e: E) -> E {\n    e\n}\n";
+/// What every build may call: `typed` gives `e`, its type the element `at` gives (what a fused
+/// writer's value is pinned by); `absent` gives no value, of the dynamic form `open` gives.
+const HELPERS: &str = "#[allow(dead_code)]\n#[inline(always)]\nfn typed<V: ?Sized, E>(_: for<'a> fn(&'a V, usize) -> &'a E, e: E) -> E {\n    e\n}\n\
+    #[allow(dead_code)]\n#[inline(always)]\nfn absent<'a, V: ?Sized, D: ?Sized>(_: fn(&'a V) -> &'a D) -> Option<&'a D> {\n    None\n}\n";
 
 /// Shared libraries this process has loaded whose file name starts with `prefix`, with the
 /// inode each was mapped from.
