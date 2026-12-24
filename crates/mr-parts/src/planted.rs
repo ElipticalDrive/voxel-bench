@@ -600,7 +600,7 @@ pub mod parts {
     macro_rules! grid {
         ($name:ident, $e:ty, $parted:ident, $to:ident) => {
             pub mod $name {
-                pub const CODE: &str = concat!(module_path!(), "::{at, collect, narrow, to}");
+                pub const CODE: &str = concat!(module_path!(), "::{at, len, collect, narrow, to}");
                 pub use super::$to as to;
                 /// [`super::narrowed`] of its type.
                 pub fn narrow(v: &mr_core::Value, taken: u32) -> mr_core::Value {
@@ -609,6 +609,10 @@ pub mod parts {
                 #[inline]
                 pub fn at(v: &Vec<$e>, i: usize) -> &$e {
                     &v[i]
+                }
+                #[inline]
+                pub fn len(v: &Vec<$e>) -> usize {
+                    v.len()
                 }
                 #[inline]
                 pub fn collect(list: Vec<$e>) -> Vec<$e> {
@@ -910,6 +914,67 @@ pub mod parts {
     pub fn new_read_both_a(k: &Knobs) -> Box<dyn DynNode> {
         let _ = (k.input_holds(1, "a"), k.input_holds(2, "a"));
         uncounted(read_both_run)
+    }
+
+    pub const TAKE_NONE: &str = concat!(module_path!(), "::{take_none}");
+
+    /// `v`; its code takes an element holding no part, and no other.
+    #[inline]
+    pub fn take_none(_: &Run, _: [u32; 2], _: [u32; 2], x: &Two<(), ()>) -> u32 {
+        x.v
+    }
+
+    /// [`take_none`]'s node object: it never asks what its input holds.
+    pub fn new_take_none(_: &Knobs) -> Box<dyn DynNode> {
+        uncounted(|_, io| {
+            let x = two0::narrow(io.value(1).expect("an input bound"), 0);
+            let x = x.downcast_ref::<Vec<Two<(), ()>>>().expect("narrowed");
+            io.put(0, x.iter().map(|x| x.v).collect::<Vec<u32>>());
+        })
+    }
+
+    pub const BESIDE: &str = concat!(module_path!(), "::{beside}");
+
+    /// The word `w` + `v` + the parts of `y` its code takes.
+    #[inline]
+    pub fn beside<P: Opt, Q: Opt>(_: &Run, _: [u32; 2], _: [u32; 2], w: &u32, y: &Two<P, Q>) -> u32 {
+        w + y.v + y.a.word() + y.b.word()
+    }
+
+    /// Takes the parts `TAKEN` of input 2: the others count 0.
+    fn beside_run<const TAKEN: u32>(_: &Run, io: &mut Io) {
+        let y = narrowed::<Twos>(io.value(2).expect("an input bound"), TAKEN);
+        let y = narrowed::<Twos>(&y, 3);
+        let y = y.downcast_ref::<Vec<Two<W, W>>>().expect("narrowed");
+        let v = io.input::<Vec<u32>>(1).iter().zip(y).map(|(w, y)| w + y.v + y.a.0 + y.b.0).collect::<Vec<u32>>();
+        io.put(0, v);
+    }
+
+    /// [`beside`]'s node object, asking for `a` of input 2, and for `b` where `both`.
+    pub fn new_beside(k: &Knobs, both: bool) -> Box<dyn DynNode> {
+        let _ = (k.input_holds(2, "a"), both && k.input_holds(2, "b"));
+        uncounted(if both { beside_run::<3> } else { beside_run::<1> })
+    }
+
+    pub const ITEM_PICK: &str = concat!(module_path!(), "::{item_pick}");
+
+    /// Over items: `v` + what the table `p` gives at the item's index; its code takes an item
+    /// holding no part, and no other.
+    #[inline]
+    pub fn item_pick<P: super::once::Pick + ?Sized>(_: &Run, i: u32, _: u32, _: [u32; 2], x: &One<()>, p: &P) -> u32 {
+        x.v + p.pick(i)
+    }
+
+    /// [`item_pick`]'s node object: it never asks what its items hold.
+    pub fn new_item_pick(_: &Knobs) -> Box<dyn DynNode> {
+        uncounted(|r, io| {
+            let x = one0::narrow(io.value(0).expect("an input bound"), 0);
+            let x = x.downcast_ref::<Vec<One<()>>>().expect("narrowed");
+            let p: &super::once::Value = io.input(1);
+            let count = x.len() as u32;
+            let v = (0..).zip(x).map(|(i, x)| item_pick(r, i, count, [0, 0], x, &**p)).collect::<Vec<u32>>();
+            io.put(0, v);
+        })
     }
 
     // ---- Open functions: `look(i)`, the element `give` gives at index i of a grid.

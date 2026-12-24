@@ -27,6 +27,7 @@ use mr_core::{
 };
 use mr_parts::planted;
 use mr_parts::planted::within;
+use mr_parts::planted::once;
 use mr_parts::planted::parts::{self as p, Elem, One, Two, W};
 use mr_core::graph::NodeSpec;
 use mr_core::structure::{Edge, Gate, Node, Structure};
@@ -584,6 +585,23 @@ fn read_both_a() -> Component {
     component(vec![list("size"), two("x").reads("a"), two("y").reads("a")], vec![list("out")], f, p::new_read_both_a, p::READ_BOTH_A, READ_BOTH_A)
 }
 
+/// `v` of input 1, its code taking no part (scalar code only).
+fn take_none() -> Component {
+    let mut f = over_frame("take_none", Some(Access::AtOwn), Out::One);
+    f.apis = vec![apis().0];
+    component(vec![list("size"), two("x")], vec![list("out")], f, p::new_take_none, p::TAKE_NONE, "")
+}
+
+/// A word of input 1 + `v` + `a` of input 2, and + `b` where `BOTH` (scalar code only).
+fn beside<const BOTH: bool>() -> Component {
+    let mut f = over_frame("beside", Some(Access::AtOwn), Out::One);
+    f.reads.push(Read::Input { input: 2, how: Access::AtOwn });
+    f.apis = vec![apis().0];
+    let y = two("y").reads("a");
+    let y = if BOTH { y.reads("b") } else { y };
+    component(vec![list("size"), list("x"), y], vec![list("out")], f, |k| p::new_beside(k, BOTH), p::BESIDE, "")
+}
+
 const LOOKS: &str = "
 $holds out.twice
 fn $self.out.look(i: u32, extent: vec2<u32>) -> One1 {
@@ -804,6 +822,28 @@ fn item_sum() -> Component {
     component(vec![x], vec![list("out")], over_items("word", vec![Write::Output { port: 0, how: Out::One }]), new, "", ITEM_SUM)
 }
 
+fn table_port(name: &'static str) -> Port {
+    Port::of::<once::Value>(name).code(apis().0, once::OPEN)
+}
+
+/// A table of open functions, compiled into its callers (scalar code only).
+fn table() -> Component {
+    let f = FnDecl {
+        writes: vec![Write::Output { port: 0, how: Out::Callable }],
+        apis: vec![apis().0],
+        ..FnDecl::new("table", Domain::Open)
+    };
+    component(vec![], vec![table_port("table")], f, |_| Box::new(once::Giver), once::GIVE, "")
+}
+
+/// Per item `v`, its code taking no part, + what a table gives at its index (scalar code only).
+fn item_pick() -> Component {
+    let mut f = over_items("item_pick", vec![Write::Output { port: 0, how: Out::One }]);
+    f.reads.push(Read::Input { input: 1, how: Access::Calls });
+    f.apis = vec![apis().0];
+    component(vec![one("x"), table_port("p")], vec![list("out")], f, p::new_item_pick, p::ITEM_PICK, "")
+}
+
 fn library(seen: &Arc<Seen>) -> Library {
     let mut lib = recorded::recording(mr_parts::library(), &seen.sources, |_| true);
     let (r1, r2) = (seen.clone(), seen.clone());
@@ -830,6 +870,9 @@ fn library(seen: &Arc<Seen>) -> Library {
         ("give_two", counting_in(give_two)),
         ("read_a", mr_core::component_maker(read_a)),
         ("read_both_a", mr_core::component_maker(read_both_a)),
+        ("take_none", mr_core::component_maker(take_none)),
+        ("beside_a", mr_core::component_maker(beside::<false>)),
+        ("beside_both", mr_core::component_maker(beside::<true>)),
         ("looks", counting_in(looks)),
         ("sample_plain", mr_core::component_maker(sample_plain)),
         ("sample_sum", mr_core::component_maker(sample_sum)),
@@ -839,6 +882,8 @@ fn library(seen: &Arc<Seen>) -> Library {
         ("again", mr_core::component_maker(again)),
         ("item_plain", mr_core::component_maker(item_plain)),
         ("item_sum", mr_core::component_maker(item_sum)),
+        ("table", mr_core::component_maker(table)),
+        ("item_pick", mr_core::component_maker(item_pick)),
     ]);
     lib
 }
@@ -1173,6 +1218,74 @@ fn an_open_value_is_narrowed_before_it_is_called_in_a_build() {
         }
     }
     assert_eq!(frames[0], frames[1], "built and unbuilt");
+}
+
+/// A function over items held with more parts than it takes (their writer's output shown
+/// whole), built for the open functions compiled into it: its items are narrowed once, and it
+/// runs over the narrowed ones, counted by the `len` of the type holding the parts taken.
+#[test]
+fn the_items_a_build_runs_over_are_the_narrowed_ones() {
+    let seen = Arc::<Seen>::default();
+    let g = built(|s| {
+        let [z, g, t, r] = nodes_of(s, [("z", "size"), ("g", "give"), ("t", "table"), ("r", "item_pick")]);
+        sizes(z, &[g]);
+        takes(r, g);
+        r.read("p", t.out("table"));
+        shows(s, &[("g", g), ("r", r)]);
+    });
+    let mut frames = vec![];
+    for fuse in [false, true] {
+        let options = Options { fuse, builds: Builds::Wait, ..Options::default() };
+        let mut prog = Program::compile_with(&g, &library(&seen), options).unwrap_or_else(|e| panic!("{e:?}"));
+        let all = seen.recorded().join("\n");
+        assert_eq!(holds(&prog, "g.out -> r.x"), ["twice"], "fuse {fuse}");
+        let f = sorted_words(&mut prog);
+        let want: Vec<u32> = (0..PIXELS as u32).map(|i| base(i) + 7 * i + 3).collect();
+        assert_eq!(named(&f, "r"), &want, "fuse {fuse}");
+        frames.push(f);
+        if fuse {
+            assert!(all.contains("item_pick(") && all.contains("one0::len(n"), "{all}");
+            assert_eq!(all.matches("one1::narrow(v, 0)").count(), 1, "narrowed once: {all}");
+        }
+    }
+    assert_eq!(frames[0], frames[1], "built and unbuilt");
+}
+
+/// Two readers of one value in one build (the one computed in place in the other), the first
+/// taking no part of the two held, the other one of them or both: each has the value in the
+/// form its own code takes.
+#[test]
+fn readers_of_one_value_in_a_build_each_have_the_form_they_take() {
+    let seen = Arc::<Seen>::default();
+    /// A reader, its words by the base word, and what its build holds.
+    type Case = (&'static str, fn(u32) -> u32, &'static [&'static str]);
+    let cases: [Case; 2] = [
+        ("beside_a", |v| 5 * v, &["two3::narrow(v, 0)", "two3::narrow(v, 1)", "two0::at(n", "two1::at(n"]),
+        ("beside_both", |v| 6 * v + 100, &["two3::narrow(v, 0)", "two0::at(n", "two3::at(b"]),
+    ];
+    for (reader, want, wanted) in cases {
+        let mut frames = vec![];
+        for how in [How::CpuApart, How::CpuFused] {
+            let g = as_how(how, |s| {
+                let [z, g, b, r] = nodes_of(s, [("z", "size"), ("g", "give_two"), ("b", "take_none"), ("r", reader)]);
+                sizes(z, &[g, b, r]);
+                takes(b, g).apart();
+                marked(how, takes(r, b));
+                r.read("y", g.out("out")).apart();
+                shows(s, &[("g", g), ("r", r)]);
+            });
+            let Some((mut prog, sources)) = compiled(&seen, &g) else { unreachable!() };
+            assert_eq!(holds(&prog, "g.out -> b.x"), ["a", "b"], "{reader} {how:?}");
+            let f = sorted_words(&mut prog);
+            assert_eq!(named(&f, "r"), &expect(want), "{reader} {how:?}");
+            frames.push(f);
+            if matches!(how, How::CpuFused) {
+                let all = sources.join("\n");
+                assert!(all.contains("take_none(") && wanted.iter().all(|w| all.contains(w)), "{reader}: {all}");
+            }
+        }
+        assert_eq!(frames[0], frames[1], "{reader}: built and unbuilt");
+    }
 }
 
 #[test]

@@ -292,43 +292,59 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
         pre: String,
         /// Locals made so far in the loop's body.
         locals: usize,
+        /// The names of the locals made before the loop, each saying what it holds and its form.
+        made: Vec<String>,
     }
     impl Gen<'_> {
-        /// The variable holding what `b` binds, declared once.
-        fn var(&mut self, b: Bind, get: &str) -> String {
-            let k = match self.binds.iter().position(|x| *x == b) {
-                Some(k) => k,
-                None => {
-                    self.binds.push(b);
-                    let k = self.binds.len() - 1;
-                    let mutable = if get == "node_mut" { "mut " } else { "" };
-                    // A type stating a `view` is read through it, as the form its code takes.
-                    let view = match b {
-                        Bind::Input(slot) if get != "value_if" => port_fn(self.plan, slot, "view").ok(),
-                        _ => None,
-                    };
-                    let got = match view {
-                        Some(view) if get == "input_if" => format!("g.{get}({k}).map({view})"),
-                        Some(view) => format!("{view}(g.{get}({k}))"),
-                        None => format!("g.{get}({k})"),
-                    };
-                    writeln!(self.pre, "    let {mutable}b{k} = {got};").unwrap();
-                    k
-                }
-            };
-            format!("b{k}")
+        /// The index of the binding `b`, bound once.
+        fn bound(&mut self, b: Bind) -> usize {
+            self.binds.iter().position(|x| *x == b).unwrap_or_else(|| {
+                self.binds.push(b);
+                self.binds.len() - 1
+            })
+        }
+        /// The local `name`, holding `value`, made before the loop once.
+        fn once(&mut self, name: String, value: String) -> String {
+            if !self.made.contains(&name) {
+                writeln!(self.pre, "    let {name} = {value};").unwrap();
+                self.made.push(name.clone());
+            }
+            name
+        }
+        /// The local holding input `slot` as bound, in the form `get` gives (`input`, or
+        /// `input_if`, an `Option`): one per form.
+        fn input(&mut self, slot: usize, get: &str) -> String {
+            let k = self.bound(Bind::Input(slot));
+            // A type stating a `view` is read through it, as the form its code takes.
+            let view = port_fn(self.plan, slot, "view").ok();
+            match (view, get == "input_if") {
+                (Some(view), true) => self.once(format!("b{k}_if"), format!("g.{get}({k}).map({view})")),
+                (Some(view), false) => self.once(format!("b{k}"), format!("{view}(g.{get}({k}))")),
+                (None, true) => self.once(format!("b{k}_if"), format!("g.{get}({k})")),
+                (None, false) => self.once(format!("b{k}"), format!("g.{get}({k})")),
+            }
+        }
+        /// The local holding the object of node `n`, taken once: `node_mut` where the function
+        /// built writes its state.
+        fn node(&mut self, n: usize, get: &str) -> String {
+            let k = self.bound(Bind::State(n, 0));
+            let name = format!("b{k}");
+            if !self.made.contains(&name) {
+                let mutable = if get == "node_mut" { "mut " } else { "" };
+                writeln!(self.pre, "    let {mutable}{name} = g.{get}({k});").unwrap();
+                self.made.push(name.clone());
+            }
+            name
         }
         /// A local holding the value bound to `slot` narrowed by `narrow` to the parts `taken`
-        /// (an `Option` where `optional`), made once.
+        /// (an `Option` where `optional`): narrowed once per set taken, a local per form.
         fn narrowed(&mut self, slot: usize, narrow: &str, taken: u32, optional: bool) -> String {
-            let b = self.var(Bind::Input(slot), "value_if");
-            let k = &b[1..];
-            let got = if optional { "" } else { ".expect(\"a value this frame\")" };
-            writeln!(self.pre, "    let n{k} = g.value_if({k}).map(|v| {narrow}(v, {taken}));").unwrap();
+            let k = self.bound(Bind::Input(slot));
+            let value = self.once(format!("v{k}_{taken}"), format!("g.value_if({k}).map(|v| {narrow}(v, {taken}))"));
             let down = "v.downcast_ref().expect(\"narrowed\")";
             let down = port_fn(self.plan, slot, "view").map_or(down.to_string(), |view| format!("{view}({down})"));
-            writeln!(self.pre, "    let n{k} = n{k}.as_ref().map(|v| {down}){got};").unwrap();
-            format!("n{k}")
+            let (form, got) = if optional { ("_if", "") } else { ("", ".expect(\"a value this frame\")") };
+            self.once(format!("n{k}_{taken}{form}"), format!("{value}.as_ref().map(|v| {down}){got}"))
         }
         /// The value in `slot` as its reader's code takes it: the value bound there, or the
         /// element `inlined` (a local) its writer computes in place; where it holds more parts
@@ -346,7 +362,7 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
                     writeln!(body, "        let a{k} = typed({at}, {to}(&{e}));").unwrap();
                     Ok(format!("a{k}"))
                 }
-                None if held == took => Ok(self.var(Bind::Input(slot), get)),
+                None if held == took => Ok(self.input(slot, get)),
                 None => {
                     let narrow = port_fn(self.plan, slot, "narrow")?;
                     Ok(self.narrowed(slot, &narrow, took, optional))
@@ -427,7 +443,7 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
         /// made by statements pushed onto `body`.
         fn value(&mut self, n: usize, f: usize, body: &mut String) -> Result<String, String> {
             buildable(self.plan, n, f, false, None)?;
-            let node = self.var(Bind::State(n, 0), "node");
+            let node = self.node(n, "node");
             if self.plan.nodes[n].decl.functions[f].domain == Domain::Open {
                 // Open functions, made once before the loop as the writer's own value: what it
                 // calls made the same way, its calls compiled into the caller's.
@@ -473,8 +489,8 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
     buildable(plan, n, f, true, None)?;
     let node = &plan.nodes[n];
     let decl = &node.decl.functions[f];
-    let mut w = Gen { plan, binds: vec![], pre: String::new(), locals: 0 };
-    let me = w.var(Bind::State(n, 0), if decl.writes_state() { "node_mut" } else { "node" });
+    let mut w = Gen { plan, binds: vec![], pre: String::new(), locals: 0, made: vec![] };
+    let me = w.node(n, if decl.writes_state() { "node_mut" } else { "node" });
     let me = if decl.writes_state() { format!("&mut *{me}") } else { format!("&*{me}") };
     let mut body = String::new();
     let mut args = w.args(n, f, &mut body)?;
@@ -490,9 +506,14 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
         }),
         Domain::Items { input } => {
             let slot = node.bound[input].expect("checked by `buildable`");
-            let len = port_fn(plan, slot, "len")?;
-            let v = w.var(Bind::Input(slot), "input");
-            writeln!(w.pre, "    let count = {len}({v}) as u32;").unwrap();
+            // Of the value as its code takes it: the local its argument is read from.
+            let (held, took) = taken(node, input);
+            let len = named_fn(&plan.ports[slot].holding(took), "len")?;
+            let optional = node.decl.inputs[input].need != Need::Always;
+            let get = if optional { "input_if" } else { "input" };
+            let v = w.taken(slot, get, (held, took), optional, None)?;
+            let got = if optional { ".expect(\"items this frame\")" } else { "" };
+            writeln!(w.pre, "    let count = {len}({v}{got}) as u32;").unwrap();
             let looped = |body: &str| format!("    for i in 0..count as usize {{\n{body}    }}\n");
             ("i as u32, count, extent", looped)
         }
