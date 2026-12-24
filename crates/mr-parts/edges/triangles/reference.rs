@@ -20,6 +20,31 @@ pub fn dot(a: V, b: V) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
+/// The two triangles of the rectangle on the side `normal` (one axis, plus or minus one) of
+/// cells: from `cell`, `extent[0]` cells along the axis `b` after the normal's and `extent[1]`
+/// along the one after, `c` (in the cycle x, y, z). With the corners p(u, v) at `u` and `v`
+/// times the extents, the orders (p00, p10, p11) and (p00, p11, p01), the last two corners of
+/// each swapped where the cross product (in `f64`) points against the normal.
+pub fn rectangle(cell: [i32; 3], normal: [i8; 3], extent: [u32; 2], material: u16) -> [Triangle; 2] {
+    let a = normal.iter().position(|&n| n != 0).expect("a normal");
+    let (b, c) = ((a + 1) % 3, (a + 2) % 3);
+    let at = |u: u32, v: u32| {
+        let mut p = cell;
+        p[a] += i32::from(normal[a] > 0);
+        p[b] += (u * extent[0]) as i32;
+        p[c] += (v * extent[1]) as i32;
+        p.map(|x| x as f32)
+    };
+    [[(0, 0), (1, 0), (1, 1)], [(0, 0), (1, 1), (0, 1)]].map(|order| {
+        let mut corners = order.map(|(u, v)| at(u, v));
+        let [p, q, r] = corners.map(|p| p.map(f64::from));
+        if cross(sub(q, p), sub(r, p))[a] * f64::from(normal[a]) < 0.0 {
+            corners.swap(1, 2);
+        }
+        Triangle { corners, material, parts: super::none() }
+    })
+}
+
 /// Where the ray meets `tri` within `[0, tmax]`, and whether from the side its normal points to:
 /// inside decided exactly ([`super::sides`]), the distance in `f64`.
 pub(crate) fn meet(tri: &Triangle, ray: &Ray, tmax: f64, closed: bool) -> Option<(f64, V, bool)> {
