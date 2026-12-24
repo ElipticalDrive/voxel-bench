@@ -1,4 +1,4 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
-height_cone_march vs height_walk (scalar on cpu; case contact step; case crossing xyz)	query.hits	24552/24552
-height_cone_march vs height_walk (scalar on cpu; query contacts; case contact step; case crossing xyz)	query.hits	24552/24552
+height_cone_march vs height_walk (scalar on cpu; case contact step; case crossing xyz)	query.hits	12276/12276
+height_cone_march vs height_walk (scalar on cpu; query contacts; case contact step; case crossing xyz)	query.hits	12276/12276

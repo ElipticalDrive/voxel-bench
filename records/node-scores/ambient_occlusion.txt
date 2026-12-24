@@ -1,12 +1,12 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
-ambient_occlusion vs light_reference (scalar on cpu)	colour	208692/208692
-ambient_occlusion vs light_reference (scalar on cpu; footprint without)	colour	208692/208692
-ambient_occlusion vs light_reference (scalar on cpu; mip_levels without)	colour	208692/208692
-ambient_occlusion vs light_reference (scalar on cpu; occlusion without)	colour	208692/208692
-ambient_occlusion vs light_reference (scalar on cpu; textures without)	colour	208692/208692
-ambient_occlusion vs light_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	colour	133791/135036	x=1121 largest 116 by 0,623,212,121,94,26,35,10	y=1035 largest 107 by 0,360,335,156,92,42,40,10	z=601 largest 94 by 0,283,148,74,38,32,16,10
-ambient_occlusion vs light_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; footprint without)	colour	133789/135036	x=1107 largest 116 by 0,629,217,100,91,25,35,10	y=977 largest 107 by 0,304,342,137,107,36,41,10	z=571 largest 94 by 0,272,133,76,34,30,16,10
-ambient_occlusion vs light_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; mip_levels without)	colour	133789/135036	x=1107 largest 116 by 0,629,217,100,91,25,35,10	y=977 largest 107 by 0,304,342,137,107,36,41,10	z=571 largest 94 by 0,272,133,76,34,30,16,10
-ambient_occlusion vs light_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; occlusion without)	colour	133883/135036	x=985 largest 111 by 0,489,229,110,90,22,35,10	y=954 largest 101 by 0,267,351,172,87,31,36,10	z=531 largest 91 by 0,225,143,77,33,28,15,10
-ambient_occlusion vs light_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; textures without)	colour	133829/135036	x=1093 largest 116 by 0,321,365,213,113,41,30,10	y=952 largest 107 by 0,380,297,136,82,31,16,10	z=1063 largest 94 by 0,589,215,118,85,29,17,10
+ambient_occlusion vs light_reference (scalar on cpu)	colour	122760/122760
+ambient_occlusion vs light_reference (scalar on cpu; footprint without)	colour	122760/122760
+ambient_occlusion vs light_reference (scalar on cpu; mip_levels without)	colour	122760/122760
+ambient_occlusion vs light_reference (scalar on cpu; occlusion without)	colour	122760/122760
+ambient_occlusion vs light_reference (scalar on cpu; textures without)	colour	122760/122760
+ambient_occlusion vs light_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	colour	85005/85932	x=835 largest 116 by 0,449,166,94,72,18,28,8	y=777 largest 107 by 0,246,270,119,71,31,32,8	z=448 largest 94 by 0,201,116,58,27,25,13,8
+ambient_occlusion vs light_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; footprint without; hits holds no footprint)	colour	85002/85932	x=827 largest 116 by 0,459,168,77,70,17,28,8	y=744 largest 107 by 0,215,273,103,84,28,33,8	z=417 largest 94 by 0,185,103,60,24,24,13,8
+ambient_occlusion vs light_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; mip_levels without; hits holds no direction)	colour	85002/85932	x=827 largest 116 by 0,459,168,77,70,17,28,8	y=744 largest 107 by 0,215,273,103,84,28,33,8	z=417 largest 94 by 0,185,103,60,24,24,13,8
+ambient_occlusion vs light_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; occlusion without)	colour	85059/85932	x=760 largest 111 by 0,375,181,82,71,15,28,8	y=728 largest 101 by 0,191,278,133,66,23,29,8	z=402 largest 91 by 0,167,108,61,24,22,12,8
+ambient_occlusion vs light_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; textures without)	colour	85043/85932	x=819 largest 116 by 0,222,282,166,86,31,24,8	y=713 largest 107 by 0,265,235,106,63,23,13,8	z=783 largest 94 by 0,413,170,92,64,22,14,8

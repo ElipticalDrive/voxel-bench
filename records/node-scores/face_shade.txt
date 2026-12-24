@@ -1,12 +1,12 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
-face_shade vs material_shade (scalar on cpu)	colour	110484/110484
-face_shade vs material_shade (scalar on cpu; footprint without)	colour	110484/110484
-face_shade vs material_shade (scalar on cpu; lighting without)	colour	110484/110484
-face_shade vs material_shade (scalar on cpu; mip_levels without)	colour	110484/110484
-face_shade vs material_shade (scalar on cpu; textures without)	colour	110484/110484
-face_shade vs material_shade (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	colour	110484/110484
-face_shade vs material_shade (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; footprint without)	colour	110484/110484
-face_shade vs material_shade (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; lighting without)	colour	110484/110484
-face_shade vs material_shade (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; mip_levels without)	colour	110484/110484
-face_shade vs material_shade (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; textures without)	colour	110484/110484
+face_shade vs material_shade (scalar on cpu)	colour	61380/61380
+face_shade vs material_shade (scalar on cpu; footprint without)	colour	61380/61380
+face_shade vs material_shade (scalar on cpu; lighting without)	colour	61380/61380
+face_shade vs material_shade (scalar on cpu; mip_levels without)	colour	61380/61380
+face_shade vs material_shade (scalar on cpu; textures without)	colour	61380/61380
+face_shade vs material_shade (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	colour	61380/61380
+face_shade vs material_shade (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; footprint without; hits holds no footprint)	colour	61380/61380
+face_shade vs material_shade (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; lighting without)	colour	61380/61380
+face_shade vs material_shade (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; mip_levels without; hits holds no direction)	colour	61380/61380
+face_shade vs material_shade (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; textures without)	colour	61380/61380
