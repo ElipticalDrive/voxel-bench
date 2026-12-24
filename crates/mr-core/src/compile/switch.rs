@@ -13,9 +13,9 @@
 //! ones a single switch away are compiled in the background (k for k features, never 2^k), on
 //! the present program's engines, their code found in the back ends' caches where unchanged;
 //! after a switch, the new neighbours. A combination left is kept, up to the cap of
-//! [`Options::kept_paths`] besides the neighbours, the least recently used dropped. A switch to
-//! one compiled is made at once, between two runs; to one not compiled yet (several switches
-//! at once) the present program runs on until it is, and [`Program::switching`] says it waits.
+//! [`Options::kept_paths`] besides the neighbours, the least recently used dropped, and
+//! while no producer came or went since it was compiled. A switch to one compiled is made at
+//! once, between two runs; to one not compiled yet (several switches at once) the present program runs on until it is, and [`Program::switching`] says it waits.
 //!
 //! The program switched to takes over what runs by the rule a program compiled anew has
 //! ([`Program::observe`]): every node both hold keeps its object and its state; a node only the
@@ -241,8 +241,16 @@ impl Switches {
         }
     }
 
+    /// Drops what cannot take over from `program`: compiled before a producer, or what the
+    /// caller's part gives them, came or went.
+    fn drop_stale(&mut self, program: &Program) {
+        let now = program.running();
+        self.prepared.retain(|p| p.2.goes_on(&now));
+    }
+
     /// Compiles the neighbours of the present combination and the one waited for.
     fn prepare_around(&mut self, program: &Program) {
+        self.drop_stale(program);
         let around: Vec<Combination> = neighbours(&self.present).chain(self.waiting.clone()).collect();
         around.into_iter().for_each(|c| self.prepare(c, program));
     }
@@ -295,6 +303,7 @@ impl Switches {
     /// `c` waited for and being compiled.
     fn take(&mut self, c: Combination, program: &Program) -> Option<Beside> {
         self.arrived(false);
+        self.drop_stale(program);
         if c == self.present {
             self.waiting = None;
             return None;

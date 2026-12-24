@@ -159,9 +159,17 @@ struct Unstarted {
     inputs: Vec<crate::input::Input>,
     lib: Library,
     joined: Vec<crate::groups::Joined>,
+    /// The lines it was compiled to go on with.
+    lines: Lines,
 }
 
 impl Beside {
+    /// Whether it can take over from the program `now` runs in: compiled beside it, or beside one
+    /// whose producers' lines are the same ones.
+    pub(super) fn goes_on(&self, now: &Running) -> bool {
+        self.unstarted.lines.are(&now.lines)
+    }
+
     /// The program, its producers started.
     fn starts(mut self) -> Result<Program, Vec<Invalid>> {
         self.program.finish(self.unstarted, None)?;
@@ -357,7 +365,7 @@ impl Program {
         program.edge_of = origins;
         program.source = Source::Graph(Box::new(given_graph.clone()));
         program.features = features;
-        let unstarted = Unstarted { split, gated, inputs: inputs.clone(), lib: lib.clone(), joined };
+        let unstarted = Unstarted { split, gated, inputs: inputs.clone(), lib: lib.clone(), joined, lines };
         Ok(Some(Beside { program, unstarted }))
     }
 
@@ -368,24 +376,20 @@ impl Program {
     /// cannot take over); with none, its producers started. A recompile and a switch both
     /// take over so.
     fn finish(&mut self, unstarted: Unstarted, over: Option<(&mut Program, &Mapping)>) -> Result<(), Vec<Invalid>> {
-        let Unstarted { mut split, gated, inputs, lib, joined } = unstarted;
+        let Unstarted { mut split, gated, inputs, lib, joined, .. } = unstarted;
         let (lib, inputs) = (&lib, &inputs[..]);
         let gives = split.gives.take();
         let split_lockstep = std::mem::take(&mut split.lockstep);
         let in_callers = std::mem::take(&mut split.edges);
-        let old_gives = match over {
+        match over {
             Some((old, map)) => {
                 let paused = split.remake(&mut old.producers, lib, &gated.gates, inputs)?;
                 self.take_over(old, map);
                 split.prune();
                 drop(paused);
-                self.gives.take()
             }
-            None => {
-                self.producers = split.start(lib, &gated.gates, inputs)?;
-                None
-            }
-        };
+            None => self.producers = split.start(lib, &gated.gates, inputs)?,
+        }
         let mut shown = vec![None; gated.graph.edges.len()];
         for (k, e) in in_callers.into_iter().zip(std::mem::take(&mut self.edges)) {
             shown[k] = Some(e);
@@ -393,9 +397,10 @@ impl Program {
         for (k, e) in self.producers.iter().flat_map(|p| &p.edges) {
             shown[*k] = Some(e.clone());
         }
+        // What this graph's caller's part gives, none of what the old one's did; what waits goes on, on
+        // the line both are on.
         if let Some(gives) = gives {
-            // Taken over, the old program's queues to its producers go on.
-            self.hold_gives(old_gives.map_or(gives, |(g, _)| g), &gated.graph, &mut shown);
+            self.hold_gives(gives, &gated.graph, &mut shown);
         }
         // An edge in lockstep is shown as asked, with how it came out within its part.
         for ((e, shown), lockstep) in gated.graph.edges.iter().zip(&mut shown).zip(split_lockstep) {

@@ -13,11 +13,12 @@
 //! caller counts (a gate's bytes, calls through open values) goes on being counted.
 use mr_core::{
     Access, Builds, Category, Component, Domain, DynNode, Feature, FnDecl, Graph, Io, Kind, Library,
-    Options, Out, Port, Program, Read, Stored, Value, Write,
+    Merge, Options, Out, Port, Program, Read, Stored, Value, Write,
 };
 use mr_core::structure::Gate;
 use mr_parts::planted;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 use mr_testing::{built, set_field};
 
 const SIZE: [u32; 2] = [64, 40];
@@ -215,6 +216,80 @@ fn steps_later() -> Component {
     Component { inputs, outputs: vec![words("out")], functions: vec![once("count", &[0, 1])], ..Component::new("A planted part.", new) }
 }
 
+/// Gives one step a run.
+struct Striding;
+impl DynNode for Striding {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        io.put(0, Steps(vec![1]));
+    }
+}
+
+fn striding() -> Component {
+    let f = FnDecl { pure: false, ..once("step", &[]) };
+    Component { outputs: vec![steps("out")], functions: vec![f], ..Component::new("A planted part.", mr_core::node_maker(|_| Box::new(Striding))) }
+}
+
+/// The steps its run took, as many 1s as of its input `x` and 2s as of its input `y`, where made
+/// with them (their indices); slower than what gives them, so some wait.
+struct Relaying([Option<usize>; 2]);
+impl DynNode for Relaying {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        std::thread::sleep(Duration::from_millis(5));
+        let of = |(i, k): (&Option<usize>, u32)| vec![k; i.map_or(0, |i| io.input::<Steps>(i).0.len())];
+        let all = self.0.iter().zip(1..).flat_map(of).collect();
+        io.put(0, Steps(all));
+    }
+}
+
+/// [`Relaying`], reading asynchronously: `x` where `always`, and `y` with `shine` where `shown`.
+fn relaying(always: bool, shown: bool) -> Component {
+    let f = FEATURES[0];
+    let mut inputs = vec![];
+    if always {
+        inputs.push(steps("x").asynchronous());
+    }
+    if shown {
+        inputs.extend([steps("y").asynchronous().only_with(f), planted::sight::sight("view", apis().0, apis().1).reads(f.name)]);
+    }
+    let reads: Vec<usize> = (0..usize::from(always) + usize::from(shown)).collect();
+    let new = mr_core::node_maker(move |k| Box::new(Relaying([always.then_some(0), (shown && k.with(f.name)).then_some(usize::from(always))])));
+    let run = FnDecl { pure: false, ..once("relay", &reads) };
+    Component { inputs, outputs: vec![steps("out")], functions: vec![run], ..Component::new("A planted part.", new) }
+}
+
+/// The 1s and the 2s that arrived at `p` since the start, its state, then the word of `z`; `c`
+/// and `d` are read, so what makes them is of its part.
+#[derive(Default)]
+struct Summing([u32; 2]);
+impl DynNode for Summing {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        io.input::<Steps>(2).0.iter().for_each(|&k| self.0[k as usize - 1] += 1);
+        io.put(0, Words(vec![self.0[0], self.0[1], first(io, 3)]));
+    }
+}
+
+fn summing() -> Component {
+    let f = FnDecl { pure: false, ..once("sum", &[0, 1, 2, 3]) };
+    let inputs = vec![steps("c"), steps("d"), steps("p").asynchronous(), words("z")];
+    Component { inputs, outputs: vec![words("out").carries("p").carries("z")], functions: vec![f], ..Component::new("A planted part.", mr_core::node_maker(|_| Box::new(Summing::default()))) }
+}
+
+/// 1 where steps arrived at its input `x`, which it has with `shine`; else 0.
+struct Looking(bool);
+impl DynNode for Looking {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let some = self.0 && !io.input::<Steps>(0).0.is_empty();
+        io.put(0, Words(vec![u32::from(some)]));
+    }
+}
+
+fn looking() -> Component {
+    let f = FEATURES[0];
+    let inputs = vec![steps("x").asynchronous().only_with(f), planted::sight::sight("view", apis().0, apis().1).reads(f.name)];
+    let new = mr_core::node_maker(move |k| Box::new(Looking(k.with(f.name))));
+    Component { inputs, outputs: vec![words("out")], functions: vec![once("look", &[0])], ..Component::new("A planted part.", new) }
+}
+
 fn planted_library() -> Library {
     let mut lib = mr_parts::library();
     let counting = || {
@@ -231,6 +306,12 @@ fn planted_library() -> Library {
         ("shines_later", mr_core::component_maker(shines_later)),
         ("stepping", mr_core::component_maker(stepping)),
         ("steps_later", mr_core::component_maker(steps_later)),
+        ("striding", mr_core::component_maker(striding)),
+        ("relays", mr_core::component_maker(|| relaying(true, false))),
+        ("relays_more", mr_core::component_maker(|| relaying(true, true))),
+        ("relays_shown", mr_core::component_maker(|| relaying(false, true))),
+        ("sums", mr_core::component_maker(summing)),
+        ("looks", mr_core::component_maker(looking)),
         ("one", mr_core::component_maker(|| constant(1))),
         ("ten", mr_core::component_maker(|| constant(10))),
         ("hundred", mr_core::component_maker(|| constant(100))),
@@ -401,6 +482,182 @@ fn a_switch_keeps_the_changes_waiting_for_the_part_switched() {
     assert_eq!(p.switching().unwrap().present, vec![true]);
     // Switched, its first run takes the four that waited, the glow 10 added.
     assert_eq!(value(&mut p), 4 + 10);
+}
+
+/// A program the caller's part of which gives its producers steps, and how often it ran.
+struct Giving {
+    p: Program,
+    runs: u32,
+}
+
+impl Giving {
+    /// Of `g`, nothing merged, every combination a switch away ready.
+    fn new(g: &Graph) -> Giving {
+        let options = Options { merge: Merge::Off, narrow_after: 0, ..options() };
+        let mut p = Program::compile_with(g, &planted_library(), options).unwrap_or_else(|e| panic!("{}", mr_core::compile::said(&e)));
+        p.finish_preparing().unwrap();
+        Giving { p, runs: 0 }
+    }
+
+    /// The sums a run gives, its outputs the ones named.
+    fn run(&mut self, outputs: &[&str]) -> Vec<u32> {
+        let all = self.p.next_values().unwrap_or_else(|e| panic!("run {}: {e}", self.runs + 1));
+        assert_eq!(all.iter().map(|o| o.name.as_str()).collect::<Vec<_>>(), outputs, "the outputs");
+        self.runs += 1;
+        all[0].words.to_vec()
+    }
+
+    /// Runs faster than a producer takes what they give, so some of it waits.
+    fn ahead(&mut self, outputs: &[&str]) {
+        (0..4).for_each(|_| drop(self.run(outputs)));
+    }
+
+    /// Runs until each step given so far arrived, one a run and none twice: 1s from the first run
+    /// on where `ones`, 2s since run `twos` where given.
+    fn all_arrive(&mut self, outputs: &[&str], ones: bool, twos: Option<u32>) -> Vec<u32> {
+        let start = Instant::now();
+        loop {
+            let got = self.run(outputs);
+            let given = [ones.then_some(self.runs - 1), twos.map(|from| self.runs - 1 - from)];
+            let mut all = true;
+            for (got, given) in got.iter().zip(given).filter_map(|(got, given)| Some((*got, given?))) {
+                assert!(got <= given, "run {}: {got} steps arrived of {given}", self.runs);
+                all &= got == given;
+            }
+            if all {
+                return got;
+            }
+            assert!(start.elapsed() < Duration::from_secs(20), "run {}: {got:?} arrived, not all of {given:?}", self.runs);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn switch(&mut self, feature: &str, on: bool) {
+        self.p.set_knob("v", feature, f64::from(u8::from(on))).unwrap();
+        self.p.finish_preparing().unwrap();
+        assert_eq!(self.p.switching().unwrap().waiting, None);
+        assert_eq!(self.p.switching().unwrap().refused, vec![]);
+    }
+}
+
+/// `sums` reading what `relay`, a producer, takes of the steps `c` (with `shine`) and `d` (where
+/// it always reads some) of the caller's part; `shine`, on or not, and `gleam`, off, switchable.
+fn given_steps(relay: &str, on: bool) -> Graph {
+    built(|s| {
+        let v = s.input("Vec<Sight<0>>").named("v").field("shine", i32::from(on)).field("switchable.shine", 1);
+        let v = v.field("gleam", 0).field("switchable.gleam", 1);
+        let (c, d) = (s.node("striding").named("c"), s.node("striding").named("d"));
+        let p = s.node(relay).named("p");
+        if relay == "relays_more" {
+            p.read("x", d.out("out")).asynchronous();
+        }
+        p.read("y", c.out("out")).asynchronous();
+        p.read("view", v);
+        let z = s.node("gleams").named("z");
+        z.read("x", s.node("one").named("one").out("out"));
+        z.read("glow", s.node("hundred").named("hundred").out("out"));
+        z.read("view", v);
+        let sums = s.node("sums").named("sums");
+        sums.read("c", c.out("out"));
+        sums.read("d", d.out("out"));
+        sums.read("p", p.out("out")).asynchronous();
+        sums.read("z", z.out("out"));
+        s.output(sums.out("out")).named("out");
+        s.output(d.out("out")).named("steps");
+    })
+}
+
+const BOTH: [&str; 2] = ["out", "steps"];
+
+/// What the caller's part gives a producer only once switched to arrives there, and is no
+/// output; what it gave before goes on, each once.
+#[test]
+fn a_switch_gives_a_producer_more_of_the_callers_part() {
+    let mut g = Giving::new(&given_steps("relays_more", false));
+    g.all_arrive(&BOTH, true, None);
+    g.ahead(&BOTH);
+    g.switch("shine", true);
+    let from = g.runs;
+    let got = g.all_arrive(&BOTH, true, Some(from));
+    assert_eq!(got[2], 1);
+}
+
+/// What the caller's part gives a producer no longer once switched is asked of it no more.
+#[test]
+fn a_switch_gives_a_producer_less_of_the_callers_part() {
+    let mut g = Giving::new(&given_steps("relays_more", true));
+    g.all_arrive(&BOTH, true, Some(0));
+    g.ahead(&BOTH);
+    g.switch("shine", false);
+    g.all_arrive(&BOTH, true, None);
+}
+
+/// A producer reading the caller's part goes on taking its own values, each once, as another
+/// read before it is none any more, and is one again.
+#[test]
+fn a_switch_takes_a_producer_away_before_another() {
+    let mut g = Giving::new(&built(|s| {
+        let v = s.input("Vec<Sight<0>>").named("v").field("shine", 1).field("switchable.shine", 1);
+        let (c, d) = (s.node("striding").named("c"), s.node("striding").named("d"));
+        let relay = |id: &str| {
+            let r = s.node("relays").named(id);
+            r.read("x", d.out("out")).asynchronous();
+            r
+        };
+        let looks = s.node("looks").named("looks");
+        looks.read("x", relay("before").out("out")).asynchronous();
+        looks.read("view", v);
+        let sums = s.node("sums").named("sums");
+        sums.read("c", c.out("out"));
+        sums.read("d", d.out("out"));
+        sums.read("p", relay("p").out("out")).asynchronous();
+        sums.read("z", looks.out("out"));
+        s.output(sums.out("out")).named("out");
+        s.output(d.out("out")).named("steps");
+    }));
+    g.all_arrive(&BOTH, true, None);
+    for on in [false, true] {
+        g.ahead(&BOTH);
+        g.switch("shine", on);
+        g.all_arrive(&BOTH, true, None);
+    }
+}
+
+/// A program kept from before the caller's part gave anything takes over what it gives by now.
+#[test]
+fn a_switch_back_goes_on_with_what_the_callers_part_gave_since() {
+    let mut g = Giving::new(&given_steps("relays_shown", false));
+    g.run(&BOTH);
+    g.switch("gleam", true);
+    g.run(&BOTH);
+    g.switch("shine", true);
+    let from = g.runs;
+    assert_eq!(g.all_arrive(&BOTH, false, Some(from))[2], 101);
+    g.ahead(&BOTH);
+    g.switch("gleam", false);
+    assert_eq!(g.all_arrive(&BOTH, false, Some(from))[2], 1);
+}
+
+/// The steps waiting for a producer arrive each once as an edge is observed, as it is no longer,
+/// and as fewer outputs are asked for, then all.
+#[test]
+fn what_waits_for_a_producer_goes_on_as_observed_and_narrowed() {
+    let graph = given_steps("relays_more", true);
+    let edge = graph.edges.iter().position(|e| e.from.node == "one").expect("the edge from `one`");
+    let mut g = Giving::new(&graph);
+    g.all_arrive(&BOTH, true, Some(0));
+    for (name, outputs) in [(Some("seen"), &["out", "steps", "seen"][..]), (None, &BOTH[..])] {
+        g.ahead(if name.is_some() { &BOTH } else { &["out", "steps", "seen"] });
+        g.p.observe(edge, name).unwrap();
+        g.all_arrive(outputs, true, Some(0));
+    }
+    for (asked, outputs) in [(Some(&["out"][..]), &["out"][..]), (None, &BOTH[..])] {
+        let switches = g.p.asking().switches;
+        g.ahead(if asked.is_some() { &BOTH } else { &["out"] });
+        g.p.want_outputs(asked).unwrap();
+        g.all_arrive(outputs, true, Some(0));
+        assert_eq!(g.p.asking().switches, switches + 1);
+    }
 }
 
 #[test]

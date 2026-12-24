@@ -13,7 +13,7 @@ use crate::{
     model::{Out, Write},
     scheduler::{Scheduler, Step, Task, Work, waiting as waiting_for},
 };
-use super::{open::{Gift, HandedClosure}, queue::{Line, PartId, Queue, ReadBy, Words, changes}};
+use super::{open::{Gift, HandedClosure}, queue::{Line, Queue, ReadBy, Reader, Words, changes}};
 
 /// A part as the scheduler and the parts reading it see it: its line and what runs it.
 pub(super) struct Shared {
@@ -303,7 +303,7 @@ impl PartProgram {
         for Given { node, readers, .. } in &self.sources {
             let Some((_, words)) = values.iter().find(|(n, _)| n == node) else { continue };
             for r in readers {
-                let queue = line.queues.get_mut(&(node.clone(), *r)).expect("made with the producer");
+                let queue = line.queues.get_mut(&(node.clone(), r.clone())).expect("made with the producer");
                 queue.put(words.clone(), false);
             }
         }
@@ -346,7 +346,7 @@ impl Gives {
         let mut line = self.shared.lock();
         for (Given { node, readers, .. }, value) in self.sources.iter().zip(values) {
             for r in readers {
-                let queue = line.queues.get_mut(&(node.clone(), *r)).expect("made with the caller's gives");
+                let queue = line.queues.get_mut(&(node.clone(), r.clone())).expect("made with the caller's gives");
                 queue.put(value.clone(), true);
             }
         }
@@ -368,7 +368,7 @@ impl Gives {
 
 /// The line of a producer some program reads, as that program sees it: the line and the
 /// queues on it this program takes from.
-pub(crate) struct Feed(Arc<Shared>, Vec<(String, PartId)>);
+pub(crate) struct Feed(Arc<Shared>, Vec<(String, Reader)>);
 
 impl Feed {
     /// At the start of a run of its reader: tells the producer its reader runs and takes the
@@ -409,7 +409,7 @@ impl Feed {
 pub(crate) fn feeds(arrivals: &[Arrival]) -> Vec<Feed> {
     let mut feeds: Vec<Feed> = vec![];
     for a in arrivals {
-        let key = (a.node.clone(), a.reader);
+        let key = (a.node.clone(), a.reader.clone());
         match feeds.iter_mut().find(|f| Arc::ptr_eq(&f.0, &a.shared)) {
             Some(f) => f.1.push(key),
             None => feeds.push(Feed(a.shared.clone(), vec![key])),
@@ -427,7 +427,7 @@ pub(crate) struct Arrival {
     /// makes them again ([`Arrival::opened`]); the arriving node writes no such output.
     pub(super) opened: Vec<Option<HandedClosure>>,
     pub(super) shared: Arc<Shared>,
-    pub(super) reader: PartId,
+    pub(super) reader: Reader,
     /// For an observed edge a producer reads: the observation's name.
     pub(crate) observed: Option<String>,
     /// An output another part makes: in a run in which nothing arrived it holds the last value
@@ -482,7 +482,7 @@ impl Arrival {
             .iter()
             .enumerate()
             .filter_map(|(i, c)| {
-                let tap = Tap { shared: self.shared.clone(), key: (self.node.clone(), self.reader), at: i };
+                let tap = Tap { shared: self.shared.clone(), key: (self.node.clone(), self.reader.clone()), at: i };
                 Some((i, c.clone()?, tap))
             })
             .collect()
@@ -491,7 +491,7 @@ impl Arrival {
     pub(crate) fn receiver(&self) -> Box<dyn DynNode> {
         Box::new(Receiver {
             node: self.node.clone(),
-            reader: self.reader,
+            reader: self.reader.clone(),
             stored: self
                 .ports
                 .iter()
@@ -508,7 +508,7 @@ impl Arrival {
 
 struct Receiver {
     node: String,
-    reader: PartId,
+    reader: Reader,
     /// Per output, its stored form (none: open functions, handed on to the nodes made again).
     stored: Vec<Option<Stored>>,
     shared: Arc<Shared>,
@@ -526,7 +526,7 @@ impl DynNode for Receiver {
             let mut line = self.shared.lock();
             let queue = line
                 .queues
-                .get_mut(&(self.node.clone(), self.reader))
+                .get_mut(&(self.node.clone(), self.reader.clone()))
                 .expect("made with the arriving node");
             queue.held.take()
         };
@@ -566,14 +566,14 @@ pub(super) struct Given {
     /// What it hands on per output read so.
     pub(super) gifts: Vec<Gift>,
     /// The parts reading it.
-    pub(super) readers: Vec<PartId>,
+    pub(super) readers: Vec<Reader>,
 }
 
 /// Where a reading program takes the state words of open functions that arrived: the value
 /// its part took this run, at one output.
 pub(crate) struct Tap {
     shared: Arc<Shared>,
-    key: (String, PartId),
+    key: (String, Reader),
     at: usize,
 }
 

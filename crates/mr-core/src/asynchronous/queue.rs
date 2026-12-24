@@ -35,13 +35,18 @@ pub(crate) fn waiting(e: &EdgeSpec) -> Result<Option<u64>, String> {
 /// A part of a split graph: the caller's, or the producer of that index.
 pub(crate) type PartId = Option<usize>;
 
+/// A part reading a source, as its queue is kept under: the caller's, or the producer whose own
+/// nodes' least id this is, the same in every program compiled anew that has the producer, where
+/// its index is another once one before it comes or goes.
+pub(super) type Reader = Option<Arc<str>>;
+
 /// What a producer and the parts reading it share.
 #[derive(Default)]
 pub(super) struct Line {
     /// Whether a part reading it ran; the producer runs only from then.
     pub(super) started: bool,
     /// Per source node and part reading it, what waits for that part.
-    pub(super) queues: HashMap<(String, PartId), Queue>,
+    pub(super) queues: HashMap<(String, Reader), Queue>,
     pub(super) failed: Option<Failure>,
     /// It has a program to run ([`Shared::program`]): rousing it means something.
     pub(super) has_program: bool,

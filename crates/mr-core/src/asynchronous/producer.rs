@@ -117,6 +117,17 @@ pub(crate) struct Lines {
 }
 
 impl Lines {
+    /// Whether they are `now`'s: what was split on them can go on with what runs on those.
+    pub(crate) fn are(&self, now: &Lines) -> bool {
+        let same = |a: &Arc<Shared>, b: &Arc<Shared>| Arc::ptr_eq(a, b);
+        let callers = match (&self.callers, &now.callers) {
+            (Some(a), Some(b)) => same(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        let has = |(_, a): &(_, Arc<Shared>)| now.parts.iter().any(|(_, b)| same(a, b));
+        callers && self.parts.len() == now.parts.len() && self.parts.iter().all(has)
+    }
+
     /// Those `producers` and `gives` run on, and those to come, on `scheduler`.
     pub(crate) fn of(producers: &[Producer], gives: Option<&Gives>, scheduler: Arc<Scheduler>) -> Lines {
         let parts = producers.iter().map(|p| (p.nodes.clone(), p.shared.clone())).collect();
@@ -241,7 +252,7 @@ impl Producer {
         let mut line = self.shared.lock();
         for source in self.sources.iter().filter(|s| s.node == node) {
             for r in &source.readers {
-                let queue = line.queues.get_mut(&(node.to_string(), *r)).expect("made with the producer");
+                let queue = line.queues.get_mut(&(node.to_string(), r.clone())).expect("made with the producer");
                 queue.put(vec![(Arc::from(words), None)], true);
             }
         }
@@ -349,7 +360,7 @@ impl Drop for Producer {
 pub(super) fn start(part: Part, lib: &Library, gates: &[Gate], inputs: &[crate::input::Input]) -> Result<Producer, Vec<Invalid>> {
     // Its own nodes, not the arriving ones standing for the producers it reads.
     let nodes = own_nodes(&part);
-    let Part { graph, edges, arrivals, sources, inside, shared, checked } = part;
+    let Part { graph, edges, arrivals, sources, inside, shared, checked, .. } = part;
     let Checked { engines, make } = checked.expect("checked in the gathering");
     let called = arrivals.iter().flat_map(|a| a.opened.iter().flatten().flat_map(|c| &c.nodes)).map(|c| c.origin.clone()).collect();
     let arriving: HashSet<String> = arrivals.iter().map(|a| a.node.clone()).collect();

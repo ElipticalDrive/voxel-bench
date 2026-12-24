@@ -214,7 +214,6 @@ impl Program {
         self.given_knobs = std::mem::take(&mut old.given_knobs).into_iter().filter_map(|(m, k)| Some((*back.get(&m)?, k))).collect();
         self.kept_nodes = old.kept_nodes.iter().filter_map(|m| back.get(m).copied()).collect();
         self.producers = std::mem::take(&mut old.producers);
-        self.gives = old.gives.take();
         self.failed = old.failed.take();
         let own = std::mem::replace(&mut self.counted, std::mem::take(&mut old.counted));
         self.counted.build_costs.extend(own.build_costs);
