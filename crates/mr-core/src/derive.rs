@@ -37,6 +37,8 @@ pub(crate) struct Facts<'a> {
     pub(crate) decl: &'a FnDecl,
     /// Per argument: the input (index into [`Io`]'s) and how it is read.
     pub(crate) args: Vec<(usize, Access)>,
+    /// Per output it writes: which (index into [`Io`]'s) and how.
+    pub(crate) written: Vec<(usize, Out)>,
     pub(crate) inputs: Vec<Option<&'a Stored>>,
     pub(crate) outputs: Vec<Option<&'a Stored>>,
 }
@@ -46,9 +48,8 @@ pub(crate) struct Facts<'a> {
 /// its place as that member, which, and the members between, have no place of their own.
 pub(crate) fn arguments(decl: &FnDecl, inputs: usize, members: &[(usize, &'static str, usize)]) -> Vec<(usize, Access)> {
     let standing = crate::members::standing(members);
-    let member = |i: usize| members.iter().any(|m| m.2 == i);
     (0..inputs)
-        .filter(|&i| !standing.iter().any(|s| s.1 == i || (s.0 == i && member(i))))
+        .filter(|&i| !within(&standing, members, i))
         .map(|i| standing.iter().find(|s| s.0 == i).map_or(i, |s| s.1))
         .filter_map(|i| {
             decl.reads.iter().find_map(|r| match *r {
@@ -57,6 +58,23 @@ pub(crate) fn arguments(decl: &FnDecl, inputs: usize, members: &[(usize, &'stati
             })
         })
         .collect()
+}
+
+/// Whether port `p` is the member a port of members stands as, or a member between them.
+fn within(standing: &[(usize, usize)], members: &[(usize, &'static str, usize)], p: usize) -> bool {
+    standing.iter().any(|s| s.1 == p || (s.0 == p && members.iter().any(|m| m.2 == p)))
+}
+
+/// The outputs `decl` writes, each with how it is written; a port of members holding one
+/// member (`members` as [`crate::Knobs::members_out`] lists them) is written at its own place
+/// as that member, which, and the members between, have no place of their own.
+pub(crate) fn written(decl: &FnDecl, members: &[(usize, &'static str, usize)]) -> Vec<(usize, Out)> {
+    let standing = crate::members::standing(members);
+    let outputs = decl.writes.iter().filter_map(|w| match *w {
+        Write::Output { port, how } => Some((port, how)),
+        Write::State => None,
+    });
+    outputs.filter(|&(p, _)| !within(&standing, members, p)).collect()
 }
 
 /// An argument of an element function, read from the value on an input: once per call
@@ -199,13 +217,9 @@ pub fn reads<'v>(io: &Io<'v>, arity: usize) -> Vec<(Option<&'v Value>, Access, O
 pub fn drive<R: Any>(io: &mut Io, index: Index, mut each: impl FnMut(At) -> R) {
     let decl = io.facts.decl;
     let name = decl.name;
-    let mut written = decl.writes.iter().filter_map(|w| match *w {
-        Write::Output { port, how } => Some((port, how)),
-        Write::State => None,
-    });
-    let port = match (written.next(), written.next()) {
-        (None, _) => None,
-        (Some((p, Out::One)), None) => Some(p),
+    let port = match io.facts.written[..] {
+        [] => None,
+        [(p, Out::One)] => Some(p),
         _ => panic!("`{name}`: a made dynamic form writes one value per index of one output at most"),
     };
     let (extent, rows) = (io.extent, io.rows);

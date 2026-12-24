@@ -52,6 +52,52 @@ fn ways(library: &Described, v: &Output) -> Vec<Look> {
 }
 
 
+/// The planted types of [`a_port_of_members_is_described_by_what_stands_there`]: a type of
+/// members and its two, each one word.
+struct Two;
+struct One(u32);
+struct Other(u32);
+
+/// A port of members is no open value: an output giving one stored member can be shown, and
+/// neither it nor an input reading two of them is said to be functions; one of open functions is.
+#[test]
+fn a_port_of_members_is_described_by_what_stands_there() {
+    use mr_core::{Category, Component, DynNode, Graph, Knobs, Parts, Port, TypePart, graph::End};
+    const PARTS: &[TypePart] = &[TypePart { name: "one", doc: "a member", needs: &[] }, TypePart { name: "other", doc: "a member", needs: &[] }];
+    fn word(w: &[u32]) -> u32 {
+        w.first().copied().unwrap_or(0)
+    }
+    fn variant(held: u32) -> Port {
+        match held {
+            1 => Port::of::<One>("").category(Category::new("planted one", "a member"))
+                .stored(Stored::new(1, |v| vec![v.downcast_ref::<One>().unwrap().0], |w, _, _| Box::new(One(word(w))))),
+            2 => Port::of::<Other>("").category(Category::new("planted other", "a member"))
+                .stored(Stored::new(1, |v| vec![v.downcast_ref::<Other>().unwrap().0], |w, _, _| Box::new(Other(word(w))))),
+            _ => Port::of::<Two>("").category(Category::new("planted two", "two members")),
+        }
+    }
+    let two = |name| Port { name, ..variant(0) }.parts(Parts { parts: PARTS, variant: mr_core::variant(variant), stated: &[], members: true, input_knobs: &[] });
+    let planted = move || {
+        let never = |_: &Knobs| -> Box<dyn DynNode> { unreachable!("never made") };
+        Component {
+            inputs: vec![two("both").reads("one").reads("other")],
+            outputs: vec![two("one").gives("one"), Port::of::<fn()>("open").category(Category::new("planted open", "functions"))],
+            ..Component::new("Planted.", mr_core::node_maker(never))
+        }
+    };
+    let mut lib = mr_parts::library();
+    lib.components_mut().push(("planted", mr_core::component_maker(planted)));
+    let library = Described::new(&lib);
+    let mut g = Graph::default();
+    g.nodes.push(mr_testing::built(|s| { s.node("planted").named("n"); }).nodes.remove(0));
+    let shown = |port: &str| gesture::handed_out(&library, &g, &End { node: "n".into(), port: port.into() });
+    assert_eq!(shown("one"), Ok(()));
+    assert!(shown("open").is_err());
+    let about = library.component("planted").unwrap();
+    let open: Vec<&str> = about.inputs.iter().chain(&about.outputs).filter(|p| p.notes.iter().any(|n| n.starts_with("an open value"))).map(|p| p.name.as_str()).collect();
+    assert_eq!(open, ["open"]);
+}
+
 #[test]
 fn every_value_of_the_shipped_graphs_is_shown() {
     // Its many programs find the devices open.

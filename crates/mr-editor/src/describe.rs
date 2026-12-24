@@ -34,7 +34,7 @@ pub struct PortAbout {
     pub need: Need,
     /// Whether it takes an asynchronous edge.
     pub asynchronous: bool,
-    /// Whether its type has a stored form (a value an output node can hand out).
+    /// Whether its type, or the one member it stands as, has a stored form (a value an output node can hand out).
     pub stored: bool,
     /// Whether its component declares it.
     pub declared: bool,
@@ -261,10 +261,12 @@ fn port(p: &Port, name: String) -> PortAbout {
     if !p.reads.is_empty() {
         notes.push(format!("reads the parts {}", p.reads.iter().map(|r| r.0).collect::<Vec<_>>().join(", ")));
     }
-    if p.stored.is_none() {
+    let stored = p.stored_form().is_some();
+    // A port of several members is as each of them is.
+    if !stored && !p.has_members() {
         notes.push("an open value: functions, not stored".into());
     }
-    PortAbout { name: p.name.into(), ty: Some(name), ty_doc: p.category.map(|k| k.sentence()), need: p.need, asynchronous: p.asynchronous, stored: p.stored.is_some(), declared: true, notes }
+    PortAbout { name: p.name.into(), ty: Some(name), ty_doc: p.category.map(|k| k.sentence()), need: p.need, asynchronous: p.asynchronous, stored, declared: true, notes }
 }
 
 /// The types ports of `lib` carry, by name.

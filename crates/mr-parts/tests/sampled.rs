@@ -83,36 +83,7 @@ impl Held {
 
 /// Graphs whose seeds are left out of the default set, each with what it found (never
 /// silently); an entry whose seed no longer draws its graph is a finding.
-const LEFT_OUT: &[Held] = &[
-    Held {
-        found: "Split: frame 4: output n0_colour differs at word 0 (Some(1061855318), was Some(1061664081))",
-        seed: 200,
-        sizes: "i0 12x9; i0 9x30; i0 25x21",
-        program: |s| {
-            let i0 = s.input("camera data").named("i0");
-            let i1 = s.input("world").named("i1");
-            let n0 = s.node("corner_ao").named("n0").api("scalar");
-            let n1 = s.node("query_probe").named("n1").api("scalar").knob("seed", 21860);
-            let n2 = s.node("orthographic_reference").named("n2").api("scalar");
-            let n3 = s.node("height_mip_march").named("n3").api("scalar");
-            let n4 = s.node("top_surface").named("n4").api("scalar").knob("update", 1);
-            n0.read("hits", n1.out("hits"));
-            n0.read("view", i0);
-            n0.read("materials", i1);
-            n0.read("sky", i1);
-            n0.read("lights", i1);
-            n0.read("camera", n2.out("camera"));
-            n0.read("query", n3.out("query"));
-            n1.read("query", n3.out("query"));
-            n1.read("view", i0).late();
-            n2.read("view", i0);
-            n3.read("volume", n4.out("filled"));
-            n4.read("changes", i1).asynchronous();
-            s.output(n0.out("colour")).named("n0_colour");
-            s.output(n1.out("hits")).named("n1_hits");
-        },
-    },
-];
+const LEFT_OUT: &[Held] = &[];
 
 /// Graphs that once found something: they stay tests.
 const REPLAY: &[Held] = &[
@@ -1220,7 +1191,7 @@ fn a_named_component_is_drawn_however_large_the_library() {
     let mut lib = mr_parts::library();
     let made = lib.made();
     let stored = |stored: bool| {
-        let gives = |p: &&mr_core::meta::Part| p.meaning == Some(Meaning::Compared) && p.component.outputs.iter().any(|o| o.stored.is_some()) == stored;
+        let gives = |p: &&mr_core::meta::Part| p.meaning == Some(Meaning::Compared) && p.component.outputs.iter().any(|o| o.stored_form().is_some()) == stored;
         made.parts.iter().find(gives).expect("such a technique").name
     };
     let names = [stored(true), stored(false)];

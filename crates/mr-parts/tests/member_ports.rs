@@ -4,7 +4,8 @@
 //! as `$self.out.a.get` and `$self.out.inner.u.get`; one reader calls `$t.a.get`, another
 //! `$t.inner.u.get`, over a grid. On the CPU and in a unit on the GPU, every value equals.
 //! And a node giving one stored member alone (`duo`, its member `a`) is known, asked for its
-//! state and compared with its reference as one giving a value of that member's type is.
+//! state, compared with its reference, made its dynamic form by the system and drawn into
+//! sampled graphs as one giving a value of that member's type is.
 use mr_testing::{stored_words, unopened};
 use std::sync::Arc;
 
@@ -239,7 +240,15 @@ fn listed(name: &'static str) -> Port {
     let download = |w: &[u32], _: Option<Value>, _: u32| Box::new(Listed(w.to_vec())) as Value;
     Port::of::<Listed>(name)
         .category(Category::new("duo a", "a stored member"))
-        .stored(Stored { input_knobs: &[planted::sight::PRECISION], ..Stored::new(1, upload, download) })
+        .stored(Stored {
+            input_knobs: &[planted::sight::PRECISION],
+            elements: Some(|v| {
+                let all = &v.downcast_ref::<Listed>().expect("a member").0;
+                (all, all.len())
+            }),
+            collect: Some(|_, _, e| Box::new(Listed(*e.downcast().expect("its elements")))),
+            ..Stored::new(1, upload, download)
+        })
 }
 
 fn duo_variant(held: u32) -> Port {
@@ -368,4 +377,94 @@ fn a_technique_giving_one_stored_member_is_scored_against_its_reference() {
     assert!(total > 0 && equal == total, "{equal} of {total}");
     let (equal, total) = fraction("up_wrong");
     assert_eq!(equal * 9, total * 8, "one item of nine wrong: {equal} of {total}");
+}
+
+struct Minus;
+
+impl DynNode for Minus {
+    fn call(&mut self, _: usize, _: &mut Io) {
+        unreachable!("its dynamic form is made by the system")
+    }
+}
+
+/// Each item of its first input less that of its second.
+fn less(_: &Minus, _: u32, _: u32, _: [u32; 2], a: &u32, b: &u32) -> u32 {
+    a - b
+}
+
+/// The node of [`less`], its first input read as the member `a` of a `duo`, its second a value
+/// of that member's type, giving `out`; its dynamic form made by the system.
+fn minus(out: Port) -> Component {
+    let read = |input| Read::Input { input, how: Access::AtOwn };
+    let f = FnDecl {
+        reads: vec![read(0), read(1)],
+        writes: vec![Write::Output { port: 0, how: Out::One }],
+        apis: vec![apis().0],
+        dynamic: Some(mr_core::derived!(less)),
+        ..FnDecl::new("less", Domain::Items { input: 0 })
+    };
+    let known = || {
+        let frame = Frame {
+            inputs: vec![given(Listed(vec![5, 9])), given(Listed(vec![1, 2]))],
+            expect: vec![Some(Expect::stored(Listed(vec![4, 7])))],
+        };
+        vec![Known { name: "two", frames: vec![frame] }]
+    };
+    Component {
+        known: mr_core::known_maker(known),
+        ..component(vec![duo("a").reads("a"), listed("b")], vec![out], f, |_| Box::new(Minus), "")
+    }
+}
+
+/// A made dynamic form is handed, for its known answers, its arguments in the order of the
+/// inputs as declared, one of them standing as a member.
+#[test]
+fn known_answers_hand_a_made_form_its_arguments_in_the_declared_order() {
+    assert_eq!(known::trust(&minus(listed("out"))), Ok(1));
+}
+
+/// A made dynamic form writes an output standing as one member, known and in a program.
+#[test]
+fn a_made_form_writes_an_output_standing_as_one_member() {
+    assert_eq!(known::trust(&minus(duo("out").gives("a"))), Ok(1));
+    // A node of a graph, no generator, giving the values one makes.
+    let source = |out, off| Component { meta: &[], outputs: vec![out], ..up(&[("is", "generator")], off) };
+    let mut lib = duo_library();
+    lib.components_mut().extend([
+        ("minus", mr_core::component_maker(|| minus(duo("out").gives("a")))),
+        ("more", mr_core::component_maker(move || source(duo("out").gives("a"), 3))),
+        ("few", mr_core::component_maker(move || source(listed("out"), 0))),
+    ]);
+    let g = built(|s| {
+        let (more, few, minus) = (s.node("more"), s.node("few"), s.node("minus"));
+        minus.read("a", more.out("out"));
+        minus.read("b", few.out("out"));
+        s.output(minus.out("out")).named("shown");
+    });
+    let mut p = mr_core::Program::compile(&g, &lib).unwrap_or_else(|e| panic!("{e:?}"));
+    for frame in 0..2 {
+        assert_eq!(stored_words(&mut p)["shown.a"], [0, 0, 0, 0, 0, 0, 0, 0, 3], "frame {frame}");
+    }
+}
+
+/// A sampled graph starts at a component giving one stored member, whether drawn or named,
+/// shows it, and runs.
+#[test]
+fn a_sampled_graph_shows_an_output_standing_as_one_member() {
+    use mr_core::sample::{Feeds, sample, sample_from};
+    let mut lib = duo_library();
+    lib.components_mut().retain(|(name, _)| ["duo_values", "up_reference", "up_right"].contains(name));
+    let mut ran = 0;
+    for seed in 0..20 {
+        let from = sample_from(&lib, "up_right", seed).unwrap_or_else(|| panic!("seed {seed}: none grown from it"));
+        for g in [sample(&lib, seed), from] {
+            assert!(!g.outputs.is_empty(), "seed {seed}: it shows nothing:\n{g}");
+            let Ok(mut p) = mr_core::Program::compile(&g, &lib) else { continue };
+            Feeds::new(&lib, &p, seed).and_then(|mut f| f.feed(&mut p)).unwrap_or_else(|e| panic!("seed {seed}: {e}\n{g}"));
+            let shown = stored_words(&mut p);
+            assert!(shown.keys().all(|n| n.ends_with("_out.a")) && shown.len() == g.outputs.len(), "seed {seed}: {:?}", shown.keys());
+            ran += 1;
+        }
+    }
+    assert!(ran > 0, "none was valid");
 }

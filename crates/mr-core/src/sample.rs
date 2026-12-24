@@ -283,7 +283,7 @@ fn draw(lib: &Library, seed: u64, nodes: usize, attempt: u64, from: Option<usize
     };
 
     // The first node: the one given, else one with a stored output.
-    let starts: Vec<usize> = (0..parts.len()).filter(|&p| !generator(p) && parts[p].1.outputs.iter().any(|o| o.stored.is_some())).collect();
+    let starts: Vec<usize> = (0..parts.len()).filter(|&p| !generator(p) && parts[p].1.outputs.iter().any(|o| o.stored_form().is_some())).collect();
     let reading: Vec<usize> = starts.iter().copied().filter(|&p| (0..parts[p].1.inputs.len()).any(|i| at_own(lib, &parts[p].1, i))).collect();
     let starts = if joined && !rng.one_in(4) && !reading.is_empty() { reading } else { starts };
     let Some(first) = from.or_else(|| rng.choose(&starts, |p| (name(p), 0))) else { return g };
@@ -364,7 +364,7 @@ fn draw(lib: &Library, seed: u64, nodes: usize, attempt: u64, from: Option<usize
             g.edges.push(e);
         }
         // Grown from a given node, on until something stored can be shown.
-        let shown = from.is_none() || made.iter().any(|m| parts[m.part].1.outputs.iter().any(|o| o.stored.is_some()));
+        let shown = from.is_none() || made.iter().any(|m| parts[m.part].1.outputs.iter().any(|o| o.stored_form().is_some()));
         if made.len() >= if shown { size } else { 2 * nodes } || (shown && rng.one_in(4)) {
             break;
         }
@@ -407,7 +407,7 @@ fn draw(lib: &Library, seed: u64, nodes: usize, attempt: u64, from: Option<usize
     // Outputs: some stored outputs, those nothing reads first.
     let mut stored: Vec<(bool, End)> = vec![];
     for (k, m) in made.iter().enumerate() {
-        for o in parts[m.part].1.outputs.iter().filter(|o| o.stored.is_some()) {
+        for o in parts[m.part].1.outputs.iter().filter(|o| o.stored_form().is_some()) {
             let end = End { node: format!("n{k}"), port: o.name.into() };
             let read = g.edges.iter().any(|e| e.from == end);
             stored.push((read, end));
