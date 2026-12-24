@@ -8,7 +8,7 @@
 use crate::edges::{
     field,
     the_world::lighting::sky::{self, Lights},
-    the_world::materials::{self, pictures::{self, Textures, Textured}},
+    the_world::materials,
     ray_query::{self, Hit, Orientation},
 };
 use mr_core::{Members, Component, DynNode, Io};
@@ -18,8 +18,8 @@ use crate::nodes::shading;
 /// The function per pixel, made with the features `F`: lit, the sky on a miss and the colour
 /// times the light on the face's side; unlit, black and the colour as it is.
 #[inline]
-fn shade<O: Members, F: Members>(h: &Hit<O>, list: &[materials::Material], f: &F, pics: Option<&Textures>) -> Rgb {
-    let surface = || shading::surface(h, list, pics);
+fn shade<O: Members, F: Members>(h: &Hit<O>, list: &[materials::Material], f: &F, seen: materials::Seen) -> Rgb {
+    let surface = || seen.surface(h, list);
     let n = || h.part::<Orientation>();
     let lit = f.get::<sky::Lit>();
     sky::lit::colour(h.material, lit, |sky| sky, surface, n, |c, _| c)
@@ -39,16 +39,16 @@ pub struct Node(mr_core::Chosen<holds::Features>);
 #[inline]
 #[allow(clippy::too_many_arguments)]
 pub fn colour<O: Members, F: Members>(
-    _: &Node, _: [u32; 2], _: [u32; 2], h: &Hit<O>, list: &materials::Value, f: F, pics: Option<&pictures::Value>,
+    _: &Node, _: [u32; 2], _: [u32; 2], h: &Hit<O>, list: &materials::Value, f: F, seen: materials::Seen,
 ) -> Rgb {
-    shade::<_, _>(h, list, &f, pics.map(|p| &**p))
+    shade::<_, _>(h, list, &f, seen)
 }
-ray_query::holdings!(colour<>(node: &Node, px: [u32; 2], extent: [u32; 2], h: &Hit<O>, list: &materials::Value)
-    -> Rgb; [lighting: sky::Lit => l: &Lights, textures: Textured => ref pics: Option<&pictures::Value>]);
+materials::seen_holdings!([ray_query::holdings] colour<>(node: &Node, px: [u32; 2], extent: [u32; 2], h: &Hit<O>, list: &materials::Value)
+    -> Rgb; [lighting: sky::Lit => l: &Lights]);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        shading::run(io, self.0, |_, h, list, f, pics| shade::<_, _>(h, list, f, pics))
+        shading::run(io, self.0, |_, h, list, f, seen| shade::<_, _>(h, list, f, seen))
     }
 }
 
@@ -59,7 +59,7 @@ pub fn component() -> Component {
         functions: vec![shading::function(vec!["scalar", "wgsl"])],
         code: vec![
             ("wgsl", WGSL),
-            ("scalar", ray_query::holdings_code!("colour", "hits"; [lighting, textures])),
+            ("scalar", materials::seen_code!([ray_query::holdings_code] ("colour", "hits"); [lighting])),
         ],
         meta: &[("is", "technique")],
         ..Component::new(

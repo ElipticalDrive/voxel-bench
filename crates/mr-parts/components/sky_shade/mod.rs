@@ -10,7 +10,7 @@
 use crate::edges::{
     field,
     the_world::lighting::sky::{self, Lights},
-    the_world::materials::{self, pictures::{self, Textures, Textured}},
+    the_world::materials,
     ray_query::{self, Hit, Orientation},
 };
 use mr_core::{Members, Component, DynNode, Io, KnobDecl};
@@ -28,8 +28,8 @@ fn gradient(fall: f32, y: u32, rows: u32) -> f32 {
 /// is.
 #[inline]
 #[allow(clippy::too_many_arguments)]
-fn shade<O: Members, F: Members>(fall: f32, px: [u32; 2], screen: [u32; 2], h: &Hit<O>, list: &[materials::Material], f: &F, pics: Option<&Textures>) -> Rgb {
-    let surface = || shading::surface(h, list, pics);
+fn shade<O: Members, F: Members>(fall: f32, px: [u32; 2], screen: [u32; 2], h: &Hit<O>, list: &[materials::Material], f: &F, seen: materials::Seen) -> Rgb {
+    let surface = || seen.surface(h, list);
     let n = || h.part::<Orientation>();
     let miss = |sky: [f32; 3]| sky.map(|c| c * gradient(fall, px[1], screen[1]));
     sky::lit::colour(h.material, f.get::<sky::Lit>(), miss, surface, n, |c, _| c)
@@ -49,17 +49,17 @@ pub struct Node(f32, mr_core::Chosen<holds::Features>);
 #[inline]
 #[allow(clippy::too_many_arguments)]
 pub fn colour<O: Members, F: Members>(
-    node: &Node, px: [u32; 2], extent: [u32; 2], h: &Hit<O>, list: &materials::Value, f: F, pics: Option<&pictures::Value>,
+    node: &Node, px: [u32; 2], extent: [u32; 2], h: &Hit<O>, list: &materials::Value, f: F, seen: materials::Seen,
 ) -> Rgb {
-    shade::<_, _>(node.0, px, extent, h, list, &f, pics.map(|p| &**p))
+    shade::<_, _>(node.0, px, extent, h, list, &f, seen)
 }
-ray_query::holdings!(colour<>(node: &Node, px: [u32; 2], extent: [u32; 2], h: &Hit<O>, list: &materials::Value)
-    -> Rgb; [lighting: sky::Lit => l: &Lights, textures: Textured => ref pics: Option<&pictures::Value>]);
+materials::seen_holdings!([ray_query::holdings] colour<>(node: &Node, px: [u32; 2], extent: [u32; 2], h: &Hit<O>, list: &materials::Value)
+    -> Rgb; [lighting: sky::Lit => l: &Lights]);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let (extent, fall) = (io.extent, self.0);
-        shading::run(io, self.1, |px, h, list, f, pics| shade::<_, _>(fall, px, extent, h, list, f, pics))
+        shading::run(io, self.1, |px, h, list, f, seen| shade::<_, _>(fall, px, extent, h, list, f, seen))
     }
 }
 
@@ -76,7 +76,7 @@ pub fn component() -> Component {
         functions: vec![shading::function(vec!["scalar", "wgsl"])],
         code: vec![
             ("wgsl", WGSL),
-            ("scalar", ray_query::holdings_code!("colour", "hits"; [lighting, textures])),
+            ("scalar", materials::seen_code!([ray_query::holdings_code] ("colour", "hits"); [lighting])),
         ],
         meta: &[("is", "technique")],
         loss: mr_core::Loss::Design,
@@ -114,7 +114,7 @@ mod tests {
                 n = [0, 1, 2].map(|_| (next() % 5) as f32 - 2.0);
             }
             let h = Hit::<Full>::new(1.0, [0; 3], material).orientation(|| n);
-            let got = shade::<_, _>(0.5, px, screen, &h, &list, &f, None);
+            let got = shade::<_, _>(0.5, px, screen, &h, &list, &f, materials::Seen::default());
             let want = if material == 0 {
                 let g = 1.0 - 0.5 * ((px[1] as f32 + 0.5) / 9.0);
                 lights.sky.map(|c| c * g)
@@ -123,7 +123,7 @@ mod tests {
             };
             assert_eq!(got, Rgb(want), "{px:?} {material} {n:?}");
             if material == 0 {
-                assert_eq!(shade::<_, _>(0.0, px, screen, &h, &list, &f, None), Rgb(lights.sky));
+                assert_eq!(shade::<_, _>(0.0, px, screen, &h, &list, &f, materials::Seen::default()), Rgb(lights.sky));
             }
         }
     }

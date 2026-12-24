@@ -5,6 +5,9 @@
 pub(crate) mod patterned;
 pub mod levels;
 pub mod pictures;
+mod seen;
+pub use seen::Seen;
+pub(crate) use seen::{level_texel_wgsl, seen_code, seen_holdings, seen_ports, seen_reads, seen_wgsl};
 pub(crate) mod sheet;
 
 use std::sync::Arc;

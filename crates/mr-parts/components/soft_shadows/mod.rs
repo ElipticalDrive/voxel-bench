@@ -14,8 +14,8 @@ use crate::edges::{
     camera::Camera,
     field,
     the_world::lighting::{lights::{self, Extended, Light}, sky::{self, sun, Lights}},
-    the_world::materials::{self, pictures::{self, Textures, Textured}},
-    ray_query::{self, Hit, Orientation, Place, RayQuery, Set},
+    the_world::materials,
+    ray_query::{self, Hit, Orientation, RayQuery, Set},
 };
 use crate::nodes::sunlit_shading::{self, Inputs};
 use mr_core::{Members, Component, DynNode, Io, Ray};
@@ -52,13 +52,13 @@ fn seen<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, origin: [f32; 3], light: &Li
 /// of its parts read), each light across its extent where `across`.
 #[allow(clippy::too_many_arguments)]
 fn shade<S: Members, I: Set, Q: RayQuery<I> + ?Sized>(
-    h: &Hit<S>, ray: &Ray, px: [u32; 2], rays: u32, across: bool, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, pics: Option<&Textures>,
+    h: &Hit<S>, ray: &Ray, px: [u32; 2], rays: u32, across: bool, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, pics: materials::Seen,
 ) -> Rgb {
     if h.material == 0 {
         return Rgb(l.sky);
     }
     let n = h.part::<Orientation>();
-    let c = pictures::surface(list, pics, h.material, || (ray_query::side(n), h.part::<Place>()));
+    let c = pics.surface(h, list);
     sun::shade(c, n, h.t, ray, l, ls, |o, li, d| seen(query, o, li, d, px, rays, across))
 }
 
@@ -68,9 +68,7 @@ const WGSL: &str = concat!(
     crate::random::hash_wgsl!(),
     sky::sun::place_wgsl!(),
     field::map::quotient_wgsl!(),
-    "\n$with textures\n",
-    pictures::texel_wgsl!(),
-    "$end\n",
+    materials::seen_wgsl!("hits"),
     sky::sun::shade_wgsl!("hits", "materials", "sky", "lights", "camera"),
     "
 fn $self.open(px: vec2<u32>, origin: vec3<f32>, n: vec3<f32>) -> f32 { return 1.0; }
@@ -125,19 +123,19 @@ pub fn colour<O: Members, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F
     cam: &C,
     query: &Q,
     f: F,
-    pics: Option<&pictures::Value>,
+    seen: materials::Seen,
 ) -> Rgb {
     let across = f.holds::<Extended>();
-    Rgb(shade(h, &cam.ray(px, extent), px, node.rays, across, list, l, ls, query, pics.map(|p| &**p)).0)
+    Rgb(shade(h, &cam.ray(px, extent), px, node.rays, across, list, l, ls, query, seen).0)
 }
-ray_query::holdings!(colour<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
+materials::seen_holdings!([ray_query::holdings] colour<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
     h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, query: &Q) -> Rgb;
-    [textures: Textured => ref pics: Option<&pictures::Value>, extent: Extended]);
+    []; [extent: Extended]);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let (rays, across) = (self.rays, self.features.holds::<Extended>());
-        sunlit_shading::run(io, self.features, |px, h, ray, i: &Inputs| shade(h, ray, px, rays, across, i.list, &i.sky, i.lights, i.query, i.pics));
+        sunlit_shading::run(io, self.features, |px, h, ray, i: &Inputs| shade(h, ray, px, rays, across, i.list, &i.sky, i.lights, i.query, i.seen));
     }
 }
 
@@ -149,7 +147,7 @@ pub fn component() -> Component {
         functions: vec![sunlit_shading::function(vec!["scalar", "wgsl"])],
         code: vec![
             ("wgsl", WGSL),
-            ("scalar", ray_query::holdings_code!("colour", "hits", "query"; [textures, extent])),
+            ("scalar", materials::seen_code!([ray_query::holdings_code] ("colour", "hits", "query"); []; [extent])),
         ],
         meta: &[("is", "technique"), ("light", "soft")],
         // Rounding: exact on the CPU; on a GPU the hit point rounds otherwise (the camera's ray

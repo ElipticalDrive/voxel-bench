@@ -4,19 +4,17 @@
 //! material's colour as it is, black on a miss. With textures (pictures fed): in place of the
 //! flat colour the texel at the place on the side hit, where the material has a picture there.
 //! With mip levels too (levels fed): the texel of the level the ray's footprint at the hit
-//! chooses (the hit's part `footprint`, read with the feature footprint; without it zero width,
-//! level 0), the footprint in `f64` by its definition (`levels::footprint64`); level 0 the
-//! nearest texel as without.
+//! chooses, as every shader reads pictures (`materials::Seen::surface`).
 mod known;
 
 
 use crate::edges::{
     field,
     the_world::lighting::sky,
-    the_world::materials::{self, levels::{self, Levels, Mipped}, pictures::{Textures, Textured}},
-    ray_query::{self, Hit, Orientation},
+    the_world::materials::{self, levels::Mipped, pictures::Textured},
+    ray_query::{Hit, Orientation},
 };
-use mr_core::{Members, Access, Component, DynNode, Has, Io, Nil, Read};
+use mr_core::{Members, Component, DynNode, Has, Io, Nil};
 use crate::image::Rgb;
 use crate::nodes::shading;
 
@@ -26,10 +24,8 @@ type Features = Has<sky::Lit, Has<Textured, Has<Mipped, Nil>>>;
 /// The colour of a hit, made with the features `F`: lit, the sky on a miss and the colour times
 /// the light on the face's side; unlit, black and the colour as it is. With levels, the texel of
 /// the level the ray's footprint chooses.
-fn colour<S: Members, F: Members>(
-    h: &Hit<S>, list: &[materials::Material], f: &F, pics: Option<&Textures>, mips: Option<&Levels>,
-) -> Rgb {
-    let surface = || shading::surface_seen(h, list, pics, mips);
+fn colour<S: Members, F: Members>(h: &Hit<S>, list: &[materials::Material], f: &F, seen: materials::Seen) -> Rgb {
+    let surface = || seen.surface(h, list);
     let n = || h.part::<Orientation>();
     let lit = f.get::<sky::Lit>();
     sky::lit::colour(h.material, lit, |sky| sky, surface, n, |c, _| c)
@@ -40,27 +36,15 @@ struct Node(mr_core::Chosen<Features>);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let mips = io.input_if::<levels::Value>(LEVELS).filter(|_| self.0.holds::<Mipped>()).cloned();
-        let mips = mips.as_deref();
-        shading::run(io, self.0, |_, h, list, f, pics| colour::<_, _>(h, list, f, pics, mips))
+        shading::run(io, self.0, |_, h, list, f, seen| colour::<_, _>(h, list, f, seen))
     }
 }
 
-/// The input of the levels, after [`shading::ports`].
-const LEVELS: usize = 5;
-
 pub fn component() -> Component {
-    let mut inputs = shading::ports(crate::edges::the_world::port("lights").reads("lighting.sky"));
-    let hits = inputs.remove(0).reads_with(ray_query::DIRECTION, levels::MIP_LEVELS);
-    let hits = hits.reads_with(ray_query::FOOTPRINT, crate::featured::FOOTPRINT);
-    inputs.insert(0, hits);
-    inputs.push(levels::port("levels"));
-    let mut function = shading::function(vec!["scalar"]);
-    function.reads.push(Read::Input { input: LEVELS, how: Access::AtAny });
     crate::featured::by_view(Component {
-        inputs,
+        inputs: shading::ports(crate::edges::the_world::port("lights").reads("lighting.sky")),
         outputs: vec![field::port::<Rgb>("colour")],
-        functions: vec![function],
+        functions: vec![shading::function(vec!["scalar"])],
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(

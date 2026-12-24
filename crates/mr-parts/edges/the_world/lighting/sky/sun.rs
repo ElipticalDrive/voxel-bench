@@ -79,8 +79,8 @@ pub fn shade(c: Vec3, n: [f32; 3], t: f32, ray: &Ray, l: &Lights, list: &[Light]
 /// share seen, asked only where n . d is above 0). It holds `crate::mean`'s WGSL (the terms
 /// summed by `$self.exact_add`, `$self.exact_sum`). With the feature `textures` (pictures on
 /// the node's port `pictures`, its hits holding their place) the material's colour is the
-/// texel at the place on the side hit by the node's own `$self.texel(m, side, place, c)` (the
-/// pictures' shared WGSL, which the node holds inside `$with textures`).
+/// surface's colour by the node's own `$self.surface(h, c)` (`materials::seen_wgsl!`, which the
+/// node holds).
 macro_rules! shade_wgsl {
     ($hits:literal, $materials:literal, $sky:literal, $lights:literal, $camera:literal) => {
         concat!(
@@ -103,7 +103,7 @@ fn $self.shaded(px: vec2<u32>, screen: vec2<u32>, h: $type.", $hits, ") -> Rgb {
     let origin = r.origin + r.dir * h.t + n * (1.0 / 1024.0);
     let open = $self.open(px, origin, n);
 $with textures
-    let c = $self.texel(h.material, ray_query_side(n), vec2<f32>(h.u, h.v), vec3<f32>(m.r, m.g, m.b));
+    let c = $self.surface(h, vec3<f32>(m.r, m.g, m.b));
 $else
     let c = vec3<f32>(m.r, m.g, m.b);
 $end

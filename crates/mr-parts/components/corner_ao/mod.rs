@@ -20,8 +20,8 @@ use crate::edges::{
     camera::Camera,
     field::self,
     the_world::lighting::sky::{self, Lights},
-    the_world::materials::{self, pictures::{self, Textures, Textured}},
-    ray_query::{self, Hit, Orientation, Place, RayQuery, Set},
+    the_world::materials,
+    ray_query::{self, Hit, Orientation, RayQuery, Set},
     the_world::lighting::lights::{self, Light},
 };
 use mr_core::{Members, Component, DynNode, Io, Ray};
@@ -70,13 +70,13 @@ fn corner_share<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, cell: [i32; 3], n: [
 /// read).
 #[allow(clippy::too_many_arguments)]
 fn shade<S: Members, I: Set, Q: RayQuery<I> + ?Sized>(
-    h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, pics: Option<&Textures>,
+    h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, seen: materials::Seen,
 ) -> Rgb {
     if h.material == 0 {
         return Rgb(l.sky);
     }
     let n = h.part::<Orientation>();
-    let c = pictures::surface(list, pics, h.material, || (ray_query::side(n), h.part::<Place>()));
+    let c = seen.surface(h, list);
     let side = l.side(n);
     let origin = [0, 1, 2].map(|k| ray.origin[k] + ray.dir[k] * h.t + n[k] * OFFSET);
     let share = if n != [0.0; 3] { corner_share(query, h.cell, n, origin) } else { 1.0 };
@@ -85,9 +85,7 @@ fn shade<S: Members, I: Set, Q: RayQuery<I> + ?Sized>(
 
 /// The same per pixel, in WGSL.
 // NEW(corner_ao): code an API reads (WGSL text, or the path of the scalar function): rewrite
-const WGSL: &str = concat!("
-$with textures
-", pictures::texel_wgsl!(), "$end
+const WGSL: &str = concat!(materials::seen_wgsl!("hits"), "
 fn $self.solid(c: vec3<i32>, n: vec3<f32>) -> bool {
     let q = $query.cast(Ray(vec3<f32>(c) + vec3<f32>(0.5), n), 0.25);
     return q.material != 0u;
@@ -133,7 +131,7 @@ fn $self.colour(px: vec2<u32>, screen: vec2<u32>, h: $type.hits) -> Rgb {
     var share = 1.0;
     if (any(n != vec3<f32>(0.0))) { share = $self.corner_share(h, n, origin); }
 $with textures
-    let c = $self.texel(h.material, ray_query_side(n), vec2<f32>(h.u, h.v), vec3<f32>(m.r, m.g, m.b));
+    let c = $self.surface(h, vec3<f32>(m.r, m.g, m.b));
 $else
     let c = vec3<f32>(m.r, m.g, m.b);
 $end
@@ -174,18 +172,18 @@ pub fn colour<O: Members, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F
     cam: &C,
     query: &Q,
     _: F,
-    pics: Option<&pictures::Value>,
+    seen: materials::Seen,
 ) -> Rgb {
-    Rgb(shade(h, &cam.ray(px, extent), list, l, ls, query, pics.map(|p| &**p)).0)
+    Rgb(shade(h, &cam.ray(px, extent), list, l, ls, query, seen).0)
 }
-ray_query::holdings!(colour<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
+materials::seen_holdings!([ray_query::holdings] colour<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
     h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, query: &Q) -> Rgb;
-    [textures: Textured => ref pics: Option<&pictures::Value>]);
+    []);
 
 impl DynNode for Node {
     // NEW(corner_ao): the pattern's code: rewrite, or keep where it is the same
     fn call(&mut self, _: usize, io: &mut Io) {
-        sunlit_shading::run(io, self.0, |_, h, ray, i: &Inputs| shade(h, ray, i.list, &i.sky, i.lights, i.query, i.pics));
+        sunlit_shading::run(io, self.0, |_, h, ray, i: &Inputs| shade(h, ray, i.list, &i.sky, i.lights, i.query, i.seen));
     }
 }
 
@@ -197,7 +195,7 @@ pub fn component() -> Component {
         functions: vec![sunlit_shading::function(vec!["scalar", "wgsl"])],
         code: vec![
             ("wgsl", WGSL),
-            ("scalar", ray_query::holdings_code!("colour", "hits", "query"; [textures])),
+            ("scalar", materials::seen_code!([ray_query::holdings_code] ("colour", "hits", "query"); [])),
         ],
         meta: &[("is", "technique"), ("light", "occluded")],
         loss: mr_core::Loss::Design,
@@ -267,7 +265,7 @@ mod tests {
         let list = [materials::Material { colour: [0.5, 0.25, 1.0] }];
         let l = Lights { sky: [0.1; 3], sides: [0.5; 6] };
         let ls = [Light::direction([0.0, 1.0, 0.0], [1.0, 1.0, 1.0], 0.0)];
-        let got = shade(&hit, &ray, &list, &l, &ls, &q, None);
+        let got = shade(&hit, &ray, &list, &l, &ls, &q, materials::Seen::default());
         assert_eq!(got, Rgb([0.5 * 0.5 + 0.5, 0.25 * 0.5 + 0.25, 0.5 + 1.0]));
     }
 }

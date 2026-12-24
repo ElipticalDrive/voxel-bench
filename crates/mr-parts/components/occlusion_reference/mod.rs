@@ -16,8 +16,8 @@ use crate::edges::{
     camera::Camera,
     field::self,
     the_world::lighting::sky::Lights,
-    the_world::materials::{self, pictures::{self, Textures, Textured}},
-    ray_query::{self, Hit, Orientation, Place, RayQuery, Set},
+    the_world::materials,
+    ray_query::{self, Hit, Orientation, RayQuery, Set},
     the_world::lighting::lights::{self, Light},
 };
 use mr_core::{Members, Component, DynNode, Io, Ray};
@@ -38,13 +38,13 @@ fn diagonal(i: u32) -> [f32; 3] {
 /// `I` (none of its parts read).
 #[allow(clippy::too_many_arguments)]
 fn shade<S: Members, I: Set, Q: RayQuery<I> + ?Sized>(
-    h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, rays: u32, pics: Option<&Textures>,
+    h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, rays: u32, seen: materials::Seen,
 ) -> Rgb {
     if h.material == 0 {
         return Rgb(l.sky);
     }
     let n = h.part::<Orientation>();
-    let c = pictures::surface(list, pics, h.material, || (ray_query::side(n), h.part::<Place>()));
+    let c = seen.surface(h, list);
     let side = l.side(n);
     let origin = [0, 1, 2].map(|k| ray.origin[k] + ray.dir[k] * h.t + n[k] * OFFSET);
     let mut share = 1.0;
@@ -80,18 +80,18 @@ pub fn colour<O: Members, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F
     cam: &C,
     query: &Q,
     _: F,
-    pics: Option<&pictures::Value>,
+    seen: materials::Seen,
 ) -> Rgb {
-    Rgb(shade(h, &cam.ray(px, extent), list, l, ls, query, node.0, pics.map(|p| &**p)).0)
+    Rgb(shade(h, &cam.ray(px, extent), list, l, ls, query, node.0, seen).0)
 }
-ray_query::holdings!(colour<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
+materials::seen_holdings!([ray_query::holdings] colour<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
     h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, query: &Q) -> Rgb;
-    [textures: Textured => ref pics: Option<&pictures::Value>]);
+    []);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let rays = self.0;
-        sunlit_shading::run(io, self.1, |_, h, ray, i: &Inputs| shade(h, ray, i.list, &i.sky, i.lights, i.query, rays, i.pics));
+        sunlit_shading::run(io, self.1, |_, h, ray, i: &Inputs| shade(h, ray, i.list, &i.sky, i.lights, i.query, rays, i.seen));
     }
 }
 
@@ -101,7 +101,7 @@ pub fn component() -> Component {
         outputs: vec![field::port::<Rgb>("colour")],
         knobs: crate::edges::the_world::lighting::sky::knobs::OCCLUSION_RAYS.to_vec(),
         functions: vec![sunlit_shading::function(vec!["scalar"])],
-        code: vec![("scalar", ray_query::holdings_code!("colour", "hits", "query"; [textures]))],
+        code: vec![("scalar", materials::seen_code!([ray_query::holdings_code] ("colour", "hits", "query"); []))],
         meta: &[("is", "reference"), ("light", "occluded")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(

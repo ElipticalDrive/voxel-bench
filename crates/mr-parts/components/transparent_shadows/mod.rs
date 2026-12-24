@@ -14,7 +14,7 @@ use crate::edges::{
     field,
     ray_query::{self, Hit, RayQuery},
     the_world::lighting::{lights, sky::{self, Lights}},
-    the_world::materials::{self, pictures::{self, Textured}},
+    the_world::materials,
 };
 use crate::image::Rgb;
 use crate::nodes::sunlit_shading::{self, Inputs, Transparent};
@@ -44,25 +44,24 @@ pub fn colour<O: Members, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F
     cam: &C,
     query: &Q,
     f: F,
-    pics: Option<&pictures::Value>,
+    seen: materials::Seen,
 ) -> Rgb {
-    let pics = pics.map(|p| &**p);
     let behind = f.holds::<Transparent>().then_some(query);
-    let c = sunlit_shading::through(h, &cam.ray(px, extent), behind, pics, OFFSET, node.0, |h, ray| {
-        sunlit_shading::shadowed(h, ray, list, l, ls, query, pics)
+    let c = sunlit_shading::through(h, &cam.ray(px, extent), behind, seen.textures(), OFFSET, node.0, |h, ray| {
+        sunlit_shading::shadowed(h, ray, list, l, ls, query, seen)
     });
     Rgb(c.0)
 }
-ray_query::holdings!(colour<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
+materials::seen_holdings!([ray_query::holdings] colour<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
     h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, query: &Q) -> Rgb;
-    [textures: Textured => ref pics: Option<&pictures::Value>, transparency: Transparent]);
+    []; [transparency: Transparent]);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let layers = self.0;
         sunlit_shading::run(io, self.1, |_, h, ray, i: &Inputs| {
-            sunlit_shading::through(h, ray, i.behind, i.pics, OFFSET, layers, |h, ray| {
-                sunlit_shading::shadowed(h, ray, i.list, &i.sky, i.lights, i.query, i.pics)
+            sunlit_shading::through(h, ray, i.behind, i.seen.textures(), OFFSET, layers, |h, ray| {
+                sunlit_shading::shadowed(h, ray, i.list, &i.sky, i.lights, i.query, i.seen)
             })
         });
     }
@@ -74,7 +73,7 @@ pub fn component() -> Component {
         outputs: vec![field::port::<Rgb>("colour")],
         knobs: vec![sunlit_shading::layers_knob()],
         functions: vec![sunlit_shading::function(vec!["scalar"])],
-        code: vec![("scalar", ray_query::holdings_code!("colour", "hits", "query"; [textures, transparency]))],
+        code: vec![("scalar", materials::seen_code!([ray_query::holdings_code] ("colour", "hits", "query"); []; [transparency]))],
         meta: &[("is", "technique"), ("light", "transparent")],
         // Rounding: its front-to-back sums in f32 differ from the reference's back-to-front ones
         // in f64, by a step on a world of panes (glass_shell), by 2 through the surfaces a cell

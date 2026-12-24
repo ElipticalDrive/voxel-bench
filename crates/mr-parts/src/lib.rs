@@ -288,6 +288,7 @@ pub mod box_tree;
 pub mod kd_tree;
 pub mod chain;
 pub mod cone;
+pub mod spot;
 pub mod display;
 pub mod divide;
 pub mod mean;

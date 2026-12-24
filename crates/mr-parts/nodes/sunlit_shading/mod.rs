@@ -18,7 +18,7 @@ use crate::edges::{
     camera_data,
     field::{self, Field},
     ray_query::{self, Exit, Full, Held, Hit, Plain, RayQuery, Set, laid},
-    the_world::{self, lighting::{lights::{self, Light}, sky::{self, Lights}}, materials::{self, pictures::{self, Textures, Textured}}},
+    the_world::{self, lighting::{lights::{self, Light}, sky::{self, Lights}}, materials::{self, Seen, pictures::Textures}},
 };
 use crate::image::Rgb;
 use mr_core::{Access, Domain, ElementPart, Members, EdgeOf, Extent, FnDecl, Io, MetaField, NodeType, Out, Port, Ray, Read, TypePart, Write};
@@ -51,7 +51,8 @@ pub fn node_type() -> NodeType {
 
 /// The inputs of a component of this type, in this order: `hits` (holding `hits`' parts),
 /// `view`, `materials` (their colours), `sky` (the sky's light, as `sky`), `lights` (the list,
-/// declaring `lights::WGSL`), `camera`, `query`, `pictures` (only with textures).
+/// declaring `lights::WGSL`), `camera`, `query`, then the pictures' (`materials::seen_ports`, the
+/// hits reading what that read takes, `ray_query::seeing`).
 pub(crate) fn ports(hits: Port, sky: Port) -> Vec<Port> {
     ports_reading(hits, sky, lights::reading("lights"))
 }
@@ -66,14 +67,21 @@ pub(crate) fn ports_reading(hits: Port, sky: Port, lights: Port) -> Vec<Port> {
         lights,
         camera::port("camera"),
         ray_query::port("query"),
-        the_world::port("pictures").reads("materials.pictures").only_with(crate::featured::TEXTURES).optional(),
     ]
+    .into_iter()
+    .chain(materials::seen_ports())
+    .enumerate()
+    .map(|(i, p)| if i == 0 { ray_query::seeing(p) } else { p })
+    .collect()
 }
 
-/// The hits a component of this type reads by default: their orientation, and their place
-/// with textures.
+/// The input of the first of the pictures' ports (`materials::seen_ports`).
+pub(crate) const PICTURES: usize = 7;
+
+/// The hits a component of this type reads by default: their orientation (and what the read of
+/// pictures takes, added by [`ports`]).
 pub fn hits() -> Port {
-    field::parted::<ray_query::Hits>("hits").reads(ray_query::ORIENTATION).reads_with(ray_query::PLACE, pictures::TEXTURES)
+    field::parted::<ray_query::Hits>("hits").reads(ray_query::ORIENTATION)
 }
 
 /// The function `colour` over the view's pixels, reading [`ports`], in `apis`.
@@ -86,8 +94,10 @@ pub fn function(apis: Vec<&'static str>) -> FnDecl {
             Read::Input { input: 4, how: Access::AtAny },
             Read::Input { input: 5, how: Access::Calls },
             Read::Input { input: 6, how: Access::Calls },
-            Read::Input { input: 7, how: Access::AtAny },
-        ],
+        ]
+        .into_iter()
+        .chain(materials::seen_reads(PICTURES))
+        .collect(),
         writes: vec![Write::Output { port: 0, how: Out::One }],
         pure: true,
         apis,
@@ -104,18 +114,17 @@ pub(crate) fn shadow<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, origin: [f32; 3
 
 /// The colour of hit `h`, met along `ray`, by a query of hits holding `I` (none of its parts
 /// read): a miss shows the sky; each light seen wholly where one ray towards it meets nothing
-/// (`sky::sun::shade`); with `pics`, the surface's colour by them.
+/// (`sky::sun::shade`); the surface's colour as `seen` reads it.
 #[allow(clippy::too_many_arguments)]
 #[inline]
 pub fn shadowed<S: Members, I: Set, Q: RayQuery<I> + ?Sized>(
-    h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, pics: Option<&Textures>,
+    h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, seen: Seen,
 ) -> Rgb {
     if h.material == 0 {
         return Rgb(l.sky);
     }
     let n = h.part::<ray_query::Orientation>();
-    let at = || (ray_query::side(n), h.part::<ray_query::Place>());
-    sky::sun::shade(pictures::surface(list, pics, h.material, at), n, h.t, ray, l, ls, |o, li, d| shadow(query, o, li, d))
+    sky::sun::shade(seen.surface(h, list), n, h.t, ray, l, ls, |o, li, d| shadow(query, o, li, d))
 }
 
 /// The knob `layers` of a component seeing through surfaces ([`through`]): the most surfaces
@@ -140,18 +149,18 @@ pub fn layers(k: &mr_core::Knobs) -> u32 {
 pub(crate) const OFFSET: f32 = 1.0 / 1024.0;
 
 /// The colour of hit `h`, met along `ray`, by a query of hits holding `I` (none of its parts
-/// read), as plainly as it is stated: a miss shows the sky; the surface's colour (by `pics` where
-/// given) times the side's light, plus [`added`]'s direct terms from the hit point (the ray at
+/// read), as plainly as it is stated: a miss shows the sky; the surface's colour (as `seen` reads
+/// it) times the side's light, plus [`added`]'s direct terms from the hit point (the ray at
 /// `t` moved [`OFFSET`] along the orientation, each step an f32 one). For the references.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn shadowed_plainly<S: Members, I: Set, Q: RayQuery<I> + ?Sized>(
-    h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, pics: Option<&Textures>,
+    h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, seen: Seen,
 ) -> Rgb {
     if h.material == 0 {
         return Rgb(l.sky);
     }
     let n = h.part::<ray_query::Orientation>();
-    let c = pictures::surface(list, pics, h.material, || (ray_query::side(n), h.part::<ray_query::Place>()));
+    let c = seen.surface(h, list);
     let side = l.side(n);
     let origin = [0, 1, 2].map(|k| ray.origin[k] + ray.dir[k] * h.t + n[k] * OFFSET);
     added([0, 1, 2].map(|k| c[k] * side), c, n, origin, ls, query)
@@ -163,7 +172,8 @@ pub struct Inputs<'a> {
     pub sky: Lights,
     pub lights: &'a [Light],
     pub query: &'a (dyn RayQuery<Plain> + Send + Sync),
-    pub pics: Option<&'a Textures>,
+    /// The pictures as the node's features chose (`materials::Seen`).
+    pub seen: Seen<'a>,
     /// The query `query` read as one whose hits hold their orientation and where the ray leaves
     /// them, to ask again behind a surface letting light through: only with transparency.
     pub behind: Option<&'a (dyn RayQuery<ray_query::Exiting> + Send + Sync)>,
@@ -179,9 +189,9 @@ pub fn run(io: &mut Io, f: impl Members, shade: impl Fn([u32; 2], &Hit<Held>, &R
     let lights: &lights::Value = io.input(4);
     let cam: &camera::Value = io.input(5);
     let query = ray_query::input(io, 6);
-    let pics = f.holds::<Textured>().then(|| &**io.input::<pictures::Value>(7));
+    let seen = Seen::read(io, &f, PICTURES);
     let behind = f.holds::<Transparent>().then(|| ray_query::input(io, 6));
-    let inputs = Inputs { list, sky, lights, query: &query, pics, behind: behind.as_ref().map(|q| q as _) };
+    let inputs = Inputs { list, sky, lights, query: &query, seen, behind: behind.as_ref().map(|q| q as _) };
     let (extent, rows) = (io.extent, io.rows);
     let w = extent[0] as usize;
     let at = |px: [u32; 2]| hits.get(px[1] as usize * w + px[0] as usize);

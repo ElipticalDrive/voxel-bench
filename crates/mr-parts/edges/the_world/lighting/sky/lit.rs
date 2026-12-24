@@ -49,8 +49,8 @@ pub fn colour(
 /// without materials; `$miss` a
 /// WGSL expression of the colour on a miss (of `l` the lights, `px`, `screen`), `$then` one of
 /// the colour on a hit (of `c` the surface's colour times the light on its side, `l`, `h`).
-/// With the feature `textures` it calls the node's own `$self.texel(m, side, place, c)` (the
-/// pictures' shared WGSL, which the node holds inside `$with textures`).
+/// With the feature `textures` it calls the node's own `$self.surface(h, c)`
+/// (`materials::seen_wgsl!`, which the node holds).
 macro_rules! colour_wgsl {
     ($miss:literal, $then:literal) => {
         concat!(
@@ -70,7 +70,7 @@ $end
     let m = $any.materials(min(h.material - 1u, count - 1u));
     var s = vec3<f32>(m.r, m.g, m.b);
 $with textures
-    s = $self.texel(h.material, ray_query_side(vec3<f32>(h.nx, h.ny, h.nz)), vec2<f32>(h.u, h.v), s);
+    s = $self.surface(h, s);
 $end
 $with lighting
     let c = s * lights_side(l, vec3<f32>(h.nx, h.ny, h.nz));

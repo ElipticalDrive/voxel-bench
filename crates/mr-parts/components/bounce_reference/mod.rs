@@ -23,14 +23,15 @@ use crate::edges::{
     camera::{self, Camera},
     field::{self, Field},
     the_world::lighting::sky::Lights,
-    the_world::materials::{self, pictures::{self, Textured}},
-    ray_query::{self, Hit, Orientation, Place, Plain, RayQuery, Set, laid},
+    the_world::materials,
+    ray_query::{self, Hit, Orientation, Plain, RayQuery, Set, laid},
     the_world::lighting::lights::{self, Light},
 };
 use mr_core::{Members, Component, Domain, DynNode, FnDecl, Io, Ray, Read, Write};
 use crate::image::Rgb;
 use crate::nodes::sunlit_shading;
 use crate::random::hash;
+use crate::spot::Spot;
 
 /// The direction drawn for pixel `px` in frame `frame`: s = hash(seed ^ hash(x ^ hash(y ^
 /// hash(frame)))), then per component s = hash(s) and the component (s >> 8) / 2^23 - 1.
@@ -96,7 +97,7 @@ pub fn colour<O: Members, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F
     cam: &C,
     query: &Q,
     _: F,
-    pics: Option<&pictures::Value>,
+    seen: materials::Seen,
 ) -> Rgb {
     if h.material == 0 {
         return Rgb(l.sky);
@@ -104,8 +105,7 @@ pub fn colour<O: Members, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F
     let ray = cam.ray(px, extent);
     let n = h.part::<Orientation>();
     let a = [0, 1, 2].map(|k| ray.origin[k] + ray.dir[k] * h.t);
-    let pics = pics.map(|p| &**p);
-    let c = pictures::surface(list, pics, h.material, || (ray_query::side(n), h.part::<Place>()));
+    let c = seen.surface(h, list);
     let (own, p) = lit(c, a, n, l, ls, query);
     let mut d = drawn(node.seed, px, node.frame);
     if n[0] * d[0] + n[1] * d[1] + n[2] * d[2] < 0.0 {
@@ -116,15 +116,17 @@ pub fn colour<O: Members, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F
         Some(b) => {
             let q = [0, 1, 2].map(|k| p[k] + d[k] * b.t);
             let m = oriented(q, b.cell);
-            let at = || (ray_query::side(m), ray_query::place(&Ray { origin: p, dir: d }, b.t, b.cell, m));
-            *lit(pictures::surface(list, pics, b.material, at), q, m, l, ls, query).0
+            // Along a bounce ray no camera made: read at a point.
+            let place = ray_query::place(&Ray { origin: p, dir: d }, b.t, b.cell, m);
+            let at = Spot { material: b.material, side: ray_query::side(m), place, ..Spot::default() };
+            *lit(seen.surface(at, list), q, m, l, ls, query).0
         }
     };
     Rgb([0, 1, 2].map(|k| own[k] + c[k] * brought[k]))
 }
-ray_query::holdings!(colour<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
+materials::seen_holdings!([ray_query::holdings] colour<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
     h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, query: &Q) -> Rgb;
-    [textures: Textured => ref pics: Option<&pictures::Value>]);
+    []);
 
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
@@ -137,13 +139,13 @@ impl DynNode for Node {
             let ls: &lights::Value = io.input(4);
             let cam: &camera::Value = io.input(5);
             let query = ray_query::input(io, 6);
-            let pics = self.features.holds::<Textured>().then(|| io.input::<pictures::Value>(7));
+            let seen = materials::Seen::read(io, &self.features, sunlit_shading::PICTURES);
             let (extent, rows) = (io.extent, io.rows);
             let mut values = vec![];
             for y in rows[0]..rows[1] {
                 for x in 0..extent[0] {
                     let h = &hits.get(y as usize * extent[0] as usize + x as usize);
-                    values.push(colour::<_, Plain, _, _, _>(self, [x, y], extent, h, list, &l, ls, &**cam, &query, self.features, pics));
+                    values.push(colour::<_, Plain, _, _, _>(self, [x, y], extent, h, list, &l, ls, &**cam, &query, self.features, seen));
                 }
             }
             io.put::<field::Value<Rgb>>(0, Arc::new(Field { values }));
@@ -164,7 +166,7 @@ pub fn component() -> Component {
                 colour
             },
         ],
-        code: vec![("scalar", ray_query::holdings_code!("colour", ["advance"], "hits", "query"; [textures]))],
+        code: vec![("scalar", materials::seen_code!([ray_query::holdings_code] ("colour", ["advance"], "hits", "query"); []))],
         meta: &[("is", "reference"), ("light", "bounced")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(

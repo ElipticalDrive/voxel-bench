@@ -408,12 +408,12 @@ fn element_lacking(code: &str, name: &str) -> Option<String> {
     let choices = code.lines().filter(|l| choice(l)).count();
     (0..1u64 << choices.min(16)).find_map(|on| {
         // The k-th condition met holds where bit k of `on` is set: the conditions are asked in
-        // line order, once each.
-        let k = std::cell::Cell::new(0);
+        // line order, once each (one past the bits of `on`, as one past the 16 first: not met).
+        let k = std::cell::Cell::new(0u32);
         let next = || {
             let i = k.get();
             k.set(i + 1);
-            on >> i & 1 == 1
+            on.checked_shr(i).is_some_and(|b| b & 1 == 1)
         };
         let made = crate::chosen(code, |_, _| next(), |_| next(), |_, _| next(), |_| None);
         match made {

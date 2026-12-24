@@ -14,7 +14,7 @@ use crate::edges::{
     camera::Camera,
     field::self,
     the_world::lighting::sky::Lights,
-    the_world::materials::{self, pictures::{self, Textures, Textured}},
+    the_world::materials,
     ray_query::{self, Hit, RayQuery, Set},
     the_world::lighting::lights::{self, Light},
 };
@@ -25,9 +25,9 @@ use crate::nodes::sunlit_shading::{self, Inputs};
 /// The colour of hit `h`, met along `ray` ([`sunlit_shading::shadowed_plainly`]).
 #[allow(clippy::too_many_arguments)]
 fn shade<S: Members, I: Set, Q: RayQuery<I> + ?Sized>(
-    h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, pics: Option<&Textures>,
+    h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, seen: materials::Seen,
 ) -> Rgb {
-    sunlit_shading::shadowed_plainly(h, ray, list, l, ls, query, pics)
+    sunlit_shading::shadowed_plainly(h, ray, list, l, ls, query, seen)
 }
 
 /// The node; its field: the parts its hits hold.
@@ -49,17 +49,17 @@ pub fn colour<O: Members, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F
     cam: &C,
     query: &Q,
     _: F,
-    pics: Option<&pictures::Value>,
+    seen: materials::Seen,
 ) -> Rgb {
-    Rgb(shade(h, &cam.ray(px, extent), list, l, ls, query, pics.map(|p| &**p)).0)
+    Rgb(shade(h, &cam.ray(px, extent), list, l, ls, query, seen).0)
 }
-ray_query::holdings!(colour<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
+materials::seen_holdings!([ray_query::holdings] colour<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
     h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, query: &Q) -> Rgb;
-    [textures: Textured => ref pics: Option<&pictures::Value>]);
+    []);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        sunlit_shading::run(io, self.0, |_, h, ray, i: &Inputs| shade(h, ray, i.list, &i.sky, i.lights, i.query, i.pics));
+        sunlit_shading::run(io, self.0, |_, h, ray, i: &Inputs| shade(h, ray, i.list, &i.sky, i.lights, i.query, i.seen));
     }
 }
 
@@ -68,7 +68,7 @@ pub fn component() -> Component {
         inputs: sunlit_shading::ports(sunlit_shading::hits(), crate::edges::the_world::port("sky").reads("lighting.sky")),
         outputs: vec![field::port::<Rgb>("colour")],
         functions: vec![sunlit_shading::function(vec!["scalar"])],
-        code: vec![("scalar", ray_query::holdings_code!("colour", "hits", "query"; [textures]))],
+        code: vec![("scalar", materials::seen_code!([ray_query::holdings_code] ("colour", "hits", "query"); []))],
         meta: &[("is", "reference"), ("light", "shadowed")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(

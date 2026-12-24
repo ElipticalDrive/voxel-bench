@@ -120,6 +120,9 @@ pub(crate) use set_of;
 /// The set of every feature of a statement held: its shape, for [`mr_core::made_with`].
 macro_rules! features {
     ([]) => { mr_core::Nil };
+    ([group $c:path { $($g:tt)* } $(, $($rest:tt)*)?]) => {
+        $crate::featured::features!([$($g)* $(, $($rest)*)?])
+    };
     ([$n:ident: $x:ty => ref $fa:ident: $ft:ty $(, $($rest:tt)*)?]) => {
         mr_core::Has<$x, $crate::featured::features!([$($($rest)*)?])>
     };
@@ -154,7 +157,41 @@ pub(crate) use featured;
 /// [ARGS] [VALUE] [REFS] [UP] SIG)`: the set's shape, the features' arguments, the calls giving
 /// the set its values, the arguments passed by reference after the set, the path up to the
 /// component's module.
+///
+/// A group `group CTOR { NAME: TYPE => ARG: T, .. }` is its features' levels in turn, each
+/// argument given where its feature is on, and passes the component's generic one value in
+/// their place, `CTOR(ARG or None, ..)`: a statement shared by components gives them a group,
+/// so a feature added to it changes none of them.
 macro_rules! featured_tree {
+    (@level [group $c:path { $($g:tt)* } $(, $($rest:tt)*)?] [$($s:tt)*] [$($fargs:tt)*]
+        [$($v:tt)*] [$($rf:tt)*] [$($up:tt)*] [$($cont:tt)*] $sig:tt) => {
+        $crate::featured::featured_tree!(@group [$($g)*] [] [$c] [$($($rest)*)?] [$($s)*] [$($fargs)*]
+            [$($v)*] [$($rf)*] [$($up)*] [$($cont)*] $sig);
+    };
+    (@group [$n:ident: $x:ty => $fa:ident: $ft:ty $(, $($more:tt)*)?] [$($ga:tt)*] [$c:path] [$($rest:tt)*]
+        [$($s:tt)*] [$($fargs:tt)*] [$($v:tt)*] [$($rf:tt)*] [$($up:tt)*] [$($cont:tt)*] $sig:tt) => {
+        pub mod $n {
+            #[allow(unused_imports)]
+            use super::$($up)* *;
+            const _: () = assert!(mr_core::named(stringify!($n), <$x as mr_core::ElementPart>::PART.name),
+                "a feature's module and member are named alike");
+            pub mod on {
+                $crate::featured::featured_tree!(@group [$($($more)*)?] [$($ga)* $fa,] [$c] [$($rest)*]
+                    [$($s)* ($x, Has)] [$($fargs)*, $fa: $ft] [$($v)*] [$($rf)*] [$($up)* super::super::]
+                    [$($cont)*] $sig);
+            }
+            pub mod off {
+                $crate::featured::featured_tree!(@group [$($($more)*)?] [$($ga)* None,] [$c] [$($rest)*]
+                    [$($s)* ($x, Not)] [$($fargs)*] [$($v)*] [$($rf)*] [$($up)* super::super::]
+                    [$($cont)*] $sig);
+            }
+        }
+    };
+    (@group [] [$($ga:tt)*] [$c:path] [$($rest:tt)*] [$($s:tt)*] [$($fargs:tt)*] [$($v:tt)*] [$($rf:tt)*]
+        [$($up:tt)*] [$($cont:tt)*] $sig:tt) => {
+        $crate::featured::featured_tree!(@level [$($rest)*] [$($s)*] [$($fargs)*] [$($v)*] [$($rf)*, $c($($ga)*)]
+            [$($up)*] [$($cont)*] $sig);
+    };
     (@level [$n:ident: $x:ty => ref $fa:ident: $ft:ty $(, $($rest:tt)*)?] [$($s:tt)*] [$($fargs:tt)*]
         [$($v:tt)*] [$($rf:tt)*] [$($up:tt)*] [$($cont:tt)*] $sig:tt) => {
         pub mod $n {

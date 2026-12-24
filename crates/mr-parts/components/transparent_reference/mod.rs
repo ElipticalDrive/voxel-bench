@@ -19,7 +19,7 @@ use crate::edges::{
     field,
     ray_query::{self, Full, Hit, RayQuery},
     the_world::lighting::{lights::{self, Light}, sky::Lights},
-    the_world::materials::{self, pictures::{self, Textures, Textured}},
+    the_world::materials,
 };
 use crate::image::Rgb;
 use crate::nodes::sunlit_shading::{self, Inputs, Transparent};
@@ -34,14 +34,14 @@ pub struct Node(u32, mr_core::Chosen<holds::Features>);
 #[allow(clippy::too_many_arguments)]
 fn shade<S: Members, I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?Sized>(
     h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q,
-    pics: Option<&Textures>, behind: Option<&B>, layers: u32,
+    seen: materials::Seen, behind: Option<&B>, layers: u32,
 ) -> Rgb {
-    let shade = |h: &Hit<Full>, ray: &Ray| sunlit_shading::shadowed_plainly(h, ray, list, l, ls, query, pics);
+    let shade = |h: &Hit<Full>, ray: &Ray| sunlit_shading::shadowed_plainly(h, ray, list, l, ls, query, seen);
     let Some(behind) = behind else { return shade(&h.kept_in(Full::NONE), ray) };
     let mut met = vec![(h.kept_in(Full::NONE), *ray)];
     while met.len() < layers as usize {
         let (h, ray) = met[met.len() - 1];
-        if h.material == 0 || sunlit_shading::share(&h, pics) == [0.0; 3] {
+        if h.material == 0 || sunlit_shading::share(&h, seen.textures()) == [0.0; 3] {
             break;
         }
         let past = sunlit_shading::past(&h, &ray, sunlit_shading::OFFSET);
@@ -52,7 +52,7 @@ fn shade<S: Members, I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?
     // last met is lost (a miss and an opaque surface let none through).
     for (h, ray) in met.iter().rev() {
         let c = shade(h, ray);
-        let s = sunlit_shading::share(h, pics);
+        let s = sunlit_shading::share(h, seen.textures());
         (0..3).for_each(|j| out[j] = c[j] as f64 * (1.0 - s[j] as f64) + out[j] * s[j] as f64);
     }
     Rgb(out.map(|x| x as f32))
@@ -76,19 +76,19 @@ pub fn colour<O: Members, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F
     cam: &C,
     query: &Q,
     f: F,
-    pics: Option<&pictures::Value>,
+    seen: materials::Seen,
 ) -> Rgb {
     let behind = f.holds::<Transparent>().then_some(query);
-    Rgb(shade(h, &cam.ray(px, extent), list, l, ls, query, pics.map(|p| &**p), behind, node.0).0)
+    Rgb(shade(h, &cam.ray(px, extent), list, l, ls, query, seen, behind, node.0).0)
 }
-ray_query::holdings!(colour<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
+materials::seen_holdings!([ray_query::holdings] colour<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
     h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, query: &Q) -> Rgb;
-    [textures: Textured => ref pics: Option<&pictures::Value>, transparency: Transparent]);
+    []; [transparency: Transparent]);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let layers = self.0;
-        sunlit_shading::run(io, self.1, |_, h, ray, i: &Inputs| shade(h, ray, i.list, &i.sky, i.lights, i.query, i.pics, i.behind, layers));
+        sunlit_shading::run(io, self.1, |_, h, ray, i: &Inputs| shade(h, ray, i.list, &i.sky, i.lights, i.query, i.seen, i.behind, layers));
     }
 }
 
@@ -99,7 +99,7 @@ pub fn component() -> Component {
         outputs: vec![field::port::<Rgb>("colour")],
         knobs: vec![sunlit_shading::layers_knob()],
         functions: vec![sunlit_shading::function(vec!["scalar"])],
-        code: vec![("scalar", ray_query::holdings_code!("colour", "hits", "query"; [textures, transparency]))],
+        code: vec![("scalar", materials::seen_code!([ray_query::holdings_code] ("colour", "hits", "query"); []; [transparency]))],
         meta: &[("is", "reference"), ("light", "transparent")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(

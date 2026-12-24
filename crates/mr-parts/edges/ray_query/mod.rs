@@ -23,6 +23,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::cone::{Cast, Cone};
+use crate::spot::Spot;
 use crate::indirect::Indirect;
 
 use mr_core::{ApiType, Category, Difference, Element, ElementPart, Family, Field, Io, Knobs, Number, Parts, Port, Ray, Stored, TypePart, math::{self, rounding_steps}};
@@ -461,6 +462,26 @@ pub(crate) fn cast_placed<I: Members, O: Members, Q: Finds + ?Sized>(query: &Q, 
 /// ([`CAST`]), so a caster states none of them by name.
 pub(crate) fn casting(hits: Port) -> Port {
     CAST.iter().fold(hits, |p, part| p.gives(part))
+}
+
+/// The input of hits `hits` of a shader reading pictures: reading what a read of a texture takes
+/// of a hit beside its orientation ([`Spot`]): its place with textures, the ray's direction with
+/// mip levels, its footprint with the feature footprint.
+pub(crate) fn seeing(hits: Port) -> Port {
+    hits.reads_with(PLACE, crate::featured::TEXTURES)
+        .reads_with(DIRECTION, crate::featured::MIP_LEVELS)
+        .reads_with(FOOTPRINT, crate::featured::FOOTPRINT)
+}
+
+/// Where a hit met its surface, as a read of a texture sees it: each part it does not hold, its
+/// value of none.
+impl<S: mr_core::Members> From<&Hit<S>> for Spot {
+    #[inline]
+    fn from(h: &Hit<S>) -> Spot {
+        let n = h.part::<Orientation>();
+        let (place, dir, cone) = (h.part::<Place>(), h.part::<Direction>(), h.part::<Footprint>());
+        Spot { material: h.material, side: side(n), place, t: h.t, dir, n, cone }
+    }
 }
 
 /// The same as [`cast_placed`] in WGSL, after the cast, for `concat!` into a caster's WGSL: the
