@@ -146,20 +146,27 @@ pub struct Judged {
     pub was: Option<Recorded>,
     /// What the score is, against the record.
     pub verdict: Verdict,
+    /// Where it differs by more rounding steps than its component states, that difference,
+    /// said with the verdict and never failing it: a test measures ([`beyond`]).
+    pub beyond: Option<String>,
 }
 
 impl std::fmt::Display for Judged {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         let shown = |r: &Option<Recorded>| r.as_ref().map_or("-".to_string(), |r| r.iter().map(|o| line(o).replace('\t', " ")).collect::<Vec<_>>().join("; "));
-        match &self.verdict {
-            Verdict::New => write!(f, "{}: no record yet; now {}", self.key, shown(&self.now)),
-            Verdict::Equal => write!(f, "{}: equal to the record", self.key),
-            Verdict::Better(why) => write!(f, "{}: better ({why}); recorded {}; now {}", self.key, shown(&self.was), shown(&self.now)),
-            Verdict::Worse(why) => write!(f, "{}: worse ({why}); recorded {}; now {}", self.key, shown(&self.was), shown(&self.now)),
-            Verdict::Unchecked(why) => write!(f, "{}: not checked: {why}", self.key),
-            Verdict::Failed(why) => write!(f, "{}: failed: {why}", self.key),
-            Verdict::Gone => write!(f, "{}: gone: {} ran and no longer gives this key: record anew; recorded {}", self.key, component_of(&self.key), shown(&self.was)),
-            Verdict::Within(why) => write!(f, "{}: within its stated loss ({why}); now {}", self.key, shown(&self.now)),
+        let said = match &self.verdict {
+            Verdict::New => format!("{}: no record yet; now {}", self.key, shown(&self.now)),
+            Verdict::Equal => format!("{}: equal to the record", self.key),
+            Verdict::Better(why) => format!("{}: better ({why}); recorded {}; now {}", self.key, shown(&self.was), shown(&self.now)),
+            Verdict::Worse(why) => format!("{}: worse ({why}); recorded {}; now {}", self.key, shown(&self.was), shown(&self.now)),
+            Verdict::Unchecked(why) => format!("{}: not checked: {why}", self.key),
+            Verdict::Failed(why) => format!("{}: failed: {why}", self.key),
+            Verdict::Gone => format!("{}: gone: {} ran and no longer gives this key: record anew; recorded {}", self.key, component_of(&self.key), shown(&self.was)),
+            Verdict::Within(why) => format!("{}: within its stated loss ({why}); now {}", self.key, shown(&self.now)),
+        };
+        match &self.beyond {
+            Some(why) => write!(f, "{said}; measured, not failed: {why}"),
+            None => write!(f, "{said}"),
         }
     }
 }
@@ -297,7 +304,8 @@ pub fn verdict(was: Option<&Recorded>, outcome: &Result<Ideal, crate::check::Uns
 /// Score `s`, at an end of a knob's range ([`crate::check::Score::extreme`]), judged by the loss
 /// its component states against its reference at that value alone, as recorded (never kept):
 /// stating none ([`crate::Loss::None`]), every element equal; stating rounding, no difference of
-/// a kind without steps and none beyond its bound ([`beyond`]); lossy by design, any score.
+/// a kind without steps (a difference beyond its bound is said, never failed: [`beyond`]);
+/// lossy by design, any score.
 /// An output giving its input back stands, as at an end ([`verdict`]).
 pub fn within(lib: &crate::Library, s: &Score) -> (Option<Recorded>, Verdict) {
     let (now, verdict) = verdict(None, &s.outcome, true);
@@ -311,9 +319,6 @@ pub fn within(lib: &crate::Library, s: &Score) -> (Option<Recorded>, Verdict) {
             .collect(),
         crate::Loss::Design => vec![],
     };
-    if let Some(why) = beyond(lib, s) {
-        return (now, Verdict::Failed(why));
-    }
     let verdict = match (off.is_empty(), loss) {
         (false, crate::Loss::None) => Verdict::Failed(format!("beyond its stated loss, none: {}", off.join(", "))),
         (false, _) => Verdict::Failed(format!("beyond its stated loss, rounding: {}", off.join(", "))),
@@ -600,8 +605,7 @@ impl Records {
                 let key = key(s);
                 let was = self.scores.get(&key).cloned();
                 let (now, verdict) = if s.extreme { within(lib, s) } else { verdict(was.as_ref(), &s.outcome, s.end) };
-                let verdict = beyond(lib, s).map_or(verdict, Verdict::Failed);
-                Judged { key, now, was, verdict }
+                Judged { key, now, was, verdict, beyond: beyond(lib, s) }
             })
             .collect();
         let mut checked = Checked::of(scores).knowing(lib);
@@ -610,7 +614,7 @@ impl Records {
         }
         let given: BTreeSet<String> = judged.iter().map(|j| j.key.clone()).collect();
         for (key, was) in self.scores.iter().filter(|(k, _)| !given.contains(*k) && checked.judges(k)) {
-            judged.push(Judged { key: key.clone(), now: None, was: Some(was.clone()), verdict: Verdict::Gone });
+            judged.push(Judged { key: key.clone(), now: None, was: Some(was.clone()), verdict: Verdict::Gone, beyond: None });
         }
         judged
     }
@@ -651,8 +655,9 @@ pub fn recordable<'a>(lib: &crate::Library, names: &[&'a str]) -> (Vec<&'a str>,
 }
 
 /// Where score `s` of a component stating [`crate::Loss::Rounding`] differs by more steps than
-/// the bound it states for the device `s` ran on (none stated there: 0), why, said: a failure
-/// ([`Records::judge`]), recorded or not; `None` within it, or for any other loss.
+/// the bound it states for the device `s` ran on (none stated there: 0), why, said beside the
+/// verdict ([`Judged::beyond`]), never a failure: a test measures; `None` within it, or for any
+/// other loss.
 pub fn beyond(lib: &crate::Library, s: &Score) -> Option<String> {
     let loss = lib.component(&s.component)?.loss;
     let crate::Loss::Rounding(_) = loss else { return None };

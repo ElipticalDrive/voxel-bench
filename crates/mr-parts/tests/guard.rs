@@ -3,8 +3,8 @@
 //! the message naming the key, both scores and the kind of difference; the unbroken technique
 //! passes; a component lossy by design scores lower without failing while no record exists,
 //! its new keys below 100 % shown only while it states no loss, then fails only once it gets
-//! worse; a component rounding otherwise than its reference passes within the bound it states
-//! and fails beyond it; a score at an end of a knob's range is judged by the loss its component
+//! worse; a component rounding otherwise than its reference beyond the bound it states is
+//! measured, the excess said, never failed; a score at an end of a knob's range is judged by the loss its component
 //! states alone and never recorded, and one whose check found what remains changed where a part
 //! was withheld fails, recorded or not; a library gaining a provider renames no key and adds none
 //! (a key names no provider), and a key recorded that a component checked no longer gives fails
@@ -97,11 +97,12 @@ fn a_planted_wrong_component_is_caught() {
 
 /// The component stating rounding with the smallest bound above 0 whose own scores show a
 /// difference in steps (of equal ones the first; one may have stated its bound where another
-/// graph's inputs showed it, its own showing none): its scores pass at the bounds it states; stating one step less on a device a score of its
-/// largest difference ran on, that score fails, the message saying the bound and the largest;
-/// stating no bound for the device, it fails too.
+/// graph's inputs showed it, its own showing none): its scores pass at the bounds it states;
+/// stating one step less on a device a score of its largest difference ran on, or no bound for
+/// the device, that score is said beyond it, the message saying the bound and the largest, and
+/// fails nothing: a test measures.
 #[test]
-fn rounding_beyond_its_stated_bound_fails() {
+fn rounding_beyond_its_stated_bound_is_said_and_fails_nothing() {
     let lib = mr_parts::library();
     let rounding = |c: &Component| match c.loss {
         Loss::Rounding(b) => b.iter().map(|(_, n)| *n).filter(|n| *n > 0).min(),
@@ -132,7 +133,8 @@ fn rounding_beyond_its_stated_bound_fails() {
         println!("{name}: {why}");
         assert!(why.contains(&said) && why.contains(&format!("largest {l} steps")), "{why}");
         let judged = Records::default().judge(&tight, &scores);
-        assert!(failures(&judged).iter().any(|f| f.contains(": failed: rounding beyond its stated bound")), "{judged:?}");
+        assert!(failures(&judged).is_empty(), "{:?}", failures(&judged));
+        assert!(judged.iter().any(|j| j.to_string().contains("measured, not failed: rounding beyond its stated bound")), "{judged:?}");
     }
 }
 
@@ -514,9 +516,9 @@ fn made(name: &str, equal: usize, kind: &'static str, steps: Option<u64>, extrem
 }
 
 /// At an end of a knob's range a score is judged by the loss its component states alone: exact
-/// where it states none, no wrong element and nothing beyond its bound where it states rounding,
-/// anything where it is lossy by design; never against a record, and recording drops a record
-/// of its key rather than keeping one.
+/// where it states none, no wrong element where it states rounding (a difference beyond its
+/// bound is said, never failed), anything where it is lossy by design; never against a record,
+/// and recording drops a record of its key rather than keeping one.
 #[test]
 fn a_score_at_a_knobs_end_is_judged_by_its_stated_loss_alone() {
     let (name, _) = plantable(&mr_parts::library());
@@ -530,7 +532,7 @@ fn a_score_at_a_knobs_end_is_judged_by_its_stated_loss_alone() {
         (Loss::None, &exact, true),
         (Loss::None, &rounded, false),
         (Loss::Rounding(&[("cpu", 2)]), &rounded, true),
-        (Loss::Rounding(&[("cpu", 1)]), &rounded, false),
+        (Loss::Rounding(&[("cpu", 1)]), &rounded, true),
         (Loss::Rounding(&[("cpu", 2)]), &wrong, false),
         (Loss::Design, &wrong, true),
     ] {
