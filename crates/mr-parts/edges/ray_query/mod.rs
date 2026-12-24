@@ -1228,18 +1228,21 @@ pub(crate) use holdings_leaf;
 
 /// The scalar code naming the element functions of the modules [`holdings`] makes:
 /// `holdings_code!("NAME", "hits")` or `holdings_code!("NAME", ["OTHER", ..], "hits")` (the
-/// component's other functions it names), `NAME` of the `Holds` the holdings of output `hits`
+/// component's other functions it names; `["OTHER", ..; "OF", ..]`: those after the `;` of the same
+/// `Holds` as `NAME`, whose sets fix theirs, the component's own `impl` of `Holds` giving them),
+/// `NAME` of the `Holds` the holdings of output `hits`
 /// and of input `query` (if it calls one: `.., "hits", "query"`) choose, its `I` and `O` chosen
 /// part by part. `holdings_code!(..; [FEATURE NAMES])`: of [`holdings`] stating features, `F`
 /// the set the node's features choose (`featured_code!` alike). `..; const [KNOBS]` last: of
 /// [`holdings`] stating them, each constant of `Holds` the value of the knob needing
 /// recompilation of its name reaching the node (`$knob.NAME`, as WGSL splices it).
 macro_rules! holdings_code {
-    ($f:literal, [$($m:literal),*], $hits:literal $(, $q:literal)? $(; const [$($k:ident),*])?) => {
-        $crate::edges::ray_query::declared!(holdings_lines, [[$f $(, $m)*] [$($($k),*)?] []], $hits $(, $q)?)
+    ($f:literal, [$($m:literal),* $(; $($of:literal),+)?], $hits:literal $(, $q:literal)? $(; const [$($k:ident),*])?) => {
+        $crate::edges::ray_query::declared!(holdings_lines, [[$f $($(, $of)+)?] [$($m),*] [$($($k),*)?] []], $hits $(, $q)?)
     };
-    ($f:literal, [$($m:literal),*], $hits:literal $(, $q:literal)?; [$($n:ident),*] $(; const [$($k:ident),*])?) => {
-        $crate::edges::ray_query::declared!(holdings_lines, [[$f $(, $m)*] [$($($k),*)?] [$($n),*]], $hits $(, $q)?)
+    ($f:literal, [$($m:literal),* $(; $($of:literal),+)?], $hits:literal $(, $q:literal)?; [$($n:ident),*]
+        $(; const [$($k:ident),*])?) => {
+        $crate::edges::ray_query::declared!(holdings_lines, [[$f $($(, $of)+)?] [$($m),*] [$($($k),*)?] [$($n),*]], $hits $(, $q)?)
     };
     ($f:literal, $hits:literal $(, $q:literal)?; const $knobs:tt) => {
         $crate::edges::ray_query::holdings_code!($f, [], $hits $(, $q)?; const $knobs)
@@ -1260,15 +1263,23 @@ macro_rules! holdings_lines {
     ([$(($x:ty, $n:literal, $id:ident)),*], $names:tt, $hits:literal, $q:literal) => {
         $crate::edges::ray_query::holdings_lines!(@lines [$(($n, $id)),*] $names $q, $hits)
     };
-    (@lines [$(($n:literal, $id:ident)),*] [[$f:literal $(, $m:literal)*] [$($k:ident),*] [$($feat:ident),*]]
-        $i:literal, $o:literal) => {
+    (@lines $parts:tt [[$f:literal $(, $of:literal)*] [$($m:literal),*] $k:tt $feat:tt] $i:literal, $o:literal) => {
         concat!(
-            module_path!(), "::holds::{Holds::<\n",
-            $crate::edges::ray_query::holdings_lines!(@set [$(($n, $id)),*] $i), ",\n",
-            $crate::edges::ray_query::holdings_lines!(@set [$(($n, $id)),*] $o), "\n",
-            $crate::edges::ray_query::holdings_lines!(@features [$($feat),*]),
+            module_path!(), "::holds::{",
+            $crate::edges::ray_query::holdings_lines!(@of $parts $k $feat $i, $o, $f),
+            $(", ", $crate::edges::ray_query::holdings_lines!(@of $parts $k $feat $i, $o, $of),)*
+            $(", ", $m,)* "}\n"
+        )
+    };
+    // Function `f` of the `Holds` chosen.
+    (@of $parts:tt [$($k:ident),*] $feat:tt $i:literal, $o:literal, $f:literal) => {
+        concat!(
+            "Holds::<\n",
+            $crate::edges::ray_query::holdings_lines!(@set $parts $i), ",\n",
+            $crate::edges::ray_query::holdings_lines!(@set $parts $o), "\n",
+            $crate::edges::ray_query::holdings_lines!(@features $feat),
             $(", $knob.", stringify!($k), "\n",)*
-            ">::", $f, $(", ", $m,)* "}\n"
+            ">::", $f
         )
     };
     // The set held by `PORT`: each part `Has` where it holds it, else `Skip` (`Not`, unnamed).

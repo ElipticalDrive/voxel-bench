@@ -257,6 +257,38 @@ const REPLAY: &[Held] = &[
             s.output(n0.out("cursor")).named("n0_cursor");
         },
     },
+    Held {
+        found: "runs unfused, a fused frame failed: n3.cast failed: panicked: input 0 has no value this run",
+        seed: 8,
+        sizes: "i0 18x24; i0 16x28; i0 6x11",
+        program: |s| {
+            let i0 = s.input("camera data").named("i0");
+            let i1 = s.input("world").named("i1");
+            let n0 = s.node("shadow_map").named("n0").api("scalar");
+            let n1 = s.node("corner_discover").named("n1").api("scalar");
+            let n2 = s.node("pinhole_reference").named("n2").api("scalar");
+            let n3 = s.node("slab_cell_walk").named("n3").api("scalar");
+            let n4 = s.node("span_columns").named("n4");
+            n0.read("hits", n1.out("hits"));
+            n0.read("view", i0);
+            n0.read("materials", i1);
+            n0.read("sky", i1);
+            n0.read("lights", i1);
+            n0.read("camera", n2.out("camera"));
+            n0.read("query", n3.out("query"));
+            n0.read("pictures", i1);
+            n1.read("camera", n2.out("camera"));
+            n1.read("volume", n4.out("volume"));
+            n1.read("query", n3.out("query"));
+            n1.read("tiles", n1.out("children")).late();
+            n1.read("view", i0);
+            n2.read("view", i0);
+            n3.read("volume", n4.out("volume"));
+            n4.read("changes", i1).asynchronous();
+            s.output(n0.out("colour")).named("n0_colour");
+            s.output(n1.out("hits")).named("n1_hits");
+        },
+    },
 ];
 
 /// The seed of the graph [`REPLAY`] holds that runs on the host alone: the planted finding's.
