@@ -1,18 +1,9 @@
-//! The work of each walk of a volume on each world: calls of the volume per ray. Every walk
-//! (a part reading a voxel volume and giving what the spine's walk gives) over every storage
-//! (reading what the spine's storage reads and giving a voxel volume) renders the hits of the
-//! spine's camera and rays on every world, the storage's volume led through a planted
-//! pass-through that counts each call of it (its port the storage's own, so it offers what the
-//! storage offers and the walk picks the same code). Parts are found by the spine's shape and
-//! their ports' types, never by name. Printed: a table world x walk and storage (calls per ray;
-//! storages giving a walk the same counts on every world in one row), the share of calls that
-//! were `empty` answering yes, a table world x world of how many pairs of walks flip order
-//! between the two, and for each world the pairs of walks whose order differs from the tests'
-//! world's. Long: ignored by default
-//! (`cargo test -p mr-parts --test linked voxel_volume -- --ignored --nocapture`). Linked
-//! against the library as other crates link it (`tests/linked.rs`): it reaches mr-testing,
-//! which the unit tests may not (`tests/one_library.rs`).
-use std::collections::{BTreeMap, BTreeSet};
+//! The calls of a volume, counted: a planted pass-through between the spine's storage and its
+//! walk counts each call of the volume (its port the storage's own, so it offers what the
+//! storage offers and the walk picks the same code) and changes no hit. Parts are found by the
+//! spine's shape and their ports' types, never by name. Linked against the library as other
+//! crates link it (`tests/linked.rs`): it reaches mr-testing, which the unit tests may not
+//! (`tests/one_library.rs`).
 use std::any::TypeId;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -28,63 +19,38 @@ const SCREEN: [u32; 2] = [64, 40];
 
 /// Calls of a volume, by function.
 #[derive(Default)]
-struct Counts {
-    bounds: AtomicU64,
-    material: AtomicU64,
-    empty: AtomicU64,
-    empty_yes: AtomicU64,
-}
-
-impl Counts {
-    fn reset(&self) {
-        for c in [&self.bounds, &self.material, &self.empty, &self.empty_yes] {
-            c.store(0, Ordering::SeqCst);
-        }
-    }
-
-    /// Every call, the calls of `empty`, those answering yes.
-    fn read(&self) -> (u64, u64, u64) {
-        let get = |c: &AtomicU64| c.load(Ordering::SeqCst);
-        let empty = get(&self.empty);
-        (get(&self.bounds) + get(&self.material) + empty, empty, get(&self.empty_yes))
-    }
-}
+struct Counts(AtomicU64);
 
 /// A volume whose every call is counted, then asked of the volume it holds.
 struct Counted(Value, Arc<Counts>);
 
 impl Counted {
-    fn tick(c: &AtomicU64) {
-        c.fetch_add(1, Ordering::Relaxed);
+    fn tick(&self) {
+        self.1.0.fetch_add(1, Ordering::Relaxed);
     }
 
-    fn emptied(&self, yes: bool) -> bool {
-        Counted::tick(&self.1.empty);
-        if yes {
-            Counted::tick(&self.1.empty_yes);
-        }
-        yes
-    }
 }
 
 impl VoxelVolume for Counted {
     fn bounds(&self) -> ([i32; 3], [i32; 3]) {
-        Counted::tick(&self.1.bounds);
+        self.tick();
         self.0.bounds()
     }
     fn material(&self, cell: [i32; 3]) -> u16 {
-        Counted::tick(&self.1.material);
+        self.tick();
         self.0.material(cell)
     }
     fn empty(&self, lo: [i32; 3], hi: [i32; 3]) -> bool {
-        self.emptied(self.0.empty(lo, hi))
+        self.tick();
+        self.0.empty(lo, hi)
     }
     fn material_at(&self, cell: [i32; 3], at: &mut Cursor) -> u16 {
-        Counted::tick(&self.1.material);
+        self.tick();
         self.0.material_at(cell, at)
     }
     fn empty_at(&self, lo: [i32; 3], hi: [i32; 3], at: &mut Cursor) -> bool {
-        self.emptied(self.0.empty_at(lo, hi, at))
+        self.tick();
+        self.0.empty_at(lo, hi, at)
     }
 }
 
@@ -245,10 +211,6 @@ fn planted(spine: &Spine, counts: &Arc<Counts>) -> (Library, Vec<Store>, Vec<Wal
     (lib, stores, walks)
 }
 
-/// What one walk over one storage did on one world: calls, `empty` calls, of them yes; the
-/// rays hitting.
-type Work = (u64, u64, u64, u64);
-
 /// The hits of the first frame of `g` on `world`, each part called through its dynamic form.
 fn hits(g: &Graph, lib: &Library, world: &str) -> Result<(std::sync::Arc<[u32]>, Stored), String> {
     let options = Options { fuse: false, ..Options::default() };
@@ -258,18 +220,6 @@ fn hits(g: &Graph, lib: &Library, world: &str) -> Result<(std::sync::Arc<[u32]>,
     let out = p.frame_stored().map_err(|f| f.to_string())?;
     let (_, words, stored) = out.into_iter().find(|(n, ..)| n == "hits").ok_or("no hits")?;
     Ok((words, stored))
-}
-
-/// The first frame of `g` on `world`, counted.
-fn run(g: &Graph, lib: &Library, world: &str, counts: &Counts) -> Result<Work, String> {
-    counts.reset();
-    let (words, stored) = hits(g, lib, world)?;
-    let (calls, empty, yes) = counts.read();
-    let material = stored.fields.iter().find(|f| f.name == "material");
-    let m = material.ok_or("hits have no material")?.word;
-    let n = words.len() / stored.words;
-    let hit = (0..n).filter(|k| words[k * stored.words + m] != 0).count();
-    Ok((calls, empty, yes, hit as u64))
 }
 
 /// The pass-through counts calls and changes no hit: the spine's walk's hits over its storage
@@ -284,119 +234,8 @@ fn the_counted_volume_answers_as_the_volume() {
     let store = (stores[k].0, stores[k].1, stores[k].2.name);
     let world = mr_testing::tests_world();
     let direct = hits(&spine.graph(store, walk, None), &lib, world).unwrap().0;
-    counts.reset();
     let counted = format!("counted_{k}");
     let through = hits(&spine.graph(store, walk, Some(&counted)), &lib, world).unwrap().0;
-    assert!(counts.read().0 > 0, "calls counted");
+    assert!(counts.0.load(Ordering::SeqCst) > 0, "calls counted");
     assert!(direct.iter().any(|&w| w != 0) && direct == through, "the same hits");
-}
-
-#[test]
-#[ignore = "long: every walk over every storage on every world"]
-fn calls_of_the_volume_per_ray_by_world() {
-    let (spine, counts) = (spine(), Arc::new(Counts::default()));
-    let (lib, stores, walks) = planted(&spine, &counts);
-    let base = mr_testing::tests_world();
-    let mut worlds: Vec<&str> = mr_parts::worlds().iter().map(|(n, _)| *n).collect();
-    worlds.sort_by_key(|w| *w != base);
-    let rays = f64::from(SCREEN[0] * SCREEN[1]);
-    // Per walk and storage, the work on each world.
-    let mut work: BTreeMap<(&str, &str), Vec<Work>> = BTreeMap::new();
-    let mut refused = vec![];
-    for walk in &walks {
-        for (k, store) in stores.iter().enumerate() {
-            let counted = format!("counted_{k}");
-            let g = spine.graph((store.0, store.1, store.2.name), *walk, Some(&counted));
-            match worlds.iter().map(|w| run(&g, &lib, w, &counts)).collect() {
-                Ok(w) => drop(work.insert((walk.0, store.0), w)),
-                Err(e) => {
-                    let why = e.lines().next().unwrap_or("").to_string();
-                    refused.push(format!("{} over {}: {why}", walk.0, store.0));
-                }
-            }
-        }
-    }
-    for r in &refused {
-        println!("not run: {r}");
-    }
-    // The rays hitting on each world as most pairs find them; a pair finding others answers
-    // for another world and is left out of the rankings.
-    let mut tally: BTreeMap<Vec<u64>, usize> = BTreeMap::new();
-    for w in work.values() {
-        *tally.entry(w.iter().map(|w| w.3).collect()).or_default() += 1;
-    }
-    let usual = tally.into_iter().max_by_key(|t| t.1).map(|t| t.0).unwrap_or_default();
-    let exact = |w: &Vec<Work>| w.iter().map(|w| w.3).eq(usual.iter().copied());
-    // Rows: per walk, the storages giving it the same work on every world.
-    let mut rows: Vec<(String, &Vec<Work>)> = vec![];
-    for walk in &walks {
-        let mut groups: BTreeMap<Vec<u64>, (Vec<&str>, &Vec<Work>)> = BTreeMap::new();
-        for ((_, s), w) in work.iter().filter(|((n, _), _)| *n == walk.0) {
-            let key = w.iter().flat_map(|w| [w.0, w.2, w.3]).collect();
-            groups.entry(key).or_insert_with(|| (vec![], w)).0.push(s);
-        }
-        let mut groups: Vec<_> = groups.into_values().collect();
-        groups.sort_by_key(|g| g.1[0].0);
-        for (names, w) in groups {
-            let n = names.len();
-            let more = if n > 1 { format!(" +{}", n - 1) } else { String::new() };
-            let other = if exact(w) { "" } else { " (other hits)" };
-            rows.push((format!("{} / {}{more}{other}", walk.0, names[0]), w));
-            println!("{} / {}: {}", walk.0, names[0], names.join(" "));
-        }
-    }
-    let width = rows.iter().map(|r| r.0.len()).max().unwrap_or(0);
-    let mut head = format!("{:width$}", "walk / storage");
-    let mut hits = format!("{:width$}", "rays hitting");
-    for (w, h) in worlds.iter().zip(&usual) {
-        head += &format!(" {w:>11}");
-        hits += &format!(" {:>10.0}%", *h as f64 / rays * 100.0);
-    }
-    println!("{head}\n{hits}");
-    for (name, work) in &rows {
-        let mut line = format!("{name:width$}");
-        for w in work.iter() {
-            let yes = w.2 as f64 / w.0 as f64 * 100.0;
-            let skipped = if w.1 > 0 { format!("{yes:>3.0}") } else { "  -".into() };
-            line += &format!(" {:>7.1} {skipped}", w.0 as f64 / rays);
-        }
-        println!("{line}");
-    }
-    // The pairs of walks ordered otherwise on world `i` than on world `j` over the same storage
-    // (fewer calls on one, more on the other), with the storages they flip over.
-    let flips = |i: usize, j: usize| {
-        let mut flips: BTreeMap<(&str, &str), Vec<&str>> = BTreeMap::new();
-        for (&(a, s), x) in work.iter().filter(|(_, x)| exact(x)) {
-            let beside = work.iter().filter(|((b, t), y)| *t == s && *b != a && exact(y));
-            for (&(b, _), y) in beside {
-                if x[i].0 < y[i].0 && x[j].0 > y[j].0 {
-                    flips.entry((a, b)).or_default().push(s);
-                }
-            }
-        }
-        flips
-    };
-    // Between every two worlds, how many pairs of walks flip (either way).
-    let width = worlds.iter().map(|w| w.len()).max().unwrap_or(0).max(10);
-    let mut head = format!("{:width$}", "flips");
-    worlds.iter().for_each(|w| head += &format!(" {w:>width$}"));
-    println!("{head}");
-    for i in 0..worlds.len() {
-        let mut line = format!("{:width$}", worlds[i]);
-        for j in 0..worlds.len() {
-            let pairs: BTreeSet<_> = flips(i, j).into_keys().map(|(a, b)| (a.min(b), a.max(b))).collect();
-            line += &format!(" {:>width$}", pairs.len());
-        }
-        println!("{line}");
-    }
-    // Per world, the pairs against the tests' world.
-    for (k, w) in worlds.iter().enumerate().skip(1) {
-        let flips = flips(0, k);
-        println!("{w}: {} pairs of walks flip against {base}", flips.len());
-        for ((a, b), s) in &flips {
-            let n = s.len();
-            println!("  {a} < {b} on {base}, > on {w}, over {n} storages: {}", s.join(" "));
-        }
-    }
-    assert!(!rows.is_empty(), "some walk ran over some storage");
 }
