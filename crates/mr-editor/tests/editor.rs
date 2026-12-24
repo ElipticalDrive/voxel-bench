@@ -381,11 +381,14 @@ fn setting_the_camera_restarts_the_chains_histories() {
     let (effect, _) = mr_editor::chain::carriers(&lib).into_iter().find(|(n, t)| !n.ends_with("_reference") && history(n, t)).expect("a post effect holding a history");
     let chain = mr_editor::chain::Setting { effects: vec![mr_editor::chain::Effect::new(effect, &[])], refines: None };
     let drive = Drive { chain: &chain, held: true, launch: Launch::TestThread, ..Drive::default() };
-    let mut s = Session::start("chained", &g, &chosen(&g), &drive, Leaving::default());
+    // Started paused: the frame looked at is the first made, however late the look.
+    let paused = Drive { paused: true, ..drive };
+    let mut s = Session::start("chained", &g, &chosen(&g), &paused, Leaving::default());
     s.shown_at([64, 40]);
     let shown = &g.outputs[0].0;
     let value = |s: &Session| s.outputs().iter().find(|o| &o.name == shown).map(|o| o.words.clone());
-    until(&mut s, &drive, "the chain's output", |s| value(s).is_some());
+    until(&mut s, &paused, "the first frame, at rest", |s| value(s).is_some() && !s.busy());
+    assert_eq!(s.counts().1, 1, "paused, more than the first frame");
     let first = value(&s).unwrap();
     for _ in 0..4 {
         another(&mut s, &drive);
@@ -393,7 +396,7 @@ fn setting_the_camera_restarts_the_chains_histories() {
     assert_ne!(value(&s).unwrap(), first, "{effect}: no history used");
     // Paused, the frame under way lands and no other is asked; then the jump alone asks the one
     // frame, and it is the first again.
-    let drive = Drive { paused: true, ..drive };
+    let drive = paused;
     until(&mut s, &drive, "the paused session at rest", |s| !s.busy());
     let n = s.counts().1;
     s.jump();
