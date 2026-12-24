@@ -878,6 +878,102 @@ fn an_output_not_asked_for_is_not_computed() {
 /// A type of members, two sets of numbers `a` and `b`: what must arrive together of two outputs.
 struct TwoNumbers;
 
+/// The library with `knobbed` (a number, its knob `k` plus one), `taking` (`double` taking
+/// an asynchronous edge) and the group `two counts`, two numbers arriving together: one part.
+fn knobbed() -> Library {
+    let mut lib = lib();
+    let make = || Component {
+        knobs: vec![crate::KnobDecl { name: "k", default: 0.0, doc: "its value", ..crate::KnobDecl::NONE }],
+        new: crate::node_maker(|k| Box::new(Num(k.get("k") as u32))),
+        ..component(false, num("out"))
+    };
+    lib.components_mut().push(("knobbed", crate::component_maker(make)));
+    let taking = || Component { inputs: vec![Port::of::<u32>("in").asynchronous()], ..component(true, num("out")) };
+    lib.components_mut().push(("taking", crate::component_maker(taking)));
+    let two = || Component { inputs: vec![two_counts()], ..component(false, num("out")) };
+    lib.components_mut().push(("two counts", crate::component_maker(two)));
+    lib
+}
+
+/// Narrowed at once, compiled before the first run, producers run after each run of the
+/// caller's part, no parts merged.
+fn narrowed_at_once() -> Options {
+    Options { narrow_after: 0, builds: Builds::Wait, deterministic: true, merge: Merge::Off, ..Options::default() }
+}
+
+/// What the caller's part gives its producers is computed whatever outputs are asked for: a
+/// pure node of the caller's part (`plan`) read asynchronously by a producer (`load`) whose value
+/// the output asked for reads asynchronously in turn still runs with the other output left out,
+/// so the knob set on its source after the narrowing reaches the output asked for.
+#[test]
+fn what_the_callers_part_gives_a_producer_is_computed_whatever_is_asked() {
+    let graph = built(|s| {
+        let a = s.node("knobbed").named("a");
+        let plan = s.node("double").named("plan");
+        plan.read("in", a.out("out"));
+        let load = s.node("taking").named("load");
+        load.read("in", plan.out("out")).asynchronous();
+        let walk = s.node("taking").named("walk");
+        walk.read("in", load.out("out")).asynchronous();
+        s.output(s.group("two counts").member("a", walk.out("out")).member("b", a.out("out"))).named("o");
+    });
+    let mut p = Program::compile_with(&graph, &knobbed(), narrowed_at_once()).unwrap();
+    let given = |p: &mut Program| p.next_values().unwrap().iter().find(|o| o.name == "o.a").unwrap().words[0];
+    let values: Vec<u32> = (0..4).map(|_| given(&mut p)).collect();
+    assert_eq!(values.last(), Some(&8), "{values:?}");
+    p.want_outputs(Some(&["o.a"])).unwrap();
+    assert_eq!(p.asking().switches, 1);
+    p.set_knob("a", "k", 4.0).unwrap();
+    let values: Vec<u32> = (0..4).map(|_| given(&mut p)).collect();
+    assert_eq!(values.last(), Some(&40), "the plan given the producer as the knob set: {values:?}");
+    assert!(p.calls().iter().any(|c| c.starts_with("plan.")), "{:?}", p.calls());
+}
+
+/// A late edge whose reader was left out reads, asked for again, the value of the run before
+/// or, where its source did not run then, the empty value as at a first run, never an older
+/// one: `r` reads `d` late; with `debug` left out neither runs; asked for again, `r` reads
+/// nothing (0 doubled) in the first run, then the depth of the knob set while it was out.
+#[test]
+fn a_late_edge_asked_for_again_reads_no_value_older_than_the_run_before() {
+    let graph = built(|s| {
+        let a = s.node("knobbed").named("a");
+        let d = s.node("double").named("d");
+        d.read("in", a.out("out"));
+        let r = s.node("double").named("r");
+        r.read("in", d.out("out")).late();
+        let b = s.node("source").named("b");
+        s.output(s.group("two counts").member("a", r.out("out")).member("b", b.out("out"))).named("o");
+    });
+    let mut p = Program::compile_with(&graph, &knobbed(), narrowed_at_once()).unwrap();
+    let debug = |p: &mut Program| p.next_values().unwrap().iter().find(|o| o.name == "o.a").map(|o| o.words[0]);
+    assert_eq!([debug(&mut p), debug(&mut p)], [Some(0), Some(4)]);
+    p.want_outputs(Some(&["o.b"])).unwrap();
+    p.set_knob("a", "k", 2.0).unwrap();
+    for _ in 0..3 {
+        assert_eq!(debug(&mut p), None);
+        assert!(!p.calls().iter().any(|c| c.starts_with("d.") || c.starts_with("r.")), "{:?}", p.calls());
+    }
+    p.want_outputs(None).unwrap();
+    assert_eq!(p.asking().switches, 2);
+    assert_eq!([debug(&mut p), debug(&mut p)], [Some(0), Some(12)], "the empty value, then the run before's");
+}
+
+struct TwoCounts;
+
+/// Two numbers arriving together, `a` and `b`.
+fn two_counts() -> Port {
+    const PARTS: &[crate::TypePart] = &[
+        crate::TypePart { name: "a", doc: "a number", needs: &[] },
+        crate::TypePart { name: "b", doc: "a number", needs: &[] },
+    ];
+    let variant = |held: u32| match held {
+        1 | 2 => num(""),
+        _ => Port::of::<TwoCounts>("").category(crate::Category::new("two counts", "two numbers")),
+    };
+    let parts = crate::Parts { parts: PARTS, variant: crate::variant(variant), stated: &[], members: true, input_knobs: &[] };
+    Port { name: "in", ..variant(0) }.parts(parts)
+}
+
 fn two_numbers() -> Port {
     const PARTS: &[crate::TypePart] = &[
         crate::TypePart { name: "a", doc: "a number", needs: &[] },

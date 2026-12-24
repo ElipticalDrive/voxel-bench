@@ -302,7 +302,9 @@ impl Program {
             refused.add(split.check_parts(lib, options, (&gated.gates, inputs), producers));
             let given = (&split.arrivals[..], &gated.gates[..], &inputs[..]);
             let planned = refused.of(plan_nodes(&split.callers, lib, given));
-            let caller = (lines.scheduler(), Some(asked.as_deref()));
+            // What the caller's part gives its producers is read by another part: always asked.
+            let given_on: Vec<String> = split.gives.iter().flat_map(|g| g.names()).cloned().collect();
+            let caller = (lines.scheduler(), Some((asked.as_deref(), &given_on[..])));
             let callers = Program::checked(&split.callers, lib, options, given, &reuse, &planned, caller);
             let make_callers = callers.map_err(|e| refused.add(e));
             // Directly before any code is made: every refusal of the graph, or none.
@@ -431,11 +433,15 @@ impl Program {
         (arrivals, gates, inputs): Around,
         reuse: &[Engine],
         planned: &[Option<Planned>],
-        (scheduler, asked): (&Arc<Scheduler>, Option<Option<&[String]>>),
+        (scheduler, asked): (&Arc<Scheduler>, Option<CallersAsked>),
     ) -> Result<Checked, Vec<Invalid>> {
-        // The caller's part is given the outputs it computes (none named: all).
+        // The caller's part is given the outputs it computes (none named: all), and those of
+        // its outputs another part reads, which it always computes.
         let callers = asked.is_some();
-        let computes: Asked = asked.flatten().map(<[String]>::to_vec);
+        let (computes, read_beside): (Asked, &[String]) = match asked {
+            Some((computes, beside)) => (computes.map(<[String]>::to_vec), beside),
+            None => (None, &[]),
+        };
         let given = Given { arrivals, gates, inputs };
         let (mut m, mut errors) = make_nodes(graph, lib, given, reuse, planned);
         let mut edges = bind_edges(&mut m, graph, arrivals, &mut errors);
@@ -495,7 +501,10 @@ impl Program {
         let wanted = wanted.into_iter().filter(|(n, _)| !unsure.contains(n)).collect();
         errors.extend(words_refused(wanted, &mut objects, &plan.nodes, given));
         // What observes open functions reads their value, as the system's outputs are read.
-        let computed = |o: &&(String, usize)| computes.as_ref().is_none_or(|c| c.contains(&o.0));
+        // The outputs the graph states narrow to those asked for; what another part reads, never.
+        let computed = |o: &&(String, usize)| {
+            computes.as_ref().is_none_or(|c| c.contains(&o.0)) || read_beside.contains(&o.0)
+        };
         let watched: Vec<(String, usize)> = outputs
             .iter()
             .filter(computed)
@@ -699,6 +708,10 @@ impl Program {
         Ok(Checked { engines: opened, make: Box::new(make) })
     }
 }
+
+/// What the caller's part is asked to compute ([`Program::checked`]): the outputs asked for (all
+/// where none are named), and those of its outputs another part reads, always computed.
+pub(crate) type CallersAsked<'a> = (Option<&'a [String]>, &'a [String]);
 
 /// The arrivals, gates and input nodes of a part of a graph ([`Program::checked`]).
 pub(crate) type Around<'a> = (&'a [Arrival], &'a [gate::Gate], &'a [crate::input::Input]);

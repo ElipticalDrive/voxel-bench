@@ -4,8 +4,11 @@
 //! ([`Program::want_outputs`]), it is compiled anew for those, beside the running one and on its
 //! engines, and the calls writing only what no output asked for reads are not in it (the fusion
 //! rule drops them: [`super::fuse`]); what a late edge, a history or a round reads stays, as
-//! everything read does. Asked for an output it does not compute, it is compiled anew for the
-//! outputs asked for. The program compiled takes over what runs as a switch does
+//! everything read does. Only the outputs the graph states narrow: what the caller's part gives
+//! its producers is read by another part and always asked. A late edge whose reader was left out
+//! reads, asked for again, the value of the run before, the empty value where its source did not
+//! run then, as every late edge does. Asked for an output it does not compute, it is compiled
+//! anew for the outputs asked for. The program compiled takes over what runs as a switch does
 //! ([`Program::takes_over`]).
 //!
 //! Work is linear in what is asked: one compile per set of outputs asked for, made when asked,
