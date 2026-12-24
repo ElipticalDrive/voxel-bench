@@ -39,7 +39,7 @@ pub const SOURCES: &[&str] = &["crates/mr-parts/tests/sources"];
 
 /// Whether `file` (its path in the tree) is test code, read as a program is: tests state
 /// graphs, as programs do, so they say the names of the parts in them as strings.
-fn states_graphs(file: &Path) -> bool {
+fn states_structures(file: &Path) -> bool {
     let at: Vec<&str> = file.iter().filter_map(|c| c.to_str()).collect();
     matches!(at[..], ["crates", _, "tests", ..] | ["crates", "mr-testing", ..] | [.., "linked.rs"])
 }
@@ -214,7 +214,7 @@ pub fn violations_typed(root: &Path, only: Option<(&str, &str)>, types: &[(&str,
     for file in &all {
         let own = mine.as_ref().is_none_or(|d| file.starts_with(d));
         let mut code = code_of(&fs::read_to_string(file).unwrap_or_default());
-        if PROGRAMS.iter().any(|p| file.starts_with(root.join(p))) || states_graphs(file.strip_prefix(root).unwrap()) {
+        if PROGRAMS.iter().any(|p| file.starts_with(root.join(p))) || states_structures(file.strip_prefix(root).unwrap()) {
             code = code.replace('"', " ");
         }
         for (kind, name, dir) in &parts {
@@ -233,7 +233,7 @@ pub fn violations_typed(root: &Path, only: Option<(&str, &str)>, types: &[(&str,
                 _ => false,
             };
             // A component's Rust value is its name too, said by what states graphs alone.
-            let says = source || states_graphs(file.strip_prefix(root).unwrap());
+            let says = source || states_structures(file.strip_prefix(root).unwrap());
             let value = *kind == "components" && !says && names_value(&code, name);
             if !file.starts_with(dir) && !user && (names(&code, name) || value) {
                 out.push(format!(

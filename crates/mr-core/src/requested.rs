@@ -240,13 +240,13 @@ fn median(v: &[f64]) -> f64 {
     }
 }
 
-/// What a run was measured under: the graph, the frame's size as the caller says it (a size
+/// What a run was measured under: the renderer, the frame's size as the caller says it (a size
 /// is only an input to the renderer), and the circumstance's name given by the caller (a
 /// view, or a path through views).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Circumstance {
-    /// The graph's name.
-    pub graph: String,
+    /// The renderer's name.
+    pub renderer: String,
     /// The frame size as the caller wrote it.
     pub size: String,
     /// The caller's name for the circumstance.
@@ -255,7 +255,7 @@ pub struct Circumstance {
 
 impl fmt::Display for Circumstance {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{} at {}, {}", self.graph, self.size, self.name)
+        write!(f, "{} at {}, {}", self.renderer, self.size, self.name)
     }
 }
 

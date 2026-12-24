@@ -9,14 +9,14 @@
 //! change whose code does not build (refused) or that crashes (the program failed), a device
 //! that does not finish. Names no
 //! component and no API: each node's component and each API of the library is wrapped in turn.
-use mr_testing::{frame, frame_stored, graph, unopened};
+use mr_testing::{frame, frame_stored, structure, unopened};
 use mr_parts::Fed;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use mr_core::{ApiDecl, Backend, Bind, Buf, Builds, Built, Calls, Component, DynNode, MakeComponent, Graph, Group, InputElement, Invalid, Io, Options, Plan, Program};
+use mr_core::{ApiDecl, Backend, Bind, Buf, Builds, Built, Calls, Component, DynNode, MakeComponent, BuiltStructure, Group, InputElement, Invalid, Io, Options, Plan, Program};
 use mr_testing::built;
 
 const SCREEN: [u32; 2] = [64, 48];
@@ -135,7 +135,7 @@ fn crashing(make: &MakeComponent, inject: &Arc<Inject>) -> MakeComponent {
 
 /// `g` compiled unfused, every function run in every run (so every native call goes through the nodes), or `None` where its
 /// devices cannot be opened.
-fn compile(g: &Graph, lib: &mr_core::Library) -> Option<Fed> {
+fn compile(g: &BuiltStructure, lib: &mr_core::Library) -> Option<Fed> {
     let options = Options { fuse: false, ..Options::default() };
     let every_run = mr_testing::without(g, lib, mr_core::compile::SKIP_UNCHANGED.name);
     match Program::compile_with(&every_run, lib, options).map(mr_testing::fed) {
@@ -154,7 +154,7 @@ fn a_crash_in_any_node_leaves_the_program_running() {
     let _keep = mr_core::Keep::new();
     let inj = Arc::<Inject>::default();
     for name in GRAPH_NAMES {
-        let g = graph(name);
+        let g = structure(name);
         let mut crashed = 0;
         for (i, node) in g.nodes.iter().enumerate() {
             let mut lib = mr_parts::library();
@@ -249,7 +249,7 @@ fn code_that_does_not_build_is_shown_and_the_program_runs_on() {
     let (mut refused, mut ran_on) = (0, 0);
     let mut skipped = false;
     for name in GRAPH_NAMES {
-        let g = graph(name);
+        let g = structure(name);
         let Ok(mut clean) = Program::compile(&g, &mr_parts::library()).map(mr_testing::fed) else {
             skipped = true;
             continue;
@@ -465,7 +465,7 @@ fn injected_failures_leave_the_program_running() {
     let inj = Arc::<Inject>::default();
     let mut caught: Vec<Mode> = vec![];
     for name in GRAPH_NAMES {
-        let g = graph(name);
+        let g = structure(name);
         for a in 0..mr_parts::library().apis().len() {
             let lib = with_api_wrapped(a, &inj);
             let api = lib.apis()[a].0;
@@ -572,7 +572,7 @@ fn a_device_that_does_not_finish_fails_the_frame_naming_what_was_submitted() {
     let inj = Arc::<Inject>::default();
     let mut stalled = 0;
     for name in GRAPH_NAMES {
-        let g = graph(name);
+        let g = structure(name);
         for a in 0..mr_parts::library().apis().len() {
             let lib = with_api_wrapped(a, &inj);
             inj.unread.lock().unwrap().clear();
@@ -594,7 +594,7 @@ fn a_device_that_does_not_finish_fails_the_frame_naming_what_was_submitted() {
         }
     }
     // Where a device holding words was opened (`compile` skips without one).
-    assert!(stalled > 0 || Program::compile(&graph(GRAPH_NAMES[1]), &mr_parts::library()).is_err());
+    assert!(stalled > 0 || Program::compile(&structure(GRAPH_NAMES[1]), &mr_parts::library()).is_err());
 }
 
 /// A node passing every call through to its component's own, then putting [`Another`] on every
@@ -644,14 +644,14 @@ fn a_value_of_another_type_than_its_output_is_refused_naming_the_output() {
     let _keep = mr_core::Keep::new();
     let inj = Arc::<Inject>::default();
     let (mut put, mut built) = (0, 0);
-    let names = |name: &str, node: &mr_core::graph::NodeSpec, f: &mr_core::Failure| {
+    let names = |name: &str, node: &mr_core::structure::NodeSpec, f: &mr_core::Failure| {
         println!("{name}, {}: {f}", node.id);
         let c = mr_parts::library().component(&node.component).unwrap();
         let output = c.outputs.iter().any(|o| f.reason.contains(&format!("output `{}`", o.name)));
         assert!(f.reason.contains("another type") && output && f.reason.contains(&node.id), "{name}, {}: {f}", node.id);
     };
     for name in GRAPH_NAMES {
-        let g = graph(name);
+        let g = structure(name);
         for (i, node) in g.nodes.iter().enumerate() {
             let mut lib = mr_parts::library();
             let make = &lib.listed(&node.component).unwrap().1.clone();
@@ -714,7 +714,7 @@ fn built_code_is_compared_where_it_replaces_the_dynamic_form() {
     inj.bakes.store(true, Ordering::SeqCst);
     let mut shown = 0;
     for name in GRAPH_NAMES {
-        let g = graph(name);
+        let g = structure(name);
         for a in 0..mr_parts::library().apis().len() {
             let lib = with_api_wrapped(a, &inj);
             let api = lib.apis()[a].0;
@@ -885,7 +885,7 @@ fn a_value_of_another_element_than_its_input_holds_is_refused_naming_the_input()
     }
     assert!(others > 0 && fewer > 0);
     // Fed by a world of another type: the first input of a graph a world feeds and one it does not.
-    let g = graph(GRAPH_NAMES[0]);
+    let g = structure(GRAPH_NAMES[0]);
     let Some(mut p) = compile(&g, &mr_parts::library()) else { return };
     let inputs = p.inputs();
     let (_, world) = inputs.iter().find(|(n, _)| p.feeder.feeds(n)).unwrap();

@@ -29,7 +29,7 @@ use mr_testing::unopened;
 use std::collections::HashMap;
 
 use mr_core::{
-    Access, Combine, Component, Domain, DynNode, Extent, FnDecl, Graph, Io, Options, Out, Port, Program, Read, Write,
+    Access, Combine, Component, Domain, DynNode, Extent, FnDecl, BuiltStructure, Io, Options, Out, Port, Program, Read, Write,
 };
 use mr_parts::planted;
 use mr_core::structure::{Gate, Node, Structure};
@@ -454,7 +454,7 @@ fn library() -> mr_core::Library {
 }
 
 /// `g` with the planted nodes (all but the seed) in unit `gpu` if `gpu`.
-fn graph(g: &Graph, gpu: bool) -> Graph {
+fn structure(g: &BuiltStructure, gpu: bool) -> BuiltStructure {
     let mut g = g.clone();
     if gpu {
         mr_testing::on_gpu(&mut g, |n| n.component != "seed");
@@ -482,7 +482,7 @@ fn seeded_tree<'s>(s: &'s Structure, component: &str) -> (Node<'s>, Node<'s>) {
 }
 
 /// [`seeded_tree`], what it gives after the rounds shown.
-fn shown_tree(component: &str) -> Graph {
+fn shown_tree(component: &str) -> BuiltStructure {
     built(|s| {
         let (_, t) = seeded_tree(s, component);
         for port in ["seen", "mark", "last", "total"] {
@@ -494,12 +494,12 @@ fn shown_tree(component: &str) -> Graph {
 /// Every output of each of `frames` frames, every list sorted (emitted items land in any order
 /// on the GPU), on the CPU and, where a GPU opens, in wgsl: the CPU's, after asserting the
 /// GPU's equal.
-fn run(g: &Graph, frames: usize) -> Vec<HashMap<String, Vec<u32>>> {
+fn run(g: &BuiltStructure, frames: usize) -> Vec<HashMap<String, Vec<u32>>> {
     run_with(g, frames, Options::default())
 }
 
 /// As [`run`], compiled with `options`.
-fn run_with(g: &Graph, frames: usize, options: Options) -> Vec<HashMap<String, Vec<u32>>> {
+fn run_with(g: &BuiltStructure, frames: usize, options: Options) -> Vec<HashMap<String, Vec<u32>>> {
     let lib = library();
     let all = |p: &mut Program| -> Vec<HashMap<String, Vec<u32>>> {
         (0..frames)
@@ -517,8 +517,8 @@ fn run_with(g: &Graph, frames: usize, options: Options) -> Vec<HashMap<String, V
             })
             .collect()
     };
-    let cpu = all(&mut Program::compile_with(&graph(g, false), &lib, options).unwrap_or_else(|e| panic!("{e:?}")));
-    match Program::compile_with(&graph(g, true), &lib, options) {
+    let cpu = all(&mut Program::compile_with(&structure(g, false), &lib, options).unwrap_or_else(|e| panic!("{e:?}")));
+    match Program::compile_with(&structure(g, true), &lib, options) {
         Err(e) if unopened(&e) => eprintln!("no GPU: wgsl skipped"),
         made => {
             let gpu = all(&mut made.unwrap_or_else(|e| panic!("{e:?}")));
@@ -564,7 +564,7 @@ fn each_write_read_after_the_rounds_joins_by_its_combine() {
     // A node not handing its nearest-wins scatter's keys when asked fails the frame.
     let mut near = shown_tree("tree_near");
     mr_testing::show(&mut near, "near", "t.near");
-    let mut p = Program::compile(&graph(&near, false), &library()).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut p = Program::compile(&structure(&near, false), &library()).unwrap_or_else(|e| panic!("{e:?}"));
     let failure = p.next_values().expect_err("failed").to_string();
     assert!(failure.contains("t did not hand the keys of its nearest-wins scatter `near`"), "{failure}");
 }
@@ -611,13 +611,13 @@ fn a_nearest_wins_scatter_read_after_the_rounds_keeps_the_nearest_over_all_round
     assert!(rounds > 3);
     assert_eq!(run(&lifted(false), 2), vec![HashMap::from([("near".to_string(), near.clone())]); 2], "unfused");
     let wait = Options { builds: mr_core::Builds::Wait, ..Options::default() };
-    let fused = Program::compile_with(&graph(&lifted(true), false), &library(), wait).unwrap_or_else(|e| panic!("{e:?}"));
+    let fused = Program::compile_with(&structure(&lifted(true), false), &library(), wait).unwrap_or_else(|e| panic!("{e:?}"));
     assert!(fused.edges().iter().any(|e| e.edge.starts_with("l.v") && e.how == mr_core::EdgeHow::Fused), "{:?}", fused.edges());
     assert_eq!(run_with(&lifted(true), 2, wait), vec![HashMap::from([("near".to_string(), near)]); 2], "built");
 }
 
 /// Each v of a ramp summed by `c` (`sum` or a variant), the edge fused or apart.
-fn ramped(c: &str, fuse: bool) -> Graph {
+fn ramped(c: &str, fuse: bool) -> BuiltStructure {
     built(|s| {
         let (seed, r, p) = (named(s, "s", "seed"), named(s, "r", "ramp"), named(s, "p", c));
         r.read("size", seed.out("size"));
@@ -631,7 +631,7 @@ fn ramped(c: &str, fuse: bool) -> Graph {
 
 /// Each round's marks of the tree, lifted into a grid, summed in the cycle, which the work fed
 /// on reads; the edge from the lifted grid fused or apart.
-fn summed_rounds(fuse: bool) -> Graph {
+fn summed_rounds(fuse: bool) -> BuiltStructure {
     built(|s| {
         let (seed, t, l) = (named(s, "s", "seed"), named(s, "t", "tree"), named(s, "l", "lift"));
         let (p, g) = (named(s, "p", "sum"), named(s, "g", "pass_counts"));
@@ -687,8 +687,8 @@ fn a_scatter_combined_as_its_type_states_folds_alone_and_over_the_rounds() {
     let wait = Options { builds: mr_core::Builds::Wait, ..Options::default() };
     let lib = library();
     for fuse in [false, true] {
-        for (graph, (expected, _), what) in [(ramped("sum", fuse), &alone, "alone"), (summed_rounds(fuse), &rounds, "after the rounds")] {
-            let mut p = Program::compile_with(&graph, &lib, wait).unwrap_or_else(|e| panic!("{e:?}"));
+        for (structure, (expected, _), what) in [(ramped("sum", fuse), &alone, "alone"), (summed_rounds(fuse), &rounds, "after the rounds")] {
+            let mut p = Program::compile_with(&structure, &lib, wait).unwrap_or_else(|e| panic!("{e:?}"));
             let fused = p.edges().iter().any(|e| e.edge.contains(".v") && e.how == mr_core::EdgeHow::Fused);
             assert_eq!(fused, fuse, "{what}: {:?}", p.edges());
             for _ in 0..2 {
@@ -712,12 +712,12 @@ fn a_scatter_combined_as_its_type_states_on_the_device_is_the_cpu_sum_within_its
     let wait = Options { builds: mr_core::Builds::Wait, ..Options::default() };
     let lib = library();
     for fuse in [false, true] {
-        for (graph, (_, n), what) in [(ramped("sum", fuse), sums_by_hand()[0].clone(), "alone"), (summed_rounds(fuse), sums_by_hand()[1].clone(), "after the rounds")] {
-            let cpu = next_words(&mut Program::compile_with(&graph, &lib, wait).unwrap_or_else(|e| panic!("{e:?}")));
+        for (structure, (_, n), what) in [(ramped("sum", fuse), sums_by_hand()[0].clone(), "alone"), (summed_rounds(fuse), sums_by_hand()[1].clone(), "after the rounds")] {
+            let cpu = next_words(&mut Program::compile_with(&structure, &lib, wait).unwrap_or_else(|e| panic!("{e:?}")));
             let mut downloaded = vec![];
             for join_on_device in [true, false] {
                 let options = Options { join_on_device, ..wait };
-                let mut p = match Program::compile_with(&self::graph(&graph, true), &lib, options) {
+                let mut p = match Program::compile_with(&self::structure(&structure, true), &lib, options) {
                     Err(e) if unopened(&e) => return eprintln!("no GPU: wgsl skipped"),
                     made => made.unwrap_or_else(|e| panic!("{e:?}")),
                 };
@@ -738,7 +738,7 @@ fn a_scatter_combined_as_its_type_states_on_the_device_is_the_cpu_sum_within_its
         }
     }
     // An ordered combine is refused by wgsl, which lands values in any order, by name.
-    let refused = format!("{:?}", Program::compile(&graph(&ramped("ordered_sum", false), true), &lib).map(|_| ()).expect_err("refused"));
+    let refused = format!("{:?}", Program::compile(&structure(&ramped("ordered_sum", false), true), &lib).map(|_| ()).expect_err("refused"));
     assert!(refused.contains("the combine `u32 sum` is ordered, and wgsl lands values in any order"), "{refused}");
 }
 
@@ -865,7 +865,7 @@ fn by_hand(nodes: &[Hand]) -> Vec<(Vec<u32>, Vec<u32>)> {
 
 /// `g`'s step nodes `ids` read after the rounds (`seen` and `last` of each) equal the loop
 /// by hand.
-fn blocks_as_by_hand(mut g: Graph, ids: &[&str], hand: &[Hand]) {
+fn blocks_as_by_hand(mut g: BuiltStructure, ids: &[&str], hand: &[Hand]) {
     for id in ids {
         for port in ["seen", "last"] {
             mr_testing::show(&mut g, &format!("{id}{port}"), &format!("{id}.{port}"));
@@ -922,7 +922,7 @@ fn two_edges_between_the_same_ports_are_told_apart() {
 fn a_fed_input_whose_first_value_another_input_reads_takes_its_own() {
     // `in` and `more` both read the seed items; `in` is fed `a` from the second round on,
     // `more` keeps the seed items (m = 3) in every round.
-    let graph = built(|s| {
+    let structure = built(|s| {
         let (seed, step) = (named(s, "s0", "seed"), named(s, "s", "step"));
         step.read("in", seed.out("out"));
         step.read("more", seed.out("out"));
@@ -943,7 +943,7 @@ fn a_fed_input_whose_first_value_another_input_reads_takes_its_own() {
         last = items.iter().map(|&v| step_of(v, m).3).collect();
         items = next;
     }
-    for frame in run(&graph, 2) {
+    for frame in run(&structure, 2) {
         assert_eq!(frame["seen"], sorted(seen.clone()));
         assert_eq!(frame["last"], sorted(last.clone()));
     }
@@ -995,19 +995,19 @@ fn two_iterated_edges_closing_the_same_function_are_one_block() {
 
 #[test]
 fn a_cycle_inside_another_is_one_block() {
-    let graph = built(|s| _ = nested_cycles(s));
+    let structure = built(|s| _ = nested_cycles(s));
     let p = Hand { input: (From::Seed, Some(From::Node(1, 1))), more: None };
     let q = Hand { input: (From::Node(0, 0), Some(From::Node(1, 0))), more: None };
-    blocks_as_by_hand(graph, &["p", "q"], &[p, q]);
+    blocks_as_by_hand(structure, &["p", "q"], &[p, q]);
 }
 
 #[test]
 fn partly_overlapping_cycles_are_one_block() {
-    let graph = built(|s| _ = overlapping_cycles(s));
+    let structure = built(|s| _ = overlapping_cycles(s));
     let p = Hand { input: (From::Seed, Some(From::Node(1, 0))), more: None };
     let q = Hand { input: (From::Node(0, 0), Some(From::Node(2, 0))), more: None };
     let r = Hand { input: (From::Node(1, 1), None), more: None };
-    blocks_as_by_hand(graph, &["p", "q", "r"], &[p, q, r]);
+    blocks_as_by_hand(structure, &["p", "q", "r"], &[p, q, r]);
 }
 
 #[test]
@@ -1037,13 +1037,13 @@ fn open_functions_read_after_the_rounds_run_over_the_last_rounds_state() {
 
 #[test]
 fn an_iterated_edge_of_other_than_items_is_a_type_mismatch() {
-    let graph = built(|s| {
+    let structure = built(|s| {
         let (seed, x) = (named(s, "s", "seed"), named(s, "x", "step"));
         x.read("in", seed.out("out"));
         x.read("in", x.out("last")).iterated();
         shows(s, "seen", x, "seen");
     });
-    let r: Vec<String> = Program::compile(&graph, &library()).err().expect("refused").iter().map(ToString::to_string).collect();
+    let r: Vec<String> = Program::compile(&structure, &library()).err().expect("refused").iter().map(ToString::to_string).collect();
     assert_eq!(
         r,
         ["x.last -> x.in: mismatched types: an iterated edge carries a set of items, and x.last (Vec<u32>) is not items emitted"]
@@ -1076,7 +1076,7 @@ fn an_iterated_edge_from_items_merely_emitted_is_a_type_mismatch() {
 
 #[test]
 fn rounds_over_values_with_no_stored_form_are_type_mismatches() {
-    let reasons = |g: &Graph| -> Vec<String> {
+    let reasons = |g: &BuiltStructure| -> Vec<String> {
         Program::compile(g, &library()).err().expect("refused").iter().map(ToString::to_string).collect()
     };
     // The iterated edge's own items.
@@ -1109,7 +1109,7 @@ fn rounds_over_values_with_no_stored_form_are_type_mismatches() {
         ["x.seen: mismatched types: read after the rounds of x.a -> x.in, its rounds' values are joined, and the system joins values only through their stored form, of which Vec<u32> has none"]
     );
     // Not read after the rounds, the same node runs.
-    let frame = |g: &Graph| Program::compile(g, &library()).unwrap_or_else(|e| panic!("{e:?}")).next_stored().unwrap_or_else(|f| panic!("{f}"));
+    let frame = |g: &BuiltStructure| Program::compile(g, &library()).unwrap_or_else(|e| panic!("{e:?}")).next_stored().unwrap_or_else(|f| panic!("{f}"));
     assert_eq!(frame(&through("step_bare_seen"))[0].1, frame(&through("step"))[0].1);
 }
 
@@ -1120,7 +1120,7 @@ fn rounds_over_values_with_no_stored_form_are_type_mismatches() {
 fn a_words_api_stating_that_it_allocates_runs_by_rooms_all_the_same() {
     let mut lib = library();
     let frames = |lib: &mr_core::Library| {
-        mr_testing::made(&graph(&shown_tree("tree"), true), lib, mr_core::Options::default()).map(|mut p| {
+        mr_testing::made(&structure(&shown_tree("tree"), true), lib, mr_core::Options::default()).map(|mut p| {
             (0..2).map(|_| p.next_stored().unwrap_or_else(|f| panic!("{f}")).into_iter().map(|(n, w, _)| (n, { let mut w = w.to_vec(); w.sort(); w })).collect::<Vec<_>>()).collect::<Vec<_>>()
         })
     };
@@ -1137,10 +1137,10 @@ fn a_words_api_stating_that_it_allocates_runs_by_rooms_all_the_same() {
 }
 
 #[test]
-fn every_edge_of_the_rounds_graphs_observed() {
+fn every_edge_of_the_rounds_structures_observed() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
-    let graphs = [
+    let structures = [
         built(|s| {
             let (_, t) = seeded_tree(s, "tree");
             shows(s, "seen", t, "seen");
@@ -1160,7 +1160,7 @@ fn every_edge_of_the_rounds_graphs_observed() {
         }),
     ];
     let mut observed = 0;
-    for g in graphs {
+    for g in structures {
         for (k, edge) in g.edges.iter().enumerate() {
             // Observed (the iterated edge's source joined after the rounds) = the same source
             // as an output node, every other output unchanged; on the CPU and in wgsl.

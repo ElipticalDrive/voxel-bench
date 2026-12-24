@@ -16,7 +16,7 @@
 use mr_testing::unopened;
 
 use mr_core::{
-    Access, Builds, Component, Domain, DynNode, FnDecl, Graph, Library, Options, Out, Port, Program, Read, Write,
+    Access, Builds, Component, Domain, DynNode, FnDecl, BuiltStructure, Library, Options, Out, Port, Program, Read, Write,
 };
 use mr_parts::planted::{self, once};
 use mr_testing::{built, placed};
@@ -127,7 +127,7 @@ fn library() -> Library {
     lib
 }
 
-fn graph(gpu: bool) -> Graph {
+fn structure(gpu: bool) -> BuiltStructure {
     built(|s| {
         let gpu = gpu.then(|| s.unit(&["gpu"]));
         let t = placed(s.node("table").named("t"), gpu);
@@ -147,7 +147,7 @@ fn a_caller_over_once_calls_its_provider_s_open_functions_whichever_way_it_runs(
         let what = format!("{} {}", if gpu { "gpu" } else { "cpu" }, if fused { "fused" } else { "apart" });
         // An edge of open functions takes no mark: it is built with its caller, or not (`fuse`).
         let options = Options { builds: Builds::Wait, swap_checks: 0, fuse: fused, ..Options::default() };
-        let mut p = match Program::compile_with(&graph(gpu), &lib, options) {
+        let mut p = match Program::compile_with(&structure(gpu), &lib, options) {
             Err(e) if unopened(&e) => {
                 eprintln!("SKIPPED {what}: {e:?}");
                 continue;
@@ -176,7 +176,7 @@ fn a_caller_over_once_calls_its_provider_s_open_functions_whichever_way_it_runs(
     assert!(ran >= 2, "ran {ran} of 4 ways");
 }
 
-fn hoisted(gpu: bool) -> Graph {
+fn hoisted(gpu: bool) -> BuiltStructure {
     built(|s| {
         let gpu = gpu.then(|| s.unit(&["gpu"]));
         let t = placed(s.node("table").named("t"), gpu);
@@ -226,7 +226,7 @@ fn calls_made_once_a_frame_into_state_are_read_per_item_whichever_way_it_runs() 
 /// A graph where `b`, built, calls the table `t` and the table `r` made of it, in either order,
 /// while `a`, stating no element function, calls `r` at run time, so `r` is made there from `t`'s
 /// value.
-fn relayed(swapped: bool) -> Graph {
+fn relayed(swapped: bool) -> BuiltStructure {
     built(|s| {
         let t = s.node("table").named("t");
         let r = s.node("relay").named("r");

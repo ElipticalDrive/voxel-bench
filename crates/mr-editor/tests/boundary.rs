@@ -3,7 +3,7 @@
 use crate::common;
 
 use common::{make, source_of, until_shown as until, world_lines};
-use mr_testing::{unfed, edge_between, graph, rays, shown};
+use mr_testing::{unfed, edge_between, structure, rays, shown};
 use mr_testing::{built, edge_mut, end, show};
 use std::{
     env, fs,
@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use mr_core::{Graph, Options, Program, Status, Unmade, worker};
+use mr_core::{BuiltStructure, Options, Program, Status, Unmade, worker};
 use mr_editor::{
     boundary::{self, Around, By, Line, Outside, Row, Sets},
     choose,
@@ -28,7 +28,7 @@ use mr_parts::image::Image;
 /// The spine's rays and its edges, found by the graph's shape: the rays' id, the camera's edge
 /// into them (as `unbind` gives it), the rays' hits and the graph's output (the shading's).
 fn spine_ids() -> (String, String, String, String) {
-    let g = graph("spine");
+    let g = structure("spine");
     let prim = rays(&g);
     let wire = edge_between(&g, &unfed(&g).id, &prim.id);
     let hits = edge_between(&g, &prim.id, &shown(&g).id);
@@ -47,9 +47,9 @@ fn child() {
     let assembled = |name: &str| mr_parts::program(name).ok_or(format!("no shipped program {name}"))?.assembled();
     let by_name = move |name: &str| {
         let made = assembled(name)?;
-        Program::compile_with(&made.graph, &made.library, Options::default()).map_err(Unmade::from)
+        Program::compile_with(&made.structure, &made.library, Options::default()).map_err(Unmade::from)
     };
-    let handed = move |name: &str, graph: &Graph| Program::compile_with(graph, &assembled(name)?.library, Options::default()).map_err(Unmade::from);
+    let handed = move |name: &str, graph: &BuiltStructure| Program::compile_with(graph, &assembled(name)?.library, Options::default()).map_err(Unmade::from);
     worker::serve_given(by_name, handed).unwrap();
 }
 
@@ -62,12 +62,12 @@ const IN_PROCESS: Launch = Launch::Process(|_| {
 
 /// An editor on a program's source building `g` ([`source_of`]), no world chosen, its
 /// renderers on the test harness's thread.
-fn unchosen(g: &Graph) -> Editor {
+fn unchosen(g: &BuiltStructure) -> Editor {
     unchosen_by(g, Launch::TestThread)
 }
 
 /// [`unchosen`], its renderers started by `launch`.
-fn unchosen_by(g: &Graph, launch: Launch) -> Editor {
+fn unchosen_by(g: &BuiltStructure, launch: Launch) -> Editor {
     unchosen_at(&source_of(g), launch)
 }
 
@@ -79,12 +79,12 @@ fn unchosen_at(path: &str, launch: Launch) -> Editor {
 }
 
 /// [`unchosen`], the tests' world chosen for its inputs.
-fn editor(g: &Graph) -> Editor {
+fn editor(g: &BuiltStructure) -> Editor {
     editor_by(g, Launch::TestThread)
 }
 
 /// [`editor`], its renderers started by `launch`.
-fn editor_by(g: &Graph, launch: Launch) -> Editor {
+fn editor_by(g: &BuiltStructure, launch: Launch) -> Editor {
     let mut e = unchosen_by(g, launch);
     let worlds = world_lines(g);
     make(&mut e, &worlds.iter().map(String::as_str).collect::<Vec<_>>());
@@ -95,7 +95,7 @@ fn editor_by(g: &Graph, launch: Launch) -> Editor {
 /// renderers started by `launch`.
 fn shipped_by(name: &str, launch: Launch) -> Editor {
     let mut e = Editor::launched(launch);
-    let worlds = world_lines(&graph(name));
+    let worlds = world_lines(&structure(name));
     make(&mut e, &[&format!("open {name}")]);
     make(&mut e, &worlds.iter().map(String::as_str).collect::<Vec<_>>());
     e
@@ -148,7 +148,7 @@ fn says(lines: &[Line], text: &str) -> bool {
 
 #[test]
 fn fields_are_driven_until_typed() {
-    let mut e = editor(&graph("spine"));
+    let mut e = editor(&structure("spine"));
     let before = settled(&mut e, SIZE);
     assert_eq!(open(&e).session.outputs()[0].extent, Some(SIZE));
     // At first flown and following the view, the other fields typed.
@@ -211,8 +211,8 @@ fn fields_are_driven_until_typed() {
 
 /// The spine with its lights from a second world input, `sky`: a graph of two inputs of type
 /// world.
-fn two_worlds() -> Graph {
-    let mut g = graph("spine");
+fn two_worlds() -> BuiltStructure {
+    let mut g = structure("spine");
     let at = g.inputs.iter().position(|i| i.name == "world").unwrap();
     let mut sky = g.inputs[at].clone();
     sky.name = "sky".into();
@@ -222,8 +222,8 @@ fn two_worlds() -> Graph {
 }
 
 /// The spine, its rays' hits an output `hits` too.
-fn with_hits() -> Graph {
-    let mut g = graph("spine");
+fn with_hits() -> BuiltStructure {
+    let mut g = structure("spine");
     show(&mut g, "hits", &spine_ids().2);
     g
 }
@@ -277,7 +277,7 @@ fn each_inputs_world_line_picks_the_one_world_for_every_input() {
 /// feeds none is refused, naming those that do; the graph runs.
 #[test]
 fn one_world_picked_feeds_every_input_it_can() {
-    let mut e = unchosen(&graph("spine"));
+    let mut e = unchosen(&structure("spine"));
     let tests = mr_testing::tests_world();
     let listed = boundary::feeders(open(&e).doc.graph(), &e.library);
     let feeding = |i: &str| e.library.feeding(&open(&e).doc.graph().inputs.iter().find(|n| n.name == i).unwrap().ty).len();
@@ -296,7 +296,7 @@ fn one_world_picked_feeds_every_input_it_can() {
 
 #[test]
 fn one_world_feeds_its_inputs() {
-    let mut e = editor(&graph("spine"));
+    let mut e = editor(&structure("spine"));
     let before = settled(&mut e, SIZE);
     let world = e.library.worlds.iter().find(|w| w.name == mr_testing::tests_world()).unwrap().clone();
     let named = format!("world: {}", world.name);
@@ -312,7 +312,7 @@ fn one_world_feeds_its_inputs() {
     e.push(Command::Ask(Ask::pick(choice.clone(), None)));
     e.push(Command::Choose(world.name.into()));
     assert!(e.frame().is_empty() && e.asked.is_none());
-    let mut all = mr_testing::worlds_chosen(&graph("spine"));
+    let mut all = mr_testing::worlds_chosen(&structure("spine"));
     all.sort();
     assert_eq!(fed(&e), all);
     settled(&mut e, SIZE);
@@ -350,7 +350,7 @@ fn one_world_feeds_its_inputs() {
 
 #[test]
 fn inputs_nothing_feeds_or_reads_say_so() {
-    let mut e = editor(&graph("spine"));
+    let mut e = editor(&structure("spine"));
     // Every stored type of the library names its fields: one it has not is what has none.
     make(&mut e, &["add-input nobodys SomeType"]);
     let l = lines(&e, "nobodys");
@@ -377,7 +377,7 @@ fn inputs_nothing_feeds_or_reads_say_so() {
 #[test]
 fn features_are_rows_of_outputs() {
     // Its own source: an output is added and saved into it.
-    let g = graph("spine");
+    let g = structure("spine");
     let mut e = unchosen_at(&common::own_source_of(&g), Launch::TestThread);
     make(&mut e, &world_lines(&g).iter().map(String::as_str).collect::<Vec<_>>());
     let lit = settled(&mut e, SIZE);
@@ -438,7 +438,7 @@ fn an_output_shows_the_features_of_the_system_and_sets_them_live() {
 
 /// Two views over one world, `near` requesting the lighting and `far` not, each seen through
 /// a spine of its own into an output of its own.
-fn two_views() -> Graph {
+fn two_views() -> BuiltStructure {
     built(|s| {
         let near = s.input("camera data").named("near").field("w", 64).field("h", 40);
         let near = near.field("lighting", 1);
@@ -492,7 +492,7 @@ fn each_output_shows_the_features_of_its_own_view() {
     // Setting the far output's row sets the far view's field alone.
     e.push(flat.set(Some(1.0)));
     assert!(e.frame().is_empty());
-    let lit = |i: &mr_core::graph::InputSpec| i.fields.contains(&("lighting".into(), 1.0));
+    let lit = |i: &mr_core::structure::InputSpec| i.fields.contains(&("lighting".into(), 1.0));
     assert!(open(&e).doc.graph().inputs.iter().filter(|i| i.ty == "camera data").all(lit), "{}", open(&e).doc.text());
     until(&mut e, SIZE, "compiled anew", |e| e.compiled() && open(e).session.status().is_some_and(|s| s.features.iter().all(|f| !f.left_out.contains(&"lighting"))));
     assert_eq!(row(&lines(&e, "flat"), "lighting").value, 1.0);
@@ -606,7 +606,7 @@ fn alike(s: &Status) -> Status {
 /// harness's thread; the shipped program in a worker process gives the frame of the thread.
 #[test]
 fn a_storage_remade_by_a_knob_is_filled_again_from_the_world() {
-    let g = graph("spine");
+    let g = structure("spine");
     let store = mr_testing::storage(&g).clone();
     let knobs = mr_parts::library().component(&store.component).expect("the storage's component").knobs;
     let mut cases = vec![];
@@ -643,7 +643,7 @@ fn a_storage_remade_by_a_knob_is_filled_again_from_the_world() {
 
 #[test]
 fn options_compile_anew_and_a_worker_process_runs_alike() {
-    let mut e = editor(&graph("spine"));
+    let mut e = editor(&structure("spine"));
     let first = settled(&mut e, SIZE);
     let done = |e: &mut Editor| {
         settled(e, SIZE);
@@ -754,7 +754,7 @@ fn textures_are_a_feature_of_outputs_fed_by_the_textured_world() {
 
 #[test]
 fn a_graph_fed_no_pictures_says_textures_are_not_supported() {
-    let mut e = editor(&graph("spine"));
+    let mut e = editor(&structure("spine"));
     settled(&mut e, SIZE);
     until(&mut e, SIZE, "the status", |e| open(e).session.status().is_some_and(|s| !s.features.is_empty()));
     let l = lines(&e, "image");

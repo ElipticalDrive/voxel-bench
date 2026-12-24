@@ -16,7 +16,7 @@
 //! finds its members by [`crate::Knobs::member_in`] and [`crate::Knobs::member_out`].
 use std::collections::HashSet;
 
-use crate::graph::{End, Graph, INPUT_PORT, InputSpec};
+use crate::structure::{End, BuiltStructure, INPUT_PORT, InputSpec};
 use crate::parts::Held;
 use crate::{Component, Library, Need, Port, Read, Write};
 
@@ -166,13 +166,13 @@ pub fn places(ports: usize, members: &[(usize, &'static str, usize)]) -> Vec<(us
     (0..ports).filter(|&p| !within(p)).map(|p| (p, stands(p).unwrap_or(p))).collect()
 }
 
-/// `graph` (after [`crate::parts::apply`]) with each edge, graph output and input node of a
+/// `structure` (after [`crate::parts::apply`]) with each edge, graph output and input node of a
 /// type of members standing as its members held (see the module's doc), and per edge of it the
-/// edge of `graph` it is made from.
+/// edge of `structure` it is made from.
 /// None where nothing is of a type of members (or was split a turn before).
-pub(crate) fn split(graph: &Graph, lib: &Library) -> Option<(Graph, Vec<usize>)> {
+pub(crate) fn split(structure: &BuiltStructure, lib: &Library) -> Option<(BuiltStructure, Vec<usize>)> {
     let input_port = |node: &str| {
-        let ty = whole_type(graph, node)?;
+        let ty = whole_type(structure, node)?;
         crate::input::stored_type(lib, ty).ok().filter(Port::has_members)
     };
     // The ports as the parts traced so far declare them: members of members among them.
@@ -180,8 +180,8 @@ pub(crate) fn split(graph: &Graph, lib: &Library) -> Option<(Graph, Vec<usize>)>
         if out && e.port == INPUT_PORT && let Some(p) = input_port(&e.node) {
             return Some(p);
         }
-        let spec = graph.nodes.iter().find(|n| n.id == e.node)?;
-        let c = crate::parts::component(lib, graph, spec)?;
+        let spec = structure.nodes.iter().find(|n| n.id == e.node)?;
+        let c = crate::parts::component(lib, structure, spec)?;
         let ports = if out { c.outputs } else { c.inputs };
         ports.into_iter().find(|p| p.name == e.port).filter(Port::has_members)
     };
@@ -190,30 +190,30 @@ pub(crate) fn split(graph: &Graph, lib: &Library) -> Option<(Graph, Vec<usize>)>
     // The nodes given to groups read in this turn: read from it on in their stead.
     let mut handed: HashSet<String> = HashSet::new();
     let mut from = |e: &End, part: &str| match input_port(&e.node) {
-        _ if let Some(given) = crate::groups::member(graph, &e.node, part) => {
+        _ if let Some(given) = crate::groups::member(structure, &e.node, part) => {
             handed.insert(given.node.clone());
             given.clone()
         }
         Some(_) => End { node: name(&e.node, part).into(), port: INPUT_PORT.into() },
         None => End { node: e.node.clone(), port: name(&e.port, part).into() },
     };
-    if graph.groups.is_empty()
-        && !graph.inputs.iter().any(|i| input_port(&i.name).is_some())
-        && !graph.nodes.iter().any(|n| lib.component(&n.component).is_some_and(|c| c.inputs.iter().chain(&c.outputs).any(Port::has_members)))
+    if structure.groups.is_empty()
+        && !structure.inputs.iter().any(|i| input_port(&i.name).is_some())
+        && !structure.nodes.iter().any(|n| lib.component(&n.component).is_some_and(|c| c.inputs.iter().chain(&c.outputs).any(Port::has_members)))
     {
         return None;
     }
-    let mut g = Graph { edges: vec![], outputs: vec![], inputs: vec![], ..graph.clone() };
+    let mut g = BuiltStructure { edges: vec![], outputs: vec![], inputs: vec![], ..structure.clone() };
     let mut of = vec![];
-    for (k, e) in graph.edges.iter().enumerate() {
+    for (k, e) in structure.edges.iter().enumerate() {
         // One refused already stays as it is.
-        match port(&e.to, false).filter(|_| !graph.refused.contains(&e.to)) {
+        match port(&e.to, false).filter(|_| !structure.refused.contains(&e.to)) {
             Some(p) => {
                 any = true;
-                for (_, part) in held(&p, graph.held(&e.to.node).input(&e.to.port)) {
+                for (_, part) in held(&p, structure.held(&e.to.node).input(&e.to.port)) {
                     let to = End { node: e.to.node.clone(), port: name(&e.to.port, part).into() };
                     let observe = e.observe.as_ref().map(|o| name(o, part).to_string());
-                    g.edges.push(crate::graph::EdgeSpec { from: from(&e.from, part), to, observe, ..e.clone() });
+                    g.edges.push(crate::structure::EdgeSpec { from: from(&e.from, part), to, observe, ..e.clone() });
                     of.push(k);
                 }
             }
@@ -223,13 +223,13 @@ pub(crate) fn split(graph: &Graph, lib: &Library) -> Option<(Graph, Vec<usize>)>
             }
         }
     }
-    for (n, e) in &graph.outputs {
+    for (n, e) in &structure.outputs {
         match port(e, true) {
             Some(p) => {
                 any = true;
                 // What is asked of it as `PART.SUB` is asked of its member `PART` as `SUB`.
-                let asked = graph.asked.iter().find(|(a, _)| a == n).map(|(_, parts)| parts);
-                for (_, part) in held(&p, graph.held(&e.node).output(&e.port)) {
+                let asked = structure.asked.iter().find(|(a, _)| a == n).map(|(_, parts)| parts);
+                for (_, part) in held(&p, structure.held(&e.node).output(&e.port)) {
                     g.outputs.push((name(n, part).into(), from(e, part)));
                     if let Some(parts) = asked {
                         let sub = parts.iter().filter_map(|a| a.strip_prefix(part)?.strip_prefix('.')).map(String::from).collect();
@@ -240,14 +240,14 @@ pub(crate) fn split(graph: &Graph, lib: &Library) -> Option<(Graph, Vec<usize>)>
             None => g.outputs.push((n.clone(), e.clone())),
         }
     }
-    for spec in &graph.inputs {
+    for spec in &structure.inputs {
         match input_port(&spec.name) {
             Some(p) => {
                 any = true;
                 // Its knobs, those its parts state and those handed to it, go to the members
                 // they act on.
                 let knobs: Vec<_> = spec.knobs.iter().copied().chain(crate::input::knobs(&p, &spec.fields)).collect();
-                for (k, part) in held(&p, graph.held(&spec.name).output(INPUT_PORT)) {
+                for (k, part) in held(&p, structure.held(&spec.name).output(INPUT_PORT)) {
                     let m = p.member(k);
                     // A field `PART.FIELD` goes to the member `PART` as `FIELD`; a plain one to
                     // each member with a field of its name (or members of its own).
@@ -263,7 +263,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library) -> Option<(Graph, Vec<usize>)>
                     let knobs = crate::input::of_member(&knobs, part);
                     let made = InputSpec { name: name(&spec.name, part).into(), ty: m.category_name(), fields, knobs, places: spec.places.clone() };
                     // Made a turn before already, where a group's readers read it too.
-                    if !graph.inputs.iter().any(|i| i.name == made.name) {
+                    if !structure.inputs.iter().any(|i| i.name == made.name) {
                         g.inputs.push(made);
                     }
                 }
@@ -279,48 +279,48 @@ pub(crate) fn split(graph: &Graph, lib: &Library) -> Option<(Graph, Vec<usize>)>
 }
 
 /// The name of the type of input node or group `node`.
-fn whole_type<'g>(graph: &'g Graph, node: &str) -> Option<&'g str> {
-    let input = graph.inputs.iter().find(|i| i.name == node).map(|i| i.ty.as_str());
-    input.or_else(|| graph.groups.iter().find(|g| g.name == node).map(|g| g.ty.as_str()))
+fn whole_type<'g>(structure: &'g BuiltStructure, node: &str) -> Option<&'g str> {
+    let input = structure.inputs.iter().find(|i| i.name == node).map(|i| i.ty.as_str());
+    input.or_else(|| structure.groups.iter().find(|g| g.name == node).map(|g| g.ty.as_str()))
 }
 
-/// Each edge of `graph` from or to a value of a type of members whose other end is of another
+/// Each edge of `structure` from or to a value of a type of members whose other end is of another
 /// type, refused as any edge of mismatched types (split, it would name an end that is gone): its
 /// input, and why.
-fn mismatched(graph: &Graph, lib: &Library) -> Vec<(End, crate::Invalid)> {
+fn mismatched(structure: &BuiltStructure, lib: &Library) -> Vec<(End, crate::Invalid)> {
     let port = |e: &End, out: bool| -> Option<Port> {
-        if out && e.port == INPUT_PORT && let Some(ty) = whole_type(graph, &e.node) {
+        if out && e.port == INPUT_PORT && let Some(ty) = whole_type(structure, &e.node) {
             return crate::input::stored_type(lib, ty).ok();
         }
         // As declared: holding parts, a port is of the variant of its type holding them.
-        let c = lib.component(&graph.nodes.iter().find(|n| n.id == e.node)?.component)?;
+        let c = lib.component(&structure.nodes.iter().find(|n| n.id == e.node)?.component)?;
         (if out { c.outputs } else { c.inputs }).into_iter().find(|p| p.name == e.port)
     };
-    let wrong = |e: &&crate::graph::EdgeSpec| {
+    let wrong = |e: &&crate::structure::EdgeSpec| {
         let (from, to) = (port(&e.from, true), port(&e.to, false));
         from.zip(to).filter(|(f, t)| f.ty != t.ty && (f.has_members() || t.has_members()))
-            .map(|(f, t)| (e.to.clone(), crate::Invalid::new(graph.edge_said(e), format!(
-                "mismatched types: {} carries {}, {} takes {}", graph.end_said(&e.from), f.category_name(), e.to, t.category_name()
+            .map(|(f, t)| (e.to.clone(), crate::Invalid::new(structure.edge_said(e), format!(
+                "mismatched types: {} carries {}, {} takes {}", structure.end_said(&e.from), f.category_name(), e.to, t.category_name()
             ))))
     };
-    graph.edges.iter().filter(|e| !graph.refused.contains(&e.to)).filter_map(|e| wrong(&e)).collect()
+    structure.edges.iter().filter(|e| !structure.refused.contains(&e.to)).filter_map(|e| wrong(&e)).collect()
 }
 
-/// `graph` with what each node's ports hold traced ([`crate::parts::apply`]) and each value of
+/// `structure` with what each node's ports hold traced ([`crate::parts::apply`]) and each value of
 /// a type of members standing as its members held ([`split`]), in turns: the members are
 /// traced as values of their own, and a member that is a type of members is split in the
-/// next turn, to any depth. Per edge of the graph given back, the edge of `graph` it is made
+/// next turn, to any depth. Per edge of the graph given back, the edge of `structure` it is made
 /// from. A group ([`crate::groups`]), checked first, is a value of its type whose members are the
 /// outputs given it: split, its readers read those, and none is left.
-pub fn traced(graph: &Graph, lib: &Library) -> Result<(Graph, Vec<usize>), Vec<crate::Invalid>> {
-    crate::compile::unrefused(gathered(graph, lib))
+pub fn traced(structure: &BuiltStructure, lib: &Library) -> Result<(BuiltStructure, Vec<usize>), Vec<crate::Invalid>> {
+    crate::compile::unrefused(gathered(structure, lib))
 }
 
-/// `graph` as a program compiled of it has it before its inputs are expanded (through the
+/// `structure` as a program compiled of it has it before its inputs are expanded (through the
 /// compiler's stages, [`crate::compile::stages`]): an input of a type of members standing as its
 /// members held (`NAME.PART`); or what refuses it there, refusals of support aside.
-pub fn as_compiled(graph: &Graph, lib: &Library) -> Result<AsCompiled, Vec<crate::Invalid>> {
-    through(graph, lib, Through::Members)
+pub fn as_compiled(structure: &BuiltStructure, lib: &Library) -> Result<AsCompiled, Vec<crate::Invalid>> {
+    through(structure, lib, Through::Members)
 }
 
 /// A graph through a prefix of the compiler's stages ([`through`]) with the library its nodes
@@ -330,7 +330,7 @@ pub fn as_compiled(graph: &Graph, lib: &Library) -> Result<AsCompiled, Vec<crate
 #[derive(Clone)]
 pub struct AsCompiled {
     /// The graph as the stages leave it.
-    pub graph: Graph,
+    pub structure: BuiltStructure,
     /// The library its nodes are made of there.
     pub library: Library,
 }
@@ -341,10 +341,10 @@ impl AsCompiled {
     /// asked by the name it was written with, stands as its members (`NAME.PART`), each set and
     /// asked on its own: refused, naming them.
     pub fn input_held(&self, name: &str) -> Result<(crate::InputElement, Port), String> {
-        let Some(spec) = self.graph.inputs.iter().find(|i| i.name == name) else {
-            let of = |i: &&crate::graph::InputSpec| i.name.strip_prefix(name).is_some_and(|r| r.starts_with('.'));
+        let Some(spec) = self.structure.inputs.iter().find(|i| i.name == name) else {
+            let of = |i: &&crate::structure::InputSpec| i.name.strip_prefix(name).is_some_and(|r| r.starts_with('.'));
             let members: Vec<String> =
-                self.graph.inputs.iter().filter(of).map(|i| format!("`{}`", i.name)).collect();
+                self.structure.inputs.iter().filter(of).map(|i| format!("`{}`", i.name)).collect();
             return Err(if members.is_empty() {
                 format!("no input node `{name}`")
             } else {
@@ -352,7 +352,7 @@ impl AsCompiled {
             });
         };
         let port = crate::input::stored_type(&self.library, &spec.ty)?;
-        let held = self.graph.held(name).output(INPUT_PORT);
+        let held = self.structure.held(name).output(INPUT_PORT);
         Ok((crate::InputElement::given(&spec.ty, &port, held), port.holding(held)))
     }
 }
@@ -366,42 +366,42 @@ pub enum Through {
     Members,
 }
 
-/// `graph` through the compiler's stages up to `stage`, with the library its nodes are made of
+/// `structure` through the compiler's stages up to `stage`, with the library its nodes are made of
 /// there ([`AsCompiled`]); or what refuses it on the way, refusals of support aside.
-pub fn through(graph: &Graph, lib: &Library, stage: Through) -> Result<AsCompiled, Vec<crate::Invalid>> {
-    let (graph, lib, refused, lacking) = match stage {
+pub fn through(structure: &BuiltStructure, lib: &Library, stage: Through) -> Result<AsCompiled, Vec<crate::Invalid>> {
+    let (structure, lib, refused, lacking) = match stage {
         Through::Features => {
-            let f = crate::compile::featured(graph, lib);
+            let f = crate::compile::featured(structure, lib);
             (f.featured, f.lib, f.refused, f.lacking)
         }
         Through::Members => {
-            let s = crate::compile::stages(graph, lib, &[]);
+            let s = crate::compile::stages(structure, lib, &[]);
             (s.traced, s.lib, s.refused, s.lacking)
         }
     };
-    if refused.len() == lacking { Ok(AsCompiled { graph, library: lib.into_owned() }) } else { Err(refused) }
+    if refused.len() == lacking { Ok(AsCompiled { structure, library: lib.into_owned() }) } else { Err(refused) }
 }
 
 /// [`traced`], and what is refused, the checks after it going on: an edge refused stays whole,
-/// marked ([`Graph::refused`](field@Graph::refused)).
-pub(crate) fn gathered(graph: &Graph, lib: &Library) -> ((Graph, Vec<usize>), Vec<crate::Invalid>) {
-    let (graph, mut refused) = crate::groups::checked(graph, lib);
-    let graph = &*graph;
-    let (mut g, wrong) = crate::parts::gathered(graph, lib);
+/// marked ([`BuiltStructure::refused`](field@BuiltStructure::refused)).
+pub(crate) fn gathered(structure: &BuiltStructure, lib: &Library) -> ((BuiltStructure, Vec<usize>), Vec<crate::Invalid>) {
+    let (structure, mut refused) = crate::groups::checked(structure, lib);
+    let structure = &*structure;
+    let (mut g, wrong) = crate::parts::gathered(structure, lib);
     refused.extend(wrong);
     for (input, wrong) in mismatched(&g, lib) {
         g.refused.push(input);
         refused.push(wrong);
     }
-    let mut of: Vec<usize> = (0..graph.edges.len()).collect();
+    let mut of: Vec<usize> = (0..structure.edges.len()).collect();
     while let Some((split, by)) = split(&g, lib) {
         of = by.iter().map(|&k| of[k]).collect();
         let before = std::mem::take(&mut g.held);
-        let (turned, wrong) = crate::parts::gathered(&Graph { held: before.clone(), ..split }, lib);
+        let (turned, wrong) = crate::parts::gathered(&BuiltStructure { held: before.clone(), ..split }, lib);
         g = turned;
         // Said a turn before, of it or of the input node it is a member of: not said again.
         let member = |e: &crate::Invalid, r: &crate::Invalid| {
-            graph.inputs.iter().any(|i| i.name == r.at) && e.at.strip_prefix(&r.at).is_some_and(|m| m.starts_with('.'))
+            structure.inputs.iter().any(|i| i.name == r.at) && e.at.strip_prefix(&r.at).is_some_and(|m| m.starts_with('.'))
         };
         let new: Vec<_> = wrong.into_iter().filter(|e| !refused.iter().any(|r| r == e || member(e, r))).collect();
         refused.extend(new);

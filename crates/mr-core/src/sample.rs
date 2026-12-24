@@ -34,7 +34,7 @@ use std::any::TypeId;
 use crate::{
     Access, Component, Domain, Failure, InputElement, InputValue, Library, Meaning, Mode, Need, Out, Program, Read, UnitSpec, Write,
     check::{Place, components, edge, node, placements, regions, staying},
-    graph::{EdgeSpec, End, Graph, INPUT_PORT, InputSpec},
+    structure::{EdgeSpec, End, BuiltStructure, INPUT_PORT, InputSpec},
 };
 
 /// At most this many nodes per graph unless [`sample_of`] is given another number.
@@ -113,17 +113,17 @@ fn over_grid(lib: &Library, c: &Component, port: usize) -> bool {
 }
 
 /// Whether node `from` leads to node `to` through the graph's edges (or is it).
-fn leads(g: &Graph, from: &str, to: &str) -> bool {
+fn leads(g: &BuiltStructure, from: &str, to: &str) -> bool {
     reaches(g, from, to, |_| true)
 }
 
 /// Whether node `from` leads to node `to` within one run: through plain edges only, not late,
 /// asynchronous or iterated ones.
-fn leads_in_run(g: &Graph, from: &str, to: &str) -> bool {
+fn leads_in_run(g: &BuiltStructure, from: &str, to: &str) -> bool {
     reaches(g, from, to, |e| !e.late && !e.asynchronous && !e.iterated)
 }
 
-fn reaches(g: &Graph, from: &str, to: &str, take: impl Fn(&EdgeSpec) -> bool) -> bool {
+fn reaches(g: &BuiltStructure, from: &str, to: &str, take: impl Fn(&EdgeSpec) -> bool) -> bool {
     let mut seen = vec![from.to_string()];
     let mut next = vec![from.to_string()];
     while let Some(n) = next.pop() {
@@ -159,7 +159,7 @@ fn carried(port: &crate::Port) -> bool {
 }
 
 /// The graph of `seed` over the components of `lib`, of at most [`NODES`] nodes.
-pub fn sample(lib: &Library, seed: u64) -> Graph {
+pub fn sample(lib: &Library, seed: u64) -> BuiltStructure {
     sample_of(lib, seed, NODES)
 }
 
@@ -168,8 +168,8 @@ pub fn sample(lib: &Library, seed: u64) -> Graph {
 /// A graph some edge of which carries parts to a reader that its provider's port does not state it
 /// gives (the part rule refuses it as unfit) is drawn again, from the seed and the number of
 /// the attempt, up to [`REDRAWS`] times: the graph stays a function of the seed alone.
-pub fn sample_of(lib: &Library, seed: u64, nodes: usize) -> Graph {
-    let mut g = Graph::default();
+pub fn sample_of(lib: &Library, seed: u64, nodes: usize) -> BuiltStructure {
+    let mut g = BuiltStructure::default();
     for drawn in draws(lib, seed, nodes) {
         g = drawn;
         if !parts_not_given(&g, lib) {
@@ -181,7 +181,7 @@ pub fn sample_of(lib: &Library, seed: u64, nodes: usize) -> Graph {
 
 /// The attempts at the graph of `seed`, in order, of which [`sample_of`] is the first not
 /// refused: each the same over a library with a component more unless it holds that component.
-pub fn draws(lib: &Library, seed: u64, nodes: usize) -> impl Iterator<Item = Graph> + '_ {
+pub fn draws(lib: &Library, seed: u64, nodes: usize) -> impl Iterator<Item = BuiltStructure> + '_ {
     (0..=REDRAWS).map(move |attempt| draw(lib, seed, nodes, attempt, None))
 }
 
@@ -189,7 +189,7 @@ pub fn draws(lib: &Library, seed: u64, nodes: usize) -> impl Iterator<Item = Gra
 /// library holds: as [`sample`] draws one otherwise, one giving no stored output drawn again
 /// too. `None` where no node is drawn of it (it is no component, or a generator) or every
 /// attempt was refused.
-pub fn sample_from(lib: &Library, name: &str, seed: u64) -> Option<Graph> {
+pub fn sample_from(lib: &Library, name: &str, seed: u64) -> Option<BuiltStructure> {
     let made = lib.made();
     let first = made.parts.iter().position(|p| p.name == name && p.meaning != Some(Meaning::Generator))?;
     (0..=REDRAWS).map(|attempt| draw(lib, seed, NODES, attempt, Some(first))).find(|g| !g.outputs.is_empty() && !parts_not_given(g, lib))
@@ -200,13 +200,13 @@ const REDRAWS: u64 = 32;
 
 /// Whether the part rule refuses `g` for a provider that does not give the parts its readers
 /// read or carry (the refusal is the rule's own, stated on the ports).
-fn parts_not_given(g: &Graph, lib: &Library) -> bool {
+fn parts_not_given(g: &BuiltStructure, lib: &Library) -> bool {
     let Err(errors) = crate::members::as_compiled(g, lib) else { return false };
     errors.iter().any(|e| e.parts_not_given)
 }
 
 /// One attempt at the graph of `seed`, grown from the component of index `from` where given.
-fn draw(lib: &Library, seed: u64, nodes: usize, attempt: u64, from: Option<usize>) -> Graph {
+fn draw(lib: &Library, seed: u64, nodes: usize, attempt: u64, from: Option<usize>) -> BuiltStructure {
     let nodes = nodes.max(2);
     let parts = components(lib);
     let meanings: Vec<Option<Meaning>> = lib.made().parts.iter().map(|p| p.meaning).collect();
@@ -225,7 +225,7 @@ fn draw(lib: &Library, seed: u64, nodes: usize, attempt: u64, from: Option<usize
     // One in how many edges that could be in this run is late.
     let late = if joined { 32 } else { 8 };
     let size = 2 + rng.below(nodes - 1);
-    let mut g = Graph::default();
+    let mut g = BuiltStructure::default();
     let mut made: Vec<Made> = vec![];
     // Inputs to bind, in the order met: (node, input, the output it must be bound to if any).
     let mut pending: Vec<Pending> = vec![];
@@ -233,7 +233,7 @@ fn draw(lib: &Library, seed: u64, nodes: usize, attempt: u64, from: Option<usize
     let mut input_types: Vec<TypeId> = vec![];
 
     // A node of component `part`; in a joined graph mostly placed as node `beside`.
-    let place_node = |g: &mut Graph, made: &mut Vec<Made>, pending: &mut Vec<Pending>, rng: &mut Rng, part: usize, beside: Option<usize>| -> usize {
+    let place_node = |g: &mut BuiltStructure, made: &mut Vec<Made>, pending: &mut Vec<Pending>, rng: &mut Rng, part: usize, beside: Option<usize>| -> usize {
         let (name, c) = &parts[part];
         let k = made.len();
         let id = format!("n{k}");
@@ -481,7 +481,7 @@ impl Feeds {
             let gives = |c: &Component| c.outputs.iter().find(|o| o.typed() == port.ty).cloned();
             let free = port.generators.iter().filter_map(|g| made.part(g)).filter(|p| p.meaning == Some(Meaning::Generator) && p.component.inputs.is_empty());
             let (part, out) = free.filter_map(|p| Some((p, gives(&p.component)?))).next().ok_or(format!("`{ty}` lists no generator giving it"))?;
-            let mut fed = crate::feed::Generated::new(Graph::default());
+            let mut fed = crate::feed::Generated::new(BuiltStructure::default());
             fed.node(node("g", part.name, &part.component, None, None, seed as u32), true);
             fed.output(lib, "value".into(), End { node: "g".into(), port: out.name.into() });
             // Of a member it gives, that member is asked holding the input's parts.
@@ -489,7 +489,7 @@ impl Feeds {
                 Some(path) => std::iter::once(path.to_string()).chain(element.parts.iter().map(|p| format!("{path}.{p}"))).collect(),
                 None => element.parts.clone(),
             };
-            fed.graph.asked.push(("value".into(), asked));
+            fed.structure.asked.push(("value".into(), asked));
             let run = Program::compile_fed(&fed, lib, crate::Options::default()).map_err(|e| format!("{input}: {e:?}"))?;
             runs.push((input, element, run));
         }

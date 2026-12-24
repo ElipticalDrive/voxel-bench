@@ -16,7 +16,6 @@ pub mod of_system;
 pub mod feed;
 pub mod fuzz;
 pub mod gate;
-pub mod graph;
 pub mod groups;
 pub mod guard;
 pub mod input;
@@ -45,10 +44,9 @@ pub use backend::{
     kept_limit, nearest_key, remove_kept, trim_kept,
 };
 pub use compile::{Asking, BuildCost, BuildWhen, Builds, EdgeHow, EdgeShown, FnGiven, Failure, Given, Invalid, Keep, Merge, Options, Program, REPLACES, SwapCheck, refuse, unfinished};
-pub use graph::Graph;
 pub use open_calls::OpenCalls;
 pub use split::{Across, Cells, Joins, Split, Splitting, joining};
-pub use structure::Structure;
+pub use structure::{BuiltStructure, Structure};
 pub use math::{Ray, Vec3};
 pub use model::{
     Access, ApiType, AsAny, Case, Cases, Category, CheckedBy, Choice, Combine, Component, Cursor, CursorValue, Declare, Difference, Domain, DynNode, EdgeOf, Element, Empty, Extent, Family, Feature, FnDecl, Func, Group, InPort, Io, Kind, NodeRef,

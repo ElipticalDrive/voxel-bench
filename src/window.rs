@@ -21,7 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use mr_core::{Failure, Graph, InputValue, Isolated, Library, Reply, Restarted, Shot, compile::Output};
+use mr_core::{Failure, BuiltStructure, InputValue, Isolated, Library, Reply, Restarted, Shot, compile::Output};
 use mr_parts::{
     Dimensions, Feeder, Viewpoint,
     flown::{self, Flight, Given, Pose},
@@ -48,15 +48,15 @@ const RESTART: &str = "(R restarts it)";
 
 /// The input flown and how its type is steered: the input named, or the only one whose type
 /// a viewpoint steers.
-fn flown_input(graph: &Graph, lib: &Library, named: Option<&str>) -> Result<(String, Viewpoint), String> {
+fn flown_input(structure: &BuiltStructure, lib: &Library, named: Option<&str>) -> Result<(String, Viewpoint), String> {
     let steered: Vec<(String, Viewpoint)> =
-        flown::steered(graph, lib).into_iter().filter(|(name, _)| named.is_none_or(|n| n == name)).collect();
+        flown::steered(structure, lib).into_iter().filter(|(name, _)| named.is_none_or(|n| n == name)).collect();
     let names: Vec<&str> = steered.iter().map(|(n, _)| n.as_str()).collect();
     match (steered.len(), named) {
         (1, _) => Ok(steered.into_iter().next().expect("one")),
         (0, Some(n)) => Err(format!("no input node `{n}` of a type a viewpoint steers")),
-        (0, None) => Err("no input node of a type a viewpoint steers; name one after the size: fly GRAPH WxH INPUT".into()),
-        _ => Err(format!("several input nodes of types a viewpoint steers ({}); name one after the size: fly GRAPH WxH INPUT", names.join(", "))),
+        (0, None) => Err("no input node of a type a viewpoint steers; name one after the size: fly RENDERER WxH INPUT".into()),
+        _ => Err(format!("several input nodes of types a viewpoint steers ({}); name one after the size: fly RENDERER WxH INPUT", names.join(", "))),
     }
 }
 
@@ -432,7 +432,7 @@ impl ApplicationHandler for Viewer {
 /// graph's only steered input, showing of each graph the outputs `only` names for it (`None`:
 /// every output); returns when it is closed.
 pub fn fly(
-    flown: Vec<(Graph, Box<dyn Isolated>, Feeder)>,
+    flown: Vec<(BuiltStructure, Box<dyn Isolated>, Feeder)>,
     size: Option<[u32; 2]>,
     fly: Option<&str>,
     only: Option<Vec<Vec<String>>>,
@@ -444,14 +444,14 @@ pub fn fly(
     let flight = Flight::given(&std::env::args().collect::<Vec<_>>())?;
     let mut views = vec![];
     let mut pose = None;
-    for (graph, renderer, feeder) in flown {
+    for (structure, renderer, feeder) in flown {
         let (input, steer) =
-            flown_input(&graph, &lib, fly).map_err(|e| format!("{}: {e}", renderer.name()))?;
+            flown_input(&structure, &lib, fly).map_err(|e| format!("{}: {e}", renderer.name()))?;
         if pose.is_none() {
-            pose = Some(Pose::of(&graph, &lib, &input, &steer)?);
+            pose = Some(Pose::of(&structure, &lib, &input, &steer)?);
         }
-        let given = Given::of(&graph, &lib)?;
-        let sizes = mr_parts::dimensioned(&mr_parts::inputs_of(&graph));
+        let given = Given::of(&structure, &lib)?;
+        let sizes = mr_parts::dimensioned(&mr_parts::inputs_of(&structure));
         let pace = Live::new(renderer.name(), size, cap, want)?.stretched(stretch);
         views.push(View {
             renderer,

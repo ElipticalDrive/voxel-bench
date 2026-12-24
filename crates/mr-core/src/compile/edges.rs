@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use crate::{asynchronous, backend::Plan, graph::{EdgeSpec, Graph}, model::{Access, Read}};
+use crate::{asynchronous, backend::Plan, structure::{EdgeSpec, BuiltStructure}, model::{Access, Read}};
 use super::{Program, Source, engines::Engine, failure::{Invalid, invalid}, fuse::Refusals};
 
 /// How an edge of the graph came out of compilation.
@@ -167,9 +167,9 @@ impl std::fmt::Display for EdgeHow {
 /// An edge of a graph and the input (node, input) it binds.
 pub(super) type BoundEdge<'g> = (&'g EdgeSpec, (usize, usize));
 
-/// The edges of `graph` bound, by the input each binds (`ends`).
-pub(super) fn bound<'g>(graph: &'g Graph, ends: &[Option<(usize, usize)>]) -> Vec<BoundEdge<'g>> {
-    graph.edges.iter().zip(ends).filter_map(|(e, end)| Some((e, (*end)?))).collect()
+/// The edges of `structure` bound, by the input each binds (`ends`).
+pub(super) fn bound<'g>(structure: &'g BuiltStructure, ends: &[Option<(usize, usize)>]) -> Vec<BoundEdge<'g>> {
+    structure.edges.iter().zip(ends).filter_map(|(e, end)| Some((e, (*end)?))).collect()
 }
 
 /// Refuses those of `edges` marked `fuse` or `apart` in vain, by how they came out
@@ -191,12 +191,12 @@ pub(super) fn check_marks(edges: &[BoundEdge], shown: &[EdgeShown], fuse: bool) 
     if errors.is_empty() { Ok(()) } else { Err(errors) }
 }
 
-/// How each of `edges` of `graph` came out (see [`EdgeHow`]).
+/// How each of `edges` of `structure` came out (see [`EdgeHow`]).
 pub(super) fn edge_report(
     plan: &Plan,
     engines: &[Engine],
     exec: &[Vec<usize>],
-    graph: &Graph,
+    structure: &BuiltStructure,
     edges: &[BoundEdge],
     inline: &HashSet<(usize, usize, usize)>,
     why: &Refusals,
@@ -204,7 +204,7 @@ pub(super) fn edge_report(
     edges
         .iter()
         .map(|&(e, (n, input))| {
-            let edge = graph.edge_said(e);
+            let edge = structure.edge_said(e);
             let reads = plan.nodes[n].decl.functions.iter().flat_map(|f| &f.reads);
             let calls = reads.clone().any(|r| {
                 *r == Read::Input {
@@ -284,8 +284,8 @@ impl Program {
     /// Per edge shown ([`Program::edges`]), the edge of the graph compiled it is made from,
     /// `A.x -> B.y`.
     pub fn made_from(&self) -> Vec<String> {
-        let Source::Graph(graph) = &self.source else { return vec![] };
-        let of = |i: &usize| format!("{} -> {}", graph.edges[*i].from, graph.edges[*i].to);
+        let Source::BuiltStructure(structure) = &self.source else { return vec![] };
+        let of = |i: &usize| format!("{} -> {}", structure.edges[*i].from, structure.edges[*i].to);
         self.edge_of.iter().map(of).collect()
     }
 

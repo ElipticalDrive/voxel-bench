@@ -27,7 +27,7 @@
 //! output node shows the port; `world`: a world feeds the input of the type; `knob`: a node of
 //! the component has the knob away from its default; `runs`: the program runs as the graph
 //! is; `picture`: an output gave a picture.
-use mr_core::graph::{End, Graph};
+use mr_core::structure::{End, BuiltStructure};
 
 use crate::{
     command::Command,
@@ -298,7 +298,7 @@ impl Playing {
 }
 
 /// Whether graph `g` is empty: no node, input or output.
-pub fn empty(g: &Graph) -> bool {
+pub fn empty(g: &BuiltStructure) -> bool {
     g.nodes.is_empty() && g.inputs.is_empty() && g.outputs.is_empty()
 }
 

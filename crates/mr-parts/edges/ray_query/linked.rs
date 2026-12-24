@@ -6,7 +6,7 @@ use mr_parts::edges::ray_query::planted::*;
 use mr_parts::Fed;
 use mr_core::structure::{Node, Structure};
 use mr_testing::{built_in, placed};
-use mr_core::{Graph, Library, Options, Program};
+use mr_core::{BuiltStructure, Library, Options, Program};
 use std::sync::atomic::Ordering;
 
 const SIZE: [u32; 2] = [16, 12];
@@ -53,7 +53,7 @@ const JOINED: Query = |s| {
 /// The query `query` feeding the primary rays, through the reader where `marked`; the shading
 /// `lit` (reading the orientation) or not; as `how` says. The eye above the plane looks down
 /// at it: the lower rows meet it, the upper miss.
-fn graph(query: Query, lit: bool, marked: bool, how: How) -> Graph {
+fn structure(query: Query, lit: bool, marked: bool, how: How) -> BuiltStructure {
     built_in(&library(), |s| {
         let gpu = matches!(how, How::GpuApart | How::GpuFused).then(|| s.unit(&["gpu"]).named("gpu"));
         let mut view = s.input("camera data").named("view").field("w", 16).field("h", 12);
@@ -96,7 +96,7 @@ const WORLD: [(&str, f64); 12] = [
 ];
 
 /// `g` compiled (builds waited for); `None` where a device does not open here.
-fn compiled(g: Graph) -> Option<Result<Fed, String>> {
+fn compiled(g: BuiltStructure) -> Option<Result<Fed, String>> {
     match Program::compile_with(&g, &library(), Options { builds: mr_core::Builds::Wait, ..Options::default() }) {
         Err(e) if mr_testing::unopened(&e) => None,
         Err(e) => Some(Err(mr_core::compile::said(&e))),
@@ -126,7 +126,7 @@ fn a_hit_holds_both_parts_either_or_none() {
         let mut images: Vec<(How, bool, std::sync::Arc<[u32]>)> = vec![];
         for marked in [false, true] {
             for how in HOWS {
-                let Some(made) = compiled(graph(PLANE, lit, marked, how)) else { continue };
+                let Some(made) = compiled(structure(PLANE, lit, marked, how)) else { continue };
                 let mut prog = made.unwrap_or_else(|e| panic!("{how:?}, lit {lit}, marked {marked}: {e}"));
                 let shown: Vec<&str> = if lit { vec![mr_parts::edges::ray_query::ORIENTATION] } else { vec![] };
                 assert_eq!(holds(&prog, "prim.hits -> shade.hits"), shown, "{how:?}, lit {lit}, marked {marked}");
@@ -153,16 +153,16 @@ fn a_hit_holds_both_parts_either_or_none() {
 #[test]
 fn a_reader_of_the_mark_bound_to_a_query_not_giving_it_is_refused() {
     for (query, how, from) in [(TRIANGLES, "reads", "`q`"), (JOINED, "carries to a reader", "`t`")] {
-        let Some(made) = compiled(graph(query, true, true, How::CpuApart)) else { continue };
+        let Some(made) = compiled(structure(query, true, true, How::CpuApart)) else { continue };
         let said = made.err().unwrap_or_else(|| panic!("compiled: the query {from} {how} the mark"));
         assert!(said.contains(&format!("{how} the part(s) mark")) && said.contains(&format!("which {from} does not give on demand")), "{said}");
     }
-    assert!(compiled(graph(TRIANGLES, true, false, How::CpuApart)).is_some_and(|p| p.is_ok()), "the orientation alone is given");
+    assert!(compiled(structure(TRIANGLES, true, false, How::CpuApart)).is_some_and(|p| p.is_ok()), "the orientation alone is given");
 }
 
 /// A world stored and walked, and a batch of `count` rays cast into it: by the program's one
 /// thread, or split over a work group of `members` units of one core each.
-fn batch_cast(caster: &str, count: u32, members: usize) -> Graph {
+fn batch_cast(caster: &str, count: u32, members: usize) -> BuiltStructure {
     built_in(&batches(), |s| {
         let store = s.node("dense_grid").named("store");
         store.read("changes", s.input("world").named("world"));

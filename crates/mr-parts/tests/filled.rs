@@ -4,10 +4,10 @@
 //! with the type's reference, found by its type: at each placement its code offers and each mode
 //! of its knobs, it is given a view's hits and the same with other hits at those pixels, and must
 //! give the same twice, word for word.
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Graph, Io, Library, Meaning, Options, Out, Port, Read, Write};
+use mr_core::{Access, Component, Domain, DynNode, FnDecl, BuiltStructure, Io, Library, Meaning, Options, Out, Port, Read, Write};
 use mr_core::check::{Place, mode_sets, placements};
 use mr_core::meta::{meaning, type_of};
-use mr_testing::{end, fed, frame_stored, graph, link, made, node_of, rays, shown, words};
+use mr_testing::{end, fed, frame_stored, structure, link, made, node_of, rays, shown, words};
 
 const TYPE: &str = "hits_filled";
 /// An odd width, so that the pixels of odd x + y are every second one of the whole field.
@@ -58,12 +58,12 @@ fn stirred(ty: Port) -> Component {
 /// The hits of the spine's rays, as `cast`, and stirred, as `stirred`, each filled by component
 /// `name` at `place` with `knobs` set, as `filled` and `filled_stirred`; the library with the
 /// planted node.
-fn twice(lib: &Library, name: &str, place: &Place, knobs: &[(String, f64)]) -> (Graph, Library) {
+fn twice(lib: &Library, name: &str, place: &Place, knobs: &[(String, f64)]) -> (BuiltStructure, Library) {
     let c = lib.component(name).unwrap();
     let hits = c.outputs[0].carries[0];
     let view = c.inputs.iter().find(|i| i.name != hits).expect("the view").name;
     let ty = c.inputs.iter().find(|i| i.name == hits).unwrap().clone();
-    let mut g = graph("spine");
+    let mut g = structure("spine");
     let last = shown(&g).id.clone();
     let cast = g.edges.iter().find(|e| e.to.node == last && e.from.node == rays(&g).id).expect("the rays' hits read").from.clone();
     let size = g.edges.iter().find(|e| e.to.node == cast.node && e.to.port == view).expect("the rays' view").from.clone();
@@ -74,7 +74,7 @@ fn twice(lib: &Library, name: &str, place: &Place, knobs: &[(String, f64)]) -> (
     if let Some((unit, device)) = &place.unit {
         g.topology.units.push(mr_core::UnitSpec::on(unit, &[device]));
     }
-    let mut edge = |from: &mr_core::graph::End, to: &str| g.edges.push(mr_core::graph::EdgeSpec { from: from.clone(), ..link("x", to) });
+    let mut edge = |from: &mr_core::structure::End, to: &str| g.edges.push(mr_core::structure::EdgeSpec { from: from.clone(), ..link("x", to) });
     edge(&cast, "stir.in");
     for (id, from) in [("a", &cast), ("b", &end("stir.out"))] {
         edge(from, &format!("{id}.{hits}"));
@@ -83,7 +83,7 @@ fn twice(lib: &Library, name: &str, place: &Place, knobs: &[(String, f64)]) -> (
     g.nodes.push(node_of("stir", "stirred"));
     for id in ["a", "b"] {
         let unit = place.unit.as_ref().map(|u| u.0.clone());
-        g.nodes.push(mr_core::graph::NodeSpec { knobs: knobs.to_vec(), unit, api: Some(place.api.into()), ..node_of(id, name) });
+        g.nodes.push(mr_core::structure::NodeSpec { knobs: knobs.to_vec(), unit, api: Some(place.api.into()), ..node_of(id, name) });
     }
     let out = |id: &str| end(&format!("{id}.{}", c.outputs[0].name));
     g.outputs = [("cast", cast), ("stirred", end("stir.out")), ("filled", out("a")), ("filled_stirred", out("b"))].map(|(n, e)| (n.into(), e)).into();

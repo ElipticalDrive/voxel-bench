@@ -1,7 +1,7 @@
 //! What is selected, in full: a node, an edge, or the graph itself.
 
 use egui::{Id, RichText, ScrollArea, Ui};
-use mr_core::{Graph, KnobDecl, graph::EdgeSpec};
+use mr_core::{BuiltStructure, KnobDecl, structure::EdgeSpec};
 
 use super::{RED, canvas::type_colour, knobs, lines};
 use crate::{
@@ -60,7 +60,7 @@ pub use crate::explain::reasons;
 
 /// The lines of input node `i` of the shown graph, the reasons naming a row placed under it;
 /// the other reasons of `why`. The inspector and the Inputs pane draw them alike.
-pub fn input(editor: &Editor, open: &Open, i: &mr_core::graph::InputSpec, why: Vec<String>) -> (Vec<boundary::Line>, Vec<String>) {
+pub fn input(editor: &Editor, open: &Open, i: &mr_core::structure::InputSpec, why: Vec<String>) -> (Vec<boundary::Line>, Vec<String>) {
     let mut lines = boundary::input(open.doc.graph(), &editor.library, &editor.outside(open), i);
     let rest = boundary::place(&mut lines, why);
     (lines, rest)
@@ -257,7 +257,7 @@ impl Inspector {
 
     /// The graph's own page.
     fn graph(&self, editor: &Editor, open: &Open, ui: &mut Ui, commands: &mut Vec<Command>) {
-        let g: &Graph = open.doc.graph();
+        let g: &BuiltStructure = open.doc.graph();
         ui.heading(RichText::new(open.doc.name()).strong());
         let counts = [(g.nodes.len(), "node"), (g.edges.len(), "edge"), (g.inputs.len(), "input"), (g.outputs.len(), "output")];
         let counts = counts.map(|(n, what)| format!("{n} {what}{}", if n == 1 { "" } else { "s" }));

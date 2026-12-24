@@ -40,7 +40,7 @@ fn editor(name: &str, more: &[&str]) -> Editor {
     let mut e = Editor::launched(Launch::TestThread);
     let path = format!("open {}", common::source(name));
     make(&mut e, &["pause", &path]);
-    let worlds = world_lines(&mr_testing::graph(name));
+    let worlds = world_lines(&mr_testing::structure(name));
     make(&mut e, &worlds.iter().map(String::as_str).collect::<Vec<_>>());
     make(&mut e, more);
     make(&mut e, &["run"]);

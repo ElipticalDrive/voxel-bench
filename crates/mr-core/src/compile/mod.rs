@@ -121,7 +121,7 @@ use crate::{
     DynNode, Library, Value,
     asynchronous::{self, Feed, Producer},
     backend::{Bind, Buf, Built, Plan, PlanNode},
-    graph::Graph,
+    structure::BuiltStructure,
     input::InputSet,
     renderer::Knob,
     scheduler::{Placed, Scheduler},
@@ -244,7 +244,7 @@ struct Counted {
 enum Source {
     /// The graph as given: the program holding the run, compiled anew from it
     /// ([`Program::observe`]).
-    Graph(Box<Graph>),
+    BuiltStructure(Box<BuiltStructure>),
     /// A part of one: a producer's program, compiled anew by the program holding the run.
     Part,
 }

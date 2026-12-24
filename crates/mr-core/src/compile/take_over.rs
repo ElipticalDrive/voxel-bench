@@ -6,7 +6,7 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
 };
 
-use crate::{Component, DynNode, Library, backend::Plan, graph::Graph, input::InputElement};
+use crate::{Component, DynNode, Library, backend::Plan, structure::BuiltStructure, input::InputElement};
 use super::{NodeState, Program, Source, failure::{Invalid, invalid, panic_text, said}};
 
 /// Per node and per slot of a program compiled anew, the same one of the running program it
@@ -239,18 +239,18 @@ impl Program {
         }
     }
 
-    /// A producer's program compiled anew from its part `graph` (the same nodes, other
+    /// A producer's program compiled anew from its part `structure` (the same nodes, other
     /// observations), checked on its engines ([`Program::checked`]) and made by `make`, made
     /// ready to take over what runs here ([`Program::become_anew`]), which goes on unchanged;
     /// refused where it cannot.
     pub(crate) fn anew(
         &mut self,
-        graph: &Graph,
+        structure: &BuiltStructure,
         lib: &Library,
         given: super::program::Around,
         make: super::program::Make,
     ) -> Result<(Program, Mapping), Vec<Invalid>> {
-        let mut program = make(graph, lib, given)?;
+        let mut program = make(structure, lib, given)?;
         let refused = |e| vec![invalid("the producer's program", e)];
         let map = program.mapping(self).map_err(refused)?;
         program.make_ready(self, &map).map_err(refused)?;
@@ -280,14 +280,14 @@ impl Program {
     /// (as in the graph's text), a node to be made anew takes its state from no words, or making
     /// it anew fails (in the caller's part or in any producer).
     pub fn observe(&mut self, edge: usize, name: Option<&str>) -> Result<(), String> {
-        let Source::Graph(graph) = &self.source else {
+        let Source::BuiltStructure(structure) = &self.source else {
             return Err("a producer's program is observed through the program holding the run".into());
         };
-        let mut graph = graph.clone();
-        let e = graph.edges.get_mut(edge).ok_or_else(|| format!("no edge {edge}"))?;
+        let mut structure = structure.clone();
+        let e = structure.edges.get_mut(edge).ok_or_else(|| format!("no edge {edge}"))?;
         e.observe = name.map(str::to_string);
         let (lib, options) = (self.lib.clone(), self.options);
-        *self = Program::compile_from(&graph, &lib, options, Some(self)).map_err(|e| said(&e))?;
+        *self = Program::compile_from(&structure, &lib, options, Some(self)).map_err(|e| said(&e))?;
         Ok(())
     }
 }

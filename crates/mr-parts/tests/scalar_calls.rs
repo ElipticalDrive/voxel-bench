@@ -21,12 +21,12 @@ fn every_scalar_function_takes_its_arguments_in_input_order() {
     let lib = mr_parts::library();
     let backend = mr_testing::fusing_backend(&lib).expect("a native API that fuses");
     let (mut units, mut listed, mut failed) = (vec![], vec![], vec![]);
-    let (mut graphless, mut open_total) = (0, 0);
+    let (mut without, mut open_total) = (0, 0);
     for &(name, _) in lib.components() {
         let program = match check_program(&lib, name) {
             Ok(p) => p,
             Err(why) => {
-                graphless += 1;
+                without += 1;
                 listed.push(format!("{name}: no graph of its check: {why}"));
                 continue;
             }
@@ -72,7 +72,7 @@ fn every_scalar_function_takes_its_arguments_in_input_order() {
     }
     failed.extend(backend.type_checked(&units));
     println!(
-        "{unfused} functions type checked unfused, {} more as built fused; not covered: {graphless} components without a graph of their check, {fused_failed} without a fused one, {} open functions of {open_total} (covered through a fused caller: {opens}), the rest below:\n{}\n{}",
+        "{unfused} functions type checked unfused, {} more as built fused; not covered: {without} components without a graph of their check, {fused_failed} without a fused one, {} open functions of {open_total} (covered through a fused caller: {opens}), the rest below:\n{}\n{}",
         units.len() - unfused,
         open_listed.len(),
         listed.join("\n"),

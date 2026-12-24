@@ -1,6 +1,6 @@
 //! A graph drawn small, without text: its boxes and wires laid out as the canvas lays them
 //! (`layout::lay`), sized by the ports its edges use. Made once per graph file read, beside it.
-use mr_core::{Graph, graph::End};
+use mr_core::{BuiltStructure, structure::End};
 
 use crate::{
     doc::Timing,
@@ -42,7 +42,7 @@ pub struct Sketch {
 
 impl Sketch {
     /// `graph` laid out as the canvas lays it.
-    pub fn of(graph: &Graph) -> Sketch {
+    pub fn of(graph: &BuiltStructure) -> Sketch {
         let mut kinds: Vec<(String, Kind, Side)> = graph.nodes.iter().map(|n| (n.id.clone(), Kind::Node, Side::Middle)).collect();
         kinds.extend(graph.inputs.iter().map(|i| (i.name.clone(), Kind::Input(i.ty.clone()), Side::Left)));
         kinds.extend(graph.outputs.iter().map(|(name, end)| (name.clone(), Kind::Output(end.clone()), Side::Right)));

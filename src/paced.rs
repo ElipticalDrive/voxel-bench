@@ -29,18 +29,18 @@ pub fn stretch() -> Result<Option<f64>, String> {
     }
 }
 
-/// Times `frame` of `graph` at `size` after three unmeasured calls: the median and best frame
+/// Times `frame` of `renderer` at `size` after three unmeasured calls: the median and best frame
 /// time, and with `--want` the judgements against it. `--want` without `--cap` caps at the rate
 /// wanted. Gives each frame's time (seconds) and the circumstance's name.
-pub fn time(graph: &str, size: Option<[u32; 2]>, frames: usize, frame: impl FnMut() -> Result<(), String>) -> Result<(Vec<f64>, String), String> {
+pub fn time(renderer: &str, size: Option<[u32; 2]>, frames: usize, frame: impl FnMut() -> Result<(), String>) -> Result<(Vec<f64>, String), String> {
     let (cap, want) = rates()?;
-    let circumstance = Circumstance { graph: graph.into(), size: said(size), name: "the view in the graph".into() };
+    let circumstance = Circumstance { renderer: renderer.into(), size: said(size), name: "the view in the graph".into() };
     let mut pacer = Pacer::new(cap.or(want), want, circumstance.clone())?;
     let times = speed::timed(&mut pacer, &mut Wall::new(), 3, frames.max(1), frame)?;
     let mut ms: Vec<f64> = times.iter().map(|t| t * 1e3).collect();
     ms.sort_by(f64::total_cmp);
     let capped = pacer.cap().map(|c| format!(", capped at {c} fps")).unwrap_or_default();
-    println!("{graph}: median {:.3} ms, best {:.3} ms over {} frames{capped}", ms[ms.len() / 2], ms[0], ms.len());
+    println!("{renderer}: median {:.3} ms, best {:.3} ms over {} frames{capped}", ms[ms.len() / 2], ms[0], ms.len());
     for j in pacer.judge() {
         println!("  {j}");
     }
@@ -74,7 +74,7 @@ fn commit() -> String {
 /// What a `time` run measured, for its entries.
 pub struct Measured<'a> {
     pub path: &'a str,
-    pub graph: &'a mr_core::Graph,
+    pub structure: &'a mr_core::BuiltStructure,
     pub knobs: Vec<String>,
     pub size: Option<[u32; 2]>,
     pub devices: Vec<String>,
@@ -90,7 +90,7 @@ pub fn entries(m: &Measured) -> Result<Vec<Entry>, String> {
     let mut knobs = m.knobs.clone();
     knobs.sort();
     let what = What {
-        graph: speed::identity(&mr_core::structure::written(m.graph, "")?),
+        program: speed::identity(&mr_core::structure::written(m.structure, "")?),
         name: m.path.into(),
         knobs: knobs.join(" "),
         sizes: said(m.size),

@@ -7,7 +7,7 @@
 //! levels, and the GPU's image is the CPU's, through a pinhole and an orthographic camera alike.
 //! (Each camera's footprint against the width its rays have: the cameras' own tests,
 //! `camera::widths`.)
-use mr_core::Graph;
+use mr_core::BuiltStructure;
 use mr_parts::Fed;
 use mr_testing::recorded;
 use mr_testing::{built, placed};
@@ -19,7 +19,7 @@ const FOOTPRINT: &str = "footprint";
 
 /// The reference shading with textures through camera `camera`, the view requesting the
 /// features `asked` too (the levels fed with mip levels), the rays cast on the GPU when `gpu`.
-fn scene(camera: &str, asked: &[&str], gpu: bool) -> Graph {
+fn scene(camera: &str, asked: &[&str], gpu: bool) -> BuiltStructure {
     built(|s| {
         let unit = gpu.then(|| s.unit(&["gpu"]));
         let view = s.input("camera data").named("view").field("w", f64::from(SIDE)).field("h", f64::from(SIDE));
@@ -44,7 +44,7 @@ fn scene(camera: &str, asked: &[&str], gpu: bool) -> Graph {
 
 /// The image (r, g, b), the parts of each edge holding any and the sources built; `None` where
 /// the device does not open here.
-fn shown(g: &Graph) -> Option<recorded::Shown> {
+fn shown(g: &BuiltStructure) -> Option<recorded::Shown> {
     recorded::image(g, [SIDE, SIDE], |p| {
         let world = mr_testing::pictured_by_side().to_string();
         let chosen: Vec<(String, String)> = p.inputs().iter().map(|i| (i.0.clone(), world.clone())).collect();

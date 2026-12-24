@@ -34,9 +34,9 @@ impl Live {
     /// Seconds a judgement shown covers unless [`Live::stretched`] says otherwise.
     pub const STRETCH: f64 = 2.0;
 
-    /// Pacing renderer `graph` at `size` under `cap`, judged against `want` (else the cap).
-    pub fn new(graph: &str, size: Option<[u32; 2]>, cap: Option<f64>, want: Option<f64>) -> Result<Live, String> {
-        let circumstance = Circumstance { graph: graph.into(), size: said(size), name: "flown".into() };
+    /// Pacing `renderer` at `size` under `cap`, judged against `want` (else the cap).
+    pub fn new(renderer: &str, size: Option<[u32; 2]>, cap: Option<f64>, want: Option<f64>) -> Result<Live, String> {
+        let circumstance = Circumstance { renderer: renderer.into(), size: said(size), name: "flown".into() };
         let now = Instant::now();
         Ok(Live { pacer: Pacer::new(cap, want.or(cap), circumstance)?, origin: now, taken: now, judged: vec![], stretch: Self::STRETCH })
     }

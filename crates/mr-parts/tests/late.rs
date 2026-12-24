@@ -14,10 +14,10 @@
 //! invalid unless a timing breaks it: the iterated edge of a graph replaced by a plain edge is
 //! refused, by a late one runs. Graphs are configured only by knobs on node ids; no component
 //! is named.
-use mr_testing::{compiled, frame, frame_stored, graph, unopened};
+use mr_testing::{compiled, frame, frame_stored, structure, unopened};
 
 use mr_parts::{Fed, image::Image};
-use mr_core::{Builds, EdgeHow, Graph, Options, Program, UnitSpec};
+use mr_core::{Builds, EdgeHow, BuiltStructure, Options, Program, UnitSpec};
 use mr_testing::built;
 
 const SCREEN: [u32; 2] = [80, 50];
@@ -45,12 +45,12 @@ fn options(fuse: bool) -> Options {
 }
 
 /// `g` compiled; `None` where its devices cannot be opened here.
-fn compile(g: &Graph, fuse: bool) -> Option<Result<Fed, Vec<mr_core::Invalid>>> {
+fn compile(g: &BuiltStructure, fuse: bool) -> Option<Result<Fed, Vec<mr_core::Invalid>>> {
     compile_of(&mr_parts::library(), g, fuse)
 }
 
 /// [`compile`] with the parts of `lib`.
-fn compile_of(lib: &mr_core::Library, g: &Graph, fuse: bool) -> Option<Result<Fed, Vec<mr_core::Invalid>>> {
+fn compile_of(lib: &mr_core::Library, g: &BuiltStructure, fuse: bool) -> Option<Result<Fed, Vec<mr_core::Invalid>>> {
     compiled(g, lib, options(fuse)).map(|made| made.map(mr_testing::fed).map(|p| edited(p, mr_testing::world(g))))
 }
 
@@ -75,7 +75,7 @@ fn framed(p: &mut Fed, screen: [u32; 2]) -> (Image, Vec<Grid>) {
 }
 
 /// Whether node `to` depends on node `from` in `g` (through edges, any timing).
-fn depends(g: &Graph, from: &str, to: &str) -> bool {
+fn depends(g: &BuiltStructure, from: &str, to: &str) -> bool {
     let (mut seen, mut todo) = (vec![from.to_string()], vec![from.to_string()]);
     while let Some(n) = todo.pop() {
         for e in g.edges.iter().filter(|e| e.from.node == n) {
@@ -92,7 +92,7 @@ fn depends(g: &Graph, from: &str, to: &str) -> bool {
 /// observed, the parts its reader's port reads (all where it names none; an edge of a type of
 /// members observed as each member, `seen.PART`). `None` where it is observed as no output (open
 /// functions, observed as a handle).
-fn changes(g: &Graph, k: usize) -> Option<bool> {
+fn changes(g: &BuiltStructure, k: usize) -> Option<bool> {
     let mut seen = g.clone();
     seen.edges[k].observe = Some("seen".into());
     let mut p = compile(&seen, false)?.unwrap_or_else(|e| panic!("{e:?}"));
@@ -117,7 +117,7 @@ fn a_late_edge_carries_the_previous_frame() {
     // Per (graph family, edge, fuse), the frames of its first graph: the others equal them.
     let mut families: std::collections::HashMap<(String, String, bool), Vec<Image>> = Default::default();
     for name in NAMES {
-        let g = graph(name);
+        let g = structure(name);
         let family = name.trim_end_matches(".rs").split('-').next().unwrap().to_string();
         for fuse in [true, false] {
             let Some(plain) = compile(&g, fuse) else {
@@ -205,7 +205,7 @@ fn a_late_edge_carries_the_previous_frame() {
 fn late_edges_from_one_output_each_carry_its_value() {
     let _keep = mr_core::Keep::new();
     for name in NAMES {
-        let g = graph(name);
+        let g = structure(name);
         let Some(plain) = compile(&g, true) else {
             eprintln!("SKIPPED: {name}");
             continue;
@@ -249,7 +249,7 @@ fn late_edges_from_one_output_each_carry_its_value() {
 #[test]
 fn a_late_value_read_by_a_writer_compiled_into_its_reader() {
     let lib = mr_parts::planted::bare::library();
-    let one = mr_testing::behind_the_output(&lib, &graph("spine"), mr_parts::planted::bare::HALVED);
+    let one = mr_testing::behind_the_output(&lib, &structure("spine"), mr_parts::planted::bare::HALVED);
     let (post_id, component) = (mr_testing::shown(&one).id.as_str(), mr_testing::shown(&one).component.as_str());
     let out = one.outputs[0].1.to_string();
     // The edges into the shown node, again into the second; the one from a node, from the first.
@@ -299,7 +299,7 @@ fn a_late_value_read_by_a_writer_compiled_into_its_reader() {
 #[test]
 fn a_cycle_needs_a_timing() {
     for name in ["discover", "discover store.place=gpu walk.place=gpu disc.place=gpu shade.place=gpu"] {
-        let g = graph(name);
+        let g = structure(name);
         let k = g.edges.iter().position(|e| e.iterated).expect("an iterated edge");
         // The cycle closed by a plain edge, the input's other edge removed.
         let mut plain = g.clone();
@@ -392,7 +392,7 @@ fn numbers(name: &'static str) -> mr_core::Port {
 /// back. A chain of late edges is no cycle, and runs.
 #[test]
 fn late_edges_calling_each_other_in_a_cycle_are_a_self_reference() {
-    let run = |g: Graph| -> Result<Vec<u32>, Vec<mr_core::Invalid>> {
+    let run = |g: BuiltStructure| -> Result<Vec<u32>, Vec<mr_core::Invalid>> {
         let mut p = Program::compile_with(&g, &linked(), options(false))?;
         Ok((0..3).map(|_| p.next_stored().unwrap().iter().find(|o| o.0 == "t").unwrap().1[0]).collect())
     };
@@ -502,11 +502,11 @@ type Frame = Vec<(String, Vec<u32>)>;
 fn values_with_no_grid_extent_are_carried_across_a_change_of_size() {
     let _keep = mr_core::Keep::new();
     for name in ["spine", "spine walk.place=gpu prim.place=gpu shade.place=gpu"] {
-        let g = graph(name);
+        let g = structure(name);
         let sized = mr_parts::inputs_of(&g);
         let size = g.inputs.iter().find(|i| mr_parts::dimensioned(&sized).iter().any(|(n, _)| *n == i.name)).expect("an input holding the size");
         let lib = counted(&size.ty);
-        let mut late = graph(name);
+        let mut late = structure(name);
         for (id, component) in [("c", "count"), ("a", "answer"), ("t", "take"), ("i", "item_words"), ("v", "input_words")] {
             late.nodes.push(mr_testing::node_of(id, component));
         }
@@ -521,7 +521,7 @@ fn values_with_no_grid_extent_are_carried_across_a_change_of_size() {
         let mut plain = late.clone();
         plain.edges.iter_mut().for_each(|e| e.late = false);
         // The image and the planted outputs arrive together: one part, the frame.
-        let run = |g: &Graph| -> Option<Vec<Frame>> {
+        let run = |g: &BuiltStructure| -> Option<Vec<Frame>> {
             let (mut g, mut lib) = (g.clone(), lib.clone());
             mr_testing::together(&mut g, &mut lib);
             let g = &g;

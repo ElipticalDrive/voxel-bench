@@ -406,7 +406,7 @@ fn grouped(machine: Option<&str>) -> mr_core::structure::Assembled {
 }
 
 fn compile(a: &mr_core::structure::Assembled) -> Result<Program, String> {
-    Program::compile_with(&a.graph, &a.library, Options::default()).map_err(|e| format!("{e:?}"))
+    Program::compile_with(&a.structure, &a.library, Options::default()).map_err(|e| format!("{e:?}"))
 }
 
 /// Serves as the far machine named by [`CHILD`], when this test binary is run again as one.
@@ -535,7 +535,7 @@ fn a_wrong_key_is_refused() {
 fn a_type_with_no_stored_form_between_machines_is_refused_before_anything_runs() {
     // No far side is started, nor reached: refused before anything connects.
     let a = program(Some("far-loose"), "loose", "tight");
-    let said: Vec<String> = Program::refused(&a.graph, &a.library, Options::default()).iter().map(|e| e.to_string()).collect();
+    let said: Vec<String> = Program::refused(&a.structure, &a.library, Options::default()).iter().map(|e| e.to_string()).collect();
     let said = said.join("\n");
     assert!(said.contains("counted.loose -> more.loose"), "{said}");
     assert!(said.contains("no stored form") && said.contains("from machine `far-loose` to this machine"), "{said}");
@@ -576,7 +576,7 @@ fn an_input_holds_what_the_compiled_program_holds_beside_a_work_group() {
     let p = compile(&a).unwrap();
     let held = p.input_element("cam").unwrap();
     assert!(!held.parts.is_empty(), "the camera holds no part: the test shows nothing");
-    assert_eq!(&mr_parts::input_held(&a.graph, &a.library, "cam").unwrap().0, held);
+    assert_eq!(&mr_parts::input_held(&a.structure, &a.library, "cam").unwrap().0, held);
 }
 
 /// The numbers' count this run: the far counter's (the second number less the first).
@@ -599,7 +599,7 @@ fn a_session_outlives_a_switch_and_an_edit_here_and_an_edit_there_is_refused() {
     assert_eq!(count(&mut p), 2);
     // An edit here (the view's request) compiled anew: the far counter counts on.
     let mut edited = switched("far-switch", "counted");
-    let v = edited.graph.inputs.iter_mut().find(|i| i.name == "v").expect("the view");
+    let v = edited.structure.inputs.iter_mut().find(|i| i.name == "v").expect("the view");
     v.fields.retain(|(k, _)| k != "switchable.shine");
     let mut q = compile(&edited).unwrap();
     assert_eq!(count(&mut q), 3);

@@ -8,7 +8,7 @@
 //! no graph can take is said with why. A crossing planted to lose its value is caught.
 use std::collections::BTreeMap;
 
-use mr_core::{Builds, Component, Graph, Library, Options, Port, Program, UnitSpec, Value, check::Compared, component_maker};
+use mr_core::{Builds, Component, BuiltStructure, Library, Options, Port, Program, UnitSpec, Value, check::Compared, component_maker};
 use mr_testing::{compiled, frame_stored, rounding_bound, shipped};
 
 const SIZE: [u32; 2] = [64, 40];
@@ -36,7 +36,7 @@ const WAYS: [Way; 6] = [Way::IntoTheDevice, Way::OutOfTheDevice, Way::BetweenEng
 /// `g` with edge `k` travelling plainly and with it travelling `way`; `engines`: the two APIs of
 /// the device. Every other node is on the host. `None`: it leaves an input node, which runs
 /// nowhere, and the way asks where.
-fn travelling(g: &Graph, k: usize, way: Way, engines: [&str; 2]) -> Option<(Graph, Graph)> {
+fn travelling(g: &BuiltStructure, k: usize, way: Way, engines: [&str; 2]) -> Option<(BuiltStructure, BuiltStructure)> {
     let given = !g.nodes.iter().any(|n| n.id == g.edges[k].from.node);
     if given && matches!(way, Way::OutOfTheDevice | Way::BetweenEngines | Way::BackBetweenEngines) {
         return None;
@@ -47,7 +47,7 @@ fn travelling(g: &Graph, k: usize, way: Way, engines: [&str; 2]) -> Option<(Grap
         (n.unit, n.api, n.on) = (None, None, vec![]);
     }
     let (from, to) = (g.edges[k].from.node.clone(), g.edges[k].to.node.clone());
-    let put = |g: &mut Graph, node: &str, api: &str| {
+    let put = |g: &mut BuiltStructure, node: &str, api: &str| {
         if !g.topology.units.iter().any(|u| u.name == UNIT) {
             g.topology.units.push(UnitSpec::on(UNIT, &["gpu"]));
         }
@@ -78,17 +78,17 @@ fn options() -> Options {
 }
 
 /// Why edge `k` of `g` cannot travel `way`, no code made to say so; `None`: it can.
-fn refused(g: &Graph, k: usize, way: Way, lib: &Library, engines: [&str; 2]) -> Option<String> {
+fn refused(g: &BuiltStructure, k: usize, way: Way, lib: &Library, engines: [&str; 2]) -> Option<String> {
     let Some((plain, there)) = travelling(g, k, way, engines) else {
         return Some("an input node's value is the caller's".into());
     };
-    let why = |g: &Graph| Program::refused(g, lib, options());
+    let why = |g: &BuiltStructure| Program::refused(g, lib, options());
     [there, plain].iter().map(why).find(|e| !e.is_empty()).map(|e| mr_core::compile::said(&e))
 }
 
 /// The outputs of the last of [`FRAMES`] frames of `g`; why it is refused (`None`: a device not
 /// opened here).
-fn last(g: &Graph, lib: &Library) -> Result<Vec<mr_core::compile::StoredOutput>, Option<String>> {
+fn last(g: &BuiltStructure, lib: &Library) -> Result<Vec<mr_core::compile::StoredOutput>, Option<String>> {
     let program = compiled(g, lib, options()).ok_or(None)?.map_err(|e| Some(mr_core::compile::said(&e)))?;
     let mut fed = mr_testing::fed(program);
     let mut out = vec![];
@@ -100,7 +100,7 @@ fn last(g: &Graph, lib: &Library) -> Result<Vec<mr_core::compile::StoredOutput>,
 
 /// How edge `k` of `g` travelling `way` differs from it travelling plainly: `Ok(None)` not
 /// beyond what is allowed; `Err`: it cannot travel so, and why.
-fn differs(g: &Graph, k: usize, way: Way, lib: &Library, engines: [&str; 2]) -> Result<Option<String>, Option<String>> {
+fn differs(g: &BuiltStructure, k: usize, way: Way, lib: &Library, engines: [&str; 2]) -> Result<Option<String>, Option<String>> {
     let (plain, there) = travelling(g, k, way, engines).ok_or(Some("an input node's value is the caller's".to_string()))?;
     let (got, want) = (last(&there, lib)?, last(&plain, lib)?);
     let steps = match way {
@@ -118,14 +118,14 @@ fn differs(g: &Graph, k: usize, way: Way, lib: &Library, engines: [&str; 2]) -> 
     Ok((!said.is_empty()).then(|| said.join("; ")))
 }
 
-/// The edges into nodes of `graphs` by the type their readers take, as (graph, edge), those of
+/// The edges into nodes of `structures` by the type their readers take, as (graph, edge), those of
 /// the smallest graph first.
-fn carrying(lib: &Library, graphs: &[(String, Graph)]) -> BTreeMap<&'static str, Vec<(usize, usize)>> {
+fn carrying(lib: &Library, structures: &[(String, BuiltStructure)]) -> BTreeMap<&'static str, Vec<(usize, usize)>> {
     let mut by: BTreeMap<&'static str, Vec<(usize, usize)>> = BTreeMap::new();
-    let mut order: Vec<usize> = (0..graphs.len()).collect();
-    order.sort_by_key(|&i| graphs[i].1.nodes.len());
+    let mut order: Vec<usize> = (0..structures.len()).collect();
+    order.sort_by_key(|&i| structures[i].1.nodes.len());
     for i in order {
-        let g = &graphs[i].1;
+        let g = &structures[i].1;
         for (k, e) in g.edges.iter().enumerate().filter(|(_, e)| !e.iterated && !e.late && !e.asynchronous) {
             let Some(c) = g.nodes.iter().find(|n| n.id == e.to.node).and_then(|n| lib.component(&n.component)) else { continue };
             let port = c.inputs.iter().find(|p| p.name == e.to.port).expect("an input of the node");
@@ -140,8 +140,8 @@ fn each_edge_type_travels_each_way_it_can_as_it_does_plainly() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
     let (lib, from, again) = mr_testing::twice();
-    let graphs = shipped();
-    let types = carrying(&lib, &graphs);
+    let structures = shipped();
+    let types = carrying(&lib, &structures);
     assert!(types.len() > 4, "{:?}", types.keys());
     let jobs: Vec<_> = types.iter().flat_map(|(ty, edges)| WAYS.map(|way| (*ty, edges, way))).collect();
     // One edge of the type runs, the first that can travel so (asked of each with no code made);
@@ -149,7 +149,7 @@ fn each_edge_type_travels_each_way_it_can_as_it_does_plainly() {
     let tried = mr_core::check::each_at_once(&jobs, |(ty, edges, way)| {
         let mut why = String::new();
         for &(i, k) in *edges {
-            let (name, g) = &graphs[i];
+            let (name, g) = &structures[i];
             if let Some(e) = refused(g, k, *way, &lib, [from, again]) {
                 why = e;
                 continue;
@@ -224,14 +224,14 @@ fn losing(mut lib: Library, ty: &str) -> Library {
 fn a_crossing_losing_its_value_is_caught() {
     let (sound, api, _) = mr_testing::twice();
     let engines = [api; 2];
-    let graphs = shipped();
-    let types = carrying(&sound, &graphs);
+    let structures = shipped();
+    let types = carrying(&sound, &structures);
     let (ty, i, k) = types
         .iter()
         .flat_map(|(ty, edges)| edges.iter().map(move |&(i, k)| (*ty, i, k)))
         .find(|&(_, i, k)| {
             // Not the type of an output, which the losing library would lose in both runs.
-            let g = &graphs[i].1;
+            let g = &structures[i].1;
             let shown = |n: &str| g.outputs.iter().any(|o| o.1.node == n);
             let made = g.nodes.iter().any(|n| n.id == g.edges[k].from.node);
             made && !shown(&g.edges[k].from.node)
@@ -239,7 +239,7 @@ fn a_crossing_losing_its_value_is_caught() {
                 && matches!(differs(g, k, Way::IntoTheDevice, &sound, engines), Ok(None) | Err(None))
         })
         .expect("an edge into a device");
-    let g = &graphs[i].1;
+    let g = &structures[i].1;
     match differs(g, k, Way::IntoTheDevice, &losing(sound.clone(), ty), engines) {
         Err(None) => eprintln!("SKIPPED: a device not opened here"),
         Ok(Some(how)) => println!("`{ty}` lost: {how}"),

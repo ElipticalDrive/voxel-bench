@@ -204,15 +204,15 @@ impl Program {
         if self.asking.preparing.iter().any(|p| (&p.0, p.1) == (&asked, generation)) {
             return;
         }
-        let Source::Graph(graph) = &self.source else { return };
-        let (graph, lib, options) = (graph.clone(), self.lib.clone(), self.options);
+        let Source::BuiltStructure(structure) = &self.source else { return };
+        let (structure, lib, options) = (structure.clone(), self.lib.clone(), self.options);
         let running = Running { computes: asked.clone(), ..self.running() };
         let send = self.asking.send.clone();
         self.asking.preparing.push((asked.clone(), generation));
         let thread = std::thread::Builder::new().name("outputs asked for compiled".into());
         let spawned = thread.spawn(move || {
             let begun = Instant::now();
-            let made = Program::compiled_beside(&graph, &lib, options, running);
+            let made = Program::compiled_beside(&structure, &lib, options, running);
             let _ = send.send((asked, generation, begun.elapsed(), made));
         });
         if let Err(e) = spawned {

@@ -4,23 +4,23 @@
 //! the graph has input nodes (their stored types are found among all components), a second
 //! compile with the same library none, and a library changed or copied makes anew. Counted by
 //! [`mr_core::Library::components_made`].
-use mr_testing::graph;
+use mr_testing::structure;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use mr_core::{Graph, Options};
+use mr_core::{BuiltStructure, Options};
 
 
 /// The makes of compiling `g` with `lib` (`None` where its devices cannot be opened here).
-fn makes(g: &Graph, lib: &mr_core::Library) -> Option<usize> {
+fn makes(g: &BuiltStructure, lib: &mr_core::Library) -> Option<usize> {
     let before = lib.components_made();
     mr_testing::made(g, lib, Options::default()).map(|_| lib.components_made() - before)
 }
 
 #[test]
 fn a_compile_makes_each_named_component_once() {
-    let g = graph("spine");
+    let g = structure("spine");
     let named: HashSet<&str> = g.nodes.iter().map(|n| n.component.as_str()).collect();
     let lib = mr_parts::library();
     let first = makes(&g, &lib).unwrap();
@@ -38,7 +38,7 @@ fn a_compile_makes_each_named_component_once() {
 /// wrapping is never handed out.
 #[test]
 fn a_replaced_component_is_made_anew() {
-    let g = graph("spine");
+    let g = structure("spine");
     let name = g.nodes[0].component.clone();
     let wrapped = |lib: &mr_core::Library, calls: Arc<AtomicUsize>| {
         let mut lib = lib.clone();

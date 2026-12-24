@@ -4,14 +4,14 @@
 //! canvas's layout, where reasons land, knobs typed on a node; graphs built from nothing by the
 //! gestures' commands, pickers, components changed, copying, wires dragged by the pointer;
 //! panes moved, by commands and by the pointer; what is kept, drafts, the table of keys.
-use mr_testing::{unfed, edge_between, graph, rays, shown};
+use mr_testing::{unfed, edge_between, structure, rays, shown};
 use std::{
     fs,
     path::PathBuf,
     time::{Duration, Instant},
 };
 
-use mr_core::{Graph, Need, Program, graph::{EdgeSpec, End}, structure::Settings};
+use mr_core::{BuiltStructure, Need, Program, structure::{EdgeSpec, End, Settings}};
 use mr_editor::{command::Ask, editor::Editor};
 use mr_editor::session::Launch;
 use mr_editor::{
@@ -47,7 +47,7 @@ fn id(e: &EdgeSpec) -> EdgeId {
 }
 
 /// Edits of every kind on `g`, each possible on it alone, and with what it needs before it.
-fn edits(g: &Graph) -> Vec<Vec<Edit>> {
+fn edits(g: &BuiltStructure) -> Vec<Vec<Edit>> {
     let s = str::to_string;
     let (node, edge) = (&g.nodes[0], &g.edges[0]);
     let (n, e) = (node.id.clone(), id(edge));
@@ -108,7 +108,7 @@ fn edits(g: &Graph) -> Vec<Vec<Edit>> {
 #[test]
 fn every_edit_changes_every_shipped_structure() {
     for name in shipped() {
-        let content = Content { header: String::new(), graph: graph(name.to_str().unwrap()) };
+        let content = Content { header: String::new(), graph: structure(name.to_str().unwrap()) };
         for group in edits(&content.graph) {
             let mut c = content.clone();
             for e in &group {
@@ -220,7 +220,7 @@ fn another(s: &mut Session, drive: &Drive) {
     until(s, drive, "two more frames", |s| s.counts().1 >= n + 2);
 }
 
-fn edited(g: &Graph, e: &str) -> Graph {
+fn edited(g: &BuiltStructure, e: &str) -> BuiltStructure {
     let Command::Edit(_, e) = Command::parse(e).unwrap() else { panic!("{e} is no edit") };
     apply(&Content { header: String::new(), graph: g.clone() }, &e).unwrap().graph
 }
@@ -228,7 +228,7 @@ fn edited(g: &Graph, e: &str) -> Graph {
 #[test]
 fn a_session_follows_its_graph() {
     let drive = Drive { launch: Launch::TestThread, ..Drive::default() };
-    let g = graph("spine");
+    let g = structure("spine");
     let (prim, _, camera_edge, hits) = spine_ids();
     let mut s = Session::start("spine", &g, &chosen(&g), &drive, Leaving::default());
     s.shown_at([64, 40]);
@@ -290,7 +290,7 @@ fn a_session_follows_its_graph() {
 fn an_output_not_shown_keeps_its_last_value() {
     let drive = Drive { launch: Launch::TestThread, ..Drive::default() };
     let (prim, ..) = spine_ids();
-    let mut g = graph("spine");
+    let mut g = structure("spine");
     mr_testing::show(&mut g, "hits", &format!("{prim}.hits"));
     let mut s = Session::start("two", &g, &chosen(&g), &drive, Leaving::default());
     s.shown_at([64, 40]);
@@ -324,7 +324,7 @@ fn an_output_not_shown_keeps_its_last_value() {
 #[test]
 fn the_chain_refines_the_shown_output_reading_the_frame_number() {
     let lib = mr_parts::library();
-    let g = graph("spine");
+    let g = structure("spine");
     let shown = &g.outputs[0].0;
     let ty = mr_editor::chain::offered(&mr_editor::chain::carriers(&lib), &g, &lib).first().unwrap().1.clone();
     let numbers = mr_parts::frame_numbers();
@@ -337,7 +337,7 @@ fn the_chain_refines_the_shown_output_reading_the_frame_number() {
     let (effect, _) = effect.expect("a post effect reading the frame's number");
     // As compiled: an input of a type of members stands there as its members.
     let traced = mr_core::members::as_compiled(&g, &lib).unwrap_or_else(|_| panic!("the spine compiles"));
-    for i in &traced.graph.inputs {
+    for i in &traced.structure.inputs {
         let (element, port) = traced.input_held(&i.name).unwrap();
         let held = numbers.iter().filter(|f| f.ty == port.ty).any(|f| element.parts.iter().any(|p| p == f.part));
         assert!(!held, "the spine reads the frame's number at `{}`: the test shows nothing", i.name);
@@ -364,7 +364,7 @@ fn the_chain_refines_the_shown_output_reading_the_frame_number() {
 #[test]
 fn setting_the_camera_restarts_the_chains_histories() {
     let lib = mr_parts::library();
-    let g = graph("spine");
+    let g = structure("spine");
     let ty = mr_editor::chain::offered(&mr_editor::chain::carriers(&lib), &g, &lib).first().unwrap().1.clone();
     let history = |n: &str, t: &String| {
         let c = lib.component(n).unwrap();
@@ -405,7 +405,7 @@ fn setting_the_camera_restarts_the_chains_histories() {
 
 #[test]
 fn a_failure_is_kept_until_restart() {
-    let g = graph("columns");
+    let g = structure("columns");
     let level = mr_editor::boundary::pose(&g, &mr_parts::library()).unwrap();
     let level = Pose { pitch: 0.0, ..level };
     let drive = Drive { pose: Some(&level), launch: Launch::TestThread, ..Drive::default() };
@@ -712,7 +712,7 @@ fn any_graph_is_laid_out() {
     assert_eq!((s.nodes.len(), s.lines.len()), (3, 3));
     assert!(!near(&s.nodes[0], &s.nodes[1], 1.0) && s.nodes.iter().take(2).all(|n| !n.known));
     assert_eq!(s.nodes[0].inputs.iter().map(|p| p.about.name.as_str()).collect::<Vec<_>>(), ["i", "j", "k"]);
-    assert!(scene(&Graph::default(), &Layout::default(), &library, &[]).nodes.is_empty());
+    assert!(scene(&BuiltStructure::default(), &Layout::default(), &library, &[]).nodes.is_empty());
 }
 
 /// A node of four and one of six inputs (the first component of the library with as many, at
@@ -816,11 +816,11 @@ fn a_type_has_one_colour_and_types_have_different_ones() {
 /// rays' hits.
 /// The editor's lines choosing the tests' world for the inputs of the shipped graph `name`.
 fn world_lines(name: &str) -> String {
-    mr_testing::worlds_chosen(&graph(name)).iter().take(1).map(|(_, w)| format!("world {w}\n")).collect()
+    mr_testing::worlds_chosen(&structure(name)).iter().take(1).map(|(_, w)| format!("world {w}\n")).collect()
 }
 
 fn spine_ids() -> (String, String, String, String) {
-    let g = graph("spine");
+    let g = structure("spine");
     let prim = rays(&g);
     let wire = edge_between(&g, &unfed(&g).id, &prim.id);
     let hits = edge_between(&g, &prim.id, &shown(&g).id);
@@ -908,7 +908,7 @@ fn the_canvas_selects_moves_and_removes() {
     };
     let lines = |lines: &[&str]| lines.iter().map(|l| l.to_string()).collect::<Vec<_>>();
     let (id, _, wire, _) = spine_ids();
-    let walk = mr_testing::walk(&graph("spine")).id.clone();
+    let walk = mr_testing::walk(&structure("spine")).id.clone();
     assert!(run(&mut app, &lines(&[&format!("pick node {id}"), &format!("pick-also edge {wire}"), &format!("pick-also node {walk}"), &format!("pick-also node {walk}")])).is_empty());
     let prim = Item::Node(id.clone());
     let open = |app: &App| app.editor.shown().unwrap().selected.clone();
@@ -952,7 +952,7 @@ fn step(app: &mut App, line: &str) {
 }
 
 /// `g` with its parts in an order of their own.
-fn sorted(g: &Graph) -> Graph {
+fn sorted(g: &BuiltStructure) -> BuiltStructure {
     let mut g = g.clone();
     g.topology.units.sort();
     g.inputs.sort_by_key(|i| i.name.clone());
@@ -963,7 +963,7 @@ fn sorted(g: &Graph) -> Graph {
 }
 
 /// Builds `g` from an empty graph by the commands of the canvas's gestures.
-fn built(g: &Graph) -> Graph {
+fn built(g: &BuiltStructure) -> BuiltStructure {
     let mut app = App::new(&[], None, Launch::TestThread);
     let s = &mut |app: &mut App, line: String| step(app, &line);
     s(&mut app, "new".into());
@@ -989,7 +989,7 @@ fn built(g: &Graph) -> Graph {
     let mut waiting: Vec<_> = g.nodes.iter().collect();
     while !waiting.is_empty() {
         let has = |e: &End| now(&app).nodes.iter().any(|n| n.id == e.node) || now(&app).inputs.iter().any(|i| i.name == e.node);
-        let wired = |n: &&mr_core::graph::NodeSpec| g.edges.iter().any(|e| e.to.node == n.id && Timing::of(e) == Timing::InFrame && has(&e.from));
+        let wired = |n: &&mr_core::structure::NodeSpec| g.edges.iter().any(|e| e.to.node == n.id && Timing::of(e) == Timing::InFrame && has(&e.from));
         let at = waiting.iter().position(wired).unwrap_or(0);
         let n = waiting.remove(at);
         let edge = g.edges.iter().find(|e| e.to.node == n.id && Timing::of(e) == Timing::InFrame && has(&e.from));
@@ -1051,20 +1051,20 @@ fn built(g: &Graph) -> Graph {
     let host = mr_parts::host::build(&path).unwrap_or_else(|d| panic!("{text}\n{d:?}"));
     let mut reported = mr_parts::host::start(&host, &mr_core::Options::default()).structure().wait().unwrap().unwrap();
     // The fields of its inputs are the editor's, beside the source, laid over its structure.
-    app.editor.shown().unwrap().around.over(&mut reported.graph);
-    assert_eq!(sorted(&reported.graph), sorted(&now(&app)), "{text}");
+    app.editor.shown().unwrap().around.over(&mut reported.structure);
+    assert_eq!(sorted(&reported.structure), sorted(&now(&app)), "{text}");
     now(&app)
 }
 
 #[test]
 fn graphs_are_built_anew_from_nothing() {
-    let mut gated = graph("discover");
+    let mut gated = structure("discover");
     let edge = gated.edges.iter().position(|e| Timing::of(e) == Timing::InFrame).unwrap();
-    gated.edges[edge].gates.push(mr_core::graph::GateSpec { knobs: vec![("latency".into(), 20.0)], ..Default::default() });
+    gated.edges[edge].gates.push(mr_core::structure::GateSpec { knobs: vec![("latency".into(), 20.0)], ..Default::default() });
     assert!(gated.edges.iter().any(|e| e.iterated));
-    let gpu = graph("spine walk.place=gpu prim.place=gpu shade.place=gpu");
+    let gpu = structure("spine walk.place=gpu prim.place=gpu shade.place=gpu");
     assert!(!gpu.topology.units.is_empty());
-    for g in [graph("spine"), gpu, gated] {
+    for g in [structure("spine"), gpu, gated] {
         assert_eq!(sorted(&built(&g)).to_string(), sorted(&g).to_string());
     }
 }
@@ -1072,7 +1072,7 @@ fn graphs_are_built_anew_from_nothing() {
 #[test]
 fn the_picker_filters_and_lists_what_fits_first() {
     let library = Described::new(&mr_parts::library());
-    let g = graph("spine");
+    let g = structure("spine");
     let offer = Offer { library: &library, graph: &g, recent: &[], around: &Around::default(), typed: "", heads: &Default::default(), open: &[] };
     let entries = |choice: &Choice| choose::groups(&offer, choice).into_iter().flat_map(|g| g.entries).collect::<Vec<_>>();
     // Every component once, under its node type.
@@ -1191,13 +1191,13 @@ fn a_component_changed_keeps_what_both_have() {
 #[test]
 fn wires_give_way_and_stand_beside() {
     let library = Described::new(&mr_parts::library());
-    let g = graph("discover");
+    let g = structure("discover");
     let iterated = g.edges.iter().find(|e| e.iterated).unwrap();
     let first = g.edges.iter().find(|e| e.to == iterated.to && !e.iterated).unwrap();
     let without = apply(&Content { header: String::new(), graph: g.clone() }, &Edit::Unbind(id(iterated))).unwrap().graph;
     // The one closing a cycle stands beside the first; any other takes its place.
     assert_eq!(gesture::connect(&without, id(iterated)), Edit::Bind(id(iterated)));
-    let other = End { node: without.inputs[0].name.clone(), port: mr_core::graph::INPUT_PORT.into() };
+    let other = End { node: without.inputs[0].name.clone(), port: mr_core::structure::INPUT_PORT.into() };
     let to = EdgeId { from: other, to: first.to.clone() };
     assert_eq!(gesture::connect(&g, to.clone()), Edit::Rebind { edge: id(first), to: to.clone() });
     // An edge moved to a bound input takes its place.
@@ -1694,7 +1694,7 @@ fn the_document_names_every_pane_key_and_command() {
 /// command; one that is none of its modes is refused naming them.
 #[test]
 fn a_knob_takes_the_name_of_a_mode_as_well_as_its_number() {
-    let g = mr_testing::graph("faces.rs");
+    let g = mr_testing::structure("faces.rs");
     let by_number = edited(&g, "knob exposed update 0");
     assert_eq!(edited(&g, "knob exposed update rebuild"), by_number);
     let program = by_number.to_string();
@@ -1787,11 +1787,11 @@ fn a_program_of_typed_nodes_edited_builds_what_the_canvas_showed() {
     let file = dir.join("typed.rs");
     fs::copy(format!("{ROOT}/crates/mr-parts/tests/sources/heights_typed.rs"), &file).unwrap();
     let mut doc = Document::open(&file).unwrap();
-    assert_eq!(doc.graph(), &graph("heights"));
+    assert_eq!(doc.graph(), &structure("heights"));
     let edge = |from: End, to: End| EdgeId { from, to };
-    let world = |port: &str| edge(end("world", mr_core::graph::INPUT_PORT), end("more", port));
+    let world = |port: &str| edge(end("world", mr_core::structure::INPUT_PORT), end("more", port));
     let hits = edge(end("prim", "hits"), end("more", "hits"));
-    let view = |node: &str| edge(end("view", mr_core::graph::INPUT_PORT), end(node, "view"));
+    let view = |node: &str| edge(end("view", mr_core::structure::INPUT_PORT), end(node, "view"));
     for e in [
         Edit::AddNode { id: "more".into(), component: "primary".into() },
         Edit::SetComponent { id: "more".into(), component: "face_shade".into() },
@@ -1801,7 +1801,7 @@ fn a_program_of_typed_nodes_edited_builds_what_the_canvas_showed() {
         Edit::Bind(view("more")),
         Edit::SetTiming { edge: hits, timing: Timing::Late },
         Edit::Unbind(view("shade")),
-        Edit::Unbind(edge(end("world", mr_core::graph::INPUT_PORT), end("shade", "materials"))),
+        Edit::Unbind(edge(end("world", mr_core::structure::INPUT_PORT), end("shade", "materials"))),
     ] {
         doc.edit(&e).unwrap_or_else(|why| panic!("{e:?}: {why}"));
     }
@@ -1809,7 +1809,7 @@ fn a_program_of_typed_nodes_edited_builds_what_the_canvas_showed() {
     for line in ["let more = s.add(mr_parts::parts::FaceShade).named(\"more\");", "more.hits(prim.hits.late());", "shade.hits(prim.hits).sky(world);"] {
         assert!(text.contains(line), "{line}\n{text}");
     }
-    let of = |g: &Graph| {
+    let of = |g: &BuiltStructure| {
         let mut nodes: Vec<_> = g.nodes.iter().map(|n| (n.id.clone(), n.component.clone())).collect();
         let mut edges: Vec<_> = g.edges.iter().map(|e| (e.to.to_string(), e.from.to_string(), e.late)).collect();
         nodes.sort();
@@ -1842,7 +1842,7 @@ fn a_rust_program_opens_as_the_structure_it_builds() {
     for (how, at) in [("open", "spine"), ("open-copy", "spine"), ("open", &file), ("open-copy", &file)] {
         run(&mut app, &ctx, &[&format!("{how} {at}")]);
         let doc = &app.editor.shown().unwrap().doc;
-        assert_eq!((doc.graph(), doc.path.as_ref(), doc.dirty()), (&graph("spine"), None, false), "{how} {at}");
+        assert_eq!((doc.graph(), doc.path.as_ref(), doc.dirty()), (&structure("spine"), None, false), "{how} {at}");
         assert_eq!((doc.from.as_deref(), doc.name().as_str()), (Some(std::path::Path::new(at)), "spine (copy)"));
         assert_eq!(doc.text(), common::program_text("spine"));
         assert!(doc.content().description().starts_with("The spine: "));
@@ -1860,7 +1860,7 @@ fn a_rust_program_opens_as_the_structure_it_builds() {
     let other = dir.join("other.rs");
     fs::write(&other, before + "// changed\n").unwrap();
     let opened = Document::open(&other).unwrap();
-    assert_eq!(opened.graph(), &graph("spine"), "a source not built in opens through its host");
+    assert_eq!(opened.graph(), &structure("spine"), "a source not built in opens through its host");
 }
 
 /// A shipped renderer opened is there again the next time, still a copy of it, read only: an
@@ -1870,16 +1870,16 @@ fn a_rust_program_opens_as_the_structure_it_builds() {
 fn a_shipped_renderer_opened_is_kept_and_edited_as_the_users_own_copy_alone() {
     let ctx = egui::Context::default();
     let dir = config("shipped-kept");
-    let node = graph("spine").nodes[0].id.clone();
+    let node = structure("spine").nodes[0].id.clone();
     let mut app = App::kept(&["spine".into(), "columns".into()], None, dir.clone(), Launch::TestThread);
     run(&mut app, &ctx, &["select spine (copy)", &format!("rename-node {node} renamed")]);
     assert_eq!(app.editor.refused.as_deref(), Some(mr_editor::doc::READ_ONLY));
-    assert_eq!(app.editor.shown().unwrap().doc.graph(), &graph("spine"));
+    assert_eq!(app.editor.shown().unwrap().doc.graph(), &structure("spine"));
     killed(app, &dir);
     let mut app = App::kept(&[], None, dir.clone(), Launch::TestThread);
     run(&mut app, &ctx, &[]);
     let found: Vec<_> = app.editor.graphs.iter().map(|o| (o.doc.from.clone(), o.doc.path.clone(), o.doc.graph().clone())).collect();
-    assert_eq!(found, [(Some("spine".into()), None, graph("spine")), (Some("columns".into()), None, graph("columns"))]);
+    assert_eq!(found, [(Some("spine".into()), None, structure("spine")), (Some("columns".into()), None, structure("columns"))]);
     assert!(app.editor.recent.contains(&PathBuf::from("spine")), "{:?}", app.editor.recent);
     let mine = dir.join("mine.graph");
     run(&mut app, &ctx, &["select spine (copy)", &format!("save-as {}", mine.display())]);
@@ -1983,7 +1983,7 @@ fn the_scores_recorded_are_read_from_another_directory() {
 #[test]
 fn a_component_the_library_refuses_says_why_in_the_chooser_and_on_its_box() {
     // A copy of the spine's walk whose metadata fits no form.
-    let g = graph("spine");
+    let g = structure("spine");
     let walk = mr_testing::walk(&g).clone();
     let mut lib = mr_parts::library();
     let make = lib.components().iter().find(|c| c.0 == walk.component).unwrap().1.clone();
@@ -2006,7 +2006,7 @@ fn a_component_the_library_refuses_says_why_in_the_chooser_and_on_its_box() {
 
 #[test]
 fn a_scene_is_made_again_only_when_what_it_is_made_of_changed() {
-    let g = graph("spine");
+    let g = structure("spine");
     let library = Described::new(&mr_parts::library());
     let around = Around::default();
     let mut layout = Layout::default();
@@ -2291,7 +2291,7 @@ fn the_open_picker_says_what_each_graph_file_is_made_of() {
     let bare = PathBuf::from(common::shared("bare-", &body));
     let bare_name = bare.file_name().unwrap().to_string_lossy().into_owned();
     let recent = [bare.clone()];
-    let g = graph("spine");
+    let g = structure("spine");
     let none = Default::default();
     let unread = Offer { library: &library, graph: &g, recent: &recent, around: &Around::default(), typed: "", heads: &none, open: &[] };
     let listed = choose::listed(&unread, &Choice::File { beside: false });
@@ -2332,7 +2332,7 @@ fn the_open_picker_says_what_each_graph_file_is_made_of() {
 }
 
 /// The groups of the open picker over the graphs shipped, every file read.
-fn open_picker(library: &Described, g: &Graph) -> (choose::Heads, Vec<choose::Group>) {
+fn open_picker(library: &Described, g: &BuiltStructure) -> (choose::Heads, Vec<choose::Group>) {
     let none = Default::default();
     let choice = Choice::File { beside: false };
     let unread = Offer { library, graph: g, recent: &[], around: &Around::default(), typed: "", heads: &none, open: &[] };
@@ -2344,7 +2344,7 @@ fn open_picker(library: &Described, g: &Graph) -> (choose::Heads, Vec<choose::Gr
 #[test]
 fn the_open_picker_draws_each_graph_small_a_box_per_node_inside_its_place() {
     let library = Described::new(&mr_parts::library());
-    let g = graph("spine");
+    let g = structure("spine");
     let (heads, groups) = open_picker(&library, &g);
     let files: Vec<&choose::Entry> = groups.iter().flat_map(|g| &g.entries).filter(|e| e.key != "New").collect();
     assert_eq!(files.len(), shipped().len());
@@ -2386,7 +2386,7 @@ fn the_open_picker_draws_each_graph_small_a_box_per_node_inside_its_place() {
 #[test]
 fn the_open_pickers_chips_are_the_facts_values_counted_and_filter() {
     let library = Described::new(&mr_parts::library());
-    let g = graph("spine");
+    let g = structure("spine");
     let (heads, groups) = open_picker(&library, &g);
     let read: Vec<&choose::Head> = heads.values().filter_map(|h| h.as_ref().ok()).collect();
     let chips = choose::chips(&groups, &groups);
@@ -2432,7 +2432,7 @@ fn the_open_pickers_chips_are_the_facts_values_counted_and_filter() {
 #[test]
 fn hovering_a_graph_file_shows_a_card_of_its_description_facts_and_a_larger_sketch() {
     let library = Described::new(&mr_parts::library());
-    let g = graph("spine");
+    let g = structure("spine");
     let (heads, groups) = open_picker(&library, &g);
     let mut described = 0;
     for e in groups.iter().flat_map(|g| &g.entries) {
@@ -2506,7 +2506,7 @@ fn the_open_picker_keeps_what_it_read_and_reads_again_only_a_changed_file() {
 #[test]
 fn the_open_pickers_chips_put_the_telling_facets_first_and_fold_a_long_one() {
     let library = Described::new(&mr_parts::library());
-    let g = graph("spine");
+    let g = structure("spine");
     let (_, groups) = open_picker(&library, &g);
     let chips = choose::chips(&groups, &groups);
     let n = groups.iter().flat_map(|g| &g.entries).filter(|e| !e.facts.is_empty()).count();
@@ -2616,7 +2616,7 @@ fn the_world_picker_lists_each_world_with_its_doc_and_card_and_picking_one_feeds
 #[test]
 fn the_graphs_shipped_classify_into_a_tree_of_kinds_no_branch_holding_all_and_search_narrows_it() {
     let library = Described::new(&mr_parts::library());
-    let g = graph("spine");
+    let g = structure("spine");
     let (_, groups) = open_picker(&library, &g);
     let files: Vec<&choose::Entry> = groups.iter().flat_map(|g| &g.entries).filter(|e| e.key != "New").collect();
     assert_eq!(files.len(), shipped().len());
@@ -2781,7 +2781,7 @@ fn the_open_pickers_list_is_ordered_by_name_change_or_nodes_up_or_down() {
 #[test]
 fn a_graph_holding_a_gate_is_filed_under_the_variant_gated() {
     let library = Described::new(&mr_parts::library());
-    let spine = Content { header: String::new(), graph: graph("spine") };
+    let spine = Content { header: String::new(), graph: structure("spine") };
     let variant = |c: &Content| choose::kinds(&library, &c.graph).pop().unwrap();
     assert!(!variant(&spine).contains("gated"), "{}", variant(&spine));
     let edge = EdgeId::of(spine.graph.edges.iter().find(|e| e.gates.is_empty() && e.observe.is_none()).unwrap());
@@ -2821,7 +2821,7 @@ fn every_tip_goes_through_one_place() {
 #[test]
 fn the_view_input_lists_its_knobs_with_their_hints() {
     let library = Described::new(&mr_parts::library());
-    let g = graph("columns");
+    let g = structure("columns");
     let view = g.inputs.iter().find(|i| i.name == "view").unwrap();
     let fields = library.fields(view);
     let level = fields.iter().find(|f| f.name == "level").expect("the knob `level`");
@@ -2844,7 +2844,7 @@ fn the_view_input_lists_its_knobs_with_their_hints() {
 #[test]
 fn the_world_input_lists_the_day_as_its_knobs_with_their_hints() {
     let library = Described::new(&mr_parts::library());
-    let g = graph("spine-sunlit-medium");
+    let g = structure("spine-sunlit-medium");
     let world = g.inputs.iter().find(|i| i.ty == "world").unwrap();
     let fields = library.fields(world);
     let port = (mr_parts::worlds()[0].1.port)("world");

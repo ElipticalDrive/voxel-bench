@@ -42,7 +42,7 @@ use std::{
 
 use cargo_metadata::{Message, diagnostic::DiagnosticLevel};
 use mr_core::{
-    Graph, Library, Options, Program, Worker,
+    BuiltStructure, Library, Options, Program, Worker,
     check::{self, Sampling},
     guard::{self, Verdict},
     known::StateReads,
@@ -387,8 +387,8 @@ fn lines(d: Vec<Diagnostic>) -> String {
 
 /// The structure the renderer source `source` builds, with the places of its calls, as the
 /// worker process of its host reports it; why there is none in words, each diagnostic a line.
-pub fn structure(source: &Path) -> Result<Graph, String> {
-    reported(source).map(|r| r.graph)
+pub fn structure(source: &Path) -> Result<BuiltStructure, String> {
+    reported(source).map(|r| r.structure)
 }
 
 /// [`structure`] with the components the source defines, as the worker reports them.
@@ -410,7 +410,7 @@ fn made<R: Build>(own: &Own) -> Result<Assembled, String> {
 /// line gives ([`options_given`]).
 pub fn serve<R: Build>(own: Own) -> Result<(), String> {
     let (options, settings) = (options_given()?, Settings::given()?);
-    let compile = move |a: &Assembled| Program::compile_with(&a.graph, &a.library, options);
+    let compile = move |a: &Assembled| Program::compile_with(&a.structure, &a.library, options);
     let made = move || {
         let mut made = made::<R>(&own)?;
         crate::set(&mut made, &settings)?;
@@ -433,7 +433,7 @@ fn far<R: Build>(own: Own) -> Result<(), String> {
     let key = mr_core::far::Key::from_env(FAR_KEY)?;
     let address = std::env::args().nth(2).filter(|a| !a.starts_with("--") && !a.contains('='));
     let address = address.map(|a| a.parse().map_err(|e| format!("`{a}` is no address: {e}"))).transpose()?;
-    let compile = move |a: &Assembled| Program::compile_with(&a.graph, &a.library, options);
+    let compile = move |a: &Assembled| Program::compile_with(&a.structure, &a.library, options);
     let made = move || {
         let mut made = made::<R>(&own)?;
         crate::set(&mut made, &settings)?;

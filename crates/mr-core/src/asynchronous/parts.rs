@@ -9,7 +9,7 @@ use crate::{
     Library, Port,
     compile::{Checked, Invalid, Merge, Options, Program, plan_nodes},
     gate::Gate,
-    graph::{EdgeSpec, End, Graph, NodeSpec},
+    structure::{EdgeSpec, End, BuiltStructure, NodeSpec},
     lockstep,
     model::{Out, Write},
     source::Places,
@@ -25,7 +25,7 @@ use super::{
 /// A producer's part of the graph, before it is started.
 pub(super) struct Part {
     /// Its graph: the sources of the producers it reads replaced by arriving nodes.
-    pub(super) graph: Graph,
+    pub(super) structure: BuiltStructure,
     /// Per edge of it, its index in the graph split.
     pub(super) edges: Vec<usize>,
     pub(super) arrivals: Vec<Arrival>,
@@ -105,7 +105,7 @@ pub(crate) type Together = (Option<String>, Vec<String>);
 pub(crate) struct Split {
     /// The graph of the caller's part: the sources of the producers it reads replaced by
     /// arriving nodes.
-    pub(crate) callers: Graph,
+    pub(crate) callers: BuiltStructure,
     /// Per edge of it, its index in the graph split.
     pub(crate) edges: Vec<usize>,
     pub(crate) arrivals: Vec<Arrival>,
@@ -123,13 +123,13 @@ pub(super) fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
     Invalid::new(at, reason)
 }
 
-/// Splits `graph` at its asynchronous edges (see the module's documentation); a graph with
+/// Splits `structure` at its asynchronous edges (see the module's documentation); a graph with
 /// none is the caller's part whole. The nodes of each set of `together`
 /// ([`crate::gate::Expanded::together`]) are one part's. And what is refused, the checks after it
 /// going on: an asynchronous edge refused crosses to no part, its input marked in every one
-/// ([`Graph::refused`](field@Graph::refused)).
+/// ([`BuiltStructure::refused`](field@BuiltStructure::refused)).
 pub(crate) fn split(
-    graph: &Graph,
+    structure: &BuiltStructure,
     lib: &Library,
     gates: &[Gate],
     inputs: &[crate::input::Input],
@@ -137,24 +137,24 @@ pub(crate) fn split(
     together: &[Together],
     merge: Merge,
 ) -> (Split, Vec<Invalid>) {
-    let whole = Whole::new(graph, lib, gates, inputs);
+    let whole = Whole::new(structure, lib, gates, inputs);
     let roots = joined_nodes(&whole, together);
     let apart = outputs_apart(&whole, &roots);
-    if !graph.edges.iter().any(|e| e.asynchronous) && apart.is_empty() {
+    if !structure.edges.iter().any(|e| e.asynchronous) && apart.is_empty() {
         let unsplit = Split {
-            callers: graph.clone(),
-            edges: (0..graph.edges.len()).collect(),
+            callers: structure.clone(),
+            edges: (0..structure.edges.len()).collect(),
             arrivals: vec![],
             gives: None,
-            lockstep: vec![None; graph.edges.len()],
+            lockstep: vec![None; structure.edges.len()],
             parts: vec![],
             queues: vec![],
         };
         return (unsplit, vec![]);
     }
     let mut errors = vec![];
-    let unobserved = observed_twice(graph, &mut errors);
-    let mut refused_inputs = graph.refused.clone();
+    let unobserved = observed_twice(structure, &mut errors);
+    let mut refused_inputs = structure.refused.clone();
     let mut edges = asynchronous_edges(&whole, &mut refused_inputs, &mut errors);
     let producers = producers(&whole, &roots, apart, &edges);
     let part_of: Vec<PartId> = roots.iter().map(|root| producers.iter().position(|p| p == root)).collect();
@@ -174,29 +174,29 @@ pub(crate) fn split(
     edges.retain(|e| !(whole.is_input(e.from) && held_by[e.from].contains(&part_of[e.to])));
     // The cores a part runs on: those of its first node that is the program's.
     let home = |k: usize| {
-        let mut own = (0..graph.nodes.len()).filter(|&n| part_of[n] == Some(k) && !whole.is_gate(n) && !whole.is_input(n));
-        lines.scheduler.group(own.next().and_then(|n| graph.nodes[n].unit.as_deref()))
+        let mut own = (0..structure.nodes.len()).filter(|&n| part_of[n] == Some(k) && !whole.is_gate(n) && !whole.is_input(n));
+        lines.scheduler.group(own.next().and_then(|n| structure.nodes[n].unit.as_deref()))
     };
     let judged = lockstep::Parts {
-        graph,
+        structure,
         of: &part_of,
         edges: &edges,
-        component: &|n| whole.component(&graph.nodes[n]),
+        component: &|n| whole.component(&structure.nodes[n]),
         is_gate: &|n| whole.is_gate(n),
         is_input: &|n| whole.is_input(n),
         home: &home,
         joined: &|node| together.iter().find_map(|(j, set)| j.clone().filter(|_| set.iter().any(|n| n == node))),
         merge,
     };
-    let mut lockstep = vec![None; graph.edges.len()];
+    let mut lockstep = vec![None; structure.edges.len()];
     for e in &edges {
         lockstep[e.edge] = Some(lockstep::apart(&judged, e).map_or(Ok(()), Err));
     }
     // Whether parts are in lockstep needs every asynchronous edge known: with one refused, the
     // parts are checked apart. Any other refusal is found again in the graph collapsed.
-    let known = !graph.edges.iter().any(|e| e.asynchronous && refused_inputs.contains(&e.to));
+    let known = !structure.edges.iter().any(|e| e.asynchronous && refused_inputs.contains(&e.to));
     if known && lockstep.contains(&Some(Ok(()))) {
-        return collapsed(graph, lib, gates, inputs, (lines, together), merge, &lockstep);
+        return collapsed(structure, lib, gates, inputs, (lines, together), merge, &lockstep);
     }
     // Open functions cross as the nodes they are made over: known once it is known which
     // asynchronous edges arrive from another program (the rest are late in theirs).
@@ -204,11 +204,11 @@ pub(crate) fn split(
     let arrives = |j: usize| arriving.contains(&j);
     edges.retain_mut(|a| {
         if a.how == Some(Out::Callable) {
-            let e = &graph.edges[a.edge];
+            let e = &structure.edges[a.edge];
             match closure_of(&whole, &arrives, &e.from) {
                 Ok(c) => a.closure = Some(c),
                 Err(reason) => {
-                    errors.push(invalid(graph.edge_said(e), reason));
+                    errors.push(invalid(structure.edge_said(e), reason));
                     refused_inputs.push(e.to.clone());
                     return false;
                 }
@@ -216,24 +216,24 @@ pub(crate) fn split(
         }
         true
     });
-    let sources = sources(graph, &part_of, producers.len(), edges);
+    let sources = sources(structure, &part_of, producers.len(), edges);
     // A part's graph before anything is in it.
-    let empty = || Graph {
-        topology: graph.topology.clone(),
-        without: graph.without.clone(),
-        held: graph.held.clone(),
-        gated: graph.gated.clone(),
+    let empty = || BuiltStructure {
+        topology: structure.topology.clone(),
+        without: structure.without.clone(),
+        held: structure.held.clone(),
+        gated: structure.gated.clone(),
         refused: refused_inputs.clone(),
-        ..Graph::default()
+        ..BuiltStructure::default()
     };
     let held: Vec<Arc<BTreeSet<String>>> = (0..producers.len())
         .map(|k| {
-            let held = (0..graph.nodes.len()).filter(|&n| held_by[n].contains(&Some(k)));
-            Arc::new(held.map(|n| graph.nodes[n].id.clone()).collect())
+            let held = (0..structure.nodes.len()).filter(|&n| held_by[n].contains(&Some(k)));
+            Arc::new(held.map(|n| structure.nodes[n].id.clone()).collect())
         })
         .collect();
     let parts = (0..producers.len()).map(|k| Part {
-        graph: empty(),
+        structure: empty(),
         edges: vec![],
         arrivals: vec![],
         sources: sources.producers[k].iter().map(|s| s.given(Some(k), &held)).collect(),
@@ -244,7 +244,7 @@ pub(crate) fn split(
         checked: None,
     });
     let mut split = Split {
-        callers: Graph { outputs: graph.outputs.clone(), ..empty() },
+        callers: BuiltStructure { outputs: structure.outputs.clone(), ..empty() },
         edges: vec![],
         arrivals: vec![],
         gives: None,
@@ -252,7 +252,7 @@ pub(crate) fn split(
         parts: parts.collect(),
         queues: vec![],
     };
-    for (spec, by) in graph.nodes.iter().zip(&held_by) {
+    for (spec, by) in structure.nodes.iter().zip(&held_by) {
         by.iter().for_each(|&part| split.part(part).0.nodes.push(spec.clone()));
     }
     for (k, own) in sources.producers.into_iter().enumerate() {
@@ -279,12 +279,12 @@ fn joined_nodes(whole: &Whole, together: &[Together]) -> Vec<usize> {
         }
         i
     }
-    let mut parent: Vec<usize> = (0..whole.graph.nodes.len()).collect();
+    let mut parent: Vec<usize> = (0..whole.structure.nodes.len()).collect();
     let mut join = |a: usize, b: usize| {
         let (a, b) = (root(&mut parent, a), root(&mut parent, b));
         parent[a] = b;
     };
-    for e in whole.graph.edges.iter().filter(|e| !e.asynchronous) {
+    for e in whole.structure.edges.iter().filter(|e| !e.asynchronous) {
         if let (Some(a), Some(b)) = (whole.at(&e.from), whole.at(&e.to))
             && whole.joins(a, b)
         {
@@ -306,7 +306,7 @@ fn joined_nodes(whole: &Whole, together: &[Together]) -> Vec<usize> {
 fn outputs_apart(whole: &Whole, roots: &[usize]) -> Vec<usize> {
     let runs: HashSet<usize> = (0..roots.len()).filter(|&n| !whole.is_input(n)).map(|n| roots[n]).collect();
     let mut apart: Vec<usize> = vec![];
-    for n in whole.graph.outputs.iter().filter_map(|(_, e)| whole.at(e)) {
+    for n in whole.structure.outputs.iter().filter_map(|(_, e)| whole.at(e)) {
         if runs.contains(&roots[n]) && !apart.contains(&roots[n]) {
             apart.push(roots[n]);
         }
@@ -317,14 +317,14 @@ fn outputs_apart(whole: &Whole, roots: &[usize]) -> Vec<usize> {
 /// The edges observed by a name another output has, each refused. Observations are outputs of the
 /// caller's part, whatever part reads their edges: one name each. One refused here is made by no
 /// part, which would say so again.
-fn observed_twice(graph: &Graph, errors: &mut Vec<Invalid>) -> HashSet<usize> {
+fn observed_twice(structure: &BuiltStructure, errors: &mut Vec<Invalid>) -> HashSet<usize> {
     let mut unobserved = HashSet::new();
-    for (k, e) in graph.edges.iter().enumerate() {
+    for (k, e) in structure.edges.iter().enumerate() {
         if let Some(name) = &e.observe
-            && (graph.outputs.iter().any(|(n, _)| n == name) || graph.edges[..k].iter().any(|d| d.observe.as_ref() == Some(name)))
+            && (structure.outputs.iter().any(|(n, _)| n == name) || structure.edges[..k].iter().any(|d| d.observe.as_ref() == Some(name)))
         {
             unobserved.insert(k);
-            errors.push(invalid(graph.edge_said(e), format!("observed as `{name}`, a name another output has")));
+            errors.push(invalid(structure.edge_said(e), format!("observed as `{name}`, a name another output has")));
         }
     }
     unobserved
@@ -333,9 +333,9 @@ fn observed_twice(graph: &Graph, errors: &mut Vec<Invalid>) -> HashSet<usize> {
 /// The asynchronous edges, but those refused: already, or here, their inputs then joining
 /// `refused_inputs`.
 fn asynchronous_edges(whole: &Whole, refused_inputs: &mut Vec<End>, errors: &mut Vec<Invalid>) -> Vec<AsyncEdge> {
-    let graph = whole.graph;
+    let structure = whole.structure;
     let mut edges = vec![];
-    for (i, e) in graph.edges.iter().enumerate().filter(|(_, e)| e.asynchronous && !graph.refused.contains(&e.to)) {
+    for (i, e) in structure.edges.iter().enumerate().filter(|(_, e)| e.asynchronous && !structure.refused.contains(&e.to)) {
         let (Some(from), Some(to)) = (whole.at(&e.from), whole.at(&e.to)) else {
             for end in [&e.from, &e.to] {
                 if whole.at(end).is_none() {
@@ -345,7 +345,7 @@ fn asynchronous_edges(whole: &Whole, refused_inputs: &mut Vec<End>, errors: &mut
             refused_inputs.push(e.to.clone());
             continue;
         };
-        let (Some(fc), Some(tc)) = (whole.component(&graph.nodes[from]), whole.component(&graph.nodes[to])) else {
+        let (Some(fc), Some(tc)) = (whole.component(&structure.nodes[from]), whole.component(&structure.nodes[to])) else {
             continue;
         };
         let (Some(out_i), Some(inp)) = (
@@ -377,7 +377,7 @@ fn asynchronous_edges(whole: &Whole, refused_inputs: &mut Vec<End>, errors: &mut
         let refused = if out.ty != inp.ty {
             Some(format!(
                 "mismatched types: {} carries {}, {} takes {}",
-                graph.end_said(&e.from), out.category_name(), e.to, inp.category_name()
+                structure.end_said(&e.from), out.category_name(), e.to, inp.category_name()
             ))
         } else if !inp.asynchronous {
             Some(format!(
@@ -385,11 +385,11 @@ fn asynchronous_edges(whole: &Whole, refused_inputs: &mut Vec<End>, errors: &mut
                 e.to
             ))
         } else {
-            crate::compile::carried_late(out, how == Some(Out::Callable)).map(|reason| format!("mismatched types: {} carries {reason}", graph.end_said(&e.from)))
+            crate::compile::carried_late(out, how == Some(Out::Callable)).map(|reason| format!("mismatched types: {} carries {reason}", structure.end_said(&e.from)))
         };
         match (refused, waiting(e)) {
             (Some(reason), _) | (None, Err(reason)) => {
-                errors.push(invalid(graph.edge_said(e), reason));
+                errors.push(invalid(structure.edge_said(e), reason));
                 refused_inputs.push(e.to.clone());
             }
             (None, Ok(waiting)) => edges.push(AsyncEdge { edge: i, from, to, port: out.clone(), how, waiting, closure: None }),
@@ -402,7 +402,7 @@ fn asynchronous_edges(whole: &Whole, refused_inputs: &mut Vec<End>, errors: &mut
 /// read each part not joined to the outputs whose asynchronous edges reach another part. The
 /// rest is the caller's part, the producer of what it finishes.
 fn producers(whole: &Whole, roots: &[usize], apart: Vec<usize>, edges: &[AsyncEdge]) -> Vec<usize> {
-    let asked_for: HashSet<usize> = whole.graph.outputs.iter().filter_map(|(_, e)| whole.at(e)).map(|n| roots[n]).collect();
+    let asked_for: HashSet<usize> = whole.structure.outputs.iter().filter_map(|(_, e)| whole.at(e)).map(|n| roots[n]).collect();
     let mut producers = apart;
     for e in edges {
         let from = roots[e.from];
@@ -417,11 +417,11 @@ fn producers(whole: &Whole, roots: &[usize], apart: Vec<usize>, edges: &[AsyncEd
 /// part reading it so, and its own only where it is not alone there (joined, a producer of
 /// input nodes) or an output reads it.
 fn holders(whole: &Whole, roots: &[usize], part_of: &[PartId]) -> Vec<Vec<PartId>> {
-    let graph = whole.graph;
+    let structure = whole.structure;
     let mut sizes: HashMap<usize, usize> = HashMap::new();
     roots.iter().for_each(|&r| *sizes.entry(r).or_default() += 1);
     let mut held_by: Vec<Vec<PartId>> = part_of.iter().map(|&k| vec![k]).collect();
-    for e in graph.edges.iter().filter(|e| !e.asynchronous) {
+    for e in structure.edges.iter().filter(|e| !e.asynchronous) {
         if let (Some(a), Some(b)) = (whole.at(&e.from), whole.at(&e.to))
             && !whole.joins(a, b)
         {
@@ -430,7 +430,7 @@ fn holders(whole: &Whole, roots: &[usize], part_of: &[PartId]) -> Vec<Vec<PartId
     }
     for (n, by) in held_by.iter_mut().enumerate().filter(|(n, by)| whole.is_input(*n) && by.len() > 1) {
         let alone = sizes[&roots[n]] == 1;
-        let output = graph.outputs.iter().any(|(_, e)| whole.at(e) == Some(n));
+        let output = structure.outputs.iter().any(|(_, e)| whole.at(e) == Some(n));
         if alone && !output && part_of[n].is_none() {
             by.remove(0);
         }
@@ -448,7 +448,7 @@ struct Sources {
 }
 
 /// The sources of `edges`, `producers` the number of producers.
-fn sources(graph: &Graph, part_of: &[PartId], producers: usize, edges: Vec<AsyncEdge>) -> Sources {
+fn sources(structure: &BuiltStructure, part_of: &[PartId], producers: usize, edges: Vec<AsyncEdge>) -> Sources {
     // A producer reaching back to itself through the producers reading it.
     let reads: Vec<(usize, usize)> = edges.iter().filter_map(|e| Some((part_of[e.from]?, part_of[e.to]?))).collect();
     let reaches = |from: usize, to: usize| {
@@ -466,7 +466,7 @@ fn sources(graph: &Graph, part_of: &[PartId], producers: usize, edges: Vec<Async
     for AsyncEdge { edge, from, to, port, how, waiting, closure } in edges {
         let (from, to) = (part_of[from], part_of[to]);
         let in_cycle = from.zip(to).is_some_and(|(a, b)| reaches(b, a));
-        let node = &graph.edges[edge].from.node;
+        let node = &structure.edges[edge].from.node;
         let of_part = match from {
             Some(k) => &mut all.producers[k],
             None => &mut all.callers,
@@ -495,9 +495,9 @@ fn sources(graph: &Graph, part_of: &[PartId], producers: usize, edges: Vec<Async
     all
 }
 
-/// `graph` split with the edges `lockstep` lets go made ordinary ones, their parts one.
+/// `structure` split with the edges `lockstep` lets go made ordinary ones, their parts one.
 fn collapsed(
-    graph: &Graph,
+    structure: &BuiltStructure,
     lib: &Library,
     gates: &[Gate],
     inputs: &[crate::input::Input],
@@ -506,7 +506,7 @@ fn collapsed(
     lockstep: &[Option<Result<(), String>>],
 ) -> (Split, Vec<Invalid>) {
     let gone: Vec<usize> = (0..lockstep.len()).filter(|&k| lockstep[k] == Some(Ok(()))).collect();
-    let mut one = graph.clone();
+    let mut one = structure.clone();
     for &k in &gone {
         one.edges[k].asynchronous = false;
         // The knobs of an asynchronous edge: an ordinary one has none.
@@ -515,7 +515,7 @@ fn collapsed(
     let (mut split, refused) = split(&one, lib, gates, inputs, lines, together, merge);
     for k in gone {
         split.lockstep[k] = Some(Ok(()));
-        let node = &graph.edges[k].from.node;
+        let node = &structure.edges[k].from.node;
         let part = split.parts.iter_mut().find(|p| p.nodes.contains(node)).expect("a producer's still");
         if !part.inside.contains(node) {
             part.inside.push(node.clone());
@@ -526,11 +526,11 @@ fn collapsed(
 
 impl Split {
     /// The graph of `part` and what arrives there.
-    fn part(&mut self, part: PartId) -> (&mut Graph, &mut Vec<Arrival>) {
+    fn part(&mut self, part: PartId) -> (&mut BuiltStructure, &mut Vec<Arrival>) {
         match part {
             Some(k) => {
                 let part = &mut self.parts[k];
-                (&mut part.graph, &mut part.arrivals)
+                (&mut part.structure, &mut part.arrivals)
             }
             None => (&mut self.callers, &mut self.arrivals),
         }
@@ -541,8 +541,8 @@ impl Split {
     fn arrive(&mut self, to: PartId, arrival: Arrival, most: Option<u64>, shown: String, by: ReadBy) {
         let queue = Queue::new(&arrival.ports, &arrival.opened, most, shown, by);
         self.queues.push((arrival.shared.clone(), (arrival.node.clone(), arrival.reader.clone()), queue));
-        let (graph, arrivals) = self.part(to);
-        graph.nodes.push(NodeSpec::system(arrival.node.clone(), Places::default()));
+        let (structure, arrivals) = self.part(to);
+        structure.nodes.push(NodeSpec::system(arrival.node.clone(), Places::default()));
         arrivals.push(arrival);
     }
 
@@ -556,7 +556,7 @@ impl Split {
                 let end = End { node: node.clone(), port: p.name.into() };
                 self.part(part).0.outputs.push((output_name(part, &node, p.name), end));
             }
-            let gated = whole.graph.gated.iter().find(|(gate, _)| *gate == node);
+            let gated = whole.structure.gated.iter().find(|(gate, _)| *gate == node);
             let shown = gated.map_or(&node, |(_, through)| &through.source.node);
             for SourceReader { part: reader, most, in_cycle } in readers {
                 let arrival = Arrival {
@@ -579,7 +579,7 @@ impl Split {
     /// part reading it, as an ordinary one from an input node; but for the observations of those
     /// `unobserved`.
     fn add_edges(&mut self, whole: &Whole, part_of: &[PartId], unobserved: &HashSet<usize>, arrives: &dyn Fn(usize) -> bool, errors: &mut Vec<Invalid>) {
-        for (i, e) in whole.graph.edges.iter().enumerate() {
+        for (i, e) in whole.structure.edges.iter().enumerate() {
             let e = EdgeSpec { observe: e.observe.clone().filter(|_| !unobserved.contains(&i)), ..e.clone() };
             let from_input = whole.at(&e.from).is_some_and(|a| whole.at(&e.to).is_some_and(|b| !whole.joins(a, b)));
             let end = if e.asynchronous || from_input { &e.to } else { &e.from };
@@ -591,9 +591,9 @@ impl Split {
             if let Some(name) = &e.observe
                 && let Err(reason) = self.observe(whole, arrives, k, &e.from, name)
             {
-                errors.push(invalid(whole.graph.edge_said(&e), reason));
+                errors.push(invalid(whole.structure.edge_said(&e), reason));
             }
-            self.parts[k].graph.edges.push(e);
+            self.parts[k].structure.edges.push(e);
             self.parts[k].edges.push(i);
         }
     }
@@ -605,7 +605,7 @@ impl Split {
     /// made again in the caller's part, whose handle the observation hands out. Or why they
     /// cannot cross; what else is wrong is refused by the producer's program.
     fn observe(&mut self, whole: &Whole, arrives: &dyn Fn(usize) -> bool, k: usize, from: &End, name: &str) -> Result<(), String> {
-        let Some(c) = whole.at(from).and_then(|n| whole.component(&whole.graph.nodes[n])) else { return Ok(()) };
+        let Some(c) = whole.at(from).and_then(|n| whole.component(&whole.structure.nodes[n])) else { return Ok(()) };
         let Some(o) = c.outputs.iter().position(|p| p.name == from.port) else { return Ok(()) };
         let port = c.outputs[o].clone();
         let (gift, out, opened) = if c.functions.iter().any(|f| f.writes.contains(&Write::Output { port: o, how: Out::Callable })) {
@@ -643,8 +643,8 @@ impl Split {
                 self.callers.outputs.push((name, end));
                 continue;
             };
-            let made = whole.component(&whole.graph.nodes[n]).and_then(|c| c.outputs.into_iter().find(|p| p.name == end.port));
-            self.parts[k].graph.outputs.push((name.clone(), end));
+            let made = whole.component(&whole.structure.nodes[n]).and_then(|c| c.outputs.into_iter().find(|p| p.name == end.port));
+            self.parts[k].structure.outputs.push((name.clone(), end));
             // Refused by the producer's program, which makes it.
             let Some(port) = made.filter(|p| p.stored.is_some()) else { continue };
             let node = format!("output {name}");
@@ -793,9 +793,9 @@ impl Split {
         for part in &mut self.parts {
             let reuse = producers.iter().find(|p| p.nodes == part.nodes).map_or(&[][..], |p| &p.engines[..]);
             let given = (&part.arrivals[..], gates, inputs);
-            let (planned, wrong) = plan_nodes(&part.graph, lib, given);
+            let (planned, wrong) = plan_nodes(&part.structure, lib, given);
             refused.extend(wrong);
-            match Program::checked(&part.graph, lib, options, given, reuse, &planned, (&part.shared.scheduler, requests, None)) {
+            match Program::checked(&part.structure, lib, options, given, reuse, &planned, (&part.shared.scheduler, requests, None)) {
                 Ok(checked) => part.checked = Some(checked),
                 Err(e) => refused.extend(e),
             }

@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use mr_core::{graph::End, requested::Grid, structure::Settings};
+use mr_core::{structure::{End, Settings}, requested::Grid};
 use mr_parts::{flown::Pose, sink::Sink};
 
 use crate::{
@@ -709,7 +709,7 @@ impl Editor {
 
     /// What a picker chooses among, `typed` in its filter.
     pub fn offer<'a>(&'a self, typed: &'a str) -> Offer<'a> {
-        static EMPTY: std::sync::LazyLock<(mr_core::Graph, Around)> = std::sync::LazyLock::new(Default::default);
+        static EMPTY: std::sync::LazyLock<(mr_core::BuiltStructure, Around)> = std::sync::LazyLock::new(Default::default);
         let (graph, around) = self.shown().map_or((&EMPTY.0, &EMPTY.1), |o| (o.doc.graph(), &o.around));
         Offer { library: &self.library, graph, recent: &self.recent, around, typed, heads: &self.heads, open: &self.graphs }
     }
@@ -788,7 +788,7 @@ impl Editor {
     }
 
     /// Puts the graph `more` beside what the shown one has (another of what is selected).
-    fn paste(&mut self, more: &mr_core::Graph) -> Result<(), String> {
+    fn paste(&mut self, more: &mr_core::BuiltStructure) -> Result<(), String> {
         let open = self.get(&Which::Shown)?;
         let (edit, items) = gesture::paste(open.doc.graph(), more);
         open.doc.edit(&edit)?;
@@ -799,7 +799,7 @@ impl Editor {
 
 
     /// What is selected, its edges among them with it.
-    fn selection(&mut self) -> Result<mr_core::Graph, String> {
+    fn selection(&mut self) -> Result<mr_core::BuiltStructure, String> {
         let open = self.get(&Which::Shown)?;
         let part = gesture::fragment(open.doc.graph(), &open.selected);
         match part.nodes.is_empty() && part.inputs.is_empty() {

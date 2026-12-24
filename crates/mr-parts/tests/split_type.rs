@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use mr_core::structure::{Structure, Unit};
-use mr_core::{Access, Across, Cells, Component, Domain, DynNode, FnDecl, Graph, Io, Joins, Library, Options, Out, Port, Program};
+use mr_core::{Access, Across, Cells, Component, Domain, DynNode, FnDecl, BuiltStructure, Io, Joins, Library, Options, Out, Port, Program};
 use mr_core::{Read, Split, Stored, Write, split::joined};
 
 /// The type split: numbers.
@@ -146,7 +146,7 @@ fn all(s: &Structure, n: usize) -> Unit<'_> {
 
 /// The numbers split over `members`, placed by each member, joined by `join` (a component's name,
 /// or the program's own `Joins` named so).
-fn program(members: usize, join: &str, own: Option<fn() -> Component>) -> (Graph, Library) {
+fn program(members: usize, join: &str, own: Option<fn() -> Component>) -> (BuiltStructure, Library) {
     let s = Structure::default();
     let cut = s.node("split").named("cut");
     cut.read("whole", s.node("counted").named("source").out("numbers"));
@@ -159,15 +159,15 @@ fn program(members: usize, join: &str, own: Option<fn() -> Component>) -> (Graph
     joined.named("joined").read("pieces", placed.out("placed"));
     s.output(joined.out("whole")).named("o");
     let made = s.assembled(library()).unwrap_or_else(|e| panic!("{e}"));
-    (made.graph, made.library)
+    (made.structure, made.library)
 }
 
-fn run((g, lib): &(Graph, Library)) -> Vec<u32> {
+fn run((g, lib): &(BuiltStructure, Library)) -> Vec<u32> {
     let mut p = Program::compile_with(g, lib, Options::default()).unwrap_or_else(|e| panic!("{e:?}\n{g}"));
     p.next_stored().unwrap_or_else(|f| panic!("{f}")).remove(0).1.to_vec()
 }
 
-fn said((g, lib): &(Graph, Library)) -> String {
+fn said((g, lib): &(BuiltStructure, Library)) -> String {
     Program::refused(g, lib, Options::default()).iter().map(|e| e.to_string()).collect::<Vec<_>>().join("\n")
 }
 
@@ -200,7 +200,7 @@ fn a_whole_given_for_a_piece_and_a_piece_for_a_whole_are_refused_by_name() {
         joined.read("pieces", placed.out("placed"));
         s.output(joined.out("whole")).named("o");
         let lib = library();
-        (s.graph_in(&lib).unwrap(), lib)
+        (s.built_in(&lib).unwrap(), lib)
     };
     let why = said(&whole);
     assert!(why.contains("it gives a whole `") && why.contains("put a `split` between"), "{why}");
@@ -215,7 +215,7 @@ fn a_whole_given_for_a_piece_and_a_piece_for_a_whole_are_refused_by_name() {
         summed.read("numbers", placed.out("placed"));
         s.output(summed.out("numbers")).named("o");
         let lib = library();
-        (s.graph_in(&lib).unwrap(), lib)
+        (s.built_in(&lib).unwrap(), lib)
     };
     let why = said(&piece);
     assert!(why.contains("it gives a piece (`") && why.contains("put a `join` between"), "{why}");
@@ -260,7 +260,7 @@ fn every_type_stating_a_split_gives_its_values_back_word_for_word() {
 /// The numbers split over the `members` first of units `u0`.., placed by a node on that work
 /// group, and placed again by one on the work group of the `other` first, given what the first
 /// wrote (the same group where `other` is none), joined.
-fn twice(members: usize, other: Option<usize>) -> (Graph, Library) {
+fn twice(members: usize, other: Option<usize>) -> (BuiltStructure, Library) {
     let s = Structure::default();
     let units: Vec<_> = (0..members.max(other.unwrap_or(0))).map(|k| s.unit(&["cpu"]).cores(1).named(&format!("u{k}"))).collect();
     let first = s.work_group(&units[..members]).named("all");
@@ -275,7 +275,7 @@ fn twice(members: usize, other: Option<usize>) -> (Graph, Library) {
     joined.read("pieces", again.out("placed"));
     s.output(joined.out("whole")).named("o");
     let lib = library();
-    (s.graph_in(&lib).unwrap_or_else(|e| panic!("{e}")), lib)
+    (s.built_in(&lib).unwrap_or_else(|e| panic!("{e}")), lib)
 }
 
 /// A node on a work group given the pieces another node of the same members wrote takes piece k
@@ -307,7 +307,7 @@ fn a_member_is_given_the_piece_its_own_member_wrote_of_a_type_stating_no_split()
     joined.read("pieces", again.out("placed"));
     s.output(joined.out("whole")).named("o");
     let lib = library();
-    let g = s.graph_in(&lib).unwrap_or_else(|e| panic!("{e}"));
+    let g = s.built_in(&lib).unwrap_or_else(|e| panic!("{e}"));
     let mut p = Program::compile_with(&g, &lib, Options::default()).unwrap_or_else(|e| panic!("{e:?}"));
     let out = p.next_stored().unwrap_or_else(|f| panic!("{f}"));
     let of = |name: &str| out.iter().find(|o| o.0 == name).map(|o| o.1.to_vec());
@@ -322,7 +322,7 @@ fn a_member_is_given_the_piece_its_own_member_wrote_of_a_type_stating_no_split()
 /// takes the pieces once every member read its own, so the member cannot be given what comes of
 /// it; refused, naming both reads. `apart`: the member reads the pieces a second node of the
 /// group made of them, which the join does not take: ordered, and run.
-fn beside(members: usize, apart: bool) -> (Graph, Library) {
+fn beside(members: usize, apart: bool) -> (BuiltStructure, Library) {
     let s = Structure::default();
     let group = all(&s, members);
     let cut = s.node("split").named("cut");
@@ -344,7 +344,7 @@ fn beside(members: usize, apart: bool) -> (Graph, Library) {
     joined.read("pieces", next.out("beside"));
     s.output(joined.out("whole")).named("o");
     let lib = library();
-    (s.graph_in(&lib).unwrap_or_else(|e| panic!("{e}")), lib)
+    (s.built_in(&lib).unwrap_or_else(|e| panic!("{e}")), lib)
 }
 
 #[test]

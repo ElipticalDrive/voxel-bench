@@ -1,6 +1,6 @@
 //! The record of speed and the judgement "slower than recorded beyond noise".
 //!
-//! One entry is one measure taken: what was measured (the graph by its program's identity, the
+//! One entry is one measure taken: what was measured (the program by its identity, the
 //! knobs given, the inputs' sizes, the devices, the placement, the circumstance and, for a
 //! build, which build it was and how it was made), under what (the machine, the commit, the
 //! build options), the measure's name, the method's name, and its samples (or their summary:
@@ -125,9 +125,9 @@ pub fn machine() -> String {
 /// with like.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct What {
-    /// The identity ([`identity`]) of the program building the graph.
-    pub graph: String,
-    /// The graph's name as given (shown; not compared: the identity is).
+    /// The identity ([`identity`]) of the program building what ran.
+    pub program: String,
+    /// The renderer's name as given (shown; not compared: the identity is).
     pub name: String,
     /// The knobs, fields and settings given, as said.
     pub knobs: String,
@@ -282,8 +282,8 @@ impl Entry {
     /// machine, the build options, the measure and the method (not the commit, not the name).
     pub(crate) fn alike(&self, other: &Entry) -> bool {
         let (a, b) = (&self.what, &other.what);
-        (&a.graph, &a.knobs, &a.sizes, &a.devices, &a.placement, &a.circumstance, &a.build)
-            == (&b.graph, &b.knobs, &b.sizes, &b.devices, &b.placement, &b.circumstance, &b.build)
+        (&a.program, &a.knobs, &a.sizes, &a.devices, &a.placement, &a.circumstance, &a.build)
+            == (&b.program, &b.knobs, &b.sizes, &b.devices, &b.placement, &b.circumstance, &b.build)
             && self.under.machine == other.under.machine
             && self.under.options == other.under.options
             && self.measure == other.measure
@@ -301,7 +301,7 @@ impl Entry {
         let mut fields: Vec<(&str, String)> = vec![
             ("measure", self.measure.clone()),
             ("method", self.method.clone()),
-            ("graph", w.graph.clone()),
+            ("graph", w.program.clone()),
             ("name", w.name.clone()),
             ("knobs", w.knobs.clone()),
             ("sizes", w.sizes.clone()),
@@ -347,7 +347,7 @@ impl Entry {
             match k {
                 "measure" => (e.measure, measure) = (v, true),
                 "method" => (e.method, method) = (v, true),
-                "graph" => w.graph = v,
+                "graph" => w.program = v,
                 "name" => w.name = v,
                 "knobs" => w.knobs = v,
                 "sizes" => w.sizes = v,

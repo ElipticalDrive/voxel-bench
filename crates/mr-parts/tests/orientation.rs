@@ -7,7 +7,7 @@
 //! hits give the axis of the face entered. Names no part: the graphs do.
 use mr_testing::{recorded, unopened};
 
-use mr_core::{Builds, Graph, Options, Program};
+use mr_core::{Builds, BuiltStructure, Options, Program};
 use mr_parts::Fed;
 use mr_core::structure::{Edge, Gate, Input, Unit, Node, Structure};
 use mr_testing::{built, placed, show};
@@ -81,7 +81,7 @@ fn view_at<'s>(s: &'s Structure, name: &str) -> Input<'s> {
 /// The graph `body` adds to the scene, as `how` says: on the GPU its unit `gpu` for the rays
 /// and the shading (the triangle query's open function compiled into the rays with its state);
 /// `lit`: the view requests lighting.
-fn scened(how: How, lit: bool, body: impl for<'s> FnOnce(&'s Structure, Scene<'s>)) -> Graph {
+fn scened(how: How, lit: bool, body: impl for<'s> FnOnce(&'s Structure, Scene<'s>)) -> BuiltStructure {
     built(|s| {
         let unit = matches!(how, How::GpuApart | How::GpuFused).then(|| s.unit(&["gpu"]));
         let view = view_at(s, "view");
@@ -124,7 +124,7 @@ fn chain<'s>(s: &'s Structure, scene: Scene<'s>, hits: impl FnOnce(Edge<'s>)) ->
 
 /// [`chain`] in the scene, as `how` says; `lit`: the shading's view requesting the feature
 /// lighting (the shading reads the orientation), else not.
-fn one_chain(how: How, lit: bool) -> Graph {
+fn one_chain(how: How, lit: bool) -> BuiltStructure {
     scened(how, lit, |s, scene| {
         chain(s, scene, |e| scene.mark(e));
     })
@@ -132,7 +132,7 @@ fn one_chain(how: How, lit: bool) -> Graph {
 
 /// `g` compiled (builds waited for), its world inputs fed, the sources built for it; `None`
 /// where a device does not open here.
-fn compiled(g: &Graph) -> Option<(Fed, Vec<String>)> {
+fn compiled(g: &BuiltStructure) -> Option<(Fed, Vec<String>)> {
     let sources = recorded::Sources::default();
     let p = mr_testing::made(g, &recorded::library(&sources), Options { builds: Builds::Wait, ..Options::default() })?;
     Some((mr_testing::fed(p), std::mem::take(&mut *sources.lock().unwrap())))
@@ -215,7 +215,7 @@ fn lit_it_is_held_and_built_only_where_read() {
 /// Two chains from one mesh: `tris` to `shade`, which reads the orientation (lit, the scene's
 /// view requesting lighting), and `lens` to `flat`, which does not (unlit: its rays and shading
 /// over a view of the same pose requesting nothing).
-fn branches(how: How) -> Graph {
+fn branches(how: How) -> BuiltStructure {
     scened(how, true, |s, scene| {
         let plain = view_at(s, "plain");
         let tris = s.node("triangle_query").named("tris");
@@ -342,7 +342,7 @@ fn a_sloped_triangle_gives_its_real_orientation_on_every_api() {
 #[test]
 fn voxel_hits_give_the_axis_of_the_face_entered() {
     for name in ["spine", "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu"] {
-        let mut g = mr_testing::graph(name);
+        let mut g = mr_testing::structure(name);
         show(&mut g, "hits", "prim.hits");
         let mut prog = match Program::compile(&g, &mr_parts::library()) {
             Ok(p) => mr_testing::fed(p),
@@ -363,7 +363,7 @@ fn voxel_hits_give_the_axis_of_the_face_entered() {
 
 /// The unit block at the origin drawn into one pixel, its ray from (2, 2, 0.5) along
 /// (-1, -1, 0), on the GPU or not.
-fn edge_on(gpu: bool) -> Graph {
+fn edge_on(gpu: bool) -> BuiltStructure {
     built(|s| {
         let unit = gpu.then(|| s.unit(&["gpu"]));
         let view = [("w", 1.0), ("h", 1.0), ("x", 2.0), ("y", 2.0), ("z", 0.5), ("tx", 0.0), ("ty", 0.0), ("tz", 0.5), ("fov", 60.0)]

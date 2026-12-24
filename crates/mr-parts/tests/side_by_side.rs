@@ -7,13 +7,13 @@
 //! thread died; a restart that cannot compile shows why and may be tried again, a knob it
 //! refuses is kept for the next, and a healthy renderer restarted starts over. Names no
 //! component: a crash is injected by wrapping a node's component found from the graph.
-use mr_testing::{compiled, graph, outputs_at, sized};
+use mr_testing::{compiled, structure, outputs_at, sized};
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::channel;
 
-use mr_core::{Component, DynNode, MakeComponent, Graph, InputElement, Io, Isolated, Knob, Library, Options, Program, Renderer};
+use mr_core::{Component, DynNode, MakeComponent, BuiltStructure, InputElement, Io, Isolated, Knob, Library, Options, Program, Renderer};
 use mr_parts::planted::Through;
 
 const SCREEN: [u32; 2] = [64, 48];
@@ -23,7 +23,7 @@ const FRAMES: usize = 3;
 const NAMES: [&str; 4] = ["spine", "faces.rs", "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu", "faces raster.place=gpu shade.place=gpu"];
 
 /// `g` compiled, or `None` where its devices cannot be opened here.
-fn compile(g: &Graph, lib: &Library, options: Options) -> Option<Result<Program, String>> {
+fn compile(g: &BuiltStructure, lib: &Library, options: Options) -> Option<Result<Program, String>> {
     compiled(g, lib, options).map(|made| made.map_err(|e| format!("{e:?}")))
 }
 
@@ -35,7 +35,7 @@ fn alone() -> Vec<(&'static str, Vec<Frame>)> {
     NAMES
         .iter()
         .filter_map(|&name| {
-            let mut p = compile(&graph(name), &mr_parts::library(), Options::default())?.unwrap();
+            let mut p = compile(&structure(name), &mr_parts::library(), Options::default())?.unwrap();
             let frames = (0..FRAMES).map(|_| outputs_at(&mut p, SCREEN).unwrap()).collect();
             Some((name, frames))
         })
@@ -45,7 +45,7 @@ fn alone() -> Vec<(&'static str, Vec<Frame>)> {
 /// A renderer running graph `name` as compiled with the default options.
 fn start(name: &'static str) -> Renderer {
     Renderer::start(name, move || {
-        compile(&graph(name), &mr_parts::library(), Options::default()).unwrap()
+        compile(&structure(name), &mr_parts::library(), Options::default()).unwrap()
     })
 }
 
@@ -91,7 +91,7 @@ fn one_failing_leaves_the_others_going_on() {
     let healthy: Vec<Renderer> = alone.iter().map(|(name, _)| start(name)).collect();
 
     // A crash in a node: the first node of the first graph.
-    let mut g = graph(NAMES[0]);
+    let mut g = structure(NAMES[0]);
     let mut lib = mr_parts::library();
     let make = lib.listed(&g.nodes[0].component).unwrap().1.clone();
     lib.components_mut().push(("crashing", crashing(make)));
@@ -182,7 +182,7 @@ fn failing(make: MakeComponent, steer: Arc<Steer>) -> MakeComponent {
 /// nodes with knobs) with its node `prim` failing when told to, compiled unfused as `steer.making`
 /// says.
 fn failing_spine(steer: &Arc<Steer>) -> Result<Program, String> {
-    let (mut g, mut lib) = (graph(MEDIUM), mr_parts::library());
+    let (mut g, mut lib) = (structure(MEDIUM), mr_parts::library());
     let at = g.nodes.iter().position(|n| n.id == "prim").unwrap();
     let make = lib.listed(&g.nodes[at].component).unwrap().1.clone();
     lib.components_mut().push(("failing", failing(make, steer.clone())));
@@ -215,7 +215,7 @@ fn failing_spine(steer: &Arc<Steer>) -> Result<Program, String> {
 fn frames(r: &Renderer) -> Vec<Frame> {
     (0..FRAMES)
         .map(|i| {
-            let shot = r.shoot_with(vec![], sized(&graph(MEDIUM), SCREEN), true).wait().unwrap_or_else(|f| panic!("frame {i}: {f}"));
+            let shot = r.shoot_with(vec![], sized(&structure(MEDIUM), SCREEN), true).wait().unwrap_or_else(|f| panic!("frame {i}: {f}"));
             shot.outputs.unwrap_or_else(|f| panic!("frame {i}: {f}"))
         })
         .collect()
@@ -232,7 +232,7 @@ impl Drop for Bomb {
 
 #[test]
 fn a_restart_compiles_anew_and_sets_the_knobs_again() {
-    if compile(&graph("spine"), &mr_parts::library(), Options::default()).is_none() {
+    if compile(&structure("spine"), &mr_parts::library(), Options::default()).is_none() {
         return;
     }
     let steer = Arc::new(Steer::default());
@@ -245,7 +245,7 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
             assert_eq!(got, expected[i], "{name}, frame {i}");
         }
     };
-    let (medium, shade, rays) = (graph(MEDIUM), "steps", "tmax");
+    let (medium, shade, rays) = (structure(MEDIUM), "steps", "tmax");
     let (rays_id, shade_id) = ("prim".to_string(), mr_testing::shown(&medium).id.clone());
     let knobs: Vec<Knob> = vec![(rays_id, rays.into(), 35.0), (shade_id.clone(), shade.into(), 2.0)];
     let (expected, plain) = {
@@ -275,7 +275,7 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
 
     // A crash in a node: failed with the same failure until restarted.
     steer.call_panics.store(true, Ordering::SeqCst);
-    let failure = r.shoot_with(vec![], sized(&graph(MEDIUM), SCREEN), true).wait().unwrap().outputs.expect_err("a crash gave a frame");
+    let failure = r.shoot_with(vec![], sized(&structure(MEDIUM), SCREEN), true).wait().unwrap().outputs.expect_err("a crash gave a frame");
     steer.call_panics.store(false, Ordering::SeqCst);
     println!("crash in a node: {failure}");
     others(0);
@@ -290,7 +290,7 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
 
     // A crash in the work handed to it.
     let failure = r.ask::<()>(|_| panic!("injected crash")).wait().expect_err("a crash gave an answer");
-    assert_eq!(r.shoot_with(vec![], sized(&graph(MEDIUM), SCREEN), true).wait(), Err(failure));
+    assert_eq!(r.shoot_with(vec![], sized(&structure(MEDIUM), SCREEN), true).wait(), Err(failure));
     assert_eq!(r.restart().wait().map(|r| r.refused), Ok(vec![]));
     assert_eq!(frames(&r), expected, "after a crash in the work");
 
@@ -301,9 +301,9 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
         Bomb
     }));
     go.send(()).unwrap();
-    let failure = r.shoot_with(vec![], sized(&graph(MEDIUM), SCREEN), true).wait().expect_err("a dead thread answered");
+    let failure = r.shoot_with(vec![], sized(&structure(MEDIUM), SCREEN), true).wait().expect_err("a dead thread answered");
     println!("thread died: {failure}");
-    assert_eq!(r.shoot_with(vec![], sized(&graph(MEDIUM), SCREEN), true).wait(), Err(failure));
+    assert_eq!(r.shoot_with(vec![], sized(&structure(MEDIUM), SCREEN), true).wait(), Err(failure));
     assert_eq!(r.restart().wait().map(|r| r.refused), Ok(vec![]));
     assert_eq!(frames(&r), expected, "after the thread died");
     others(1);
@@ -316,7 +316,7 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
             let failure = r.restart().wait().expect_err("restarted what cannot be made");
             println!("restart: {failure}");
             assert!(failure.reason.contains(says), "{failure}");
-            assert_eq!(r.shoot_with(vec![], sized(&graph(MEDIUM), SCREEN), true).wait(), Err(failure));
+            assert_eq!(r.shoot_with(vec![], sized(&structure(MEDIUM), SCREEN), true).wait(), Err(failure));
         }
         steer.making.store(SOUND, Ordering::SeqCst);
         assert_eq!(r.restart().wait().map(|r| r.refused), Ok(vec![]));
@@ -327,7 +327,7 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
     steer.knob_panics.store(false, Ordering::SeqCst);
     println!("restart: {failure}");
     assert!(failure.reason.contains("injected crash in a knob change"), "{failure}");
-    assert_eq!(r.shoot_with(vec![], sized(&graph(MEDIUM), SCREEN), true).wait().unwrap().outputs, Err(failure));
+    assert_eq!(r.shoot_with(vec![], sized(&structure(MEDIUM), SCREEN), true).wait().unwrap().outputs, Err(failure));
     assert_eq!(r.restart().wait().map(|r| r.refused), Ok(vec![]));
     assert_eq!(frames(&r), expected, "after a restart a knob crashed");
 
@@ -335,7 +335,7 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
     steer.making.store(RENAMED, Ordering::SeqCst);
     let refused = r.restart().wait().unwrap().refused;
     assert!(refused.len() == 1 && refused[0].contains(&format!("no node `{shade_id}`")), "{refused:?}");
-    r.shoot_with(vec![], sized(&graph(MEDIUM), SCREEN), true).wait().unwrap().outputs.unwrap();
+    r.shoot_with(vec![], sized(&structure(MEDIUM), SCREEN), true).wait().unwrap().outputs.unwrap();
     steer.making.store(SOUND, Ordering::SeqCst);
     assert_eq!(r.restart().wait().map(|r| r.refused), Ok(vec![]));
     assert_eq!(frames(&r), expected, "after a refused knob");
@@ -346,14 +346,14 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
 /// force after it, the crash of a frame or none between.
 #[test]
 fn a_restart_sets_the_inputs_again() {
-    let make = || compile(&graph("spine"), &mr_parts::library(), Options::default()).unwrap();
-    if compile(&graph("spine"), &mr_parts::library(), Options::default()).is_none() {
+    let make = || compile(&structure("spine"), &mr_parts::library(), Options::default()).unwrap();
+    if compile(&structure("spine"), &mr_parts::library(), Options::default()).is_none() {
         return;
     }
     let mut r = Renderer::start("inputs", make);
-    let view = mr_testing::input_of(&graph("spine"), "camera data").to_string();
+    let view = mr_testing::input_of(&structure("spine"), "camera data").to_string();
     let plain = r.shoot(vec![], true).wait().unwrap().outputs.unwrap();
-    let shot = r.shoot_with(vec![], sized(&graph("spine"), SCREEN), false).wait().unwrap();
+    let shot = r.shoot_with(vec![], sized(&structure("spine"), SCREEN), false).wait().unwrap();
     assert_eq!(shot.refused, Vec::<String>::new());
     r.ask({ let view = view.clone(); move |p| p.set_input_field(&view, "x", 3.0) }).wait().unwrap().unwrap();
     let refused = r.shoot_with(vec![], vec![(view.clone(), InputElement::of("camera data", &[]), vec![1])], false).wait().unwrap().refused;
@@ -372,23 +372,23 @@ fn a_restart_sets_the_inputs_again() {
 #[test]
 fn a_renderer_reports_its_pipeline_and_why_it_has_none() {
     let name = "spine";
-    let Some(Ok(_)) = compile(&graph(name), &mr_parts::library(), Options::default()) else { return };
+    let Some(Ok(_)) = compile(&structure(name), &mr_parts::library(), Options::default()) else { return };
     let r = Renderer::start(name, move || {
         let waiting = Options {
             builds: mr_core::Builds::Wait,
             ..Options::default()
         };
-        Program::compile_with(&graph(name), &mr_parts::library(), waiting)
+        Program::compile_with(&structure(name), &mr_parts::library(), waiting)
     });
-    r.shoot_with(vec![], sized(&graph("spine"), SCREEN), true).wait().unwrap();
+    r.shoot_with(vec![], sized(&structure("spine"), SCREEN), true).wait().unwrap();
     let status = r.status().wait().unwrap();
     assert!(status.made && status.failure.is_none() && status.invalid.is_empty());
-    assert_eq!(status.edges.len(), graph(name).edges.len(), "every edge, shown");
+    assert_eq!(status.edges.len(), structure(name).edges.len(), "every edge, shown");
     assert!(!status.ran.is_empty() && !status.outputs.is_empty());
     println!("{name}: {:?}", status.edges.iter().map(|e| (&e.edge, &e.how)).collect::<Vec<_>>());
 
     // A graph that cannot be compiled: the reasons, each with its place, and the failure text.
-    let mut g = graph(name);
+    let mut g = structure(name);
     g.nodes[0].component = "no_such_component".into();
     let reasons = Program::compile(&g, &mr_parts::library()).err().expect("invalid");
     let bad = Renderer::start("invalid", move || Program::compile(&g, &mr_parts::library()));
@@ -407,7 +407,7 @@ fn a_renderer_reports_its_pipeline_and_why_it_has_none() {
 
 #[test]
 fn a_renderer_failed_by_its_work_reports_the_failure() {
-    let r = Renderer::start("crashed", || compile(&graph("spine"), &mr_parts::library(), Options::default()).unwrap());
+    let r = Renderer::start("crashed", || compile(&structure("spine"), &mr_parts::library(), Options::default()).unwrap());
     let failure = r.ask(|_| -> () { panic!("injected crash") }).wait().unwrap_err();
     let status = r.status().wait().unwrap();
     assert!(!status.made);

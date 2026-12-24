@@ -3,10 +3,10 @@
 //! camera, a move of it and edits of the world, on the CPU and on the GPU, the picture following
 //! each change and settling after it; and the pole its corner rays miss where the tiles' grid
 //! stands still, found where it moves (what no corner ray met is lossy by design).
-use mr_testing::{Framed, graph, knobbed, outputs_at, unopened};
+use mr_testing::{Framed, structure, knobbed, outputs_at, unopened};
 
 use mr_parts::{Fed, image::Image};
-use mr_core::Graph;
+use mr_core::BuiltStructure;
 
 const SCREEN: [u32; 2] = [160, 100];
 
@@ -18,7 +18,7 @@ struct Frame {
     faces: usize,
 }
 
-fn program(g: &Graph) -> Option<Fed> {
+fn program(g: &BuiltStructure) -> Option<Fed> {
     match mr_testing::compile_feeding(g, &mr_parts::library(), Default::default()).map(mr_testing::fed) {
         Ok(p) => Some(p),
         Err(e) if unopened(&e) => {
@@ -46,7 +46,7 @@ fn run(p: &mut Fed) -> Frame {
 /// `g` with what its nodes `disc`, `holes` and `kept` give observed as outputs `children`,
 /// `seeds` and `kept` (each node's output wired to the node named after the arrow in the graph:
 /// the discoverer's back to itself, the blocks' to the discoverer, the kept set's to the raster).
-fn observed(mut g: Graph) -> Graph {
+fn observed(mut g: BuiltStructure) -> BuiltStructure {
     for (name, node, to) in [("children", "disc", "disc"), ("seeds", "holes", "disc"), ("kept", "kept", "raster")] {
         let from = g.edges.iter().find(|e| e.from.node == node && e.to.node == to).map(|e| e.from.clone());
         g.outputs.push((name.into(), from.expect("the node and its edge")));
@@ -59,7 +59,7 @@ fn observed(mut g: Graph) -> Graph {
 /// is given again as changes), the edits stopped at frame 22 (a restart again) and still to frame
 /// 29. Empty where its device cannot be opened.
 fn phases(name: &str) -> Vec<Frame> {
-    let Some(mut p) = program(&observed(graph(name))) else { return vec![] };
+    let Some(mut p) = program(&observed(structure(name))) else { return vec![] };
     println!("{name}:");
     (0..30)
         .map(|k| {
@@ -111,8 +111,8 @@ fn rays_fall_to_a_small_share_and_the_picture_follows() {
 /// 0..12, z 0..1) and a strip far below it (x -40..41, y -20, z 0) widening the volume's bounds
 /// around the pole, seen from 60 cells away (eye x 2: the unshifted grid's corners pass beside
 /// the pole), `knobs` set.
-fn planted(name: &str, knobs: &[(&str, &str, f64)]) -> Graph {
-    let mut g = mr_testing::graph(name);
+fn planted(name: &str, knobs: &[(&str, &str, f64)]) -> BuiltStructure {
+    let mut g = mr_testing::structure(name);
     g.nodes.insert(0, mr_testing::node_of("cells", "stated_cells"));
     for e in g.edges.iter_mut().filter(|e| e.from.node == "world" && e.to.port == "changes") {
         e.from = mr_testing::end("cells.changes");

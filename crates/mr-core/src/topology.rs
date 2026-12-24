@@ -108,7 +108,7 @@ impl Topology {
     }
 
     /// The machine node `node` runs on: its unit's, else the default unit's.
-    pub fn machine_of(&self, node: &crate::graph::NodeSpec) -> &Machine {
+    pub fn machine_of(&self, node: &crate::structure::NodeSpec) -> &Machine {
         static THIS: Machine = Machine::This;
         let unit = node.unit.as_deref().or(self.default.as_deref());
         unit.and_then(|u| self.unit(u)).map_or(&THIS, |u| self.machine(u))

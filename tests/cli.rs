@@ -104,7 +104,7 @@ fn the_ways_of_the_checker_are_a_setting_of_scores() {
 #[test]
 fn a_knob_takes_the_name_of_a_mode() {
     let lib = mr_parts::library();
-    let moded = |n: &mr_core::graph::NodeSpec| {
+    let moded = |n: &mr_core::structure::NodeSpec| {
         let knob = lib.component(&n.component)?.knobs.into_iter().find(|k| !k.modes.is_empty())?;
         Some((format!("{}.{}", n.id, knob.name), knob.modes))
     };
@@ -129,7 +129,7 @@ fn show_prints_the_program_and_each_edge_with_what_came_of_it() {
     let (ok, said, err) = multirenderer(&["show", "spine"]);
     assert!(ok, "{err}");
     assert!(said.starts_with(program.text), "{said}");
-    let edges = program.graph().unwrap().edges;
+    let edges = program.built().unwrap().edges;
     let line = |said: &str, edge: &str| said.lines().find(|l| l.starts_with(&format!("// edge {edge}: "))).unwrap_or_else(|| panic!("{edge} in\n{said}")).to_string();
     edges.iter().for_each(|e| { line(&said, &format!("{} -> {}", e.from, e.to)); });
     // Each line its own edge's notes: what it holds of the view's features among them.
@@ -160,7 +160,7 @@ fn a_renderer_is_given_by_its_name_alone() {
 /// Without `--world`, a graph whose inputs several worlds could feed is refused, naming the
 /// input and the worlds; a world that is none is refused naming those there are.
 #[test]
-fn a_graph_several_worlds_could_feed_needs_one_chosen() {
+fn a_structure_several_worlds_could_feed_needs_one_chosen() {
     if mr_parts::worlds().len() < 2 {
         return;
     }

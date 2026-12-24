@@ -3,8 +3,8 @@ use std::{collections::BTreeSet, fmt::Write};
 
 use super::{RENDERER, named_well};
 use crate::{
-    Graph, UnitSpec,
-    graph::{End, INPUT_PORT},
+    BuiltStructure, UnitSpec,
+    structure::{End, INPUT_PORT},
 };
 
 /// Words no variable is named by, and the structure's own name in the program.
@@ -57,13 +57,13 @@ fn list(devices: &[String]) -> String {
     format!("&{devices:?}")
 }
 
-/// The Rust program building `graph`, headed by `description` (what it is): a module whose struct [`RENDERER`] builds it in the
+/// The Rust program building `structure`, headed by `description` (what it is): a module whose struct [`RENDERER`] builds it in the
 /// [`Structure`](super::Structure) given ([`Build`](super::Build)). Refused where no program could build it: a graph
 /// holding what only the system sets, a name that is none, an edge marked twice, or edges, nodes
 /// and outputs naming what is not there.
-pub fn written(graph: &Graph, description: &str) -> Result<String, String> {
+pub fn written(structure: &BuiltStructure, description: &str) -> Result<String, String> {
     // Every field named: one added is either written below or the system's.
-    let Graph { topology, inputs, nodes, groups, edges, outputs, without, held, asked, stated, gated, refused, checked, unoffered, places: _ } = graph;
+    let BuiltStructure { topology, inputs, nodes, groups, edges, outputs, without, held, asked, stated, gated, refused, checked, unoffered, places: _ } = structure;
     let set = [!without.is_empty(), !held.is_empty(), !asked.is_empty(), !stated.is_empty(), !gated.is_empty(), !refused.is_empty(), *checked, !unoffered.is_empty()];
     if set.contains(&true) || inputs.iter().any(|i| !i.knobs.is_empty()) {
         return Err("it holds what only the system sets".into());

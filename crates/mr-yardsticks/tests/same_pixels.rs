@@ -1,6 +1,6 @@
 //! The yardsticks make the spine graph's pixels: the CPU loop those of the spine run on the CPU,
 //! the shader those of the spine run all on the GPU, for two world sizes and two screens.
-use mr_testing::graph;
+use mr_testing::structure;
 
 use mr_core::Program;
 use mr_parts::image::{Image, Rgb};
@@ -10,8 +10,8 @@ const TMAX: f32 = 1000.0;
 
 /// The graph's pixels on its second frame of `screen` (its camera data's size), with the test
 /// world of floor edge `size` fed to its world input.
-fn graph_image(name: &str, size: i32, screen: Screen) -> Vec<[u8; 3]> {
-    let g = graph(name);
+fn structure_image(name: &str, size: i32, screen: Screen) -> Vec<[u8; 3]> {
+    let g = structure(name);
     let mut p = mr_testing::fed(Program::compile(&g, &mr_parts::library()).unwrap_or_else(|e| panic!("{e:?}")));
     p.feeder.set("world", "size", size as f64).unwrap();
     mr_parts::set_size(&mut p, [screen.w, screen.h]).unwrap();
@@ -49,7 +49,7 @@ fn cpu_loop_makes_the_spines_pixels() {
             TMAX,
             &mut colours,
         );
-        let share = matching(&image(&colours), &graph_image("spine", size, screen));
+        let share = matching(&image(&colours), &structure_image("spine", size, screen));
         assert_eq!(share, 1.0, "size {size}: {:.3} % equal", 100.0 * share);
     }
 }
@@ -63,7 +63,7 @@ fn shader_makes_the_spines_pixels() {
         };
         let mut colours = vec![];
         spine.frame(&mut colours);
-        let share = matching(&image(&colours), &graph_image("spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu", size, screen));
+        let share = matching(&image(&colours), &structure_image("spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu", size, screen));
         assert_eq!(share, 1.0, "size {size}: {:.3} % equal", 100.0 * share);
     }
 }

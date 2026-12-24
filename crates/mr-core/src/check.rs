@@ -40,7 +40,7 @@ use crate::feed::Generated;
 
 use crate::{
     ApiType, Cells, Component, Difference, Domain, Element, Library, Measure, Mode, Need, Out, Region, Options, Program, Stored, Takes, Write, Meaning, Rank, UnitSpec, Value,
-    graph::{EdgeSpec, End, Graph, NodeSpec},
+    structure::{EdgeSpec, End, BuiltStructure, NodeSpec},
 };
 
 /// What a check samples: each seed is set on every node declaring a knob `seed`, and the
@@ -1269,7 +1269,7 @@ fn round_trips(lib: &Library, port: &crate::Port, split: &crate::Splitting, plac
     };
     let mut checked = 0;
     for (k, ((mut fed, id, given), _)) in ways.into_iter().enumerate() {
-        fed.output(lib, "value".into(), crate::graph::End { node: id, port: given.into() });
+        fed.output(lib, "value".into(), crate::structure::End { node: id, port: given.into() });
         let mut p = Program::compile_fed(&fed, lib, Options::default()).map_err(|e| format!("way {k}: {e:?}"))?;
         let outputs = p.next_stored().map_err(|f| format!("way {k}: a run failed: {f}"))?;
         let (_, words, form) = &outputs[0];
@@ -1383,7 +1383,7 @@ fn ways_of(lib: &Library, port: &crate::Port, inside: &[Region], made: &[Region]
         // At `place` only where it has code there: else no way, refused whatever the device.
         let at_place = lib.has_code(c, place.api).then_some((unit, Some(place.api)));
         for (j, (k, api)) in [(None, None)].into_iter().chain(at_place).enumerate() {
-            let mut first = Generated::new(check_graph());
+            let mut first = Generated::new(check_structure());
             let mut n = node("p", p.name, c, k, api, seed);
             n.knobs.extend(stay.iter().cloned());
             first.node(n, true);
@@ -1453,7 +1453,7 @@ fn runs_at(lib: &Library, way: &Way, place: &Place) -> bool {
         if c.outputs.iter().any(|o| o.name == port && o.stored_form().is_some()) {
             return true;
         }
-        let open = |e: &&crate::graph::EdgeSpec| e.to.node == id && c.inputs.iter().any(|i| i.name == e.to.port && i.stored_form().is_none());
+        let open = |e: &&crate::structure::EdgeSpec| e.to.node == id && c.inputs.iter().any(|i| i.name == e.to.port && i.stored_form().is_none());
         lib.has_code(c, place.api) && joined.edges.iter().filter(open).all(|e| at(lib, way, place, &e.from.node, &e.from.port))
     }
     at(lib, way, place, &way.1, way.2)
@@ -1532,9 +1532,9 @@ fn unasked(ours: &crate::Port, inputs: &[crate::Port], theirs: &crate::Port) -> 
 }
 
 /// The graph every check builds on: one whose values made inside it say their knobs needing
-/// recompilation at their values in the checks ([`Graph::checked`]).
-fn check_graph() -> Graph {
-    Graph { checked: true, ..Graph::default() }
+/// recompilation at their values in the checks ([`BuiltStructure::checked`]).
+fn check_structure() -> BuiltStructure {
+    BuiltStructure { checked: true, ..BuiltStructure::default() }
 }
 
 /// The graphs comparing `name` (node `c`) with `reference` (nodes `r`, `r1`, ..., one per
@@ -1543,15 +1543,15 @@ fn check_graph() -> Graph {
 /// without, only the probes of its open outputs are (so its open functions run there, compiled
 /// into the probes' code) and the node goes where the compiler puts it.
 #[allow(clippy::too_many_arguments)]
-fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, seed: u32, cap: usize, whole: bool, modes: &[(&'static str, Mode)], setup: &Setup) -> Result<Candidates, String> {
+fn structures(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, seed: u32, cap: usize, whole: bool, modes: &[(&'static str, Mode)], setup: &Setup) -> Result<Candidates, String> {
     if probes_contract(c, r) {
-        let sets = contract_graphs(lib, name, c, reference, r, place, seed, whole, modes).into_iter().map(|g| (g, vec![])).collect();
+        let sets = contract_structures(lib, name, c, reference, r, place, seed, whole, modes).into_iter().map(|g| (g, vec![])).collect();
         return Ok(Candidates { sets, shown: vec![], alike: vec![] });
     }
     let unit = place.unit.as_ref().map(|(k, _)| k.as_str());
-    let mut base = Generated::new(check_graph());
+    let mut base = Generated::new(check_structure());
     if let Some((k, d)) = &place.unit {
-        base.graph.topology.units.push(UnitSpec::on(k, &[d]));
+        base.structure.topology.units.push(UnitSpec::on(k, &[d]));
     }
     let mut n = if whole { node("c", name, c, unit, Some(place.api), seed) } else { node("c", name, c, None, None, seed) };
     n.knobs.extend(knob_modes(c, modes));
@@ -1611,7 +1611,7 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
                 names.push((truth_output(port.name), parts(truth)));
             }
             if !unasked.is_empty() {
-                base.graph.asked.extend(names.iter().cloned().map(|(n, q)| (n, q.into_iter().map(str::to_string).collect())));
+                base.structure.asked.extend(names.iter().cloned().map(|(n, q)| (n, q.into_iter().map(str::to_string).collect())));
             }
             shown.push((o, names));
             alike.extend(alike_inputs(port, &c.inputs).map(|i| (port.name, i)));
@@ -1647,7 +1647,7 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
             }
         }
         if !unasked.is_empty() {
-            base.graph.asked.extend(names.iter().cloned().map(|(n, q)| (n, q.into_iter().map(str::to_string).collect())));
+            base.structure.asked.extend(names.iter().cloned().map(|(n, q)| (n, q.into_iter().map(str::to_string).collect())));
         }
         shown.push((o, names));
     }
@@ -1798,22 +1798,22 @@ impl Candidates {
 
     /// The `k`-th graph, its outputs showing each output of the checked node listed in `leave`
     /// asking every part but those listed with it (none listed: every part).
-    fn graph_leaving(&self, lib: &Library, k: usize, leave: &[(usize, Vec<&'static str>)]) -> Generated {
-        let mut g = self.graph(lib, k);
+    fn structure_leaving(&self, lib: &Library, k: usize, leave: &[(usize, Vec<&'static str>)]) -> Generated {
+        let mut g = self.structure(lib, k);
         for (o, out) in leave {
             for (name, parts) in self.shown.iter().filter(|(p, _)| p == o).flat_map(|(_, n)| n) {
-                g.graph.asked.retain(|(n, _)| n != name);
-                g.graph.asked.push((name.clone(), parts.iter().filter(|p| !out.contains(p)).map(|p| p.to_string()).collect()));
+                g.structure.asked.retain(|(n, _)| n != name);
+                g.structure.asked.push((name.clone(), parts.iter().filter(|p| !out.contains(p)).map(|p| p.to_string()).collect()));
             }
         }
         g
     }
 
-    /// [`Candidates::graph_leaving`] as compiled and run for checked node `c` (with `modes`):
+    /// [`Candidates::structure_leaving`] as compiled and run for checked node `c` (with `modes`):
     /// its graph's inputs requested what `c` reads of them ([`left_out`]).
     fn fed_leaving(&self, lib: &Library, c: &Component, modes: &[(&'static str, Mode)], k: usize, leave: &[(usize, Vec<&'static str>)]) -> Generated {
-        let mut fed = self.graph_leaving(lib, k, leave);
-        fed.graph = left_out(lib, c, modes, fed.graph);
+        let mut fed = self.structure_leaving(lib, k, leave);
+        fed.structure = left_out(lib, c, modes, fed.structure);
         fed
     }
 
@@ -1821,12 +1821,12 @@ impl Candidates {
     /// of its provider's optional functions.
     fn fed_hiding(&self, lib: &Library, c: &Component, modes: &[(&'static str, Mode)], k: usize, hides: Option<&str>) -> Generated {
         let mut fed = self.fed_leaving(lib, c, modes, k, &[]);
-        fed.graph.unoffered.extend(hides.map(|i| End { node: "c".into(), port: i.into() }));
+        fed.structure.unoffered.extend(hides.map(|i| End { node: "c".into(), port: i.into() }));
         fed
     }
 
     /// The `k`-th graph.
-    fn graph(&self, lib: &Library, k: usize) -> Generated {
+    fn structure(&self, lib: &Library, k: usize) -> Generated {
         let (s, picks) = self.locate(k);
         let (base, feeds) = &self.sets[s];
         let mut g = base.clone();
@@ -1838,7 +1838,7 @@ impl Candidates {
                 // Asking no part of its own: the feed holds what the nodes read, as without it
                 // (of a feed standing as one member, that member).
                 g.output(lib, fed_output(feed.c), End { node: from.clone(), port: port.to_string() });
-                g.graph.asked.push((fed_output(feed.c), feed.member.iter().cloned().collect()));
+                g.structure.asked.push((fed_output(feed.c), feed.member.iter().cloned().collect()));
             }
             for (id, r) in &feed.refs {
                 g.edge(lib, edge((&from, port), (id, r)));
@@ -1854,15 +1854,15 @@ impl Candidates {
 /// compiler puts it; without, only `r` is placed there (so open functions run there). A source
 /// declaring a knob `seed` (a generator) is set to `seed`, as where it feeds another's check.
 #[allow(clippy::too_many_arguments)]
-fn contract_graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, seed: u32, whole: bool, modes: &[(&'static str, Mode)]) -> Vec<Generated> {
+fn contract_structures(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, seed: u32, whole: bool, modes: &[(&'static str, Mode)]) -> Vec<Generated> {
     let unit = place.unit.as_ref().map(|(k, _)| k.as_str());
     let at = (unit, Some(place.api));
     let ways = if whole { vec![(at, at), (at, (None, None))] } else { vec![((None, None), at)] };
     ways.into_iter()
         .map(|((ck, ca), (rk, ra))| {
-            let mut g = Generated::new(check_graph());
+            let mut g = Generated::new(check_structure());
             if let Some((k, d)) = &place.unit {
-                g.graph.topology.units.push(UnitSpec::on(k, &[d]));
+                g.structure.topology.units.push(UnitSpec::on(k, &[d]));
             }
             let mut n = node("c", name, c, ck, ca, seed);
             n.knobs.extend(knob_modes(c, modes));
@@ -2162,7 +2162,7 @@ fn ends(c: &Component, r: &Component) -> Vec<Vec<(&'static str, Mode)>> {
 /// `g` with every feature `c` takes from an input stating it
 /// ([`crate::Parts::stated`](field@crate::Parts::stated)) requested at each input node of that
 /// input's type, but those among `modes` that are no knob of `c` (left out: not requested).
-fn left_out(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], mut g: Graph) -> Graph {
+fn left_out(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], mut g: BuiltStructure) -> BuiltStructure {
     let off: Vec<&str> = modes.iter().filter(|(k, _)| !c.knobs.iter().any(|d| d.name == *k)).map(|(k, _)| *k).collect();
     for spec in &mut g.inputs {
         let Ok(port) = crate::input::stored_type(lib, &spec.ty) else { continue };
@@ -2337,9 +2337,9 @@ struct Run {
     /// ([`Ideal::withheld`]); for the first seed, its program.
     withheld: Vec<(Leave, Option<Program>)>,
     /// The input of the checked node given none of its provider's optional functions, the
-    /// same value with them hidden ([`crate::graph::Graph::unoffered`]), and the way (by its
-    /// index among those run) it is that way's value of: a run counted into that way's variant,
-    /// never a key of its own.
+    /// same value with them hidden ([`crate::structure::BuiltStructure::unoffered`]), and the way
+    /// (by its index among those run) it is that way's value of: a run counted into that way's
+    /// variant, never a key of its own.
     hides: Option<(&'static str, usize)>,
 }
 
@@ -2564,10 +2564,10 @@ fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compo
     let options = Options { fuse: false, ..Options::default() };
     let open = c.outputs.iter().any(|o| o.stored_form().is_none());
     let candidates = |seed: u32, setup: &Setup| -> Result<(Candidates, usize), Unscored> {
-        let mut candidates = graphs(lib, name, c, reference, r, place, seed, sampling.ways, true, modes, setup).map_err(Unscored::failed)?;
+        let mut candidates = structures(lib, name, c, reference, r, place, seed, sampling.ways, true, modes, setup).map_err(Unscored::failed)?;
         let whole = candidates.len();
         if open {
-            candidates.extend(graphs(lib, name, c, reference, r, place, seed, sampling.ways, false, modes, setup).map_err(Unscored::failed)?);
+            candidates.extend(structures(lib, name, c, reference, r, place, seed, sampling.ways, false, modes, setup).map_err(Unscored::failed)?);
         }
         Ok((candidates, whole))
     };
@@ -2813,7 +2813,7 @@ fn first_way(lib: &Library, name: &str, fed: bool) -> Result<(crate::Program, Op
     let r = decl(lib, policy.reference).ok_or("its reference is not listed")?;
     let modes = mode_sets(&c).into_iter().next().unwrap_or_default();
     let setup = Setup { setting: &policy.setting, rank: policy.rank, ranks: 1, made: &[] };
-    let candidates = graphs(lib, name, &c, policy.reference, &r, &place, 0, Sampling::WAYS, true, &modes, &setup)?;
+    let candidates = structures(lib, name, &c, policy.reference, &r, &place, 0, Sampling::WAYS, true, &modes, &setup)?;
     let _keep = crate::Keep::new();
     let options = Options { fuse: false, ..Options::default() };
     let ways = ways(lib, &c, &modes, &candidates, options).map_err(|u| u.why)?;

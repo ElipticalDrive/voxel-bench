@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use mr_core::check::{Compared, Place};
 use mr_core::guard::Records;
 use mr_core::meta::Made;
-use mr_core::{Component, DynNode, Graph, Io, Library, Meaning, Options, Program};
+use mr_core::{Component, DynNode, BuiltStructure, Io, Library, Meaning, Options, Program};
 use mr_testing::holders::{Holder, holders, placed, standing, swapped};
 
 const SIZE: [u32; 2] = [64, 40];
@@ -31,7 +31,7 @@ fn root() -> PathBuf {
 }
 
 /// `g` with node `at` placed where the compiler puts it.
-fn unplaced(g: &Graph, at: usize) -> Graph {
+fn unplaced(g: &BuiltStructure, at: usize) -> BuiltStructure {
     let mut g = g.clone();
     let node = &mut g.nodes[at];
     (node.unit, node.api, node.on) = (None, None, vec![]);
@@ -43,7 +43,7 @@ type Frame = Vec<(String, std::sync::Arc<[u32]>, mr_core::Stored)>;
 
 /// Where node `node` of `g` ran (`API on DEVICE`, as a score's key shows it) and [`FRAMES`]
 /// frames of every output of `g`, or why it did not compile or run.
-fn frames(g: &Graph, lib: &Library, node: &str) -> Result<(String, Vec<Frame>), Vec<Why>> {
+fn frames(g: &BuiltStructure, lib: &Library, node: &str) -> Result<(String, Vec<Frame>), Vec<Why>> {
     let p = Program::compile_with(g, lib, Options { fuse: false, ..Options::default() }).map_err(|e| e.iter().map(|e| Why { unreachable: e.unreachable, unfit: e.unfit, text: e.to_string() }).collect::<Vec<_>>())?;
     let place = p.placement().into_iter().find(|(id, _)| id == node).map_or("nowhere".into(), |(_, on)| on.join(", "));
     let mut p = mr_testing::fed(p);
@@ -154,14 +154,14 @@ fn nowhere(name: &str, tried: &[&str], t: &Tally) -> String {
     format!("{name}: shown in no shipped graph (tried: {}){why}", tried.join(", "))
 }
 
-/// Every swap of `lib`'s components of each node type `graphs` hold ([`component_swaps`]), where
-/// the graph places the node and at every other placement the component's code offers; and the
-/// components shown nowhere, each with why ([`nowhere`]).
-fn swaps(lib: &Library, graphs: &[(String, Graph)], records: &Records) -> (Tally, Vec<String>) {
+/// Every swap of `lib`'s components of each node type `structures` hold ([`component_swaps`]),
+/// where the graph places the node and at every other placement the component's code offers; and
+/// the components shown nowhere, each with why ([`nowhere`]).
+fn swaps(lib: &Library, structures: &[(String, BuiltStructure)], records: &Records) -> (Tally, Vec<String>) {
     let _keep = mr_core::Keep::new();
     let made = lib.made();
     let (mut t, mut unshown) = (Tally::default(), vec![]);
-    for (ty, held) in holders(&made, graphs) {
+    for (ty, held) in holders(&made, structures) {
         let mut of = Tally::default();
         for q in standing(&made, ty) {
             let (one, tried) = component_swaps(lib, &made, records, &held, q);
@@ -182,8 +182,8 @@ fn stranded(ty: &str, held: &[&str], t: &Tally) -> Option<String> {
     if t.lacking == 0 || t.shows() {
         return None;
     }
-    let graphs = held.iter().map(|g| format!("`{g}`")).collect::<Vec<_>>().join(", ");
-    Some(format!("node type `{ty}`: every swap lacks code for its place in each graph holding the type ({graphs}): none is shown anywhere"))
+    let structures = held.iter().map(|g| format!("`{g}`")).collect::<Vec<_>>().join(", ");
+    Some(format!("node type `{ty}`: every swap lacks code for its place in each graph holding the type ({structures}): none is shown anywhere"))
 }
 
 /// The swaps of node `at` of `g` (named `file`) by component `q` into `t`.
@@ -278,9 +278,9 @@ fn records() -> Records {
 #[test]
 fn every_component_of_a_nodes_type_stands_in_its_place() {
     let lib = mr_parts::library();
-    let graphs = mr_testing::shipped();
-    let n = holders(&lib.made(), &graphs).len();
-    let (t, unshown) = swaps(&lib, &graphs, &records());
+    let structures = mr_testing::shipped();
+    let n = holders(&lib.made(), &structures).len();
+    let (t, unshown) = swaps(&lib, &structures, &records());
     println!("{n} node types: {} compared ({} exact by their records), {} only run, {} lacking code for their place", t.compared, t.exact, t.ran, t.lacking);
     println!("{} components shown in no shipped graph:\n{}", unshown.len(), unshown.join("\n"));
     assert!(t.failed.is_empty(), "{:#?}", t.failed);
@@ -298,7 +298,7 @@ fn a_component_without_an_optional_input_stands_there_without_its_edge() {
     // A shipped graph binding an input that another component of its node's type does without:
     // the graph with that component there, the node and the edge. Its inputs request no feature
     // (they state their size alone), as that component may support fewer.
-    let found = |g: &Graph, k: usize| {
+    let found = |g: &BuiltStructure, k: usize| {
         let to = &g.edges[k].to;
         let at = g.nodes.iter().position(|n| n.id == to.node)?;
         let ty = made.type_name(made.part(&g.nodes[at].component)?)?;
@@ -312,7 +312,7 @@ fn a_component_without_an_optional_input_stands_there_without_its_edge() {
     without.edges.remove(k);
     let (left, of) = mr_core::meta::taken(&g, &lib);
     assert!(left.edges == without.edges && !of.contains(&k), "{left}");
-    let words = |g: &Graph| frames(g, &lib, &g.nodes[at].id).unwrap_or_else(|e| panic!("{}", said(&e))).1.into_iter().flatten().map(|(n, w, _)| (n, w)).collect::<Vec<_>>();
+    let words = |g: &BuiltStructure| frames(g, &lib, &g.nodes[at].id).unwrap_or_else(|e| panic!("{}", said(&e))).1.into_iter().flatten().map(|(n, w, _)| (n, w)).collect::<Vec<_>>();
     assert!(words(&g) == words(&without), "`{}` without its edge {k}", g.nodes[at].component);
     let mut misspelt = g.clone();
     misspelt.edges[k].to.port = "planted_port".into();
@@ -323,11 +323,11 @@ fn a_component_without_an_optional_input_stands_there_without_its_edge() {
 /// A type whose context graph moved to one where all its swaps lack code, as they do in every
 /// other holding it, fails, naming the type and the graphs.
 #[test]
-fn a_type_whose_swaps_all_lack_code_in_every_graph_fails() {
+fn a_type_whose_swaps_all_lack_code_in_every_structure_fails() {
     let lib = mr_parts::library();
     let made = lib.made();
-    let graphs = mr_testing::shipped();
-    let (ty, held) = holders(&made, &graphs).into_iter().next().expect("a type");
+    let structures = mr_testing::shipped();
+    let (ty, held) = holders(&made, &structures).into_iter().next().expect("a type");
     let (file, g, at) = held[0];
     let mut small = g.clone();
     small.nodes = vec![g.nodes[at].clone()];
@@ -346,12 +346,12 @@ fn a_type_whose_swaps_all_lack_code_in_every_graph_fails() {
 
 /// The swaps of component `name` alone, as the whole run's test makes them, and the line said of
 /// them.
-fn one_component(lib: &Library, graphs: &[(String, Graph)], records: &Records, name: &str) -> (Tally, String) {
+fn one_component(lib: &Library, structures: &[(String, BuiltStructure)], records: &Records, name: &str) -> (Tally, String) {
     let _keep = mr_core::Keep::new();
     let made = lib.made();
     let q = made.part(name).unwrap_or_else(|| panic!("`{name}` is no component"));
     let ty = made.type_name(q);
-    let held = holders(&made, graphs).into_iter().find(|(t, _)| Some(*t) == ty).map_or(vec![], |h| h.1);
+    let held = holders(&made, structures).into_iter().find(|(t, _)| Some(*t) == ty).map_or(vec![], |h| h.1);
     if held.is_empty() || !standing(&made, ty.unwrap()).any(|p| p.name == name) {
         let why = if held.is_empty() { "none holds its type" } else { "a generator stands outside graphs" };
         return (Tally::default(), format!("shown in no shipped graph: {why}"));
@@ -391,7 +391,7 @@ fn one_component_stands_in_its_place() {
 /// shown in the larger graph, by the whole run and alone; without the larger it is named, with
 /// the part and the graph, and nothing fails.
 #[test]
-fn a_component_its_types_context_cannot_show_is_shown_in_another_graph() {
+fn a_component_its_types_context_cannot_show_is_shown_in_another_structure() {
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
     let made = lib.made();
@@ -427,17 +427,17 @@ fn a_component_its_types_context_cannot_show_is_shown_in_another_graph() {
     small.nodes[from].component = "planted_bare".into();
     // One node more, read by nothing.
     let mut large = g.clone();
-    large.nodes.push(mr_core::graph::NodeSpec { id: "planted_more".into(), ..g.nodes[at].clone() });
+    large.nodes.push(mr_core::structure::NodeSpec { id: "planted_more".into(), ..g.nodes[at].clone() });
     for e in g.edges.iter().filter(|e| e.to.node == g.nodes[at].id) {
         let mut e = e.clone();
         e.to.node = "planted_more".into();
         large.edges.push(e);
     }
-    let graphs = [("large".to_string(), large), ("small".to_string(), small)];
+    let structures = [("large".to_string(), large), ("small".to_string(), small)];
     let records = Records::default();
     let made = planted.made();
     let ty = made.type_name(made.part(&reader).unwrap()).unwrap();
-    let (_, held) = holders(&made, &graphs).into_iter().find(|(t, _)| *t == ty).unwrap();
+    let (_, held) = holders(&made, &structures).into_iter().find(|(t, _)| *t == ty).unwrap();
     assert_eq!(held.iter().map(|h| h.0).collect::<Vec<_>>(), ["small", "large"]);
     // The other technique is shown in the context, this one is not, only lacking there.
     let (t, tried) = component_swaps(&planted, &made, &records, &held[..1], made.part(&reader).unwrap());
@@ -447,10 +447,10 @@ fn a_component_its_types_context_cannot_show_is_shown_in_another_graph() {
     assert!(!t.shows() && t.lacking > 0 && tried == ["small"], "{t:?}");
     let (t, tried) = component_swaps(&planted, &made, &records, &held, q);
     assert!(t.compared > 0 && t.failed.is_empty() && tried == ["small", "large"], "{t:?}");
-    let (t, said) = one_component(&planted, &graphs, &records, "planted_wants");
+    let (t, said) = one_component(&planted, &structures, &records, "planted_wants");
     assert!(t.compared > 0 && said.contains("of large;"), "{said}");
     // Without the larger graph: named with why, nothing failed.
-    let (t, said) = one_component(&planted, &graphs[1..], &records, "planted_wants");
+    let (t, said) = one_component(&planted, &structures[1..], &records, "planted_wants");
     println!("{said}");
     assert!(t.failed.is_empty() && said.starts_with("planted_wants: shown in no shipped graph (tried: small)") && said.contains(part), "{said}");
 }
@@ -504,12 +504,12 @@ fn turning(c: Component) -> Component {
 /// Planted: a technique of a shipped graph's node, exact by its records, giving each element of
 /// its first stored output another value (the lowest bit of its words turned). Swapped in, it is found.
 #[test]
-fn a_technique_planted_wrong_in_a_shipped_graph_is_found() {
+fn a_technique_planted_wrong_in_a_shipped_structure_is_found() {
     let lib = mr_parts::library();
     let made = lib.made();
     let records = records();
-    let graphs = mr_testing::shipped();
-    let (file, g, at, name) = graphs
+    let structures = mr_testing::shipped();
+    let (file, g, at, name) = structures
         .iter()
         .flat_map(|(f, g)| g.nodes.iter().enumerate().map(move |(at, n)| (f, g, at, n.component.clone())))
         .find(|(_, _, _, n)| {
@@ -537,7 +537,7 @@ fn planted(lib: &Library, name: &str) -> Library {
 /// A technique of a shipped graph's node exact by its records at some placements and not at
 /// others (their native and their GPU placements), compared there exactly by its swaps at the
 /// node: its graph's name, graph, node, name and the placements it is exact at.
-fn exact_at_some_placements(lib: &Library, records: &Records) -> (String, Graph, usize, String, Vec<String>) {
+fn exact_at_some_placements(lib: &Library, records: &Records) -> (String, BuiltStructure, usize, String, Vec<String>) {
     let made = lib.made();
     mr_testing::shipped()
         .into_iter()
@@ -575,7 +575,7 @@ fn a_technique_exact_at_one_placement_is_demanded_equal_there() {
 /// not exact by its records and the planted one has no code: the graph's own placement only
 /// lacks code, yet the swaps try a placement it is exact at and find it.
 #[test]
-fn a_technique_planted_wrong_is_found_at_a_placement_its_graph_does_not_give() {
+fn a_technique_planted_wrong_is_found_at_a_placement_its_structure_does_not_give() {
     let lib = mr_parts::library();
     let records = records();
     let (file, g, at, name, places) = exact_at_some_placements(&lib, &records);

@@ -7,7 +7,7 @@
 //! within 2^-23 (a step of 1) of the exact orientation here, yet thousands of the small
 //! component's own steps apart.
 use mr_core::math::rounding_steps;
-use mr_core::{Builds, Graph, Options};
+use mr_core::{Builds, BuiltStructure, Options};
 use mr_testing::{built, placed};
 
 const TRI: [[f32; 3]; 3] = [
@@ -16,7 +16,7 @@ const TRI: [[f32; 3]; 3] = [
     [-1.544_271_5, 3.478_973_4, -4.876_525],
 ];
 
-fn graph(gpu: bool) -> Graph {
+fn structure(gpu: bool) -> BuiltStructure {
     let c = TRI;
     let m = [0, 1, 2].map(|a| (c[0][a] + c[1][a] + c[2][a]) / 3.0);
     let eye = [m[0] - 12.0, m[1] + 1.0, m[2] + 0.5];
@@ -47,7 +47,7 @@ fn graph(gpu: bool) -> Graph {
 
 /// The hit's orientation; `None` where the device does not open here.
 fn orientation(gpu: bool) -> Option<[f32; 3]> {
-    let g = graph(gpu);
+    let g = structure(gpu);
     let options = Options { builds: Builds::Wait, ..Options::default() };
     let p = mr_testing::compiled(&g, &mr_parts::library(), options)?;
     let mut p = mr_testing::fed(p.unwrap_or_else(|e| panic!("{}", mr_core::compile::said(&e))));

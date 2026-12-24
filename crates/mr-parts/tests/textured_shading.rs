@@ -4,7 +4,7 @@
 //! same image and sources, none naming the pictures or the place. (Shading by the side's light
 //! alone: textures.rs. That every technique reads its texels as its type's reference does is
 //! the component checks', which run each with the feature `textures` and without.)
-use mr_core::{Graph, Program};
+use mr_core::{BuiltStructure, Program};
 use mr_parts::{Fed, Feeder};
 use mr_testing::{built, placed, recorded, spine};
 
@@ -37,7 +37,7 @@ fn lit(path: &str) -> Option<mr_parts::NewFeed> {
 
 /// The world of [`lit`] seen from `eye` looking at `at` by `parts` (a way's walk, rays and
 /// shading), the view requesting textures where `textures`, pictures fed where `pictures`.
-fn scene(eye: [f32; 3], at: [f32; 3], parts: [&str; 3], gpu: bool, textures: bool, pictures: bool) -> Graph {
+fn scene(eye: [f32; 3], at: [f32; 3], parts: [&str; 3], gpu: bool, textures: bool, pictures: bool) -> BuiltStructure {
     built(|s| {
         let unit = gpu.then(|| s.unit(&["gpu"]));
         let pose = ["x", "y", "z", "tx", "ty", "tz"].into_iter().zip(eye.into_iter().chain(at).map(f64::from));

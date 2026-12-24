@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use mr_core::{Graph, UnitSpec, graph::{End, NodeSpec}};
+use mr_core::{BuiltStructure, UnitSpec, structure::{End, NodeSpec}};
 
 use mr_parts::sink::Sink;
 
@@ -237,7 +237,7 @@ pub struct Group {
 /// What choices are made among.
 pub struct Offer<'a> {
     pub library: &'a Described,
-    pub graph: &'a Graph,
+    pub graph: &'a BuiltStructure,
     pub recent: &'a [PathBuf],
     pub around: &'a Around,
     /// What is typed in the picker (a file may be named by its path).
@@ -257,7 +257,7 @@ pub struct Head {
     /// When the file last changed, if the system says.
     pub changed: Option<std::time::SystemTime>,
     pub description: String,
-    pub graph: Graph,
+    pub graph: BuiltStructure,
     pub sketch: Sketch,
 }
 
@@ -302,14 +302,14 @@ pub fn head(path: &Path) -> Result<Head, String> {
 /// What a graph is made of, as the library knows its parts: the node types of its nodes, their
 /// components, the types of its inputs, its units' devices and the APIs it states, each
 /// sorted, once.
-pub fn facts(library: &Described, graph: &Graph) -> String {
+pub fn facts(library: &Described, graph: &BuiltStructure) -> String {
     let said = facets_of(library, graph).into_iter().map(|(what, names)| format!("{what}: {}", names.join(", ")));
     said.collect::<Vec<_>>().join("; ")
 }
 
 /// What a graph is made of, by facet (as `facts` says it): each facet's values, sorted, once;
 /// facets of no value left out.
-pub fn facets_of(library: &Described, graph: &Graph) -> Vec<(&'static str, Vec<String>)> {
+pub fn facets_of(library: &Described, graph: &BuiltStructure) -> Vec<(&'static str, Vec<String>)> {
     let of = |n: &NodeSpec| library.component(&n.component).and_then(|a| a.node_type).map(|t| t.0.to_string());
     let mut said = vec![];
     let mut say = |what: &'static str, mut names: Vec<String>| {
@@ -367,10 +367,10 @@ pub const RANKS: [&str; 4] = ["image by", "storage", "runs on", "variant"];
 
 /// A graph's kind at each of [`RANKS`], derived from the graph and what its components
 /// declare.
-pub fn kinds(library: &Described, graph: &Graph) -> Vec<String> {
+pub fn kinds(library: &Described, graph: &BuiltStructure) -> Vec<String> {
     let graph = &graph.ungrouped();
     let now: Vec<_> = graph.edges.iter().filter(|e| !e.late && !e.iterated).collect();
-    fn reached_from<'g>(now: &[&'g mr_core::graph::EdgeSpec], from: &'g str) -> BTreeSet<&'g str> {
+    fn reached_from<'g>(now: &[&'g mr_core::structure::EdgeSpec], from: &'g str) -> BTreeSet<&'g str> {
         let mut seen: BTreeSet<&str> = [from].into();
         loop {
             let n = seen.len();
@@ -554,7 +554,7 @@ fn outputs(o: &Offer, now: Option<&End>) -> Vec<Group> {
         let entries = about.outputs.iter().map(|p| entry(end(p), &format!("{}.{}", n.id, p.name), p.ty.as_deref().unwrap_or("")));
         out.push(Group { name: format!("{} ({})", n.id, n.component), doc: about.component.map_or("", |c| c.doc).into(), entries: entries.collect() });
     }
-    let end = |name: &String| End { node: name.clone(), port: mr_core::graph::INPUT_PORT.into() };
+    let end = |name: &String| End { node: name.clone(), port: mr_core::structure::INPUT_PORT.into() };
     let inputs = o.graph.inputs.iter().map(|i| entry(end(&i.name), &i.name, &i.ty)).collect();
     out.push(Group { name: "inputs".into(), doc: "the values given to the graph".into(), entries: inputs });
     out
@@ -604,7 +604,7 @@ fn files(o: &Offer, copies: bool) -> Vec<Group> {
     out
 }
 
-fn node<'a>(graph: &'a Graph, id: &str) -> Option<&'a NodeSpec> {
+fn node<'a>(graph: &'a BuiltStructure, id: &str) -> Option<&'a NodeSpec> {
     graph.nodes.iter().find(|n| n.id == id)
 }
 
@@ -867,7 +867,7 @@ pub fn pick(o: &Offer, choice: &Choice, key: &str) -> Result<Picked, String> {
     let around = |c| Command::Around(Which::Shown, c);
     let placed = |item: Item, at: [f32; 2], e| vec![edit(e), Command::Move { item: item.clone(), to: at }, Command::Pick { items: vec![item], add: false }];
     let end = || {
-        let (node, port) = key.split_once('.').unwrap_or((key, mr_core::graph::INPUT_PORT));
+        let (node, port) = key.split_once('.').unwrap_or((key, mr_core::structure::INPUT_PORT));
         End { node: node.into(), port: port.into() }
     };
     let mut said = vec![];

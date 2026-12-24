@@ -38,8 +38,8 @@ pub struct Written {
 
 impl Written {
     /// The graph it builds.
-    pub fn graph(&self) -> Result<mr_core::Graph, String> {
-        self.assembled().map(|a| a.graph)
+    pub fn built(&self) -> Result<mr_core::BuiltStructure, String> {
+        self.assembled().map(|a| a.structure)
     }
 
     /// What it builds, ready to compile ([`assembled`]); the components it defines running its
@@ -61,8 +61,8 @@ impl Written {
     }
 
     /// The graph it builds with `settings` applied ([`set`]).
-    pub fn graph_with(&self, settings: &mr_core::structure::Settings) -> Result<mr_core::Graph, String> {
-        self.assembled_with(settings).map(|a| a.graph)
+    pub fn built_with(&self, settings: &mr_core::structure::Settings) -> Result<mr_core::BuiltStructure, String> {
+        self.assembled_with(settings).map(|a| a.structure)
     }
 
     /// What its head comment says it is.
@@ -74,7 +74,7 @@ impl Written {
     /// Its text as written anew from the graph it builds ([`mr_core::structure::written`]),
     /// under its head comment.
     pub fn rewritten(&self) -> Result<String, String> {
-        mr_core::structure::written(&self.graph()?, &self.description())
+        mr_core::structure::written(&self.built()?, &self.description())
     }
 }
 
@@ -95,9 +95,9 @@ pub fn set(made: &mut mr_core::structure::Assembled, settings: &mr_core::structu
     if settings.is_empty() {
         return Ok(());
     }
-    let fed = feed::fed_inputs(&inputs_of(&made.graph));
+    let fed = feed::fed_inputs(&inputs_of(&made.structure));
     let fed: Vec<&str> = fed.iter().map(String::as_str).collect();
-    settings.apply(&mut made.graph, &made.library, &fed)
+    settings.apply(&mut made.structure, &made.library, &fed)
 }
 
 /// The renderer of [`programs`] named `name`.
@@ -240,25 +240,25 @@ pub type NewFeed = fn(&[f64]) -> Feed;
 /// A world's values one by one, each in its stored form.
 pub type Feed = Box<dyn FnMut() -> Vec<u32> + Send>;
 
-/// The input nodes of `graph` as a program of it has them: name and type, an input of a type of
+/// The input nodes of `structure` as a program of it has them: name and type, an input of a type of
 /// members standing as its members held (`NAME.PART`, [`mr_core::members`]). A graph the parts
 /// are not traced in (it does not compile) has them as written.
-pub fn inputs_of(graph: &mr_core::Graph) -> Vec<(String, String)> {
-    let traced = mr_core::members::as_compiled(graph, &library()).ok();
-    traced.as_ref().map_or(graph, |t| &t.graph).inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect()
+pub fn inputs_of(structure: &mr_core::BuiltStructure) -> Vec<(String, String)> {
+    let traced = mr_core::members::as_compiled(structure, &library()).ok();
+    traced.as_ref().map_or(structure, |t| &t.structure).inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect()
 }
 
-/// What input node `name` of `graph`, as written, holds (its type and the parts of it its
+/// What input node `name` of `structure`, as written, holds (its type and the parts of it its
 /// readers read, as a program compiled of the graph holds), and the port of that element: a
 /// value set at it whole is of that. A graph the parts are not traced in (it does not compile)
 /// holds none. A graph as compiled says it of itself ([`mr_core::members::AsCompiled::input_held`]);
 /// an input of a type of members stands there as its members, so asked by its written name it is
 /// refused, naming them (each is asked by its name, as [`inputs_of`] gives it).
-pub fn input_held(graph: &mr_core::Graph, lib: &mr_core::Library, name: &str) -> Result<(mr_core::InputElement, mr_core::Port), String> {
-    if let Ok(traced) = mr_core::members::as_compiled(graph, lib) {
+pub fn input_held(structure: &mr_core::BuiltStructure, lib: &mr_core::Library, name: &str) -> Result<(mr_core::InputElement, mr_core::Port), String> {
+    if let Ok(traced) = mr_core::members::as_compiled(structure, lib) {
         return traced.input_held(name);
     }
-    let spec = graph.inputs.iter().find(|i| i.name == name).ok_or(format!("no input node `{name}`"))?;
+    let spec = structure.inputs.iter().find(|i| i.name == name).ok_or(format!("no input node `{name}`"))?;
     let port = mr_core::input::stored_type(lib, &spec.ty)?;
     Ok((mr_core::InputElement::given(&spec.ty, &port, 0), port.holding(0)))
 }
@@ -287,14 +287,14 @@ pub fn set_size(program: &mut mr_core::Program, [w, h]: [u32; 2]) -> Result<(), 
     Ok(())
 }
 
-/// The words of every input node of `graph` whose type offers [`Dimensions`]: its value in the
+/// The words of every input node of `structure` whose type offers [`Dimensions`]: its value in the
 /// graph with the frame's size `[w, h]` set, as a renderer takes inputs whole.
-pub fn sized(graph: &mr_core::Graph, size: [u32; 2]) -> Result<Vec<mr_core::InputValue>, String> {
+pub fn sized(structure: &mr_core::BuiltStructure, size: [u32; 2]) -> Result<Vec<mr_core::InputValue>, String> {
     let lib = library();
     let mut out = vec![];
-    for (name, d) in dimensioned(&inputs_of(graph)) {
-        let spec = graph.inputs.iter().find(|i| i.name == name).expect("an input of the graph");
-        let (element, port) = input_held(graph, &lib, &name)?;
+    for (name, d) in dimensioned(&inputs_of(structure)) {
+        let spec = structure.inputs.iter().find(|i| i.name == name).expect("an input of the graph");
+        let (element, port) = input_held(structure, &lib, &name)?;
         let words = mr_core::input::with_fields(&port, None, &spec.fields)?;
         out.push((name, element, mr_core::input::with_fields(&port, words, &d.set(size))?.expect("fields given")));
     }

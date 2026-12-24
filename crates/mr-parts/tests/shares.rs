@@ -6,7 +6,7 @@
 use std::any::Any;
 
 use mr_core::structure::Structure;
-use mr_core::{Access, Cells, Component, Domain, DynNode, Extent, FnDecl, Graph, Io, Library, Out, Port, Program, Read, Stored, Value, Write, derived};
+use mr_core::{Access, Cells, Component, Domain, DynNode, Extent, FnDecl, BuiltStructure, Io, Library, Out, Port, Program, Read, Stored, Value, Write, derived};
 use mr_parts::planted::{self, Division, EveryNth, divided};
 use mr_testing::{built, unopened};
 
@@ -75,7 +75,7 @@ fn library<D: Division>() -> Library {
 
 /// The ramp placed: on a work group of one unit per device of `members`, or, where `across`, on
 /// one unit of them all.
-fn graph(members: &[&str], across: bool) -> Graph {
+fn structure(members: &[&str], across: bool) -> BuiltStructure {
     built(|s: &Structure| {
         let size = s.node("size").named("size");
         let ramp = s.node("ramp").named("ramp");
@@ -113,7 +113,7 @@ fn shares_of_cells_far_apart_join_into_what_the_whole_gives() {
     let more = ["cpu"; 100];
     let groups: [&[&str]; 6] = [&["cpu"], &["cpu", "cpu", "cpu"], &more, &["gpu", "gpu"], &["cpu", "gpu"], &["gpu", "cpu", "gpu"]];
     let mut ran = 0;
-    for (g, what) in groups.iter().map(|m| (graph(m, false), format!("on a work group of {m:?}"))).chain([(graph(&["cpu", "gpu"], true), "across devices".into())]) {
+    for (g, what) in groups.iter().map(|m| (structure(m, false), format!("on a work group of {m:?}"))).chain([(structure(&["cpu", "gpu"], true), "across devices".into())]) {
         let mut p = match Program::compile(&g, &lib) {
             Err(e) if unopened(&e) => continue,
             made => made.unwrap_or_else(|e| panic!("{what}: {e:?}\n{g}")),
@@ -163,7 +163,7 @@ impl Division for Fewer {
 /// alone.
 fn refused<D: Division>(why: &str) {
     let lib = library::<D>();
-    let mut p = Program::compile(&graph(&["cpu", "cpu"], false), &lib).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut p = Program::compile(&structure(&["cpu", "cpu"], false), &lib).unwrap_or_else(|e| panic!("{e:?}"));
     let failed = p.next_stored().map(|_| ()).expect_err("refused").to_string();
     assert!(failed.contains("divides 13 by 7 cells among 2 members wrong") && failed.contains(why), "{failed}");
     let caught = mr_core::check::split_round_trips(&lib);

@@ -1,7 +1,7 @@
 //! What the gestures of the canvas change, as edits: wires connected and moved, a component
 //! changed, items copied and pasted; whether a wire fits a port. Each is one edit, so one step
 //! to undo.
-use mr_core::{Graph, graph::{EdgeSpec, End}};
+use mr_core::{BuiltStructure, structure::{EdgeSpec, End}};
 
 use crate::{
     boundary::Change,
@@ -57,14 +57,14 @@ pub(crate) fn unique(base: &str, taken: impl Fn(&str) -> bool) -> String {
     (2..).map(|n| format!("{stem}{n}")).find(|n| !taken(n)).expect("numbers do not end")
 }
 
-fn taken(graph: &Graph, name: &str) -> bool {
+fn taken(graph: &BuiltStructure, name: &str) -> bool {
     let groups = || graph.groups.iter().any(|g| g.name == name);
     graph.nodes.iter().any(|n| n.id == name) || graph.inputs.iter().any(|i| i.name == name) || groups()
 }
 
 /// The id of a new node of `component`: its name's last word, a long one cut after the
 /// consonants that follow its first vowels, made unique with a number.
-pub fn new_id(graph: &Graph, component: &str) -> String {
+pub fn new_id(graph: &BuiltStructure, component: &str) -> String {
     let word = component.rsplit('_').find(|w| !w.is_empty()).unwrap_or(component);
     let vowel = |c: char| "aeiou".contains(c);
     let short = if word.chars().count() > 5 {
@@ -79,24 +79,24 @@ pub fn new_id(graph: &Graph, component: &str) -> String {
 }
 
 /// The name of a new input node of a type: the type's last word in lower case.
-pub(crate) fn new_input(graph: &Graph, ty: &str) -> String {
+pub(crate) fn new_input(graph: &BuiltStructure, ty: &str) -> String {
     let word = ty.split(|c: char| !c.is_alphanumeric() && c != '_').rfind(|w| !w.is_empty()).unwrap_or("input");
     unique(&word.to_lowercase(), |n| taken(graph, n))
 }
 
 /// The name of a new output node showing `from`.
-pub(crate) fn new_output(graph: &Graph, from: &End) -> String {
+pub(crate) fn new_output(graph: &BuiltStructure, from: &End) -> String {
     let base = if graph.inputs.iter().any(|i| i.name == from.node) { &from.node } else { &from.port };
     unique(base, |n| names_values(graph, n))
 }
 
 /// Whether an output node or an observed edge has the name.
-pub(crate) fn names_values(graph: &Graph, name: &str) -> bool {
+pub(crate) fn names_values(graph: &BuiltStructure, name: &str) -> bool {
     graph.outputs.iter().any(|o| o.0 == name) || graph.edges.iter().any(|e| e.observe.as_deref() == Some(name))
 }
 
 /// Whether node `to` is fed by node `from` within the frame, or is it.
-fn feeds(graph: &Graph, from: &str, to: &str) -> bool {
+fn feeds(graph: &BuiltStructure, from: &str, to: &str) -> bool {
     let mut seen = vec![from];
     let mut k = 0;
     while k < seen.len() {
@@ -114,14 +114,14 @@ fn feeds(graph: &Graph, from: &str, to: &str) -> bool {
     false
 }
 
-fn edge<'a>(graph: &'a Graph, id: &EdgeId) -> Option<&'a EdgeSpec> {
+fn edge<'a>(graph: &'a BuiltStructure, id: &EdgeId) -> Option<&'a EdgeSpec> {
     graph.edges.iter().find(|e| EdgeId::of(e) == *id)
 }
 
 /// `from` bound to `to`. An input already bound takes it instead (the edge's marks kept),
 /// except a wire that closes a cycle: an iterated edge stands beside the first, so it is bound
 /// beside it.
-pub fn connect(graph: &Graph, id: EdgeId) -> Edit {
+pub fn connect(graph: &BuiltStructure, id: EdgeId) -> Edit {
     let first = graph.edges.iter().find(|e| e.to == id.to && Timing::of(e) != Timing::Iterated);
     match first {
         Some(e) if EdgeId::of(e) != id && !feeds(graph, &id.to.node, &id.from.node) && edge(graph, &id).is_none() => Edit::Rebind { edge: EdgeId::of(e), to: id },
@@ -130,7 +130,7 @@ pub fn connect(graph: &Graph, id: EdgeId) -> Edit {
 }
 
 /// `id` moved to other ends, in place of what is bound there.
-pub fn rewire(graph: &Graph, id: &EdgeId, to: EdgeId) -> Edit {
+pub fn rewire(graph: &BuiltStructure, id: &EdgeId, to: EdgeId) -> Edit {
     let moved = Edit::Rebind { edge: id.clone(), to: to.clone() };
     let iterated = edge(graph, id).is_some_and(|e| e.iterated);
     let there = graph.edges.iter().find(|e| id.to != to.to && e.to == to.to && e.iterated == iterated);
@@ -142,7 +142,7 @@ pub fn rewire(graph: &Graph, id: &EdgeId, to: EdgeId) -> Edit {
 
 /// Whether what is held may be dropped at `target`, else why not. Where a type is not known
 /// the compile decides.
-pub fn fits(library: &Described, graph: &Graph, held: &Held, target: &Target) -> Result<(), String> {
+pub fn fits(library: &Described, graph: &BuiltStructure, held: &Held, target: &Target) -> Result<(), String> {
     const OUTPUT: &str = "a wire goes from an output to an input: this is an output";
     const INPUT: &str = "a wire goes from an output to an input: this is an input";
     let bound = match held {
@@ -171,7 +171,7 @@ pub fn fits(library: &Described, graph: &Graph, held: &Held, target: &Target) ->
 }
 
 /// Whether an output node can show `from`, else why not.
-pub fn handed_out(library: &Described, graph: &Graph, from: &End) -> Result<(), String> {
+pub fn handed_out(library: &Described, graph: &BuiltStructure, from: &End) -> Result<(), String> {
     match library.stored(graph, from) {
         true => Ok(()),
         false => Err(format!("carries {}, open functions with no stored form to hand out", library.carried(graph, from, true).unwrap_or_default())),
@@ -179,7 +179,7 @@ pub fn handed_out(library: &Described, graph: &Graph, from: &End) -> Result<(), 
 }
 
 /// What dropping it there makes (`None`: nothing is changed).
-pub fn dropped(graph: &Graph, held: &Held, target: &Target) -> Option<Edit> {
+pub fn dropped(graph: &BuiltStructure, held: &Held, target: &Target) -> Option<Edit> {
     let id = |from: &End, to: &End| EdgeId { from: from.clone(), to: to.clone() };
     let edit = match (held, target) {
         (Held::New(Loose::From(from)), Target::In(to)) => connect(graph, id(from, to)),
@@ -201,7 +201,7 @@ pub fn dropped(graph: &Graph, held: &Held, target: &Target) -> Option<Edit> {
 
 /// Node `id` of another component, and what it does not keep: the knobs the new one does not
 /// declare, the edges at ports it has not. An output node at such a port stays, and says so.
-pub fn change_component(library: &Described, graph: &Graph, id: &str, component: &str) -> (Edit, Vec<String>) {
+pub fn change_component(library: &Described, graph: &BuiltStructure, id: &str, component: &str) -> (Edit, Vec<String>) {
     let mut edits = vec![Edit::SetComponent { id: id.into(), component: component.into() }];
     let mut said = vec![];
     if let (Some(about), Some(node)) = (library.component(component), graph.nodes.iter().find(|n| n.id == id)) {
@@ -220,12 +220,12 @@ pub fn change_component(library: &Described, graph: &Graph, id: &str, component:
 
 /// The nodes among `items`, the units they are in, the groups they alone give, the edges among them and the output nodes
 /// among `items` showing one of them.
-pub fn fragment(graph: &Graph, items: &[Item]) -> Graph {
+pub fn fragment(graph: &BuiltStructure, items: &[Item]) -> BuiltStructure {
     let has = |i: Item| items.contains(&i);
-    let mut out = Graph {
+    let mut out = BuiltStructure {
         inputs: graph.inputs.iter().filter(|i| has(Item::Input(i.name.clone()))).cloned().collect(),
         nodes: graph.nodes.iter().filter(|n| has(Item::Node(n.id.clone()))).cloned().collect(),
-        ..Graph::default()
+        ..BuiltStructure::default()
     };
     // A group may be given another: until no more are.
     while let Some(g) = graph.groups.iter().find(|g| !taken(&out, &g.name) && g.members.iter().all(|(_, from)| taken(&out, &from.node))) {
@@ -241,7 +241,7 @@ pub fn fragment(graph: &Graph, items: &[Item]) -> Graph {
 
 /// `more` put beside what `graph` has, what is named alike renamed with a number; the items it
 /// then has there. A unit there already is used as it is.
-pub fn paste(graph: &Graph, more: &Graph) -> (Edit, Vec<Item>) {
+pub fn paste(graph: &BuiltStructure, more: &BuiltStructure) -> (Edit, Vec<Item>) {
     let mut out = more.clone();
     out.topology.units.retain(|u| graph.topology.unit(&u.name).is_none());
     let mut renamed: Vec<(String, String)> = vec![];
@@ -284,7 +284,7 @@ pub fn paste(graph: &Graph, more: &Graph) -> (Edit, Vec<Item>) {
 
 /// An edge seen while it runs: the name it is observed under (one derived from its ends, where
 /// it is not yet), and the command that takes (the editor's: observing is beyond the boundary).
-pub fn observe(graph: &Graph, id: &EdgeId) -> Option<(String, Option<Command>)> {
+pub fn observe(graph: &BuiltStructure, id: &EdgeId) -> Option<(String, Option<Command>)> {
     let e = edge(graph, id)?;
     if let Some(name) = &e.observe {
         return Some((name.clone(), None));
@@ -300,7 +300,7 @@ pub fn observe(graph: &Graph, id: &EdgeId) -> Option<(String, Option<Command>)> 
 
 /// What output `from` hands on, seen: by an output node it has, an edge of it, or a new output
 /// node where it has neither; as [`observe`].
-pub fn show(graph: &Graph, from: &End) -> (String, Option<Command>) {
+pub fn show(graph: &BuiltStructure, from: &End) -> (String, Option<Command>) {
     if let Some((name, _)) = graph.outputs.iter().find(|o| o.1 == *from) {
         return (name.clone(), None);
     }
@@ -313,7 +313,7 @@ pub fn show(graph: &Graph, from: &End) -> (String, Option<Command>) {
 }
 
 /// The other ports of the edge's node (`target`: at its input) that it fits, as it would be there.
-pub fn elsewhere(library: &Described, graph: &Graph, id: &EdgeId, target: bool) -> Vec<(String, EdgeId)> {
+pub fn elsewhere(library: &Described, graph: &BuiltStructure, id: &EdgeId, target: bool) -> Vec<(String, EdgeId)> {
     let end = if target { &id.to } else { &id.from };
     let Some(about) = graph.nodes.iter().find(|n| n.id == end.node).and_then(|n| library.component(&n.component)) else { return vec![] };
     let Some(ty) = library.carried(graph, if target { &id.from } else { &id.to }, target) else { return vec![] };

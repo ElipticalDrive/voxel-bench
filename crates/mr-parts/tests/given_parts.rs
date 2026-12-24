@@ -5,7 +5,7 @@
 //! whose code for the part is another (the exit itself is held to answers worked by hand beside
 //! the type); and a program not asking for the part holds no code of it, the one asking holds the type's.
 use mr_core::structure::{Input, Node, Structure};
-use mr_core::{Builds, Graph, Library, Options, check::Compared, compile::StoredOutput};
+use mr_core::{Builds, BuiltStructure, Library, Options, check::Compared, compile::StoredOutput};
 use mr_testing::{built, frame_stored, placed, recorded, rounding_bound};
 
 /// The program showing transparency, whose walk of cells each walk stands in for.
@@ -34,7 +34,7 @@ enum Reads {
 /// it; and what it reads.
 fn walks() -> Vec<(&'static str, Reads, mr_core::Component)> {
     let lib = mr_parts::library();
-    let g = mr_testing::graph(THROUGH);
+    let g = mr_testing::structure(THROUGH);
     let walk = g.nodes.iter().find(|n| n.id == "cells").expect("the walk of cells");
     let walk = lib.component(&walk.component).expect("its component");
     let (query, changes) = (walk.outputs[0].ty, walk.inputs[0].ty);
@@ -82,7 +82,7 @@ fn walk_of<'s>(s: &'s Structure, walk: &str, reads: Reads, world: Input<'s>) -> 
 
 /// [`THROUGH`] with `walk` as its walk of cells, asked by the shading on the CPU and by the
 /// rays there or, when `gpu`, on the GPU (an open function runs in its caller).
-fn through(walk: &str, reads: Reads, gpu: bool, transparency: bool) -> Graph {
+fn through(walk: &str, reads: Reads, gpu: bool, transparency: bool) -> BuiltStructure {
     built(|s| {
         let view = s.input("camera data").named("view").field("w", f64::from(SIZE[0])).field("h", f64::from(SIZE[1])).field("textures", 1);
         let view = view.field("transparency", if transparency { 1 } else { 0 });
@@ -108,7 +108,7 @@ fn through(walk: &str, reads: Reads, gpu: bool, transparency: bool) -> Graph {
 }
 
 /// The outputs of [`FRAMES`] frames of `g` fed `world`; `None` where its devices do not open.
-fn frames(g: &Graph, lib: &Library, world: &str) -> Option<Vec<Vec<StoredOutput>>> {
+fn frames(g: &BuiltStructure, lib: &Library, world: &str) -> Option<Vec<Vec<StoredOutput>>> {
     let program = mr_testing::made(g, lib, Options { builds: Builds::Wait, ..Options::default() })?;
     let mut fed = mr_parts::Fed::with(program, world).unwrap_or_else(|e| panic!("{e}"));
     Some((0..FRAMES).map(|_| frame_stored(&mut fed, SIZE).unwrap_or_else(|f| panic!("{f}"))).collect())

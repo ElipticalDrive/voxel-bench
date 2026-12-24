@@ -8,7 +8,7 @@
 //! state its node builds unsaid makes its readers skip under edits, showing the old world: a
 //! planted one does, and is refused naming its component and function.
 use mr_core::known::StateReads;
-use mr_core::{Component, Domain, DynNode, FnDecl, Graph, Io, Library, Out, Port, Read, Stored, Write, check, known};
+use mr_core::{Component, Domain, DynNode, FnDecl, BuiltStructure, Io, Library, Out, Port, Read, Stored, Write, check, known};
 use mr_parts::image::Image;
 use mr_parts::planted::changing;
 
@@ -133,7 +133,7 @@ fn native_state_is_compared_through_the_frames_after() {
 
 /// A node of `g` fed by its world whose component has a pure open function declaring the read
 /// of the state another of its functions writes: the component's name and the function.
-fn open_reader(lib: &Library, g: &Graph) -> (&'static str, usize) {
+fn open_reader(lib: &Library, g: &BuiltStructure) -> (&'static str, usize) {
     let fed = |n: &str| g.edges.iter().any(|e| e.from.node == mr_testing::world(g) && e.to.node == n);
     g.nodes
         .iter()
@@ -166,7 +166,7 @@ const FRAMES: usize = 4;
 
 /// `FRAMES` frames of the image of `g` compiled with `lib`, the world edited every frame, the
 /// camera still.
-fn edited(lib: &Library, g: &Graph) -> Vec<Image> {
+fn edited(lib: &Library, g: &BuiltStructure) -> Vec<Image> {
     let mut p = mr_testing::fed(mr_core::Program::compile(g, lib).unwrap_or_else(|e| panic!("{e:?}")));
     p.feeder.set(mr_testing::world(g), "edits", 24.0).unwrap();
     (0..FRAMES).map(|_| mr_testing::frame(&mut p, [80, 50]).unwrap().into_iter().find(|(n, _)| n == "image").unwrap().1).collect()
@@ -178,7 +178,7 @@ fn edited(lib: &Library, g: &Graph) -> Vec<Image> {
 #[test]
 fn an_open_function_reading_its_state_unsaid_shows_the_old_world_and_is_refused() {
     let lib = mr_parts::library();
-    let g = mr_testing::graph("spine walk=brute_walk");
+    let g = mr_testing::structure("spine walk=brute_walk");
     let (name, f) = open_reader(&lib, &g);
     let planted = unsaid(&lib, name, f);
     let (good, bad) = (edited(&lib, &g), edited(&planted, &g));

@@ -67,8 +67,8 @@ use std::time::{Duration, Instant};
 
 use mr_parts::image::Image;
 use mr_parts::planted::within;
-use mr_core::graph::{End, NodeSpec};
-use mr_core::{Access, Builds, Component, Domain, DynNode, EdgeHow, FnDecl, Graph, InputElement, Io, KnobDecl, Knobs, Library, Options, Out, Port, Program, Read, Stored, Write};
+use mr_core::structure::{End, NodeSpec};
+use mr_core::{Access, Builds, Component, Domain, DynNode, EdgeHow, FnDecl, BuiltStructure, InputElement, Io, KnobDecl, Knobs, Library, Options, Out, Port, Program, Read, Stored, Write};
 use mr_core::structure::{Edge, Gate, Node, Structure};
 use mr_testing::{built, edge_mut, node_mut, on_gpu, placed};
 
@@ -89,7 +89,7 @@ const NAMES: [&str; 7] = [
 const ONE_WAITS: EdgeHow = EdgeHow::Asynchronous { waiting: Some(1) };
 
 /// Whether `node` is joined to the outputs of `g` by edges that are not asynchronous.
-fn framed(g: &Graph, node: &str) -> bool {
+fn framed(g: &BuiltStructure, node: &str) -> bool {
     let (mut seen, mut next) = (vec![node.to_string()], vec![node.to_string()]);
     while let Some(n) = next.pop() {
         if g.outputs.iter().any(|(_, e)| e.node == n) {
@@ -180,7 +180,7 @@ fn stream(port: Port) -> Component {
 
 /// The library with the planted stream, of the type of spine's world input.
 fn library() -> Library {
-    let g = mr_testing::graph("spine");
+    let g = mr_testing::structure("spine");
     let name = mr_testing::world(&g);
     let ty = g.inputs.iter().find(|i| i.name == name).unwrap().ty.clone();
     let port = mr_core::input::stored_type(&mr_parts::library(), &ty).unwrap();
@@ -192,8 +192,8 @@ fn library() -> Library {
 /// The graph with node `world`, the planted stream giving 24 edits a value, in place of its
 /// world input for each reader taking an asynchronous edge; the world input, renamed
 /// `world_fed`, stays for the other readers (fed as a program's inputs are).
-fn graph(name: &str) -> Graph {
-    let mut g = mr_testing::graph(name);
+fn structure(name: &str) -> BuiltStructure {
+    let mut g = mr_testing::structure(name);
     let lib = mr_parts::library();
     let name = mr_testing::world(&g).to_string();
     let takes_async = |node: &str, port: &str| {
@@ -221,7 +221,7 @@ fn options() -> Options {
 }
 
 /// `g` compiled; `None` where its devices cannot be opened here.
-fn compile(g: &Graph, lib: &Library) -> Option<Result<Program, Vec<mr_core::Invalid>>> {
+fn compile(g: &BuiltStructure, lib: &Library) -> Option<Result<Program, Vec<mr_core::Invalid>>> {
     compiled(g, lib, options())
 }
 
@@ -242,7 +242,7 @@ fn arrived(p: &Program) -> u64 {
 
 /// A graph as its file gives it, its world input (no planted stream) fed the test world with 24
 /// edits a frame.
-fn fed(g: &Graph, lib: &Library) -> Option<Result<mr_parts::Fed, Vec<mr_core::Invalid>>> {
+fn fed(g: &BuiltStructure, lib: &Library) -> Option<Result<mr_parts::Fed, Vec<mr_core::Invalid>>> {
     Some(compile(g, lib)?.map(|p| {
         let mut p = mr_testing::fed(p);
         p.feeder.set(mr_testing::world(g), "edits", 24.0).unwrap();
@@ -268,7 +268,7 @@ fn an_asynchronous_edge_streams_from_its_producer() {
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
     for name in NAMES {
-        let g = mr_testing::graph(name);
+        let g = mr_testing::structure(name);
         let Some(plain) = fed(&g, &lib) else {
             eprintln!("SKIPPED: {name}");
             continue;
@@ -440,8 +440,8 @@ fn slowed(make: mr_core::MakeComponent, slow: &Arc<Slow>) -> mr_core::MakeCompon
 }
 
 /// spine with its world source wrapped and its edge made asynchronous.
-fn wrapped_spine(slow: &Arc<Slow>) -> (Graph, Library) {
-    let mut g = graph("spine");
+fn wrapped_spine(slow: &Arc<Slow>) -> (BuiltStructure, Library) {
+    let mut g = structure("spine");
     let mut lib = library();
     let w = g.nodes.iter().position(|n| n.id == "world").unwrap();
     let make = lib
@@ -528,7 +528,7 @@ fn a_source_joined_to_the_outputs_is_produced_by_the_frame() {
     let slow = Arc::new(Slow::default());
     // The world, shown too, and read asynchronously: the frames of the edge marked late.
     // The image and the world arrive together: one part, the frame.
-    let mut g = graph("spine");
+    let mut g = structure("spine");
     let k = g.edges.iter().position(|e| e.from.node == "world").unwrap();
     g.outputs.push(("world".into(), g.edges[k].from.clone()));
     let (mut with, mut late) = (g.clone(), g);
@@ -640,7 +640,7 @@ fn relay((input, output, how, apis): RelayPorts, slow: Arc<Slow>) -> Component {
 
 /// `g` with a node `relay` between node `world` and the input it feeds, `lib` with the relay;
 /// the world's edge and the relay's two edges are given back.
-fn relayed(g: &Graph, lib: &mut Library, slow: &Arc<Slow>) -> (Graph, usize, [usize; 2]) {
+fn relayed(g: &BuiltStructure, lib: &mut Library, slow: &Arc<Slow>) -> (BuiltStructure, usize, [usize; 2]) {
     let k = g.edges.iter().position(|e| e.from.node == "world").unwrap();
     let e = &g.edges[k];
     let component = |id: &str| {
@@ -700,7 +700,7 @@ fn a_producer_takes_asynchronous_edges_as_the_frame_does() {
     let _keep = mr_core::Keep::new();
     let slow = Arc::new(Slow::default());
     for name in NAMES {
-        let g = graph(name);
+        let g = structure(name);
         let mut lib = library();
         let Some(plain) = compile(&g, &lib) else {
             eprintln!("SKIPPED: {name}");
@@ -775,7 +775,7 @@ fn a_producer_takes_asynchronous_edges_as_the_frame_does() {
 
 /// wrapped_spine with the relay between its world source and the reader, both edges
 /// asynchronous: the world's producer read by the relay's.
-fn wrapped_relayed_spine(slow: &Arc<Slow>) -> (Graph, Library) {
+fn wrapped_relayed_spine(slow: &Arc<Slow>) -> (BuiltStructure, Library) {
     let (g, mut lib) = wrapped_spine(slow);
     let mut plain = g.clone();
     for e in &mut plain.edges {
@@ -835,7 +835,7 @@ fn an_inner_producer_crashing_fails_the_program_and_its_knob_reaches_it() {
 fn a_producer_reading_itself_runs() {
     let slow = Arc::new(Slow::default());
     let mut lib = library();
-    let (mut g, world, [to_relay, _]) = relayed(&graph("spine"), &mut lib, &slow);
+    let (mut g, world, [to_relay, _]) = relayed(&structure("spine"), &mut lib, &slow);
     // The relay reads what it gives, and the frame reads it too.
     g.edges[to_relay].from = g.edges[world].from.clone();
     for e in &mut g.edges {
@@ -866,7 +866,7 @@ fn runs_stop_at_with(p: &Program, runs: impl Fn() -> u64, want: impl Fn() -> u64
 /// The empty world's image and the plain graph's first `n` frames.
 fn plain_frames(n: usize) -> (Image, Vec<Image>) {
     let lib = library();
-    let g = graph("spine");
+    let g = structure("spine");
     let mut late = g.clone();
     let world = late.edges.iter().position(|e| e.from.node == "world").unwrap();
     late.edges[world].late = true;
@@ -1074,7 +1074,7 @@ fn note(slow: Arc<Slow>) -> Component {
 /// frame reads through `g`; each edge saying how many may wait, in that order; `q`'s runs held
 /// where `held` ([`hold`]).
 fn fanned(slow: &Arc<Slow>, waiting: [Option<f64>; 4], held: bool) -> Program {
-    let mut graph = built(|s| {
+    let mut structure = built(|s| {
         let src = s.node("number").named("src");
         let (f, h) = (logging(s, "note", "f", 0), logging(s, "note", "h", 1));
         let q = logging(s, "note", "q", 2).knob("held", i32::from(held));
@@ -1092,10 +1092,10 @@ fn fanned(slow: &Arc<Slow>, waiting: [Option<f64>; 4], held: bool) -> Program {
     let mut lib = library();
     lib.components_mut().extend([("number", maker(slow, number)), ("note", maker(slow, note))]);
     // The frame's three outputs arrive together: one part, the caller's.
-    mr_testing::together(&mut graph, &mut lib);
+    mr_testing::together(&mut structure, &mut lib);
     *slow.logs.lock().unwrap() = vec![vec![]; 4];
     slow.source_runs.store(0, Ordering::SeqCst);
-    compile(&graph, &lib).unwrap().unwrap()
+    compile(&structure, &lib).unwrap().unwrap()
 }
 
 /// One frame's values of `f`, `h` and `g`.
@@ -1243,7 +1243,7 @@ fn a_change_asked_of_a_producer_whose_thread_dies_is_answered() {
 fn a_knob_an_edge_does_not_have_is_refused() {
     let lib = library();
     let marked = |timing: &str, knob: &str, value: f64| {
-        let mut g = mr_testing::graph("spine");
+        let mut g = mr_testing::structure("spine");
         let e = edge_mut(&mut g, "world", "store.changes");
         match timing {
             "late" => e.late = true,
@@ -1286,7 +1286,7 @@ fn a_knob_an_edge_does_not_have_is_refused() {
 #[test]
 fn an_input_node_streams_to_its_reader() {
     let lib = mr_parts::library();
-    let parse = mr_testing::graph;
+    let parse = mr_testing::structure;
     let mut plain = fed(&parse("spine"), &lib).unwrap().unwrap();
     let plain: Vec<Image> = (0..2 * VALUES).map(|_| fed_image(&mut plain)).collect();
     let g = parse("spine-async");
@@ -1385,7 +1385,7 @@ fn wired_as<const N: usize>(
     shown: &str,
     nodes: [(&str, &str); N],
     wire: impl for<'s> FnOnce(&'s Structure, [Node<'s>; N]),
-) -> Graph {
+) -> BuiltStructure {
     built(|s| {
         let made = nodes.map(|(id, component)| s.node(component).named(id));
         s.output(made[N - 1].out("out")).named(shown);
@@ -1397,12 +1397,12 @@ fn wired_as<const N: usize>(
 fn wired<const N: usize>(
     nodes: [(&str, &str); N],
     wire: impl for<'s> FnOnce(&'s Structure, [Node<'s>; N]),
-) -> Graph {
+) -> BuiltStructure {
     wired_as(nodes[N - 1].0, nodes, wire)
 }
 
 /// `g`, its node `t` put on the GPU where `gpu`.
-fn t_on_gpu(g: &Graph, gpu: bool) -> Graph {
+fn t_on_gpu(g: &BuiltStructure, gpu: bool) -> BuiltStructure {
     let mut g = g.clone();
     if gpu {
         on_gpu(&mut g, |n| n.id == "t");
@@ -1411,7 +1411,7 @@ fn t_on_gpu(g: &Graph, gpu: bool) -> Graph {
 }
 
 /// `g` as it runs natively and with its node `t` on the GPU, each with where it runs.
-fn on_both(g: &Graph) -> [(Graph, &'static str); 2] {
+fn on_both(g: &BuiltStructure) -> [(BuiltStructure, &'static str); 2] {
     [(g.clone(), "natively"), (t_on_gpu(g, true), "on the GPU")]
 }
 
@@ -1421,7 +1421,7 @@ const READ: [(&str, &str); 4] = [("b", "base"), ("c", "count"), ("a", "reads"), 
 
 /// `b`'s open function given by `g` to `t`: the edge into `g` marked `first`, that into `t`
 /// `second`.
-fn given(first: Mark, second: Mark) -> Graph {
+fn given(first: Mark, second: Mark) -> BuiltStructure {
     wired(GIVEN, |_, [b, g, t]| {
         first(g.read("b", b.out("f")));
         second(t.read("f", g.out("f")));
@@ -1429,7 +1429,7 @@ fn given(first: Mark, second: Mark) -> Graph {
 }
 
 /// `b`'s open function given by `g` and then `h` to `t`, each edge marked in turn.
-fn given_twice(first: Mark, second: Mark, third: Mark) -> Graph {
+fn given_twice(first: Mark, second: Mark, third: Mark) -> BuiltStructure {
     wired(TWICE, |_, [b, g, h, t]| {
         first(g.read("b", b.out("f")));
         second(h.read("b", g.out("f")));
@@ -1439,7 +1439,7 @@ fn given_twice(first: Mark, second: Mark, third: Mark) -> Graph {
 
 /// `t` reading what `a` makes of `b`'s open function and `c`'s count: the edge of the count
 /// marked `count`, that into `t` as `taken` says.
-fn read_by_a(count: Mark, taken: impl for<'s> FnOnce(Edge<'s>) -> Edge<'s>) -> Graph {
+fn read_by_a(count: Mark, taken: impl for<'s> FnOnce(Edge<'s>) -> Edge<'s>) -> BuiltStructure {
     wired(READ, |_, [b, c, a, t]| {
         a.read("b", b.out("f"));
         count(a.read("n", c.out("out")));
@@ -1448,7 +1448,7 @@ fn read_by_a(count: Mark, taken: impl for<'s> FnOnce(Edge<'s>) -> Edge<'s>) -> G
 }
 
 /// `added`, `b`, read by `t`, whose value is the output `o`, over an edge marked `mark`.
-fn adds(mark: Mark) -> Graph {
+fn adds(mark: Mark) -> BuiltStructure {
     wired_as("o", [("b", "added"), ("t", "take")], |_, [b, t]| {
         mark(t.read("f", b.out("f")));
     })
@@ -1456,7 +1456,7 @@ fn adds(mark: Mark) -> Graph {
 
 /// As [`adds`], with `give`, `g`, between them: the edge into `g` marked `first`, that into
 /// `t` `second`.
-fn adds_over(first: Mark, second: Mark) -> Graph {
+fn adds_over(first: Mark, second: Mark) -> BuiltStructure {
     wired_as("o", [("b", "added"), ("g", "give"), ("t", "take")], |_, [b, g, t]| {
         first(g.read("b", b.out("f")));
         second(t.read("f", g.out("f")));
@@ -1868,9 +1868,9 @@ fn opened(empty: bool) -> Library {
 
 #[test]
 fn open_functions_cross_as_the_state_of_the_nodes_they_are_made_over() {
-    let graph = given(PLAIN, ASYNC);
+    let structure = given(PLAIN, ASYNC);
     // Without an empty value: a mismatch of types.
-    let e = compile(&graph, &opened(false)).unwrap().err().expect("refused");
+    let e = compile(&structure, &opened(false)).unwrap().err().expect("refused");
     assert!(e.len() == 1 && e[0].reason.starts_with("mismatched types: g.f carries") && e[0].reason.contains("states no empty value"), "{e:?}");
     // With one: each value the producer finished, the open functions over the state of the
     // source and of the node they call as the run ended (k runs: k + 100 k), arrives in one
@@ -1878,14 +1878,14 @@ fn open_functions_cross_as_the_state_of_the_nodes_they_are_made_over() {
     // made its own nodes: what they give comes from the words alone.
     // The reader natively, then on the GPU (the open functions compiled into it, their nodes'
     // state uploaded there).
-    arrive_counted(&graph, "", 101);
+    arrive_counted(&structure, "", 101);
 }
 
 /// `text` (the planted counting sources read asynchronously by `t`) run with the reader
 /// natively, then on the GPU: the first five values arrived are `per` k for the k-th.
-fn arrive_counted(g: &Graph, how: &str, per: u32) {
-    for (graph, on) in on_both(g) {
-        let Some(p) = compile(&graph, &opened(true)) else {
+fn arrive_counted(g: &BuiltStructure, how: &str, per: u32) {
+    for (structure, on) in on_both(g) {
+        let Some(p) = compile(&structure, &opened(true)) else {
             eprintln!("SKIPPED: {on}");
             continue;
         };
@@ -1978,9 +1978,9 @@ fn reading() -> Library {
 }
 
 /// `text` run as [`arrive_counted`] does, over the library with the reading parts.
-fn arrive_reading(g: &Graph, how: &str, per: u32) {
-    for (graph, on) in on_both(g) {
-        let Some(p) = compile(&graph, &reading()) else {
+fn arrive_reading(g: &BuiltStructure, how: &str, per: u32) {
+    for (structure, on) in on_both(g) {
+        let Some(p) = compile(&structure, &reading()) else {
             eprintln!("SKIPPED: {on}");
             continue;
         };
@@ -2025,8 +2025,8 @@ fn open_functions_reading_a_stored_value_carry_it_across() {
     arrive_reading(&two, "read twice, ", 102);
     // Through a gate in the reader's own frame (latency 0 and 2 ms): frame k gives k + 100 k.
     for (latency, gated) in [(0, GATE_0), (2, GATE_2)] {
-        for (graph, on) in on_both(&read_by_a(PLAIN, gated)) {
-            let Some(p) = compile(&graph, &reading()) else {
+        for (structure, on) in on_both(&read_by_a(PLAIN, gated)) {
+            let Some(p) = compile(&structure, &reading()) else {
                 eprintln!("SKIPPED: {on}");
                 continue;
             };
@@ -2074,8 +2074,8 @@ fn late_open_functions_read_what_they_read_as_it_stood_the_frame_before() {
     // 1)) and `n` then (k - 2, the value of two frames before); the first frame calls the
     // empty value, the second reads `n` empty.
     let want = vec![0, 100, 201, 302, 403];
-    for (graph, on) in on_both(&read_by_a(LATE, LATE)) {
-        let Some(p) = compile(&graph, &reading()) else {
+    for (structure, on) in on_both(&read_by_a(LATE, LATE)) {
+        let Some(p) = compile(&structure, &reading()) else {
             eprintln!("SKIPPED: {on}");
             continue;
         };
@@ -2262,23 +2262,23 @@ fn a_handle_over_a_state_whose_component_takes_no_words_says_why() {
 /// What `t` gives frame by frame over `text` (the planted counting parts, [`opened`] with an
 /// empty value), `t` natively or on the GPU, until `enough` holds of what it gave (30 s at
 /// most); `None` where there is no GPU.
-fn given_by_t(g: &Graph, gpu: bool, enough: impl Fn(&[u32]) -> bool) -> Option<Vec<u32>> {
+fn given_by_t(g: &BuiltStructure, gpu: bool, enough: impl Fn(&[u32]) -> bool) -> Option<Vec<u32>> {
     given_by_t_of(&opened(true), g, gpu, enough)
 }
 
 /// As [`given_by_t`], over the parts of `lib`.
 fn given_by_t_of(
     lib: &Library,
-    g: &Graph,
+    g: &BuiltStructure,
     gpu: bool,
     enough: impl Fn(&[u32]) -> bool,
 ) -> Option<Vec<u32>> {
-    let graph = t_on_gpu(g, gpu);
-    let mut p = compile(&graph, lib)?.unwrap_or_else(|e| panic!("{graph}: {e:?}"));
+    let structure = t_on_gpu(g, gpu);
+    let mut p = compile(&structure, lib)?.unwrap_or_else(|e| panic!("{structure}: {e:?}"));
     let (start, mut got) = (Instant::now(), vec![]);
     while !enough(&got) {
-        assert!(start.elapsed() < Duration::from_secs(30), "{graph}: gave {got:?}");
-        let out = frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{graph}: {f}"));
+        assert!(start.elapsed() < Duration::from_secs(30), "{structure}: gave {got:?}");
+        let out = frame_stored(&mut p, SCREEN).unwrap_or_else(|f| panic!("{structure}: {f}"));
         got.push(out.iter().find(|o| o.0 == "t").expect("an output").1[0]);
     }
     Some(got)
@@ -2454,7 +2454,7 @@ fn open_functions_crossing_call_late_ones_over_late_ones_as_their_sender_held_th
 /// `arrives`) is `own` k, and, beyond the `shift`-th, at most the next arrived value more, the
 /// j-th being `value` j.
 fn late_open_over_arrived(
-    g: &Graph,
+    g: &BuiltStructure,
     gpu: bool,
     arrives: bool,
     own: fn(u32) -> u32,
@@ -2611,23 +2611,23 @@ fn a_knob_reaches_the_open_functions_over_its_node_wherever_they_are_made_again(
             fed,
         ] {
             for gpu in [false, true] {
-                let mut graph = text.clone();
+                let mut structure = text.clone();
                 if gpu {
-                    on_gpu(&mut graph, |n| n.component == "take");
+                    on_gpu(&mut structure, |n| n.component == "take");
                 }
                 *slow.logs.lock().unwrap() = vec![vec![]; 1];
-                let Some(p) = compile(&graph, &adding(&slow)) else {
+                let Some(p) = compile(&structure, &adding(&slow)) else {
                     eprintln!("SKIPPED: on the GPU");
                     continue;
                 };
-                let mut p = p.unwrap_or_else(|e| panic!("{graph}: {e:?}"));
+                let mut p = p.unwrap_or_else(|e| panic!("{structure}: {e:?}"));
                 let start = Instant::now();
                 // What was counted, where something was.
                 let mut got: Vec<u32> = vec![];
                 let run = |p: &mut Program, got: &mut Vec<u32>, till: &dyn Fn(&[u32]) -> bool| {
                     while !till(got) {
-                        assert!(start.elapsed() < Duration::from_secs(30), "{graph}: gave {got:?}");
-                        let out = frame_stored(p, SCREEN).unwrap_or_else(|f| panic!("{graph}: {f}"));
+                        assert!(start.elapsed() < Duration::from_secs(30), "{structure}: gave {got:?}");
+                        let out = frame_stored(p, SCREEN).unwrap_or_else(|f| panic!("{structure}: {f}"));
                         let o = &out.iter().find(|o| o.0 == "o").expect("an output").1;
                         got.extend(o.first().filter(|&&v| v >= STEP));
                         // However late a producer runs: within the time limit no count comes to
@@ -2636,27 +2636,27 @@ fn a_knob_reaches_the_open_functions_over_its_node_wherever_they_are_made_again(
                     }
                 };
                 run(&mut p, &mut got, &|v| v.len() >= 8);
-                p.set_knob("b", "add", ADD as f64).unwrap_or_else(|e| panic!("{graph}: {e}"));
+                p.set_knob("b", "add", ADD as f64).unwrap_or_else(|e| panic!("{structure}: {e}"));
                 let before = got.len();
                 run(&mut p, &mut got, &|v| v.iter().filter(|&&v| v >= ADD).count() >= 8);
                 // First those of before the change, then those of after it, which count anew: never
                 // the one's state with the other's knob.
                 let new = got.iter().position(|&v| v >= ADD).expect("the knob arrived");
                 let counted: Vec<u32> = got.iter().map(|v| v % ADD / STEP).collect();
-                assert!(got[new..].iter().all(|&v| v >= ADD), "{graph}: {got:?}");
+                assert!(got[new..].iter().all(|&v| v >= ADD), "{structure}: {got:?}");
                 // How soon is bounded by the run's time limit alone: how many frames pass while code
                 // is built anew depends on the machine.
-                assert!(new >= before, "{graph}: {got:?}");
-                assert!(counted[..new].is_sorted() && counted[new..].is_sorted(), "{graph}: {got:?}");
-                assert!(counted[new] < counted[new - 1], "{graph}: {got:?}");
+                assert!(new >= before, "{structure}: {got:?}");
+                assert!(counted[..new].is_sorted() && counted[new..].is_sorted(), "{structure}: {got:?}");
+                assert!(counted[new] < counted[new - 1], "{structure}: {got:?}");
                 // A value its code does not build with, wherever that code is, is refused: the
                 // program runs on with the one before.
                 if gpu {
                     let e = p.set_knob("b", "add", 3e9).expect_err("refused");
-                    assert!(e.starts_with("knob `add` of `b` refused: "), "{graph}: {e}");
+                    assert!(e.starts_with("knob `add` of `b` refused: "), "{structure}: {e}");
                     let before = got.len();
                     run(&mut p, &mut got, &|v| v.len() >= before + 8);
-                    assert!(got[before..].iter().all(|v| *v >= ADD), "{graph}: {got:?}");
+                    assert!(got[before..].iter().all(|v| *v >= ADD), "{structure}: {got:?}");
                 }
             }
         }
@@ -2938,7 +2938,7 @@ impl DynNode for Show {
 
 /// `step` read by `take` over an asynchronous edge letting `waiting` wait, `take` working
 /// `long` and asking where `ask`.
-fn stepped(waiting: f64, long: i32, ask: bool) -> Graph {
+fn stepped(waiting: f64, long: i32, ask: bool) -> BuiltStructure {
     built(|s| {
         let t = s.node("take").named("t").knob("long", long).knob("ask", i32::from(ask));
         t.read("in", s.node("step").named("src").out("out")).asynchronous().knob("waiting", waiting);

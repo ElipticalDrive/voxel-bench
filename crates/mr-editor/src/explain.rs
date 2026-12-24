@@ -4,7 +4,7 @@
 use std::sync::LazyLock;
 
 use egui::Color32;
-use mr_core::{Graph, Need, graph::End};
+use mr_core::{BuiltStructure, Need, structure::End};
 
 use crate::{
     boundary::{self, Line},
@@ -278,7 +278,7 @@ pub fn port(editor: &Editor, open: &Open, end: &End, input: bool) -> Vec<String>
     out
 }
 
-fn port_said(g: &Graph, end: &End, input: bool, p: &crate::describe::PortAbout) -> Vec<String> {
+fn port_said(g: &BuiltStructure, end: &End, input: bool, p: &crate::describe::PortAbout) -> Vec<String> {
     let mut out = vec![];
     if input {
         let fed = end_feeding(g, end);
@@ -347,11 +347,11 @@ pub fn range_said((low, high): (f64, f64)) -> String {
     format!("Its meaningful range is {} to {}; a value outside it is accepted as it is.", n(low), n(high))
 }
 
-fn end_feeding(g: &Graph, to: &End) -> Vec<String> {
+fn end_feeding(g: &BuiltStructure, to: &End) -> Vec<String> {
     g.edges.iter().filter(|e| e.to == *to).map(|e| e.from.to_string()).collect()
 }
 
-fn ends_reading(g: &Graph, from: &End) -> Vec<String> {
+fn ends_reading(g: &BuiltStructure, from: &End) -> Vec<String> {
     let edges = g.edges.iter().filter(|e| e.from == *from).map(|e| e.to.to_string());
     let shown = g.outputs.iter().filter(|o| o.1 == *from).map(|o| format!("the output `{}`", o.0));
     edges.chain(shown).collect()

@@ -73,7 +73,7 @@ pub(super) fn choose(
     lib: &Library,
     devices: &Devices,
     unit: &[usize],
-    spec: &crate::graph::NodeSpec,
+    spec: &crate::structure::NodeSpec,
     decl: &crate::Component,
 ) -> Result<Vec<(usize, usize)>, Invalid> {
     let wrong = |e: String| Invalid::new(&spec.id, e);
@@ -101,7 +101,7 @@ fn choose_among(
     lib: &Library,
     devices: &Devices,
     ds: Vec<usize>,
-    spec: &crate::graph::NodeSpec,
+    spec: &crate::structure::NodeSpec,
     decl: &crate::Component,
 ) -> Result<(usize, usize), Invalid> {
     let wrong = |e: String| Invalid::new(&spec.id, e);

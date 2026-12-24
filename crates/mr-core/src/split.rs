@@ -60,7 +60,7 @@ use std::marker::PhantomData;
 use std::ops::Range;
 use std::sync::Arc;
 
-use crate::graph::{EdgeSpec, End, Graph, NodeSpec};
+use crate::structure::{EdgeSpec, End, BuiltStructure, NodeSpec};
 use crate::{Access, Component, Domain, DynNode, FnDecl, Invalid, Io, Library, Need, Out, Port, Read, Stored, Value, Write};
 
 /// How far a piece of a value reads into its neighbours.
@@ -514,7 +514,7 @@ fn name(word: &str, of: &Port) -> &'static str {
 }
 
 /// A graph and the library its nodes are made from.
-type Made<'g, 'l> = (Cow<'g, Graph>, Cow<'l, Library>);
+type Made<'g, 'l> = (Cow<'g, BuiltStructure>, Cow<'l, Library>);
 
 /// Whether node `n` is a generic part no type is known for: refused where it is given its type
 /// ([`typed`]), or for what is bound to it, so by no check after.
@@ -522,32 +522,32 @@ pub(crate) fn untyped(n: &NodeSpec, lib: &Library) -> bool {
     GENERIC.iter().any(|g| g.0 == n.component) && lib.component(&n.component).is_none()
 }
 
-/// The parts of `graph` that split a value or join its pieces, generic ([`GENERIC`]) or a
+/// The parts of `structure` that split a value or join its pieces, generic ([`GENERIC`]) or a
 /// program's own joining ([`joining`]), and the joins among them by what their component states.
-fn sides<'a>(graph: &'a Graph, lib: &Library) -> (HashMap<&'a str, Side>, HashMap<&'a str, Rejoin>) {
+fn sides<'a>(structure: &'a BuiltStructure, lib: &Library) -> (HashMap<&'a str, Side>, HashMap<&'a str, Rejoin>) {
     let side = |n: &NodeSpec| {
         let own = lib.components().iter().any(|c| c.0 == n.component);
         GENERIC.iter().find(|g| !own && g.0 == n.component).map(|g| g.1)
     };
-    let rejoins: HashMap<&str, Rejoin> = graph.nodes.iter().filter(|n| side(n).is_none()).filter_map(|n| {
+    let rejoins: HashMap<&str, Rejoin> = structure.nodes.iter().filter(|n| side(n).is_none()).filter_map(|n| {
         let input = lib.component(&n.component)?.inputs.into_iter().next()?;
         Some((n.id.as_str(), input.splitting?.rejoin?))
     }).collect();
-    let mut sides: HashMap<&str, Side> = graph.nodes.iter().filter_map(|n| Some((n.id.as_str(), side(n)?))).collect();
+    let mut sides: HashMap<&str, Side> = structure.nodes.iter().filter_map(|n| Some((n.id.as_str(), side(n)?))).collect();
     sides.extend(rejoins.keys().map(|&n| (n, Side::Join)));
     (sides, rejoins)
 }
 
-/// `graph` with each generic part made for the type bound to it: a component of its own, in the
+/// `structure` with each generic part made for the type bound to it: a component of its own, in the
 /// library returned; and what is refused, the checks after it going on. Refused: one bound to
 /// nothing (it stays [`untyped`]) or to a type stating no split, and whatever is read in pieces
 /// where a whole value is taken, or the other way round ([`Pieces::refused`]).
-pub(crate) fn typed<'g, 'l>(graph: &'g Graph, lib: &'l Library) -> (Made<'g, 'l>, Vec<Invalid>) {
-    let (sides, rejoins) = sides(graph, lib);
-    if sides.is_empty() && !graph.topology.units.iter().any(|u| u.is_group()) {
-        return ((Cow::Borrowed(graph), Cow::Borrowed(lib)), vec![]);
+pub(crate) fn typed<'g, 'l>(structure: &'g BuiltStructure, lib: &'l Library) -> (Made<'g, 'l>, Vec<Invalid>) {
+    let (sides, rejoins) = sides(structure, lib);
+    if sides.is_empty() && !structure.topology.units.iter().any(|u| u.is_group()) {
+        return ((Cow::Borrowed(structure), Cow::Borrowed(lib)), vec![]);
     }
-    let direct = crate::groups::direct(graph);
+    let direct = crate::groups::direct(structure);
     // The splits upstream of the bundle `node` writes, nearest first: those whose pieces reach it
     // through nodes on work groups, no join between, each with the edge leaving it toward `node`.
     let upstream = |node: &str| -> Vec<(&str, &EdgeSpec)> {
@@ -559,14 +559,14 @@ pub(crate) fn typed<'g, 'l>(graph: &'g Graph, lib: &'l Library) -> (Made<'g, 'l>
                 let from = e.from.node.as_str();
                 match sides.get(from) {
                     Some(Side::Split) if !found.iter().any(|(s, _)| *s == from) => found.push((from, e)),
-                    None if group_of(graph, from).is_some() && !on.contains(&from) => on.push(from),
+                    None if group_of(structure, from).is_some() && !on.contains(&from) => on.push(from),
                     _ => {}
                 }
             }
         }
         found
     };
-    let (mut g, mut l) = (graph.clone(), lib.clone());
+    let (mut g, mut l) = (structure.clone(), lib.clone());
     let mut errors = vec![];
     // Per split made, the value it splits.
     let mut wholes: HashMap<&str, Port> = HashMap::new();
@@ -574,10 +574,10 @@ pub(crate) fn typed<'g, 'l>(graph: &'g Graph, lib: &'l Library) -> (Made<'g, 'l>
     // Per part waiting, the part it waits for and the edge it waits through.
     let mut waits: HashMap<&str, (&str, &EdgeSpec)> = HashMap::new();
     while !left.is_empty() {
-        let waiting: HashSet<&str> = left.iter().map(|&n| graph.nodes[n].id.as_str()).collect();
+        let waiting: HashSet<&str> = left.iter().map(|&n| structure.nodes[n].id.as_str()).collect();
         let before = left.len();
         left.retain(|&n| {
-            let NodeSpec { id, component, .. } = &graph.nodes[n];
+            let NodeSpec { id, component, .. } = &structure.nodes[n];
             let side = sides[id.as_str()];
             let [takes, _] = side.ports();
             let Some(e) = direct.edges.iter().find(|e| e.to.node == *id && e.to.port == takes) else {
@@ -586,7 +586,7 @@ pub(crate) fn typed<'g, 'l>(graph: &'g Graph, lib: &'l Library) -> (Made<'g, 'l>
             };
             // A join waits for the splits upstream of its bundle.
             let splits = match side {
-                Side::Join if group_of(graph, &e.from.node).is_some() => upstream(&e.from.node),
+                Side::Join if group_of(structure, &e.from.node).is_some() => upstream(&e.from.node),
                 _ => vec![],
             };
             let mut first = std::iter::once((e.from.node.as_str(), e)).chain(splits.iter().copied());
@@ -601,7 +601,7 @@ pub(crate) fn typed<'g, 'l>(graph: &'g Graph, lib: &'l Library) -> (Made<'g, 'l>
             }
             let port = match crate::groups::output(&g, &l, &e.from) {
                 Err(why) => {
-                    errors.push(Invalid::new(graph.edge_said(e), why));
+                    errors.push(Invalid::new(structure.edge_said(e), why));
                     return false;
                 }
                 Ok(port) => port,
@@ -641,20 +641,20 @@ pub(crate) fn typed<'g, 'l>(graph: &'g Graph, lib: &'l Library) -> (Made<'g, 'l>
             false
         });
         if left.len() == before {
-            let stuck: Vec<&str> = left.iter().map(|&n| graph.nodes[n].id.as_str()).collect();
-            errors.extend(circles(graph, &stuck, &waits));
+            let stuck: Vec<&str> = left.iter().map(|&n| structure.nodes[n].id.as_str()).collect();
+            errors.extend(circles(structure, &stuck, &waits));
             break;
         }
     }
-    errors.extend(Pieces { graph: &g, lib: &l, sides: &sides }.refused());
+    errors.extend(Pieces { structure: &g, lib: &l, sides: &sides }.refused());
     ((Cow::Owned(g), Cow::Owned(l)), errors)
 }
 
-/// The circles among the parts `stuck` of `graph`, each part waiting for another ([`typed`]'s
+/// The circles among the parts `stuck` of `structure`, each part waiting for another ([`typed`]'s
 /// `waits`): per circle, the edge closing it refused: the one the part of it written first waits
 /// through.
-fn circles(graph: &Graph, stuck: &[&str], waits: &HashMap<&str, (&str, &EdgeSpec)>) -> Vec<Invalid> {
-    let written = |n: &str| graph.nodes.iter().position(|m| m.id == n);
+fn circles(structure: &BuiltStructure, stuck: &[&str], waits: &HashMap<&str, (&str, &EdgeSpec)>) -> Vec<Invalid> {
+    let written = |n: &str| structure.nodes.iter().position(|m| m.id == n);
     let (mut seen, mut errors): (HashSet<&str>, Vec<Invalid>) = (HashSet::new(), vec![]);
     for &start in stuck {
         let mut path = vec![];
@@ -673,7 +673,7 @@ fn circles(graph: &Graph, stuck: &[&str], waits: &HashMap<&str, (&str, &EdgeSpec
         let (_, edge) = waits[first];
         let parts = circle.iter().map(|p| format!("`{p}`")).collect::<Vec<_>>().join(", ");
         errors.push(Invalid::new(
-            graph.edge_said(edge),
+            structure.edge_said(edge),
             format!(
                 "closes a circle of splits and joins ({parts}): what `{first}` is given is made of what it \
                  gives, so no type is known for it"
@@ -683,16 +683,16 @@ fn circles(graph: &Graph, stuck: &[&str], waits: &HashMap<&str, (&str, &EdgeSpec
     errors
 }
 
-/// The work group node `node` of `graph` is on.
-fn group_of<'a>(graph: &'a Graph, node: &str) -> Option<&'a str> {
-    let unit = graph.nodes.iter().find(|n| n.id == node)?.unit.as_deref()?;
-    graph.topology.unit(unit).filter(|u| u.is_group()).map(|u| u.name.as_str())
+/// The work group node `node` of `structure` is on.
+fn group_of<'a>(structure: &'a BuiltStructure, node: &str) -> Option<&'a str> {
+    let unit = structure.nodes.iter().find(|n| n.id == node)?.unit.as_deref()?;
+    structure.topology.unit(unit).filter(|u| u.is_group()).map(|u| u.name.as_str())
 }
 
-/// Whether work groups `a` and `b` of `graph` divide alike: the same members in the same order,
+/// Whether work groups `a` and `b` of `structure` divide alike: the same members in the same order,
 /// so the piece member k of the one wrote is member k's of the other.
-fn alike(graph: &Graph, a: &str, b: &str) -> bool {
-    let members = |g: &str| graph.topology.unit(g).map(|u| &u.members);
+fn alike(structure: &BuiltStructure, a: &str, b: &str) -> bool {
+    let members = |g: &str| structure.topology.unit(g).map(|u| &u.members);
     a == b || members(a) == members(b)
 }
 
@@ -725,7 +725,7 @@ enum In<'a> {
 
 /// Where the values of a graph ([`typed`]) are in pieces.
 struct Pieces<'a> {
-    graph: &'a Graph,
+    structure: &'a BuiltStructure,
     lib: &'a Library,
     sides: &'a HashMap<&'a str, Side>,
 }
@@ -733,7 +733,7 @@ struct Pieces<'a> {
 impl<'a> Pieces<'a> {
     /// The work group node `node` is on.
     fn group(&self, node: &str) -> Option<&'a str> {
-        group_of(self.graph, node)
+        group_of(self.structure, node)
     }
 
     /// What output `end` (of a node or an input node) is in: a grid a work group's node scatters
@@ -749,7 +749,7 @@ impl<'a> Pieces<'a> {
 
     /// Whether output `end` is of a node scattering into it.
     fn scattered(&self, end: &End) -> bool {
-        let Some(n) = self.graph.nodes.iter().find(|n| n.id == end.node) else { return false };
+        let Some(n) = self.structure.nodes.iter().find(|n| n.id == end.node) else { return false };
         let Some(decl) = self.lib.component(&n.component) else { return false };
         let Some(port) = decl.outputs.iter().position(|p| p.name == end.port) else { return false };
         let into = |w: &Write| matches!(*w, Write::Output { port: p, how: Out::Scatter(..) } if p == port);
@@ -757,12 +757,12 @@ impl<'a> Pieces<'a> {
     }
 
     fn alike(&self, a: &str, b: &str) -> bool {
-        alike(self.graph, a, b)
+        alike(self.structure, a, b)
     }
 
     /// What reading `end` gives; a group of values with a member in pieces is in pieces.
     fn read(&self, end: &End) -> In<'a> {
-        let all = self.graph.sources(end);
+        let all = self.structure.sources(end);
         all.iter().map(|s| self.is_in(s)).find(|i| *i != In::One).unwrap_or(In::One)
     }
 
@@ -771,9 +771,9 @@ impl<'a> Pieces<'a> {
     fn refused(&self) -> Vec<Invalid> {
         let mut errors = vec![];
         let whole = "is in pieces, and only a node on their work group reads those: put a `join` between";
-        for e in &self.graph.edges {
-            let (at, read, to) = (self.graph.edge_said(e), self.read(&e.from), e.to.node.as_str());
-            let values = self.graph.groups.iter().any(|g| g.name == e.from.node);
+        for e in &self.structure.edges {
+            let (at, read, to) = (self.structure.edge_said(e), self.read(&e.from), e.to.node.as_str());
+            let values = self.structure.groups.iter().any(|g| g.name == e.from.node);
             let why = match (self.sides.get(to), self.group(to), read) {
                 (Some(Side::Split), _, In::Split | In::Group(_)) => "is in pieces already".into(),
                 (Some(Side::Join), _, In::One) => "is one value, and a `join` takes the pieces of one".into(),
@@ -782,7 +782,7 @@ impl<'a> Pieces<'a> {
                 (None, Some(on), In::Group(of)) if self.alike(on, of) && !values => continue,
                 (None, None, In::One) => continue,
                 (None, Some(on), In::Group(of)) if !self.alike(on, of) => {
-                    let port = crate::groups::output(self.graph, self.lib, &e.from).ok();
+                    let port = crate::groups::output(self.structure, self.lib, &e.from).ok();
                     let lacks = port.filter(|p| p.splitting.is_none()).map(|p| format!(" ({})", no_split(&p)));
                     let lacks = lacks.unwrap_or_default();
                     format!("is in the pieces of work group `{of}`, and is read on `{on}`, of other members{lacks}: put a `join` and a `split` between")
@@ -791,10 +791,10 @@ impl<'a> Pieces<'a> {
             };
             errors.push(Invalid::new(at, format!("`{}` {why}", e.from)));
         }
-        for (name, end) in self.graph.outputs.iter().filter(|o| self.read(&o.1) != In::One) {
+        for (name, end) in self.structure.outputs.iter().filter(|o| self.read(&o.1) != In::One) {
             errors.push(Invalid::new(name, format!("`{end}` {whole}")));
         }
-        for n in &self.graph.nodes {
+        for n in &self.structure.nodes {
             let Some(group) = self.group(&n.id) else { continue };
             if self.sides.contains_key(n.id.as_str()) {
                 errors.push(Invalid::new(&n.id, format!("a `split` or `join` stands before or after a work group, not on one (`{group}`)")));
@@ -810,7 +810,7 @@ impl<'a> Pieces<'a> {
     /// grid it scatters into in pieces (by what it writes: refused as a node over several devices
     /// is, where it is placed, [`crate::Combine::join_words`] joining its scatters).
     fn on_group(&self, n: &NodeSpec, decl: &Component) -> Vec<String> {
-        let bound = |port: &Port| self.graph.edges.iter().find(|e| e.to.node == n.id && e.to.port == port.name);
+        let bound = |port: &Port| self.structure.edges.iter().find(|e| e.to.node == n.id && e.to.port == port.name);
         let read: Vec<Option<In>> = decl.inputs.iter().map(|p| bound(p).map(|e| self.read(&e.from))).collect();
         let mut out = vec![];
         if !read.iter().flatten().any(|r| *r != In::One) {
@@ -834,7 +834,7 @@ impl<'a> Pieces<'a> {
             }
         }
         // What is bound, as its writer declares it.
-        let given: Vec<Option<Port>> = decl.inputs.iter().map(|p| crate::groups::output(self.graph, self.lib, &bound(p)?.from).ok()).collect();
+        let given: Vec<Option<Port>> = decl.inputs.iter().map(|p| crate::groups::output(self.structure, self.lib, &bound(p)?.from).ok()).collect();
         for f in &decl.functions {
             for w in &f.writes {
                 let &Write::Output { port, how: Out::Scatter(_, extent) } = w else { continue };

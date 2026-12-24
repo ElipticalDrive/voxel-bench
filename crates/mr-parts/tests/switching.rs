@@ -16,7 +16,7 @@
 //! the system itself (`mr_core::of_system`) is switched by its knob in no set, every part of the
 //! program following, and stays as set over a switch and an observation.
 use mr_core::{
-    Access, Builds, Category, Component, Domain, DynNode, Feature, FnDecl, Graph, Io, Kind, Library,
+    Access, Builds, Category, Component, Domain, DynNode, Feature, FnDecl, BuiltStructure, Io, Kind, Library,
     Merge, Options, Out, Port, Program, Read, Stored, Value, Write,
 };
 use mr_core::structure::{Gate, Node, Output, Structure};
@@ -31,22 +31,22 @@ fn options() -> Options {
     Options { builds: Builds::Wait, ..Options::default() }
 }
 
-fn compiled(g: &Graph, lib: &Library) -> Result<Program, String> {
+fn compiled(g: &BuiltStructure, lib: &Library) -> Result<Program, String> {
     Program::compile_with(g, lib, options()).map_err(|e| mr_core::compile::said(&e))
 }
 
 // ---- Lighting, with the library.
 
 /// The spine, lighting requested as `lighting` says, in the switchable set where `switchable`.
-fn spine(lighting: f64, switchable: bool) -> Graph {
-    let mut g = mr_testing::graph("spine");
+fn spine(lighting: f64, switchable: bool) -> BuiltStructure {
+    let mut g = mr_testing::structure("spine");
     set_field(&mut g, "view", "lighting", Some(lighting));
     set_field(&mut g, "view", "switchable.lighting", switchable.then_some(1.0));
     g
 }
 
 /// A fed program of `g` at the tests' size.
-fn fed(g: &Graph, lib: &Library) -> mr_parts::feed::Fed {
+fn fed(g: &BuiltStructure, lib: &Library) -> mr_parts::feed::Fed {
     let mut fed = mr_testing::fed(compiled(g, lib).unwrap());
     mr_parts::set_size(&mut fed.program, SIZE).unwrap();
     fed
@@ -89,7 +89,7 @@ fn the_spine_switches_lighting_off_and_on_as_compiled_for_each() {
 }
 
 #[test]
-fn a_feature_the_graph_does_not_support_is_refused_in_the_set() {
+fn a_feature_the_structure_does_not_support_is_refused_in_the_set() {
     let lib = mr_parts::library();
     let mut g = spine(1.0, true);
     set_field(&mut g, "view", "switchable.textures", Some(1.0));
@@ -409,7 +409,7 @@ fn planted_library() -> Library {
 
 /// `one`, then a node per feature of `features` adding its constant where its feature is on
 /// (`on`), the view requesting them and stating `set` switchable.
-fn planted_graph(features: usize, on: &[bool], set: &[&str]) -> Graph {
+fn planted_structure(features: usize, on: &[bool], set: &[&str]) -> BuiltStructure {
     built(|s| {
         let mut v = s.input("Vec<Sight<0>>").named("v");
         for (f, &o) in FEATURES.iter().zip(on) {
@@ -437,14 +437,14 @@ fn value(p: &mut Program) -> u32 {
 
 /// What the graph of combination `on` compiled alone gives.
 fn alone(lib: &Library, on: &[bool]) -> u32 {
-    value(&mut compiled(&planted_graph(3, on, &[]), lib).unwrap())
+    value(&mut compiled(&planted_structure(3, on, &[]), lib).unwrap())
 }
 
 #[test]
 fn three_features_compile_one_plus_three_programs_and_switch_at_once() {
     let lib = planted_library();
     let set = ["shine", "gleam", "glint"];
-    let mut p = compiled(&planted_graph(3, &[true, false, false], &set), &lib).unwrap();
+    let mut p = compiled(&planted_structure(3, &[true, false, false], &set), &lib).unwrap();
     p.finish_preparing().unwrap();
     let s = p.switching().unwrap();
     assert_eq!(s.set.iter().map(|m| m.feature.as_str()).collect::<Vec<_>>(), set);
@@ -576,7 +576,7 @@ struct Giving {
 
 impl Giving {
     /// Of `g`, nothing merged, every combination a switch away ready.
-    fn new(g: &Graph) -> Giving {
+    fn new(g: &BuiltStructure) -> Giving {
         let options = Options { merge: Merge::Off, narrow_after: 0, ..options() };
         let mut p = Program::compile_with(g, &planted_library(), options).unwrap_or_else(|e| panic!("{}", mr_core::compile::said(&e)));
         p.finish_preparing().unwrap();
@@ -649,7 +649,7 @@ impl Giving {
 
 /// `sums` reading what `relay`, a producer, takes of the steps `c` (with `shine`) and `d` (where
 /// it always reads some) of the caller's part; `shine`, on or not, and `gleam`, off, switchable.
-fn given_steps(relay: &str, on: bool) -> Graph {
+fn given_steps(relay: &str, on: bool) -> BuiltStructure {
     built(|s| {
         let v = s.input("Vec<Sight<0>>").named("v").field("shine", i32::from(on)).field("switchable.shine", 1);
         let v = v.field("gleam", 0).field("switchable.gleam", 1);
@@ -736,7 +736,7 @@ fn a_switch_takes_a_producer_away_before_another() {
 #[test]
 fn a_switch_changes_what_reads_a_producer() {
     for passes in [false, true] {
-        let graph = |on: bool| built(|s| {
+        let structure = |on: bool| built(|s| {
             let v = s.input("Vec<Sight<0>>").named("v").field("shine", i32::from(on)).field("switchable.shine", 1);
             let (c, d) = (s.node("striding").named("c"), s.node("striding").named("d"));
             let (q, between, looks) = (s.node("relays").named("q"), s.node("relays_shown").named("between"), s.node("looks").named("looks"));
@@ -758,11 +758,11 @@ fn a_switch_changes_what_reads_a_producer() {
             s.output(d.out("out")).named("steps");
         });
         let said = |g: &Giving| g.p.edges().iter().map(|e| (e.edge.clone(), e.how.clone())).collect::<Vec<_>>();
-        let mut g = Giving::new(&graph(false));
+        let mut g = Giving::new(&structure(false));
         for _ in 0..2 {
             g.all_arrive(&BOTH, true, None);
             g.switch("shine", true);
-            assert_eq!(said(&g), said(&Giving::new(&graph(true))), "passes {passes}");
+            assert_eq!(said(&g), said(&Giving::new(&structure(true))), "passes {passes}");
             let (from, start, mut through) = (g.given, Instant::now(), 0);
             (0..4).for_each(|_| through += g.run(&BOTH)[2]);
             STRIDES.set(0);
@@ -774,7 +774,7 @@ fn a_switch_changes_what_reads_a_producer() {
             assert_eq!(through, g.given - from, "passes {passes}");
             STRIDES.set(1);
             g.switch("shine", false);
-            assert_eq!(said(&g), said(&Giving::new(&graph(false))), "passes {passes}");
+            assert_eq!(said(&g), said(&Giving::new(&structure(false))), "passes {passes}");
         }
         g.all_arrive(&BOTH, true, None);
     }
@@ -782,7 +782,7 @@ fn a_switch_changes_what_reads_a_producer() {
 
 /// `sums` reading what a producer takes of the steps `d`, whose own nodes are `p` and, with
 /// `shine`, `extra`.
-fn growing(extra: &str) -> Graph {
+fn growing(extra: &str) -> BuiltStructure {
     built(|s| {
         let v = s.input("Vec<Sight<0>>").named("v").field("shine", 0).field("switchable.shine", 1);
         let (c, d) = (s.node("striding").named("c"), s.node("striding").named("d"));
@@ -800,18 +800,18 @@ fn growing(extra: &str) -> Graph {
     })
 }
 
-/// `graph` with a producer `q` between the steps `d` and the producer `p`, and another, `r`,
+/// `structure` with a producer `q` between the steps `d` and the producer `p`, and another, `r`,
 /// between `p` and `sums`.
-fn chained(graph: &mut Graph) {
+fn chained(structure: &mut BuiltStructure) {
     for (id, component) in [("q", "relays"), ("r", "relays_on")] {
-        graph.nodes.push(mr_testing::node_of(id, component));
+        structure.nodes.push(mr_testing::node_of(id, component));
     }
     for (from, to, by) in [("d.out", "p.x", "q"), ("p.out", "sums.p", "r")] {
-        let e = mr_testing::edge_mut(graph, from, to);
+        let e = mr_testing::edge_mut(structure, from, to);
         let mut first = e.clone();
         e.from = mr_testing::end(&format!("{by}.out"));
         first.to = mr_testing::end(&format!("{by}.x"));
-        graph.edges.push(first);
+        structure.edges.push(first);
     }
 }
 
@@ -852,9 +852,9 @@ fn a_section_with_other_nodes_starts_fresh() {
 #[test]
 fn the_parts_beside_a_section_with_other_nodes_go_on_with_it() {
     for extra in ["a", "z"] {
-        let mut graph = growing(extra);
-        chained(&mut graph);
-        let mut g = Giving::new(&graph);
+        let mut structure = growing(extra);
+        chained(&mut structure);
+        let mut g = Giving::new(&structure);
         for on in [true, false, true] {
             g.ahead(&BOTH);
             let before = g.run(&BOTH)[0];
@@ -870,7 +870,7 @@ fn the_parts_beside_a_section_with_other_nodes_go_on_with_it() {
 fn the_parts_beside_a_section_narrowed_go_on_with_it() {
     const ALL: [&str; 3] = ["out", "steps", "more"];
     for extra in ["a", "z"] {
-        let mut graph = built(|s| {
+        let mut structure = built(|s| {
             let (c, d) = (s.node("striding").named("c"), s.node("striding").named("d"));
             let (p, e) = (s.node("relays").named("p"), s.node("passes").named(extra));
             p.read("x", d.out("out")).asynchronous();
@@ -888,8 +888,8 @@ fn the_parts_beside_a_section_narrowed_go_on_with_it() {
             s.output(d.out("out")).named("steps");
             s.output(sums("more", &e).out("out")).named("more");
         });
-        chained(&mut graph);
-        let mut g = Giving::new(&graph);
+        chained(&mut structure);
+        let mut g = Giving::new(&structure);
         g.ahead(&ALL);
         for (asked, outputs) in [(Some(&BOTH[..]), &BOTH[..]), (None, &ALL[..]), (Some(&BOTH[..]), &BOTH[..])] {
             let (switches, start) = (g.p.asking().switches, Instant::now());
@@ -909,10 +909,10 @@ fn the_parts_beside_a_section_narrowed_go_on_with_it() {
 #[test]
 fn an_input_gives_a_section_started_fresh_what_is_set_since() {
     for extra in ["a", "z"] {
-        let mut graph = growing(extra);
-        graph.inputs.push(mr_testing::input_node("k", "Steps", &[]));
-        mr_testing::edge_mut(&mut graph, "d.out", "p.x").from = mr_testing::end("k");
-        let mut g = Giving::new(&graph);
+        let mut structure = growing(extra);
+        structure.inputs.push(mr_testing::input_node("k", "Steps", &[]));
+        mr_testing::edge_mut(&mut structure, "d.out", "p.x").from = mr_testing::end("k");
+        let mut g = Giving::new(&structure);
         let element = mr_core::InputElement::of("Steps", &[]);
         let mut expected = 0;
         for on in [true, false, true] {
@@ -962,9 +962,9 @@ fn a_switch_back_goes_on_with_what_the_callers_part_gave_since() {
 /// and as fewer outputs are asked for, then all.
 #[test]
 fn what_waits_for_a_producer_goes_on_as_observed_and_narrowed() {
-    let graph = given_steps("relays_more", true);
-    let edge = graph.edges.iter().position(|e| e.from.node == "one").expect("the edge from `one`");
-    let mut g = Giving::new(&graph);
+    let structure = given_steps("relays_more", true);
+    let edge = structure.edges.iter().position(|e| e.from.node == "one").expect("the edge from `one`");
+    let mut g = Giving::new(&structure);
     g.all_arrive(&BOTH, true, Some(0));
     for (name, outputs) in [(Some("seen"), &["out", "steps", "seen"][..]), (None, &BOTH[..])] {
         g.ahead(if name.is_some() { &BOTH } else { &["out", "steps", "seen"] });
@@ -984,16 +984,16 @@ fn what_waits_for_a_producer_goes_on_as_observed_and_narrowed() {
 fn the_set_refuses_what_cannot_be_switched_by_name() {
     let lib = planted_library();
     // Two of the three features' nodes: `glint` is supported by nothing.
-    let e = compiled(&planted_graph(2, &[true, false, false], &["gleam", "glint"]), &lib).err().expect("refused");
+    let e = compiled(&planted_structure(2, &[true, false, false], &["gleam", "glint"]), &lib).err().expect("refused");
     assert!(e.contains("`glint` of the switchable set cannot be switched on"), "{e}");
     assert!(!e.contains("`gleam` of the switchable set"), "{e}");
-    let e = compiled(&planted_graph(3, &[true, false, false], &["sparkle"]), &lib).err().expect("refused");
+    let e = compiled(&planted_structure(3, &[true, false, false], &["sparkle"]), &lib).err().expect("refused");
     assert!(e.contains("knob `switchable.sparkle`: its type `Vec<Sight<0>>` states no feature `sparkle`"), "{e}");
-    let mut g = planted_graph(3, &[true, false, false], &[]);
+    let mut g = planted_structure(3, &[true, false, false], &[]);
     set_field(&mut g, "v", "switchable.shine", Some(2.0));
     let e = compiled(&g, &lib).err().expect("refused");
     assert!(e.contains("knob `switchable.shine` is 1 (switchable) or 0, not 2"), "{e}");
-    let mut p = compiled(&planted_graph(3, &[true, false, false], &["shine"]), &lib).unwrap();
+    let mut p = compiled(&planted_structure(3, &[true, false, false], &["shine"]), &lib).unwrap();
     let e = p.set_knob("v", "shine", 0.5).expect_err("refused");
     assert!(e.contains("1 (on) or 0, not 0.5"), "{e}");
 }
@@ -1001,12 +1001,12 @@ fn the_set_refuses_what_cannot_be_switched_by_name() {
 #[test]
 fn no_set_prepares_nothing() {
     let lib = planted_library();
-    let mut p = compiled(&planted_graph(3, &[true, false, false], &[]), &lib).unwrap();
+    let mut p = compiled(&planted_structure(3, &[true, false, false], &[]), &lib).unwrap();
     assert_eq!(p.switching(), None);
     p.finish_preparing().unwrap();
     assert_eq!(value(&mut p), 11);
     // Not in a set, a feature's knob switches nothing at run time, as before.
-    let mut g = planted_graph(3, &[true, false, false], &["shine"]);
+    let mut g = planted_structure(3, &[true, false, false], &["shine"]);
     set_field(&mut g, "v", "switchable.shine", Some(0.0));
     assert_eq!(compiled(&g, &lib).unwrap().switching(), None);
 }
@@ -1019,7 +1019,7 @@ const SKIP: &str = mr_core::compile::SKIP_UNCHANGED.name;
 /// A view read by nothing; a constant tallied twice over, read late and tallied again; a constant
 /// tallied in a producer's part and read asynchronously; a producer's count read so: its tallies
 /// counted from `tag` on.
-fn tallied(tag: usize) -> Graph {
+fn tallied(tag: usize) -> BuiltStructure {
     built(|s| {
         s.input("Vec<Sight<0>>").named("v");
         let tally = |name: &str, k: usize| s.node(name).knob("tag", (tag + k) as f64);
@@ -1072,7 +1072,7 @@ fn a_feature_of_the_system_is_switched_in_every_part_and_changes_no_value() {
 #[test]
 fn a_feature_of_the_system_stays_as_set_over_a_switch() {
     let lib = planted_library();
-    let mut p = compiled(&planted_graph(3, &[true, false, false], &["gleam"]), &lib).unwrap();
+    let mut p = compiled(&planted_structure(3, &[true, false, false], &["gleam"]), &lib).unwrap();
     p.finish_preparing().unwrap();
     let steady = |p: &mut Program| {
         value(p);

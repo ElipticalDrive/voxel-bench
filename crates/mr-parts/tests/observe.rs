@@ -18,10 +18,10 @@
 //! program keeps its frames (state, late values) going as before. Probes are found by their
 //! meaning to the checks and their type; no part is named.
 
-use mr_testing::{compiled, graph};
-use mr_core::graph::{End, GateSpec};
+use mr_testing::{compiled, structure};
+use mr_core::structure::{End, GateSpec};
 use mr_core::compile::Output;
-use mr_core::{Builds, Graph, Invalid, Library, Options, Value};
+use mr_core::{Builds, BuiltStructure, Invalid, Library, Options, Value};
 use mr_parts::Fed;
 use mr_parts::planted::within;
 
@@ -31,7 +31,7 @@ const NAMES: [&str; 4] = ["spine", "spine cam.place=gpu store.place=gpu walk.pla
 const SEEN: &str = "seen";
 
 /// `g` compiled, its world input fed the test world with `edits` cells changed a frame.
-fn compile(g: &Graph, fuse: bool, edits: f64) -> Option<Result<Fed, Vec<Invalid>>> {
+fn compile(g: &BuiltStructure, fuse: bool, edits: f64) -> Option<Result<Fed, Vec<Invalid>>> {
     let options = Options { fuse, builds: Builds::Wait, ..Options::default() };
     let edited = |mut p: Fed| {
         p.feeder.set("world", "edits", edits).unwrap();
@@ -65,7 +65,7 @@ fn named<'a>(outputs: &'a [Output], name: &str) -> Option<&'a Output> {
     outputs.iter().find(|o| held(&o.name, name))
 }
 
-fn shown(e: &mr_core::graph::EdgeSpec) -> String {
+fn shown(e: &mr_core::structure::EdgeSpec) -> String {
     format!("{} -> {}", e.from, e.to)
 }
 
@@ -76,7 +76,7 @@ fn same_frames(got: &[Output], plain: &[Output], at: &str) {
 }
 
 /// The frames of `g` with its edge's source `from` also an output node, `SEEN`, unfused.
-fn as_output(g: &Graph, from: &End, n: usize, edits: f64) -> Vec<Vec<Output>> {
+fn as_output(g: &BuiltStructure, from: &End, n: usize, edits: f64) -> Vec<Vec<Output>> {
     let mut want = g.clone();
     want.outputs.push((SEEN.into(), from.clone()));
     run(&mut compile(&want, false, edits).unwrap().unwrap_or_else(|e| panic!("{e:?}")), n)
@@ -86,7 +86,7 @@ fn as_output(g: &Graph, from: &End, n: usize, edits: f64) -> Vec<Vec<Output>> {
 fn every_edge_observed_in_turn() {
     for name in NAMES {
         let edits = 24.0;
-        let g = graph(name);
+        let g = structure(name);
         let Some(plain) = compile(&g, true, edits) else {
             eprintln!("SKIPPED: {name}");
             continue;
@@ -139,7 +139,7 @@ fn every_edge_observed_in_turn() {
 fn observed_with_every_timing() {
     within(std::time::Duration::from_secs(60), || (), || {
         let edits = 24.0;
-        let g = graph("spine");
+        let g = structure("spine");
         let lib = mr_parts::library();
         let (mut late, mut late_open, mut gated) = (0, 0, 0);
         for k in 0..g.edges.len() {
@@ -190,7 +190,7 @@ fn observed_with_every_timing() {
         // Asynchronous (the world unchanging after its first frame): each frame the value that
         // arrived, one the source gave, or the empty value.
         let edits = 0.0;
-        let g = graph("spine");
+        let g = structure("spine");
         let mut streamed = 0;
         for k in 0..g.edges.len() {
             let edge = shown(&g.edges[k]);
@@ -224,7 +224,7 @@ fn observed_with_every_timing() {
 /// handle in each frame gives what it gives on the handle of the same edge observed in time
 /// the frame before, and on its type's empty value in the first. `None` where the type states
 /// no empty value (a mismatch, said so) or no probe fits; else the number of probes agreeing.
-fn late_handle(lib: &Library, g: &Graph, k: usize, edits: f64) -> Option<usize> {
+fn late_handle(lib: &Library, g: &BuiltStructure, k: usize, edits: f64) -> Option<usize> {
     let edge = shown(&g.edges[k]);
     let ty = carried(lib, g, &g.edges[k].to)?;
     let mut agreed = 0;
@@ -294,13 +294,13 @@ fn late_handle(lib: &Library, g: &Graph, k: usize, edits: f64) -> Option<usize> 
 }
 
 /// The type an edge carries: its input's port type, per the library.
-fn carried(lib: &Library, g: &Graph, e: &End) -> Option<std::any::TypeId> {
+fn carried(lib: &Library, g: &BuiltStructure, e: &End) -> Option<std::any::TypeId> {
     let node = g.nodes.iter().find(|n| n.id == e.node)?;
     lib.component(&node.component)?.inputs.iter().find(|p| p.name == e.port).map(|p| p.ty)
 }
 
 /// Whether output `e` carries an open function, per the library.
-fn open(lib: &Library, g: &Graph, e: &End) -> bool {
+fn open(lib: &Library, g: &BuiltStructure, e: &End) -> bool {
     let Some(node) = g.nodes.iter().find(|n| n.id == e.node) else { return false };
     let Some(c) = lib.component(&node.component) else { return false };
     let Some(port) = c.outputs.iter().position(|p| p.name == e.port) else { return false };
@@ -313,7 +313,7 @@ fn an_open_edge_is_called_from_outside() {
     let mut agreed = 0;
     for name in ["spine", "faces.rs", "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu"] {
         let edits = 24.0;
-        let g = graph(name);
+        let g = structure(name);
         for k in 0..g.edges.len() {
             let edge = shown(&g.edges[k]);
             let Some(ty) = carried(&lib, &g, &g.edges[k].to) else { continue };
@@ -329,7 +329,7 @@ fn an_open_edge_is_called_from_outside() {
                 // types in the graph, each of those edges observed too.
                 let mut h = g.clone();
                 h.edges[k].observe = Some(SEEN.into());
-                h.nodes.push(mr_core::graph::NodeSpec {
+                h.nodes.push(mr_core::structure::NodeSpec {
                     id: "q".into(),
                     component: probe_name.to_string(),
                     knobs: vec![],
@@ -404,7 +404,7 @@ fn observing_on_and_off_while_running() {
     // on, and what gives it is made anew with its state (a world's cells, a mesh).
     for ((name, from), lit) in of.into_iter().flat_map(|g| [(g, true), (g, false)]) {
         let edits = 24.0;
-        let mut g = graph(name);
+        let mut g = structure(name);
         if !lit {
             // Lighting not requested by the view.
             let view = g.inputs.iter_mut().find(|i| i.name == "view").expect("a view");
@@ -448,7 +448,7 @@ fn observing_on_and_off_while_running() {
 #[test]
 fn a_name_observed_by_is_taken_once() {
     let edits = 0.0;
-    let mut g = graph("spine");
+    let mut g = structure("spine");
     g.edges[0].observe = Some("image".into());
     let e = compile(&g, true, edits).unwrap().err().expect("a name taken twice");
     assert!(e.iter().any(|e| e.reason.contains("another output")), "{e:?}");
@@ -459,7 +459,7 @@ fn an_edge_a_producer_reads_is_observed() {
     // The world streamed to the storage, and a second storage beside it in the world's
     // producer, reading the world there: that edge is the producer's.
     let edits = 24.0;
-    let mut g = graph("spine");
+    let mut g = structure("spine");
     let k = g.edges.iter().position(|e| e.from.node == "world").expect("the world's edge");
     let mut plain_g = g.clone();
     plain_g.outputs.push((SEEN.into(), g.edges[k].from.clone()));
@@ -468,7 +468,7 @@ fn an_edge_a_producer_reads_is_observed() {
     let mut plain: Vec<Vec<Output>> = vec![];
     g.edges[k].asynchronous = true;
     let reader = g.nodes.iter().find(|n| n.id == g.edges[k].to.node).unwrap().clone();
-    g.nodes.push(mr_core::graph::NodeSpec { id: "beside".into(), ..reader });
+    g.nodes.push(mr_core::structure::NodeSpec { id: "beside".into(), ..reader });
     let mut inner = g.edges[k].clone();
     inner.asynchronous = false;
     inner.to.node = "beside".into();
@@ -520,7 +520,7 @@ fn an_edge_a_producer_reads_is_observed() {
 /// A probe with one input of type `ty`, its other inputs bound to edges of `g` of their types
 /// that no producer reads, each observed (as `arg{j}`, marked in `g`): the probe and per
 /// input the observation it takes (`None`: the input of `ty`).
-fn probe_for(lib: &Library, g: &mut Graph, ty: std::any::TypeId) -> Option<(mr_core::Component, Vec<Option<String>>)> {
+fn probe_for(lib: &Library, g: &mut BuiltStructure, ty: std::any::TypeId) -> Option<(mr_core::Component, Vec<Option<String>>)> {
     'probes: for p in &lib.made().parts {
         let probe = p.component.clone();
         if p.meaning != Some(mr_core::Meaning::Probe) || probe.inputs.iter().filter(|p| p.ty == ty).count() != 1 {
@@ -532,7 +532,7 @@ fn probe_for(lib: &Library, g: &mut Graph, ty: std::any::TypeId) -> Option<(mr_c
                 args.push(None);
                 continue;
             }
-            let free = |e: &mr_core::graph::EdgeSpec| !e.asynchronous && e.observe.is_none() && carried(lib, &h, &e.to) == Some(inp.ty);
+            let free = |e: &mr_core::structure::EdgeSpec| !e.asynchronous && e.observe.is_none() && carried(lib, &h, &e.to) == Some(inp.ty);
             let Some(e) = h.edges.iter().position(free) else { continue 'probes };
             h.edges[e].observe = Some(format!("arg{j}"));
             args.push(Some(format!("arg{j}")));
@@ -568,7 +568,7 @@ fn open_functions_a_producer_reads_are_observed() {
     // in the world's producer a second storage and a walk over it: the open functions on the
     // edge between those two are the producer's, called in its runs.
     let edits = 0.0;
-    let mut g = graph("spine");
+    let mut g = structure("spine");
     let k = g.edges.iter().position(|e| e.from.node == "world").expect("the world's edge");
     let v = g.edges.iter().position(|e| e.to.node == "walk" && open(&lib, &g, &e.from)).expect("the walk's open input");
     let ty = carried(&lib, &g, &g.edges[v].to).expect("its type");
@@ -584,7 +584,7 @@ fn open_functions_a_producer_reads_are_observed() {
     g.edges[k].asynchronous = true;
     for (id, of) in [("beside", g.edges[k].to.node.clone()), ("bwalk", "walk".to_string())] {
         let spec = g.nodes.iter().find(|n| n.id == of).unwrap().clone();
-        g.nodes.push(mr_core::graph::NodeSpec { id: id.into(), ..spec });
+        g.nodes.push(mr_core::structure::NodeSpec { id: id.into(), ..spec });
     }
     let mut world = g.edges[k].clone();
     world.asynchronous = false;

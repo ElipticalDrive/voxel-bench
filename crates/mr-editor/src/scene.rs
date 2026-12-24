@@ -2,7 +2,7 @@
 //! it gives how large text comes out.
 use std::{collections::VecDeque, time::Duration};
 
-use mr_core::{EdgeHow, EdgeShown, Failure, Graph, Invalid, KnobDecl, Need, NodeTime, Status, UnitSpec, graph::End};
+use mr_core::{EdgeHow, EdgeShown, Failure, BuiltStructure, Invalid, KnobDecl, Need, NodeTime, Status, UnitSpec, structure::End};
 use mr_parts::flown::Pose;
 
 use crate::{
@@ -265,7 +265,7 @@ pub struct Scene {
 /// Everything a scene is made of, owned: a scene made of the same is the same.
 #[derive(Clone, PartialEq)]
 struct Key {
-    graph: Graph,
+    graph: BuiltStructure,
     layout: Layout,
     library: usize,
     reasons: Vec<Invalid>,
@@ -350,7 +350,7 @@ impl Kept {
 
 /// What a scene is of.
 pub struct Shown<'a> {
-    pub graph: &'a Graph,
+    pub graph: &'a BuiltStructure,
     pub layout: &'a Layout,
     pub library: &'a Described,
     pub reasons: &'a [Invalid],
@@ -394,7 +394,7 @@ impl Shown<'_> {
 }
 
 /// A node's chips beside its unit.
-fn chips(n: &mr_core::graph::NodeSpec, reference: bool) -> Vec<(Chip, String)> {
+fn chips(n: &mr_core::structure::NodeSpec, reference: bool) -> Vec<(Chip, String)> {
     let on = (!n.on.is_empty()).then(|| (Chip::Devices, format!("on {}", n.on.join(","))));
     let api = n.api.clone().map(|a| (Chip::Api, a));
     api.into_iter().chain(on).chain(reference.then(|| (Chip::Reference, "reference".to_string()))).collect()
@@ -757,7 +757,7 @@ pub fn run(shown: &Shown, heat: &mut Heat) -> Ran {
 
 /// Per node of `graph` the program places, what the last frame ran of it: the most times one
 /// of its functions ran. 0: none ran, what they read being as before; more than 1: in rounds.
-pub fn ran(graph: &Graph, status: &Status) -> Vec<(String, usize)> {
+pub fn ran(graph: &BuiltStructure, status: &Status) -> Vec<(String, usize)> {
     let placed = graph.nodes.iter().filter(|n| status.placement.iter().any(|p| p.0 == n.id));
     let most = |id: &str| {
         let mut runs: Vec<(&str, usize)> = vec![];

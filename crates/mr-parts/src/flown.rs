@@ -1,17 +1,17 @@
 //! Flying graphs: a pose, the input nodes it steers (found by type, [`Viewpoint`]) and the
 //! values a graph's input nodes are given with fields set over them.
-use mr_core::{Graph, InputElement, InputValue, Library, Port, input};
+use mr_core::{BuiltStructure, InputElement, InputValue, Library, Port, input};
 
 use crate::{Look, Viewpoint};
 
-/// The input nodes of `graph` whose type a viewpoint steers, each with it.
-pub fn steered(graph: &Graph, lib: &Library) -> Vec<(String, Viewpoint)> {
+/// The input nodes of `structure` whose type a viewpoint steers, each with it.
+pub fn steered(structure: &BuiltStructure, lib: &Library) -> Vec<(String, Viewpoint)> {
     let all = crate::viewpoints();
     let steer = |ty: &str| {
         let port = input::stored_type(lib, ty).ok()?;
         all.iter().find(|v| v.ty == port.ty).copied()
     };
-    graph.inputs.iter().filter_map(|i| Some((i.name.clone(), steer(&i.ty)?))).collect()
+    structure.inputs.iter().filter_map(|i| Some((i.name.clone(), steer(&i.ty)?))).collect()
 }
 
 /// A pose: eye, and the look direction as yaw and pitch.
@@ -23,9 +23,9 @@ pub struct Pose {
 }
 
 impl Pose {
-    /// The pose input `name` of `graph` has before it is set, steered by `steer`.
-    pub fn of(graph: &Graph, lib: &Library, name: &str, steer: &Viewpoint) -> Result<Pose, String> {
-        let spec = graph.inputs.iter().find(|i| i.name == name).ok_or(format!("no input node `{name}`"))?;
+    /// The pose input `name` of `structure` has before it is set, steered by `steer`.
+    pub fn of(structure: &BuiltStructure, lib: &Library, name: &str, steer: &Viewpoint) -> Result<Pose, String> {
+        let spec = structure.inputs.iter().find(|i| i.name == name).ok_or(format!("no input node `{name}`"))?;
         let port = input::stored_type(lib, &spec.ty)?;
         let words = input::with_fields(&port, None, &spec.fields)?.unwrap_or_else(|| input::empty(&port));
         let (eye, target) = (steer.of)(&words);
@@ -134,26 +134,26 @@ pub struct Given {
 }
 
 impl Given {
-    /// Of the input nodes of `graph`.
-    pub fn of(graph: &Graph, lib: &Library) -> Result<Given, String> {
-        Given::made(graph, lib, false)
+    /// Of the input nodes of `structure`.
+    pub fn of(structure: &BuiltStructure, lib: &Library) -> Result<Given, String> {
+        Given::made(structure, lib, false)
     }
 
-    /// Of the input nodes of `graph`, each holding every part of its type, not only those its
+    /// Of the input nodes of `structure`, each holding every part of its type, not only those its
     /// readers read (where the type stores a value so whole): the whole view a program hands
     /// the chain of post effects.
-    pub fn whole(graph: &Graph, lib: &Library) -> Result<Given, String> {
-        Given::made(graph, lib, true)
+    pub fn whole(structure: &BuiltStructure, lib: &Library) -> Result<Given, String> {
+        Given::made(structure, lib, true)
     }
 
-    fn made(graph: &Graph, lib: &Library, whole: bool) -> Result<Given, String> {
+    fn made(structure: &BuiltStructure, lib: &Library, whole: bool) -> Result<Given, String> {
         let mut values = vec![];
         // An input of a type of members is given as its members ([`mr_core::members`]).
-        let traced = mr_core::members::as_compiled(graph, lib).ok();
-        let (graph, lib) = traced.as_ref().map_or((graph, lib), |t| (&t.graph, &t.library));
-        for i in &graph.inputs {
+        let traced = mr_core::members::as_compiled(structure, lib).ok();
+        let (structure, lib) = traced.as_ref().map_or((structure, lib), |t| (&t.structure, &t.library));
+        for i in &structure.inputs {
             let held = traced.as_ref().map(|t| t.input_held(&i.name));
-            let (mut element, mut port) = held.unwrap_or_else(|| crate::input_held(graph, lib, &i.name))?;
+            let (mut element, mut port) = held.unwrap_or_else(|| crate::input_held(structure, lib, &i.name))?;
             if whole {
                 let of = input::stored_type(lib, &i.ty)?;
                 let all = of.parts.as_ref().map_or(0, |p| ((1u64 << p.parts.len()) - 1) as u32);

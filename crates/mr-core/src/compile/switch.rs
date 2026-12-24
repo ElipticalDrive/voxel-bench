@@ -27,7 +27,7 @@
 //! to, each running producer is compiled anew from its part there where that differs.
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use crate::{Library, graph::Graph};
+use crate::{Library, structure::BuiltStructure};
 use super::{Invalid, Options, Program, failure::invalid, program::Beside};
 
 /// The prefix of a view's knobs stating the switchable set: `switchable.FEATURE`.
@@ -80,7 +80,7 @@ pub(crate) struct Switches {
     set: Vec<Member>,
     present: Combination,
     /// The graph as given, for the present combination.
-    graph: Graph,
+    structure: BuiltStructure,
     options: Options,
     lib: Library,
     /// The input nodes of the present combination and those a switch away.
@@ -96,15 +96,15 @@ pub(crate) struct Switches {
     arrive: Receiver<Arrived>,
 }
 
-/// Whether input node `input` of `graph` requests `feature` (its knob of that name is 1).
-fn requests(graph: &Graph, input: &str, feature: &str) -> bool {
-    let spec = graph.inputs.iter().find(|i| i.name == input);
+/// Whether input node `input` of `structure` requests `feature` (its knob of that name is 1).
+fn requests(structure: &BuiltStructure, input: &str, feature: &str) -> bool {
+    let spec = structure.inputs.iter().find(|i| i.name == input);
     spec.and_then(|i| i.fields.iter().rev().find(|f| f.0 == feature)).is_some_and(|f| f.1 == 1.0)
 }
 
-/// `graph` requesting the features of `set` as `c` says.
-fn with(graph: &Graph, set: &[Member], c: &[bool]) -> Graph {
-    let mut g = graph.clone();
+/// `structure` requesting the features of `set` as `c` says.
+fn with(structure: &BuiltStructure, set: &[Member], c: &[bool]) -> BuiltStructure {
+    let mut g = structure.clone();
     for (m, &on) in set.iter().zip(c) {
         let spec = g.inputs.iter_mut().find(|i| i.name == m.input).expect("a member's input");
         spec.fields.retain(|f| f.0 != m.feature);
@@ -122,20 +122,20 @@ fn neighbours(c: &[bool]) -> impl Iterator<Item = Combination> + '_ {
     })
 }
 
-/// The input nodes `graph` has as compiled: those of its members among them, those nothing reads
-/// or a feature off leaves out not; no code made.
-fn input_nodes(graph: &Graph, lib: &Library) -> Vec<String> {
-    let made = super::stages(graph, lib, &[]);
+/// The input nodes `structure` has as compiled: those of its members among them, those nothing
+/// reads or a feature off leaves out not; no code made.
+fn input_nodes(structure: &BuiltStructure, lib: &Library) -> Vec<String> {
+    let made = super::stages(structure, lib, &[]);
     let ((_, inputs), _) = crate::input::expand(&made.traced, &made.lib);
     inputs.into_iter().map(|i| i.node).collect()
 }
 
-/// The set `graph` states (module doc), in the order of its input nodes and their knobs; with the
-/// refusals of what it states: a knob of a feature the input's type does not state, a value
+/// The set `structure` states (module doc), in the order of its input nodes and their knobs; with
+/// the refusals of what it states: a knob of a feature the input's type does not state, a value
 /// other than 0 or 1.
-pub(crate) fn stated(graph: &Graph, lib: &Library) -> (Vec<Member>, Vec<Invalid>) {
+pub(crate) fn stated(structure: &BuiltStructure, lib: &Library) -> (Vec<Member>, Vec<Invalid>) {
     let (mut set, mut refused) = (vec![], vec![]);
-    for i in &graph.inputs {
+    for i in &structure.inputs {
         let named = i.fields.iter().filter_map(|(f, v)| Some((f.strip_prefix(SWITCHABLE)?, *v)));
         for (name, v) in named {
             let stated = crate::features::stated_by(lib, &i.ty);
@@ -156,14 +156,14 @@ pub(crate) fn stated(graph: &Graph, lib: &Library) -> (Vec<Member>, Vec<Invalid>
     (set, refused)
 }
 
-/// The refusals of the members of `set` for `graph` (itself not refused): each combination one
+/// The refusals of the members of `set` for `structure` (itself not refused): each combination one
 /// switch away checked as compiling it would, no code made, its refusals named by the member.
-pub(crate) fn unswitchable(graph: &Graph, lib: &Library, options: Options, set: &[Member]) -> Vec<Invalid> {
-    let present: Combination = set.iter().map(|m| requests(graph, &m.input, &m.feature)).collect();
+pub(crate) fn unswitchable(structure: &BuiltStructure, lib: &Library, options: Options, set: &[Member]) -> Vec<Invalid> {
+    let present: Combination = set.iter().map(|m| requests(structure, &m.input, &m.feature)).collect();
     let mut refused = vec![];
     for (k, (m, c)) in set.iter().zip(neighbours(&present)).enumerate() {
         let on = c[k];
-        for e in Program::refused(&with(graph, set, &c), lib, options) {
+        for e in Program::refused(&with(structure, set, &c), lib, options) {
             let why = format!(
                 "`{}` of the switchable set cannot be switched {}: {}: {}",
                 m.feature,
@@ -178,19 +178,19 @@ pub(crate) fn unswitchable(graph: &Graph, lib: &Library, options: Options, set: 
 }
 
 impl Switches {
-    /// The set `set` of `program` (compiled from `graph` with `options`), its neighbours being
+    /// The set `set` of `program` (compiled from `structure` with `options`), its neighbours being
     /// compiled.
-    pub(crate) fn start(program: &Program, set: Vec<Member>, graph: &Graph, options: Options, lib: &Library) -> Switches {
-        let present: Combination = set.iter().map(|m| requests(graph, &m.input, &m.feature)).collect();
+    pub(crate) fn start(program: &Program, set: Vec<Member>, structure: &BuiltStructure, options: Options, lib: &Library) -> Switches {
+        let present: Combination = set.iter().map(|m| requests(structure, &m.input, &m.feature)).collect();
         let mut inputs: Vec<String> = program.inputs().into_iter().map(|i| i.0).collect();
         for c in neighbours(&present) {
-            inputs.extend(input_nodes(&with(graph, &set, &c), lib).into_iter().filter(|i| !inputs.contains(i)).collect::<Vec<_>>());
+            inputs.extend(input_nodes(&with(structure, &set, &c), lib).into_iter().filter(|i| !inputs.contains(i)).collect::<Vec<_>>());
         }
         let (send, arrive) = channel();
         let mut s = Switches {
             set,
             present,
-            graph: graph.clone(),
+            structure: structure.clone(),
             options,
             lib: lib.clone(),
             inputs,
@@ -224,12 +224,12 @@ impl Switches {
         if self.prepared.iter().any(|p| known(&p.0)) || self.preparing.iter().any(|p| known(&p.0) && p.1 == generation) {
             return;
         }
-        let graph = with(&self.graph, &self.set, &c);
+        let structure = with(&self.structure, &self.set, &c);
         let (lib, options, running) = (self.lib.clone(), self.options, program.running());
         let send = self.send.clone();
         self.preparing.push((c.clone(), generation));
         let spawned = std::thread::Builder::new().name("a switch prepared".into()).spawn(move || {
-            let made = Program::compiled_beside(&graph, &lib, options, running);
+            let made = Program::compiled_beside(&structure, &lib, options, running);
             let _ = send.send((c, generation, made));
         });
         if let Err(e) = spawned {
@@ -406,7 +406,7 @@ impl Program {
             s.waiting = None;
         }
         for c in neighbours(&s.present) {
-            let more = input_nodes(&with(&s.graph, &s.set, &c), &s.lib);
+            let more = input_nodes(&with(&s.structure, &s.set, &c), &s.lib);
             s.inputs.extend(more.into_iter().filter(|i| !s.inputs.contains(i)).collect::<Vec<_>>());
         }
         s.prepare_around(&new);

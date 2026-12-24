@@ -14,7 +14,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use mr_core::{Access, Builds, Component, Domain, DynNode, EdgeHow, Extent, FnDecl, Graph, Io, KnobDecl, Library, Options, Out, Port, Program, Read, Stored, Write};
+use mr_core::{Access, Builds, Component, Domain, DynNode, EdgeHow, Extent, FnDecl, BuiltStructure, Io, KnobDecl, Library, Options, Out, Port, Program, Read, Stored, Write};
 use mr_parts::planted;
 use mr_core::structure::{Gate, Input, Node, Output, Structure};
 use mr_testing::built;
@@ -124,10 +124,10 @@ fn library(runs: &Runs) -> Library {
     lib
 }
 
-fn compiled(graph: &Graph, options: Options) -> (Program, Runs) {
+fn compiled(structure: &BuiltStructure, options: Options) -> (Program, Runs) {
     let runs = Runs::default();
     let options = Options { builds: Builds::Wait, ..options };
-    let p = Program::compile_with(graph, &library(&runs), options).unwrap_or_else(|e| panic!("{graph}: {e:?}"));
+    let p = Program::compile_with(structure, &library(&runs), options).unwrap_or_else(|e| panic!("{structure}: {e:?}"));
     (p, runs)
 }
 
@@ -149,7 +149,7 @@ fn part<'s>(s: &'s Structure, name: &str, component: &str, id: i32) -> Node<'s> 
 
 /// A chain of three producers read by the caller's part; `waiting` values let wait on the
 /// edges inside it, where stated.
-fn chain(waiting: Option<i32>) -> Graph {
+fn chain(waiting: Option<i32>) -> BuiltStructure {
     built(|s| {
         let a = s.node("count").named("a");
         let (b, c, r) = (part(s, "b", "add", 1), part(s, "c", "add", 2), part(s, "r", "add", 3));
@@ -318,12 +318,12 @@ fn parts_not_provably_in_lockstep_stay_apart_saying_why() {
     ];
     for (what, added, tasks, edge, why) in cases {
         // The caller's node `r`, shown, and what the case adds.
-        let graph = built(|s| {
+        let structure = built(|s| {
             let r = part(s, "r", "add", 3);
             s.output(r.out("out")).named("r");
             added(s, r);
         });
-        let (mut p, _) = compiled(&graph, Options::default());
+        let (mut p, _) = compiled(&structure, Options::default());
         let shown = report(&p, edge);
         assert!(matches!(&shown.lockstep, Some(Err(said)) if said.contains(why)), "{what}: {shown}");
         assert!(shown.to_string().contains(why), "{what}: {shown}");
@@ -333,12 +333,12 @@ fn parts_not_provably_in_lockstep_stay_apart_saying_why() {
         }
     }
     // The value of the run before is no asynchronous edge: nothing is said of it.
-    let graph = built(|s| {
+    let structure = built(|s| {
         let (a, r) = (s.node("count").named("a"), part(s, "r", "add", 3));
         r.read("in", a.out("out")).late();
         s.output(r.out("out")).named("r");
     });
-    let (p, _) = compiled(&graph, Options::default());
+    let (p, _) = compiled(&structure, Options::default());
     assert_eq!((report(&p, "a.out -> r.in").lockstep, p.tasks()), (None, 0));
 }
 

@@ -15,7 +15,7 @@ use std::sync::Arc;
 use mr_core::check::{Sampling, Score, check};
 use mr_core::known::{self, Expect, Frame, Known, given};
 use mr_core::{
-    Access, Builds, Category, Component, Domain, DynNode, EdgeOf, Extent, FnDecl, Graph, Io, KnobDecl, Library, MetaField, NodeType, Options,
+    Access, Builds, Category, Component, Domain, DynNode, EdgeOf, Extent, FnDecl, BuiltStructure, Io, KnobDecl, Library, MetaField, NodeType, Options,
     Out, Parts, Port, Read, Stored, TypePart, Value, Write,
 };
 use mr_parts::planted::{self, nested};
@@ -181,7 +181,7 @@ fn library() -> Library {
 }
 
 /// The planted graph, its provider and readers in unit `gpu` if `gpu`; `readers` of them.
-fn graph(gpu: bool, readers: &[&str]) -> Graph {
+fn structure(gpu: bool, readers: &[&str]) -> BuiltStructure {
     built(|s| {
         let gpu = gpu.then(|| s.unit(&["gpu"]));
         let n = s.node("size").named("n");
@@ -209,7 +209,7 @@ fn members_and_members_of_members_are_given_and_read_on_the_gpu_by_their_dotted_
         for readers in [&[a, u][..], &[a], &[u]] {
             let names: Vec<&str> = readers.iter().map(|r| r.0).collect();
             let what = format!("{names:?} {}", if on_gpu { "on the gpu" } else { "on the cpu" });
-            let mut p = match mr_core::Program::compile(&graph(on_gpu, &names), &lib) {
+            let mut p = match mr_core::Program::compile(&structure(on_gpu, &names), &lib) {
                 Ok(p) => p,
                 Err(e) if on_gpu && unopened(&e) => {
                     eprintln!("SKIPPED on the GPU: {e:?}");
@@ -603,7 +603,7 @@ fn a_made_form_writes_an_output_standing_as_one_member() {
 /// A sampled graph starts at a component giving one stored member, whether drawn or named,
 /// shows it, and runs.
 #[test]
-fn a_sampled_graph_shows_an_output_standing_as_one_member() {
+fn a_sampled_structure_shows_an_output_standing_as_one_member() {
     use mr_core::sample::{Feeds, sample, sample_from};
     let mut lib = duo_library();
     lib.components_mut().retain(|(name, _)| ["duo_values", "up_reference", "up_right"].contains(name));

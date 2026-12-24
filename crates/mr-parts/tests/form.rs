@@ -3,13 +3,13 @@
 //! at headroom 0 gives nothing above 1.0, at headroom 2 nothing above 4.0 and the same wherever
 //! its light lies below 1; a change of the headroom leaves stale exactly the nodes asking it,
 //! every writer of colour among them.
-use mr_core::{Graph, Options, Program};
+use mr_core::{BuiltStructure, Options, Program};
 
 const SIZE: [u32; 2] = [64, 40];
 
 /// The shipped graph `name` (`NAME SETTING...`) with its view's headroom set to `headroom`.
-fn at(name: &str, headroom: u32) -> Graph {
-    let mut g = mr_testing::graph(name);
+fn at(name: &str, headroom: u32) -> BuiltStructure {
+    let mut g = mr_testing::structure(name);
     let view = g.inputs.iter_mut().find(|i| i.name == "view").expect("a view");
     view.fields.push(("headroom".into(), headroom.into()));
     g
@@ -49,7 +49,7 @@ fn clipped_at_the_headroom(name: &str) -> Option<f32> {
 }
 
 #[test]
-fn a_shipped_graph_gives_its_colour_clipped_at_its_headroom() {
+fn a_shipped_structure_gives_its_colour_clipped_at_its_headroom() {
     let top = clipped_at_the_headroom("spine").expect("the CPU");
     eprintln!("spine: largest channel at headroom 2: {top}");
     if let Some(top) = clipped_at_the_headroom("spine walk.place=gpu prim.place=gpu shade.place=gpu") {
@@ -71,7 +71,7 @@ fn a_sunlit_writer_gives_its_colour_clipped_at_its_headroom() {
 /// A component of the library rewriting the graph's output in place, whose own code asks
 /// nothing of the form's knob `knob`: its output of a type stating a form, carrying an input of
 /// that type, its other inputs among the graph `g`'s, and no code of it naming the knob.
-fn formless_rewriter(g: &Graph, knob: &str) -> &'static str {
+fn formless_rewriter(g: &BuiltStructure, knob: &str) -> &'static str {
     let lib = mr_parts::library();
     let made = lib.made();
     made.parts
@@ -100,7 +100,7 @@ fn formless_rewriter(g: &Graph, knob: &str) -> &'static str {
 fn a_change_of_headroom_leaves_stale_exactly_the_nodes_asking_it() {
     let p = program("spine", 0).expect("the CPU");
     assert_eq!(p.incomplete("headroom", 2.0), ["shade"]);
-    let spine = mr_testing::graph("spine");
+    let spine = mr_testing::structure("spine");
     let rewriter = formless_rewriter(&spine, "headroom");
     eprintln!("the rewriter behind the output: {rewriter}");
     let g = mr_testing::behind_the_output(&mr_parts::library(), &spine, rewriter);

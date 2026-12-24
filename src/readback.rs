@@ -11,7 +11,7 @@ use mr_core::{Program, compile::unreachable, renderer::shoot};
 use mr_parts::flown::{Given, Pose, steered};
 
 /// The graphs and sizes measured when none are given.
-const GRAPHS: &[&str] = &["spine", "spine walk.place=gpu prim.place=gpu shade.place=gpu"];
+const RENDERERS: &[&str] = &["spine", "spine walk.place=gpu prim.place=gpu shade.place=gpu"];
 const SIZES: &[[u32; 2]] = &[[1920, 1080], [640, 400]];
 /// The part of a shot the Cost pane calls reading the outputs back.
 const READ_BACK: &str = "read the outputs back";
@@ -25,7 +25,7 @@ const TURN: f64 = 0.01;
 pub fn run(args: &[String]) -> Result<(), String> {
     // A setting is no graph: it is given every graph ([`super::compile_timed`]).
     let args = args.iter().filter(|a| !a.contains('='));
-    let (sizes, graphs): (Vec<&String>, Vec<&String>) = args.partition(|a| is_size(a));
+    let (sizes, renderers): (Vec<&String>, Vec<&String>) = args.partition(|a| is_size(a));
     let sizes: Vec<[u32; 2]> = match sizes.is_empty() {
         true => SIZES.to_vec(),
         false => {
@@ -33,9 +33,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
             given.collect::<Result<_, _>>()?
         }
     };
-    let graphs: Vec<String> = match graphs.is_empty() {
-        true => GRAPHS.iter().map(|g| g.to_string()).collect(),
-        false => graphs.into_iter().cloned().collect(),
+    let renderers: Vec<String> = match renderers.is_empty() {
+        true => RENDERERS.iter().map(|g| g.to_string()).collect(),
+        false => renderers.into_iter().cloned().collect(),
     };
     let frames = std::env::args()
         .find_map(|a| a.strip_prefix("--frames=").map(str::to_string))
@@ -45,7 +45,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         "graph size camera asked: read back median, whole frame median, bytes downloaded, \
          outputs read, words copied (per frame, {frames} frames after {WARM})"
     );
-    for path in &graphs {
+    for path in &renderers {
         for &size in &sizes {
             measure(path, size, frames)?;
         }
@@ -62,7 +62,7 @@ fn is_size(a: &str) -> bool {
 /// Prints the four cases of the graph named `path` at `size`; says why it is skipped where its
 /// devices do not open here.
 fn measure(path: &str, size: [u32; 2], frames: usize) -> Result<(), String> {
-    let (graph, program) = match super::compile_timed(path, true) {
+    let (structure, program) = match super::compile_timed(path, true) {
         Ok(made) => made,
         Err(u) if unreachable(&u.invalid) => {
             println!("SKIPPED {path}: {}", u.text);
@@ -72,14 +72,14 @@ fn measure(path: &str, size: [u32; 2], frames: usize) -> Result<(), String> {
     };
     let mut fed = super::sized_program(program, Some(size))?;
     fed.program.finish_builds();
-    let shown = graph.outputs.first().map(|o| o.0.clone()).ok_or(format!("{path} has no output"))?;
+    let shown = structure.outputs.first().map(|o| o.0.clone()).ok_or(format!("{path} has no output"))?;
     let lib = mr_parts::library();
-    let mut poses: Vec<_> = steered(&graph, &lib)
+    let mut poses: Vec<_> = steered(&structure, &lib)
         .into_iter()
-        .map(|(name, steer)| Ok((Pose::of(&graph, &lib, &name, &steer)?, name, steer)))
+        .map(|(name, steer)| Ok((Pose::of(&structure, &lib, &name, &steer)?, name, steer)))
         .collect::<Result<_, String>>()?;
-    let given = Given::of(&graph, &lib)?;
-    let sizes = mr_parts::dimensioned(&mr_parts::inputs_of(&graph));
+    let given = Given::of(&structure, &lib)?;
+    let sizes = mr_parts::dimensioned(&mr_parts::inputs_of(&structure));
     let said = format!("{path} {}x{}", size[0], size[1]);
     for asked in [None, Some(vec![shown.clone()])] {
         let names: Option<Vec<&str>> =

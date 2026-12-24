@@ -177,7 +177,7 @@ fn a_declared_range_reaches_the_library_and_clamps_nothing() {
     for v in ["-3", "0.5", "9", "1000"] {
         let s = Structure::default();
         s.node("number").named("n").knob("k", v);
-        let g = s.graph_in(&lib).unwrap();
+        let g = s.built_in(&lib).unwrap();
         assert_eq!(g.nodes[0].knobs, [("k".to_string(), v.parse().unwrap())]);
     }
 }

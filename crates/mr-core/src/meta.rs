@@ -6,7 +6,7 @@ use std::any::TypeId;
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use crate::{ApiDecl, CheckedBy, Component, EdgeOf, Graph, Library, Meaning, MetaField, Need, NodeType, Port, Takes};
+use crate::{ApiDecl, CheckedBy, Component, EdgeOf, BuiltStructure, Library, Meaning, MetaField, Need, NodeType, Port, Takes};
 
 /// Sorted types.
 fn sorted(t: impl Iterator<Item = TypeId>) -> Vec<TypeId> {
@@ -131,18 +131,18 @@ pub fn does_without(lib: &Library, c: &Component, port: &str) -> bool {
     !c.inputs.iter().any(|i| i.name == port) && lib.made().parts.iter().any(|p| same_type(&p.component, c) && optional(p))
 }
 
-/// `graph` without the edges into inputs its nodes' components do without ([`does_without`]), and
-/// per edge of it the edge of `graph` it is.
-pub fn taken<'g>(graph: &'g Graph, lib: &Library) -> (Cow<'g, Graph>, Vec<usize>) {
-    let component = |id: &str| graph.nodes.iter().find(|n| n.id == id).and_then(|n| lib.component(&n.component));
-    let kept: Vec<usize> = (0..graph.edges.len())
-        .filter(|&k| !component(&graph.edges[k].to.node).is_some_and(|c| does_without(lib, &c, &graph.edges[k].to.port)))
+/// `structure` without the edges into inputs its nodes' components do without ([`does_without`]),
+/// and per edge of it the edge of `structure` it is.
+pub fn taken<'g>(structure: &'g BuiltStructure, lib: &Library) -> (Cow<'g, BuiltStructure>, Vec<usize>) {
+    let component = |id: &str| structure.nodes.iter().find(|n| n.id == id).and_then(|n| lib.component(&n.component));
+    let kept: Vec<usize> = (0..structure.edges.len())
+        .filter(|&k| !component(&structure.edges[k].to.node).is_some_and(|c| does_without(lib, &c, &structure.edges[k].to.port)))
         .collect();
-    if kept.len() == graph.edges.len() {
-        return (Cow::Borrowed(graph), kept);
+    if kept.len() == structure.edges.len() {
+        return (Cow::Borrowed(structure), kept);
     }
-    let edges = kept.iter().map(|&k| graph.edges[k].clone()).collect();
-    (Cow::Owned(Graph { edges, ..graph.clone() }), kept)
+    let edges = kept.iter().map(|&k| structure.edges[k].clone()).collect();
+    (Cow::Owned(BuiltStructure { edges, ..structure.clone() }), kept)
 }
 
 /// The meaning `meta` carries under `t`'s form, or why it does not fit the form: every field of

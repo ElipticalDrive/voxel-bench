@@ -23,7 +23,7 @@ const FPS: f64 = 60.0;
 const P: f64 = 1.0 / FPS;
 
 fn here(name: &str) -> Circumstance {
-    Circumstance { graph: "planted".into(), size: "64x48".into(), name: name.into() }
+    Circumstance { renderer: "planted".into(), size: "64x48".into(), name: name.into() }
 }
 
 /// `durations` (in periods) run under `cap` against 60 fps, starting at `start` seconds.

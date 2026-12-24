@@ -50,8 +50,8 @@ impl Invalid {
 
 /// The refusals of a graph, gathered before any code of it is made: each check adds its own and
 /// hands on what it made beside what it refused, so none hides another; what is refused is marked
-/// where it stands ([`crate::graph::Graph::refused`]), and what follows from it is said by no check
-/// after.
+/// where it stands ([`crate::structure::BuiltStructure::refused`]), and what follows from it is
+/// said by no check after.
 #[derive(Default)]
 pub(crate) struct Refusals(Vec<Invalid>);
 

@@ -8,8 +8,8 @@ use std::any::TypeId;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use mr_core::graph::{EdgeSpec, End, NodeSpec};
-use mr_core::{Access, Component, Cursor, Domain, DynNode, FnDecl, Graph, Io, Library, Options};
+use mr_core::structure::{EdgeSpec, End, NodeSpec};
+use mr_core::{Access, Component, Cursor, Domain, DynNode, FnDecl, BuiltStructure, Io, Library, Options};
 use mr_core::{Out, Port, Program, Read, Stored, Write};
 
 use mr_parts::edges::voxel_volume::{Value, VoxelVolume};
@@ -87,7 +87,7 @@ fn pass(ty: Port, counts: Arc<Counts>) -> Component {
 /// The spine's graph cut to its hits (camera, storage, walk, rays), output `hits`; the ids of
 /// its storage and walk.
 struct Spine {
-    g: Graph,
+    g: BuiltStructure,
     store: String,
     walk: String,
 }
@@ -101,7 +101,7 @@ type Named<'a> = (&'a str, &'a str, &'a str);
 
 /// The spine's hits by its shape (camera, storage, walk, rays found as the tests find them).
 fn spine() -> Spine {
-    let full = mr_testing::graph("spine");
+    let full = mr_testing::structure("spine");
     let (cam, store) = (mr_testing::unfed(&full), mr_testing::storage(&full));
     let ids = [cam, store, mr_testing::walk(&full), mr_testing::rays(&full)];
     let kept: Vec<String> = ids.iter().map(|n| n.id.clone()).collect();
@@ -138,7 +138,7 @@ impl Spine {
     }
 
     /// The hits of `walk` over `store`, through the pass-through `counted` (if any).
-    fn graph(&self, store: Named, walk: Named, counted: Option<&str>) -> Graph {
+    fn structure(&self, store: Named, walk: Named, counted: Option<&str>) -> BuiltStructure {
         let mut g = self.g.clone();
         for n in &mut g.nodes {
             if n.id == self.store || n.id == self.walk {
@@ -212,7 +212,7 @@ fn planted(spine: &Spine, counts: &Arc<Counts>) -> (Library, Vec<Store>, Vec<Wal
 }
 
 /// The hits of the first frame of `g` on `world`, each part called through its dynamic form.
-fn hits(g: &Graph, lib: &Library, world: &str) -> Result<(std::sync::Arc<[u32]>, Stored), String> {
+fn hits(g: &BuiltStructure, lib: &Library, world: &str) -> Result<(std::sync::Arc<[u32]>, Stored), String> {
     let options = Options { fuse: false, ..Options::default() };
     let p = Program::compile_with(g, lib, options).map_err(|e| format!("{e:?}"))?;
     let mut p = mr_parts::Fed::with(p, world)?;
@@ -233,9 +233,9 @@ fn the_counted_volume_answers_as_the_volume() {
     let walk = *walks.iter().find(|w| w.0 == node(&spine.walk)).expect("the spine's walk");
     let store = (stores[k].0, stores[k].1, stores[k].2.name);
     let world = mr_testing::tests_world();
-    let direct = hits(&spine.graph(store, walk, None), &lib, world).unwrap().0;
+    let direct = hits(&spine.structure(store, walk, None), &lib, world).unwrap().0;
     let counted = format!("counted_{k}");
-    let through = hits(&spine.graph(store, walk, Some(&counted)), &lib, world).unwrap().0;
+    let through = hits(&spine.structure(store, walk, Some(&counted)), &lib, world).unwrap().0;
     assert!(counts.0.load(Ordering::SeqCst) > 0, "calls counted");
     assert!(direct.iter().any(|&w| w != 0) && direct == through, "the same hits");
 }

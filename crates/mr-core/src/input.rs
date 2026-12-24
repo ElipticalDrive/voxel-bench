@@ -1,5 +1,5 @@
 //! Input nodes: the caller's way of talking to the renderer, in the graph's own representation
-//! (see [`crate::graph`]). An input node is a system node of a stored type the library
+//! (see [`crate::structure`]). An input node is a system node of a stored type the library
 //! carries: one function, once a run, handing on the value its caller set last (in its
 //! stored form, so it crosses to a worker process like everything else), else the value the
 //! graph gives. Setting it remakes no node and builds nothing: it is a value, not a knob.
@@ -8,7 +8,7 @@ use std::{any::TypeId, sync::Arc};
 use crate::{
     Component, Domain, DynNode, FnDecl, Io, Library, Need, Out, Port, Read, Write,
     compile::Invalid,
-    graph::{Graph, INPUT_PORT, NodeSpec},
+    structure::{BuiltStructure, INPUT_PORT, NodeSpec},
 };
 
 /// The auto traits a type of open functions names, which tell no two apart.
@@ -348,30 +348,31 @@ fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
     Invalid::new(at, reason)
 }
 
-/// Whether an edge or an output of `graph` reads input node `name`.
-pub(crate) fn is_read(graph: &Graph, name: &str) -> bool {
-    graph.edges.iter().any(|e| e.from.node == name) || graph.outputs.iter().any(|(_, e)| e.node == name)
+/// Whether an edge or an output of `structure` reads input node `name`.
+pub(crate) fn is_read(structure: &BuiltStructure, name: &str) -> bool {
+    structure.edges.iter().any(|e| e.from.node == name) || structure.outputs.iter().any(|(_, e)| e.node == name)
 }
 
-/// `graph` (after [`crate::parts::apply`]) with each input node someone reads standing as a
+/// `structure` (after [`crate::parts::apply`]) with each input node someone reads standing as a
 /// node (first), and those nodes;
 /// an input node nothing reads is dropped. And what is refused, the checks after it going on: an
 /// input node of no known type, or of a name two have, stands as none, what reads it marked
-/// ([`Graph::refused`](field@Graph::refused)); one given a value it cannot hold stands without it.
-pub(crate) fn expand(graph: &Graph, lib: &Library) -> ((Graph, Vec<Input>), Vec<Invalid>) {
-    if graph.inputs.is_empty() {
-        return ((graph.clone(), vec![]), vec![]);
+/// ([`BuiltStructure::refused`](field@BuiltStructure::refused)); one given a value it cannot hold
+/// stands without it.
+pub(crate) fn expand(structure: &BuiltStructure, lib: &Library) -> ((BuiltStructure, Vec<Input>), Vec<Invalid>) {
+    if structure.inputs.is_empty() {
+        return ((structure.clone(), vec![]), vec![]);
     }
-    let mut g = Graph { inputs: vec![], nodes: vec![], ..graph.clone() };
+    let mut g = BuiltStructure { inputs: vec![], nodes: vec![], ..structure.clone() };
     let (mut inputs, mut errors) = (vec![], vec![]);
     let mut none: Vec<&String> = vec![];
-    for spec in &graph.inputs {
-        if graph.inputs.iter().filter(|i| i.name == spec.name).count() > 1 {
+    for spec in &structure.inputs {
+        if structure.inputs.iter().filter(|i| i.name == spec.name).count() > 1 {
             errors.push(invalid(&spec.name, "a second input node with this name"));
             none.push(&spec.name);
             continue;
         }
-        if !is_read(graph, &spec.name) {
+        if !is_read(structure, &spec.name) {
             continue;
         }
         let port = match stored_type(lib, &spec.ty) {
@@ -382,7 +383,7 @@ pub(crate) fn expand(graph: &Graph, lib: &Library) -> ((Graph, Vec<Input>), Vec<
                 continue;
             }
         };
-        let held = graph.held(&spec.name).output(INPUT_PORT);
+        let held = structure.held(&spec.name).output(INPUT_PORT);
         let element = InputElement::given(&spec.ty, &port, held);
         let port = port.holding(held);
         let knobs: Vec<_> = spec.knobs.iter().copied().chain(knobs(&port, &spec.fields)).collect();
@@ -397,9 +398,9 @@ pub(crate) fn expand(graph: &Graph, lib: &Library) -> ((Graph, Vec<Input>), Vec<
         g.nodes.push(NodeSpec { id: spec.name.clone(), component: format!("input : {}", spec.ty), knobs: vec![], unit: None, api: None, on: vec![], places: spec.places.clone() });
         inputs.push(Input { node: spec.name.clone(), element, port, given, knobs });
     }
-    g.refused.extend(graph.edges.iter().filter(|e| none.contains(&&e.from.node)).map(|e| e.to.clone()));
+    g.refused.extend(structure.edges.iter().filter(|e| none.contains(&&e.from.node)).map(|e| e.to.clone()));
     g.outputs.retain(|(_, e)| !none.contains(&&e.node));
-    g.nodes.extend(graph.nodes.iter().cloned());
+    g.nodes.extend(structure.nodes.iter().cloned());
     ((g, inputs), errors)
 }
 

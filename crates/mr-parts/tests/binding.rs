@@ -202,7 +202,7 @@ fn a_node_type_is_named_by_its_components_alone() {
 /// A renderer written as a Rust program says its components' names to the structure it builds,
 /// and reaches into none by path, as test code does; the same words elsewhere are a violation.
 #[test]
-fn a_program_names_components_only_as_a_graph_file_does() {
+fn a_program_names_components_only_as_a_structure_file_does() {
     let tree = root().join("target/binding/programs");
     let _ = fs::remove_dir_all(&tree);
     for (file, text) in [

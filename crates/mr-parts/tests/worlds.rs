@@ -9,7 +9,7 @@
 //! surfaces letting light through, on every world using it, with textures and without.
 use std::collections::BTreeSet;
 
-use mr_core::{Builds, Graph, Options, Program};
+use mr_core::{Builds, BuiltStructure, Options, Program};
 use mr_parts::{Feeder, World};
 
 /// The general program every world is shown by.
@@ -32,7 +32,7 @@ fn with_planted() -> Vec<(&'static str, World)> {
 }
 
 fn inputs() -> Vec<(String, String)> {
-    mr_parts::inputs_of(&mr_testing::graph("spine"))
+    mr_parts::inputs_of(&mr_testing::structure("spine"))
 }
 
 #[test]
@@ -79,7 +79,7 @@ fn every_world_feeds_the_same_values_twice_and_something_first() {
 
 /// `g` requesting at its views each feature it supports that `uses` holds and none other it
 /// supports; and the features `uses` holds that it does not support, left out.
-fn requesting(g: &Graph, uses: &BTreeSet<&'static str>) -> (Graph, Vec<&'static str>) {
+fn requesting(g: &BuiltStructure, uses: &BTreeSet<&'static str>) -> (BuiltStructure, Vec<&'static str>) {
     let lib = mr_parts::library();
     let (_, outputs) = mr_core::features::apply(g, &lib).unwrap_or_else(|e| panic!("{}", mr_core::compile::said(&e)));
     let supported: BTreeSet<&str> = outputs.iter().flat_map(|o| o.supported.iter().copied()).collect();
@@ -94,7 +94,7 @@ fn requesting(g: &Graph, uses: &BTreeSet<&'static str>) -> (Graph, Vec<&'static 
 
 /// The words of the first output of each of [`FRAMES`] frames of `g` fed world `name` at
 /// `settings`, every output holding something; else why not.
-fn shown(name: &str, settings: &[(&str, f64)], g: &Graph) -> Result<Vec<Vec<u32>>, String> {
+fn shown(name: &str, settings: &[(&str, f64)], g: &BuiltStructure) -> Result<Vec<Vec<u32>>, String> {
     let run = || -> Result<Vec<Vec<u32>>, String> {
         let options = Options { builds: Builds::Wait, ..Options::default() };
         let program = Program::compile_with(g, &mr_parts::library(), options).map_err(|e| mr_core::compile::said(&e))?;
@@ -118,13 +118,13 @@ fn shown(name: &str, settings: &[(&str, f64)], g: &Graph) -> Result<Vec<Vec<u32>
 }
 
 /// Why [`shown`] gives nothing; `None`: it does.
-fn runs(name: &str, settings: &[(&str, f64)], g: &Graph) -> Option<String> {
+fn runs(name: &str, settings: &[(&str, f64)], g: &BuiltStructure) -> Option<String> {
     shown(name, settings, g).err()
 }
 
 #[test]
 fn every_world_runs_through_the_general_program() {
-    let (g, all) = (mr_testing::graph(PROGRAM), mr_parts::worlds());
+    let (g, all) = (mr_testing::structure(PROGRAM), mr_parts::worlds());
     let failed = mr_core::check::each_at_once(&all, |(name, world)| {
         let (g, left) = requesting(&g, &world.features(world.small));
         if !left.is_empty() {
@@ -145,7 +145,7 @@ const THROUGH: &str = "spine-transparency";
 #[test]
 fn every_world_using_transparency_runs_through_the_program_showing_it() {
     let _keep = mr_core::Keep::new();
-    let g = mr_testing::graph(THROUGH);
+    let g = mr_testing::structure(THROUGH);
     let using: Vec<_> = mr_parts::worlds().into_iter().filter(|w| w.1.features(w.1.small).contains("transparency")).collect();
     assert!(!using.is_empty(), "no world uses transparency");
     let mut failed = vec![];
@@ -165,7 +165,7 @@ fn every_world_using_transparency_runs_through_the_program_showing_it() {
 #[test]
 fn a_pane_without_textures_shows_what_is_behind_it() {
     let _keep = mr_core::Keep::new();
-    let g = mr_testing::graph(THROUGH);
+    let g = mr_testing::structure(THROUGH);
     for (world, w) in mr_parts::worlds().into_iter().filter(|w| w.1.features(w.1.small).contains("transparency")) {
         let uses = |names: &[&'static str]| shown(world, w.small, &requesting(&g, &names.iter().copied().collect()).0).unwrap_or_else(|e| panic!("{e}"));
         assert!(uses(&["lighting", "transparency"]) != uses(&["lighting"]), "{world}: opaque without textures");

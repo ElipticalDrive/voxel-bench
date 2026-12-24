@@ -50,8 +50,8 @@ fn node(name: &str) -> Item {
 }
 
 /// A node of the spine, found by the graph's shape.
-fn spine(find: for<'a> fn(&'a mr_core::Graph) -> &'a mr_core::graph::NodeSpec) -> mr_core::graph::NodeSpec {
-    find(&mr_testing::graph("spine")).clone()
+fn spine(find: for<'a> fn(&'a mr_core::BuiltStructure) -> &'a mr_core::structure::NodeSpec) -> mr_core::structure::NodeSpec {
+    find(&mr_testing::structure("spine")).clone()
 }
 
 /// The spine's rays, walk, camera and storage.
@@ -74,7 +74,7 @@ fn store_id() -> String {
 #[test]
 fn the_canvas_is_panned_and_zoomed_about_the_pointer() {
     // The rays: found by the graph's shape.
-    let prim = mr_testing::rays(&mr_testing::graph("spine")).id.clone();
+    let prim = mr_testing::rays(&mr_testing::structure("spine")).id.clone();
     let mut h = Hand::new("spine", CANVAS);
     h.settle();
     for by in [LEFT, MIDDLE, RIGHT] {
@@ -104,7 +104,7 @@ fn the_canvas_is_panned_and_zoomed_about_the_pointer() {
 #[test]
 fn nodes_are_selected_and_dragged() {
     // The rays: found by the graph's shape.
-    let prim = mr_testing::rays(&mr_testing::graph("spine")).id.clone();
+    let prim = mr_testing::rays(&mr_testing::structure("spine")).id.clone();
     let mut h = Hand::new("spine", CANVAS);
     h.settle();
     let p = h.find(&prim).center();
@@ -924,12 +924,12 @@ fn tabs_are_dragged_into_another_order() {
 #[test]
 fn the_open_picker_opens_the_first_graph_file_typed_for() {
     let library = mr_editor::describe::Described::new(&mr_parts::library());
-    let ty_of = |n: &mr_core::graph::NodeSpec| library.component(&n.component).and_then(|a| a.node_type).map(|t| t.0.to_string());
+    let ty_of = |n: &mr_core::structure::NodeSpec| library.component(&n.component).and_then(|a| a.node_type).map(|t| t.0.to_string());
     let shipped = shipped();
-    let graphs: Vec<(PathBuf, mr_core::Graph)> = shipped.iter().map(|p| (p.clone(), mr_editor::choose::head(p).unwrap().graph)).collect();
-    let has = |g: &mr_core::Graph, ty: &str| g.nodes.iter().any(|n| ty_of(n).as_deref() == Some(ty));
+    let graphs: Vec<(PathBuf, mr_core::BuiltStructure)> = shipped.iter().map(|p| (p.clone(), mr_editor::choose::head(p).unwrap().graph)).collect();
+    let has = |g: &mr_core::BuiltStructure, ty: &str| g.nodes.iter().any(|n| ty_of(n).as_deref() == Some(ty));
     // A node type the spine has not whose name no description of a file without it holds.
-    let spine = mr_testing::graph("spine");
+    let spine = mr_testing::structure("spine");
     let types: std::collections::BTreeSet<String> = graphs.iter().flat_map(|g| g.1.nodes.iter().filter_map(ty_of)).collect();
     let said = |ty: &str| graphs.iter().any(|(p, g)| !has(g, ty) && common::program_text(&p.to_string_lossy()).to_lowercase().contains(&ty.to_lowercase()));
     let ty = types.iter().find(|t| !has(&spine, t) && !said(t)).expect("a node type to type").clone();
@@ -1461,7 +1461,7 @@ fn a_tip_in_a_menu_covers_none_of_its_rows() {
 #[test]
 fn the_graph_files_are_a_window_of_their_own() {
     let shipped = shipped();
-    let spine = mr_testing::graph("spine");
+    let spine = mr_testing::structure("spine");
     let other = shipped.iter().map(|p| (p.clone(), mr_editor::choose::head(p).unwrap().graph)).find(|g| g.1 != spine).expect("a graph file not the spine's");
     let stem = other.0.file_stem().unwrap().to_string_lossy().into_owned();
     let mut h = Hand::new("spine", "");

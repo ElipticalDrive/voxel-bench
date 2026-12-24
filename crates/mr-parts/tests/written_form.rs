@@ -3,14 +3,14 @@
 //! (`half`), neither forming what it writes, give their colours saturated at 2^headroom, below
 //! zero kept: in the dynamic form, built, fused and on the GPU, alike.
 //! Both are of [`mr_parts::planted::bare`], their ports found by what they are.
-use mr_core::{Builds, Component, Graph, Options, Program};
+use mr_core::{Builds, Component, BuiltStructure, Options, Program};
 use mr_parts::planted;
 use mr_parts::planted::bare::{bright, found, half, library};
 use mr_testing::{built, placed};
 
 /// The graph at `headroom`, its outputs `half` and, if `both`, `bright` (an edge observed is not
 /// fused), its nodes on the GPU if `gpu`.
-fn graph(headroom: u32, both: bool, gpu: bool) -> Graph {
+fn structure(headroom: u32, both: bool, gpu: bool) -> BuiltStructure {
     let f = found();
     built(|s| {
         let unit = gpu.then(|| s.unit(&["gpu"]).named("gpu"));
@@ -29,7 +29,7 @@ fn graph(headroom: u32, both: bool, gpu: bool) -> Graph {
 
 /// The first value of each output of one frame (every value of it alike), or none where the
 /// devices are lacking.
-fn first(g: &Graph, options: Options) -> Option<Vec<(String, [f32; 3])>> {
+fn first(g: &BuiltStructure, options: Options) -> Option<Vec<(String, [f32; 3])>> {
     let mut p = match Program::compile_with(g, &library(), options) {
         Ok(p) => p,
         Err(e) if mr_testing::unopened(&e) => return None,
@@ -75,7 +75,7 @@ fn a_bare_colour_above_the_top_is_written_at_the_top_on_the_cpu() {
     for headroom in [0, 2] {
         for both in [true, false] {
             for (way, options) in ways() {
-                let got = first(&graph(headroom, both, false), options).expect("the CPU");
+                let got = first(&structure(headroom, both, false), options).expect("the CPU");
                 assert_eq!(got, expected(headroom, both), "{way}, headroom {headroom}, bright observed: {both}");
             }
         }
@@ -86,7 +86,7 @@ fn a_bare_colour_above_the_top_is_written_at_the_top_on_the_cpu() {
 fn a_bare_colour_above_the_top_is_written_at_the_top_on_the_gpu() {
     for headroom in [0, 2] {
         for both in [true, false] {
-            let Some(got) = first(&graph(headroom, both, true), Options::default()) else {
+            let Some(got) = first(&structure(headroom, both, true), Options::default()) else {
                 eprintln!("SKIPPED: no GPU");
                 return;
             };
@@ -97,7 +97,7 @@ fn a_bare_colour_above_the_top_is_written_at_the_top_on_the_gpu() {
 
 /// The refusals of `lib` compiling the graph's dynamic way, as text.
 fn refused(lib: &mr_core::Library) -> String {
-    match Program::compile_with(&graph(0, true, false), lib, ways()[0].1) {
+    match Program::compile_with(&structure(0, true, false), lib, ways()[0].1) {
         Ok(_) => panic!("compiled"),
         Err(e) => format!("{e:?}"),
     }

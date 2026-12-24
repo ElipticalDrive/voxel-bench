@@ -9,9 +9,9 @@
 //! Before it is set its value is what the graph gives: the type's empty value (its stored form
 //! read from no words), each field given set in its first
 //! element ([`crate::Field`]). An input node nothing reads is dropped. An output node
-//! ([`Graph::outputs`]) hands any stored value to the caller. Outputs made by parts joined by no
-//! ordinary edge arrive each at its own pace ([`crate::asynchronous`]); those that must arrive
-//! together are put in one group.
+//! ([`BuiltStructure::outputs`]) hands any stored value to the caller. Outputs made by parts joined
+//! by no ordinary edge arrive each at its own pace ([`crate::asynchronous`]); those that must
+//! arrive together are put in one group.
 //!
 //! A group ([`GroupSpec`]) marks values as arriving together: a value of
 //! a type of members ([`crate::Parts::members`]), each member the output it names (of a node, an
@@ -209,7 +209,7 @@ pub const INPUT_PORT: &str = "value";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 /// The whole structure of a program: units, input nodes, nodes, groups, edges and outputs, by names.
-pub struct Graph {
+pub struct BuiltStructure {
     /// The units it runs on.
     pub topology: Topology,
     /// Input nodes, set by the program's caller.
@@ -264,8 +264,8 @@ pub struct Through {
     pub gate: usize,
 }
 
-impl Graph {
-    /// The gate node `node` stands for, if it is one ([`Graph::gated`]).
+impl BuiltStructure {
+    /// The gate node `node` stands for, if it is one ([`BuiltStructure::gated`]).
     fn through(&self, node: &str) -> Option<&Through> {
         self.gated.iter().find(|(n, _)| n == node).map(|(_, t)| t)
     }
@@ -286,18 +286,19 @@ impl Graph {
         }
     }
 
-    /// The features node `node` is made without ([`Graph::without`](field@Graph::without)).
+    /// The features node `node` is made without
+    /// ([`BuiltStructure::without`](field@BuiltStructure::without)).
     pub fn without(&self, node: &str) -> Vec<&'static str> {
         self.without.iter().find(|(n, _)| n == node).map_or(vec![], |(_, w)| w.clone())
     }
-    /// What node `node`'s ports hold ([`Graph::held`](field@Graph::held)).
+    /// What node `node`'s ports hold ([`BuiltStructure::held`](field@BuiltStructure::held)).
     pub fn held(&self, node: &str) -> crate::parts::Held {
         self.held.iter().find(|(n, _)| n == node).map_or_else(Default::default, |(_, h)| h.clone())
     }
 }
 
 /// The program building it ([`crate::structure::written`]); where none could, why, and its data.
-impl std::fmt::Display for Graph {
+impl std::fmt::Display for BuiltStructure {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match crate::structure::written(self, "") {
             Ok(program) => f.write_str(&program),

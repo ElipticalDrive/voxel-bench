@@ -3,7 +3,7 @@
 //! what it shows: with tiles of one pixel nothing comes back, no round after the first, and
 //! every other size gives that image, over views and a world edited every frame; on the CPU and
 //! with the rounds on the GPU (skipped where `gpu` cannot be opened).
-use mr_testing::{graph, images, knobbed};
+use mr_testing::{structure, images, knobbed};
 
 const SCREEN: [u32; 2] = [160, 100];
 
@@ -11,7 +11,7 @@ const SCREEN: [u32; 2] = [160, 100];
 /// equal those on the CPU without a round after the first; the graphs given `knobs`, the world
 /// fed `world`.
 fn assert_equal(sizes: &[f64], knobs: &[(&str, &str, f64)], world: &[(&str, &str, f64)], count: usize) {
-    let frames = |name: &str, size: f64| images(&knobbed(&graph(name), &[knobs, &[("seed", "size", size)]].concat()), world, SCREEN, count);
+    let frames = |name: &str, size: f64| images(&knobbed(&structure(name), &[knobs, &[("seed", "size", size)]].concat()), world, SCREEN, count);
     let once = frames("discover", 1.0).expect("on the CPU");
     for name in ["discover", "discover store.place=gpu walk.place=gpu disc.place=gpu shade.place=gpu"] {
         for &size in sizes {

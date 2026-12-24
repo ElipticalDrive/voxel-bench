@@ -47,7 +47,7 @@ fn no_unit_test_reaches_mr_testing() {
     let planted = root().join("target/one_library");
     let _ = fs::remove_dir_all(&planted);
     fs::create_dir_all(&planted).unwrap();
-    fs::write(planted.join("planted.rs"), format!("use {TESTING}::graph;\n")).unwrap();
-    fs::write(planted.join("linked.rs"), format!("use {TESTING}::graph;\n")).unwrap();
+    fs::write(planted.join("planted.rs"), format!("use {TESTING}::structure;\n")).unwrap();
+    fs::write(planted.join("linked.rs"), format!("use {TESTING}::structure;\n")).unwrap();
     assert_eq!(naming_testing(&planted).len(), 1);
 }

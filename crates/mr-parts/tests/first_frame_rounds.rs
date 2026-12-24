@@ -12,7 +12,7 @@ use mr_testing::unopened;
 
 use mr_core::{Builds, Options, Program};
 
-const GRAPH: &str = "discover store.place=gpu walk.place=gpu disc.place=gpu shade.place=gpu";
+const RENDERER: &str = "discover store.place=gpu walk.place=gpu disc.place=gpu shade.place=gpu";
 
 /// What one frame counted: rounds, batches run (a batch run again counted again), waits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,7 +25,7 @@ struct Counts {
 #[test]
 fn a_first_frame_of_rounds_runs_each_batch_at_most_once_more() {
     let _keep = mr_core::Keep::new();
-    let g = mr_testing::graph(GRAPH);
+    let g = mr_testing::structure(RENDERER);
     // Built code in place from the first frame: no build swapped in between frames.
     let wait = Options { builds: Builds::Wait, ..Options::default() };
     for size in [1.0, 8.0, 64.0] {

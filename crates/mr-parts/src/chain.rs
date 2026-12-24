@@ -15,7 +15,7 @@
 use mr_core::compile::Output;
 use mr_core::input::InputElement;
 use mr_core::structure::{self, Input, Structure};
-use mr_core::{Component, Graph, Library, Options, Port, Program};
+use mr_core::{Component, BuiltStructure, Library, Options, Port, Program};
 
 /// One post effect of a chain: a library component by its name, and its knobs.
 #[derive(Clone, Debug, PartialEq)]
@@ -56,22 +56,22 @@ pub struct Chain {
     run: Option<((Vec<InputElement>, usize), Program)>,
 }
 
-/// The input nodes of `graph` whose values reach its output `output`, traced back by its edges
+/// The input nodes of `structure` whose values reach its output `output`, traced back by its edges
 /// (through groups to their members); none where it has no such output.
-pub fn feeding(graph: &Graph, output: &str) -> Vec<String> {
-    let mut seen: Vec<String> = graph.outputs.iter().filter(|(n, _)| n == output).map(|(_, e)| e.node.clone()).collect();
+pub fn feeding(structure: &BuiltStructure, output: &str) -> Vec<String> {
+    let mut seen: Vec<String> = structure.outputs.iter().filter(|(n, _)| n == output).map(|(_, e)| e.node.clone()).collect();
     let mut at = 0;
     while let Some(name) = seen.get(at).cloned() {
         at += 1;
-        let from_edges = graph.edges.iter().filter(|e| e.to.node == name).map(|e| &e.from.node);
-        let members = graph.groups.iter().filter(|g| g.name == name).flat_map(|g| g.members.iter().map(|(_, e)| &e.node));
+        let from_edges = structure.edges.iter().filter(|e| e.to.node == name).map(|e| &e.from.node);
+        let members = structure.groups.iter().filter(|g| g.name == name).flat_map(|g| g.members.iter().map(|(_, e)| &e.node));
         for n in from_edges.chain(members) {
             if !seen.contains(n) {
                 seen.push(n.clone());
             }
         }
     }
-    seen.retain(|n| graph.inputs.iter().any(|i| i.name == *n));
+    seen.retain(|n| structure.inputs.iter().any(|i| i.name == *n));
     seen
 }
 
@@ -159,7 +159,7 @@ impl Chain {
     /// nodes [`given_name`]), the first effect refining the `first`th, its output [`OUTPUT`];
     /// refused when an effect is not in the library, carries no input to its output, or needs a
     /// type nothing given is of (named).
-    pub fn graph(&self, given: &[InputElement], first: usize) -> Result<Graph, String> {
+    pub fn built(&self, given: &[InputElement], first: usize) -> Result<BuiltStructure, String> {
         if self.effects.is_empty() {
             return Err("the chain holds no effect".into());
         }
@@ -206,18 +206,18 @@ impl Chain {
         }
         let (end, _) = previous.expect("an effect");
         s.output(end).named(OUTPUT);
-        s.graph_in(&self.lib)
+        s.built_in(&self.lib)
     }
 
-    /// The chain run once on `outputs` (`graph`'s after a frame) and `views` (the values of the
+    /// The chain run once on `outputs` (`structure`'s after a frame) and `views` (the values of the
     /// inputs the program drives, each holding every part of its type: the whole view), of
     /// which those [`feeding`] the output it refines ([`Chain::refines`]) are given: the last
     /// effect's output. Each is taken as the parts its effects read, those besides dropped where
     /// it enters ([`mr_core::input::narrowed`]). The program is made at the first frame and anew
     /// when the types given change (its histories then start again).
-    pub fn frame(&mut self, graph: &Graph, outputs: &[Output], views: &[Given]) -> Result<Output, String> {
+    pub fn frame(&mut self, structure: &BuiltStructure, outputs: &[Output], views: &[Given]) -> Result<Output, String> {
         let refined = self.refines(outputs)?;
-        let fed = feeding(graph, &outputs[refined].name);
+        let fed = feeding(structure, &outputs[refined].name);
         let mut given: Vec<Given> = outputs
             .iter()
             .map(|o| (o.name.clone(), InputElement { ty: o.ty.clone(), parts: o.parts.clone() }, o.words.to_vec()))
@@ -226,8 +226,8 @@ impl Chain {
         let elements: Vec<InputElement> = given.iter().map(|g| g.1.clone()).collect();
         let made_for = (elements, refined);
         if self.run.as_ref().is_none_or(|(was, _)| *was != made_for) {
-            let graph = self.graph(&made_for.0, refined)?;
-            let program = Program::compile_with(&graph, &self.lib, Options::default())
+            let structure = self.built(&made_for.0, refined)?;
+            let program = Program::compile_with(&structure, &self.lib, Options::default())
                 .map_err(|e| mr_core::compile::said(&e))?;
             self.run = Some((made_for, program));
         }

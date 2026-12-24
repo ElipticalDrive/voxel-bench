@@ -5,7 +5,7 @@
 //! of the rays hold it, and no other edge: the rays give it themselves, their query does not.
 use mr_testing::recorded;
 
-use mr_core::{Graph, Program};
+use mr_core::{BuiltStructure, Program};
 use mr_core::structure::{Input, Unit, Node, Structure};
 use mr_testing::{built, placed};
 
@@ -60,7 +60,7 @@ fn chain<'s>(s: &'s Structure, scene: Scene<'s>) -> (Node<'s>, Node<'s>) {
 }
 
 /// The rays' shading the output `image`.
-fn shaded(at: [f32; 3], z: f32, gpu: bool) -> Graph {
+fn shaded(at: [f32; 3], z: f32, gpu: bool) -> BuiltStructure {
     built(|s| {
         let (_, shade) = chain(s, scene(s, at, z, gpu));
         s.output(shade.out("colour")).named("image");
@@ -69,7 +69,7 @@ fn shaded(at: [f32; 3], z: f32, gpu: bool) -> Graph {
 
 /// The rays shaded by the reference shading from pictures and their levels, the view asking for
 /// mip levels when `asked`.
-fn pictured(asked: bool) -> Graph {
+fn pictured(asked: bool) -> BuiltStructure {
     built(|s| {
         let scene = scene(s, AT, 10.0, false);
         let view = scene.view.field("textures", 1);
@@ -95,7 +95,7 @@ fn pictured(asked: bool) -> Graph {
 
 /// The image (r, g, b) of `g`, the parts of each edge holding any and the sources built;
 /// `None` where the device does not open here.
-fn shown(g: &Graph) -> Option<recorded::Shown> {
+fn shown(g: &BuiltStructure) -> Option<recorded::Shown> {
     recorded::image(g, [16, 12], mr_testing::fed)
 }
 

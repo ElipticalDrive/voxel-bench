@@ -12,7 +12,7 @@
 //! machine's program is told with the shots asked of it ([`crate::far`]).
 use std::sync::{Mutex, MutexGuard, PoisonError, atomic::{AtomicBool, Ordering::SeqCst}};
 
-use crate::{Graph, Library, compile::Invalid, renderer::Knob};
+use crate::{BuiltStructure, Library, compile::Invalid, renderer::Knob};
 
 /// A feature of the system itself (see the module's text).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,13 +50,13 @@ impl Default for Requests {
 }
 
 impl Requests {
-    /// What `graph` requests, and what is refused of it.
-    pub(crate) fn of(graph: &Graph, lib: &Library) -> (Requests, Vec<Invalid>) {
+    /// What `structure` requests, and what is refused of it.
+    pub(crate) fn of(structure: &BuiltStructure, lib: &Library) -> (Requests, Vec<Invalid>) {
         let (out, mut refused) = (Requests::default(), vec![]);
-        let views = graph.inputs.iter().filter(|i| !crate::features::stated_by(lib, &i.ty).is_empty());
+        let views = structure.inputs.iter().filter(|i| !crate::features::stated_by(lib, &i.ty).is_empty());
         let given = views.map(|i| (i.name.clone(), &i.fields));
         // A generator's output states what the input node it feeds would.
-        for (view, fields) in given.chain(graph.stated.iter().map(|(end, fields)| (end.to_string(), fields))) {
+        for (view, fields) in given.chain(structure.stated.iter().map(|(end, fields)| (end.to_string(), fields))) {
             out.views().push((view.clone(), OF_SYSTEM.iter().map(|f| f.default).collect()));
             for (name, value) in fields {
                 refused.extend(out.set(&view, name, *value).and_then(Result::err).map(|e| Invalid::new(&view, e)));

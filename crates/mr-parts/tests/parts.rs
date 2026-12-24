@@ -22,15 +22,14 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use mr_core::{
-    Access, ApiType, Builds, Component, Domain, DynNode, EdgeHow, Extent, Feature, FnDecl, Graph, InputElement, Io,
+    Access, ApiType, Builds, Component, Domain, DynNode, EdgeHow, Extent, Feature, FnDecl, BuiltStructure, InputElement, Io,
     Library, Options, Out, Parts, Port, Program, Read, Stored, TypePart, Value, Write,
 };
 use mr_parts::planted;
 use mr_parts::planted::within;
 use mr_parts::planted::once;
 use mr_parts::planted::parts::{self as p, Elem, One, Two, W};
-use mr_core::graph::NodeSpec;
-use mr_core::structure::{Edge, Gate, Node, Structure};
+use mr_core::structure::{Edge, Gate, Node, NodeSpec, Structure};
 use mr_testing::{built, node_mut, on_gpu};
 
 const SIZE: [u32; 2] = [16, 12];
@@ -903,7 +902,7 @@ enum How {
 
 const HOWS: [How; 4] = [How::CpuApart, How::CpuFused, How::GpuApart, How::GpuFused];
 
-fn as_how(how: How, body: impl FnOnce(&Structure)) -> Graph {
+fn as_how(how: How, body: impl FnOnce(&Structure)) -> BuiltStructure {
     let mut g = built(body);
     if matches!(how, How::GpuApart | How::GpuFused) {
         on_gpu(&mut g, |n| n.component != "size" && n.component != "roots");
@@ -944,12 +943,12 @@ fn shows<'s>(s: &'s Structure, shown: &[(&str, Node<'s>)]) {
 }
 
 /// `g` compiled, the sources built for it; `None` where a device does not open here.
-fn compiled(seen: &Arc<Seen>, g: &Graph) -> Option<(Program, Vec<String>)> {
+fn compiled(seen: &Arc<Seen>, g: &BuiltStructure) -> Option<(Program, Vec<String>)> {
     let p = mr_testing::made(g, &library(seen), Options { builds: Builds::Wait, ..Options::default() })?;
     Some((p, seen.recorded()))
 }
 
-fn refused(seen: &Arc<Seen>, g: &Graph) -> String {
+fn refused(seen: &Arc<Seen>, g: &BuiltStructure) -> String {
     let e = Program::compile_with(g, &library(seen), Options::default()).err().expect("refused");
     said(&e)
 }
@@ -981,7 +980,7 @@ fn twins(s: &Structure, how: How, both: bool) {
 
 /// `kept`, `k`, relayed by `a` and then `last` into `r` over asynchronous edges, the edge into
 /// `r` asynchronous where `into`.
-fn relayed(last: &str, into: bool) -> Graph {
+fn relayed(last: &str, into: bool) -> BuiltStructure {
     built(|s| {
         let made = [("k", "kept"), ("a", "relay1"), (last, "relay2"), ("z", "size")];
         let [k, a, b, z] = nodes_of(s, made);
@@ -1613,7 +1612,7 @@ fn an_input_node_gives_the_parts_its_readers_read() {
 
 /// Observes, under `seen`, the edge of `p` (compiled from `g`) that `from` is the source of,
 /// or no longer.
-fn observe(p: &mut Program, g: &Graph, from: &str, on: bool) -> Result<(), String> {
+fn observe(p: &mut Program, g: &BuiltStructure, from: &str, on: bool) -> Result<(), String> {
     let k = g.edges.iter().position(|e| e.from.to_string() == from).unwrap_or_else(|| panic!("no edge from {from}"));
     p.observe(k, on.then_some("seen"))
 }
@@ -2277,7 +2276,7 @@ fn hits_and_their_node_objects_are_one_type_for_every_set_of_parts() {
     use mr_core::AsAny;
     let lib = mr_parts::library();
     // The field of hits: what the shipped spine's walk of rays gives, so this file names no part.
-    let spine = mr_testing::graph("spine");
+    let spine = mr_testing::structure("spine");
     let end = &spine.edges.iter().find(|e| e.from.port == "hits").expect("hits in the spine").from;
     let giver = lib.component(&spine.nodes.iter().find(|n| n.id == end.node).expect("a node").component).expect("listed");
     let field = giver.outputs.into_iter().find(|p| p.name == end.port).expect("its output");

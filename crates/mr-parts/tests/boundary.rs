@@ -1,7 +1,7 @@
 //! The boundary: input nodes set by the caller, output nodes handed to it. Names no part: a
 //! planted pass-through component is made for each stored type of the library; the graphs
 //! with a pose are the shipped ones and their input found by what the program says of it.
-use mr_testing::{frame, graph};
+use mr_testing::{frame, structure};
 use mr_parts::image::Image;
 use std::{
     env,
@@ -9,7 +9,7 @@ use std::{
     sync::OnceLock,
 };
 
-use mr_core::{Access, Builds, Component, Domain, DynNode, FnDecl, Graph, InputElement, InputValue, Io, Isolated, Library, Options, Out, Port, Program, Read, Renderer, Stored, Worker, Write, input, worker};
+use mr_core::{Access, Builds, Component, Domain, DynNode, FnDecl, BuiltStructure, InputElement, InputValue, Io, Isolated, Library, Options, Out, Port, Program, Read, Renderer, Stored, Worker, Write, input, worker};
 use mr_testing::built;
 
 const SCREEN: [u32; 2] = [4, 3];
@@ -84,7 +84,7 @@ fn output(p: &mut Program) -> std::sync::Arc<[u32]> {
 
 /// An input node `i` of type `ty`, its `fields` given, read by the planted node `pass_{k}`,
 /// whose output is the graph's.
-fn passed(ty: &str, k: usize, fields: &[(&str, i32)]) -> Graph {
+fn passed(ty: &str, k: usize, fields: &[(&str, i32)]) -> BuiltStructure {
     built(|s| {
         let mut i = s.input(ty).named("i");
         for &(field, v) in fields {
@@ -198,7 +198,7 @@ fn unread_mismatched_and_shown_inputs() {
 
 /// The input of `g` (it has one) and the words of its value with its type's first field set
 /// to `v`, as the graph would give it.
-fn moved(g: &Graph, lib: &Library, v: f64) -> InputValue {
+fn moved(g: &BuiltStructure, lib: &Library, v: f64) -> InputValue {
     let i = g.inputs.iter().find(|i| i.name == "view").expect("an input `view`");
     let port = input::stored_type(lib, &i.ty).unwrap();
     let f = port.stored.unwrap().fields[0];
@@ -209,10 +209,10 @@ fn moved(g: &Graph, lib: &Library, v: f64) -> InputValue {
 /// graph, frame by frame; setting it builds nothing (fused code built before the first
 /// frame) and the next frame moves.
 #[test]
-fn a_pose_set_by_the_caller_equals_one_given_in_the_graph() {
+fn a_pose_set_by_the_caller_equals_one_given_in_the_structure() {
     let lib = mr_parts::library();
     let wait = Options { builds: Builds::Wait, ..Options::default() };
-    let g = graph("spine");
+    let g = structure("spine");
     let (name, element, words) = moved(&g, &lib, 3.0);
     let mut text = g.clone();
     let f = input::stored_type(&lib, &g.inputs[0].ty).unwrap().stored.unwrap().fields[0];
@@ -238,7 +238,7 @@ fn child() {
         return;
     }
     worker::serve(|name| {
-        Program::compile(&graph(name), &mr_parts::library()).map_err(|e| format!("{e:?}"))
+        Program::compile(&structure(name), &mr_parts::library()).map_err(|e| format!("{e:?}"))
     })
     .unwrap();
 }
@@ -248,7 +248,7 @@ fn child() {
 #[test]
 fn an_input_set_in_a_worker_equals_one_set_on_a_thread() {
     let lib = mr_parts::library();
-    let g = graph("spine");
+    let g = structure("spine");
     let (name, element, words) = moved(&g, &lib, 3.0);
     let source = g.clone();
     let thread = Renderer::start("thread", move || {
@@ -285,7 +285,7 @@ fn an_input_set_in_a_worker_equals_one_set_on_a_thread() {
 #[test]
 fn two_cameras_of_two_sizes_feed_two_outputs() {
     let lib = mr_parts::library();
-    let spine = graph("spine");
+    let spine = structure("spine");
     let two = built(|s| {
         let view = |name: &str, w: i32, h: i32| {
             s.input("camera data").named(name).field("w", w).field("h", h).field("lighting", 1)
@@ -357,7 +357,7 @@ fn kept(name: &str) -> (u32, u32, Vec<[u8; 3]>) {
 /// (`tests/fixtures/world/`); the edits change the image.
 #[test]
 fn a_world_given_through_the_input_equals_the_node_it_replaced() {
-    let mut p = mr_testing::fed(Program::compile(&graph("spine"), &mr_parts::library()).unwrap());
+    let mut p = mr_testing::fed(Program::compile(&structure("spine"), &mr_parts::library()).unwrap());
     p.feeder.set("world", "edits", 24.0).unwrap();
     let mut images = vec![];
     for k in 0..4 {
@@ -375,11 +375,11 @@ fn a_world_given_through_the_input_equals_the_node_it_replaced() {
 #[test]
 fn the_size_changes_between_frames() {
     let lib = mr_parts::library();
-    let mut p = mr_testing::fed(Program::compile(&graph("spine"), &lib).unwrap());
+    let mut p = mr_testing::fed(Program::compile(&structure("spine"), &lib).unwrap());
     for s in [[40, 30], [16, 8], [16, 8], [40, 30], [7, 5]] {
         let got = frame(&mut p, s).unwrap().remove(0).1;
         assert_eq!([got.w, got.h], s);
-        let mut fresh = mr_testing::fed(Program::compile(&graph("spine"), &lib).unwrap());
+        let mut fresh = mr_testing::fed(Program::compile(&structure("spine"), &lib).unwrap());
         assert!(frame(&mut fresh, s).unwrap().remove(0).1 == got, "at {s:?}");
     }
 }
@@ -394,7 +394,7 @@ fn the_look_the_world_feeds_shades_the_frame() {
     let (colours, sky) = ("world.materials.colours", "world.lighting.sky");
     let changed: &[(&str, &str, f64)] = &[(colours, "r", 0.0), (colours, "b", 1.0), (sky, "r", 1.0), (sky, "yp", 0.5)];
     let shot = |name: &str, set: &[(&str, &str, f64)]| {
-        let mut p = mr_testing::fed(Program::compile(&graph(name), &lib).unwrap());
+        let mut p = mr_testing::fed(Program::compile(&structure(name), &lib).unwrap());
         mr_parts::set_size(&mut p, s).unwrap();
         p.feeder.feed(&mut p.program).unwrap();
         for (input, field, v) in set {
@@ -413,8 +413,8 @@ fn the_look_the_world_feeds_shades_the_frame() {
 /// A world that offers no look leaves nothing to feed a shading node's inputs of it: the spine
 /// without those input nodes is refused, saying which inputs its shading node lacks.
 #[test]
-fn a_graph_without_the_look_cannot_shade() {
-    let mut g = graph("spine");
+fn a_structure_without_the_look_cannot_shade() {
+    let mut g = structure("spine");
     g.edges.retain(|e| e.from.node != "world" || e.to.node != "shade");
     let err = Program::compile(&g, &mr_parts::library()).err().expect("refused");
     let shown = format!("{err:?}");
@@ -427,11 +427,11 @@ fn a_graph_without_the_look_cannot_shade() {
 /// process, the caller connecting the sink). The words handed over are the program's words
 /// each time; a window, which shows them, is given them by the same worker.
 #[test]
-fn the_same_graph_runs_headless_to_a_file_and_to_a_window() {
+fn the_same_structure_runs_headless_to_a_file_and_to_a_window() {
     use mr_parts::sink::{self, Sink};
     let lib = mr_parts::library();
     let path = "spine";
-    let g = mr_testing::graph(path);
+    let g = mr_testing::structure(path);
     let size = [64, 40];
     let run = || {
         let mut p = mr_testing::fed(Program::compile(&g, &lib).unwrap());

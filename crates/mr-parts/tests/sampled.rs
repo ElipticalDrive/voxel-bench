@@ -42,7 +42,7 @@ use mr_core::guard::Records;
 use mr_core::sample::{Feeds, NODES, draws, sample, sample_from, sizes};
 use mr_core::structure::{Structure, written};
 use mr_core::{
-    Access, Builds, Component, Domain, DynNode, EdgeHow, EdgeOf, FnDecl, Graph, InputElement, Io, Library, Meaning, Merge,
+    Access, Builds, Component, Domain, DynNode, EdgeHow, EdgeOf, FnDecl, BuiltStructure, InputElement, Io, Library, Meaning, Merge,
     MetaField, MetaValue, NodeType, Options, Out, Port, Program, Read, Stored, UnitSpec, Write, input,
 };
 use std::sync::OnceLock;
@@ -74,7 +74,7 @@ struct Held {
 
 impl Held {
     /// Its graph and the sizes it runs at.
-    fn read(&self) -> (Graph, Vec<Size>) {
+    fn read(&self) -> (BuiltStructure, Vec<Size>) {
         let g = built(self.program);
         let sizes = sizes_of(&g, self.sizes).unwrap_or_else(|e| panic!("the graph held of seed {}: {e}", self.seed));
         (g, sizes)
@@ -385,7 +385,7 @@ type Frame = (Vec<(String, std::sync::Arc<[u32]>, Stored)>, Vec<(String, u64)>);
 type Size = Vec<(String, Port, Vec<(String, f64)>)>;
 
 /// The sizes graph `g` of seed `seed` runs at, one after the other.
-fn sized(g: &Graph, seed: u64) -> Vec<Size> {
+fn sized(g: &BuiltStructure, seed: u64) -> Vec<Size> {
     let inputs: Vec<(String, String)> = mr_parts::inputs_of(g);
     let stating = mr_parts::dimensioned(&inputs);
     let port = |name: &str| input::stored_type(&mr_parts::library(), &g.inputs.iter().find(|i| i.name == name).unwrap().ty).unwrap();
@@ -396,7 +396,7 @@ fn sized(g: &Graph, seed: u64) -> Vec<Size> {
 }
 
 /// Of graph `g`, the sizes `text` writes (as [`Held`] does), or why it does not.
-fn sizes_of(g: &Graph, text: &str) -> Result<Vec<Size>, String> {
+fn sizes_of(g: &BuiltStructure, text: &str) -> Result<Vec<Size>, String> {
     let inputs: Vec<(String, String)> = mr_parts::inputs_of(g);
     let stating = mr_parts::dimensioned(&inputs);
     let lib = mr_parts::library();
@@ -431,7 +431,7 @@ fn shown(sizes: &[Size]) -> String {
 
 /// Graph `g` of seed `seed` run over `sizes`, which found `what` (its first line), as an entry
 /// of [`REPLAY`] or [`LEFT_OUT`] is written; or why no program builds it.
-fn held(what: &str, seed: u64, g: &Graph, sizes: &[Size]) -> Result<String, String> {
+fn held(what: &str, seed: u64, g: &BuiltStructure, sizes: &[Size]) -> Result<String, String> {
     let (found, sizes) = (what.lines().next().unwrap_or(""), shown(sizes));
     let program = written(g, "")?;
     let (_, body) = program.split_once("s: &Structure) {\n").expect("a function");
@@ -499,7 +499,7 @@ struct Tally {
 
 /// A finding `what` of graph `g` of seed `seed` run over `sizes`: said with the entry
 /// holding it to paste into [`REPLAY`] or [`LEFT_OUT`].
-fn finding(t: &mut Tally, seed: u64, g: &Graph, sizes: &[Size], what: String) {
+fn finding(t: &mut Tally, seed: u64, g: &BuiltStructure, sizes: &[Size], what: String) {
     let entry = held(&what, seed, g, sizes).unwrap_or_else(|why| format!("no program builds it ({why}): {g:?}"));
     t.findings.push(format!("seed {seed}: {what}\nheld (into REPLAY or LEFT_OUT):\n{entry}"));
 }
@@ -507,7 +507,7 @@ fn finding(t: &mut Tally, seed: u64, g: &Graph, sizes: &[Size], what: String) {
 fn one(t: &mut Tally, seed: u64) {
     let g = sample(&mr_parts::library(), seed);
     let sizes = sized(&g, seed);
-    one_graph(t, seed, g, sizes);
+    one_structure(t, seed, g, sizes);
 }
 
 /// The options a graph is run with to be compared, fused (builds waited for) or not: a
@@ -554,7 +554,7 @@ fn exact(name: &str, c: &Component) -> bool {
 /// `g` with each node on a unit of a device beside the host, whose functions `lib` has code of the
 /// host's for, on the default unit (`None`: there is none), and whether every node on such a unit
 /// is [`exact`]: the others run as they did, on equal values then.
-fn home(g: &Graph, lib: &Library) -> Option<(Graph, bool)> {
+fn home(g: &BuiltStructure, lib: &Library) -> Option<(BuiltStructure, bool)> {
     const HOST: &str = "cpu";
     let native: Vec<&str> = lib.apis().iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect();
     let (mut home, mut moved, mut alike) = (g.clone(), false, true);
@@ -575,7 +575,7 @@ fn home(g: &Graph, lib: &Library) -> Option<(Graph, bool)> {
 
 /// `g` with its node `k` on a work group of two units of the host's: the input `port` it reads
 /// split before it (none: every one read whole), its output `out` joined after it.
-fn split(g: &Graph, k: usize, port: Option<&str>, out: &str) -> Graph {
+fn split(g: &BuiltStructure, k: usize, port: Option<&str>, out: &str) -> BuiltStructure {
     let mut g = g.clone();
     g.topology.units.extend(built(|s| {
         let units = [0, 1].map(|u| s.unit(&["cpu"]).cores(1).named(&format!("split{u}")));
@@ -600,7 +600,7 @@ fn split(g: &Graph, k: usize, port: Option<&str>, out: &str) -> Graph {
 
 /// `g` split ([`split`]) at the first of its nodes on the default unit that can be, compiled with
 /// `lib`; `None`: at none. One the compiler panicked on, in place of refusing it: `Err`, said.
-fn first_split(g: &Graph, lib: &Library) -> Option<Result<Program, String>> {
+fn first_split(g: &BuiltStructure, lib: &Library) -> Option<Result<Program, String>> {
     let plain = |port: &str, id: &str| {
         let mut to = g.edges.iter().filter(|e| e.to.node == id && e.to.port == port);
         to.any(|e| !e.late && !e.asynchronous && !e.iterated)
@@ -655,7 +655,7 @@ fn beyond(got: &[Frame], want: &[Frame], exact: bool) -> Option<String> {
 
 /// Holds graph `g`, which gives `plain` run with [`compared`] options unfused, to it under each
 /// [`Change`]: those it took, each with how it differs if it does.
-fn changed(lib: &Library, g: &Graph, seed: u64, sizes: &[Size], plain: &[Frame]) -> Vec<(Change, Option<String>)> {
+fn changed(lib: &Library, g: &BuiltStructure, seed: u64, sizes: &[Size], plain: &[Frame]) -> Vec<(Change, Option<String>)> {
     let options = compared(false);
     let refused = |e: Vec<mr_core::Invalid>| format!("refused: {}", mr_core::compile::said(&e));
     let run = |p: Result<Program, String>, differ: &dyn Fn(&[Frame]) -> Option<String>| -> Option<String> {
@@ -687,7 +687,7 @@ fn changed(lib: &Library, g: &Graph, seed: u64, sizes: &[Size], plain: &[Frame])
 
 /// Graph `g` run unfused and fused over `sizes`, its inputs fed values of seed `seed`: tallied
 /// in `t`, what differs a finding.
-fn one_graph(t: &mut Tally, seed: u64, g: Graph, sizes: Vec<Size>) {
+fn one_structure(t: &mut Tally, seed: u64, g: BuiltStructure, sizes: Vec<Size>) {
     let lib = mr_parts::library();
     t.sampled += 1;
     for e in &g.edges {
@@ -1061,7 +1061,7 @@ fn a_fault_planted_for_each_change_is_caught() {
         }
     });
     let after = |component: &str, [takes, gives]: [&str; 2]| {
-        let mut g = mr_testing::graph("spine");
+        let mut g = mr_testing::structure("spine");
         let shown = std::mem::replace(&mut g.outputs[0].1, end(&format!("mark.{gives}")));
         g.nodes.push(node_of("mark", component));
         let view = mr_testing::input_of(&g, "camera data").to_string();
@@ -1071,7 +1071,7 @@ fn a_fault_planted_for_each_change_is_caught() {
         g.nodes.iter_mut().filter(|n| n.id != "mark").for_each(|n| n.unit = Some("rest".into()));
         g
     };
-    let caught = |g: &Graph| -> Option<Vec<Change>> {
+    let caught = |g: &BuiltStructure| -> Option<Vec<Change>> {
         let sizes = sized(g, 1);
         let mut p = mr_testing::made(g, &lib, compared(false))?;
         let mut feeds = Feeds::new(&lib, &p, 1).unwrap();
@@ -1094,13 +1094,13 @@ fn a_fault_planted_for_each_change_is_caught() {
 
 /// The seeds `entries` (as [`LEFT_OUT`]) leave out, each said with what it found; a finding of
 /// each entry whose seed no longer draws its graph.
-fn left_out(t: &mut Tally, entries: &[Held], graph: impl Fn(&Held) -> Graph) -> Vec<u64> {
+fn left_out(t: &mut Tally, entries: &[Held], structure: impl Fn(&Held) -> BuiltStructure) -> Vec<u64> {
     let lib = mr_parts::library();
     let mut seeds = vec![];
     for h in entries {
         let (found, seed) = (h.found, h.seed);
         println!("seed {seed} left out: {found}");
-        if sample(&lib, seed) != graph(h) {
+        if sample(&lib, seed) != structure(h) {
             t.findings.push(format!("seed {seed} no longer draws the graph this entry is about (left out for: {found}); the entry goes, or holds what the seed draws now"));
         }
         seeds.push(seed);
@@ -1109,7 +1109,7 @@ fn left_out(t: &mut Tally, entries: &[Held], graph: impl Fn(&Held) -> Graph) -> 
 }
 
 #[test]
-fn sampled_valid_graphs_run_and_fused_is_measured() {
+fn sampled_valid_structures_run_and_fused_is_measured() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
     let mut t = Tally::default();
@@ -1131,7 +1131,7 @@ fn sampled_valid_graphs_run_and_fused_is_measured() {
             let g = sample(&mr_parts::library(), seed);
             let sizes = sized(&g, seed);
             println!("seed {seed}, sizes {}:\n{g}", shown(&sizes));
-            one_graph(&mut t, seed, g, sizes);
+            one_structure(&mut t, seed, g, sizes);
         }
     }
     let mut further = (0..FURTHEST).filter(|s| full && !seeds.contains(s) && !left_out.contains(s));
@@ -1181,7 +1181,7 @@ const DRAWING: usize = 4;
 /// is in none.
 #[test]
 #[ignore = "run by `scripts/check.py component NAME`"]
-fn sampled_graphs_drawing_one_component() {
+fn sampled_structures_drawing_one_component() {
     let name = std::env::var("MR_CHECK_COMPONENT").expect("MR_CHECK_COMPONENT names a component");
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
@@ -1198,7 +1198,7 @@ fn sampled_graphs_drawing_one_component() {
         }
         if let Some(g) = sample_from(&lib, &name, seed) {
             let sizes = sized(&g, seed);
-            one_graph(&mut t, seed, g, sizes);
+            one_structure(&mut t, seed, g, sizes);
             seeds.push(seed);
         }
     }
@@ -1243,13 +1243,13 @@ fn a_named_component_is_drawn_however_large_the_library() {
 
 /// Each graph [`REPLAY`] holds runs, at its sizes and fed values of its seed, with no finding.
 #[test]
-fn every_held_graph_gives_no_finding() {
+fn every_held_structure_gives_no_finding() {
     let _keep = mr_core::Keep::new();
     let mut t = Tally::default();
     for h in REPLAY {
         let (g, sizes) = h.read();
         println!("held graph of seed {}, found: {}", h.seed, h.found);
-        one_graph(&mut t, h.seed, g, sizes);
+        one_structure(&mut t, h.seed, g, sizes);
     }
     println!("{} held, valid {}, ran {}, refused in a region {}", REPLAY.len(), t.valid, t.ran, t.refused_in_region);
     assert!(t.findings.is_empty(), "{} findings:\n{}", t.findings.len(), t.findings.join("\n"));
@@ -1258,7 +1258,7 @@ fn every_held_graph_gives_no_finding() {
 /// A finding says its graph as the entry to paste: every entry held is, word for word, what a
 /// finding of its graph prints, and the one of [`LATE_TONE`] runs.
 #[test]
-fn a_finding_pasted_holds_its_graph_and_runs() {
+fn a_finding_pasted_holds_its_structure_and_runs() {
     let _keep = mr_core::Keep::new();
     let this = include_str!("sampled.rs");
     for h in REPLAY.iter().chain(LEFT_OUT) {
@@ -1272,14 +1272,14 @@ fn a_finding_pasted_holds_its_graph_and_runs() {
     finding(&mut t, h.seed, &g, &sizes, format!("{}\nsaid on a second line", h.found));
     assert!(t.findings[0].ends_with(&held(h.found, h.seed, &g, &sizes).unwrap()), "{}", t.findings[0]);
     let mut t = Tally::default();
-    one_graph(&mut t, h.seed, g, sizes);
+    one_structure(&mut t, h.seed, g, sizes);
     assert_eq!(t.ran, 1, "it runs");
     assert!(t.findings.is_empty(), "{}", t.findings.join("\n"));
 }
 
 /// The nodes of `g` whose component is a generator ([`Meaning::Generator`], as its declaration
 /// says): a generator feeds a graph from outside, through its inputs, and is never its node.
-fn generator_nodes(g: &Graph) -> Vec<String> {
+fn generator_nodes(g: &BuiltStructure) -> Vec<String> {
     let lib = mr_parts::library();
     let made = lib.made();
     let generator = |name: &str| made.parts.iter().any(|p| p.name == name && p.meaning == Some(Meaning::Generator));
@@ -1290,15 +1290,15 @@ fn generator_nodes(g: &Graph) -> Vec<String> {
 /// graph a check builds has a generator node; a graph with one is told by [`generator_nodes`]
 /// and refused by the compiler.
 #[test]
-fn no_shipped_held_or_sampled_graph_has_a_generator_node() {
+fn no_shipped_held_or_sampled_structure_has_a_generator_node() {
     let lib = mr_parts::library();
-    let mut graphs = mr_testing::shipped();
-    assert!(graphs.len() > 1);
+    let mut structures = mr_testing::shipped();
+    assert!(structures.len() > 1);
     for h in REPLAY.iter().chain(LEFT_OUT) {
-        graphs.push((format!("held graph of seed {} ({})", h.seed, h.found), h.read().0));
+        structures.push((format!("held graph of seed {} ({})", h.seed, h.found), h.read().0));
     }
-    graphs.extend((0..SEEDS).map(|seed| (format!("seed {seed}"), sample(&lib, seed))));
-    let with: Vec<String> = graphs
+    structures.extend((0..SEEDS).map(|seed| (format!("seed {seed}"), sample(&lib, seed))));
+    let with: Vec<String> = structures
         .iter()
         .filter_map(|(name, g)| Some(generator_nodes(g)).filter(|n| !n.is_empty()).map(|n| format!("{name}: {}", n.join(", "))))
         .collect();
@@ -1332,7 +1332,7 @@ fn no_shipped_held_or_sampled_graph_has_a_generator_node() {
 /// ([`Generated::output`]) leaves the graph no generator node, and joined again it is the graph
 /// planted.
 #[test]
-fn a_fed_graph_holds_input_nodes_where_its_generators_were() {
+fn a_fed_structure_holds_input_nodes_where_its_generators_were() {
     let lib = mr_parts::library();
     let made = lib.made();
     let generators: Vec<_> = made.parts.iter().filter(|p| p.meaning == Some(Meaning::Generator)).collect();
@@ -1343,11 +1343,11 @@ fn a_fed_graph_holds_input_nodes_where_its_generators_were() {
             let n0 = s.node(p.name).named("n0");
             s.output(n0.out(out)).named("o");
         });
-        let mut fed = Generated::new(Graph::default());
+        let mut fed = Generated::new(BuiltStructure::default());
         fed.node(planted.nodes[0].clone(), true);
         fed.output(&lib, "o".into(), planted.outputs[0].1.clone());
-        assert!(generator_nodes(&fed.graph).is_empty(), "{}: {:?}", p.name, fed.graph.nodes);
-        assert_eq!(fed.graph.inputs.len(), 1, "{}", p.name);
+        assert!(generator_nodes(&fed.structure).is_empty(), "{}: {:?}", p.name, fed.structure.nodes);
+        assert_eq!(fed.structure.inputs.len(), 1, "{}", p.name);
         assert_eq!(fed.joined(), planted, "{}", p.name);
     }
 }
@@ -1355,7 +1355,7 @@ fn a_fed_graph_holds_input_nodes_where_its_generators_were() {
 /// An entry of [`LEFT_OUT`] leaves its seed out while the seed draws its graph, and is a finding
 /// once the seed draws another.
 #[test]
-fn a_seed_left_out_for_a_graph_it_no_longer_draws_is_a_finding() {
+fn a_seed_left_out_for_a_structure_it_no_longer_draws_is_a_finding() {
     let lib = mr_parts::library();
     let g = sample(&lib, 0);
     // Entries of seeds 0 and 1, each holding what seed 0 draws.
@@ -1374,9 +1374,9 @@ fn a_seed_left_out_for_a_graph_it_no_longer_draws_is_a_finding() {
 /// demand, the first [`REFUSED`] seeds whose first attempt is so refused (how many of
 /// the library's own are, printed).
 #[test]
-fn a_graph_refused_for_parts_not_given_is_drawn_again() {
+fn a_structure_refused_for_parts_not_given_is_drawn_again() {
     const REFUSED: usize = 4;
-    let refused = |g: &Graph, lib: &Library| mr_core::members::as_compiled(g, lib).is_err_and(|e| e.iter().any(|e| e.parts_not_given));
+    let refused = |g: &BuiltStructure, lib: &Library| mr_core::members::as_compiled(g, lib).is_err_and(|e| e.iter().any(|e| e.parts_not_given));
     let once = |seed: &u64, lib: &Library| draws(lib, *seed, NODES).next().is_some_and(|g| refused(&g, lib));
     let mut lib = mr_parts::library();
     println!("of the library itself: {} of {SEEDS} seeds", (0..SEEDS).filter(|s| once(s, &lib)).count());
@@ -1404,12 +1404,12 @@ fn a_graph_refused_for_parts_not_given_is_drawn_again() {
 /// without them, and no graph changes for a generator more, which is an input node as those
 /// before it.
 #[test]
-fn a_component_more_changes_only_the_graphs_it_is_drawn_into() {
+fn a_component_more_changes_only_the_structures_it_is_drawn_into() {
     let lib = mr_parts::library();
     let made = lib.made();
     let of = |m: Meaning| made.parts.iter().find(|p| p.meaning == Some(m) && p.component.outputs[0].stored.is_some()).expect("such a part");
     let changed = |more: &Library| {
-        let holds = |g: &Graph| g.nodes.iter().any(|n| n.component.starts_with("planted_more"));
+        let holds = |g: &BuiltStructure| g.nodes.iter().any(|n| n.component.starts_with("planted_more"));
         let mut changed = 0;
         for seed in 0..SEEDS {
             for (now, was) in draws(more, seed, NODES).zip(draws(&lib, seed, NODES)).take(2) {

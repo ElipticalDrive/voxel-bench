@@ -4,7 +4,7 @@
 //! ([`mr_parts::chain::Effect`]), and the graph output it refines where it names one
 //! ([`Setting`]); the changes the user makes to it are [`Change`]s, the same from the pane, a
 //! script and the kept lines.
-use mr_core::{Graph, Library};
+use mr_core::{BuiltStructure, Library};
 pub use mr_parts::chain::Effect;
 
 /// The chain as the editor holds it: its effects, in order, and the graph output it refines by
@@ -123,8 +123,8 @@ pub fn carriers(lib: &Library) -> Vec<(&'static str, String)> {
 
 /// The outputs of `graph`, by name, each with the name of its type (those of no known node's
 /// port left out).
-pub fn outputs(graph: &Graph, lib: &Library) -> Vec<(String, String)> {
-    let ty = |end: &mr_core::graph::End| {
+pub fn outputs(graph: &BuiltStructure, lib: &Library) -> Vec<(String, String)> {
+    let ty = |end: &mr_core::structure::End| {
         let node = graph.nodes.iter().find(|n| n.id == end.node)?;
         let c = lib.component(&node.component)?;
         c.outputs.iter().find(|o| o.name == end.port).map(|o| o.category_name())
@@ -134,7 +134,7 @@ pub fn outputs(graph: &Graph, lib: &Library) -> Vec<(String, String)> {
 
 /// Of `carriers`, the components the chain may take after `graph`: those refining a type one of
 /// the graph's outputs is of.
-pub fn offered<'a>(carriers: &'a [(&'static str, String)], graph: &Graph, lib: &Library) -> Vec<&'a (&'static str, String)> {
+pub fn offered<'a>(carriers: &'a [(&'static str, String)], graph: &BuiltStructure, lib: &Library) -> Vec<&'a (&'static str, String)> {
     let given = outputs(graph, lib);
     carriers.iter().filter(|(_, t)| given.iter().any(|(_, g)| g == t)).collect()
 }

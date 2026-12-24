@@ -6,17 +6,17 @@ use std::io;
 
 use super::{count, list, option, optional, strings_in, strings_out};
 use crate::{
-    Component, Graph, KnobDecl, Library, Mode, Need, Port, Spacing, UnitSpec,
-    graph::{End, EdgeSpec, GateSpec, GroupSpec, InputSpec, NodeSpec},
+    Component, BuiltStructure, KnobDecl, Library, Mode, Need, Port, Spacing, UnitSpec,
+    structure::{End, EdgeSpec, GateSpec, GroupSpec, InputSpec, NodeSpec},
     source::{Call, Place, Places},
     wire::{In, Out},
 };
 
-/// `graph` reported, or why it cannot be: it holds what only the system sets, which no
+/// `structure` reported, or why it cannot be: it holds what only the system sets, which no
 /// structure builds.
-pub(super) fn graph_out(m: Out, graph: &Graph) -> Result<Out, String> {
+pub(super) fn built_out(m: Out, structure: &BuiltStructure) -> Result<Out, String> {
     // Every field named: one added is either reported below or the system's.
-    let Graph { topology, inputs, nodes, groups, edges, outputs, without, held, asked, stated, gated, refused, checked, unoffered, places } = graph;
+    let BuiltStructure { topology, inputs, nodes, groups, edges, outputs, without, held, asked, stated, gated, refused, checked, unoffered, places } = structure;
     let set = [!without.is_empty(), !held.is_empty(), !asked.is_empty(), !stated.is_empty(), !gated.is_empty(), !refused.is_empty(), *checked, !unoffered.is_empty()];
     if set.contains(&true) || inputs.iter().any(|i| !i.knobs.is_empty()) {
         return Err("the graph holds what only the system sets".into());
@@ -48,9 +48,9 @@ pub(super) fn graph_out(m: Out, graph: &Graph) -> Result<Out, String> {
     Ok(places_out(m, places))
 }
 
-/// A graph reported ([`graph_out`]).
-pub(super) fn graph_in(m: &mut In) -> io::Result<Graph> {
-    let mut g = Graph::default();
+/// A graph reported ([`built_out`]).
+pub(super) fn built_in(m: &mut In) -> io::Result<BuiltStructure> {
+    let mut g = BuiltStructure::default();
     g.topology.units = list(m, |m| {
         let (name, devices, cores) = (m.str()?, strings_in(m)?, optional(m, |m| m.u64())?);
         let (driver, members) = (optional(m, |m| m.str())?, strings_in(m)?);
@@ -312,13 +312,13 @@ mod tests {
         cam.read("view", view).asynchronous().knob("latency", 2).observe("seen");
         cam.read("more", g).fuse().gate(crate::structure::Gate::default().knob("latency", 3));
         s.output(cam.out("out")).named("shown");
-        let graph = s.graph().unwrap();
-        let sent = graph_out(Out::new(), &graph).unwrap();
+        let structure = s.built().unwrap();
+        let sent = built_out(Out::new(), &structure).unwrap();
         let mut bytes = vec![];
         sent.send(&mut bytes).unwrap();
-        let back = graph_in(&mut In::receive(&mut bytes.as_slice()).unwrap()).unwrap();
-        assert_eq!(back, graph);
-        let all_places = |g: &Graph| {
+        let back = built_in(&mut In::receive(&mut bytes.as_slice()).unwrap()).unwrap();
+        assert_eq!(back, structure);
+        let all_places = |g: &BuiltStructure| {
             let mut p: Vec<&Places> = g.topology.units.iter().map(|u| &u.places).collect();
             p.extend(g.inputs.iter().map(|i| &i.places).chain(g.nodes.iter().map(|n| &n.places)));
             p.extend(g.groups.iter().map(|x| &x.places).chain(g.edges.iter().map(|e| &e.places)));
@@ -326,8 +326,8 @@ mod tests {
             p.push(&g.places);
             p.into_iter().map(|p| (p.made, p.calls().map(|(c, o, at)| (c, o.to_string(), at)).collect::<Vec<_>>())).collect::<Vec<_>>()
         };
-        assert_eq!(all_places(&back), all_places(&graph));
-        assert!(graph.nodes.iter().all(|n| n.places.made.is_some_and(|m| m.file.ends_with("report.rs"))));
+        assert_eq!(all_places(&back), all_places(&structure));
+        assert!(structure.nodes.iter().all(|n| n.places.made.is_some_and(|m| m.file.ends_with("report.rs"))));
     }
 
     /// A component's declaration comes back equal, and as a component of another library its

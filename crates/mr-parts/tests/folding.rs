@@ -5,16 +5,16 @@
 //! every node on the device; the spine with its storage's open function compiled into the
 //! device's caller (fused). The planted forms, each folded or left, are the backend's own test
 //! (its `fold_planted`).
-use mr_core::{Graph, Options};
+use mr_core::{BuiltStructure, Options};
 use mr_core::compile::StoredOutput;
 use mr_parts::folding::{self, Removed};
-use mr_testing::{behind_the_output, compiled, frame_stored, graph};
+use mr_testing::{behind_the_output, compiled, frame_stored, structure};
 
 const SIZE: [u32; 2] = [64, 40];
 
 /// `g`'s stored outputs of one frame with folding on or off, with what folding removed
 /// meanwhile; `None` where the GPU cannot be opened here.
-fn frame(g: &Graph, on: bool) -> Option<(Vec<StoredOutput>, Removed)> {
+fn frame(g: &BuiltStructure, on: bool) -> Option<(Vec<StoredOutput>, Removed)> {
     let before = folding::tally();
     let mut p = compiled(g, &mr_parts::library(), Options { fold: on, ..Options::default() })?.unwrap_or_else(|e| panic!("{e:?}\n{g}"));
     let out = frame_stored(&mut p, SIZE).unwrap_or_else(|e| panic!("{e}\n{g}"));
@@ -42,24 +42,24 @@ fn sharpening(lib: &mr_core::Library) -> String {
 }
 
 /// `g` with every node on the device (a unit `gpu` added).
-fn on_the_device(mut g: Graph) -> Graph {
+fn on_the_device(mut g: BuiltStructure) -> BuiltStructure {
     mr_testing::on_gpu(&mut g, |_| true);
     g
 }
 
 #[test]
-fn three_graphs_give_the_same_words_folded_and_not() {
+fn three_structures_give_the_same_words_folded_and_not() {
     let lib = mr_parts::library();
-    let mut off = behind_the_output(&lib, &graph("spine walk.place=gpu prim.place=gpu shade.place=gpu"), &sharpening(&lib));
+    let mut off = behind_the_output(&lib, &structure("spine walk.place=gpu prim.place=gpu shade.place=gpu"), &sharpening(&lib));
     let post = off.nodes.iter_mut().find(|n| n.id == "post").expect("the post effect");
     post.unit = Some("gpu".into());
     post.knobs.push(("strength".into(), 0.0));
-    let graphs = [
+    let structures = [
         ("a post effect at its off value", off),
-        ("shadow rays on the device", on_the_device(graph("spine-sunlit"))),
-        ("the fused spine", graph("spine walk.place=gpu prim.place=gpu shade.place=gpu")),
+        ("shadow rays on the device", on_the_device(structure("spine-sunlit"))),
+        ("the fused spine", structure("spine walk.place=gpu prim.place=gpu shade.place=gpu")),
     ];
-    for (what, g) in &graphs {
+    for (what, g) in &structures {
         let Some((made, none)) = frame(g, false) else {
             eprintln!("SKIPPED: no GPU");
             return;

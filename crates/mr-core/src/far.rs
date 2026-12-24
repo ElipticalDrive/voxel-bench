@@ -53,9 +53,8 @@ use std::{
 
 use crate::{
     Library, Program,
-    graph::{EdgeSpec, End, Graph},
+    structure::{Assembled, BuiltStructure, EdgeSpec, End},
     renderer::Unmade,
-    structure::Assembled,
     wire::{In, Out},
     worker,
 };
@@ -185,7 +184,7 @@ impl Code {
 /// digest of each of those parts. A line per item, so a difference is named by its line, both
 /// values in it: a unit, a node's component or knob, an edge, a component, the features or a
 /// part whose code differs; one the cut does not use is not in it.
-pub fn identity(cut: &Graph, lib: &Library) -> String {
+pub fn identity(cut: &BuiltStructure, lib: &Library) -> String {
     let mut text = cut_lines(cut).join("\n");
     for name in used_components(cut) {
         text.push_str(&format!("\ncomponent {name}:"));
@@ -220,8 +219,8 @@ pub fn identity(cut: &Graph, lib: &Library) -> String {
 /// everything it states but where its program said it (a source's path is where its checkout
 /// lies), so the first line two cuts differ in names the part that differs. Every field is
 /// named here, so one added to a graph is written or left out on purpose.
-fn cut_lines(cut: &Graph) -> Vec<String> {
-    let Graph {
+fn cut_lines(cut: &BuiltStructure) -> Vec<String> {
+    let BuiltStructure {
         topology,
         inputs,
         nodes,
@@ -251,7 +250,7 @@ fn cut_lines(cut: &Graph) -> Vec<String> {
     }
     lines.extend(topology.default.iter().map(|d| format!("the default unit {d}")));
     lines.extend(inputs.iter().map(|i| format!("input {} of {}, fields{}", i.name, i.ty, knobs(&i.fields))));
-    for crate::graph::NodeSpec { id, component, knobs: set, unit, api, on, places: _ } in nodes {
+    for crate::structure::NodeSpec { id, component, knobs: set, unit, api, on, places: _ } in nodes {
         let mut line = format!("node {id} runs {component}");
         unit.iter().for_each(|u| line.push_str(&format!(" on unit {u}")));
         api.iter().for_each(|a| line.push_str(&format!(" in {a}")));
@@ -263,7 +262,7 @@ fn cut_lines(cut: &Graph) -> Vec<String> {
         }
         lines.push(line);
     }
-    for crate::graph::GroupSpec { name, ty, members, places: _ } in groups {
+    for crate::structure::GroupSpec { name, ty, members, places: _ } in groups {
         let members: Vec<String> = members.iter().map(|(m, end)| format!("{m} {end}")).collect();
         lines.push(format!("group {name} of {ty}: {}", members.join(", ")));
     }
@@ -278,7 +277,7 @@ fn cut_lines(cut: &Graph) -> Vec<String> {
         if !set.is_empty() {
             line.push_str(&format!(", knobs{}", knobs(set)));
         }
-        for crate::graph::GateSpec { knobs: k, places: _ } in gates {
+        for crate::structure::GateSpec { knobs: k, places: _ } in gates {
             line.push_str(&format!(", a gate of knobs{}", knobs(k)));
         }
         observe.iter().for_each(|o| line.push_str(&format!(", observed as {o}")));
@@ -300,13 +299,13 @@ fn cut_lines(cut: &Graph) -> Vec<String> {
     lines
 }
 
-/// The nodes of the far machines of `graph` whose component the library has and the build
+/// The nodes of the far machines of `structure` whose component the library has and the build
 /// derived no code of (one made in the process, neither shipped nor built from source through
 /// the host), each refused by name: what runs there could not be held to what runs here.
-pub fn underived(graph: &Graph, lib: &Library) -> Vec<crate::Invalid> {
+pub fn underived(structure: &BuiltStructure, lib: &Library) -> Vec<crate::Invalid> {
     let mut refused = vec![];
-    for machine in graph.topology.far_machines() {
-        let Ok(cut) = cut(graph, machine, &[]) else { continue };
+    for machine in structure.topology.far_machines() {
+        let Ok(cut) = cut(structure, machine, &[]) else { continue };
         for n in cut.nodes.iter().filter(|n| lib.component(&n.component).is_some() && lib.code().runs(&n.component).is_none()) {
             refused.push(crate::Invalid::new(
                 &n.id,
@@ -323,7 +322,7 @@ pub fn underived(graph: &Graph, lib: &Library) -> Vec<crate::Invalid> {
 }
 
 /// The components the nodes of `cut` are of, by name, sorted.
-fn used_components(cut: &Graph) -> Vec<&str> {
+fn used_components(cut: &BuiltStructure) -> Vec<&str> {
     let mut used: Vec<&str> = cut.nodes.iter().map(|n| n.component.as_str()).collect();
     used.sort_unstable();
     used.dedup();
@@ -349,11 +348,11 @@ fn differs(machine: &str, there: &str, here: &str) -> String {
     }
 }
 
-/// The name of the output the far side gives for edge `k` of `graph`, which leaves the nodes
+/// The name of the output the far side gives for edge `k` of `structure`, which leaves the nodes
 /// of its machine: the edge as written, told apart from an earlier one between the same ends.
-pub(crate) fn output_name(graph: &Graph, k: usize) -> String {
-    let e = &graph.edges[k];
-    let same = graph.edges[..k].iter().filter(|d| d.from == e.from && d.to == e.to).count();
+pub(crate) fn output_name(structure: &BuiltStructure, k: usize) -> String {
+    let e = &structure.edges[k];
+    let same = structure.edges[..k].iter().filter(|d| d.from == e.from && d.to == e.to).count();
     let shown = format!("{} -> {}", e.from, e.to);
     if same == 0 { shown } else { format!("{shown} ({})", same + 1) }
 }
@@ -365,7 +364,7 @@ pub(crate) fn output_name(graph: &Graph, k: usize) -> String {
 /// it), and where it is the member `PART` of a type of members (its reader's port `PORT.PART`
 /// where that edge's is `PORT`), `NAME.PART`, as the far side's output of that type stands as its
 /// members held. A member's: (that name, (the whole's name, the member)).
-pub(crate) fn output_names(featured: &Graph, traced: &Graph, split_of: &[usize]) -> Vec<OutputName> {
+pub(crate) fn output_names(featured: &BuiltStructure, traced: &BuiltStructure, split_of: &[usize]) -> Vec<OutputName> {
     let mut names = vec![];
     for (k, e) in traced.edges.iter().enumerate() {
         let Some(given) = split_of.get(k).and_then(|&j| Some((j, featured.edges.get(j)?))) else {
@@ -385,25 +384,25 @@ pub(crate) fn output_names(featured: &Graph, traced: &Graph, split_of: &[usize])
 /// ([`output_names`]).
 pub(crate) type OutputName = (String, Option<(String, String)>);
 
-/// The machine of node `node` of `graph` (an input node's is this one).
-pub(crate) fn machine_of<'g>(graph: &'g Graph, node: &str) -> &'g crate::Machine {
+/// The machine of node `node` of `structure` (an input node's is this one).
+pub(crate) fn machine_of<'g>(structure: &'g BuiltStructure, node: &str) -> &'g crate::Machine {
     static THIS: crate::Machine = crate::Machine::This;
-    match graph.nodes.iter().find(|n| n.id == node) {
-        Some(n) => graph.topology.machine_of(n),
+    match structure.nodes.iter().find(|n| n.id == node) {
+        Some(n) => structure.topology.machine_of(n),
         None => &THIS,
     }
 }
 
-/// `graph` as far machine `machine` runs it: the nodes of its units, those units on the machine
+/// `structure` as far machine `machine` runs it: the nodes of its units, those units on the machine
 /// running it (this one, there), each edge between them, and an output for each edge leaving
 /// them ([`output_name`]), asking the parts `asked` names for it (by output; one not named asks
 /// every part). Its input nodes stand there by name and type alone, read by nothing, so that what
 /// a view requests of the system ([`crate::of_system`]) is requested there too. Refused where it
 /// has none of its units.
-pub fn cut(graph: &Graph, machine: &str, asked: &[(String, Vec<String>)]) -> Result<Graph, String> {
-    let ours = |id: &str| machine_of(graph, id).far() == Some(machine);
-    let mut topology = graph.topology.clone();
-    topology.units.retain(|u| graph.topology.machine(u).far() == Some(machine));
+pub fn cut(structure: &BuiltStructure, machine: &str, asked: &[(String, Vec<String>)]) -> Result<BuiltStructure, String> {
+    let ours = |id: &str| machine_of(structure, id).far() == Some(machine);
+    let mut topology = structure.topology.clone();
+    topology.units.retain(|u| structure.topology.machine(u).far() == Some(machine));
     if topology.units.is_empty() {
         return Err(format!("the program has no unit on machine `{machine}`"));
     }
@@ -411,24 +410,24 @@ pub fn cut(graph: &Graph, machine: &str, asked: &[(String, Vec<String>)]) -> Res
     if topology.default.as_deref().is_some_and(|d| topology.unit(d).is_none()) {
         topology.default = None;
     }
-    let edges: Vec<EdgeSpec> = graph.edges.iter().filter(|e| ours(&e.from.node) && ours(&e.to.node)).cloned().collect();
+    let edges: Vec<EdgeSpec> = structure.edges.iter().filter(|e| ours(&e.from.node) && ours(&e.to.node)).cloned().collect();
     let mut outputs = vec![];
-    for (k, e) in graph.edges.iter().enumerate() {
+    for (k, e) in structure.edges.iter().enumerate() {
         if ours(&e.from.node) && !ours(&e.to.node) {
-            outputs.push((output_name(graph, k), e.from.clone()));
+            outputs.push((output_name(structure, k), e.from.clone()));
         }
     }
     let kept = |end: &End| ours(&end.node);
-    Ok(Graph {
+    Ok(BuiltStructure {
         topology,
-        inputs: graph.inputs.iter().map(|i| crate::graph::InputSpec { fields: vec![], knobs: vec![], ..i.clone() }).collect(),
-        nodes: graph.nodes.iter().filter(|n| ours(&n.id)).cloned().collect(),
-        groups: graph.groups.iter().filter(|g| g.members.iter().all(|(_, m)| kept(m))).cloned().collect(),
+        inputs: structure.inputs.iter().map(|i| crate::structure::InputSpec { fields: vec![], knobs: vec![], ..i.clone() }).collect(),
+        nodes: structure.nodes.iter().filter(|n| ours(&n.id)).cloned().collect(),
+        groups: structure.groups.iter().filter(|g| g.members.iter().all(|(_, m)| kept(m))).cloned().collect(),
         asked: asked.iter().filter(|(o, _)| outputs.iter().any(|(n, _)| n == o)).cloned().collect(),
         edges,
         outputs,
-        places: graph.places.clone(),
-        ..Graph::default()
+        places: structure.places.clone(),
+        ..BuiltStructure::default()
     })
 }
 
@@ -571,7 +570,7 @@ pub fn serve<E: Into<Unmade>>(
     let listener = TcpListener::bind(address).map_err(|e| format!("cannot listen on {address}: {e}"))?;
     let at = listener.local_addr().map_err(|e| format!("cannot listen on {address}: {e}"))?;
     let built = Arc::new(build()?);
-    let unknown = underived(&built.graph, &built.library);
+    let unknown = underived(&built.structure, &built.library);
     if !unknown.is_empty() {
         return Err(unknown.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n"));
     }
@@ -613,19 +612,19 @@ fn caller(
     let Ok((machine, asked)) = In::receive(&mut stream).and_then(|mut m| asking(&mut m)) else {
         return;
     };
-    let graph = match cut(&built.graph, &machine, &asked) {
-        Ok(graph) => graph,
+    let structure = match cut(&built.structure, &machine, &asked) {
+        Ok(structure) => structure,
         Err(e) => {
             let _ = Out::new().u32(0).str(&e).send(&mut stream);
             return;
         }
     };
-    let ran = identity(&cut(&built.graph, &machine, &[]).expect("cut above"), &built.library);
+    let ran = identity(&cut(&built.structure, &machine, &[]).expect("cut above"), &built.library);
     if Out::new().u32(1).str(&ran).send(&mut stream).is_err() {
         return;
     }
     let made = move |_: &str| -> Result<Program, Unmade> {
-        compile(&Assembled { graph: graph.clone(), library: built.library.clone(), own: built.own.clone() })
+        compile(&Assembled { structure: structure.clone(), library: built.library.clone(), own: built.own.clone() })
     };
     worker::answer(stream, &worker::Built::default(), machine, made);
 }

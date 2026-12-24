@@ -5,7 +5,7 @@
 //! as knobs of the input node; a part it requests is refused so, and compiled anew). Observing
 //! another edge compiles anew; so does any other change, starting a renderer of its own from
 //! the edited graph, compiling on its thread (of a source: its worker compiles the graph shown,
-//! [`Worker::start_graph`], in place of its structure); the program running until
+//! [`Worker::start_built`], in place of its structure); the program running until
 //! then goes on, and is shown, until the new one gave its first frame (it is then dropped) or
 //! failed to compile (it then stays, and the reasons are kept). A knob the program refuses
 //! makes the graph compile anew, which tells the reasons where they belong. A program that failed is shown failed, and is made anew only by
@@ -35,7 +35,7 @@ use std::{
 };
 
 use mr_core::of_system::OF_SYSTEM;
-use mr_core::{Failure, Graph, Invalid, Isolated, Knob, Library, Options, Program, Renderer, Shot, Status, SwapCheck, Worker, compile::Output, requested::Judgement, worker::Reported, structure::Settings};
+use mr_core::{Failure, BuiltStructure, Invalid, Isolated, Knob, Library, Options, Program, Renderer, Shot, Status, SwapCheck, Worker, compile::Output, requested::Judgement, worker::Reported, structure::Settings};
 use mr_parts::{
     chain::Chain,
     flown::Pose,
@@ -287,7 +287,7 @@ fn shot(renderer: &dyn Isolated, knobs: Vec<Knob>, mut values: Values, boundary:
 /// whole view: the chain's output takes the place and name of the output it refined, which
 /// follows as `NAME bare`. Where the chain holds no effect or is refused, `outputs` stay as they
 /// are.
-fn refine(chain: &mut Option<Chain>, setting: &crate::chain::Setting, graph: &Graph, outputs: &mut Vec<Output>, whole: &[mr_core::InputValue]) -> Result<(), String> {
+fn refine(chain: &mut Option<Chain>, setting: &crate::chain::Setting, graph: &BuiltStructure, outputs: &mut Vec<Output>, whole: &[mr_core::InputValue]) -> Result<(), String> {
     let effects = &setting.effects;
     if effects.is_empty() {
         *chain = None;
@@ -335,7 +335,7 @@ impl Shares {
 }
 
 /// Drives `renderer`, running `graph`, until told to stop.
-fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &Graph, lib: &Library, around: &Around) {
+fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &BuiltStructure, lib: &Library, around: &Around) {
     let mut boundary = Boundary::of(graph, lib, around);
     let (mut first, mut told) = (true, None::<Instant>);
     // The outputs last asked of the renderer: all, as it starts.
@@ -548,7 +548,7 @@ struct Told {
 
 impl Run {
     /// `graph` of `lib` running in `renderer`, which sets `knobs` first.
-    fn start(graph: &Graph, lib: &Library, (renderer, knobs): (Box<dyn Isolated + Send>, Vec<Knob>), around: Arc<Around>, shown: &Option<Vec<String>>, size: Option<[u32; 2]>, drive: &Drive) -> Run {
+    fn start(graph: &BuiltStructure, lib: &Library, (renderer, knobs): (Box<dyn Isolated + Send>, Vec<Knob>), around: Arc<Around>, shown: &Option<Vec<String>>, size: Option<[u32; 2]>, drive: &Drive) -> Run {
         let name = renderer.name().to_string();
         let shares = Shares {
             pose: drive.pose.copied(),
@@ -750,7 +750,7 @@ pub struct Session {
     name: String,
     lib: Library,
     /// The graph the newest program is made of, the knobs set since among it.
-    graph: Graph,
+    graph: BuiltStructure,
     /// The program shown.
     current: Option<Run>,
     /// The program replacing it once it gave its first frame.
@@ -775,7 +775,7 @@ pub struct Session {
     /// Of a program built from its source by a host: the host, and the watch on its files.
     hosted: Option<Hosted>,
     /// Of a source, whether the program compiled last was not handed the graph shown (it could
-    /// not be: [`Worker::start_graph`]), its knobs set on its own structure.
+    /// not be: [`Worker::start_built`]), its knobs set on its own structure.
     unhanded: bool,
     /// Of a shipped program: its name, handed a worker process started by [`Launch`] with the
     /// structure shown.
@@ -803,7 +803,7 @@ pub struct Source {
 #[derive(Clone)]
 pub struct Rebuilt {
     /// Its structure, the knobs set live set on it again.
-    pub graph: Graph,
+    pub graph: BuiltStructure,
     /// The structure as its worker reported it, the components it defines among it.
     pub reported: Reported,
     /// The library it is shown and fed by ([`host::library`]).
@@ -824,7 +824,7 @@ struct Hosted {
     /// The settings it was opened with, given every worker started for it.
     settings: Settings,
     /// The structure as its worker last reported it (the knobs set since: [`Session::graph`]'s).
-    base: Graph,
+    base: BuiltStructure,
     watch: Watch,
     /// The worker of a host built anew, until it reports its structure, and the source's text
     /// it was built from.
@@ -916,8 +916,8 @@ pub(crate) fn diagnosed(all: &[Diagnostic]) -> Vec<Invalid> {
 
 /// The knobs to set to go from `a` to `b` (of nodes, and of input nodes: their fields), when
 /// nothing else differs but which edges are observed.
-fn knobs_between(a: &Graph, b: &Graph, lib: &Library) -> Option<Vec<Knob>> {
-    let bare = |g: &Graph| {
+fn knobs_between(a: &BuiltStructure, b: &BuiltStructure, lib: &Library) -> Option<Vec<Knob>> {
+    let bare = |g: &BuiltStructure| {
         let mut g = g.clone();
         g.nodes.iter_mut().for_each(|n| n.knobs.clear());
         g.inputs.iter_mut().for_each(|i| i.fields.clear());
@@ -934,7 +934,7 @@ fn knobs_between(a: &Graph, b: &Graph, lib: &Library) -> Option<Vec<Knob>> {
         }
         // A feature of the system said no longer is as where unsaid.
         for f in OF_SYSTEM {
-            let said = |i: &mr_core::graph::InputSpec| i.fields.iter().any(|(n, _)| n == f.name);
+            let said = |i: &mr_core::structure::InputSpec| i.fields.iter().any(|(n, _)| n == f.name);
             if said(i) && !said(j) {
                 out.push((j.name.clone(), f.name.into(), f64::from(u8::from(f.default))));
             }
@@ -953,12 +953,12 @@ fn knobs_between(a: &Graph, b: &Graph, lib: &Library) -> Option<Vec<Knob>> {
 
 impl Session {
     /// Starts `graph` running.
-    pub fn start(name: &str, graph: &Graph, around: &Around, drive: &Drive, leaving: Leaving) -> Session {
+    pub fn start(name: &str, graph: &BuiltStructure, around: &Around, drive: &Drive, leaving: Leaving) -> Session {
         Session::with_library(name, graph, mr_parts::library(), around, drive, leaving)
     }
 
     /// Starts `graph` of `lib` running (compiled with it where it runs on a thread).
-    pub fn with_library(name: &str, graph: &Graph, lib: Library, around: &Around, drive: &Drive, leaving: Leaving) -> Session {
+    pub fn with_library(name: &str, graph: &BuiltStructure, lib: Library, around: &Around, drive: &Drive, leaving: Leaving) -> Session {
         let mut s = Session::new(name, graph, lib, around, drive, leaving);
         s.compile(drive);
         s
@@ -966,7 +966,7 @@ impl Session {
 
     /// Starts the shipped program `program`, whose structure is `graph`, running: in a worker
     /// process ([`Launch::Process`]) handed its name and that structure.
-    pub fn shipped(name: &str, program: &str, graph: &Graph, around: &Around, drive: &Drive, leaving: Leaving) -> Session {
+    pub fn shipped(name: &str, program: &str, graph: &BuiltStructure, around: &Around, drive: &Drive, leaving: Leaving) -> Session {
         let mut s = Session::new(name, graph, mr_parts::library(), around, drive, leaving);
         s.shipped = Some(program.into());
         s.compile(drive);
@@ -978,7 +978,7 @@ impl Session {
     /// that did not build nothing runs, its reasons are the session's, as after a build that
     /// failed: its program runs once its files changed and it built.
     pub fn hosted(name: &str, mut source: Source, around: &Around, drive: &Drive, leaving: Leaving) -> Session {
-        let (graph, lib) = (source.reported.graph.clone(), host::library(&source.reported));
+        let (graph, lib) = (source.reported.structure.clone(), host::library(&source.reported));
         let mut s = Session::new(name, &graph, lib, around, drive, leaving);
         let files = source.host.as_ref().map_or(vec![], |h| h.sources.clone());
         let watch = Watch::of(&source.file, &files, &source.text);
@@ -992,7 +992,7 @@ impl Session {
         s
     }
 
-    fn new(name: &str, graph: &Graph, lib: Library, around: &Around, drive: &Drive, leaving: Leaving) -> Session {
+    fn new(name: &str, graph: &BuiltStructure, lib: Library, around: &Around, drive: &Drive, leaving: Leaving) -> Session {
         Session {
             name: name.into(),
             lib,
@@ -1034,7 +1034,7 @@ impl Session {
                     command.args(settings.words());
                     command
                 };
-                let handed = Worker::start_graph(name, command(), "", &self.graph);
+                let handed = Worker::start_built(name, command(), "", &self.graph);
                 self.unhanded = handed.is_err();
                 match handed {
                     Ok(worker) => (Box::new(worker), vec![]),
@@ -1053,7 +1053,7 @@ impl Session {
                 // The structure shown, as opened with its settings and set live since, compiled
                 // with the library the program of that name assembles. A shipped program's graph
                 // holds nothing only the system sets.
-                (Ok(command), Some(program)) => match Worker::start_graph(name, command, program, &self.graph) {
+                (Ok(command), Some(program)) => match Worker::start_built(name, command, program, &self.graph) {
                     Ok(worker) => (Box::new(worker), vec![]),
                     Err(e) => (Box::new(Renderer::start(name, move || Err(e.clone()))), vec![]),
                 },
@@ -1112,7 +1112,7 @@ impl Session {
             }
         };
         let lib = host::library(&reported);
-        let mut graph = reported.graph.clone();
+        let mut graph = reported.structure.clone();
         let mut knobs = vec![];
         for (node, knob, value) in knobs_between(&h.base, &self.graph, &self.lib).unwrap_or_default() {
             // An input node's field is the editor's: shown over the structure, set on it again.
@@ -1158,14 +1158,14 @@ impl Session {
     /// Runs `graph` from now on: what changed goes to the running program (node knobs) or is
     /// compiled. Of a source, its structure is what it builds: a structure shown that differs
     /// waits for the build of the text, the knobs of nodes that run set live.
-    pub fn follow(&mut self, graph: &Graph, drive: &Drive) {
+    pub fn follow(&mut self, graph: &BuiltStructure, drive: &Drive) {
         if *graph == self.graph {
             return;
         }
         let mut knobs = knobs_between(&self.graph, graph, &self.lib);
         // Observing another edge takes a program compiled anew (by its worker, of its own
         // structure: no build).
-        let observed = |g: &Graph| g.edges.iter().map(|e| (EdgeId::of(e), e.observe.clone())).collect::<Vec<_>>();
+        let observed = |g: &BuiltStructure| g.edges.iter().map(|e| (EdgeId::of(e), e.observe.clone())).collect::<Vec<_>>();
         if observed(&self.graph) != observed(graph) {
             knobs = None;
         }
@@ -1308,7 +1308,7 @@ impl Session {
                     self.reasons.clear();
                     if let Some(rebuilt) = run.rebuilt.clone() {
                         let (h, r) = (self.hosted.as_mut().expect("rebuilt from its source"), *rebuilt);
-                        (h.host, h.base, h.runs) = (Some(r.host.clone()), r.reported.graph.clone(), Some(r.text.clone()));
+                        (h.host, h.base, h.runs) = (Some(r.host.clone()), r.reported.structure.clone(), Some(r.text.clone()));
                         (self.graph, self.lib) = (r.graph.clone(), r.lib.clone());
                         self.rebuilt = Some(r);
                     }

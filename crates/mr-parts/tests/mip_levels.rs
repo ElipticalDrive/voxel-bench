@@ -2,7 +2,7 @@
 //! far texture by its means (the rays' footprint requested too), without the feature the same
 //! image as before; the feature requested with no levels fed is not supported (refused). Every
 //! shader reads them so, on the CPU and on the GPU.
-use mr_core::{Builds, Graph, Options, Program};
+use mr_core::{Builds, BuiltStructure, Options, Program};
 use mr_parts::Fed;
 use mr_testing::recorded;
 use mr_testing::{built, placed, spine, unopened};
@@ -12,7 +12,7 @@ const SIDE: u32 = 33;
 /// A pipeline of the type references with textures on the world with pictures per side, the view
 /// requesting mip levels and the footprint when `asked`, the levels fed when `levels`, seen far
 /// away and aslant.
-fn scene(asked: bool, levels: bool) -> Graph {
+fn scene(asked: bool, levels: bool) -> BuiltStructure {
     built(|s| {
         let view = s.input("camera data").named("view").field("w", f64::from(SIDE)).field("h", f64::from(SIDE));
         let view = view.field("x", -30).field("y", 12).field("z", -40).field("tx", 2.5).field("ty", 0.5);
@@ -37,14 +37,14 @@ fn scene(asked: bool, levels: bool) -> Graph {
 }
 
 /// `g` compiled; why it is refused, `None` where its devices cannot be opened here.
-fn compiled(g: &Graph) -> Result<Program, Option<String>> {
+fn compiled(g: &BuiltStructure) -> Result<Program, Option<String>> {
     let sources = recorded::Sources::default();
     let options = Options { builds: Builds::Wait, ..Options::default() };
     Program::compile_with(g, &recorded::library(&sources), options).map_err(|e| (!unopened(&e)).then(|| format!("{e:?}")))
 }
 
 /// The image `g` gives; `None` where its devices cannot be opened here.
-fn image(g: &Graph) -> Option<Vec<u32>> {
+fn image(g: &BuiltStructure) -> Option<Vec<u32>> {
     let p = match compiled(g) {
         Ok(p) => p,
         Err(None) => return None,
@@ -74,7 +74,7 @@ fn the_reference_shows_far_textures_by_their_means() {
 /// `shader` (a shader of either type) on the world with pictures per side, seen far away and
 /// aslant, the view requesting mip levels and the footprint when `asked` (the levels fed), the
 /// stages but the levels on the GPU when `gpu`. Its other inputs are wired by their names.
-fn shaded(shader: &str, asked: bool, gpu: bool) -> Graph {
+fn shaded(shader: &str, asked: bool, gpu: bool) -> BuiltStructure {
     let lib = mr_parts::library();
     let c = lib.component(shader).expect("a shader");
     let ports: Vec<&str> = c.inputs.iter().map(|p| p.name).collect();

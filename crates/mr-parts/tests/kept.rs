@@ -16,7 +16,7 @@
 use mr_testing::unopened;
 use std::collections::BTreeMap;
 
-use mr_core::{Builds, Component, Domain, FnDecl, Graph, InputElement, Library, Need, Options, Port, Program, Read, Write, check};
+use mr_core::{Builds, Component, Domain, FnDecl, BuiltStructure, InputElement, Library, Need, Options, Port, Program, Read, Write, check};
 use mr_parts::image::Image;
 
 const SCREEN: [u32; 2] = [160, 100];
@@ -32,22 +32,22 @@ struct Run {
 
 impl Run {
     /// `None` where a device of the graph cannot be opened.
-    fn new(graph: &str) -> Option<Run> {
-        Run::with(graph, Options::default(), true)
+    fn new(structure: &str) -> Option<Run> {
+        Run::with(structure, Options::default(), true)
     }
 
     /// [`Run::new`] compiled with `options`, skipping what did not change requested or not.
-    fn with(graph: &str, options: Options, skips: bool) -> Option<Run> {
-        let g = asking(&mr_testing::graph(graph), &mr_parts::library(), skips);
+    fn with(structure: &str, options: Options, skips: bool) -> Option<Run> {
+        let g = asking(&mr_testing::structure(structure), &mr_parts::library(), skips);
         // Built code in place from the first frame: no build swapped in between frames.
         let wait = Options { builds: Builds::Wait, ..options };
         let mut p = match Program::compile_with(&g, &mr_parts::library(), wait) {
             Ok(p) => p,
             Err(e) if unopened(&e) => {
-                eprintln!("SKIPPED {graph}: {e:?}");
+                eprintln!("SKIPPED {structure}: {e:?}");
                 return None;
             }
-            Err(e) => panic!("{graph}: {e:?}"),
+            Err(e) => panic!("{structure}: {e:?}"),
         };
         let mut element = None;
         for (name, el, w) in mr_testing::feeder(&p.inputs()).values() {
@@ -72,7 +72,7 @@ impl Run {
 }
 
 /// `g`, its views requesting that what did not change is skipped, or not.
-fn asking(g: &Graph, lib: &Library, skips: bool) -> Graph {
+fn asking(g: &BuiltStructure, lib: &Library, skips: bool) -> BuiltStructure {
     if skips { g.clone() } else { mr_testing::without(g, lib, SKIP) }
 }
 
@@ -80,8 +80,8 @@ fn asking(g: &Graph, lib: &Library, skips: bool) -> Graph {
 const SKIP: &str = mr_core::compile::SKIP_UNCHANGED.name;
 
 /// The first world's geometry the graph's world source gives (all of it, as changes).
-fn first_world(graph: &str) -> World {
-    let g = mr_testing::graph(graph);
+fn first_world(structure: &str) -> World {
+    let g = mr_testing::structure(structure);
     let inputs = mr_parts::inputs_of(&g);
     let (_, _, w) = mr_testing::feeder(&inputs).values().into_iter().find(|v| v.0 == "world.geometry").unwrap();
     w.as_chunks::<4>().0.iter().map(|c| ([c[0] as i32, c[1] as i32, c[2] as i32], c[3])).collect()
@@ -103,41 +103,41 @@ fn kept(ran: &[String]) -> bool {
 fn a_structure_is_kept_while_nothing_changes_and_patched_by_what_changed() {
     let _keep = mr_core::Keep::new();
     let mut shown = 0;
-    for graph in ["spine", "spine store=brick_map", "spine walk.place=gpu prim.place=gpu shade.place=gpu", "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu"] {
-        let mut world = first_world(graph);
-        let Some(mut run) = Run::new(graph) else { continue };
+    for structure in ["spine", "spine store=brick_map", "spine walk.place=gpu prim.place=gpu shade.place=gpu", "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu"] {
+        let mut world = first_world(structure);
+        let Some(mut run) = Run::new(structure) else { continue };
         let calls = run.p.calls();
         let (_, first, _) = run.frame(&world);
-        eprintln!("{graph}: the first frame ran {first:?}");
+        eprintln!("{structure}: the first frame ran {first:?}");
         let (before, _, _) = run.frame(&World::new());
         // Steady: the world's changes, the view, colours and lighting as they were.
         let (steady, ran, bytes) = run.frame(&World::new());
-        eprintln!("{graph}: steady frame ran {ran:?} of {calls:?}, uploaded {bytes} bytes");
-        assert!(kept(&ran), "{graph}: a frame in which nothing changed runs an input or the storage: {ran:?}");
-        assert_eq!(bytes, 0, "{graph}: a frame in which nothing changed uploads nothing");
-        assert_eq!(steady.matching(&before), 1.0, "{graph}: the steady frame's image changed");
+        eprintln!("{structure}: steady frame ran {ran:?} of {calls:?}, uploaded {bytes} bytes");
+        assert!(kept(&ran), "{structure}: a frame in which nothing changed runs an input or the storage: {ran:?}");
+        assert_eq!(bytes, 0, "{structure}: a frame in which nothing changed uploads nothing");
+        assert_eq!(steady.matching(&before), 1.0, "{structure}: the steady frame's image changed");
 
         let patch = few(&world);
         let (image, ran, bytes) = run.frame(&patch);
         world.extend(patch.clone());
-        eprintln!("{graph}: a frame of {} changes ran {ran:?}, uploaded {bytes} bytes", patch.len());
+        eprintln!("{structure}: a frame of {} changes ran {ran:?}, uploaded {bytes} bytes", patch.len());
         let update = calls.iter().find(|c| c.ends_with(".update")).expect("a storage's update");
-        assert!(ran.contains(update), "{graph}: the edit's frame runs {update}: {ran:?}");
+        assert!(ran.contains(update), "{structure}: the edit's frame runs {update}: {ran:?}");
         // The changes cross (16 bytes each), or the words they change of the state kept on
         // the CPU (a cell's material, a brick's count where one empties or fills).
-        assert!(bytes <= 16 * patch.len(), "{graph}: {bytes} bytes uploaded for {} changes", patch.len());
-        let Some(mut fresh) = Run::new(graph) else { return };
+        assert!(bytes <= 16 * patch.len(), "{structure}: {bytes} bytes uploaded for {} changes", patch.len());
+        let Some(mut fresh) = Run::new(structure) else { return };
         let (expected, _, _) = fresh.frame(&world);
-        assert_eq!(image.matching(&expected), 1.0, "{graph}: the patched image differs from a program made anew");
+        assert_eq!(image.matching(&expected), 1.0, "{structure}: the patched image differs from a program made anew");
 
         // The world's changes emptied: the storage's update runs over none.
         let (after, ran, bytes) = run.frame(&World::new());
-        eprintln!("{graph}: the changes emptied ran {ran:?}, uploaded {bytes} bytes");
-        assert!(!ran.contains(update), "{graph}: {update} runs over no changes: {ran:?}");
+        eprintln!("{structure}: the changes emptied ran {ran:?}, uploaded {bytes} bytes");
+        assert!(!ran.contains(update), "{structure}: {update} runs over no changes: {ran:?}");
         let (again, ran, bytes2) = run.frame(&World::new());
-        assert!(kept(&ran) && bytes2 == 0, "{graph}: not steady again after the edit: {ran:?}, {bytes2} bytes");
-        assert_eq!(again.matching(&after), 1.0, "{graph}: the image changed with nothing changed");
-        assert_eq!(again.matching(&expected), 1.0, "{graph}: the kept image differs from a program made anew");
+        assert!(kept(&ran) && bytes2 == 0, "{structure}: not steady again after the edit: {ran:?}, {bytes2} bytes");
+        assert_eq!(again.matching(&after), 1.0, "{structure}: the image changed with nothing changed");
+        assert_eq!(again.matching(&expected), 1.0, "{structure}: the kept image differs from a program made anew");
         shown += 1;
     }
     assert!(shown > 0, "no graph ran");
@@ -148,9 +148,9 @@ type Frames = [(Image, Vec<String>, usize); 2];
 
 /// A first frame, then a steady one and one editing a few cells, with `options`, skipping what
 /// did not change requested or not.
-fn steady_and_edit(graph: &str, options: Options, skips: bool) -> Option<Frames> {
-    let world = first_world(graph);
-    let mut run = Run::with(graph, options, skips)?;
+fn steady_and_edit(structure: &str, options: Options, skips: bool) -> Option<Frames> {
+    let world = first_world(structure);
+    let mut run = Run::with(structure, options, skips)?;
     run.frame(&world);
     run.frame(&World::new());
     let steady = run.frame(&World::new());
@@ -161,21 +161,21 @@ fn steady_and_edit(graph: &str, options: Options, skips: bool) -> Option<Frames>
 fn the_feature_off_and_writing_whole_give_the_same_images_and_counts_its_difference() {
     let _keep = mr_core::Keep::new();
     let (mut shown, mut more) = (0, 0);
-    for graph in ["spine", "spine walk.place=gpu prim.place=gpu shade.place=gpu", "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu"] {
-        let Some(on) = steady_and_edit(graph, Options::default(), true) else { continue };
+    for structure in ["spine", "spine walk.place=gpu prim.place=gpu shade.place=gpu", "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu"] {
+        let Some(on) = steady_and_edit(structure, Options::default(), true) else { continue };
         let whole = Options { write_changed: false, ..Options::default() };
-        let (Some(all), Some(whole)) = (steady_and_edit(graph, Options::default(), false), steady_and_edit(graph, whole, true)) else { continue };
+        let (Some(all), Some(whole)) = (steady_and_edit(structure, Options::default(), false), steady_and_edit(structure, whole, true)) else { continue };
         for (k, frame) in ["steady", "edit"].iter().enumerate() {
-            assert_eq!(all[k].0.matching(&on[k].0), 1.0, "{graph}: the {frame} frame's image with skipping off");
-            assert_eq!(whole[k].0.matching(&on[k].0), 1.0, "{graph}: the {frame} frame's image writing whole");
+            assert_eq!(all[k].0.matching(&on[k].0), 1.0, "{structure}: the {frame} frame's image with skipping off");
+            assert_eq!(whole[k].0.matching(&on[k].0), 1.0, "{structure}: the {frame} frame's image writing whole");
         }
         let (ran, ran_all) = (on[0].1.len(), all[0].1.len());
-        eprintln!("{graph}: steady frame ran {ran} functions skipping, {ran_all} not");
-        assert!(kept(&on[0].1) && !kept(&all[0].1), "{graph}: skipping off runs the input and the storage: {:?}", all[0].1);
-        assert!(ran_all > ran, "{graph}: skipping off runs more: {ran_all} against {ran}");
+        eprintln!("{structure}: steady frame ran {ran} functions skipping, {ran_all} not");
+        assert!(kept(&on[0].1) && !kept(&all[0].1), "{structure}: skipping off runs the input and the storage: {:?}", all[0].1);
+        assert!(ran_all > ran, "{structure}: skipping off runs more: {ran_all} against {ran}");
         let (bytes, bytes_whole) = (on[1].2, whole[1].2);
-        eprintln!("{graph}: the edit's frame uploaded {bytes} bytes writing changed words, {bytes_whole} whole");
-        assert!(bytes_whole >= bytes, "{graph}: writing whole uploads less: {bytes_whole} against {bytes}");
+        eprintln!("{structure}: the edit's frame uploaded {bytes} bytes writing changed words, {bytes_whole} whole");
+        assert!(bytes_whole >= bytes, "{structure}: writing whole uploads less: {bytes_whole} against {bytes}");
         more += (bytes_whole > bytes) as usize;
         shown += 1;
     }
@@ -192,10 +192,10 @@ fn the_feature_off_and_writing_whole_give_the_same_images_and_counts_its_differe
 fn the_feature_switched_while_running_changes_no_frame() {
     let _keep = mr_core::Keep::new();
     let mut shown = 0;
-    for graph in ["spine", "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu"] {
-        let world = first_world(graph);
-        let (Some(mut still), Some(mut switched)) = (Run::new(graph), Run::new(graph)) else { continue };
-        let g = mr_testing::graph(graph);
+    for structure in ["spine", "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu"] {
+        let world = first_world(structure);
+        let (Some(mut still), Some(mut switched)) = (Run::new(structure), Run::new(structure)) else { continue };
+        let g = mr_testing::structure(structure);
         let view = mr_testing::input_of(&g, "camera data");
         // A program's first run calls everything (an open function compiled into its callers is
         // no call of its own).
@@ -213,14 +213,14 @@ fn the_feature_switched_while_running_changes_no_frame() {
                 edit.values_mut().for_each(|m| *m = if *m == 1 { 2 } else { 1 });
             }
             let (a, b) = (still.frame(&changes), switched.frame(&changes));
-            assert_eq!(a.0.matching(&b.0), 1.0, "{graph}: frame {k}'s image");
+            assert_eq!(a.0.matching(&b.0), 1.0, "{structure}: frame {k}'s image");
             match on && before {
-                true => assert_eq!(a.1, b.1, "{graph}: frame {k} runs what the one never switched does"),
+                true => assert_eq!(a.1, b.1, "{structure}: frame {k} runs what the one never switched does"),
                 false => {
                     // On, the storage's update, once per change, has nothing to run over none.
                     let idle = |c: &String| on && !edits && c.ends_with(".update");
                     let all: Vec<_> = calls.iter().filter(|c| !idle(c)).cloned().collect();
-                    assert_eq!(b.1, all, "{graph}: frame {k} runs everything");
+                    assert_eq!(b.1, all, "{structure}: frame {k} runs everything");
                 }
             }
             before = on;
@@ -320,7 +320,7 @@ fn builds(c: &Component) -> Vec<usize> {
 /// first component giving them that can itself be fed so. Refused, naming the type, where an
 /// input it needs has only makers fed by changes; with `changing`, an input of changes is read
 /// from an input node too.
-fn fed_still(lib: &Library, g: &mut Graph, id: &str, name: &str, given: Option<(usize, &str)>, path: &[&str], changing: bool) -> Result<(), String> {
+fn fed_still(lib: &Library, g: &mut BuiltStructure, id: &str, name: &str, given: Option<(usize, &str)>, path: &[&str], changing: bool) -> Result<(), String> {
     let c = lib.component(name).expect("a component of the library");
     g.nodes.push(mr_testing::node_of(id, name));
     for (i, input) in c.inputs.iter().enumerate() {
@@ -356,8 +356,8 @@ fn fed_still(lib: &Library, g: &mut Graph, id: &str, name: &str, given: Option<(
 /// The graph of node `c` of component `name` fed by what stands still, and with `changing` by
 /// changes ([`fed_still`]), each output shown, an open one through the probe of its type, on the
 /// device its code is for.
-fn still_graph(lib: &Library, name: &str, changing: bool) -> Result<Graph, String> {
-    let mut g = Graph::default();
+fn still_structure(lib: &Library, name: &str, changing: bool) -> Result<BuiltStructure, String> {
+    let mut g = BuiltStructure::default();
     fed_still(lib, &mut g, "c", name, None, &[], changing)?;
     let c = lib.component(name).expect("a component of the library");
     let native: Vec<&str> = lib.apis().iter().filter(|a| a.1.facts.native).map(|a| a.0).collect();
@@ -401,7 +401,7 @@ fn a_state_made_of_a_value_given_whole_is_not_made_again_while_it_stands() {
         if found.is_empty() {
             continue;
         }
-        let g = match still_graph(&lib, name, false) {
+        let g = match still_structure(&lib, name, false) {
             Ok(g) => g,
             Err(why) => {
                 // Only what cannot be fed without changes is left out: it reads open functions.
@@ -459,7 +459,7 @@ type Given = Vec<(Vec<(String, Vec<u32>)>, Vec<String>)>;
 /// What `g` gives over the whole world, three empty changes, an edit of a few cells and an empty
 /// change, its other inputs still, skipping what need not run or not. `None` where a device it
 /// needs cannot be opened.
-fn over_changes(lib: &Library, g: &Graph, skips: bool) -> Option<Given> {
+fn over_changes(lib: &Library, g: &BuiltStructure, skips: bool) -> Option<Given> {
     // Nothing built: no build swapped in between frames.
     let options = Options { fuse: false, ..Options::default() };
     let mut p = mr_testing::made(&asking(g, lib, skips), lib, options)?;
@@ -522,7 +522,7 @@ fn a_function_folding_changes_gives_the_same_not_run_over_an_empty_one() {
             let c = Component { meta: &[("is", "technique")], ..c.clone() };
             lib.components_mut().iter_mut().find(|(n, _)| n == name).unwrap().1 = mr_core::component_maker(move || c.clone());
         }
-        let g = still_graph(&lib, name, true).unwrap_or_else(|why| panic!("{name}: {why}"));
+        let g = still_structure(&lib, name, true).unwrap_or_else(|why| panic!("{name}: {why}"));
         let (Some(skipping), Some(all)) = (over_changes(&lib, &g, true), over_changes(&lib, &g, false)) else {
             eprintln!("SKIPPED {name}: a device it needs cannot be opened");
             continue;
@@ -555,7 +555,7 @@ fn a_function_counting_its_runs_planted_as_pure_is_found() {
     c.functions[0].pure = true;
     assert_eq!(folds(&c), [0]);
     lib.components_mut().iter_mut().find(|(n, _)| *n == "hole_tiles").unwrap().1 = mr_core::component_maker(move || c.clone());
-    let g = still_graph(&lib, "hole_tiles", true).unwrap();
+    let g = still_structure(&lib, "hole_tiles", true).unwrap();
     let [skipping, all] = [true, false].map(|skip| over_changes(&lib, &g, skip).expect("on the host"));
     assert!(differs(&skipping, &all).is_some(), "the same blocks, not run: {:?}", skipping[2].1);
 }

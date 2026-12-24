@@ -104,7 +104,7 @@ fn choices(o: &Offer, line: &str, arg: &Arg) -> Vec<(String, String)> {
     let taken_out = || ("-".to_string(), "the value taken out: its declared default, or none".to_string());
     let node = |id: Option<&str>| o.graph.nodes.iter().find(|n| Some(n.id.as_str()) == id);
     let ports = |output: bool| {
-        let of = |n: &mr_core::graph::NodeSpec| {
+        let of = |n: &mr_core::structure::NodeSpec| {
             let about = o.library.node(o.graph, n);
             let list = if output { about.outputs } else { about.inputs };
             list.into_iter().map(|p| (format!("{}.{}", n.id, p.name), p.ty.unwrap_or_default())).collect::<Vec<_>>()
@@ -200,7 +200,7 @@ fn forms(o: &Offer, line: &str, table: &[(&str, &str, &str)]) -> Vec<(String, St
     table.iter().flat_map(one).collect()
 }
 
-fn knobs(o: &Offer, node: Option<&mr_core::graph::NodeSpec>) -> Vec<mr_core::KnobDecl> {
+fn knobs(o: &Offer, node: Option<&mr_core::structure::NodeSpec>) -> Vec<mr_core::KnobDecl> {
     let about = node.and_then(|n| o.library.component(&n.component));
     about.map_or(vec![], |a| a.knobs.clone())
 }

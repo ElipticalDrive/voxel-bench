@@ -79,7 +79,7 @@ fn at_the_day(w: &mr_parts::World, lights: &mr_core::Port, words: Vec<u32>, said
 /// The stored type of what graph `name` reads at `input` (a member of the world, as
 /// `world.lighting.lights`).
 fn read_by(name: &str, input: &str) -> mr_core::Port {
-    let inputs = mr_parts::inputs_of(&mr_testing::graph(name));
+    let inputs = mr_parts::inputs_of(&mr_testing::structure(name));
     let shown = &inputs.iter().find(|i| i.0 == input).unwrap_or_else(|| panic!("{input}: {inputs:?}")).1;
     mr_core::input::stored_type(&mr_parts::library(), shown).expect("a stored type")
 }
@@ -183,7 +183,7 @@ fn a_world_feeding_a_light_that_moves_changes_the_lit_frame() {
         })
         .collect();
     assert!(!moving.is_empty(), "no world's lights move by its feed");
-    let (lib, g) = (mr_parts::library(), mr_testing::graph("spine-sunlit"));
+    let (lib, g) = (mr_parts::library(), mr_testing::structure("spine-sunlit"));
     let options = mr_core::Options { builds: mr_core::Builds::Wait, ..Default::default() };
     for &world in &moving {
         if let Some(program) = mr_testing::compiled(&g, &lib, options) {

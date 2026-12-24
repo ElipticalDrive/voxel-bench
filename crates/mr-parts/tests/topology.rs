@@ -16,8 +16,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use mr_core::structure::{Structure, Unit};
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Graph, Io, KnobDecl, Library, Merge, Options, Out, Port, Program, RanOn, Read, Stored, Write};
-use mr_testing::{built, frame_stored, graph, unopened};
+use mr_core::{Access, Component, Domain, DynNode, FnDecl, BuiltStructure, Io, KnobDecl, Library, Merge, Options, Out, Port, Program, RanOn, Read, Stored, Write};
+use mr_testing::{built, frame_stored, structure, unopened};
 
 /// The device slot the system itself runs on.
 const HOST: &str = "cpu";
@@ -104,7 +104,7 @@ fn library(seen: &Arc<Seen>) -> Library {
     lib
 }
 
-fn planted(g: &Graph, deterministic: bool) -> (Program, Arc<Seen>) {
+fn planted(g: &BuiltStructure, deterministic: bool) -> (Program, Arc<Seen>) {
     let seen = Arc::new(Seen::default());
     let options = Options { deterministic, ..Options::default() };
     (Program::compile_with(g, &library(&seen), options).unwrap_or_else(|e| panic!("{e:?}")), seen)
@@ -280,7 +280,7 @@ fn the_deterministic_schedule_gives_the_values_the_free_one_gives() {
 
 /// The outputs of three runs of `g`, a shipped program changed, and what ran where; none where a
 /// device it needs cannot be opened.
-fn shown(g: &Graph) -> Option<(Vec<Vec<u32>>, Vec<RanOn>)> {
+fn shown(g: &BuiltStructure) -> Option<(Vec<Vec<u32>>, Vec<RanOn>)> {
     let program = match Program::compile(g, &mr_parts::library()) {
         Ok(p) => p,
         Err(e) => {
@@ -296,7 +296,7 @@ fn shown(g: &Graph) -> Option<(Vec<Vec<u32>>, Vec<RanOn>)> {
 
 #[test]
 fn the_callers_part_on_two_units_gives_what_it_gives_on_one() {
-    let whole = graph("spine");
+    let whole = structure("spine");
     let mut split = whole.clone();
     let pair = built(|s| {
         s.unit(&[HOST]).cores(1).named("one");
@@ -318,7 +318,7 @@ fn the_callers_part_on_two_units_gives_what_it_gives_on_one() {
 
 #[test]
 fn a_gpu_is_a_unit_driven_from_the_cores_of_another() {
-    let g = graph("spine walk.place=gpu prim.place=gpu shade.place=gpu");
+    let g = structure("spine walk.place=gpu prim.place=gpu shade.place=gpu");
     let placed: Vec<String> = g.nodes.iter().filter(|n| n.unit.as_deref() == Some("gpu")).map(|n| n.id.clone()).collect();
     assert!(!placed.is_empty());
     let mut driven = g.clone();

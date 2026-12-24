@@ -1,11 +1,11 @@
 //! The graph being split, and what is read of its nodes.
 use std::collections::HashMap;
 
-use crate::{Component, Library, gate::Gate, graph::{End, Graph, NodeSpec}, input::Input};
+use crate::{Component, Library, gate::Gate, structure::{End, BuiltStructure, NodeSpec}, input::Input};
 
 /// A graph being split, its gates and input nodes nodes of it.
 pub(super) struct Whole<'a> {
-    pub(super) graph: &'a Graph,
+    pub(super) structure: &'a BuiltStructure,
     lib: &'a Library,
     pub(super) gates: &'a [Gate],
     inputs: &'a [Input],
@@ -14,9 +14,9 @@ pub(super) struct Whole<'a> {
 }
 
 impl<'a> Whole<'a> {
-    pub(super) fn new(graph: &'a Graph, lib: &'a Library, gates: &'a [Gate], inputs: &'a [Input]) -> Whole<'a> {
-        let index = graph.nodes.iter().enumerate().rev().map(|(i, n)| (n.id.as_str(), i)).collect();
-        Whole { graph, lib, gates, inputs, index }
+    pub(super) fn new(structure: &'a BuiltStructure, lib: &'a Library, gates: &'a [Gate], inputs: &'a [Input]) -> Whole<'a> {
+        let index = structure.nodes.iter().enumerate().rev().map(|(i, n)| (n.id.as_str(), i)).collect();
+        Whole { structure, lib, gates, inputs, index }
     }
 
     /// The node of id `id`.
@@ -30,11 +30,11 @@ impl<'a> Whole<'a> {
     }
 
     pub(super) fn is_input(&self, n: usize) -> bool {
-        self.inputs.iter().any(|i| i.node == self.graph.nodes[n].id)
+        self.inputs.iter().any(|i| i.node == self.structure.nodes[n].id)
     }
 
     pub(super) fn is_gate(&self, n: usize) -> bool {
-        self.gates.iter().any(|g| g.node == self.graph.nodes[n].id)
+        self.gates.iter().any(|g| g.node == self.structure.nodes[n].id)
     }
 
     /// Whether an ordinary edge from `a` to `b` makes them one part's. An input node joins no
@@ -49,7 +49,7 @@ impl<'a> Whole<'a> {
         match (self.gates.iter().find(|g| g.node == node.id), self.inputs.iter().find(|i| i.node == node.id)) {
             (Some(g), _) => Some(g.component(self.lib)),
             (_, Some(i)) => Some(i.component(self.lib)),
-            _ => crate::parts::component(self.lib, self.graph, node),
+            _ => crate::parts::component(self.lib, self.structure, node),
         }
     }
 }

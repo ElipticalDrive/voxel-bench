@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::{Port, asynchronous::Arrival, graph::{EdgeSpec, End, Graph}, model::{Need, Out, Write}};
+use crate::{Port, asynchronous::Arrival, structure::{EdgeSpec, End, BuiltStructure}, model::{Need, Out, Write}};
 use super::{
     Node,
     arrived::Arriving,
@@ -30,12 +30,12 @@ pub(super) struct Edges {
     pub(super) unsure: HashSet<usize>,
 }
 
-/// Binds the edges of `graph`, and checks that every node has the inputs it needs.
-pub(super) fn bind_edges(m: &mut Making, graph: &Graph, arrivals: &[Arrival], errors: &mut Vec<Invalid>) -> Edges {
-    let refused = graph.refused.iter().filter_map(|e| find(&m.nodes, e, false).ok()).collect();
+/// Binds the edges of `structure`, and checks that every node has the inputs it needs.
+pub(super) fn bind_edges(m: &mut Making, structure: &BuiltStructure, arrivals: &[Arrival], errors: &mut Vec<Invalid>) -> Edges {
+    let refused = structure.refused.iter().filter_map(|e| find(&m.nodes, e, false).ok()).collect();
     let mut edges = Edges { refused, ..Edges::default() };
-    for edge in &graph.edges {
-        let end = bind_edge(m, graph, edge, arrivals, &mut edges, errors);
+    for edge in &structure.edges {
+        let end = bind_edge(m, structure, edge, arrivals, &mut edges, errors);
         edges.ends.push(end);
     }
     edges.late.done = vec![false; edges.late.open.len()];
@@ -69,13 +69,13 @@ pub(super) fn bind_edges(m: &mut Making, graph: &Graph, arrivals: &[Arrival], er
 /// Binds `edge`; returns the input it binds (node, input), if it does.
 fn bind_edge(
     m: &mut Making,
-    graph: &Graph,
+    structure: &BuiltStructure,
     edge: &EdgeSpec,
     arrivals: &[Arrival],
     edges: &mut Edges,
     errors: &mut Vec<Invalid>,
 ) -> Option<(usize, usize)> {
-    let at = graph.edge_said(edge);
+    let at = structure.edge_said(edge);
     let declared = edge.declared_knobs();
     for (name, _) in &edge.knobs {
         if !declared.iter().any(|k| k.name == name) {
@@ -88,7 +88,7 @@ fn bind_edge(
         }
     }
     let (from, to) = (find(&m.nodes, &edge.from, true), find(&m.nodes, &edge.to, false));
-    if graph.refused.contains(&edge.to) || [&edge.from, &edge.to].iter().any(|e| m.unmade.contains(&e.node)) {
+    if structure.refused.contains(&edge.to) || [&edge.from, &edge.to].iter().any(|e| m.unmade.contains(&e.node)) {
         edges.refused.extend(to);
         return None;
     }
@@ -105,7 +105,7 @@ fn bind_edge(
     if out.ty != inp.ty {
         let (carries, takes) = (out.category_name(), inp.category_name());
         let why = crate::split::whole_or_piece(out, inp).unwrap_or_default();
-        errors.push(invalid(&at, format!("mismatched types: {} carries {carries}, {} takes {takes}{why}", graph.end_said(&edge.from), edge.to)));
+        errors.push(invalid(&at, format!("mismatched types: {} carries {carries}, {} takes {takes}{why}", structure.end_said(&edge.from), edge.to)));
         edges.unsure.insert(to.0);
         return None;
     }
@@ -115,7 +115,7 @@ fn bind_edge(
             edges.refused.insert(to);
             return None;
         }
-        edges.iterated.push(Iterated { at, from: graph.end_said(&edge.from), input: to, slot });
+        edges.iterated.push(Iterated { at, from: structure.end_said(&edge.from), input: to, slot });
         return Some(to);
     }
     if m.nodes[to.0].bound[to.1].is_some() {
@@ -128,7 +128,7 @@ fn bind_edge(
         // the run before, a stored one to a slot of its own.
         let open = open_function(&m.nodes[from.0], from.1).is_some();
         if let Some(reason) = carried_late(out, open) {
-            errors.push(invalid(&at, format!("mismatched types: {} carries {reason}", graph.end_said(&edge.from))));
+            errors.push(invalid(&at, format!("mismatched types: {} carries {reason}", structure.end_said(&edge.from))));
             edges.refused.insert(to);
             return None;
         }
@@ -220,7 +220,7 @@ fn late_slots(m: &mut Making, stored: &[((usize, usize), LateOf)]) -> HashMap<us
 /// or is refused without one. Returns the
 /// nodes refused so.
 /// An input among `unoffered` is given none, as if its provider offered none.
-pub(super) fn offers(m: &mut Making, ports: &[Port], unoffered: &[crate::graph::End], errors: &mut Vec<Invalid>) -> HashSet<usize> {
+pub(super) fn offers(m: &mut Making, ports: &[Port], unoffered: &[crate::structure::End], errors: &mut Vec<Invalid>) -> HashSet<usize> {
     let mut refused = HashSet::new();
     for n in 0..m.nodes.len() {
         let mut offered = vec![];
@@ -262,11 +262,11 @@ pub(super) fn offers(m: &mut Making, ports: &[Port], unoffered: &[crate::graph::
     refused
 }
 
-/// The output nodes of `graph`: name, and the slot each gives. The node of one refused for having
-/// no stored form is `unsure`: placing it would say so again.
-pub(super) fn outputs(m: &Making, graph: &Graph, unsure: &mut HashSet<usize>, errors: &mut Vec<Invalid>) -> Vec<(String, usize)> {
+/// The output nodes of `structure`: name, and the slot each gives. The node of one refused for
+/// having no stored form is `unsure`: placing it would say so again.
+pub(super) fn outputs(m: &Making, structure: &BuiltStructure, unsure: &mut HashSet<usize>, errors: &mut Vec<Invalid>) -> Vec<(String, usize)> {
     let mut outputs = vec![];
-    for (name, e) in graph.outputs.iter().filter(|(_, e)| !m.unmade.contains(&e.node)) {
+    for (name, e) in structure.outputs.iter().filter(|(_, e)| !m.unmade.contains(&e.node)) {
         let (n, p) = match find(&m.nodes, e, true) {
             Ok(at) => at,
             Err(err) => {
@@ -286,14 +286,14 @@ pub(super) fn outputs(m: &Making, graph: &Graph, unsure: &mut HashSet<usize>, er
     outputs
 }
 
-/// The observed edges of `graph`: the value their input takes, handed out as an output node's
+/// The observed edges of `structure`: the value their input takes, handed out as an output node's
 /// is (an iterated edge's: its source's, joined after the rounds), added to `outputs`; those
 /// carrying open functions (and those observed where a producer reads them, `arriving`) are
 /// returned: name, the node and output of the functions, and the slot. `unsure` as for [`outputs`].
 #[allow(clippy::too_many_arguments)]
 pub(super) fn observed(
     m: &Making,
-    graph: &Graph,
+    structure: &BuiltStructure,
     edges: &Edges,
     crossed_root: &HashMap<usize, (usize, usize)>,
     arriving: &[Arriving],
@@ -302,13 +302,13 @@ pub(super) fn observed(
     errors: &mut Vec<Invalid>,
 ) -> Vec<(String, (usize, usize), usize)> {
     let mut open_observed = vec![];
-    for (k, edge) in graph.edges.iter().enumerate() {
+    for (k, edge) in structure.edges.iter().enumerate() {
         let (Some(name), Some(to)) = (&edge.observe, edges.ends[k]) else {
             continue;
         };
-        let at = graph.edge_said(edge);
-        if graph.outputs.iter().any(|(n, _)| n == name)
-            || graph.edges[..k].iter().any(|e| e.observe.as_ref() == Some(name))
+        let at = structure.edge_said(edge);
+        if structure.outputs.iter().any(|(n, _)| n == name)
+            || structure.edges[..k].iter().any(|e| e.observe.as_ref() == Some(name))
         {
             errors.push(invalid(&at, format!("observed as `{name}`, a name another output has")));
             continue;

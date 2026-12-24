@@ -15,8 +15,8 @@
 use std::any::TypeId;
 
 use mr_core::compile::StoredOutput;
-use mr_core::graph::{EdgeSpec, NodeSpec};
-use mr_core::{Component, Graph, Library, Meaning, Options};
+use mr_core::structure::{EdgeSpec, NodeSpec};
+use mr_core::{Component, BuiltStructure, Library, Meaning, Options};
 use mr_testing::{compiled, frame_stored, link, node_of, pictured_by_side, shipped_and, show};
 
 const SIZE: [u32; 2] = [64, 40];
@@ -26,9 +26,9 @@ const DEPTH: usize = 3;
 
 /// The shipped graph reading pictures whose node reading the place runs on the GPU (the textured
 /// spine, its shading placed there), and that node's input of hits (node, port).
-fn base(lib: &Library) -> (Graph, (String, String)) {
+fn base(lib: &Library) -> (BuiltStructure, (String, String)) {
     let shipped = shipped_and(&["textured walk.place=gpu prim.place=gpu shade.place=gpu"]);
-    let reads = |g: &Graph| mr_testing::reads_part(lib, g, PICTURES);
+    let reads = |g: &BuiltStructure| mr_testing::reads_part(lib, g, PICTURES);
     let found = shipped.iter().filter(|(_, g)| reads(g)).find_map(|(_, g)| {
         let reader = g.nodes.iter().filter(|n| n.unit.is_some()).find_map(|n| {
             let c = mr_core::parts::component(lib, g, n)?;
@@ -41,7 +41,7 @@ fn base(lib: &Library) -> (Graph, (String, String)) {
 }
 
 /// The graph's inputs by the type they carry: (type, input name).
-fn inputs_by_type(lib: &Library, g: &Graph) -> Vec<(TypeId, String)> {
+fn inputs_by_type(lib: &Library, g: &BuiltStructure) -> Vec<(TypeId, String)> {
     g.inputs.iter().filter_map(|i| Some((mr_core::input::stored_type(lib, &i.ty).ok()?.ty, i.name.clone()))).collect()
 }
 
@@ -51,14 +51,14 @@ fn offers(lib: &Library, c: &Component, api: &str) -> bool {
 }
 
 /// A producer by name, with its graph or why none was made.
-type Made = (&'static str, Result<Graph, String>);
+type Made = (&'static str, Result<BuiltStructure, String>);
 
 struct Chain<'a> {
     lib: &'a Library,
     made: Vec<(&'static str, Component)>,
     inputs: Vec<(TypeId, String)>,
     api: &'static str,
-    graph: Graph,
+    structure: BuiltStructure,
     nodes: usize,
 }
 
@@ -79,11 +79,11 @@ impl Chain<'_> {
         // the one made of the fewest inputs.
         found.sort_by_key(|(_, c)| (!offers(self.lib, c, self.api), mr_core::meta::meaning(self.lib, c) != Some(Meaning::Reference), c.inputs.len()));
         for (name, c) in found {
-            let (graph, nodes) = (self.graph.clone(), self.nodes);
+            let (structure, nodes) = (self.structure.clone(), self.nodes);
             if let Some(id) = self.node(name, &c, depth - 1) {
                 return Some(format!("{id}.{}", c.outputs.iter().find(|p| p.ty == ty).unwrap().name));
             }
-            (self.graph, self.nodes) = (graph, nodes);
+            (self.structure, self.nodes) = (structure, nodes);
         }
         None
     }
@@ -96,11 +96,11 @@ impl Chain<'_> {
         }
         self.nodes += 1;
         let id = format!("made{}", self.nodes);
-        self.graph.nodes.push(node_of(&id, name));
+        self.structure.nodes.push(node_of(&id, name));
         for (from, to) in edges {
-            self.graph.edges.push(link(&from, &format!("{id}.{to}")));
+            self.structure.edges.push(link(&from, &format!("{id}.{to}")));
         }
-        self.graph.edges.extend(again(c, &id));
+        self.structure.edges.extend(again(c, &id));
         Some(id)
     }
 }
@@ -126,7 +126,7 @@ struct Base {
 /// Every component producing hits that gives the place and has code for the GPU, with the graph
 /// putting it where `base`'s producer stands, its hits shown beside the picture, or why none can
 /// be made.
-fn graphs(lib: &Library) -> (Base, Vec<Made>) {
+fn structures(lib: &Library) -> (Base, Vec<Made>) {
     let (g, (reader, port)) = base(lib);
     let reader_c = mr_core::parts::component(lib, &g, g.nodes.iter().find(|n| n.id == reader).unwrap()).unwrap();
     let hits = reader_c.inputs.iter().find(|p| p.name == port).unwrap().ty;
@@ -151,24 +151,24 @@ fn graphs(lib: &Library) -> (Base, Vec<Made>) {
     let each = producers
         .iter()
         .map(|(name, c)| {
-            let mut chain = Chain { lib, made: made.clone(), inputs: inputs.clone(), api, graph: kept.clone(), nodes: 0 };
+            let mut chain = Chain { lib, made: made.clone(), inputs: inputs.clone(), api, structure: kept.clone(), nodes: 0 };
             let made = (|| {
                 let mut edges = vec![];
                 for p in &c.inputs {
                     edges.push((chain.source(p.ty, DEPTH).ok_or(format!("nothing makes its input `{}`", p.name))?, p.name));
                 }
-                let graph = &mut chain.graph;
-                graph.nodes.push(NodeSpec { unit: Some(unit.clone()), ..node_of("producer", name) });
+                let structure = &mut chain.structure;
+                structure.nodes.push(NodeSpec { unit: Some(unit.clone()), ..node_of("producer", name) });
                 for (from, to) in edges {
-                    graph.edges.push(link(&from, &format!("producer.{to}")));
+                    structure.edges.push(link(&from, &format!("producer.{to}")));
                 }
-                graph.edges.extend(again(c, "producer"));
+                structure.edges.extend(again(c, "producer"));
                 let out = c.outputs.iter().find(|p| p.ty == hits).unwrap().name;
                 let hits_out = format!("producer.{out}");
-                graph.edges.push(link(&hits_out, &format!("{reader}.{port}")));
-                show(graph, &port, &hits_out);
-                unused_left_out(graph);
-                Ok::<_, String>(chain.graph)
+                structure.edges.push(link(&hits_out, &format!("{reader}.{port}")));
+                show(structure, &port, &hits_out);
+                unused_left_out(structure);
+                Ok::<_, String>(chain.structure)
             })();
             (*name, made)
         })
@@ -239,7 +239,7 @@ fn unexplained(ours: &[StoredOutput], theirs: &[StoredOutput], shown: &str, allo
 }
 
 /// Takes out of `g` the nodes whose outputs go nowhere (and their edges), until none is left.
-fn unused_left_out(g: &mut Graph) {
+fn unused_left_out(g: &mut BuiltStructure) {
     loop {
         let used = |n: &String| {
             g.edges.iter().any(|e| e.from.node == *n) || g.outputs.iter().any(|o| o.1.node == *n)
@@ -255,7 +255,7 @@ fn unused_left_out(g: &mut Graph) {
 
 /// The frames of `g`, or why one failed (`Err(None)`: its devices cannot be opened here, or a
 /// node has no code for where it is).
-fn frames(g: &Graph, lib: &Library) -> Result<Vec<Vec<StoredOutput>>, Option<String>> {
+fn frames(g: &BuiltStructure, lib: &Library) -> Result<Vec<Vec<StoredOutput>>, Option<String>> {
     let options = Options { builds: mr_core::Builds::Wait, ..Options::default() };
     let program = compiled(g, lib, options).ok_or(None)?.map_err(|e| Some(format!("not compiled: {}", mr_core::compile::said(&e))))?;
     let mut fed = mr_parts::Fed::with(program, pictured_by_side()).map_err(Some)?;
@@ -263,7 +263,7 @@ fn frames(g: &Graph, lib: &Library) -> Result<Vec<Vec<StoredOutput>>, Option<Str
 }
 
 /// `g` with every node on the CPU.
-fn on_the_cpu(g: &Graph) -> Graph {
+fn on_the_cpu(g: &BuiltStructure) -> BuiltStructure {
     let mut g = g.clone();
     g.topology.units.clear();
     for n in &mut g.nodes {
@@ -276,7 +276,7 @@ fn on_the_cpu(g: &Graph) -> Graph {
 fn every_producer_of_the_place_on_the_gpu_gives_the_picture_it_gives_on_the_cpu() {
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
-    let (base, each) = graphs(&lib);
+    let (base, each) = structures(&lib);
     let (mut said, mut ran, mut failed) = (vec![], 0, vec![]);
     for (name, g) in each {
         let g = match g {

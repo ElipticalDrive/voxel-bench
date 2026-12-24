@@ -6,9 +6,9 @@ use std::{
 
 use mr_core::of_system::{OF_SYSTEM, SystemFeature};
 use mr_core::{
-    Component, Feature, Graph, KnobDecl, Library, Meaning, MetaField, Need, Number, Port, Stored, TypeFn, ApiDecl, ApiFacts, Cache, EdgeOf, NodeType,
+    Component, Feature, BuiltStructure, KnobDecl, Library, Meaning, MetaField, Need, Number, Port, Stored, TypeFn, ApiDecl, ApiFacts, Cache, EdgeOf, NodeType,
     compile::Output,
-    graph::{EdgeSpec, End, InputSpec, NodeSpec},
+    structure::{EdgeSpec, End, InputSpec, NodeSpec},
     input, meta,
 };
 
@@ -481,7 +481,7 @@ impl Described {
     }
 
     /// The devices of a node's unit (those of them this host has).
-    pub(crate) fn devices_of(&self, graph: &Graph, unit: Option<&str>) -> Vec<&Device> {
+    pub(crate) fn devices_of(&self, graph: &BuiltStructure, unit: Option<&str>) -> Vec<&Device> {
         match unit {
             None => self.host().into_iter().collect(),
             Some(k) => {
@@ -492,7 +492,7 @@ impl Described {
     }
 
     /// Whether what an output hands on has a stored form (`true` where that is not known).
-    pub fn stored(&self, graph: &Graph, from: &End) -> bool {
+    pub fn stored(&self, graph: &BuiltStructure, from: &End) -> bool {
         let Some(n) = graph.nodes.iter().find(|n| n.id == from.node) else { return true };
         let port = self.component(&n.component).and_then(|c| c.outputs.iter().find(|p| p.name == from.port));
         port.is_none_or(|p| p.stored)
@@ -503,7 +503,7 @@ impl Described {
     }
 
     /// The type an edge's end carries, as its node or input node declares it.
-    pub fn carried(&self, graph: &Graph, end: &End, output: bool) -> Option<String> {
+    pub fn carried(&self, graph: &BuiltStructure, end: &End, output: bool) -> Option<String> {
         if let Some(n) = graph.nodes.iter().find(|n| n.id == end.node) {
             let c = self.component(&n.component)?;
             let ports = if output { &c.outputs } else { &c.inputs };
@@ -520,11 +520,11 @@ impl Described {
     }
 
     /// The type an edge is of: its source's, else its target's.
-    pub fn edge_type(&self, graph: &Graph, e: &EdgeSpec) -> Option<String> {
+    pub fn edge_type(&self, graph: &BuiltStructure, e: &EdgeSpec) -> Option<String> {
         self.carried(graph, &e.from, true).or_else(|| self.carried(graph, &e.to, false))
     }
 
-    pub fn node(&self, graph: &Graph, node: &NodeSpec) -> NodeAbout {
+    pub fn node(&self, graph: &BuiltStructure, node: &NodeSpec) -> NodeAbout {
         let component = self.component(&node.component).cloned();
         let (mut inputs, mut outputs) = component.as_ref().map_or((vec![], vec![]), |c| (c.inputs.clone(), c.outputs.clone()));
         let named = |list: &mut Vec<PortAbout>, end: &End, ty: Option<String>| {
@@ -586,7 +586,7 @@ impl Described {
 /// Where the place `at`, as the compiler or a failed program writes it, is in `graph`: an edge
 /// (`a.out -> b.in`), a node or a port or function of one (`a`, `a.x`), several of them
 /// between commas, an input or output node, a unit or a device of units. Empty: nowhere.
-pub fn places(graph: &Graph, at: &str) -> Vec<Place> {
+pub fn places(graph: &BuiltStructure, at: &str) -> Vec<Place> {
     if let Some((from, to)) = at.split_once(" -> ") {
         let edge = graph.edges.iter().find(|e| e.from.to_string() == from && e.to.to_string() == to);
         return match edge {
@@ -613,7 +613,7 @@ pub fn places(graph: &Graph, at: &str) -> Vec<Place> {
 }
 
 /// Whether a port's edges bind it: any but an iterated one, which brings later rounds' values.
-pub fn bound(graph: &Graph, node: &str, port: &str) -> bool {
+pub fn bound(graph: &BuiltStructure, node: &str, port: &str) -> bool {
     graph.edges.iter().any(|e| e.to.node == node && e.to.port == port && Timing::of(e) != Timing::Iterated)
 }
 

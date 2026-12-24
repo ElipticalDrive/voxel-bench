@@ -2,16 +2,16 @@
 //! storage made anew is filled again from the world): asked of every component's knobs, once
 //! each, and of a renderer started anew.
 use mr_testing::holders::{Holder, holders, placed, standing, swapped};
-use mr_testing::{frame_stored, graph, unopened};
+use mr_testing::{frame_stored, structure, unopened};
 
 use mr_core::compile::StoredOutput;
-use mr_core::{Graph, Invalid, Program};
+use mr_core::{BuiltStructure, Invalid, Program};
 
 const SCREEN: [u32; 2] = [160, 100];
 
 /// The words of every output a fed program of `g` shows at its first two frames, `change` made
 /// between them; where it does not compile, why.
-fn frames(g: &Graph, change: impl FnOnce(&mut Program)) -> Result<[Vec<StoredOutput>; 2], Vec<Invalid>> {
+fn frames(g: &BuiltStructure, change: impl FnOnce(&mut Program)) -> Result<[Vec<StoredOutput>; 2], Vec<Invalid>> {
     let mut p = mr_testing::fed(Program::compile(g, &mr_parts::library())?);
     let frame = |p: &mut _| frame_stored(p, SCREEN).unwrap_or_else(|e| panic!("{e}"));
     let first = frame(&mut p);
@@ -29,7 +29,7 @@ fn frames(g: &Graph, change: impl FnOnce(&mut Program)) -> Result<[Vec<StoredOut
 fn a_renderer_started_anew_is_given_the_whole_world() {
     use mr_core::{Isolated, Renderer};
     let _keep = mr_core::Keep::new();
-    let g = graph("spine");
+    let g = structure("spine");
     if let Err(e) = Program::compile(&g, &mr_parts::library()) {
         assert!(unopened(&e), "{e:?}");
         eprintln!("SKIPPED: {e:?}");
@@ -80,9 +80,9 @@ fn a_knob_set_live_shows_as_compiled() {
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
     let made = lib.made();
-    let graphs = mr_testing::shipped();
+    let structures = mr_testing::shipped();
     let (mut knobs, mut differ) = (0, vec![]);
-    for (ty, held) in holders(&made, &graphs) {
+    for (ty, held) in holders(&made, &structures) {
         for q in standing(&made, ty).filter(|q| !q.component.knobs.is_empty()) {
             for place in mr_core::check::placements(&lib, &q.component) {
                 let there = |(file, g, at): Holder| {

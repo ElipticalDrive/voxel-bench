@@ -2,13 +2,13 @@
 //! world and view stand still: the first frame, its hint all misses, is the graph's without a
 //! hint bit for bit; each frame after meets the same but for the rounding of its distances,
 //! some of which it moves (the hint is read).
-use mr_core::{Graph, Options, graph::EdgeSpec};
-use mr_testing::{compiled, fed, frame_stored, graph, link, shown};
+use mr_core::{BuiltStructure, Options, structure::EdgeSpec};
+use mr_testing::{compiled, fed, frame_stored, structure, link, shown};
 
 const SCREEN: [u32; 2] = [64, 40];
 
 /// Per frame of `g`, the words of the hits its image is shaded from, and how many each hit has.
-fn hits(mut g: Graph, fuse: bool) -> Vec<(Vec<u32>, usize)> {
+fn hits(mut g: BuiltStructure, fuse: bool) -> Vec<(Vec<u32>, usize)> {
     let shade = shown(&g).id.clone();
     let edge = g.edges.iter_mut().find(|e| e.to.node == shade && e.to.port == "hits").expect("shaded hits");
     edge.observe = Some("met".into());
@@ -26,7 +26,7 @@ fn hits(mut g: Graph, fuse: bool) -> Vec<(Vec<u32>, usize)> {
 #[test]
 fn its_own_hits_of_the_frame_before_are_its_hint() {
     for fuse in [false, true] {
-        let mut g = graph("spine prim=last_distance_rays");
+        let mut g = structure("spine prim=last_distance_rays");
         let whole = hits(g.clone(), fuse);
         g.edges.push(EdgeSpec { late: true, ..link("prim.hits", "prim.hint") });
         let hinted = hits(g, fuse);

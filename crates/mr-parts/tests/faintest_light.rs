@@ -3,7 +3,7 @@
 //! the CPU and the GPU, darker beyond where it stops counting and the same before; and a change
 //! of the knob leaves stale the nodes lit by the world's lights alone.
 use mr_core::{Options, Program};
-use mr_testing::{compiled, graph, on_gpu, set_field};
+use mr_testing::{compiled, structure, on_gpu, set_field};
 
 const SIZE: [u32; 2] = [64, 40];
 
@@ -13,7 +13,7 @@ const LIGHTS: &str = "world.lighting.lights";
 /// The program of `name` looking down on the tests' world, whose lights count down to `stops` below white, on the GPU where `gpu`;
 /// `None` where its device does not open.
 fn program(name: &str, stops: u32, gpu: bool) -> Option<Program> {
-    let mut g = graph(name);
+    let mut g = structure(name);
     let eye = [("x", 16.0), ("y", 14.0), ("z", -4.0), ("tx", 16.0), ("ty", 0.0), ("tz", 14.0)];
     for (field, value) in eye.into_iter().chain([("faintest_light", f64::from(stops))]) {
         set_field(&mut g, "view", field, Some(value));

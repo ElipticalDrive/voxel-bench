@@ -23,11 +23,11 @@
 //! fusion, observing) holds across them, by the same code, and a chain of any length is one part.
 use std::collections::HashSet;
 
-use crate::{Component, Merge, asynchronous::{AsyncEdge, PartId}, graph::Graph};
+use crate::{Component, Merge, asynchronous::{AsyncEdge, PartId}, structure::BuiltStructure};
 
 /// A graph as split, for [`apart`].
 pub(crate) struct Parts<'a> {
-    pub(crate) graph: &'a Graph,
+    pub(crate) structure: &'a BuiltStructure,
     /// Per node of the graph, its part.
     pub(crate) of: &'a [PartId],
     /// Every asynchronous edge between two parts.
@@ -77,8 +77,8 @@ pub(crate) fn apart(parts: &Parts, e: &AsyncEdge) -> Option<String> {
 
 /// Why the two parts `e` joins are not to be merged at a setting of [`Merge`] merging some.
 fn unmerged(parts: &Parts, e: &AsyncEdge) -> Option<String> {
-    let graph = parts.graph;
-    let id = |n: usize| &graph.nodes[n].id;
+    let structure = parts.structure;
+    let id = |n: usize| &structure.nodes[n].id;
     let source = |e: &AsyncEdge| id(e.from);
     let (writer, reader) = parts.ends(e);
     let (Some(from), Some(to)) = (writer, reader) else {
@@ -116,13 +116,13 @@ fn unmerged(parts: &Parts, e: &AsyncEdge) -> Option<String> {
         return Some(format!("its writer's part is also read by `{by}`, at another pace"));
     }
     // What the writer's part makes for the caller, the caller takes at its own pace.
-    let makes = |(_, e): &&(String, crate::graph::End)| parts.nodes(writer).any(|n| graph.nodes[n].id == e.node);
-    if let Some((name, _)) = graph.outputs.iter().find(makes) {
+    let makes = |(_, e): &&(String, crate::structure::End)| parts.nodes(writer).any(|n| structure.nodes[n].id == e.node);
+    if let Some((name, _)) = structure.outputs.iter().find(makes) {
         return Some(format!("its writer's part also makes the output `{name}`, which the caller takes at its own pace"));
     }
     // An input node is in every part reading it.
-    let at = |node: &str| graph.nodes.iter().position(|m| m.id == node);
-    let input_read = graph.edges.iter().filter(|e| !e.asynchronous).find_map(|e| {
+    let at = |node: &str| structure.nodes.iter().position(|m| m.id == node);
+    let input_read = structure.edges.iter().filter(|e| !e.asynchronous).find_map(|e| {
         let (from, to) = (at(&e.from.node)?, at(&e.to.node)?);
         ((parts.is_input)(from) && parts.of[to] == reader).then_some(from)
     });
@@ -130,8 +130,8 @@ fn unmerged(parts: &Parts, e: &AsyncEdge) -> Option<String> {
         return Some(format!("its reader's part reads `{}`, which the caller sets at its own pace", id(n)));
     }
     // A reader keeping something from run to run is another after a run on no value.
-    let within = |n: &str| graph.nodes.iter().position(|m| m.id == n).is_some_and(|n| parts.of[n] == reader);
-    let mut own = graph.edges.iter().filter(|e| within(&e.from.node) && within(&e.to.node));
+    let within = |n: &str| structure.nodes.iter().position(|m| m.id == n).is_some_and(|n| parts.of[n] == reader);
+    let mut own = structure.edges.iter().filter(|e| within(&e.from.node) && within(&e.to.node));
     if let Some(e) = own.find(|e| e.late || e.asynchronous) {
         return Some(format!("its reader's part keeps the value of `{}` from run to run", e.from.node));
     }

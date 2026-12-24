@@ -28,12 +28,12 @@
 //! let s = Structure::default();
 //! let view = s.input("some category").named("view").field("w", 4);
 //! s.node("some_camera").named("cam").read("pose", view);
-//! let mut graph = s.graph().unwrap();
+//! let mut structure = s.built().unwrap();
 //! let set = Settings::parse(["view.w=8", "--not-a-setting", "320x200"]).unwrap();
-//! set.apply(&mut graph, &mr_core::Library::new(vec![], vec![], vec![]), &[]).unwrap();
-//! assert_eq!(graph.inputs[0].fields, [("w".to_string(), 8.0)]);
+//! set.apply(&mut structure, &mr_core::Library::new(vec![], vec![], vec![]), &[]).unwrap();
+//! assert_eq!(structure.inputs[0].fields, [("w".to_string(), 8.0)]);
 //! ```
-use crate::{Graph, Library, UnitSpec, model::knob_value};
+use crate::{BuiltStructure, Library, UnitSpec, model::knob_value};
 
 /// The key of a node's unit: `NODE.place=UNIT`.
 pub const PLACE: &str = "place";
@@ -103,14 +103,14 @@ impl Settings {
         self.0.iter().filter(move |s| s.name == name).filter_map(|s| Some((s.key.as_deref()?, s.value.as_str())))
     }
 
-    /// Applies them to `graph`, a structure built with `lib` (with the program's own
+    /// Applies them to `structure`, a structure built with `lib` (with the program's own
     /// components), the input nodes `others` feed left to those: the components first, then the
     /// rest. Refused at the first one naming what the structure or the library has not, saying
-    /// what there is; `graph` is then partly set.
-    pub fn apply(&self, graph: &mut Graph, lib: &Library, others: &[&str]) -> Result<(), String> {
+    /// what there is; `structure` is then partly set.
+    pub fn apply(&self, structure: &mut BuiltStructure, lib: &Library, others: &[&str]) -> Result<(), String> {
         let (chosen, rest): (Vec<&Said>, Vec<&Said>) = self.0.iter().partition(|s| s.key.is_none());
         let mut all = chosen.into_iter().chain(rest);
-        all.try_for_each(|s| one(s, graph, lib, others).map_err(|e| format!("`{s}`: {e}")))
+        all.try_for_each(|s| one(s, structure, lib, others).map_err(|e| format!("`{s}`: {e}")))
     }
 }
 
@@ -120,7 +120,7 @@ fn listed<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
     if all.is_empty() { "none".into() } else { all.join(", ") }
 }
 
-fn one(s: &Said, g: &mut Graph, lib: &Library, others: &[&str]) -> Result<(), String> {
+fn one(s: &Said, g: &mut BuiltStructure, lib: &Library, others: &[&str]) -> Result<(), String> {
     if others.contains(&s.name.as_str()) {
         return Ok(());
     }

@@ -6,10 +6,9 @@
 //! on the GPU by them is the program placing it there, picture and graph; what names nothing
 //! there is refused by name, with what there is.
 use mr_core::{
-    Component, Graph, KnobDecl, Options, Topology, UnitSpec,
-    graph::{EdgeSpec, NodeSpec},
+    Component, BuiltStructure, KnobDecl, Options, Topology, UnitSpec,
+    structure::{EdgeSpec, Gate, Node, NodeSpec, Settings, Structure, written},
     source::{Call, Place, Places},
-    structure::{Gate, Node, Settings, Structure, written},
 };
 use mr_testing::{end, gated, input_node, link, node_of};
 
@@ -50,19 +49,19 @@ fn every_shipped_program_runs() {
 }
 
 /// The graph a program builds.
-fn built(program: fn(&Structure)) -> Graph {
+fn built(program: fn(&Structure)) -> BuiltStructure {
     let s = Structure::default();
     program(&s);
-    s.graph_in(&mr_parts::library()).unwrap()
+    s.built_in(&mr_parts::library()).unwrap()
 }
 
 #[test]
-fn every_shipped_program_builds_and_is_what_the_converter_writes_of_its_graph() {
+fn every_shipped_program_builds_and_is_what_the_converter_writes_of_its_structure() {
     let programs = mr_parts::programs();
     assert!(!programs.is_empty());
     let mut wrong = vec![];
     for p in &programs {
-        assert_eq!(p.graph().unwrap(), built(p.program), "{}", p.name);
+        assert_eq!(p.built().unwrap(), built(p.program), "{}", p.name);
         if p.description().is_empty() {
             wrong.push(format!("programs/{}.rs: no head comment saying what it is", p.name));
         }
@@ -76,7 +75,7 @@ fn every_shipped_program_builds_and_is_what_the_converter_writes_of_its_graph() 
 /// A program placing nodes as Rust values of their node types builds the graph the same program
 /// builds by names, edges in the same order; each of its edges has a place of its own.
 #[test]
-fn a_program_of_typed_nodes_builds_the_graph_of_names() {
+fn a_program_of_typed_nodes_builds_the_structure_of_names() {
     let g = built(mr_core::structure::build::<heights_typed::Renderer>);
     assert_eq!(g, built(mr_parts::program("heights").unwrap().program));
     let mut places: Vec<_> = g.edges.iter().map(|e| e.places.made.map(|p| (p.line, p.column))).collect();
@@ -118,7 +117,7 @@ fn the_example_builds_what_it_says() {
     s.output(walk.out("hits")).named("shown");
     let (unit, api, on) = (Some("dev_dev1".into()), Some("some_api".into()), vec!["dev1".into()]);
     let gates = vec![gated(&[("latency", 20.0)])];
-    let want = Graph {
+    let want = BuiltStructure {
         topology: on_both(),
         inputs: vec![input_node("view", "some category", &[("x", 1.0)])],
         nodes: vec![
@@ -132,9 +131,9 @@ fn the_example_builds_what_it_says() {
             EdgeSpec { observe: Some("seen".into()), gates, ..link("cam.more", "some_walk.more") },
         ],
         outputs: vec![("shown".into(), end("some_walk.hits"))],
-        ..Graph::default()
+        ..BuiltStructure::default()
     };
-    assert_eq!(s.graph().unwrap(), want);
+    assert_eq!(s.built().unwrap(), want);
 }
 
 /// The names given stand; an object given none is named after what it is, numbered from 2 where
@@ -151,15 +150,15 @@ fn an_object_given_no_name_is_named_after_what_it_is() {
     b.read("hits", a.out("hits")).observe("hits");
     s.output(b.out("hits"));
     s.output(view);
-    let want = Graph {
+    let want = BuiltStructure {
         topology: on_both(),
         inputs: vec![input_node("some_category", "some category", &[])],
         nodes: vec![NodeSpec { unit: Some("dev_dev1".into()), ..node_of("walk", "walk") }, node_of("walk3", "walk"), node_of("walk2", "store")],
         edges: vec![link("some_category", "walk.view"), EdgeSpec { observe: Some("hits".into()), ..link("walk.hits", "walk3.hits") }],
         outputs: vec![("hits2".into(), end("walk3.hits")), ("some_category".into(), end("some_category"))],
-        ..Graph::default()
+        ..BuiltStructure::default()
     };
-    assert_eq!(s.graph().unwrap(), want);
+    assert_eq!(s.built().unwrap(), want);
 }
 
 /// A knob's value is also a mode's name, as the library declares it.
@@ -177,9 +176,9 @@ fn a_knob_takes_the_name_of_a_mode() {
         .expect("a knob with modes");
     let s = Structure::default();
     s.node(component).knob(knob, mode.name);
-    assert_eq!(s.graph_in(&lib).unwrap().nodes[0].knobs, [(knob.to_string(), mode.value)]);
+    assert_eq!(s.built_in(&lib).unwrap().nodes[0].knobs, [(knob.to_string(), mode.value)]);
     // Without the library a name is no value.
-    assert!(s.graph().unwrap_err().contains(mode.name));
+    assert!(s.built().unwrap_err().contains(mode.name));
 }
 
 #[test]
@@ -187,7 +186,7 @@ fn what_no_structure_is_is_refused() {
     let refused = |build: &dyn Fn(&Structure), says: &str| {
         let s = Structure::default();
         build(&s);
-        let e = s.graph().unwrap_err();
+        let e = s.built().unwrap_err();
         assert!(e.contains(says), "{e}");
     };
     refused(&|s| { s.node("a").named("x"); s.input("b").named("x"); }, "more than one input node, node or group named `x`");
@@ -213,10 +212,10 @@ fn what_no_structure_is_is_refused() {
     let s = Structure::default();
     s.output(s.node("a").out("out"));
     theirs.read("in", s.node("b").out("out"));
-    assert!(other.graph().unwrap_err().contains("another structure"));
+    assert!(other.built().unwrap_err().contains("another structure"));
     // A graph no program builds is written as none, and says why where it is said.
-    let whole = || Graph { nodes: vec![node_of("a", "b")], edges: vec![link("a.out", "a.in")], ..Graph::default() };
-    type Change = fn(&mut Graph);
+    let whole = || BuiltStructure { nodes: vec![node_of("a", "b")], edges: vec![link("a.out", "a.in")], ..BuiltStructure::default() };
+    type Change = fn(&mut BuiltStructure);
     let changes: [(Change, &str); 8] = [
         (|g| g.edges[0].from = end("c.d"), "no node is named `c`"),
         (|g| g.nodes[0].unit = Some("k".into()), "no unit is named `k`"),
@@ -278,7 +277,7 @@ fn what_a_program_makes_knows_the_line_that_made_it() {
     let mut inside = 0;
     made_inside(&s, &mut inside).named("inside");
     made_for_the_caller(&s).named("passed"); let passed = line!();
-    let g = s.graph().unwrap();
+    let g = s.built().unwrap();
 
     let node_named = |id: &str| &g.nodes.iter().find(|n| n.id == id).unwrap().places;
     assert_eq!(here(node_named("cam").made), at(node));
@@ -306,7 +305,7 @@ fn what_a_program_makes_knows_the_line_that_made_it() {
 
 /// Where a graph was said is no part of what it is; what no program made says so.
 #[test]
-fn graphs_equal_but_for_their_places_are_equal() {
+fn structures_equal_but_for_their_places_are_equal() {
     let one = mr_testing::built(|s| _ = s.node("some_part").knob("k", 1));
     let other = mr_testing::built(|s| {
         s.node("some_part").knob("k", 1);
@@ -323,7 +322,7 @@ fn graphs_equal_but_for_their_places_are_equal() {
 fn every_node_of_a_shipped_program_was_made_in_its_file() {
     for p in mr_parts::programs() {
         let file = format!("crates/mr-parts/programs/{}.rs", p.name);
-        for n in &p.graph().unwrap().nodes {
+        for n in &p.built().unwrap().nodes {
             let at = n.places.made.unwrap_or_else(|| panic!("{}: {} has no place", p.name, n.id));
             assert!(at.file.ends_with(&file), "{}: {} at {at}", p.name, n.id);
             let line = p.text.lines().nth(at.line as usize - 1).unwrap();
@@ -333,14 +332,14 @@ fn every_node_of_a_shipped_program_was_made_in_its_file() {
 }
 
 /// The shipped program `name`'s graph given the settings `words`.
-fn given(name: &str, words: &[&str]) -> Result<Graph, String> {
+fn given(name: &str, words: &[&str]) -> Result<BuiltStructure, String> {
     let settings = Settings::parse(words.iter().copied())?;
-    mr_parts::program(name).unwrap().graph_with(&settings)
+    mr_parts::program(name).unwrap().built_with(&settings)
 }
 
 #[test]
 fn the_spine_placed_on_the_gpu_by_settings_is_the_spine_with_those_nodes_in_a_gpu_unit() {
-    let spine = mr_testing::graph("spine");
+    let spine = mr_testing::structure("spine");
     for placed in [&["walk", "prim", "shade"][..], &["cam", "store", "walk", "prim", "shade"]] {
         let words: Vec<String> = placed.iter().map(|n| format!("{n}.place=gpu")).collect();
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
@@ -365,7 +364,7 @@ fn a_setting_chooses_a_component_of_the_node_s_type_a_knob_and_a_field() {
     assert_eq!((node("shade"), node("walk")), ("sky_shade".to_string(), "brute_walk".to_string()));
     assert!(g.inputs[0].fields.contains(&("w".to_string(), 32.0)), "{:?}", g.inputs[0].fields);
     // The structure is the same: what each node runs is all that changed.
-    let spine = mr_testing::graph("spine");
+    let spine = mr_testing::structure("spine");
     assert_eq!((g.edges.len(), g.nodes.len()), (spine.edges.len(), spine.nodes.len()));
     // An output's connection is no setting.
     assert_eq!(given("spine", &["image=none"]).unwrap(), spine);
@@ -398,7 +397,7 @@ fn a_knob_named_place_cannot_be_set_by_name() {
         Component { knobs: vec![KnobDecl { name: "place", ..Default::default() }], ..c }
     }
     let mut a = mr_parts::assembled(|s| _ = s.own_node("some_placed", placed).named("n")).unwrap();
-    let e = Settings::parse(["n.place=gpu"]).unwrap().apply(&mut a.graph, &a.library, &[]).unwrap_err();
+    let e = Settings::parse(["n.place=gpu"]).unwrap().apply(&mut a.structure, &a.library, &[]).unwrap_err();
     assert!(e.contains("declares a knob `place`, which cannot be set by name"), "{e}");
 }
 
@@ -407,7 +406,7 @@ fn a_knob_named_place_cannot_be_set_by_name() {
 /// that the chosen component lacks is refused by name.
 #[test]
 fn a_component_chosen_by_a_setting_drops_the_program_s_knobs_it_lacks() {
-    let disc = |g: &Graph| g.nodes.iter().find(|n| n.id == "disc").unwrap().clone();
+    let disc = |g: &BuiltStructure| g.nodes.iter().find(|n| n.id == "disc").unwrap().clone();
     let first = given("discover-incremental", &["disc=quadtree_discover", "disc.tmax=50"]).unwrap();
     let later = given("discover-incremental", &["disc.tmax=50", "disc=quadtree_discover"]).unwrap();
     assert_eq!(first, later);
@@ -428,8 +427,8 @@ fn a_component_chosen_by_a_setting_drops_the_program_s_knobs_it_lacks() {
 #[test]
 fn an_input_of_members_asked_by_its_written_name_names_its_members() {
     let a = mr_parts::program("spine").unwrap().assembled().unwrap();
-    let held = |name: &str| mr_parts::input_held(&a.graph, &a.library, name);
-    let names = mr_parts::inputs_of(&a.graph).into_iter().map(|i| i.0);
+    let held = |name: &str| mr_parts::input_held(&a.structure, &a.library, name);
+    let names = mr_parts::inputs_of(&a.structure).into_iter().map(|i| i.0);
     let members: Vec<String> = names.filter(|n| n.starts_with("world.")).collect();
     assert!(members.len() > 1, "{members:?}");
     let e = held("world").unwrap_err();

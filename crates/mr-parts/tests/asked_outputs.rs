@@ -23,8 +23,8 @@
 use std::time::Instant;
 
 use mr_core::compile::Output;
-use mr_core::{Builds, Graph, Options, Program};
-use mr_testing::{Framed, graph, show, unopened};
+use mr_core::{Builds, BuiltStructure, Options, Program};
+use mr_testing::{Framed, structure, show, unopened};
 
 /// The graph's shaded output and the two given beside it.
 const SHOWN: &str = "image";
@@ -33,8 +33,8 @@ const VIEW: &str = "seen";
 
 /// The shipped graph with `prim.hits` given as a second output, and the view as a third where
 /// `view`.
-fn outputs(view: bool) -> Graph {
-    let mut g = graph("heights walk.place=gpu prim.place=gpu shade.place=gpu");
+fn outputs(view: bool) -> BuiltStructure {
+    let mut g = structure("heights walk.place=gpu prim.place=gpu shade.place=gpu");
     show(&mut g, SECOND, "prim.hits");
     if view {
         show(&mut g, VIEW, "view");
@@ -45,7 +45,7 @@ fn outputs(view: bool) -> Graph {
 /// The graph compiled and fed with the tests' world, its built code compared with the dynamic
 /// form only where `compared` (a comparison reads every value it compares); `None` where no
 /// device opens.
-fn program(g: &Graph, compared: bool) -> Option<mr_parts::Fed> {
+fn program(g: &BuiltStructure, compared: bool) -> Option<mr_parts::Fed> {
     let mut wait = Options { builds: Builds::Wait, ..Options::default() };
     if !compared {
         wait.swap_checks = 0;
@@ -54,7 +54,7 @@ fn program(g: &Graph, compared: bool) -> Option<mr_parts::Fed> {
 }
 
 /// The graph compiled with `options` and fed with the tests' world; `None` where no device opens.
-fn compiled(g: &Graph, options: Options) -> Option<mr_parts::Fed> {
+fn compiled(g: &BuiltStructure, options: Options) -> Option<mr_parts::Fed> {
     match Program::compile_with(g, &mr_parts::library(), options) {
         Ok(p) => Some(mr_testing::fed(p)),
         Err(e) if unopened(&e) => {

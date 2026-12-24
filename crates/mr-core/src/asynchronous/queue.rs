@@ -6,7 +6,7 @@ use std::{
     sync::Arc,
 };
 
-use crate::{Port, compile::Failure, graph::EdgeSpec, input::InputSet, model::KnobDecl};
+use crate::{Port, compile::Failure, structure::EdgeSpec, input::InputSet, model::KnobDecl};
 use super::open::HandedClosure;
 
 /// The knobs an asynchronous edge has.
@@ -123,7 +123,7 @@ pub(super) struct Queue {
     pub(super) started: bool,
     pub(super) by: ReadBy,
     /// The node its values are reported under: the source of the edge as drawn (a gate's
-    /// values: its edge's source, [`Graph::gated`]).
+    /// values: its edge's source, [`BuiltStructure::gated`]).
     pub(super) shown: String,
 }
 

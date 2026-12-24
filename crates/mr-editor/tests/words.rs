@@ -29,7 +29,7 @@ fn no_mark_is_unstated() {
 fn a_compiled_wire_is_explained_with_its_words_meaning() {
     let name = "spine";
     let mut e = Editor::launched(Launch::TestThread);
-    let worlds = mr_testing::worlds_chosen(&mr_testing::graph(name));
+    let worlds = mr_testing::worlds_chosen(&mr_testing::structure(name));
     let lines = std::iter::once(format!("open {name}"));
     for l in lines.chain(worlds.iter().take(1).map(|(_, w)| format!("world {w}"))) {
         e.push(Command::parse(&l).unwrap());
@@ -80,7 +80,7 @@ fn a_port_is_explained_with_its_types_sentence() {
         for (list, input) in [(&about.inputs, true), (&about.outputs, false)] {
             for p in list {
                 let doc = p.ty_doc.as_ref().unwrap_or_else(|| panic!("{}.{}: its type has no sentence", n.id, p.name));
-                let end = mr_core::graph::End { node: n.id.clone(), port: p.name.clone() };
+                let end = mr_core::structure::End { node: n.id.clone(), port: p.name.clone() };
                 let said = match explain::at(&e, Some(&explain::Pointed::Port(end, input))) {
                     Explained::Said(l) => l.join("\n"),
                     Explained::Legend => panic!("the legend, not the port"),

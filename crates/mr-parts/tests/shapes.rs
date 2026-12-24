@@ -32,7 +32,7 @@ use mr_testing::unopened;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use mr_core::{Access, ApiType, Builds, Combine, Component, Domain, DynNode, EdgeHow, Extent, FnDecl, Graph, Io, Options, Out, Port, Program, Read, Stored, Value, Write};
+use mr_core::{Access, ApiType, Builds, Combine, Component, Domain, DynNode, EdgeHow, Extent, FnDecl, BuiltStructure, Io, Options, Out, Port, Program, Read, Stored, Value, Write};
 use mr_parts::planted;
 use mr_testing::{built, placed};
 
@@ -797,7 +797,7 @@ fn library() -> mr_core::Library {
     lib
 }
 
-fn graph(gpu: bool, gathered: bool) -> Graph {
+fn structure(gpu: bool, gathered: bool) -> BuiltStructure {
     built(|s| {
         let gpu = gpu.then(|| s.unit(&["gpu"]));
         let seed = s.node("seed").named("s");
@@ -843,11 +843,11 @@ fn outputs(p: &mut Program) -> Vec<(String, Vec<u32>)> {
 fn every_shape_runs_in_wgsl_as_on_the_cpu() {
     let lib = library();
     for gathered in [true, false] {
-        let cpu = outputs(&mut Program::compile(&graph(false, gathered), &lib).unwrap_or_else(|e| panic!("{e:?}")));
+        let cpu = outputs(&mut Program::compile(&structure(false, gathered), &lib).unwrap_or_else(|e| panic!("{e:?}")));
         assert_eq!(cpu.len(), 9);
         let total = &cpu.iter().find(|(n, _)| n == "total").unwrap().1;
         assert!(total[0] > B as u32, "some pixels odd: {total:?}");
-        let made = Program::compile_with(&graph(true, gathered), &lib, Options::default());
+        let made = Program::compile_with(&structure(true, gathered), &lib, Options::default());
         let mut gpu = match made {
             Err(e) if unopened(&e) => {
                 eprintln!("no GPU: skipped");
@@ -866,7 +866,7 @@ fn every_shape_runs_in_wgsl_as_on_the_cpu() {
 /// The readers fed through pure writers over the same grid, the edges from the writers marked
 /// `fuse`, else `apart`; the frame reader writing several values is `split` (or another of its
 /// shape), the one gathering over the frame `tally`.
-fn fused_graph(fuse: bool, split: &str, tally: &str) -> Graph {
+fn fused_structure(fuse: bool, split: &str, tally: &str) -> BuiltStructure {
     built(|s| {
         let (seed, r, rg) = (s.node("seed").named("s"), s.node("ramp").named("r"), s.node("ramp_grid").named("rg"));
         let (sp, t, d) = (s.node(split).named("sp"), s.node(tally).named("t"), s.node("spread").named("d"));
@@ -899,13 +899,13 @@ fn fused_graph(fuse: bool, split: &str, tally: &str) -> Graph {
 /// equal, or the first output that differs.
 fn fused_against_apart(lib: &mr_core::Library, split: &str) -> Result<(), String> {
     let wait = Options { builds: Builds::Wait, ..Options::default() };
-    let mut fused = Program::compile_with(&fused_graph(true, split, "tally"), lib, wait).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut fused = Program::compile_with(&fused_structure(true, split, "tally"), lib, wait).unwrap_or_else(|e| panic!("{e:?}"));
     let marked: Vec<&EdgeHow> = fused.edges().iter().filter(|e| ["r.v", "rg.v"].iter().any(|w| e.edge.starts_with(w))).map(|e| &e.how).collect();
     assert_eq!(marked, [&EdgeHow::Fused; 3], "{:?}", fused.edges());
     let mut built: Vec<&str> = fused.builds().iter().map(|b| b.function.as_str()).collect();
     built.sort();
     assert_eq!(built, ["d.spread", "sp.split", "t.tally"]);
-    let mut apart = Program::compile(&fused_graph(false, split, "tally"), lib).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut apart = Program::compile(&fused_structure(false, split, "tally"), lib).unwrap_or_else(|e| panic!("{e:?}"));
     assert!(apart.builds().is_empty());
     for frame in 0..2 {
         let (f, a) = (outputs(&mut fused), outputs(&mut apart));
@@ -926,7 +926,7 @@ fn every_reader_of_a_fused_writer_builds_as_it_runs_apart() {
     assert!(err.contains("`lo`"), "{err}");
     // Built in the background: compared with the dynamic form on one frame, then swapped in.
     let options = Options { swap_checks: 1, ..Options::default() };
-    let mut p = Program::compile_with(&fused_graph(true, "split", "tally"), &lib, options).unwrap();
+    let mut p = Program::compile_with(&fused_structure(true, "split", "tally"), &lib, options).unwrap();
     outputs(&mut p);
     p.finish_builds();
     assert!(p.build_failures().is_empty(), "{:?}", p.build_failures());
@@ -942,7 +942,7 @@ fn every_reader_of_a_fused_writer_builds_as_it_runs_apart() {
     // program running on.
     for (split, differs) in [("split", false), ("skewed", true)] {
         let options = Options { builds: Builds::Wait, ..Options::default() };
-        let mut p = Program::compile_with(&fused_graph(true, split, "tally"), &lib, options).unwrap();
+        let mut p = Program::compile_with(&fused_structure(true, split, "tally"), &lib, options).unwrap();
         outputs(&mut p);
         outputs(&mut p);
         let checks: Vec<_> = p.swap_checks().iter().map(|c| (c.function.clone(), c.runs, c.equal.clone())).collect();
@@ -969,7 +969,7 @@ fn a_refusal_inside_a_fused_build_fails_the_frame_as_apart() {
     let counted = calls.clone();
     lib.components_mut().retain(|(n, _)| *n != "picky");
     lib.components_mut().push(("picky", mr_core::component_maker(move || picky(counted.clone()))));
-    let graph = |mark: &str| {
+    let structure = |mark: &str| {
         built(|s| {
             let (seed, r, k) = (s.node("seed").named("s"), s.node("ramp").named("r"), s.node("picky").named("k"));
             let edge = k.read("v", r.out("v"));
@@ -982,7 +982,7 @@ fn a_refusal_inside_a_fused_build_fails_the_frame_as_apart() {
     let mut seen = vec![];
     for mark in ["fuse", "apart"] {
         let options = Options { builds: Builds::Wait, swap_checks: 0, ..Options::default() };
-        let mut p = Program::compile_with(&graph(mark), &lib, options).unwrap_or_else(|e| panic!("{e:?}"));
+        let mut p = Program::compile_with(&structure(mark), &lib, options).unwrap_or_else(|e| panic!("{e:?}"));
         let built: Vec<&str> = p.builds().iter().map(|b| b.function.as_str()).collect();
         assert_eq!(built, if mark == "fuse" { vec!["k.picky"] } else { vec![] }, "{mark}");
         let before = calls.load(Ordering::SeqCst);
@@ -1000,7 +1000,7 @@ fn a_refusal_inside_a_fused_build_fails_the_frame_as_apart() {
 
 /// The grid reader `spread` (or another of its shape) fed by the pure grid writer, the edge
 /// marked `mark`, both in unit `gpu` if `gpu`.
-fn grid_graph(gpu: bool, mark: &str, spread: &str) -> Graph {
+fn grid_structure(gpu: bool, mark: &str, spread: &str) -> BuiltStructure {
     built(|s| {
         let gpu = gpu.then(|| s.unit(&["gpu"]));
         let seed = s.node("seed").named("s");
@@ -1020,8 +1020,8 @@ fn grid_graph(gpu: bool, mark: &str, spread: &str) -> Graph {
 #[test]
 fn a_grid_reader_of_a_fused_writer_runs_in_wgsl_as_apart_and_on_the_cpu() {
     let lib = library();
-    let cpu = outputs(&mut Program::compile(&grid_graph(false, "apart", "spread"), &lib).unwrap_or_else(|e| panic!("{e:?}")));
-    let gpu = |mark: &str, spread: &str| mr_testing::made(&grid_graph(true, mark, spread), &lib, Options::default());
+    let cpu = outputs(&mut Program::compile(&grid_structure(false, "apart", "spread"), &lib).unwrap_or_else(|e| panic!("{e:?}")));
+    let gpu = |mark: &str, spread: &str| mr_testing::made(&grid_structure(true, mark, spread), &lib, Options::default());
     let Some(mut fused) = gpu("fuse", "spread") else {
         eprintln!("no GPU: skipped");
         return;
@@ -1042,7 +1042,7 @@ fn a_grid_reader_of_a_fused_writer_runs_in_wgsl_as_apart_and_on_the_cpu() {
 
 /// The drawn functions over the seed's `a`, handed on as emitted items if `counted`, both in
 /// unit `gpu` if `gpu`.
-fn drawn_graph(gpu: bool, counted: bool) -> Graph {
+fn drawn_structure(gpu: bool, counted: bool) -> BuiltStructure {
     built(|s| {
         let gpu = gpu.then(|| s.unit(&["gpu"]));
         let seed = s.node("seed").named("s");
@@ -1072,8 +1072,8 @@ fn drawn_graph(gpu: bool, counted: bool) -> Graph {
 fn drawn_functions_write_on_the_rasteriser_as_on_the_cpu() {
     let lib = library();
     for counted in [false, true] {
-        let mut cpu = Program::compile(&drawn_graph(false, counted), &lib).unwrap_or_else(|e| panic!("{e:?}"));
-        let mut gpu = match Program::compile(&drawn_graph(true, counted), &lib) {
+        let mut cpu = Program::compile(&drawn_structure(false, counted), &lib).unwrap_or_else(|e| panic!("{e:?}"));
+        let mut gpu = match Program::compile(&drawn_structure(true, counted), &lib) {
             Err(e) if unopened(&e) => {
                 eprintln!("no GPU: skipped");
                 return;
@@ -1154,9 +1154,9 @@ fn a_once_function_reading_at_its_own_index_mismatches_its_facts() {
 #[test]
 fn a_scalar_function_with_swapped_arguments_is_named() {
     let lib = library();
-    let graph = fused_graph(false, "split", "tally_swapped");
+    let structure = fused_structure(false, "split", "tally_swapped");
     let backend = mr_testing::fusing_backend(&lib).expect("a native API that fuses");
-    let program = Program::compile(&graph, &lib).unwrap_or_else(|e| panic!("{e:?}"));
+    let program = Program::compile(&structure, &lib).unwrap_or_else(|e| panic!("{e:?}"));
     let (mut units, mut left) = (vec![], vec![]);
     for node in ["t", "sp", "d"] {
         let (made, not) = backend.sources_of(program.plan(), node);
@@ -1177,7 +1177,7 @@ fn an_open_function_with_swapped_arguments_is_named_inside_its_caller() {
     let lib = library();
     let backend = mr_testing::fusing_backend(&lib).expect("a native API that fuses");
     let checked = |relay: &str| {
-        let graph = built(|s| {
+        let structure = built(|s| {
             let (seed, t) = (s.node("seed").named("s"), s.node("table").named("t"));
             let (r, a) = (s.node(relay).named("r"), s.node("asker").named("a"));
             r.read("b", seed.out("b"));
@@ -1185,7 +1185,7 @@ fn an_open_function_with_swapped_arguments_is_named_inside_its_caller() {
             a.read("table", r.out("out"));
             s.output(a.out("out")).named("ask");
         });
-        let mut program = Program::compile_with(&graph, &lib, Options::default()).unwrap_or_else(|e| panic!("{e:?}"));
+        let mut program = Program::compile_with(&structure, &lib, Options::default()).unwrap_or_else(|e| panic!("{e:?}"));
         let plan = program.fused_plan();
         program.finish_builds();
         let units: Vec<(String, String)> = ["s", "t", "r", "a"].iter().flat_map(|n| backend.sources_of(&plan, n).0).collect();
@@ -1197,7 +1197,7 @@ fn an_open_function_with_swapped_arguments_is_named_inside_its_caller() {
 }
 
 /// The bands over items and over the frame, on the CPU or the GPU.
-fn bands_graph(gpu: bool) -> Graph {
+fn bands_structure(gpu: bool) -> BuiltStructure {
     built(|s| {
         let gpu = gpu.then(|| s.unit(&["gpu"]));
         let seed = s.node("seed").named("s");
@@ -1217,12 +1217,12 @@ fn bands_graph(gpu: bool) -> Graph {
 #[test]
 fn calls_in_bands_run_in_wgsl_as_on_the_cpu() {
     let lib = library();
-    let cpu = outputs(&mut Program::compile(&bands_graph(false), &lib).unwrap_or_else(|e| panic!("{e:?}")));
+    let cpu = outputs(&mut Program::compile(&bands_structure(false), &lib).unwrap_or_else(|e| panic!("{e:?}")));
     let items = &cpu.iter().find(|(n, _)| n == "items").expect("items").1;
     assert_eq!(items.len(), C);
     assert!(items[64] < items[63] && items[128] < items[127], "each band sums its own: {items:?}");
     assert_eq!(cpu.iter().find(|(n, _)| n == "grid").expect("grid").1.len(), (SCREEN[0] * SCREEN[1]) as usize);
-    let made = Program::compile_with(&bands_graph(true), &lib, Options::default());
+    let made = Program::compile_with(&bands_structure(true), &lib, Options::default());
     let mut gpu = match made {
         Err(e) if unopened(&e) => {
             eprintln!("no GPU: skipped");

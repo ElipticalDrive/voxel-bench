@@ -11,7 +11,7 @@
 //! be removed alone, an unknown key removing nothing and a loaded build refused; cleared, the
 //! cache is empty and the next run builds anew. The cache is seen across processes: the test
 //! runs itself as a child process for each step. Names no component and no API of the parts.
-use mr_testing::{frame, graph};
+use mr_testing::{frame, structure};
 use mr_parts::Fed;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -19,7 +19,7 @@ use std::process::Command;
 use std::time::{Duration, SystemTime};
 
 use mr_core::{
-    ApiDecl, ApiFacts, BuildWhen, Builds, Cache, Graph, KEPT_LIMIT, Kept, KeptBuild, Library, Options, Program,
+    ApiDecl, ApiFacts, BuildWhen, Builds, Cache, BuiltStructure, KEPT_LIMIT, Kept, KeptBuild, Library, Options, Program,
     remove_kept,
 };
 
@@ -86,8 +86,8 @@ fn library() -> Library {
     library
 }
 
-fn compile(graph: &Graph, options: Options) -> Result<Fed, String> {
-    Program::compile_with(graph, &library(), options).map(mr_testing::fed).map_err(|e| format!("{e:?}"))
+fn compile(structure: &BuiltStructure, options: Options) -> Result<Fed, String> {
+    Program::compile_with(structure, &library(), options).map(mr_testing::fed).map_err(|e| format!("{e:?}"))
 }
 
 fn options(fuse: bool, builds: Builds) -> Options {
@@ -96,7 +96,7 @@ fn options(fuse: bool, builds: Builds) -> Options {
 
 fn every_build_is_listed_with_its_cost() {
     // In the background: listed once taken in, the fused form's builds among them.
-    let mut p = compile(&graph(CPU), options(true, Builds::Background)).unwrap();
+    let mut p = compile(&structure(CPU), options(true, Builds::Background)).unwrap();
     frame(&mut p, SCREEN).unwrap();
     p.finish_builds();
     frame(&mut p, SCREEN).unwrap();
@@ -107,7 +107,7 @@ fn every_build_is_listed_with_its_cost() {
     }
     // Waited for: the same functions built at compilation, none in the background; built
     // once in this process, found loaded.
-    let p = compile(&graph(CPU), options(true, Builds::Wait)).unwrap();
+    let p = compile(&structure(CPU), options(true, Builds::Wait)).unwrap();
     for b in &background {
         let at = p.builds().iter().find(|c| c.function == b.function).expect("built at compilation");
         assert_eq!((at.when, at.api), (BuildWhen::Compile, b.api), "{at}");
@@ -115,12 +115,12 @@ fn every_build_is_listed_with_its_cost() {
     }
     assert!(p.builds().iter().all(|b| b.when == BuildWhen::Compile));
     // Unfused on a native API: nothing to build.
-    let p = compile(&graph(CPU), options(false, Builds::Wait)).unwrap();
+    let p = compile(&structure(CPU), options(false, Builds::Wait)).unwrap();
     assert!(p.builds().is_empty(), "{:?}", p.builds());
 
     // An API that is not native builds every function at compilation, and code holding a
     // knob's value again when it changes.
-    let Ok(mut p) = compile(&graph(GPU), options(false, Builds::Wait)) else {
+    let Ok(mut p) = compile(&structure(GPU), options(false, Builds::Wait)) else {
         eprintln!("{GPU} does not compile here (no GPU?): skipped");
         return;
     };
@@ -171,11 +171,11 @@ fn cached(note: &str) -> PathBuf {
 /// In a child: compiles the CPU graph fused, waiting for its builds, prints each build's note
 /// and checks its frames against the graph unfused.
 fn child_builds(for_machine: bool) {
-    let mut fused = compile(&graph(CPU), Options { for_machine, ..options(true, Builds::Wait) }).unwrap();
+    let mut fused = compile(&structure(CPU), Options { for_machine, ..options(true, Builds::Wait) }).unwrap();
     for b in fused.builds() {
         println!("BUILD {}", b.how.as_ref().unwrap());
     }
-    let mut plain = compile(&graph(CPU), options(false, Builds::Wait)).unwrap();
+    let mut plain = compile(&structure(CPU), options(false, Builds::Wait)).unwrap();
     for _ in 0..3 {
         let (a, b) = (frame(&mut fused, SCREEN).unwrap(), frame(&mut plain, SCREEN).unwrap());
         for ((name, x), (_, y)) in a.iter().zip(&b) {
@@ -211,11 +211,11 @@ fn replace_by_copy(lib: &Path) {
 /// on disk by a copy, then asks for a build not loaded yet (the graph with its built node
 /// renamed, so its source differs): refused, while the graph runs unfused.
 fn child_replaced() {
-    let first = compile(&graph(CPU), options(true, Builds::Wait)).unwrap();
+    let first = compile(&structure(CPU), options(true, Builds::Wait)).unwrap();
     let node = first.builds()[0].function.split('.').next().unwrap().to_string();
     let [parts] = &mapped("libmr_parts.")[..] else { panic!("which library of parts?") };
     replace_by_copy(parts);
-    let mut renamed = graph(CPU);
+    let mut renamed = structure(CPU);
     let new = format!("{node}_renamed");
     let ends = renamed.edges.iter_mut().flat_map(|e| [&mut e.from, &mut e.to]);
     for end in ends.chain(renamed.outputs.iter_mut().map(|o| &mut o.1)).filter(|e| e.node == node) {
@@ -450,7 +450,7 @@ fn single_builds_are_listed_and_removed(lib: &Path) {
         let [key] = &found[..] else { panic!("{stem} listed once, found {found:?}") };
         key.clone()
     };
-    let program = compile(&graph(CPU), options(true, Builds::Wait)).unwrap();
+    let program = compile(&structure(CPU), options(true, Builds::Wait)).unwrap();
     let name = lib.file_name().unwrap().to_str().unwrap();
     let build = program.builds().iter().find(|b| b.how.as_ref().unwrap().contains("already loaded"));
     assert!(build.is_some(), "this process has loaded no build");

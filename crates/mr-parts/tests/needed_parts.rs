@@ -5,13 +5,13 @@
 //! hits' declared parts), asking it alone gives on CPU and GPU the same words as asking it with
 //! what it needs, and the query's edge then holds what it needs; a part needing nothing asks
 //! nothing else of it.
-use mr_core::{Builds, Graph, Options, Program, TypePart};
+use mr_core::{Builds, BuiltStructure, Options, Program, TypePart};
 use mr_testing::unopened;
 use mr_testing::{built, placed};
 
 /// The scene: the eye at the origin looking aslant at one triangle across the plane z = 10, its
 /// primary rays' hits (on the GPU in unit `gpu` where `gpu`) the output `hits`.
-fn scene(gpu: bool) -> Graph {
+fn scene(gpu: bool) -> BuiltStructure {
     built(|s| {
         let gpu = gpu.then(|| s.unit(&["gpu"]));
         let view = s.input("camera data").named("view").field("w", 16).field("h", 12);

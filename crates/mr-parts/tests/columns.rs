@@ -3,10 +3,10 @@
 //! states for its exact mode (the component checks, `tests/references.rs`, hold it to its type's
 //! reference there); here its march and shading on the GPU against the same graph on the CPU, over
 //! views and both ways of treating tilted cameras, and what it refuses.
-use mr_testing::{frame, graph, images, knobbed, unopened};
+use mr_testing::{frame, structure, images, knobbed, unopened};
 
 use mr_parts::image::Image;
-use mr_core::{Builds, Graph, Options, Program};
+use mr_core::{Builds, BuiltStructure, Options, Program};
 use mr_core::structure::Structure;
 use mr_testing::built;
 
@@ -14,7 +14,7 @@ const SCREEN: [u32; 2] = [160, 100];
 
 /// Two frames of the image (the world arrives on the first), or `None` where the graph's
 /// devices cannot be opened.
-fn frames(g: &Graph) -> Option<Vec<Image>> {
+fn frames(g: &BuiltStructure) -> Option<Vec<Image>> {
     images(g, &[], SCREEN, 2)
 }
 
@@ -22,8 +22,8 @@ fn frames(g: &Graph) -> Option<Vec<Image>> {
 /// shading on the CPU, both given `knobs`, worst of both frames; `None` where `gpu` cannot be
 /// opened.
 fn share(knobs: &[(&str, &str, f64)]) -> Option<f64> {
-    let there = frames(&knobbed(&graph("columns march.place=gpu shade.place=gpu"), knobs))?;
-    let here = frames(&knobbed(&graph("columns"), knobs))?;
+    let there = frames(&knobbed(&structure("columns march.place=gpu shade.place=gpu"), knobs))?;
+    let here = frames(&knobbed(&structure("columns"), knobs))?;
     Some(there.iter().zip(&here).map(|(a, b)| a.matching(b)).fold(1.0, f64::min))
 }
 
@@ -51,7 +51,7 @@ fn level_columns_on_the_gpu_are_the_cpus() {
 fn an_output_of_no_pixels_is_an_image_of_none() {
     for name in ["columns", "columns march.place=gpu shade.place=gpu"] {
         for tilt in [0.0, 1.0] {
-            let g = knobbed(&graph(name), &[("march", "tilt", tilt)]);
+            let g = knobbed(&structure(name), &[("march", "tilt", tilt)]);
             let Some(whole) = frames(&g) else { break };
             let mut p = Program::compile(&g, &mr_parts::library()).map(mr_testing::fed).unwrap();
             for size in [[5, 0], [0, 5], [0, 0]] {
@@ -101,7 +101,7 @@ fn tilted_camera_refused_when_exact() {
     for name in ["columns", "columns march.place=gpu shade.place=gpu"] {
         let mut first = None;
         for options in [unfused, fused] {
-            let tilted = knobbed(&graph(name), &[("view", "ty", 4.0), ("view", "shift", 0.0)]);
+            let tilted = knobbed(&structure(name), &[("view", "ty", 4.0), ("view", "shift", 0.0)]);
             let mut p = match Program::compile_with(&tilted, &mr_parts::library(), options).map(mr_testing::fed) {
                 Ok(p) => p,
                 Err(e) if unopened(&e) => {
@@ -125,7 +125,7 @@ fn tilted_camera_refused_when_exact() {
             assert_eq!(first.get_or_insert_with(|| said.clone()), &said, "{name}: fused refuses differently");
             reasons.push(said.1);
 
-            let mut level = Program::compile_with(&graph(name), &mr_parts::library(), options).map(mr_testing::fed).unwrap();
+            let mut level = Program::compile_with(&structure(name), &mr_parts::library(), options).map(mr_testing::fed).unwrap();
             frame(&mut level, SCREEN).unwrap_or_else(|f| panic!("{name}, level camera: {f}"));
         }
     }
@@ -142,7 +142,7 @@ fn a_slightly_tilted_camera_is_taken_by_a_wider_tolerance() {
     for name in ["columns", "columns march.place=gpu shade.place=gpu"] {
         let tilted = |by: f64, knobs: &[(&str, &str, f64)]| {
             let view = [("view", "ty", 20.0 - by), ("view", "shift", 0.0)];
-            let g = knobbed(&graph(name), &[&view, knobs].concat());
+            let g = knobbed(&structure(name), &[&view, knobs].concat());
             let mut p = mr_testing::fed(mr_testing::made(&g, &mr_parts::library(), Options::default())?);
             Some(frame(&mut p, SCREEN).map(|_| ()).map_err(|f| f.reason))
         };
@@ -167,7 +167,7 @@ fn a_tilted_view_made_level_by_the_view_input_is_marched() {
     let other = mr_testing::pictured_by_side();
     assert_ne!(other, mr_testing::tests_world(), "the march was shown the tests' world");
     let knobs = [("view", "ty", 4.0), ("view", "shift", 0.0), ("view", "level", 1.0)];
-    let run = |g: &Graph| -> Option<Vec<Image>> {
+    let run = |g: &BuiltStructure| -> Option<Vec<Image>> {
         let p = match Program::compile(g, &mr_parts::library()) {
             Ok(p) => p,
             Err(e) if unopened(&e) => return None,
@@ -176,8 +176,8 @@ fn a_tilted_view_made_level_by_the_view_input_is_marched() {
         let mut fed = mr_parts::Fed::with(p, other).unwrap();
         Some((0..2).map(|_| frame(&mut fed, SCREEN).unwrap().into_iter().find(|(n, _)| n == "image").unwrap().1).collect())
     };
-    let here = run(&knobbed(&graph("columns"), &knobs)).expect("the CPU");
-    let Some(there) = run(&knobbed(&graph("columns march.place=gpu shade.place=gpu"), &knobs)) else { return };
+    let here = run(&knobbed(&structure("columns"), &knobs)).expect("the CPU");
+    let Some(there) = run(&knobbed(&structure("columns march.place=gpu shade.place=gpu"), &knobs)) else { return };
     for (f, (a, b)) in there.iter().zip(&here).enumerate() {
         assert_eq!(a.matching(b), 1.0, "on {other}, frame {f}: {:.3} % equal to the CPU", 100.0 * a.matching(b));
     }

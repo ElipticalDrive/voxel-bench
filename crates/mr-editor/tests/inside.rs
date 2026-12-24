@@ -62,7 +62,7 @@ struct Other(u32);
 /// neither it nor an input reading two of them is said to be functions; one of open functions is.
 #[test]
 fn a_port_of_members_is_described_by_what_stands_there() {
-    use mr_core::{Category, Component, DynNode, Graph, Knobs, Parts, Port, TypePart, graph::End};
+    use mr_core::{Category, Component, DynNode, BuiltStructure, Knobs, Parts, Port, TypePart, structure::End};
     const PARTS: &[TypePart] = &[TypePart { name: "one", doc: "a member", needs: &[] }, TypePart { name: "other", doc: "a member", needs: &[] }];
     fn word(w: &[u32]) -> u32 {
         w.first().copied().unwrap_or(0)
@@ -88,7 +88,7 @@ fn a_port_of_members_is_described_by_what_stands_there() {
     let mut lib = mr_parts::library();
     lib.components_mut().push(("planted", mr_core::component_maker(planted)));
     let library = Described::new(&lib);
-    let mut g = Graph::default();
+    let mut g = BuiltStructure::default();
     g.nodes.push(mr_testing::built(|s| { s.node("planted").named("n"); }).nodes.remove(0));
     let shown = |port: &str| gesture::handed_out(&library, &g, &End { node: "n".into(), port: port.into() });
     assert_eq!(shown("one"), Ok(()));
@@ -244,7 +244,7 @@ fn observed<'a>(e: &'a Editor, name: &str) -> Vec<&'a Output> {
 fn every_edge_of_the_spine_is_seen() {
     let mut e = Editor::launched(Launch::TestThread);
     assert!(make(&mut e, &format!("open {}", common::source("spine"))).is_empty());
-    for l in world_lines(&mr_testing::graph("spine")) {
+    for l in world_lines(&mr_testing::structure("spine")) {
         assert!(make(&mut e, &l).is_empty(), "{l}");
     }
     make(&mut e, "hold on");
@@ -735,7 +735,7 @@ fn a_paused_or_failed_run_is_marked_on_its_pictures_and_its_canvas() {
     for place in ["centre", "window"] {
         let ctx = egui::Context::default();
         let mut app = App::new(&["columns".to_string()], None, Launch::TestThread);
-        for c in world_lines(&mr_testing::graph("columns")).iter().map(String::as_str).chain([format!("dock view {place}").as_str()]) {
+        for c in world_lines(&mr_testing::structure("columns")).iter().map(String::as_str).chain([format!("dock view {place}").as_str()]) {
             app.editor.push(Command::parse(c).unwrap());
         }
         let t = Instant::now();

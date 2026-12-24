@@ -1,7 +1,7 @@
 //! The menus of the canvas: of its background, a node, an edge, a port.
 use crate::ui::tip::Tip;
 use egui::{Id, Popup, PopupCloseBehavior, Pos2, RichText, TextEdit, Ui};
-use mr_core::{Graph, graph::{EdgeSpec, End}};
+use mr_core::{BuiltStructure, structure::{EdgeSpec, End}};
 
 use super::{ORANGE, inspector, keys};
 use crate::{
@@ -98,7 +98,7 @@ impl Menu {
         given.rename
     }
 
-    fn edge(&mut self, ui: &mut Ui, library: &Described, graph: &Graph, e: &EdgeSpec, given: &mut Given) {
+    fn edge(&mut self, ui: &mut Ui, library: &Described, graph: &BuiltStructure, e: &EdgeSpec, given: &mut Given) {
         let id = EdgeId::of(e);
         ui.strong(id.to_string());
         // Each entry is a row of the script's table: its word and line as the label, its value set.
@@ -174,7 +174,7 @@ impl Menu {
 }
 
 /// `show in the view`, which an open value cannot be.
-fn shown(ui: &mut Ui, library: &Described, graph: &Graph, from: &End, see: Command, given: &mut Given) {
+fn shown(ui: &mut Ui, library: &Described, graph: &BuiltStructure, from: &End, see: Command, given: &mut Given) {
     match gesture::handed_out(library, graph, from) {
         Ok(()) => given.entry(ui, "show in the view", [see]),
         Err(no) => {
@@ -200,7 +200,7 @@ fn background(ui: &mut Ui, at: [f32; 2], given: &mut Given) {
     given.entry(ui, "paste", [Command::Paste { text: None }]);
 }
 
-fn node(ui: &mut Ui, graph: &Graph, item: &Item, at: Option<[f32; 2]>, given: &mut Given) {
+fn node(ui: &mut Ui, graph: &BuiltStructure, item: &Item, at: Option<[f32; 2]>, given: &mut Given) {
     match item {
         Item::Node(id) => {
             let Some(n) = graph.nodes.iter().find(|n| n.id == *id) else { return };
@@ -232,7 +232,7 @@ fn node(ui: &mut Ui, graph: &Graph, item: &Item, at: Option<[f32; 2]>, given: &m
     given.entry(ui, "remove", [Command::Edit(Which::Shown, item.removed())]);
 }
 
-fn port(ui: &mut Ui, library: &Described, graph: &Graph, end: &End, output: bool, given: &mut Given) {
+fn port(ui: &mut Ui, library: &Described, graph: &BuiltStructure, end: &End, output: bool, given: &mut Given) {
     ui.strong(end.to_string());
     if output {
         let add = Edit::AddOutput { name: gesture::new_output(graph, end), from: end.clone() };

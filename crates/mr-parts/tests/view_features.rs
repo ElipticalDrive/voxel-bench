@@ -14,7 +14,7 @@ use mr_core::compile::said;
 use std::sync::OnceLock;
 
 use mr_core::{
-    Access, ApiType, Builds, Category, Component, Domain, DynNode, Feature, FnDecl, Graph, Io,
+    Access, ApiType, Builds, Category, Component, Domain, DynNode, Feature, FnDecl, BuiltStructure, Io,
     Kind, Knobs, Library, Options, Out, Port, Program, Read, Stored, Value, Write,
 };
 use mr_parts::planted;
@@ -203,7 +203,7 @@ const HOWS: [How; 4] = [How::CpuApart, How::CpuFused, How::GpuApart, How::GpuFus
 
 /// The graph `body` builds, as `how` says: on the GPU the readers of the frame (`ramp`,
 /// `glint`, `vglint`) in unit `gpu`.
-fn as_how(how: How, body: impl FnOnce(&Structure)) -> Graph {
+fn as_how(how: How, body: impl FnOnce(&Structure)) -> BuiltStructure {
     let mut g = built(body);
     if matches!(how, How::GpuApart | How::GpuFused) {
         on_gpu(&mut g, |n| ["ramp", "glint", "vglint"].contains(&n.component.as_str()));
@@ -240,13 +240,13 @@ fn reads<'s>(n: Node<'s>, z: Node<'s>, r: Node<'s>, ports: &[&str], mark: impl F
 }
 
 /// `g` compiled and its sources built; `None` where a device does not open here.
-fn compiled(g: &Graph) -> Option<(Program, String)> {
+fn compiled(g: &BuiltStructure) -> Option<(Program, String)> {
     let sources = recorded::Sources::default();
     let p = mr_testing::made(g, &library(&sources), Options { builds: Builds::Wait, ..Options::default() })?;
     Some((p, std::mem::take(&mut *sources.lock().unwrap()).join("\n")))
 }
 
-fn refused(g: &Graph) -> String {
+fn refused(g: &BuiltStructure) -> String {
     said(&Program::compile_with(g, &library(&Default::default()), Options::default()).err().expect("refused"))
 }
 
@@ -265,7 +265,7 @@ const FED: [&str; 3] = ["x", "glow", "gleam"];
 
 /// Two views of different sets, `lit` and `plain`, each read by its own `vglint` over one ramp,
 /// those edges marked as `how` says.
-fn lit_and_plain(how: How) -> Graph {
+fn lit_and_plain(how: How) -> BuiltStructure {
     as_how(how, |s| {
         let (z, r) = sized(s);
         let m = s.node("vglint").named("m");
@@ -283,7 +283,7 @@ fn lit_and_plain(how: How) -> Graph {
 
 /// A view `v` requesting shine, read by `n = vglint` over a ramp and passed on by `q` to both
 /// inputs of `t`, a node of component `t`.
-fn passed(t: &str) -> Graph {
+fn passed(t: &str) -> BuiltStructure {
     built(|s| {
         let (z, r) = sized(s);
         let n = s.node("vglint").named("n");
@@ -302,7 +302,7 @@ fn passed(t: &str) -> Graph {
 }
 
 /// `t = two_views`, its two inputs reading the views `a` and `b`.
-fn into_two(a: (&str, &[(&str, i32)]), b: (&str, &[(&str, i32)])) -> Graph {
+fn into_two(a: (&str, &[(&str, i32)]), b: (&str, &[(&str, i32)])) -> BuiltStructure {
     built(|s| {
         let z = s.node("size").named("z");
         let t = s.node("two_views").named("t");

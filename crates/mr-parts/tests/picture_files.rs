@@ -4,7 +4,7 @@
 //! show the files' texels on CPU and GPU as on the reference. Names no part: the graphs do.
 use std::path::PathBuf;
 
-use mr_core::Graph;
+use mr_core::BuiltStructure;
 use mr_parts::Fed;
 use mr_testing::recorded;
 use mr_testing::{built, placed, spine};
@@ -115,7 +115,7 @@ fn world() -> &'static str {
 
 /// The world seen from `eye` looking at `at`, shaded with its pictures: primary rays over the
 /// dda, or (`reference`) the reference rays, walk and shading; on the GPU when `gpu`.
-fn scene(eye: [f32; 3], at: [f32; 3], reference: bool, gpu: bool) -> Graph {
+fn scene(eye: [f32; 3], at: [f32; 3], reference: bool, gpu: bool) -> BuiltStructure {
     built(|s| {
         let gpu = gpu.then(|| s.unit(&["gpu"]));
         let mut view = s.input("camera data").named("view").field("w", f64::from(SIDE)).field("h", f64::from(SIDE));
@@ -138,7 +138,7 @@ fn scene(eye: [f32; 3], at: [f32; 3], reference: bool, gpu: bool) -> Graph {
 }
 
 /// The image `g` shows, the world fed; `None` where the device does not open.
-fn image(g: &Graph) -> Option<Vec<[f32; 3]>> {
+fn image(g: &BuiltStructure) -> Option<Vec<[f32; 3]>> {
     let fed = |p| Fed::with(p, world()).unwrap_or_else(|e| panic!("{e}"));
     recorded::image(g, [SIDE, SIDE], fed).map(|s| s.0)
 }

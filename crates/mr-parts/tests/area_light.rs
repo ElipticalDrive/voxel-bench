@@ -4,7 +4,7 @@
 //! does, on the world of textured blocks (blocks at x = 0, 2, 4) under one area light built here
 //! (no world ships one): each technique within the rounding it states of the reference on CPU
 //! and GPU, and the light's extent showing (the same light as a point at its centre differs).
-use mr_core::{Builds, Graph, Options, Program};
+use mr_core::{Builds, BuiltStructure, Options, Program};
 use mr_parts::Fed;
 use mr_testing::unopened;
 use mr_testing::{built, placed, spine};
@@ -19,7 +19,7 @@ const LIGHTS: &str = "cells.lighting.lights";
 /// The graph shading by `shade` with `rays` per light, on the GPU where `gpu`, its lights the
 /// world's lights set apart ([`LIGHTS`]); its view asks the lights' size (the feature `extent`),
 /// without which each light is seen at its centre.
-fn graph(shade: &str, gpu: bool) -> Graph {
+fn structure(shade: &str, gpu: bool) -> BuiltStructure {
     built(|s| {
         let gpu = gpu.then(|| s.unit(&["gpu"]));
         let view = s.input("camera data").named("view").field("w", f64::from(SIDE)).field("h", f64::from(SIDE));
@@ -50,7 +50,7 @@ fn lamp(kind: u32) -> Vec<u32> {
 
 /// What `g` shows on the world of textured blocks under [`lamp`] of `kind`; `None` where the
 /// device does not open.
-fn image(g: &Graph, kind: u32) -> Option<Vec<[f32; 3]>> {
+fn image(g: &BuiltStructure, kind: u32) -> Option<Vec<[f32; 3]>> {
     let options = Options { builds: Builds::Wait, ..Options::default() };
     let p = match Program::compile_with(g, &mr_parts::library(), options) {
         Ok(p) => p,
@@ -104,7 +104,7 @@ fn an_area_light_is_shaded_across_its_square_as_the_reference() {
     references.sort_unstable();
     references.dedup();
     let truths = references.into_iter().map(|reference| {
-        let [truth, point] = [2, 0].map(|kind| image(&graph(reference, false), kind).expect("the reference runs on the CPU"));
+        let [truth, point] = [2, 0].map(|kind| image(&structure(reference, false), kind).expect("the reference runs on the CPU"));
         let extent = differ(&truth, &point);
         let sky = truth.iter().filter(|c| **c == truth[0]).count();
         eprintln!("{reference}: area against point: {extent} of {} pixels differ ({sky} as the corner)", truth.len());
@@ -115,7 +115,7 @@ fn an_area_light_is_shaded_across_its_square_as_the_reference() {
     for (name, bounds, reference) in techniques {
         let truth = &truths[reference];
         for (api, gpu) in [("cpu", false), ("gpu", true)] {
-            let Some(got) = image(&graph(name, gpu), 2) else {
+            let Some(got) = image(&structure(name, gpu), 2) else {
                 eprintln!("{name} {api}: no device, skipped");
                 continue;
             };

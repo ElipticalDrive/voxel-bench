@@ -15,12 +15,12 @@ use mr_core::known::{Known, trust};
 use mr_core::known::Expect;
 use mr_core::backend::{Backend, Bind, Buf, Built, Calls, Plan};
 use mr_core::{
-    Access, Cases, Component, Domain, DynNode, FnDecl, Graph, Io, Keeps, Library, Mode, Need, Out, Port, Read, Region, Takes,
+    Access, Cases, Component, Domain, DynNode, FnDecl, BuiltStructure, Io, Keeps, Library, Mode, Need, Out, Port, Read, Region, Takes,
     Write,
 };
 use mr_core::{Meaning, MakeComponent, Topology, UnitSpec};
 use mr_core::meta::meaning;
-use mr_core::graph::NodeSpec;
+use mr_core::structure::NodeSpec;
 use mr_testing::{link, node_of, show};
 
 /// The library's references (sources' contracts among them), found by their meaning.
@@ -624,7 +624,7 @@ fn listed(lib: &Library, input: &Port) -> Option<(&'static str, Component, &'sta
 
 /// Feeds each input of node `into` of `g` (component `c`) but `but` from the first generator its
 /// type lists, node `i{K}` for input K.
-fn fed(g: &mut Graph, lib: &Library, into: &str, c: &Component, but: Option<usize>) {
+fn fed(g: &mut BuiltStructure, lib: &Library, into: &str, c: &Component, but: Option<usize>) {
     for (i, input) in c.inputs.iter().enumerate().filter(|&(i, _)| Some(i) != but) {
         let (from, _, port) = listed(lib, input).unwrap_or_else(|| panic!("no generator gives input `{}` of `{into}`", input.name));
         g.nodes.push(node_of(&format!("i{i}"), from));
@@ -633,7 +633,7 @@ fn fed(g: &mut Graph, lib: &Library, into: &str, c: &Component, but: Option<usiz
 }
 
 /// Every input of node `into` of `c` fed by the first generator its type lists, node `INTO_i{K}` for input K, and so on, each generator's inputs fed alike.
-fn fed_whole(g: &mut Graph, lib: &Library, into: &str, c: &Component) {
+fn fed_whole(g: &mut BuiltStructure, lib: &Library, into: &str, c: &Component) {
     for (i, input) in c.inputs.iter().enumerate() {
         let (from, made, port) = listed(lib, input).unwrap_or_else(|| panic!("no generator gives input `{}` of `{into}`", input.name));
         let id = format!("{into}_i{i}");
@@ -644,8 +644,8 @@ fn fed_whole(g: &mut Graph, lib: &Library, into: &str, c: &Component) {
 }
 
 /// A graph of the one unit `k`, on the device `device`.
-fn on_device(device: &str) -> Graph {
-    Graph { topology: Topology { units: vec![UnitSpec::on("k", &[device])], default: None }, ..Graph::default() }
+fn on_device(device: &str) -> BuiltStructure {
+    BuiltStructure { topology: Topology { units: vec![UnitSpec::on("k", &[device])], default: None }, ..BuiltStructure::default() }
 }
 
 /// The node `id` of `component`, in the unit `k`.
@@ -654,7 +654,7 @@ fn in_k(id: &str, component: &str) -> NodeSpec {
 }
 
 /// Three frames of the first output of `g`; `None` where the device does not open.
-fn three_frames(lib: &Library, g: &Graph) -> Option<Vec<Shown>> {
+fn three_frames(lib: &Library, g: &BuiltStructure) -> Option<Vec<Shown>> {
     let mut p = match mr_testing::compile_feeding(g, lib, Default::default()) {
         Ok(p) => p,
         Err(e) if unopened(&e) => return None,
@@ -748,10 +748,10 @@ fn stored_on_both(lib: &Library) -> Vec<(&'static str, &'static str, Vec<&'stati
 
 fn stored_frames(lib: &Library, generator: &str, port: &str, api: Option<&str>) -> Option<Vec<Shown>> {
     let mut g = match api {
-        None => Graph { nodes: vec![node_of("g", generator)], ..Graph::default() },
+        None => BuiltStructure { nodes: vec![node_of("g", generator)], ..BuiltStructure::default() },
         Some(api) => {
             let node = NodeSpec { api: Some(api.into()), ..in_k("g", generator) };
-            Graph { nodes: vec![node], ..on_device("gpu") }
+            BuiltStructure { nodes: vec![node], ..on_device("gpu") }
         }
     };
     let c = lib.component(generator).expect("a component");
@@ -1293,7 +1293,7 @@ struct Wiring<'a> {
     /// Whether a value is read by every input it can be bound to (else each has a node of its
     /// own): reads can be fused only of writers over the same grid, stated by the same value.
     sharing: bool,
-    graph: Graph,
+    structure: BuiltStructure,
     nodes: usize,
     /// When sharing: the outputs there are.
     made: Vec<Made>,
@@ -1312,15 +1312,15 @@ impl<'a> Wiring<'a> {
     fn new(lib: &'a Library, parts: &'a [Part], places: &'a [Place], sharing: bool) -> Wiring<'a> {
         let unit = |(i, p): (usize, &Place)| UnitSpec::on(&format!("k{i}"), &[p.device]);
         let units = places.iter().enumerate().map(unit).collect();
-        let graph = Graph { topology: Topology { units, default: None }, ..Graph::default() };
-        Wiring { lib, parts, places, sharing, graph, nodes: 0, made: vec![] }
+        let structure = BuiltStructure { topology: Topology { units, default: None }, ..BuiltStructure::default() };
+        Wiring { lib, parts, places, sharing, structure, nodes: 0, made: vec![] }
     }
     /// What is kept to undo the nodes made since.
-    fn mark(&self) -> (Graph, usize, usize) {
-        (self.graph.clone(), self.nodes, self.made.len())
+    fn mark(&self) -> (BuiltStructure, usize, usize) {
+        (self.structure.clone(), self.nodes, self.made.len())
     }
-    fn undo(&mut self, (graph, nodes, made): (Graph, usize, usize)) {
-        (self.graph, self.nodes) = (graph, nodes);
+    fn undo(&mut self, (structure, nodes, made): (BuiltStructure, usize, usize)) {
+        (self.structure, self.nodes) = (structure, nodes);
         self.made.truncate(made);
     }
     /// A node of `c`, named `name`, `knobs` set (others at their defaults), on the first place
@@ -1340,7 +1340,7 @@ impl<'a> Wiring<'a> {
         let k = self.places.iter().position(|p| *p == place).expect("one of the places");
         let id = format!("n{}", self.nodes);
         self.nodes += 1;
-        self.graph.nodes.push(NodeSpec {
+        self.structure.nodes.push(NodeSpec {
             unit: Some(format!("k{k}")),
             api: Some(place.api.into()),
             knobs: knobs.iter().map(|&(k, v)| (k.to_string(), v)).collect(),
@@ -1366,7 +1366,7 @@ impl<'a> Wiring<'a> {
                 }
             };
             match from {
-                Some(from) => self.graph.edges.push(link(&from, &format!("{id}.{}", input.name))),
+                Some(from) => self.structure.edges.push(link(&from, &format!("{id}.{}", input.name))),
                 None if input.need == Need::Always => return None,
                 None => {}
             }
@@ -1440,7 +1440,7 @@ fn shown(
     knobs: &[(&str, f64)],
     places: &[Place],
     sharing: bool,
-) -> Option<Graph> {
+) -> Option<BuiltStructure> {
     let mut w = Wiring::new(lib, parts, places, sharing);
     let read_at = |p: usize| places.iter().copied().find(|x| c.outputs[p].stored_form().is_none() && opens(c, p, x.api));
     let read_at: Vec<Option<Place>> = (0..c.outputs.len()).map(read_at).collect();
@@ -1482,9 +1482,9 @@ fn shown(
         }
     }
     for (i, from) in shown.iter().enumerate() {
-        show(&mut w.graph, &format!("out{i}"), from);
+        show(&mut w.structure, &format!("out{i}"), from);
     }
-    (!shown.is_empty()).then_some(w.graph)
+    (!shown.is_empty()).then_some(w.structure)
 }
 
 /// The graphs a component is run in at `places`, each with what is set in it: its knobs at their
@@ -1496,21 +1496,21 @@ fn settings(
     part: (&'static str, &Component),
     places: &[Place],
     sharing: bool,
-) -> (Vec<(String, Graph)>, Vec<String>) {
+) -> (Vec<(String, BuiltStructure)>, Vec<String>) {
     let mut sets: Vec<Vec<(&str, f64)>> = vec![vec![]];
     sets.extend(part.1.knobs.iter().flat_map(|k| k.modes.iter().map(|m| vec![(k.name, m.value)])));
-    let (mut graphs, mut not) = (vec![], vec![]);
+    let (mut structures, mut not) = (vec![], vec![]);
     for knobs in sets {
         let said = format!("{} {knobs:?}", part.0);
-        let Some(graph) = shown(lib, parts, part, &knobs, places, sharing) else {
+        let Some(structure) = shown(lib, parts, part, &knobs, places, sharing) else {
             not.push(format!("{said}: not run, an input has no provider or an output no reader"));
             continue;
         };
         if knobs.is_empty() {
-            let (_, supported) = mr_core::features::apply(&graph, lib).unwrap_or_else(|e| panic!("{said}:\n{graph}{e:?}"));
+            let (_, supported) = mr_core::features::apply(&structure, lib).unwrap_or_else(|e| panic!("{said}:\n{structure}{e:?}"));
             for feature in supported.iter().flat_map(|s| &s.supported).collect::<BTreeSet<_>>() {
                 // Not requested by the input nodes whose type states it.
-                let mut off = graph.clone();
+                let mut off = structure.clone();
                 for i in &mut off.inputs {
                     let port = mr_core::input::stored_type(lib, &i.ty).ok();
                     if port.and_then(|p| p.parts).is_some_and(|p| p.stated.contains(feature)) {
@@ -1518,35 +1518,35 @@ fn settings(
                         i.fields.push((feature.to_string(), 0.0));
                     }
                 }
-                graphs.push((format!("{said} {feature} off"), off));
+                structures.push((format!("{said} {feature} off"), off));
             }
         }
-        graphs.push((said, graph));
+        structures.push((said, structure));
     }
-    (graphs, not)
+    (structures, not)
 }
 
 /// The words of every output of each frame.
 type Frames = Vec<Vec<Vec<u32>>>;
 
-/// The program of `graph` and its frames, each on other made values; `None` (said) where a device cannot be opened or lacks
+/// The program of `structure` and its frames, each on other made values; `None` (said) where a device cannot be opened or lacks
 /// what the code needs.
-fn run(said: &str, graph: &Graph, lib: &Library, options: mr_core::Options, last: &Last) -> Option<(mr_core::Program, Frames)> {
+fn run(said: &str, structure: &BuiltStructure, lib: &Library, options: mr_core::Options, last: &Last) -> Option<(mr_core::Program, Frames)> {
     last.store(false, Ordering::SeqCst);
-    let mut p = match mr_testing::compile_feeding(graph, lib, options) {
+    let mut p = match mr_testing::compile_feeding(structure, lib, options) {
         Ok(p) => p,
         Err(e) if mr_core::compile::unreachable(&e) => {
             eprintln!("SKIPPED: {said}: {e:?}");
             return None;
         }
-        Err(e) => panic!("{said}:\n{graph}{e:?}"),
+        Err(e) => panic!("{said}:\n{structure}{e:?}"),
     };
     // A generator that writes no state gives the same in every frame: it is given another seed.
     let still = |c: &Component| {
         mr_core::meta::meaning(lib, c) == Some(Meaning::Generator) && !c.functions.iter().any(|f| f.writes_state())
     };
     let seeded = |c: &Component| c.knobs.iter().any(|k| k.name == "seed");
-    let reseeded: Vec<&str> = graph.nodes[1..]
+    let reseeded: Vec<&str> = structure.nodes[1..]
         .iter()
         .filter(|n| lib.component(&n.component).is_some_and(|c| still(&c) && seeded(&c)))
         .map(|n| n.id.as_str())
@@ -1555,9 +1555,9 @@ fn run(said: &str, graph: &Graph, lib: &Library, options: mr_core::Options, last
     for i in 0..FRAMES {
         last.store(i + 1 == FRAMES, Ordering::SeqCst);
         for id in reseeded.iter().filter(|_| i > 0) {
-            p.set_knob(id, "seed", (i + 1) as f64).unwrap_or_else(|e| panic!("{said}:\n{graph}{e}"));
+            p.set_knob(id, "seed", (i + 1) as f64).unwrap_or_else(|e| panic!("{said}:\n{structure}{e}"));
         }
-        let outputs = p.next_stored().unwrap_or_else(|f| panic!("{said}:\n{graph}{f}"));
+        let outputs = p.next_stored().unwrap_or_else(|f| panic!("{said}:\n{structure}{f}"));
         frames.push(outputs.into_iter().map(|(_, words, _)| words.to_vec()).collect());
     }
     Some((p, frames))
@@ -1584,27 +1584,27 @@ fn a_function_changes_no_state_it_does_not_declare() {
     let parts = mr_core::meta::meanings(&lib);
     let at = [places(&lib, true), places(&lib, false)].concat();
     let native = |f: &FnDecl| f.apis.iter().any(|a| places(&lib, true).iter().any(|p| p.api == *a));
-    let (mut failed, mut graphs) = (vec![], 0);
+    let (mut failed, mut structures) = (vec![], 0);
     let (on, seen, last) = (Watched::default(), Arc::new(Mutex::new(Seen::default())), Last::default());
     let with = watched(&lib, &on, &seen, &last);
     for (name, c, _) in parts.iter().filter(|p| p.1.functions.iter().any(native)) {
         let (made, not) = settings(&lib, &parts, (name, c), &at, false);
         failed.extend(not);
         let mut skipped = false;
-        for (said, graph) in made {
-            let Some((_, once)) = run(&said, &graph, &lib, unfused(), &last) else {
+        for (said, structure) in made {
+            let Some((_, once)) = run(&said, &structure, &lib, unfused(), &last) else {
                 skipped = true;
                 continue;
             };
-            graphs += 1;
-            assert!(once.iter().flatten().any(|words| !words.is_empty()), "{said}: nothing shown\n{graph}");
+            structures += 1;
+            assert!(once.iter().flatten().any(|words| !words.is_empty()), "{said}: nothing shown\n{structure}");
             let how = [
                 (Watch::Twice, "calling its functions that declare no write of state twice"),
                 (Watch::Apart, "calling its functions that declare no write of state on nodes of their own"),
             ];
             for (watch, how) in how {
                 *on.lock().unwrap() = Some((*name, watch));
-                let (_, frames) = run(&said, &graph, &with, unfused(), &last).expect("it ran before");
+                let (_, frames) = run(&said, &structure, &with, unfused(), &last).expect("it ran before");
                 if frames != once {
                     failed.push(format!("{said}: {how} changed its outputs"));
                 }
@@ -1616,8 +1616,8 @@ fn a_function_changes_no_state_it_does_not_declare() {
             failed.push(format!("{name}: `{}` was not called", f.name));
         }
     }
-    println!("{graphs} graphs run, {} declarations of the watched library made", with.components_made());
-    assert!(graphs > 0);
+    println!("{structures} graphs run, {} declarations of the watched library made", with.components_made());
+    assert!(structures > 0);
     assert!(with.components_made() <= 2 * parts.len(), "declarations made anew per component watched");
     assert!(failed.is_empty(), "{failed:#?}");
 }
@@ -1638,9 +1638,9 @@ fn built_code_changes_no_state_its_functions_do_not_declare() {
     for (name, c, _) in &parts {
         let (made, not) = settings(&lib, &parts, (name, c), &at, true);
         not.iter().for_each(|n| println!("{n} (natively)"));
-        for (said, graph) in made {
+        for (said, structure) in made {
             let options = |swap_checks| mr_core::Options { fuse: true, swap_checks, ..unfused() };
-            let (p, again) = run(&said, &graph, &lib, options(FRAMES as u32), &Last::default()).expect("native");
+            let (p, again) = run(&said, &structure, &lib, options(FRAMES as u32), &Last::default()).expect("native");
             if p.swap_checks().is_empty() {
                 continue;
             }
@@ -1648,7 +1648,7 @@ fn built_code_changes_no_state_its_functions_do_not_declare() {
             let named = |at: &str| {
                 let (id, rest) = at.split_once('.').expect("node.name");
                 let id = id.split(' ').next().expect("a name");
-                let node = graph.nodes.iter().find(|n| n.id == id).expect("a node of the graph");
+                let node = structure.nodes.iter().find(|n| n.id == id).expect("a node of the graph");
                 format!("{}.{rest}", node.component)
             };
             for e in p.edges().iter().filter(|e| e.how == mr_core::EdgeHow::Fused) {
@@ -1659,13 +1659,13 @@ fn built_code_changes_no_state_its_functions_do_not_declare() {
                 match &s.equal {
                     Ok(_) if s.runs == 0 => {}
                     Ok(1.0) => _ = built.insert(function),
-                    Ok(x) => failed.push(format!("{said}: {} built gives {x} of what it gives unfused\n{graph}", s.function)),
+                    Ok(x) => failed.push(format!("{said}: {} built gives {x} of what it gives unfused\n{structure}", s.function)),
                     Err(why) => _ = beside.insert(format!("{function}: {why}")),
                 }
             }
-            let (_, once) = run(&said, &graph, &lib, options(0), &Last::default()).expect("native");
+            let (_, once) = run(&said, &structure, &lib, options(0), &Last::default()).expect("native");
             if once != again {
-                failed.push(format!("{said}: running its built functions again changed later frames\n{graph}"));
+                failed.push(format!("{said}: running its built functions again changed later frames\n{structure}"));
             }
         }
     }
@@ -1794,7 +1794,7 @@ fn code_on_a_device_changes_no_state_its_functions_do_not_declare() {
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
     let parts = mr_core::meta::meanings(&lib);
-    let (mut failed, mut graphs) = (vec![], 0);
+    let (mut failed, mut structures) = (vec![], 0);
     let ran_on = Arc::new(Mutex::new(Seen::default()));
     for place in places(&lib, false) {
         let mut with = lib.clone();
@@ -1810,9 +1810,9 @@ fn code_on_a_device_changes_no_state_its_functions_do_not_declare() {
             for fuse in [false, true] {
                 let (made, not) = settings(&lib, &parts, (name, c), &at, fuse);
                 failed.extend(not);
-                for (said, graph) in made {
-                    match run(&said, &graph, &with, mr_core::Options { fuse, ..unfused() }, &Last::default()) {
-                        Some(_) => graphs += 1,
+                for (said, structure) in made {
+                    match run(&said, &structure, &with, mr_core::Options { fuse, ..unfused() }, &Last::default()) {
+                        Some(_) => structures += 1,
                         None => skipped = true,
                     }
                 }
@@ -1825,7 +1825,7 @@ fn code_on_a_device_changes_no_state_its_functions_do_not_declare() {
             }
         }
     }
-    println!("{graphs} graphs run");
+    println!("{structures} graphs run");
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
@@ -1873,7 +1873,7 @@ fn a_planted_region_is_respected() {
         let own = |w: &&mr_core::Within| w.when.iter().any(|&(k, v)| default(k) != v);
         let first = |p: &mr_core::Port| {
             let stored = p.stored_form()?;
-            let mut g = Graph { nodes: vec![node_of("g", n)], ..Graph::default() };
+            let mut g = BuiltStructure { nodes: vec![node_of("g", n)], ..BuiltStructure::default() };
             show(&mut g, "out", &format!("g.{}", p.name));
             let mut program = mr_testing::compile_feeding(&g, &lib, Default::default()).ok()?;
             Some((stored.download)(&program.next_values().unwrap_or_else(|f| panic!("{g}{f}")).remove(0).words, None, stored.held))

@@ -1,6 +1,6 @@
 //! Where a program says what it builds: the source place of each call that created or changed
 //! something of its [`Structure`](crate::Structure), recorded by those calls and carried by the
-//! [`Graph`](crate::Graph) they build.
+//! [`BuiltStructure`](crate::BuiltStructure) they build.
 //!
 //! A place is that of the call as Rust gives it (`#[track_caller]`): a function of the program
 //! creating objects has its own lines shown, one that is `#[track_caller]` its caller's.

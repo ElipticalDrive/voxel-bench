@@ -4,12 +4,12 @@
 //! its own graph and a graph none.
 use mr_core::check::Place;
 use mr_core::meta::{Made, Part};
-use mr_core::{Component, Graph, Meaning, UnitSpec};
+use mr_core::{Component, BuiltStructure, Meaning, UnitSpec};
 
 /// `g` with component `name` (`c`) at node `at` instead of what stands there, knobs set to `knobs`
 /// (those it declares of the node's own when `None`). Its ports have the names of its type's, so
 /// every edge stays as it is; one into an optional input it lacks the compiler leaves out.
-pub fn swapped(g: &Graph, at: usize, (name, c): (&str, &Component), knobs: Option<Vec<(String, f64)>>) -> Graph {
+pub fn swapped(g: &BuiltStructure, at: usize, (name, c): (&str, &Component), knobs: Option<Vec<(String, f64)>>) -> BuiltStructure {
     let mut g = g.clone();
     let node = &mut g.nodes[at];
     node.component = name.to_string();
@@ -19,7 +19,7 @@ pub fn swapped(g: &Graph, at: usize, (name, c): (&str, &Component), knobs: Optio
 
 /// `g` with node `at` placed at `place`: in a unit of `g` on its device (one added where `g`
 /// has none), in the default unit where it is the host's.
-pub fn placed(g: &Graph, at: usize, place: &Place) -> Graph {
+pub fn placed(g: &BuiltStructure, at: usize, place: &Place) -> BuiltStructure {
     let mut g = g.clone();
     let unit = place.unit.as_ref().map(|(name, device)| match g.topology.units.iter().find(|u| u.devices == std::slice::from_ref(device)) {
         Some(u) => u.name.clone(),
@@ -34,14 +34,14 @@ pub fn placed(g: &Graph, at: usize, place: &Place) -> Graph {
 }
 
 /// A graph (by name) and the node of it where components are swapped in.
-pub type Holder<'a> = (&'a str, &'a Graph, usize);
+pub type Holder<'a> = (&'a str, &'a BuiltStructure, usize);
 
-/// Per node type `graphs` hold, in the order met, its first node in each graph holding it, the
-/// graph of the fewest nodes first (of equal ones the first in `graphs`' order): that one is
+/// Per node type `structures` hold, in the order met, its first node in each graph holding it, the
+/// graph of the fewest nodes first (of equal ones the first in `structures`' order): that one is
 /// the type's context.
-pub fn holders<'a>(made: &Made, graphs: &'a [(String, Graph)]) -> Vec<(&'static str, Vec<Holder<'a>>)> {
+pub fn holders<'a>(made: &Made, structures: &'a [(String, BuiltStructure)]) -> Vec<(&'static str, Vec<Holder<'a>>)> {
     let mut of: Vec<(&'static str, Vec<Holder<'a>>)> = vec![];
-    for (file, g) in graphs {
+    for (file, g) in structures {
         for at in 0..g.nodes.len() {
             let Some(ty) = made.part(&g.nodes[at].component).and_then(|p| made.type_name(p)) else { continue };
             match of.iter_mut().find(|(t, _)| *t == ty) {

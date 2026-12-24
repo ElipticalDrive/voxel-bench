@@ -9,13 +9,13 @@
 //! it refused. With the library: the spine's walk over a storage offering `empty` and
 //! one not (each storage's own `empty` is the component checks'), on the CPU and the GPU, fused and not, equal to the spine as shipped, the choice reported
 //! per edge and seen in the shader.
-use mr_testing::{graph, recorded, stored_words, unopened};
+use mr_testing::{structure, recorded, stored_words, unopened};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use mr_core::{
-    Access, Builds, Component, Domain, DynNode, Extent, FnDecl, FnGiven, Given, Graph, Io, Library,
+    Access, Builds, Component, Domain, DynNode, Extent, FnDecl, FnGiven, Given, BuiltStructure, Io, Library,
     Options, Out, Port, Read, TypeFn, Write,
 };
 use mr_parts::{image::Image, planted};
@@ -303,7 +303,7 @@ fn library(seen: &Arc<Seen>) -> Library {
 
 /// A graph of the planted parts over provider `table`, the readers in unit `gpu` with it if
 /// `gpu`, the reader requiring `zero` among them if `zeros`.
-fn planted_graph(table: &str, gpu: bool, zeros: bool) -> Graph {
+fn planted_structure(table: &str, gpu: bool, zeros: bool) -> BuiltStructure {
     built(|s| {
         let gpu = gpu.then(|| s.unit(&["gpu"]));
         let n = s.node("size").named("n");
@@ -323,7 +323,7 @@ fn planted_graph(table: &str, gpu: bool, zeros: bool) -> Graph {
 
 /// Whether a GPU opens here.
 fn gpu_opens(lib: &Library) -> bool {
-    match mr_core::Program::compile(&planted_graph("plain_table", true, true), lib) {
+    match mr_core::Program::compile(&planted_structure("plain_table", true, true), lib) {
         Ok(_) => true,
         Err(e) => {
             assert!(unopened(&e), "{e:?}");
@@ -361,12 +361,12 @@ fn the_reader_s_code_follows_what_its_input_offers() {
             let adapted = on_gpu && !fast;
             let required = fast || on_gpu;
             if !required {
-                let e = mr_core::Program::compile(&planted_graph(table, false, true), &lib).err().expect("refused");
+                let e = mr_core::Program::compile(&planted_structure(table, false, true), &lib).err().expect("refused");
                 let said = "requires `zero` of z.table, which its provider does not offer and its type has no adapter for in";
                 assert!(e.iter().any(|e| e.reason.contains(&format!("{said} {}", apis().0))), "{what}: {e:?}");
             }
             seen.recorded();
-            let g = planted_graph(table, on_gpu, required);
+            let g = planted_structure(table, on_gpu, required);
             let mut p = mr_core::Program::compile(&g, &lib).unwrap_or_else(|e| panic!("{what}: {e:?}"));
             let sources = seen.recorded();
             let (choose, require) = if fast { (Given::Own, Given::Own) } else { (Given::Without, Given::Adapter) };
@@ -506,7 +506,7 @@ fn text_code_is_chosen_by_what_is_offered() {
 const SCREEN: [u32; 2] = [160, 100];
 
 /// Two frames of `g`'s image (the world arrives on the first).
-fn images(lib: &Library, g: &Graph, options: Options) -> (mr_core::Program, Vec<Image>) {
+fn images(lib: &Library, g: &BuiltStructure, options: Options) -> (mr_core::Program, Vec<Image>) {
     let mut p = mr_core::Program::compile_with(g, lib, options).unwrap_or_else(|e| panic!("{e:?}"));
     let images = (0..2)
         .map(|_| {
@@ -527,7 +527,7 @@ fn the_walk_skips_empty_cubes_only_where_its_storage_offers_it() {
     let _keep = mr_core::Keep::new();
     let seen = Arc::new(Seen::default());
     let lib = library(&seen);
-    let spine = graph("spine");
+    let spine = structure("spine");
     let (_, shipped) = images(&lib, &spine, Options { fuse: false, ..Options::default() });
     let storages = mr_testing::storages_with_and_without(&lib, &spine, "empty", &[apis().0, apis().1]);
     let gpu = gpu_opens(&lib);

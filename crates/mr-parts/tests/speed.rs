@@ -6,7 +6,7 @@
 //! than the spread between runs are the same; fewer runs than the least are unsettled; an entry of an unknown measure survives a read and a
 //! write; another machine's or circumstance's entries are not compared. Records are made in the
 //! test, never written to disk. Names no component: the technique is found by its meaning to the checks (its type's metadata).
-use mr_testing::graph;
+use mr_testing::structure;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 
@@ -16,7 +16,7 @@ use mr_core::speed::{self, Entry, Record, Under, Verdict, What};
 use mr_core::{Component, Library, Options, Program};
 use mr_parts::planted::Through;
 
-const GRAPH: &str = "spine";
+const RENDERER: &str = "spine";
 /// The fewest runs a pool needs here.
 const LEAST: usize = 3;
 
@@ -52,8 +52,8 @@ impl Clock for Planted {
 /// one whose calls cost [`Ticks::cost`] each.
 fn planted() -> (&'static str, Planting) {
     let lib = mr_parts::library();
-    let graph = graph(GRAPH);
-    let name = graph
+    let structure = structure(RENDERER);
+    let name = structure
         .nodes
         .iter()
         .find_map(|n| {
@@ -109,8 +109,8 @@ fn rest(i: u64, r: Rest) -> u64 {
 /// What the run measures, as `time` says it.
 fn what(circumstance: &str) -> What {
     What {
-        graph: speed::identity(&graph(GRAPH).to_string()),
-        name: GRAPH.into(),
+        program: speed::identity(&structure(RENDERER).to_string()),
+        name: RENDERER.into(),
         knobs: String::new(),
         sizes: "the graph's own size".into(),
         devices: String::new(),
@@ -129,10 +129,10 @@ fn under(machine: &str) -> Under {
 /// frame.
 fn frame_times(planting: &Planting, cost: u64, r: Rest) -> (Vec<f64>, u64) {
     let Planting { lib, ticks } = planting;
-    let g = mr_testing::without(&graph(GRAPH), lib, mr_core::compile::SKIP_UNCHANGED.name);
+    let g = mr_testing::without(&structure(RENDERER), lib, mr_core::compile::SKIP_UNCHANGED.name);
     let mut fed = Program::compile_with(&g, lib, Options { fuse: false, ..Options::default() }).map(mr_testing::fed).unwrap_or_else(|e| panic!("{e:?}"));
     ticks.cost.store(cost, SeqCst);
-    let circumstance = Circumstance { graph: GRAPH.into(), size: "own".into(), name: "planted".into() };
+    let circumstance = Circumstance { renderer: RENDERER.into(), size: "own".into(), name: "planted".into() };
     let mut pacer = Pacer::new(None, None, circumstance).unwrap();
     let (frames, warm) = (40, 3);
     let mut i = 0;
@@ -189,7 +189,7 @@ fn a_planted_slowed_technique_is_caught() {
     let said = slowed.to_string();
     let was = format!("{:.3} ms", slowed.was.unwrap().median * 1e3);
     let now = format!("{:.3} ms", slowed.summary.unwrap().median * 1e3);
-    for part in [GRAPH, "frame time", "slower", &was, &now, &format!("noise {:.3} ms", slowed.noise * 1e3)] {
+    for part in [RENDERER, "frame time", "slower", &was, &now, &format!("noise {:.3} ms", slowed.noise * 1e3)] {
         assert!(said.contains(part), "`{part}` not said: {said}");
     }
     eprintln!("caught: {said}");
@@ -285,7 +285,7 @@ fn a_slowed_build_is_caught() {
     for (j, measure) in slowed.iter().zip(["build time", "build size"]) {
         assert_eq!(j.verdict, Verdict::Slower, "{j}");
         let said = j.to_string();
-        for part in [GRAPH, measure, "shade.colour", "noise"] {
+        for part in [RENDERER, measure, "shade.colour", "noise"] {
             assert!(said.contains(part), "`{part}` not said: {said}");
         }
         eprintln!("caught: {said}");

@@ -6,21 +6,21 @@
 //! the view feeding it, and says which it could refine where it names none.
 use mr_core::compile::Output;
 use mr_core::input::InputElement;
-use mr_core::{Component, Graph, Options};
+use mr_core::{Component, BuiltStructure, Options};
 use mr_parts::chain::{Chain, Effect};
-use mr_testing::{compiled, graph, outputs_at};
+use mr_testing::{compiled, structure, outputs_at};
 
 const SIZE: [u32; 2] = [64, 40];
 
 /// The view `g` is given at [`SIZE`], as the program holds it: holding every part its type gives
 /// on demand (the frame's number, 1, among them), which the chain drops where no effect reads
 /// it.
-fn view(g: &Graph) -> (String, InputElement, Vec<u32>) {
+fn view(g: &BuiltStructure) -> (String, InputElement, Vec<u32>) {
     view_at(g, 1)
 }
 
 /// The view of [`view`] at the frame numbered `frame`.
-fn view_at(g: &Graph, frame: u32) -> (String, InputElement, Vec<u32>) {
+fn view_at(g: &BuiltStructure, frame: u32) -> (String, InputElement, Vec<u32>) {
     let mut sized = mr_parts::sized(g, SIZE).unwrap();
     assert_eq!(sized.len(), 1, "one view");
     let (name, element, _) = sized.remove(0);
@@ -37,7 +37,7 @@ fn view_at(g: &Graph, frame: u32) -> (String, InputElement, Vec<u32>) {
 
 /// `g` giving besides its outputs the first node output of each type it gives none of (named
 /// `NODE_PORT`), as an output named for what it gives is added for a post effect needing it.
-fn giving_more(g: &Graph) -> Graph {
+fn giving_more(g: &BuiltStructure) -> BuiltStructure {
     let lib = mr_parts::library();
     let ty = |node: &str, port: &str| {
         let n = g.nodes.iter().find(|n| n.id == node).unwrap();
@@ -58,7 +58,7 @@ fn giving_more(g: &Graph) -> Graph {
 }
 
 /// One frame of `g`'s outputs at [`SIZE`]; `None` where its devices cannot be opened here.
-fn outputs(g: &Graph) -> Option<Vec<Output>> {
+fn outputs(g: &BuiltStructure) -> Option<Vec<Output>> {
     let mut p = compiled(g, &mr_parts::library(), Options::default())?.unwrap_or_else(|e| panic!("{e:?}"));
     Some(outputs_at(&mut p, SIZE).unwrap_or_else(|e| panic!("{e}")))
 }
@@ -93,7 +93,7 @@ fn floats(o: &Output) -> Vec<f32> {
 /// changes.
 #[test]
 fn a_tone_curve_is_the_curve_on_the_host() {
-    let g = graph("spine");
+    let g = structure("spine");
     let Some(given) = outputs(&g) else { return };
     let colours = floats(&given[0]);
     let mut chain = Chain::new(mr_parts::library(), vec![Effect::new(&effect_where(curve), &[("white", 4.0)])]);
@@ -112,7 +112,7 @@ fn a_tone_curve_is_the_curve_on_the_host() {
 }
 
 /// The type of `g`'s first output.
-fn given_type(g: &Graph) -> String {
+fn given_type(g: &BuiltStructure) -> String {
     let lib = mr_parts::library();
     let e = &g.outputs[0].1;
     let n = g.nodes.iter().find(|n| n.id == e.node).unwrap();
@@ -122,7 +122,7 @@ fn given_type(g: &Graph) -> String {
 /// The post effects refining what `g` gives at its first output (one output carrying an input
 /// of that output's type) and reading nothing but what its outputs give and the view, with a
 /// reference.
-fn fed_effects(g: &Graph) -> Vec<(&'static str, Component)> {
+fn fed_effects(g: &BuiltStructure) -> Vec<(&'static str, Component)> {
     let lib = mr_parts::library();
     let (shown, viewed) = (given_type(g), view(g).1.ty);
     let types: Vec<String> = (0..g.outputs.len()).map(|k| {
@@ -140,13 +140,13 @@ fn fed_effects(g: &Graph) -> Vec<(&'static str, Component)> {
 /// `effect` at `knobs` run by a chain on `given`, the outputs of `g`, for two frames, with the
 /// view as the program holds it ([`view`]); and the rounding bound its chain's
 /// components state.
-fn chained(g: &Graph, given: &[Output], effect: &str, knobs: &[(&str, f64)]) -> Result<(Vec<Vec<u32>>, u64), String> {
+fn chained(g: &BuiltStructure, given: &[Output], effect: &str, knobs: &[(&str, f64)]) -> Result<(Vec<Vec<u32>>, u64), String> {
     let lib = mr_parts::library();
     let mut chain = Chain::new(mr_parts::library(), vec![Effect::new(effect, knobs)]);
     let seen = view(g);
     let mut all: Vec<InputElement> = given.iter().map(|o| InputElement { ty: o.ty.clone(), parts: o.parts.clone() }).collect();
     all.push(seen.1.clone());
-    let bound = mr_testing::rounding_bound(&lib, &chain.graph(&all, chain.refines(given)?)?);
+    let bound = mr_testing::rounding_bound(&lib, &chain.built(&all, chain.refines(given)?)?);
     let frames = (0..2).map(|_| chain.frame(g, given, std::slice::from_ref(&seen)).map(|o| o.words.to_vec())).collect::<Result<_, _>>()?;
     Ok((frames, bound))
 }
@@ -161,7 +161,7 @@ fn chained(g: &Graph, given: &[Output], effect: &str, knobs: &[(&str, f64)]) -> 
 #[test]
 fn each_post_effect_by_the_chain_is_its_reference() {
     let lib = mr_parts::library();
-    let g = giving_more(&graph("spine"));
+    let g = giving_more(&structure("spine"));
     let Some(given) = outputs(&g) else { return };
     let effects = fed_effects(&g);
     assert!(!effects.is_empty(), "no post effect fed by the spine");
@@ -202,7 +202,7 @@ fn each_post_effect_by_the_chain_is_its_reference() {
 #[test]
 fn a_missing_type_is_refused_by_name() {
     let lib = mr_parts::library();
-    let view = view(&graph("spine")).1;
+    let view = view(&structure("spine")).1;
     let refined = |c: &Component| c.inputs.iter().find(|i| i.name == c.outputs[0].carries[0]).unwrap().category_name();
     let others = |c: &Component| -> Vec<String> {
         let own = [refined(c), view.ty.clone()];
@@ -212,7 +212,7 @@ fn a_missing_type_is_refused_by_name() {
     let c = lib.component(&name).unwrap();
     let chain = Chain::new(lib, vec![Effect::new(&name, &[])]);
     let given = [InputElement::of(&refined(&c), &[]), view.clone()];
-    let refused = chain.graph(&given, 0).unwrap_err();
+    let refused = chain.built(&given, 0).unwrap_err();
     assert!(refused.contains(&format!("`{}`", others(&c)[0])), "{refused}");
 }
 
@@ -221,7 +221,7 @@ fn a_missing_type_is_refused_by_name() {
 /// chain's first.
 #[test]
 fn a_restart_drops_the_history_giving_a_fresh_chains_first_frame() {
-    let g = graph("spine");
+    let g = structure("spine");
     let Some(given) = outputs(&g) else { return };
     // One reading nothing this test does not give: the type it refines and the view's.
     let types = [given_type(&g), view(&g).1.ty];
@@ -244,7 +244,7 @@ fn second(name: &str) -> String {
 
 /// `g` beside a copy of itself, every name of the copy (nodes, input nodes, groups, outputs)
 /// [`second`]: two outputs of each type, each fed by its own view.
-fn twice(g: &Graph) -> Graph {
+fn twice(g: &BuiltStructure) -> BuiltStructure {
     let mut copy = g.clone();
     copy.nodes.iter_mut().for_each(|n| n.id = second(&n.id));
     copy.inputs.iter_mut().for_each(|i| i.name = second(&i.name));
@@ -271,7 +271,7 @@ fn twice(g: &Graph) -> Graph {
 /// the outputs it could refine; named one the graph lacks or of another type, it says so.
 #[test]
 fn of_two_outputs_of_one_type_the_named_one_is_refined_with_its_own_view() {
-    let g = graph("spine");
+    let g = structure("spine");
     let Some(given) = outputs(&g) else { return };
     let viewed = view(&g).1.ty;
     let numbers = mr_parts::frame_numbers();

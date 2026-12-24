@@ -3,7 +3,7 @@
 //! among them (one at work when the process runs its exit handlers crashes it). The only test of
 //! its binary: it counts the threads of the process.
 #![cfg(target_os = "linux")]
-use mr_testing::{graph, unopened};
+use mr_testing::{structure, unopened};
 use std::{collections::BTreeSet, fs, time::Duration, time::Instant};
 
 use mr_core::Program;
@@ -22,9 +22,9 @@ fn threads() -> BTreeSet<(String, String)> {
 fn no_thread_is_left_once_a_program_is_dropped() {
     let lib = mr_parts::library();
     for name in ["spine", "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu", "faces raster.place=gpu shade.place=gpu"] {
-        let graph = graph(name);
+        let structure = structure(name);
         let before = threads();
-        let mut p = match Program::compile(&graph, &lib).map(mr_testing::fed) {
+        let mut p = match Program::compile(&structure, &lib).map(mr_testing::fed) {
             Ok(p) => p,
             Err(e) if unopened(&e) => {
                 eprintln!("SKIPPED {name}: {e:?}");

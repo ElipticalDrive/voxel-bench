@@ -21,7 +21,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashSet};
 
-use crate::graph::{End, Graph, GroupSpec, INPUT_PORT};
+use crate::structure::{End, BuiltStructure, GroupSpec, INPUT_PORT};
 use crate::{Invalid, Library, Port};
 
 crate::wire::wired! {
@@ -60,7 +60,7 @@ fn is_whole(e: &End) -> bool {
     e.port == INPUT_PORT
 }
 
-impl Graph {
+impl BuiltStructure {
     fn group(&self, name: &str) -> Option<&GroupSpec> {
         self.groups.iter().find(|g| g.name == name)
     }
@@ -106,12 +106,12 @@ impl Graph {
         out
     }
 
-    /// It without its groups, what reads one reading each of its sources ([`Graph::sources`]):
-    /// for what asks only which nodes feed which.
-    pub fn ungrouped(&self) -> Graph {
-        let mut g = Graph { groups: vec![], ..self.clone() };
-        let edge = |e: &crate::graph::EdgeSpec| {
-            self.sources(&e.from).into_iter().map(|from| crate::graph::EdgeSpec { from, ..e.clone() }).collect::<Vec<_>>()
+    /// It without its groups, what reads one reading each of its sources
+    /// ([`BuiltStructure::sources`]): for what asks only which nodes feed which.
+    pub fn ungrouped(&self) -> BuiltStructure {
+        let mut g = BuiltStructure { groups: vec![], ..self.clone() };
+        let edge = |e: &crate::structure::EdgeSpec| {
+            self.sources(&e.from).into_iter().map(|from| crate::structure::EdgeSpec { from, ..e.clone() }).collect::<Vec<_>>()
         };
         g.edges = self.edges.iter().flat_map(edge).collect();
         let output = |(name, end): &(String, End)| self.sources(end).into_iter().map(|from| (name.clone(), from)).collect::<Vec<_>>();
@@ -120,28 +120,28 @@ impl Graph {
     }
 }
 
-/// `graph` with every end naming a member of a group as the output it stands for: what still
+/// `structure` with every end naming a member of a group as the output it stands for: what still
 /// reads a group reads it whole.
-pub(crate) fn direct(graph: &Graph) -> Cow<'_, Graph> {
-    if graph.groups.is_empty() {
-        return Cow::Borrowed(graph);
+pub(crate) fn direct(structure: &BuiltStructure) -> Cow<'_, BuiltStructure> {
+    if structure.groups.is_empty() {
+        return Cow::Borrowed(structure);
     }
-    let mut g = graph.clone();
+    let mut g = structure.clone();
     let ends = g.edges.iter_mut().map(|e| &mut e.from).chain(g.outputs.iter_mut().map(|o| &mut o.1));
     for end in ends.chain(g.groups.iter_mut().flat_map(|g| &mut g.members).map(|m| &mut m.1)) {
-        *end = graph.stands_for(end).into_owned();
+        *end = structure.stands_for(end).into_owned();
     }
     Cow::Owned(g)
 }
 
-/// The outputs of `graph` ([`direct`]), one showing a whole group as one per member the group is
-/// given, named as [`crate::members`] names it.
-pub(crate) fn outputs(graph: &Graph) -> Vec<(String, End)> {
+/// The outputs of `structure` ([`direct`]), one showing a whole group as one per member the group
+/// is given, named as [`crate::members`] names it.
+pub(crate) fn outputs(structure: &BuiltStructure) -> Vec<(String, End)> {
     let mut out = vec![];
     // Each step into a group is one of its members: more than there are groups go round.
-    let mut todo: Vec<(String, End, usize)> = graph.outputs.iter().rev().map(|(n, e)| (n.clone(), e.clone(), 0)).collect();
+    let mut todo: Vec<(String, End, usize)> = structure.outputs.iter().rev().map(|(n, e)| (n.clone(), e.clone(), 0)).collect();
     while let Some((name, end, depth)) = todo.pop() {
-        match graph.group(&end.node).filter(|_| is_whole(&end) && depth <= graph.groups.len()) {
+        match structure.group(&end.node).filter(|_| is_whole(&end) && depth <= structure.groups.len()) {
             Some(g) => todo.extend(g.members.iter().rev().map(|(m, from)| (format!("{name}.{m}"), from.clone(), depth + 1))),
             None => out.push((name, end)),
         }
@@ -150,15 +150,15 @@ pub(crate) fn outputs(graph: &Graph) -> Vec<(String, End)> {
 }
 
 /// The port of output `end` as declared, or why there is none.
-pub(crate) fn output(graph: &Graph, lib: &Library, end: &End) -> Result<Port, String> {
+pub(crate) fn output(structure: &BuiltStructure, lib: &Library, end: &End) -> Result<Port, String> {
     let of_type = |ty: &str| crate::input::stored_type(lib, ty);
-    if let Some(i) = graph.inputs.iter().find(|i| i.name == end.node) {
+    if let Some(i) = structure.inputs.iter().find(|i| i.name == end.node) {
         return of_type(&i.ty);
     }
-    if let Some(g) = graph.group(&end.node) {
-        return if is_whole(end) { of_type(&g.ty) } else { Err(no_member(graph, lib, g, &end.port)) };
+    if let Some(g) = structure.group(&end.node) {
+        return if is_whole(end) { of_type(&g.ty) } else { Err(no_member(structure, lib, g, &end.port)) };
     }
-    let node = graph.nodes.iter().find(|n| n.id == end.node).ok_or(format!("no node `{}`", end.node))?;
+    let node = structure.nodes.iter().find(|n| n.id == end.node).ok_or(format!("no node `{}`", end.node))?;
     let ports = lib.component(&node.component).ok_or(format!("no component `{}`", node.component))?.outputs;
     let names: Vec<&str> = ports.iter().map(|p| p.name).collect();
     let none = format!("no output `{}` on `{}` (it has: {})", end.port, end.node, names.join(", "));
@@ -172,14 +172,14 @@ fn members(lib: &Library, ty: &str) -> Vec<&'static str> {
 }
 
 /// Why `member` of group `g` can be read of no output.
-fn no_member(graph: &Graph, lib: &Library, g: &GroupSpec, member: &str) -> String {
+fn no_member(structure: &BuiltStructure, lib: &Library, g: &GroupSpec, member: &str) -> String {
     let (head, inside) = member.split_once('.').map_or((member, false), |(h, _)| (h, true));
     let has = members(lib, &g.ty);
     if !has.contains(&head) {
         return lacks(&g.ty, head, &has);
     }
     match g.members.iter().find(|(m, _)| m == head) {
-        Some((_, from)) if inside && graph.group(&from.node).is_none() => {
+        Some((_, from)) if inside && structure.group(&from.node).is_none() => {
             format!("`{member}` of group `{}`: `{from}` gives `{head}` whole; read `{}.{head}`", g.name, g.name)
         }
         Some((_, from)) => format!("`{member}` of group `{}`: `{from}` has no such member", g.name),
@@ -201,23 +201,23 @@ struct Refused {
     inputs: Vec<End>,
 }
 
-/// Every refusal of what `graph` ([`direct`]) says of groups: a group of a type without
+/// Every refusal of what `structure` ([`direct`]) says of groups: a group of a type without
 /// members, of a name taken, given no member, one its type lacks, one twice or one of another
 /// type; a reader of a member it has not, or of the whole that has no such input.
-fn refused(graph: &Graph, lib: &Library) -> Refused {
+fn refused(structure: &BuiltStructure, lib: &Library) -> Refused {
     let mut errors = vec![];
     let mut groups = HashSet::new();
     let mut inputs = vec![];
     // Refused where it is made a node: one of no known component, an input node read of no known type.
-    let itself = |id: &String| match (graph.nodes.iter().find(|n| n.id == *id), graph.inputs.iter().find(|i| i.name == *id)) {
-        (_, Some(i)) => crate::input::is_read(graph, id) && crate::input::stored_type(lib, &i.ty).is_err(),
+    let itself = |id: &String| match (structure.nodes.iter().find(|n| n.id == *id), structure.inputs.iter().find(|i| i.name == *id)) {
+        (_, Some(i)) => crate::input::is_read(structure, id) && crate::input::stored_type(lib, &i.ty).is_err(),
         (Some(n), _) => lib.component(&n.component).is_none(),
         _ => false,
     };
-    for (k, g) in graph.groups.iter().enumerate() {
+    for (k, g) in structure.groups.iter().enumerate() {
         let mut refuse = |why: String| errors.push(Invalid::new(&g.name, why));
-        let nodes = graph.nodes.iter().map(|n| &n.id).chain(graph.inputs.iter().map(|i| &i.name));
-        if nodes.chain(graph.groups[..k].iter().map(|g| &g.name)).any(|n| *n == g.name) {
+        let nodes = structure.nodes.iter().map(|n| &n.id).chain(structure.inputs.iter().map(|i| &i.name));
+        if nodes.chain(structure.groups[..k].iter().map(|g| &g.name)).any(|n| *n == g.name) {
             refuse("a second node, input node or group with this name".into());
         }
         let port = match crate::input::stored_type(lib, &g.ty) {
@@ -245,7 +245,7 @@ fn refused(graph: &Graph, lib: &Library) -> Refused {
                 continue;
             }
             let takes = port.member(part);
-            match output(graph, lib, from) {
+            match output(structure, lib, from) {
                 Err(_) if itself(&from.node) => {
                     groups.insert(g.name.clone());
                 }
@@ -260,18 +260,18 @@ fn refused(graph: &Graph, lib: &Library) -> Refused {
         }
     }
     groups.extend(errors.iter().map(|e| e.at.clone()));
-    for e in &graph.edges {
-        let at = graph.edge_said(e);
-        if graph.group(&e.to.node).is_some() {
+    for e in &structure.edges {
+        let at = structure.edge_said(e);
+        if structure.group(&e.to.node).is_some() {
             inputs.push(e.to.clone());
             errors.push(Invalid::new(&at, "a group's members are given where it is stated, not by an edge"));
         }
         // A member of a group refused is said nothing of.
-        let Some(g) = graph.group(&e.from.node).filter(|g| is_whole(&e.from) || !groups.contains(&g.name)) else { continue };
+        let Some(g) = structure.group(&e.from.node).filter(|g| is_whole(&e.from) || !groups.contains(&g.name)) else { continue };
         if !is_whole(&e.from) {
             inputs.push(e.to.clone());
-            errors.push(Invalid::new(&at, no_member(graph, lib, g, &e.from.port)));
-        } else if let Some(c) = graph.nodes.iter().find(|n| n.id == e.to.node).and_then(|n| lib.component(&n.component))
+            errors.push(Invalid::new(&at, no_member(structure, lib, g, &e.from.port)));
+        } else if let Some(c) = structure.nodes.iter().find(|n| n.id == e.to.node).and_then(|n| lib.component(&n.component))
             && !c.inputs.iter().any(|p| p.name == e.to.port)
         {
             let names: Vec<&str> = c.inputs.iter().map(|p| p.name).collect();
@@ -279,18 +279,19 @@ fn refused(graph: &Graph, lib: &Library) -> Refused {
             errors.push(Invalid::new(&e.to, format!("no input `{}` (it has: {})", e.to.port, names.join(", "))));
         }
     }
-    for (name, end) in &graph.outputs {
-        if let Some(g) = graph.group(&end.node).filter(|g| !is_whole(end) && !groups.contains(&g.name)) {
-            errors.push(Invalid::new(name, no_member(graph, lib, g, &end.port)));
+    for (name, end) in &structure.outputs {
+        if let Some(g) = structure.group(&end.node).filter(|g| !is_whole(end) && !groups.contains(&g.name)) {
+            errors.push(Invalid::new(name, no_member(structure, lib, g, &end.port)));
         }
     }
     Refused { errors, groups, inputs }
 }
 
-/// `graph` as [`direct`] gives it, what it says of groups checked, and what is refused: it is
-/// without the groups refused, what reads those marked ([`Graph::refused`](field@Graph::refused)).
-pub(crate) fn checked<'g>(graph: &'g Graph, lib: &Library) -> (Cow<'g, Graph>, Vec<Invalid>) {
-    let g = direct(graph);
+/// `structure` as [`direct`] gives it, what it says of groups checked, and what is refused: it is
+/// without the groups refused, what reads those marked
+/// ([`BuiltStructure::refused`](field@BuiltStructure::refused)).
+pub(crate) fn checked<'g>(structure: &'g BuiltStructure, lib: &Library) -> (Cow<'g, BuiltStructure>, Vec<Invalid>) {
+    let g = direct(structure);
     if g.groups.is_empty() {
         return (g, vec![]);
     }
@@ -319,8 +320,8 @@ pub(crate) fn checked<'g>(graph: &'g Graph, lib: &Library) -> (Cow<'g, Graph>, V
 }
 
 /// The output giving member `part` of the whole group `node`, if it is a group given it.
-pub(crate) fn member<'g>(graph: &'g Graph, node: &str, part: &str) -> Option<&'g End> {
-    graph.group(node)?.members.iter().find(|(m, _)| m == part).map(|(_, from)| from)
+pub(crate) fn member<'g>(structure: &'g BuiltStructure, node: &str, part: &str) -> Option<&'g End> {
+    structure.group(node)?.members.iter().find(|(m, _)| m == part).map(|(_, from)| from)
 }
 
 /// A whole read of a group: what reads it, its members read, and the edges it became.
@@ -335,7 +336,7 @@ struct Whole {
 
 /// The whole reads of each group of a graph.
 struct Reads<'g> {
-    graph: &'g Graph,
+    structure: &'g BuiltStructure,
     per: Vec<Vec<Whole>>,
 }
 
@@ -356,8 +357,8 @@ impl Reads<'_> {
             within,
         });
         let me = (g, self.per[g].len() - 1);
-        for (member, from) in self.graph.groups[g].members.iter().filter(|(m, _)| members.contains(m)) {
-            let Some(inner) = self.graph.groups.iter().position(|h| h.name == from.node) else { continue };
+        for (member, from) in self.structure.groups[g].members.iter().filter(|(m, _)| members.contains(m)) {
+            let Some(inner) = self.structure.groups.iter().position(|h| h.name == from.node) else { continue };
             let inside = |l: &Leaf| Some((l.0.strip_prefix(member.as_str())?.strip_prefix('.')?.to_string(), l.1.clone(), l.2));
             self.note(inner, reader, &leaves.iter().filter_map(inside).collect::<Vec<_>>(), Some(me));
         }
@@ -366,18 +367,18 @@ impl Reads<'_> {
     /// The members of group `g` read together, in the order it states them.
     fn together(&self, g: usize) -> Vec<&(String, End)> {
         let read = |m: &str| self.per[g].iter().any(|r| r.members.len() > 1 && r.members.contains(m));
-        self.graph.groups[g].members.iter().filter(|(m, _)| read(m)).collect()
+        self.structure.groups[g].members.iter().filter(|(m, _)| read(m)).collect()
     }
 
     /// What makes member `from` of a group: a node, or for a group its joining part, or the one
     /// node making what is read of it (several where they are never read together).
     fn makers(&self, from: &End) -> BTreeSet<String> {
-        let Some(h) = self.graph.groups.iter().position(|h| h.name == from.node) else { return [from.node.clone()].into() };
+        let Some(h) = self.structure.groups.iter().position(|h| h.name == from.node) else { return [from.node.clone()].into() };
         match self.joins(h) {
             true => [name(&from.node)].into(),
             false => {
                 let read = |m: &str| self.per[h].iter().any(|r| r.members.contains(m));
-                let inner = &self.graph.groups[h].members;
+                let inner = &self.structure.groups[h].members;
                 inner.iter().filter(|(m, _)| read(m)).flat_map(|(_, from)| self.makers(from)).collect()
             }
         }
@@ -394,16 +395,17 @@ fn name(group: &str) -> String {
     format!("join of {group}")
 }
 
-/// The joining parts of `graph`, given it as traced ([`crate::members::traced`]: `traced`, per
-/// edge of it the edge of `graph` it is made from), in the order `graph` states their groups.
-pub(crate) fn joins(graph: &Graph, traced: &Graph, of: &[usize]) -> Vec<Joined> {
-    if graph.groups.is_empty() {
+/// The joining parts of `structure`, given it as traced ([`crate::members::traced`]: `traced`, per
+/// edge of it the edge of `structure` it is made from), in the order `structure` states their
+/// groups.
+pub(crate) fn joins(structure: &BuiltStructure, traced: &BuiltStructure, of: &[usize]) -> Vec<Joined> {
+    if structure.groups.is_empty() {
         return vec![];
     }
-    let graph = &*direct(graph);
-    let at = |end: &End| graph.groups.iter().position(|g| g.name == end.node);
-    let mut reads = Reads { graph, per: graph.groups.iter().map(|_| vec![]).collect() };
-    for (k, e) in graph.edges.iter().enumerate() {
+    let structure = &*direct(structure);
+    let at = |end: &End| structure.groups.iter().position(|g| g.name == end.node);
+    let mut reads = Reads { structure, per: structure.groups.iter().map(|_| vec![]).collect() };
+    for (k, e) in structure.edges.iter().enumerate() {
         let Some(g) = at(&e.from) else { continue };
         let became = traced.edges.iter().enumerate().filter(|(i, _)| of[*i] == k);
         let leaves: Vec<Leaf> = became
@@ -411,13 +413,13 @@ pub(crate) fn joins(graph: &Graph, traced: &Graph, of: &[usize]) -> Vec<Joined> 
             .collect();
         reads.note(g, &e.to.to_string(), &leaves, None);
     }
-    for (name, end) in &graph.outputs {
+    for (name, end) in &structure.outputs {
         let Some(g) = at(end) else { continue };
         let leaf = |(n, t): &(String, End)| Some((n.strip_prefix(name.as_str())?.strip_prefix('.')?.into(), t.node.clone(), None));
         reads.note(g, name, &traced.outputs.iter().filter_map(leaf).collect::<Vec<_>>(), None);
     }
-    let made = (0..graph.groups.len()).filter(|&g| reads.joins(g)).map(|g| {
-        let spec = &graph.groups[g];
+    let made = (0..structure.groups.len()).filter(|&g| reads.joins(g)).map(|g| {
+        let spec = &structure.groups[g];
         let whole: Vec<&Whole> = reads.per[g].iter().filter(|r| r.members.len() > 1).collect();
         // A read by way of a group holding this one is that group's joining part's, where it
         // has one and the read is of what it joins.
@@ -426,7 +428,7 @@ pub(crate) fn joins(graph: &Graph, traced: &Graph, of: &[usize]) -> Vec<Joined> 
             while let Some((h, i)) = at {
                 let outer = &reads.per[h][i];
                 if outer.members.len() > 1 && reads.joins(h) {
-                    return name(&graph.groups[h].name);
+                    return name(&structure.groups[h].name);
                 }
                 at = outer.within;
             }

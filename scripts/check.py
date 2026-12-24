@@ -942,7 +942,7 @@ def component(name, record, gate=False):
         panicked(t)
     stage(tests(f"(f) {name}: in the shipped graphs of its type", s, t))
     begin("(g) sampled graphs")
-    s, t = cargo(["test", "-q", *flags, *exact("sampled", "sampled_graphs_drawing_one_component"), "--ignored",
+    s, t = cargo(["test", "-q", *flags, *exact("sampled", "sampled_structures_drawing_one_component"), "--ignored",
                   "--nocapture"], logs / "test-component-sampled.log", env)
     if m := re.search(r"^one component: .*$", t, re.M):
         print(f"(g) {name}: {m[0].removeprefix('one component: ')}")

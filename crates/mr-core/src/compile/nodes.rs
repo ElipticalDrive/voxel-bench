@@ -7,7 +7,7 @@ use crate::{
     Component, DynNode, Knobs, Library, UnitSpec,
     asynchronous::Arrival,
     gate::Gate,
-    graph::{Graph, NodeSpec},
+    structure::{BuiltStructure, NodeSpec},
     input::Input,
     model::{Access, Combine, Domain, Out, Read, Write},
 };
@@ -171,19 +171,19 @@ struct Units<'a> {
     host: Vec<Vec<usize>>,
 }
 
-/// Why units of `graph` are not on the devices they state: once for the whole graph, whatever
+/// Why units of `structure` are not on the devices they state: once for the whole graph, whatever
 /// parts it runs as.
-pub(super) fn units_refused(graph: &Graph, lib: &Library) -> Vec<Invalid> {
-    units(graph, &Devices::of(lib)).1
+pub(super) fn units_refused(structure: &BuiltStructure, lib: &Library) -> Vec<Invalid> {
+    units(structure, &Devices::of(lib)).1
 }
 
-/// The devices (indices) of the units of `graph`, and what is refused of them.
-fn units<'a>(graph: &'a Graph, devices: &Devices) -> (Units<'a>, Vec<Invalid>) {
+/// The devices (indices) of the units of `structure`, and what is refused of them.
+fn units<'a>(structure: &'a BuiltStructure, devices: &Devices) -> (Units<'a>, Vec<Invalid>) {
     let mut errors = vec![];
     let host: Vec<Vec<usize>> = vec![devices.host.into_iter().collect()];
     let mut by_name: HashMap<Option<&str>, Vec<Vec<usize>>> = HashMap::new();
     // Work groups last: made of the others.
-    let (groups, single): (Vec<_>, Vec<_>) = graph.topology.units.iter().partition(|u| u.is_group());
+    let (groups, single): (Vec<_>, Vec<_>) = structure.topology.units.iter().partition(|u| u.is_group());
     // A far machine's units are its run's: checked there.
     let single = single.into_iter().filter(|u| u.machine.far().is_none());
     for UnitSpec { name, devices: list, members, .. } in single.chain(groups) {
@@ -210,7 +210,7 @@ fn units<'a>(graph: &'a Graph, devices: &Devices) -> (Units<'a>, Vec<Invalid>) {
         }
     }
     // A default unit that is not there, or is a work group, is refused with the topology.
-    let default = graph.topology.default.as_deref().and_then(|d| graph.topology.unit(d)).filter(|u| !u.is_group());
+    let default = structure.topology.default.as_deref().and_then(|d| structure.topology.unit(d)).filter(|u| !u.is_group());
     let default = default.and_then(|u| by_name.get(&Some(u.name.as_str())));
     by_name.insert(None, default.unwrap_or(&host).clone());
     (Units { by_name, host }, errors)
@@ -228,21 +228,21 @@ pub(crate) struct Planned {
     knobs: Knobs,
 }
 
-/// Every node of `graph` checked, no object made and no engine opened: per node, what it is
+/// Every node of `structure` checked, no object made and no engine opened: per node, what it is
 /// made of ([`make_nodes`] makes it), none where that is not known (what is bound to it is said
 /// nothing of, the other nodes are checked); and every refusal found.
 pub(crate) fn plan_nodes(
-    graph: &Graph,
+    structure: &BuiltStructure,
     lib: &Library,
     (arrivals, gates, inputs): (&[Arrival], &[Gate], &[Input]),
 ) -> (Vec<Option<Planned>>, Vec<Invalid>) {
     let given = Given { arrivals, gates, inputs };
     let devices = Devices::of(lib);
     let mut errors = vec![];
-    let (units, _) = units(graph, &devices);
+    let (units, _) = units(structure, &devices);
     let mut planned = vec![];
-    for (k, spec) in graph.nodes.iter().enumerate() {
-        if graph.nodes[..k].iter().any(|n| n.id == spec.id) {
+    for (k, spec) in structure.nodes.iter().enumerate() {
+        if structure.nodes[..k].iter().any(|n| n.id == spec.id) {
             errors.push(invalid(&spec.id, "a second node with this id"));
             planned.push(None);
             continue;
@@ -251,9 +251,9 @@ pub(crate) fn plan_nodes(
             planned.push(None);
             continue;
         }
-        match made_of(graph, lib, given, &units, &devices, spec, &mut errors) {
+        match made_of(structure, lib, given, &units, &devices, spec, &mut errors) {
             Ok((decl, own, left_out, chosen)) => {
-                let knobs = Knobs { left_out, ..knobs_of(lib, graph, spec, &decl, &mut errors) };
+                let knobs = Knobs { left_out, ..knobs_of(lib, structure, spec, &decl, &mut errors) };
                 planned.push(Some(Planned { decl, own, chosen, knobs }));
             }
             Err(e) => {
@@ -265,11 +265,11 @@ pub(crate) fn plan_nodes(
     (planned, errors)
 }
 
-/// The nodes of `graph` as `planned` ([`plan_nodes`] of it), opening the engines they run on
+/// The nodes of `structure` as `planned` ([`plan_nodes`] of it), opening the engines they run on
 /// beside those of `reuse`; no object made ([`Object`]). With them, the engines not opened: a
 /// node on one runs on nothing known.
 pub(super) fn make_nodes<'a>(
-    graph: &Graph,
+    structure: &BuiltStructure,
     lib: &'a Library,
     given: Given,
     reuse: &[Engine],
@@ -286,9 +286,9 @@ pub(super) fn make_nodes<'a>(
         slot_count: 0,
         empty: HashMap::new(),
         feature_own: vec![],
-        unmade: graph.nodes.iter().zip(planned).filter(|(_, p)| p.is_none()).map(|(n, _)| n.id.clone()).collect(),
+        unmade: structure.nodes.iter().zip(planned).filter(|(_, p)| p.is_none()).map(|(n, _)| n.id.clone()).collect(),
     };
-    let made = graph.nodes.iter().zip(planned).filter_map(|(n, p)| Some((n, p.as_ref()?)));
+    let made = structure.nodes.iter().zip(planned).filter_map(|(n, p)| Some((n, p.as_ref()?)));
     for (spec, Planned { decl, own, chosen, knobs }) in made {
         let n = m.nodes.len();
         m.feature_own.extend(own.iter().enumerate().filter(|&(f, &k)| f != k).map(|(f, &k)| ((n, f), k)));
@@ -313,7 +313,7 @@ type MadeOf = (Component, Vec<usize>, Vec<(&'static str, usize)>, Vec<(usize, us
 
 /// What node `spec` is made of, or why that is not known; what else is refused of it in `errors`.
 fn made_of(
-    graph: &Graph,
+    structure: &BuiltStructure,
     lib: &Library,
     given: Given,
     units: &Units,
@@ -326,15 +326,15 @@ fn made_of(
     let system = SystemNode::of(given, id);
     let decl = system
         .map(|s| s.component(given, lib))
-        .or_else(|| crate::parts::component(lib, graph, spec))
+        .or_else(|| crate::parts::component(lib, structure, spec))
         .ok_or_else(|| wrong(format!("no component `{}` in the library", spec.component)))?;
     check_declaration(&decl, lib).map_err(|e| wrong(format!("component `{}` declares itself wrongly: {e}", spec.component)))?;
-    let (decl, own, left_out) = crate::features::strip(decl, &graph.without(id));
+    let (decl, own, left_out) = crate::features::strip(decl, &structure.without(id));
     let unit = if system.is_some() { Some(&units.host) } else { units.by_name.get(&spec.unit.as_deref()) };
     if unit.is_none() {
         errors.push(wrong(format!("no unit `{}`", spec.unit.as_deref().unwrap_or_default())));
     }
-    let group = system.is_none() && spec.unit.as_deref().and_then(|u| graph.topology.unit(u)).is_some_and(UnitSpec::is_group);
+    let group = system.is_none() && spec.unit.as_deref().and_then(|u| structure.topology.unit(u)).is_some_and(UnitSpec::is_group);
     let mut chosen = vec![];
     for member in unit.into_iter().flatten() {
         let on = match choose(lib, devices, member, spec, &decl) {
@@ -372,11 +372,11 @@ fn made_of(
 
 /// The knobs of node `spec`, declared as `decl`: each it sets checked (a knob it declares) and
 /// taken to its steps ([`crate::model::as_read`]), and the forms of the types it writes.
-fn knobs_of(lib: &Library, graph: &Graph, spec: &NodeSpec, decl: &Component, errors: &mut Vec<Invalid>) -> Knobs {
+fn knobs_of(lib: &Library, structure: &BuiltStructure, spec: &NodeSpec, decl: &Component, errors: &mut Vec<Invalid>) -> Knobs {
     let mut knobs = crate::parts::knobs(
-        Knobs { without: graph.without(&spec.id), ..default_knobs(decl) },
+        Knobs { without: structure.without(&spec.id), ..default_knobs(decl) },
         decl,
-        &graph.held(&spec.id),
+        &structure.held(&spec.id),
     );
     for (name, value) in &spec.knobs {
         match knobs.values.iter_mut().find(|(n, _)| n == name) {

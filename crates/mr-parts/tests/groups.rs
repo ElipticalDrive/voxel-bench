@@ -10,11 +10,10 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::time::{Duration, Instant};
 
-use mr_core::graph::{GroupSpec, InputSpec};
-use mr_core::structure::Gate;
+use mr_core::structure::{Gate, GroupSpec, InputSpec};
 use mr_testing::{built, group_of, input_node, link, node_of, show, wired};
 use mr_core::{
-    Access, Category, Component, Domain, DynNode, FnDecl, Graph, Io, Knobs, Library, Need, Out, Parts, Port, Program, Read, Stored,
+    Access, Category, Component, Domain, DynNode, FnDecl, BuiltStructure, Io, Knobs, Library, Need, Out, Parts, Port, Program, Read, Stored,
     TypePart, Value, Write,
     groups::Join,
     structure::{Group, Node, Output, Structure, written},
@@ -217,15 +216,15 @@ fn library() -> Library {
 
 /// The graph `program` builds, which the program the converter writes of it would build (its
 /// statements in `says`).
-fn both(program: fn(&Structure), says: &[&str]) -> Graph {
-    let graph = built(program);
-    let rust = written(&graph, "").unwrap();
+fn both(program: fn(&Structure), says: &[&str]) -> BuiltStructure {
+    let structure = built(program);
+    let rust = written(&structure, "").unwrap();
     says.iter().for_each(|w| assert!(rust.contains(w), "{w} in\n{rust}"));
-    graph
+    structure
 }
 
-fn compile(graph: &Graph) -> Program {
-    Program::compile(graph, &library()).unwrap_or_else(|e| panic!("{e:?}"))
+fn compile(structure: &BuiltStructure) -> Program {
+    Program::compile(structure, &library()).unwrap_or_else(|e| panic!("{e:?}"))
 }
 
 fn output(p: &mut Program, name: &str) -> u32 {
@@ -425,11 +424,11 @@ fn came(p: &mut Program, name: &str) -> u32 {
 #[test]
 fn outputs_in_no_group_together_arrive_each_at_its_own_pace() {
     HELD.store(true, SeqCst);
-    let graph = built(|s| {
+    let structure = built(|s| {
         s.output(s.node("count_u").named("a").out("out")).named("u");
         s.output(s.node("held_v").named("b").out("out")).named("v");
     });
-    let mut p = compile(&graph);
+    let mut p = compile(&structure);
     assert_eq!(p.tasks(), 2, "a producer per output");
     let start = Instant::now();
     // A word's empty value is 0: no run gave it.
@@ -490,13 +489,13 @@ fn outputs_in_no_group_together_arrive_each_at_its_own_pace() {
 /// Frames of `text` until 20 values arrived, each with members of one run (`count_u`'s and
 /// `count_v`'s, one slower than the other) or, where none arrived, both empty.
 fn arrive_together(program: impl FnOnce(&Structure)) {
-    let graph = built(program);
-    let mut p = compile(&graph);
+    let structure = built(program);
+    let mut p = compile(&structure);
     assert_eq!(p.joins().len(), 1);
     let (mut seen, start) = (0, std::time::Instant::now());
     while seen < 20 {
         let w = output(&mut p, "shown");
-        assert_eq!(w / 1000, w % 1000, "{graph}");
+        assert_eq!(w / 1000, w % 1000, "{structure}");
         seen += usize::from(w != 0);
         assert!(start.elapsed().as_secs() < 60, "{seen} arrived");
     }
@@ -591,13 +590,13 @@ impl<'s> Given<'s> {
 #[test]
 fn what_is_no_group_is_refused() {
     let refused = |state: fn(&Given), says: &str| {
-        let graph = built(|s| {
+        let structure = built(|s| {
             let (a, b) = (s.node("give_u").named("a"), s.node("give_v").named("b"));
             let r = s.node("read_inner").named("r");
             state(&Given { s, a, b, r });
             s.output(r.out("out")).named("shown");
         });
-        let e = Program::compile(&graph, &library()).err().expect(says);
+        let e = Program::compile(&structure, &library()).err().expect(says);
         assert!(e.iter().any(|i| i.to_string().contains(says)), "{says}: {e:?}");
     };
     refused(|g| {
@@ -639,7 +638,7 @@ fn what_is_no_group_is_refused() {
     assert!(e[0].to_string().contains("one at a time"), "{e:?}");
     // An input node read whole by no port there is, a group beside it or not, ends in a refusal.
     for grouped in [false, true] {
-        let graph = built(|s| {
+        let structure = built(|s| {
             let (whole, r) = (s.input("nest inner").named("in"), s.node("read_inner").named("r"));
             if grouped {
                 s.group("nest").named("g").member("inner", whole);
@@ -647,7 +646,7 @@ fn what_is_no_group_is_refused() {
             r.read("gone", whole);
             s.output(r.out("out")).named("shown");
         });
-        let e = Program::compile(&graph, &library()).err().unwrap();
+        let e = Program::compile(&structure, &library()).err().unwrap();
         assert!(e.iter().any(|i| i.at.contains("r.gone") || i.at.contains("in.value")), "{e:?}");
     }
 }
@@ -657,7 +656,7 @@ fn what_is_no_group_is_refused() {
 fn a_fault_of_a_group_is_refused_beside_every_other() {
     // A group `name` given `members` (the ends of its own nodes `a`, a `u`, and `b`, a `v`, or of
     // others by their whole name), read by its `r`; and `more`.
-    let read = |name: &str, members: &[(&str, &str)], more: fn(&mut Graph)| {
+    let read = |name: &str, members: &[(&str, &str)], more: fn(&mut BuiltStructure)| {
         let [a, b, r] = ["a", "b", "r"].map(|n| format!("{name}{n}"));
         wired(&[(&a, "give_u"), (&b, "give_v"), (&r, "read_inner")], &[(name, &format!("{r}.p"))], |g| {
             g.groups.push(group_of(name, "nest inner", members));
@@ -665,7 +664,7 @@ fn a_fault_of_a_group_is_refused_beside_every_other() {
             more(g);
         })
     };
-    let faults: [(Graph, &[&str]); 10] = [
+    let faults: [(BuiltStructure, &[&str]); 10] = [
         (read("t", &[("u", "ta.out"), ("v", "ta.out")], |_| {}), &["t: mismatched types: ta.out carries"]),
         // Given a node of no component: refused by the node alone.
         (read("n", &[("u", "na.out"), ("v", "nn.out")], |g| g.nodes.push(node_of("nn", "nothing"))), &["nn: no component `nothing` in the library"]),
@@ -700,7 +699,7 @@ fn the_example_builds_what_it_says() {
     both.member("near", near.out("out")).member("far", far.out("out"));
     s.node("some_reader").read("pair", both);
     s.node("some_probe").read("far", both.out("far"));
-    let g = s.graph().unwrap();
+    let g = s.built().unwrap();
     let member = |name: &str, from: &str| (name.to_string(), mr_testing::end(from));
     assert_eq!((g.groups[0].name.as_str(), g.groups[0].ty.as_str()), ("both", "some members"));
     assert_eq!(g.groups[0].members, [member("near", "some_near.out"), member("far", "some_far.out")]);
@@ -714,15 +713,15 @@ fn a_group_given_no_name_is_named_after_its_type_and_nothing_shares_its_name() {
     let g = s.group("some members").member("x", a.out("x"));
     s.group("some members");
     s.output(g);
-    let g = s.graph().unwrap();
+    let g = s.built().unwrap();
     assert_eq!(g.groups.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["some_members", "some_members2"]);
     assert_eq!(g.outputs, [("some_members".to_string(), mr_testing::end("some_members"))]);
     s.node("other").named("x");
     s.group("t").named("x");
-    assert!(s.graph().unwrap_err().contains("more than one input node, node or group named `x`"));
+    assert!(s.built().unwrap_err().contains("more than one input node, node or group named `x`"));
     let (s, other) = (Structure::default(), Structure::default());
     s.group("t").member("m", other.node("n").out("o"));
-    assert!(s.graph().unwrap_err().contains("another structure"));
+    assert!(s.built().unwrap_err().contains("another structure"));
 }
 
 #[test]
@@ -750,7 +749,7 @@ fn a_status_tells_the_joining_parts() {
 #[test]
 fn a_world_put_together_by_a_group_compiles_as_one_that_comes_whole() {
     let lib = mr_parts::library();
-    let shipped = mr_testing::graph("spine");
+    let shipped = mr_testing::structure("spine");
     let at = shipped.inputs.iter().position(|i| i.ty == "world").expect("its world");
     let world = shipped.inputs[at].name.clone();
     let port = mr_core::input::stored_type(&lib, "world").unwrap();
@@ -763,7 +762,7 @@ fn a_world_put_together_by_a_group_compiles_as_one_that_comes_whole() {
     put_together.inputs.splice(at..=at, own);
     let members = parts.iter().map(|m| (m.name.to_string(), mr_testing::end(&format!("its_{}", m.name)))).collect();
     put_together.groups.push(GroupSpec { name: world.clone(), ty: "world".into(), members, places: Default::default() });
-    let compile = |g: &Graph| Program::compile(g, &lib).unwrap_or_else(|e| panic!("{e:?}"));
+    let compile = |g: &BuiltStructure| Program::compile(g, &lib).unwrap_or_else(|e| panic!("{e:?}"));
     let (whole, grouped) = (compile(&shipped), compile(&put_together));
     // Names of the world's input nodes apart.
     let own = |calls: Vec<String>| {

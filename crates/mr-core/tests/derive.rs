@@ -12,7 +12,7 @@ use std::sync::{
 
 use mr_core::derive::Arg;
 use mr_core::{
-    Access, ApiDecl, ApiFacts, Backend, Cache, Component, Domain, DynNode, Extent, FnDecl, Form, FormCode, Graph,
+    Access, ApiDecl, ApiFacts, Backend, Cache, Component, Domain, DynNode, Extent, FnDecl, Form, FormCode, BuiltStructure,
     Io, Library, Need, Out, Port, Program, Reach, Read, Stored, Value, Write, derived,
 };
 use mr_core::structure::Structure;
@@ -268,10 +268,10 @@ fn api() -> ApiDecl {
 }
 
 /// The graph the test runs.
-fn built() -> Graph {
+fn built() -> BuiltStructure {
     let s = Structure::default();
     program(&s);
-    s.graph().unwrap_or_else(|e| panic!("{e}"))
+    s.built().unwrap_or_else(|e| panic!("{e}"))
 }
 
 fn program(s: &Structure) {

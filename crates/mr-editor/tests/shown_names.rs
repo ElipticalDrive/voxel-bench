@@ -1,7 +1,7 @@
 //! The user sees a type by its category's name, never by its Rust type's: no shipped structure, no
 //! label the editor gives a component of the library and no refusal names a type with `<`,
 //! `::` or `Arc`.
-use mr_core::{Graph, Program, input, meta};
+use mr_core::{BuiltStructure, Program, input, meta};
 use mr_editor::describe::Described;
 
 /// The marks of a Rust type's name.
@@ -14,14 +14,14 @@ fn rust_named(texts: &[(String, String)]) -> Vec<String> {
 }
 
 /// The shipped programs' structures, by name.
-fn graphs() -> Vec<(String, Graph)> {
-    mr_parts::programs().iter().map(|p| (p.name.to_string(), p.graph().unwrap_or_else(|e| panic!("{}: {e}", p.name)))).collect()
+fn graphs() -> Vec<(String, BuiltStructure)> {
+    mr_parts::programs().iter().map(|p| (p.name.to_string(), p.built().unwrap_or_else(|e| panic!("{}: {e}", p.name)))).collect()
 }
 
 #[test]
 fn no_shipped_structure_names_a_rust_type() {
     // Of the program written of each, what it names: its strings.
-    let named = |g: Graph| g.to_string().split('"').skip(1).step_by(2).collect::<Vec<_>>().join("\n");
+    let named = |g: BuiltStructure| g.to_string().split('"').skip(1).step_by(2).collect::<Vec<_>>().join("\n");
     let all: Vec<(String, String)> = graphs().into_iter().map(|(at, g)| (at, named(g))).collect();
     assert!(all.iter().all(|(_, names)| !names.is_empty()));
     assert!(!all.is_empty());
@@ -88,7 +88,7 @@ fn no_refusal_names_a_rust_type() {
 #[test]
 fn the_image_of_a_shipped_graph_reads_field_of_colours() {
     let lib = mr_parts::library();
-    let g = mr_testing::graph("spine");
+    let g = mr_testing::structure("spine");
     let (_, end) = g.outputs.iter().find(|(name, _)| name == "image").expect("an output image");
     let node = g.nodes.iter().find(|n| n.id == end.node).expect("its writer");
     let c = lib.component(&node.component).expect("a component of the library");

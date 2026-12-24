@@ -11,7 +11,7 @@
 use std::path::{Path, PathBuf};
 
 use mr_core::{
-    Component, Graph, Isolated, Options, Program,
+    Component, BuiltStructure, Isolated, Options, Program,
     check::Sampling,
     compile::Output,
     source::Places,
@@ -34,7 +34,7 @@ fn source(name: &str) -> PathBuf {
 
 /// Where each object of `g` was made, and each call that changed it: line and column, and
 /// whether in the file `file`.
-fn places(g: &Graph, file: &str) -> Vec<(bool, u32, u32)> {
+fn places(g: &BuiltStructure, file: &str) -> Vec<(bool, u32, u32)> {
     let mut all: Vec<&Places> = g.topology.units.iter().map(|u| &u.places).collect();
     all.extend(g.inputs.iter().map(|i| &i.places).chain(g.nodes.iter().map(|n| &n.places)));
     all.extend(g.groups.iter().map(|x| &x.places).chain(g.edges.iter().map(|e| &e.places)));
@@ -49,7 +49,7 @@ fn a_source_run_by_its_host_reports_the_structure_it_builds_here() {
     let reported = mr_parts::host::structure(&source("small.rs")).unwrap_or_else(|e| panic!("{e}"));
     let s = Structure::default();
     small::Renderer.build(&s);
-    let here = s.graph_in(&mr_parts::library()).unwrap();
+    let here = s.built_in(&mr_parts::library()).unwrap();
     assert_eq!(reported, here);
     let (there, here) = (places(&reported, "sources/small.rs"), places(&here, "sources/small.rs"));
     assert_eq!(there, here);
@@ -101,7 +101,7 @@ fn posterized_by_its_code(outputs: &[Output]) {
 fn a_component_of_the_program_runs_among_the_library_s_here_and_through_its_host() {
     let here = mr_parts::assembled(|s| own::Renderer.build(s)).unwrap();
     assert_eq!(here.own, ["own_levels"]);
-    let mut program = Program::compile_with(&here.graph, &here.library, Options::default()).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut program = Program::compile_with(&here.structure, &here.library, Options::default()).unwrap_or_else(|e| panic!("{e:?}"));
     let outputs = outputs_at(&mut program, SIZE).unwrap();
     posterized_by_its_code(&outputs);
 
@@ -114,13 +114,13 @@ fn a_component_of_the_program_runs_among_the_library_s_here_and_through_its_host
     let worker = mr_parts::host::start(&host, &Options::default());
     let reported = worker.structure().wait().unwrap().unwrap();
     let own: Vec<&str> = reported.own.iter().map(|d| d.name).collect();
-    assert_eq!((&reported.graph, own), (&here.graph, vec!["own_levels"]));
+    assert_eq!((&reported.structure, own), (&here.structure, vec!["own_levels"]));
     // Declared as it is here: another process holds its ports, knobs and metadata.
     let held = mr_parts::host::library(&reported).component("own_levels").unwrap();
     let mine = own::component();
     let ports = |c: &Component| c.inputs.iter().chain(&c.outputs).map(|p| (p.name, p.ty)).collect::<Vec<_>>();
     assert_eq!((ports(&held), held.knobs, held.meta), (ports(&mine), mine.knobs, mine.meta));
-    let shot = worker.shoot_with(vec![], sized(&here.graph, SIZE), true).wait().unwrap();
+    let shot = worker.shoot_with(vec![], sized(&here.structure, SIZE), true).wait().unwrap();
     let there = shot.outputs.unwrap();
     posterized_by_its_code(&there);
     assert_eq!(words(&there, "posterized"), words(&outputs, "posterized"));
@@ -135,9 +135,9 @@ fn settings_given_a_host_s_worker_set_the_structure_it_serves() {
     let host = mr_parts::host::build(&source("small.rs")).unwrap_or_else(|d| panic!("{d:?}"));
     let worker = mr_parts::host::start_with(&host, &Options::default(), &settings);
     let reported = worker.structure().wait().unwrap().unwrap();
-    assert_eq!(reported.graph, here.graph);
-    assert!(reported.graph.nodes.iter().any(|n| n.id == "shade" && n.component == "sky_shade"));
-    let shot = worker.shoot_with(vec![], sized(&here.graph, SIZE), true).wait().unwrap();
+    assert_eq!(reported.structure, here.structure);
+    assert!(reported.structure.nodes.iter().any(|n| n.id == "shade" && n.component == "sky_shade"));
+    let shot = worker.shoot_with(vec![], sized(&here.structure, SIZE), true).wait().unwrap();
     assert!(shot.outputs.is_ok(), "{:?}", shot.outputs.err());
 }
 
@@ -210,10 +210,10 @@ fn a_pipeline_with_a_source_of_the_program_s_own_runs_in_its_host_as_here() {
     let worker = mr_parts::host::start(&host, &Options::default());
     let reported = worker.structure().wait().unwrap().unwrap();
     let here = mr_parts::assembled(|s| own_sky::Renderer.build(s)).unwrap();
-    assert_eq!(here.graph, reported.graph);
-    let shot = worker.shoot_with(vec![], sized(&here.graph, SIZE), true).wait().unwrap();
+    assert_eq!(here.structure, reported.structure);
+    let shot = worker.shoot_with(vec![], sized(&here.structure, SIZE), true).wait().unwrap();
     let there = shot.outputs.unwrap();
-    let mut program = Program::compile_with(&here.graph, &here.library, Options::default()).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut program = Program::compile_with(&here.structure, &here.library, Options::default()).unwrap_or_else(|e| panic!("{e:?}"));
     let ours = outputs_at(&mut program, SIZE).unwrap();
     for name in ["image", "posterized"] {
         assert_eq!(words(&there, name), words(&ours, name), "{name}");

@@ -54,7 +54,7 @@ fn a_large_frame_is_shown_without_the_window_waiting() {
 /// window is open, and closing right after a frame ended, so the next has just begun.
 #[test]
 fn closing_does_not_wait_for_a_renderer() {
-    let g = mr_testing::graph("reference");
+    let g = mr_testing::structure("reference");
     let e = g.edges.iter().find(|e| e.fuse.is_none() && Timing::of(e) == Timing::InFrame).unwrap();
     let (a, b) = (&e.from, &e.to);
     let mut h = Hand::new("reference", &format!("add-gate {a} {b}\ngate-knob {a} {b} 0 latency 1000"));

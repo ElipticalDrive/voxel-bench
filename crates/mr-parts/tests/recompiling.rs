@@ -7,7 +7,7 @@ use mr_testing::{recorded, sorted_words, unopened};
 use mr_core::compile::said;
 
 use mr_core::{
-    Builds, Component, DynNode, FnDecl, Graph, KnobDecl, Knobs,
+    Builds, Component, DynNode, FnDecl, BuiltStructure, KnobDecl, Knobs,
     Library,
     Options, Port, Program,
 };
@@ -96,7 +96,7 @@ enum How {
     Gpu,
 }
 
-fn graph(precision: u32, how: How) -> Graph {
+fn structure(precision: u32, how: How) -> BuiltStructure {
     built(|s| {
         let gpu = (how == How::Gpu).then(|| s.unit(&["gpu"]));
         let view = s.input("Vec<Sight<0>>").named("view").field("precision", f64::from(precision));
@@ -113,7 +113,7 @@ fn graph(precision: u32, how: How) -> Graph {
 }
 
 /// `g` compiled and its sources built; `None` where a device does not open here.
-fn compiled(g: &Graph, builds: Builds) -> Option<(Program, String)> {
+fn compiled(g: &BuiltStructure, builds: Builds) -> Option<(Program, String)> {
     let sources = recorded::Sources::default();
     let p = mr_testing::made(g, &library(&sources), Options { builds, ..Options::default() })?;
     Some((p, std::mem::take(&mut *sources.lock().unwrap()).join("\n")))
@@ -132,7 +132,7 @@ fn a_node_asking_a_recompiling_knob_is_built_differently_at_two_values() {
     for how in [How::CpuApart, How::CpuFused, How::Gpu] {
         let builds = if how == How::CpuApart { Builds::Background } else { Builds::Wait };
         for precision in [8, 12] {
-            let Some((mut p, sources)) = compiled(&graph(precision, how), builds) else {
+            let Some((mut p, sources)) = compiled(&structure(precision, how), builds) else {
                 eprintln!("{how:?}: no device, skipped");
                 continue;
             };
@@ -153,7 +153,7 @@ fn a_node_asking_a_recompiling_knob_is_built_differently_at_two_values() {
 /// it reaches without asking; at its own value nothing is stale.
 #[test]
 fn a_change_of_the_knob_leaves_stale_only_the_nodes_asking_it() {
-    let Some((p, _)) = compiled(&graph(8, How::CpuApart), Builds::Background) else { return };
+    let Some((p, _)) = compiled(&structure(8, How::CpuApart), Builds::Background) else { return };
     assert_eq!(p.incomplete("precision", 12.0), ["a"]);
     assert!(p.incomplete("precision", 8.0).is_empty());
     assert!(p.incomplete("headroom", 3.0).is_empty(), "nothing asked the headroom");

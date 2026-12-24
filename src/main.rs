@@ -6,7 +6,7 @@ mod window;
 use std::{fs, path::Path, process::ExitCode, time::Instant};
 
 use mr_core::{
-    Cache, EdgeHow, Graph, Isolated, KEPT_LIMIT, Library, Options, Program, Unmade, Worker, compile::Output, kept_limit,
+    Cache, EdgeHow, BuiltStructure, Isolated, KEPT_LIMIT, Library, Options, Program, Unmade, Worker, compile::Output, kept_limit,
     remove_kept,
     structure::Settings, worker,
 };
@@ -222,7 +222,7 @@ fn usage() -> String {
 }
 
 /// A renderer of the graph named `name`, isolated by a worker process: this program run again
-/// as `worker GRAPH` with the same options and knobs, whose crash of any kind (an abort or a
+/// as `worker RENDERER` with the same options and knobs, whose crash of any kind (an abort or a
 /// segfault too) leaves this one running. Restarted, it compiles the same graph. A name that is
 /// no renderer's is that renderer's failure, like any other.
 fn isolated(name: &str) -> Result<Box<dyn Isolated>, String> {
@@ -317,7 +317,7 @@ fn knobs() -> Result<Vec<(String, String, String)>, String> {
 /// The outputs' connections given (`OUTPUT=SINK`), the settings of the component of a node of
 /// one of the renderers `paths` (`NODE=COMPONENT`) left out.
 fn connections(paths: &[String]) -> Result<Vec<(String, Sink)>, String> {
-    let nodes: Vec<String> = paths.iter().filter_map(|p| graph(p).ok()).flat_map(|g| g.nodes).map(|n| n.id).collect();
+    let nodes: Vec<String> = paths.iter().filter_map(|p| structure(p).ok()).flat_map(|g| g.nodes).map(|n| n.id).collect();
     let node = |a: &String| a.split_once('=').is_some_and(|(n, _)| nodes.iter().any(|m| m == n));
     sink::connections(&std::env::args().skip(1).filter(|a| !node(a)).collect::<Vec<_>>())
 }
@@ -359,33 +359,33 @@ fn shipped(name: &str) -> Result<mr_parts::Written, String> {
 }
 
 /// The graph of the shipped renderer named `name`, given the settings given.
-fn graph(name: &str) -> Result<Graph, String> {
-    shipped(name)?.graph_with(&settings()?)
+fn structure(name: &str) -> Result<BuiltStructure, String> {
+    shipped(name)?.built_with(&settings()?)
 }
 
 /// The graph of the renderer named `name` compiled with the options and knobs given, with the
 /// library its program assembles (the components it defines added, as its host compiles it).
-fn compile(name: &str) -> Result<(Graph, Program), Unmade> {
+fn compile(name: &str) -> Result<(BuiltStructure, Program), Unmade> {
     compile_timed(name, options()?.time_functions)
 }
 
 /// [`compile`], with each function and part of a frame timed when `timed`; `name` may be
 /// `NAME SETTING...`, its settings after those given.
-fn compile_timed(name: &str, timed: bool) -> Result<(Graph, Program), Unmade> {
+fn compile_timed(name: &str, timed: bool) -> Result<(BuiltStructure, Program), Unmade> {
     let mut words = name.split_whitespace();
     let mut given = settings()?;
     let at = words.next().unwrap_or_default();
     given.0.extend(Settings::parse(words)?.0);
     let made = shipped(at)?.assembled_with(&given)?;
-    let program = compile_in(name, &made.graph, &made.library, timed)?;
-    Ok((made.graph, program))
+    let program = compile_in(name, &made.structure, &made.library, timed)?;
+    Ok((made.structure, program))
 }
 
-/// `graph`, named `path`, compiled with `library`, each function and part of a frame timed when
+/// `structure`, named `path`, compiled with `library`, each function and part of a frame timed when
 /// `timed`.
-fn compile_in(path: &str, graph: &Graph, library: &Library, timed: bool) -> Result<Program, Unmade> {
+fn compile_in(path: &str, structure: &BuiltStructure, library: &Library, timed: bool) -> Result<Program, Unmade> {
     let program = Program::compile_with(
-        graph,
+        structure,
         library,
         Options { time_functions: timed, ..options()? },
     )
@@ -442,10 +442,10 @@ fn how(h: &EdgeHow) -> String {
 /// The inputs of the graph named `path` given the frame's size `size` (none when `None`): each of
 /// a type an edge type gives as a width and height.
 fn sized(path: &str, size: Option<[u32; 2]>) -> Vec<mr_core::InputValue> {
-    let (Some([w, h]), Ok(graph)) = (size, graph(path)) else {
+    let (Some([w, h]), Ok(structure)) = (size, structure(path)) else {
         return vec![];
     };
-    mr_parts::sized(&graph, [w, h]).unwrap_or_default()
+    mr_parts::sized(&structure, [w, h]).unwrap_or_default()
 }
 
 /// Compiles the graph named `path`, gives its size inputs `size`, and feeds its world inputs.
@@ -480,7 +480,7 @@ fn builds(program: &Program, lead: &str) {
 }
 
 /// The graphs leading `args` (every argument before the first `WxH`) and the arguments after.
-fn graphs(args: &[String]) -> (&[String], &[String]) {
+fn renderers(args: &[String]) -> (&[String], &[String]) {
     let n = args
         .iter()
         .position(|a| matches!(size(Some(a)), Ok(Some(_))))
@@ -749,7 +749,7 @@ fn run(args: &[String]) -> Result<(), String> {
         Some("builds") if args.len() == 2 && args[1] == "clear" => kept_builds(true)?,
         Some("builds") if args.len() > 2 && args[1] == "clear" => remove_builds(&args[2..])?,
         Some("run") if args.len() >= 2 => {
-            let (paths, rest) = graphs(&args[1..]);
+            let (paths, rest) = renderers(&args[1..]);
             let s = size(rest.first())?;
             let out = Path::new(rest.get(1).map_or("runs", String::as_str));
             let given = connections(paths)?;
@@ -780,8 +780,8 @@ fn run(args: &[String]) -> Result<(), String> {
             for p in paths {
                 let mut inputs = sized(p, s);
                 // One that is none: its renderer fails for the same reason.
-                if let Ok(graph) = graph(p) {
-                    inputs.extend(feeder(&mr_parts::inputs_of(&graph))?.values());
+                if let Ok(structure) = structure(p) {
+                    inputs.extend(feeder(&mr_parts::inputs_of(&structure))?.values());
                 }
                 asked.push(inputs);
             }
@@ -796,9 +796,9 @@ fn run(args: &[String]) -> Result<(), String> {
                         let dir = if one { out.to_path_buf() } else { out.join(stem) };
                         let shown = deliver(&dir, &outputs, !one)?;
                         if !shown.is_empty() {
-                            let graph = graph(path)?;
-                            let fed = feeder(&mr_parts::inputs_of(&graph))?;
-                            windowed.push(((graph, r, fed), shown));
+                            let structure = structure(path)?;
+                            let fed = feeder(&mr_parts::inputs_of(&structure))?;
+                            windowed.push(((structure, r, fed), shown));
                         }
                     }
                     Err(f) => {
@@ -821,9 +821,9 @@ fn run(args: &[String]) -> Result<(), String> {
         // or a graph handed with it (as the editor changed it), compiled with the library that
         // program assembles and the options given.
         Some("worker") if args.len() <= 2 && worker::asked_to_serve() => {
-            let given = |name: &str, graph: &Graph| -> Result<Program, Unmade> {
+            let given = |name: &str, structure: &BuiltStructure| -> Result<Program, Unmade> {
                 let made = shipped(name)?.assembled().map_err(|e| format!("{name}: {e}"))?;
-                Ok(Program::compile_with(graph, &made.library, options()?)?)
+                Ok(Program::compile_with(structure, &made.library, options()?)?)
             };
             worker::serve_given(|name| compile(name).map(|(_, program)| program), given)?;
         }
@@ -845,13 +845,13 @@ fn run(args: &[String]) -> Result<(), String> {
             }
         }
         Some("show") if args.len() >= 2 => {
-            let (graph, mut program) = compile(&args[1]).map_err(|u| u.text)?;
+            let (structure, mut program) = compile(&args[1]).map_err(|u| u.text)?;
             print!("{}", shipped(&args[1])?.rewritten()?);
             println!();
             // Each edge with what is made from it (one left out: nothing).
             let library = shipped(&args[1])?.assembled()?.library;
-            let (_, kept) = mr_core::meta::taken(&graph, &library);
-            for (at, edge) in graph.edges.iter().enumerate() {
+            let (_, kept) = mr_core::meta::taken(&structure, &library);
+            for (at, edge) in structure.edges.iter().enumerate() {
                 let noted = program.edge_shown(at).map(|e| {
                     let mut said = how(&e.how);
                     if e.replaces {
@@ -910,12 +910,12 @@ fn run(args: &[String]) -> Result<(), String> {
             builds(&program, "// ");
         }
         Some("fly") if args.len() >= 2 => {
-            let (paths, rest) = graphs(&args[1..]);
+            let (paths, rest) = renderers(&args[1..]);
             let mut flown = vec![];
             for path in paths {
-                let graph = graph(path)?;
-                let fed = feeder(&mr_parts::inputs_of(&graph))?;
-                flown.push((graph, isolated(path)?, fed));
+                let structure = structure(path)?;
+                let fed = feeder(&mr_parts::inputs_of(&structure))?;
+                flown.push((structure, isolated(path)?, fed));
             }
             eprintln!("{}", window::KEYS);
             window::fly(flown, size(rest.first())?, rest.get(1).map(String::as_str), None)?;
@@ -959,7 +959,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 options.extend(Options::KNOBS.iter().filter(|d| d.says[0].is_empty()).map(said).filter(|w| !w.is_empty()));
                 let measured = paced::Measured {
                     path: &args[1],
-                    graph: &graph(&args[1])?,
+                    structure: &structure(&args[1])?,
                     knobs: std::env::args().skip(1).filter(|a| a.contains('=') && !a.starts_with("--")).collect(),
                     size: size(args.get(2))?,
                     devices: program.device_names(),

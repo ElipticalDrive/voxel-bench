@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 
 use mr_core::of_system::OF_SYSTEM;
-use mr_core::{Graph, InputValue, Library, Mode, Options, Status, features::Supported, graph::InputSpec};
+use mr_core::{BuiltStructure, InputValue, Library, Mode, Options, Status, features::Supported, structure::InputSpec};
 use mr_parts::{
     Dimensions, Feeder, Viewpoint,
     flown::{self, Given, Pose},
@@ -157,7 +157,7 @@ impl Change {
 
     /// Why it cannot be made on `graph`, if it cannot; `observed`: what its program says it
     /// observes ([`Status::observed`]).
-    pub fn refused(&self, graph: &Graph, library: &Described, observed: &[(String, String)]) -> Result<(), String> {
+    pub fn refused(&self, graph: &BuiltStructure, library: &Described, observed: &[(String, String)]) -> Result<(), String> {
         let input = |name: &str| graph.inputs.iter().find(|i| i.name == name).ok_or(format!("no input node `{name}`"));
         let output = |name: &str| graph.outputs.iter().find(|o| o.0 == name).ok_or(format!("no output node `{name}`"));
         let value = |name: &str| {
@@ -329,7 +329,7 @@ impl Around {
 
     /// `graph` with the values and observing said here over what its program says: the graph
     /// shown and run.
-    pub fn over(&self, graph: &mut Graph) {
+    pub fn over(&self, graph: &mut BuiltStructure) {
         for (input, field, value) in &self.fields {
             if let Some(i) = graph.inputs.iter_mut().find(|i| i.name == *input) {
                 i.fields.retain(|f| f.0 != *field);
@@ -503,13 +503,13 @@ impl Row {
 }
 
 /// Whether `graph` reads its input `name`: its program has no other.
-pub(crate) fn is_read(graph: &Graph, name: &str) -> bool {
+pub(crate) fn is_read(graph: &BuiltStructure, name: &str) -> bool {
     let ends = graph.edges.iter().map(|e| &e.from).chain(graph.outputs.iter().map(|o| &o.1));
     ends.flat_map(|e| graph.sources(e)).any(|e| e.node == name)
 }
 
 /// The lines of input node `i`.
-pub fn input(graph: &Graph, library: &Described, o: &Outside, i: &InputSpec) -> Vec<Line> {
+pub fn input(graph: &BuiltStructure, library: &Described, o: &Outside, i: &InputSpec) -> Vec<Line> {
     let mut out = vec![];
     if !is_read(graph, &i.name) {
         out.push(Line::Said("not read: dropped when compiled".into()));
@@ -564,7 +564,7 @@ pub fn input(graph: &Graph, library: &Described, o: &Outside, i: &InputSpec) -> 
 }
 
 /// The lines of output node `name`.
-pub fn output(graph: &Graph, library: &Described, o: &Outside, name: &str) -> Vec<Line> {
+pub fn output(graph: &BuiltStructure, library: &Described, o: &Outside, name: &str) -> Vec<Line> {
     if !graph.outputs.iter().any(|g| g.0 == name) {
         return vec![];
     }
@@ -676,13 +676,13 @@ pub fn place(lines: &mut [Line], reasons: Vec<String>) -> Vec<String> {
 
 /// The worlds that feed an input of `graph`, in the library's order, each with the inputs of
 /// `graph` it feeds.
-pub fn feeders<'a>(graph: &Graph, library: &'a Described) -> Vec<(&'a WorldAbout, Vec<String>)> {
+pub fn feeders<'a>(graph: &BuiltStructure, library: &'a Described) -> Vec<(&'a WorldAbout, Vec<String>)> {
     let fed = |w: &WorldAbout| graph.inputs.iter().filter(|i| library.feeding(&i.ty).iter().any(|f| f.name == w.name)).map(|i| i.name.clone()).collect::<Vec<_>>();
     library.worlds.iter().map(|w| (w, fed(w))).filter(|(_, inputs)| !inputs.is_empty()).collect()
 }
 
 /// The feeder of the worlds `around` says for the inputs `graph` reads.
-fn feeder(graph: &Graph, around: &Around) -> Result<Feeder, String> {
+fn feeder(graph: &BuiltStructure, around: &Around) -> Result<Feeder, String> {
     let inputs: Vec<_> = mr_parts::inputs_of(graph).into_iter().filter(|i| graph.inputs.iter().any(|g| mr_parts::feed::is(&i.0, &g.name) && is_read(graph, &g.name))).collect();
     // The world chosen is named for every input: where it feeds none, the input's own is taken.
     let chosen: Vec<_> = around.world.iter().flat_map(|w| graph.inputs.iter().map(|i| (i.name.clone(), w.clone()))).collect();
@@ -728,11 +728,11 @@ pub(crate) struct Values {
 impl Boundary {
     /// Of the input nodes of `graph`; why its inputs cannot be given values, if they cannot
     /// (its compilation then gives the reasons too).
-    pub fn of(graph: &Graph, lib: &Library, around: &Around) -> Result<Boundary, String> {
+    pub fn of(graph: &BuiltStructure, lib: &Library, around: &Around) -> Result<Boundary, String> {
         let feeder = feeder(graph, around)?;
         // What each value holds is traced from its readers: the graph's edges kept.
-        let read = Graph { inputs: graph.inputs.iter().filter(|i| is_read(graph, &i.name)).cloned().collect(), ..graph.clone() };
-        let graph = Graph { inputs: read.inputs.clone(), ..Graph::default() };
+        let read = BuiltStructure { inputs: graph.inputs.iter().filter(|i| is_read(graph, &i.name)).cloned().collect(), ..graph.clone() };
+        let graph = BuiltStructure { inputs: read.inputs.clone(), ..BuiltStructure::default() };
         Ok(Boundary {
             given: Given::of(&read, lib)?,
             whole: Given::whole(&read, lib)?,
@@ -793,7 +793,7 @@ impl Boundary {
 }
 
 /// The pose `graph` states: of its first input node a viewpoint steers.
-pub fn pose(graph: &Graph, lib: &Library) -> Option<Pose> {
+pub fn pose(graph: &BuiltStructure, lib: &Library) -> Option<Pose> {
     let (name, steer) = flown::steered(graph, lib).into_iter().next()?;
     Pose::of(graph, lib, &name, &steer).ok()
 }

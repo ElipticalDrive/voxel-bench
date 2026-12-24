@@ -14,7 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use mr_core::{Graph, structure::Build};
+use mr_core::{BuiltStructure, structure::Build};
 use mr_editor::{
     App,
     boundary::Around,
@@ -63,7 +63,7 @@ fn edit(file: &Path, from: &str, to: &str) {
 }
 
 /// The node knob `knob` of node `node` of `g`.
-fn knob(g: &Graph, node: &str, knob: &str) -> Option<f64> {
+fn knob(g: &BuiltStructure, node: &str, knob: &str) -> Option<f64> {
     g.nodes.iter().find(|n| n.id == node)?.knobs.iter().find(|k| k.0 == knob).map(|k| k.1)
 }
 
@@ -73,8 +73,8 @@ fn a_source_runs_in_its_host_and_is_swapped_anew_when_edited() {
     let mut doc = Document::open(&file).unwrap();
     assert_eq!(doc.hosted(), Some(file.canonicalize().unwrap().as_path()));
     let here = mr_parts::assembled(|s| own::Renderer.build(s)).unwrap();
-    assert_eq!(*doc.graph(), here.graph);
-    let around = Around { world: mr_testing::worlds_chosen(&here.graph).first().map(|c| c.1.clone()), ..Around::default() };
+    assert_eq!(*doc.graph(), here.structure);
+    let around = Around { world: mr_testing::worlds_chosen(&here.structure).first().map(|c| c.1.clone()), ..Around::default() };
 
     // A structural edit the source cannot take plainly is refused at its line; a knob is taken.
     let text = fs::read_to_string(&file).unwrap();
@@ -95,7 +95,7 @@ fn a_source_runs_in_its_host_and_is_swapped_anew_when_edited() {
     let leaving = Leaving::default();
     let source = doc.take_source().expect("run by its host");
     let mut s = Session::hosted("posterized", source, &around, &paused, leaving.clone());
-    let mut direct = Session::with_library("here", &here.graph, here.library.clone(), &around, &paused, leaving.clone());
+    let mut direct = Session::with_library("here", &here.structure, here.library.clone(), &around, &paused, leaving.clone());
     for s in [&mut s, &mut direct] {
         s.shown_at(SIZE);
         until(s, &paused, "a frame", |s| s.counts().1 == 1);
@@ -161,7 +161,7 @@ fn a_source_opened_with_settings_keeps_them_in_every_worker_started_for_it() {
     let mut doc = Document::open_with(&path, &settings).unwrap();
     assert_eq!(knob(doc.graph(), "levels", "levels"), Some(6.0));
     let here = mr_parts::assembled(|s| own::Renderer.build(s)).unwrap();
-    let around = Around { world: mr_testing::worlds_chosen(&here.graph).first().map(|c| c.1.clone()), ..Around::default() };
+    let around = Around { world: mr_testing::worlds_chosen(&here.structure).first().map(|c| c.1.clone()), ..Around::default() };
     let drive = Drive { launch: Launch::TestThread, held: true, ..Drive::default() };
     let leaving = Leaving::default();
     let mut s = Session::hosted("settled", doc.take_source().expect("run by its host"), &around, &drive, leaving.clone());
@@ -251,7 +251,7 @@ fn killed(app: App, dir: &Path) {
 }
 
 /// The lighting of input `view` of `g`.
-fn lighting(g: &Graph) -> f64 {
+fn lighting(g: &BuiltStructure) -> f64 {
     g.inputs.iter().find(|i| i.name == "view").unwrap().fields.iter().find(|f| f.0 == "lighting").unwrap().1
 }
 
@@ -382,7 +382,7 @@ fn a_source_is_the_document_typed_saved_drafted_and_its_lines_are_its_nodes() {
     assert_eq!(fs::read_to_string(&copy).unwrap(), shipped.text);
     let own = of(&app, &copy);
     assert_eq!((own.doc.code().map(|c| c.shipped), own.doc.hosted().is_some()), (Some(false), true));
-    assert_eq!(own.doc.graph().nodes.len(), mr_testing::graph("spine").nodes.len());
+    assert_eq!(own.doc.graph().nodes.len(), mr_testing::structure("spine").nodes.len());
 }
 
 #[test]
@@ -401,7 +401,7 @@ fn a_source_that_does_not_build_opens_all_the_same() {
     // Its text, its reasons at their lines and in the log; the canvas empty, nothing runs.
     let open = of(&app, &file);
     assert_eq!((open.doc.code().unwrap().text.as_str(), open.doc.dirty()), (broken.as_str(), false));
-    assert_eq!(open.doc.graph(), &Graph::default());
+    assert_eq!(open.doc.graph(), &BuiltStructure::default());
     assert!(matches!(open.running(), Some(Running::Unbuilt(_))), "{:?}", open.running());
     assert!(matches!(open.session.state(), State::NothingRuns(n) if n > 0), "{}", open.session.state());
     let said = open.doc.diagnosed(open.session.reasons());
@@ -517,8 +517,8 @@ fn a_canvas_edit_is_an_edit_of_the_source() {
     assert_eq!(text(&app), added, "{:?}", app.editor.refused);
     assert!(of(&app, &file).doc.graph().nodes.iter().any(|n| n.id == "more"), "shown at once");
     assert_eq!(of(&app, &file).running(), Some(Running::Unsaved));
-    let end = |node: &str, port: &str| mr_core::graph::End { node: node.into(), port: port.into() };
-    let input = |name: &str| end(name, mr_core::graph::INPUT_PORT);
+    let end = |node: &str, port: &str| mr_core::structure::End { node: node.into(), port: port.into() };
+    let input = |name: &str| end(name, mr_core::structure::INPUT_PORT);
     let into = [(end("raster", "hits"), "hits"), (input("world"), "materials"), (input("world"), "sky"), (input("view"), "view")];
     for (from, port) in &into {
         edit(&mut app, Edit::Bind(EdgeId { from: from.clone(), to: end("more", port) }));

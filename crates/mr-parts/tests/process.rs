@@ -9,7 +9,7 @@
 //! (`CHILD` says what to serve). Names no component: a crash is injected by wrapping a node's
 //! component found from the graph.
 use mr_parts::planted::Through;
-use mr_testing::{compiled, graph, outputs_at, sized};
+use mr_testing::{compiled, structure, outputs_at, sized};
 use std::{
     env, fs,
     path::PathBuf,
@@ -25,7 +25,7 @@ const SCREEN: [u32; 2] = [64, 48];
 /// The spine shaded through a medium: primary rays (`prim`) and shading, two nodes with knobs.
 const MEDIUM: &str = "spine-sunlit-medium";
 const FRAMES: usize = 3;
-/// What a worker started by this test serves: `GRAPH` or `GRAPH CRASH`.
+/// What a worker started by this test serves: `RENDERER` or `RENDERER CRASH`.
 const CHILD: &str = "MR_PROCESS_CHILD";
 
 /// A node crashing (as its crash says: `abort`, `segfault`, `exit`, `killed`, else a panic)
@@ -79,7 +79,7 @@ fn crashing(make: MakeComponent, crash: String) -> MakeComponent {
 
 /// The program a worker serves: graph `name`, its first node crashing as `crash` says if given.
 fn make(name: &str, crash: Option<&str>) -> Result<Program, Vec<Invalid>> {
-    let (mut g, mut lib) = (graph(name), mr_parts::library());
+    let (mut g, mut lib) = (structure(name), mr_parts::library());
     let Some(crash) = crash else {
         return compiled(&g, &lib, Options::default()).unwrap();
     };
@@ -141,10 +141,10 @@ fn knobs() -> Vec<(String, String, f64)> {
 fn on_threads(names: &[&'static str]) -> Vec<(&'static str, Vec<Shot>)> {
     names
         .iter()
-        .filter(|name| compiled(&graph(name), &mr_parts::library(), Options::default()).is_some())
+        .filter(|name| compiled(&structure(name), &mr_parts::library(), Options::default()).is_some())
         .map(|&name| {
             let r = Renderer::start(name, move || make(name, None));
-            let shots = (0..FRAMES).map(|_| r.shoot_with(knobs(), sized(&graph("spine"), SCREEN), true).wait().unwrap()).collect();
+            let shots = (0..FRAMES).map(|_| r.shoot_with(knobs(), sized(&structure("spine"), SCREEN), true).wait().unwrap()).collect();
             (name, shots)
         })
         .collect()
@@ -157,7 +157,7 @@ fn a_worker_gives_what_a_thread_gives() {
     // Every shot asked before any is waited for: the workers run side by side.
     let asked: Vec<Vec<_>> = workers
         .iter()
-        .map(|w| (0..FRAMES).map(|_| w.shoot_with(knobs(), sized(&graph("spine"), SCREEN), true)).collect())
+        .map(|w| (0..FRAMES).map(|_| w.shoot_with(knobs(), sized(&structure("spine"), SCREEN), true)).collect())
         .collect();
     for ((name, expected), asked) in expected.iter().zip(asked) {
         for (i, (reply, expected)) in asked.into_iter().zip(expected).enumerate() {
@@ -189,17 +189,17 @@ fn a_dying_worker_leaves_the_rest_going_on() {
     missing.stdout(Stdio::null());
     let missing = Worker::start("missing", missing, "");
 
-    let node = graph(healthy_name).nodes[0].id.clone();
+    let node = structure(healthy_name).nodes[0].id.clone();
     let mut failures = vec![];
     for (kind, w) in &dying {
-        let f = w.shoot_with(vec![], sized(&graph("spine"), SCREEN), true).wait().expect_err("a dead worker gave a shot");
+        let f = w.shoot_with(vec![], sized(&structure("spine"), SCREEN), true).wait().expect_err("a dead worker gave a shot");
         println!("{kind}: {f}");
         assert_eq!(f.at, "the worker process", "{kind}");
         assert!(f.reason.starts_with("ended ("), "{kind}: {f}");
         failures.push(f);
     }
     // A crash the worker contains is its program's failure, naming the node; the worker lives.
-    let shot = contained.shoot_with(vec![], sized(&graph("spine"), SCREEN), true).wait().unwrap();
+    let shot = contained.shoot_with(vec![], sized(&structure("spine"), SCREEN), true).wait().unwrap();
     let in_node = shot.outputs.expect_err("a crash gave a frame");
     println!("contained: {in_node}");
     assert!(in_node.at.starts_with(&node) && in_node.reason.contains("injected crash"));
@@ -215,11 +215,11 @@ fn a_dying_worker_leaves_the_rest_going_on() {
 
     // Each stays failed with the same failure; the healthy one gives every frame as on a thread.
     for expected in expected {
-        let shot = healthy.shoot_with(knobs(), sized(&graph("spine"), SCREEN), true);
+        let shot = healthy.shoot_with(knobs(), sized(&structure("spine"), SCREEN), true);
         for ((_, w), f) in dying.iter().zip(&failures) {
-            assert_eq!(w.shoot_with(vec![], sized(&graph("spine"), SCREEN), true).wait(), Err(f.clone()));
+            assert_eq!(w.shoot_with(vec![], sized(&structure("spine"), SCREEN), true).wait(), Err(f.clone()));
         }
-        let again = contained.shoot_with(vec![], sized(&graph("spine"), SCREEN), true).wait().unwrap().outputs;
+        let again = contained.shoot_with(vec![], sized(&structure("spine"), SCREEN), true).wait().unwrap().outputs;
         assert_eq!(again, Err(in_node.clone()));
         assert_eq!(invalid.shoot(vec![], false).wait(), Err(not_made.clone()));
         assert_eq!(leaving.shoot(vec![], false).wait(), Err(left.clone()));
@@ -228,7 +228,7 @@ fn a_dying_worker_leaves_the_rest_going_on() {
     }
     // Started anew, the graph runs.
     let anew = start(healthy_name);
-    assert_eq!(anew.shoot_with(knobs(), sized(&graph("spine"), SCREEN), true).wait().unwrap().outputs, expected[0].outputs);
+    assert_eq!(anew.shoot_with(knobs(), sized(&structure("spine"), SCREEN), true).wait().unwrap().outputs, expected[0].outputs);
 }
 
 /// The directory whose files make a `triggered` worker fail: `panic` and `kill` (its node
@@ -262,7 +262,7 @@ fn triggered_component(make: MakeComponent) -> MakeComponent {
 
 /// The graph of the renderer named `name`, its node `prim` triggered, compiled unfused.
 fn triggered(name: &str) -> Result<Program, Unmade> {
-    let (mut g, mut lib) = (graph(name), mr_parts::library());
+    let (mut g, mut lib) = (structure(name), mr_parts::library());
     let rays = mr_testing::rays(&g).id.clone();
     let at = g.nodes.iter().position(|n| n.id == rays).unwrap();
     let make = lib.listed(&g.nodes[at].component).unwrap().1.clone();
@@ -281,7 +281,7 @@ type Frames = Vec<Vec<mr_core::compile::Output>>;
 fn frames(r: &dyn Isolated) -> Frames {
     (0..FRAMES)
         .map(|i| {
-            let shot = r.shoot_with(vec![], sized(&graph(MEDIUM), SCREEN), true).wait().unwrap_or_else(|f| panic!("frame {i}: {f}"));
+            let shot = r.shoot_with(vec![], sized(&structure(MEDIUM), SCREEN), true).wait().unwrap_or_else(|f| panic!("frame {i}: {f}"));
             shot.outputs.unwrap_or_else(|f| panic!("frame {i}: {f}"))
         })
         .collect()
@@ -291,7 +291,7 @@ fn frames(r: &dyn Isolated) -> Frames {
 fn a_restarted_worker_starts_over_with_its_knobs() {
     // The spine shaded through a medium: primary rays and shading, two nodes with knobs.
     let name = MEDIUM;
-    if compiled(&graph(name), &mr_parts::library(), Options::default()).is_none() {
+    if compiled(&structure(name), &mr_parts::library(), Options::default()).is_none() {
         return;
     }
     let dir = env::temp_dir().join(format!("mr-restart-{}", std::process::id()));
@@ -311,7 +311,7 @@ fn a_restarted_worker_starts_over_with_its_knobs() {
         }
         (0..FRAMES).map(|_| outputs_at(&mut p, SCREEN).unwrap()).collect()
     };
-    let medium = graph(name);
+    let medium = structure(name);
     let first: Knob = ("prim".into(), "tmax".into(), 35.0);
     let second: Knob = (mr_testing::shown(&medium).id.clone(), "steps".into(), 2.0);
     let one = fresh(std::slice::from_ref(&first));
@@ -332,19 +332,19 @@ fn a_restarted_worker_starts_over_with_its_knobs() {
 
     // A crash the worker contains.
     set("panic", true);
-    let failure = w.shoot_with(vec![], sized(&graph(MEDIUM), SCREEN), true).wait().unwrap().outputs.expect_err("a crash gave a frame");
+    let failure = w.shoot_with(vec![], sized(&structure(MEDIUM), SCREEN), true).wait().unwrap().outputs.expect_err("a crash gave a frame");
     set("panic", false);
-    assert_eq!(w.shoot_with(vec![], sized(&graph(MEDIUM), SCREEN), true).wait().unwrap().outputs, Err(failure));
+    assert_eq!(w.shoot_with(vec![], sized(&structure(MEDIUM), SCREEN), true).wait().unwrap().outputs, Err(failure));
     assert_eq!(w.restart().wait().map(|r| r.refused), Ok(vec![]));
     assert_eq!(frames(&w), one, "after a contained crash");
 
     // The process killed in the frame of a shot setting a knob.
     set("kill", true);
-    let failure = w.shoot_with(vec![second.clone()], sized(&graph(MEDIUM), SCREEN), true).wait().expect_err("a killed worker answered");
+    let failure = w.shoot_with(vec![second.clone()], sized(&structure(MEDIUM), SCREEN), true).wait().expect_err("a killed worker answered");
     set("kill", false);
     println!("killed: {failure}");
     assert_eq!(failure.at, "the worker process");
-    assert_eq!(w.shoot_with(vec![], sized(&graph(MEDIUM), SCREEN), true).wait(), Err(failure));
+    assert_eq!(w.shoot_with(vec![], sized(&structure(MEDIUM), SCREEN), true).wait(), Err(failure));
     assert_eq!(frames(&beside), alone_next(name, 1));
     assert_eq!(w.restart().wait().map(|r| r.refused), Ok(vec![]));
     assert_eq!(frames(&w), both, "after the process was killed");
@@ -363,7 +363,7 @@ fn a_restarted_worker_starts_over_with_its_knobs() {
         let failure = w.restart().wait().expect_err("restarted what cannot be compiled");
         println!("restart: {failure}");
         assert!(failure.reason.contains("no_such_component"), "{failure}");
-        assert_eq!(w.shoot_with(vec![], sized(&graph(MEDIUM), SCREEN), true).wait(), Err(failure));
+        assert_eq!(w.shoot_with(vec![], sized(&structure(MEDIUM), SCREEN), true).wait(), Err(failure));
     }
     set("invalid", false);
     assert_eq!(w.restart().wait().map(|r| r.refused), Ok(vec![]));
@@ -377,14 +377,14 @@ fn a_restarted_worker_starts_over_with_its_knobs() {
 #[test]
 fn a_restarted_worker_has_its_inputs() {
     let name = "spine";
-    if compiled(&graph(name), &mr_parts::library(), Options::default()).is_none() {
+    if compiled(&structure(name), &mr_parts::library(), Options::default()).is_none() {
         return;
     }
     let mut w = start(name);
     let outputs = |w: &Worker| w.shoot(vec![], true).wait().unwrap().outputs.unwrap();
     let plain = outputs(&w);
-    let mut asked = sized(&graph("spine"), SCREEN);
-    asked.push((mr_testing::input_of(&graph("spine"), "camera data").into(), InputElement::of("camera data", &[]), vec![1]));
+    let mut asked = sized(&structure("spine"), SCREEN);
+    asked.push((mr_testing::input_of(&structure("spine"), "camera data").into(), InputElement::of("camera data", &[]), vec![1]));
     assert_eq!(w.shoot_with(vec![], asked, false).wait().unwrap().refused.len(), 1);
     let set = outputs(&w);
     assert_ne!(set, plain, "the inputs do not show");
@@ -421,7 +421,7 @@ fn statuses(name: &'static str, what: &str, crash: Option<&'static str>) -> (Sta
     let thread = Renderer::start(name, move || make(name, crash));
     let worker = start(what);
     for _ in 0..FRAMES {
-        let (a, b) = (thread.shoot_with(vec![], sized(&graph("spine"), SCREEN), true), worker.shoot_with(vec![], sized(&graph("spine"), SCREEN), true));
+        let (a, b) = (thread.shoot_with(vec![], sized(&structure("spine"), SCREEN), true), worker.shoot_with(vec![], sized(&structure("spine"), SCREEN), true));
         assert_eq!(a.wait().map(|s| s.outputs.is_ok()), b.wait().map(|s| s.outputs.is_ok()), "{what}");
     }
     let (a, b) = (thread.status().wait().unwrap(), worker.status().wait().unwrap());
@@ -432,15 +432,15 @@ fn statuses(name: &'static str, what: &str, crash: Option<&'static str>) -> (Sta
 fn a_worker_reports_what_a_thread_reports() {
     let mut listed_builds = false;
     for name in ["spine", "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu", "faces raster.place=gpu shade.place=gpu"] {
-        if compiled(&graph(name), &mr_parts::library(), Options::default()).is_none() {
+        if compiled(&structure(name), &mr_parts::library(), Options::default()).is_none() {
             continue;
         }
         let (thread, worker) = statuses(name, &format!("{name} wait"), Some("wait"));
         assert_eq!(thread, worker, "{name}: the status of a worker is that of a thread");
-        let g = graph(name);
+        let g = structure(name);
         assert!(thread.made && thread.failure.is_none(), "{name}: {:?}", thread.failure);
         // An edge of a type of members is shown once per member held, named for it.
-        let shown = |e: &mr_core::graph::EdgeSpec| {
+        let shown = |e: &mr_core::structure::EdgeSpec| {
             thread.edges.iter().any(|s| s.edge.starts_with(&e.from.node) && s.edge.contains(&format!("-> {}", e.to)))
         };
         assert!(g.edges.iter().all(shown), "{name}: every edge of the graph, named and shown: {:?}", thread.edges);
@@ -453,7 +453,7 @@ fn a_worker_reports_what_a_thread_reports() {
 }
 
 #[test]
-fn a_worker_reports_why_a_graph_does_not_compile_as_a_thread_does() {
+fn a_worker_reports_why_a_structure_does_not_compile_as_a_thread_does() {
     let name = "spine";
     let (thread, worker) = statuses(name, &format!("{name} invalid"), Some("invalid"));
     assert_eq!(thread, worker);

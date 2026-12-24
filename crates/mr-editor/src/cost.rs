@@ -3,7 +3,7 @@
 //! driver, and what is left of the frame's time, unaccounted. What the Cost pane shows.
 use std::time::Duration;
 
-use mr_core::Graph;
+use mr_core::BuiltStructure;
 
 use crate::{
     doc::Item,
@@ -62,7 +62,7 @@ const BAR: usize = 20;
 
 /// The rows as cells under [`COLUMNS`]: a function names its node where `graph` has it (a click
 /// selects it), its share a bar.
-pub fn cells(cost: &Cost, graph: &Graph) -> Vec<Vec<Cell>> {
+pub fn cells(cost: &Cost, graph: &BuiltStructure) -> Vec<Vec<Cell>> {
     let rows = rows(cost);
     let whole = cost.whole.as_secs_f64().max(f64::MIN_POSITIVE);
     let node_sum = |node: &str| -> Duration {

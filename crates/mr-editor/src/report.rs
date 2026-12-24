@@ -2,7 +2,7 @@
 //! session knows, each name of a node or edge with the item it is.
 use std::time::Duration;
 
-use mr_core::{Asking, BuildWhen, Graph, Status, requested::Judgement};
+use mr_core::{Asking, BuildWhen, BuiltStructure, Status, requested::Judgement};
 
 use crate::{
     describe::{self, Described, Place},
@@ -46,7 +46,7 @@ impl Cell {
     }
 
     /// The place `at` of `graph`, as the compiler and a program write it.
-    pub fn at(graph: &Graph, at: &str) -> Cell {
+    pub fn at(graph: &BuiltStructure, at: &str) -> Cell {
         let item = describe::places(graph, at).into_iter().find_map(|p| match p {
             Place::Item(i, _) => Some(i),
             Place::Unit(_) => None,
@@ -149,7 +149,7 @@ pub fn groups(open: &Open, library: &Described, disk: Option<&Disk>) -> Vec<Grou
 }
 
 /// What the program tells.
-fn told(status: &Status, graph: &Graph, library: &Described, out: &mut Vec<Group>) {
+fn told(status: &Status, graph: &BuiltStructure, library: &Described, out: &mut Vec<Group>) {
     // Every field is named: one added is listed here or said not to be.
     let Status {
         made: _,

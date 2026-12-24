@@ -2,7 +2,7 @@
 //! and a sink of another type) and stand-in APIs: `native` on the host's device `host`, and
 //! `text` (holding words) on a device `dev`.
 use super::{nodes::check_declaration, *};
-use crate::{Io, Knobs, backend::{ApiFacts, Backend}, graph::{End, Graph}, model::{Read, Write}};
+use crate::{Io, Knobs, backend::{ApiFacts, Backend}, structure::{End, BuiltStructure}, model::{Read, Write}};
 use crate::structure::{Gate, Node, Structure};
 use crate::{ApiDecl, Cache, Component, FnDecl, Out, Port, Reach, model::Access};
 
@@ -289,13 +289,13 @@ fn viewed() -> Component {
 }
 
 /// The view `v`, read by nothing, requesting `value` of [`SKIP_UNCHANGED`].
-fn asking_view(value: f64) -> crate::graph::InputSpec {
-    crate::graph::InputSpec { name: "v".into(), ty: "Look".into(), fields: vec![(SKIP_UNCHANGED.name.into(), value)], knobs: vec![], places: Default::default() }
+fn asking_view(value: f64) -> crate::structure::InputSpec {
+    crate::structure::InputSpec { name: "v".into(), ty: "Look".into(), fields: vec![(SKIP_UNCHANGED.name.into(), value)], knobs: vec![], places: Default::default() }
 }
 
-/// `graph` not requesting that what did not change is skipped.
-fn running_all(graph: &Graph) -> Graph {
-    let mut g = graph.clone();
+/// `structure` not requesting that what did not change is skipped.
+fn running_all(structure: &BuiltStructure) -> BuiltStructure {
+    let mut g = structure.clone();
     g.inputs.push(asking_view(0.0));
     g
 }
@@ -379,10 +379,10 @@ impl DynNode for Held {
 }
 
 /// The graph `program` builds.
-fn built(program: impl FnOnce(&Structure)) -> Graph {
+fn built(program: impl FnOnce(&Structure)) -> BuiltStructure {
     let s = Structure::default();
     program(&s);
-    s.graph().unwrap_or_else(|e| panic!("{e}"))
+    s.built().unwrap_or_else(|e| panic!("{e}"))
 }
 
 fn compile(program: impl FnOnce(&Structure)) -> Result<Program, Vec<Invalid>> {
@@ -401,11 +401,11 @@ fn reasons(program: impl FnOnce(&Structure)) -> Vec<String> {
 /// The value of node `id`'s first output, shown, after one run (what nothing reads does not
 /// run).
 fn run(program: impl FnOnce(&Structure), id: &str) -> u32 {
-    let mut graph = built(program);
-    let node = graph.nodes.iter().find(|n| n.id == id).expect("the node");
+    let mut structure = built(program);
+    let node = structure.nodes.iter().find(|n| n.id == id).expect("the node");
     let first = lib().component(&node.component).expect("known").outputs[0].name;
-    graph.outputs.push(("shown".into(), End { node: id.into(), port: first.into() }));
-    let mut p = Program::compile(&graph, &lib()).unwrap_or_else(|e| panic!("{e:?}"));
+    structure.outputs.push(("shown".into(), End { node: id.into(), port: first.into() }));
+    let mut p = Program::compile(&structure, &lib()).unwrap_or_else(|e| panic!("{e:?}"));
     p.next_values().unwrap();
     let n = p.plan.nodes.iter().position(|n| n.id == id).unwrap();
     let slot = p.plan.nodes[n].slots[0];
@@ -592,7 +592,7 @@ fn a_feature_no_port_declares_is_refused_by_name() {
 }
 
 #[test]
-fn invalid_graphs_say_why_where() {
+fn invalid_structures_say_why_where() {
     let r = reasons(|s: &Structure| {
         let a = s.node("other").named("a");
         let b = s.node("double").named("b");
@@ -706,7 +706,7 @@ fn devices_apis_and_units_are_chosen_or_refused_generically() {
 
 #[test]
 fn the_time_of_each_function_is_measured_when_asked_and_only_then() {
-    let graph = built(|s| {
+    let structure = built(|s| {
         let x = s.node("source").named("x");
         let (h, l) = (s.node("slow").named("h"), s.node("double").named("l"));
         h.read("in", x.out("out"));
@@ -714,11 +714,11 @@ fn the_time_of_each_function_is_measured_when_asked_and_only_then() {
         s.output(h.out("out")).named("h");
         s.output(l.out("out")).named("l");
     });
-    let mut off = Program::compile(&graph, &lib()).unwrap();
+    let mut off = Program::compile(&structure, &lib()).unwrap();
     off.next_values().unwrap();
     assert!(off.times().is_empty() && crate::Status::of(&off).node_times().is_empty());
     let on = Options { time_functions: true, ..Options::default() };
-    let mut p = Program::compile_with(&graph, &lib(), on).unwrap();
+    let mut p = Program::compile_with(&structure, &lib(), on).unwrap();
     let start = std::time::Instant::now();
     p.next_values().unwrap();
     let whole = start.elapsed();
@@ -738,16 +738,16 @@ fn the_time_of_each_function_is_measured_when_asked_and_only_then() {
 /// timed, and they with the functions' times fit in the shot's own; off, none of them.
 #[test]
 fn the_parts_of_a_shot_are_measured_when_asked_and_only_then() {
-    let graph = built(|s| {
+    let structure = built(|s| {
         let x = s.node("source").named("x");
         let h = s.node("slow").named("h");
         h.read("in", x.out("out"));
     });
-    let mut off = Program::compile(&graph, &lib()).unwrap();
+    let mut off = Program::compile(&structure, &lib()).unwrap();
     crate::renderer::shoot(&mut off, vec![], vec![], true);
     assert!(off.parts().is_empty() && off.shot_time().is_none());
     let on = Options { time_functions: true, ..Options::default() };
-    let mut p = Program::compile_with(&graph, &lib(), on).unwrap();
+    let mut p = Program::compile_with(&structure, &lib(), on).unwrap();
     crate::renderer::shoot(&mut p, vec![], vec![], true);
     let parts = p.parts();
     let names: Vec<&str> = parts.iter().map(|t| t.0.as_str()).collect();
@@ -765,13 +765,13 @@ fn the_parts_of_a_shot_are_measured_when_asked_and_only_then() {
 #[test]
 fn a_value_given_is_let_go_before_its_writer_is_called_again() {
     for (reader, held) in [("reads_list", 0), ("keeps_list", 3)] {
-        let graph = built(|s| {
+        let structure = built(|s| {
             let list = s.node("grow").named("g");
             let read = s.node(reader).named("r");
             read.read("in", list.out("out"));
             s.output(read.out("out")).named("o");
         });
-        let mut p = Program::compile(&running_all(&graph), &lib()).unwrap();
+        let mut p = Program::compile(&running_all(&structure), &lib()).unwrap();
         let last = (0..4).map(|_| p.next_values().unwrap().remove(0).words).last();
         assert_eq!(last.unwrap()[..], [held], "{reader}");
     }
@@ -783,11 +783,11 @@ fn a_value_given_is_let_go_before_its_writer_is_called_again() {
 /// with the feature not requested every run does.
 #[test]
 fn an_output_nothing_wrote_since_it_was_read_is_not_read_again() {
-    let graph = built(|s| {
+    let structure = built(|s| {
         let s_2 = s.node("seeds").named("s");
         s.output(s_2.out("out")).named("o");
     });
-    let mut p = Program::compile(&graph, &lib()).unwrap();
+    let mut p = Program::compile(&structure, &lib()).unwrap();
     let first = p.next_values().unwrap();
     assert_eq!((p.ran().len(), p.outputs_read()), (1, 1));
     assert!(!first[0].words.is_empty());
@@ -803,7 +803,7 @@ fn an_output_nothing_wrote_since_it_was_read_is_not_read_again() {
         assert!(std::sync::Arc::ptr_eq(&stored[0].1, &first[0].words));
         assert_eq!((p.outputs_read(), p.words_copied()), (0, 0));
     }
-    let mut p = Program::compile(&running_all(&graph), &lib()).unwrap();
+    let mut p = Program::compile(&running_all(&structure), &lib()).unwrap();
     for _ in 0..3 {
         assert_eq!(p.next_values().unwrap(), first);
         assert_eq!((p.ran().len(), p.outputs_read()), (1, 1));
@@ -817,11 +817,11 @@ fn an_output_nothing_wrote_since_it_was_read_is_not_read_again() {
 /// view.
 #[test]
 fn what_did_not_change_is_skipped_while_a_view_requests_it() {
-    let graph = built(|s| {
+    let structure = built(|s| {
         s.output(s.node("dial").named("a").out("out")).named("o");
     });
     let run = |p: &mut Program| (p.next_values().unwrap().remove(0).words[0], p.ran().len(), p.unchanged.counts());
-    let mut p = Program::compile(&running_all(&graph), &lib()).unwrap();
+    let mut p = Program::compile(&running_all(&structure), &lib()).unwrap();
     for _ in 0..3 {
         assert_eq!(run(&mut p), (1, 1, false));
     }
@@ -841,15 +841,15 @@ fn what_did_not_change_is_skipped_while_a_view_requests_it() {
     p.next_values().unwrap();
     p.want_outputs(None).unwrap();
     assert_eq!(run(&mut p), (5, 0, true), "the words the last run left");
-    let mut two = running_all(&graph);
-    two.inputs.push(crate::graph::InputSpec { name: "w".into(), ..asking_view(1.0) });
+    let mut two = running_all(&structure);
+    two.inputs.push(crate::structure::InputSpec { name: "w".into(), ..asking_view(1.0) });
     let mut p = Program::compile(&two, &lib()).unwrap();
     assert!(run(&mut p).2);
     p.set_knob("w", SKIP_UNCHANGED.name, 0.0).unwrap();
     assert!(!run(&mut p).2);
     assert!(p.set_knob("w", SKIP_UNCHANGED.name, 0.5).unwrap_err().contains("not 0.5"));
     assert!(p.set_knob("a", SKIP_UNCHANGED.name, 0.0).is_err());
-    let mut wrong = graph.clone();
+    let mut wrong = structure.clone();
     wrong.inputs.push(asking_view(2.0));
     let e = said(&Program::compile(&wrong, &lib()).err().expect("refused"));
     assert!(e.contains("`skip_unchanged` requests a feature") && e.contains("not 2"), "{e}");
@@ -940,7 +940,7 @@ fn folding(a: &Told, b: &Told) -> Library {
 #[test]
 fn an_empty_change_runs_no_function_folding_changes() {
     let (a, b) = (Told::default(), Told::default());
-    let graph = built(|s| {
+    let structure = built(|s| {
         let (a, b) = (s.node("a").named("a"), s.node("b").named("b"));
         let fold = |name: &str, id: &str, from: &Node| {
             let n = s.node(name).named(id);
@@ -972,7 +972,7 @@ fn an_empty_change_runs_no_function_folding_changes() {
     };
     let every = and(&["after.fold", "base.fold", "beside.fold", "folds.fold"]);
     let lib = folding(&a, &b);
-    let mut p = Program::compile(&graph, &lib).unwrap();
+    let mut p = Program::compile(&structure, &lib).unwrap();
     assert_eq!(tell(&mut p, &[1, 2], &[5]), ([3, 5, 8, 3], vec![1, 2], every.clone()));
     for _ in 0..3 {
         assert_eq!(tell(&mut p, &[], &[]), ([3, 5, 8, 3], vec![], and(&[])));
@@ -981,7 +981,7 @@ fn an_empty_change_runs_no_function_folding_changes() {
     assert_eq!(tell(&mut p, &[], &[]), ([3, 12, 15, 3], vec![], and(&[])));
     assert_eq!(tell(&mut p, &[3], &[]), ([6, 12, 18, 6], vec![3], and(&["after.fold", "beside.fold", "folds.fold"])));
     assert_eq!(tell(&mut p, &[], &[]), ([6, 12, 18, 6], vec![], and(&[])));
-    let mut p = Program::compile(&running_all(&graph), &lib).unwrap();
+    let mut p = Program::compile(&running_all(&structure), &lib).unwrap();
     assert_eq!(tell(&mut p, &[1, 2], &[5]).2, every);
     assert_eq!(tell(&mut p, &[], &[]), ([3, 5, 8, 3], vec![], every));
 }
@@ -991,11 +991,11 @@ fn an_empty_change_runs_no_function_folding_changes() {
 /// [`Program::next_stored`]); a run after a change gives other words, then shared again.
 #[test]
 fn an_unchanged_output_is_handed_out_as_the_same_words() {
-    let graph = built(|s| {
+    let structure = built(|s| {
         let a = s.node("dial").named("a");
         s.output(a.out("out")).named("o");
     });
-    let mut p = Program::compile(&graph, &lib()).unwrap();
+    let mut p = Program::compile(&structure, &lib()).unwrap();
     let mut before = p.next_values().unwrap().remove(0).words;
     for v in 2..4 {
         let same = p.next_values().unwrap().remove(0).words;
@@ -1013,10 +1013,10 @@ fn an_unchanged_output_is_handed_out_as_the_same_words() {
 /// never refused: `k` (step 1) at 2.4 reads 2, set live to 6.6 reads 7, then to 7.2 the same 7.
 #[test]
 fn a_value_between_steps_reads_as_its_nearest_step() {
-    let graph = built(|s| {
+    let structure = built(|s| {
         s.output(s.node("dial").named("a").knob("k", 2.4).out("out")).named("o");
     });
-    let mut p = Program::compile(&graph, &lib()).unwrap();
+    let mut p = Program::compile(&structure, &lib()).unwrap();
     assert_eq!(&*p.next_values().unwrap().remove(0).words, &[3][..]);
     p.set_knob("a", "k", 6.6).unwrap();
     assert_eq!(&*p.next_values().unwrap().remove(0).words, &[8][..]);
@@ -1076,7 +1076,7 @@ fn an_output_not_asked_for_is_not_read_back() {
 #[test]
 fn an_output_not_asked_for_is_not_computed() {
     // The two outputs arrive together, one group's: one part, the caller's.
-    let graph = built(|s| {
+    let structure = built(|s| {
         let a = s.node("dial").named("a");
         let b = s.node("dial").named("b");
         s.output(s.group("two numbers").member("a", a.out("out")).member("b", b.out("out"))).named("o");
@@ -1084,7 +1084,7 @@ fn an_output_not_asked_for_is_not_computed() {
     let mut lib = lib();
     lib.components_mut().push(("two", crate::component_maker(|| Component { inputs: vec![two_numbers()], ..component(false, num("out")) })));
     let at_once = Options { narrow_after: 0, builds: Builds::Wait, ..Options::default() };
-    let mut p = Program::compile_with(&graph, &lib, at_once).unwrap();
+    let mut p = Program::compile_with(&structure, &lib, at_once).unwrap();
     let words =
         |o: &[Output]| o.iter().map(|o| (o.name.clone(), o.words.to_vec())).collect::<Vec<_>>();
     let pair = |n: &str, v: u32| (n.to_string(), vec![v]);
@@ -1108,7 +1108,7 @@ fn an_output_not_asked_for_is_not_computed() {
 
     // Built in the background and asked for fewer a moment only: nothing compiled.
     let later = Options { narrow_after: 3, ..Options::default() };
-    let mut p = Program::compile_with(&graph, &lib, later).unwrap();
+    let mut p = Program::compile_with(&structure, &lib, later).unwrap();
     p.next_values().unwrap();
     p.want_outputs(Some(&["o.b"])).unwrap();
     p.next_values().unwrap();
@@ -1160,7 +1160,7 @@ fn narrowed_at_once() -> Options {
 /// so the knob set on its source after the narrowing reaches the output asked for.
 #[test]
 fn what_the_callers_part_gives_a_producer_is_computed_whatever_is_asked() {
-    let graph = built(|s| {
+    let structure = built(|s| {
         let a = s.node("knobbed").named("a");
         let plan = s.node("double").named("plan");
         plan.read("in", a.out("out"));
@@ -1170,7 +1170,7 @@ fn what_the_callers_part_gives_a_producer_is_computed_whatever_is_asked() {
         walk.read("in", load.out("out")).asynchronous();
         s.output(s.group("two counts").member("a", walk.out("out")).member("b", a.out("out"))).named("o");
     });
-    let mut p = Program::compile_with(&graph, &knobbed(), narrowed_at_once()).unwrap();
+    let mut p = Program::compile_with(&structure, &knobbed(), narrowed_at_once()).unwrap();
     let given = |p: &mut Program| p.next_values().unwrap().iter().find(|o| o.name == "o.a").unwrap().words[0];
     let values: Vec<u32> = (0..4).map(|_| given(&mut p)).collect();
     assert_eq!(values.last(), Some(&8), "{values:?}");
@@ -1188,7 +1188,7 @@ fn what_the_callers_part_gives_a_producer_is_computed_whatever_is_asked() {
 /// nothing (0 doubled) in the first run, then the depth of the knob set while it was out.
 #[test]
 fn a_late_edge_asked_for_again_reads_no_value_older_than_the_run_before() {
-    let graph = built(|s| {
+    let structure = built(|s| {
         let a = s.node("knobbed").named("a");
         let d = s.node("double").named("d");
         d.read("in", a.out("out"));
@@ -1197,7 +1197,7 @@ fn a_late_edge_asked_for_again_reads_no_value_older_than_the_run_before() {
         let b = s.node("source").named("b");
         s.output(s.group("two counts").member("a", r.out("out")).member("b", b.out("out"))).named("o");
     });
-    let mut p = Program::compile_with(&graph, &knobbed(), narrowed_at_once()).unwrap();
+    let mut p = Program::compile_with(&structure, &knobbed(), narrowed_at_once()).unwrap();
     let debug = |p: &mut Program| p.next_values().unwrap().iter().find(|o| o.name == "o.a").map(|o| o.words[0]);
     assert_eq!([debug(&mut p), debug(&mut p)], [Some(0), Some(4)]);
     p.want_outputs(Some(&["o.b"])).unwrap();
@@ -1257,7 +1257,7 @@ fn grids() -> Library {
 #[test]
 fn a_grid_written_whole_by_one_call_is_fitted_where_it_is_read_late() {
     let lib = grids();
-    let graph = built(|s| {
+    let structure = built(|s| {
         let size = s.node("knobbed").named("size");
         let grid = s.node("sevens").named("grid");
         grid.read("size", size.out("out"));
@@ -1266,7 +1266,7 @@ fn a_grid_written_whole_by_one_call_is_fitted_where_it_is_read_late() {
         seen.read("in", grid.out("out")).late();
         s.output(seen.out("out")).named("o");
     });
-    let mut p = Program::compile(&graph, &lib).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut p = Program::compile(&structure, &lib).unwrap_or_else(|e| panic!("{e:?}"));
     let mut runs = |k: f64| {
         p.set_knob("size", "k", k).unwrap();
         [0, 1].map(|_| p.next_values().unwrap()[0].words[0])
@@ -1305,7 +1305,7 @@ fn opened(name: &'static str) -> Port {
 /// Late readers of one grid as wide as knob `k` of `size` plus one, drawn in `order`, each an
 /// output: `m` measures it; any other gives its sum by open functions read late in turn, called
 /// by ones that cross a gate, so of the grid two runs before.
-fn late_readers(order: &[&str]) -> (Library, Graph) {
+fn late_readers(order: &[&str]) -> (Library, BuiltStructure) {
     let mut lib = grids();
     lib.components_mut().push(("opens", crate::component_maker(|| {
         let mut c = component(true, opened("out"));
@@ -1328,7 +1328,7 @@ fn late_readers(order: &[&str]) -> (Library, Graph) {
         c.functions[0].reads = vec![Read::Input { input: 0, how: Access::Calls }];
         Component { new: crate::node_maker(|_| Box::new(Asks)), ..c }
     })));
-    let graph = built(|s| {
+    let structure = built(|s| {
         let size = s.node("knobbed").named("size");
         let grid = s.node("sevens").named("grid");
         grid.read("size", size.out("out"));
@@ -1350,7 +1350,7 @@ fn late_readers(order: &[&str]) -> (Library, Graph) {
             s.output(shown.out("out")).named(id);
         }
     });
-    (lib, graph)
+    (lib, structure)
 }
 
 /// Late readers of one output, one read late itself (its open functions, called by ones that
@@ -1362,9 +1362,9 @@ fn late_readers(order: &[&str]) -> (Library, Graph) {
 fn late_readers_of_one_output_each_keep_its_value_as_an_edge_is_observed() {
     let sizes = [1.0, 4.0, 2.0, 2.0, 5.0, 3.0, 7.0, 6.0, 6.0, 6.0];
     for order in [["m", "a", "b"], ["a", "m", "b"], ["b", "a", "m"]] {
-        let (lib, graph) = late_readers(&order);
+        let (lib, structure) = late_readers(&order);
         let runs = |observed: Option<usize>| -> Vec<Vec<(String, u32)>> {
-            let mut p = Program::compile(&graph, &lib).unwrap_or_else(|e| panic!("{e:?}"));
+            let mut p = Program::compile(&structure, &lib).unwrap_or_else(|e| panic!("{e:?}"));
             let run = |k: usize| {
                 match observed {
                     Some(edge) if k == 3 => p.observe(edge, Some("seen")).unwrap(),
@@ -1381,7 +1381,7 @@ fn late_readers_of_one_output_each_keep_its_value_as_an_edge_is_observed() {
         let a = |k: usize| plain[k].iter().find(|o| o.0 == "a").unwrap().1;
         // The sum of the grid two runs before.
         assert_eq!([2, 3, 4, 5, 6, 7].map(a), [14, 35, 21, 21, 42, 28], "{order:?}");
-        for (k, edge) in graph.edges.iter().enumerate().filter(|(_, e)| e.from.node == "grid") {
+        for (k, edge) in structure.edges.iter().enumerate().filter(|(_, e)| e.from.node == "grid") {
             assert_eq!(runs(Some(k)), plain, "{order:?}, {} -> {} observed", edge.from, edge.to);
         }
     }
@@ -1392,8 +1392,8 @@ fn late_readers_of_one_output_each_keep_its_value_as_an_edge_is_observed() {
 #[test]
 fn a_late_reader_asked_for_again_takes_the_value_another_kept() {
     for order in [["a", "b"], ["b", "a"]] {
-        let (lib, graph) = late_readers(&order);
-        let mut p = Program::compile_with(&graph, &lib, narrowed_at_once()).unwrap();
+        let (lib, structure) = late_readers(&order);
+        let mut p = Program::compile_with(&structure, &lib, narrowed_at_once()).unwrap();
         let mut given = |k: usize, asked: Option<&[&str]>| {
             p.want_outputs(asked).unwrap();
             p.set_knob("size", "k", k as f64).unwrap();
@@ -1435,14 +1435,14 @@ fn a_whole_grid_is_written_by_a_once_a_run_function_in_a_native_api() {
 /// longer: the outputs named are the ones given, those handed out where they live still are.
 #[test]
 fn an_edge_observed_the_outputs_asked_for_stay_asked_for() {
-    let graph = built(|s| {
+    let structure = built(|s| {
         let d = s.node("double").named("d");
         d.read("in", s.node("knobbed").named("a").out("out"));
         let b = s.node("knobbed").named("b");
         s.output(s.group("two counts").member("a", d.out("out")).member("b", b.out("out"))).named("o");
     });
-    let mut p = Program::compile_with(&graph, &knobbed(), narrowed_at_once()).unwrap();
-    let edge = graph.edges.iter().position(|e| e.from.node == "a").expect("the edge from `a`");
+    let mut p = Program::compile_with(&structure, &knobbed(), narrowed_at_once()).unwrap();
+    let edge = structure.edges.iter().position(|e| e.from.node == "a").expect("the edge from `a`");
     let given = |p: &mut Program| p.next_values().unwrap().into_iter().map(|o| o.name).collect::<Vec<_>>();
     p.want_outputs(Some(&["o.b"])).unwrap();
     p.take_where_it_lives(&["o.b"]).unwrap();

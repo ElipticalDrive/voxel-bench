@@ -2,7 +2,7 @@
 //! makes them again.
 use std::collections::HashMap;
 
-use crate::{Domain, Port, graph::{EdgeSpec, End}};
+use crate::{Domain, Port, structure::{EdgeSpec, End}};
 use super::whole::Whole;
 
 /// What a source hands on for one output read asynchronously: the stored form of one of its
@@ -86,12 +86,12 @@ impl HandedClosure {
 
 /// The node of the graph whose output `end` hands on, across any gates, and that output's index.
 fn source_of<'a>(whole: &Whole<'a>, mut end: &'a End) -> Result<(usize, usize), String> {
-    let graph = whole.graph;
+    let structure = whole.structure;
     while let Some(g) = whole.gates.iter().find(|g| g.node == end.node) {
-        end = &graph.edges.iter().find(|e| e.to.node == g.node).ok_or(format!("nothing reaches {}", g.node))?.from;
+        end = &structure.edges.iter().find(|e| e.to.node == g.node).ok_or(format!("nothing reaches {}", g.node))?.from;
     }
     let n = whole.at(end).ok_or(format!("no node `{}`", end.node))?;
-    let decl = whole.component(&graph.nodes[n]).ok_or(format!("no component `{}` in the library", graph.nodes[n].component))?;
+    let decl = whole.component(&structure.nodes[n]).ok_or(format!("no component `{}` in the library", structure.nodes[n].component))?;
     let output = decl.outputs.iter().position(|o| o.name == end.port).ok_or(format!("no output `{}`", end.port))?;
     Ok((n, output))
 }
@@ -166,8 +166,8 @@ fn visit(
     if let Some(&k) = index.get(&(n, how)) {
         return Ok(k);
     }
-    let graph = whole.graph;
-    let spec = &graph.nodes[n];
+    let structure = whole.structure;
+    let spec = &structure.nodes[n];
     if how != Made::Itself {
         // The nodes made again over what its program holds for it: the state it ended the
         // run before with, or the state that arrived.
@@ -182,7 +182,7 @@ fn visit(
     if whole.gates.iter().any(|g| g.node == spec.id) {
         // The nodes made again across the gate, over what crossed it: what reached it, made as
         // the edge into it says (an asynchronous one from another program: as they arrived).
-        let (j, into) = graph.edges.iter().enumerate().find(|(_, e)| e.to.node == spec.id).ok_or(format!("nothing reaches {}", spec.id))?;
+        let (j, into) = structure.edges.iter().enumerate().find(|(_, e)| e.to.node == spec.id).ok_or(format!("nothing reaches {}", spec.id))?;
         let source = whole.at(&into.from).ok_or(format!("no node `{}`", into.from.node))?;
         let through = made_through(into, j, arrives);
         let mut made = vec![];
@@ -196,7 +196,7 @@ fn visit(
         return Ok(first);
     }
     let decl = whole.component(spec).ok_or(format!("no component `{}` in the library", spec.component))?;
-    let (decl, ..) = crate::features::strip(decl, &graph.without(&spec.id));
+    let (decl, ..) = crate::features::strip(decl, &structure.without(&spec.id));
     let k = called.len();
     index.insert((n, how), k);
     called.push(Called {
@@ -204,11 +204,11 @@ fn visit(
         origin: spec.id.clone(),
         component: spec.component.clone(),
         knobs: spec.knobs.clone(),
-        without: graph.without(&spec.id),
+        without: structure.without(&spec.id),
         calls: vec![],
         reads: vec![],
         empties: vec![],
-        held: graph.held(&spec.id),
+        held: structure.held(&spec.id),
     });
     let mut calls: Vec<(usize, usize, usize)> = vec![];
     let mut reads: Vec<(usize, usize)> = vec![];
@@ -216,8 +216,8 @@ fn visit(
         for r in &g.reads {
             let crate::Read::Input { input, how } = *r else { continue };
             let name = decl.inputs[input].name;
-            let into = |e: &EdgeSpec| e.to.node == spec.id && e.to.port == name && !graph.refused.contains(&e.to);
-            let Some((j, e)) = graph.edges.iter().enumerate().find(|(_, e)| into(e)) else { continue };
+            let into = |e: &EdgeSpec| e.to.node == spec.id && e.to.port == name && !structure.refused.contains(&e.to);
+            let Some((j, e)) = structure.edges.iter().enumerate().find(|(_, e)| into(e)) else { continue };
             if how != crate::Access::Calls {
                 // A stored value: its words cross beside the nodes', once however many read it.
                 stored_beside(&decl.inputs[input], &spec.id, ("handed between programs", "hand"))?;

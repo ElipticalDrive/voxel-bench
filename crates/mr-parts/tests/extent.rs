@@ -2,27 +2,27 @@
 //! bit, on the CPU and on the GPU, on the tests' world: a comparison of two structures, which
 //! the world feeds alike (run on every world before, the others showed nothing more); a view asking it is refused for a graph whose
 //! lit output a reader of lights without it gives, naming the output and the edges.
-use mr_core::{Graph, Options};
-use mr_core::graph::NodeSpec;
-use mr_testing::{edge_mut, end, graph, on_gpu};
+use mr_core::{BuiltStructure, Options};
+use mr_core::structure::NodeSpec;
+use mr_testing::{edge_mut, end, structure, on_gpu};
 
 const SCREEN: [u32; 2] = [64, 40];
 
 
 /// `g` with every node on the device (a unit `gpu` added).
-fn all_on_gpu(g: &Graph) -> Graph {
+fn all_on_gpu(g: &BuiltStructure) -> BuiltStructure {
     let mut g = g.clone();
     on_gpu(&mut g, |_| true);
     g
 }
 
 /// Whether the view of `g` asks the extent.
-fn asks_extent(g: &Graph) -> bool {
+fn asks_extent(g: &BuiltStructure) -> bool {
     g.inputs.iter().any(|i| i.name == "view" && i.fields.iter().any(|f| f.0 == "extent"))
 }
 
 /// `g` with its view asking the extent, or not.
-fn asking(g: &Graph, extent: bool) -> Graph {
+fn asking(g: &BuiltStructure, extent: bool) -> BuiltStructure {
     let mut g = g.clone();
     let view = g.inputs.iter_mut().find(|i| i.name == "view").expect("a view");
     view.fields.retain(|f| f.0 != "extent");
@@ -33,7 +33,7 @@ fn asking(g: &Graph, extent: bool) -> Graph {
 }
 
 /// `g` with its lights those of a sun 0.3 radians across.
-fn sized_sun(g: &Graph) -> Graph {
+fn sized_sun(g: &BuiltStructure) -> BuiltStructure {
     let mut g = g.clone();
     let knobs = vec![("hour".into(), 10.0), ("latitude".into(), 45.0), ("sun_size".into(), 0.3)];
     let (component, id) = ("day_sunlight".into(), "sun".into());
@@ -43,7 +43,7 @@ fn sized_sun(g: &Graph) -> Graph {
 }
 
 /// The words of the third frame of `g` fed `world`; `None` where its device is not here.
-fn third(g: &Graph, world: &str) -> Option<Vec<u32>> {
+fn third(g: &BuiltStructure, world: &str) -> Option<Vec<u32>> {
     let lib = mr_parts::library();
     let options = Options { builds: mr_core::Builds::Wait, ..Default::default() };
     let program = mr_testing::compiled(g, &lib, options)?.unwrap_or_else(|e| panic!("{e:?}"));
@@ -55,7 +55,7 @@ fn third(g: &Graph, world: &str) -> Option<Vec<u32>> {
 }
 
 /// The words of the third frame of `g`, its generators fed from outside (as the bench does).
-fn third_fed(g: &Graph) -> Vec<u32> {
+fn third_fed(g: &BuiltStructure) -> Vec<u32> {
     let p = mr_testing::compile_feeding(g, &mr_parts::library(), Default::default()).unwrap_or_else(|e| panic!("{e:?}"));
     let mut fed = mr_testing::fed(p);
     mr_parts::set_size(&mut fed, SCREEN).unwrap();
@@ -65,12 +65,12 @@ fn third_fed(g: &Graph) -> Vec<u32> {
 }
 
 #[test]
-fn soft_shadows_made_without_the_extent_shade_as_the_graph_asking_none_bit_for_bit() {
+fn soft_shadows_made_without_the_extent_shade_as_the_structure_asking_none_bit_for_bit() {
     let _keep = mr_core::Keep::new();
-    let soft = graph("spine-sunlit shade=soft_shadows view.extent=1");
+    let soft = structure("spine-sunlit shade=soft_shadows view.extent=1");
     assert!(asks_extent(&soft), "the soft graph asks the extent");
     let without = asking(&soft, false);
-    let hard = graph("spine-sunlit");
+    let hard = structure("spine-sunlit");
     let world = mr_testing::tests_world();
     for (s, h) in [(without.clone(), hard.clone()), (all_on_gpu(&without), all_on_gpu(&hard))] {
         let Some(a) = third(&s, world) else { continue };
@@ -84,9 +84,9 @@ fn soft_shadows_made_without_the_extent_shade_as_the_graph_asking_none_bit_for_b
 }
 
 #[test]
-fn a_view_asking_the_extent_is_refused_for_a_graph_holding_a_hard_reader() {
+fn a_view_asking_the_extent_is_refused_for_a_structure_holding_a_hard_reader() {
     let lib = mr_parts::library();
-    let spine = graph("spine-sunlit");
+    let spine = structure("spine-sunlit");
     // `spine` with its shading made by `component`.
     let shaded_by = |component: &str| {
         let mut g = spine.clone();
@@ -94,12 +94,12 @@ fn a_view_asking_the_extent_is_refused_for_a_graph_holding_a_hard_reader() {
         shade.component = component.into();
         g
     };
-    let graphs = [
+    let structures = [
         ("ambient occlusion", shaded_by("ambient_occlusion")),
         ("corner ambient occlusion", shaded_by("corner_ao")),
-        ("a sunlit medium", graph("spine-sunlit-medium")),
+        ("a sunlit medium", structure("spine-sunlit-medium")),
     ];
-    for (holding, g) in graphs {
+    for (holding, g) in structures {
         let g = asking(&g, true);
         let Some(made) = mr_testing::compiled(&g, &lib, Options::default()) else { continue };
         let Err(errors) = made else { panic!("{holding}: a view asking the extent compiled") };

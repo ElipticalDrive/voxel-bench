@@ -9,7 +9,7 @@ use crate::{
     Library, Port,
     compile::{Checked, EdgeShown, Engine, Invalid, Mapping, Program, panic_text},
     gate::Gate,
-    graph::{EdgeSpec, End, Graph},
+    structure::{EdgeSpec, End, BuiltStructure},
     input::{InputElement, InputSet},
     scheduler::{Scheduler, Work},
 };
@@ -94,11 +94,11 @@ struct Compiled {
 }
 
 impl Compiled {
-    fn of(graph: &Graph, arrivals: &[Arrival]) -> Compiled {
+    fn of(structure: &BuiltStructure, arrivals: &[Arrival]) -> Compiled {
         Compiled {
-            edges: graph.edges.clone(),
-            outputs: graph.outputs.clone(),
-            held: graph.held.clone(),
+            edges: structure.edges.clone(),
+            outputs: structure.outputs.clone(),
+            held: structure.held.clone(),
             arriving: arrivals.iter().map(|a| (a.node.clone(), a.shared.clone())).collect(),
         }
     }
@@ -315,8 +315,8 @@ impl Producer {
     /// what runs (its nodes' state, slots, what it finished) where told
     /// ([`Producer::take_over`]). `changed`: the sources whose values hold other parts than before.
     pub(super) fn remake(&self, part: Part, lib: &Library, gates: &[Gate], inputs: &[crate::input::Input], changed: HashSet<String>) -> Result<Remade, Vec<Invalid>> {
-        let Part { graph, edges, arrivals, sources, checked, .. } = part;
-        let seen = Compiled::of(&graph, &arrivals);
+        let Part { structure, edges, arrivals, sources, checked, .. } = part;
+        let seen = Compiled::of(&structure, &arrivals);
         // A part made only of input nodes runs nothing.
         if seen == self.compiled || !self.fed.is_empty() {
             let edges = edges.into_iter().zip(self.edges.iter().map(|(_, e)| e.clone())).collect();
@@ -324,7 +324,7 @@ impl Producer {
         }
         let make = checked.expect("checked in the gathering").make;
         let made = self.shared.change(|r| {
-            contained_compiler(|| r.program.anew(&graph, lib, (&arrivals, gates, inputs), make))
+            contained_compiler(|| r.program.anew(&structure, lib, (&arrivals, gates, inputs), make))
         });
         let made = made.unwrap_or_else(|e| {
             Err(vec![match e {
@@ -396,12 +396,12 @@ impl Drop for Producer {
 /// Starts one producer: its program compiled and handed to the scheduler, which runs it once a
 /// part reading it runs.
 pub(super) fn start(part: Part, lib: &Library, gates: &[Gate], inputs: &[crate::input::Input]) -> Result<Producer, Vec<Invalid>> {
-    let Part { graph, edges, arrivals, sources, inside, shared, nodes, checked } = part;
+    let Part { structure, edges, arrivals, sources, inside, shared, nodes, checked } = part;
     let Checked { engines, make } = checked.expect("checked in the gathering");
     let called = arrivals.iter().flat_map(|a| a.opened.iter().flatten().flat_map(|c| &c.nodes)).map(|c| c.origin.clone()).collect();
     let arriving: HashSet<String> = arrivals.iter().map(|a| a.node.clone()).collect();
     // Made only of input nodes: nothing to run, the caller's values are its values.
-    let fed: HashMap<String, (Port, Vec<u32>)> = match graph.nodes.iter().all(|n| inputs.iter().any(|i| i.node == n.id)) {
+    let fed: HashMap<String, (Port, Vec<u32>)> = match structure.nodes.iter().all(|n| inputs.iter().any(|i| i.node == n.id)) {
         true => inputs
             .iter()
             .filter(|i| nodes.contains(&i.node))
@@ -411,10 +411,10 @@ pub(super) fn start(part: Part, lib: &Library, gates: &[Gate], inputs: &[crate::
     };
     // Made only of gates (and the nodes standing for what they read): an asynchronous node,
     // run only on a value arriving, roused when one joins what it reads.
-    let on_arrival = !arrivals.is_empty() && graph.nodes.iter().all(|n| arriving.contains(&n.id) || gates.iter().any(|g| g.node == n.id));
+    let on_arrival = !arrivals.is_empty() && structure.nodes.iter().all(|n| arriving.contains(&n.id) || gates.iter().any(|g| g.node == n.id));
     let links = Arc::new(crate::gate::Links::default());
     let program = contained_compiler(|| {
-        crate::gate::opening_into(&links, || make(&graph, lib, (&arrivals, gates, inputs)))
+        crate::gate::opening_into(&links, || make(&structure, lib, (&arrivals, gates, inputs)))
     })?;
     let mut producer = Producer {
         inputs: program.input_elements().into_iter().filter(|(n, _)| !arriving.contains(n)).collect(),
@@ -427,7 +427,7 @@ pub(super) fn start(part: Part, lib: &Library, gates: &[Gate], inputs: &[crate::
         fed,
         sources: sources.clone(),
         inside,
-        compiled: Compiled::of(&graph, &arrivals),
+        compiled: Compiled::of(&structure, &arrivals),
         engines,
         shared,
     };

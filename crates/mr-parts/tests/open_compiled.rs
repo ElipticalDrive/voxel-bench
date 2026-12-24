@@ -7,7 +7,7 @@
 //! their caller, generic over them, is built too.
 use mr_testing::shipped_and;
 
-use mr_core::{Access, Builds, Component, Domain, Feature, FnDecl, Graph, Options, Out, Port, Program, Read, Write};
+use mr_core::{Access, Builds, Component, Domain, Feature, FnDecl, BuiltStructure, Options, Out, Port, Program, Read, Write};
 use mr_parts::image::Image;
 use mr_parts::planted::{self, once};
 use mr_testing::{built, edge_mut, end, link};
@@ -16,7 +16,7 @@ const SCREEN: [u32; 2] = [64, 40];
 
 /// The images of the third frame of `g` (the world arrives on the first; the third runs after
 /// any frame that checks a build), and the calls made through dynamic forms in it.
-fn counted(g: &Graph, options: Options) -> (Vec<(String, Image)>, u64) {
+fn counted(g: &BuiltStructure, options: Options) -> (Vec<(String, Image)>, u64) {
     let mut p = mr_testing::compile_feeding(g, &mr_parts::library(), options)
         .map(mr_testing::fed)
         .unwrap_or_else(|e| panic!("{e:?}"));
@@ -95,7 +95,7 @@ fn every_native_component_with_open_functions_states_its_element_functions() {
 
 /// The spine shaded by shadow rays, its query `query` (`walk` the primary rays' own, its hits
 /// holding the orientation the shading reads; `plain` another, holding no part).
-fn shadowed(query: &str) -> Graph {
+fn shadowed(query: &str) -> BuiltStructure {
     built(|s| {
         let view = s.input("camera data").named("view").field("w", 320).field("h", 200);
         let cam = s.node("pinhole_camera").named("cam");

@@ -11,11 +11,10 @@
 //! asks textures in vain, and every shipped output of hits gives the place.
 use mr_testing::unopened;
 
-use mr_core::{Builds, Graph, Options, Program};
+use mr_core::{Builds, BuiltStructure, Options, Program};
 use mr_parts::Fed;
 use mr_testing::recorded;
-use mr_core::graph::InputSpec;
-use mr_core::structure::{Input, Unit, Node, Structure};
+use mr_core::structure::{Input, InputSpec, Node, Structure, Unit};
 use mr_testing::{built, link, placed, set_field};
 
 const SIDE: u32 = 33;
@@ -71,7 +70,7 @@ fn viewing(s: &Structure, eye: [f32; 3], at: [f32; 3], gpu: bool) -> Scene<'_> {
 /// The block at cell (0, 0, 0), the eye looking at the point `at` of a side, its hits the output
 /// `hits`: primary rays over the dda, or (`reference`) the reference rays over the reference
 /// walk.
-fn block(eye: [f32; 3], at: [f32; 3], reference: bool, gpu: bool) -> Graph {
+fn block(eye: [f32; 3], at: [f32; 3], reference: bool, gpu: bool) -> BuiltStructure {
     built(|s| {
         let scene = viewing(s, eye, at, gpu);
         for (field, v) in [("cx", 0), ("cy", 0), ("cz", 0), ("material", 1)] {
@@ -101,7 +100,7 @@ impl std::ops::Deref for Pixel {
 }
 
 /// The hits per pixel (the output asks every part); `None` where the device does not open.
-fn hits(g: &Graph) -> Option<Vec<Pixel>> {
+fn hits(g: &BuiltStructure) -> Option<Vec<Pixel>> {
     let mut p = match Program::compile(g, &mr_parts::library()) {
         Ok(p) => p,
         Err(e) if unopened(&e) => return None,
@@ -197,7 +196,7 @@ fn world_scene(
     gpu: bool,
     pictures: bool,
     textures: bool,
-) -> Graph {
+) -> BuiltStructure {
     built(|s| {
         let scene = viewing(s, eye, at, gpu);
         scene.view.field("lighting", 1);
@@ -254,12 +253,12 @@ fn cornered(scene: Scene<'_>) -> Node<'_> {
 type Shown = (Vec<[f32; 3]>, Vec<String>, Vec<String>);
 
 /// What `g` shows, the world fed; `None` where the device does not open.
-fn image(g: &Graph) -> Option<Shown> {
+fn image(g: &BuiltStructure) -> Option<Shown> {
     image_among(g, &mr_parts::worlds())
 }
 
 /// [`image`], the world of that name taken from `all`.
-fn image_among(g: &Graph, all: &[(&'static str, mr_parts::World)]) -> Option<Shown> {
+fn image_among(g: &BuiltStructure, all: &[(&'static str, mr_parts::World)]) -> Option<Shown> {
     let fed = |p: Program| {
         let chosen: Vec<(String, String)> = p.inputs().iter().map(|i| (i.0.clone(), world().to_string())).collect();
         let feeder = mr_parts::feed::Feeder::among(all, &p.inputs(), &chosen).unwrap_or_else(|e| panic!("{e}"));
@@ -460,8 +459,8 @@ fn corner_discovery_shows_the_texel_at_the_place_hit() {
 /// The graph of corner rays rasterised, with pictures fed to its shading, and the library with
 /// `planted`: the shipped component making the shaded hits, but its hits giving no place; with
 /// `planted` in its place where `plant`.
-fn planted(plant: bool) -> (Graph, mr_core::Library) {
-    let mut g = mr_testing::graph("discover-incremental");
+fn planted(plant: bool) -> (BuiltStructure, mr_core::Library) {
+    let mut g = mr_testing::structure("discover-incremental");
     let edge = g.edges.iter().find(|e| e.to.node == "shade" && e.to.port == "hits").expect("shaded hits");
     let maker = g.nodes.iter().find(|n| n.id == edge.from.node).expect("its maker").component.clone();
     set_field(&mut g, "view", "textures", Some(1.0));
@@ -536,7 +535,7 @@ fn every_output_of_hits_gives_the_place() {
 /// Every shipped graph with pictures fed to each node reading the place builds on every device
 /// it names, its shaders waited for: whatever makes its hits gives the place, in each language.
 #[test]
-fn every_shipped_graph_builds_with_textures() {
+fn every_shipped_structure_builds_with_textures() {
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
     let mut fed = 0;

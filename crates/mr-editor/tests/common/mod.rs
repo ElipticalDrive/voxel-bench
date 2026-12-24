@@ -14,7 +14,7 @@ use mr_editor::{
 };
 use std::time::Duration;
 
-use mr_core::{Graph, Invalid};
+use mr_core::{BuiltStructure, Invalid};
 use mr_editor::layout::{self, MARGIN};
 use mr_seeded as seeded;
 use mr_editor::{
@@ -136,7 +136,7 @@ impl Hand {
     }
 
     fn of(file: PathBuf, graph: &str, script: &str) -> Hand {
-        let worlds: String = mr_testing::worlds_chosen(&mr_testing::graph(graph)).iter().take(1).map(|(_, w)| format!("world {w}\n")).collect();
+        let worlds: String = mr_testing::worlds_chosen(&mr_testing::structure(graph)).iter().take(1).map(|(_, w)| format!("world {w}\n")).collect();
         let steps = script::parse(&format!("{worlds}{script}")).unwrap();
         let app = App::new(&[file.to_string_lossy().into_owned()], Some(Script::new(steps)), Launch::TestThread);
         let mut h = Hand { app, ctx: egui::Context::default(), time: 0.0, start: Instant::now(), mods: Modifiers::NONE, texts: vec![], clipped: vec![], shapes: vec![], size: vec2(1200.0, 800.0), cursor: egui::CursorIcon::Default, file };
@@ -359,7 +359,7 @@ impl Hand {
         self.app.editor.shown().unwrap().doc.text()
     }
 
-    pub fn graph(&self) -> mr_core::Graph {
+    pub fn graph(&self) -> mr_core::BuiltStructure {
         self.app.editor.shown().unwrap().doc.graph().clone()
     }
 
@@ -369,7 +369,7 @@ impl Hand {
     }
 
     /// The first edge from `from`.
-    pub fn edge_from(&self, from: &str) -> mr_core::graph::EdgeSpec {
+    pub fn edge_from(&self, from: &str) -> mr_core::structure::EdgeSpec {
         self.graph().edges.iter().find(|e| e.from.node == from).unwrap().clone()
     }
 
@@ -416,7 +416,7 @@ pub fn program_text(name: &str) -> &'static str {
 }
 
 /// [`source_of`], in a file of the test's own (by its thread's name): one it may save into.
-pub fn own_source_of(g: &Graph) -> String {
+pub fn own_source_of(g: &BuiltStructure) -> String {
     let test: String = std::thread::current().name().unwrap_or("test").chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("own").join(test);
     fs::create_dir_all(&dir).unwrap();
@@ -427,18 +427,18 @@ pub fn own_source_of(g: &Graph) -> String {
 
 /// A program's source building `g`, written by the canvas's own edits into a new program's
 /// (no host built for it), in a file every test shares.
-pub fn source_of(g: &Graph) -> String {
+pub fn source_of(g: &BuiltStructure) -> String {
     shared("made-", &made_text(g))
 }
 
 /// The text of a program building `g`, made by the canvas's edits ([`source_of`]).
-pub fn made_text(g: &Graph) -> String {
+pub fn made_text(g: &BuiltStructure) -> String {
     made(g).text()
 }
 
 /// A new program's source (no host built for it) into which the canvas's own edits put `g`, in
 /// a file of its own.
-pub fn made(g: &Graph) -> mr_editor::doc::Document {
+pub fn made(g: &BuiltStructure) -> mr_editor::doc::Document {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static N: AtomicUsize = AtomicUsize::new(0);
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("making");
@@ -498,13 +498,13 @@ pub fn measure(text: &str, size: f32, width: f32) -> [f32; 2] {
 }
 
 
-pub fn scene(g: &Graph, layout: &Layout, library: &Described, reasons: &[Invalid]) -> Scene {
+pub fn scene(g: &BuiltStructure, layout: &Layout, library: &Described, reasons: &[Invalid]) -> Scene {
     Scene::of(&Shown { graph: g, layout, library, reasons, failure: None, status: None, building: &[], form: Form::Full, outside: Outside::of(&chosen(g)) }, &mut measure)
 }
 
 
 /// What the program around `g` says: the tests' world feeds its inputs.
-pub fn chosen(g: &Graph) -> Around {
+pub fn chosen(g: &BuiltStructure) -> Around {
     Around { world: mr_testing::worlds_chosen(g).first().map(|c| c.1.clone()), ..Around::default() }
 }
 
@@ -547,7 +547,7 @@ pub fn scattered(seed: u64, count: usize, wires: usize, keep_apart: bool) -> (Ve
 }
 
 /// The editor's lines choosing the tests' world for the inputs of graph `g`.
-pub fn world_lines(g: &mr_core::Graph) -> Vec<String> {
+pub fn world_lines(g: &mr_core::BuiltStructure) -> Vec<String> {
     mr_testing::worlds_chosen(g).iter().take(1).map(|(_, w)| format!("world {w}")).collect()
 }
 

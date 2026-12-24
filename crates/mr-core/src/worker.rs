@@ -20,7 +20,7 @@
 //! structure, with the places of its calls ([`Worker::structure`]).
 //!
 //! A worker may be handed a graph to compile in place of what its source names
-//! ([`Worker::start_graph`]), with the library its process holds: the program's structure as its
+//! ([`Worker::start_built`]), with the library its process holds: the program's structure as its
 //! caller changed it, run where its components are ([`serve_given`]). The graph crosses in the form
 //! a structure is reported in.
 mod report;
@@ -42,8 +42,7 @@ use std::{
 use crate::{
     compile::{BuildWhen, EdgeHow, Failure, Given, Output, Program},
     input::{InputElement, InputSet},
-    graph::Graph,
-    structure::Assembled,
+    structure::{Assembled, BuiltStructure},
     renderer::{self, InputValue, Isolated, Knob, Renderer, Reply, Restarted, Shot, Status, Unmade, keep, keep_inputs, lock},
     wire::{In, Out, Wire},
 };
@@ -74,7 +73,7 @@ struct Origin {
     command: Command,
     source: String,
     /// The graph it compiles in place of what `source` names, if one is handed.
-    graph: Option<Graph>,
+    structure: Option<BuiltStructure>,
     /// The knobs its program has set, as it last told.
     knobs: Vec<Knob>,
     /// The inputs its program took, as last set.
@@ -97,8 +96,8 @@ fn failure(reason: String) -> Failure {
 }
 
 /// Starts `command` with [`ADDRESS`] set, waits for it to connect and hands it `source` and
-/// the graph `graph` to compile, if one; how it ended if it ends first.
-fn connect(command: &mut Command, source: &str, graph: &Option<Graph>) -> Link {
+/// the graph `structure` to compile, if one; how it ended if it ends first.
+fn connect(command: &mut Command, source: &str, structure: &Option<BuiltStructure>) -> Link {
     let refused = |e: io::Error| failure(format!("cannot be started: {e}"));
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(refused)?;
     listener.set_nonblocking(true).map_err(refused)?;
@@ -110,7 +109,7 @@ fn connect(command: &mut Command, source: &str, graph: &Option<Graph>) -> Link {
                 let ready = stream
                     .set_nonblocking(false)
                     .and_then(|_| stream.set_nodelay(true))
-                    .and_then(|_| handed(source, graph).send(&mut stream));
+                    .and_then(|_| handed(source, structure).send(&mut stream));
                 return match ready {
                     Ok(()) => Ok((child, stream)),
                     Err(e) => Err(ended(child, format!("{e}"))),
@@ -126,12 +125,12 @@ fn connect(command: &mut Command, source: &str, graph: &Option<Graph>) -> Link {
     }
 }
 
-/// What a worker is handed when it connects: `source`, and the graph `graph` if one (checked
-/// to be reported when the worker was started, [`Worker::start_graph`]).
-fn handed(source: &str, graph: &Option<Graph>) -> Out {
+/// What a worker is handed when it connects: `source`, and the graph `structure` if one (checked
+/// to be reported when the worker was started, [`Worker::start_built`]).
+fn handed(source: &str, structure: &Option<BuiltStructure>) -> Out {
     let m = Out::new().str(source);
-    match graph {
-        Some(g) => report::graph_out(m.u32(1), g).expect("checked when started"),
+    match structure {
+        Some(g) => report::built_out(m.u32(1), g).expect("checked when started"),
         None => m.u32(0),
     }
 }
@@ -197,21 +196,21 @@ impl Worker {
         Worker::started(name, command, source, None)
     }
 
-    /// Starts `command` as the worker named `name`, compiling `graph` in place of what
+    /// Starts `command` as the worker named `name`, compiling `structure` in place of what
     /// `source` names, with the library the program of `source` holds ([`serve_given`],
     /// [`serve_built`]); why not, when the graph holds what only the system sets.
-    pub fn start_graph(name: &str, command: Command, source: &str, graph: &Graph) -> Result<Worker, String> {
-        report::graph_out(Out::new(), graph)?;
-        Ok(Worker::started(name, command, source, Some(graph.clone())))
+    pub fn start_built(name: &str, command: Command, source: &str, structure: &BuiltStructure) -> Result<Worker, String> {
+        report::built_out(Out::new(), structure)?;
+        Ok(Worker::started(name, command, source, Some(structure.clone())))
     }
 
-    fn started(name: &str, command: Command, source: &str, graph: Option<Graph>) -> Worker {
+    fn started(name: &str, command: Command, source: &str, structure: Option<BuiltStructure>) -> Worker {
         let mut worker = Worker {
             name: name.to_string(),
             from: Arc::new(Mutex::new(Origin {
                 command,
                 source: source.to_string(),
-                graph,
+                structure,
                 knobs: vec![],
                 wanted: None,
                 inputs: vec![],
@@ -220,7 +219,7 @@ impl Worker {
             thread: None,
         };
         worker.spawn();
-        worker.hand(Box::new(|link, from| *link = connect(&mut from.command, &from.source, &from.graph)));
+        worker.hand(Box::new(|link, from| *link = connect(&mut from.command, &from.source, &from.structure)));
         worker
     }
 
@@ -299,7 +298,7 @@ impl Isolated for Worker {
         let (tell, answer) = channel();
         self.hand(Box::new(move |link, from| {
             kill(link);
-            *link = connect(&mut from.command, &from.source, &from.graph);
+            *link = connect(&mut from.command, &from.source, &from.structure);
             let inputs = from.inputs.iter().filter_map(|i| {
                 let (element, words) = i.words.as_ref()?;
                 Some((i.name.clone(), element.clone(), words.to_vec()))
@@ -325,7 +324,7 @@ impl Isolated for Worker {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reported {
     /// The structure as a graph, with the places of its calls.
-    pub graph: Graph,
+    pub structure: BuiltStructure,
     /// The components its program defines ([`crate::Structure::own_node`]), added to the
     /// library it was compiled with, as their declarations ([`Declared::added`] adds them to
     /// another library).
@@ -350,7 +349,7 @@ impl Worker {
             Out::new().u32(STRUCTURE).send(stream)?;
             In::receive(stream)
         })?;
-        let reported = |m: &mut In| Ok(Reported { graph: report::graph_in(m)?, own: list(m, report::declared_in)? });
+        let reported = |m: &mut In| Ok(Reported { structure: report::built_in(m)?, own: list(m, report::declared_in)? });
         results(&mut m, reported, |m| m.str()).map_err(|e| failure(format!("answered wrongly: {e}")))
     }
 
@@ -569,20 +568,20 @@ pub fn asked_to_serve() -> bool {
 /// Serves as a worker: connects to [`ADDRESS`], makes the program with `make` from the source
 /// it is handed (in a [`Renderer`], so a crash there is the renderer's failure, answered) and
 /// answers what is asked until the connection closes. An error only if it cannot connect. A
-/// graph handed ([`Worker::start_graph`]) is refused: it compiles by its source only.
+/// graph handed ([`Worker::start_built`]) is refused: it compiles by its source only.
 pub fn serve<E: Into<Unmade>>(
     make: impl FnMut(&str) -> Result<Program, E> + Send + 'static,
 ) -> Result<(), String> {
     serve_given(make, |_, _| Err(Unmade::new("this worker compiles by its source only", vec![])))
 }
 
-/// [`serve`], a graph handed ([`Worker::start_graph`]) compiled by `compile`, given the source
+/// [`serve`], a graph handed ([`Worker::start_built`]) compiled by `compile`, given the source
 /// handed with it.
 pub fn serve_given<E: Into<Unmade>, F: Into<Unmade>>(
     mut make: impl FnMut(&str) -> Result<Program, E> + Send + 'static,
-    mut compile: impl FnMut(&str, &Graph) -> Result<Program, F> + Send + 'static,
+    mut compile: impl FnMut(&str, &BuiltStructure) -> Result<Program, F> + Send + 'static,
 ) -> Result<(), String> {
-    serving(Arc::default(), move |source, graph| match graph {
+    serving(Arc::default(), move |source, structure| match structure {
         Some(g) => compile(source, g).map_err(Into::into),
         None => make(source).map_err(Into::into),
     })
@@ -591,7 +590,7 @@ pub fn serve_given<E: Into<Unmade>, F: Into<Unmade>>(
 /// [`serve`], the program a structure `build` builds (a structure made
 /// ready to compile, [`crate::Structure::assembled`]), compiled by `compile`; asked, it reports
 /// that structure with its places and the components it defines ([`Worker::structure`]), or why
-/// it was not built. A graph handed ([`Worker::start_graph`]) is compiled by `compile` in
+/// it was not built. A graph handed ([`Worker::start_built`]) is compiled by `compile` in
 /// place of the structure's, with the library the building assembled (the components the
 /// program defines among them); the structure reported is the one built.
 pub fn serve_built<E: Into<Unmade>>(
@@ -600,16 +599,16 @@ pub fn serve_built<E: Into<Unmade>>(
 ) -> Result<(), String> {
     let built: Built = Arc::default();
     let kept = built.clone();
-    serving(built, move |_, graph| {
+    serving(built, move |_, structure| {
         // Said where the building ends the program's making, a panic say.
         *lock(&kept) = Some(Err("its building did not end: see the program's failure".into()));
         let assembled = build();
         let declared = |a: &Assembled| a.own.iter().filter_map(|n| Some(Declared::of(n, &a.library.component(n)?, &a.library))).collect();
-        let reported = assembled.as_ref().map(|a| Reported { graph: a.graph.clone(), own: declared(a) });
+        let reported = assembled.as_ref().map(|a| Reported { structure: a.structure.clone(), own: declared(a) });
         *lock(&kept) = Some(reported.map_err(Clone::clone));
         let assembled = assembled?;
-        match graph {
-            Some(g) => compile(&Assembled { graph: g.clone(), ..assembled }).map_err(Into::into),
+        match structure {
+            Some(g) => compile(&Assembled { structure: g.clone(), ..assembled }).map_err(Into::into),
             None => compile(&assembled).map_err(Into::into),
         }
     })
@@ -620,7 +619,7 @@ pub(crate) type Built = Arc<Mutex<Option<Result<Reported, String>>>>;
 
 fn serving(
     built: Built,
-    mut make: impl FnMut(&str, Option<&Graph>) -> Result<Program, Unmade> + Send + 'static,
+    mut make: impl FnMut(&str, Option<&BuiltStructure>) -> Result<Program, Unmade> + Send + 'static,
 ) -> Result<(), String> {
     let address = std::env::var(ADDRESS).map_err(|_| format!("{ADDRESS} is not set"))?;
     let cannot = |e: io::Error| format!("cannot connect to {address}: {e}");
@@ -628,8 +627,8 @@ fn serving(
     let _ = stream.set_nodelay(true);
     let mut m = In::receive(&mut stream).map_err(cannot)?;
     let source = m.str().map_err(cannot)?;
-    let graph = optional(&mut m, report::graph_in).map_err(cannot)?;
-    answer(stream, &built, source, move |source| make(source, graph.as_ref()));
+    let structure = optional(&mut m, report::built_in).map_err(cannot)?;
+    answer(stream, &built, source, move |source| make(source, structure.as_ref()));
     Ok(())
 }
 
@@ -671,7 +670,7 @@ pub(crate) fn answer(
                     break;
                 }
                 let answer = match &*lock(built) {
-                    Some(Ok(r)) => report::graph_out(Out::new().u32(1), &r.graph).map(|m| count(m, &r.own, report::declared_out)),
+                    Some(Ok(r)) => report::built_out(Out::new().u32(1), &r.structure).map(|m| count(m, &r.own, report::declared_out)),
                     Some(Err(e)) => Err(e.clone()),
                     None => Err("its program was built by no structure".into()),
                 };

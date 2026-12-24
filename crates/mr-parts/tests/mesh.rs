@@ -9,7 +9,7 @@
 use mr_testing::exact::{compare, met};
 use mr_testing::unopened;
 use mr_parts::{Fed, image::Image};
-use mr_core::{Graph, Ray};
+use mr_core::{BuiltStructure, Ray};
 use mr_testing::{built, placed};
 
 const SCREEN: [u32; 2] = [160, 100];
@@ -19,8 +19,8 @@ const MESH: u32 = 7;
 /// Graph `name`, its primary hits also given as output `hits`; `gpu`: its walk, join, rays and
 /// shading in a unit on the GPU (the triangle query's open function compiled into them with
 /// its state).
-fn graph(name: &str, gpu: bool) -> Graph {
-    let mut g = mr_testing::graph(name);
+fn structure(name: &str, gpu: bool) -> BuiltStructure {
+    let mut g = mr_testing::structure(name);
     if gpu {
         mr_testing::on_gpu(&mut g, |n| ["walk", "join", "prim", "shade"].contains(&n.id.as_str()));
     }
@@ -29,7 +29,7 @@ fn graph(name: &str, gpu: bool) -> Graph {
 }
 
 /// The program of `g`, or `None` where its devices cannot be opened. Its world input, if any, fed the test world.
-fn program(g: &Graph) -> Option<Fed> {
+fn program(g: &BuiltStructure) -> Option<Fed> {
     match mr_testing::compile_feeding(g, &mr_parts::library(), Default::default()).map(mr_testing::fed) {
         Ok(p) => Some(p),
         Err(e) if unopened(&e) => {
@@ -78,7 +78,7 @@ fn frame(p: &mut Fed, mesh: Option<&[u32]>) -> (Image, Vec<[u32; 8]>) {
 /// Two frames of graph `name` (the world arrives on the first) with `mesh` and the view's
 /// fields `view`; `None` where its devices cannot be opened.
 fn frames(name: &str, gpu: bool, mesh: &[u32], view: &[(&str, f64)]) -> Option<Vec<(Image, Vec<[u32; 8]>)>> {
-    let mut p = program(&graph(name, gpu))?;
+    let mut p = program(&structure(name, gpu))?;
     for (field, v) in view {
         p.set_input_field("view", field, *v).unwrap();
     }
@@ -91,7 +91,7 @@ const LOW: &[(&str, f64)] = &[("x", 30.0), ("y", 2.5), ("z", -6.0), ("ty", 6.0)]
 /// one it gives on the CPU, for the voxels alone and boxes in front of and behind the ball, two
 /// views.
 #[test]
-fn the_mesh_graph_gives_the_same_image_on_cpu_and_gpu() {
+fn the_mesh_structure_gives_the_same_image_on_cpu_and_gpu() {
     let meshes = [vec![], around([9.3, 10.2, 8.6], 1.7), around([23.4, 9.1, 24.2], 3.1)];
     for (m, mesh) in meshes.iter().enumerate() {
         for view in [&[][..], LOW] {
@@ -108,8 +108,8 @@ fn the_mesh_graph_gives_the_same_image_on_cpu_and_gpu() {
 /// The graph's own mesh (one triangle given in its text) shows: its image differs from the
 /// voxels alone.
 #[test]
-fn the_graphs_own_triangle_shows() {
-    let mut ours = program(&graph("spine-mesh", false)).unwrap();
+fn the_structures_own_triangle_shows() {
+    let mut ours = program(&structure("spine-mesh", false)).unwrap();
     let (a, _) = frame(&mut ours, None);
     let (voxels, _) = frame(&mut ours, Some(&[]));
     assert!(a.matching(&voxels) < 0.99, "the triangle covers some pixels");
@@ -159,11 +159,11 @@ fn a_mesh_in_front_behind_or_inside_resolves_by_nearest_hit() {
 fn moving_the_mesh_through_its_input_moves_it_in_the_image() {
     let (here, there) = (around([9.3, 10.2, 8.6], 1.7), around([11.8, 10.2, 7.1], 1.7));
     for gpu in [false, true] {
-        let Some(mut p) = program(&graph("spine-mesh", gpu)) else { return };
+        let Some(mut p) = program(&structure("spine-mesh", gpu)) else { return };
         let (first, _) = frame(&mut p, Some(&here));
         let (moved, _) = frame(&mut p, Some(&there));
         let (back, _) = frame(&mut p, Some(&here));
-        let mut fresh = program(&graph("spine-mesh", gpu)).unwrap();
+        let mut fresh = program(&structure("spine-mesh", gpu)).unwrap();
         let (expected, _) = frame(&mut fresh, Some(&there));
         assert!(first.matching(&moved) < 0.99, "gpu {gpu}: the mesh moved in the image");
         assert_eq!(moved.matching(&expected), 1.0, "gpu {gpu}: moved = placed there from the start");
@@ -191,7 +191,7 @@ fn rays(seed: u32) -> Vec<(Ray, f32)> {
 fn joined_meshes_differ_between_apis_only_where_their_triangles_are_met_at_one_distance() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
-    let graph = |gpu: bool, seed: u32| {
+    let structure = |gpu: bool, seed: u32| {
         built(|s| {
             let gpu = gpu.then(|| s.unit(&["gpu"]));
             let view = s.input("camera data").named("view").field("w", 64).field("h", 64);
@@ -221,7 +221,7 @@ fn joined_meshes_differ_between_apis_only_where_their_triangles_are_met_at_one_d
     for seed in 1..=40 {
         // Per API the meshes and the hits of the two and of their join.
         let run = |gpu| {
-            let out = program(&graph(gpu, seed))?.frame().unwrap_or_else(|e| panic!("{e:?}"));
+            let out = program(&structure(gpu, seed))?.frame().unwrap_or_else(|e| panic!("{e:?}"));
             let words = |n: &str| out.iter().find(|o| o.name == n).unwrap().words.clone();
             // An output holds every part its producer gives: the corners and material lead each
             // of its 24 triangles.

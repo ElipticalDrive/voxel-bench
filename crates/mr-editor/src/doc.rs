@@ -19,8 +19,8 @@ use std::{
 };
 
 use mr_core::{
-    Graph, UnitSpec,
-    graph::{EdgeSpec, End, GateSpec, InputSpec, NodeSpec},
+    BuiltStructure, UnitSpec,
+    structure::{EdgeSpec, End, GateSpec, InputSpec, NodeSpec},
 };
 
 use mr_core::source::{Call, Place};
@@ -37,7 +37,7 @@ use crate::{
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Content {
     pub header: String,
-    pub graph: Graph,
+    pub graph: BuiltStructure,
 }
 
 impl Content {
@@ -89,7 +89,7 @@ fn head(text: &str) -> String {
 /// A program read: its text, the graph it builds, and how it runs where its host builds it.
 struct Built {
     text: String,
-    graph: Graph,
+    graph: BuiltStructure,
     source: Option<Source>,
 }
 
@@ -101,17 +101,17 @@ struct Built {
 /// `build` is false.
 fn built(at: &Path, settings: &Settings, build: bool) -> Result<Option<Built>, String> {
     if let Some(p) = mr_parts::program_at(at)? {
-        return Ok(Some(Built { text: p.text.into(), graph: p.graph_with(settings)?, source: None }));
+        return Ok(Some(Built { text: p.text.into(), graph: p.built_with(settings)?, source: None }));
     }
     if at.extension().is_none_or(|x| x != "rs") {
         return Ok(None);
     }
     let text = fs::read_to_string(at).map_err(|e| format!("{}: {e}", at.display()))?;
     let file = at.canonicalize().map_err(|e| format!("{}: {e}", at.display()))?;
-    let none = mr_core::worker::Reported { graph: Graph::default(), own: vec![] };
+    let none = mr_core::worker::Reported { structure: BuiltStructure::default(), own: vec![] };
     let mut source = Source { file: file.clone(), host: None, reported: none, started: None, settings: settings.clone(), text: text.clone(), reasons: vec![] };
     if !build {
-        return Ok(Some(Built { text, graph: Graph::default(), source: Some(source) }));
+        return Ok(Some(Built { text, graph: BuiltStructure::default(), source: Some(source) }));
     }
     match mr_parts::host::build(at) {
         Ok(host) => {
@@ -126,7 +126,7 @@ fn built(at: &Path, settings: &Settings, build: bool) -> Result<Option<Built>, S
     if source.host.is_none() && source.reasons.is_empty() {
         source.reasons = vec![mr_core::Invalid::new(file.display().to_string(), "its build failed")];
     }
-    Ok(Some(Built { text, graph: source.reported.graph.clone(), source: Some(source) }))
+    Ok(Some(Built { text, graph: source.reported.structure.clone(), source: Some(source) }))
 }
 
 /// Whether `path` is a renderer written as a Rust program (a shipped one's name, or a program's
@@ -175,7 +175,7 @@ pub enum Item {
 
 impl Item {
     /// Whether `g` has it.
-    pub(crate) fn is_in(&self, g: &Graph) -> bool {
+    pub(crate) fn is_in(&self, g: &BuiltStructure) -> bool {
         match self {
             Item::Node(id) => g.nodes.iter().any(|n| n.id == *id),
             Item::Input(name) => g.inputs.iter().any(|i| i.name == *name),
@@ -380,7 +380,7 @@ pub enum Edit {
     /// The leading comment.
     Describe(String),
     /// A graph's units, nodes, groups, edges and outputs beside those there, none of a name taken.
-    Insert(Box<Graph>),
+    Insert(Box<BuiltStructure>),
     /// Source lines (statements calling on a structure, as copied from a program) pasted into
     /// a program's source ([`splice::Source::paste`]).
     Paste(String),
@@ -406,27 +406,27 @@ fn found<'a, T>(list: &'a mut [T], what: &str, name: &str, is: impl Fn(&T) -> bo
     list.iter_mut().find(|t| is(t)).ok_or(format!("no {what} `{name}`"))
 }
 
-fn node<'a>(g: &'a mut Graph, id: &str) -> Result<&'a mut NodeSpec, String> {
+fn node<'a>(g: &'a mut BuiltStructure, id: &str) -> Result<&'a mut NodeSpec, String> {
     found(&mut g.nodes, "node", id, |n| n.id == id)
 }
 
-fn input<'a>(g: &'a mut Graph, name: &str) -> Result<&'a mut InputSpec, String> {
+fn input<'a>(g: &'a mut BuiltStructure, name: &str) -> Result<&'a mut InputSpec, String> {
     found(&mut g.inputs, "input node", name, |i| i.name == name)
 }
 
-fn output<'a>(g: &'a mut Graph, name: &str) -> Result<&'a mut (String, End), String> {
+fn output<'a>(g: &'a mut BuiltStructure, name: &str) -> Result<&'a mut (String, End), String> {
     found(&mut g.outputs, "output node", name, |o| o.0 == name)
 }
 
-fn unit<'a>(g: &'a mut Graph, name: &str) -> Result<&'a mut UnitSpec, String> {
+fn unit<'a>(g: &'a mut BuiltStructure, name: &str) -> Result<&'a mut UnitSpec, String> {
     found(&mut g.topology.units, "unit", name, |u| u.name == name)
 }
 
-fn edge<'a>(g: &'a mut Graph, id: &EdgeId) -> Result<&'a mut EdgeSpec, String> {
+fn edge<'a>(g: &'a mut BuiltStructure, id: &EdgeId) -> Result<&'a mut EdgeSpec, String> {
     found(&mut g.edges, "edge", &format!("{} -> {}", id.from, id.to), |e| e.from == id.from && e.to == id.to)
 }
 
-fn gate<'a>(g: &'a mut Graph, id: &EdgeId, i: usize) -> Result<&'a mut GateSpec, String> {
+fn gate<'a>(g: &'a mut BuiltStructure, id: &EdgeId, i: usize) -> Result<&'a mut GateSpec, String> {
     let e = edge(g, id)?;
     let n = e.gates.len();
     e.gates.get_mut(i).ok_or(format!("the edge has {n} gates, no gate {i}"))
@@ -443,7 +443,7 @@ fn set(list: &mut Vec<(String, f64)>, name: &str, value: Option<f64>) {
 }
 
 /// `name` is no node's, input node's or group's: an edge tells them apart by name.
-fn free(g: &Graph, name: &str) -> Result<(), String> {
+fn free(g: &BuiltStructure, name: &str) -> Result<(), String> {
     if g.nodes.iter().any(|n| n.id == name) || g.inputs.iter().any(|i| i.name == name) {
         return Err(format!("`{name}` is the name of a node already"));
     }
@@ -460,7 +460,7 @@ fn unused<'a>(what: &str, name: &str, mut taken: impl Iterator<Item = &'a String
 }
 
 /// Every end at node `id` named `to`.
-fn rename_ends(g: &mut Graph, id: &str, to: &str) {
+fn rename_ends(g: &mut BuiltStructure, id: &str, to: &str) {
     let ends = g.edges.iter_mut().flat_map(|e| [&mut e.from, &mut e.to]).chain(g.outputs.iter_mut().map(|(_, e)| e));
     let ends = ends.chain(g.groups.iter_mut().flat_map(|g| &mut g.members).map(|(_, e)| e));
     for e in ends.filter(|e| e.node == id) {
@@ -468,7 +468,7 @@ fn rename_ends(g: &mut Graph, id: &str, to: &str) {
     }
 }
 
-fn drop_edges(g: &mut Graph, id: &str) {
+fn drop_edges(g: &mut BuiltStructure, id: &str) {
     g.edges.retain(|e| e.from.node != id && e.to.node != id);
     g.groups.iter_mut().for_each(|g| g.members.retain(|(_, from)| from.node != id));
 }
@@ -702,13 +702,13 @@ pub struct Document {
     /// What the editor sets beyond the boundary ([`Document::beyond`]), and the structure shown:
     /// its own with that over it.
     beyond: crate::boundary::Around,
-    shown: Graph,
+    shown: BuiltStructure,
 }
 
 /// What of `g` a program states, its parts in an order of their own: two programs building the
 /// same structure state the same.
-fn structure(g: &Graph) -> Graph {
-    let mut g = Graph { topology: g.topology.clone(), inputs: g.inputs.clone(), nodes: g.nodes.clone(), groups: g.groups.clone(), edges: g.edges.clone(), outputs: g.outputs.clone(), ..Graph::default() };
+fn structure(g: &BuiltStructure) -> BuiltStructure {
+    let mut g = BuiltStructure { topology: g.topology.clone(), inputs: g.inputs.clone(), nodes: g.nodes.clone(), groups: g.groups.clone(), edges: g.edges.clone(), outputs: g.outputs.clone(), ..BuiltStructure::default() };
     g.topology.units.sort_by_key(|u| u.name.clone());
     g.inputs.sort_by_key(|i| i.name.clone());
     g.nodes.sort_by_key(|n| n.id.clone());
@@ -865,14 +865,14 @@ fn flat(edit: &Edit) -> Vec<Edit> {
 }
 
 /// Whether the canvas's edits make all of `g`: no groups, and units of devices alone.
-fn plain(g: &Graph) -> bool {
+fn plain(g: &BuiltStructure) -> bool {
     let unit = |u: &UnitSpec| u.cores.is_none() && u.driver.is_none() && u.members.is_empty() && u.machine == mr_core::Machine::This;
     g.groups.is_empty() && g.topology.units.iter().all(unit)
 }
 
 /// The canvas's edits that make `g` ([`plain`]) beside what is there, in an order each finds
 /// what it names made.
-fn made_by(g: &Graph) -> Vec<Edit> {
+fn made_by(g: &BuiltStructure) -> Vec<Edit> {
     let mut all = vec![];
     for u in &g.topology.units {
         all.push(Edit::AddUnit { name: u.name.clone(), devices: u.devices.clone() });
@@ -907,7 +907,7 @@ fn made_by(g: &Graph) -> Vec<Edit> {
 }
 
 /// Where the source made what `edit` changes in `g`, if it recorded that.
-fn made_at(g: &Graph, edit: &Edit) -> Option<mr_core::source::Place> {
+fn made_at(g: &BuiltStructure, edit: &Edit) -> Option<mr_core::source::Place> {
     let node = |id: &str| g.nodes.iter().find(|n| n.id == id).and_then(|n| n.places.made);
     let edge = |e: &EdgeId| g.edges.iter().find(|x| EdgeId::of(x) == *e).and_then(|x| x.places.made);
     let input = |name: &str| g.inputs.iter().find(|i| i.name == name).and_then(|i| i.places.made);
@@ -1098,7 +1098,7 @@ impl Document {
     /// its source's text alone.
     /// Where the canvas edited the structure since it was built and the build gives another,
     /// that is said (once): the build's is shown whatever was.
-    pub fn rebuilt(&mut self, graph: Graph, text: &str) -> Option<String> {
+    pub fn rebuilt(&mut self, graph: BuiltStructure, text: &str) -> Option<String> {
         let edited = std::mem::take(&mut self.shaped);
         let other = edited && structure(&graph) != structure(&self.content.graph);
         self.content.graph = graph;
@@ -1142,7 +1142,7 @@ impl Document {
 
     /// The structure shown and run: its own, what the editor sets beyond the boundary over it
     /// ([`Document::beyond`]).
-    pub fn graph(&self) -> &Graph {
+    pub fn graph(&self) -> &BuiltStructure {
         &self.shown
     }
 

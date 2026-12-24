@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use mr_core::{
-    Access, ApiType, Builds, Category, Component, Domain, DynNode, Feature, FnDecl, Graph, InputElement, Io, Kind,
+    Access, ApiType, Builds, Category, Component, Domain, DynNode, Feature, FnDecl, BuiltStructure, InputElement, Io, Kind,
     Library, Options, Out, Port, Program, Read, Stored, UnitSpec, Value, Write,
 };
 use mr_parts::planted;
@@ -49,14 +49,14 @@ fn library(seen: &Arc<Seen>) -> Library {
     recorded::recording(mr_parts::library(), &seen.sources, |_| true)
 }
 
-fn compiled(g: &Graph, lib: &Library) -> Result<Program, String> {
+fn compiled(g: &BuiltStructure, lib: &Library) -> Result<Program, String> {
     Program::compile_with(g, lib, Options { builds: Builds::Wait, ..Options::default() })
         .map_err(|e| mr_core::compile::said(&e))
 }
 
 /// [`compiled`], or why it cannot be reached here (`Err(None)`, said): a device that cannot be
 /// opened or lacks a capability the code declares.
-fn reached(g: &Graph, lib: &Library, said: &str) -> Result<Program, Option<String>> {
+fn reached(g: &BuiltStructure, lib: &Library, said: &str) -> Result<Program, Option<String>> {
     match Program::compile_with(g, lib, Options { builds: Builds::Wait, ..Options::default() }) {
         Ok(p) => Ok(p),
         Err(e) if mr_core::compile::unreachable(&e) => {
@@ -70,8 +70,8 @@ fn reached(g: &Graph, lib: &Library, said: &str) -> Result<Program, Option<Strin
 // ---- Lighting, with the library: sources recorded by wrapping every API's back end.
 
 /// `name` with lighting requested by its view as `lighting` says (`None`: as the file states).
-fn spine(name: &str, lighting: Option<f64>) -> Graph {
-    let mut g = mr_testing::graph(name);
+fn spine(name: &str, lighting: Option<f64>) -> BuiltStructure {
+    let mut g = mr_testing::structure(name);
     if let Some(v) = lighting {
         set_field(&mut g, "view", "lighting", Some(v));
     }
@@ -171,7 +171,7 @@ fn show_lists_each_outputs_features() {
 #[test]
 fn each_output_says_its_own_features() {
     let lib = mr_parts::library();
-    let mut g = mr_testing::graph("spine");
+    let mut g = mr_testing::structure("spine");
     mr_testing::set_field(&mut g, "view", "lighting", Some(0.0));
     mr_testing::show(&mut g, "hits", "prim.hits");
     let p = compiled(&g, &lib).unwrap();
@@ -194,7 +194,7 @@ fn each_output_says_its_own_features() {
 /// request (or states that the feature does not apply): support holds per output. Checked by the
 /// trace alone, without a device.
 #[test]
-fn every_shipped_graph_supports_per_output_what_its_views_request() {
+fn every_shipped_structure_supports_per_output_what_its_views_request() {
     let lib = mr_parts::library();
     // Beside the shipped programs, the components a setting chooses in them.
     let set = &[
@@ -203,9 +203,9 @@ fn every_shipped_graph_supports_per_output_what_its_views_request() {
         "faces raster=hardware_face_raster raster.place=gpu shade.place=gpu",
         "blocks bvh=hardware_box_query prim.place=gpu shade.place=gpu",
     ];
-    let graphs = mr_testing::shipped_and(set);
-    assert!(!graphs.is_empty());
-    let refused: Vec<String> = graphs
+    let structures = mr_testing::shipped_and(set);
+    assert!(!structures.is_empty());
+    let refused: Vec<String> = structures
         .iter()
         .flat_map(|(name, g)| match mr_core::features::apply_with_origins(g, &lib) {
             Ok((_, _, _, lacking)) => lacking.iter().map(|i| format!("{name}: {i}")).collect(),
@@ -219,10 +219,10 @@ fn every_shipped_graph_supports_per_output_what_its_views_request() {
 /// support is asked by the edge, and the hits' type carries no kind of information lighting
 /// concerns, so the program's reader of that output asks nothing of it.
 #[test]
-fn a_lit_graph_shows_hits_as_a_second_output() {
+fn a_lit_structure_shows_hits_as_a_second_output() {
     let lib = mr_parts::library();
-    let mut g = mr_testing::graph("blocks.rs");
-    let hits = mr_core::graph::End { node: "prim".into(), port: "hits".into() };
+    let mut g = mr_testing::structure("blocks.rs");
+    let hits = mr_core::structure::End { node: "prim".into(), port: "hits".into() };
     g.outputs.push(("hits".into(), hits));
     let (_, supported, _, lacking) = mr_core::features::apply_with_origins(&g, &lib).expect("applied");
     assert!(lacking.is_empty(), "{lacking:?}");
@@ -234,21 +234,21 @@ fn a_lit_graph_shows_hits_as_a_second_output() {
 /// what the same graph gives run here; unlit, the lights it is given are passed over.
 #[test]
 fn isolated_renderers_lit_and_unlit_give_what_they_give_here() {
-    let graphs = [spine("spine", None), spine("spine", Some(0.0))];
-    let renderers: Vec<mr_core::Renderer> = graphs
+    let structures = [spine("spine", None), spine("spine", Some(0.0))];
+    let renderers: Vec<mr_core::Renderer> = structures
         .iter()
         .map(|g| {
             let g = g.clone();
             mr_core::Renderer::start("spine", move || compiled(&g, &mr_parts::library()))
         })
         .collect();
-    let given = |g: &Graph| {
+    let given = |g: &BuiltStructure| {
         let inputs: Vec<(String, String)> = mr_parts::inputs_of(g);
         let mut v = mr_parts::sized(g, SIZE).unwrap();
         v.extend(mr_testing::feeder(&inputs).values());
         v
     };
-    let replies: Vec<_> = renderers.iter().zip(&graphs).map(|(r, g)| mr_core::Isolated::shoot_with(r, vec![], given(g), true)).collect();
+    let replies: Vec<_> = renderers.iter().zip(&structures).map(|(r, g)| mr_core::Isolated::shoot_with(r, vec![], given(g), true)).collect();
     let mut images = vec![];
     for (reply, lighting) in replies.into_iter().zip([None, Some(0.0)]) {
         let words = reply.wait().unwrap().outputs.unwrap()[0].words.to_vec();
@@ -438,7 +438,7 @@ fn glimmering(s: &Structure, shine: i32, gleam: i32, gpu: bool) -> Node<'_> {
     e
 }
 
-fn refused(g: &Graph, lib: &Library) -> String {
+fn refused(g: &BuiltStructure, lib: &Library) -> String {
     compiled(g, lib).err().expect("refused")
 }
 
@@ -476,12 +476,12 @@ fn two_in<'s>(s: &'s Structure, shine: i32, blocking: &str) -> (Input<'s>, Node<
 }
 
 /// [`two_in`], `b` shown through one that carries nothing.
-fn two(shine: i32) -> Graph {
+fn two(shine: i32) -> BuiltStructure {
     two_by(shine, "block")
 }
 
 /// [`two_in`] alone.
-fn two_by(shine: i32, blocking: &str) -> Graph {
+fn two_by(shine: i32, blocking: &str) -> BuiltStructure {
     built(|s| {
         two_in(s, shine, blocking);
     })
@@ -493,7 +493,7 @@ fn two_by(shine: i32, blocking: &str) -> Graph {
 /// refused, naming the edge where support is lost; of a type carrying no such kind it is asked
 /// nothing (and supports none).
 #[test]
-fn two_outputs_of_one_graph_support_different_sets() {
+fn two_outputs_of_one_structure_support_different_sets() {
     let lib = planted_library(&Arc::default());
     let e = refused(&two(1), &lib);
     assert!(e.contains("b: its view `v` requests `shine`, which this output does not support: support is lost at `s.out -> b.x`"), "{e}");
@@ -581,7 +581,7 @@ fn an_input_asks_its_writer_for_a_feature_its_node_supports_in_another_kind() {
         ("shades", mr_core::component_maker(shades)),
         ("dull", mr_core::component_maker(dull)),
     ]);
-    let graph = |from: &str, glint: i32| {
+    let structure = |from: &str, glint: i32| {
         built(|s| {
             let v = requesting(s, &[("glint", glint)]);
             let glow = s.input("Words").named("g");
@@ -618,13 +618,13 @@ fn an_input_asks_its_writer_for_a_feature_its_node_supports_in_another_kind() {
     };
     let options = Options { builds: Builds::Wait, ..Options::default() };
     for (from, edge) in [("o", "s.share: reads `o.out`"), ("m", "m.second: reads `o.out`")] {
-        let said: Vec<String> = Program::refused(&graph(from, 1), &lib, options).iter().map(|e| e.to_string()).collect();
+        let said: Vec<String> = Program::refused(&structure(from, 1), &lib, options).iter().map(|e| e.to_string()).collect();
         assert_eq!(said.len(), 1, "{from}: {said:?}");
         assert!(said[0].contains(&format!("{edge}, whose view `v` requests `glint`, which that output does not support")), "{said:?}");
         assert!(said[0].contains("support is lost at `v.value -> o.view`"), "{said:?}");
     }
     for (from, glint, supported) in [("c", 1, true), ("c", 0, true), ("o", 0, false), ("m", 0, false)] {
-        let mut p = compiled(&graph(from, glint), &lib).unwrap();
+        let mut p = compiled(&structure(from, glint), &lib).unwrap();
         let f = &p.features()[0];
         assert_eq!((f.supported.contains(&"glint"), f.unsupported.contains(&"glint")), (supported, !supported), "{from}: {f:?}");
         if glint == 1 {
@@ -1591,7 +1591,7 @@ fn a_feature_the_code_of_an_api_lacks_is_refused_there() {
     let api = holding(&lib);
     assert_eq!(dim().lacks(api), ["shine"]);
     assert!(dim().lacks(native(&lib)).is_empty() && glimmers().lacks(api).is_empty());
-    let graph = |shine: i32, gpu: bool, fault: bool| {
+    let structure = |shine: i32, gpu: bool, fault: bool| {
         built(|s| {
             let unit = gpu.then(|| s.unit(&["gpu"]).named("words"));
             let v = requesting(s, &[("shine", shine)]);
@@ -1607,7 +1607,7 @@ fn a_feature_the_code_of_an_api_lacks_is_refused_there() {
         })
     };
     let options = Options { builds: Builds::Wait, ..Options::default() };
-    let gathered = Program::refused(&graph(1, true, true), &lib, options);
+    let gathered = Program::refused(&structure(1, true, true), &lib, options);
     if mr_core::compile::unreachable(&gathered) {
         eprintln!("SKIPPED dim on the GPU: {gathered:?}");
         return;
@@ -1619,10 +1619,10 @@ fn a_feature_the_code_of_an_api_lacks_is_refused_there() {
     }
     assert!(said.iter().any(|e| e.contains("has no knob `zz`")), "{said:?}");
     assert_eq!(said.len(), 2, "{said:?}");
-    assert!(refused(&graph(1, true, false), &lib).contains("lacks the feature `shine`"));
+    assert!(refused(&structure(1, true, false), &lib).contains("lacks the feature `shine`"));
     for (shine, gpu) in [(0, true), (1, false)] {
         let at = format!("shine {shine}, gpu {gpu}");
-        let mut p = match reached(&graph(shine, gpu, false), &lib, &at) {
+        let mut p = match reached(&structure(shine, gpu, false), &lib, &at) {
             Ok(p) => p,
             Err(None) => continue,
             Err(Some(e)) => panic!("{at}: {e}"),

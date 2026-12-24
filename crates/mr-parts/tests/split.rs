@@ -13,8 +13,8 @@
 //! writes the grid whole and the grids join by the scatter's combine. An ordered combine there
 //! is refused by name, and so is a grid whose extent is read in pieces.
 use mr_core::structure::{Node, Structure, Unit};
-use mr_core::{Access, Cells, Combine, Component, Domain, DynNode, FnDecl, Graph, Io, Library, Options, Out, Program, Read, UnitSpec, Write};
-use mr_testing::{built, end, frame_stored, graph, link, node_of};
+use mr_core::{Access, Cells, Combine, Component, Domain, DynNode, FnDecl, BuiltStructure, Io, Library, Options, Out, Program, Read, UnitSpec, Write};
+use mr_testing::{built, end, frame_stored, structure, link, node_of};
 
 /// The device slot the system itself runs on.
 const HOST: &str = "cpu";
@@ -28,7 +28,7 @@ fn all(s: &Structure, n: usize) -> Unit<'_> {
 
 /// `g` with node `node` on a work group of `n` units, its output `out` joined after it, for
 /// every reader; what it reads, read whole.
-fn grouped(g: &Graph, node: &str, out: &str, n: usize) -> Graph {
+fn grouped(g: &BuiltStructure, node: &str, out: &str, n: usize) -> BuiltStructure {
     let mut g = g.clone();
     g.topology.units.extend(built(|s| { all(s, n); }).topology.units);
     mr_testing::node_mut(&mut g, node).unit = Some("all".into());
@@ -43,7 +43,7 @@ fn grouped(g: &Graph, node: &str, out: &str, n: usize) -> Graph {
 
 /// `g` with node `node` on a work group of `n` units: what it reads by `port` split before it,
 /// its output `out` joined after it, for every reader.
-fn split(g: &Graph, node: &str, port: &str, out: &str, n: usize) -> Graph {
+fn split(g: &BuiltStructure, node: &str, port: &str, out: &str, n: usize) -> BuiltStructure {
     let mut g = grouped(g, node, out, n);
     let to = end(&format!("{node}.{port}"));
     let read = g.edges.iter_mut().find(|e| e.to == to).expect("the port is bound");
@@ -59,7 +59,7 @@ fn gives(component: &str) -> &'static str {
 }
 
 /// `g` with `component` reading the colour its output shows and shown in its place.
-fn then(g: &Graph, component: &str) -> Graph {
+fn then(g: &BuiltStructure, component: &str) -> BuiltStructure {
     let mut g = g.clone();
     let view = mr_testing::input_of(&g, "camera data").to_string();
     let shown = std::mem::replace(&mut g.outputs[0].1, end(&format!("after.{}", gives(component))));
@@ -68,7 +68,7 @@ fn then(g: &Graph, component: &str) -> Graph {
     g
 }
 
-fn made(g: &Graph, lib: &Library, deterministic: bool) -> Program {
+fn made(g: &BuiltStructure, lib: &Library, deterministic: bool) -> Program {
     let options = Options { deterministic, builds: mr_core::Builds::Wait, ..Options::default() };
     Program::compile_with(g, lib, options).unwrap_or_else(|e| panic!("{e:?}\n{g}"))
 }
@@ -83,7 +83,7 @@ fn runs(p: Program) -> (Vec<Vec<u32>>, Vec<mr_core::RanOn>) {
 
 /// Holds `g`, a graph whose `node` is on a work group of `n`, to the values of `whole`, on both
 /// schedules: each unit ran its share once a run, on its one core, and the join ran.
-fn same(name: &str, whole: &Graph, g: &Graph, node: &str, n: usize) {
+fn same(name: &str, whole: &BuiltStructure, g: &BuiltStructure, node: &str, n: usize) {
     let lib = mr_parts::library();
     let want = runs(made(whole, &lib, false)).0;
     assert!(want.iter().all(|w| w.iter().any(|&x| x != w[0])), "{name}: nothing to see");
@@ -101,7 +101,7 @@ fn same(name: &str, whole: &Graph, g: &Graph, node: &str, n: usize) {
 #[test]
 fn a_shipped_program_split_over_a_work_group_gives_its_values() {
     for name in ["spine", "columns", "spine-mesh", "textured", "spine-async"] {
-        let g = graph(name);
+        let g = structure(name);
         let shade = mr_testing::shown(&g).id.clone();
         for n in [2, 3] {
             same(name, &g, &split(&g, &shade, "hits", "colour", n), &shade, n);
@@ -112,7 +112,7 @@ fn a_shipped_program_split_over_a_work_group_gives_its_values() {
 #[test]
 fn a_reader_of_its_neighbours_reads_across_the_borders_of_pieces() {
     for component in ["fxaa", "binomial_blur"] {
-        let g = then(&graph("spine"), component);
+        let g = then(&structure("spine"), component);
         // As many pieces as rows, nearly: every window crosses borders.
         for n in [2, 3, 16] {
             same(component, &g, &split(&g, "after", "colour", gives(component), n), "after", n);
@@ -125,7 +125,7 @@ fn a_reader_of_its_neighbours_reads_across_the_borders_of_pieces() {
 /// neighbours, the colour read whole.
 #[test]
 fn a_grid_node_reading_nothing_in_pieces_stands_on_a_work_group() {
-    let g = graph("spine");
+    let g = structure("spine");
     let prim = mr_testing::feeders(&g, "shade").iter().find(|n| n.component == "primary").expect("fed").id.clone();
     for n in [2, 3] {
         same("primary", &g, &grouped(&g, &prim, "hits", n), &prim, n);
@@ -140,7 +140,7 @@ fn a_grid_node_reading_nothing_in_pieces_stands_on_a_work_group() {
 /// pieces, no join between.
 #[test]
 fn a_node_reads_the_pieces_its_own_work_group_wrote() {
-    let g = then(&graph("spine"), "fxaa");
+    let g = then(&structure("spine"), "fxaa");
     let shade = mr_testing::feeders(&g, "after").iter().find(|n| !n.component.is_empty()).expect("fed").id.clone();
     let mut both = split(&g, &shade, "hits", "colour", 3);
     mr_testing::node_mut(&mut both, "after").unit = Some("all".into());
@@ -154,7 +154,7 @@ fn a_node_reads_the_pieces_its_own_work_group_wrote() {
 
 /// `g` (a program ending in `after`) with its shading split over a work group of two and `after`
 /// split again after the join, over the group `second`: `all` itself, or another of its members.
-fn in_series(g: &Graph, second: &str) -> Graph {
+fn in_series(g: &BuiltStructure, second: &str) -> BuiltStructure {
     let shade = mr_testing::feeders(g, "after").iter().find(|n| !n.component.is_empty()).expect("fed").id.clone();
     let mut two = split(g, &shade, "hits", "colour", 2);
     if second != "all" {
@@ -175,7 +175,7 @@ fn in_series(g: &Graph, second: &str) -> Graph {
 /// those of the program unsplit.
 #[test]
 fn two_stages_split_in_series_over_the_same_units_give_the_values_unsplit() {
-    let g = then(&graph("spine"), "fxaa");
+    let g = then(&structure("spine"), "fxaa");
     let shade = mr_testing::feeders(&g, "after").iter().find(|n| !n.component.is_empty()).expect("fed").id.clone();
     for second in ["all", "again"] {
         let two = in_series(&g, second);
@@ -207,7 +207,7 @@ fn a_split_reading_its_own_join_is_refused_naming_the_edge_closing_the_circle() 
 /// observed: every value the program unsplit gives, and the parts run where they are put.
 #[test]
 fn split_and_join_are_placed_and_observed_as_any_part() {
-    let g = graph("spine");
+    let g = structure("spine");
     let shade = mr_testing::shown(&g).id.clone();
     let mut cut = split(&g, &shade, "hits", "colour", 2);
     cut.topology.units.extend(built(|s| { s.unit(&[HOST]).cores(1).named("ends"); }).topology.units);
@@ -230,11 +230,11 @@ fn split_and_join_are_placed_and_observed_as_any_part() {
 /// as the edge past the split holds them, though an output holds them whole.
 #[test]
 fn a_split_hands_on_the_parts_its_readers_read() {
-    let mut g = graph("spine");
+    let mut g = structure("spine");
     let view = mr_testing::input_of(&g, "camera data").to_string();
     mr_testing::edge_mut(&mut g, &format!("{view}.value"), "prim.view").late = true;
     let cut = split(&g, "shade", "hits", "colour", 2);
-    let words = |mut g: Graph| {
+    let words = |mut g: BuiltStructure| {
         mr_testing::show(&mut g, "hits", "prim.hits");
         runs(made(&g, &mr_parts::library(), false)).0
     };
@@ -261,7 +261,7 @@ fn a_type_splits_by_its_stored_form() {
     assert_eq!((form.upload)(&split.join(pieces, Some(last))), words);
 
     let mut lib = mr_parts::library();
-    let g = then(&graph("spine"), "fxaa");
+    let g = then(&structure("spine"), "fxaa");
     for (_, make) in lib.components_mut().iter_mut().filter(|c| c.0 == "fxaa") {
         let mut c = make();
         c.inputs[0] = by_form(&c.inputs[0]);
@@ -278,8 +278,8 @@ fn a_type_splits_by_its_stored_form() {
 /// A knob set while the program runs reaches every member.
 #[test]
 fn a_knob_set_reaches_every_member_of_the_group() {
-    let g = then(&graph("spine"), "binomial_blur");
-    let gave = |g: &Graph| {
+    let g = then(&structure("spine"), "binomial_blur");
+    let gave = |g: &BuiltStructure| {
         let mut p = mr_testing::fed(made(g, &mr_parts::library(), false));
         let before = frame_stored(&mut p, SIZE).unwrap()[0].1.to_vec();
         p.set_knob("after", "strength", 0.0).unwrap();
@@ -295,7 +295,7 @@ fn a_knob_set_reaches_every_member_of_the_group() {
 #[cfg(target_os = "linux")]
 #[test]
 fn the_members_run_on_the_threads_of_their_units() {
-    let g = then(&graph("spine"), "fxaa");
+    let g = then(&structure("spine"), "fxaa");
     let mut cut = split(&g, "after", "colour", gives("fxaa"), 3);
     // Names no other test's units have.
     for u in &mut cut.topology.units {
@@ -369,7 +369,7 @@ fn library() -> Library {
 #[test]
 fn a_member_crashing_fails_the_run_naming_the_node() {
     let g = {
-        let mut g = graph("spine");
+        let mut g = structure("spine");
         let shown = std::mem::replace(&mut g.outputs[0].1, end("bad.out"));
         g.nodes.push(node_of("bad", "crashing"));
         let view = mr_testing::input_of(&g, "camera data").to_string();
@@ -385,7 +385,7 @@ fn a_member_crashing_fails_the_run_naming_the_node() {
 }
 
 /// Every refusal of `g`, no code of it made.
-fn said(g: &Graph, lib: &Library) -> Vec<String> {
+fn said(g: &BuiltStructure, lib: &Library) -> Vec<String> {
     Program::refused(g, lib, Options::default()).iter().map(|e| e.to_string()).collect()
 }
 
@@ -510,7 +510,7 @@ fn what_is_not_split_is_refused_saying_why() {
     }
     let empty = Structure::default();
     empty.work_group(&[]);
-    assert_eq!(empty.graph().unwrap_err(), "a work group of no unit");
+    assert_eq!(empty.built().unwrap_err(), "a work group of no unit");
 }
 
 /// A work group a graph states of a unit that is not there: refused once, by the group, beside
@@ -518,7 +518,7 @@ fn what_is_not_split_is_refused_saying_why() {
 #[test]
 fn a_member_that_is_not_there_is_refused_beside_another() {
     let lib = library();
-    let mut g = split(&graph("spine"), "shade", "hits", "colour", 2);
+    let mut g = split(&structure("spine"), "shade", "hits", "colour", 2);
     assert_eq!(said(&g, &lib), Vec::<String>::new());
     let group = g.topology.units.iter_mut().find(|u| u.is_group()).expect("a work group");
     group.members = vec!["gone".into()];
@@ -536,7 +536,7 @@ fn a_member_that_is_not_there_is_refused_beside_another() {
 
 #[test]
 fn a_program_is_written_with_its_work_groups() {
-    let g = split(&graph("spine"), "shade", "hits", "colour", 2);
+    let g = split(&structure("spine"), "shade", "hits", "colour", 2);
     let program = mr_core::structure::written(&g, "").unwrap();
     for statement in ["let all = s.work_group(&[u0, u1]).named(\"all\");", ".within(all)", "s.node(\"split\").named(\"cut\")"] {
         assert!(program.contains(statement), "{statement} in\n{program}");
@@ -553,16 +553,16 @@ fn is_the_number(part: &str) -> bool {
 /// (where a split made nodes they would refuse it): what the graph as written holds, the frame's
 /// number read behind the output among it; before, none.
 #[test]
-fn a_split_graph_as_compiled_holds_its_inputs_as_written() {
+fn a_split_structure_as_compiled_holds_its_inputs_as_written() {
     let lib = mr_parts::library();
     let reads = |c: &str| lib.listed(c).is_some_and(|(_, make)| make().inputs.iter().any(|p| p.reads.iter().any(|(r, _)| is_the_number(r))));
     let refines = |c: &str| lib.component(c).is_some_and(|c| c.outputs.len() == 1 && !c.outputs[0].carries.is_empty());
     let reader = lib.components().iter().map(|(c, _)| *c).find(|c| reads(c) && refines(c)).expect("a reader of the number");
-    let g = mr_testing::behind_the_output(&lib, &graph("spine"), reader);
+    let g = mr_testing::behind_the_output(&lib, &structure("spine"), reader);
     let g = split(&g, "shade", "hits", "colour", 2);
     let traced = mr_core::members::as_compiled(&g, &lib).unwrap_or_else(|e| panic!("{e:?}"));
     let mut held = 0;
-    for i in traced.graph.inputs.iter().filter(|i| g.inputs.iter().any(|w| w.name == i.name)) {
+    for i in traced.structure.inputs.iter().filter(|i| g.inputs.iter().any(|w| w.name == i.name)) {
         let written = mr_parts::input_held(&g, &lib, &i.name).unwrap();
         let none = mr_core::InputElement::given(&i.ty, &mr_core::input::stored_type(&lib, &i.ty).unwrap(), 0);
         held += usize::from(written.0 != none);
@@ -698,7 +698,7 @@ fn items_mark() -> Component {
 
 /// The seeds' items scattered by `component`, its outputs `shown`: on one unit (`members` 0)
 /// or on a work group of `members`, the items split going in and the size, where `cut_size`, too.
-fn scattering(component: &str, shown: &[&str], members: usize, cut_size: bool) -> Graph {
+fn scattering(component: &str, shown: &[&str], members: usize, cut_size: bool) -> BuiltStructure {
     built(|s| {
         let seed = s.node("seeds").named("s");
         let mut p = s.node(component).named("p");
@@ -726,7 +726,7 @@ fn scattering(component: &str, shown: &[&str], members: usize, cut_size: bool) -
 #[test]
 fn a_scatter_on_a_work_group_joins_the_members_grids_by_its_combine() {
     let lib = library();
-    let outputs = |g: &Graph, deterministic: bool| -> Vec<(String, Vec<u32>)> {
+    let outputs = |g: &BuiltStructure, deterministic: bool| -> Vec<(String, Vec<u32>)> {
         let mut p = made(g, &lib, deterministic);
         let mut got: Vec<_> = (0..2).flat_map(|_| p.next_stored().unwrap_or_else(|f| panic!("{f}"))).map(|(n, w, _)| (n, w.to_vec())).collect();
         got.sort();

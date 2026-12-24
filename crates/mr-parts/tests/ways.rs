@@ -82,7 +82,7 @@ fn a_part_added_feeds_no_check_until_a_type_lists_it() {
 /// The sampler's size of graph is a setting: the largest graph of many seeds grows with it, and
 /// the default is the one `sample` makes.
 #[test]
-fn the_sampler_makes_graphs_of_the_size_given() {
+fn the_sampler_makes_structures_of_the_size_given() {
     use mr_core::sample::{NODES, sample, sample_of};
     let lib = mr_parts::library();
     let largest = |nodes: usize| (0..60u64).map(|seed| sample_of(&lib, seed, nodes).nodes.len()).max().unwrap();

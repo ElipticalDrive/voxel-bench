@@ -1,7 +1,7 @@
 //! Everything the user can do, as commands: the UI pushes them into a [`Queue`], which the
 //! editor drains once a frame, and a script plays them. Their text form, one per line, is
 //! [`crate::script`]'s documentation.
-use mr_core::graph::{End, INPUT_PORT};
+use mr_core::structure::{End, INPUT_PORT};
 
 use crate::{
     boundary::Change,

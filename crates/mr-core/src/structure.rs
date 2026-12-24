@@ -1,6 +1,6 @@
 //! A renderer's structure as a Rust program builds it: the program creates objects (input
 //! nodes, nodes, units, outputs) and hands each a reference to the objects it reads; the
-//! structure it built is a [`Graph`]; [`written`] gives the program back.
+//! structure it built is a [`BuiltStructure`]; [`written`] gives the program back.
 //!
 //! ```
 //! use mr_core::structure::{Gate, Structure};
@@ -15,8 +15,8 @@
 //! walk.read("rays", cam.out("rays")).asynchronous().knob("waiting", f64::INFINITY);
 //! walk.read("more", cam.out("more")).observe("seen").gate(Gate::default().knob("latency", 20));
 //! s.output(walk.out("hits")).named("shown");
-//! let graph = s.graph().unwrap();
-//! assert_eq!(graph.nodes[1].id, "some_walk");
+//! let structure = s.built().unwrap();
+//! assert_eq!(structure.nodes[1].id, "some_walk");
 //! ```
 //!
 //! A group ([`crate::groups`]) is an object containing others: a value of a type of members,
@@ -31,7 +31,7 @@
 //! both.member("near", near.out("out")).member("far", far.out("out"));
 //! s.node("some_reader").read("pair", both);
 //! s.node("some_probe").read("far", both.out("far"));
-//! let group = &s.graph().unwrap().groups[0];
+//! let group = &s.built().unwrap().groups[0];
 //! assert_eq!((group.name.as_str(), group.members.len()), ("both", 2));
 //! ```
 //!
@@ -57,7 +57,7 @@
 //! let n = s.own_node("my_part", mine).knob("k", 1.0);
 //! s.node("some_reader").read("in", n.out("out"));
 //! let a = s.assembled(Library::new(vec![], vec![], vec![])).unwrap();
-//! assert_eq!((a.own, a.graph.nodes[0].component.as_str()), (vec!["my_part".to_string()], "my_part"));
+//! assert_eq!((a.own, a.structure.nodes[0].component.as_str()), (vec!["my_part".to_string()], "my_part"));
 //! assert!(a.library.component("my_part").is_some());
 //! ```
 //!
@@ -96,7 +96,7 @@
 //! let walk = s.add(SomeWalk).named("walk").knob("far", 9).rays(whole).eye(eye.out("eye"));
 //! walk.more(walk.hits.late());
 //! s.output(walk.hits);
-//! let g = s.graph().unwrap();
+//! let g = s.built().unwrap();
 //! assert_eq!(g.edges.iter().map(|e| (e.to.port.as_str(), e.late)).collect::<Vec<_>>(), [("rays", false), ("eye", false), ("more", true)]);
 //! ```
 //!
@@ -112,15 +112,16 @@
 use std::{cell::RefCell, collections::BTreeSet};
 
 use crate::{
-    Component, Graph, KnobDecl, Library, MakeComponent, UnitSpec, asynchronous,
-    graph::{EdgeSpec, End, GateSpec, GroupSpec, INPUT_PORT, InputSpec, NodeSpec},
+    Component, KnobDecl, Library, MakeComponent, UnitSpec, asynchronous,
     model::knob_value,
     source::{Call, Place, Places},
 };
 
+mod built;
 mod settings;
 mod typed;
 mod written;
+pub use built::{BuiltStructure, EdgeSpec, End, GateSpec, GroupSpec, INPUT_PORT, InputSpec, NodeSpec, Through};
 pub use settings::{PLACE, Said, Settings};
 pub use typed::{Given, Holds, Marked, Part, Placed, Read, Reads};
 pub use written::written;
@@ -284,7 +285,7 @@ pub struct Structure {
 /// A structure made ready to compile ([`Structure::assembled`]).
 pub struct Assembled {
     /// The structure as a graph.
-    pub graph: Graph,
+    pub structure: BuiltStructure,
     /// The library it is compiled with: the one given, the components the program defines
     /// added.
     pub library: Library,
@@ -432,7 +433,7 @@ impl Structure {
         self.node(name)
     }
 
-    /// The structure ready to compile: its graph ([`Structure::graph_in`]) in `lib` with the
+    /// The structure ready to compile: its graph ([`Structure::built_in`]) in `lib` with the
     /// components the program defines added ([`Structure::own_node`]); `lib` as it is where it
     /// defines none. Refused where one has the name of a component of `lib`.
     pub fn assembled(&self, mut lib: Library) -> Result<Assembled, String> {
@@ -443,8 +444,8 @@ impl Structure {
         if !own.is_empty() {
             lib.components_mut().extend(own.iter().cloned());
         }
-        let graph = self.graph_in(&lib)?;
-        Ok(Assembled { graph, library: lib, own: own.iter().map(|(n, _)| n.to_string()).collect() })
+        let structure = self.built_in(&lib)?;
+        Ok(Assembled { structure, library: lib, own: own.iter().map(|(n, _)| n.to_string()).collect() })
     }
 
     /// A group: a value of the type of members named `ty`, its members given by
@@ -474,17 +475,17 @@ impl Structure {
     }
 
     /// The structure as a graph, every value a number.
-    pub fn graph(&self) -> Result<Graph, String> {
-        self.graph_with(None)
+    pub fn built(&self) -> Result<BuiltStructure, String> {
+        self.built_with(None)
     }
 
-    /// [`Structure::graph`], a knob's value also given as the name of one of its modes, as
+    /// [`Structure::structure`], a knob's value also given as the name of one of its modes, as
     /// `lib`'s components and the program's own ([`Structure::own_node`]) declare them.
-    pub fn graph_in(&self, lib: &Library) -> Result<Graph, String> {
-        self.graph_with(Some(lib))
+    pub fn built_in(&self, lib: &Library) -> Result<BuiltStructure, String> {
+        self.built_with(Some(lib))
     }
 
-    fn graph_with(&self, lib: Option<&Library>) -> Result<Graph, String> {
+    fn built_with(&self, lib: Option<&Library>) -> Result<BuiltStructure, String> {
         let made = self.made.borrow();
         if let Some(wrong) = made.wrong.first() {
             return Err(wrong.clone());
@@ -510,7 +511,7 @@ impl Structure {
         });
         let outputs = names("output or observed edge", given, made.edges.iter().filter_map(|e| e.how.observe.as_ref()))?;
 
-        let mut g = Graph::default();
+        let mut g = BuiltStructure::default();
         for (k, name) in made.units.iter().zip(&units) {
             let driver = k.driver.map(|d| units[d].clone());
             let members = k.members.iter().map(|&m| units[m].clone()).collect();

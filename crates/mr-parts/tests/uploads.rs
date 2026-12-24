@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use mr_core::{Builds, InputElement, Options, Program};
 use mr_parts::image::Image;
 
-const GRAPH: &str = "spine walk.place=gpu prim.place=gpu shade.place=gpu";
+const RENDERER: &str = "spine walk.place=gpu prim.place=gpu shade.place=gpu";
 const SCREEN: [u32; 2] = [160, 100];
 
 /// A world as cells and their materials (no entry: empty).
@@ -38,7 +38,7 @@ impl Run {
 
     /// A program as [`Run::new`] makes it, the inputs named in `given` given those words.
     fn with(world: &World, given: &[(&str, Vec<u32>)]) -> Option<Run> {
-        let g = mr_testing::graph(GRAPH);
+        let g = mr_testing::structure(RENDERER);
         // Built code in place from the first frame: no build swapped in between frames.
         let wait = Options { builds: Builds::Wait, ..Options::default() };
         let mut p = match Program::compile_with(&g, &mr_parts::library(), wait) {
@@ -94,7 +94,7 @@ impl Run {
 
 /// The first world's geometry the graph's world source gives (all of it, as changes).
 fn first_world() -> World {
-    let g = mr_testing::graph(GRAPH);
+    let g = mr_testing::structure(RENDERER);
     let inputs = mr_parts::inputs_of(&g);
     let (_, _, w) = mr_testing::feeder(&inputs).values().into_iter().find(|v| v.0 == "world.geometry").unwrap();
     w.as_chunks::<4>().0.iter().map(|c| ([c[0] as i32, c[1] as i32, c[2] as i32], c[3])).collect()

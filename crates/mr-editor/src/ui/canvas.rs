@@ -2,7 +2,7 @@
 //! them, selected and moved.
 use crate::ui::tip::Tip;
 use egui::{Align2, Color32, CornerRadius, FontId, Galley, Id, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2, epaint::CubicBezierShape};
-use mr_core::graph::End;
+use mr_core::structure::End;
 
 use super::{RED, colour, dot, hint, keys::{self, At}, knobs, library, lines};
 use crate::{
@@ -849,7 +849,7 @@ impl Canvas {
     }
 
     /// The wire dragged: drawn to where it is, dropped where the pointer lets go.
-    fn wire(&mut self, ui: &mut Ui, library: &describe::Described, graph: &mr_core::Graph, scene: &Scene, drag: Option<&Drag>, done: &mut Done) {
+    fn wire(&mut self, ui: &mut Ui, library: &describe::Described, graph: &mr_core::BuiltStructure, scene: &Scene, drag: Option<&Drag>, done: &mut Done) {
         let Some(frame) = self.last else { return };
         if let Some(held) = self.held.clone() {
             let (at, released, escape) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_released(), keys::DROP_WIRE.pressed(i)));
@@ -946,7 +946,7 @@ impl Canvas {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn drop_wire(&self, library: &describe::Described, graph: &mr_core::Graph, scene: &Scene, frame: &Frame, held: &Held, p: Pos2, done: &mut Done) {
+    fn drop_wire(&self, library: &describe::Described, graph: &mr_core::BuiltStructure, scene: &Scene, frame: &Frame, held: &Held, p: Pos2, done: &mut Done) {
         if let Some(port) = self.under(p) {
             if gesture::fits(library, graph, held, &port.target).is_ok()
                 && let Some(e) = gesture::dropped(graph, held, &port.target)
@@ -1179,7 +1179,7 @@ fn boxed(n: &Node) -> Rect {
 fn target(item: &Item, port: &str, input: bool) -> Target {
     match item {
         Item::Output(name) => Target::Shown(name.clone()),
-        Item::Input(name) => Target::Out(End { node: name.clone(), port: mr_core::graph::INPUT_PORT.into() }),
+        Item::Input(name) => Target::Out(End { node: name.clone(), port: mr_core::structure::INPUT_PORT.into() }),
         Item::Node(id) if input => Target::In(End { node: id.clone(), port: port.into() }),
         Item::Node(id) => Target::Out(End { node: id.clone(), port: port.into() }),
         Item::Edge(e) => Target::In(e.to.clone()),
