@@ -110,6 +110,10 @@ needed so far.
   type that was split: splitting gives a bundle of values of the split type, and the bundle is
   joined back by the opposite of the function that split it, which the bundle carries with it
   and which the user may override (owner, 2026-12-22).
+- A node over a grid with no input in pieces (primary rays, sized by the view) may stand on a
+  work group too: its own grid's size gives the pieces, by the split its output's type states,
+  the same rule as for a node with an input in pieces. Where that type states no split, it is
+  refused, naming the type (owner, 2026-12-23).
 - **◇** Splitting and joining are generic parts over any type that states its split; the
   automatic split of work that depends on its own index alone (Kernels of several devices,
   below) stays as a compile option.

@@ -469,6 +469,7 @@ T20 o:12-21 may "every type implements its own splitting, to give specialised un
 T21 o:12-21 may "a group of CPUs in the place of one (a work group): the same code on each member, its input of the group type, split going in and joined coming out"
 T21b o:12-22 is "whatever defines a type defines its split; the split type is a type of its own, and splitting gives a bundle of its values"
 T21c o:12-22 is "a bundle is joined by the opposite of the function that split it, carried with the bundle; the user may override it"
+T21d o:12-23 may "a grid node with no input in pieces on a work group: its own grid's size gives the pieces, by its output type's split; a type stating none is refused by name"
 T21a p is     "splitting and joining are generic parts over any type stating its split; the automatic split stays a compile option"
 T22 p  must   "a split type states how far a piece reads into its neighbours, which piece answers a query crossing pieces, and what happens when the answer lies in another"
 

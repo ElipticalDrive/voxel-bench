@@ -4,8 +4,9 @@
 //! their last stage split over groups of two and three; a reader of its neighbours, reading
 //! across the pieces' borders; two stages on one group, the second reading the first's pieces; a
 //! split fed asynchronously, a joined value observed, a knob set while it runs. What is not
-//! split, and what mixes pieces and whole values, is refused, saying why. (A batch of rays, the
-//! other type splitting, is held to the same beside its type.)
+//! split, and what mixes pieces and whole values, is refused, saying why. A node over a grid
+//! reading nothing in pieces stands on a group as well, its own grid giving the pieces. (A batch
+//! of rays, the other type splitting, is held to the same beside its type.)
 use mr_core::structure::{Node, Structure, Unit};
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Graph, Io, Library, Options, Out, Program, Read, Write};
 use mr_testing::{built, end, frame_stored, graph, link, node_of};
@@ -20,20 +21,30 @@ fn all(s: &Structure, n: usize) -> Unit<'_> {
     s.work_group(&units).named("all")
 }
 
-/// `g` with node `node` on a work group of `n` units: what it reads by `port` split before it,
-/// its output `out` joined after it, for every reader.
-fn split(g: &Graph, node: &str, port: &str, out: &str, n: usize) -> Graph {
+/// `g` with node `node` on a work group of `n` units, its output `out` joined after it, for
+/// every reader; what it reads, read whole.
+fn grouped(g: &Graph, node: &str, out: &str, n: usize) -> Graph {
     let mut g = g.clone();
     g.topology.units.extend(built(|s| { all(s, n); }).topology.units);
     mr_testing::node_mut(&mut g, node).unit = Some("all".into());
-    let (from, to) = (end(&format!("{node}.{out}")), end(&format!("{node}.{port}")));
+    let from = end(&format!("{node}.{out}"));
     let joined = end("joined.whole");
     g.edges.iter_mut().filter(|e| e.from == from).for_each(|e| e.from = joined.clone());
     g.outputs.iter_mut().filter(|o| o.1 == from).for_each(|o| o.1 = joined.clone());
+    g.nodes.push(node_of("joined", "join"));
+    g.edges.push(link(&from.to_string(), "joined.pieces"));
+    g
+}
+
+/// `g` with node `node` on a work group of `n` units: what it reads by `port` split before it,
+/// its output `out` joined after it, for every reader.
+fn split(g: &Graph, node: &str, port: &str, out: &str, n: usize) -> Graph {
+    let mut g = grouped(g, node, out, n);
+    let to = end(&format!("{node}.{port}"));
     let read = g.edges.iter_mut().find(|e| e.to == to).expect("the port is bound");
     let whole = std::mem::replace(&mut read.from, end("cut.pieces"));
-    g.nodes.extend([node_of("cut", "split"), node_of("joined", "join")]);
-    g.edges.extend([link(&whole.to_string(), "cut.whole"), link(&from.to_string(), "joined.pieces")]);
+    g.nodes.push(node_of("cut", "split"));
+    g.edges.push(link(&whole.to_string(), "cut.whole"));
     g
 }
 
@@ -114,6 +125,22 @@ fn a_reader_of_its_neighbours_reads_across_the_borders_of_pieces() {
         for n in [2, 3, 16] {
             same(component, &g, &split(&g, "after", "colour", gives(component), n), "after", n);
         }
+    }
+}
+
+/// A node over a grid reading nothing in pieces is given its pieces by its own grid's size, as
+/// its output's type divides it: the primary rays, sized by the view, and what reads its
+/// neighbours, the colour read whole.
+#[test]
+fn a_grid_node_reading_nothing_in_pieces_stands_on_a_work_group() {
+    let g = graph("spine");
+    let prim = mr_testing::feeders(&g, "shade").iter().find(|n| n.component == "primary").expect("fed").id.clone();
+    for n in [2, 3] {
+        same("primary", &g, &grouped(&g, &prim, "hits", n), &prim, n);
+    }
+    let g = then(&g, "fxaa");
+    for n in [2, 3, 16] {
+        same("fxaa", &g, &grouped(&g, "after", gives("fxaa"), n), "after", n);
     }
 }
 
@@ -266,6 +293,7 @@ fn library() -> Library {
         ("crashing", planted(&colour, Access::AtOwn, view.1)),
         ("unsplit", planted(&tiles, Access::AtOwn, Domain::Items { input: 0 })),
         ("once", planted(&colour, Access::AtAny, Domain::Once)),
+        ("over_tiles", planted(&tiles, Access::AtAny, view.1)),
     ];
     lib.components_mut().extend(made);
     lib
@@ -327,6 +355,13 @@ fn what_is_not_split_is_refused_saying_why() {
         s.output(join.out("whole")).named("o");
     }
     assert_eq!(refused(&|s| joined(s, on(s, "fxaa", "colour", given(s)[1].out("blurred")), "smoothed")), Vec::<String>::new());
+    let whole = |s: &Structure| {
+        let node = s.node("fxaa").named("n").within(all(s, 2));
+        node.read("colour", given(s)[1].out("blurred"));
+        node.read("view", s.input("camera data").named("size"));
+        joined(s, node, "smoothed");
+    };
+    assert_eq!(refused(&whole), Vec::<String>::new());
     let cases: [Case; 13] = [
         (
             &|s| joined(s, on(s, "unsplit", "in", given(s)[0].out("tiles")), "out"),
@@ -348,12 +383,12 @@ fn what_is_not_split_is_refused_saying_why() {
         ),
         (
             &|s| {
-                let node = s.node("fxaa").named("n").within(all(s, 2));
-                node.read("colour", given(s)[1].out("blurred"));
+                let node = s.node("over_tiles").named("n").within(all(s, 2));
+                node.read("in", given(s)[0].out("tiles"));
                 node.read("view", s.input("camera data").named("size"));
-                joined(s, node, "smoothed");
+                joined(s, node, "out");
             },
-            "n: on work group `all`: no input of it is in pieces: put a `split` before one",
+            "n: on work group `all`: no input of it is in pieces, and its output `out`: `tiles` states no split",
         ),
         (
             &|s| {

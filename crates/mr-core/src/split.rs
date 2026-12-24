@@ -35,6 +35,9 @@
 //! it reads in pieces, one per member: a node `split` ([`GENERIC`]) makes them of a value, and
 //! what the node writes is in pieces too, until a node `join` makes one value of them. Both are
 //! generic: made for the type bound to them ([`typed`]), whatever it is, by what it states.
+//! A node over a grid reading nothing in pieces (rays starting at each cell of a view) is given
+//! its pieces by its own grid's size, as each output's type divides it, the same rule; one
+//! writing a type stating no split is refused, naming it.
 //!
 //! **What runs.** The members share the machine's memory, so a split hands its value on and no
 //! piece of a grid is copied: a function over a grid covers its member's share of the lines and
@@ -639,7 +642,23 @@ impl<'a> Pieces<'a> {
         let read: Vec<Option<In>> = decl.inputs.iter().map(|p| bound(p).map(|e| self.read(&e.from))).collect();
         let mut out = vec![];
         if !read.iter().flatten().any(|r| *r != In::One) {
-            out.push("no input of it is in pieces: put a `split` before one".into());
+            // Its own grid's size gives the pieces, as each output's type divides it.
+            let mut written: Vec<usize> = decl.functions.iter()
+                .filter(|f| matches!(f.domain, Domain::Grid(_)))
+                .flat_map(|f| &f.writes)
+                .filter_map(|w| match *w { Write::Output { port, .. } => Some(port), _ => None })
+                .collect();
+            written.sort_unstable();
+            written.dedup();
+            if written.is_empty() {
+                out.push("no input of it is in pieces, and no grid of its own gives them: put a `split` before one".into());
+            }
+            for port in written {
+                let given = &decl.outputs[port];
+                if given.splitting.is_none() {
+                    out.push(format!("no input of it is in pieces, and its output `{}`: {}", given.name, no_split(given)));
+                }
+            }
         }
         // What is bound, as its writer declares it.
         let given: Vec<Option<Port>> = decl.inputs.iter().map(|p| crate::groups::output(self.graph, self.lib, &bound(p)?.from).ok()).collect();
