@@ -139,9 +139,22 @@ fn the_parts_of_its_type() {
     }
 }
 
-/// The library's API of code given as text (WGSL), by its facts (this file names no API).
+/// The library's API whose text is a shader, by what the API states of itself (this file names
+/// no API).
 fn text_api(lib: &mr_core::Library) -> &'static str {
-    lib.apis().iter().find(|(_, a)| !a.facts.native).expect("an API of text code").0
+    lib.apis().iter().find(|(_, a)| a.facts.shader).expect("an API of shader text").0
+}
+
+/// A second API of text code, sorted before the rest, does not take the lint's place.
+#[test]
+fn the_shader_lint_follows_what_the_api_states_of_itself() {
+    let mut lib = mr_parts::library();
+    let shader = text_api(&lib);
+    let (_, mut decl) = lib.apis().iter().find(|(n, _)| *n == shader).cloned().unwrap();
+    decl.facts.shader = false;
+    lib.apis_mut().insert(0, ("aaa_text", decl));
+    assert!(lib.apis().iter().take(1).all(|(n, a)| *n == "aaa_text" && !a.facts.native));
+    assert_eq!(text_api(&lib), shader);
 }
 
 /// What every shader starts with (the wgsl part's prelude, the core's shared values and the far value).

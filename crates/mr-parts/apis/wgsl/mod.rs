@@ -497,6 +497,7 @@ pub fn api() -> ApiDecl {
     ApiDecl {
         facts: ApiFacts {
             native: false,
+            shader: true,
             allocates: false,
             fuses: true,
             // Invocations race for an index: of values at the same distance any may win.

@@ -31,6 +31,9 @@ pub struct ApiFacts {
     /// in buffers of the device (through their type's stored form), and open functions are
     /// compiled into their callers by the back end.
     pub native: bool,
+    /// Its text code is a shader (WGSL), which a test can check for well-formedness without a
+    /// device; only an API of text states it.
+    pub shader: bool,
     /// Its code can allocate while it runs (an emitting call writes all it emits; state grows
     /// itself). Otherwise emitted items go into room the system gives, and a node's state grows
     /// by readback ([`DynNode::grow`]).

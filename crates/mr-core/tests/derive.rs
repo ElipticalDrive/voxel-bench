@@ -258,7 +258,7 @@ impl Backend for Host {
 
 fn api() -> ApiDecl {
     ApiDecl {
-        facts: ApiFacts { native: true, allocates: true, fuses: false, ties: &[], repeats: &[], band: u32::MAX },
+        facts: ApiFacts { native: true, shader: false, allocates: true, fuses: false, ties: &[], repeats: &[], band: u32::MAX },
         reaches: || vec![Reach { device: "host", host: true }],
         open: mr_core::opener(|_| Ok(Box::new(Host))),
         cache: Cache::None("a test's"),

@@ -180,7 +180,7 @@ impl mr_core::Backend for Idle {}
 
 /// An API that fuses, as the scalar one does.
 fn fusing() -> Vec<(&'static str, mr_core::ApiDecl)> {
-    let facts = mr_core::ApiFacts { native: true, allocates: true, fuses: true, ties: &[], repeats: &[], band: u32::MAX };
+    let facts = mr_core::ApiFacts { native: true, shader: false, allocates: true, fuses: true, ties: &[], repeats: &[], band: u32::MAX };
     let decl = mr_core::ApiDecl {
         facts,
         reaches: || vec![mr_core::Reach { device: "host", host: true }],
