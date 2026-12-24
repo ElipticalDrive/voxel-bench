@@ -245,7 +245,89 @@ fn the_core_names_no_image_colour_screen_or_pixel() {
 /// What a part never reaches for: files, the environment, the clock and the network. Camera, time
 /// and the world enter through the boundary, and nothing reaches a node by another route.
 const NOT_IN_A_PART: &[&str] =
-    &["std::fs", "std::env", "std::time", "std::net", "SystemTime", "Instant"];
+    &["std::fs", "std::env", "std::time", "std::net", "SystemTime", "Instant", "wgpu"];
+
+/// The text with every item under `#[cfg(test)]` (up to its `;` or its closing brace) blanked,
+/// the lines kept.
+fn without_test_items(code: &str) -> String {
+    let mut c: Vec<char> = code.chars().collect();
+    let attr: Vec<char> = "#[cfg(test)]".chars().collect();
+    let mut i = 0;
+    while i + attr.len() <= c.len() {
+        if c[i..i + attr.len()] != attr[..] {
+            i += 1;
+            continue;
+        }
+        let (mut j, mut depth) = (i + attr.len(), 0);
+        while j < c.len() {
+            match c[j] {
+                '{' => depth += 1,
+                '}' => depth -= 1,
+                ';' if depth == 0 => break,
+                _ => {}
+            }
+            if depth == 0 && c[j] == '}' {
+                break;
+            }
+            j += 1;
+        }
+        for k in i..(j + 1).min(c.len()) {
+            if c[k] != '\n' {
+                c[k] = ' ';
+            }
+        }
+        i = j + 1;
+    }
+    c.into_iter().collect()
+}
+
+/// The paths a `use` tree names, groups expanded (`std::{fs, io::{self}}` is `std::fs` and
+/// `std::io::self`); spaces around `::`, braces and commas are already removed.
+fn use_paths(tree: &str) -> Vec<String> {
+    let (mut items, mut depth, mut from) = (vec![], 0, 0);
+    for (i, ch) in tree.char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            ',' if depth == 0 => {
+                items.push(&tree[from..i]);
+                from = i + 1;
+            }
+            _ => {}
+        }
+    }
+    items.push(&tree[from..]);
+    let mut out = vec![];
+    for item in items.into_iter().filter(|i| !i.is_empty()) {
+        match item.find('{') {
+            Some(open) => {
+                let inner = &item[open + 1..item.rfind('}').unwrap_or(item.len())];
+                out.extend(use_paths(inner).into_iter().map(|p| format!("{}{p}", &item[..open])));
+            }
+            None => out.push(item.split(" as ").next().unwrap_or(item).to_string()),
+        }
+    }
+    out
+}
+
+/// The `use` statements of the code: the line each starts on and the paths it names.
+fn imports_of(code: &str) -> Vec<(usize, Vec<String>)> {
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    let mut out = vec![];
+    for (at, _) in code.match_indices("use ") {
+        if code[..at].ends_with(ident) {
+            continue;
+        }
+        let Some(end) = code[at..].find(';') else { continue };
+        let mut tree = code[at + 4..at + end].split_whitespace().collect::<Vec<_>>().join(" ");
+        for glue in ["::", "{", "}", ","] {
+            tree = tree.replace(&format!(" {glue}"), glue).replace(&format!("{glue} "), glue);
+        }
+        let line = code[..at].matches('\n').count() + 1;
+        out.push((line, use_paths(tree.trim_start_matches("::"))));
+    }
+    out
+}
 
 /// The places in the non-test code under `dir` (a file's code ends at its `#[cfg(test)]`) saying
 /// one of [`NOT_IN_A_PART`] as a whole word: one sentence each, naming file, line, word and why.
@@ -259,21 +341,23 @@ fn reached_in(dir: &Path) -> Vec<String> {
             continue;
         }
         let text = fs::read_to_string(file).unwrap_or_default();
-        for (n, line) in code_of(&text).lines().enumerate() {
-            if line.contains("#[cfg(test)]") {
-                break;
+        let code = without_test_items(&code_of(&text));
+        let why = "a part reaches nothing past the boundary (camera, time and the world enter \
+                   through it, and a part requests no loading)";
+        for (n, paths) in imports_of(&code) {
+            for w in NOT_IN_A_PART.iter().filter(|w| w.contains("::")) {
+                if paths.iter().any(|p| p == w || p.starts_with(&format!("{w}::"))) {
+                    out.push(format!("{}:{n}: {w}: {why}", file.display()));
+                }
             }
+        }
+        for (n, line) in code.lines().enumerate() {
             for w in NOT_IN_A_PART {
                 let whole = line.match_indices(w).any(|(i, _)| {
                     !line[..i].ends_with(ident) && !line[i + w.len()..].starts_with(ident)
                 });
                 if whole {
-                    out.push(format!(
-                        "{}:{}: {w}: a part reaches nothing past the boundary (camera, time and \
-                         the world enter through it, and a part requests no loading)",
-                        file.display(),
-                        n + 1
-                    ));
+                    out.push(format!("{}:{}: {w}: {why}", file.display(), n + 1));
                 }
             }
         }
@@ -301,6 +385,27 @@ fn no_part_reaches_for_files_the_environment_the_clock_or_the_network() {
     assert_eq!(named.len(), 2, "{named:?}");
     assert!(named.iter().all(|m| m.contains("grain/mod.rs:1:") && m.contains("past the boundary")));
     assert!(named.iter().any(|m| m.contains("std::time")) && named.iter().any(|m| m.contains("Instant")));
+    // Caught when imported in a group, nested or over lines; an item under cfg(test) is skipped
+    // and the code after it is not; the graphics API is not a part's either.
+    let planted = root().join("target/binding/grouped");
+    let _ = fs::remove_dir_all(&planted);
+    fs::create_dir_all(planted.join("grain")).unwrap();
+    fs::write(
+        planted.join("grain/mod.rs"),
+        "use std::{fs, sync::Arc};\n\
+         use std::{\n    sync::Mutex,\n    io::{self, Read},\n    net::{TcpStream},\n};\n\
+         #[cfg(test)]\nuse std::env;\n\
+         #[cfg(test)]\nmod tests {\n    use std::time::Duration;\n}\n\
+         use std::{sync::mpsc, env as vars};\n\
+         fn device(d: &wgpu::Device) {}\n\
+         use std::{io::{Write}, sync::Arc as Shared};\n",
+    )
+    .unwrap();
+    let named = reached_in(&planted);
+    let at = |line: &str, w: &str| named.iter().any(|m| m.contains(&format!("mod.rs:{line}: {w}:")));
+    assert!(at("1", "std::fs") && at("2", "std::net") && at("13", "std::env"), "{named:?}");
+    assert!(at("14", "wgpu"), "{named:?}");
+    assert_eq!(named.len(), 4, "{named:?}");
 }
 
 /// The script making a new part knows every kind of part the library finds
