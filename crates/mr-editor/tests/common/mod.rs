@@ -446,7 +446,7 @@ pub fn made(g: &Graph) -> mr_editor::doc::Document {
     let file = dir.join(format!("{}-{}.rs", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
     fs::write(&file, mr_editor::doc::NEW).unwrap();
     let mut doc = mr_editor::doc::Document::unbuilt(&file).unwrap();
-    doc.edit(&mr_editor::doc::Edit::Insert(Box::new(g.clone()))).unwrap_or_else(|e| panic!("{e}\n{}", g.text()));
+    doc.edit(&mr_editor::doc::Edit::Insert(Box::new(g.clone()))).unwrap_or_else(|e| panic!("{e}\n{g}"));
     doc
 }
 

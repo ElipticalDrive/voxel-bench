@@ -90,16 +90,6 @@ impl UnitSpec {
     pub fn on(name: &str, devices: &[&str]) -> UnitSpec {
         UnitSpec { name: name.into(), devices: devices.iter().map(|d| d.to_string()).collect(), ..UnitSpec::default() }
     }
-
-    /// What graph text ([`crate::Graph::text`]) cannot say of it, in words; none where it says it all.
-    pub(crate) fn beyond_text(&self) -> Option<String> {
-        let cores = self.cores.map(|n| format!("owns {n} cores"));
-        let driver = self.driver.as_ref().map(|d| format!("is driven by unit {d}"));
-        let group = self.is_group().then(|| format!("is the work group of {}", self.members.join(", ")));
-        let far = self.machine.far().map(|m| format!("is on machine {m}"));
-        let said: Vec<String> = cores.into_iter().chain(driver).chain(group).chain(far).collect();
-        (!said.is_empty()).then(|| format!("unit {} {}", self.name, said.join(" and ")))
-    }
 }
 
 /// The units a program uses.

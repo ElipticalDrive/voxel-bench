@@ -120,7 +120,7 @@ struct Said {
 /// it. Any two are equal (see the module's documentation).
 #[derive(Clone, Debug, Default)]
 pub struct Places {
-    /// Where it was created; `None`: by no program (graph text, the editor, the system).
+    /// Where it was created; `None`: by no program (the editor, the system).
     pub made: Option<Place>,
     said: Vec<Said>,
 }

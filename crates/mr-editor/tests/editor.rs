@@ -173,26 +173,30 @@ fn every_edit_is_exact_and_undone() {
 /// What an edit says, and nothing else.
 #[test]
 fn edits_drop_and_rename_only_what_they_say() {
-    let graph = mr_testing::built(|s| {
+    // The structure whose node `a` is named so; without it where it has no name.
+    let stated = |a: Option<&str>| mr_testing::built(|s| {
         let k = s.unit(&["a"]).named("k");
         let i = s.input("T").named("i");
-        let a = s.node("c").named("a").within(k).knob("x", 1.0);
+        let a = a.map(|name| s.node("c").named(name).within(k).knob("x", 1.0));
         let b = s.node("c").named("b");
-        a.read("in", i);
-        b.read("in", a.out("out")).late();
+        if let Some(a) = a {
+            a.read("in", i);
+            b.read("in", a.out("out")).late();
+        }
         s.output(b.out("out")).named("o");
-        s.output(a.out("out")).named("p");
+        if let Some(a) = a {
+            s.output(a.out("out")).named("p");
+        }
     });
-    let content = Content { header: "# A graph.\n".into(), graph };
-    let after = |e: Edit| apply(&content, &e).map(|c| c.graph.text());
+    let content = Content { header: "# A graph.\n".into(), graph: stated(Some("a")) };
+    let after = |e: Edit| apply(&content, &e).map(|c| c.graph.to_string());
     let s = str::to_string;
-    let lead = "input i : T\nkernel k = a\n";
     assert_eq!(content.description(), "A graph.");
-    assert_eq!(after(Edit::RemoveNode { id: s("a") }).unwrap(), format!("{lead}node b = c\noutput o = b.out\noutput p = a.out\n"));
-    assert_eq!(
-        after(Edit::RenameNode { id: s("a"), to: s("n") }).unwrap(),
-        format!("{lead}node n = c in k x=1\nnode b = c\nedge i.value -> n.in\nedge n.out -> b.in late\noutput o = b.out\noutput p = n.out\n")
-    );
+    // The output showing it stays, showing nothing.
+    let mut without = stated(None);
+    without.outputs.push((s("p"), end("a", "out")));
+    assert_eq!(apply(&content, &Edit::RemoveNode { id: s("a") }).unwrap().graph, without);
+    assert_eq!(after(Edit::RenameNode { id: s("a"), to: s("n") }).unwrap(), stated(Some("n")).to_string());
     // Refused: nothing to make it on, a taken name.
     let edge = EdgeId { from: end("a", "out"), to: end("b", "in") };
     for refused in [
@@ -207,16 +211,6 @@ fn edits_drop_and_rename_only_what_they_say() {
     ] {
         assert!(after(refused.clone()).is_err(), "{refused:?}");
     }
-}
-
-/// A graph file, of the retired text form, is refused saying so.
-#[test]
-fn a_graph_file_is_refused_as_retired() {
-    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("retired.graph");
-    fs::write(&path, "# One.\nnode a = c\n").unwrap();
-    let why = Document::open(&path).err().unwrap();
-    assert!(why.contains(mr_editor::doc::OLD_GRAPH) && why.contains("retired.graph"), "{why}");
-    assert_eq!(Content::read(&path).unwrap_err(), mr_editor::doc::OLD_GRAPH);
 }
 
 /// A frame asked for after now was given.
@@ -1071,7 +1065,7 @@ fn graphs_are_built_anew_from_nothing() {
     let gpu = graph("spine walk.place=gpu prim.place=gpu shade.place=gpu");
     assert!(!gpu.topology.units.is_empty());
     for g in [graph("spine"), gpu, gated] {
-        assert_eq!(sorted(&built(&g)).text(), sorted(&g).text());
+        assert_eq!(sorted(&built(&g)).to_string(), sorted(&g).to_string());
     }
 }
 
@@ -1703,7 +1697,8 @@ fn a_knob_takes_the_name_of_a_mode_as_well_as_its_number() {
     let g = mr_testing::graph("faces.rs");
     let by_number = edited(&g, "knob exposed update 0");
     assert_eq!(edited(&g, "knob exposed update rebuild"), by_number);
-    assert!(by_number.text().contains("exposed_faces update=0"), "{}", by_number.text());
+    let program = by_number.to_string();
+    assert!(program.contains(r#"s.node("exposed_faces").named("exposed").knob("update", 0)"#), "{program}");
     let Command::Edit(_, e) = Command::parse("knob exposed update bogus").unwrap() else { panic!() };
     let said = apply(&Content { header: String::new(), graph: g }, &e).unwrap_err();
     assert!(said.contains("`bogus`") && said.contains("patch = 1") && said.contains("rebuild = 0"), "{said}");
@@ -2909,20 +2904,20 @@ fn a_group_stands_in_the_structure_the_canvas_and_the_report() {
         r.read("materials", g.out("materials"));
         s.output(g).named("whole");
     });
-    let to_text = |e: Edit| apply(&Content { header: String::new(), graph: g.clone() }, &e).map(|c| c.graph.text());
-    let renamed = to_text(Edit::RenameInput { name: "a".into(), to: "c".into() }).unwrap();
-    assert!(renamed.contains("group g : world materials=c.value lighting=b.value\n"), "{renamed}");
-    let removed = to_text(Edit::RemoveInput { name: "a".into() }).unwrap();
-    assert!(removed.contains("group g : world lighting=b.value\n"), "{removed}");
-    assert!(to_text(Edit::AddInput { name: "g".into(), ty: "world".into() }).unwrap_err().contains("the name of a group"));
+    let program = |e: Edit| apply(&Content { header: String::new(), graph: g.clone() }, &e).map(|c| c.graph.to_string());
+    let renamed = program(Edit::RenameInput { name: "a".into(), to: "c".into() }).unwrap();
+    assert!(renamed.contains(r#"s.group("world").named("g").member("materials", c).member("lighting", b);"#), "{renamed}");
+    let removed = program(Edit::RemoveInput { name: "a".into() }).unwrap();
+    assert!(removed.contains(r#"s.group("world").named("g").member("lighting", b);"#), "{removed}");
+    assert!(program(Edit::AddInput { name: "g".into(), ty: "world".into() }).unwrap_err().contains("the name of a group"));
     let items = [Item::Input("a".into()), Item::Input("b".into()), Item::Node("r".into())];
     let copied = gesture::fragment(&g, &items);
     assert_eq!((&copied.groups, copied.edges.len()), (&g.groups, 2));
     assert!(gesture::fragment(&g, &items[1..]).groups.is_empty());
     let (pasted, _) = gesture::paste(&g, &copied);
-    let twice = to_text(pasted).unwrap();
-    assert!(twice.contains("group g2 : world materials=a2.value lighting=b2.value\n"), "{twice}");
-    assert!(twice.contains("edge g2.value -> r2.sky\n"), "{twice}");
+    let twice = program(pasted).unwrap();
+    assert!(twice.contains(r#"s.group("world").named("g2").member("materials", a2).member("lighting", b2);"#), "{twice}");
+    assert!(twice.contains(r#"r2.read("sky", g2);"#), "{twice}");
 
     let library = Described::new(&mr_parts::library());
     let s = scene(&g, &Layout::default(), &library, &[]);

@@ -59,8 +59,6 @@
 
 use crate::{KnobDecl, Topology, asynchronous, source::Places};
 
-mod text;
-
 #[derive(Clone, Debug, PartialEq)]
 /// A node as a graph states it.
 pub struct NodeSpec {

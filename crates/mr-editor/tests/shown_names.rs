@@ -20,7 +20,10 @@ fn graphs() -> Vec<(String, Graph)> {
 
 #[test]
 fn no_shipped_structure_names_a_rust_type() {
-    let all: Vec<(String, String)> = graphs().into_iter().map(|(at, g)| (at, g.text())).collect();
+    // Of the program written of each, what it names: its strings.
+    let named = |g: Graph| g.to_string().split('"').skip(1).step_by(2).collect::<Vec<_>>().join("\n");
+    let all: Vec<(String, String)> = graphs().into_iter().map(|(at, g)| (at, named(g))).collect();
+    assert!(all.iter().all(|(_, names)| !names.is_empty()));
     assert!(!all.is_empty());
     let found = rust_named(&all);
     assert!(found.is_empty(), "{}", found.join("\n"));

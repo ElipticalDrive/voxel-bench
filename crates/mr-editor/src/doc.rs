@@ -65,13 +65,9 @@ fn read(path: &Path, settings: &Settings) -> Result<(Content, Option<Source>, Op
 fn read_built(path: &Path, settings: &Settings, build: bool) -> Result<(Content, Option<Source>, Option<String>), String> {
     match built(path, settings, build)? {
         Some(b) => Ok((Content { header: head(&b.text), graph: b.graph }, b.source, Some(b.text))),
-        None if path.extension().is_some_and(|x| x == "graph") => Err(OLD_GRAPH.into()),
         None => Err("no program: a program is a shipped one's name or a Rust source (.rs)".into()),
     }
 }
-
-/// Why a graph file is not opened.
-pub const OLD_GRAPH: &str = "a graph file, whose text form is retired: a program is its Rust source (.rs); open the program it was made from";
 
 /// The words of an open command: the path, then the settings given the program (the words
 /// holding `=`, after it: [`Settings::parse`]).
@@ -933,7 +929,7 @@ fn made_at(g: &Graph, edit: &Edit) -> Option<mr_core::source::Place> {
 impl Document {
     /// Read from a file. A shipped program is read as a copy, read only (its source written to
     /// a file of the user's, that is opened); a program's source run by its host is its file,
-    /// its text saved ([`Code`]); a graph file is refused ([`OLD_GRAPH`]).
+    /// its text saved ([`Code`]).
     pub fn open(path: impl Into<PathBuf>) -> Result<Document, String> {
         Document::open_with(path, &Settings::default())
     }
