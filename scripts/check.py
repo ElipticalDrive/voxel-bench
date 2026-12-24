@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Quiet verification: prints only problems and one-line totals; full logs in target/logs/.
 A test binary far over its usual time gets a SLOW line (the history: scripts/checktimes.py).
+A test binary using no CPU time for MR_CHECK_HANG s (180) and not waiting for a core token is
+named, its stack shown and stopped (`hang --self-check` plants three).
 Before each step (and each stage of `component`) whose usual time passes 30 s, one line says its
 expected time (the median of its last passing runs); before one not run yet, that no estimate
 exists yet.
@@ -12,6 +14,7 @@ exists yet.
   scripts/check.py changed [BASE] [--no-record] [--else ARG...] | changed --self-check
   scripts/check.py records [--self-check]
   scripts/check.py counts [DIR...]
+  scripts/check.py hang --self-check
 
 Default: spec build clippy test. `spec`: the lint of the architecture's symbolic form
 (`scripts/spec.py`). `build`: the workspace and its tests in the `verify` profile
@@ -70,8 +73,10 @@ import contextlib
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
+import threading
 import time
 
 import checktimes
@@ -251,6 +256,92 @@ def builder(args):
             time.sleep(1)
 
 
+# A test binary (with its children) whose CPU time stands still for HANG seconds, while none of
+# its processes waits for a core token of another checkout (it holds the queue file `wait.lock`
+# of the core tokens then, the one wait that may last long), is hung: its running tests named,
+# its threads' stacks shown as far as our own crates, and it is stopped (cargo counts it failed).
+# 180 s: a test using the GPU waits seconds on it, and its driver threads spin meanwhile.
+HANG = float(os.environ.get("MR_CHECK_HANG", "180"))
+
+
+def hang_watch(pid, limit, stop, log=None, poll=5.0):
+    """Watches the processes below `pid` until `stop` is set; returns the report if it ended a
+    hang (the processes killed), else None."""
+    def below():
+        kids = collections.defaultdict(list)
+        for d in os.listdir("/proc"):
+            try:
+                st = open(f"/proc/{d}/stat").read()
+                kids[int(st[st.rindex(")") + 2:].split()[1])].append((int(d), st))
+            except (OSError, ValueError):
+                pass
+        out, todo = [], [pid]
+        while todo:
+            for k, st in kids[todo.pop()]:
+                out.append((k, sum(map(int, st[st.rindex(")") + 2:].split()[11:15]))))
+                todo.append(k)
+        return out
+    def locked(k):
+        try:
+            return any(os.readlink(f"/proc/{k}/fd/{d}").endswith("mr-cores/wait.lock")
+                       for d in os.listdir(f"/proc/{k}/fd"))
+        except OSError:
+            return False
+    last, since = None, time.monotonic()
+    while not stop.wait(poll):
+        ps = below()
+        cpu = sorted(ps)
+        if cpu != last or any(locked(k) for k, _ in ps):
+            last, since = cpu, time.monotonic()
+        elif ps and time.monotonic() - since >= limit:
+            text = log.read_text(errors="replace") if log else ""
+            names = re.findall(r"test (\S+) has been running for over", text)
+            out = [f"HANG: no CPU time used for {limit:.0f} s and no wait for a core token; "
+                   f"tests still running: {', '.join(names) or 'unknown (none over 60 s said)'}"]
+            for k, _ in ps:
+                r = (subprocess.run(["eu-stack", "-p", str(k)], capture_output=True, text=True)
+                     if shutil.which("eu-stack") else None)
+                out += [f"  {k}: {l.strip()}" for l in (r.stdout.splitlines() if r else [])
+                        if re.search(r"\bmr_\w+", l)] if r else ["  (no eu-stack: no stacks)"]
+            for k, _ in ps:
+                with contextlib.suppress(OSError):
+                    os.kill(k, 9)
+            return "\n".join(out)
+
+
+def hang_self_check():
+    """A planted process blocked on a pipe is stopped; one spinning, one holding the queue file
+    of the core tokens are not."""
+    import tempfile
+    import threading
+    here = pathlib.Path(tempfile.mkdtemp()) / "mr-cores"
+    here.mkdir()
+    code = {"pipe": "import os; os.read(os.pipe()[0], 1)",
+            "spin": "while True: pass",
+            "token": f"import fcntl, time; f = open({str(here / 'wait.lock')!r}, 'w'); fcntl.flock(f, 2); time.sleep(60)"}
+    got = {}
+    for k, c in code.items():
+        p = subprocess.Popen(["sh", "-c", f"{sys.executable} -c \"$0\"; true", c],
+                             start_new_session=True)
+        stop = threading.Event()
+        t = threading.Timer(4, stop.set)
+        t.start()
+        got[k] = hang_watch(p.pid, 2, stop, poll=0.5)
+        t.cancel()
+        with contextlib.suppress(OSError):
+            os.killpg(p.pid, 9)
+        p.wait()
+    ok = got["pipe"] is not None and got["spin"] is None and got["token"] is None
+    print(f"hang --self-check: {'ok' if ok else 'FAILED'}")
+    if got["pipe"]:
+        print(got["pipe"])
+    return int(not ok)
+
+
+if sys.argv[1:] == ["hang", "--self-check"]:
+    sys.exit(hang_self_check())
+
+
 def cargo(args, log, env=None):
     with builder(args):
         return cargo_now(args, log, env)
@@ -269,8 +360,21 @@ def cargo_now(args, log, env):
         p = subprocess.Popen(["cargo", *args], cwd=ROOT, stdout=f, stderr=subprocess.STDOUT,
                              env={**cache, **os.environ, **(env or {})})
         # wait4's peak is the largest of cargo and the processes it waited for (the test binary).
+        stop = threading.Event()
+        watch = args[0] == "test" and "--no-run" not in args
+        hung = []
+        if watch:
+            t = threading.Thread(target=lambda: hung.append(hang_watch(p.pid, HANG, stop, log)))
+            t.start()
         _, w, use = os.wait4(p.pid, 0)
+        stop.set()
+        if watch:
+            t.join()
         p.returncode = s = os.waitstatus_to_exitcode(w)
+    if hung and hung[0]:
+        print(f"{log.name}: {hung[0]}", flush=True)
+        with open(log, "a") as f:
+            f.write(f"\n{hung[0]}\n")
     progress(f"end {log.name}: status {s}, {time.monotonic() - began:.0f} s, "
              f"peak {use.ru_maxrss / (1 << 20):.1f} GB")
     text = log.read_text(errors="replace")
