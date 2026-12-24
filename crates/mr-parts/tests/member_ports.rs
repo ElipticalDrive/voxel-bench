@@ -3,12 +3,16 @@
 //! such a value. A provider gives each member's functions where it is held, named in its WGSL
 //! as `$self.out.a.get` and `$self.out.inner.u.get`; one reader calls `$t.a.get`, another
 //! `$t.inner.u.get`, over a grid. On the CPU and in a unit on the GPU, every value equals.
+//! And a node giving one stored member alone (`duo`, its member `a`) is known, asked for its
+//! state and compared with its reference as one giving a value of that member's type is.
 use mr_testing::{stored_words, unopened};
 use std::sync::Arc;
 
+use mr_core::check::{Sampling, Score, check};
+use mr_core::known::{self, Expect, Frame, Known, given};
 use mr_core::{
-    Access, Category, Component, Domain, DynNode, Extent, FnDecl, Graph, Io, Library, Out, Parts, Port, Read,
-    TypePart, Value, Write,
+    Access, Category, Component, Domain, DynNode, EdgeOf, Extent, FnDecl, Graph, Io, Library, MetaField, NodeType, Out, Parts,
+    Port, Read, Stored, TypePart, Value, Write,
 };
 use mr_parts::planted;
 use mr_testing::{built, placed};
@@ -218,4 +222,150 @@ fn members_and_members_of_members_are_given_and_read_on_the_gpu_by_their_dotted_
             }
         }
     }
+}
+
+/// A type of members, its member `a` a stored value ([`Listed`]).
+struct Duo;
+#[derive(Clone, Debug, PartialEq)]
+struct Listed(Vec<u32>);
+
+const DUO: &[TypePart] = &[
+    TypePart { name: "a", doc: "a stored member", needs: &[] },
+    TypePart { name: "b", doc: "a member nothing here gives", needs: &[] },
+];
+
+fn listed(name: &'static str) -> Port {
+    let upload = |v: &Value| v.downcast_ref::<Listed>().expect("a member").0.clone();
+    let download = |w: &[u32], _: Option<Value>, _: u32| Box::new(Listed(w.to_vec())) as Value;
+    Port::of::<Listed>(name)
+        .category(Category::new("duo a", "a stored member"))
+        .stored(Stored { input_knobs: &[planted::sight::PRECISION], ..Stored::new(1, upload, download) })
+}
+
+fn duo_variant(held: u32) -> Port {
+    match held {
+        1 => listed(""),
+        2 => Port::of::<A>("").category(Category::new("duo b", "values by index")),
+        _ => Port::of::<Duo>("").category(Category::new("duo", "two members")),
+    }
+}
+
+fn duo(name: &'static str) -> Port {
+    Port { name, ..duo_variant(0) }
+        .parts(Parts { parts: DUO, variant: mr_core::variant(duo_variant), stated: &[], members: true, input_knobs: &[] })
+        .generators(&["duo_values"])
+}
+
+/// Each item of `duo.a` plus one, the last `off` more; the values alone where nothing is read.
+struct Up {
+    generates: bool,
+    off: u32,
+    ran: u32,
+}
+
+impl DynNode for Up {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        self.ran += 1;
+        let mut v = if self.generates { (0..9).map(|k| k * self.ran).collect() } else { io.input::<Listed>(0).0.clone() };
+        v.iter_mut().for_each(|x| *x += 1);
+        if let Some(last) = v.last_mut() {
+            *last += self.off;
+        }
+        io.put(0, Listed(v));
+    }
+}
+
+fn answers() -> Vec<Known> {
+    let frame = |v: &[u32], w: &[u32]| Frame {
+        inputs: vec![given(Listed(v.to_vec()))],
+        expect: vec![Some(Expect::stored(Listed(w.to_vec())))],
+    };
+    vec![
+        Known { name: "two", frames: vec![frame(&[1, 5], &[2, 6])] },
+        Known { name: "one", frames: vec![frame(&[7], &[8])] },
+    ]
+}
+
+/// The node [`Up`] adding `off` more, stating itself as `is`.
+fn up(is: &'static [(&'static str, &'static str)], off: u32) -> Component {
+    let generates = is[0].1 == "generator";
+    let inputs = if generates { vec![] } else { vec![duo("in").reads("a")] };
+    let state = if generates { vec![Write::State] } else { vec![] };
+    let f = FnDecl {
+        reads: if generates { vec![Read::State] } else { vec![Read::Input { input: 0, how: Access::AtAny }] },
+        writes: [state, vec![Write::Output { port: 0, how: Out::Emit }]].concat(),
+        apis: vec![apis().0],
+        ..FnDecl::new("up", Domain::Once)
+    };
+    Component {
+        meta: is,
+        known: if generates { mr_core::known_maker(mr_core::known::none) } else { mr_core::known_maker(answers) },
+        ..component(inputs, vec![duo("out").gives("a")], f, move |_| Box::new(Up { generates, off, ran: 0 }), "")
+    }
+}
+
+fn duo_library() -> Library {
+    fn ty(inputs: Vec<EdgeOf>) -> NodeType {
+        NodeType { doc: "planted", inputs, outputs: vec![EdgeOf::of::<Listed>()], form: &[MetaField::IS_COMPARED], ..Default::default() }
+    }
+    let mut lib = mr_parts::library();
+    lib.types_mut().extend([
+        ("planted_duo", (|| NodeType { form: &[MetaField::IS_SOURCE], ..ty(vec![]) }) as fn() -> NodeType),
+        ("planted_up", || ty(vec![EdgeOf::of::<Listed>()])),
+    ]);
+    lib.components_mut().extend([
+        ("duo_values", mr_core::component_maker(|| up(&[("is", "generator")], 0))),
+        ("up_reference", mr_core::component_maker(|| up(&[("is", "reference")], 0))),
+        ("up_right", mr_core::component_maker(|| up(&[("is", "technique")], 0))),
+        ("up_wrong", mr_core::component_maker(|| up(&[("is", "technique")], 3))),
+    ]);
+    lib
+}
+
+/// A known answer states the member's value, word for word in its stored form: the right one
+/// is trusted, one giving another value is not.
+#[test]
+fn a_node_giving_one_stored_member_is_held_to_its_known_answers() {
+    assert_eq!(known::trust_reference(&up(&[("is", "reference")], 0)), Ok(2));
+    let why = known::trust(&up(&[("is", "technique")], 3)).expect_err("another value");
+    assert!(why.contains("element 1: [9], expected [6]"), "{why}");
+}
+
+/// A function giving one stored member is seen to read its state unsaid by what it gives, and
+/// a knob needing recompilation of the member it reads reaches the node made for its answers.
+#[test]
+fn a_node_giving_one_stored_member_is_seen_to_read_its_state() {
+    let mut c = up(&[("is", "generator")], 0);
+    c.functions[0].reads.clear();
+    let why = known::undeclared_state_reads(&c, &known::known_reads(&c), &|_, _| None).expect_err("unsaid");
+    assert!(why.contains("`out` differs"), "{why}");
+    let mut c = up(&[("is", "technique")], 0);
+    c.new = mr_core::node_maker(|k| {
+        assert!(k.recompiled("precision").is_some(), "its member's knob reaches it");
+        Box::new(Up { generates: false, off: 0, ran: 0 })
+    });
+    assert_eq!(known::trust(&c), Ok(2));
+}
+
+/// The check compares the member given with the reference's, under the output's own name, and
+/// counts what it changes of the member read; a wrong value is found.
+#[test]
+fn a_technique_giving_one_stored_member_is_scored_against_its_reference() {
+    let lib = duo_library();
+    let sampling = Sampling { seeds: vec![1, 2], frames: 3, ways: Sampling::WAYS };
+    let fraction = |name: &str| {
+        let scores = check(&lib, name, &sampling);
+        assert!(!scores.is_empty(), "{name}: no score");
+        let of = |s: &Score| {
+            let ideal = s.outcome.as_ref().unwrap_or_else(|e| panic!("{s}: {e}"));
+            assert_eq!(ideal.outputs.iter().map(|o| o.output.as_str()).collect::<Vec<_>>(), ["out"], "{s}");
+            assert_eq!(ideal.outputs[0].changed.len(), 1, "{s}: what it changed of its input is counted");
+            (ideal.equal, ideal.total)
+        };
+        scores.iter().map(of).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1))
+    };
+    let (equal, total) = fraction("up_right");
+    assert!(total > 0 && equal == total, "{equal} of {total}");
+    let (equal, total) = fraction("up_wrong");
+    assert_eq!(equal * 9, total * 8, "one item of nine wrong: {equal} of {total}");
 }

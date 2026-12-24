@@ -21,7 +21,9 @@ pub struct Port {
     /// open functions, the signatures a provider defines, as a comment).
     pub code: Vec<(&'static str, &'static str)>,
     /// The type's stored form, if it has one: values as words, how they cross between
-    /// devices and how code of an API that holds words sees them.
+    /// devices and how code of an API that holds words sees them. Of a component's port as
+    /// declared, ask [`Port::stored_form`]: a port standing as one member has none of its own.
+    /// This field is the form of a port of a plan, whose members are ports of their own.
     pub stored: Option<Stored>,
     /// How values of the type divide into pieces and join back, if it states so
     /// ([`crate::Split`], or by its stored form).

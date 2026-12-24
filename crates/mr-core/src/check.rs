@@ -569,7 +569,7 @@ impl std::fmt::Display for Score {
 
 /// Ports' carried types, sorted.
 fn sorted(ports: &[crate::Port]) -> Vec<TypeId> {
-    let mut t: Vec<TypeId> = ports.iter().map(|p| p.ty).collect();
+    let mut t: Vec<TypeId> = ports.iter().map(crate::Port::typed).collect();
     t.sort();
     t
 }
@@ -1087,7 +1087,7 @@ fn probed(made: &crate::meta::Made, port: &crate::Port, v: &Value) -> Option<Vec
     let others: Vec<Option<Value>> = pc.inputs.iter().enumerate().map(|(k, i)| if k == at { None } else { generated(made, i) }).collect();
     let inputs: Vec<Option<&Value>> = others.iter().enumerate().map(|(k, o)| if k == at { Some(v) } else { o.as_ref() }).collect();
     let outputs = crate::known::call(pc, &inputs).ok()?;
-    let words: Vec<u32> = pc.outputs.iter().zip(&outputs).filter_map(|(o, v)| Some((o.stored?.upload)(v.as_ref()?))).flatten().collect();
+    let words: Vec<u32> = pc.outputs.iter().zip(&outputs).filter_map(|(o, v)| Some((o.stored_form()?.upload)(v.as_ref()?))).flatten().collect();
     Some(words)
 }
 
@@ -1435,10 +1435,10 @@ fn runs_at(lib: &Library, way: &Way, place: &Place) -> bool {
         let made = lib.made();
         let Some(c) = made.part(&n.component).map(|p| &p.component) else { return false };
         // A stored value is made where it can be and carried here.
-        if c.outputs.iter().any(|o| o.name == port && o.stored.is_some()) {
+        if c.outputs.iter().any(|o| o.name == port && o.stored_form().is_some()) {
             return true;
         }
-        let open = |e: &&crate::graph::EdgeSpec| e.to.node == id && c.inputs.iter().any(|i| i.name == e.to.port && i.stored.is_none());
+        let open = |e: &&crate::graph::EdgeSpec| e.to.node == id && c.inputs.iter().any(|i| i.name == e.to.port && i.stored_form().is_none());
         lib.has_code(c, place.api) && joined.edges.iter().filter(open).all(|e| at(lib, way, place, &e.from.node, &e.from.port))
     }
     at(lib, way, place, &way.1, way.2)
@@ -1489,7 +1489,7 @@ fn ref_output(port: &str, k: usize) -> String {
 /// The inputs among `inputs` of output `port`'s type, by name: those whose values the output's
 /// are counted changed from ([`Changed`]); none for most outputs (a storage, a query, a ray).
 fn alike_inputs<'a>(port: &'a crate::Port, inputs: &'a [crate::Port]) -> impl Iterator<Item = &'static str> + 'a {
-    inputs.iter().filter(|i| i.typed() == port.ty).map(|i| i.name)
+    inputs.iter().filter(|i| i.typed() == port.typed()).map(|i| i.name)
 }
 
 /// The name of the graph output showing the truth the reference gives of output `port`.
@@ -1504,12 +1504,15 @@ fn fed_output(port: &str) -> String {
 
 /// The parts on demand reference output `theirs` gives itself that the checked output `ours`
 /// neither gives nor may carry from an input of its (`inputs`) whose type states a part of that
-/// name: a part on demand is asked only where a consumer wants it, and the check wants of a
+/// name (none of one standing as a member, whose value that part is): a part on demand is asked only where a consumer wants it, and the check wants of a
 /// reference no more than the technique answers.
 fn unasked(ours: &crate::Port, inputs: &[crate::Port], theirs: &crate::Port) -> Vec<&'static str> {
     let carried = |q: &str| {
         ours.carries.iter().filter_map(|c| inputs.iter().find(|i| i.name == *c)).any(|i| i.parts.as_ref().is_some_and(|t| t.parts.iter().any(|p| p.name == q)))
     };
+    if theirs.standing().is_some() {
+        return vec![];
+    }
     theirs.gives.iter().copied().filter(|q| !ours.gives.contains(q) && !carried(q)).collect()
 }
 
@@ -1562,7 +1565,11 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
     // order), stored ones without a probe directly.
     let mut shown: Vec<(usize, Shown)> = vec![];
     let mut alike = vec![];
-    let parts = |p: &crate::Port| p.parts.as_ref().map_or(vec![], |t| t.parts.iter().map(|q| q.name).collect::<Vec<_>>());
+    // Of a port standing as one member, that member alone.
+    let parts = |p: &crate::Port| match p.standing() {
+        Some(_) => p.gives[..1].to_vec(),
+        None => p.parts.as_ref().map_or(vec![], |t| t.parts.iter().map(|q| q.name).collect::<Vec<_>>()),
+    };
     // A truth the checked component gives (a reference checked against itself) is no output
     // of its type: nothing pairs with it.
     for (o, port) in c.outputs.iter().enumerate().filter(|(_, p)| p.truth_of.is_none()) {
@@ -1576,8 +1583,8 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
         let unasked = unasked(port, &c.inputs, &r.outputs[rk]);
         let parts = |p: &crate::Port| parts(p).into_iter().filter(|q| !unasked.contains(q)).collect::<Vec<_>>();
         // A probe of the type: one input of it; its other inputs fed by providers.
-        let probe = probe_of(&lib.made(), port.ty).map(|(p, at)| (p.name, p.component.clone(), at));
-        if port.stored.is_some() && probe.is_none() {
+        let probe = probe_of(&lib.made(), port.typed()).map(|(p, at)| (p.name, p.component.clone(), at));
+        if port.stored_form().is_some() && probe.is_none() {
             base.output(lib, port.name.into(), End { node: "c".into(), port: port.name.into() });
             let mut names = vec![(port.name.to_string(), parts(port))];
             for (k, id) in refs.iter().enumerate() {
@@ -1597,7 +1604,7 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
         }
         let (probe, pc, probed) = probe.ok_or(format!("no probe of {}", port.category_name()))?;
         // The probe asks inside the regions of a corner case made of what it asks.
-        let made: Vec<Region> = setup.made.iter().filter(|m| (m.ty)() == port.ty).copied().collect();
+        let made: Vec<Region> = setup.made.iter().filter(|m| (m.ty)() == port.typed()).copied().collect();
         let stay = staying(&pc.inputs[probed], &made).ok_or_else(|| format!("the probe {probe} cannot ask inside {}", made.iter().map(|m| m.name).collect::<Vec<_>>().join(", ")))?;
         let whos = std::iter::once(("c".to_string(), port.name, unit, Some(place.api))).chain(refs.iter().map(|id| (id.clone(), ro, None, None)));
         let mut names = vec![];
@@ -1657,7 +1664,8 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
             continue;
         }
         let (ways, own) = ways.into_iter().unzip();
-        feeds.push(Feed { input: i, c: input.name, r: ri, refs: refs.clone(), ways, own });
+        let member = input.standing().map(|_| input.reads[0].0.to_string());
+        feeds.push(Feed { input: i, member, c: input.name, r: ri, refs: refs.clone(), ways, own });
     }
     Ok(Candidates { sets: vec![(base, feeds)], shown, alike })
 }
@@ -1668,6 +1676,8 @@ type Pairs = Vec<(usize, usize)>;
 /// One input's ways of being fed: input `input` of `c` (port `c`), port `r` of the reference.
 struct Feed {
     input: usize,
+    /// The member the input stands as ([`crate::Port::standing`]), by its path.
+    member: Option<String>,
     c: &'static str,
     r: &'static str,
     /// The reference's nodes reading it.
@@ -1710,6 +1720,20 @@ impl Candidates {
                 None => self.shown.push((o, names)),
             }
         }
+    }
+
+    /// `outputs` by the names the graph asked them under: the output of a port standing as one
+    /// member, asked as `NAME`, is given as that member's, `NAME.PATH` ([`crate::members`]).
+    fn as_asked(&self, mut outputs: Vec<crate::compile::StoredOutput>) -> Vec<crate::compile::StoredOutput> {
+        let fed: Vec<String> = self.alike.iter().map(|(_, i)| fed_output(i)).collect();
+        let asked: Vec<&String> = self.shown.iter().flat_map(|(_, names)| names.iter().map(|(n, _)| n)).chain(&fed).collect();
+        for (name, ..) in &mut outputs {
+            let of = asked.iter().find(|n| name.strip_prefix(n.as_str()).is_some_and(|path| path.starts_with('.')));
+            if let Some(n) = of {
+                name.truncate(n.len());
+            }
+        }
+        outputs
     }
 
     /// Where the `k`-th graph is: its base graph and the way of each of its feeds.
@@ -1792,9 +1816,10 @@ impl Candidates {
             let from = g.splice(lib, way, &format!("i{}w{w}_", feed.input), id);
             g.edge(lib, edge((&from, port), ("c", feed.c)));
             if self.alike.iter().any(|&(_, i)| i == feed.c) {
-                // Asking no part of its own: the feed holds what the nodes read, as without it.
+                // Asking no part of its own: the feed holds what the nodes read, as without it
+                // (of a feed standing as one member, that member).
                 g.output(lib, fed_output(feed.c), End { node: from.clone(), port: port.to_string() });
-                g.graph.asked.push((fed_output(feed.c), vec![]));
+                g.graph.asked.push((fed_output(feed.c), feed.member.iter().cloned().collect()));
             }
             for id in &feed.refs {
                 g.edge(lib, edge((&from, port), (id, feed.r)));
@@ -1944,7 +1969,7 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
             for made in made {
                 let mut regions = own.clone();
                 for m in &made {
-                    let probed = |p: &&crate::Port| probe_of(&probes, p.ty).is_some();
+                    let probed = |p: &&crate::Port| probe_of(&probes, p.typed()).is_some();
                     for p in c.inputs.iter().chain(c.outputs.iter().filter(probed)).filter(|p| p.typed() == (m.ty)()) {
                         if !regions.contains(&(p.name, m.name)) {
                             regions.push((p.name, m.name));
@@ -2433,6 +2458,8 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
     for (choice, _) in kept.iter().flat_map(|w| &w.choices) {
         if let crate::Choice::OutputHolds(o, part) = choice
             && candidates.shown.iter().any(|(p, _)| p == o)
+            // The member an output stands as is its value, not a part to withhold.
+            && c.outputs.get(*o).is_some_and(|p| p.standing().is_none())
         {
             match tested.iter_mut().find(|(p, _)| p == o) {
                 Some((_, parts)) if !parts.contains(part) => parts.push(part.clone()),
@@ -2515,7 +2542,7 @@ fn variant(c: &Component, choices: &[(crate::Choice, bool)], all: &[&Choices]) -
 #[allow(clippy::too_many_arguments)]
 fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, sampling: &Sampling, modes: &[(&'static str, Mode)], setup: &Setup) -> Vec<(Vec<String>, Result<Ideal, Unscored>)> {
     let options = Options { fuse: false, ..Options::default() };
-    let open = c.outputs.iter().any(|o| o.stored.is_none());
+    let open = c.outputs.iter().any(|o| o.stored_form().is_none());
     let candidates = |seed: u32, setup: &Setup| -> Result<(Candidates, usize), Unscored> {
         let mut candidates = graphs(lib, name, c, reference, r, place, seed, sampling.ways, true, modes, setup).map_err(Unscored::failed)?;
         let whole = candidates.len();
@@ -2623,6 +2650,7 @@ fn run_way(c: &Component, contract: bool, mut way: Run, sampling: &Sampling, set
             let outputs = p
                 .next_stored()
                 .map_err(|f| Unscored::failed(format!("seed {seed}, frame {frame}: a run failed: {f}")))?;
+            let outputs = candidates.as_asked(outputs);
             // The reference's answers of output `out`, by rank.
             let answers = |out: &str| -> Vec<&[u32]> {
                 let of = |k| outputs.iter().find(|(n, ..)| *n == ref_output(out, k)).map(|(_, w, _)| &w[..]);
@@ -2678,7 +2706,7 @@ fn run_way(c: &Component, contract: bool, mut way: Run, sampling: &Sampling, set
             }
             for (said, q) in &mut held {
                 let theirs = q.next_stored().map_err(|f| Unscored::failed(format!("seed {seed}, frame {frame}, where {said}: a run failed: {f}")))?;
-                for (out, words, stored) in theirs.iter().filter(|(n, ..)| !alternative(n)) {
+                for (out, words, stored) in candidates.as_asked(theirs).iter().filter(|(n, ..)| !alternative(n)) {
                     let Some((_, full, whole)) = outputs.iter().find(|(n, ..)| n == out) else { continue };
                     let head = format!("{out} differs where {said}");
                     if let Some(why) = remains(words, stored, full, whole)

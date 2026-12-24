@@ -77,37 +77,50 @@ fn extent(c: &Component, f: usize, inputs: &[Option<&Value>]) -> [u32; 2] {
 /// `c` with every port holding every part its type gives on demand ([`crate::Parts`]), and its
 /// default knobs saying so: known answers state whole values, as a graph's output shows them.
 ///
-/// A port of a type of members holds the members its node reads, each holding every part in
+/// A port of a type of members holds the members its node reads or gives, each holding every part in
 /// turn, to any depth ([`crate::members`]); a value given for such a port holding one member is
 /// that member's ([`spread`]).
 fn whole_made(c: &Component) -> (Component, Knobs) {
-    let all = |ports: &[crate::Port], list: &mut Vec<(&'static str, u32)>| {
+    let all = |ports: &[crate::Port], list: &mut Vec<(&'static str, u32)>, named: &dyn Fn(&crate::Port, &str) -> bool| {
         let mut more = false;
         for p in ports {
             if let Some(parts) = &p.parts
                 && !list.iter().any(|(n, _)| *n == p.name)
             {
-                list.push((p.name, (1u32 << parts.parts.len()) - 1));
+                let held = parts.parts.iter().enumerate().filter(|(_, t)| !parts.members || named(p, t.name));
+                list.push((p.name, held.fold(0, |bits, (k, _)| bits | 1 << k)));
                 more = true;
             }
         }
         more
     };
     let mut held = crate::parts::Held::default();
-    // Each knob needing recompilation the inputs' types state reaches the node at its value in
-    // the checks, as in a check's graph ([`crate::InputKnob::checked`]).
-    let stated = c.inputs.iter().flat_map(|p| p.stored.iter().flat_map(|s| s.input_knobs));
+    let mut decl = c.clone();
+    let read = |outputs: &[crate::Port], p: &crate::Port, part: &str| crate::members::asked(outputs, p, part);
+    let given = |p: &crate::Port, part: &str| {
+        p.gives.is_empty() || !p.carries.is_empty() || p.gives.iter().any(|g| g.split('.').next() == Some(part))
+    };
+    while all(&decl.inputs, &mut held.inputs, &|p, part| read(&decl.outputs, p, part)) | all(&decl.outputs, &mut held.outputs, &given) {
+        decl = crate::parts::declared(c.clone(), &held);
+    }
+    // Each knob needing recompilation the inputs' types state, their members' among them,
+    // reaches the node at its value in the checks, as in a check's graph
+    // ([`crate::InputKnob::checked`]).
+    let stated = decl.inputs.iter().flat_map(|p| p.stored.iter().flat_map(|s| s.input_knobs));
     for k in stated.filter(|k| k.recompiles) {
         if !held.knobs.iter().any(|(n, _)| *n == k.name) {
             held.knobs.push((k.name, k.checked()));
         }
     }
-    let mut decl = c.clone();
-    while all(&decl.inputs, &mut held.inputs) | all(&decl.outputs, &mut held.outputs) {
-        decl = crate::parts::declared(c.clone(), &held);
-    }
     let knobs = Knobs { values: c.knobs.iter().map(|k| (k.name, k.default)).collect(), ..Knobs::default() };
     let knobs = crate::parts::knobs(knobs, &decl, &held);
+    // The node reads and gives a port standing as one member as that member's value, so the
+    // port here has that member's stored form.
+    for (ports, members) in [(&mut decl.inputs, &knobs.members_in), (&mut decl.outputs, &knobs.members_out)] {
+        for (p, m) in crate::members::standing(members) {
+            ports[p].stored = ports[m].stored;
+        }
+    }
     (decl, knobs)
 }
 
