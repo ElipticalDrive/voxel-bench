@@ -128,12 +128,18 @@ fn a_knob_set_live_on_any_node_of_a_shipped_graph_shows_as_compiled() {
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
     let (mut graphs, mut knobs, mut differ) = (0, 0, vec![]);
-    // Beside the shipped programs, the components a setting chooses in them.
+    // Beside the shipped programs, the components a setting chooses in them, and on the GPU the
+    // nodes no shipped program places there.
     let set = &[
         "spine walk=brute_walk",
         "spine-sunlit shade=soft_shadows view.extent=1",
         "faces raster=hardware_face_raster raster.place=gpu shade.place=gpu",
         "blocks bvh=hardware_box_query prim.place=gpu shade.place=gpu",
+        "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu",
+        "columns march.place=gpu shade.place=gpu",
+        "heights walk.place=gpu prim.place=gpu shade.place=gpu",
+        "discover store.place=gpu walk.place=gpu disc.place=gpu shade.place=gpu",
+        "textured walk.place=gpu prim.place=gpu shade.place=gpu",
     ];
     for (name, g) in mr_testing::shipped_and(set) {
         if let Err(e) = Program::compile(&g, &lib) {
