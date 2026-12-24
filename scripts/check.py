@@ -211,9 +211,10 @@ def queued():
             mark.unlink(missing_ok=True)
 
 
-# Memory that must be available for a build to start beside another (GB): one takes 11 at most
-# (rustc on mr_parts, 2026-12-23), and the one running may not have taken its own yet.
-BESIDE_GB = 25
+# Memory that must be available for a build to start beside another (GB): rustc on mr_parts takes
+# 1.6 (2026-12-23), a build's rustcs together a few times that, and the one running may not have
+# taken its own yet. A checkout of before a hit field was one type takes 10.
+BESIDE_GB = 12
 
 
 def available_gb():
@@ -225,9 +226,9 @@ def available_gb():
 
 
 def builder(args):
-    """Holds one of the machine's two places for an optimised build, among all checkouts, while
-    `args` is one (until the file returned is closed): the first always, the second only with
-    `BESIDE_GB` of memory available. Three checkouts building at once had the kernel kill one."""
+    """Holds one of the machine's three places for an optimised build, among all checkouts, while
+    `args` is one (until the file returned is closed): the first always, the others only with
+    `BESIDE_GB` of memory available, so that the kernel never kills one."""
     if args[0] != "build" and "--no-run" not in args:
         return contextlib.nullcontext()
     import fcntl
@@ -235,8 +236,8 @@ def builder(args):
     began = time.monotonic()
     with queued():
         while True:
-            for name in ("mr-check-build.lock", "mr-check-build-2.lock"):
-                if name.endswith("-2.lock") and available_gb() < BESIDE_GB:
+            for name in ("mr-check-build.lock", "mr-check-build-2.lock", "mr-check-build-3.lock"):
+                if name != "mr-check-build.lock" and available_gb() < BESIDE_GB:
                     continue
                 f = open(at / name, "w")
                 try:
