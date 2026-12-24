@@ -33,6 +33,7 @@
 #[path = "features.rs"] mod features;
 #[path = "first_frame_rounds.rs"] mod first_frame_rounds;
 #[path = "flown.rs"] mod flown;
+#[path = "filled.rs"] mod filled;
 #[path = "folding.rs"] mod folding;
 #[path = "footprint.rs"] mod footprint;
 #[path = "form.rs"] mod form;

@@ -1,4 +1,4 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
 # changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
-checker_fill vs checker_reference (scalar on cpu)	filled	49104/49104	changed=17166/49104 of hits
+checker_fill vs filled_reference (scalar on cpu)	filled	31938/49104	direction=9078 largest 1441434 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3,6129,2882,64	place=9078 largest 16695524 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,144,402,543,1816,1606,3183,1384	t=9078 largest 4070399 by 0,0,0,0,0,0,0,0,0,13,12,31,59,129,221,525,1143,2181,1765,1793,848,208,150	wrong cell=8088	orientation=1521 largest 27215878 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,6,1514	exit=888 largest 1505216 by 0,0,0,0,0,0,0,0,0,1,0,1,5,3,14,21,48,132,220,341,95,7	weights=879 largest 4500577 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,117,318,330,89,22,3	changed=17166/49104 of hits

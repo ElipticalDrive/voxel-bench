@@ -30,7 +30,8 @@
 //! says so in a third head line). None changed is a failure ([`unchanged`]): the technique and
 //! its reference both did nothing where checked, and the record would read as exact while
 //! comparing the identity with the identity (but at an end of a knob's range, where the
-//! identity may be what the setting means: [`verdict`]). Two scores are judged by a rule,
+//! identity may be what the setting means, and but of a reference against itself, which may be
+//! the identity by its type's meaning: [`verdict`]). Two scores are judged by a rule,
 //! never against a record: one at an end of a knob's range ([`crate::check::Score::extreme`])
 //! by the loss its component states alone ([`within`]: exact where it states none, no wrong
 //! element where it states rounding), its key never recorded; and any whose check found what
@@ -289,7 +290,8 @@ impl Checked {
 /// one whose outputs changed where a part was withheld fails ([`Ideal::withheld`]).
 /// With `identity` an output that changed none of an input's elements may stand
 /// (a score at an end of a knob's range, [`crate::check::Score::end`], where giving the input
-/// back may be what the setting means; the reference judges it).
+/// back may be what the setting means; the reference judges it; or a reference's score against
+/// itself, the ideal of whose type may be what it is given).
 pub fn verdict(was: Option<&Recorded>, outcome: &Result<Ideal, crate::check::Unscored>, identity: bool) -> (Option<Recorded>, Verdict) {
     match outcome {
         Err(e) if e.unreachable => (None, Verdict::Unchecked(e.why.clone())),
@@ -610,7 +612,7 @@ impl Records {
             .map(|s| {
                 let key = key(s);
                 let was = self.scores.get(&key).cloned();
-                let (now, verdict) = if s.extreme { within(lib, s) } else { verdict(was.as_ref(), &s.outcome, s.end) };
+                let (now, verdict) = if s.extreme { within(lib, s) } else { verdict(was.as_ref(), &s.outcome, s.end || s.component == s.reference) };
                 let unfed = s.unfed.iter().map(|(i, r)| format!("{i} inside {r}")).collect::<Vec<_>>();
                 Judged { key, now, was, verdict, beyond: beyond(lib, s), unfed: (!unfed.is_empty()).then(|| unfed.join(", ")) }
             })

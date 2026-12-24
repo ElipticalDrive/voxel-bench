@@ -526,6 +526,21 @@ fn made(name: &str, equal: usize, kind: &'static str, steps: Option<u64>, extrem
     }
 }
 
+/// An output giving back the input it was compared with fails a technique, which did nothing
+/// there, and stands for a reference against itself: the ideal of its type may be its input.
+#[test]
+fn only_a_reference_against_itself_may_give_its_input_back() {
+    let lib = mr_parts::library();
+    let (name, _) = plantable(&lib);
+    let mut s = made(name, 10, "", None, false);
+    let same = mr_core::check::Changed { input: "in".into(), count: 0, total: 10 };
+    s.outcome.as_mut().unwrap().outputs[0].changed.push(same);
+    let verdict = |s: &mr_core::check::Score| Records::default().judge(&lib, std::slice::from_ref(s)).remove(0).verdict;
+    assert!(matches!(verdict(&s), Verdict::Failed(why) if why.contains("changed=0/10 of in")), "{:?}", verdict(&s));
+    s.reference = name.into();
+    assert_eq!(verdict(&s), Verdict::New);
+}
+
 /// At an end of a knob's range a score is judged by the loss its component states alone: exact
 /// where it states none, no wrong element where it states rounding (a difference beyond its
 /// bound is said, never failed), anything where it is lossy by design; never against a record,

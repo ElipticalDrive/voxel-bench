@@ -1,10 +1,13 @@
-//! Hits of a view with the pixels not cast filled from those cast.
+//! Hits of a view at every pixel, of which those at half of the pixels count as not cast. In a
+//! graph's reference the node casting half of the rays is replaced by its own type's reference,
+//! which casts at every pixel, and this type's reference keeps every hit: the two together give
+//! the hits cast at every pixel.
 use crate::edges::{camera_data, ray_query};
 use mr_core::{EdgeOf, MetaField, NodeType};
 
 pub fn node_type() -> NodeType {
     NodeType {
-        doc: "Hits of a view, half of them cast, with the others filled from their cast neighbours: the pixels of odd x + y (one colour of a checkerboard) are taken as not cast whatever they hold, and each holds the hit nearest the eye among its neighbours left, above, right and below inside the frame (a hit before a miss, the first in that order among equally near ones); the pixels cast are kept. Lossy by design against hits cast at every pixel.",
+        doc: "Hits of a view at every pixel, from hits of which those at the pixels of odd x + y (one colour of a checkerboard) count as not cast: a technique must not read them, whatever they hold. Ideal: at every pixel the hit cast there.",
         inputs: vec![EdgeOf::of::<ray_query::laid::Value>(), EdgeOf::of::<camera_data::View>()],
         outputs: vec![EdgeOf::of::<ray_query::laid::Value>()],
         form: &[MetaField::IS_COMPARED],

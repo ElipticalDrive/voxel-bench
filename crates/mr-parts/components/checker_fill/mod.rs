@@ -3,10 +3,12 @@
 //! cast": the marker is the place), and each is filled from its cast neighbours, the ones left,
 //! above, right and below inside the frame: the hit nearest the eye (a hit before a miss, the
 //! first in that order among equally near ones). The cast pixels are kept. Lossy by design
-//! against hits cast at every pixel: half of the pixels hold a neighbour's hit (another t, another
-//! cell at edges), as `half_rays` gives a quarter of them its block's. Its output's type equals
-//! its input's, a filter: wired between a writer and a reader, never fed back to itself. Scalar
-//! only.
+//! against hits cast at every pixel, the reference of its type: half of the pixels hold a
+//! neighbour's hit (another t, another cell at edges), as `half_rays` gives a quarter of them its
+//! block's. Its output's type equals its input's, a filter: wired between a writer and a reader,
+//! never fed back to itself. Scalar only.
+mod known;
+
 use std::sync::Arc;
 
 use crate::edges::{
@@ -82,6 +84,7 @@ pub fn component() -> Component {
         }],
         meta: &[("is", "technique")],
         loss: mr_core::Loss::Design,
+        known: mr_core::known_maker(known::answers),
         ..Component::new(
             "The hits with the pixels of odd x + y filled from their neighbours: the nearest of those left, above, right and below.",
             mr_core::node_maker(|k| Box::new(Node(ray_query::held_out(k, 0)))),
