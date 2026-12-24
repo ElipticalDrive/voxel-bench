@@ -1,10 +1,10 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
-shadow_rays vs shadow_reference (scalar on cpu)	colour	208692/208692
-shadow_rays vs shadow_reference (scalar on cpu; footprint without)	colour	208692/208692
-shadow_rays vs shadow_reference (scalar on cpu; mip_levels without)	colour	208692/208692
-shadow_rays vs shadow_reference (scalar on cpu; textures without)	colour	208692/208692
-shadow_rays vs shadow_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	colour	133883/135036	x=985 largest 111 by 0,489,229,110,90,22,35,10	y=954 largest 101 by 0,267,351,172,87,31,36,10	z=531 largest 91 by 0,225,143,77,33,28,15,10
-shadow_rays vs shadow_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; footprint without)	colour	133894/135036	x=984 largest 111 by 0,504,229,100,88,18,35,10	y=905 largest 101 by 0,229,349,157,97,26,37,10	z=494 largest 91 by 0,195,138,79,31,26,15,10
-shadow_rays vs shadow_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; mip_levels without)	colour	133894/135036	x=984 largest 111 by 0,504,229,100,88,18,35,10	y=905 largest 101 by 0,229,349,157,97,26,37,10	z=494 largest 91 by 0,195,138,79,31,26,15,10
-shadow_rays vs shadow_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; textures without)	colour	133857/135036	x=989 largest 111 by 0,203,413,202,92,43,26,10	y=846 largest 101 by 0,288,277,158,76,21,16,10	z=988 largest 91 by 0,477,253,127,84,26,11,10
+shadow_rays vs light_reference (scalar on cpu)	colour	208692/208692
+shadow_rays vs light_reference (scalar on cpu; footprint without)	colour	208692/208692
+shadow_rays vs light_reference (scalar on cpu; mip_levels without)	colour	208692/208692
+shadow_rays vs light_reference (scalar on cpu; textures without)	colour	208692/208692
+shadow_rays vs light_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	colour	133883/135036	x=985 largest 111 by 0,489,229,110,90,22,35,10	y=954 largest 101 by 0,267,351,172,87,31,36,10	z=531 largest 91 by 0,225,143,77,33,28,15,10
+shadow_rays vs light_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; footprint without)	colour	133894/135036	x=984 largest 111 by 0,504,229,100,88,18,35,10	y=905 largest 101 by 0,229,349,157,97,26,37,10	z=494 largest 91 by 0,195,138,79,31,26,15,10
+shadow_rays vs light_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; mip_levels without)	colour	133894/135036	x=984 largest 111 by 0,504,229,100,88,18,35,10	y=905 largest 101 by 0,229,349,157,97,26,37,10	z=494 largest 91 by 0,195,138,79,31,26,15,10
+shadow_rays vs light_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; textures without)	colour	133857/135036	x=989 largest 111 by 0,203,413,202,92,43,26,10	y=846 largest 101 by 0,288,277,158,76,21,16,10	z=988 largest 91 by 0,477,253,127,84,26,11,10

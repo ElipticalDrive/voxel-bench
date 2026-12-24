@@ -1720,7 +1720,8 @@ fn graphs(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compone
         }
         // Inputs of one type are fed different samples, so that a node telling them apart is seen to.
         let like = c.inputs[..i].iter().filter(|p| p.typed() == input.typed()).count() as u32;
-        let mut ways = providers(lib, input, &inside, &deep, place, 3, seed.wrapping_add(like.wrapping_mul(0x1_0001)), cap, generator(lib, name));
+        let asked = reads_kept(c, modes, input);
+        let mut ways = providers(lib, &asked, &inside, &deep, place, 3, seed.wrapping_add(like.wrapping_mul(0x1_0001)), cap, generator(lib, name));
         // An input made from none of it is sampled as usual.
         if ways.iter().any(|(w, _)| makes(lib, w, &deep)) {
             ways.retain(|(w, _)| makes(lib, w, &deep));
@@ -2097,7 +2098,7 @@ pub(crate) fn regions(c: &Component, modes: &[(&'static str, Mode)], i: usize) -
 /// mode a knob declares, that knob alone so set, then each such feature left out alone (its
 /// name, mode `without`). One knob or feature more adds its own sets, never a product: no two
 /// are varied together.
-fn mode_sets(c: &Component) -> Vec<Vec<(&'static str, Mode)>> {
+pub fn mode_sets(c: &Component) -> Vec<Vec<(&'static str, Mode)>> {
     let base = defaults(c);
     let mut sets = vec![base.clone()];
     for (i, (k, at)) in base.iter().enumerate() {
@@ -2115,6 +2116,15 @@ fn mode_sets(c: &Component) -> Vec<Vec<(&'static str, Mode)>> {
         sets.push(base.iter().copied().chain([(f, WITHOUT)]).collect());
     }
     sets
+}
+
+/// `input` of `c` as `modes` leave it: without the reads only a feature they leave out takes
+/// (a mode naming no knob of `c`), so its providers are not asked for what nothing reads.
+fn reads_kept(c: &Component, modes: &[(&'static str, Mode)], input: &crate::Port) -> crate::Port {
+    let off = |f: &crate::Feature| modes.iter().any(|(k, _)| *k == f.name && !c.knobs.iter().any(|d| d.name == *k));
+    let mut kept = input.clone();
+    kept.reads.retain(|(_, f)| !f.as_ref().is_some_and(off));
+    kept
 }
 
 /// The mode of a feature left out.

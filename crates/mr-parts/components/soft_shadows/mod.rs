@@ -1,12 +1,17 @@
-//! Shading with the world's lights across their extent (subtype `light` `soft`): as
-//! `sky::sun::shade` states it, a light seen from the hit point being the share of `rays`
+//! Shading with the world's lights across their extent, through surfaces letting light through:
+//! one surface as `sky::sun::shade` states it, a light seen from the hit point being the share of `rays`
 //! shadow rays meeting nothing before the light (`lights::reach`, in units of their direction):
 //! ray i towards d + x u + y v, d the light's direction, (u, v) its `lights::extent` (a
 //! direction light's disc of its angular size, an area's edges), (x, y) the pixel's place i on
 //! the light's shape (`lights::Shape::place`, divided by 2048), each step an f32 one; the share
 //! k / rays correctly rounded (in WGSL by `field::map::quotient_wgsl!`). A light of no extent (angular
 //! size 0, a point), or made without the feature `extent` (its lights read `lights::across`):
-//! one ray along d, the shading of one shadow ray bit for bit. Scalar by its
+//! one ray along d, the shading of one shadow ray bit for bit. With the feature `transparency`
+//! (scalar only; its WGSL lacks it): front to back along the camera's ray, each surface met so
+//! shaded, weighted by the share of light the surfaces before it let through and by the share it
+//! does not let through itself (`sunlit_shading::through`: the texture `transmission` of the
+//! world's map its material names, only with textures), the query asked again behind each, up
+//! to `layers` surfaces (a knob); without it, the first surface alone. Scalar by its
 //! node object (its query read as one of plain hits) and built together by its element function
 //! (per holding of its hits and of its query); WGSL calling the query as primary rays do.
 
@@ -17,7 +22,7 @@ use crate::edges::{
     the_world::materials,
     ray_query::{self, Hit, Orientation, RayQuery, Set},
 };
-use crate::nodes::sunlit_shading::{self, Inputs};
+use crate::nodes::sunlit_shading::{self, Inputs, Transparent};
 use mr_core::{Members, Component, DynNode, Io, Ray};
 use crate::image::Rgb;
 
@@ -101,9 +106,11 @@ $end
 "
 );
 
-/// The node: the parts its hits hold and its rays per hit and light.
+/// The node: the parts its hits hold, its rays per hit and light and the most surfaces met along
+/// one ray.
 pub struct Node {
     rays: u32,
+    layers: u32,
     features: mr_core::Chosen<holds::Features>,
 }
 
@@ -125,40 +132,53 @@ pub fn colour<O: Members, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F
     f: F,
     seen: materials::Seen,
 ) -> Rgb {
-    let across = f.holds::<Extended>();
-    Rgb(shade(h, &cam.ray(px, extent), px, node.rays, across, list, l, ls, query, seen).0)
+    let (across, behind) = (f.holds::<Extended>(), f.holds::<Transparent>().then_some(query));
+    let c = sunlit_shading::through(h, &cam.ray(px, extent), behind, seen.textures(), sunlit_shading::OFFSET, node.layers, |h, ray| {
+        shade(h, ray, px, node.rays, across, list, l, ls, query, seen)
+    });
+    Rgb(c.0)
 }
 materials::seen_holdings!([ray_query::holdings] colour<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
     h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, query: &Q) -> Rgb;
-    []; [extent: Extended]);
+    []; [extent: Extended, transparency: Transparent]);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let (rays, across) = (self.rays, self.features.holds::<Extended>());
-        sunlit_shading::run(io, self.features, |px, h, ray, i: &Inputs| shade(h, ray, px, rays, across, i.list, &i.sky, i.lights, i.query, i.seen));
+        let (rays, layers, across) = (self.rays, self.layers, self.features.holds::<Extended>());
+        sunlit_shading::run(io, self.features, |px, h, ray, i: &Inputs| {
+            sunlit_shading::through(h, ray, i.behind, i.seen.textures(), sunlit_shading::OFFSET, layers, |h, ray| {
+                shade(h, ray, px, rays, across, i.list, &i.sky, i.lights, i.query, i.seen)
+            })
+        });
     }
 }
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
-        inputs: sunlit_shading::ports_reading(sunlit_shading::hits(), sky::lit::port("sky"), lights::across("lights")),
+        inputs: sunlit_shading::ports_through(sky::lit::port("sky"), lights::across("lights")),
         outputs: vec![field::port::<Rgb>("colour")],
-        knobs: crate::edges::the_world::lighting::sky::knobs::SOFT_SHADOWS.to_vec(),
+        knobs: crate::edges::the_world::lighting::sky::knobs::SOFT_SHADOWS.iter().cloned().chain([sunlit_shading::layers_knob()]).collect(),
         functions: vec![sunlit_shading::function(vec!["scalar", "wgsl"])],
         code: vec![
             ("wgsl", WGSL),
-            ("scalar", materials::seen_code!([ray_query::holdings_code] ("colour", "hits", "query"); []; [extent])),
+            ("scalar", materials::seen_code!([ray_query::holdings_code] ("colour", "hits", "query"); []; [extent, transparency])),
         ],
-        meta: &[("is", "technique"), ("light", "soft")],
+        meta: &[("is", "technique"), ("light", "shadowed")],
         // Rounding: exact on the CPU; on a GPU the hit point rounds otherwise (the camera's ray
         // and the query's t by another formula), which a point light's inverse-square term
         // amplifies: 105 steps seen (light_mix, NVIDIA), 172 on llvmpipe, a direction light's
-        // term exact.
-        loss: mr_core::Loss::Rounding(&[("cpu", 0), ("gpu", 172)]),
+        // term exact. With transparency its front-to-back sums in f32 differ from the
+        // reference's back-to-front ones in f64, by a step on a world of panes (glass_shell), by
+        // 2 through the surfaces a cell walk meets behind one another at 8 layers, 3 at 64.
+        loss: mr_core::Loss::Rounding(&[("cpu", 3), ("gpu", 172)]),
         ..Component::new(
             "The material's colour times the side's light, plus per light times its strength, n . toward and the share of shadow rays towards places across its extent meeting nothing; sky on a miss.",
             mr_core::node_maker(|k| {
-                Box::new(Node { rays: (k.get("rays") as u32).clamp(1, MOST), features: mr_core::made_with::<holds::Features>(k) })
+                Box::new(Node {
+                    rays: (k.get("rays") as u32).clamp(1, MOST),
+                    layers: sunlit_shading::layers(k),
+                    features: mr_core::made_with::<holds::Features>(k),
+                })
             }),
         )
     })

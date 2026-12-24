@@ -2527,3 +2527,52 @@ fn values_made_for_a_case_meet_it() {
     // CI's shares report it for `scripts/check.py counts` to sum.
     mr_core::check::whole_count("values_made: case met by values sampled as usual", met_only_there);
 }
+
+/// One reference per meaning, its features inside it: the techniques of `soft_shadows`' type and
+/// subtype are judged by one reference, whatever features each holds. A feature planted in that
+/// reference and in `soft_shadows` (read by their hits, of their direction) adds one set of modes the technique is
+/// checked at (the feature left out), no reference: linear in the features, never a reference
+/// per combination of them.
+#[test]
+fn one_feature_more_adds_one_check_and_no_reference() {
+    const PLANTED: mr_core::Feature = mr_core::Feature { name: "planted_feature", doc: "", concerns: &[] };
+    let lib = mr_parts::library();
+    let soft = lib.component("soft_shadows").unwrap();
+    let references = mr_core::check::references_of(&lib, &soft);
+    assert_eq!(references.len(), 1, "one reference of soft_shadows' meaning: {references:?}");
+    let made = lib.made();
+    let alike: Vec<&str> = made
+        .parts
+        .iter()
+        .filter(|p| p.meaning == Some(Meaning::Compared) && !p.component.inputs.is_empty())
+        .filter(|p| mr_core::check::references_of(&lib, &p.component) == references)
+        .map(|p| p.name)
+        .collect();
+    let features = |c: &Component| {
+        let mut f: Vec<&str> = c.inputs.iter().flat_map(|p| p.features()).map(|f| f.name).collect();
+        f.sort();
+        f.dedup();
+        f
+    };
+    for name in &alike {
+        println!("{name}: features {:?}, {} sets of modes", features(&lib.component(name).unwrap()), mr_core::check::mode_sets(&lib.component(name).unwrap()).len());
+    }
+    let planting = |c: Component| {
+        let mut c = c;
+        c.inputs[0] = c.inputs[0].clone().reads_with("direction", PLANTED);
+        mr_core::component_maker(move || c.clone())
+    };
+    let mut planted = lib.clone();
+    for name in ["soft_shadows", references[0]] {
+        let c = lib.component(name).unwrap();
+        let at = planted.components_mut().iter().position(|(n, _)| *n == name).expect("listed");
+        planted.components_mut()[at].1 = planting(c);
+    }
+    let grown = planted.component("soft_shadows").unwrap();
+    assert_eq!(features(&grown).len(), features(&soft).len() + 1);
+    assert_eq!(mr_core::check::mode_sets(&grown).len(), mr_core::check::mode_sets(&soft).len() + 1, "one set of modes more");
+    assert_eq!(mr_core::check::references_of(&planted, &grown), references, "no reference more");
+    for name in &alike {
+        assert_eq!(mr_core::check::references_of(&planted, &planted.component(name).unwrap()), references, "{name}");
+    }
+}

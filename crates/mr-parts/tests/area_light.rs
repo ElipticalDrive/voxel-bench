@@ -74,13 +74,15 @@ fn steps(a: &[[f32; 3]], b: &[[f32; 3]]) -> u64 {
 /// Rounding steps stated per API.
 type Bounds = &'static [(&'static str, u64)];
 
-/// The techniques of soft light, each with the rounding steps it states per API, and the
-/// reference of soft light.
+/// The techniques of soft light (those of a type of a meaning stated by `light` declaring the
+/// feature `extent`), each with the rounding steps it states per API, and the reference of
+/// soft light (of that type, declaring it).
 fn soft() -> (Vec<(&'static str, Bounds)>, &'static str) {
     let lib = mr_parts::library();
     let all: Vec<(&'static str, mr_core::Component)> = lib.components().iter().map(|(n, make)| (*n, make())).collect();
     let meta = |c: &mr_core::Component, k: &str| c.meta.iter().find(|m| m.0 == k).map(|m| m.1);
-    let of = |is: &'static str| all.iter().filter(move |(_, c)| meta(c, "light") == Some("soft") && meta(c, "is") == Some(is));
+    let extent = |c: &mr_core::Component| c.inputs.iter().flat_map(|p| p.features()).any(|f| f.name == "extent");
+    let of = |is: &'static str| all.iter().filter(move |(_, c)| meta(c, "light").is_some() && extent(c) && meta(c, "is") == Some(is));
     let techniques = of("technique")
         .map(|(n, c)| match c.loss {
             mr_core::Loss::Rounding(bounds) => (*n, bounds),

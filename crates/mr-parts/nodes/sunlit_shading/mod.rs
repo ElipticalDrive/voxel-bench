@@ -149,24 +149,6 @@ pub fn layers(k: &mr_core::Knobs) -> u32 {
 /// How far the references move the hit point off the face, along its orientation.
 pub(crate) const OFFSET: f32 = 1.0 / 1024.0;
 
-/// The colour of hit `h`, met along `ray`, by a query of hits holding `I` (none of its parts
-/// read), as plainly as it is stated: a miss shows the sky; the surface's colour (as `seen` reads
-/// it) times the side's light, plus [`added`]'s direct terms from the hit point (the ray at
-/// `t` moved [`OFFSET`] along the orientation, each step an f32 one). For the references.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn shadowed_plainly<S: Members, I: Set, Q: RayQuery<I> + ?Sized>(
-    h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, seen: Seen,
-) -> Rgb {
-    if h.material == 0 {
-        return Rgb(l.sky);
-    }
-    let n = h.part::<ray_query::Orientation>();
-    let c = seen.surface(h, list);
-    let side = l.side(n);
-    let origin = [0, 1, 2].map(|k| ray.origin[k] + ray.dir[k] * h.t + n[k] * OFFSET);
-    added([0, 1, 2].map(|k| c[k] * side), c, n, origin, ls, query)
-}
-
 /// What a node of this type reads for a pixel besides its hit.
 pub struct Inputs<'a> {
     pub list: &'a [materials::Material],
@@ -236,12 +218,12 @@ fn hits_through() -> Port {
     hits().reads_with(ray_query::EXIT, crate::featured::TRANSPARENCY)
 }
 
-/// The inputs of a transparent component: [`ports`] with [`hits_through`], its query read as
-/// one whose hits hold their orientation and where the ray leaves them with transparency, to
-/// ask again behind a surface letting light through (so a walk giving no exit cannot feed it
-/// there); shadow rays read none of its parts.
-pub(crate) fn ports_through(sky: Port) -> Vec<Port> {
-    let mut inputs = ports(hits_through(), sky);
+/// The inputs of a component seeing through surfaces: [`ports_reading`] (the lights read by
+/// `lights`) with [`hits_through`], its query read as one whose hits hold their orientation
+/// and where the ray leaves them with transparency, to ask again behind a surface letting light
+/// through (so a walk giving no exit cannot feed it there); shadow rays read none of its parts.
+pub(crate) fn ports_through(sky: Port, lights: Port) -> Vec<Port> {
+    let mut inputs = ports_reading(hits_through(), sky, lights);
     inputs[6] = ray_query::port("query")
         .reads_with(ray_query::ORIENTATION, crate::featured::TRANSPARENCY)
         .reads_with(ray_query::EXIT, crate::featured::TRANSPARENCY);

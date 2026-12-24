@@ -69,12 +69,12 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
-        inputs: sunlit_shading::ports_through(sky::lit::port("sky")),
+        inputs: sunlit_shading::ports_through(sky::lit::port("sky"), lights::reading("lights")),
         outputs: vec![field::port::<Rgb>("colour")],
         knobs: vec![sunlit_shading::layers_knob()],
         functions: vec![sunlit_shading::function(vec!["scalar"])],
         code: vec![("scalar", materials::seen_code!([ray_query::holdings_code] ("colour", "hits", "query"); []; [transparency]))],
-        meta: &[("is", "technique"), ("light", "transparent")],
+        meta: &[("is", "technique"), ("light", "shadowed")],
         // Rounding: its front-to-back sums in f32 differ from the reference's back-to-front ones
         // in f64, by a step on a world of panes (glass_shell), by 2 through the surfaces a cell
         // walk meets behind one another (at the default 8 layers and at 64).

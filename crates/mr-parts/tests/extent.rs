@@ -99,7 +99,6 @@ fn a_view_asking_the_extent_is_refused_for_a_graph_holding_a_hard_reader() {
         ("shadow rays", spine.clone()),
         ("ambient occlusion", shaded_by("ambient_occlusion")),
         ("corner ambient occlusion", shaded_by("corner_ao")),
-        ("the reference of shadow rays", reference(&spine)),
         ("a sunlit medium", graph("spine-sunlit-medium")),
         ("the reference of a sunlit medium", reference(&graph("spine-sunlit-medium"))),
     ];
