@@ -88,6 +88,19 @@ impl DynNode for Placed {
     }
 }
 
+/// Each number of its run plus the number at its place in the whole beside it.
+struct Beside;
+
+impl DynNode for Beside {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let whole = io.value(1).expect("the whole").downcast_ref::<Numbers>().expect("the numbers").clone();
+        let run = io.value(0).expect("a run").downcast_ref::<Run>().expect("a run, not the numbers");
+        let at = |k: usize| whole[run.first as usize + k];
+        let numbers = run.numbers.iter().enumerate().map(|(k, n)| n + at(k)).collect();
+        io.put_value(0, Box::new(Run { first: run.first, numbers }));
+    }
+}
+
 /// Each number, plus 1000 times where its run starts.
 fn placed(numbers: &[u32], members: usize) -> Vec<u32> {
     let at = |k: usize| (numbers.len() * k / members) as u32;
@@ -109,10 +122,18 @@ fn library() -> Library {
         ..Component::new("A run placed by where it starts.", mr_core::node_maker(|_| Box::new(Placed)))
     };
     let summed = Component { inputs: vec![numbers("numbers")], ..counted.clone() };
+    let reads = vec![Read::Input { input: 0, how: Access::AtOwn }, Read::Input { input: 1, how: Access::AtAny }];
+    let beside = Component {
+        inputs: vec![Port::of::<Run>("run"), numbers("whole")],
+        outputs: vec![Port::of::<Run>("beside")],
+        functions: vec![f(Domain::Items { input: 0 }, reads)],
+        ..Component::new("A run beside the whole.", mr_core::node_maker(|_| Box::new(Beside)))
+    };
     lib.components_mut().extend([
         ("counted", mr_core::component_maker(move || counted.clone())),
         ("placed", mr_core::component_maker(move || placed.clone())),
         ("summed", mr_core::component_maker(move || summed.clone())),
+        ("beside", mr_core::component_maker(move || beside.clone())),
     ]);
     lib
 }
@@ -295,4 +316,46 @@ fn a_member_is_given_the_piece_its_own_member_wrote_of_a_type_stating_no_split()
     assert_eq!(of("o"), Some(once.iter().zip(&numbers).map(|(p, n)| 2 * p - n).collect()));
     let why = said(&twice(2, Some(3)));
     assert!(why.contains("work group `all`, and is read on `other`") && why.contains("states no split"), "{why}");
+}
+
+/// A member reading both the piece its own member wrote and those pieces joined whole: the join
+/// takes the pieces once every member read its own, so the member cannot be given what comes of
+/// it; refused, naming both reads. `apart`: the member reads the pieces a second node of the
+/// group made of them, which the join does not take: ordered, and run.
+fn beside(members: usize, apart: bool) -> (Graph, Library) {
+    let s = Structure::default();
+    let group = all(&s, members);
+    let cut = s.node("split").named("cut");
+    cut.read("whole", s.node("counted").named("source").out("numbers"));
+    let first = s.node("placed").named("placed").within(group);
+    first.read("run", cut.out("pieces"));
+    let early = s.node("join").named("early");
+    early.read("pieces", first.out("placed"));
+    let mut pieces = first.out("placed");
+    if apart {
+        let again = s.node("placed").named("again").within(group);
+        again.read("run", first.out("placed"));
+        pieces = again.out("placed");
+    }
+    let next = s.node("beside").named("beside").within(group);
+    next.read("run", pieces);
+    next.read("whole", early.out("whole"));
+    let joined = s.node("join").named("joined");
+    joined.read("pieces", next.out("beside"));
+    s.output(joined.out("whole")).named("o");
+    let lib = library();
+    (s.graph_in(&lib).unwrap_or_else(|e| panic!("{e}")), lib)
+}
+
+#[test]
+fn a_member_reading_its_own_piece_and_their_join_is_refused_naming_both_reads() {
+    let numbers: Vec<u32> = (0..COUNT).collect();
+    for members in [1, 2, 3] {
+        let why = said(&beside(members, false));
+        let both = "reads on `run` the piece its own member of `placed` wrote, and on `whole` what is made of `early`";
+        assert!(why.starts_with("beside") && why.contains(both) && !why.contains("cycle"), "{members} members: {why}");
+        let once = placed(&numbers, members);
+        let apart: Vec<u32> = once.iter().zip(&numbers).map(|(p, n)| 3 * p - n).collect();
+        assert_eq!(run(&beside(members, true)), apart, "{members} members, apart");
+    }
 }

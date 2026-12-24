@@ -488,7 +488,9 @@ impl Program {
             .cloned()
             .chain(observed.iter().map(|o| (o.0.clone(), plan.nodes[o.1.0].slots[o.1.1])))
             .collect();
-        let after = [given_after(&plan, &crossings), pieces_first(&plan, graph)].concat();
+        let (first, refused) = pieces_first(&plan, graph);
+        errors.extend(refused);
+        let after = [given_after(&plan, &crossings), first].concat();
         let ((full, blocks), refused) = order(&plan, &iterated, &after, &unsure);
         errors.extend(refused);
         let (rounds, refused) = rounds_of(&plan, &iterated, blocks, &outputs);
@@ -698,8 +700,9 @@ pub(crate) type Make = Box<dyn FnOnce(&Graph, &Library, Around) -> Result<Progra
 /// What must run before what for the pieces a work group's members write of a type stating no
 /// split, kept as pieces: a node on a group of the same members, each member reading its own,
 /// before any other reader (what joins them) takes them all. Each pair: the later call, the
-/// earlier; per edge.
-fn pieces_first(plan: &Plan, graph: &Graph) -> Vec<(Call, Call)> {
+/// earlier; per edge. A member reading its own piece and, directly or through others, what is
+/// made of the reader taking them all cannot be ordered so: refused, naming both reads.
+fn pieces_first(plan: &Plan, graph: &Graph) -> (Vec<(Call, Call)>, Vec<Invalid>) {
     let group = |s: &crate::graph::NodeSpec| graph.topology.unit(s.unit.as_deref()?).filter(|u| u.is_group());
     let by_id: HashMap<&str, &Vec<String>> = graph.nodes.iter().filter_map(|s| Some((s.id.as_str(), &group(s)?.members))).collect();
     let on: Vec<Option<&Vec<String>>> = plan.nodes.iter().map(|n| by_id.get(n.id.as_str()).copied()).collect();
@@ -714,12 +717,44 @@ fn pieces_first(plan: &Plan, graph: &Graph) -> Vec<(Call, Call)> {
             readers.entry(slot).or_default()[usize::from(on[m] != on[w])].push(m);
         }
     }
+    if readers.values().all(|[each, all]| each.is_empty() || all.is_empty()) {
+        return (vec![], vec![]);
+    }
     let calls = |n: usize| (0..plan.nodes[n].decl.functions.len()).map(move |f| (n, f));
+    let before = super::order::read_before(plan);
+    // Whether a call of node `e` runs after one of node `a` by what it reads.
+    let reads_of = |e: usize, a: usize| calls(e).any(|c| before(c).iter().any(|b| b.0 == a));
     let mut after = vec![];
-    for [each, all] in readers.values() {
+    let mut refused = vec![];
+    let mut slots: Vec<_> = readers.iter().collect();
+    slots.sort_unstable_by_key(|s| s.0);
+    for (&slot, [each, all]) in slots {
         for (&a, &e) in all.iter().flat_map(|a| each.iter().map(move |e| (a, e))) {
+            if reads_of(e, a) {
+                refused.push(made_of_the_join(plan, (slot, e, a), &before));
+                continue;
+            }
             after.extend(calls(a).flat_map(|later| calls(e).map(move |earlier| (later, earlier))));
         }
     }
-    after
+    (after, refused)
+}
+
+/// Why member node `e` cannot read its own piece of `slot` and also what is made of node `a`
+/// taking all the pieces ([`pieces_first`]): its two reads by name.
+fn made_of_the_join(plan: &Plan, (slot, e, a): (usize, usize, usize), before: &impl Fn(Call) -> HashSet<Call>) -> Invalid {
+    let node = &plan.nodes[e];
+    let input = |i: usize| node.decl.inputs[i].name.to_string();
+    let own = node.bound.iter().position(|s| *s == Some(slot)).map_or_else(String::new, input);
+    let of_join = |s: usize| plan.writer.get(&s).is_some_and(|&w| w.0 == a || before(w).iter().any(|b| b.0 == a));
+    let other = node.bound.iter().position(|s| s.is_some_and(|s| s != slot && of_join(s))).map_or_else(String::new, input);
+    let (writer, taker) = (&plan.nodes[plan.writer[&slot].0].id, &plan.nodes[a].id);
+    invalid(
+        &node.id,
+        format!(
+            "reads on `{own}` the piece its own member of `{writer}` wrote, and on `{other}` what is made of `{taker}` \
+             taking all those pieces: they are taken whole once every member read its own, so no member reads what \
+             comes of them"
+        ),
+    )
 }

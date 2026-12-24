@@ -107,6 +107,20 @@ pub(super) fn order(plan: &Plan, iterated: &[Iterated], given_after: &[(Call, Ca
     ((out.into_iter().map(|i| ids[i]).collect(), named_blocks), errors)
 }
 
+/// Per function, every function it runs after by what it reads (directly or through others),
+/// as [`order`] orders them.
+pub(super) fn read_before(plan: &Plan) -> impl Fn(Call) -> HashSet<Call> + '_ {
+    let ids: Vec<Call> = plan
+        .nodes
+        .iter()
+        .enumerate()
+        .flat_map(|(n, node)| (0..node.decl.functions.len()).map(move |f| (n, f)))
+        .collect();
+    let index: HashMap<Call, usize> = ids.iter().enumerate().map(|(i, &c)| (c, i)).collect();
+    let after = dependencies(plan, &index);
+    move |call| reach(&[index[&call]], &after).into_iter().map(|i| ids[i]).collect()
+}
+
 /// Per function, those it runs after: the writers of what it reads, and of the state it reads or
 /// writes.
 fn dependencies(plan: &Plan, index: &HashMap<Call, usize>) -> Links {
