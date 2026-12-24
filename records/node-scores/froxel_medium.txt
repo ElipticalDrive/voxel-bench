@@ -1,0 +1,5 @@
+# Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
+# Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
+# changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
+froxel_medium vs sunlit_medium_reference (scalar on cpu)	colour	16452/110484	x=75786 largest 11602798 by 0,19988,654,85,117,279,248,350,655,534,1029,1596,1473,2785,2570,3668,5112,6901,8050,7775,5514,4047,1212,1076,68	y=77415 largest 9606230 by 0,20931,400,228,83,247,269,157,378,344,448,1134,3369,3745,3546,3559,6063,7434,7904,6953,5311,3203,876,823,10	z=76904 largest 8052358 by 0,20053,414,120,355,233,221,287,293,605,1342,1964,3006,2957,3594,4734,7249,7743,7217,6321,4366,2275,1428,127	changed=110478/110484 of colour
+froxel_medium vs sunlit_medium_reference (scalar on cpu; media without)	colour	110484/110484	changed=0/110484 of colour

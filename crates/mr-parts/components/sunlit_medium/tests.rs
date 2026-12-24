@@ -1,8 +1,8 @@
 use super::*;
 use crate::edges::ray_query::{self, Full, Hit, Orientation, Plain};
-use crate::edges::the_world::lighting::sky::Lights;
+use crate::edges::the_world::lighting::sky::{Lights, sun};
 use crate::edges::the_world::materials;
-use crate::nodes::medium::FAR;
+use crate::nodes::medium::{FAR, MOST};
 
 /// A roof: the plane y = 1 over x from `from` to `to` (every z), met within tmax.
 struct Roof {
@@ -53,7 +53,8 @@ fn one_ray<Q: RayQuery<Plain>>(h: &Hit<Full>, ray: &Ray, sun: &Light, query: &Q)
 /// filling all of space, in `steps` parts, up to the hit's t (`FAR` on a miss).
 fn shade<Q: RayQuery<Plain>>(h: &Hit<Full>, ray: &Ray, density: f32, steps: u32, sun: &Light, query: &Q) -> Rgb {
     let length = if h.material == 0 { FAR } else { h.t };
-    through(one_ray(h, ray, sun, query), ray, length, &Medium::everywhere(density), steps, &[*sun], 0.0, query)
+    let sees = |_, light: &Light, _, p| medium::sees(query, light, p);
+    medium::through(one_ray(h, ray, sun, query), ray, length, &Medium::everywhere(density), steps, &[*sun], 0.0, &sees)
 }
 
 /// Density 0 is the colour given bit for bit (here one shadow ray's shading), whatever `steps` says: random suns,

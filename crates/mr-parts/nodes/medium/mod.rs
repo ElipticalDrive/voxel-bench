@@ -9,13 +9,15 @@
 //! Its components share their inputs ([`ports`]), their element function ([`function`]), how
 //! far a pixel's ray reaches ([`length`]), the span of it a medium's box holds ([`span`], and in
 //! f64 [`span_exact`]), what a reference may render of a medium ([`renders`]) and their scalar
-//! run ([`run`]).
+//! run ([`run`]). Those that march the lights' shafts share the march ([`seen`], [`through`],
+//! [`steps`]), told whether a light is seen from a point, and what one shadow ray says of that
+//! ([`sees`]).
 use std::sync::Arc;
 
 use crate::edges::{
     camera, camera_data, field::{self, Field},
     ray_query::{self, Plain, RayQuery, Set},
-    the_world::lighting::{lights::{self, Light}, media, sky},
+    the_world::lighting::{lights::{self, Light}, media, sky::{self, sun}},
 };
 use crate::image::Rgb;
 use mr_core::{Access, Domain, ElementPart, Members, Extent, FnDecl, Io, MetaField, Out, Port, Ray, Read, TypePart, Write};
@@ -144,8 +146,58 @@ pub fn renders(m: &media::Medium) -> bool {
     (m.emission, m.anisotropy, m.ior) == (none.emission, none.anisotropy, none.ior)
 }
 
+/// The most parts of a ray a march takes.
+pub const MOST: u32 = 32;
+
+/// The parts of a ray the knob `steps` says, 1 to [`MOST`].
+pub fn steps(k: &mr_core::Knobs) -> u32 {
+    (k.get("steps") as u32).clamp(1, MOST)
+}
+
+/// Whether one shadow ray from `p` towards `light` meets nothing before it.
+#[inline]
+pub fn sees<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, light: &Light, p: [f32; 3]) -> bool {
+    query.cast(&Ray { origin: p, dir: lights::toward(light, p) }, lights::reach(light, p)).is_none()
+}
+
+/// The colour `c` seen along `ray`, reaching `length`, through the medium `m` lit by `ls`: over
+/// the span its box holds ([`span`]) c times what the medium keeps of it, plus per light counting
+/// at the span's middle its strength there times the medium's scattering share times the shares
+/// of the light taken away by those of `steps` equal parts of the span whose middle sees the
+/// light: `visible(index, light, t, point)`, the light's index in `ls`, the middle's t along the
+/// ray and its place.
+#[allow(clippy::too_many_arguments)]
+pub fn through(c: Rgb, ray: &Ray, length: f32, m: &media::Medium, steps: u32, ls: &[Light], faintest: f32, visible: &impl Fn(usize, &Light, f32, [f32; 3]) -> bool) -> Rgb {
+    let Some((a, b)) = span(m, ray, length) else { return c };
+    let span = b - a;
+    let n = steps as f32;
+    let fade = m.depth(ray, a, span);
+    let kept = [0, 1, 2].map(|k| c[k] * (-fade[k]).exp());
+    Rgb(lights::summed(kept, m.scattering, ls, sun::at(ray, a + span * 0.5), faintest, |light, li| {
+        let mut shares = [crate::mean::Exact::default(); 3];
+        for i in 0..steps {
+            let t = a + span * ((i as f32 + 0.5) / n);
+            if visible(light, li, t, sun::at(ray, t)) {
+                let before = m.depth(ray, a, span * (i as f32 / n));
+                let part = m.depth(ray, a + span * (i as f32 / n), span / n);
+                (0..3).for_each(|k| shares[k].add((-before[k]).exp() * sky::seen_through::share(part[k]), 1));
+            }
+        }
+        shares.map(|e| e.sum())
+    }))
+}
+
+/// The colour `c` seen along `ray`, up to what `query` meets, through every medium of `ms` in
+/// turn ([`through`]).
+#[allow(clippy::too_many_arguments)]
+pub fn seen<I: Set, Q: RayQuery<I> + ?Sized>(c: Rgb, ray: &Ray, ms: &[media::Medium], steps: u32, ls: &[Light], faintest: f32, query: &Q, visible: impl Fn(usize, &Light, f32, [f32; 3]) -> bool) -> Rgb {
+    let length = length(query, ray);
+    ms.iter().fold(c, |c, m| through(c, ray, length, m, steps, ls, faintest, &visible))
+}
+
 /// What a node of this type reads for a pixel besides its colour and its ray.
 pub struct Inputs<'a> {
+    pub px: [u32; 2],
     /// The sky's light (the input `sky`; black where the function does not read it).
     pub sky: [f32; 3],
     pub lights: &'a [Light],
@@ -167,8 +219,7 @@ pub fn run(io: &mut Io, f: impl Members, see: impl Fn(Rgb, &Ray, &Inputs) -> Rgb
         let ms: &media::Value = io.input(6);
         let cam: &camera::Value = io.input(4);
         let query = ray_query::input(io, 5);
-        let inputs = Inputs { sky, lights: ls, media: ms, query: &query };
-        Field::from_fn(io, |px| see(at(px), &cam.ray(px, extent), &inputs))
+        Field::from_fn(io, |px| see(at(px), &cam.ray(px, extent), &Inputs { px, sky, lights: ls, media: ms, query: &query }))
     } else {
         Field::from_fn(io, at)
     };

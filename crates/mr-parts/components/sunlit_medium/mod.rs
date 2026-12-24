@@ -31,17 +31,15 @@ mod tests;
 use crate::edges::{
     field,
     camera::Camera,
-    ray_query::{Plain, RayQuery, Set},
+    ray_query::{Plain, RayQuery},
     the_world::lighting::lights::{self, Light},
     the_world::lighting::media::{self, Medium},
-    the_world::lighting::sky::{self, sun},
+    the_world::lighting::sky,
 };
 use crate::image::Rgb;
 use crate::nodes::medium;
 use mr_core::{Members, Component, DynNode, Io, Ray};
 
-/// The most parts of a ray.
-const MOST: u32 = 32;
 /// The steps (f32s in between) the scalar march keeps within of its own sum in f64, by the
 /// optical depth density S: 3 below 1, 4 below 4, beyond 3/2 density S (the argument of each
 /// exponential rounded up to three times, each time off by half a step of it, so its value by
@@ -49,33 +47,10 @@ const MOST: u32 = 32;
 #[cfg(test)]
 const BOUND: fn(f64) -> u32 = |depth| if depth < 1.0 { 3 } else if depth < 4.0 { 4 } else { (1.5 * depth).ceil() as u32 };
 
-/// The colour `c` seen along `ray`, reaching `length`, through the medium `m` lit by `ls` in
-/// `steps` parts, by a query of hits holding `I`.
-#[allow(clippy::too_many_arguments)]
-fn through<I: Set, Q: RayQuery<I> + ?Sized>(c: Rgb, ray: &Ray, length: f32, m: &Medium, steps: u32, ls: &[Light], faintest: f32, query: &Q) -> Rgb {
-    let Some((a, b)) = medium::span(m, ray, length) else { return c };
-    let span = b - a;
-    let n = steps as f32;
-    let fade = m.depth(ray, a, span);
-    let kept = [0, 1, 2].map(|k| c[k] * (-fade[k]).exp());
-    Rgb(lights::summed(kept, m.scattering, ls, sun::at(ray, a + span * 0.5), faintest, |_, li| {
-        let mut shares = [crate::mean::Exact::default(); 3];
-        for i in 0..steps {
-            let p = sun::at(ray, a + span * ((i as f32 + 0.5) / n));
-            if query.cast(&Ray { origin: p, dir: lights::toward(li, p) }, lights::reach(li, p)).is_none() {
-                let before = m.depth(ray, a, span * (i as f32 / n));
-                let part = m.depth(ray, a + span * (i as f32 / n), span / n);
-                (0..3).for_each(|k| shares[k].add((-before[k]).exp() * sky::seen_through::share(part[k]), 1));
-            }
-        }
-        shares.map(|e| e.sum())
-    }))
-}
-
-/// The colour `c` seen along `ray` through every medium of `ms` in turn.
-fn seen<I: Set, Q: RayQuery<I> + ?Sized>(c: Rgb, ray: &Ray, ms: &[Medium], steps: u32, ls: &[Light], faintest: f32, query: &Q) -> Rgb {
-    let length = medium::length(query, ray);
-    ms.iter().fold(c, |c, m| through(c, ray, length, m, steps, ls, faintest, query))
+/// The colour `c` seen along `ray` through every medium of `ms` in turn, each part of the ray
+/// seeing a light by a shadow ray of its own.
+fn seen<Q: RayQuery<Plain> + ?Sized>(c: Rgb, ray: &Ray, ms: &[Medium], steps: u32, ls: &[Light], faintest: f32, query: &Q) -> Rgb {
+    medium::seen(c, ray, ms, steps, ls, faintest, query, |_, light, _, p| medium::sees(query, light, p))
 }
 
 /// The same per pixel, in WGSL.
@@ -190,8 +165,7 @@ pub fn component() -> Component {
         ..Component::new(
             "The colour given seen through the world's media, each over the span of the camera's ray its box holds: times exp(-optical depth), plus each light's strength times the medium's scattering share times the shares of 1 - exp(-optical depth) of the span's parts whose middle sees the light; up to what the query meets, a far distance on a miss.",
             mr_core::node_maker(|k| {
-                let steps = (k.get("steps") as u32).clamp(1, MOST);
-                Box::new(Node { steps, faintest: lights::faintest(k), features: mr_core::made_with::<holds::Features>(k) })
+                Box::new(Node { steps: medium::steps(k), faintest: lights::faintest(k), features: mr_core::made_with::<holds::Features>(k) })
             }),
         )
     })
