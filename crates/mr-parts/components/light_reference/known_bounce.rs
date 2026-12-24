@@ -1,6 +1,6 @@
 //! Known answers, derived by hand from a look given here (not any world's): the sun straight
-//! along -z, its strength (0.5, 0.25, 1); a query answering only bounce rays (t up to 8) from
-//! points at x < 1, each with a hit at t = 0 in cell (0, 0, 3), so the bounce brings the same
+//! along -z, its strength (0.5, 0.25, 1); a query answering only bounce rays (t up to 8; and
+//! occlusion rays, t up to 2, so that a surface dimmed beside its bounce shows) from points at x < 1, each with a hit at t = 0 in cell (0, 0, 3), so the bounce brings the same
 //! whatever direction is drawn, in every frame, and its hit point is where the bounce leaves.
 //! Factors are powers of two and their sums, so every product is exact.
 use std::sync::Arc;
@@ -18,14 +18,14 @@ use mr_core::known::{Expect, Frame, Known, given};
 use mr_core::Ray;
 use crate::image::Rgb;
 
-/// Meets bounce rays from points at x < 1 at once, in cell (0, 0, 3).
+/// Meets bounce and occlusion rays from points at x < 1 at once, in cell (0, 0, 3).
 struct Floor;
 
 const FLOOR: Hit<Full> = ray_query::axis_hit(0.0, [0, 0, 3], [0, 0, 0], 1);
 
 impl RayQuery<Full> for Floor {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<Full>> {
-        (ray.origin[0] < 1.0 && tmax == 8.0).then_some(FLOOR)
+        (ray.origin[0] < 1.0 && tmax <= 8.0).then_some(FLOOR)
     }
 }
 

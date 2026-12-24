@@ -13,12 +13,16 @@
 //! feature `transparency` ([`through`]) the surfaces met along the camera's ray through those
 //! letting light through are listed and composited back to front in f64, each shaded as one
 //! surface; without it, the first surface alone. With the feature `bounces` a surface's colour
-//! gains its material's colour times what one bounce brings ([`brought`]), its bounces drawn anew
-//! each frame. With the feature `textures` (pictures fed on
+//! gains its material's colour times what one bounce brings (`Node::brought`), its bounces drawn
+//! anew each frame. With the feature `occlusion` the sky's light on a surface is dimmed by the
+//! share of it the surfaces near hide ([`open`]); as that approximates the light bounced, with
+//! both only the bounces are done. With the feature `textures` (pictures fed on
 //! the port `pictures`): the material's colour is the texel at the place on the side hit where
 //! its material has a picture there, what a bounce meets too.
 mod known;
 mod known_bounce;
+#[cfg(test)]
+mod known_occlusion;
 mod known_through;
 
 
@@ -32,9 +36,9 @@ use crate::edges::{
     the_world::materials::pictures::Textures,
 };
 use mr_core::{Members, Component, DynNode, Io, Ray};
-use crate::featured::BOUNCES;
+use crate::featured::{BOUNCES, OCCLUSION};
 use crate::image::Rgb;
-use crate::nodes::sunlit_shading::{self, Bounced, Inputs, Transparent};
+use crate::nodes::sunlit_shading::{self, Bounced, Inputs, Occluded, Transparent};
 use crate::random::hash;
 use crate::spot::Spot;
 
@@ -135,6 +139,27 @@ fn oriented(p: [f32; 3], cell: [i32; 3]) -> [f32; 3] {
     n
 }
 
+/// How far an occlusion ray goes, in units of its direction (a cube's diagonal, length sqrt 3).
+const NEAR: f32 = 2.0;
+
+/// The share of the sky's light on a surface oriented `n` reaching the point `p` off it: of the
+/// first `rays` of the eight cube diagonals (diagonal i: per axis x, y, z, -1 where bit 0, 1, 2
+/// of i is set, else 1), each negated where it points behind the surface (n . d < 0), the share
+/// whose ray from `p` meets nothing up to [`NEAR`]; 1 for a surface with no orientation.
+fn open<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, n: [f32; 3], p: [f32; 3], rays: u32) -> f32 {
+    if n == [0.0; 3] {
+        return 1.0;
+    }
+    let free = (0..rays)
+        .filter(|i| {
+            let e = [0, 1, 2].map(|a| if i >> a & 1 == 1 { -1.0 } else { 1.0 });
+            let dir = if n[0] * e[0] + n[1] * e[1] + n[2] * e[2] < 0.0 { e.map(|x: f32| -x) } else { e };
+            query.cast(&Ray { origin: p, dir }, NEAR).is_none()
+        })
+        .count();
+    free as f32 / rays as f32
+}
+
 /// How far a bounce ray goes, in units of its direction.
 const BOUNCE: f32 = 8.0;
 
@@ -168,11 +193,12 @@ fn through<S: Members, J: Set, B: RayQuery<J> + ?Sized>(
     Rgb(out.map(|x| x as f32))
 }
 
-/// The node: its rays per hit and light, the most surfaces met along one ray (`layers`), the
+/// The node: its rays per hit and light, its occlusion rays per hit, the most surfaces met along one ray (`layers`), the
 /// seed of its bounces, the frame's number (how many frames `advance` began) and the features it
 /// is made with.
 pub struct Node {
     rays: u32,
+    occlusion_rays: u32,
     layers: u32,
     seed: u32,
     frame: u32,
@@ -186,11 +212,11 @@ pub fn advance(node: &mut Node) {
 }
 
 impl Node {
-    /// The light of the sky and of each light (seen as [`sampled`] says) on a surface of colour
+    /// The light of the sky (the share `open` of its side's) and of each light (seen as [`sampled`] says) on a surface of colour
     /// `c` oriented `n` at point `p` off it.
-    fn lit<I: Set, Q: RayQuery<I> + ?Sized>(&self, f: &impl Members, c: [f32; 3], n: [f32; 3], p: [f32; 3], a: &Around<Q>) -> Rgb {
+    fn lit<I: Set, Q: RayQuery<I> + ?Sized>(&self, f: &impl Members, c: [f32; 3], n: [f32; 3], p: [f32; 3], open: f32, a: &Around<Q>) -> Rgb {
         let across = f.holds::<Extended>();
-        sun::lit(c, n, a.l, 1.0, a.ls, p, |li, _| sampled(a.query, p, li, self.rays, across, |i| lights::shape(li).place(a.px, i)) as f32)
+        sun::lit(c, n, a.l, open, a.ls, p, |li, _| sampled(a.query, p, li, self.rays, across, |i| lights::shape(li).place(a.px, i)) as f32)
     }
 
     /// What one bounce brings to the point `p` off a surface oriented `n`: from `p` along the
@@ -208,21 +234,23 @@ impl Node {
         let m = oriented(q, met.cell);
         let place = ray_query::place(&ray, met.t, met.cell, m);
         let spot = Spot { material: met.material, side: ray_query::side(m), place, ..Spot::default() };
-        self.lit(f, a.seen.surface(spot, a.list), m, sun::point(q, m), a)
+        self.lit(f, a.seen.surface(spot, a.list), m, sun::point(q, m), 1.0, a)
     }
 
     /// The colour of one surface, hit `h` met along `ray`: a miss shows the sky; else the
-    /// surface [`lit`], plus with `bounces` its colour times what a bounce [`brought`].
+    /// surface `lit`, plus with bounces its colour times what a bounce `brought`; with occlusion
+    /// and no bounces the sky's light on it as far as [`open`].
     fn surface<S: Members, I: Set, Q: RayQuery<I> + ?Sized>(&self, f: &impl Members, h: &Hit<S>, ray: &Ray, a: &Around<Q>) -> Rgb {
         if h.material == 0 {
             return Rgb(a.l.sky);
         }
         let (n, c) = (h.part::<Orientation>(), a.seen.surface(h, a.list));
         let p = sun::point(sun::at(ray, h.t), n);
-        let own = self.lit(f, c, n, p, a);
         if !f.holds::<Bounced>() {
-            return own;
+            let share = if f.holds::<Occluded>() { open(a.query, n, p, self.occlusion_rays) } else { 1.0 };
+            return self.lit(f, c, n, p, share, a);
         }
+        let own = self.lit(f, c, n, p, 1.0, a);
         let brought = self.brought(f, n, p, a);
         Rgb([0, 1, 2].map(|k| own[k] + c[k] * brought[k]))
     }
@@ -262,7 +290,7 @@ pub fn colour<O: Members, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F
 }
 materials::seen_holdings!([ray_query::holdings] colour<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
     h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, query: &Q) -> Rgb;
-    []; [extent: Extended, transparency: Transparent, bounces: Bounced]);
+    []; [extent: Extended, transparency: Transparent, bounces: Bounced, occlusion: Occluded]);
 
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
@@ -286,18 +314,19 @@ fn answers() -> Vec<mr_core::known::Known> {
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
-        inputs: sunlit_shading::ports_through(sunlit_shading::effect(sky::lit::port("sky"), BOUNCES), lights::across("lights")),
+        inputs: sunlit_shading::ports_through(sunlit_shading::effect(sunlit_shading::effect(sky::lit::port("sky"), BOUNCES), OCCLUSION), lights::across("lights")),
         outputs: vec![field::port::<Rgb>("colour")],
-        knobs: sky::knobs::SOFT_SHADOWS.into_iter().chain([sunlit_shading::layers_knob()]).chain(sky::knobs::BOUNCES).collect(),
+        knobs: sky::knobs::SOFT_SHADOWS.into_iter().chain([sunlit_shading::layers_knob()]).chain(sky::knobs::BOUNCES).chain(sky::knobs::OCCLUSION_RAYS).collect(),
         functions: sunlit_shading::drawing(vec!["scalar"]),
-        code: vec![("scalar", materials::seen_code!([ray_query::holdings_code] ("colour", ["advance"], "hits", "query"); []; [extent, transparency, bounces]))],
-        meta: &[("is", "reference"), ("light", "shadowed")],
+        code: vec![("scalar", materials::seen_code!([ray_query::holdings_code] ("colour", ["advance"], "hits", "query"); []; [extent, transparency, bounces, occlusion]))],
+        meta: &[("is", "reference")],
         known: mr_core::known_maker(answers),
         ..Component::new(
-            "Reference: rounding only (the technique's own places); per surface the material's colour times the side's light, plus per light times its strength, n . toward and the share of shadow rays towards places across its extent (with extent) meeting nothing, plus (with bounces) times what a bounce ray drawn per pixel and frame brings; sky on a miss; with transparency the surfaces met composited back to front in f64.",
+            "Reference: rounding only (the technique's own places); per surface the material's colour times the side's light, plus per light times its strength, n . toward and the share of shadow rays towards places across its extent (with extent) meeting nothing, plus (with bounces) times what a bounce ray drawn per pixel and frame brings, else (with occlusion) the side's light times the share of free occlusion rays; sky on a miss; with transparency the surfaces met composited back to front in f64.",
             mr_core::node_maker(|k| {
                 Box::new(Node {
                     rays: (k.get("rays") as u32).clamp(1, MOST),
+                    occlusion_rays: (k.get("occlusion_rays") as u32).clamp(1, 8),
                     layers: sunlit_shading::layers(k),
                     seed: k.get("seed") as u32,
                     frame: 0,

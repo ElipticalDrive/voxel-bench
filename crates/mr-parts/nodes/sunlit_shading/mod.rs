@@ -6,8 +6,9 @@
 //! the light's strength at the hit point times max(0, n . toward) times the share of rays from
 //! the hit point towards the light (across its extent: a direction light's angular size, an
 //! area light's edges, a point's none) meeting nothing before it, so angular size zero is the
-//! hard shadow exactly; the terms are summed; a miss shows the sky. What the subtype `light`
-//! says is added to that.
+//! hard shadow exactly; the terms are summed; a miss shows the sky. What
+//! else a component does is a feature a view asks for (`crate::featured`: extent, transparency,
+//! bounces, occlusion), each a term or a loop that may be left out; one reference holds them all.
 //!
 //! Its components share their inputs ([`ports`]), their function's reads ([`function`]), the
 //! run over a node's rows ([`run`]) and the hard shadow of one ray ([`shadow`]).
@@ -23,14 +24,6 @@ use crate::edges::{
 use crate::image::Rgb;
 use mr_core::{Access, Domain, ElementPart, Members, EdgeOf, Extent, FnDecl, Io, MetaField, NodeType, Out, Port, Ray, Read, TypePart, Write};
 
-/// The subtype: how the terms are put together.
-const LIGHT: MetaField = MetaField {
-    name: "light",
-    doc: "How the terms are put together; the values are those its references state, each saying what it adds.",
-    subtype: true,
-    ..MetaField::NONE
-};
-
 pub fn node_type() -> NodeType {
     NodeType {
         doc: "Shades a view's hits with materials, the sky's light and the world's lights, asking a ray query for shadows: ambient (the material times the side's light) plus, per light, direct (the material times its strength times max(0, n . toward) times the share of rays towards it across its extent meeting nothing); the sky on a miss.",
@@ -44,7 +37,7 @@ pub fn node_type() -> NodeType {
             EdgeOf::of::<ray_query::Value>(),
         ],
         outputs: vec![EdgeOf::of::<field::Value<Rgb>>()],
-        form: &[MetaField::IS_COMPARED, LIGHT],
+        form: &[MetaField::IS_COMPARED],
         ..Default::default()
     }
 }
@@ -202,6 +195,15 @@ pub struct Bounced;
 
 impl ElementPart for Bounced {
     const PART: TypePart = crate::featured::part(crate::featured::BOUNCES);
+    type Value = ();
+    const NONE: () = ();
+}
+
+/// [`crate::featured::OCCLUSION`] as a member of the set of features a node is made with.
+pub struct Occluded;
+
+impl ElementPart for Occluded {
+    const PART: TypePart = crate::featured::part(crate::featured::OCCLUSION);
     type Value = ();
     const NONE: () = ();
 }

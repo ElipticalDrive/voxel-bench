@@ -136,11 +136,14 @@ fn an_area_light_is_seen_across_its_square() {
 /// are the ones it is trusted by).
 #[test]
 fn each_feature_left_out_gives_its_answers() {
+    // With bounces held, occlusion does nothing: its own answers are those without bounces.
     let bouncing = || known::answers(true).into_iter().chain(known_bounce::answers());
     let sets: Vec<(Vec<&'static str>, Vec<mr_core::known::Known>)> = vec![
         (vec!["extent"], bouncing().chain(known_through::answers(true)).collect()),
         (vec!["transparency"], bouncing().collect()),
-        (vec!["bounces"], known::answers(false).into_iter().chain(known_through::answers(false)).collect()),
+        (vec!["occlusion"], bouncing().chain(known_through::answers(true)).collect()),
+        (vec!["bounces"], known_occlusion::answers()),
+        (vec!["bounces", "occlusion"], known::answers(false).into_iter().chain(known_through::answers(false)).collect()),
     ];
     for (without, answers) in sets {
         let c = component();

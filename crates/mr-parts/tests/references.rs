@@ -2528,8 +2528,8 @@ fn values_made_for_a_case_meet_it() {
     mr_core::check::whole_count("values_made: case met by values sampled as usual", met_only_there);
 }
 
-/// One reference per meaning, its features inside it: the techniques of `soft_shadows`' type and
-/// subtype are judged by one reference, whatever features each holds. A feature planted in that
+/// One reference per meaning, its features inside it: the techniques of `soft_shadows`' type
+/// are judged by one reference, whatever features each holds. A feature planted in that
 /// reference and in `soft_shadows` (read by their hits, of their direction) adds one set of modes the technique is
 /// checked at (the feature left out), no reference: linear in the features, never a reference
 /// per combination of them.

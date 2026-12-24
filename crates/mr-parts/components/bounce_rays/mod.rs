@@ -153,7 +153,7 @@ pub fn component() -> Component {
         knobs: sky::knobs::BOUNCES.to_vec(),
         functions: sunlit_shading::drawing(vec!["scalar"]),
         code: vec![("scalar", materials::seen_code!([ray_query::holdings_code] ("colour", ["advance"], "hits", "query"); []; [bounces]))],
-        meta: &[("is", "technique"), ("light", "shadowed")],
+        meta: &[("is", "technique")],
         ..Component::new(
             "The material's colour times the side's light, plus times the sun's strength and n . toward where a ray from the hit point to the sun meets nothing, plus (with bounces) times the shaded colour of what a bounce ray drawn per pixel and frame meets; sky on a miss.",
             mr_core::node_maker(|k| {

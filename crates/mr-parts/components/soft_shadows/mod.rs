@@ -163,7 +163,7 @@ pub fn component() -> Component {
             ("wgsl", WGSL),
             ("scalar", materials::seen_code!([ray_query::holdings_code] ("colour", "hits", "query"); []; [extent, transparency])),
         ],
-        meta: &[("is", "technique"), ("light", "shadowed")],
+        meta: &[("is", "technique")],
         // Rounding: exact on the CPU; on a GPU the hit point rounds otherwise (the camera's ray
         // and the query's t by another formula), which a point light's inverse-square term
         // amplifies: 105 steps seen (light_mix, NVIDIA), 172 on llvmpipe, a direction light's

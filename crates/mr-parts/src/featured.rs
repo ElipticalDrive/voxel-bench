@@ -107,9 +107,18 @@ pub(crate) const BOUNCES: Feature = Feature {
     concerns: &[COLOUR],
 };
 
+/// Occlusion: the sky's light on a surface dimmed by the share of it the surfaces near hide. It
+/// approximates bounced light, so with [`BOUNCES`] asked too the bounces alone are done.
+/// Declared as [`BOUNCES`] is.
+pub(crate) const OCCLUSION: Feature = Feature {
+    name: "occlusion",
+    doc: "the sky's light on a surface dimmed by what the surfaces near it hide (with bounces asked too, only those are done); without it: undimmed",
+    concerns: &[COLOUR],
+};
+
 /// The features a view can request ([`crate::edges::camera_data`]), in the order its parts
 /// hold them: a feature requested by the view is declared above and listed here, nowhere else.
-pub(crate) const VIEWED: &[Feature] = &[LIGHTING, EXTENT, TEXTURES, MIP_LEVELS, FOOTPRINT, TRANSPARENCY, MEDIA, BOUNCES];
+pub(crate) const VIEWED: &[Feature] = &[LIGHTING, EXTENT, TEXTURES, MIP_LEVELS, FOOTPRINT, TRANSPARENCY, MEDIA, BOUNCES, OCCLUSION];
 
 /// A feature as a part of a type holding it: of a node's set of features
 /// ([`mr_core::ElementPart`]), or of a type stating it ([`mr_core::Parts::stated`](field@mr_core::Parts::stated)).

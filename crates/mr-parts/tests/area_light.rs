@@ -1,4 +1,4 @@
-//! An area light in the list of lights: every technique of soft light (meta `light` `soft`)
+//! An area light in the list of lights: every technique of soft light (declaring `extent`)
 //! casts its rays across the light's square (`lights::Shape`) as the reference of soft light
 //! does, on the world of textured blocks (blocks at x = 0, 2, 4) under one area light built here
 //! (no world ships one): each technique within the rounding it states of the reference on CPU
@@ -74,15 +74,14 @@ fn steps(a: &[[f32; 3]], b: &[[f32; 3]]) -> u64 {
 /// Rounding steps stated per API.
 type Bounds = &'static [(&'static str, u64)];
 
-/// The techniques of soft light (those of a type of a meaning stated by `light` declaring the
-/// feature `extent`), each with the rounding steps it states per API, and the reference of
-/// soft light (of that type, declaring it).
+/// The techniques of soft light (those declaring the feature `extent`), each with the rounding steps it states per API, and the reference of
+/// soft light (declaring it).
 fn soft() -> (Vec<(&'static str, Bounds)>, &'static str) {
     let lib = mr_parts::library();
     let all: Vec<(&'static str, mr_core::Component)> = lib.components().iter().map(|(n, make)| (*n, make())).collect();
     let meta = |c: &mr_core::Component, k: &str| c.meta.iter().find(|m| m.0 == k).map(|m| m.1);
     let extent = |c: &mr_core::Component| c.inputs.iter().flat_map(|p| p.features()).any(|f| f.name == "extent");
-    let of = |is: &'static str| all.iter().filter(move |(_, c)| meta(c, "light").is_some() && extent(c) && meta(c, "is") == Some(is));
+    let of = |is: &'static str| all.iter().filter(move |(_, c)| extent(c) && meta(c, "is") == Some(is));
     let techniques = of("technique")
         .map(|(n, c)| match c.loss {
             mr_core::Loss::Rounding(bounds) => (*n, bounds),

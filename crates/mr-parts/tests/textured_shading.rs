@@ -205,7 +205,7 @@ struct Sunlit {
 }
 
 /// Every technique of the library with a list of lights and pictures among its inputs, and the reference
-/// of its kind of light (meta `light`).
+/// judging it.
 fn techniques_lit_by_the_sun() -> Vec<Sunlit> {
     let lib = mr_parts::library();
     let all: Vec<(&str, mr_core::Component)> = lib.components().iter().map(|(n, make)| (*n, make())).collect();
@@ -216,11 +216,8 @@ fn techniques_lit_by_the_sun() -> Vec<Sunlit> {
         if meta(c, "is") != Some("technique") || !has(c, "sky") || !has(c, "lights") || !has(c, "pictures") {
             continue;
         }
-        let light = meta(c, "light").unwrap_or_else(|| panic!("{name}: lit by the sun, no meta `light`"));
-        let (reference, r) = all
-            .iter()
-            .find(|(_, r)| meta(r, "is") == Some("reference") && meta(r, "light") == Some(light))
-            .unwrap_or_else(|| panic!("{name}: no reference of light `{light}`"));
+        let judge = mr_core::check::policy(&lib, c, None).unwrap_or_else(|| panic!("{name}: no reference")).reference;
+        let (reference, r) = all.iter().find(|(n, _)| *n == judge).expect("listed");
         assert!(has(r, "pictures"), "{reference}: the reference of {name} takes no pictures");
         let knobs = |of: &mr_core::Component| {
             let shared = c.knobs.iter().filter(|k| of.knobs.iter().any(|o| o.name == k.name));

@@ -1,5 +1,5 @@
 //! Shading with sunlight, one shadow ray and the voxel corner occlusion of the face per hit
-//! (subtype `light` `occluded`; Mikola Lysenko, "Ambient occlusion for Minecraft-like worlds",
+//! (with the feature `occlusion`; Mikola Lysenko, "Ambient occlusion for Minecraft-like worlds",
 //! 0fps 2013): a miss shows the sky; a hit's colour is the material's colour times the light on
 //! the face's side times the share, plus per light the material's colour times its strength
 //! times n . toward where that is above 0 and a ray from the hit point towards it meets nothing
@@ -14,7 +14,7 @@
 //! element function (per holding of its hits and of its query); WGSL calling the query as
 //! primary rays do. With the feature `textures` (pictures fed on the port `pictures`): the
 //! material's colour is the texel at the place on the side hit where its material has a picture
-//! there.
+//! there. Without the feature `occlusion` the share is 1 and no cell is asked of.
 
 use crate::edges::{
     camera::Camera,
@@ -25,8 +25,9 @@ use crate::edges::{
     the_world::lighting::lights::{self, Light},
 };
 use mr_core::{Members, Component, DynNode, Io, Ray};
+use crate::featured::OCCLUSION;
 use crate::image::Rgb;
-use crate::nodes::sunlit_shading::{self, Inputs};
+use crate::nodes::sunlit_shading::{self, Inputs, Occluded};
 
 /// How far the hit point is moved off the face, along its orientation.
 const OFFSET: f32 = 1.0 / 1024.0;
@@ -70,7 +71,7 @@ fn corner_share<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, cell: [i32; 3], n: [
 /// read).
 #[allow(clippy::too_many_arguments)]
 fn shade<S: Members, I: Set, Q: RayQuery<I> + ?Sized>(
-    h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, seen: materials::Seen,
+    h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, occluded: bool, seen: materials::Seen,
 ) -> Rgb {
     if h.material == 0 {
         return Rgb(l.sky);
@@ -79,7 +80,7 @@ fn shade<S: Members, I: Set, Q: RayQuery<I> + ?Sized>(
     let c = seen.surface(h, list);
     let side = l.side(n);
     let origin = [0, 1, 2].map(|k| ray.origin[k] + ray.dir[k] * h.t + n[k] * OFFSET);
-    let share = if n != [0.0; 3] { corner_share(query, h.cell, n, origin) } else { 1.0 };
+    let share = if occluded && n != [0.0; 3] { corner_share(query, h.cell, n, origin) } else { 1.0 };
     sunlit_shading::added([0, 1, 2].map(|k| c[k] * side * share), c, n, origin, ls, query)
 }
 
@@ -129,7 +130,9 @@ fn $self.colour(px: vec2<u32>, screen: vec2<u32>, h: $type.hits) -> Rgb {
     let r = $camera.ray(px, screen);
     let origin = r.origin + r.dir * h.t + n * (1.0 / 1024.0);
     var share = 1.0;
+$with occlusion
     if (any(n != vec3<f32>(0.0))) { share = $self.corner_share(h, n, origin); }
+$end
 $with textures
     let c = $self.surface(h, vec3<f32>(m.r, m.g, m.b));
 $else
@@ -171,36 +174,37 @@ pub fn colour<O: Members, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F
     ls: &lights::Value,
     cam: &C,
     query: &Q,
-    _: F,
+    f: F,
     seen: materials::Seen,
 ) -> Rgb {
-    Rgb(shade(h, &cam.ray(px, extent), list, l, ls, query, seen).0)
+    Rgb(shade(h, &cam.ray(px, extent), list, l, ls, query, f.holds::<Occluded>(), seen).0)
 }
 materials::seen_holdings!([ray_query::holdings] colour<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
     h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, query: &Q) -> Rgb;
-    []);
+    []; [occlusion: Occluded]);
 
 impl DynNode for Node {
     // NEW(corner_ao): the pattern's code: rewrite, or keep where it is the same
     fn call(&mut self, _: usize, io: &mut Io) {
-        sunlit_shading::run(io, self.0, |_, h, ray, i: &Inputs| shade(h, ray, i.list, &i.sky, i.lights, i.query, i.seen));
+        let occluded = self.0.holds::<Occluded>();
+        sunlit_shading::run(io, self.0, |_, h, ray, i: &Inputs| shade(h, ray, i.list, &i.sky, i.lights, i.query, occluded, i.seen));
     }
 }
 
 // NEW(corner_ao): the component's ports, knobs, functions and facts: state this technique's (cases, regions, knobs, apis)
 pub fn component() -> Component {
     crate::featured::by_view(Component {
-        inputs: sunlit_shading::ports(sunlit_shading::hits(), sky::lit::port("sky")),
+        inputs: sunlit_shading::ports(sunlit_shading::hits(), sunlit_shading::effect(sky::lit::port("sky"), OCCLUSION)),
         outputs: vec![field::port::<Rgb>("colour")],
         functions: vec![sunlit_shading::function(vec!["scalar", "wgsl"])],
         code: vec![
             ("wgsl", WGSL),
-            ("scalar", materials::seen_code!([ray_query::holdings_code] ("colour", "hits", "query"); [])),
+            ("scalar", materials::seen_code!([ray_query::holdings_code] ("colour", "hits", "query"); []; [occlusion])),
         ],
-        meta: &[("is", "technique"), ("light", "occluded")],
+        meta: &[("is", "technique")],
         loss: mr_core::Loss::Design,
         ..Component::new(
-            "The material's colour times the side's light times the voxel corner occlusion of the face (lossy: not the reference's occlusion rays), plus times the sun's strength and n . toward where a ray from the hit point to the sun meets nothing; sky on a miss.",
+            "The material's colour times the side's light times (with occlusion) the voxel corner occlusion of the face (lossy: not the reference's occlusion rays), plus times the sun's strength and n . toward where a ray from the hit point to the sun meets nothing; sky on a miss.",
             mr_core::node_maker(|k| Box::new(Node(mr_core::made_with::<holds::Features>(k)))),
         )
     })
@@ -265,7 +269,7 @@ mod tests {
         let list = [materials::Material { colour: [0.5, 0.25, 1.0] }];
         let l = Lights { sky: [0.1; 3], sides: [0.5; 6] };
         let ls = [Light::direction([0.0, 1.0, 0.0], [1.0, 1.0, 1.0], 0.0)];
-        let got = shade(&hit, &ray, &list, &l, &ls, &q, materials::Seen::default());
+        let got = shade(&hit, &ray, &list, &l, &ls, &q, true, materials::Seen::default());
         assert_eq!(got, Rgb([0.5 * 0.5 + 0.5, 0.25 * 0.5 + 0.25, 0.5 + 1.0]));
     }
 }

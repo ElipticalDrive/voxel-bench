@@ -5,7 +5,7 @@ use mr_core::KnobDecl;
 /// The knobs of occlusion rays.
 pub(crate) const OCCLUSION_RAYS: [KnobDecl; 1] = [
     KnobDecl {
-        name: "rays",
+        name: "occlusion_rays",
         default: 4.0,
         doc: "how many occlusion rays per hit (1 to 8, whole)",
         range: Some((1.0, 8.0)),
