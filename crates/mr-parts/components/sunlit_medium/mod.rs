@@ -79,10 +79,35 @@ fn seen<I: Set, Q: RayQuery<I> + ?Sized>(c: Rgb, ray: &Ray, ms: &[Medium], steps
 
 /// The same per pixel, in WGSL.
 const WGSL: &str = concat!(
-    crate::mean::exact_wgsl!(),
     media::depth_wgsl!(),
     sky::sun::shadow_wgsl!("query"),
     "
+$with media
+",
+    lights::sum_wgsl!("lights", ", me: Medium, r: Ray, a: f32, span: f32", ", me, r, a, span"),
+    "
+// The shares of the parts of the span whose middle sees the light.
+fn $self.share(li: Light, p: vec3<f32>, me: Medium, r: Ray, a: f32, span: f32) -> vec3<f32> {
+    let count = clamp(u32($knob.steps), 1u, 32u);
+    let n = f32(count);
+    var sr: array<i32, 21>;
+    var sg: array<i32, 21>;
+    var sb: array<i32, 21>;
+    for (var i = 0u; i < count; i++) {
+        let q = r.origin + r.dir * (a + span * ((f32(i) + 0.5) / n));
+        if ($self.shadow(q, li, light_toward(li, q)) == 1.0) {
+            let part = $self.media_depth(me, r, a + span * (f32(i) / n), span / n);
+            let taken = vec3<f32>(lights_share(part.x), lights_share(part.y), lights_share(part.z));
+            let e = exp(-$self.media_depth(me, r, a, span * (f32(i) / n))) * taken;
+            $self.exact_add(&sr, e.x, 1);
+            $self.exact_add(&sg, e.y, 1);
+            $self.exact_add(&sb, e.z, 1);
+        }
+    }
+    return vec3<f32>($self.exact_sum(&sr), $self.exact_sum(&sg), $self.exact_sum(&sb));
+}
+$end
+
 fn $self.shafts(px: vec2<u32>, screen: vec2<u32>, c: Rgb) -> Rgb {
     var o = vec3<f32>(c.x, c.y, c.z);
 $with media
@@ -90,8 +115,6 @@ $with media
     let h = $query.cast(r, 1000.0);
     var length = 128.0;
     if (h.material != 0u) { length = h.t; }
-    let count = clamp(u32($knob.steps), 1u, 32u);
-    let n = f32(count);
     for (var m = 0u; m < $count.media; m++) {
         let me = $any.media(m);
         let lo = (vec3<f32>(me.lx, me.ly, me.lz) - r.origin) / r.dir;
@@ -104,35 +127,9 @@ $with media
         }
         if (!(a < b)) { continue; }
         let span = b - a;
-        let fade = exp(-$self.media_depth(me, r, a, span));
-        var er: array<i32, 21>;
-        var eg: array<i32, 21>;
-        var eb: array<i32, 21>;
-        $self.exact_add(&er, o.x * fade.x, 1);
-        $self.exact_add(&eg, o.y * fade.y, 1);
-        $self.exact_add(&eb, o.z * fade.z, 1);
-        for (var j = 0u; j < $count.lights; j++) {
-            let li = $any.lights(j);
-            var sr: array<i32, 21>;
-            var sg: array<i32, 21>;
-            var sb: array<i32, 21>;
-            for (var i = 0u; i < count; i++) {
-                let p = r.origin + r.dir * (a + span * ((f32(i) + 0.5) / n));
-                if ($self.shadow(p, li, light_toward(li, p)) == 1.0) {
-                    let part = $self.media_depth(me, r, a + span * (f32(i) / n), span / n);
-                    let q = vec3<f32>(lights_share(part.x), lights_share(part.y), lights_share(part.z));
-                    let e = exp(-$self.media_depth(me, r, a, span * (f32(i) / n))) * q;
-                    $self.exact_add(&sr, e.x, 1);
-                    $self.exact_add(&sg, e.y, 1);
-                    $self.exact_add(&sb, e.z, 1);
-                }
-            }
-            let s = light_strength(li, r.origin + r.dir * (a + span * 0.5));
-            $self.exact_add(&er, s.x * me.scattering_r * $self.exact_sum(&sr), 1);
-            $self.exact_add(&eg, s.y * me.scattering_g * $self.exact_sum(&sg), 1);
-            $self.exact_add(&eb, s.z * me.scattering_b * $self.exact_sum(&sb), 1);
-        }
-        o = vec3<f32>($self.exact_sum(&er), $self.exact_sum(&eg), $self.exact_sum(&eb));
+        let kept = o * exp(-$self.media_depth(me, r, a, span));
+        let scattering = vec3<f32>(me.scattering_r, me.scattering_g, me.scattering_b);
+        o = $self.light_sum(r.origin + r.dir * (a + span * 0.5), kept, scattering, me, r, a, span);
     }
 $end
     return Rgb(o.x, o.y, o.z);

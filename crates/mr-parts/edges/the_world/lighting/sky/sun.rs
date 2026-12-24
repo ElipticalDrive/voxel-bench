@@ -5,7 +5,7 @@
 //! the light seen from there, where n . d is above 0 (d the direction toward the light: the
 //! functions of `lights`); each step an f32 one, the terms summed exactly and rounded once by
 //! `crate::mean::Exact`, so in any order and with no compiler fusing a product into the sum
-//! ([`lit`], [`shade`]); the same in WGSL ([`shade_wgsl!`], with `crate::mean`'s WGSL), and a
+//! ([`lit`], [`shade`]); the same in WGSL ([`shade_wgsl!`]), and a
 //! light's share seen by one shadow ray in WGSL ([`shadow_wgsl!`]). The hit point: the ray at
 //! the hit's `t` ([`at`]), plus the orientation times [`OFFSET`] ([`point`]). And the places on
 //! a light's extent its rays are cast towards, drawn per pixel ([`place`]).
@@ -69,15 +69,14 @@ pub fn shade(c: Vec3, n: [f32; 3], t: f32, ray: &Ray, l: &Lights, list: &[Light]
 /// side's light) and
 /// `fn $self.seen(px: vec2<u32>, origin: vec3<f32>, l: Light, d: vec3<f32>) -> f32` (a light's
 /// share seen, asked only where n . d is above 0; one number, no node's WGSL seeing through
-/// surfaces). It holds `crate::mean`'s WGSL (the terms
-/// summed by `$self.exact_add`, `$self.exact_sum`). With the feature `textures` (pictures on
-/// the node's port `pictures`, its hits holding their place) the material's colour is the
+/// surfaces). It holds `lights::sum_wgsl!`, which sums the terms. With the feature `textures`
+/// (pictures on the node's port `pictures`, its hits holding their place) the material's colour is the
 /// surface's colour by the node's own `$self.surface(h, c)` (`materials::seen_wgsl!`, which the
 /// node holds).
 macro_rules! shade_wgsl {
     ($hits:literal, $materials:literal, $sky:literal, $lights:literal, $camera:literal) => {
         concat!(
-            crate::mean::exact_wgsl!(),
+            crate::edges::the_world::lighting::lights::sum_wgsl!($lights, ", px: vec2<u32>, n: vec3<f32>", ", px, n"),
             "
 fn $self.colour(px: vec2<u32>, screen: vec2<u32>, h: $type.", $hits, ") -> Rgb {
     let c = $self.shaded(px, screen, h);
@@ -100,37 +99,18 @@ $with textures
 $else
     let c = vec3<f32>(m.r, m.g, m.b);
 $end
-    // Each light's share seen cast once and kept (the first 8; any further one cast again per
-    // channel), then one channel after another: three exact sums live at once came out 1-2
-    // steps high on some pixels on the GPU (NVIDIA, as pointers or by value; the CPU equal).
-    let lit = $count.", $lights, ";
-    var direct: array<f32, 8>;
-    for (var i = 0u; i < min(lit, 8u); i++) {
-        direct[i] = $self.direct(px, origin, n, $any.", $lights, "(i));
-    }
-    var out = vec3<f32>(0.0);
-    for (var k = 0; k < 3; k++) {
-        var e: array<i32, 21>;
-        $self.exact_add(&e, c[k] * side * open, 1);
-        for (var i = 0u; i < lit; i++) {
-            let li = $any.", $lights, "(i);
-            var share: f32;
-            if (i < 8u) { share = direct[i]; } else { share = $self.direct(px, origin, n, li); }
-            if (share != 0.0) {
-                $self.exact_add(&e, c[k] * light_strength(li, origin)[k] * share, 1);
-            }
-        }
-        out[k] = $self.exact_sum(&e);
-    }
+    // Per component: a vector times two numbers the GPU multiplies in another order (NVIDIA).
+    let ambient = vec3<f32>(c.x * side * open, c.y * side * open, c.z * side * open);
+    let out = $self.light_sum(origin, ambient, c, px, n);
     return Rgb(out.x, out.y, out.z);
 }
 
-// n . d times the light's share seen from origin, 0 where n . d is not above 0.
-fn $self.direct(px: vec2<u32>, origin: vec3<f32>, n: vec3<f32>, li: Light) -> f32 {
-    let d = light_toward(li, origin);
+// n . d times the light's share seen from p, 0 where n . d is not above 0.
+fn $self.share(li: Light, p: vec3<f32>, px: vec2<u32>, n: vec3<f32>) -> vec3<f32> {
+    let d = light_toward(li, p);
     let facing = n.x * d.x + n.y * d.y + n.z * d.z;
-    if (facing > 0.0) { return facing * $self.seen(px, origin, li, d); }
-    return 0.0;
+    if (facing > 0.0) { return vec3<f32>(facing * $self.seen(px, p, li, d)); }
+    return vec3<f32>(0.0);
 }
 "
         )

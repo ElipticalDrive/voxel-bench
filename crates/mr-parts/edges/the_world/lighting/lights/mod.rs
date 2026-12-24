@@ -309,6 +309,45 @@ fn light_extent(l: Light, p: vec3<f32>) -> array<vec3<f32>, 2> {
 "
 );
 
+/// The same as [`summed`] in WGSL, for a node whose port of lights is named `$lights`:
+/// `fn $self.light_sum(p: vec3<f32>, first: vec3<f32>, weight: vec3<f32> PARAMS) -> vec3<f32>`,
+/// calling the node's own `fn $self.share(li: Light, p: vec3<f32> PARAMS) -> vec3<f32>`, PARAMS
+/// (`", NAME: TYPE.."`) what a share is told besides, handed on as `$args` (`", NAME.."`). It
+/// holds `crate::mean`'s WGSL.
+macro_rules! sum_wgsl {
+    ($lights:literal, $params:literal, $args:literal) => {
+        concat!(
+            crate::mean::exact_wgsl!(),
+            "
+// One channel after another: three exact sums live at once came out 1-2 steps high on some
+// pixels on the GPU (NVIDIA, as pointers or by value; the CPU equal). A light's share is asked
+// with the first channel and kept (the first 8; any further one asked again per channel), at
+// one place in the code: rays cast at two kept the GPU from ending.
+fn $self.light_sum(p: vec3<f32>, first: vec3<f32>, weight: vec3<f32>", $params, ") -> vec3<f32> {
+    var shares: array<vec3<f32>, 8>;
+    var out = vec3<f32>(0.0);
+    for (var k = 0; k < 3; k++) {
+        var e: array<i32, 21>;
+        $self.exact_add(&e, first[k], 1);
+        for (var i = 0u; i < $count.", $lights, "; i++) {
+            let li = $any.", $lights, "(i);
+            var share = shares[min(i, 7u)];
+            if (k == 0 || i >= 8u) {
+                share = $self.share(li, p", $args, ");
+                if (i < 8u) { shares[i] = share; }
+            }
+            if (share[k] != 0.0) { $self.exact_add(&e, weight[k] * light_strength(li, p)[k] * share[k], 1); }
+        }
+        out[k] = $self.exact_sum(&e);
+    }
+    return out;
+}
+"
+        )
+    };
+}
+pub(crate) use sum_wgsl;
+
 impl Element for Light {
     const CATEGORY: Category = Category::new("light list", "One light: its kind, place or direction, strength and extent.");
     const WORDS: usize = 14;
