@@ -1,7 +1,6 @@
 //! There is no default world: where several worlds feed an input's type and none is chosen, the
-//! feeder refuses, naming the input and the worlds; with one, it is taken. The tests choose
-//! their world by its settings (`mr_testing::tests_world`), so a world added, here one planted
-//! that sorts before every other, changes no test's world. Every world of the library (each
+//! feeder refuses, naming the input and the worlds; with one, it is taken. The tests name their
+//! world (`mr_testing::tests_world`). Every world of the library (each
 //! directory under `worlds/`, gathered by the build script: a world added is shown with no edit
 //! here) is shown by the one general program as its derived reference shows it, on the CPU and
 //! on the GPU, with the features its value uses requested and those the program lacks left out,
@@ -20,8 +19,6 @@ const PROGRAM: &str = "spine";
 const SIZE: [u32; 2] = [64, 40];
 const FRAMES: usize = 3;
 
-/// The planted world's settings: the tests' world's and one more, so it is not taken for it.
-const PLANTED: &[(&str, f64, &str)] = &[("size", 32.0, ""), ("edits", 0.0, ""), ("seed", 0.0, ""), ("planted", 0.0, "")];
 
 /// The tests' world (name, world).
 fn the_tests_world() -> (&'static str, World) {
@@ -30,7 +27,7 @@ fn the_tests_world() -> (&'static str, World) {
 
 /// The program's worlds and, first, one planted feeding what the tests' world feeds.
 fn with_planted() -> Vec<(&'static str, World)> {
-    let mut all = vec![("a_planted", World { doc: "planted", settings: PLANTED, ..the_tests_world().1 })];
+    let mut all = vec![("a_planted", World { doc: "planted", ..the_tests_world().1 })];
     all.extend(mr_parts::worlds());
     all
 }
@@ -58,20 +55,6 @@ fn the_one_world_feeding_a_type_is_taken() {
         assert_eq!(fed.world(name), Some(mr_testing::tests_world()));
     }
     assert!(fed.feeds("world"));
-}
-
-#[test]
-fn a_world_added_changes_no_tests_world() {
-    let all = with_planted();
-    assert_eq!(mr_testing::tests_world_among(&all), mr_testing::tests_world());
-    let chosen: Vec<(String, String)> = inputs().iter().map(|i| (i.0.clone(), mr_testing::tests_world().to_string())).collect();
-    let mut planted = Feeder::among(&all, &inputs(), &chosen).unwrap();
-    let mut tests = mr_testing::feeder(&inputs());
-    for (name, _) in inputs().iter().filter(|i| tests.feeds(&i.0)) {
-        assert_eq!(planted.world(name), Some(mr_testing::tests_world()));
-    }
-    let words = |f: &mut Feeder| f.values().into_iter().map(|v| (v.0, v.2)).collect::<Vec<_>>();
-    assert_eq!(words(&mut planted), words(&mut tests));
 }
 
 #[test]

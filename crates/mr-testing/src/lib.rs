@@ -171,54 +171,17 @@ pub fn graph(name: &str) -> Graph {
     program(name).graph().unwrap_or_else(|e| panic!("{name}: {e}"))
 }
 
-/// The settings by which the tests know their world, in its order, with their defaults: they
-/// name no world (no part is named outside itself), and a program feeds no world unless one is
-/// chosen where several could feed an input. Its sky gives it a sun: the sun's angular size
-/// after its own (its day is the world input's knobs).
-const TEST_WORLD_SETTINGS: [(&str, f64); 4] = [
-    ("size", 32.0),
-    ("edits", 0.0),
-    ("seed", 0.0),
-    ("sun_size", 0.0),
-];
-
-/// The name of the world the tests feed: the one of `all` whose settings and their defaults are
-/// [`TEST_WORLD_SETTINGS`].
-pub fn tests_world_among(all: &[(&'static str, mr_parts::World)]) -> &'static str {
-    let same = |w: &mr_parts::World| w.settings.iter().map(|s| (s.0, s.1)).eq(TEST_WORLD_SETTINGS);
-    let found: Vec<&str> = all.iter().filter(|w| same(&w.1)).map(|w| w.0).collect();
-    match found[..] {
-        [one] => one,
-        _ => panic!("one world has the settings {TEST_WORLD_SETTINGS:?}; these do: {found:?}"),
-    }
-}
-
-/// The name of the world the tests feed ([`tests_world_among`] the program's worlds).
+/// The world the tests feed: a small one of a floor, pillars, a ball and an overhang, at its
+/// default settings.
 pub fn tests_world() -> &'static str {
-    tests_world_among(&mr_parts::worlds())
+    "test_world"
 }
 
-/// The one world whose textures differ from face to face of a material (every other world maps
-/// a material's faces all to one texture, made by a rule from its colour), by the library's
-/// list of worlds, at its default settings: the world of known pictures the tests of textures
-/// look at.
+/// The world whose textures differ from face to face of a material (every other world maps a
+/// material's faces all to one texture, made by a rule from its colour): the world of known
+/// pictures the tests of textures look at.
 pub fn pictured_by_side() -> &'static str {
-    let ty = mr_core::input::stored_type(&mr_parts::library(), "pictures").expect("pictures").ty;
-    let by_side = |w: &mr_parts::World| {
-        let Some(feed) = w.member_of(ty) else { return false };
-        let defaults: Vec<f64> = w.settings.iter().map(|s| s.1).collect();
-        // The stored form: the number of materials, then five words per material and face
-        // (the texture's number plus one, 0: none; its rectangle).
-        let words = feed(&defaults)();
-        let m = words.first().map_or(0, |&m| m as usize);
-        let differ = |k: &[u32]| k.chunks(5).any(|f| f != &k[..5]);
-        words.get(1..1 + 30 * m).is_some_and(|s| s.chunks(30).any(differ))
-    };
-    let found: Vec<&str> = mr_parts::worlds().into_iter().filter(|w| by_side(&w.1)).map(|w| w.0).collect();
-    match found[..] {
-        [one] => one,
-        _ => panic!("one world's pictures differ from side to side; these do: {found:?}"),
-    }
+    "textured"
 }
 
 /// The feeder of the tests' world (at its default settings) for `inputs` (name, type).
