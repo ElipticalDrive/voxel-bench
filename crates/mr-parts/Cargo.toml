@@ -3,6 +3,8 @@ name = "mr-parts"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+# The integration tests are one target (tests/parts_tests.rs, each other file a module of it).
+autotests = false
 
 [lints]
 workspace = true
@@ -35,3 +37,7 @@ mr-testing.workspace = true
 # The shader translator wgpu uses (the workspace's patched copy), to validate shaders without a GPU.
 # `wgsl-out`: a folded shader written back as text (apis/wgsl/fold_planted.rs).
 naga = { version = "30", features = ["wgsl-in", "spv-out", "wgsl-out"] }
+
+[[test]]
+name = "parts_tests"
+path = "tests/parts_tests.rs"

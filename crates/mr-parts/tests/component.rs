@@ -14,7 +14,7 @@
 //! and the prelude declared once, none a builtin's or a keyword; every top-level name of a
 //! component's WGSL written `$self.NAME`; a new value of a subtype taken with its reference
 //! (a planted reference and technique of it, no type touched), one no reference states refused.
-mod naming;
+use crate::naming;
 
 use std::collections::BTreeSet;
 

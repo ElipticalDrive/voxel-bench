@@ -34,7 +34,7 @@ use mr_editor::{
 };
 use mr_parts::flown::Pose;
 
-mod common;
+use crate::common;
 use common::*;
 
 

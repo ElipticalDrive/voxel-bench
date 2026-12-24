@@ -141,7 +141,7 @@ fn child(what: &str) -> String {
 fn child_limited(what: &str, limit: Option<u64>) -> String {
     let mut command = Command::new(std::env::current_exe().unwrap());
     command
-        .args(["--exact", "builds_listed_cached_and_checked", "--nocapture", "--test-threads=1"])
+        .args(["--exact", mr_testing::test_name(module_path!(), "builds_listed_cached_and_checked").as_str(), "--nocapture", "--test-threads=1"])
         .env(CHILD, what)
         .env_remove(KEPT_LIMIT)
         .env_remove(PLANTED);

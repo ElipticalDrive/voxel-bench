@@ -19,7 +19,7 @@ use mr_editor::{
 };
 
 
-mod common;
+use crate::common;
 use common::*;
 
 

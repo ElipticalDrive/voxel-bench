@@ -424,11 +424,11 @@ const REQUIRED_CHILD: &str = "MR_GUARD_REQUIRED_CHILD";
 /// the others are as without.
 #[test]
 fn a_device_that_cannot_be_opened_is_unchecked_unless_required() {
-    let this = "a_device_that_cannot_be_opened_is_unchecked_unless_required";
+    let this = mr_testing::test_name(module_path!(), "a_device_that_cannot_be_opened_is_unchecked_unless_required");
     let Ok(how) = std::env::var(REQUIRED_CHILD) else {
         for how in ["without", "with"] {
             let mut run = std::process::Command::new(std::env::current_exe().unwrap());
-            run.args(["--exact", this, "--nocapture", "--test-threads=1"]).env(REQUIRED_CHILD, how);
+            run.args(["--exact", this.as_str(), "--nocapture", "--test-threads=1"]).env(REQUIRED_CHILD, how);
             match how {
                 "with" => run.env(mr_core::compile::REQUIRE_GPU, "1"),
                 _ => run.env_remove(mr_core::compile::REQUIRE_GPU),

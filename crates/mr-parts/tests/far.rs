@@ -452,7 +452,7 @@ fn start_built(machine: &str, key: &str, built: &str) -> FarSide {
 /// [`start_built`], its build differing in the code of part `older` where one is named.
 fn start_older(machine: &str, key: &str, built: &str, older: Option<&str>) -> FarSide {
     let mut command = Command::new(env::current_exe().unwrap());
-    command.args(["--exact", "child", "--nocapture", "--test-threads=1"]);
+    command.args(["--exact", mr_testing::test_name(module_path!(), "child").as_str(), "--nocapture", "--test-threads=1"]);
     command.env(CHILD, machine).env(KEY, key).env(BUILT, built).stdout(Stdio::piped());
     if let Some(older) = older {
         command.env(OLDER, older);
@@ -689,7 +689,7 @@ fn changes_child() {
 #[test]
 fn a_type_of_changes_crosses_to_a_slower_reader_every_value_once_in_order() {
     let mut command = Command::new(env::current_exe().unwrap());
-    command.args(["--exact", "changes_child", "--nocapture", "--test-threads=1"]);
+    command.args(["--exact", mr_testing::test_name(module_path!(), "changes_child").as_str(), "--nocapture", "--test-threads=1"]);
     command.env(CHANGES_CHILD, "far-changes").env(KEY, "k").stdout(Stdio::piped());
     let side = listening(command.spawn().unwrap());
     far::reach("far-changes", side.1, key("k"));

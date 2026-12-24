@@ -1,6 +1,6 @@
 //! The status, the library and the log without a window: what their models list of running
 //! graphs and of the whole library, and their groups, filters and names by commands.
-mod common;
+use crate::common;
 
 use common::{make, until_shown, world_lines};
 use std::{

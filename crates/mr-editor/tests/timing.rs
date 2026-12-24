@@ -8,7 +8,7 @@ use mr_editor::{App, command::Command, describe::Described, doc::{Document, Layo
 use mr_editor::session::Launch;
 use mr_editor::layout::route;
 
-mod common;
+use crate::common;
 use common::*;
 
 /// How long a frame of the window may take.

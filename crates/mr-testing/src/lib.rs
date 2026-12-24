@@ -1026,3 +1026,13 @@ pub fn binary() -> Option<std::path::PathBuf> {
     let name = format!("multirenderer{}", std::env::consts::EXE_SUFFIX);
     exe.ancestors().skip(1).map(|d| d.join(&name)).find(|b| b.is_file())
 }
+
+/// The harness's name of test `name` of the module `module` (`module_path!()` there), as
+/// `--exact` takes it: the module's path below the test crate, then the name. A test starting
+/// its own test binary again names the child test so.
+pub fn test_name(module: &str, name: &str) -> String {
+    match module.split_once("::") {
+        Some((_, below)) => format!("{below}::{name}"),
+        None => name.into(),
+    }
+}

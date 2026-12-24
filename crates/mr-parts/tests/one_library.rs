@@ -7,7 +7,7 @@
 //! linked only against the dylib.
 use std::{fs, path::Path};
 
-mod naming;
+use crate::naming;
 use naming::{PARTS, files, root};
 
 /// What the library's code may not name.

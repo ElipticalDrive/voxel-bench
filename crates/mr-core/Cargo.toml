@@ -3,6 +3,8 @@ name = "mr-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+# The integration tests are one target (tests/core_tests.rs, each other file a module of it).
+autotests = false
 
 [lints]
 workspace = true
@@ -10,3 +12,7 @@ workspace = true
 [lib]
 # A Rust dylib: generated builds link against this same compiled library and are loaded at run time.
 crate-type = ["dylib"]
+
+[[test]]
+name = "core_tests"
+path = "tests/core_tests.rs"

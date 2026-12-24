@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Quiet verification: prints only problems and one-line totals; full logs in target/logs/.
-A test binary far over its usual time gets a SLOW line (the history: scripts/checktimes.py).
-A test binary using no CPU time for MR_CHECK_HANG s (180) and not waiting for a core token is
+A test module far over its usual time gets a SLOW line (the history: scripts/checktimes.py).
+A test process using no CPU time for MR_CHECK_HANG s (180) and not waiting for a core token is
 named, its stack shown and stopped (`hang --self-check` plants three).
 Before each step (and each stage of `component`) whose usual time passes 30 s, one line says its
 expected time (the median of its last passing runs); before one not run yet, that no estimate
@@ -22,7 +22,8 @@ Default: spec build clippy test. `spec`: the lint of the architecture's symbolic
 clippy over the workspace, every warning a failure. Clippy brings the cross-check of one Windows
 target with it (code gated by platform is otherwise seen by CI alone), begun beside clippy where
 memory allows. `test`: the workspace's tests in the
-`verify` profile, the binding tests among them; `test FILE...` only those test files (e.g.
+`verify` profile, the binding tests among them, each test file (a module of its crate's one test
+target) in processes of its own; `test FILE...` only those test files (e.g.
 `test edits spine` for `crates/*/tests/{edits,spine}.rs`), for a step's own tests; a name may
 carry its directory and `.rs` (dropped), one matching no test file of the workspace is an
 error before anything is built, and a run of names in which no test ran fails. `release`:
@@ -61,7 +62,7 @@ change touches); when every path is components' own but some are named elsewhere
 also runs `component NAME` for each and the test files naming them. `--self-check`: the choice over made path lists, alone.
 `MR_CHECK_PROGRESS=1` (CI sets it): each cargo run is said as it starts and as it ends, with its
 seconds, its peak resident memory and the memory then available, so a run killed from outside
-names where it was. `MR_CHECK_SHARD=N` (CI sets it): each test binary run as processes of at
+names where it was. `MR_CHECK_SHARD=N` (CI sets it): each test module run as processes of at
 most N tests each. `MR_CHECK_PART=I/N` (CI sets it): every N-th of the test processes, from the
 I-th, so N machines hold the whole run between them. `counts [DIR...]` (CI's last job, over the
 shares' uploaded logs; locally over target/logs): the counts divided tests report
@@ -120,7 +121,41 @@ for i, w in enumerate(what):
         files.append(w)
 what = [w for w in what if w not in files]
 files = [os.path.basename(f).removesuffix(".rs") for f in files]
-known = {f.stem for f in [*ROOT.glob("crates/*/tests/*.rs"), *ROOT.glob("tests/*.rs")]} | {"units"}
+
+
+def test_targets():
+    """Each test file's module and the test targets holding one of its name (two crates may
+    each have a `boundary.rs`), as {module: [target]}: a crate whose manifest says `autotests = false` has its `[[test]]` targets, every other file of its
+    `tests/` a module of its one target (its root's guard test holds that each is listed), the
+    root itself standing for the tests at its top; elsewhere each file is a target of its own."""
+    import tomllib
+    out = collections.defaultdict(list)
+    for manifest in [ROOT / "Cargo.toml", *sorted(ROOT.glob("crates/*/Cargo.toml"))]:
+        package = tomllib.loads(manifest.read_text())
+        files = sorted((manifest.parent / "tests").glob("*.rs"))
+        if package["package"].get("autotests", True):
+            for f in files:
+                out[f.stem].append(f.stem)
+            continue
+        roots = {pathlib.Path(t.get("path", f"tests/{t['name']}.rs")).stem: t["name"] for t in package.get("test", [])}
+        if len(roots) != 1:
+            sys.exit(f"{manifest}: autotests off, but not one [[test]] target: {sorted(roots)}")
+        (target,) = roots.values()
+        for f in files:
+            out[f.stem].append(target)
+    return dict(out)
+
+
+TARGETS_OF = test_targets()
+
+
+def exact(module, *names):
+    """The arguments of cargo test running the tests `names` of `module` alone."""
+    (target,) = TARGETS_OF[module]
+    return ["--test", target, "--", "--exact", *(n if module == target else f"{module}::{n}" for n in names)]
+
+
+known = set(TARGETS_OF) | {"units"}
 if missing := [f for f in files if f not in known]:
     sys.exit(f"no such test file: {' '.join(missing)}")
 
@@ -393,7 +428,8 @@ def cargo_now(args, log, env):
     return s, text
 
 
-# Test binaries run at once (up to JOBS cargo processes, the longest first): each is its own
+# Test modules run at once (up to JOBS cargo processes, the longest first; a crate's tests are one
+# target, each file of its `tests/` a module, run as processes of its own names): each is its own
 # process with its own temporary files, and what they share (the GPU, the cores) they already
 # share between the threads of one binary. Run one after the other they took 300 s, 112 s of
 # them `spine` and 54 s `asynchronous`.
@@ -413,20 +449,39 @@ SHARD = int(os.environ.get("MR_CHECK_SHARD", "0"))
 # and the dealing of the other test processes leaves them out. Declare a test that divides
 # itself here.
 DIVIDED = {
-    "every_technique_scores_against_its_reference",
-    "values_made_for_a_case_meet_it",
+    "references::every_technique_scores_against_its_reference",
+    "references::values_made_for_a_case_meet_it",
 }
 
 
-def shards(flags, name):
-    """The test-name lists of `name`'s processes under `SHARD` ([None]: one process, all)."""
-    if SHARD <= 0:
-        return [None]
-    out = subprocess.run(["cargo", "test", "-q", *flags, "--test", name, "--", "--list"],
-                         cwd=ROOT, capture_output=True, text=True).stdout
-    tests = [l[:-len(": test")] for l in out.splitlines() if l.endswith(": test")]
-    if len(tests) <= SHARD:
-        return [None]
+def listed(flags, targets):
+    """The test names of each module of `targets` (one `--list` per target), as {module: names}:
+    a target's names grouped by their first path segment, a name at its root's top under the
+    target's name."""
+    out = collections.defaultdict(list)
+    for target in targets:
+        r = subprocess.run(["cargo", "test", "-q", *flags, "--test", target, "--", "--list"],
+                           cwd=ROOT, capture_output=True, text=True)
+        if r.returncode:
+            sys.exit(f"the tests of {target} could not be listed:\n{r.stderr[-3000:]}")
+        for l in r.stdout.splitlines():
+            if l.endswith(": test"):
+                name = l[:-len(": test")]
+                head = name.split("::", 1)[0]
+                into = out[head if "::" in name and target in TARGETS_OF.get(head, []) else target]
+                # Two targets' tests of one name are one name to `--exact`, run in both.
+                if name not in into:
+                    into.append(name)
+    return out
+
+
+def shards(name, tests):
+    """The test-name lists of the processes of module `name` ([None]: one process, all of its
+    target; a module of a target of many runs its own names): processes of at most `SHARD`
+    tests where it is set, each test of `DIVIDED` one of its own."""
+    whole = [m for m, targets in TARGETS_OF.items() if name in targets] == [name]
+    if SHARD <= 0 or len(tests) <= SHARD:
+        return [None] if whole else [tests]
     divided = [[t] for t in tests if t in DIVIDED]
     tests = [t for t in tests if t not in DIVIDED]
     k = -(-len(tests) // SHARD)
@@ -456,7 +511,7 @@ def opened(path, binary):
                    for (t, _), n in sorted(counts.items()) if n > OPENS)
 
 
-# Binaries that run alone, after the others (and in CI's shares on the first only), each for a
+# Modules that run alone, after the others (and in CI's shares on the first only), each for a
 # reason: `builds` empties and counts the shared cache of compiled builds
 # (`target/verify/mr-builds`) that every other test binary fills; the editor's `timing` holds
 # the tests whose assertion is a bound on wall time, which a neighbour busy beside them
@@ -464,7 +519,7 @@ def opened(path, binary):
 ALONE = {"builds": [], "timing": ["--test-threads=1"]}
 
 
-# The binaries that use every core for minutes. A run holding one of them (or the whole run)
+# The modules that use every core for minutes. A run holding one of them (or the whole run)
 # takes one of `SLOTS` places shared by every checkout of this user, so several checkouts
 # (workers in worktrees) checking at once queue instead of each running at a fraction of the
 # machine; MR_CHECK_SLOTS sets the number (0: no queue). Their threads already share the
@@ -503,69 +558,71 @@ def slot():
 
 
 def run_tests(files):
-    """Runs the test binaries (every `tests/*.rs` of the workspace, or just `files`) and, for
-    all, the libraries' and documentation's tests, concurrently; returns (status, logs). Each is
-    `--workspace --test NAME` as the whole run is, so every one uses the same feature set and
-    the dylibs stay as built."""
+    """Runs the tests' modules (every `tests/*.rs` of the workspace, or just `files`), each in
+    processes of its own, and, for all, the libraries' and documentation's tests, concurrently;
+    returns (status, logs). Each is `--workspace --test TARGET` as the whole run is, so every one
+    uses the same feature set and the dylibs stay as built."""
     flags = ["--workspace", "--profile", "verify"]
     s, t = cargo(["test", "-q", *flags, "--no-run"], logs / "test-build.log")
     if s != 0:
         return s, t
-    names = {f.stem for f in [*ROOT.glob("crates/*/tests/*.rs"), *ROOT.glob("tests/*.rs")]}
+    wanted = [m for m in sorted(TARGETS_OF) if not files or m in files]
+    tests = listed(flags, sorted({t for m in wanted for t in TARGETS_OF[m]}))
     for old in logs.glob("counts-*-of-*.txt"):
         old.unlink()
     if not files or HEAVY & set(files):
         slot()
-    # The longest first, by this machine's history (a binary started late that takes as long as
+    # The longest first, by this machine's history (a module started late that takes as long as
     # the rest together sets the run's time); without a history, `LONGEST`.
     past = checktimes.runs()
     def weight(n):
         usual = checktimes.usual(past.get(n, []))
         return -usual if usual is not None else LONGEST.index(n) if n in LONGEST else len(LONGEST)
-    jobs = [(weight(n), ["--test", n, *(["--", "--exact", *part] if part else [])])
-            for n in sorted(names) if (not files or n in files) and n not in ALONE
-            for part in shards(flags, n)]
+    def args(n, part, more=()):
+        tail = [*(["--exact", *part] if part else []), *more]
+        return [*(a for t in TARGETS_OF[n] for a in ("--test", t)), *(["--", *tail] if tail else [])]
+    # (weight, module, cargo's arguments after `test`)
+    jobs = [(weight(n), n, args(n, part)) for n in wanted if n not in ALONE and tests[n]
+            for part in shards(n, tests[n])]
     # `units` among the files: every library's and binary's own unit tests (what a change to a
     # library's insides, such as mr-core's compiler, is first checked by).
     if not files or "units" in files:
-        jobs += [(weight("bins"), ["--lib", "--bins"])]
+        jobs += [(weight("bins"), "bins", ["--lib", "--bins"])]
     if not files:
-        jobs += [(weight("doc"), ["--doc"])]
+        jobs += [(weight("doc"), "doc", ["--doc"])]
     jobs.sort(key=lambda j: j[0])
-    which = lambda job: job[1][1] if job[1][0] == "--test" else job[1][-1]
-    count = collections.Counter(map(which, jobs))
+    count = collections.Counter(j[1] for j in jobs)
     # What divides itself runs in every share; the rest is dealt.
-    divided = [j for j in jobs if "--exact" in j[1] and set(j[1][j[1].index("--exact") + 1:]) <= DIVIDED]
+    divided = [j for j in jobs if "--exact" in j[2] and set(j[2][j[2].index("--exact") + 1:]) <= DIVIDED]
     every = [j for j in jobs if j not in divided]
     jobs = every[PART[0]::PART[1]] + divided
     def one(job):
-        binary = which(job)
-        part = job[1][:2] + ([f"part{(every + divided).index(job)}"] if count[binary] > 1 else [])
-        name = re.sub(r"[^\w]+", "-", " ".join(part)).strip("-")
+        _, module, more = job
+        name = module + (f"-part{(every + divided).index(job)}" if count[module] > 1 else "")
         opens = logs / f"opens-{name}.txt"
         opens.unlink(missing_ok=True)
         began = time.monotonic()
-        s, t = cargo(["test", "-q", "--no-fail-fast", *flags, *job[1]], logs / f"test-{name}.log",
+        s, t = cargo(["test", "-q", "--no-fail-fast", *flags, *more], logs / f"test-{name}.log",
                      {"MR_OPENS": str(opens), "MR_CHECK_COUNTS": str(logs)})
-        # A binary far over its usual time is said (scripts/checktimes.py keeps the history).
-        # (A part's time is no binary's usual time.)
+        # A module far over its usual time is said (scripts/checktimes.py keeps the history).
+        # (A part's time is no module's usual time.)
         took_s = time.monotonic() - began
-        if count[binary] == 1 and (line := checktimes.note(binary.lstrip("-"), took_s, s == 0, t)):
+        if count[module] == 1 and (line := checktimes.note(module, took_s, s == 0, t)):
             t += f"\nslow: {line}\n"
         if s != 0 and not re.search(r"test result: FAILED", t):
-            # The binary died (a signal, a build error; perhaps at exit, its tests passed): count it
-            # as one failure. Cargo says the signal.
+            # The process died (a signal, a build error; perhaps at exit, its tests passed): count
+            # it as one failure. Cargo says the signal.
             sig = ", ".join(sorted(set(re.findall(r"signal: \d+(?:, SIG\w+)?", t))))
-            t += f"\ntest result: FAILED. 0 passed; 1 failed; 0 ignored ({' '.join(part)} died{f': {sig}' if sig else ''})\n"
-        if many := opened(opens, binary):
+            t += f"\ntest result: FAILED. 0 passed; 1 failed; 0 ignored ({name} died{f': {sig}' if sig else ''})\n"
+        if many := opened(opens, module):
             s, t = s or 1, t + many
         return s, t
 
     with concurrent.futures.ThreadPoolExecutor(JOBS) as pool:
         done = list(pool.map(one, jobs))
-    for alone, args in ALONE.items():
-        if alone in names and (not files or alone in files) and PART[0] == 0:
-            done.append(one((0, ["--test", alone, *(["--", *args] if args else [])])))
+    for alone, more in ALONE.items():
+        if alone in wanted and tests[alone] and PART[0] == 0:
+            done.append(one((0, alone, args(alone, tests[alone], more))))
     text = "\n".join(d[1] for d in done)
     (logs / "test.log").write_text(text)
     # The plain dylib must be the one left in `target/verify`: the tests' build, with the
@@ -638,8 +695,8 @@ def one(name, rebuild=True, quiet=False):
     `rebuild`: the plain library built again after (what the binary needs); `quiet`: of its
     lines only scores below 100 % and verdicts other than equal or new at 100 % printed."""
     flags = ["--workspace", "--profile", "verify"]
-    s, t = cargo(["test", "-q", *flags, "--test", "references", "--", "--ignored", "--exact",
-                  "the_component_mr_check_one_names", "--nocapture"], logs / "test-one.log",
+    s, t = cargo(["test", "-q", *flags, *exact("references", "the_component_mr_check_one_names"),
+                  "--ignored", "--nocapture"], logs / "test-one.log",
                  {"MR_CHECK_ONE": name})
     # What the test printed (its scores and verdicts), then the totals and any failure.
     printed = re.search(r"^running 1 test\n(.*?)^test result", t, re.M | re.S)
@@ -800,26 +857,26 @@ def component(name, record):
               " seconds, where (d) takes minutes")
     begin("(b) rules")
     env = {"MR_CHECK_COMPONENT": name}
-    s, t = cargo(["test", "-q", *flags, "--test", "component", "--", "--ignored", "--exact", "--nocapture",
-                  "its_directory_keeps_the_naming_rule", "the_library_takes_it"], logs / "test-component-rules.log", env)
+    s, t = cargo(["test", "-q", *flags, *exact("component", "its_directory_keeps_the_naming_rule",
+                  "the_library_takes_it"), "--ignored", "--nocapture"], logs / "test-component-rules.log", env)
     stage(tests(f"(b) {name}: binding and metadata rules", s, t))
     begin("(c) wgsl")
-    s, t = cargo(["test", "-q", *flags, "--test", "component", "--", "--ignored", "--exact",
-                  "its_wgsl_is_well_formed"], logs / "test-component-wgsl.log", env)
+    s, t = cargo(["test", "-q", *flags, *exact("component", "its_wgsl_is_well_formed"), "--ignored"],
+                 logs / "test-component-wgsl.log", env)
     stage(tests(f"(c) {name}: its WGSL", s, t))
     begin("(d) one")
     stage(one(name, rebuild=False, quiet=True))
     begin("(f) shipped graphs")
-    s, t = cargo(["test", "-q", *flags, "--test", "swaps", "--", "--ignored", "--exact", "--nocapture",
-                  "one_component_stands_in_its_place"], logs / "test-component-swaps.log", env)
+    s, t = cargo(["test", "-q", *flags, *exact("swaps", "one_component_stands_in_its_place"), "--ignored",
+                  "--nocapture"], logs / "test-component-swaps.log", env)
     if m := re.search(r"^one component: .*$", t, re.M):
         print(f"(f) {name}: {m[0].removeprefix('one component: ')}")
     if s:
         panicked(t)
     stage(tests(f"(f) {name}: in the shipped graphs of its type", s, t))
     begin("(g) sampled graphs")
-    s, t = cargo(["test", "-q", *flags, "--test", "sampled", "--", "--ignored", "--exact", "--nocapture",
-                  "sampled_graphs_drawing_one_component"], logs / "test-component-sampled.log", env)
+    s, t = cargo(["test", "-q", *flags, *exact("sampled", "sampled_graphs_drawing_one_component"), "--ignored",
+                  "--nocapture"], logs / "test-component-sampled.log", env)
     if m := re.search(r"^one component: .*$", t, re.M):
         print(f"(g) {name}: {m[0].removeprefix('one component: ')}")
     if s:

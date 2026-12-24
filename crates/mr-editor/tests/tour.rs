@@ -1,6 +1,6 @@
 //! The tour: the shipped one is played to a picture, goes on when a step is done by hand, and
 //! names only what the library has.
-mod common;
+use crate::common;
 
 use common::{make, until_shown};
 

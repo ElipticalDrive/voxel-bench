@@ -91,12 +91,12 @@ def ports():
     """The parts each port of PATTERN's node type gives or reads in the type's techniques, as
     tests/component.rs `the_parts_of_its_type` prints them; or why not."""
     env = {**os.environ, "MR_CHECK_COMPONENT": pattern}
-    r = subprocess.run(["cargo", "test", "-q", "--workspace", "--profile", "verify", "--test", "component", "--",
-                        "--ignored", "--exact", "--nocapture", "the_parts_of_its_type"],
+    r = subprocess.run(["cargo", "test", "-q", "--workspace", "--profile", "verify", "--test", "parts_tests", "--",
+                        "--ignored", "--exact", "--nocapture", "component::the_parts_of_its_type"],
                        cwd=ROOT, env=env, capture_output=True, text=True)
     lines = [l for l in r.stdout.splitlines() if l.startswith("parts: ")]
     if r.returncode != 0 or not lines:
-        return f"(not found: `cargo test --test component the_parts_of_its_type` failed; {(r.stdout + r.stderr)[-300:]})"
+        return f"(not found: `cargo test --test parts_tests component::the_parts_of_its_type` failed; {(r.stdout + r.stderr)[-300:]})"
     return "\n".join(" " + l.removeprefix("parts: ") for l in lines)
 
 

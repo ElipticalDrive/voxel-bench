@@ -3,6 +3,8 @@ name = "mr-editor"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+# The integration tests are one target (tests/editor_tests.rs, each other file a module of it).
+autotests = false
 
 [lints]
 workspace = true
@@ -21,3 +23,7 @@ syn.workspace = true
 [dev-dependencies]
 mr-seeded.workspace = true
 mr-testing.workspace = true
+
+[[test]]
+name = "editor_tests"
+path = "tests/editor_tests.rs"

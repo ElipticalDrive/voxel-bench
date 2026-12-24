@@ -1,7 +1,7 @@
 //! The palette through the editor's commands: it lists every command of the script's table,
 //! words typed narrow it, a command runs through it, and one with arguments is completed from
 //! the choices offered with the effect of its script line.
-mod common;
+use crate::common;
 
 use common::make;
 use mr_editor::{

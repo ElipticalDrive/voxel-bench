@@ -255,7 +255,7 @@ fn an_input_set_in_a_worker_equals_one_set_on_a_thread() {
         Program::compile(&source, &mr_parts::library()).map_err(|e| format!("{e:?}"))
     });
     let mut command = Command::new(env::current_exe().unwrap());
-    command.args(["--exact", "child", "--nocapture", "--test-threads=1"]).env(CHILD, "1").stdout(Stdio::null());
+    command.args(["--exact", mr_testing::test_name(module_path!(), "child").as_str(), "--nocapture", "--test-threads=1"]).env(CHILD, "1").stdout(Stdio::null());
     let process = Worker::start("process", command, "spine");
     let inputs: Vec<(String, String)> = mr_parts::inputs_of(&g);
     // The worlds fed to each, alike.

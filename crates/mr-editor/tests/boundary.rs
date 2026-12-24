@@ -1,6 +1,6 @@
 //! The boundary in the editor, without a window: fields typed and driven, worlds, where outputs
 //! go and their features, options, the worker process and the check, all by the commands of a script.
-mod common;
+use crate::common;
 
 use common::{make, source_of, until_shown as until, world_lines};
 use mr_testing::{unfed, edge_between, graph, rays, shown};
@@ -54,7 +54,7 @@ fn child() {
 /// This test binary started as a worker process ([`child`]).
 const IN_PROCESS: Launch = Launch::Process(|_| {
     let mut command = Process::new(env::current_exe().unwrap());
-    command.args(["--exact", "child", "--nocapture", "--test-threads=1"]).env(CHILD, "1").stdout(Stdio::null());
+    command.args(["--exact", mr_testing::test_name(module_path!(), "child").as_str(), "--nocapture", "--test-threads=1"]).env(CHILD, "1").stdout(Stdio::null());
     Ok(command)
 });
 

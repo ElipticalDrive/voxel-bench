@@ -386,7 +386,7 @@ fn child() {
 /// A worker serving `what` (see `CHILD`): this test binary run again.
 fn start(what: &str) -> Worker {
     let mut command = Command::new(env::current_exe().unwrap());
-    command.args(["--exact", "child", "--nocapture", "--test-threads=1"]).env(CHILD, what).stdout(Stdio::null());
+    command.args(["--exact", mr_testing::test_name(module_path!(), "child").as_str(), "--nocapture", "--test-threads=1"]).env(CHILD, what).stdout(Stdio::null());
     Worker::start(what, command, "")
 }
 

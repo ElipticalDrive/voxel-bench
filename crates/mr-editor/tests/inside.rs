@@ -1,7 +1,7 @@
 //! Looking inside, without a window: every type and value of the shipped graphs shown some way;
 //! a field's colours, legend and categories; the element at a pixel; edges observed by the
 //! view's commands, a tile each, the frames unchanged; looks, maxima and a tile's menu.
-mod common;
+use crate::common;
 
 use common::{until_shown, world_lines};
 use mr_editor::session::Launch;

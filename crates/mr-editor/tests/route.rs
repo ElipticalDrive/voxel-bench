@@ -1,7 +1,7 @@
 //! The wires' router on made-up boxes and wires: through no box, wherever the boxes are;
 //! sections level or upright, diagonal only where shorter and free; corners rounded by one
 //! radius; parallel wires apart and ordered to cross least; ways near the shortest; fast.
-mod common;
+use crate::common;
 use common::{rect, scattered, strewn, wire};
 
 use std::time::Instant;

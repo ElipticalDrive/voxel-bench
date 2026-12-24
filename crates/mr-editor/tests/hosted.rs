@@ -26,7 +26,7 @@ use mr_editor::{
 
 #[path = "../../mr-parts/tests/sources/own.rs"]
 mod own;
-mod common;
+use crate::common;
 use common::until;
 
 const SIZE: [u32; 2] = [48, 30];

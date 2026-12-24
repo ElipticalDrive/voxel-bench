@@ -23,7 +23,7 @@ use std::{
     process::Command,
 };
 
-mod naming;
+use crate::naming;
 use naming::{PARTS, SKIP, code_of, files, parts, root, violations, violations_typed};
 
 /// Files of a copy by their path, each with the file it copies.
