@@ -198,7 +198,7 @@ fn $self.volume.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool {
 impl Layout for Tree {
     type By = geometry::Value;
     fn apply(&mut self, cell: [i32; 3], material: u16) {
-        geometry::put(&mut self.cells, cell, material);
+        geometry::Cells::set(&mut self.cells, cell, material);
     }
     fn settle(&mut self, _: &Self::By) {
         self.rebuild();

@@ -57,7 +57,7 @@ pub(crate) fn merge(cells: &BTreeMap<[i32; 3], u16>) -> Vec<Quad> {
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let changes: &geometry::Value = io.input(0);
-        geometry::keep(&mut self.0, changes);
+        geometry::Cells::apply(&mut self.0, changes);
         io.put::<quads::Value>(0, Arc::new(merge(&self.0)));
     }
 }

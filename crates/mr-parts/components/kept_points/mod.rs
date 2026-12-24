@@ -47,11 +47,10 @@ impl Node {
 
     fn change(&mut self, changes: &[Change]) {
         for &Change { cell, material } in changes {
-            let was = self.cells.get(&cell).copied().unwrap_or(0);
-            geometry::put(&mut self.cells, cell, material);
+            let was = geometry::Cells::set(&mut self.cells, cell, material);
             self.refresh(cell);
             // A cell solid before and after hides and shows no neighbour.
-            if (was == 0) != (material == 0) {
+            if was.is_some() != (material != 0) {
                 SIDES.iter().for_each(|&s| self.refresh(beside(cell, s)));
             }
         }

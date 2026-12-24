@@ -55,12 +55,7 @@ pub fn find(cells: &BTreeMap<[i32; 3], u16>) -> Vec<Face> {
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let changes: &geometry::Value = io.input(0);
-        for c in changes.iter() {
-            match c.material {
-                0 => self.cells.remove(&c.cell),
-                m => self.cells.insert(c.cell, m),
-            };
-        }
+        geometry::Cells::apply(&mut self.cells, changes);
         io.put::<faces::Value>(0, Arc::new(find(&self.cells)));
     }
 }

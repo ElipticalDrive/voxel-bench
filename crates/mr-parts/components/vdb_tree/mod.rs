@@ -477,7 +477,7 @@ impl Layout for Vdb {
         if old == material {
             return;
         }
-        geometry::put(&mut self.cells, cell, material);
+        geometry::Cells::set(&mut self.cells, cell, material);
         if (old == 0) != (material == 0) {
             self.extent.count(cell, old == 0);
             (self.min, self.size) = self.extent.bounds();

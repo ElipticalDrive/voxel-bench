@@ -426,7 +426,7 @@ mod tests {
                 kept::updated(&mut kept, &Arc::new(changes));
                 remade += (kept.leaves.made() > was) as u32;
                 batches += 1;
-                batch.iter().for_each(|(&c, &m)| geometry::put(&mut cells, c, m));
+                batch.iter().for_each(|(&c, &m)| _ = geometry::Cells::set(&mut cells, c, m));
                 assert_eq!(kept.leaves.entries(), afresh(&cells), "round {round}");
                 assert_eq!(kept.leaves.count(), afresh(&cells).len(), "round {round}");
                 let lo = cells.keys().copied().reduce(|a, b| [0, 1, 2].map(|i| a[i].min(b[i])));

@@ -121,7 +121,7 @@ fn $self.volume.material(cell: vec3<i32>) -> u32 {
 impl Layout for Grid {
     type By = geometry::Value;
     fn apply(&mut self, cell: [i32; 3], material: u16) {
-        geometry::put(&mut self.cells, cell, material);
+        geometry::Cells::set(&mut self.cells, cell, material);
     }
     /// The changes written in place where every non-empty one is inside the bounds and a cell
     /// is left; else all made afresh.

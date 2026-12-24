@@ -49,7 +49,7 @@ impl Layout for Mips {
     type By = geometry::Value;
     /// The cell kept among the cells; the rest waits for the batch.
     fn apply(&mut self, cell: [i32; 3], material: u16) {
-        geometry::put(&mut self.cells, cell, material);
+        geometry::Cells::set(&mut self.cells, cell, material);
     }
     /// The changes applied where every non-empty one is inside the bounds (else all made
     /// afresh): each its cell's word, and a cube's bit at each level up to where it stays as it

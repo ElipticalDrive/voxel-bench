@@ -70,7 +70,7 @@ impl DynNode for Node {
             0 => {
                 let changes: &geometry::Value = io.input(0);
                 let cells = Arc::make_mut(&mut self.0);
-                geometry::keep(&mut cells.0, changes);
+                geometry::Cells::apply(&mut cells.0, changes);
             }
             1 => heightfield::give(io, 0, heightfield(self)),
             _ => voxel_volume::give(io, 1, filled(self)),

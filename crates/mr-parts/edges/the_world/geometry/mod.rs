@@ -28,25 +28,26 @@ pub fn beside(cell: [i32; 3], side: [i8; 3]) -> [i32; 3] {
     [0, 1, 2].map(|a| cell[a] + side[a] as i32)
 }
 
-/// Applies a change to a map of the cells set: `material` 0 empties `cell`, any other sets it.
-pub fn put(cells: &mut std::collections::HashMap<[i32; 3], u16>, cell: [i32; 3], material: u16) {
-    if material == 0 {
-        cells.remove(&cell);
-    } else {
-        cells.insert(cell, material);
-    }
-}
-
-/// Applies `changes` to a map of the cells set, in order (see [`put`]).
-pub fn keep(cells: &mut std::collections::BTreeMap<[i32; 3], u16>, changes: &[Change]) {
-    for c in changes {
-        if c.material == 0 {
-            cells.remove(&c.cell);
-        } else {
-            cells.insert(c.cell, c.material);
+/// A map of the solid cells and their materials, whatever its order.
+pub trait Cells {
+    /// Makes `cell` of `material`, empty for 0; gives the material it had, if solid.
+    fn set(&mut self, cell: [i32; 3], material: u16) -> Option<u16>;
+    /// Applies `changes`, in order.
+    fn apply(&mut self, changes: &[Change]) {
+        for c in changes {
+            self.set(c.cell, c.material);
         }
     }
 }
+
+macro_rules! cells {
+    ($($map:ident)*) => {$(impl Cells for std::collections::$map<[i32; 3], u16> {
+        fn set(&mut self, cell: [i32; 3], material: u16) -> Option<u16> {
+            if material == 0 { self.remove(&cell) } else { self.insert(cell, material) }
+        }
+    })*};
+}
+cells!(HashMap BTreeMap);
 
 /// Changes of material 1 at `cells` as a value of the port, for tests of regions.
 #[cfg(test)]

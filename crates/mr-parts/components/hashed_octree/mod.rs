@@ -313,7 +313,7 @@ impl Layout for Octree {
     /// afresh where it was empty or the cell lies below the tree's first cell.
     fn apply(&mut self, cell: [i32; 3], material: u16) {
         let was = self.cells.contains_key(&cell);
-        geometry::put(&mut self.cells, cell, material);
+        geometry::Cells::set(&mut self.cells, cell, material);
         if was != (material != 0) {
             self.extent.count(cell, !was);
         }

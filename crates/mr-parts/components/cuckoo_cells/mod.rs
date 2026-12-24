@@ -227,7 +227,7 @@ impl Layout for Cells {
         if old == material {
             return;
         }
-        geometry::put(&mut self.cells, cell, material);
+        geometry::Cells::set(&mut self.cells, cell, material);
         if (old == 0) != (material == 0) {
             self.counts.count(cell, old == 0);
         }

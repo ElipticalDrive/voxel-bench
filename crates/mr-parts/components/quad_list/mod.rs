@@ -18,7 +18,7 @@ struct Node(BTreeMap<[i32; 3], u16>);
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let changes: &geometry::Value = io.input(0);
-        geometry::keep(&mut self.0, changes);
+        geometry::Cells::apply(&mut self.0, changes);
         let mut out = vec![];
         for (&cell, &material) in &self.0 {
             for normal in SIDES {

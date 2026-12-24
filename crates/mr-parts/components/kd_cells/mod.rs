@@ -267,7 +267,7 @@ impl Layout for Tree {
         if was == material {
             return;
         }
-        geometry::put(&mut self.cells, cell, material);
+        geometry::Cells::set(&mut self.cells, cell, material);
         if (was == 0) != (material == 0) {
             self.extent.count(cell, material != 0);
         }

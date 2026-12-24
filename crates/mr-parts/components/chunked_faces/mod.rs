@@ -69,12 +69,7 @@ impl Node {
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let changes: &geometry::Value = io.input(0);
-        for c in changes.iter() {
-            match c.material {
-                0 => self.cells.remove(&c.cell),
-                m => self.cells.insert(c.cell, m),
-            };
-        }
+        geometry::Cells::apply(&mut self.cells, changes);
         if !changes.is_empty() {
             self.update(changes.iter().map(|c| c.cell));
         }
@@ -131,7 +126,7 @@ mod tests {
                     batch.insert(c, if r(3) == 0 { 0 } else { 1 + r(4) as u16 });
                 }
                 for (&c, &m) in &batch {
-                    if m == 0 { n.cells.remove(&c) } else { n.cells.insert(c, m) };
+                    geometry::Cells::set(&mut n.cells, c, m);
                 }
                 n.update(batch.keys().copied());
                 let mut got: Vec<_> = n.faces.iter().map(|f| (f.cell, f.normal, f.material)).collect();

@@ -249,7 +249,7 @@ fn $self.volume.material(cell: vec3<i32>) -> u32 {
 impl Layout for Cells {
     type By = geometry::Value;
     fn apply(&mut self, cell: [i32; 3], material: u16) {
-        geometry::put(&mut self.cells, cell, material);
+        geometry::Cells::set(&mut self.cells, cell, material);
     }
     /// Each change kept in H where H has room for the cells and every one is kept; else all
     /// made afresh, H with room for half as many cells again. The bounds follow the cells'

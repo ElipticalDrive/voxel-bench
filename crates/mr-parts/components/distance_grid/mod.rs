@@ -239,7 +239,7 @@ impl Layout for Grid {
     }
     /// The change by the waves; an empty cell outside the box changes nothing there.
     fn apply(&mut self, cell: [i32; 3], material: u16) {
-        let was = if material == 0 { self.cells.remove(&cell) } else { self.cells.insert(cell, material) };
+        let was = geometry::Cells::set(&mut self.cells, cell, material);
         if was.is_some() != (material != 0) {
             self.extent.count(cell, material != 0);
         }

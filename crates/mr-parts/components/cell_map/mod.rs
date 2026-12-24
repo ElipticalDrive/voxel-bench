@@ -36,7 +36,7 @@ impl DynNode for Node {
         if f == 0 {
             let changes: &geometry::Value = io.input(0);
             let cells = Arc::make_mut(&mut self.0);
-            geometry::keep(&mut cells.0, changes);
+            geometry::Cells::apply(&mut cells.0, changes);
         } else {
             voxel_volume::give(io, 0, volume(self));
         }

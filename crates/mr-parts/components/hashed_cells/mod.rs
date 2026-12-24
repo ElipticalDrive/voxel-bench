@@ -253,7 +253,7 @@ impl Layout for Cells {
         if old == material {
             return;
         }
-        geometry::put(&mut self.map, cell, material);
+        geometry::Cells::set(&mut self.map, cell, material);
         if room_for(self.map.len()) > self.room() {
             return self.rebuild(room_for(self.map.len()));
         }

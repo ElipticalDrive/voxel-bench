@@ -66,7 +66,7 @@ impl DynNode for Node {
             let cleared: Vec<Change> = layer.map(|&cell| Change { cell, material: 0 }).collect();
             changes.extend(cleared);
         }
-        geometry::keep(&mut self.world, &changes);
+        geometry::Cells::apply(&mut self.world, &changes);
         self.frame += 1;
         io.put::<geometry::Value>(0, Arc::new(changes));
     }
