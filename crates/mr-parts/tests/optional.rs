@@ -7,7 +7,7 @@
 //! provider's own or, on the GPU, the adapter, equal results; on the CPU, which compiles in no
 //! adapter, refused with a provider lacking it), a reader requiring `top` of a provider lacking
 //! it refused. With the library: the spine's walk over a storage offering `empty` and
-//! one not, on the CPU and the GPU, fused and not, equal to the spine as shipped, the choice reported
+//! one not (each storage's own `empty` is the component checks'), on the CPU and the GPU, fused and not, equal to the spine as shipped, the choice reported
 //! per edge and seen in the shader.
 use mr_testing::{graph, recorded, stored_words, unopened};
 use std::collections::HashMap;
@@ -518,65 +518,46 @@ fn images(lib: &Library, g: &Graph, options: Options) -> (mr_core::Program, Vec<
     (p, images)
 }
 
-/// The library's walk over each storage that fits the spine, those offering `empty` and
-/// those not (as each declares), on the CPU and in one GPU unit, fused and not: every image
-/// equals that of the spine as shipped, unfused; the edge into the walk says which code was chosen; on the GPU the
-/// walk's code asks `empty` only where offered.
+/// The library's walk over a storage offering `empty` and one not
+/// ([`mr_testing::storages_with_and_without`]), on the CPU and the GPU, fused and not:
+/// every image equals that of the spine as shipped, unfused; the edge into the walk says which
+/// code was chosen; on the GPU the walk's code asks `empty` only where offered.
 #[test]
 fn the_walk_skips_empty_cubes_only_where_its_storage_offers_it() {
-    // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
     let seen = Arc::new(Seen::default());
     let lib = library(&seen);
-    let (_, shipped) = images(&lib, &graph("spine"), Options { fuse: false, ..Options::default() });
-    // The storages: the components that fit the spine's `store` on the CPU, with whether each
-    // offers `empty`.
     let spine = graph("spine");
-    let storages: Vec<(&str, bool)> = lib
-        .components()
-        .iter()
-        .filter(|(_, make)| mr_core::meta::meaning(&lib, &make()) == Some(mr_core::Meaning::Compared))
-        .filter(|(c, _)| {
-            let mut g = spine.clone();
-            let store_id = mr_testing::storage(&g).id.clone();
-            g.nodes.iter_mut().find(|n| n.id == store_id).unwrap().component = c.to_string();
-            mr_core::Program::compile(&g, &lib).is_ok()
-        })
-        .map(|(c, make)| (*c, make().outputs.iter().any(|o| o.offers.contains(&"empty"))))
-        .collect();
-    assert!(storages.iter().any(|s| s.1) && storages.iter().any(|s| !s.1), "{storages:?}");
-    for name in ["spine", "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu"] {
-        for &(store, offered) in &storages {
-            for fuse in [true, false] {
-                let mut g = graph(name);
-                let store_id = mr_testing::storage(&g).id.clone();
-                g.nodes.iter_mut().find(|n| n.id == store_id).unwrap().component = store.into();
-                let what = format!("{name}, {store}, fuse {fuse}");
-                let options = Options { fuse, builds: Builds::Wait, ..Options::default() };
-                seen.recorded();
-                if let Err(e) = mr_core::Program::compile_with(&g, &lib, options) {
-                    // No GPU here, or a storage without code for it.
-                    assert!(name.contains("gpu"), "{what}: {e:?}");
-                    eprintln!("SKIPPED {what}: {e:?}");
-                    continue;
-                }
-                seen.recorded();
-                let (p, got) = images(&lib, &g, options);
-                let sources = seen.recorded();
-                for (f, image) in got.iter().enumerate() {
-                    assert_eq!(image.matching(&shipped[f]), 1.0, "{what}, frame {f}");
-                }
-                let how = if offered { Given::Own } else { Given::Without };
-                let empty: Vec<FnGiven> = given(&p, "store.volume -> walk.volume").into_iter().filter(|f| f.name == "empty").collect();
-                assert_eq!(empty, vec![FnGiven { name: "empty", how }], "{what}");
-                let walks: Vec<&String> = sources.iter().filter(|s| s.contains("_query__cast(")).collect();
-                if name.contains("gpu") {
-                    assert!(!walks.is_empty(), "{what}: the walk's shader recorded");
-                }
-                for s in walks {
-                    assert_eq!(s.contains("_volume__empty("), offered, "{what}: the walk asks `empty` only where offered");
-                }
-            }
+    let (_, shipped) = images(&lib, &spine, Options { fuse: false, ..Options::default() });
+    let storages = mr_testing::storages_with_and_without(&lib, &spine, "empty", &[apis().0, apis().1]);
+    let gpu = gpu_opens(&lib);
+    for (on_gpu, store, fuse) in [false, true].into_iter().flat_map(|d| storages.map(|s| [(d, s, true), (d, s, false)])).flatten() {
+        if on_gpu && !gpu {
+            continue;
+        }
+        let mut g = spine.clone();
+        let store_id = mr_testing::storage(&g).id.clone();
+        g.nodes.iter_mut().find(|n| n.id == store_id).unwrap().component = store.into();
+        if on_gpu {
+            mr_testing::on_gpu(&mut g, |n| ["walk", "prim", "shade"].contains(&n.id.as_str()));
+        }
+        let what = format!("{store}, on the GPU: {on_gpu}, fuse {fuse}");
+        seen.recorded();
+        let (p, got) = images(&lib, &g, Options { fuse, builds: Builds::Wait, ..Options::default() });
+        let sources = seen.recorded();
+        for (f, image) in got.iter().enumerate() {
+            assert_eq!(image.matching(&shipped[f]), 1.0, "{what}, frame {f}");
+        }
+        let offered = store == storages[0];
+        let how = if offered { Given::Own } else { Given::Without };
+        let empty: Vec<FnGiven> = given(&p, "store.volume -> walk.volume").into_iter().filter(|f| f.name == "empty").collect();
+        assert_eq!(empty, vec![FnGiven { name: "empty", how }], "{what}");
+        let walks: Vec<&String> = sources.iter().filter(|s| s.contains("_query__cast(")).collect();
+        assert_eq!(walks.is_empty(), !on_gpu, "{what}: the walk's shader recorded");
+        for s in walks {
+            // A call, not the storage's own definition beside the walk's code.
+            let asks = s.lines().any(|l| l.contains("_volume__empty(") && !l.trim_start().starts_with("fn "));
+            assert_eq!(asks, offered, "{what}: the walk asks `empty` only where offered");
         }
     }
 }

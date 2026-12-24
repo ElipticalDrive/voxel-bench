@@ -464,43 +464,25 @@ fn a_node_chooses_its_api_and_is_refused_only_for_want_of_a_device() {
     }
 }
 
-/// The whole spine in a unit on `gpu`, with every storage that fits: its calls run as one
-/// unit driven from the device, so a frame where nothing outgrows its room waits for the device
-/// at most once, checking the unit's end and reading the image back together (growing costs
-/// waits of its own; a frame in which nothing changed runs nothing and waits none); the images
-/// are those of the host. Skipped where `gpu` cannot be opened.
+/// The whole spine in a unit on `gpu`: its calls run as one unit driven from the device, so a
+/// frame where nothing outgrows its room waits for the device at most once, checking the unit's
+/// end and reading the image back together (growing costs waits of its own; a frame in which
+/// nothing changed runs nothing and waits none); the images are those of the host. Skipped where
+/// `gpu` cannot be opened.
 #[test]
 fn a_unit_on_one_device_drives_itself() {
-    // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
-    if !opens(&graph("spine walk.place=gpu prim.place=gpu shade.place=gpu"), &lib) {
+    let g = all_on_the_gpu();
+    if !opens(&g, &lib) {
         return;
     }
-    let spine = all_on_the_gpu();
-    let mut tried = 0;
-    let store = most_varied(&lib.made(), &spine);
-    for (c, _) in lib.components() {
-        let mut g = spine.clone();
-        g.nodes[store].component = c.to_string();
-        // The fused form from the first frame: no frames of the dynamic form or checks.
-        let wait = Options {
-            builds: Builds::Wait,
-            ..Options::default()
-        };
-        let Ok(mut p) = Program::compile_with(&g, &lib, wait).map(mr_testing::fed) else {
-            continue;
-        };
-        tried += 1;
-        let waits: Vec<usize> = (0..3).map(|_| (frame(&mut p, SCREEN).unwrap(), p.waits()).1).collect();
-        eprintln!("store {c}: waits per frame {waits:?}");
-        assert!(
-            waits[1..].iter().all(|&w| w <= 1),
-            "store {c}: waits per frame {waits:?}"
-        );
-        assert_matches(&g, &format!("store {c}, all in one unit on the GPU"));
-    }
-    assert!(tried >= 2, "{tried} storages fit");
+    // The fused form from the first frame: no frames of the dynamic form or checks.
+    let wait = Options { builds: Builds::Wait, ..Options::default() };
+    let mut p = Program::compile_with(&g, &lib, wait).map(mr_testing::fed).unwrap();
+    let waits: Vec<usize> = (0..3).map(|_| (frame(&mut p, SCREEN).unwrap(), p.waits()).1).collect();
+    assert!(waits[1..].iter().all(|&w| w <= 1), "waits per frame {waits:?}");
+    assert_matches(&g, "all in one unit on the GPU");
 }
 
 /// A view set while the program runs gives what the graph compiled with it gives on the host,

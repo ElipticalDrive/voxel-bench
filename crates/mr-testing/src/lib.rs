@@ -367,6 +367,24 @@ pub fn storage(g: &Graph) -> &mr_core::graph::NodeSpec {
     feeders(g, &walk(g).id).into_iter().next().expect("a storage feeding the walk")
 }
 
+/// Of the storages that may stand for the one of a spine-shaped graph (techniques of its node
+/// type whose open functions run in every API of `apis`), the first offering its optional function
+/// `function` and the first not: what a test of the choice the compiler makes needs, however
+/// many there are.
+pub fn storages_with_and_without(lib: &Library, g: &Graph, function: &str, apis: &[&str]) -> [&'static str; 2] {
+    let made = lib.made();
+    let ty = made.type_name(made.part(&storage(g).component).expect("listed")).expect("typed");
+    [true, false].map(|offered| {
+        let fits = |p: &&mr_core::meta::Part| {
+            let c = &p.component;
+            p.meaning == Some(mr_core::Meaning::Compared)
+                && c.functions.iter().filter(|f| f.domain == mr_core::Domain::Open).all(|f| apis.iter().all(|a| f.apis.contains(a)))
+                && c.outputs.iter().any(|o| o.offers.contains(&function)) == offered
+        };
+        made.of_type(ty).find(fits).unwrap_or_else(|| panic!("a storage, offering `{function}`: {offered}")).name
+    })
+}
+
 /// The input of the type `ty` (the only one): found by its type where the type says it.
 pub fn input_of<'a>(g: &'a Graph, ty: &str) -> &'a str {
     let mut all = g.inputs.iter().filter(|i| i.ty == ty);

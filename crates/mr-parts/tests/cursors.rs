@@ -5,9 +5,9 @@
 //! time) and one offering none; a reader choosing its code with the cursor or without, whose
 //! code never names the cursor's fields; results equal, descents fewer where the cursor is
 //! used, and without a cursor the reader's built code is the code of a reader that never knew
-//! cursors. With the library: the two-level storage `brick_map` (offering a cursor) on the
-//! spine under `dda`, on the CPU and the GPU, equal to the spine as shipped, the cursor reported per
-//! edge and in the walk's shader; a storage without a cursor leaves the walk's shader without.
+//! cursors. With the library: a storage offering a cursor and one not (each storage's own cursor is
+//! the component checks') on the spine, its walk on the CPU and the GPU, equal to the spine as
+//! shipped, the cursor reported per edge and in the walk's shader or left out of both.
 use mr_testing::{graph, recorded, stored_words, unopened};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -483,55 +483,41 @@ fn images(lib: &Library, g: &Graph) -> (mr_core::Program, Vec<Image>) {
     (p, images)
 }
 
-/// Each storage that fits the spine, those offering a cursor (the two-level one) and those
-/// not (as each declares), its walk on the CPU and on the GPU: images equal to those of the spine
-/// as shipped; the edge into the walk gives the storage's cursor or not; the walk's shader
-/// passes it to `material_at` and `empty_at` where given and holds none elsewhere.
+/// A storage offering a cursor and one not ([`mr_testing::storages_with_and_without`]), the
+/// spine's walk on the CPU and on the GPU: images equal to those of the spine as shipped; the
+/// edge into the walk gives the storage's cursor or not; the walk's shader passes it to
+/// `material_at` and `empty_at` where given and holds none elsewhere.
 #[test]
 fn the_walk_resumes_the_storage_s_lookups_on_the_spine_where_it_offers_a_cursor() {
     let _keep = mr_core::Keep::new();
     let seen = Arc::new(Seen::default());
     let lib = library(&seen);
-    let (_, shipped) = images(&lib, &graph("spine"));
     let spine = graph("spine");
-    let storages: Vec<(&str, bool)> = lib
-        .components()
-        .iter()
-        .filter(|(_, make)| mr_core::meta::meaning(&lib, &make()) == Some(mr_core::Meaning::Compared))
-        .filter(|(c, _)| {
-            let mut g = spine.clone();
-            let store_id = mr_testing::storage(&g).id.clone();
-            g.nodes.iter_mut().find(|n| n.id == store_id).unwrap().component = c.to_string();
-            mr_core::Program::compile(&g, &lib).is_ok()
-        })
-        .map(|(c, make)| (*c, make().outputs.iter().any(|o| o.offers.contains(&"cursor"))))
-        .collect();
-    assert!(storages.iter().any(|s| s.1) && storages.iter().any(|s| !s.1), "{storages:?}");
-    for name in ["spine", "spine walk.place=gpu prim.place=gpu shade.place=gpu"] {
-        for &(store, cursor) in &storages {
-            let mut g = graph(name);
-            let store_id = mr_testing::storage(&g).id.clone();
-            g.nodes.iter_mut().find(|n| n.id == store_id).unwrap().component = store.into();
-            let what = format!("{name}, {store}");
-            if let Err(e) = mr_core::Program::compile(&g, &lib) {
-                assert!(name.contains("gpu"), "{what}: {e:?}");
-                eprintln!("SKIPPED {what}: {e:?}");
-                continue;
-            }
-            seen.recorded();
-            let (p, got) = images(&lib, &g);
-            let sources = seen.recorded();
-            for (f, image) in got.iter().enumerate() {
-                assert_eq!(image.matching(&shipped[f]), 1.0, "{what}, frame {f}");
-            }
-            let how = if cursor { Given::Own } else { Given::Without };
-            assert!(given(&p, "store.volume -> walk.volume").contains(&FnGiven { name: "cursor", how }), "{what}");
-            let walks: Vec<&String> = sources.iter().filter(|s| s.contains("_query__cast(")).collect();
-            assert_eq!(walks.is_empty(), !name.contains("gpu"), "{what}: the walk's shader recorded");
-            for s in walks {
-                assert_eq!(s.contains("_volume__material_at(") && s.contains("_volume__empty_at("), cursor, "{what}");
-                assert_eq!(s.contains("_volume__cursor;"), cursor, "{what}: the walk holds the cursor only where given");
-            }
+    let (_, shipped) = images(&lib, &spine);
+    let storages = mr_testing::storages_with_and_without(&lib, &spine, "cursor", &[apis().0, apis().1]);
+    let gpu = gpu_opens(&lib);
+    for (name, store) in ["spine", "spine walk.place=gpu prim.place=gpu shade.place=gpu"].into_iter().flat_map(|n| storages.map(|s| (n, s))) {
+        let (on_gpu, cursor) = (name.contains("gpu"), store == storages[0]);
+        if on_gpu && !gpu {
+            continue;
+        }
+        let mut g = graph(name);
+        let store_id = mr_testing::storage(&g).id.clone();
+        g.nodes.iter_mut().find(|n| n.id == store_id).unwrap().component = store.into();
+        let what = format!("{name}, {store}");
+        seen.recorded();
+        let (p, got) = images(&lib, &g);
+        let sources = seen.recorded();
+        for (f, image) in got.iter().enumerate() {
+            assert_eq!(image.matching(&shipped[f]), 1.0, "{what}, frame {f}");
+        }
+        let how = if cursor { Given::Own } else { Given::Without };
+        assert!(given(&p, "store.volume -> walk.volume").contains(&FnGiven { name: "cursor", how }), "{what}");
+        let walks: Vec<&String> = sources.iter().filter(|s| s.contains("_query__cast(")).collect();
+        assert_eq!(walks.is_empty(), !on_gpu, "{what}: the walk's shader recorded");
+        for s in walks {
+            assert_eq!(s.contains("_volume__material_at(") && s.contains("_volume__empty_at("), cursor, "{what}");
+            assert_eq!(s.contains("_volume__cursor;"), cursor, "{what}: the walk holds the cursor only where given");
         }
     }
 }
