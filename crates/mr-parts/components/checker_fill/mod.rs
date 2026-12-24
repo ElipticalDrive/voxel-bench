@@ -16,46 +16,15 @@ use crate::edges::{
     field,
     ray_query::{self, Held, Hit, laid},
 };
+use crate::nodes::hits_filled::{cast, nearest};
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
-
-/// Whether pixel `px` is cast: x + y even.
-#[inline]
-pub fn cast(px: [u32; 2]) -> bool {
-    (px[0] + px[1]).is_multiple_of(2)
-}
-
-/// Whether `a` is nearer the eye than `b`: a hit before a miss, then the smaller t.
-#[inline]
-fn nearer<S>(a: &Hit<S>, b: &Hit<S>) -> bool {
-    a.material != 0 && (b.material == 0 || a.t < b.t)
-}
 
 /// The value of pixel `px` of a `screen` whose hits are `hits` (an index outside them a miss).
 pub fn filled<S: Copy, H: laid::Indexed<S> + ?Sized>(hits: &H, px: [u32; 2], screen: [u32; 2]) -> Hit<S> {
-    let at = |x: u32, y: u32| hits.hit((y * screen[0] + x) as usize);
-    let [x, y] = px;
     if cast(px) {
-        return at(x, y);
+        return hits.hit((px[1] * screen[0] + px[0]) as usize);
     }
-    let mut best: Option<Hit<S>> = None;
-    let mut take = |h: Hit<S>| {
-        if best.is_none_or(|b| nearer(&h, &b)) {
-            best = Some(h);
-        }
-    };
-    if x > 0 {
-        take(at(x - 1, y));
-    }
-    if y > 0 {
-        take(at(x, y - 1));
-    }
-    if x + 1 < screen[0] {
-        take(at(x + 1, y));
-    }
-    if y + 1 < screen[1] {
-        take(at(x, y + 1));
-    }
-    best.unwrap_or(hits.miss())
+    nearest(hits, px, screen)
 }
 
 /// The parts its output's hits hold.
