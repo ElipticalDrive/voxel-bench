@@ -328,13 +328,8 @@ mod tests {
     /// with a map of the cells: every material, the bounds the cells' box, and `empty` exact.
     #[test]
     fn it_agrees_with_a_map_of_the_cells() {
-        let mut seed = 5u32;
-        let mut next = |n: u32| {
-            seed ^= seed << 13;
-            seed ^= seed >> 17;
-            seed ^= seed << 5;
-            seed % n
-        };
+        let mut seed = 5;
+        let mut next = |n: u32| mr_seeded::below(&mut seed, n);
         for round in 0..8u32 {
             let mut t = Tree::default();
             let span = [4, 30, 30, 1, 60, 8, 2, 30][round as usize];

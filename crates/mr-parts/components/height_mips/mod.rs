@@ -345,13 +345,8 @@ mod tests {
     /// (the ones the columns alone decide: at least a box of one column).
     #[test]
     fn empty_is_never_wrong() {
-        let mut s = 0x2545_f491_u32;
-        let mut next = |n: i32| {
-            s ^= s << 13;
-            s ^= s >> 17;
-            s ^= s << 5;
-            (s % n as u32) as i32
-        };
+        let mut s = 0x2545_f491;
+        let mut next = |n: i32| mr_seeded::below(&mut s, n as u32) as i32;
         let (mut said, mut truly) = (0, 0);
         for _ in 0..40 {
             let mut cells: BTreeMap<[i32; 2], BTreeMap<i32, u16>> = BTreeMap::new();

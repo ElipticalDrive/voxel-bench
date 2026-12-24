@@ -304,13 +304,8 @@ mod tests {
     /// exact for aligned cubes, never wrong for other boxes.
     #[test]
     fn it_agrees_with_a_map_of_the_cells() {
-        let mut seed = 3u32;
-        let mut next = |n: u32| {
-            seed ^= seed << 13;
-            seed ^= seed >> 17;
-            seed ^= seed << 5;
-            seed % n
-        };
+        let mut seed = 3;
+        let mut next = |n: u32| mr_seeded::below(&mut seed, n);
         for round in 0..8 {
             let mut cells = HashMap::new();
             for _ in 0..1 + next(1200) {

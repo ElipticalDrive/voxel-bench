@@ -147,13 +147,8 @@ mod tests {
     /// bounds holding every cell.
     #[test]
     fn it_agrees_with_a_map_of_the_cells() {
-        let mut seed = 13u32;
-        let mut next = |n: u32| {
-            seed ^= seed << 13;
-            seed ^= seed >> 17;
-            seed ^= seed << 5;
-            seed % n
-        };
+        let mut seed = 13;
+        let mut next = |n: u32| mr_seeded::below(&mut seed, n);
         let mut l = Layers::default();
         let mut want: HashMap<[i32; 3], u16> = HashMap::new();
         for _ in 0..6 {
