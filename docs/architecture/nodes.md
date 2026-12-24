@@ -45,7 +45,8 @@ decides whether to call again.
   (tiles that shrink to a pixel), apart from items merely emitted. An iterated edge carries
   only such work: from items merely emitted it is a type mismatch, so a node whose output
   type equals an input's (a filter of a set) is never fed back to itself by that alone
-  (owner, 2026-11-30: an iterated edge carries a set of items).
+  (owner, 2026-11-30: an iterated edge
+  carries a set of items; anything else on one is a type mismatch).
 - An iterated edge closes a cycle of the frame: a way back from its reader to its writer
   through edges that are not late or asynchronous. One closing none (the only way back is a
   late or asynchronous edge, or there is none) is a type mismatch; feedback through late or
