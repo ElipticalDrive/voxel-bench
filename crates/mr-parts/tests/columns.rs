@@ -54,7 +54,7 @@ fn level_columns_match_reference() {
 /// The same with the march and shading on the GPU (skipped where `gpu` cannot be opened).
 #[test]
 fn level_columns_on_the_gpu_match_reference() {
-    level_columns_of("columns-gpu");
+    level_columns_of("columns march.place=gpu shade.place=gpu");
 }
 
 fn level_columns_of(name: &str) {
@@ -93,7 +93,7 @@ fn level_columns_of(name: &str) {
 /// pixels, and at a size with pixels the image is again that of a program never run at none.
 #[test]
 fn an_output_of_no_pixels_is_an_image_of_none() {
-    for name in ["columns", "columns-gpu"] {
+    for name in ["columns", "columns march.place=gpu shade.place=gpu"] {
         for tilt in [0.0, 1.0] {
             let g = knobbed(&graph(name), &[("march", "tilt", tilt)]);
             let Some(whole) = frames(&g) else { break };
@@ -113,7 +113,7 @@ fn an_output_of_no_pixels_is_an_image_of_none() {
 #[test]
 fn tilted_camera_projected_on_the_gpu() {
     let projected = [("view", "ty", 4.0), ("view", "shift", 0.0), ("march", "tilt", 1.0)];
-    let Some(s) = share_of("columns-gpu", Some("columns"), &projected) else {
+    let Some(s) = share_of("columns march.place=gpu shade.place=gpu", Some("columns"), &projected) else {
         return;
     };
     assert_eq!(s, 1.0, "projected: {:.3} % equal to the CPU", 100.0 * s);
@@ -125,7 +125,7 @@ fn tilted_camera_projected_on_the_gpu() {
 #[test]
 fn chunks_of_the_gpu_march_change_nothing_in_the_image() {
     for chunk in [1.0, 7.0, 0.0, 32.0] {
-        let Some(s) = share_of("columns-gpu", Some("columns"), &[("march", "chunk", chunk)]) else {
+        let Some(s) = share_of("columns march.place=gpu shade.place=gpu", Some("columns"), &[("march", "chunk", chunk)]) else {
             return;
         };
         assert_eq!(s, 1.0, "chunk {chunk}: {:.3} % equal to the CPU", 100.0 * s);
@@ -155,7 +155,7 @@ fn tilted_camera_refused_when_exact() {
     let unfused = Options { fuse: false, ..Options::default() };
     let fused = Options { builds: Builds::Wait, ..Options::default() };
     let mut reasons = vec![];
-    for name in ["columns", "columns-gpu"] {
+    for name in ["columns", "columns march.place=gpu shade.place=gpu"] {
         let mut first = None;
         for options in [unfused, fused] {
             let tilted = knobbed(&graph(name), &[("view", "ty", 4.0), ("view", "shift", 0.0)]);
@@ -196,7 +196,7 @@ fn tilted_camera_refused_when_exact() {
 /// the knob's default, taken at 0.1, and a camera tilted more is refused there too.
 #[test]
 fn a_slightly_tilted_camera_is_taken_by_a_wider_tolerance() {
-    for name in ["columns", "columns-gpu"] {
+    for name in ["columns", "columns march.place=gpu shade.place=gpu"] {
         let tilted = |by: f64, knobs: &[(&str, &str, f64)]| {
             let view = [("view", "ty", 20.0 - by), ("view", "shift", 0.0)];
             let g = knobbed(&graph(name), &[&view, knobs].concat());
@@ -233,7 +233,7 @@ fn a_tilted_view_made_level_by_the_view_input_is_marched_as_the_reference() {
         let mut fed = mr_parts::Fed::with(p, other).unwrap();
         Some((0..2).map(|_| frame(&mut fed, SCREEN).unwrap().into_iter().find(|(n, _)| n == "image").unwrap().1).collect())
     };
-    for name in ["columns", "columns-gpu"] {
+    for name in ["columns", "columns march.place=gpu shade.place=gpu"] {
         let g = knobbed(&graph(name), &knobs);
         let (Some(images), Some(reference)) = (run(&g), run(&derived(&g))) else { continue };
         for (f, (a, b)) in images.iter().zip(&reference).enumerate() {

@@ -85,6 +85,7 @@ const SET: &[&str] = &[
     "spine walk.place=gpu prim.place=gpu shade.place=gpu",
     "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu",
     "spine walk=brute_walk",
+    "columns march.place=gpu shade.place=gpu",
 ];
 
 /// The bounds recorded ([`BOUNDS`]): (graph, steps), the graph said as [`SET`] says it.

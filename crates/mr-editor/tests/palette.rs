@@ -136,7 +136,7 @@ fn every_argument_of_a_kind_the_editor_knows_is_offered_choices_in_a_loaded_grap
 
 #[test]
 fn the_palette_offers_a_knobs_modes_the_open_graphs_and_the_logs_kinds() {
-    let mut app = App::new(&["spine".to_string(), "columns-gpu".to_string()], None, Launch::TestThread);
+    let mut app = App::new(&["spine".to_string(), "columns march.place=gpu shade.place=gpu".to_string()], None, Launch::TestThread);
     let e = &mut app.editor;
     let graph = e.shown().unwrap().doc.graph().clone();
     let moded = |n: &&mr_core::graph::NodeSpec| e.library.component(&n.component).and_then(|a| a.knobs.iter().find(|k| !k.modes.is_empty()).cloned());

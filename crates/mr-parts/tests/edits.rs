@@ -77,7 +77,7 @@ fn faces_follow_edits() {
 fn top_surface_follows_edits() {
     for name in [
         "columns",
-        "columns-gpu",
+        "columns march.place=gpu shade.place=gpu",
         "heights",
         "heights-gpu",
     ] {
