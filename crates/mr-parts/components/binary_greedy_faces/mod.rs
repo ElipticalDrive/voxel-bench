@@ -12,7 +12,7 @@ use crate::edges::{
     quads::{self, Quad},
     the_world::geometry::{self, SIDES, beside},
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
+use mr_core::{Component, DynNode, Io};
 
 #[derive(Default)]
 struct Node(BTreeMap<[i32; 3], u16>);
@@ -66,12 +66,7 @@ pub fn component() -> Component {
     Component {
         inputs: vec![crate::edges::the_world::port("changes").reads("geometry").asynchronous()],
         outputs: vec![quads::port("quads")],
-        functions: vec![FnDecl {
-            reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
-            writes: vec![Write::State, Write::Output { port: 0, how: Out::Emit }],
-            apis: vec!["scalar"],
-            ..FnDecl::new("quads", Domain::Once)
-        }],
+        functions: vec![geometry::from_changes("quads")],
         meta: &[("is", "technique")],
         ..Component::new(
             "The exposed faces merged into quads by 64-bit masks per row.",

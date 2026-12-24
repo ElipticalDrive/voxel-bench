@@ -5,7 +5,10 @@
 //! cell's last change kept, so a cell appears at most once in the joined set too.
 use std::sync::Arc;
 
-use mr_core::{ApiType, Category, Field, Number, Port, Region, Stored, Takes};
+use mr_core::{
+    Access, ApiType, Category, Domain, Field, FnDecl, Number, Out, Port, Read, Region, Stored, Takes,
+    Write,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Change {
@@ -16,6 +19,17 @@ pub struct Change {
 impl From<([i32; 3], u16)> for Change {
     fn from((cell, material): ([i32; 3], u16)) -> Change {
         Change { cell, material }
+    }
+}
+
+/// The function `name` of a node keeping its state from world changes, its first input: called
+/// once on the CPU, it takes them in and emits the node's first output.
+pub fn from_changes(name: &'static str) -> FnDecl {
+    FnDecl {
+        reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
+        writes: vec![Write::State, Write::Output { port: 0, how: Out::Emit }],
+        apis: vec!["scalar"],
+        ..FnDecl::new(name, Domain::Once)
     }
 }
 

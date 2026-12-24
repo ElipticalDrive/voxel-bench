@@ -14,7 +14,7 @@ use crate::edges::{
     faces::{self, Face},
     the_world::geometry,
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
+use mr_core::{Component, DynNode, Io};
 
 #[derive(Default)]
 struct Node {
@@ -64,12 +64,7 @@ pub fn component() -> Component {
     Component {
         inputs: vec![crate::edges::the_world::port("changes").reads("geometry").asynchronous()],
         outputs: vec![faces::port("faces")],
-        functions: vec![FnDecl {
-            reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
-            writes: vec![Write::State, Write::Output { port: 0, how: Out::Emit }],
-            apis: vec!["scalar"],
-            ..FnDecl::new("faces", Domain::Once)
-        }],
+        functions: vec![geometry::from_changes("faces")],
         meta: &[("is", "technique")],
         ..Component::new(
             "Every side of a solid cell facing an empty one, found by bit masks of the cells' lines.",

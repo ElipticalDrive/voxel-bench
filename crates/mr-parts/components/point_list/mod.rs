@@ -10,7 +10,7 @@ use crate::edges::{
     points::{self, Point},
     the_world::geometry::{self, SIDES, beside},
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
+use mr_core::{Component, DynNode, Io};
 
 #[derive(Default)]
 struct Node(BTreeMap<[i32; 3], u16>);
@@ -33,12 +33,7 @@ pub fn component() -> Component {
     Component {
         inputs: vec![crate::edges::the_world::port("changes").reads("geometry").asynchronous()],
         outputs: vec![points::port("points")],
-        functions: vec![FnDecl {
-            reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
-            writes: vec![Write::State, Write::Output { port: 0, how: Out::Emit }],
-            apis: vec!["scalar"],
-            ..FnDecl::new("points", Domain::Once)
-        }],
+        functions: vec![geometry::from_changes("points")],
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(

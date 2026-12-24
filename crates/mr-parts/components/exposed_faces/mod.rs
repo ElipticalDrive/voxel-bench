@@ -10,7 +10,7 @@ use crate::edges::{
     faces::{self, Face},
     the_world::geometry::{self, SIDES, beside},
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Knobs, Mode, Out, Read, Write};
+use mr_core::{Component, DynNode, Io, KnobDecl, Knobs, Mode};
 
 #[derive(Default)]
 struct Node {
@@ -93,12 +93,7 @@ pub fn component() -> Component {
         inputs: vec![crate::edges::the_world::port("changes").reads("geometry").asynchronous()],
         outputs: vec![faces::port("faces")],
         knobs: vec![KnobDecl { name: "update", default: 1.0, doc: "1 patches the faces around each change, 0 finds them all afresh", modes: &[Mode { value: 1.0, name: "patch" }, Mode { value: 0.0, name: "rebuild" }], ..KnobDecl::NONE }],
-        functions: vec![FnDecl {
-            reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
-            writes: vec![Write::State, Write::Output { port: 0, how: Out::Emit }],
-            apis: vec!["scalar"],
-            ..FnDecl::new("faces", Domain::Once)
-        }],
+        functions: vec![geometry::from_changes("faces")],
         meta: &[("is", "technique")],
         ..Component::new(
             "Every side of a solid cell facing an empty one, from the world's changes.",
