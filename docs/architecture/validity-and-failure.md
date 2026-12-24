@@ -1,14 +1,14 @@
 ## Validity and failure
 
-- A **valid graph** is one that can compile and run without errors, whether or not it produces
-  the intended image. Every valid graph must execute.
-- Any graph that can be compiled is valid, which means: every input demanding a value is
+- A **valid structure** is one that can compile and run without errors, whether or not it produces
+  the intended image. Every valid structure must execute.
+- Any structure that can be compiled is valid, which means: every input demanding a value is
   given one of the correct type (owner, 2026-11-30). **◇** A refusal because the system has
   not built something yet is therefore a gap in the system, listed and lifted; it is never a
-  property of the graph.
+  property of the structure.
 - Not every input of a node need be connected: some are optional, and some are alternative
   interfaces.
-- A node that cannot support a connection makes the graph invalid, with the reason shown.
+- A node that cannot support a connection makes the structure invalid, with the reason shown.
 - A connection may be invalid for a technical reason (a component whose state cannot be
   moved to where its function is asked to run, for one). The refusal says plainly that the
   action is invalid and states the technical reason; no message misleads about why (owner,
@@ -16,13 +16,13 @@
 - Late edges whose open functions call each other in a cycle are a self-reference error:
   each call around the cycle asks for a frame further back, without end. It is an error of
   its own kind, not a type mismatch (owner, 2026-12-01).
-- **◇** A graph is invalid by what its nodes, edges and units declare and by nothing else:
+- **◇** A structure is invalid by what its nodes, edges and units declare and by nothing else:
   mismatched types, a needed input missing, no implementation for a node's devices and API, a
-  cycle with no timing to break it, a statement of a function that its place in the graph cannot
+  cycle with no timing to break it, a statement of a function that its place in the structure cannot
   keep ([Nodes](nodes.md)). Each refusal names the place and the reason. A component cannot
   refuse a named partner, a pairing, a position or a count.
-- A graph naming a generator as one of its nodes is invalid, by the generator's meaning alone:
-  the refusal names the node and says it belongs outside the graph, feeding an input node
+- A structure naming a generator as one of its nodes is invalid, by the generator's meaning alone:
+  the refusal names the node and says it belongs outside the structure, feeding an input node
   (owner, 2026-12-08).
 - Failure is defined behaviour: a build that errors, a device limit or a crash is shown, and the
   program lives on.

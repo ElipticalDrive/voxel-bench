@@ -13,24 +13,24 @@
   1. *The parts.* Each component is held to its node type's reference on the same inputs
      ([Checking a component](component-checks.md)).
   2. *The joints.* Each edge type is tried once for each way it can travel: into a device and
-     out of one, between two engines each way, late, asynchronous. It is held to the same graph
+     out of one, between two engines each way, late, asynchronous. It is held to the same structure
      with that edge travelling plainly, equal but for the rounding its components state for
      the devices they run on.
   3. *The compiler.* Each transformation it makes (fusion, splitting, placement, rounds) is
-     tried on and off on one and the same graph, for a fixed number of graphs drawn by seed: the
-     results are equal wherever equality is guaranteed, and measured where it is not.
+     tried on and off on one and the same structure, for a fixed number of structures drawn by
+     seed: the results are equal wherever equality is guaranteed, and measured where it is not.
   4. *The shipped pipeline itself.* It compiles, runs and breaks no rule. Its picture is given
      no score.
-- A check never reaches into a pipeline's graph to judge it: it would have to understand
+- A check never reaches into a pipeline's structure to judge it: it would have to understand
   arbitrary structures, which is unreasonable (owner, 2026-11-30).
-- A technique is often several nodes in a graph. The graph represents many different forms,
-  and they are not checked against a set of known forms: a graph is checked for following the
+- A technique is often several nodes in a structure. The structure represents many different forms,
+  and they are not checked against a set of known forms: a structure is checked for following the
   rules enough to compile, and what it does after that is anyone's bet (owner, 2026-11-30).
-- The post effects a program runs after its graph's output nodes are no part of holding the
-  graph, each being checked against its own reference; no bound is stated for a chain of them. A
-  post effect may enlarge what the graph's stated loss allows, a cost accepted and left to be
-  judged. A test of a whole system, a graph with post effects run on its outputs, may be
-  described by the user, as a kind of its own that is not the checking of a graph (owner,
+- The post effects a program runs after its structure's output nodes are no part of holding the
+  structure, each being checked against its own reference; no bound is stated for a chain of them. A
+  post effect may enlarge what the structure's stated loss allows, a cost accepted and left to be
+  judged. A test of a whole system, a structure with post effects run on its outputs, may be
+  described by the user, as a kind of its own that is not the checking of a structure (owner,
   2026-12-09).
 - Correctness is tested only where it can be without the work growing beyond linear; testing
   everything may be impossible (owner, 2026-12-22).
@@ -45,4 +45,4 @@
   naturally means perfect consistency, one frame exactly every 16.666... ms.
 - These judgements are made per circumstance. Renderers perform differently in different
   circumstances, and judging one once is not a fair test.
-- Not every graph can be verified by enumeration: graphs are sampled.
+- Not every structure can be verified by enumeration: structures are sampled.

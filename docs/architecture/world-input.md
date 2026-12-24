@@ -2,8 +2,8 @@
 
 - The world's input only provides information: it states what exists and selects nothing for
   a view (owner, 2026-12-09). Choosing what matters for a view (which lights reach a pixel,
-  how much detail) is rendering, done by components in the graph. When a part of a world is
-  loaded is never chosen by the graph: at most it gives out, at an output node, information
+  how much detail) is rendering, done by components in the structure. When a part of a world is
+  loaded is never chosen by the structure: at most it gives out, at an output node, information
   the decision uses.
 - Every technique is agnostic to whether it reads part of a world or all of it, and is never
   told that something is missing. What stands in the place of an absent part is decided by
@@ -12,8 +12,8 @@
   2026-12-23).
 - Only what supplies an authoritative world can give a measure of completeness, and only
   where that world may be compared with another (owner, 2026-12-24).
-- **◇** Which world feeds an input is chosen by the program around the graph (the editor, a
-  command, a test), never by the graph. There is no default world: where several worlds could
+- **◇** Which world feeds an input is chosen by the program around the structure (the editor, a
+  command, a test), never by the structure. There is no default world: where several worlds could
   feed an input and none is chosen, the input is refused, naming it and those worlds; where
   one could, it does.
 - The world keeps the data of what it ideally looks like (the colours of its materials, its
@@ -22,13 +22,13 @@
   some, the nodes that need them cannot be supported, since nothing provides their inputs
   (owner, 2026-11-30).
 - The world is one edge, its value in three parts: geometry, materials and lighting (owner,
-  2026-12-07). A graph has one world input, the world's changes arriving with it; a node
+  2026-12-07). A structure has one world input, the world's changes arriving with it; a node
   states which parts it reads, as with any type's parts given on demand, and a part no node
   reads costs nothing. What the world uses of each part it states itself, by the rule of
   features.
   Lighting is one thing (owner, 2026-12-08): the part is what the world stores and gives of
   its light, and the feature lighting requested with the view is what makes a node read it,
-  so a world stating no lighting part supports no lit graph. Lights reach a node only as
+  so a world stating no lighting part supports no lit structure. Lights reach a node only as
   this part of the world edge: there is no edge type for lights. The world alone distributes
   lights, what shines (owner, 2026-12-23, 2026-12-24): a node may stand as a filter that takes
   the lights and gives a new, pruned version of them, or the list of the ids of the lights to
@@ -43,11 +43,11 @@
   **◇** The feature concerns the share, not the shading's colour, and a share technique that
   does not support it is refused where it is requested, as with any feature.
   The part holds a list of lights; a sun is a direction light with an angular size in it, and
-  sunlight is no concept within the graph.
+  sunlight is no concept within the structure.
   A light's size is one feature, extent, stated by the view beside lighting and read only by
   the lights input of a shading that casts rays across a light (owner, 2026-12-13). Without
   it every light is seen at its centre, one ray along the one reduction of a light to a
-  point. A view asking it is refused for a graph holding any reader that sees lights only at
+  point. A view asking it is refused for a structure holding any reader that sees lights only at
   their centre, a medium included.
   Bounced light and ambient occlusion are features of the one shading by the world's lights,
   as a light's size is, with no shading type of their own; where both are asked, only the

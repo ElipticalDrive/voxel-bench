@@ -31,7 +31,7 @@
 **Devices.**
 
 - Devices are generic. CPUs and GPUs are merely different devices: apart from which APIs each
-  supports, the graph treats them all the same, even where that makes unwise things possible.
+  supports, the structure treats them all the same, even where that makes unwise things possible.
   The architecture is implemented the exact same way on every device, with no separate
   architecture for CPUs, and every rule (scheduling, state, growth, emission, crossings, fusion)
   is stated over devices and APIs, never for one kind of device.
@@ -60,9 +60,9 @@ coprocessor.
   devices. Nodes carry no device outside their unit: inside it a node chooses its API (how it
   interfaces with that unit's hardware) and, when the unit has several devices, which of them
   it runs on.
-- **◇** A graph says which unit drives which nodes, the compiler places control accordingly,
+- **◇** A structure says which unit drives which nodes, the compiler places control accordingly,
   and no node knows which unit drives it.
-- Rules may say which features of the graph a kind of unit offers; a GPU unit, for one, may
+- Rules may say which features of the structure a kind of unit offers; a GPU unit, for one, may
   simply refuse something ("you can't do that here"). **◇** What a unit offers follows from
   the APIs its devices support, not from naming a kind of device.
 - **◇** An open function runs where its caller runs, compiled into it, whatever unit its node

@@ -57,7 +57,7 @@ Edges may run in both directions and form cycles.
   value of its type (no items, a grid of empty elements) (owner, 2026-11-30). A value with
   no grid extent of its own (an open function, a set of items, an input value) is carried
   across any change of size. Inputs such as the world and the view are set from outside the
-  graph and never change during a frame, so they are read as they are at every point, late
+  structure and never change during a frame, so they are read as they are at every point, late
   or not (owner, 2026-12-02). The frame's number (which frame this one is, counted from the
   first) belongs to the view and is fed with it from outside; no node keeps a count of its own
   for it (owner, 2026-12-07).
@@ -76,7 +76,7 @@ Edges may run in both directions and form cycles.
   accepted.
   - **◇** Taking an asynchronous edge is a property a node's input declares; binding one to an
     input that does not declare it is a type mismatch.
-  - The producer is the section of the graph joined to the edge's source by edges that are not
+  - The producer is the section of the structure joined to the edge's source by edges that are not
     asynchronous. It runs under control of its own, as a program on a thread of its own, so
     the frame never waits for it. Each value it finishes reaches the input in exactly one
     frame, oldest first; in a frame in which none arrived the input of the edge (unlike an
@@ -93,7 +93,7 @@ Edges may run in both directions and form cycles.
     changed (owner, 2026-12-24). **◇** State is reset where the node holding it now takes a
     value from other nodes than before (a history of a colour now made otherwise); a loaded
     world stays.
-  - Where the source of an asynchronous edge is joined to the graph's outputs, the frame
+  - Where the source of an asynchronous edge is joined to the structure's outputs, the frame
     itself is the producer: each value it finishes reaches the input in the next frame (as
     over a late edge, without the reset on a change of size) (owner, 2026-11-30).
   - On a cycle made only of asynchronous edges, a reading producer counts as having taken a

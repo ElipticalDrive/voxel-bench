@@ -3,11 +3,13 @@
 - A renderer is set up by a program: plain Rust calling the library through a formal API. It
   creates objects (parts, values, units) and gives each references to the objects it reads or
   contains, so the system sees the structure as the code describes it (owner, 2026-12-21).
+- The Rust program is the primary way to describe a whole pipeline. A graph is a tool of the
+  editor, a view of a program, and no concept of the architecture or of the APIs (owner,
+  2026-12-24).
 - The API is the description, not a graph format. Being Rust, the program is never limited
   by what a graph can say, and problems such as worlds larger than memory are solved in it as
-  in any Rust program (owner, 2026-12-21). **◇** What a program builds is the structure the
-  rest of this document calls the graph; graph files and graph text, once ways of writing it, are
-  retired (owner, 2026-12-21).
+  in any Rust program (owner, 2026-12-21). Graph files and graph text are retired (owner,
+  2026-12-21).
 - A program may be written by hand or generated (owner, 2026-12-21).
 - A program needs no shape: no renderer function with fixed steps (owner, 2026-12-21;
   why: [Philosophy](philosophy.md) 1). **◇** The library names

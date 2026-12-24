@@ -1,30 +1,30 @@
 ### The boundary
 
-- The graph meets the rest of the program only at named **input nodes** and **output nodes**,
+- The structure meets the rest of the program only at named **input nodes** and **output nodes**,
   which mark its boundary. The program around it (the editor) lets the user connect its own
   functions to them: the render coordinates come in from the editor; a screen output goes to
   one display or to several (the first by default), to a file, to nothing (headless) or to
   something else. The renderer is agnostic to where its inputs come from and what its outputs
   are used for; everything beyond the boundary is the editor's to decide (owner, 2026-11-30).
-- Analysis happens inside the graph, ahead of the output node (owner, 2026-11-30).
+- Analysis happens inside the structure, ahead of the output node (owner, 2026-11-30).
 - The renderer only renders (owner, 2026-12-09). The program that uses it talks to it through
   the input nodes and receives its results through the output nodes; the renderer does no
   post-processing, generates nothing and requests no loading.
 - Camera, time and the world with its changes enter through the boundary, and nothing
-  reaches a node by another route. A graph cannot and should not generate its own world: the
-  world and the camera data are inputs to the renderer (owner, 2026-11-30). A renderer graph
+  reaches a node by another route. A structure cannot and should not generate its own world: the
+  world and the camera data are inputs to the renderer (owner, 2026-11-30). A renderer structure
   changes neither the world nor the view: it converts them into another form (owner,
   2026-12-07).
-- An input node is code outside the graph handing data in (owner, 2026-12-07): the program's
-  way of talking to the renderer, in the graph's own representation. Each is typed, and its
+- An input node is code outside the structure handing data in (owner, 2026-12-07): the program's
+  way of talking to the renderer, in the structure's own representation. Each is typed, and its
   value is set by the caller of the renderer. Compilation may reduce the distinction to a much
   lower-level interface (owner, 2026-11-30).
-  Neither an input node nor an output node is a part of the graph (owner, 2026-12-08): that it
-  looks like a node from inside is an appearance, kept so the graph's nodes know nothing of
+  Neither an input node nor an output node is a part of the structure (owner, 2026-12-08): that it
+  looks like a node from inside is an appearance, kept so the structure's nodes know nothing of
   what lies outside. It is the interface between the outside and the inside of the renderer,
   and the compiled output need hold no such detour. **◇** So an input node may hold knobs that
-  are no part of the value it hands in: they are read only by the code outside the graph, and
-  the graph never receives them.
+  are no part of the value it hands in: they are read only by the code outside the structure, and
+  the structure never receives them.
   **◇** An input node carries a plain value (a pose, a size, a time, a set of world changes);
   the nodes behind it make of it what they like (a camera node makes rays of a pose).
 - An input tells what it holds: its type and the parts of it its readers read. A value is set
@@ -32,7 +32,7 @@
   what it holds and what was given (owner, 2026-12-02).
 - The camera data describes everything the renderer needs to know about what it is to
   render, given the world. The lens shift and every other property of the camera itself are
-  part of it and arrive at its input node, never as a knob of a node inside the graph
+  part of it and arrive at its input node, never as a knob of a node inside the structure
   (owner, 2026-12-01).
 - A world neither contains nor offers views (owner, 2026-12-07). What restricts or prepares a
   view (only level or only orthographic views, for a component accepting no other; lights
@@ -40,8 +40,8 @@
   of the editor's side, never a node of the renderer: the view input describes which view
   inside the world is rendered. The day (hour, latitude, day of the year) describes the world
   to be rendered, so it is a knob of the world input (owner, 2026-12-08); a world's sky and
-  lights following it are the editor setting the graph's inputs by itself, no part of the
-  graph.
+  lights following it are the editor setting the structure's inputs by itself, no part of the
+  structure.
 - The size of a render is a knob of the view, arriving with the view's data at its input node,
   and is agnostic to where the picture is used. Nothing states a display's size: fitting the
   picture to a window or a screen is done by whoever shows it. Changing the size may require

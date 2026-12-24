@@ -19,13 +19,13 @@
   - The headroom and the precision are knobs of the view needing recompilation (owner,
     2026-12-08; what that means: [Features](features.md)).
   - **◇** The headroom has a largest value, 4 bits (16 times white), the highest code is
-    compiled for: a view stating more is refused, naming the knob, when its graph is compiled,
+    compiled for: a view stating more is refused, naming the knob, when its structure is compiled,
     not clipped to it in silence.
-  - Light becomes the form inside the graph, as part of the shading and lighting (owner,
+  - Light becomes the form inside the structure, as part of the shading and lighting (owner,
     2026-12-08): the form is the working data wherever it is pertinent, and the common form of
-    the colour the graph gives out.
-  - There is one graph in a renderer, agnostic to what its outputs go to (owner, 2026-12-08).
-    The mapping to a display is done by the program (the editor) after the graph: it applies
+    the colour the structure gives out.
+  - There is one structure in a renderer, agnostic to what its outputs go to (owner, 2026-12-08).
+    The mapping to a display is done by the program (the editor) after the structure: it applies
     the display's curve, clips to the headroom the display states and rounds to its codes, SDR
     or HDR (owner, 2026-12-08).
   - The mapping to a display only converts to the display's codes and does no tone mapping: a

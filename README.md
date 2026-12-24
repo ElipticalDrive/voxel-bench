@@ -2,7 +2,8 @@
 
 A research project and a toolkit for building and testing ultra-high-performance renderers of
 voxel worlds: the range of rendering techniques, and how fast each of them renders. A renderer
-is a graph of nodes; any valid path from the inputs to the image is a pipeline.
+is a structure of nodes joined by edges, built by a Rust program; any valid path from the inputs
+to the image is a pipeline.
 
 **State:** the foundation is being rebuilt from an empty skeleton to
 [docs/architecture/](docs/architecture/README.md). The previous tree (its renderers,

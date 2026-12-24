@@ -7,18 +7,18 @@
 
 **Compile-time options.**
 
-- Any technique that does not significantly affect the deterministic functions of a graph's
+- Any technique that does not significantly affect the deterministic functions of a structure's
   execution (fusion, when and how code is built, caching, the order and placement of work the
   system chooses, and the like) is taken during compilation as an optional feature that the
   user can control if they wish (owner, 2026-11-29). **◇** Each such option has a default, and
-  turning it off still runs every valid graph.
+  turning it off still runs every valid structure.
 
 **Fusion.**
 
-- Fusion is not a back end or an API: it is an input to the compiler, given on the graph and
+- Fusion is not a back end or an API: it is an input to the compiler, given on the structure and
   shown there (owner, 2026-11-29). An edge may ask to be fused or kept apart; unmarked, the
   general rules decide. A request the rules cannot meet is refused with their reason. The
-  compiled graph shows every edge's outcome (fused, stored and why, or an open function
+  compiled structure shows every edge's outcome (fused, stored and why, or an open function
   compiled into or called by its caller).
 - **◇** Fusion rules speak only of properties a node states about itself, so a new node fuses
   without anyone writing code for it. Where no rule applies, the boundary stays.
@@ -50,12 +50,12 @@
 **Builds.**
 
 - Every component ships compiled once in a dynamic form, its inputs called indirectly and
-  every output stored. Any valid graph runs from it at once; the optimised build, checked
+  every output stored. Any valid structure runs from it at once; the optimised build, checked
   against it, replaces it when ready.
 - **◇** A function with element code for the scalar API has its dynamic form made by the
   system from that code and its facts, as its built forms are: it writes no loop over its
   domain, no reading of its inputs and no writing of its outputs.
-- **◇** Optimised code is built in the background by default: the graph runs at once in its
+- **◇** Optimised code is built in the background by default: the structure runs at once in its
   dynamic form, and the built form replaces it between two frames when every build is ready; a
   failed build is shown and the dynamic form runs on. Waiting for the builds before the first
   frame is the other choice.

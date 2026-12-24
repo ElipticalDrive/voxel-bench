@@ -84,7 +84,7 @@ A1  o  never  some t: Technique | not in_scope(t) and "it is expected to lose"  
 A2  o  must   decides(User, "what is wired to what")                                     -- creative freedom
 A3  o  must   all x | safeguard(x) => "a powerful tool that states the cost and lets it run is preferred"
 A4  o  must   "the next thousand techniques arrive without special cases"                -- generality; see [P3]
-A4a o:12-04 must "components are generic as graphs are: what several share is written once and drawn on, never copied from one into the next"
+A4a o:12-04 must "components are generic as structures are: what several share is written once and drawn on, never copied from one into the next"
 A5  o  must   goal(Project, "speed") and "speed is pursued by general means"             -- see [S2]
 A6  o  must   decides(User, "the use of system resources")
 A7  o  never  some x | threshold(x) and builtin(x)                                       -- defaults may be chosen [K5]
@@ -100,30 +100,30 @@ A16 o  must   all x, y | same_algorithm(x, y) and ("they differ by device, API o
                 => not redundant(x, y)                                                   -- essential: precision, layout, a trade-off
 
 ## Philosophy
-sort Graph, Node, Edge, Program, Renderer, Pipeline
-rel valid(Graph), generic(Any), special_case(Any), pairing_code(Any)
-rel same_behaviour(Program, Graph)     -- equal outputs for equal inputs of the whole system
+sort Structure, Node, Edge, Program, Renderer, Pipeline
+rel valid(Structure), generic(Any), special_case(Any), pairing_code(Any)
+rel same_behaviour(Program, Structure) -- equal outputs for equal inputs of the whole system
 rel uses(Any, Any)
-fn compiled : Graph -> Program
+fn compiled : Structure -> Program
 fn cost : (Any, Any) -> Any
-fn boundaries : Graph -> {Any}
+fn boundaries : Structure -> {Any}
 
 P1  o:12-21 is all r: Renderer | "r is a structure of parts built by a Rust program, and nothing else"
               -- objects handed references to the objects they read or contain; the system sees the structure
 P1a o  never  knows(System, "a fixed list of stages") or knows(System, "a set of blessed shapes")
 P1d o:12-21 never knows(System, "a required step")           -- some pipelines blur the lines between steps
 P1b o  is     all p: Pipeline | p = "any valid structure from the inputs to the outputs"
-P1c o  must   all r: Renderer | "r fits the structure"      -- every renderer fits the graph
-P2  o  must   all g: Graph | generic(g) unless decides(Owner, "this case is not generic")
+P1c o  must   all r: Renderer | "r fits the structure"
+P2  o  must   all g: Structure | generic(g) unless decides(Owner, "this case is not generic")
 P3  o  never  some x | special_case(x) or pairing_code(x)     -- generic rules always win; fusion included
 P4  o  never  some n: Node | knows(n, "what lies outside it")
-P5  o  may    all g: Graph | boundaries(compiled(g)) != boundaries(g) when same_behaviour(compiled(g), g)
+P5  o  may    all g: Structure | boundaries(compiled(g)) != boundaries(g) when same_behaviour(compiled(g), g)
               -- boundaries are abstract: they exist in the description; fusion is the use of this freedom
 P6  o  must   cost("composition", AtRun) = 0                  -- cost(.., BeforeRun) is fine
 P7  o  must   all f, g | not uses(g, f) => cost(f, g) = 0     -- a feature costs only the pipelines that use it
 P8  o  must   "an algorithm can exploit the data structures it is fast with" and [P4]
               -- no conflict: a node asks of its neighbour only a specific interface, the point of typing
-P9  o:11-29 must all g: Graph | "g keeps its logical purity under these rules until compilation"
+P9  o:11-29 must all g: Structure | "g keeps its logical purity under these rules until compilation"
 P9a o:11-29 may  "compilation bends the rules" only when "correctness is guaranteed"
 
 ## Derived principles
@@ -134,8 +134,8 @@ P9a o:11-29 may  "compilation bends the rules" only when "correctness is guarant
 sort Component, EdgeType, Port, Function, Knob, State, Device, Api, Kernel, Gate, Role, Frame, Batch
 sort Input < Port, Output < Port, InputNode < Node, OutputNode < Node
 fn component : Node -> Component
-fn nodes : Graph -> {Node}
-fn edges : Graph -> {Edge}
+fn nodes : Structure -> {Node}
+fn edges : Structure -> {Edge}
 fn state : Node -> State
 fn functions : Any -> {Function}          -- of a component, a node or an edge type
 fn inputs : Any -> {Input}
@@ -163,7 +163,7 @@ O1x o:12-23 must all k: Knob | "the nature of k is logarithmic" => "k is logarit
 O2  o  is     all n: Node | "n is an instance, like an instance of a struct, of" component(n) and not has_control(n)
 O3  o  is     all e: Edge | e = (src(e), dst(e), timing(e))   -- a binding of an output to an input, with a timing
 O4  o  is     all t: EdgeType | t = "a contract of what an edge carries: an interface, not one piece of data"
-O5  o  is     all g: Graph | g = (nodes(g), edges(g))         -- the whole description of a renderer
+O5  o  is     all g: Structure | g = (nodes(g), edges(g))     -- the whole description of a renderer
 O6  o  is     InputNode = "named nodes marking the boundary" and OutputNode = "named nodes marking the boundary"   -- [G6]
 O7  o  is     all t: Technique | "a way of rendering or of part of it; often several nodes" and not knows(System, t)
 O8  o  is     all d: Device | d = "a slot of the run's device configuration (cpu, gpu, gpu1, ..)"  -- [D1]
@@ -173,7 +173,7 @@ O10 o:11-29 never Rasteriser in Api                           -- a technique: a 
 O10a p never  RayQueries in Api
 O11 o  is     BackEnd = (Device, Api) and not "a structure of execution"
 O12 o  is     all k: Kernel | k = "a region of separate executive control" and count(devices(k)) >= 1
-              -- the word names only this; a node that walks rays through a structure is a walk
+              -- the word names only this; a node that walks rays through a data structure is a walk
 O12a p is     all b: Batch | b = "consecutive calls on one engine holding words, driven from its device; its checks are made once at its end"  -- not a unit of the topology
 O13 o  is     all g: Gate | g = "a simulated gap between domains, placed on an edge"
 O13a o must   "a kernel places control; a gate simulates a gap for data; either exists without the other"
@@ -190,13 +190,13 @@ O22 o:12-21 is "a split: a type's own way of dividing a value into pieces, joini
 O16 o  is     idealness(x, y) = "the degree, as a percentage, to which x matches what a guaranteed-correct reference y gives"
 O17 p  is     System = "everything outside the nodes that drives them: the compiler and what runs its output"
 O23 p  is     "folding, since 2026-12-22: removing what lies outside the features switchable at run time [F4a]"
-O24 o:12-24 is "a section: a piece of a program's graph running at its own pace; 'part' stays for the pieces of a type"
+O24 o:12-24 is "a section: a piece of a program's structure running at its own pace; 'part' stays for the pieces of a type"
 sort BackEnd
 
 ## The program
 R1  o:12-21 must "a renderer is set up by a program: plain Rust calling the library through a formal API; the system sees the structure as the code describes it"
-R2  o:12-21 is "the API is the description, not a graph format; the program is never limited by what a graph can say"
-R2a p  is     "what a program builds is the structure the document calls the graph"
+R2  o:12-21 is "the API is the description, not a graph format; the program is never limited by what a graph can say; graph files and graph text are retired"
+R2a o:12-24 is "the Rust program is the primary way to describe a whole pipeline; a graph is a tool of the editor, a view of a program, no concept of the architecture or of the APIs"
 R3  o:12-21 may "a program is written by hand or generated"
 R4  o:12-21 never "a program needs a shape: a renderer function with fixed steps"
 R4a p  never  "the library names a camera, an image or rays as a step"
@@ -222,13 +222,13 @@ R11b o:12-22 must "of the connections by which inputs and outputs travel (the st
 R12 o:12-22 must "a swap is warm, mostly hot: the new worker renders a few values of its outputs before it is swapped in, so no large hitch shows"
 R12a p is     "the contract between the viewer and a worker is the program's declared boundary (its input and output nodes and their edge types); no second schema of it"
 
-## The graph
+## The structure
 enum Timing = InFrame | Iterated | Late | Async
 rel accepts(Input, EdgeType), bound(Output, Input), wired_by(Edge, Any)
 rel casts_rays(Any), fits(Component, Node), unwieldy(Node)
 rel preset(Any), reaches(Any, Node), via_boundary(Any)
-rel observed(Edge), gated(Edge), exists_in(Edge, Program), output_of(Any, Graph)
-rel takes_async(Input), joined(Node, Node, Graph), waits_for(Any, Any), fails(Any)
+rel observed(Edge), gated(Edge), exists_in(Edge, Program), output_of(Any, Structure)
+rel takes_async(Input), joined(Node, Node, Structure), waits_for(Any, Any), fails(Any)
 rel first(Frame), resized(Edge, Frame)   -- the extent of e's own grid differs from prev(f)'s; never for a value with no grid extent
 fn value : (Any, Frame) -> Value          -- what a port holds in a frame
 fn at_end : (Output, Frame) -> Value
@@ -243,7 +243,7 @@ fn sinks : OutputNode -> {Any}
 # Wiring
 G1  o  may    all o: Output, i: Input | accepts(i, type(o)) => bound(o, i)
 G2  o  must   all e: Edge | wired_by(e, User)                 -- the user adds nodes and wires them freely
-G2a o  never  some g: Graph | alters(System, g)                -- nothing dropped, rewritten or filled in behind their back
+G2a o  never  some g: Structure | alters(System, g)            -- nothing dropped, rewritten or filled in behind their back
 G3  o  must   all x | casts_rays(x) => decides(x, method(x))
               -- primary, discovery, shadow, bounce, mesh shadows, later others: each its own method and
               -- data structure, independently or shared
@@ -254,31 +254,31 @@ G5  o:12-21 must "starting points are Rust programs: the shipped renderers are p
 G5a o  never  some x | preset(x) and knows(Code, x)           -- no presets, bases or kinds of pipeline
 
 # The boundary
-G6  o:11-30 must all g: Graph, x | reaches(x, g) or output_of(x, g) => via_boundary(x)
-              -- the graph meets the rest of the program only at named input and output nodes
+G6  o:11-30 must all g: Structure, x | reaches(x, g) or output_of(x, g) => via_boundary(x)
+              -- the structure meets the rest of the program only at named input and output nodes
 G6a o:11-30 must all n: InputNode | decides(Editor, "what feeds n") and all n: OutputNode | decides(Editor, sinks(n))
               -- by the user's connections; render coordinates come in from the editor
 G6b o:11-30 may  all n: OutputNode | sinks(n) in "one display or several, a file, nothing (headless), something else"
 G6c o:11-30 default all n: OutputNode | sinks(n) = "the first display"
 G6d o:11-30 never some n: Node | knows(n, "where its inputs come from or what its outputs are used for")
-G7  o:11-30 must "analysis happens inside the graph, ahead of the output node"
+G7  o:11-30 must "analysis happens inside the structure, ahead of the output node"
 G7f o:12-09 must "the renderer only renders: the program using it talks to it through the input nodes and receives its results through the output nodes; the renderer does no post-processing, generates nothing and requests no loading"
 G8  o:11-30 must   all x | x in "camera, time, the world with its changes" => via_boundary(x)
 G8a o:11-30 never  some x, n: Node | reaches(x, n) and not via_boundary(x)
-G8b o:11-30 never some g: Graph | "g generates its own world"   -- the world and the camera data are inputs to the renderer
-G8f o:12-07 never some g: Graph | alters(g, "the world") or alters(g, "the view")   -- it converts them into another form
+G8b o:11-30 never some g: Structure | "g generates its own world" -- the world and the camera data are inputs to the renderer
+G8f o:12-07 never some g: Structure | alters(g, "the world") or alters(g, "the view") -- it converts them into another form
 G9  o:11-30 must all n: InputNode | "n is typed, and its value is set by the caller of the renderer"
-G9v o:12-07 is  all n: InputNode | "n is code outside the graph handing data in"
-              -- the program's way of talking to the renderer, in the graph's own representation
+G9v o:12-07 is  all n: InputNode | "n is code outside the structure handing data in"
+              -- the program's way of talking to the renderer, in the structure's own representation
 G9i o:12-02 must all n: InputNode | "n tells what it holds (its type and the parts of it its readers read); a value is set with what it is made of, and one of another type or other parts is refused, naming n, what it holds and what was given"
 G9a o:11-30 may  "compilation reduces the distinction of input nodes to a much lower-level interface"
-G9x o:12-08 never some n: InputNode + OutputNode | "n is a part of the graph"   -- its look of a node keeps the graph's nodes knowing nothing of the outside; it is the interface between outside and inside
-G9y p  may   all n: InputNode | "n holds knobs that are no part of the value it hands in, read only by the code outside the graph"
+G9x o:12-08 never some n: InputNode + OutputNode | "n is a part of the structure" -- its look of a node keeps the structure's nodes knowing nothing of the outside; it is the interface between outside and inside
+G9y p  may   all n: InputNode | "n holds knobs that are no part of the value it hands in, read only by the code outside the structure"
 G9b p  must   all n: InputNode | "n carries a plain value (a pose, a size, a time, a set of world changes); the nodes behind it make of it what they like"
-G9h o:12-01 must "the camera data describes everything the renderer needs to know about what it is to render, given the world; the lens shift and every other property of the camera itself are part of it and arrive at its input node, never as a knob of a node inside the graph"
+G9h o:12-01 must "the camera data describes everything the renderer needs to know about what it is to render, given the world; the lens shift and every other property of the camera itself are part of it and arrive at its input node, never as a knob of a node inside the structure"
 G9u o:12-07 never "a world contains or offers views"
 G9w o:12-07 must "what restricts or prepares a view (only level or only orthographic views for a component accepting no other; lights placed for the viewer's convenience from what is in view) is a knob of the view input, work of the editor's side, never a node of the renderer"
-G9z o:12-08 must "the view input describes which view inside the world is rendered; the day (hour, latitude, day of the year) describes the world to be rendered and is a knob of the world input; a world's sky and lights following it are the editor setting the graph's inputs by itself, no part of the graph"
+G9z o:12-08 must "the view input describes which view inside the world is rendered; the day (hour, latitude, day of the year) describes the world to be rendered and is a knob of the world input; a world's sky and lights following it are the editor setting the structure's inputs by itself, no part of the structure"
 G9c o:11-30 must "the size of a render is a knob of the view, arriving with the view's data at its input node, agnostic to where the picture is used; nothing states a display's size, and fitting the picture to a window or screen is done by whoever shows it"
 G9g o:11-30 may  "changing the size requires a rebuild"
 G9d o:11-30 never knows(Core, "a screen as a domain")          -- only a grid sized by that input
@@ -294,41 +294,41 @@ G10b p may    all e: Edge | not (observed(e) or gated(e)) => not exists_in(e, co
 G10c p never  output_of("a timing", g)                        -- timings are measurements
 
 # Post-processing
-G7a o:12-09 never "post-processing is part of the renderer's graph"
+G7a o:12-09 never "post-processing is part of the renderer's structure"
 G7b o:12-09 is  "every post effect (tone curves, depth of field, anti-aliasing, history clamps, sharpening and the like) is a library component, checked against its reference as every component is"
-G7c o:12-09 must "the program runs the post effects after the graph, in the order the user chose, on what the graph gives out at its output nodes (colour, hits, distances)"
+G7c o:12-09 must "the program runs the post effects after the structure, in the order the user chose, on what the structure gives out at its output nodes (colour, hits, distances)"
 G7q o:12-09 is "post-processing refines the constructed image and is no part of generating it (anti-aliasing, tone mapping, motion blur and the like)"
-G7r o:12-09 must "compositing constructs the frame, so it is rendering, inside the graph"
+G7r o:12-09 must "compositing constructs the frame, so it is rendering, inside the structure"
 G7s o:12-09 is "a post effect needs either the present frame's outputs alone or also information over time; temporal refinement is post-processing, its history held as [G7l] states"
-G7t o:12-09 must "the same aim reached by taking more samples while the image is made (multisampling: several rays per pixel, rays through a lens, rays spread over the frame's time) is generating, so a component of the graph; reached by working on the finished image, it is a post effect"
-G7u o:12-09 must "one post-processing step is always there: bringing the renderer's output to the view's size by resampling; a graph may give an image of another resolution or sample count, and that step brings it to the view's; the resolve of a multisampled image is this step; fitting the result to a display is not part of it"
+G7t o:12-09 must "the same aim reached by taking more samples while the image is made (multisampling: several rays per pixel, rays through a lens, rays spread over the frame's time) is generating, so a component of the structure; reached by working on the finished image, it is a post effect"
+G7u o:12-09 must "one post-processing step is always there: bringing the renderer's output to the view's size by resampling; a structure may give an image of another resolution or sample count, and that step brings it to the view's; the resolve of a multisampled image is this step; fitting the result to a display is not part of it"
 G7v p is "the resampling step is a post effect like any (a checked library component, exchangeable), the one that cannot be absent"
-G7w o:12-09 may "what is compiled merges across the divisions the description states (graph, post effect, mapping to a display), whichever is faster, as long as it is functionally identical"   -- they are of the description, as the lines between nodes are [P5]
-G7x p must "that the merged form is functionally identical is shown as fusing is: the merged form against the divided one; the checking of a graph stays at its outputs in the divided form"
-G7i o:12-09 must "a post effect is a component under the same rules as any other (typed inputs, devices, knobs, a reference), only run by the program instead of the graph"
+G7w o:12-09 may "what is compiled merges across the divisions the description states (structure, post effect, mapping to a display), whichever is faster, as long as it is functionally identical" -- they are of the description, as the lines between nodes are [P5]
+G7x p must "that the merged form is functionally identical is shown as fusing is: the merged form against the divided one; the checking of a structure stays at its outputs in the divided form"
+G7i o:12-09 must "a post effect is a component under the same rules as any other (typed inputs, devices, knobs, a reference), only run by the program instead of the structure"
 G7j o:12-09 must "the chain of post effects (which ones, in what order, their knobs) is a setting of the program (the editor), outside the renderer"
 G7k o:12-09 never "a part of the renderer holds the chain of post effects"   -- the program may keep it with its own local state
 G7l o:12-09 must "a temporal post effect's history is held by the program, one per post effect, and restarted when the view or the world jumps"
-G7d o:12-09 must "an output node is named for what it gives (colour, distance, the hit), never for a post effect that reads it; no graph is made for a post-processing technique, one graph serves every chain of post effects"
-G7e o:12-09 may "a graph holds output nodes nobody reads; such an output, and whatever only it needs, is inactive: not compiled in, costing nothing; turning a post effect on or off changes nothing the renderer holds, it is settled at compile as a requested feature is"   -- replaces the proposal refusing every post effect whose input no output node gives
-G7p o:12-09 must "the check of a graph's validity made before compilation covers the whole graph, the outputs nobody reads and what only they need included; an inactive output that passes it is taken as valid, and nothing is compiled for it"
-G7m o:12-09 must "where a post effect needs an output the graph lacks, the editor finds the edge by its type, as inputs are matched to worlds [G8e]: one candidate, it offers to add the output (a general output named for what it gives, kept from then on); several, it names them and the user picks; none, the post effect is refused, naming what is missing"
-G7n o:12-09 never "a graph is edited silently"
+G7d o:12-09 must "an output node is named for what it gives (colour, distance, the hit), never for a post effect that reads it; no structure is made for a post-processing technique, one structure serves every chain of post effects"
+G7e o:12-09 may "a structure holds output nodes nobody reads; such an output, and whatever only it needs, is inactive: not compiled in, costing nothing; turning a post effect on or off changes nothing the renderer holds, it is settled at compile as a requested feature is" -- replaces the proposal refusing every post effect whose input no output node gives
+G7p o:12-09 must "the check of a structure's validity made before compilation covers the whole structure, the outputs nobody reads and what only they need included; an inactive output that passes it is taken as valid, and nothing is compiled for it"
+G7m o:12-09 must "where a post effect needs an output the structure lacks, the editor finds the edge by its type, as inputs are matched to worlds [G8e]: one candidate, it offers to add the output (a general output named for what it gives, kept from then on); several, it names them and the user picks; none, the post effect is refused, naming what is missing"
+G7n o:12-09 never "a structure is edited silently"
 
 # The world's input
-G7g o:12-09 must "the world's input only provides information: it states what exists and selects nothing for a view; choosing what matters for a view (which lights reach a pixel, how much detail) is rendering, done by components in the graph"
-G7h o:12-09 never "the graph chooses when a part of a world is loaded"   -- at most it gives out, at an output node, information the decision uses
+G7g o:12-09 must "the world's input only provides information: it states what exists and selects nothing for a view; choosing what matters for a view (which lights reach a pixel, how much detail) is rendering, done by components in the structure"
+G7h o:12-09 never "the structure chooses when a part of a world is loaded" -- at most it gives out, at an output node, information the decision uses
 G8w o:12-24 must   "every technique is agnostic to whether it reads part of a world or all of it, and is never told that something is missing"
 G8x o:12-24 must   "what stands in the place of an absent part of a world is decided by what supplies the world, written in the program's Rust"
 G8y o:12-23 may    "worlds larger than memory are queried and serialised by nodes and by the program's code"
 G8z o:12-24 may    "only what supplies an authoritative world gives a measure of completeness, and only where that world may be compared with another"
-G8e p  must   "which world feeds an input is chosen by the program around the graph (the editor, a command, a test), never by the graph; there is no default world: where several worlds could feed an input and none is chosen, the input is refused, naming it and those worlds; where one could, it does"
+G8e p  must   "which world feeds an input is chosen by the program around the structure (the editor, a command, a test), never by the structure; there is no default world: where several worlds could feed an input and none is chosen, the input is refused, naming it and those worlds; where one could, it does"
 G8c o:11-30 must "the world keeps the data of what it ideally looks like (material colours, sky, lights), itself or in an entity it owns; a shading node's contract is to render that accurately"
 G8d o:11-30 accept "a world lacking some kind of data cannot support the nodes that need it: nothing provides their inputs"
-G8g o:12-07 must "the world is one edge, its value in three parts: geometry, materials, lighting; a graph has one world input, the world's changes arriving with it"
+G8g o:12-07 must "the world is one edge, its value in three parts: geometry, materials, lighting; a structure has one world input, the world's changes arriving with it"
 G8h o:12-07 must "a node states which parts of the world it reads [T14d]; a part no node reads costs nothing; the world states what it uses of each part [F6l]"
 G8i o:12-08 is  "lighting is one thing: the world's lighting part is what it stores and gives of its light, and the feature lighting requested with the view is what makes a node read it"
-G8j o:12-08 never some g: Graph | "g is lit" and "the world fed to g states no lighting part"
+G8j o:12-08 never some g: Structure | "g is lit" and "the world fed to g states no lighting part"
 G8k o:12-08 never "an edge type for lights"   -- lights (what shines) reach a node only as the world edge's lighting part
 G8u o:12-24 may "what arrives at a point of a surface is a result a node computes, as hits and colours are, and travels on an edge; lights do not [G8q]"
 G8v o:12-24 must "a shading takes from other nodes the share of a light seen from a point (from 0 to 1) and the light arriving from other surfaces, so any shadow technique goes with any bounce technique: N + M, not N x M"
@@ -336,8 +336,8 @@ G20 o:12-24 must "coloured shadows are a feature: a light's share is one number,
 G20a p must   "a share technique not supporting coloured shadows is refused where they are requested, as with any feature; the feature concerns the share, not the shading's colour"
 G20b o:12-24 must "ambient occlusion is a share of its own, how open the sky is at a point, from 0 to 1, with its own node type and reference; it is no part of the light arriving from other surfaces"
 G8q o:12-23 must "the world is the only distributor of lights; a node may stand as a filter taking the lights and giving a new, pruned version of them, or the list of the ids of the lights taken into account"
-G8l o:12-08 is  "the lighting part holds a list of lights; a sun is a direction light with an angular size in it; sunlight is no concept within the graph"
-G8m o:12-13 is  "a light's size is one feature (extent), stated by the view beside lighting, read only by the lights input of a shading casting rays across a light; without it every light is seen at its centre by one reduction; a view asking it is refused for a graph holding a reader that sees lights only at their centre, a medium included"   -- [G8l]
+G8l o:12-08 is  "the lighting part holds a list of lights; a sun is a direction light with an angular size in it; sunlight is no concept within the structure"
+G8m o:12-13 is  "a light's size is one feature (extent), stated by the view beside lighting, read only by the lights input of a shading casting rays across a light; without it every light is seen at its centre by one reduction; a view asking it is refused for a structure holding a reader that sees lights only at their centre, a medium included" -- [G8l]
 G8n o:12-23 is  "bounced light and ambient occlusion are features of the one shading by the world's lights, as a light's size is, with no shading type of their own; where both are asked only the bounces are rendered"
 G8r o:12-23 must "the picture, the reference too, always follows the threshold of faint lights, with no toggle for it; the view requests the threshold, a tunable number on a logarithmic knob"
 G8s p is  "the threshold's unit is stops below the view's white"
@@ -354,8 +354,8 @@ G9t o:12-08 default "the white point is 203 cd/m2, BT.2408's reference white"
 G9o o:12-07 must "the precision requested is met or exceeded, never missed"
 G9p o:12-07 may  "a component uses smaller numbers wherever they still meet the precision, chosen at compile time"   -- no cost while running
 G7y o:12-10 default "the precision is 8 bits after the point, a floor a carrier may exceed; the final rounding to a display's codes is the mapping to the display's, not the form's"   -- working data holds more [G9o]
-G9q o:12-08 must "light becomes the form inside the graph, as part of the shading and lighting; the form is the working data wherever it is pertinent, and the common form of the colour the graph gives out"
-G9r o:12-08 must "there is one graph in a renderer, agnostic to what its outputs go to; the mapping to a display is done by the program (the editor) after the graph: it applies the display's curve, clips to the headroom the display states and rounds to its codes, SDR or HDR"
+G9q o:12-08 must "light becomes the form inside the structure, as part of the shading and lighting; the form is the working data wherever it is pertinent, and the common form of the colour the structure gives out"
+G9r o:12-08 must "there is one structure in a renderer, agnostic to what its outputs go to; the mapping to a display is done by the program (the editor) after the structure: it applies the display's curve, clips to the headroom the display states and rounds to its codes, SDR or HDR"
 G7o o:12-09 must "the mapping to a display only converts to the display's codes (its curve, the clip to its headroom, the rounding) and does no tone mapping; a tone curve is a post effect [G7b], working in the common form of the colour [G9q]; the resampling to the display's resolution [G7u] stands before it"
 G9s o:12-08 must "a component's declared rounding loss (the largest difference it was seen at, in steps of floating point, per device) is held against the precision requested by measuring the scored output's difference in the form's own steps (2^-precision) at the top of the headroom range: at most half a step"   -- G9o is a check
 
@@ -405,7 +405,7 @@ G17e o:12-24 must "a feature switch changing which nodes a section other than th
 G17f o:12-24 must "the main section, the one the program itself runs, keeps its state when a switch changes its nodes, except state that must be reset as related to what the switch changed"
 G17g p  must   "state is reset where the node holding it now takes a value from other nodes than before (a history of a colour now made otherwise); a loaded world stays"
 
-G18c o:11-30 is "where the source of an asynchronous edge is joined to the graph's outputs the frame is the producer: each value reaches the input in the next frame, without the reset on a change of size"
+G18c o:11-30 is "where the source of an asynchronous edge is joined to the structure's outputs the frame is the producer: each value reaches the input in the next frame, without the reset on a change of size"
 G18d o:11-30 is "on a cycle of asynchronous edges only, a reading producer has taken a value when it starts its next run; its first run reads the empty value"
 G18e o:11-30 is "where the frame is the source and a producer the reader, when queue(e) values wait untaken the frame's newest value replaces the oldest of them; the number replaced is shown"   -- [G17b] and [G18b] both stand
 
@@ -417,7 +417,7 @@ rel required_class(Any), breaks_generic_rules(Any), complete(Any)
 rel stored(Any), run_in_reader(Any), compiled_into_caller(Any)
 rel optional_fn(TypeFunction), present(TypeFunction, Any), has_default(TypeFunction)
 rel crosses(Any, Edge), adapter(Any), chosen_at_run(Any), chosen_at_compile(Any)
-rel one_meaning(EdgeType), used(Any, Graph), optimised_out(Any, Program)
+rel one_meaning(EdgeType), used(Any, Structure), optimised_out(Any, Program)
 rel written_once_per_type(Any), private(Any), cursor(Value), looks_inside(Any, Any)
 fn domain : Any -> Domain                  -- of a type's function, of a node's function
 fn layout : State -> Layout
@@ -430,7 +430,7 @@ fn function_of : (Api, Output) -> Function
 
 T1  o  is     "a new edge type is defined" <=> some x | required_class(x) and breaks_generic_rules("x kept as the algorithm's own state")
               -- required_class: a class of data structures an algorithm requires to work at all
-T1a o  must   "otherwise the structure stays the node's state"
+T1a o  must   "otherwise the data structure stays the node's state"
 T2  o  never  complete(EdgeType) or complete("the types of nodes")          -- scaling adds them
 T3  p  must   all t | "t is a new type of node or edge" => all x | touches(t, x) => x = t or uses(x, t)
 T3a p  never  some t | "t is a new type of node or edge" and (touches(t, Core) or "an unrelated component touched")
@@ -469,10 +469,10 @@ T12z o:11-30 must "adapters [T13], optional functions chosen at compile time [T1
 T13 o  may    all n: Node, x | lacks(n, x) => some a | adapter(a) and "a gives n the feature x, even if slower"
               -- good pairings are fast, poor ones still work
 T13a o must   all a | adapter(a) => chosen_at_compile(a) and not chosen_at_run(a)        -- never a fallback while running
-T14 p  must   all f: TypeFunction | "f only makes a structure faster" => optional_fn(f) and has_default(f)
+T14 p  must   all f: TypeFunction | "f only makes a data structure faster" => optional_fn(f) and has_default(f)
               -- is this whole cube empty?; not a type of its own
 T14a p must   all i: Input | chosen_at_compile("the consumer's code, from what i offers")
-T14b o:12-01 may "an edge type states a capability function that not every provider gives; a consumer states that it requires it; a graph binding it to a provider without it, and without an adapter giving it, is refused with the reason"
+T14b o:12-01 may "an edge type states a capability function that not every provider gives; a consumer states that it requires it; a structure binding it to a provider without it, and without an adapter giving it, is refused with the reason"
 T14c o:12-01 must "what a type tells that some providers must do extra work to give (a hit's real surface orientation) is paid for only where a consumer uses it: the work and what carries it are removed at compilation from every pipeline that does not [P7]"
 T14d o:12-01 may "a type states parts that providers give on demand; an edge's value holds the parts its readers state they read, traced back through the nodes that carry them; nothing else holds or computes them"
 T14e o:12-01 must "a port read with a part by one reader and without it by another gives one value, with the part; the reader that does not read it ignores it; nothing is computed twice and no node is made twice for it"
@@ -642,7 +642,7 @@ D6  o  may    all a, b | shares_resources(a, b) and "nodes n, m of a, b in one k
 D7  o  must   all k: Kernel, n: Node | kernel(n) = k => devices(n) in devices(k)
 D7a o  never  some n: Node | "n carries a device outside kernel(n)"
 D7b o  must   all n: Node | decides(n, api(n)) and (count(devices(kernel(n))) > 1 => decides(n, devices(n)))
-D8  p  must   all g: Graph, k: Kernel, n: Node | drives(k, n) => declares(g, drives(k, n)) and "the compiler places control accordingly"
+D8  p  must   all g: Structure, k: Kernel, n: Node | drives(k, n) => declares(g, drives(k, n)) and "the compiler places control accordingly"
 D8a p  never  some n: Node, k: Kernel | drives(k, n) and knows(n, k)
 D9  o  may    all k: Kernel, x | not offers(k, x) => refuses(k, x)          -- "you can't do that here"
 D9a p  must   all k: Kernel, x | offers(k, x) <=> "x follows from the APIs devices(k) support"   -- never from a kind of device
@@ -707,13 +707,13 @@ C1a p  must   decides(System, "what is called, when, in what order, and where re
 
 # Compile-time options
 C3  o:11-29 must all x | not affects_result(x) => x in Option and setting(x)
-              -- anything not significantly affecting the deterministic functions of a graph's execution: fusion,
+              -- anything not significantly affecting the deterministic functions of a structure's execution: fusion,
               -- when and how code is built, caching, the order and placement of work the system chooses
 C3a p  must   all o: Option | has_setting_default(o)
-C3b p  must   all o: Option, g: Graph | valid(g) => runs(System, g) when "o is off"
+C3b p  must   all o: Option, g: Structure | valid(g) => runs(System, g) when "o is off"
 
 # Fusion
-C4  o:11-29 is "fusion" = "an input to the compiler, given on the graph and shown there" and not "fusion" in Api
+C4  o:11-29 is "fusion" = "an input to the compiler, given on the structure and shown there" and not "fusion" in Api
 C4a o  may  all e: Edge | mark(e) in Mark                 -- asked to be fused, kept apart, or unmarked
 C4b o  must all e: Edge | mark(e) = Unmarked => "the general rules decide outcome(e)"
 C4c o  must all e: Edge, r: Rule | mark(e) != Unmarked and not meets(r, mark(e)) => refuses(Compiler, e)   -- with the rules' reason
@@ -733,7 +733,7 @@ C6a p  must   all w: Function | "the value is still stored for any other reader"
 C7  o  must   all o: Output | "read by a fused part and by an unfused one" => "fused where fused, and also written to a buffer for the other reader"
 C8  o  accept "fusing two parts makes no difference to speed"  -- existing compilers optimise across the boundary either way
 C8a o:11-29 may "the program later states overrides of those compilers' own choices"   -- not designed yet
-C9  o  accept all g: Graph | not bitwise_equal("fused outputs", "unfused outputs")       -- a driver merges a multiply and an add
+C9  o  accept all g: Structure | not bitwise_equal("fused outputs", "unfused outputs")   -- a driver merges a multiply and an add
 C9a o  never  some x | threshold(x) and builtin(x) and "x is a tolerance between fused and unfused"
 C9b o  must   decides(User, "the degree of fusion")           -- and so exactly how things look and work
 C10 o  may    some x | hand_written_fusion(x)
@@ -748,7 +748,7 @@ C12a p never  looks_inside(System, "functions") unless "a measured gap demands i
 
 # Builds
 C13 o  must   all c: Component | "c ships compiled once as dynamic_form(c)"
-C13a o must   all g: Graph | valid(g) => runs(dynamic_form(g), g)          -- at once
+C13a o must   all g: Structure | valid(g) => runs(dynamic_form(g), g)      -- at once
 C13b o must   all b: Build | "b is the optimised build, checked against the dynamic form" and ready(b) => replaces(b, dynamic_form(g))
 C13d p must   all f: Function | has_code(f, "the scalar API") => dynamic_form(f) = made(System, element(f), facts(f))
                 and no x | "x is f's own loop, read or write"   -- [A4a] [C13]
@@ -794,8 +794,8 @@ sort Score, Region, Policy, NodeType, Reference < Component
 rel pass_fail(Any), fixed_tolerance(Any), fixed_floor(Any), trade(Any)
 rel hand_checked(Reference), scored_against(Any, Reference), lossy_by_design(Component)
 rel freedom(Any, Any), alias(Component, Component), same_result(Component, Component)
-rel source(Component), probes_contract(Reference), reaches_into(Any, Graph)
-rel checked_against_known_form(Graph), sampled(Any)
+rel source(Component), probes_contract(Reference), reaches_into(Any, Structure)
+rel checked_against_known_form(Structure), sampled(Any)
 rel judged_per_circumstance(Any)
 fn score : Any -> Score
 fn equal_fraction : Score -> Percent
@@ -831,8 +831,8 @@ Q5  o  must   "testing measures exist to catch compiler bugs that a continuous s
 Q6  o:11-30 must "nodes are checked during development" and "a compiled pipeline is checked at compile time, for following the rules"   -- its results are scored against nothing [Q18]
 
 # Node types and references
-Q7  o:11-29 must all c: Component | scored_against(c, reference(node_type(c)))   -- by a fuzzer or generator; per node, not per graph
-Q7a o:11-30 never some n: Node, g: Graph | "n is tested against the whole graph g"
+Q7  o:11-29 must all c: Component | scored_against(c, reference(node_type(c)))   -- by a fuzzer or generator; per node, not per structure
+Q7a o:11-30 never some n: Node, g: Structure | "n is tested against the whole structure g"
 Q8  o:12-24 is all n: Node | node_type(n) = ("inputs(n), each named and of an edge type", "outputs(n), each named and of an edge type")
               -- as a function's signature; never its functions' facts, which say how and not what
 Q8b p  must   all c: Component | "c uses the port names of node_type(c)"          -- so a component stands in another's place with nothing rewired
@@ -857,9 +857,9 @@ Q14a o:12-02 must "the node type of a source declares what checks its contract"
 Q14b o:12-02 must   "a source's node type declares its checks as node types, by the edge types they take (the source's outputs) and give, never by a component's name [N5b]; the references of those types check it; a declared type that takes something else, or of which the library has no reference, is refused with a plain message naming the source's type and the edge types; one declaring none has no reference, as any other node type without one"
 
 # Checking a component
-Q11 p  must   "generators make values of the type's edge types for the input nodes of a graph holding both nodes, which runs and compares their outputs: stored values element by element, open functions by calling both with generated arguments"
+Q11 p  must   "generators make values of the type's edge types for the input nodes of a structure holding both nodes, which runs and compares their outputs: stored values element by element, open functions by calling both with generated arguments"
               -- worlds and their changes, cameras, rays, frame sizes
-Q11g o:12-09 must all n: Node | "component(n) is no generator" and "a generator feeds an input node from outside, reading only other generators' values"   -- it may be compiled and run together with the graph it feeds, on any device
+Q11g o:12-09 must all n: Node | "component(n) is no generator" and "a generator feeds an input node from outside, reading only other generators' values"   -- it may be compiled and run together with the structure it feeds, on any device
 Q11a p must   all c: Component | lossy_by_design(c) => "c scores lower against its type's reference" and not fails(c)
               -- a top surface filling overhangs, a coarser level of detail
 Q11c o:12-07 must "a component whose loss is rounding states per device the largest difference it was seen at, in rounding steps; a score beyond it, or on a device with no bound stated, is said beside the score and fails nothing (o:12-23)"
@@ -899,46 +899,46 @@ Q18 o:12-23 never "a pipeline is judged by another pipeline, one written by hand
 Q18a o:12-23 accept "losses, each within its own part's bound, add up to a poor picture; correct parts validly wired are something their author did not mean"
 Q18b o:12-23 never "a check, score, warning or workaround is made for an outcome of [Q18a]"
 Q18c p  must   "a pipeline is held by its parts: each component against its node type's reference on the same inputs"   -- [Q7]
-Q18d p  must   "a pipeline is held by its joints: each edge type once for each way it can travel (into a device and out of one, between two engines each way, late, asynchronous), held to the same graph with that edge travelling plainly"
-Q18e p  must   "a pipeline is held by the compiler's checks: each transformation (fusion, splitting, placement, rounds) on and off for one and the same graph, on a fixed number of graphs drawn by seed; equal wherever equality is guaranteed, else measured"
+Q18d p  must   "a pipeline is held by its joints: each edge type once for each way it can travel (into a device and out of one, between two engines each way, late, asynchronous), held to the same structure with that edge travelling plainly"
+Q18e p  must   "a pipeline is held by the compiler's checks: each transformation (fusion, splitting, placement, rounds) on and off for one and the same structure, on a fixed number of structures drawn by seed; equal wherever equality is guaranteed, else measured"
 Q18f p  must   "a shipped pipeline compiles, runs and breaks no rule; its picture is given no score"
-Q16a o:11-30 never some x, g: Graph | "x is a check" and reaches_into(x, g)
-Q17 o:11-30 never some g: Graph | checked_against_known_form(g)
+Q16a o:11-30 never some x, g: Structure | "x is a check" and reaches_into(x, g)
+Q17 o:11-30 never some g: Structure | checked_against_known_form(g)
 Q17a o:11-30 is  valid(g) <=> "g follows the rules enough to compile"   -- what it does after that is anyone's bet; [L1]
-Q17b o:12-09 must "the post effects a program runs after its graph's output nodes [G7c] are no part of holding the graph, each being checked against its own reference"
-Q17e o:12-09 never "checking a graph includes post effects or states a bound for a chain of them"
-Q17f o:12-09 accept "a post effect may enlarge what the graph's stated loss allows; it is left to be judged"
-Q17g o:12-09 may "the user describes a test of a whole system, a graph with post effects run on its outputs, as a kind of its own that is not the checking of a graph"
+Q17b o:12-09 must "the post effects a program runs after its structure's output nodes [G7c] are no part of holding the structure, each being checked against its own reference"
+Q17e o:12-09 never "checking a structure includes post effects or states a bound for a chain of them"
+Q17f o:12-09 accept "a post effect may enlarge what the structure's stated loss allows; it is left to be judged"
+Q17g o:12-09 may "the user describes a test of a whole system, a structure with post effects run on its outputs, as a kind of its own that is not the checking of a structure"
 Q17k o:12-22 never "correctness is tested where the work would grow beyond linear in the techniques"
 Q17l o:12-23 never "a test enumerates placements"   -- the pieces are tested, not the structures: each component on each device by its own checks, each edge type crossing once each way, of the rest a fixed seeded number per run
 Q18g o  must   "a pipeline's speed, timing and consistency are judged against" wanted(User)
 Q19 o  must   decides(User, wanted(User))                  -- at run time: "60 fps" = one frame exactly every 16.666.. ms
 Q20 o  must   judged_per_circumstance(Renderer)              -- judging one once is not a fair test
-Q21 o  must   sampled(Graph)                                  -- not every graph can be verified by enumeration
+Q21 o  must   sampled(Structure)                              -- not every structure can be verified by enumeration
 
 ## Validity and failure
 enum Invalid = TypeMismatch | MissingInput | NoImplementation | FeatureNotOffered | UntimedCycle | SelfReference | GeneratorNode
-rel compiles(Graph), executes(Graph), intended_image(Graph), not_yet(Any), gap_in_system(Any)
+rel compiles(Structure), executes(Structure), intended_image(Structure), not_yet(Any), gap_in_system(Any)
 rel lives_on(Any), compiled_anew(Program), restart_offered(Program)
 fn reason : Any -> Any
-fn invalid : Graph -> {Invalid}
+fn invalid : Structure -> {Invalid}
 
-L1  o  is     all g: Graph | valid(g) <=> compiles(g) and "g runs without errors"
-L1b o  may    all g: Graph | valid(g) and not intended_image(g)
-L1a o  must   all g: Graph | valid(g) => executes(g)
-L2  o:11-30 is all g: Graph | compiles(g) <=> all i: Input | need(i) = Always => some o: Output | bound(o, i) and accepts(i, type(o))
-L2a p  is     all x | not_yet(x) => gap_in_system(x) and "listed and lifted"        -- never a property of the graph
-L3  o  must   all g: Graph | valid(g) => all i: Input | (need(i) = Always => connected(i)) and [N4a]
+L1  o  is     all g: Structure | valid(g) <=> compiles(g) and "g runs without errors"
+L1b o  may    all g: Structure | valid(g) and not intended_image(g)
+L1a o  must   all g: Structure | valid(g) => executes(g)
+L2  o:11-30 is all g: Structure | compiles(g) <=> all i: Input | need(i) = Always => some o: Output | bound(o, i) and accepts(i, type(o))
+L2a p  is     all x | not_yet(x) => gap_in_system(x) and "listed and lifted"        -- never a property of the structure
+L3  o  must   all g: Structure | valid(g) => all i: Input | (need(i) = Always => connected(i)) and [N4a]
               -- some inputs are optional, some alternative interfaces
 L3a o  must   all n: Node, e: Edge | "n cannot support e" => not valid(g) and shows(System, reason(e))
 L3b o  must   all n: Node, x | uses(n, x) and not offers(kernel(n), x) => not valid(g)
 L3c o:12-01 must "a connection may be invalid for a technical reason; the refusal says plainly that the action is invalid and states the technical reason; no message misleads about why"
-L4  p  must   all g: Graph | not valid(g) <=> count(invalid(g)) > 0
+L4  p  must   all g: Structure | not valid(g) <=> count(invalid(g)) > 0
               -- by what nodes, edges and units declare and nothing else: mismatched types, a needed input missing, no
               -- implementation for a node's devices and API, a cycle with no timing to break it, a statement of a function that its
               -- place cannot keep [N6h]; each refusal names the place and the reason
-L4c o:12-08 must all g: Graph, n: Node | "component(n) is a generator" => GeneratorNode in invalid(g) and shows(System, reason(n))
-              -- by its meaning alone; the reason names the node and says it belongs outside the graph, feeding an input node
+L4c o:12-08 must all g: Structure, n: Node | "component(n) is a generator" => GeneratorNode in invalid(g) and shows(System, reason(n))
+              -- by its meaning alone; the reason names the node and says it belongs outside the structure, feeding an input node
 L4b o:12-01 must "late edges whose open functions call each other in a cycle are a self-reference error, of its own kind, not a type mismatch: each call around the cycle asks for a frame further back, without end"
 L4a p  never  some c: Component, x | refuses(c, x) and x in "a named partner, a pairing, a position, a count"
 L5  o  must   all x | fails(x) => shows(System, x) and lives_on("the program")
@@ -984,15 +984,15 @@ I6a o:11-30 may  setting("a limit for a hanging worker") and not builtin("a limi
 ## Features
 sort Feature
 enum FeatureSet = Lighting | Textures | MeshesFeature | LevelsOfDetail | Transparency | Animation | WorldEdits | DebugViews | Hdr
-rel universal(Feature), keeps_supported(Feature), asked_for(Graph, Feature)
-rel built(Feature, Graph), bound_in(Feature, Graph), branched_on(Feature, Graph)
+rel universal(Feature), keeps_supported(Feature), asked_for(Structure, Feature)
+rel built(Feature, Structure), bound_in(Feature, Structure), branched_on(Feature, Structure)
 rel stated_by_user(Any), exists_only_with(Any, Feature)
-fn supported_set : Graph -> {Feature}
+fn supported_set : Structure -> {Feature}
 fn left_out : Any -> {Feature}
 
 F1  o  may    all f: Feature | not universal(f)
               -- Hdr: a headroom above none, requested like any feature [G9n]
-F1a o:12-09 is "post effects are no feature of a renderer: library components the program runs after its graph [G7c], kept supported as such"
+F1a o:12-09 is "post effects are no feature of a renderer: library components the program runs after its structure [G7c], kept supported as such"
 F2  o  must   all f: FeatureSet | keeps_supported(f)
               -- with animated non-voxel instances integrated with the world, lighting integrated with meshes,
               -- transparent meshes and voxels among them
@@ -1013,11 +1013,11 @@ F2q o:12-23 must "the share of light a material lets through is a plain number o
 F2s p  must "what passes a surface is its material's number [F2q] times its texture's share, per colour, the number alone where no texture is mapped; a ray towards a light is reduced by it at each surface met, as the eye's ray is"   -- per colour in a share: [G20]
 F2j o:12-07 is  "textures on meshes are a feature of their own: the corners' coordinates into the texture map [F2m] are a part of the triangles type held only with that feature; meshes made from blocks take them from the block type's face mapping"
 F2m o:12-08 must "every mesh states coordinates into the texture map for each corner of its triangles, never optional; so a hit, on a block or a mesh, always has a place in the texture map"
-F2n o:12-08 must "textures requested are met wherever the graph can do them: a world stating no textures counts as one whose every texture is its material's plain colour and is rendered with plain colours; only a graph that cannot do textures makes the request invalid"
-F3  o  must   all g: Graph | declares(g, supported_set(g))    -- including its devices and node configuration
-F3a o  never  some g: Graph, f: Feature | asked_for(g, f) and not f in supported_set(g)
+F2n o:12-08 must "textures requested are met wherever the structure can do them: a world stating no textures counts as one whose every texture is its material's plain colour and is rendered with plain colours; only a structure that cannot do textures makes the request invalid"
+F3  o  must   all g: Structure | declares(g, supported_set(g)) -- including its devices and node configuration
+F3a o  never  some g: Structure, f: Feature | asked_for(g, f) and not f in supported_set(g)
 F3b o  must   all x | "x is a report" => names(x, left_out(x))
-F4  o  never  some g: Graph, f: Feature | not uses(g, f) and (built(f, g) or bound_in(f, g) or branched_on(f, g))
+F4  o  never  some g: Structure, f: Feature | not uses(g, f) and (built(f, g) or bound_in(f, g) or branched_on(f, g))
               -- overruled in part 2026-12-22 by [F4a]: a feature of the switchable set is built and branched on while off
 F4a o:12-22 must "a pipeline supporting a set of features has a way to switch some or all of them on and off without recompiling, so they can be tried out"   -- stated as probable
 F4b o:12-22 accept "redundant or near-redundant paths in the compiled output, as long as they are bounded"
@@ -1026,30 +1026,30 @@ F4d p  never  "a hot path carries a flag for a switch: a switch chooses between 
 F4e o:12-23 may "a switchable feature is built in as long as it costs nothing while the program runs; a reasonable growth of the build is no cost"
 F4f o:12-23 is   "a renderer supports as many features as fit a reasonable size; a shader may serve several purposes as long as a feature that is off costs nothing"
 F4g p  must "that a feature that is off costs nothing is measured, not assumed"
-F5  o  must   all g: Graph | "supported_set(g) is determined from g at compile time" and not stated_by_user(supported_set(g))
-F5a p  must   all g: Graph | "supported_set(g) is worked out from what its nodes each declare"
-F5b o:11-30 must "the features supported are inferred from the graph, traced through it in the types of its edges; two outputs of one graph may hold different sets"
+F5  o  must   all g: Structure | "supported_set(g) is determined from g at compile time" and not stated_by_user(supported_set(g))
+F5a p  must   all g: Structure | "supported_set(g) is worked out from what its nodes each declare"
+F5b o:11-30 must "the features supported are inferred from the structure, traced through it in the types of its edges; two outputs of one structure may hold different sets"
               -- since 2026-12-07 each such output is fed from a view input of its own
 F5c o:12-07 never some n: Node, f: Feature | "the compiler makes n twice for f"
-              -- a feature wanted both ways is two view inputs, the nodes after each written in the graph; so no node is refused for holding state
-F6  o:12-07 must all g: Graph, f: Feature | requested(g, f) => "f is a knob of a view input of g"
+              -- a feature wanted both ways is two view inputs, the nodes after each written in the program; so no node is refused for holding state
+F6  o:12-07 must all g: Structure, f: Feature | requested(g, f) => "f is a knob of a view input of g"
 F6n o:12-08 is "a knob may need recompilation, a different kind of knob and no less a knob: changing it is complete only once every node whose code it changes is recompiled"
 F6o o:12-08 is "a feature supported or requested is a knob needing recompilation [F6n], boolean in most cases rather than generic"
               -- overruled in part 2026-12-22 by [F4a]: a feature of the switchable set is requested by a knob needing none
 F6p o:12-08 is "the headroom and the precision are knobs of the view needing recompilation [F6n]: a change of either is complete only once every node whose code it changes is recompiled"
-F6a o:12-07 must "support is a rule of every edge: an input asks for support, and an edge at which a feature asked for is not supported makes the graph invalid, the reason at that edge; the same at every interface"
+F6a o:12-07 must "support is a rule of every edge: an input asks for support, and an edge at which a feature asked for is not supported makes the structure invalid, the reason at that edge; the same at every interface"
 F6b o:12-07 must "the statement is exhaustive: an edge type defines in one place the kinds of information its values carry, and every feature states the kinds it concerns, so whether support is asked is decided for every feature and every edge; nothing is supported or unsupported by silence"
-F6c o:12-07 is "a request is no rule of its own: the features requested are what the view fed to the graph uses, and the graph's view input must support them by the rule of every edge"
-F6q o:12-12 must "support is asked by the edge: an output is asked to support a feature only when the input on the other side asks for it, an input asking the features requested of it that concern a kind its type carries; an output asked a feature it does not support refuses the graph before compilation, naming the output and the edge into the reader where support is lost"
-F6r o:12-12 is "an edge type declares once, knowing no node, the kinds of information its values carry; a feature states the kinds it concerns; at a graph's output what shows or takes it asks, as any input does; an output nobody asks is asked nothing; nothing is stated per port [F6q]"
+F6c o:12-07 is "a request is no rule of its own: the features requested are what the view fed to the structure uses, and the structure's view input must support them by the rule of every edge"
+F6q o:12-12 must "support is asked by the edge: an output is asked to support a feature only when the input on the other side asks for it, an input asking the features requested of it that concern a kind its type carries; an output asked a feature it does not support refuses the structure before compilation, naming the output and the edge into the reader where support is lost"
+F6r o:12-12 is "an edge type declares once, knowing no node, the kinds of information its values carry; a feature states the kinds it concerns; at a structure's output what shows or takes it asks, as any input does; an output nobody asks is asked nothing; nothing is stated per port [F6q]"
 F6s p  is "an input does not ask for a feature that its own node brings to that kind of information itself: a node adding the light of a medium to colours takes colours without it [F6q]"
 F6d o:12-07 is "a feature is something a renderer takes as input and makes use of, or an effect it can be asked for (texturing; lighting, the world's lighting part read [G8i]; rendering voxels at all, definitional; shadows and ambient occlusion); the type of an edge is the category of information the user sees; a part is a sub-type of information within a type; a form is the low-level interface or data type by which a type's information is sent between nodes, one type having several (a stored form is one); a feature is requested (starting at the view), supported (asked at the edge [F6q]) and used (what a value holds)"
 F6e o:12-07 is "a type has one stored form, through which its values cross between devices: N types need N forms, never a converter per pair of forms"
 F6f o:12-07 never some n: Node | "n states or contains a conversion between forms"
 F6g p  is "a reader's code is chosen when the program is compiled, from what its input offers; the parts of a type are given on demand [T14d]; nothing is stated per port, and forms are neither ranked by preference nor chosen by cost"
-F6j o:12-07 is "the user chooses the world and configures the view and needs no more; a graph is agnostic to both while they do not break its validity, known before anything runs; the editor offers the requestable features from it"
+F6j o:12-07 is "the user chooses the world and configures the view and needs no more; a structure is agnostic to both while they do not break its validity, known before anything runs; the editor offers the requestable features from it"
 F6k o:12-07 must "a world able to give more than the view requests stays valid: validity is judged against what is requested"
-F6l o:12-07 must "the world states the features it uses, the request defaults to all of them, validity is judged against the request; a world using transparency fed to a graph without it is invalid until the user turns transparency off, and the report names what was left out"
+F6l o:12-07 must "the world states the features it uses, the request defaults to all of them, validity is judged against the request; a world using transparency fed to a structure without it is invalid until the user turns transparency off, and the report names what was left out"
 F6m o:12-07 is "stored forms that are types of their own today (an octree, a grid) stay separate types, not merged into forms of one type now"
 F7  o:11-30 must "the first feature built" = Lighting        -- lit or unlit
 F7a o:11-30 must all n: Node, f: Feature, x | exists_only_with(x, f) => declares(n, exists_only_with(x, f))
@@ -1061,7 +1061,7 @@ rel editing_allowed(Any), diagnostic_on(Any, Any), at_fault(Any), applies_live(A
 rel holds_knob_values(Any), rebuilt(Any), remade(Node)
 fn views : Any -> Any
 
-E1  o  is     "the document" = "the program's Rust source"; "the graph" = "the way the document is shown and edited"
+E1  o:12-24 is "the document" = "the program's Rust source"; "the graph" = "the editor's view of a program, the way it is shown and edited"
 E1a o  must   editing_allowed("the document")                        -- always
 E1b o  must   all x | at_fault(x) => diagnostic_on(x, reason(x))   -- on the node or edge at fault
 E1c o  must   all x | "x is a choice that cannot work" => shows(Editor, reason(x))
@@ -1096,7 +1096,7 @@ K5a p  is     binding_test([N5a]) and binding_test([T3]) and binding_test([N5b])
               -- adding a component of existing types touches only its own files; adding a new type of node or edge
               -- touches only it and the components using it; the build fails if code outside a component names it
 K5d o:12-08 may all c: Component | "c names, besides its own files, the module of each of its ports' edge types and that of its node type, for code several components of that type share"
-K5b p  is     binding_test("with fusion off, sampled valid graphs run, and their fused outputs' ideal-ness is measured")
+K5b p  is     binding_test("with fusion off, sampled valid structures run, and their fused outputs' ideal-ness is measured")
 K5c o:12-07 must all x | binding_test(x) => judges(x, "what a part's code refers to: paths, items, identifiers")
               and not judges(x, "texts shown to people: a type's sentence, hints, labels")
               and not judges(x, "comments")

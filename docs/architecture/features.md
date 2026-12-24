@@ -3,7 +3,7 @@
 - Features (lighting, textures, meshes, levels of detail, transparency, animation, world
   edits, debug views, HDR (a headroom above none, requested like any feature) and later ones)
   need not be universal. Post effects are no feature of a renderer (owner, 2026-12-09): they
-  are library components the program runs after its graph (see
+  are library components the program runs after its structure (see
   [Post-processing](post-processing.md)), and they keep being supported as such.
 - The set of features is in effect constant: the whole set supported now keeps being
   supported (the list above, with animated non-voxel instances integrated with the world,
@@ -45,16 +45,16 @@
   2026-12-07): the coordinates are a part of the triangles type held only with that feature;
   the meshes made from blocks take them from the block type's face mapping. So a hit, on a
   block or on a mesh, always has a place in the texture map.
-  Textures requested are met wherever the graph can do them (owner, 2026-12-08): a world
+  Textures requested are met wherever the structure can do them (owner, 2026-12-08): a world
   stating no textures does not lack them but counts as one whose every texture is its
-  material's plain colour, and is rendered with plain colours. Only a graph that cannot do
+  material's plain colour, and is rendered with plain colours. Only a structure that cannot do
   textures makes the request invalid.
 - While the foundation is built, the mechanism of features is built and proven (lighting
   first) with one mesh path; the other features arrive in scaling, as additions of features.
   The exception is a feature whose later addition would leave technical debt: where the debt
   can only be avoided by supporting it now, it is supported now (owner, 2026-12-01).
 - A feature is supported either by nodes of its own or within nodes (owner, 2026-11-30).
-- What a pipeline supports is declared for that graph, including its devices and node
+- What a pipeline supports is declared for that structure, including its devices and node
   configuration. It is never asked for what it lacks, and reports name what was left out.
 - An unused feature is not built, bound or branched on. (Overruled in part 2026-12-22: a feature
   of a set switchable at run time, below, is built and branched on while switched off.)
@@ -74,15 +74,15 @@
   is. One shader may serve several purposes as long as a feature that is off costs nothing, as a
   function that is not called does (owner, 2026-12-23). **◇** That it costs nothing is measured,
   not assumed: code merely skipped at run time can still slow the program holding it.
-- Not every graph supports every feature. A graph's supported set is determined from the graph
-  at compile time, never stated by the user. **◇** It is worked out from what its nodes each
-  declare about themselves, and can be traced through the graph, held in the types of its
-  edges. Two outputs of one graph may hold different sets (owner,
+- Not every structure supports every feature. A structure's supported set is determined from the
+  structure at compile time, never stated by the user. **◇** It is worked out from what its nodes
+  each declare about themselves, and can be traced through the structure, held in the types of its
+  edges. Two outputs of one structure may hold different sets (owner,
   2026-11-30); since the features are owned by the view, each is then fed from a view input
   of its own.
-- Nothing is made twice for a feature (owner, 2026-12-07): a feature wanted both ways in one graph is two view inputs, and what follows
-  each is nodes of its own, written in the graph. The compiler copies no node for it, so no
-  node is refused for holding state.
+- Nothing is made twice for a feature (owner, 2026-12-07): a feature wanted both ways in one
+  structure is two view inputs, and what follows each is nodes of its own, written in the program.
+  The compiler copies no node for it, so no node is refused for holding state.
 - Features are requested by one mechanism, the one everything else is set by: knobs, never a
   mechanism of their own (owner, 2026-12-07). The features requested are owned by the view
   (stated by the owner as probable): they are stated with the view, and the view's edge
@@ -100,12 +100,12 @@
   from what its node was requested through its view. An output is asked to support a feature
   only when the input on the other side of the edge asks for that support, and an input asks
   for the features requested of it that concern a kind of information its type carries. An edge
-  at which a feature asked for is not supported makes the graph invalid, and a graph whose
+  at which a feature asked for is not supported makes the structure invalid, and a structure whose
   output is asked a feature it does not support is refused before compilation, the reason
   naming the output and the edge into the reader at which support is lost. The same holds at
-  every interface (a graph's inputs and outputs, a gate, what the editor feeds and takes).
+  every interface (a structure's inputs and outputs, a gate, what the editor feeds and takes).
   **◇** What an edge type declares of its kinds of information (below) knows no node; lighting,
-  for one, concerns colour. At a graph's output, which has no input on the other side, what
+  for one, concerns colour. At a structure's output, which has no input on the other side, what
   shows or takes it asks, as any input does; an output nobody asks is asked nothing. Nothing is
   stated per port: no port carries a list of features.
   **◇** An input does not ask for a feature that its own node brings to that kind of information
@@ -115,8 +115,8 @@
   every feature states the kinds it concerns, so whether support is asked at an edge is
   decided for every feature and every edge. Nothing is supported, or unsupported, by silence.
 - So a request is no rule of its own: the features requested are what the view fed to the
-  graph uses, and the graph's view input must support them, by the rule of every edge
-  (owner, 2026-12-07). **◇** What a graph's input supports follows from the inputs of the
+  structure uses, and the structure's view input must support them, by the rule of every edge
+  (owner, 2026-12-07). **◇** What a structure's input supports follows from the inputs of the
   nodes it feeds.
 - What the words mean (owner, 2026-12-07, the words settled the same day). A *feature* is something
   a renderer takes as input and makes use of, or an effect it can be asked for: texturing; lighting
@@ -137,19 +137,19 @@
 - The time a crossing takes, shown on its edge in the heat map, is a wish ([Open
   questions](open-questions.md)).
 - So the user chooses the world and configures the view, and needs no more (owner,
-  2026-12-07). A graph is agnostic to both for as long as the world and the view requested
+  2026-12-07). A structure is agnostic to both for as long as the world and the view requested
   do not break its validity, which is known before anything runs. The editor uses that
   knowledge to offer the features the user may request, and the viewer needs no mechanism of
   its own for it.
 - Every refusal that can be known without making code is given before any code is made, all
   of them together, none hiding another. What only making the code can find (a backend's
   failure to build it, a mark read from the built code) is compilation's own failure and no
-  validity check of the graph (owner, 2026-12-13).
+  validity check of the structure (owner, 2026-12-13).
 - A world able to give more than the view requests is no misfit: validity is judged against
   what is requested (owner, 2026-12-07).
 - One rule for every world (owner, 2026-12-07): the world states the features it uses, the
   request defaults to all of them, and validity is judged against the request. A world
-  using transparency fed to a graph without it is invalid until the user turns transparency
+  using transparency fed to a structure without it is invalid until the user turns transparency
   off, and the report names what was left out.
 - Stored forms that are types of their own today (an octree, a grid) stay separate types;
   they are not merged into forms of one type now (owner, 2026-12-07).

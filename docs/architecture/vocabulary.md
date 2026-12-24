@@ -8,20 +8,20 @@ every piece, approved as set). In older lines, *part* reads as node, *kernel* as
 
 | Term | Meaning |
 |---|---|
-| **Program** | Rust code that builds a graph through the library's API (see [The program](program.md)); the system sets it up and runs it (owner, 2026-12-21). Never the compiler's output. |
+| **Program** | Rust code that builds a structure through the library's API (see [The program](program.md)); the system sets it up and runs it (owner, 2026-12-21). Never the compiler's output. |
 | **Builder** | The API object a program calls to make nodes and edges. |
-| **Graph** | Nodes, edges and knobs: the whole structure a program builds, the description of a renderer. Built by a Rust program only (owner, 2026-12-21; see [The program](program.md)). |
+| **Structure** | Nodes, edges and knobs: the whole of what a program builds, the description of a renderer. Built by a Rust program only (owner, 2026-12-21; see [The program](program.md)). |
 | **Component** | A kind of reusable unit: its state, its functions, its typed inputs and outputs, its knobs. Like a struct type. |
-| **Node** | An instance of a component in a graph, like an instance of a struct (what it has and may do: [Nodes](nodes.md)). |
+| **Node** | An instance of a component in a structure, like an instance of a struct (what it has and may do: [Nodes](nodes.md)). |
 | **Port** | A named input or output of a node. |
 | **Edge** | A binding of one node's output port to another's input port, with a timing. |
 | **Edge type** | The contract of what an edge carries (see [Edge types](edge-types.md)). |
-| **Section** | A piece of a program's graph that runs at its own pace (see [Timing](timing.md); owner, 2026-12-24). *Part* stays for the pieces of a type. |
+| **Section** | A piece of a program's structure that runs at its own pace (see [Timing](timing.md); owner, 2026-12-24). *Part* stays for the pieces of a type. |
 | **Edge mark** | A property of one edge: fuse or apart, iterated, late, async. |
 | **Value** | One piece of data an edge carries. |
 | **Group** | Values marked as arriving together (see [Timing](timing.md)). |
 | **Split, piece** | A type's own way of dividing a value into pieces, joining pieces back, and running work on pieces (owner, 2026-12-21). |
-| **Input node, output node** | Named nodes marking the boundary between the graph and its caller, which connects each to whatever it chooses. |
+| **Input node, output node** | Named nodes marking the boundary between the structure and its caller, which connects each to whatever it chooses. |
 | **Opaque node** | Rust code the system schedules but does not see into (see [The program](program.md)). |
 | **Knob** | A setting of a node or an edge from outside it. A *live knob* changes without recompilation; a *build knob* needs it (see [Features](features.md)). |
 | **Gate** | A simulated gap between units, placed on an edge. A gate and a unit are separate concepts: a unit places control, a gate simulates a gap for data; either can exist without the other. |
@@ -33,8 +33,8 @@ every piece, approved as set). In older lines, *part* reads as node, *kernel* as
 | **Caller** | Whatever calls the renderer, and is in charge (see [The program](program.md)). |
 | **View** | The caller's statement of what it wants: camera, image, the colour leaving the renderer, and the features requested. |
 | **World** | The data rendered, held in world parts (voxels, meshes, lights, materials, textures). |
-| **Feature** | An optional capability (lighting, textures, media, transparency, ...). *Supported*: a node or graph can give it. *Requested*: asked by the view, a build knob (see [Features](features.md)). |
-| **Technique** | A way of rendering or of doing part of it. Often several nodes in a graph; never a unit the system knows. |
+| **Feature** | An optional capability (lighting, textures, media, transparency, ...). *Supported*: a node or structure can give it. *Requested*: asked by the view, a build knob (see [Features](features.md)). |
+| **Technique** | A way of rendering or of doing part of it. Often several nodes in a structure; never a unit the system knows. |
 
 **Where it runs**
 
@@ -47,7 +47,7 @@ every piece, approved as set). In older lines, *part* reads as node, *kernel* as
 | **Back end** | A pairing of device and API, nothing more; it is not a structure of execution. |
 | **Unit** | A domain of control in the topology: a CPU or a group of CPUs, or a GPU's domain of control (owner, 2026-12-21). |
 | **Batch** | **◇** Consecutive calls on one device engine, driven from its device; its checks are made once at its end. Not a unit of the topology. |
-| **Shader** | Code run on a GPU. (*Kernel* is not used for it, nor for anything else: a node walking rays through a structure is a *walk*.) |
+| **Shader** | Code run on a GPU. (*Kernel* is not used for it, nor for anything else: a node walking rays through a data structure is a *walk*.) |
 
 **The system**
 
@@ -55,12 +55,12 @@ every piece, approved as set). In older lines, *part* reads as node, *kernel* as
 |---|---|
 | **System** | Everything outside the nodes that drives them. |
 | **Host** | The hard-compiled program of the system on each machine's CPU (see [The program](program.md)). |
-| **Compiler** | What turns a graph into a compiled program. |
+| **Compiler** | What turns a structure into a compiled program. |
 | **Compiled program** | The compiler's output. Always named in full, never *program* alone. |
 | **Fused region** | Nodes compiled together into one piece of code. |
 | **Folding** | The compiler removing everything the current request does not need. **◇** Since 2026-12-22, what lies outside the features switchable at run time (see [Features](features.md)). |
 | **Scheduler** | The part of the system deciding what runs when and on which unit. |
-| **Check** | A test of a graph's validity before compilation; a failed check is a refusal. |
+| **Check** | A test of a structure's validity before compilation; a failed check is a refusal. |
 
 **Correctness and people**
 

@@ -2,7 +2,7 @@
 
 A new edge type is defined when there is a **class of data structures an algorithm requires to
 work at all**, and keeping it as that algorithm's own state would break the generic rules.
-Otherwise the structure stays the node's state.
+Otherwise the data structure stays the node's state.
 
 **The types of nodes and edges are never complete.** More techniques will need more of both,
 and scaling is expected to add them. Whatever is listed or built at any time is what has been
@@ -59,11 +59,11 @@ needed so far.
 - A node can be given a feature it lacks by an *adapter*, compile-time code that works even if
   slower: good pairings are fast and poor ones still work. An adapter is never a fallback
   chosen while running.
-- **◇** A query that only makes a structure faster (is this whole cube empty?) is an optional
+- **◇** A query that only makes a data structure faster (is this whole cube empty?) is an optional
   function of its type, with a default; the consumer's code is chosen at compile time from what
   its input offers. It is not a type of its own.
 - An edge type may state a capability function that not every provider gives. A consumer
-  states that it requires it; a graph binding it to a provider without it, and without an
+  states that it requires it; a structure binding it to a provider without it, and without an
   adapter giving it, is refused with the reason (owner, 2026-12-01).
 - What a type tells that some providers must do extra work to give (the real orientation of
   the surface a ray hit, for one) is paid for only where a consumer uses it: the work and
@@ -74,7 +74,7 @@ needed so far.
   holds or computes them (proposal accepted by the owner, 2026-12-01).
   - **◇** An input node holds alike the parts its readers read: a value given it holding
     more parts of its type is taken without them, dropped where it enters by the fields its
-    stored forms name, so a program hands each graph (and the chain of post effects) the one
+    stored forms name, so a program hands each structure (and the chain of post effects) the one
     value it holds, the frame's number in the view among its parts.
   - A port read with a part by one reader and without it by another gives one value, with
     the part; the reader that does not read it ignores it. Nothing is computed twice and

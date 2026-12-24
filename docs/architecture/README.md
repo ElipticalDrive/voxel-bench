@@ -22,11 +22,10 @@ same API. The new statements stand in [Philosophy](philosophy.md) 1, the
 [Vocabulary](vocabulary.md), [The program](program.md), [Timing](timing.md),
 Splitting under [Edge types](edge-types.md), Topology under
 [Devices, APIs and kernels](devices-apis-and-kernels.md) and Control. Older lines are kept as
-they were said. **◇** Until each is restated, an older line is read thus: *the graph* is the
-structure a program builds (graph files and graph text are retired); *a kernel* is a
-unit of the topology; *a frame* is one value of the group the line's outputs travel in, and
-*the previous frame* that group's value before it; a line that holds only because frames are
-system-wide falls. The text before the revision is under the git tag `pre-rust-api`.
+they were said. **◇** Until each is restated, an older line is read thus: *a kernel* is a unit of
+the topology; *a frame* is one value of the group the line's outputs travel in, and *the previous
+frame* that group's value before it; a line that holds only because frames are system-wide falls.
+The text before the revision is under the git tag `pre-rust-api`.
 
 Files, in the document's order (`scripts/spec.py` reads this list):
 
@@ -36,9 +35,9 @@ Files, in the document's order (`scripts/spec.py` reads this list):
 - [Derived principles](derived-principles.md): the owner's general way of judging the work, as the agent reads it from the owner's words (a reading; the owner corrects it)
 - [Vocabulary](vocabulary.md): what each term means
 - [The program](program.md): the Rust program that builds and runs the structure
-- [The graph](graph.md): the structure: how its nodes are wired
+- [The structure](structure.md): what a program builds: how its nodes are wired
 - [The boundary](boundary.md): input and output nodes, and what enters and leaves by them
-- [Post-processing](post-processing.md): the post effects the program runs after the graph
+- [Post-processing](post-processing.md): the post effects the program runs after the structure
 - [The world's input](world-input.md): the world as one edge: geometry, materials, lighting, media
 - [Colour](colour.md): the one form colour leaves the renderer in
 - [Timing](timing.md): when an edge's value arrives: groups, late and asynchronous edges

@@ -1,9 +1,9 @@
 ### Checking a component
 
 - **◇** Generators make the values of the type's edge types (worlds and their changes, cameras,
-  rays, frame sizes) for the input nodes of a graph holding both nodes. A generator is no node
-  of any graph: it feeds an input node from outside, reading only other generators' values,
-  though it may be compiled and run together with the graph it feeds, on any device (owner,
+  rays, frame sizes) for the input nodes of a structure holding both nodes. A generator is no node
+  of any structure: it feeds an input node from outside, reading only other generators' values,
+  though it may be compiled and run together with the structure it feeds, on any device (owner,
   2026-12-08 and 2026-12-09). The outputs are compared: stored values element by element,
   open functions by calling both with generated arguments. A component that is lossy
   by design (a top surface filling overhangs, a coarser level of detail) scores lower against
@@ -31,7 +31,7 @@
   measures it (owner, 2026-12-10, 2026-12-13). **◇** No rule says how bounds combine: a
   component may enlarge what it is fed (a point light's inverse-square term enlarges the hit
   point's rounding without limit at grazing incidence), so no stated number bounds a whole
-  graph's distance from the f64 truth.
+  structure's distance from the f64 truth.
 - A check is its name: the component, its reference, the API and device it runs on, and its
   setting; what fed it is not recorded. Its inputs are a sequence derived deterministically
   from that name and the node type's declared inputs (or stated by the type), so the

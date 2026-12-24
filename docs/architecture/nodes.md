@@ -74,7 +74,7 @@ run regardless states itself not pure, or reads something that moves (owner, 202
 **Work that creates work** (a tile split into smaller tiles) is returned to the caller, which
 decides whether to call again.
 
-- **◇** In a graph: the node emits the new work into an output bound back to its input by an
+- **◇** In a structure: the node emits the new work into an output bound back to its input by an
   edge marked `iterated`; that input takes its other edge's value in the first round and the
   value the round before wrote in each round after. The system repeats the functions of the
   cycle (those on a path from the input's readers to the value's writer) as one block until

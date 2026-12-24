@@ -1,6 +1,6 @@
 ### Node types and references
 
-- Correctness is tested per node, not per graph: each node type has a reference node, and a
+- Correctness is tested per node, not per structure: each node type has a reference node, and a
   fuzzer or generator compares every component of that type with it (owner, 2026-11-29 and
   2026-11-30).
 - A node type is what a node takes and gives, as a function's signature is: its inputs and
