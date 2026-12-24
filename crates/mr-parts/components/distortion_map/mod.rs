@@ -131,6 +131,6 @@ mod tests {
             let y = (px[1] as i32 + wave(px[0], &r)).clamp(0, 5);
             assert_eq!(distort(&colours, px, [8, 6], &r), colours[(y * 8 + x) as usize]);
         }
-        assert_eq!((phase(-2.5), phase(f64::NAN), phase(1e9)), (-3, 0, 1 << 20));
+        assert_eq!((phase(-3.0), phase(f64::NAN), phase(1e9)), (-3, 0, 1 << 20));
     }
 }

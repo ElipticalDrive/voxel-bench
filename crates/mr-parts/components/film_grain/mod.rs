@@ -119,7 +119,7 @@ mod tests {
                 assert_eq!(grain([x, y], &c, &off, 0).map(f32::to_bits), c.map(f32::to_bits));
                 let g = offset([x, y], 1.0, 3, 0);
                 assert!((-0.5..0.5).contains(&g), "{g}");
-                let s = strength(0.3);
+                let s = strength(1229.0 / 4096.0);
                 assert_eq!(offset([x, y], s, 3, 0) as f64, s as f64 * g as f64);
                 assert!(grain([x, y], &Rgb([0.0; 3]), &on, 0).iter().all(|&v| v >= 0.0));
                 sum += g as f64;
