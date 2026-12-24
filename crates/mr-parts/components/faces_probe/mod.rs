@@ -21,7 +21,7 @@ pub fn component() -> Component {
         "Samples a face set by rays from outside it: the nearest face each meets, and its copies.",
         ports,
         (camera_data::pixels, "scalar"),
-        |v: &faces::Value| faces::seen(v.iter().copied()),
-        |values| Arc::new(Field { values }),
+        |v: &faces::Value| probe::seen(v.iter().map(|f| (f.cell, f.normal, f.material))),
+        |hits| Arc::new(Field { values: hits.into_iter().map(Sample::from).collect() }),
     )
 }

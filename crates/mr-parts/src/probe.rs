@@ -26,6 +26,110 @@ pub trait Meet: Send + Sync {
     fn hit(&self, t: f32) -> Self::Hit;
 }
 
+/// Where the ray from `o` along `d` meets the unit square that is the side of `cell` facing
+/// `normal` (one axis, plus or minus one), from its front, if it does: t >= 0, edges included.
+/// Whether the point met is within the square is decided by products of distances
+/// ([`within`]), so of two squares sharing an edge one is met by every ray through it.
+pub fn meet(cell: [i32; 3], normal: [i8; 3], o: [f32; 3], d: [f32; 3]) -> Option<f32> {
+    let a = normal.iter().position(|&n| n != 0).expect("a side has a normal");
+    let s = normal[a] as f32;
+    if d[a] * s >= 0.0 {
+        return None;
+    }
+    let plane = cell[a] as f32 + if s > 0.0 { 1.0 } else { 0.0 };
+    let t = (plane - o[a]) / d[a];
+    if t < 0.0 {
+        return None;
+    }
+    let lo = cell.map(|c| c as f32);
+    let inside = (0..3)
+        .filter(|&b| b != a)
+        .all(|b| within(plane - o[a], d[a], lo[b] - o[b], lo[b] + 1.0 - o[b], d[b]));
+    inside.then_some(t)
+}
+
+/// Whether, where the ray has gone `w` along axis a (its direction there `da`), it has gone
+/// between `lo` and `hi` (both included) along axis b (`db` there): `lo <= w / da * db <= hi`
+/// by products alone, so the squares on either side of an edge (each the other's `w` and bound)
+/// compare the same two products, and not both find the ray past it.
+#[inline]
+pub fn within(w: f32, da: f32, lo: f32, hi: f32, db: f32) -> bool {
+    let s = da.signum();
+    let p = s * (w * db);
+    p >= s * (lo * da) && p <= s * (hi * da)
+}
+
+/// Orders sides of cells of equal t for references and probes: by cell (z, y, x), then normal.
+pub fn tie_key(cell: [i32; 3], normal: [i8; 3]) -> ([i32; 3], [i8; 3]) {
+    ([cell[2], cell[1], cell[0]], normal)
+}
+
+/// A side of a cell as a probe meets it, with how many times its set holds it (or its cell).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Seen {
+    pub cell: [i32; 3],
+    pub normal: [i8; 3],
+    pub material: u16,
+    pub copies: u32,
+}
+
+/// What a probe of sides of cells shows along one ray: the nearest one met, at t (all zero for
+/// none).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Met {
+    pub t: f32,
+    pub seen: Seen,
+}
+
+impl Meet for Seen {
+    type Key = ([i32; 3], [i8; 3]);
+    type Hit = Met;
+    fn meet(&self, o: [f32; 3], d: [f32; 3]) -> Option<f32> {
+        meet(self.cell, self.normal, o, d)
+    }
+    fn tie_key(&self) -> Self::Key {
+        tie_key(self.cell, self.normal)
+    }
+    fn bounds(&self) -> ([f32; 3], [f32; 3]) {
+        let c = self.cell.map(|v| v as f32);
+        (c, c.map(|v| v + 1.0))
+    }
+    fn hit(&self, t: f32) -> Met {
+        Met { t, seen: *self }
+    }
+}
+
+/// The sides (cell, normal, material) of a set, each with how many times the set holds it.
+pub fn seen(sides: impl IntoIterator<Item = ([i32; 3], [i8; 3], u16)>) -> Vec<Seen> {
+    let sides: Vec<_> = sides.into_iter().collect();
+    let mut copies = std::collections::HashMap::new();
+    for &(cell, normal, _) in &sides {
+        *copies.entry((cell, normal)).or_insert(0) += 1;
+    }
+    let held = |(cell, normal, material)| Seen { cell, normal, material, copies: copies[&(cell, normal)] };
+    sides.into_iter().map(held).collect()
+}
+
+/// The sides of the cells of a set of (cell, material) that face no cell of it, each with how
+/// many times the set holds its cell (the material of its first time).
+pub fn seen_cells(cells: impl IntoIterator<Item = ([i32; 3], u16)>) -> Vec<Seen> {
+    const SIDES: [[i8; 3]; 6] =
+        [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+    let mut held: std::collections::HashMap<[i32; 3], (u16, u32)> = Default::default();
+    for (cell, material) in cells {
+        held.entry(cell).or_insert((material, 0)).1 += 1;
+    }
+    let mut out = vec![];
+    for (&cell, &(material, copies)) in &held {
+        for normal in SIDES {
+            if !held.contains_key(&[0, 1, 2].map(|a| cell[a] + normal[a] as i32)) {
+                out.push(Seen { cell, normal, material, copies });
+            }
+        }
+    }
+    out
+}
+
 /// The box of every element, the unit box if there are none.
 fn bounds<E: Meet>(set: &[E]) -> ([f32; 3], [f32; 3]) {
     if set.is_empty() {

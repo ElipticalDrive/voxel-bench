@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use crate::edges::{
     camera_data,
-    faces::{self, Face, Sample},
+    faces::Sample,
     field::{self, Field},
     quads,
 };
@@ -26,8 +26,8 @@ pub fn component() -> Component {
         (camera_data::pixels, "scalar"),
         |v: &quads::Value| {
             let covered = v.iter().flat_map(|q| q.covers());
-            faces::seen(covered.map(|(cell, normal, material)| Face { cell, normal, material }))
+            probe::seen(covered)
         },
-        |values| Arc::new(Field { values }),
+        |hits| Arc::new(Field { values: hits.into_iter().map(Sample::from).collect() }),
     )
 }

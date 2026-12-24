@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use crate::edges::{
     camera_data,
-    faces::{self, Sample},
+    faces::Sample,
     field::{self, Field},
     blocks,
 };
@@ -24,7 +24,7 @@ pub fn component() -> Component {
          meets, and the cell's copies.",
         ports,
         (camera_data::pixels, "scalar"),
-        |v: &blocks::Value| faces::seen_cells(v.iter().flat_map(|b| b.covers())),
-        |values| Arc::new(Field { values }),
+        |v: &blocks::Value| probe::seen_cells(v.iter().flat_map(|b| b.covers())),
+        |hits| Arc::new(Field { values: hits.into_iter().map(Sample::from).collect() }),
     )
 }

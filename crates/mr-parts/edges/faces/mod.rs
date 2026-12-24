@@ -22,40 +22,15 @@ impl Face {
     }
 }
 
-/// Where the ray from `o` along `d` meets `f` from its front (the side its normal points to), if
-/// it does: t >= 0, edges included. The exact test shared by the references and probes of faces.
-/// Whether the point met is within the square is decided by products of distances ([`within`]),
-/// so of two faces sharing an edge one is met by every ray through it.
+/// Where the ray from `o` along `d` meets `f` from its front, if it does
+/// ([`crate::probe::meet`], the exact test shared by the references and probes of faces).
 pub(crate) fn meet(f: &Face, o: [f32; 3], d: [f32; 3]) -> Option<f32> {
-    let a = f.axis();
-    let s = f.normal[a] as f32;
-    if d[a] * s >= 0.0 {
-        return None;
-    }
-    let plane = f.cell[a] as f32 + if s > 0.0 { 1.0 } else { 0.0 };
-    let t = (plane - o[a]) / d[a];
-    if t < 0.0 {
-        return None;
-    }
-    let lo = f.cell.map(|c| c as f32);
-    let inside = (0..3).filter(|&b| b != a).all(|b| within(plane - o[a], d[a], lo[b] - o[b], lo[b] + 1.0 - o[b], d[b]));
-    inside.then_some(t)
-}
-
-/// Whether, where the ray has gone `w` along axis a (its direction there `da`), it has gone
-/// between `lo` and `hi` (both included) along axis b (`db` there): `lo <= w / da * db <= hi`
-/// by products alone, so the faces on either side of an edge (each the other's `w` and bound)
-/// compare the same two products, and not both find the ray past it.
-#[inline]
-pub fn within(w: f32, da: f32, lo: f32, hi: f32, db: f32) -> bool {
-    let s = da.signum();
-    let p = s * (w * db);
-    p >= s * (lo * da) && p <= s * (hi * da)
+    crate::probe::meet(f.cell, f.normal, o, d)
 }
 
 /// Orders faces of equal t for references and probes: by cell (z, y, x), then normal.
 pub(crate) fn tie_key(f: &Face) -> ([i32; 3], [i8; 3]) {
-    ([f.cell[2], f.cell[1], f.cell[0]], f.normal)
+    crate::probe::tie_key(f.cell, f.normal)
 }
 
 /// What a faces edge carries: this frame's set.
@@ -140,60 +115,11 @@ pub struct Sample {
     pub copies: u32,
 }
 
-/// A face as a probe meets it: with how many times its set holds it (or its cell).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Seen {
-    pub face: Face,
-    pub copies: u32,
-}
-
-impl crate::probe::Meet for Seen {
-    type Key = ([i32; 3], [i8; 3]);
-    type Hit = Sample;
-    fn meet(&self, o: [f32; 3], d: [f32; 3]) -> Option<f32> {
-        meet(&self.face, o, d)
+impl From<crate::probe::Met> for Sample {
+    fn from(m: crate::probe::Met) -> Self {
+        let crate::probe::Met { t, seen } = m;
+        Sample { t, cell: seen.cell, normal: seen.normal, material: seen.material as u32, copies: seen.copies }
     }
-    fn tie_key(&self) -> Self::Key {
-        tie_key(&self.face)
-    }
-    fn bounds(&self) -> ([f32; 3], [f32; 3]) {
-        let c = self.face.cell.map(|v| v as f32);
-        (c, c.map(|v| v + 1.0))
-    }
-    fn hit(&self, t: f32) -> Sample {
-        let Face { cell, normal, material } = self.face;
-        Sample { t, cell, normal, material: material as u32, copies: self.copies }
-    }
-}
-
-/// The faces of a set, each with how many times the set holds it.
-pub fn seen(faces: impl IntoIterator<Item = Face>) -> Vec<Seen> {
-    let faces: Vec<Face> = faces.into_iter().collect();
-    let mut copies = std::collections::HashMap::new();
-    for f in &faces {
-        *copies.entry((f.cell, f.normal)).or_insert(0) += 1;
-    }
-    faces.into_iter().map(|face| Seen { face, copies: copies[&(face.cell, face.normal)] }).collect()
-}
-
-/// The sides of the cells of a set of (cell, material) that face no cell of it, each with how
-/// many times the set holds its cell (the material of its first time).
-pub(crate) fn seen_cells(cells: impl IntoIterator<Item = ([i32; 3], u16)>) -> Vec<Seen> {
-    const SIDES: [[i8; 3]; 6] =
-        [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
-    let mut held: std::collections::HashMap<[i32; 3], (u16, u32)> = Default::default();
-    for (cell, material) in cells {
-        held.entry(cell).or_insert((material, 0)).1 += 1;
-    }
-    let mut out = vec![];
-    for (&cell, &(material, copies)) in &held {
-        for normal in SIDES {
-            if !held.contains_key(&[0, 1, 2].map(|a| cell[a] + normal[a] as i32)) {
-                out.push(Seen { face: Face { cell, normal, material }, copies });
-            }
-        }
-    }
-    out
 }
 
 const SAMPLE_WGSL: &str = "struct FaceSample { t: f32, cx: i32, cy: i32, cz: i32, nx: i32, ny: i32, nz: i32, material: u32, copies: u32 }\n";
