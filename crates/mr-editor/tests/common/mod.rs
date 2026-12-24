@@ -592,10 +592,13 @@ pub fn painted_at(size: Vec2, app: &mut App, ctx: &egui::Context, time: f64, eve
 pub fn until(s: &mut Session, drive: &Drive, what: &str, done: impl Fn(&Session) -> bool) -> Vec<Said> {
     let t = Instant::now();
     let mut said = vec![];
+    // Ticked before the first asking: `drive` reaches the session first (a session not yet told
+    // it is paused rests between two frames, and the next comes after `done` said yes).
+    s.tick(drive, &mut said);
     while !done(s) {
         assert!(t.elapsed() < Duration::from_secs(400), "{what}: {}: {said:?}", s.state());
-        s.tick(drive, &mut said);
         std::thread::sleep(Duration::from_millis(1));
+        s.tick(drive, &mut said);
     }
     said
 }
