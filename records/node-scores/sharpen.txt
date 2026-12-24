@@ -1,5 +1,5 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
 # changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
-sharpen vs sharpen_reference (scalar on cpu)	sharpened	24552/24552	truth=2892 largest 45 by 0,2460,304,88,20,12,8	changed=16892/24552 of colour
-sharpen vs sharpen_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	sharpened	24552/24552	truth=2892 largest 45 by 0,2460,304,88,20,12,8	changed=16892/24552 of colour
+sharpen vs sharpen_reference (scalar on cpu)	sharpened	24552/24552	truth=2892 largest 2 by 0,2104,788	changed=16892/24552 of colour
+sharpen vs sharpen_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	sharpened	24552/24552	truth=2892 largest 2 by 0,2104,788	changed=16892/24552 of colour

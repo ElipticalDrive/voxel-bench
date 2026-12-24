@@ -1,5 +1,5 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
 # changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
-agx_tone vs agx_reference (scalar on cpu)	toned	28/24552	x=24084 largest 124 by 0,900,1724,3556,6124,6996,4044,740	y=24024 largest 120 by 0,992,2000,3632,6188,6816,3744,652	z=24024 largest 124 by 0,952,1964,3492,6440,7080,3484,612	changed=24524/24552 of colour
-agx_tone vs agx_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	toned	28/24552	x=24076 largest 135 by 0,940,1600,3168,6032,7256,4396,680,4	y=24104 largest 122 by 0,904,1824,3488,6212,7100,4016,560	z=24100 largest 125 by 0,980,1952,3656,5816,7056,4072,568	changed=24524/24552 of colour
+agx_tone vs agx_reference (scalar on cpu)	toned	28/24552	x=24084 largest 124 by 0,2648,3228,4244,5200,4880,3188,696	y=24024 largest 120 by 0,3160,3364,4124,4908,4764,3084,620	z=24024 largest 124 by 0,3140,3364,4136,5104,4884,2816,580	changed=24524/24552 of colour
+agx_tone vs agx_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	toned	28/24552	x=24076 largest 122 by 0,2736,3092,3864,5068,5136,3532,648	y=24104 largest 110 by 0,3032,3432,3852,4840,5180,3228,540	z=24100 largest 125 by 0,3156,3460,4004,4708,5008,3220,544	changed=24524/24552 of colour

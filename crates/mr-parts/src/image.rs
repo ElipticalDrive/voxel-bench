@@ -68,8 +68,21 @@ impl mr_core::Element for Rgb {
     fn read(w: &[u32]) -> Self {
         Rgb(mr_core::Vec3::read(w))
     }
+    /// Per channel, in steps of 2^-24 times the larger of its magnitudes and 1 (the rounding step
+    /// of a colour of that size: a channel near 0 is a sum rounded in the steps of the others).
     const MEASURE: Option<fn(&Self, &Self) -> Vec<mr_core::Difference>> = Some(|a, b| {
-        <mr_core::Vec3 as mr_core::Element>::MEASURE.map_or(vec![], |m| m(&a.0, &b.0))
+        ["x", "y", "z"]
+            .into_iter()
+            .zip(a.0.iter().zip(b.0))
+            .filter(|(_, (x, y))| x.to_bits() != y.to_bits())
+            .map(|(kind, (x, y))| {
+                let (x, y) = (f64::from(*x), f64::from(y));
+                let step = mr_core::math::UNIT_STEP * x.abs().max(y.abs()).max(1.0);
+                let d = (x - y).abs() / step;
+                let steps = if d.is_nan() { u64::MAX } else { d.ceil() as u64 };
+                mr_core::Difference { kind, steps: Some(steps) }
+            })
+            .collect()
     });
     // Written in a form: light saturated at 2^headroom, the knob needing recompilation
     // `headroom` reaching the writer (none: 0, full white); each API's code of it stands in

@@ -1,5 +1,5 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
 # changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
-bloom vs bloom_reference (scalar on cpu)	bloomed	13192/24552	z=4544 largest 2 by 0,4532,12	y=4796 largest 2 by 0,4780,16	x=4628 largest 2 by 0,4604,24	changed=24552/24552 of colour
-bloom vs bloom_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	bloomed	13340/24552	z=4440 largest 2 by 0,4432,8	y=4652 largest 2 by 0,4640,12	x=4560 largest 2 by 0,4544,16	changed=24552/24552 of colour
+bloom vs bloom_reference (scalar on cpu)	bloomed	13192/24552	z=4544 largest 2 by 0,1996,2548	y=4796 largest 2 by 0,2124,2672	x=4628 largest 2 by 0,2172,2456	changed=24552/24552 of colour
+bloom vs bloom_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	bloomed	13340/24552	z=4440 largest 2 by 0,1948,2492	y=4652 largest 2 by 0,2096,2556	x=4560 largest 2 by 0,2112,2448	changed=24552/24552 of colour
