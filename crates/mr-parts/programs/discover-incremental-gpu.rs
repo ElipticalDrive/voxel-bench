@@ -50,7 +50,7 @@ impl Build for Renderer {
         raster.read("faces", kept.out("faces"));
         shade.read("hits", raster.out("hits"));
         shade.read("materials", world);
-        shade.read("lights", world);
+        shade.read("sky", world);
         holes.read("view", view);
         disc.read("view", view);
         raster.read("view", view);

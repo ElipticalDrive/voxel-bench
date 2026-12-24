@@ -1273,7 +1273,7 @@ fn every_mark_is_painted_as_its_row_says() {
         (&[Mark::Gates], &["add-gate cam.camera prim.camera"], wire),
         (&[Mark::Observed], &["observe cam.camera prim.camera seen"], wire),
         (&[Mark::Fusion, Mark::Outcome], &["fusion cam.camera prim.camera fuse"], wire),
-        (&[Mark::Dropped], &["unbind world store.changes", "unbind world shade.materials", "unbind world shade.lights"], |h| h.node_box("world")),
+        (&[Mark::Dropped], &["unbind world store.changes", "unbind world shade.materials", "unbind world shade.sky"], |h| h.node_box("world")),
         (&[Mark::Unit], &["add-unit k0 0", "unit prim k0"], node),
         (&[Mark::Nowhere], &["add-unit k0 nodevice", "save"], |h| h.window()),
     ];

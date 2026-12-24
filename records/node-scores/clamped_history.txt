@@ -1,7 +1,7 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
 # changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
-clamped_history vs clamped_history_reference (scalar on cpu; space rgb)	blended	36828/36828	changed=36824/36828 of colour	changed=36828/36828 of last
-clamped_history vs clamped_history_reference (scalar on cpu; space ycocg)	blended	36828/36828	changed=36828/36828 of colour	changed=36828/36828 of last
-clamped_history vs clamped_history_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; space rgb)	blended	36828/36828	changed=36824/36828 of colour	changed=36828/36828 of last
-clamped_history vs clamped_history_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; space ycocg)	blended	36828/36828	changed=36828/36828 of colour	changed=36828/36828 of last
+clamped_history vs clamped_history_reference (scalar on cpu; space rgb)	colour	36828/36828	changed=36824/36828 of colour	changed=36828/36828 of last
+clamped_history vs clamped_history_reference (scalar on cpu; space ycocg)	colour	36828/36828	changed=36828/36828 of colour	changed=36828/36828 of last
+clamped_history vs clamped_history_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; space rgb)	colour	36828/36828	changed=36824/36828 of colour	changed=36828/36828 of last
+clamped_history vs clamped_history_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; space ycocg)	colour	36828/36828	changed=36828/36828 of colour	changed=36828/36828 of last

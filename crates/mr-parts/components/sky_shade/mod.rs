@@ -65,7 +65,7 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
-        inputs: shading::ports(sky::lit::port("lights")),
+        inputs: shading::ports(sky::lit::port("sky")),
         outputs: vec![field::port::<Rgb>("colour")],
         knobs: vec![KnobDecl {
             name: "fall",

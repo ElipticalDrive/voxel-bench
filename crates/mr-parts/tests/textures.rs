@@ -206,7 +206,7 @@ fn world_scene(
         }
         let shade = body(scene);
         shade.read("materials", scene.cells);
-        shade.read("lights", scene.cells);
+        shade.read("sky", scene.cells);
         shade.read("view", scene.view);
         if pictures {
             shade.read("pictures", scene.cells);

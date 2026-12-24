@@ -17,7 +17,7 @@ fn blurred(api: &str, native: bool, compiled: f64, live: &[f64]) -> Option<Vec<V
         }
         blur.read("colour", colours);
         blur.read("view", view);
-        s.output(blur.out("blurred")).named("o");
+        s.output(blur.out("colour")).named("o");
     });
     let mut p = match Program::compile(&g, &mr_parts::library()) {
         Ok(p) => p,

@@ -78,7 +78,7 @@ fn a_node_type_s_wrong_name_or_type_is_a_diagnostic_on_its_line() {
     let line = |what: &str| text.lines().position(|l| l.contains(what)).unwrap() + 1;
     let want = [
         (line("camra"), "no method named `camra` found for struct `QueryHits<'s>` in the current scope"),
-        (line("lights"), "an input taking `Lights` is given `View`"),
+        (line("sky"), "an input taking `Lights` is given `View`"),
         (line("prim.hit)"), "no field `hit` on type `QueryHits<'_>`"),
     ];
     assert_eq!(errors, want, "{said:?}");

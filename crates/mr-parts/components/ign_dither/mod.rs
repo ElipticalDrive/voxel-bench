@@ -55,7 +55,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
-        outputs: vec![field::port::<Rgb8>("dithered")],
+        outputs: vec![field::port::<Rgb8>("colour")],
         functions: vec![field::map::function("dithered", &camera_data::PIXELS)],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{dithered}"))],
         meta: &[("is", "technique")],

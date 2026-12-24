@@ -57,7 +57,7 @@ pub fn component() -> Component {
     };
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
-        outputs: vec![field::port::<Rgb>("posterized").carries("colour")],
+        outputs: vec![field::port::<Rgb>("colour").carries("colour")],
         knobs: vec![levels],
         functions: vec![FnDecl { apis: vec!["scalar"], ..field::map::function("posterized", &camera_data::PIXELS) }],
         meta: &[("is", "technique"), ("effect", "posterizing")],
@@ -92,12 +92,12 @@ impl Build for Renderer {
         raster.read("faces", exposed.out("faces"));
         shade.read("hits", raster.out("hits"));
         shade.read("materials", world);
-        shade.read("lights", world);
+        shade.read("sky", world);
         raster.read("view", view);
         shade.read("view", view);
         levels.read("colour", shade.out("colour"));
         levels.read("view", view);
         s.output(shade.out("colour")).named("image");
-        s.output(levels.out("posterized")).named("posterized");
+        s.output(levels.out("colour")).named("posterized");
     }
 }

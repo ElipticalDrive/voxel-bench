@@ -131,7 +131,7 @@ pub fn spine<'s>(s: &'s Structure, view: Input<'s>, cells: Input<'s>, stages: [N
     prim.read("view", view);
     shade.read("hits", prim.out("hits"));
     shade.read("materials", cells);
-    shade.read("lights", cells);
+    shade.read("sky", cells);
     shade.read("view", view);
     s.output(shade.out("colour")).named("image");
 }

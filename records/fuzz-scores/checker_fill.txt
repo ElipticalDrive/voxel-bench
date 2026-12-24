@@ -2,13 +2,13 @@
 # Written by `multirenderer fuzz`; a key's set with a finding is not counted. A key whose lines are removed is recorded anew.
 next	checker_fill	8
 checker_fill vs filled_reference (scalar on cpu)
-	filled	equal	6-7
+	hits	equal	6-7
 		10530/16368	1
 		11002/16368	1
-	filled	kind direction	6-7
-	filled	kind exit	6-7
-	filled	kind orientation	6-7
-	filled	kind place	6-7
-	filled	kind t	6-7
-	filled	kind weights	6-7
-	filled	kind wrong cell	6-7
+	hits	kind direction	6-7
+	hits	kind exit	6-7
+	hits	kind orientation	6-7
+	hits	kind place	6-7
+	hits	kind t	6-7
+	hits	kind weights	6-7
+	hits	kind wrong cell	6-7

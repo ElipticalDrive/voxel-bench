@@ -266,7 +266,7 @@ fn sunlit(
         let prim = placed(s.node("primary").named("prim"), unit);
         let shade = placed(knobbed(s, shade, "shade", knobs), unit);
         spine(s, view, cells, [cam, store, walk, prim, shade]);
-        shade.read("sky", cells);
+        shade.read("lights", cells);
         shade.read("camera", cam.out("camera"));
         shade.read("query", walk.out("query"));
         if pictures {

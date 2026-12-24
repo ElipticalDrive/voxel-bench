@@ -42,7 +42,7 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
-        inputs: shading::ports(crate::edges::the_world::port("lights").reads("lighting.sky")),
+        inputs: shading::ports(crate::edges::the_world::port("sky").reads("lighting.sky")),
         outputs: vec![field::port::<Rgb>("colour")],
         functions: vec![shading::function(vec!["scalar"])],
         meta: &[("is", "reference")],

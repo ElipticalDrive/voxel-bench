@@ -27,7 +27,7 @@ choose materials
 connect material shade.materials
 ask input 750 450
 choose lights
-connect lights shade.lights
+connect lights shade.sky
 ask output 1300 100
 choose shade.colour
 save

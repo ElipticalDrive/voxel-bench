@@ -74,7 +74,7 @@ fn graph(query: Query, lit: bool, marked: bool, how: How) -> Graph {
         let hits = shade.read("hits", prim.out("hits"));
         if how == How::GpuFused { hits.fuse() } else { hits.apart() };
         shade.read("materials", world);
-        shade.read("lights", world);
+        shade.read("sky", world);
         shade.read("view", view);
         let mut q = query(s);
         if marked {

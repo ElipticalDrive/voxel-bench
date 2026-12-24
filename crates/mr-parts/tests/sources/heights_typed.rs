@@ -32,7 +32,7 @@ impl Build for Renderer {
         surface.read("changes", world);
         walk.read("heightfield", surface.out("heightfield"));
         prim.camera(cam.out("camera")).query(walk.out("query"));
-        shade.hits(prim.hits).materials(world).lights(world);
+        shade.hits(prim.hits).materials(world).sky(world);
         prim.view(view);
         shade.view(view);
         s.output(shade.colour).named("image");

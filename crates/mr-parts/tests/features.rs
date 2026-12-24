@@ -109,9 +109,9 @@ fn the_spine_lit_and_unlit_are_alike_on_cpu_and_gpu() {
     assert_eq!(rendered("spine", Some(1.0)).unwrap().0, lit);
     // Unlit: nothing binds the lights, no built source holds the lit code.
     assert!(lit_p.inputs().iter().any(|(n, _)| n == "world.lighting.sky"));
-    assert!(lit_p.edges().iter().any(|e| e.edge.contains(".lights")));
+    assert!(lit_p.edges().iter().any(|e| e.edge.contains(".sky")));
     assert!(unlit_p.inputs().iter().all(|(n, _)| !n.starts_with("world.lighting")), "{:?}", unlit_p.inputs());
-    assert!(unlit_p.edges().iter().all(|e| !e.edge.contains(".lights")));
+    assert!(unlit_p.edges().iter().all(|e| !e.edge.contains(".sky")));
     assert_eq!((lit_p.features()[0].left_out.clone(), unlit_p.features()[0].left_out.clone()), (vec!["footprint"], vec!["footprint", "lighting"]));
     // The code built names the set of features it is made with, `Has` lighting where lit.
     let named = |s: &String, how: &str| s.split(how).skip(1).any(|t| t.split(['>', ',']).next().is_some_and(|p| p.ends_with("::features::lighting")));

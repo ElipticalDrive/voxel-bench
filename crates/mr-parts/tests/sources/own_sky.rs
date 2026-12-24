@@ -29,7 +29,7 @@ impl DynNode for Sky {
 /// The source this program defines: the sky, the same every frame.
 pub fn sky() -> Component {
     Component {
-        outputs: vec![the_world::port("lights").gives("lighting.sky")],
+        outputs: vec![the_world::port("sky").gives("lighting.sky")],
         functions: vec![FnDecl {
             writes: vec![Write::Output { port: 0, how: Out::One }],
             apis: vec!["scalar"],
@@ -61,12 +61,12 @@ impl Build for Renderer {
         raster.read("faces", exposed.out("faces"));
         shade.read("hits", raster.out("hits"));
         shade.read("materials", world);
-        shade.read("lights", sky.out("lights"));
+        shade.read("sky", sky.out("sky"));
         raster.read("view", view);
         shade.read("view", view);
         posterize.read("colour", shade.out("colour"));
         posterize.read("view", view);
         s.output(shade.out("colour")).named("image");
-        s.output(posterize.out("posterized")).named("posterized");
+        s.output(posterize.out("colour")).named("posterized");
     }
 }

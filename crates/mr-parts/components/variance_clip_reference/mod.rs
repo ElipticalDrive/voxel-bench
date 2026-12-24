@@ -51,7 +51,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), field::port::<Rgb>("last"), camera_data::port("view")],
-        outputs: vec![field::port::<Rgb>("blended").carries("colour")],
+        outputs: vec![field::port::<Rgb>("colour").carries("colour")],
         knobs: [
             &crate::edges::field::knobs::HISTORY[..],
             &[KnobDecl { name: "gamma", default: 1.0, doc: "the box's half width in standard deviations of the 3x3 colours", ..Default::default() }],

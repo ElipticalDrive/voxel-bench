@@ -421,12 +421,12 @@ fn what_is_not_split_is_refused_saying_why() {
         join.read("pieces", node.out(out));
         s.output(join.out("whole")).named("o");
     }
-    assert_eq!(refused(&|s| joined(s, on(s, "fxaa", "colour", given(s)[1].out("blurred")), "smoothed")), Vec::<String>::new());
+    assert_eq!(refused(&|s| joined(s, on(s, "fxaa", "colour", given(s)[1].out("colour")), "colour")), Vec::<String>::new());
     let whole = |s: &Structure| {
         let node = s.node("fxaa").named("n").within(all(s, 2));
-        node.read("colour", given(s)[1].out("blurred"));
+        node.read("colour", given(s)[1].out("colour"));
         node.read("view", s.input("camera data").named("size"));
-        joined(s, node, "smoothed");
+        joined(s, node, "colour");
     };
     assert_eq!(refused(&whole), Vec::<String>::new());
     let cases: [Case; 13] = [
@@ -435,18 +435,18 @@ fn what_is_not_split_is_refused_saying_why() {
             "cut: `tiles` states no split: nothing says how a value of it divides into pieces and joins back",
         ),
         (
-            &|s| joined(s, on(s, "once", "in", given(s)[1].out("blurred")), "out"),
+            &|s| joined(s, on(s, "once", "in", given(s)[1].out("colour")), "out"),
             "n: is put on a work group, and `f` is not a function over a grid or a set writing one value per index or scattering, and no state",
         ),
-        (&|s| { s.output(on(s, "fxaa", "colour", given(s)[1].out("blurred")).out("smoothed")).named("o"); }, "o: `n.smoothed` is in pieces, and only"),
+        (&|s| { s.output(on(s, "fxaa", "colour", given(s)[1].out("colour")).out("colour")).named("o"); }, "o: `n.colour` is in pieces, and only"),
         (
             &|s| {
                 let after = s.node("fxaa").named("after");
-                after.read("colour", on(s, "fxaa", "colour", given(s)[1].out("blurred")).out("smoothed"));
+                after.read("colour", on(s, "fxaa", "colour", given(s)[1].out("colour")).out("colour"));
                 after.read("view", s.input("camera data").named("v"));
-                s.output(after.out("smoothed")).named("o");
+                s.output(after.out("colour")).named("o");
             },
-            "n.smoothed -> after.colour: `n.smoothed` is in pieces, and only",
+            "n.colour -> after.colour: `n.colour` is in pieces, and only",
         ),
         (
             &|s| {
@@ -460,21 +460,21 @@ fn what_is_not_split_is_refused_saying_why() {
         (
             &|s| {
                 let node = s.node("crashing").named("n").within(all(s, 2));
-                node.read("in", given(s)[1].out("blurred"));
+                node.read("in", given(s)[1].out("colour"));
                 node.read("view", s.input("camera data").named("size"));
                 joined(s, node, "out");
             },
             "n: on work group `all`: `in` is read at each call's own index, so it is taken in pieces: put a `split` before it",
         ),
-        (&|s| joined(s, given(s)[1], "blurred"), "blur.blurred -> joined.pieces: `blur.blurred` is one value, and a `join` takes the pieces of one"),
+        (&|s| joined(s, given(s)[1], "colour"), "blur.colour -> joined.pieces: `blur.colour` is one value, and a `join` takes the pieces of one"),
         (
             &|s| {
-                let node = on(s, "fxaa", "colour", given(s)[1].out("blurred"));
+                let node = on(s, "fxaa", "colour", given(s)[1].out("colour"));
                 let twice = s.node("split").named("twice");
-                twice.read("whole", node.out("smoothed"));
+                twice.read("whole", node.out("colour"));
                 joined(s, twice, "pieces");
             },
-            "n.smoothed -> twice.whole: `n.smoothed` is in pieces already",
+            "n.colour -> twice.whole: `n.colour` is in pieces already",
         ),
         (&|s| joined(s, s.node("split").named("bare"), "pieces"), "bare: nothing is bound to its input `whole`"),
         (

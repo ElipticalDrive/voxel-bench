@@ -133,14 +133,14 @@ fn show_prints_the_program_and_each_edge_with_what_came_of_it() {
     let line = |said: &str, edge: &str| said.lines().find(|l| l.starts_with(&format!("// edge {edge}: "))).unwrap_or_else(|| panic!("{edge} in\n{said}")).to_string();
     edges.iter().for_each(|e| { line(&said, &format!("{} -> {}", e.from, e.to)); });
     // Each line its own edge's notes: what it holds of the view's features among them.
-    assert!(line(&said, "world.value -> shade.lights").contains("`shade` reads it"), "{said}");
+    assert!(line(&said, "world.value -> shade.sky").contains("`shade` reads it"), "{said}");
     let view = line(&said, "view.value -> prim.view");
     assert!(view.contains("`prim` reads it") && view.contains("holds lighting"), "{said}");
     // A feature the view does not request leaves an edge out: the line says so, the others keep
     // their notes.
     let (ok, said, err) = multirenderer(&["show", "spine", "view.lighting=0"]);
     assert!(ok, "{err}");
-    assert!(line(&said, "world.value -> shade.lights").contains("left out"), "{said}");
+    assert!(line(&said, "world.value -> shade.sky").contains("left out"), "{said}");
     assert!(line(&said, "view.value -> shade.view").contains("`shade` reads it"), "{said}");
     assert!(line(&said, "view.value -> prim.view").contains("`prim` reads it") && !said.contains("holds lighting"), "{said}");
 }

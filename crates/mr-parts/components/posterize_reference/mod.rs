@@ -52,7 +52,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
-        outputs: vec![field::port::<Rgb>("posterized").carries("colour")],
+        outputs: vec![field::port::<Rgb>("colour").carries("colour")],
         knobs: crate::edges::field::knobs::LEVELS.to_vec(),
         functions: vec![FnDecl { apis: vec!["scalar"], ..field::map::function("posterized", &camera_data::PIXELS) }],
         meta: &[("is", "reference"), ("effect", "posterizing")],

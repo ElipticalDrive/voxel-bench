@@ -35,7 +35,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
-        outputs: vec![field::port::<Rgb>("toned").carries("colour"), field::port::<Rgb>("truth").carries("colour").truth_of("toned")],
+        outputs: vec![field::port::<Rgb>("colour").carries("colour"), field::port::<Rgb>("truth").carries("colour").truth_of("colour")],
         knobs: crate::edges::field::knobs::WHITE.to_vec(),
         functions: vec![field::map::with_truth(FnDecl { apis: vec!["scalar"], ..field::map::function("toned", &camera_data::PIXELS) })],
         meta: &[("is", "reference"), ("effect", "curve")],

@@ -47,7 +47,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
-        outputs: vec![field::port::<Rgb>("vignetted").carries("colour"), field::port::<Rgb>("truth").carries("colour").truth_of("vignetted")],
+        outputs: vec![field::port::<Rgb>("colour").carries("colour"), field::port::<Rgb>("truth").carries("colour").truth_of("colour")],
         knobs: crate::edges::field::knobs::CORNERS.to_vec(),
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::AtOwn }],

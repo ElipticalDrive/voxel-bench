@@ -53,7 +53,7 @@ fn chain<'s>(s: &'s Structure, scene: Scene<'s>) -> (Node<'s>, Node<'s>) {
     prim.read("query", tris.out("query"));
     shade.read("hits", prim.out("hits"));
     shade.read("materials", scene.world);
-    shade.read("lights", scene.world);
+    shade.read("sky", scene.world);
     prim.read("view", scene.view);
     shade.read("view", scene.view);
     (prim, shade)
@@ -84,7 +84,7 @@ fn pictured(asked: bool) -> Graph {
         prim.read("view", view);
         levels.read("pictures", scene.world);
         shade.read("hits", prim.out("hits"));
-        for port in ["materials", "lights", "pictures"] {
+        for port in ["materials", "sky", "pictures"] {
             shade.read(port, scene.world);
         }
         shade.read("levels", levels.out("levels"));

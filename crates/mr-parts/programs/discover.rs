@@ -31,7 +31,7 @@ impl Build for Renderer {
         disc.read("tiles", disc.out("children")).iterated();
         shade.read("hits", disc.out("hits"));
         shade.read("materials", world);
-        shade.read("lights", world);
+        shade.read("sky", world);
         seed.read("view", view);
         disc.read("view", view);
         shade.read("view", view);

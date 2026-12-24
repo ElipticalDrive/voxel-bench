@@ -47,7 +47,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
-        outputs: vec![field::port::<Rgb>("outlined").carries("colour")],
+        outputs: vec![field::port::<Rgb>("colour").carries("colour")],
         knobs: crate::edges::field::knobs::OUTLINE.to_vec(),
         functions: vec![field::window::function("outlined", &camera_data::PIXELS, vec!["scalar"])],
         meta: &[("is", "reference"), ("effect", "outlining")],

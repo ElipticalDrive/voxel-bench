@@ -21,7 +21,7 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        outputs: vec![crate::edges::the_world::port("lights").gives("lighting.sky")],
+        outputs: vec![crate::edges::the_world::port("sky").gives("lighting.sky")],
         knobs: vec![KnobDecl { name: "seed", default: 1.0, doc: "which lights", step: 1.0, ..Default::default() }],
         functions: vec![FnDecl {
             reads: vec![Read::State],

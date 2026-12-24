@@ -308,7 +308,7 @@ fn two_cameras_of_two_sizes_feed_two_outputs() {
             prim.read("view", view);
             shade.read("view", view);
             shade.read("materials", world);
-            shade.read("lights", world);
+            shade.read("sky", world);
             s.output(shade.out("colour")).named(&format!("{size}_image"));
         }
     });
@@ -418,7 +418,7 @@ fn a_graph_without_the_look_cannot_shade() {
     g.edges.retain(|e| e.from.node != "world" || e.to.node != "shade");
     let err = Program::compile(&g, &mr_parts::library()).err().expect("refused");
     let shown = format!("{err:?}");
-    assert!(shown.contains("needs input `materials`, which is not connected") && shown.contains("needs input `lights`, which is not connected"), "{shown}");
+    assert!(shown.contains("needs input `materials`, which is not connected") && shown.contains("needs input `sky`, which is not connected"), "{shown}");
 }
 
 /// The same renderer, unchanged, run with its output connected to nothing, to a words file,

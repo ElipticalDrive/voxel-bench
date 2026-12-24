@@ -30,7 +30,7 @@ impl DynNode for Node {
 
 pub fn component() -> Component {
     Component {
-        outputs: vec![crate::edges::the_world::port("lights").gives("lighting.sky")],
+        outputs: vec![crate::edges::the_world::port("sky").gives("lighting.sky")],
         knobs: day::knobs(),
         functions: vec![FnDecl {
             writes: vec![Write::Output { port: 0, how: Out::One }],

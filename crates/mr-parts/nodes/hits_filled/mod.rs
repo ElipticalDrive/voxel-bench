@@ -41,7 +41,7 @@ impl DynNode for Node {
 pub fn filler(doc: &'static str, how: Access, apis: Vec<&'static str>, fill: Fill) -> Component {
     Component {
         inputs: vec![field::parted::<ray_query::Hits>("hits"), camera_data::port("view")],
-        outputs: vec![field::parted::<ray_query::Hits>("filled").carries("hits")],
+        outputs: vec![field::parted::<ray_query::Hits>("hits").carries("hits")],
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how }],
             writes: vec![Write::Output { port: 0, how: Out::One }],

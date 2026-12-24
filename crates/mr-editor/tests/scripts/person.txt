@@ -40,7 +40,7 @@ shot target/editor/q-3-unfinished.png
 ask input 750 450
 choose lights
 rename-input lights lighting
-connect lighting shade.lights
+connect lighting shade.sky
 ask output 1300 100
 choose shade.colour
 rename-output colour image

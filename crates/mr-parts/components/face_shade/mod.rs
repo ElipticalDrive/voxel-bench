@@ -1,6 +1,6 @@
 //! Shading by material and face direction only, by the look the world states: no shadows. Sky
 //! where nothing was hit. Without the feature `lighting` (not requested by its view): the
-//! material's colour as it is, black on a miss; the port `lights` then does not exist, so
+//! material's colour as it is, black on a miss; the port `sky` then does not exist, so
 //! nothing need feed it (with the feature, it must be connected). With the feature `textures`
 //! (pictures fed on the port `pictures`): the surface's colour is the texel at the place on the
 //! side hit where its material has a picture there, in place of the flat colour, lit alike.
@@ -57,7 +57,7 @@ pub type Is<'s> = crate::nodes::shading::Shading<'s>;
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
-        inputs: shading::ports(sky::lit::port("lights")),
+        inputs: shading::ports(sky::lit::port("sky")),
         outputs: vec![field::port::<Rgb>("colour")],
         functions: vec![shading::function(vec!["scalar", "wgsl"])],
         code: vec![

@@ -17,7 +17,7 @@ use mr_core::{
 
 mr_core::node_type! {
     Shading: "Shades a view's hits with materials and lights.";
-    takes { hits: laid::Value, view: camera_data::View, materials: materials::Value, lights: sky::Lights }
+    takes { hits: laid::Value, view: camera_data::View, materials: materials::Value, sky: sky::Lights }
     may_take { pictures: pictures::Value, levels: levels::Value }
     gives { colour: field::Value<Rgb> }
     form: &[MetaField::IS_COMPARED],
@@ -25,7 +25,7 @@ mr_core::node_type! {
 
 /// The inputs a component of this type reads first, in this order: `hits` (orientation where
 /// lit or textured, and what a read of pictures takes, `ray_query::seeing`), `view`, `materials`
-/// (their colours), `lights` (as the component reads them, only with lighting), then the
+/// (their colours), `sky` (as the component reads them, only with lighting), then the
 /// pictures' (`materials::seen_ports`). A component with further inputs adds them after these.
 pub(crate) fn ports(lights: Port) -> Vec<Port> {
     let hits = field::parted::<ray_query::Hits>("hits")

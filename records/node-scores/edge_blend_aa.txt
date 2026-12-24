@@ -1,5 +1,5 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
 # changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
-edge_blend_aa vs edge_blend_aa_reference (scalar on cpu)	smoothed	24552/24552	changed=24456/24552 of colour
-edge_blend_aa vs edge_blend_aa_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	smoothed	24552/24552	changed=24456/24552 of colour
+edge_blend_aa vs edge_blend_aa_reference (scalar on cpu)	colour	24552/24552	changed=24456/24552 of colour
+edge_blend_aa vs edge_blend_aa_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	colour	24552/24552	changed=24456/24552 of colour

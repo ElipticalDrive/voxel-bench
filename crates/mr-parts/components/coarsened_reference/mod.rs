@@ -56,7 +56,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![voxel_volume::port("volume"), camera::port("camera"), camera_data::port("view")],
-        outputs: vec![voxel_volume::port("coarsened")],
+        outputs: vec![voxel_volume::port("volume")],
         knobs: volume_coarsened::knobs(),
         functions: vec![FnDecl {
             reads: vec![

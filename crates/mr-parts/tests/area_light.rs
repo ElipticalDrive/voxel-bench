@@ -32,7 +32,7 @@ fn graph(shade: &str, gpu: bool) -> Graph {
         let prim = placed(s.node("primary").named("prim"), gpu);
         let shade = placed(s.node(shade).named("shade"), gpu).knob("rays", 16);
         spine(s, view, cells, [cam, store, walk, prim, shade]);
-        shade.read("sky", cells);
+        shade.read("lights", cells);
         shade.read("camera", cam.out("camera"));
         shade.read("query", walk.out("query"));
     })

@@ -44,7 +44,7 @@ pub fn colour(
 }
 
 /// The same as [`colour`] per pixel in WGSL, for a shader whose input ports are named `hits`
-/// (holding their orientation when lit, and their place with textures), `materials`, `lights`
+/// (holding their orientation when lit, and their place with textures), `materials`, `sky`
 /// and `pictures`: `fn $self.colour(px, screen, h) -> Rgb` black
 /// without materials; `$miss` a
 /// WGSL expression of the colour on a miss (of `l` the lights, `px`, `screen`), `$then` one of
@@ -57,7 +57,7 @@ macro_rules! colour_wgsl {
             "
 fn $self.colour(px: vec2<u32>, screen: vec2<u32>, h: $type.hits) -> Rgb {
 $with lighting
-    let l = $any.lights(0u);
+    let l = $any.sky(0u);
     if (h.material == 0u) {
         let o = ", $miss, ";
         return Rgb(o.x, o.y, o.z);

@@ -96,8 +96,8 @@ fn shaded(shader: &str, asked: bool, gpu: bool) -> Graph {
         let shade = placed(s.node(shader).named("shade"), unit);
         spine(s, view, cells, [cam, store, walk, prim, shade]);
         shade.read("pictures", cells);
-        if ports.contains(&"sky") {
-            shade.read("sky", cells);
+        if ports.contains(&"lights") {
+            shade.read("lights", cells);
         }
         if ports.contains(&"camera") {
             shade.read("camera", cam.out("camera"));

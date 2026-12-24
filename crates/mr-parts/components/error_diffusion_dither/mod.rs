@@ -66,7 +66,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
-        outputs: vec![field::port::<Rgb8>("dithered")],
+        outputs: vec![field::port::<Rgb8>("colour")],
         // Once a run, not over the grid: a grid's cells are split, and each piece would start
         // without the errors of the cells before it.
         functions: vec![FnDecl {

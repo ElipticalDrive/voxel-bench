@@ -25,7 +25,7 @@ impl Build for Renderer {
         raster.read("faces", exposed.out("faces"));
         shade.read("hits", raster.out("hits"));
         shade.read("materials", world);
-        shade.read("lights", world);
+        shade.read("sky", world);
         raster.read("view", view);
         shade.read("view", view);
         s.output(shade.out("colour")).named("image");

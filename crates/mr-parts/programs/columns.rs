@@ -27,7 +27,7 @@ impl Build for Renderer {
         march.read("heightfield", surface.out("heightfield"));
         shade.read("hits", march.out("hits"));
         shade.read("materials", world);
-        shade.read("lights", world);
+        shade.read("sky", world);
         march.read("view", view);
         shade.read("view", view);
         s.output(shade.out("colour")).named("image");

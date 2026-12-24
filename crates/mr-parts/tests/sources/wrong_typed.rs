@@ -13,7 +13,7 @@ impl Build for Renderer {
         let prim = s.add(Primary).view(view);
         let shade = s.add(FaceShade).view(view);
         prim.camra(view);
-        shade.lights(view);
+        shade.sky(view);
         shade.hits(prim.hit);
     }
 }

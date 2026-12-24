@@ -115,7 +115,7 @@ fn chain<'s>(s: &'s Structure, scene: Scene<'s>, hits: impl FnOnce(Edge<'s>)) ->
     prim.read("query", tris.out("query"));
     hits(shade.read("hits", prim.out("hits")));
     shade.read("materials", scene.world);
-    shade.read("lights", scene.world);
+    shade.read("sky", scene.world);
     prim.read("view", scene.view);
     shade.read("view", scene.view);
     s.output(shade.out("colour")).named("image");
@@ -234,8 +234,8 @@ fn branches(how: How) -> Graph {
         scene.mark(flat.read("hits", rays.out("hits")));
         shade.read("materials", scene.world);
         flat.read("materials", scene.world);
-        shade.read("lights", scene.world);
-        flat.read("lights", scene.world);
+        shade.read("sky", scene.world);
+        flat.read("sky", scene.world);
         prim.read("view", scene.view);
         rays.read("view", plain);
         shade.read("view", scene.view);

@@ -217,7 +217,7 @@ fn two_worlds() -> Graph {
     let mut sky = g.inputs[at].clone();
     sky.name = "sky".into();
     g.inputs.insert(at + 1, sky);
-    edge_mut(&mut g, "world", "shade.lights").from = end("sky");
+    edge_mut(&mut g, "world", "shade.sky").from = end("sky");
     g
 }
 
@@ -434,7 +434,7 @@ fn two_views() -> Graph {
             prim.read("view", view);
             shade.read("hits", prim.out("hits"));
             shade.read("materials", world);
-            shade.read("lights", world);
+            shade.read("sky", world);
             shade.read("view", view);
             s.output(shade.out("colour")).named(output);
         }
@@ -452,7 +452,7 @@ fn each_output_shows_the_features_of_its_own_view() {
     // the far view's lighting, not requested, leaves out.
     let made = &open(&e).session.status().unwrap().made_from;
     let edges = open(&e).doc.graph().edges.iter().map(|g| format!("{} -> {}", g.from, g.to));
-    let kept: Vec<String> = edges.filter(|g| g != "world.value -> shade_f.lights").collect();
+    let kept: Vec<String> = edges.filter(|g| g != "world.value -> shade_f.sky").collect();
     assert_eq!(*made, kept);
     // Each output's row is its own view's knob, its `left out` line its own view's.
     let sets = |input: &str| Sets::Field { input: input.into(), field: "lighting".into(), driven: false };
@@ -686,7 +686,7 @@ fn pictured() -> Editor {
         prim.read("view", view);
         shade.read("hits", prim.out("hits"));
         shade.read("materials", cells);
-        shade.read("lights", cells);
+        shade.read("sky", cells);
         shade.read("view", view);
         shade.read("pictures", cells);
         s.output(shade.out("colour")).named("image");

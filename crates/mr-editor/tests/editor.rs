@@ -1800,7 +1800,7 @@ fn a_program_of_typed_nodes_edited_builds_what_the_canvas_showed() {
         Edit::SetComponent { id: "more".into(), component: "face_shade".into() },
         Edit::Bind(hits.clone()),
         Edit::Bind(world("materials")),
-        Edit::Bind(world("lights")),
+        Edit::Bind(world("sky")),
         Edit::Bind(view("more")),
         Edit::SetTiming { edge: hits, timing: Timing::Late },
         Edit::Unbind(view("shade")),
@@ -1809,7 +1809,7 @@ fn a_program_of_typed_nodes_edited_builds_what_the_canvas_showed() {
         doc.edit(&e).unwrap_or_else(|why| panic!("{e:?}: {why}"));
     }
     let text = doc.text();
-    for line in ["let more = s.add(mr_parts::parts::FaceShade).named(\"more\");", "more.hits(prim.hits.late());", "shade.hits(prim.hits).lights(world);"] {
+    for line in ["let more = s.add(mr_parts::parts::FaceShade).named(\"more\");", "more.hits(prim.hits.late());", "shade.hits(prim.hits).sky(world);"] {
         assert!(text.contains(line), "{line}\n{text}");
     }
     let of = |g: &Graph| {
@@ -2862,7 +2862,7 @@ fn a_group_stands_in_the_structure_the_canvas_and_the_report() {
         let b = s.input("world lighting").named("b");
         let r = s.node("face_shade").named("r");
         let g = s.group("world").named("g").member("materials", a).member("lighting", b);
-        r.read("lights", g);
+        r.read("sky", g);
         r.read("materials", g.out("materials"));
         s.output(g).named("whole");
     });
@@ -2879,7 +2879,7 @@ fn a_group_stands_in_the_structure_the_canvas_and_the_report() {
     let (pasted, _) = gesture::paste(&g, &copied);
     let twice = to_text(pasted).unwrap();
     assert!(twice.contains("group g2 : world materials=a2.value lighting=b2.value\n"), "{twice}");
-    assert!(twice.contains("edge g2.value -> r2.lights\n"), "{twice}");
+    assert!(twice.contains("edge g2.value -> r2.sky\n"), "{twice}");
 
     let library = Described::new(&mr_parts::library());
     let s = scene(&g, &Layout::default(), &library, &[]);

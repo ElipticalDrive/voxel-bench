@@ -26,7 +26,7 @@ impl Build for Renderer {
         prim.read("camera", cam.out("camera"));
         shade.read("hits", prim.out("hits"));
         shade.read("materials", world);
-        shade.read("lights", world);
+        shade.read("sky", world);
         prim.read("view", view);
         shade.read("view", view);
         s.output(shade.out("colour")).named("image");

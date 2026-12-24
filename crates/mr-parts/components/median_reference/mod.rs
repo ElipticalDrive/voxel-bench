@@ -27,7 +27,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
-        outputs: vec![field::port::<Rgb>("filtered").carries("colour")],
+        outputs: vec![field::port::<Rgb>("colour").carries("colour")],
         knobs: crate::edges::field::knobs::MEDIAN.to_vec(),
         functions: vec![field::window::function("median_of", &camera_data::PIXELS, vec!["scalar"])],
         meta: &[("is", "reference"), ("effect", "denoising")],

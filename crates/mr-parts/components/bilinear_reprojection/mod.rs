@@ -104,7 +104,7 @@ pub fn component() -> Component {
             camera::port("last_camera"),
             camera_data::port("view"),
         ],
-        outputs: vec![field::port::<Rgb>("moved").carries("colour")],
+        outputs: vec![field::port::<Rgb>("colour").carries("colour")],
         functions: vec![FnDecl {
             reads: vec![
                 Read::Input { input: 0, how: Access::AtOwn },

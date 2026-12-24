@@ -54,11 +54,11 @@ do choose face_shade
 done wire primary.hits face_shade.hits
 
 say The shading reads the world's materials and lighting: drag a wire from the world input to
-say the shading's port "materials", and another to its port "lights".
+say the shading's port "materials", and another to its port "sky".
 do connect world shade.materials
-do connect world shade.lights
+do connect world shade.sky
 done wire world face_shade.materials
-done wire world face_shade.lights
+done wire world face_shade.sky
 
 say And from the view input to the shading's port "view".
 do connect data shade.view

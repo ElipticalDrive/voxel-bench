@@ -66,7 +66,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
-        outputs: vec![field::port::<Rgb>("toned").carries("colour")],
+        outputs: vec![field::port::<Rgb>("colour").carries("colour")],
         knobs: vec![
             KnobDecl { name: "white", default: 2.0, doc: "the brightness the curve maps to 1", ..Default::default() },
             KnobDecl { name: "size", default: 256.0, doc: "the table's points (2 to 4096)", range: Some((2.0, 4096.0)), step: 1.0, spacing: mr_core::Spacing::Logarithmic, ..Default::default() },

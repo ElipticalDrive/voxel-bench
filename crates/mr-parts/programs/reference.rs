@@ -27,7 +27,7 @@ impl Build for Renderer {
         rays.read("view", view);
         shade.read("hits", rays.out("hits"));
         shade.read("materials", world);
-        shade.read("lights", world);
+        shade.read("sky", world);
         shade.read("view", view);
         s.output(shade.out("colour")).named("image");
     }

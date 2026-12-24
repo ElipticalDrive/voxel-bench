@@ -27,7 +27,7 @@ fn at(hour: f64) -> Image {
         prim.read("query", walk.out("query"));
         shade.read("hits", prim.out("hits"));
         shade.read("materials", world);
-        shade.read("sky", sky.out("lights"));
+        shade.read("sky", sky.out("sky"));
         shade.read("lights", sun.out("lights"));
         shade.read("camera", cam.out("camera"));
         shade.read("query", walk.out("query"));

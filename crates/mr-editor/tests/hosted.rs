@@ -505,7 +505,7 @@ fn a_canvas_edit_is_an_edit_of_the_source() {
 
     // A node added, bound, renamed; an edge rebound, taken out and bound again: each statement
     // added at the end of the function building the structure, as a paste puts it.
-    let posterized = "        s.output(levels.out(\"posterized\")).named(\"posterized\");\n";
+    let posterized = "        s.output(levels.out(\"colour\")).named(\"posterized\");\n";
     let last = |t: &str, line: &str| {
         let close = t.find(posterized).unwrap() + posterized.len();
         let close = close + t[close..].find("    }\n").unwrap();
@@ -519,11 +519,11 @@ fn a_canvas_edit_is_an_edit_of_the_source() {
     assert_eq!(of(&app, &file).running(), Some(Running::Unsaved));
     let end = |node: &str, port: &str| mr_core::graph::End { node: node.into(), port: port.into() };
     let input = |name: &str| end(name, mr_core::graph::INPUT_PORT);
-    let into = [(end("raster", "hits"), "hits"), (input("world"), "materials"), (input("world"), "lights"), (input("view"), "view")];
+    let into = [(end("raster", "hits"), "hits"), (input("world"), "materials"), (input("world"), "sky"), (input("view"), "view")];
     for (from, port) in &into {
         edit(&mut app, Edit::Bind(EdgeId { from: from.clone(), to: end("more", port) }));
     }
-    let reads = ["more.read(\"hits\", raster.out(\"hits\"));", "more.read(\"materials\", world);", "more.read(\"lights\", world);", "more.read(\"view\", view);"];
+    let reads = ["more.read(\"hits\", raster.out(\"hits\"));", "more.read(\"materials\", world);", "more.read(\"sky\", world);", "more.read(\"view\", view);"];
     let bound = reads.iter().fold(added.clone(), |t, r| last(&t, r));
     assert_eq!(text(&app), bound, "{:?}", app.editor.refused);
     edit(&mut app, Edit::RenameNode { id: "cam".into(), to: "eye".into() });

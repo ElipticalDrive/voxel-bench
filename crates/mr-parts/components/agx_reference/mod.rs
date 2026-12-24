@@ -48,7 +48,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
-        outputs: vec![field::port::<Rgb>("toned").carries("colour")],
+        outputs: vec![field::port::<Rgb>("colour").carries("colour")],
         functions: vec![FnDecl { apis: vec!["scalar"], ..field::map::function("toned", &camera_data::PIXELS) }],
         meta: &[("is", "reference"), ("effect", "agx")],
         known: mr_core::known_maker(known::answers),

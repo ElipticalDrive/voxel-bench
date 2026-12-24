@@ -2,5 +2,5 @@
 # Written by `multirenderer fuzz`; a key's set with a finding is not counted. A key whose lines are removed is recorded anew.
 next	directed_faces	6
 directed_faces vs faces_by_eye (scalar on cpu)
-	kept.samples	equal	4-5
+	faces.samples	equal	4-5
 		4092/4092	2

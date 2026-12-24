@@ -160,7 +160,7 @@ const REPLAY: &[Held] = &[
             n3.read("hits", n0.out("hits"));
             n3.read("view", i1);
             n3.read("materials", i2);
-            n3.read("lights", i3);
+            n3.read("sky", i3);
             s.output(n3.out("colour")).named("n3_colour");
             s.output(n0.out("hits")).named("n0_hits");
         },
@@ -199,16 +199,16 @@ const REPLAY: &[Held] = &[
             let n4 = s.node("tone_curve").named("n4").api("scalar");
             let n5 = s.node("tone_curve").named("n5").api("scalar");
             n1.read("view", i2);
-            n1.read("colour", n2.out("toned"));
-            n2.read("colour", n3.out("toned"));
+            n1.read("colour", n2.out("colour"));
+            n2.read("colour", n3.out("colour"));
             n2.read("view", i0);
-            n3.read("colour", n4.out("toned"));
+            n3.read("colour", n4.out("colour"));
             n3.read("view", i1);
-            n4.read("colour", n5.out("toned"));
+            n4.read("colour", n5.out("colour"));
             n4.read("view", i2);
-            n5.read("colour", n4.out("toned")).late();
+            n5.read("colour", n4.out("colour")).late();
             n5.read("view", i2);
-            s.output(n1.out("toned")).named("n1_toned");
+            s.output(n1.out("colour")).named("n1_toned");
         },
     },
     Held {
@@ -311,15 +311,15 @@ const REPLAY: &[Held] = &[
             let n0 = s.node("clamped_history").named("n0").within(k_gpu).api("wgsl").knob("space", 1);
             let n1 = s.node("emboss").named("n1").api("scalar");
             let n2 = s.node("channel_shift").named("n2").api("scalar");
-            n0.read("colour", n0.out("blended")).late();
-            n0.read("last", n1.out("embossed")).late();
+            n0.read("colour", n0.out("colour")).late();
+            n0.read("last", n1.out("colour")).late();
             n0.read("view", i0);
-            n1.read("colour", n1.out("embossed")).late();
+            n1.read("colour", n1.out("colour")).late();
             n1.read("view", i1).late();
-            n2.read("colour", n0.out("blended"));
+            n2.read("colour", n0.out("colour"));
             n2.read("view", i2);
-            s.output(n2.out("shifted")).named("n2_shifted");
-            s.output(n1.out("embossed")).named("n1_embossed");
+            s.output(n2.out("colour")).named("n2_shifted");
+            s.output(n1.out("colour")).named("n1_embossed");
         },
     },
     Held {

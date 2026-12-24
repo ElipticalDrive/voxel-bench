@@ -19,6 +19,6 @@ mr_core::node_type! {
         last_camera: camera::Value,
         view: camera_data::View,
     }
-    gives { moved: field::Value<Rgb> }
+    gives { colour: field::Value<Rgb> }
     form: &[MetaField::IS_COMPARED],
 }
