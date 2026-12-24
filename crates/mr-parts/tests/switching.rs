@@ -17,7 +17,7 @@ use mr_core::{
     Access, Builds, Category, Component, Domain, DynNode, Feature, FnDecl, Graph, Io, Kind, Library,
     Merge, Options, Out, Port, Program, Read, Stored, Value, Write,
 };
-use mr_core::structure::Gate;
+use mr_core::structure::{Gate, Node, Output, Structure};
 use mr_parts::planted;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -273,20 +273,49 @@ fn relaying_glowing() -> Component {
     c
 }
 
-/// The 1s and the 2s that arrived at `p` since the start, its state, then the word of `z`; `c`
+/// A planted number, carrying no kind of information: no feature is asked of it.
+struct Count(u32);
+
+fn count(name: &'static str) -> Port {
+    let upload = |v: &Value| vec![v.downcast_ref::<Count>().expect("a count").0];
+    let download = |w: &[u32], _: Option<Value>, _: u32| -> Value { Box::new(Count(w[0])) };
+    Port::of::<Count>(name).stored(Stored::new(1, upload, download))
+}
+
+/// The first word of its input `x`, as a number.
+struct Counts;
+impl DynNode for Counts {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        io.put(0, Count(first(io, 0)));
+    }
+}
+
+fn counts() -> Component {
+    let new = mr_core::node_maker(|_| Box::new(Counts));
+    Component { inputs: vec![words("x")], outputs: vec![count("out").carries("x")], functions: vec![once("number", &[0])], ..Component::new("A planted part.", new) }
+}
+
+/// `sums` reading as its `z` the word of `from`, as a number.
+fn numbered<'s>(s: &'s Structure, sums: Node<'s>, from: Output<'s>) {
+    let n = s.node("counts");
+    n.read("x", from);
+    sums.read("z", n.out("out"));
+}
+
+/// The 1s and the 2s that arrived at `p` since the start, its state, then the number `z`; `c`
 /// and `d` are read, so what makes them is of its part.
 #[derive(Default)]
 struct Summing([u32; 2]);
 impl DynNode for Summing {
     fn call(&mut self, _: usize, io: &mut Io) {
         io.input::<Steps>(2).0.iter().for_each(|&k| self.0[k as usize - 1] += 1);
-        io.put(0, Words(vec![self.0[0], self.0[1], first(io, 3)]));
+        io.put(0, Words(vec![self.0[0], self.0[1], io.input::<Count>(3).0]));
     }
 }
 
 fn summing() -> Component {
     let f = FnDecl { pure: false, ..once("sum", &[0, 1, 2, 3]) };
-    let inputs = vec![steps("c"), steps("d"), steps("p").asynchronous(), words("z")];
+    let inputs = vec![steps("c"), steps("d"), steps("p").asynchronous(), count("z")];
     Component { inputs, outputs: vec![words("out").carries("p").carries("z")], functions: vec![f], ..Component::new("A planted part.", mr_core::node_maker(|_| Box::new(Summing::default()))) }
 }
 
@@ -341,6 +370,7 @@ fn planted_library() -> Library {
         ("relays_more", mr_core::component_maker(|| relaying(true, true))),
         ("relays_shown", mr_core::component_maker(|| relaying(false, true))),
         ("sums", mr_core::component_maker(summing)),
+        ("counts", mr_core::component_maker(counts)),
         ("passes", mr_core::component_maker(passing)),
         ("relays_glowing", mr_core::component_maker(relaying_glowing)),
         ("looks", mr_core::component_maker(looking)),
@@ -616,7 +646,7 @@ fn given_steps(relay: &str, on: bool) -> Graph {
         sums.read("c", c.out("out"));
         sums.read("d", d.out("out"));
         sums.read("p", p.out("out")).asynchronous();
-        sums.read("z", z.out("out"));
+        numbered(s, sums, z.out("out"));
         s.output(sums.out("out")).named("out");
         s.output(d.out("out")).named("steps");
     })
@@ -666,7 +696,7 @@ fn a_switch_takes_a_producer_away_before_another() {
         sums.read("c", c.out("out"));
         sums.read("d", d.out("out"));
         sums.read("p", relay("p").out("out")).asynchronous();
-        sums.read("z", looks.out("out"));
+        numbered(s, sums, looks.out("out"));
         s.output(sums.out("out")).named("out");
         s.output(d.out("out")).named("steps");
     }));
@@ -701,7 +731,7 @@ fn a_switch_changes_what_reads_a_producer() {
             sums.read("c", c.out("out"));
             sums.read("d", d.out("out"));
             sums.read("p", last.out("out")).asynchronous();
-            sums.read("z", looks.out("out"));
+            numbered(s, sums, looks.out("out"));
             s.output(sums.out("out")).named("out");
             s.output(d.out("out")).named("steps");
         });
@@ -742,7 +772,7 @@ fn growing(extra: &str) -> Graph {
         sums.read("c", c.out("out"));
         sums.read("d", d.out("out"));
         sums.read("p", p.out("out")).asynchronous();
-        sums.read("z", s.node("one").named("one").out("out"));
+        numbered(s, sums, s.node("one").named("one").out("out"));
         s.output(sums.out("out")).named("out");
         s.output(d.out("out")).named("steps");
     })
@@ -829,7 +859,7 @@ fn the_parts_beside_a_section_narrowed_go_on_with_it() {
                 sums.read("c", c.out("out"));
                 sums.read("d", d.out("out"));
                 sums.read("p", from.out("out")).asynchronous();
-                sums.read("z", one.out("out"));
+                numbered(s, sums, one.out("out"));
                 sums
             };
             s.output(sums("sums", &p).out("out")).named("out");

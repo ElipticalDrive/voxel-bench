@@ -634,6 +634,49 @@ fn an_input_asks_its_writer_for_a_feature_its_node_supports_in_another_kind() {
     }
 }
 
+/// A chain of two nodes each adding a feature of its own to one kind of information, both
+/// requested, is valid in both orders: neither asks the one before it for what it brings itself,
+/// so nobody asks that one for it. Before one supporting neither, on the way to the output, both are
+/// lost, each said once.
+#[test]
+fn a_chain_of_nodes_each_bringing_its_own_feature_is_valid_in_any_order() {
+    let mut lib = planted_library(&Arc::default());
+    let adding = |f: Feature| move || {
+        let inputs = vec![words("x"), words("glow").only_with(f), view(&[f])];
+        planted(inputs, vec![words("out").carries("x")], vec![once("paint", &[0, 1], &[0])], move |k| Box::new(Shiny(k.with(f.name))))
+    };
+    lib.components_mut().extend([
+        ("shines", mr_core::component_maker(adding(SHINE))),
+        ("gleams", mr_core::component_maker(adding(GLEAM))),
+    ]);
+    let chain = |order: [&str; 2], last: &str| {
+        built(|s| {
+            let v = requesting(s, &[("shine", 1), ("gleam", 1)]);
+            let glow = s.node("base").named("glow");
+            let mut x = s.node("base").named("base").out("out");
+            for component in order {
+                let n = s.node(component).named(component);
+                n.read("x", x);
+                n.read("glow", glow.out("out"));
+                n.read("view", v);
+                x = n.out("out");
+            }
+            let end = s.node(last).named("end");
+            end.read("x", x);
+            s.output(end.out("out")).named("a");
+        })
+    };
+    let options = Options { builds: Builds::Wait, ..Options::default() };
+    for order in [["shines", "gleams"], ["gleams", "shines"]] {
+        let mut p = compiled(&chain(order, "pass"), &lib).unwrap_or_else(|e| panic!("{order:?}: {e}"));
+        assert_eq!(p.features()[0].supported, ["gleam", "shine"], "{order:?}");
+        assert_eq!(first_words(&mut p), [("a".to_string(), 3)], "{order:?}");
+        let said: Vec<String> = Program::refused(&chain(order, "block"), &lib, options).iter().map(|e| e.to_string()).collect();
+        assert_eq!(said.len(), 2, "{order:?}: {said:?}");
+        assert!(said.iter().all(|e| e.starts_with("a: its view `v` requests")), "{order:?}: {said:?}");
+    }
+}
+
 /// Every refusal of a graph is gathered before any code of it is made, none hiding another: an
 /// output lacking support beside a knob its node does not have, both named, by the gathering
 /// alone (which makes no code) as by compiling.
@@ -885,16 +928,15 @@ fn a_producers_fault_is_refused_beside_another() {
     // node `u` of the producer reading `o.f`):
     // the producer's fault (on its node, on the edge into it, in what is planted), what names it
     // and how many refusals there are in all (the lacking support, the fault, what follows it:
-    // the input a mismatched edge leaves unbound; where `u` reads its own words, that input asking
-    // it for the feature `v` requests, which it lacks).
+    // the input a mismatched edge leaves unbound).
     let faults: [(Plant, &str, usize); 18] = [
         (|f| { f.o.knob("zz", 1); }, "o: `opens` has no knob `zz`", 2),
         (|f| { f.o.read("view", f.v); }, "v.value -> o.view: o.view is already bound", 2),
         (|f| { f.bound.fuse(); }, "v.value -> o.view: marked `fuse`, and it cannot be: `o` reads it other than at its own index", 2),
         (|f| { based(f, "tied_nowhere"); }, "cannot be opened for `unopenable`: planted: no such device", 2),
         (|f| { based(f, "tied_stored"); }, "u.f: is read as stored, and what is bound to it is open", 2),
-        (|f| { let u = reading(f, "u", "tied"); u.read("x", u.out("out")); }, "a cycle with no timing to break it", 3),
-        (|f| { let u = based(f, "tied").0; u.read("x", u.out("out")).iterated(); }, "an iterated edge carries a set of items, and u.out", 3),
+        (|f| { let u = reading(f, "u", "tied"); u.read("x", u.out("out")); }, "a cycle with no timing to break it", 2),
+        (|f| { let u = based(f, "tied").0; u.read("x", u.out("out")).iterated(); }, "an iterated edge carries a set of items, and u.out", 2),
         (|f| { based(f, "tied_requires"); }, "requires `top` of u.f, which its provider does not offer", 2),
         (|f| { reading(f, "u", "tied"); }, "u: needs input `x`, which is not connected", 2),
         (|f| {
@@ -907,7 +949,7 @@ fn a_producers_fault_is_refused_beside_another() {
             let u = based(f, "tied").0;
             u.read("x", u.out("out")).iterated();
             u.read("x", u.out("out")).iterated();
-        }, "already has an iterated edge", 3),
+        }, "already has an iterated edge", 2),
         (|f| { let r = relayed(f, "relay"); r.read("h", r.out("g")).late(); }, "a self-reference", 2),
         (|f| { let r = relayed(f, "relay"); r.read("h", r.out("g")).gate(Gate::default()); }, "call themselves across gates", 2),
         (|f| { let r = relayed(f, "relay_stored"); r.read("h", r.out("g")).gate(Gate::default()); }, "open functions carried across a gate read", 2),
@@ -917,7 +959,7 @@ fn a_producers_fault_is_refused_beside_another() {
             based(f, "tied");
             let u = reading(f, "u2", "tied");
             u.read("x", u.out("out")).iterated();
-        }, "has no value for the first round", 4),
+        }, "has no value for the first round", 3),
         // What only a node's object says: whether it takes the words of a state that arrives.
         (|f| {
             let u = f.s.node("asks").named("u");
