@@ -23,6 +23,34 @@ pub trait Camera {
         let _ = points;
         [0, 0, screen[0], screen[1]]
     }
+    /// Where on a frame `screen` wide and high the camera sees `p`: the frame position of the
+    /// ray through `p`, pixel (i, j)'s centre at (i, j), so that `p` belongs to pixel
+    /// (floor(x + 0.5), floor(y + 0.5)); a position outside the frame is given as it is. `None`
+    /// where no ray of the camera passes through `p`.
+    ///
+    /// The default, right to the pixel for any camera and slow (it asks every pixel's ray),
+    /// gives the centre of the pixel whose ray passes nearest `p` with `p` in front of it,
+    /// `None` if no pixel's ray has `p` in front. A camera that can invert its rays states that.
+    fn pixel(&self, p: Vec3, screen: [u32; 2]) -> Option<[f32; 2]> {
+        let mut best: Option<(f64, [f32; 2])> = None;
+        for j in 0..screen[1] {
+            for i in 0..screen[0] {
+                let ray = self.ray([i, j], screen).ray;
+                let d = [0, 1, 2].map(|k| f64::from(p[k]) - f64::from(ray.origin[k]));
+                let dir = ray.dir.map(f64::from);
+                let along = exact::dot(d, dir);
+                if along <= 0.0 {
+                    continue;
+                }
+                let off = exact::cross(d, dir);
+                let gap = exact::dot(off, off) / exact::dot(dir, dir);
+                if best.is_none_or(|(least, _)| gap < least) {
+                    best = Some((gap, [i as f32, j as f32]));
+                }
+            }
+        }
+        best.map(|(_, at)| at)
+    }
 }
 
 /// What a camera edge carries.
@@ -38,6 +66,10 @@ impl<T: Camera + ?Sized> Camera for &T {
     fn bounds(&self, points: &[Vec3], screen: [u32; 2]) -> [u32; 4] {
         (**self).bounds(points, screen)
     }
+    #[inline]
+    fn pixel(&self, p: Vec3, screen: [u32; 2]) -> Option<[f32; 2]> {
+        (**self).pixel(p, screen)
+    }
 }
 
 /// A shared one calls it.
@@ -50,6 +82,10 @@ impl<T: Camera + ?Sized> Camera for Arc<T> {
     fn bounds(&self, points: &[Vec3], screen: [u32; 2]) -> [u32; 4] {
         (**self).bounds(points, screen)
     }
+    #[inline]
+    fn pixel(&self, p: Vec3, screen: [u32; 2]) -> Option<[f32; 2]> {
+        (**self).pixel(p, screen)
+    }
 }
 
 /// Its dynamic form: each call counted.
@@ -61,6 +97,10 @@ impl<T: Camera> Camera for Indirect<T> {
     fn bounds(&self, points: &[Vec3], screen: [u32; 2]) -> [u32; 4] {
         self.tick();
         self.0.bounds(points, screen)
+    }
+    fn pixel(&self, p: Vec3, screen: [u32; 2]) -> Option<[f32; 2]> {
+        self.tick();
+        self.0.pixel(p, screen)
     }
 }
 
@@ -229,24 +269,30 @@ impl Camera for Pinhole {
         Cast { ray: self.through(px, screen), cone: Cone { width: 0.0, spread: 2.0 * self.half / screen[1].max(1) as f32 } }
     }
     fn bounds(&self, points: &[Vec3], screen: [u32; 2]) -> [u32; 4] {
-        let (w, h) = (screen[0] as f32, screen[1] as f32);
-        let aspect = w / h;
         let [mut x0, mut y0, mut x1, mut y1] = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
         for &p in points {
-            let d = math::sub(p, self.eye);
-            let z = math::dot(d, self.forward);
-            if z <= 0.0 {
+            let Some([x, y]) = self.pixel(p, screen) else {
                 // Behind the eye: the projection does not bound it.
                 return [0, 0, screen[0], screen[1]];
-            }
-            // Inverse of `ray`: the pixel whose centre's ray passes through `p`.
-            let x = (math::dot(d, self.right) / z / (self.half * aspect) + 1.0) / 2.0 * w - 0.5;
-            let y = (1.0 + self.shift - math::dot(d, self.up) / z / self.half) / 2.0 * h - 0.5;
+            };
             (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
         }
         // A pixel of margin on each side for rounding.
         let clamp = |v: f32, hi: u32| v.clamp(0.0, hi as f32) as u32;
         [clamp(x0.floor() - 1.0, screen[0]), clamp(y0.floor() - 1.0, screen[1]), clamp(x1.ceil() + 2.0, screen[0]), clamp(y1.ceil() + 2.0, screen[1])]
+    }
+    /// The inverse of `ray`; nothing at the eye or behind it.
+    fn pixel(&self, p: Vec3, screen: [u32; 2]) -> Option<[f32; 2]> {
+        let (w, h) = (screen[0] as f32, screen[1] as f32);
+        let aspect = w / h;
+        let d = math::sub(p, self.eye);
+        let z = math::dot(d, self.forward);
+        if z <= 0.0 {
+            return None;
+        }
+        let x = (math::dot(d, self.right) / z / (self.half * aspect) + 1.0) / 2.0 * w - 0.5;
+        let y = (1.0 + self.shift - math::dot(d, self.up) / z / self.half) / 2.0 * h - 0.5;
+        Some([x, y])
     }
 }
 
@@ -418,6 +464,25 @@ pub(crate) fn footprint_holds<C: Camera + ?Sized>(camera: &C, grows: f64) {
     assert!((far.1 / near.1 - grows).abs() < 1e-6 * grows, "{} wide 10 away, {} 1000 away", near.1, far.1);
 }
 
+/// For tests of a camera: of frames 33 pixels square and 7 by 3, a point of any pixel's ray,
+/// half, 10 or 1000 along it, is seen at that pixel's centre.
+#[cfg(test)]
+pub(crate) fn pixel_holds<C: Camera + ?Sized>(camera: &C) {
+    for screen in [[33, 33], [7, 3]] {
+        for j in 0..screen[1] {
+            for i in 0..screen[0] {
+                let ray = camera.ray([i, j], screen).ray;
+                for d in [0.5, 10.0, 1000.0] {
+                    let p = math::add(ray.origin, math::scale(ray.dir, d));
+                    let got = camera.pixel(p, screen);
+                    let near = |at: [f32; 2]| (at[0] - i as f32).abs() <= 1e-3 && (at[1] - j as f32).abs() <= 1e-3;
+                    assert!(got.is_some_and(near), "pixel {:?} of {screen:?}, {d} along: seen at {got:?}", [i, j]);
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -426,6 +491,22 @@ mod tests {
     #[test]
     fn a_pinhole_s_footprint_is_its_rays_width_growing_with_distance() {
         footprint_holds(&Pinhole::looking([-30.0, 12.0, -40.0], [2.5, 0.5, 0.5], 60.0, 0.0), 100.0);
+    }
+
+    #[test]
+    fn a_pinhole_sees_a_point_of_a_pixel_s_ray_at_that_pixel() {
+        let pinhole = Pinhole::looking([-30.0, 12.0, -40.0], [2.5, 0.5, 0.5], 60.0, 0.25);
+        pixel_holds(&pinhole);
+        assert_eq!(pinhole.pixel([-62.5, 23.5, -80.5], [33, 33]), None);
+    }
+
+    /// Given rays have no inverse of their own: the default finds the pixel.
+    #[test]
+    fn given_rays_see_a_point_of_a_pixel_s_ray_at_that_pixel() {
+        let pinhole = Pinhole::looking([-30.0, 12.0, -40.0], [2.5, 0.5, 0.5], 60.0, 0.0);
+        let rays = Rays((0..33 * 33).map(|k| pinhole.through([k % 33, k / 33], [33, 33])).collect());
+        pixel_holds(&rays);
+        assert_eq!(rays.pixel([-62.5, 23.5, -80.5], [33, 33]), None);
     }
 
     #[test]

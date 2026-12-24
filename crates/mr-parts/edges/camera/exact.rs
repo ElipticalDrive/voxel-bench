@@ -1,5 +1,5 @@
 //! What the references of cameras share, written once for them to draw on: vectors in `f64`
-//! ([`sub`], [`cross`], [`unit`]), a camera's axes aimed from the eye at the target with y up
+//! ([`sub`], [`dot`], [`cross`], [`unit`]), a camera's axes aimed from the eye at the target with y up
 //! ([`aimed`]), and the known answer of rays asked at pixels ([`rays`]).
 use super::Camera;
 use mr_core::Ray;
@@ -10,6 +10,9 @@ pub type V = [f64; 3];
 
 pub fn sub(a: V, b: V) -> V {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+pub fn dot(a: V, b: V) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 pub fn cross(a: V, b: V) -> V {
     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
