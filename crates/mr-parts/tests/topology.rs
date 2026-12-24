@@ -3,7 +3,9 @@
 //! on one of two run there, the scheduler's counts naming them, no more of a unit's running at
 //! once than it has cores (counted by the scheduler and by the nodes themselves); one placed
 //! nowhere runs on the default unit, stated or not. A producer whose nodes are on two units has
-//! each run on its own; two producers in lockstep but for their units stay apart. The
+//! each run on its own; two producers in lockstep but for their units stay apart, unless the
+//! option `merge` merges parts on units of one machine too: a chain over two units gives the same
+//! values with no part merged, those on one unit, and all of them, each node on its unit. The
 //! deterministic schedule gives the values the free one gives. A graph of the caller's part with
 //! its nodes on two units, and one driving a GPU from a unit of one core, give the values they
 //! give on one. What no topology is, is refused, saying why; and a program is written with all
@@ -14,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use mr_core::structure::{Structure, Unit};
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Graph, Io, KnobDecl, Library, Options, Out, Port, Program, RanOn, Read, Stored, Write};
+use mr_core::{Access, Component, Domain, DynNode, FnDecl, Graph, Io, KnobDecl, Library, Merge, Options, Out, Port, Program, RanOn, Read, Stored, Write};
 use mr_testing::{built, frame_stored, graph, unopened};
 
 /// The device slot the system itself runs on.
@@ -214,6 +216,50 @@ fn a_part_across_units_runs_each_node_on_its_own() {
     // Every value once, in order, matched by the run of `a` it was made from.
     assert_eq!(gave[0], gave[1]);
     assert_eq!(gave[0][4], (1..=20).map(|k| k * 10_000 + 1_111).collect::<Vec<u32>>());
+}
+
+/// A chain read asynchronously all along: `a` and `b` on unit `one`, `c` on unit `two`, `r`
+/// of the caller's part.
+fn chain_over_two_units(s: &Structure) {
+    let (one, two) = (s.unit(&[HOST]).cores(1).named("one"), s.unit(&[HOST]).cores(1).named("two"));
+    let node = |component: &str, name: &str, id: i32, unit: i32| s.node(component).named(name).knob("id", id).knob("unit", unit);
+    let a = node("source", "a", 0, 0).within(one);
+    let b = node("one", "b", 1, 0).within(one);
+    let c = node("one", "c", 2, 1).within(two);
+    let r = node("one", "r", 4, 3);
+    b.read("in", a.out("out")).asynchronous();
+    c.read("in", b.out("out")).asynchronous();
+    r.read("in", c.out("out")).asynchronous();
+    s.output(r.out("out")).named("r");
+}
+
+#[test]
+fn merging_parts_across_units_is_an_option_giving_the_same_values_at_each_setting() {
+    let g = built(chain_over_two_units);
+    let off = "they are in lockstep, but the option `merge` is off";
+    let units = "its two parts run on the cores of two units";
+    let mut gave: Vec<Vec<Vec<u32>>> = vec![];
+    for (merge, tasks, a_b, b_c) in [(Merge::Off, 3, Some(off), Some(units)), (Merge::Unit, 2, None, Some(units)), (Merge::Machine, 1, None, None)] {
+        let seen = Arc::new(Seen::default());
+        let options = Options { merge, ..Options::default() };
+        let mut p = Program::compile_with(&g, &library(&seen), options).unwrap_or_else(|e| panic!("{e:?}"));
+        until(&mut p, || seen.gave(4).len() >= 20);
+        assert_eq!(p.tasks(), tasks, "{merge:?}");
+        for (edge, why) in [("a.out -> b.in", a_b), ("b.out -> c.in", b_c)] {
+            let shown = p.edges().iter().find(|e| e.edge == edge).unwrap().lockstep.clone();
+            match why {
+                Some(why) => assert_eq!(shown, Some(Err(why.into())), "{merge:?} {edge}"),
+                None => assert!(matches!(shown, Some(Ok(_))), "{merge:?} {edge}: {shown:?}"),
+            }
+        }
+        // Merged or not, each node runs on the cores of its own unit.
+        let ran = p.ran_on();
+        assert_eq!((names(on(&ran, "one")), names(on(&ran, "two"))), (vec!["a", "b"], vec!["c"]), "{merge:?}");
+        gave.push([0, 1, 2, 4].into_iter().map(|id| seen.gave(id)[..20].to_vec()).collect());
+    }
+    // Every value once, in order, matched by the run of `a` it was made from.
+    assert!(gave.iter().all(|g| *g == gave[0]), "{gave:?}");
+    assert_eq!(gave[0][3], (1..=20).map(|k| k * 1_000 + 111).collect::<Vec<u32>>());
 }
 
 #[test]

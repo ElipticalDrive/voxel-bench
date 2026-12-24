@@ -110,7 +110,7 @@ use crate::input::InputSet;
 use crate::{
     Component, Domain, DynNode, FnDecl, Io, Library, Port, Stored,
     check::Stated,
-    compile::{Checked, EdgeShown, Engine, Failure, Invalid, Mapping, Options, Program, panic_text, plan_nodes},
+    compile::{Checked, EdgeShown, Engine, Failure, Invalid, Mapping, Merge, Options, Program, panic_text, plan_nodes},
     input::InputElement,
     gate::Gate,
     graph::{EdgeSpec, End, Graph, NodeSpec},
@@ -1571,7 +1571,15 @@ fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
 /// ([`crate::gate::Expanded::together`]) are one part's. And what is refused, the checks after it
 /// going on: an asynchronous edge refused crosses to no part, its input marked in every one
 /// ([`Graph::refused`](field@Graph::refused)).
-pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crate::input::Input], lines: &Lines, together: &[Together]) -> (Split, Vec<Invalid>) {
+pub(crate) fn split(
+    graph: &Graph,
+    lib: &Library,
+    gates: &[Gate],
+    inputs: &[crate::input::Input],
+    lines: &Lines,
+    together: &[Together],
+    merge: Merge,
+) -> (Split, Vec<Invalid>) {
     let unsplit = || Split {
         callers: graph.clone(),
         edges: (0..graph.edges.len()).collect(),
@@ -1788,6 +1796,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
         is_input: &is_input,
         home: &home,
         joined: &|node| together.iter().find_map(|(j, set)| j.clone().filter(|_| set.iter().any(|n| n == node))),
+        merge,
     };
     let mut lockstep = vec![None; graph.edges.len()];
     for c in &crossed {
@@ -1797,7 +1806,7 @@ pub(crate) fn split(graph: &Graph, lib: &Library, gates: &[Gate], inputs: &[crat
     // parts are checked apart. Any other refusal is found again in the graph collapsed.
     let known = !graph.edges.iter().any(|e| e.asynchronous && refused_inputs.contains(&e.to));
     if known && lockstep.contains(&Some(Ok(()))) {
-        return collapsed(graph, lib, gates, inputs, lines, together, &lockstep);
+        return collapsed(graph, lib, gates, inputs, (lines, together), merge, &lockstep);
     }
     // Open functions cross as the nodes they are made over: known once it is known which
     // asynchronous edges arrive from another program (the rest are late in theirs).
@@ -2130,8 +2139,8 @@ fn collapsed(
     lib: &Library,
     gates: &[Gate],
     inputs: &[crate::input::Input],
-    lines: &Lines,
-    together: &[Together],
+    (lines, together): (&Lines, &[Together]),
+    merge: Merge,
     lockstep: &[Option<Result<(), String>>],
 ) -> (Split, Vec<Invalid>) {
     let gone: Vec<usize> = (0..lockstep.len()).filter(|&k| lockstep[k] == Some(Ok(()))).collect();
@@ -2141,7 +2150,7 @@ fn collapsed(
         // The knobs of an asynchronous edge: an ordinary one has none.
         one.edges[k].knobs.clear();
     }
-    let (mut split, refused) = split(&one, lib, gates, inputs, lines, together);
+    let (mut split, refused) = split(&one, lib, gates, inputs, lines, together, merge);
     for k in gone {
         split.lockstep[k] = Some(Ok(()));
         let node = &graph.edges[k].from.node;

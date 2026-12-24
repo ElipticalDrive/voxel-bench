@@ -15,6 +15,20 @@ pub enum Builds {
     Wait,
 }
 
+/// Which parts in lockstep are merged into one ([`crate::lockstep`]): two parts merged run as
+/// one, in turn, each node still on the cores of its own unit. The outputs are the same at every
+/// setting; a merge across units loses only that the two run at once. Parts on two machines meet
+/// only through gates, which no part runs across, so are never merged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Merge {
+    /// None: every part runs as the program split it.
+    Off,
+    /// Parts on the cores of one unit, the placement the program states kept.
+    Unit,
+    /// Parts on units of one machine too, which one compiled part holds.
+    Machine,
+}
+
 /// A value an option can have, as the number a knob holds.
 pub trait OptionValue: Sized {
     /// Its distinct modes as a knob's (empty: a magnitude).
@@ -42,6 +56,17 @@ impl OptionValue for Builds {
     }
     fn from_f64(value: f64) -> Result<Builds, String> {
         Ok(if value == 1.0 { Builds::Wait } else { Builds::Background })
+    }
+}
+
+impl OptionValue for Merge {
+    const MODES: &'static [Mode] =
+        &[Mode { value: 0.0, name: "off" }, Mode { value: 1.0, name: "unit" }, Mode { value: 2.0, name: "machine" }];
+    fn to_f64(&self) -> f64 {
+        *self as u8 as f64
+    }
+    fn from_f64(value: f64) -> Result<Merge, String> {
+        [Merge::Off, Merge::Unit, Merge::Machine].into_iter().find(|m| m.to_f64() == value).ok_or_else(|| "0, 1 or 2".into())
     }
 }
 
@@ -156,6 +181,10 @@ options! {
         /// is there, on every core, in no order.
         deterministic: bool = 0.0, words "deterministic", says ["", "deterministic schedule"],
             doc "run the producers of asynchronous edges after each run of the caller's part, once at most, in a fixed order; off, whenever what each needs is there";
+        /// Which parts in lockstep are merged into one ([`Merge`]): none, those on one unit (the
+        /// default), or those on units of one machine too. The outputs are the same at each.
+        merge: Merge = 1.0, words "merge parts", says ["", ""],
+            doc "which parts in lockstep run as one: off, those on one unit, or those on units of one machine too; the outputs are the same at each";
         /// How many programs compiled for combinations of the switchable set are kept besides
         /// the present one and those a single switch away (`Program::switching`), the least
         /// recently used dropped beyond it.

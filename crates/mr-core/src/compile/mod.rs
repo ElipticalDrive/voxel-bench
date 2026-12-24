@@ -138,7 +138,7 @@ pub use checks::SwapCheck;
 pub use edges::{EdgeHow, EdgeShown, FnGiven, Given, REPLACES};
 pub use failure::{Failure, Invalid, REQUIRE_GPU, not_opened, refuse, said, unreachable};
 pub use keep::Keep;
-pub use options::{Builds, OptionDecl, Options};
+pub use options::{Builds, Merge, OptionDecl, Options};
 pub use run::{Lives, Output, StoredOutput};
 pub use switch::{Combination, Member, SWITCHABLE, Switching};
 pub(crate) use arrived::arrived_id;

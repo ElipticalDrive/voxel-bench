@@ -10,9 +10,12 @@
 //! there, on its input's empty value): whether and how often that happens is the schedule's, so
 //! no value is owed to it, and in lockstep it does not happen.
 //!
-//! Parts the program placed on units of different cores stay apart: each unit is a domain of
-//! control of its own. A writing part that makes outputs stays apart too: the caller takes them
-//! at its own pace.
+//! Which parts in lockstep are merged is a compile-time option ([`Merge`]): none; those on the
+//! cores of one unit (the default: a placement the program states is kept, each unit a domain of
+//! control of its own); or those on units of one machine too, which one compiled part holds, each
+//! node still running on its unit's cores, only that the two parts run at once lost. Units of two
+//! machines meet only through gates, which stay apart. A writing part that makes outputs stays
+//! apart too: the caller takes them at its own pace.
 //!
 //! [`apart`] is the whole rule, read from the graph and from what its nodes state of themselves
 //! before anything is compiled. The graph is split again with the edges it lets go made ordinary
@@ -20,7 +23,7 @@
 //! fusion, observing) holds across them, by the same code, and a chain of any length is one part.
 use std::collections::HashSet;
 
-use crate::{Component, graph::Graph};
+use crate::{Component, Merge, graph::Graph};
 
 /// A part of a split graph: the caller's, or the producer of that index.
 type Part = Option<usize>;
@@ -50,6 +53,8 @@ pub(crate) struct Parts<'a> {
     pub(crate) home: &'a dyn Fn(usize) -> usize,
     /// The joining part joining what a node (by id) makes, if one does.
     pub(crate) joined: &'a dyn Fn(&str) -> Option<String>,
+    /// Which parts in lockstep are merged.
+    pub(crate) merge: Merge,
 }
 
 impl Parts<'_> {
@@ -67,10 +72,19 @@ impl Parts<'_> {
     }
 }
 
-/// Why the two parts asynchronous edge `c` joins are not provably in lockstep, so stay apart;
-/// `None` where they are, and run as one. It speaks of the two parts, so says the same of every
-/// edge from the one to the other.
+/// Why the two parts asynchronous edge `c` joins stay apart: they are not provably in lockstep,
+/// or merging them is not asked for; `None` where they run as one. It speaks of the two parts,
+/// so says the same of every edge from the one to the other.
 pub(crate) fn apart(parts: &Parts, c: &Crossed) -> Option<String> {
+    let why = unmerged(parts, c);
+    match parts.merge {
+        Merge::Off => Some(why.unwrap_or_else(|| "they are in lockstep, but the option `merge` is off".into())),
+        _ => why,
+    }
+}
+
+/// Why the two parts `c` joins are not to be merged at a setting of [`Merge`] merging some.
+fn unmerged(parts: &Parts, c: &Crossed) -> Option<String> {
     let graph = parts.graph;
     let id = |n: usize| &graph.nodes[n].id;
     let source = |c: &Crossed| &graph.edges[c.edge].from.node;
@@ -78,7 +92,7 @@ pub(crate) fn apart(parts: &Parts, c: &Crossed) -> Option<String> {
         return Some("the caller asks for its part's values at its own pace".into());
     };
     // The program placed them apart: each runs under the control of its own unit.
-    if (parts.home)(from) != (parts.home)(to) {
+    if parts.merge != Merge::Machine && (parts.home)(from) != (parts.home)(to) {
         return Some("its two parts run on the cores of two units".into());
     }
     let gate = |part| parts.nodes(part).any(parts.is_gate);

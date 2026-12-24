@@ -287,7 +287,7 @@ impl Program {
             // Its gates count in what the running one's counted in.
             let traffic = old.as_ref().map_or_else(Default::default, |o| o.traffic.clone());
             gated.counting_in(&traffic);
-            let mut split = refused.of(asynchronous::split(&gated.graph, lib, &gated.gates, inputs, &lines, &together));
+            let mut split = refused.of(asynchronous::split(&gated.graph, lib, &gated.gates, inputs, &lines, &together, options.merge));
             let reuse = old.as_ref().map(|o| o.engines.clone()).or(beside.map(|b| b.0)).unwrap_or_default();
             // Every producer's part and the caller's checked, no code made: what makes each,
             // kept for where it is made.
