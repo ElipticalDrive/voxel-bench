@@ -24,7 +24,7 @@ const WGSL: &str = "struct Instance { m00: f32, m01: f32, m02: f32, m03: f32, m1
 impl Element for Instance {
     const CATEGORY: Category = Category::new(
         "instances",
-        "Placements of copies of a mesh, each an affine map of world coordinates; every number finite. An instance names no mesh: it places the triangles it is paired with.",
+        "Placements of copies of a mesh, each an affine map of world coordinates; every number finite, placing the triangles it is paired with (an instance names no mesh).",
     );
     const WORDS: usize = 12;
     /// `m00` to `m23`: row, then column.
