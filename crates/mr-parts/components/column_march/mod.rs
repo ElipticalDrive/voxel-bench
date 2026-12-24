@@ -507,6 +507,9 @@ pub fn component() -> Component {
         ],
         code: vec![("wgsl", WGSL), ("scalar", ray_query::holdings_code!("hits", "hits"))],
         meta: &[("is", "technique")],
+        // With `tilt` project a ray moved into its column's plane meets other cells than the
+        // ray cast (exact with `tilt` exact, its records hold that).
+        loss: mr_core::Loss::Design,
         ..Component::declared(
             "The nearest heightfield column hit through each pixel, marched once per screen column front to back.",
             Ports::declare,
