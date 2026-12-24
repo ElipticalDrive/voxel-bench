@@ -17,13 +17,17 @@
 //! which it is given and which it takes.
 //!
 //! **The join a bundle carries.** A bundle is joined by the opposite of the function that split
-//! it: the bundle a work group's nodes write of the piece type of a split going into that group
-//! carries that split's join (its type's [`Split::join`]), and a `join` uses what the bundle
+//! it: the bundle a work group's nodes write of the piece type of a split upstream of it (whose
+//! pieces reach the bundle through nodes on work groups, no join between; the nearest) carries
+//! that split's join (its type's [`Split::join`]), and a `join` uses what the bundle
 //! carries, looking nothing up by the type it reads. A bundle of a type that is its own piece
 //! (whatever split went in) carries its own type's join, as the bundle of a type another split
 //! went in carries that type's. So the join carried is the split's exactly where the members
 //! write the split's piece type; else the written type's own, and a bundle of a piece type no
-//! split going into its group made has no join: refused. A program may override the join on
+//! split upstream of it made has no join: refused. So stages split in series over the same
+//! units (one work group, or several of the same members) each join by their own split; a part
+//! whose type is made of what it gives, a circle of splits and joins, is refused by the edge
+//! closing the circle. A program may override the join on
 //! the joining part ([`Joins`], [`joining`]), checked to take that piece type and give that
 //! whole; nothing is stated or paid without one. A bundle of a type of no split of its own is
 //! read by a join, or by a node on a work group of the same members, each member given the piece
@@ -54,7 +58,7 @@ use std::any::TypeId;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use crate::graph::{End, Graph, NodeSpec};
+use crate::graph::{EdgeSpec, End, Graph, NodeSpec};
 use crate::{Access, Component, Domain, DynNode, FnDecl, Invalid, Io, Library, Need, Out, Port, Read, Stored, Value, Write};
 
 /// How far a piece of a value reads into its neighbours.
@@ -440,17 +444,31 @@ pub(crate) fn typed<'a>(graph: &'a Graph, lib: &'a Library) -> (Made<'a>, Vec<In
         return ((Cow::Borrowed(graph), Cow::Borrowed(lib)), vec![]);
     }
     let direct = crate::groups::direct(graph);
-    // Per work group, the splits going into it or a group of its members.
-    let into = |group: &str| -> Vec<&str> {
-        let on = |node: &str| group_of(graph, node).is_some_and(|g| alike(graph, g, group));
-        let split = |e: &&crate::graph::EdgeSpec| sides.get(e.from.node.as_str()) == Some(&Side::Split) && on(&e.to.node);
-        direct.edges.iter().filter(split).map(|e| e.from.node.as_str()).collect()
+    // The splits upstream of the bundle `node` writes, nearest first: those whose pieces reach it
+    // through nodes on work groups, no join between, each with the edge leaving it toward `node`.
+    let upstream = |node: &str| -> Vec<(&str, &EdgeSpec)> {
+        let (mut on, mut found) = (vec![node], vec![]);
+        let mut at = 0;
+        while let Some(&n) = on.get(at) {
+            at += 1;
+            for e in direct.edges.iter().filter(|e| e.to.node == n) {
+                let from = e.from.node.as_str();
+                match sides.get(from) {
+                    Some(Side::Split) if !found.iter().any(|(s, _)| *s == from) => found.push((from, e)),
+                    None if group_of(graph, from).is_some() && !on.contains(&from) => on.push(from),
+                    _ => {}
+                }
+            }
+        }
+        found
     };
     let (mut g, mut l) = (graph.clone(), lib.clone());
     let mut errors = vec![];
     // Per split made, the value it splits.
     let mut wholes: HashMap<&str, Port> = HashMap::new();
     let mut left: Vec<usize> = (0..g.nodes.len()).filter(|&n| sides.contains_key(g.nodes[n].id.as_str())).collect();
+    // Per part waiting, the part it waits for and the edge it waits through.
+    let mut waits: HashMap<&str, (&str, &EdgeSpec)> = HashMap::new();
     while !left.is_empty() {
         let waiting: HashSet<&str> = left.iter().map(|&n| graph.nodes[n].id.as_str()).collect();
         let before = left.len();
@@ -462,14 +480,17 @@ pub(crate) fn typed<'a>(graph: &'a Graph, lib: &'a Library) -> (Made<'a>, Vec<In
                 errors.push(Invalid::new(id, format!("nothing is bound to its input `{takes}`")));
                 return false;
             };
-            // A join waits for the splits going into the group that wrote its bundle.
-            let splits = match (side, group_of(graph, &e.from.node)) {
-                (Side::Join, Some(group)) => into(group),
+            // A join waits for the splits upstream of its bundle.
+            let splits = match side {
+                Side::Join if group_of(graph, &e.from.node).is_some() => upstream(&e.from.node),
                 _ => vec![],
             };
-            if waiting.contains(e.from.node.as_str()) || splits.iter().any(|s| waiting.contains(s)) {
+            let mut first = std::iter::once((e.from.node.as_str(), e)).chain(splits.iter().copied());
+            if let Some(wait) = first.find(|(w, _)| waiting.contains(w)) {
+                waits.insert(id.as_str(), wait);
                 return true;
             }
+            let splits: Vec<&str> = splits.into_iter().map(|(s, _)| s).collect();
             // Of no known component: refused itself, and nothing says what it gives.
             if g.nodes.iter().any(|n| n.id == e.from.node && l.component(&n.component).is_none()) {
                 return false;
@@ -516,12 +537,46 @@ pub(crate) fn typed<'a>(graph: &'a Graph, lib: &'a Library) -> (Made<'a>, Vec<In
             false
         });
         if left.len() == before {
-            errors.extend(left.iter().map(|&n| Invalid::new(&graph.nodes[n].id, "what is bound to it comes back to it: it has no type")));
+            let stuck: Vec<&str> = left.iter().map(|&n| graph.nodes[n].id.as_str()).collect();
+            errors.extend(circles(graph, &stuck, &waits));
             break;
         }
     }
     errors.extend(Pieces { graph: &g, lib: &l, sides: &sides }.refused());
     ((Cow::Owned(g), Cow::Owned(l)), errors)
+}
+
+/// The circles among the parts `stuck` of `graph`, each part waiting for another ([`typed`]'s
+/// `waits`): per circle, the edge closing it refused: the one the part of it written first waits
+/// through.
+fn circles(graph: &Graph, stuck: &[&str], waits: &HashMap<&str, (&str, &EdgeSpec)>) -> Vec<Invalid> {
+    let written = |n: &str| graph.nodes.iter().position(|m| m.id == n);
+    let (mut seen, mut errors): (HashSet<&str>, Vec<Invalid>) = (HashSet::new(), vec![]);
+    for &start in stuck {
+        let mut path = vec![];
+        let mut at = start;
+        while !seen.contains(at) && !path.contains(&at) {
+            path.push(at);
+            match waits.get(at) {
+                Some((next, _)) => at = next,
+                None => break,
+            }
+        }
+        let circle = path.iter().position(|&p| p == at).map(|k| path[k..].to_vec());
+        seen.extend(path);
+        let Some(circle) = circle else { continue };
+        let first = *circle.iter().min_by_key(|&&p| written(p)).expect("a circle has parts");
+        let (_, edge) = waits[first];
+        let parts = circle.iter().map(|p| format!("`{p}`")).collect::<Vec<_>>().join(", ");
+        errors.push(Invalid::new(
+            graph.edge_said(edge),
+            format!(
+                "closes a circle of splits and joins ({parts}): what `{first}` is given is made of what it \
+                 gives, so no type is known for it"
+            ),
+        ));
+    }
+    errors
 }
 
 /// The work group node `node` of `graph` is on.

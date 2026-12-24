@@ -165,6 +165,57 @@ fn a_node_reads_the_pieces_its_own_work_group_wrote() {
     same("both", &g, &both, &shade, 3);
 }
 
+/// `g` (a program ending in `after`) with its shading split over a work group of two and `after`
+/// split again after the join, over the group `second`: `all` itself, or another of its members.
+fn in_series(g: &Graph, second: &str) -> Graph {
+    let shade = mr_testing::feeders(g, "after").iter().find(|n| !n.component.is_empty()).expect("fed").id.clone();
+    let mut two = split(g, &shade, "hits", "colour", 2);
+    if second != "all" {
+        let again = mr_core::UnitSpec { name: second.into(), ..two.topology.unit("all").expect("the group").clone() };
+        two.topology.units.push(again);
+    }
+    let out = two.outputs[0].1.clone();
+    mr_testing::edge_mut(&mut two, "joined.whole", "after.colour").from = end("cut2.pieces");
+    two.outputs[0].1 = end("joined2.whole");
+    two.nodes.extend([node_of("cut2", "split"), node_of("joined2", "join")]);
+    two.edges.extend([link("joined.whole", "cut2.whole"), link(&out.to_string(), "joined2.pieces")]);
+    mr_testing::node_mut(&mut two, "after").unit = Some(second.into());
+    two
+}
+
+/// Two stages split in series over the same units, a join and a split between, on one work group
+/// or on two of the same members: each join is the one of its own split, and the values are
+/// those of the program unsplit.
+#[test]
+fn two_stages_split_in_series_over_the_same_units_give_the_values_unsplit() {
+    let g = then(&graph("spine"), "fxaa");
+    let shade = mr_testing::feeders(&g, "after").iter().find(|n| !n.component.is_empty()).expect("fed").id.clone();
+    for second in ["all", "again"] {
+        let two = in_series(&g, second);
+        same(second, &g, &two, "after", 2);
+        same(second, &g, &two, &shade, 2);
+    }
+}
+
+/// A split given what its own join gives: no type is known for either, and the edge closing the
+/// circle is refused by name.
+#[test]
+fn a_split_reading_its_own_join_is_refused_naming_the_edge_closing_the_circle() {
+    let circle = built(|s| {
+        let cut = s.node("split").named("cut");
+        let smooth = s.node("fxaa").named("smooth").within(all(s, 2));
+        smooth.read("colour", cut.out("pieces"));
+        smooth.read("view", s.input("camera data").named("view"));
+        let joined = s.node("join").named("joined");
+        joined.read("pieces", smooth.out(gives("fxaa")));
+        cut.read("whole", joined.out("whole"));
+        s.output(joined.out("whole")).named("o");
+    });
+    let said = said(&circle, &mr_parts::library());
+    let closes = |s: &String| s.contains("joined.whole -> cut.whole") && s.contains("closes a circle of splits and joins (`cut`, `joined`)");
+    assert!(said.iter().any(closes), "{said:?}");
+}
+
 /// Pieces divided and joined on units of their own, the edges into and out of the group
 /// observed: every value the program unsplit gives, and the parts run where they are put.
 #[test]
