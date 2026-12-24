@@ -434,6 +434,10 @@ def cargo_now(args, log, env):
 # process with its own temporary files, and what they share (the GPU, the cores) they already
 # share between the threads of one binary. Run one after the other they took 300 s, 112 s of
 # them `spine` and 54 s `asynchronous`.
+# Runs of several checkouts at once share the cores as tokens (mr_core::cores) and wait for
+# nothing else: two at once (cases, spine, binding, component, swaps) took 61 and 66 s, where one
+# place for the runs holding heavy modules made it 42 and 88 s, and a place held only while such
+# a module ran 81 and 85 s.
 JOBS = max(2, min(6, (os.cpu_count() or 4) // 4))
 LONGEST = ("references", "swaps", "fuzz", "sampled", "spine", "cases")
 
@@ -520,44 +524,6 @@ def opened(path, binary):
 ALONE = {"builds": [], "timing": ["--test-threads=1"]}
 
 
-# The modules that use every core for minutes. A run holding one of them (or the whole run)
-# takes one of `SLOTS` places shared by every checkout of this user, so several checkouts
-# (workers in worktrees) checking at once queue instead of each running at a fraction of the
-# machine; MR_CHECK_SLOTS sets the number (0: no queue). Their threads already share the
-# machine's cores as tokens (mr_core::cores), so the queue no longer bounds the threads; it lets
-# one checkout's run finish first: two full runs at once took 487 and 474 s without it, 209 s and
-# 441 s (210 s of it waiting) with one place.
-HEAVY = {"references", "cases", "spine"}
-SLOTS = int(os.environ.get("MR_CHECK_SLOTS", "1"))
-_slot = None
-
-
-def slot():
-    """Waits for a free place among `SLOTS` (kept until this process ends) and says how long."""
-    global _slot
-    if SLOTS <= 0 or _slot is not None:
-        return
-    import fcntl
-    at = pathlib.Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "mr-check-slots"
-    at.mkdir(exist_ok=True)
-    began = time.monotonic()
-    with queued():
-        while True:
-            for k in range(SLOTS):
-                f = open(at / f"{k}.lock", "w")
-                try:
-                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except OSError:
-                    f.close()
-                    continue
-                _slot = f
-                waited = time.monotonic() - began
-                if waited >= 5:
-                    print(f"waited {waited:.0f} s for one of {SLOTS} places among the checks running", flush=True)
-                return
-            time.sleep(2)
-
-
 def run_tests(files):
     """Runs the tests' modules (every `tests/*.rs` of the workspace, or just `files`), each in
     processes of its own, and, for all, the libraries' and documentation's tests, concurrently;
@@ -571,8 +537,6 @@ def run_tests(files):
     tests = listed(flags, sorted({t for m in wanted for t in TARGETS_OF[m]}))
     for old in logs.glob("counts-*-of-*.txt"):
         old.unlink()
-    if not files or HEAVY & set(files):
-        slot()
     # The longest first, by this machine's history (a module started late that takes as long as
     # the rest together sets the run's time); without a history, `LONGEST`.
     past = checktimes.runs()
