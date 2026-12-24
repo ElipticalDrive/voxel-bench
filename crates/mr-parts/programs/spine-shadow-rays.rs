@@ -15,7 +15,7 @@ impl Build for Renderer {
         let store = s.node("dense_grid").named("store");
         let walk = s.node("dda").named("walk");
         let prim = s.node("primary").named("prim");
-        let shade = s.node("shadow_rays").named("shade");
+        let shade = s.node("soft_shadows").named("shade");
         cam.read("view", view);
         store.read("changes", world);
         walk.read("volume", store.out("volume"));

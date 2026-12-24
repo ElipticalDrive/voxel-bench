@@ -109,7 +109,7 @@ fn shaded(shader: &str, asked: bool, gpu: bool) -> Graph {
 }
 
 /// Every shader reads pictures through one statement, so a far texture shows its levels in any
-/// shader as in the reference: a shader of each node type (`face_shade`; `shadow_rays`, its
+/// shader as in the reference: a shader of each node type (`face_shade`; `soft_shadows`, its
 /// shadow rays reading no picture) against the reference derived from its own graph, on the CPU
 /// word for word, on the GPU within the bound its components state, and with the levels the
 /// image differs from the one of textures alone.
@@ -119,7 +119,7 @@ fn every_shader_shows_far_textures_by_their_means_as_its_reference() {
     let lib = mr_parts::library();
     let world = mr_testing::pictured_by_side();
     let mut failed = vec![];
-    for shader in ["face_shade", "shadow_rays"] {
+    for shader in ["face_shade", "soft_shadows"] {
         assert_ne!(image(&shaded(shader, true, false)), image(&shaded(shader, false, false)), "{shader}: the levels change nothing far away");
         for gpu in [false, true] {
             let g = shaded(shader, true, gpu);

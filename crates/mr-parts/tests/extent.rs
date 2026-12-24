@@ -65,7 +65,7 @@ fn third_fed(g: &Graph) -> Vec<u32> {
 }
 
 #[test]
-fn soft_shadows_made_without_the_extent_are_shadow_rays_bit_for_bit() {
+fn soft_shadows_made_without_the_extent_shade_as_the_graph_asking_none_bit_for_bit() {
     let _keep = mr_core::Keep::new();
     let soft = graph("spine-soft-shadows");
     assert!(asks_extent(&soft), "the soft graph asks the extent");
@@ -96,7 +96,6 @@ fn a_view_asking_the_extent_is_refused_for_a_graph_holding_a_hard_reader() {
     };
     let reference = |g: &Graph| mr_parts::pipeline::reference_of(&lib, g).unwrap_or_else(|e| panic!("{e}"));
     let graphs = [
-        ("shadow rays", spine.clone()),
         ("ambient occlusion", shaded_by("ambient_occlusion")),
         ("corner ambient occlusion", shaded_by("corner_ao")),
         ("a sunlit medium", graph("spine-sunlit-medium")),

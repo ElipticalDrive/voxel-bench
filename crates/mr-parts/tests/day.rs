@@ -18,7 +18,7 @@ fn at(hour: f64) -> Image {
         let store = s.node("dense_grid").named("store");
         let walk = s.node("dda").named("walk");
         let prim = s.node("primary").named("prim");
-        let shade = s.node("shadow_rays").named("shade");
+        let shade = s.node("soft_shadows").named("shade");
         let sun = s.node("day_sunlight").named("sun").knob("hour", hour).knob("latitude", 45);
         let sky = s.node("day_lights").named("sky").knob("hour", hour).knob("latitude", 45);
         store.read("changes", world);

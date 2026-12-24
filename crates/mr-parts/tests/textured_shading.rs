@@ -305,7 +305,7 @@ fn sunlit_ways(eye: [f32; 3], at: [f32; 3], shade: &str, knobs: &[(&str, f64)], 
 fn each_sunlit_technique_shows_the_texel_as_its_reference() {
     let _keep = mr_core::Keep::new();
     let all = techniques_lit_by_the_sun();
-    assert!(all.len() >= 6, "{} techniques lit by the sun take pictures", all.len());
+    assert!(all.len() >= 4, "{} techniques lit by the sun take pictures", all.len());
     let lit = 0.6 + SUN;
     let middle = (MIDDLE * SIDE + MIDDLE) as usize;
     let flat = [0.3f32, 0.4, 0.75].map(|c| c * lit);

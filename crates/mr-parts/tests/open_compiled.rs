@@ -101,7 +101,7 @@ fn shadowed(query: &str) -> Graph {
         let walk = s.node("dda").named("walk");
         let plain = s.node("brute_walk").named("plain");
         let prim = s.node("primary").named("prim");
-        let shade = s.node("shadow_rays").named("shade");
+        let shade = s.node("soft_shadows").named("shade");
         let sun = s.node("random_sunlight").named("sun");
         store.read("changes", world);
         walk.read("volume", store.out("volume"));

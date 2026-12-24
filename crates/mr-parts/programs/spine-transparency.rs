@@ -20,7 +20,7 @@ impl Build for Renderer {
         let cam = s.node("pinhole_camera").named("cam");
         let cells = s.node("cell_walk").named("cells");
         let rays = s.node("primary").named("rays");
-        let shade = s.node("transparent_shadows").named("shade");
+        let shade = s.node("soft_shadows").named("shade");
         cam.read("view", view);
         cells.read("changes", world);
         rays.read("camera", cam.out("camera"));

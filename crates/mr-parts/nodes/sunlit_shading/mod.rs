@@ -111,21 +111,6 @@ pub(crate) fn shadow<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, origin: [f32; 3
     if query.cast(&Ray { origin, dir: d }, lights::reach(light, origin)).is_none() { 1.0 } else { 0.0 }
 }
 
-/// The colour of hit `h`, met along `ray`, by a query of hits holding `I` (none of its parts
-/// read): a miss shows the sky; each light seen wholly where one ray towards it meets nothing
-/// (`sky::sun::shade`); the surface's colour as `seen` reads it.
-#[allow(clippy::too_many_arguments)]
-#[inline]
-pub fn shadowed<S: Members, I: Set, Q: RayQuery<I> + ?Sized>(
-    h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, seen: Seen,
-) -> Rgb {
-    if h.material == 0 {
-        return Rgb(l.sky);
-    }
-    let n = h.part::<ray_query::Orientation>();
-    sky::sun::shade(seen.surface(h, list), n, h.t, ray, l, ls, |o, li, d| shadow(query, o, li, d))
-}
-
 /// The knob `layers` of a component seeing through surfaces ([`through`]): the most surfaces
 /// met along one ray, the light let through the last of them lost; its technique and its
 /// reference state it alike.
