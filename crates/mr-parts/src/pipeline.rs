@@ -6,8 +6,9 @@
 //! difference, never pass or fail. Nothing inside either graph is looked at. The check can be
 //! turned off (no reference given): then the reference is neither compiled nor run. The
 //! reference's outputs are given the knobs of the pipeline's of the same names: the features
-//! each is built with. The reference is set to the corner-case modes the pipeline's nodes state
-//! where they agree ([`mr_core::check::adopt`]), and the check says which.
+//! each is built with. A reference derived from the pipeline ([`reference_of`]) has each node set
+//! to the corner-case modes of the technique it stands in for; one named is set to the modes the
+//! pipeline's nodes state where they agree ([`mr_core::check::adopt`]). The check says which.
 //!
 //! A pipeline run where its program is out of reach (a renderer isolated by a thread or a
 //! worker process, several side by side, the one flown) is checked the same way from where it
@@ -30,9 +31,10 @@ use crate::Fed;
 /// ([`mr_core::split::passing`]) changes no value: it is left out, what reads it reading what it
 /// reads. Of a type with several references, a node's is the one its component is checked
 /// against where it is placed ([`mr_core::check::policy`]: the one deciding the most of the
-/// corner cases it keeps); the knobs of those cases are set where every reference graph is,
-/// to the modes the pipeline states ([`mr_core::check::adopt`]), which says what it leaves free
-/// or finds undecided.
+/// corner cases it keeps), its knobs of those cases set to the modes kept, as that check sets
+/// them, so that nodes keeping different modes of one case are each set to their own. What it
+/// set, left free or found undecided, per node where they differ, is the graph's
+/// [`Graph::derived`], which [`mr_core::check::adopt`] leaves as it is and says.
 /// What the pipeline is checked against where no reference graph is named for it.
 /// A node whose type has no reference, or a port the reference lacks, is an error naming it.
 pub fn reference_of(lib: &mr_core::Library, graph: &Graph) -> Result<Graph, String> {
@@ -57,6 +59,7 @@ pub fn reference_of(lib: &mr_core::Library, graph: &Graph) -> Result<Graph, Stri
     }
     // Per node swapped: its id and, per port name of the pipeline's, the reference's.
     let mut ports: Vec<(String, Vec<(&'static str, &'static str)>)> = vec![];
+    let mut did = Adopted::default();
     for n in &mut out.nodes {
         let c = mr_core::parts::component(lib, graph, n).ok_or(format!("node `{}`: no component `{}`", n.id, n.component))?;
         let kept = c.inputs.is_empty() || mr_core::meta::meaning(lib, &c) != Some(Meaning::Compared);
@@ -80,6 +83,25 @@ pub fn reference_of(lib: &mr_core::Library, graph: &Graph) -> Result<Graph, Stri
             }
         }
         n.knobs.retain(|(k, _)| r.knobs.iter().any(|d| d.name == k));
+        for (&(case, mode), &(_, value)) in policy.kept.iter().zip(&policy.setting) {
+            if policy.free.contains(&case) {
+                if !did.free.iter().any(|(k, m)| k == case && m == mode) {
+                    did.free.push((case.into(), mode.into()));
+                }
+                continue;
+            }
+            n.knobs.retain(|(k, _)| k != case);
+            n.knobs.push((case.into(), value));
+            match did.set.iter_mut().find(|(k, m, _)| k == case && m == mode) {
+                Some((.., nodes)) => nodes.push(n.id.clone()),
+                None => did.set.push((case.into(), mode.into(), vec![n.id.clone()])),
+            }
+        }
+        for &(case, mode) in &policy.uncovered {
+            if !did.undeclared.iter().any(|(k, m)| k == case && m == mode) {
+                did.undeclared.push((case.into(), mode.into()));
+            }
+        }
         ports.push((n.id.clone(), map));
         n.component = name.to_string();
     }
@@ -102,6 +124,7 @@ pub fn reference_of(lib: &mr_core::Library, graph: &Graph) -> Result<Graph, Stri
     out.groups.iter_mut().flat_map(|g| &mut g.members).for_each(|(_, end)| port(end));
     out.outputs.iter_mut().for_each(|(_, end)| port(end));
     out.stated.iter_mut().for_each(|(end, _)| port(end));
+    out.derived = Some(did);
     match lacking {
         Some(end) => Err(format!("`{end}`: the reference of its node has no port of its name and type")),
         None => Ok(out),
@@ -259,7 +282,8 @@ fn as_held(from: &InputElement, to: &InputElement, words: &[u32]) -> Option<Vec<
 impl Check {
     /// The reference compiled for a pipeline of `graph`: unfused with the real library, each of
     /// its input nodes given the value `graph` gives the input node of the same name and type,
-    /// the corner cases set as the pipeline's nodes state them (`stated`). A refusal at one of
+    /// the corner cases set as its derivation set them ([`Graph::derived`]), else as the
+    /// pipeline's nodes state them (`stated`, [`mr_core::check::adopt`]). A refusal at one of
     /// its input nodes names it as one.
     fn reference(graph: &Graph, stated: &[Stated], reference: &Graph) -> Result<(Program, Adopted), String> {
         let lib = crate::library();

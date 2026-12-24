@@ -249,6 +249,69 @@ fn a_technique_is_given_the_reference_deciding_the_cases_it_keeps() {
     assert!(value.is_some() && at(&set).knobs.contains(&(case.to_string(), value.unwrap())), "{:?}", at(&set).knobs);
 }
 
+/// In a reference derived node by node, two nodes keeping different modes of one corner case
+/// are each set to their own, as their techniques are checked; said per node, nothing said
+/// to disagree ([`mr_core::check::adopt`] keeping them). Here, in `spine`, another technique's reference is made to decide a case a
+/// node keeps as that node's reference does, and that technique to keep another mode of it.
+#[test]
+fn a_derived_reference_sets_each_node_to_the_modes_of_its_own_technique() {
+    let lib = mr_parts::library();
+    let g = graph("spine");
+    let derived = mr_parts::pipeline::reference_of(&lib, &g).unwrap_or_else(|e| panic!("{e}"));
+    let pairs = || g.nodes.iter().zip(&derived.nodes);
+    // A node keeping a case its reference sets, and how that reference declares the case.
+    let (one, case, kept, knob, decides) = pairs()
+        .find_map(|(n, r)| {
+            let policy = mr_core::check::policy(&lib, &lib.component(&n.component)?, n.api.as_deref())?;
+            let &(case, mode) = policy.kept.iter().find(|(case, _)| !policy.free.contains(case))?;
+            let r = lib.component(&r.component)?;
+            let knob = r.knobs.iter().find(|k| k.name == case)?.clone();
+            let decides = *r.cases.decides.iter().find(|d| d.knob == case)?;
+            Some((n.id.clone(), case, mode, knob, decides))
+        })
+        .expect("a node keeping a case its reference sets");
+    let other = knob.modes.iter().find(|m| m.name != kept && decides.any != Some(**m)).expect("another mode");
+    let (mode, value) = (other.name, other.value);
+    // Another technique, stating nothing, and its reference.
+    let (node, name, reference) = pairs()
+        .find_map(|(n, r)| {
+            let (name, make) = lib.listed(&n.component)?;
+            let c = make();
+            let technique = c.cases.keeps.is_empty() && mr_core::meta::meaning(&lib, &c) == Some(mr_core::Meaning::Compared);
+            (technique && r.component != n.component && n.id != one).then(|| (n.id.clone(), *name, r.component.clone()))
+        })
+        .expect("another technique stating nothing");
+    let mut two = mr_parts::library();
+    for (n, make) in two.components_mut().iter_mut() {
+        let original = make.clone();
+        if *n == name {
+            *make = mr_core::component_maker(move || {
+                let mut c = original();
+                c.cases.keeps = vec![Keeps { case, mode, ..Default::default() }];
+                c
+            });
+        } else if *n == reference {
+            let (knob, decides) = (knob.clone(), decides);
+            *make = mr_core::component_maker(move || {
+                let mut r = original();
+                r.knobs.push(knob.clone());
+                r.cases.decides.push(decides);
+                r
+            });
+        }
+    }
+    let derived = mr_parts::pipeline::reference_of(&two, &g).unwrap_or_else(|e| panic!("{e}"));
+    // As a check sets it (its compiling is the real library's, which has neither change).
+    let (set, cases) = mr_core::check::adopt(&two, &compiled(&g, &two).unwrap().stated(), &derived);
+    println!("{cases}");
+    assert!(cases.disagree.is_empty(), "{cases}");
+    let on = |m: &str| cases.set.iter().find(|(k, mode, _)| k == case && mode == m).map(|(.., nodes)| nodes.clone());
+    assert!(on(kept).is_some_and(|n| n.contains(&one)), "{cases}");
+    assert_eq!(on(mode), Some(vec![node.clone()]), "{cases}");
+    let knobs = &set.nodes.iter().find(|n| n.id == node).expect("the node").knobs;
+    assert!(knobs.contains(&(case.to_string(), value)), "{knobs:?}");
+}
+
 #[test]
 fn turned_off_nothing_is_run() {
     let lib = mr_parts::library();

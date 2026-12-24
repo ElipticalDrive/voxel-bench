@@ -860,8 +860,13 @@ impl std::fmt::Display for Adopted {
 
 /// The reference graph `reference` set to the corner cases a pipeline's nodes state (`stated`):
 /// for each case on whose mode those stating one agree, every knob of that case the reference's
-/// nodes declare set to that mode; and what was done. Matched by the case's name alone.
+/// nodes declare set to that mode; and what was done. Matched by the case's name alone. A
+/// reference derived node by node is set already ([`Graph::derived`]): it is left as it is, and
+/// what its derivation did is said.
 pub fn adopt(lib: &Library, stated: &[Stated], reference: &Graph) -> (Graph, Adopted) {
+    if let Some(did) = &reference.derived {
+        return (reference.clone(), did.clone());
+    }
     let (mut out, mut did) = (reference.clone(), Adopted::default());
     let mut cases: Vec<&str> = vec![];
     for s in stated {
