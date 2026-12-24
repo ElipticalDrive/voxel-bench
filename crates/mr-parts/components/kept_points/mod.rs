@@ -26,44 +26,20 @@ struct Node {
     points: points::Value,
     /// Each point's place in `points`, by its cell.
     at: HashMap<[i32; 3], usize>,
-    /// The list given before `points`. The program holds the last list given while the next is
-    /// made, so patching that one would copy it whole; this one is brought up to date instead.
-    spare: points::Value,
-    /// The places in `points` written since it was `spare`.
-    wrote: Vec<usize>,
 }
 
 impl Node {
-    /// Makes `points` a list nobody else holds, the same as the last one given: the one given
-    /// before it, with what was written since; a copy only if that one is still held too.
-    fn turn(&mut self) {
-        std::mem::swap(&mut self.points, &mut self.spare);
-        let last = &self.spare;
-        if let Some(old) = Arc::get_mut(&mut self.points) {
-            old.truncate(last.len());
-            let kept = old.len();
-            self.wrote.iter().filter(|&&i| i < kept).for_each(|&i| old[i] = last[i]);
-            old.extend_from_slice(&last[kept..]);
-        } else {
-            self.points = Arc::new(last.to_vec());
-        }
-        self.wrote.clear();
-    }
-
     /// Makes the point of `cell` what the cells say: there while the cell is solid and one of
-    /// its neighbours empty, of the cell's material.
+    /// its neighbours empty, of the cell's material. The list is copied only while
+    /// a reader keeps it.
     fn refresh(&mut self, cell: [i32; 3]) {
         let open = || NEAR[1..].iter().any(|&s| !self.cells.contains_key(&step(cell, s)));
         let want = self.cells.get(&cell).copied().filter(|_| open());
         let list = Arc::make_mut(&mut self.points);
         match (want, self.at.get(&cell).copied()) {
-            (Some(material), Some(i)) if list[i].material != material => {
-                list[i].material = material;
-                self.wrote.push(i);
-            }
+            (Some(material), Some(i)) if list[i].material != material => list[i].material = material,
             (Some(material), None) => {
                 self.at.insert(cell, list.len());
-                self.wrote.push(list.len());
                 list.push(Point { centre: cell.map(|c| c as f32 + 0.5), size: 1.0, material });
             }
             (None, Some(i)) => {
@@ -71,7 +47,6 @@ impl Node {
                 list.swap_remove(i);
                 if let Some(moved) = list.get(i) {
                     self.at.insert(moved.cell(), i);
-                    self.wrote.push(i);
                 }
             }
             _ => {}
@@ -79,10 +54,6 @@ impl Node {
     }
 
     fn change(&mut self, changes: &[Change]) {
-        if changes.is_empty() {
-            return;
-        }
-        self.turn();
         for &Change { cell, material } in changes {
             let was = self.cells.get(&cell).copied().unwrap_or(0);
             geometry::put(&mut self.cells, cell, material);
@@ -130,17 +101,12 @@ mod tests {
     use super::*;
 
     /// Applies `batch`, then holds the node to `all`, every solid cell: the points stand in the
-    /// cells a scan of them all finds, each point where `at` says; it wrote at most one place
-    /// for each cell looked at, in the list given before the one held, not in a copy.
+    /// cells a scan of them all finds, each point where `at` says, in the list patched, not in
+    /// a copy.
     fn hold(node: &mut Node, all: &mut BTreeMap<[i32; 3], u16>, batch: &[([i32; 3], u16)]) {
-        let held = node.points.clone();
-        let spare = Arc::as_ptr(&node.spare);
+        let list = Arc::as_ptr(&node.points);
         node.change(&batch.iter().map(|&c| c.into()).collect::<Vec<_>>());
-        if !batch.is_empty() {
-            assert_eq!(Arc::as_ptr(&node.points), spare, "copied");
-            assert!(!Arc::ptr_eq(&held, &node.points));
-            assert!(node.wrote.len() <= NEAR.len() * batch.len());
-        }
+        assert_eq!(Arc::as_ptr(&node.points), list, "copied");
         all.extend(batch.iter().copied());
         all.retain(|_, m| *m != 0);
         let open = |&[x, y, z]: &[i32; 3]| {

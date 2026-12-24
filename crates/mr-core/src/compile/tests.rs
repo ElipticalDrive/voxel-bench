@@ -299,6 +299,19 @@ fn lib() -> Library {
                 new: crate::node_maker(|_| Box::new(Slow)),
                 ..component(true, num("out"))
             })),
+            ("grow", crate::component_maker(|| Component {
+                outputs: vec![Port::of::<List>("out")],
+                new: crate::node_maker(|_| Box::new(Grow::default())),
+                ..set_node(false, |_| Box::new(Seeds))
+            })),
+            ("reads_list", crate::component_maker(|| Component {
+                inputs: vec![Port::of::<List>("in")],
+                ..set_node(true, |_| Box::new(Held(false, List::default())))
+            })),
+            ("keeps_list", crate::component_maker(|| Component {
+                inputs: vec![Port::of::<List>("in")],
+                ..set_node(true, |_| Box::new(Held(true, List::default())))
+            })),
             ("other", crate::component_maker(|| component(false, Port::of::<f32>("out")))),
             ("dial", crate::component_maker(|| Component {
                 knobs: vec![crate::KnobDecl {
@@ -315,6 +328,30 @@ fn lib() -> Library {
         vec![],
         apis(),
     )
+}
+
+/// A list kept from call to call, each call adding to it whether it was held elsewhere.
+type List = std::sync::Arc<Vec<u32>>;
+#[derive(Default)]
+struct Grow(List);
+impl DynNode for Grow {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let held = std::sync::Arc::get_mut(&mut self.0).is_none();
+        std::sync::Arc::make_mut(&mut self.0).push(u32::from(held));
+        io.put(0, self.0.clone());
+    }
+}
+
+/// How often the list was held elsewhere; keeps it itself with its field set.
+struct Held(bool, List);
+impl DynNode for Held {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let list: &List = io.input(0);
+        if self.0 {
+            self.1 = list.clone();
+        }
+        io.put(0, list.iter().sum::<u32>());
+    }
 }
 
 /// The graph `program` builds.
@@ -697,6 +734,24 @@ fn the_parts_of_a_shot_are_measured_when_asked_and_only_then() {
     let functions: std::time::Duration = p.times().iter().filter_map(|t| t.1).sum();
     let outside: std::time::Duration = parts.iter().map(|t| t.1).sum();
     assert!(functions + outside <= shot, "{functions:?} + {outside:?} of a shot of {shot:?}");
+}
+
+/// A node keeping the value it gave owns it alone when it is called again, unless a reader
+/// keeps it too.
+#[test]
+fn a_value_given_is_let_go_before_its_writer_is_called_again() {
+    for (reader, held) in [("reads_list", 0), ("keeps_list", 3)] {
+        let graph = built(|s| {
+            let list = s.node("grow").named("g");
+            let read = s.node(reader).named("r");
+            read.read("in", list.out("out"));
+            s.output(read.out("out")).named("o");
+        });
+        let off = Options { skip_unchanged: false, ..Options::default() };
+        let mut p = Program::compile_with(&graph, &lib(), off).unwrap();
+        let last = (0..4).map(|_| p.next_values().unwrap().remove(0).words).last();
+        assert_eq!(last.unwrap()[..], [held], "{reader}");
+    }
 }
 
 /// An output nothing wrote since it was last read is not read back again: a run in which no

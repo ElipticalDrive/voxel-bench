@@ -153,7 +153,9 @@ impl Io<'_> {
                 .unwrap_or_else(|| panic!("input {i} is not a {}", std::any::type_name::<T>()))
         })
     }
-    /// Stores output `i`.
+    /// Stores output `i`. The program lets go of a value before it calls its writer again: a
+    /// node that keeps what it gave in an [`std::sync::Arc`] patches it in place
+    /// ([`std::sync::Arc::make_mut`]), copied only while a reader holds it.
     pub fn put<T: Any + Send + Sync>(&mut self, i: usize, value: T) {
         self.outputs[i] = Some(Box::new(value));
     }

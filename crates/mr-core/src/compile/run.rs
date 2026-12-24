@@ -433,7 +433,11 @@ impl Program {
                 let native = self.engines[e].facts.native;
                 self.placed(n, 1, |p| p.timed((n, f), native, |p| match p.crossings.iter().position(|c| c.gate == n) {
                     Some(k) => p.cross_closure(k, f, e),
-                    None => p.run_on(n, f, e, ALL),
+                    None => {
+                        // What it gave last is let go first: a node keeping it may patch it in place.
+                        written(&p.plan.nodes[n], f).into_iter().for_each(|s| p.last[s].native = None);
+                        p.run_on(n, f, e, ALL);
+                    }
                 }));
             } else {
                 self.runs_now(n, f);
