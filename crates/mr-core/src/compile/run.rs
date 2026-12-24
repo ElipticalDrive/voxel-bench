@@ -339,8 +339,8 @@ impl Program {
     /// Runs one run: every function of the schedule.
     fn run(&mut self) {
         self.part("take finished builds", |p| p.take_builds(false));
-        // The last run's values are gone before this run starts: nothing reads them, and a node
-        // updating its state in place then owns it alone.
+        // The last run's values stay in `last` while this run goes: a late edge gives them, a
+        // writer not run gives them again, and a new value may take their memory.
         for (s, l) in self.slots.iter_mut().zip(&mut self.last) {
             *l = std::mem::take(s);
         }
