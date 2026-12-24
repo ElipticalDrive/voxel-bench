@@ -108,6 +108,8 @@
   for one, concerns colour. At a graph's output, which has no input on the other side, what
   shows or takes it asks, as any input does; an output nobody asks is asked nothing. Nothing is
   stated per port: no port carries a list of features.
+  **◇** An input does not ask for a feature that its own node brings to that kind of information
+  itself: a node adding the light of a medium to colours takes colours without it.
 - Nothing by silence (owner, 2026-12-07; worded since 2026-12-13 by the rule of 2026-12-12
   above): the type of an edge declares, in one place, the kinds of information its values carry, and
   every feature states the kinds it concerns, so whether support is asked at an edge is
