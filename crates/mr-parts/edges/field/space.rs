@@ -5,9 +5,11 @@
 //! channel scaled by a power of two and so exact in f32 ([`Space::terms`], the first
 //! [`Space::width`] of them); a colour comes back from its coordinates by the signs of
 //! [`Space::back`]. Written once for every filter and reference: the terms and signs in Rust
-//! and WGSL ([`space_wgsl!`]) and the coordinates in f64 ([`Space::to`], [`Space::from`]). A
-//! further space is a variant here, its mode, its terms and signs in each form, and its known
-//! answers.
+//! and WGSL ([`space_wgsl!`]), the coordinates in f64 ([`Space::to`], [`Space::from`]), and the
+//! mean, the squared distances and the colour back in double-f32 ([`mean`], [`off`],
+//! [`variance`], [`Space::colour`]; WGSL [`space_double_wgsl!`]). A further space is a variant
+//! here, its mode, its terms and signs in each form, and its known answers.
+use crate::double::{self, Double};
 use crate::image::Rgb;
 use mr_core::{KnobDecl, Mode};
 
@@ -76,6 +78,51 @@ impl Space {
             Space::YCoCg => [y[0] + y[1] - y[2], y[0] + y[2], y[0] - y[1] - y[2]],
         }
     }
+    /// The colour of coordinates `y` held in double-f32, each channel the sum of its signed
+    /// coordinates rounded once to f32.
+    #[inline]
+    pub fn colour(self, y: [Double; 3]) -> Rgb {
+        let back = self.back();
+        Rgb([0, 1, 2].map(|i| {
+            let mut sum: Option<Double> = None;
+            for k in 0..3 {
+                let t = if back[i][k] > 0.0 { y[k] } else if back[i][k] < 0.0 { double::neg(y[k]) } else { continue };
+                sum = Some(sum.map_or(t, |s| double::add(s, t)));
+            }
+            double::narrow(sum.unwrap_or_default())
+        }))
+    }
+}
+
+/// The sum of the first `width` of `terms` less `mean`, in double-f32: a coordinate's distance
+/// from `mean`.
+#[inline]
+pub fn off(terms: &[f32; 3], width: usize, mean: Double) -> Double {
+    terms[..width].iter().fold(double::neg(mean), |d, &t| double::add_f32(d, t))
+}
+
+/// The mean of coordinate `k` of `near`, each pixel's terms ([`Space::terms`]) of which the
+/// first `width` count, in double-f32.
+#[inline]
+pub fn mean(near: &[[[f32; 3]; 3]], k: usize, width: usize) -> Double {
+    let mut s = Double::default();
+    for t in near {
+        for &x in &t[k][..width] {
+            s = double::add_f32(s, x);
+        }
+    }
+    double::quotient(s, Double::of(near.len() as f32))
+}
+
+/// The mean squared distance of coordinate `k` of `near` from `mean`, as [`mean`] reads them.
+#[inline]
+pub fn variance(near: &[[[f32; 3]; 3]], k: usize, width: usize, mean: Double) -> Double {
+    let mut s = Double::default();
+    for t in near {
+        let d = off(&t[k], width, mean);
+        s = double::add(s, double::mul(d, d));
+    }
+    double::quotient(s, Double::of(near.len() as f32))
 }
 
 /// The WGSL of [`Space`], statement for statement the Rust, the space given as the knob's value
@@ -108,6 +155,58 @@ fn $self.space_back(space: f32) -> mat3x3<f32> {
     };
 }
 pub(crate) use space_wgsl;
+
+/// The WGSL of [`off`], [`mean`], [`variance`] and [`Space::colour`] over nine pixels' terms
+/// (`array<mat3x3<f32>, 9>`), with [`space_wgsl!`] and [`crate::double::double_wgsl!`]:
+/// `fn $self.space_off(t: vec3<f32>, width: i32, mean: vec2<f32>) -> vec2<f32>`,
+/// `fn $self.space_mean(near: array<mat3x3<f32>, 9>, k: i32, width: i32) -> vec2<f32>`,
+/// `fn $self.space_variance(near, k, width, mean: vec2<f32>) -> vec2<f32>` and
+/// `fn $self.space_colour(y: array<vec2<f32>, 3>, space: f32) -> vec3<f32>`.
+macro_rules! space_double_wgsl {
+    () => {
+        "
+fn $self.space_off(t: vec3<f32>, width: i32, mean: vec2<f32>) -> vec2<f32> {
+    var d = $self.df_neg(mean);
+    for (var j = 0; j < width; j++) { d = $self.df_add_f32(d, t[j]); }
+    return d;
+}
+fn $self.space_mean(near: array<mat3x3<f32>, 9>, k: i32, width: i32) -> vec2<f32> {
+    var s = vec2<f32>(0.0);
+    for (var n = 0; n < 9; n++) {
+        for (var j = 0; j < width; j++) { s = $self.df_add_f32(s, near[n][k][j]); }
+    }
+    return $self.df_quotient(s, vec2<f32>(9.0, 0.0));
+}
+fn $self.space_variance(near: array<mat3x3<f32>, 9>, k: i32, width: i32, mean: vec2<f32>) -> vec2<f32> {
+    var s = vec2<f32>(0.0);
+    for (var n = 0; n < 9; n++) {
+        let d = $self.space_off(near[n][k], width, mean);
+        s = $self.df_add(s, $self.df_mul(d, d));
+    }
+    return $self.df_quotient(s, vec2<f32>(9.0, 0.0));
+}
+fn $self.space_colour(y: array<vec2<f32>, 3>, space: f32) -> vec3<f32> {
+    let back = $self.space_back(space);
+    var c = vec3<f32>(0.0);
+    for (var i = 0; i < 3; i++) {
+        var s = vec2<f32>(0.0);
+        var first = true;
+        for (var k = 0; k < 3; k++) {
+            var t = y[k];
+            if back[i][k] < 0.0 { t = $self.df_neg(t); }
+            if back[i][k] != 0.0 {
+                if first { s = t; } else { s = $self.df_add(s, t); }
+                first = false;
+            }
+        }
+        c[i] = $self.df_narrow(s);
+    }
+    return c;
+}
+"
+    };
+}
+pub(crate) use space_double_wgsl;
 
 #[cfg(test)]
 mod tests {
