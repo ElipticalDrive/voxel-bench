@@ -5,9 +5,10 @@
 //! whole type is shown nowhere), placed where that graph places the node and
 //! at every placement the component's code offers (`mr_core::check::placements`): each compiles
 //! (or lacks only code for its place), runs, and a technique is compared with the same graph
-//! where its type's reference stands, set as its policy for the API it runs in says
-//! (`mr_core::check::policy`); where every node score recorded of it against that reference at
-//! the placement it ran at is exact (`records/node-scores/`), the graph's outputs must be equal.
+//! where its type's reference stands in its place, given what it is given, set as its policy
+//! for the API it runs in says (`mr_core::check::policy`); where every node score recorded of it
+//! against that reference at the placement it ran at is exact (`records/node-scores/`), the
+//! graph's outputs must be equal.
 //! A reference, probe or a technique of a source (whose reference checks a contract) only
 //! compiles and runs; a generator, feeding graphs from outside, never stands in one. One graph per component, not every node of every graph: a component's
 //! swaps are its own, a new graph adds none unless it shows what no other does. (A technique
@@ -41,14 +42,18 @@ fn port_of(from: &Component, to: &Component, port: &str) -> Option<String> {
 }
 
 /// `g` with component `name` (`c`) at node `at` instead of what stands there (`was`), knobs set
-/// to `knobs` (those it declares of the node's own when `None`), its ports renamed. A reference
-/// standing in a technique's place gets the node's knobs it declares, then its policy's setting.
+/// to `knobs` (those it declares of the node's own when `None`), its ports renamed. An edge into
+/// an optional input of what stood there goes where `c` has no such input: `c` does without it.
+/// A reference standing in a technique's place gets the node's knobs it declares, then its
+/// policy's setting.
 fn swapped(g: &Graph, at: usize, was: &Component, (name, c): (&str, &Component), knobs: Option<Vec<(String, f64)>>) -> Graph {
     let mut g = g.clone();
     let id = g.nodes[at].id.clone();
     let node = &mut g.nodes[at];
     node.component = name.to_string();
     node.knobs = knobs.unwrap_or_else(|| node.knobs.iter().filter(|(k, _)| c.knobs.iter().any(|d| d.name == k)).cloned().collect());
+    let optional = |port: &str| was.inputs.iter().any(|p| p.name == port && p.need == mr_core::Need::Optional);
+    g.edges.retain(|e| e.to.node != id || !optional(&e.to.port) || port_of(was, c, &e.to.port).is_some());
     let rename = |end: &mut mr_core::graph::End| {
         if end.node == id {
             end.port = port_of(was, c, &end.port).unwrap_or_else(|| panic!("`{name}` has a port where `{}` stood", end.port));
@@ -289,7 +294,8 @@ fn swaps_at(lib: &Library, records: &Records, held: Holder, name: &str) -> Tally
 /// placements it ran at).
 fn one(lib: &Library, made: &Made, records: &Records, (file, g, at, was): (&str, &Graph, usize, &Component), q: &mr_core::meta::Part, t: &mut Tally, seen: &mut Vec<String>) {
     let id = &g.nodes[at].id;
-    let (place, ours) = match frames(&swapped(g, at, was, (q.name, &q.component), None), lib, id) {
+    let standing = swapped(g, at, was, (q.name, &q.component), None);
+    let (place, ours) = match frames(&standing, lib, id) {
         Ok(f) => f,
         Err(e) if e.iter().all(lacking) => {
             t.lacking += 1;
@@ -312,9 +318,11 @@ fn one(lib: &Library, made: &Made, records: &Records, (file, g, at, was): (&str,
     let r = &made.part(policy.reference).expect("a reference of the library").component;
     let own = g.nodes[at].knobs.iter().filter(|(k, _)| r.knobs.iter().any(|d| d.name == k) && !policy.setting.iter().any(|(s, _)| s == k)).cloned();
     let knobs: Vec<(String, f64)> = own.chain(policy.setting.iter().map(|(k, v)| (k.to_string(), *v))).collect();
-    // The reference where the technique ran, else where the compiler puts it.
-    let theirs = match frames(&swapped(g, at, was, (policy.reference, r), Some(knobs.clone())), lib, id) {
-        Err(e) if e.iter().all(lacking) => frames(&swapped(&unplaced(g, at), at, was, (policy.reference, r), Some(knobs)), lib, id),
+    // The reference where the technique ran, else where the compiler puts it; given what the
+    // technique is given (an optional input the technique lacks is bound for neither).
+    let judge = swapped(&standing, at, &q.component, (policy.reference, r), Some(knobs));
+    let theirs = match frames(&judge, lib, id) {
+        Err(e) if e.iter().all(lacking) => frames(&unplaced(&judge, at), lib, id),
         f => f,
     };
     let theirs = match theirs {
@@ -363,6 +371,39 @@ fn every_component_of_a_nodes_type_stands_in_its_place() {
     println!("{} components shown in no shipped graph:\n{}", unshown.len(), unshown.join("\n"));
     assert!(t.failed.is_empty(), "{:#?}", t.failed);
     assert!(t.compared > 0 && t.exact > 0, "{t:?}");
+}
+
+/// Planted: a component lacking an optional input that a shipped graph binds stands there without
+/// that edge, everything else as it was; one lacking an input always needed is no swap of it.
+#[test]
+fn a_component_without_an_optional_input_stands_there_without_its_edge() {
+    let lib = mr_parts::library();
+    let made = lib.made();
+    let graphs = mr_testing::shipped();
+    // The last input of its type a component has, of the need asked for, bound in a shipped
+    // graph: the graph, the node, its component and the input.
+    let bound = |need: mr_core::Need| {
+        let found = |g: &Graph, e: &mr_core::graph::EdgeSpec| {
+            let at = g.nodes.iter().position(|n| n.id == e.to.node)?;
+            let c = &made.part(&g.nodes[at].component)?.component;
+            let i = c.inputs.iter().position(|p| p.name == e.to.port && p.need == need)?;
+            c.inputs[i + 1..].iter().all(|p| p.ty != c.inputs[i].ty).then(|| (g.clone(), at, c.clone(), i))
+        };
+        graphs.iter().find_map(|(_, g)| g.edges.iter().find_map(|e| found(g, e))).expect("a bound input")
+    };
+    let without = |(g, at, was, i): &(Graph, usize, Component, usize)| {
+        let mut less = was.clone();
+        less.inputs.remove(*i);
+        swapped(g, *at, was, (&g.nodes[*at].component, &less), None)
+    };
+    let held = bound(mr_core::Need::Optional);
+    let (g, at, was, i) = &held;
+    let mut wanted = g.clone();
+    wanted.edges.retain(|e| e.to.node != g.nodes[*at].id || e.to.port != was.inputs[*i].name);
+    assert!(wanted.edges.len() < g.edges.len());
+    assert_eq!(without(&held), wanted, "without `{}`", was.inputs[*i].name);
+    let needed = bound(mr_core::Need::Always);
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| without(&needed))).is_err());
 }
 
 /// A type whose context graph moved to one where all its swaps lack code, as they do in every
