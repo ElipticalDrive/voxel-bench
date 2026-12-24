@@ -125,6 +125,27 @@ pub fn strength(l: &Light, p: [f32; 3]) -> Vec3 {
     }
 }
 
+/// `first` plus, per light of `list`, `weight` times its [`strength`] at `p` times its
+/// `share(light)`, per colour, each product an f32 one: the one statement of the sum over the
+/// lights, for whatever they shine on. All terms summed exactly and rounded once
+/// ([`crate::mean::Exact`]), so in any order; a light whose share is 0 adds nothing.
+#[inline]
+pub fn summed(first: Vec3, weight: Vec3, list: &[Light], p: Vec3, mut share: impl FnMut(&Light) -> Vec3) -> Vec3 {
+    let mut sums = first.map(|x| {
+        let mut sum = crate::mean::Exact::default();
+        sum.add(x, 1);
+        sum
+    });
+    for light in list {
+        let share = share(light);
+        if share != [0.0; 3] {
+            let s = strength(light, p);
+            (0..3).for_each(|k| sums[k].add(weight[k] * s[k] * share[k], 1));
+        }
+    }
+    sums.map(|sum| sum.sum())
+}
+
 /// The light as seen from `p`, in units of the direction toward it: the two vectors (u, v) a
 /// shadow ray's direction `toward + x u + y v` spans it by. A direction light: tan(size / 2)
 /// times [`basis`] of its direction (a disc for (x, y) on the unit disc); a point: zero; an

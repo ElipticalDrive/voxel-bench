@@ -36,27 +36,18 @@ pub fn point(at: [f32; 3], n: [f32; 3]) -> [f32; 3] {
 
 /// The colour of a hit of colour `c` oriented `n` at point `p`, under the sky's light `l` of
 /// which the share `open` of the side's light reaches it (1 where nothing occludes it) and
-/// `lights`: c side open plus, per light, c times its [`lights::strength`] at `p` times
-/// n . d times its share seen per colour `seen(light, d)` (each 0 to 1), d its
-/// [`lights::toward`] from `p`,
-/// asked only where n . d is above 0; all terms summed exactly and rounded once
-/// ([`crate::mean::Exact`]: in any order, so a light facing away adds nothing).
+/// `lights`: c side open plus, per light, c times its strength at `p` times n . d times its
+/// share seen per colour `seen(light, d)` (each 0 to 1), d its [`lights::toward`] from `p`,
+/// asked only where n . d is above 0 ([`lights::summed`]).
 #[allow(clippy::too_many_arguments)]
 #[inline]
 pub fn lit(c: Vec3, n: [f32; 3], l: &Lights, open: f32, list: &[Light], p: [f32; 3], mut seen: impl FnMut(&Light, Vec3) -> Vec3) -> Rgb {
     let side = l.side(n);
-    let mut sums = [crate::mean::Exact::default(); 3];
-    (0..3).for_each(|k| sums[k].add(c[k] * side * open, 1));
-    for light in list {
+    Rgb(lights::summed(c.map(|c| c * side * open), c, list, p, |light| {
         let d = lights::toward(light, p);
         let facing = n[0] * d[0] + n[1] * d[1] + n[2] * d[2];
-        if facing > 0.0 {
-            let direct = seen(light, d).map(|share| facing * share);
-            let s = lights::strength(light, p);
-            (0..3).for_each(|k| sums[k].add(c[k] * s[k] * direct[k], 1));
-        }
-    }
-    Rgb(sums.map(|e| e.sum()))
+        if facing > 0.0 { seen(light, d).map(|share| facing * share) } else { [0.0; 3] }
+    }))
 }
 
 /// [`lit`] for a hit at `t` along `ray`, unoccluded, from its hit point: a light's share seen

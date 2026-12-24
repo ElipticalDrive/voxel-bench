@@ -3,7 +3,7 @@
 //! 0fps 2013): a miss shows the sky; a hit's colour is the material's colour times the light on
 //! the face's side times the share, plus per light the material's colour times its strength
 //! times n . toward where that is above 0 and a ray from the hit point towards it meets nothing
-//! before it, the terms added in the list's order. The share: the face looks into the cell F = hit cell + n; each corner (su,
+//! before it (`sky::sun::lit`). The share: the face looks into the cell F = hit cell + n; each corner (su,
 //! sv) of the face (u, v the other two axes in increasing order) is darkened by the solid cells
 //! F + su e_u, F + sv e_v (s1, s2) and F + su e_u + sv e_v (c): ao = 0 where both s1 and s2,
 //! else (3 - s1 - s2 - c) / 3; the four values interpolated bilinearly at the hit point's
@@ -19,7 +19,7 @@
 use crate::edges::{
     camera::Camera,
     field::self,
-    the_world::lighting::sky::{self, Lights},
+    the_world::lighting::sky::{self, sun, Lights},
     the_world::materials,
     ray_query::{self, Hit, Orientation, RayQuery, Set},
     the_world::lighting::lights::{self, Light},
@@ -29,8 +29,6 @@ use crate::featured::OCCLUSION;
 use crate::image::Rgb;
 use crate::nodes::sunlit_shading::{self, Inputs, Occluded};
 
-/// How far the hit point is moved off the face, along its orientation.
-const OFFSET: f32 = 1.0 / 1024.0;
 /// Whether cell `c` is solid, asked of the query from its centre along the orientation `n`.
 fn solid<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, c: [i32; 3], n: [f32; 3]) -> bool {
     query.cast(&Ray { origin: c.map(|x| x as f32 + 0.5), dir: n }, 0.25).is_some()
@@ -78,10 +76,9 @@ fn shade<S: Members, I: Set, Q: RayQuery<I> + ?Sized>(
     }
     let n = h.part::<Orientation>();
     let c = seen.surface(h, list);
-    let side = l.side(n);
-    let origin = [0, 1, 2].map(|k| ray.origin[k] + ray.dir[k] * h.t + n[k] * OFFSET);
+    let origin = sun::point(sun::at(ray, h.t), n);
     let share = if occluded && n != [0.0; 3] { corner_share(query, h.cell, n, origin) } else { 1.0 };
-    sunlit_shading::added([0, 1, 2].map(|k| c[k] * side * share), c, n, origin, ls, query)
+    sun::lit(c, n, l, share, ls, origin, |li, d| [sunlit_shading::shadow(query, origin, li, d); 3])
 }
 
 /// The same per pixel, in WGSL.

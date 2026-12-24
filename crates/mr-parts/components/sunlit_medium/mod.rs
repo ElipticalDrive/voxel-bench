@@ -56,9 +56,8 @@ fn through<I: Set, Q: RayQuery<I> + ?Sized>(c: Rgb, ray: &Ray, length: f32, m: &
     let span = b - a;
     let n = steps as f32;
     let fade = m.depth(ray, a, span);
-    let mut sums = [crate::mean::Exact::default(); 3];
-    (0..3).for_each(|k| sums[k].add(c[k] * (-fade[k]).exp(), 1));
-    for li in ls {
+    let kept = [0, 1, 2].map(|k| c[k] * (-fade[k]).exp());
+    Rgb(lights::summed(kept, m.scattering, ls, sun::at(ray, a + span * 0.5), |li| {
         let mut shares = [crate::mean::Exact::default(); 3];
         for i in 0..steps {
             let p = sun::at(ray, a + span * ((i as f32 + 0.5) / n));
@@ -68,10 +67,8 @@ fn through<I: Set, Q: RayQuery<I> + ?Sized>(c: Rgb, ray: &Ray, length: f32, m: &
                 (0..3).for_each(|k| shares[k].add((-before[k]).exp() * sky::seen_through::share(part[k]), 1));
             }
         }
-        let s = lights::strength(li, sun::at(ray, a + span * 0.5));
-        (0..3).for_each(|k| sums[k].add(s[k] * m.scattering[k] * shares[k].sum(), 1));
-    }
-    Rgb(sums.map(|e| e.sum()))
+        shares.map(|e| e.sum())
+    }))
 }
 
 /// The colour `c` seen along `ray` through every medium of `ms` in turn.
