@@ -14,8 +14,9 @@ Edges may run in both directions and form cycles.
   waits.
   - Outputs in no group together are asynchronous to each other: "Ungrouped = async" (owner,
     2026-12-22). Each part making outputs is made at its own pace; the owner groups the
-    outputs that must arrive together. An output with nothing new holds the last value that
-    arrived, the empty value of its type before the first (owner, 2026-12-23).
+    outputs that must arrive together. An output made by another part, with nothing new, holds
+    the last value that arrived, the empty value of its type before the first (owner,
+    2026-12-23); the input of an asynchronous edge differs, as stated below.
   - A type may state that its values are changes: a part running less often than they arrive
     then receives every one, in order, and not only the last (owner, 2026-12-23).
   - Long work can be interrupted to handle a call, so that each part defines how it deals with
@@ -78,8 +79,9 @@ Edges may run in both directions and form cycles.
   - The producer is the part of the graph joined to the edge's source by edges that are not
     asynchronous. It runs under control of its own, as a program on a thread of its own, so
     the frame never waits for it. Each value it finishes reaches the input in exactly one
-    frame, oldest first; in a frame in which none arrived the input holds the empty value of
-    its type. A producer that fails fails the program with its failure (owner, 2026-11-30).
+    frame, oldest first; in a frame in which none arrived the input of the edge (unlike an
+    output made by another part, which holds the last value) holds the empty value of its
+    type. A producer that fails fails the program with its failure (owner, 2026-11-30).
   - The producer starts its next value only once the frame took the last, so by default it is
     one value ahead and nothing queues. How many values may wait is a knob of the edge: the
     use of memory is the user's to control (owner, 2026-11-30).

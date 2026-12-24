@@ -66,9 +66,8 @@
   not assumed: code merely skipped at run time can still slow the program holding it.
 - Not every graph supports every feature. A graph's supported set is determined from the graph
   at compile time, never stated by the user. **◇** It is worked out from what its nodes each
-  declare about themselves.
-- Support is inferred from the graph itself: the set can be traced through the graph, held
-  in the types of its edges. Two outputs of one graph may hold different sets (owner,
+  declare about themselves, and can be traced through the graph, held in the types of its
+  edges. Two outputs of one graph may hold different sets (owner,
   2026-11-30); since the features are owned by the view, each is then fed from a view input
   of its own.
 - Nothing is made twice for a feature (owner, 2026-12-07): a feature wanted both ways in one graph is two view inputs, and what follows
@@ -86,29 +85,27 @@
     switchable at run time, above, is requested by a knob needing no recompilation.)
   - The view's knobs for the colour leaving the renderer (white point, headroom, precision):
     see [Colour](colour.md).
-- Support is a rule of every edge (owner, 2026-12-07, as one possible design; adopted; worded
-  since 2026-12-13 by the rule of 2026-12-12 below): what an output's value uses follows from
-  what its node was requested through its view; the input on the other side of the edge asks
-  for support, and an edge at which a feature asked for is not supported makes the graph
-  invalid, the reason at that edge. The same holds at every interface (a graph's inputs and
-  outputs, a gate, what the editor feeds and takes). No port carries a list of features.
-- Nothing by silence (owner, 2026-12-07; worded since 2026-12-13 by the rule of 2026-12-12):
-  the type of an edge declares, in one place, the kinds of information its values carry, and
+- Support is a rule of every edge and is asked by the edge (owner, 2026-12-07, as one possible
+  design, adopted; made precise by the owner, 2026-12-12): what an output's value uses follows
+  from what its node was requested through its view. An output is asked to support a feature
+  only when the input on the other side of the edge asks for that support, and an input asks
+  for the features requested of it that concern a kind of information its type carries. An edge
+  at which a feature asked for is not supported makes the graph invalid, and a graph whose
+  output is asked a feature it does not support is refused before compilation, the reason
+  naming the output and the edge into the reader at which support is lost. The same holds at
+  every interface (a graph's inputs and outputs, a gate, what the editor feeds and takes).
+  **◇** What an edge type declares of its kinds of information (below) knows no node; lighting,
+  for one, concerns colour. At a graph's output, which has no input on the other side, what
+  shows or takes it asks, as any input does; an output nobody asks is asked nothing. Nothing is
+  stated per port: no port carries a list of features.
+- Nothing by silence (owner, 2026-12-07; worded since 2026-12-13 by the rule of 2026-12-12
+  above): the type of an edge declares, in one place, the kinds of information its values carry, and
   every feature states the kinds it concerns, so whether support is asked at an edge is
   decided for every feature and every edge. Nothing is supported, or unsupported, by silence.
 - So a request is no rule of its own: the features requested are what the view fed to the
   graph uses, and the graph's view input must support them, by the rule of every edge
   (owner, 2026-12-07). **◇** What a graph's input supports follows from the inputs of the
   nodes it feeds.
-- Support is asked by the edge (owner, 2026-12-12): an output is asked to support a feature
-  only when the input on the other side of the edge asks for that support, and an input asks
-  for the features requested of it that concern a kind of information its type carries. A graph
-  whose output is asked a feature it does not support is refused before compilation, the reason
-  naming the output and the edge into the reader at which support is lost. **◇** What
-  an edge type declares of its kinds of information (above) knows no node; lighting, for one,
-  concerns colour. At a graph's output,
-  which has no input on the other side, what shows or takes it asks, as any input does; an
-  output nobody asks is asked nothing. Nothing is stated per port.
 - What the words mean (owner, 2026-12-07, the words settled the same day). A *feature* is something
   a renderer takes as input and makes use of, or an effect it can be asked for: texturing; lighting
   (the world's lighting part read: the interaction of light with surfaces, the positions of lights,
@@ -118,17 +115,16 @@
   *part* is one of the sub-types of information within a type. A *form* is the low-level interface
   or data type by which a type's information is sent between two nodes; one type can have several (a
   stored form is one). A feature is *requested* (the request starts at the view), *supported*
-  (stated per port) and *used* (what a value holds).
-- Every port, input and output alike, states two things: the set of features it supports,
-  and, for each feature it needs, the forms it has code for, in descending order of
-  preference (owner, 2026-12-07). The order is of the ways of sending one feature, never of
+  (asked at the edge, above) and *used* (what a value holds).
+- Every port, input and output alike, states, for each feature it needs, the forms it has
+  code for, in descending order of preference (owner, 2026-12-07). The order is of the ways of sending one feature, never of
   the features. A node asks for the features it needs and cannot make one up; its order says
   how it is fed, or gives, most efficiently.
 - A node knows nothing of conversion (owner, 2026-12-07): the reader says which forms it
   supports, the writer which it gives, and matching them is the compiler's work. The code
   that adapts one form to another is a converter, inserted by the compiler; converters
-  are a library of their own and never part of a node, and what a port supports as seen
-  from outside is what it states together with what the library can convert to it.
+  are a library of their own and never part of a node, and the forms a port supports as seen
+  from outside are what it states together with what the library can convert to it.
 - The compiler chooses each edge's connection at compile time from these statements (owner,
   2026-12-07). The choice is plain except where reader and writer rank differently; there
   the costs given with the statements (what a conversion between two forms costs)

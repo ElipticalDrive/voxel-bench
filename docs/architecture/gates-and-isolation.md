@@ -1,8 +1,7 @@
 ## Gates and isolation
 
-- A **gate** can sit on any edge whose value is bytes, in one place or several. What crosses
-  is serialized, and latency, bandwidth and loss act on the bytes as over a real network;
-  serialization cost is part of the simulation.
+- A **gate** can sit on any edge whose value is bytes, in one place or several. Serialization
+  cost is part of the simulation.
   - A gate sends bytes, and a value is bytes only in its type's stored form (an open
     function's being the state it runs over, below). A gate on a value with none is a type
     mismatch (owner, 2026-12-01).
@@ -13,14 +12,14 @@
   (owner, 2026-12-01).
 - Network emulation goes through the network stack itself, to emulate fully what networking is
   like: a local server and a local client actually run on the machine and talk over real
-  connections, on any platform, not one operating system's stack in particular. **◇** Latency,
-  bandwidth and loss are applied by a relay of the bench's own between them, which needs no
-  administrator rights.
+  connections, on any platform, not one operating system's stack in particular.
 - There are no per-type safeguards against what loss does. Renderers need not share a server
   side.
 - A gate is, for all intents and purposes, a network with a loss emulator on it: everything
   sent through is really serialized, sent to itself through a local server and a local
-  client, and deserialized, by standard network programming. A lost piece leaves a hole of
+  client, and deserialized, by standard network programming; latency, bandwidth and loss act on
+  the bytes as over a real network. **◇** They are applied by a relay of the bench's own between
+  the server and the client, which needs no administrator rights. A lost piece leaves a hole of
   zeros; a type's encoding and decoding may do what they please, but must work with those
   zeros (owner, 2026-11-30). **◇** A knob of the gate chooses resending instead (the piece
   arrives late, as over a reliable connection); further knobs (jitter, reordering) are added

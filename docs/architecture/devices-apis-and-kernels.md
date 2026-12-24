@@ -23,9 +23,8 @@
 
 - Devices are generic. CPUs and GPUs are merely different devices: apart from which APIs each
   supports, the graph treats them all the same, even where that makes unwise things possible.
-- The architecture is implemented the exact same way on every device. There is no separate
-  architecture for CPUs: a CPU differs from a GPU only in the set of APIs through which the
-  graph can use it, and every rule (scheduling, state, growth, emission, crossings, fusion)
+  The architecture is implemented the exact same way on every device, with no separate
+  architecture for CPUs, and every rule (scheduling, state, growth, emission, crossings, fusion)
   is stated over devices and APIs, never for one kind of device.
 - No component holds an opinion about hardware or opens a device; the host maps device slots to
   hardware.

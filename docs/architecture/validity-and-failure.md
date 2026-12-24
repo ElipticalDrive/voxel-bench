@@ -7,9 +7,8 @@
   not built something yet is therefore a gap in the system, listed and lifted; it is never a
   property of the graph.
 - Not every input of a node need be connected: some are optional, and some are alternative
-  interfaces. A graph is valid only if every node has the inputs it needs.
+  interfaces.
 - A node that cannot support a connection makes the graph invalid, with the reason shown.
-- A feature of the graph that a node's kernel does not offer makes the graph invalid.
 - A connection may be invalid for a technical reason (a component whose state cannot be
   moved to where its function is asked to run, for one). The refusal says plainly that the
   action is invalid and states the technical reason; no message misleads about why (owner,
