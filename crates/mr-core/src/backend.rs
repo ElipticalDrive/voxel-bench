@@ -332,6 +332,19 @@ pub enum Join<'a> {
         /// The grid's number of indices.
         count: usize,
     },
+    /// A scatter combined as its element's type states ([`crate::Combine::Stated`]): each of the
+    /// first `count` elements of `into` (the earlier) combined with `from`'s by the back end's
+    /// code of the combine named ([`crate::ApiDecl::combines`]).
+    Stated {
+        /// The round's grid.
+        from: &'a Buf,
+        /// The grid joined so far.
+        into: &'a Buf,
+        /// The grid's number of indices.
+        count: usize,
+        /// The combine's name ([`crate::Combining::name`]).
+        combine: &'static str,
+    },
 }
 
 /// A back end: one API opened on one device. Methods on words are used only for an API that

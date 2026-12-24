@@ -12,7 +12,8 @@
 //! A scatter combined as its element's type states (`sum`: planted types summing as `u32` and
 //! as `f32`), alone and read after the rounds, unfused and built by the scalar API, equals a
 //! plain loop; a type stating a combine the scalar API's extension lacks is refused, naming the
-//! type and the API.
+//! type and the API. In wgsl, the rounds joined on the device, it equals the CPU's within the
+//! rounding of sums in any order; an ordered combine is refused there by name.
 //!
 //! Cycles sharing functions run as one block until none of their iterated edges carries
 //! items (`step`: an item v emits v / 2 and v / 3, so every cycle shrinks to nothing): two
@@ -286,39 +287,56 @@ fn $self.spot(px: vec2<u32>, extent: vec2<u32>, v: u32) {
 }
 ";
 
-/// Over the planted grid: `v` = (5 i + 2) % 53, its code [`planted::ramp_grid`]. CPU only.
+/// Over the planted grid: `v` = (5 i + 2) % 53, its scalar code [`planted::ramp_grid`].
 fn ramp() -> Component {
-    let mut f = decl("ramp_grid", Domain::Grid(flat(0)), vec![], vec![out(0, Out::One)]);
-    f.apis = vec![apis().0];
-    let mut c = component(vec![list("size")], vec![list("v")], vec![f], |_| Box::new(planted::RampGrid), "");
+    let f = decl("ramp_grid", Domain::Grid(flat(0)), vec![], vec![out(0, Out::One)]);
+    let mut c = component(vec![list("size")], vec![list("v")], vec![f], |_| Box::new(planted::RampGrid), RAMP);
     c.code.push((apis().0, planted::RAMP_GRID));
     c
 }
 
-/// As [`planted::sum`]: each v summed into `count` and `weight` as their types state. CPU only.
+const RAMP: &str = "
+fn $self.ramp_grid(px: vec2<u32>, extent: vec2<u32>) -> u32 {
+    return (px.x * 5u + 2u) % 53u;
+}
+";
+
+/// As [`planted::sum`]: each v summed into `count` and `weight` as their types state.
 fn sum() -> Component {
     let stated = |port| out(port, Out::Scatter(Combine::Stated, flat(1)));
-    let mut f = decl("sum", Domain::Grid(flat(1)), vec![at(0, Access::AtOwn)], vec![stated(0), stated(1)]);
-    f.apis = vec![apis().0];
-    let outputs = vec![planted::elements::<planted::Count>("count", apis().0), planted::elements::<planted::Weight>("weight", apis().0)];
-    let mut c = component(vec![list("v"), list("size")], outputs, vec![f], |_| Box::new(planted::Sum), "");
+    let f = decl("sum", Domain::Grid(flat(1)), vec![at(0, Access::AtOwn)], vec![stated(0), stated(1)]);
+    let outputs = vec![planted::elements::<planted::Count>("count", apis(), "u32"), planted::elements::<planted::Weight>("weight", apis(), "f32")];
+    let mut c = component(vec![list("v"), list("size")], outputs, vec![f], |_| Box::new(planted::Sum), SUM);
     c.code.push((apis().0, planted::SUM));
     c
 }
 
+/// As [`planted::sum`].
+const SUM: &str = "
+fn $self.sum(px: vec2<u32>, extent: vec2<u32>, v: u32) {
+    $scatter.count(v % 8u, 0.0, v);
+    $scatter.weight(v % 8u, 0.0, f32(v) / 4.0);
+}
+";
+
 /// `sum` whose `count` is of a type stating a combine no API's extension holds.
 fn stray() -> Component {
     let mut c = sum();
-    c.outputs[0] = planted::elements::<planted::Stray>("count", apis().0);
+    c.outputs[0] = planted::elements::<planted::Stray>("count", apis(), "u32");
     c
 }
 
-/// `pass` reading `sum`'s counts as its grid. CPU only.
+/// `sum` whose `count` is of a type stating its combine ordered.
+fn ordered_sum() -> Component {
+    let mut c = sum();
+    c.outputs[0] = planted::elements::<planted::Ordered>("count", apis(), "u32");
+    c
+}
+
+/// `pass` reading `sum`'s counts as its grid.
 fn pass_counts() -> Component {
     let mut c = pass();
-    c.inputs[1] = planted::elements::<planted::Count>("grid", apis().0);
-    c.functions[0].apis = vec![apis().0];
-    c.code = vec![];
+    c.inputs[1] = planted::elements::<planted::Count>("grid", apis(), "u32");
     c
 }
 
@@ -409,7 +427,7 @@ fn library() -> mr_core::Library {
     let api = |native: bool| lib.apis().iter().find(|(_, a)| a.facts.native == native).expect("an API").0;
     APIS.get_or_init(|| (api(true), api(false)));
     lib.components_mut().extend([("seed", mr_core::component_maker(seed)), ("tree", mr_core::component_maker(tree)), ("tree_near", mr_core::component_maker(tree_near)), ("step", mr_core::component_maker(step)), ("lift", mr_core::component_maker(lift)), ("spot", mr_core::component_maker(spot)), ("pass", mr_core::component_maker(pass)), ("filter", mr_core::component_maker(filter)), ("tally", mr_core::component_maker(tally)), ("ask", mr_core::component_maker(ask)), ("step_bare_a", mr_core::component_maker(step_bare::<0>)), ("step_bare_seen", mr_core::component_maker(step_bare::<2>))]);
-    lib.components_mut().extend([("ramp", mr_core::component_maker(ramp)), ("sum", mr_core::component_maker(sum)), ("stray", mr_core::component_maker(stray)), ("pass_counts", mr_core::component_maker(pass_counts))]);
+    lib.components_mut().extend([("ramp", mr_core::component_maker(ramp)), ("sum", mr_core::component_maker(sum)), ("stray", mr_core::component_maker(stray)), ("ordered_sum", mr_core::component_maker(ordered_sum)), ("pass_counts", mr_core::component_maker(pass_counts))]);
     lib
 }
 
@@ -576,51 +594,53 @@ fn a_nearest_wins_scatter_read_after_the_rounds_keeps_the_nearest_over_all_round
     assert_eq!(run_with(&lifted(true), 2, wait), vec![HashMap::from([("near".to_string(), near)]); 2], "built");
 }
 
-#[test]
-fn a_scatter_combined_as_its_type_states_folds_alone_and_over_the_rounds() {
-    // Each v of a ramp summed by `sum` (the edge fused or apart); then each round's marks of
-    // the tree, lifted into a grid, summed in the cycle, which the work fed on reads.
-    let ramped = |c: &str, fuse: bool| {
-        built(|s| {
-            let (seed, r, p) = (named(s, "s", "seed"), named(s, "r", "ramp"), named(s, "p", c));
-            r.read("size", seed.out("size"));
-            p.read("size", seed.out("size"));
-            let v = p.read("v", r.out("v"));
-            if fuse { v.fuse() } else { v.apart() };
-            shows(s, "count", p, "count");
-            shows(s, "weight", p, "weight");
-        })
-    };
-    let lifted = |fuse: bool| {
-        built(|s| {
-            let (seed, t, l) = (named(s, "s", "seed"), named(s, "t", "tree"), named(s, "l", "lift"));
-            let (p, g) = (named(s, "p", "sum"), named(s, "g", "pass_counts"));
-            t.read("in", seed.out("root"));
-            for node in [t, l, p] {
-                node.read("size", seed.out("size"));
-            }
-            l.read("m", t.out("mark"));
-            let v = p.read("v", l.out("v"));
-            if fuse { v.fuse() } else { v.apart() };
-            g.read("in", t.out("next"));
-            g.read("grid", p.out("count"));
-            t.read("in", g.out("out")).iterated();
-            shows(s, "count", p, "count");
-            shows(s, "weight", p, "weight");
-        })
-    };
-    // By hand: a plain loop summing every value at its index.
-    let summed = |values: &mut dyn Iterator<Item = u32>| {
+/// Each v of a ramp summed by `c` (`sum` or a variant), the edge fused or apart.
+fn ramped(c: &str, fuse: bool) -> Graph {
+    built(|s| {
+        let (seed, r, p) = (named(s, "s", "seed"), named(s, "r", "ramp"), named(s, "p", c));
+        r.read("size", seed.out("size"));
+        p.read("size", seed.out("size"));
+        let v = p.read("v", r.out("v"));
+        if fuse { v.fuse() } else { v.apart() };
+        shows(s, "count", p, "count");
+        shows(s, "weight", p, "weight");
+    })
+}
+
+/// Each round's marks of the tree, lifted into a grid, summed in the cycle, which the work fed
+/// on reads; the edge from the lifted grid fused or apart.
+fn summed_rounds(fuse: bool) -> Graph {
+    built(|s| {
+        let (seed, t, l) = (named(s, "s", "seed"), named(s, "t", "tree"), named(s, "l", "lift"));
+        let (p, g) = (named(s, "p", "sum"), named(s, "g", "pass_counts"));
+        t.read("in", seed.out("root"));
+        for node in [t, l, p] {
+            node.read("size", seed.out("size"));
+        }
+        l.read("m", t.out("mark"));
+        let v = p.read("v", l.out("v"));
+        if fuse { v.fuse() } else { v.apart() };
+        g.read("in", t.out("next"));
+        g.read("grid", p.out("count"));
+        t.read("in", g.out("out")).iterated();
+        shows(s, "count", p, "count");
+        shows(s, "weight", p, "weight");
+    })
+}
+
+/// By hand, a plain loop summing every value at its index: what [`ramped`] and
+/// [`summed_rounds`] show, and how many values each sums.
+fn sums_by_hand() -> [(HashMap<String, Vec<u32>>, usize); 2] {
+    let summed = |values: Vec<u32>| {
         let (mut count, mut weight) = (vec![0u32; N as usize], vec![0f32; N as usize]);
-        for v in values {
+        for &v in &values {
             let (i, c, w) = planted::sum_of(v);
             count[i as usize] += c.0;
             weight[i as usize] += w.0;
         }
         let weight = weight.into_iter().map(f32::to_bits).collect();
-        HashMap::from([("count".to_string(), count), ("weight".to_string(), weight)])
+        (HashMap::from([("count".to_string(), count), ("weight".to_string(), weight)]), values.len())
     };
-    let alone = summed(&mut (0..N).map(|i| (5 * i + 2) % 53));
     let (mut items, mut marks) = (vec![2u32], vec![]);
     while !items.is_empty() {
         // A round's grid: each item's mark at its index, zero elsewhere.
@@ -631,24 +651,73 @@ fn a_scatter_combined_as_its_type_states_folds_alone_and_over_the_rounds() {
             kids
         }).collect();
     }
-    let rounds = summed(&mut marks.into_iter());
+    [summed((0..N).map(|i| (5 * i + 2) % 53).collect()), summed(marks)]
+}
+
+/// The outputs of the next frame of `p`, by name.
+fn next_words(p: &mut Program) -> HashMap<String, Vec<u32>> {
+    p.next_stored().unwrap_or_else(|f| panic!("{f}")).into_iter().map(|(n, w, _)| (n, w.to_vec())).collect()
+}
+
+#[test]
+fn a_scatter_combined_as_its_type_states_folds_alone_and_over_the_rounds() {
+    let [alone, rounds] = sums_by_hand();
     let wait = Options { builds: mr_core::Builds::Wait, ..Options::default() };
     let lib = library();
     for fuse in [false, true] {
-        for (graph, expected, what) in [(ramped("sum", fuse), &alone, "alone"), (lifted(fuse), &rounds, "after the rounds")] {
+        for (graph, (expected, _), what) in [(ramped("sum", fuse), &alone, "alone"), (summed_rounds(fuse), &rounds, "after the rounds")] {
             let mut p = Program::compile_with(&graph, &lib, wait).unwrap_or_else(|e| panic!("{e:?}"));
             let fused = p.edges().iter().any(|e| e.edge.contains(".v") && e.how == mr_core::EdgeHow::Fused);
             assert_eq!(fused, fuse, "{what}: {:?}", p.edges());
             for _ in 0..2 {
-                let got: HashMap<String, Vec<u32>> = p.next_stored().unwrap_or_else(|f| panic!("{f}")).into_iter().map(|(n, w, _)| (n, w.to_vec())).collect();
-                assert_eq!(&got, expected, "{what}, fused {fuse}: equal to a plain loop");
+                assert_eq!(&next_words(&mut p), expected, "{what}, fused {fuse}: equal to a plain loop");
             }
         }
     }
     // A type stating a combine the scalar API's extension lacks is refused, naming both.
     let refused = format!("{:?}", Program::compile(&ramped("stray", false), &lib).map(|_| ()).expect_err("refused"));
-    let named = format!("of `{}`, which combines by `nowhere`; the extension of API `{}` holds no code of it", planted::elements::<planted::Stray>("count", apis().0).category_name(), apis().0);
+    let stray = planted::elements::<planted::Stray>("count", apis(), "u32").category_name();
+    let named = format!("of `{stray}`, which combines by `nowhere`; the extension of API `{}` holds no code of it", apis().0);
     assert!(refused.contains(&named), "{refused}");
+}
+
+#[test]
+fn a_scatter_combined_as_its_type_states_on_the_device_is_the_cpu_sum_within_its_bound() {
+    // Alone and read after the rounds, these joined on the device (or, asked, on the host),
+    // fused or apart, against the CPU's: the whole numbers' sum equal, the floats' within the
+    // rounding of sums of `n` values in any order (n - 1 steps of the sum's size each).
+    let _keep = mr_core::Keep::new();
+    let wait = Options { builds: mr_core::Builds::Wait, ..Options::default() };
+    let lib = library();
+    for fuse in [false, true] {
+        for (graph, (_, n), what) in [(ramped("sum", fuse), sums_by_hand()[0].clone(), "alone"), (summed_rounds(fuse), sums_by_hand()[1].clone(), "after the rounds")] {
+            let cpu = next_words(&mut Program::compile_with(&graph, &lib, wait).unwrap_or_else(|e| panic!("{e:?}")));
+            let mut downloaded = vec![];
+            for join_on_device in [true, false] {
+                let options = Options { join_on_device, ..wait };
+                let mut p = match Program::compile_with(&self::graph(&graph, true), &lib, options) {
+                    Err(e) if unopened(&e) => return eprintln!("no GPU: wgsl skipped"),
+                    made => made.unwrap_or_else(|e| panic!("{e:?}")),
+                };
+                for _ in 0..2 {
+                    let gpu = next_words(&mut p);
+                    assert_eq!(gpu["count"], cpu["count"], "{what}, fused {fuse}: the counts");
+                    for (k, (g, c)) in gpu["weight"].iter().zip(&cpu["weight"]).enumerate() {
+                        let (g, c) = (f32::from_bits(*g), f32::from_bits(*c));
+                        let bound = (n - 1) as f32 * f32::EPSILON * c.abs();
+                        assert!((g - c).abs() <= bound, "{what}, fused {fuse}: weight {k}: {g} on the GPU, {c} on the CPU");
+                    }
+                }
+                downloaded.push(p.downloaded());
+            }
+            if what == "after the rounds" {
+                assert!(downloaded[0] < downloaded[1], "{what}: joined on the device, less read back: {downloaded:?}");
+            }
+        }
+    }
+    // An ordered combine is refused by wgsl, which lands values in any order, by name.
+    let refused = format!("{:?}", Program::compile(&graph(&ramped("ordered_sum", false), true), &lib).map(|_| ()).expect_err("refused"));
+    assert!(refused.contains("the combine `u32 sum` is ordered, and wgsl lands values in any order"), "{refused}");
 }
 
 /// Where an input of the rule's loop comes from: the seed's items or a node's output (node,

@@ -1554,18 +1554,23 @@ pub struct Weight(pub f32);
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stray(pub u32);
 
+/// A planted count whose sum it states as ordered (as though the order values land in
+/// mattered).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ordered(pub u32);
+
 /// What a planted element of one word is.
 const PLANTED: mr_core::Category = mr_core::Category::new("planted", "A planted element of one word.");
 
 /// The [`Element`](mr_core::Element) of a planted type of one word, combined by `$combine`.
 macro_rules! one_word {
-    ($t:ident, $combine:literal, $to:expr, $from:expr) => {
+    ($t:ident, $combine:literal, $ordered:literal, $to:expr, $from:expr) => {
         impl mr_core::Element for $t {
             const WORDS: usize = 1;
             const TYPES: &'static [ApiType] = &[];
             const CATEGORY: mr_core::Category = PLANTED;
             const COMBINE: Option<mr_core::Combining> =
-                Some(mr_core::Combining { name: $combine, ordered: false, empty: &[0] });
+                Some(mr_core::Combining { name: $combine, ordered: $ordered, empty: &[0] });
             #[inline]
             fn write(&self, out: &mut Vec<u32>) {
                 out.push($to(self.0));
@@ -1577,9 +1582,10 @@ macro_rules! one_word {
         }
     };
 }
-one_word!(Count, "u32 sum", |v: u32| v, |w: u32| w);
-one_word!(Weight, "f32 sum", f32::to_bits, f32::from_bits);
-one_word!(Stray, "nowhere", |v: u32| v, |w: u32| w);
+one_word!(Count, "u32 sum", false, |v: u32| v, |w: u32| w);
+one_word!(Weight, "f32 sum", false, f32::to_bits, f32::from_bits);
+one_word!(Stray, "nowhere", false, |v: u32| v, |w: u32| w);
+one_word!(Ordered, "u32 sum", true, |v: u32| v, |w: u32| w);
 
 /// Scalar code of a list of planted elements over a grid or of items (`Vec<T>`).
 pub mod elements {
@@ -1601,8 +1607,8 @@ pub mod elements {
 }
 
 /// A port of a list of planted elements `T` (stating `T`'s combine), in the API `native`, its
-/// scalar code [`elements`]'.
-pub fn elements<T: mr_core::Element>(name: &'static str, native: &'static str) -> Port {
+/// scalar code [`elements`]', and in `device`, its type there named `named`.
+pub fn elements<T: mr_core::Element>(name: &'static str, (native, device): (&'static str, &'static str), named: &'static str) -> Port {
     fn upload<T: mr_core::Element>(v: &Value) -> Vec<u32> {
         let mut words = vec![];
         v.downcast_ref::<Vec<T>>().expect("a list of its elements").iter().for_each(|e| e.write(&mut words));
@@ -1612,7 +1618,7 @@ pub fn elements<T: mr_core::Element>(name: &'static str, native: &'static str) -
         Box::new(w.chunks(T::WORDS).map(T::read).collect::<Vec<T>>())
     }
     Port::of::<Vec<T>>(name)
-        .stored(Stored { combine: T::COMBINE, ..Stored::new(T::WORDS, upload::<T>, download::<T>) })
+        .stored(Stored { types: types(device, named), combine: T::COMBINE, ..Stored::new(T::WORDS, upload::<T>, download::<T>) })
         .code(native, elements::CODE)
 }
 
@@ -1647,4 +1653,16 @@ impl DynNode for Sum {
         io.put(0, counts);
         io.put(1, weights);
     }
+}
+
+/// The type named `name` in code of `api` (built in), made once for each.
+fn types(api: &'static str, name: &'static str) -> &'static [ApiType] {
+    static MADE: std::sync::Mutex<Vec<&'static [ApiType]>> = std::sync::Mutex::new(vec![]);
+    let mut made = MADE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(t) = made.iter().find(|t| (t[0].api, t[0].name) == (api, name)) {
+        return t;
+    }
+    let t: &'static [ApiType] = Box::leak(Box::new([ApiType { api, name, decls: "" }]));
+    made.push(t);
+    t
 }

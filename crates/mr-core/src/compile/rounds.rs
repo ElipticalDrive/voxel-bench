@@ -241,10 +241,6 @@ impl Program {
             return false;
         }
         let words = self.plan.ports[slot].stored.expect("checked: a stored form").words;
-        if let Out::Scatter(Combine::Stated, _) = how {
-            let name = self.plan.ports[slot].stored.and_then(|s| s.combine).map_or("", |c| c.name);
-            panic!("the rounds of a scatter combined by `{name}`, as its type states, are not joined on a device: no back end joins a stated combine yet");
-        }
         let keys = match how {
             Out::Scatter(c, _) if c.keyed() => match self.take_keys(slot) {
                 Keys::Held(_, buf, _) => Some(buf),
@@ -292,7 +288,11 @@ impl Program {
                         Join::Nearest { from: &from, keys, into: &d.buf, best, count }
                     }
                     Combine::Unique => Join::Unique { from: &from, into: &d.buf, count },
-                    Combine::Stated => unreachable!("refused above"),
+                    Combine::Stated => {
+                        let c = self.plan.ports[slot].stored.and_then(|s| s.combine);
+                        let combine = c.expect("refused when the node was made: its type states a combine").name;
+                        Join::Stated { from: &from, into: &d.buf, count, combine }
+                    }
                 };
                 backend.join(join, words);
             }

@@ -36,7 +36,10 @@ that does read it undeclared.
   naming no API: the combine's name, whether the order values land in changes the result, and
   the element an index nothing lands on holds. Each API's extension holds the combine's code
   under that name; a node scattering so in an API whose extension lacks it is refused, naming
-  the type and the API. The rounds join such a scatter by the same combine, earlier rounds first.
+  the type and the API. The rounds join such a scatter by the same combine, earlier rounds first,
+  on the host or on the device holding it. An API landing values in any order (WGSL's atomics)
+  refuses an ordered combine by name, and its results differ from another order's only by
+  the rounding of the combine; a check of one bounds that, asking no bit equality.
   One more combine is one statement in a type and one entry in each API's extension.
 - A once-a-frame function has no index: it reads the whole of an input (and may index it by
   a counter of its own, an abstraction compilation removes); "at its own index" stated on

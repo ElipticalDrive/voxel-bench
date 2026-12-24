@@ -57,6 +57,10 @@
 //!   scatter. From a function that declares it scatters
 //!   there uniquely (each index written by at most one call, once), it writes the value at
 //!   once and `distance` is ignored (beside a nearest-wins scatter, in the last of its runs).
+//!   From one that declares it scatters as the element's type states, the value lands on the
+//!   index's word by this API's code of the type's combine (`extension::COMBINES`), in any
+//!   order, `distance` ignored: an ordered combine, an element of more than one word or an
+//!   empty element of other than zero words is refused by name.
 //!   A function may scatter into several grids, each combined as it declares; beside a
 //!   nearest-wins scatter only other scatters may be written.
 //! - `$put.PORT(value)`: puts `value` at the call's own index of output `PORT`, from a function
@@ -230,6 +234,21 @@ impl Backend for Wgsl {
         // (that it writes nothing but scatters the declaration check holds, from the facts).
         if scatters(Some(Combine::Nearest)) && !decl.pure {
             return Err("a scatter in wgsl runs its function several times per call, so it must be pure".into());
+        }
+        // A stated combine lands word by word, in any order, on a grid of zero words.
+        for w in &decl.writes {
+            let Write::Output { port, how: Out::Scatter(Combine::Stated, _) } = *w else { continue };
+            let stored = plan.ports[plan.nodes[n].slots[port]].stored.expect("placement checked");
+            let c = stored.combine.expect("refused when the node was made: its type states a combine");
+            if c.ordered {
+                return Err(format!("the combine `{}` is ordered, and wgsl lands values in any order", c.name));
+            }
+            if stored.words != 1 {
+                return Err(format!("the combine `{}` lands one word per element in wgsl; this element has {}", c.name, stored.words));
+            }
+            if c.empty.iter().any(|&w| w != 0) {
+                return Err(format!("the combine `{}` has an empty element of other than zero words, and wgsl starts every grid at zero", c.name));
+            }
         }
         Ok(())
     }
@@ -436,6 +455,7 @@ impl Backend for Wgsl {
             Join::Nearest { from, keys, into, best, count } => {
                 self.0.join(buffer(from), buffer(into), Some([buffer(keys), buffer(best)]), count, words)
             }
+            Join::Stated { from, into, count, combine } => self.0.join_stated(buffer(from), buffer(into), count, words, combine),
         }
     }
     fn read(&self, bufs: &[(&Buf, usize)], into: &mut [Vec<u32>]) {
@@ -464,8 +484,7 @@ pub fn api() -> ApiDecl {
         open: mr_core::opener(|_| Ok(Box::new(Wgsl(Gpu::get()?)))),
         cache: Cache::None("the GPU driver caches compiled code"),
         forms: extension::FORMS,
-        // No combine stated by a type is built here yet: a scatter of one is refused.
-        combines: &[],
+        combines: extension::COMBINES,
     }
 }
 
@@ -1042,8 +1061,9 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
         }
     }
     // What this function scatters goes to the grids it is given: unique, written at once (with
-    // nearest wins beside it, in the last pass); nearest wins, in three passes (see the
-    // module's documentation). The scatters other code names discard.
+    // nearest wins beside it, in the last pass); stated, landed alike through this API's code of
+    // the combine, on the grid's words; nearest wins, in three passes (see the module's
+    // documentation). The scatters other code names discard.
     let nearest = decl.writes.iter().any(|w| matches!(w, Write::Output { how: Out::Scatter(Combine::Nearest, _), .. }));
     let pass = nearest.then(|| {
         let pass = bind(Bind::System, &mut binds);
@@ -1057,10 +1077,27 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
         let element = element(&ports[slot]);
         let out = bind(Bind::Output(slot), &mut binds);
         let words = ports[slot].stored.expect("placement checked").words;
-        entry += &format!("@group(0) @binding({out}) var<storage, read_write> sys_grid{port}: array<{element}>;\n");
+        // A stated combine lands on the grid's words.
+        let array = if how == Combine::Stated { "atomic<u32>" } else { element };
+        entry += &format!("@group(0) @binding({out}) var<storage, read_write> sys_grid{port}: array<{array}>;\n");
         let size = len_of(&mut lens, out, words);
         let e = formed(plan, n, port, "e", &mut entry);
         match how {
+            Combine::Stated => {
+                scatters.push(Scatter { out, words, nearest: None });
+                let other = if nearest { " || sys_pass != 2u" } else { "" };
+                let c = ports[slot].stored.and_then(|s| s.combine).expect("refused when the node was made");
+                let at = format!("&sys_grid{port}[index]");
+                let land = extension::landed(c.name, &at, "w").expect("refused when the node was made");
+                entry += &format!(
+                    "fn n{n}_scatter_{port}(index: u32, distance: f32, e: {element}) {{\n\
+                     \x20   if (index >= sys_lens[{size}]{other}) {{ return; }}\n\
+                     \x20   let w = bitcast<u32>({e});\n\
+                     {land}\n\
+                     }}\n"
+                );
+                continue;
+            }
             Combine::Unique => {
                 scatters.push(Scatter { out, words, nearest: None });
                 let last = if nearest { " && sys_pass == 2u" } else { "" };
@@ -1072,7 +1109,6 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
                 continue;
             }
             Combine::Nearest => {}
-            Combine::Stated => unreachable!("refused when the node was made: this API's extension states no combine"),
         }
         let keys = bind(Bind::Keys(slot), &mut binds);
         let win = bind(Bind::System, &mut binds);

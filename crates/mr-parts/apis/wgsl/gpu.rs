@@ -76,6 +76,24 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>) {
 }
 ";
 
+/// Each element of the round's grid (binding 0) landed word by word on the grid joined so far
+/// (binding 1, the earlier) by a combine's code (`$land`: its text landing `w` on `at`), as
+/// [`JOINS`]' bindings 0 to 2.
+const STATED: &str = "
+@group(0) @binding(0) var<storage, read> fresh: array<u32>;
+@group(0) @binding(1) var<storage, read_write> joined: array<atomic<u32>>;
+@group(0) @binding(2) var<storage, read> sys: array<u32>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) g: vec3<u32>) {
+    let i = g.x + g.y * sys[2];
+    if i >= sys[0] { return; }
+    for (var k = 0u; k < sys[1]; k++) {
+        let w = fresh[i * sys[1] + k];
+$land
+    }
+}
+";
+
 /// The run of an items function over a count the device holds (first word of binding 0, at
 /// most binding 3's first word): its system words (binding 1: the number of items, calls per
 /// row of workgroups, and the frame size, binding 3's other words) and workgroups (binding 2,
@@ -247,16 +265,31 @@ impl Gpu {
                 self.pipeline(&format!("{JOINS}{NEAREST}"), &[Read, Write, Read, Read, Write]).expect("the nearest join builds"),
             ]
         });
-        let gx = count.div_ceil(64).clamp(1, 65535) as u32;
-        let gy = count.div_ceil(64 * gx as usize) as u32;
-        if gy == 0 {
-            return;
-        }
-        let sys = self.upload(&[count as u32, words as u32, gx * 64]);
+        let Some(([gx, gy], sys)) = self.join_groups(count, words) else { return };
         match keys {
             None => self.dispatch(unique, &[from, into, &sys], &[], Groups::Fixed([gx, gy])),
             Some([keys, best]) => self.dispatch(nearest, &[from, into, &sys, keys, best], &[], Groups::Fixed([gx, gy])),
         }
+    }
+
+    /// Joins the round's grid `from` into the grid joined so far `into` (each `count` elements of
+    /// `words` words) by the combine `combine` a type states, through this API's code of it
+    /// ([`super::extension::landed`]); its pipeline, one per combine, kept as any other.
+    pub fn join_stated(&self, from: &wgpu::Buffer, into: &wgpu::Buffer, count: usize, words: usize, combine: &str) {
+        use Binding::{Read, Write};
+        let land = super::extension::landed(combine, "&joined[i * sys[1] + k]", "w");
+        let land = land.unwrap_or_else(|| panic!("refused when the node was made: the extension holds no code of `{combine}`"));
+        let pipeline = self.pipeline(&STATED.replace("$land", &land), &[Read, Write, Read]).expect("a stated join builds");
+        let Some(([gx, gy], sys)) = self.join_groups(count, words) else { return };
+        self.dispatch(&pipeline, &[from, into, &sys], &[], Groups::Fixed([gx, gy]));
+    }
+
+    /// The workgroups of a join over `count` elements of `words` words and its system words
+    /// (none for no element).
+    fn join_groups(&self, count: usize, words: usize) -> Option<([u32; 2], wgpu::Buffer)> {
+        let gx = count.div_ceil(64).clamp(1, 65535) as u32;
+        let gy = count.div_ceil(64 * gx as usize) as u32;
+        (gy > 0).then(|| ([gx, gy], self.upload(&[count as u32, words as u32, gx * 64])))
     }
 
     /// Replaces each `into[i]` by the first words of `bufs[i]` (keeping its memory), waiting
