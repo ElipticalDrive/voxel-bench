@@ -1,12 +1,15 @@
 //! A renderer written as a Rust program (`mr_core::structure`): every shipped one builds, and
 //! is as the converter writes the graph it builds, so what the converter writes builds an equal
 //! graph; so for a graph of made-up names holding everything a program can state; and what the
-//! builder names, takes and refuses of its own.
+//! builder names, takes and refuses of its own. Named settings given a program (a node's
+//! component and unit, a knob, an input's field) are applied to what it built: the spine placed
+//! on the GPU by them is the program placing it there, picture and graph; what names nothing
+//! there is refused by name, with what there is.
 use mr_core::{
-    Graph, Topology, UnitSpec,
+    Component, Graph, KnobDecl, Options, Topology, UnitSpec,
     graph::{EdgeSpec, NodeSpec},
     source::{Call, Place, Places},
-    structure::{Gate, Node, Structure, written},
+    structure::{Gate, Node, Settings, Structure, written},
 };
 use mr_testing::{end, gated, input_node, link, node_of};
 
@@ -281,4 +284,75 @@ fn every_node_of_a_shipped_program_was_made_in_its_file() {
             assert!(line.contains(&format!("s.node({:?})", n.component)), "{}: {} at {at}: {line}", p.name, n.id);
         }
     }
+}
+
+/// The shipped program `name`'s graph given the settings `words`.
+fn given(name: &str, words: &[&str]) -> Result<Graph, String> {
+    let settings = Settings::parse(words.iter().copied())?;
+    mr_parts::program(name).unwrap().graph_with(&settings)
+}
+
+/// The image output of two frames of `g`; `None` where its devices cannot be opened here.
+fn pictures(g: &Graph) -> Option<Vec<mr_parts::image::Image>> {
+    let p = mr_testing::compiled(g, &mr_parts::library(), Options::default())?;
+    let mut fed = mr_testing::fed(p.unwrap_or_else(|e| panic!("{e:?}")));
+    let image = |f: Vec<(String, mr_parts::image::Image)>| f.into_iter().find(|(n, _)| n == "image").unwrap().1;
+    Some((0..2).map(|_| image(mr_testing::frame(&mut fed, [64, 48]).unwrap())).collect())
+}
+
+#[test]
+fn the_spine_placed_on_the_gpu_by_settings_is_the_program_placing_it_there() {
+    let placed = given("spine", &["walk.place=gpu", "prim.place=gpu", "shade.place=gpu"]).unwrap();
+    assert_eq!(placed, mr_testing::graph("spine-gpu"));
+    let every = ["cam", "store", "walk", "prim", "shade"].map(|n| format!("{n}.place=gpu"));
+    let every: Vec<&str> = every.iter().map(String::as_str).collect();
+    assert_eq!(given("spine", &every).unwrap(), mr_testing::graph("spine-all-gpu"));
+    match (pictures(&placed), pictures(&mr_testing::graph("spine-gpu"))) {
+        (Some(a), Some(b)) => assert!(a.iter().zip(&b).all(|(a, b)| a.matching(b) == 1.0)),
+        _ => eprintln!("SKIPPED: no GPU to open"),
+    }
+}
+
+#[test]
+fn a_setting_chooses_a_component_of_the_node_s_type_a_knob_and_a_field() {
+    let g = given("spine", &["shade=sky_shade", "walk=brute_walk", "view.w=64", "view.w=32"]).unwrap();
+    let node = |id: &str| g.nodes.iter().find(|n| n.id == id).unwrap().component.clone();
+    assert_eq!((node("shade"), node("walk")), ("sky_shade".to_string(), "brute_walk".to_string()));
+    assert!(g.inputs[0].fields.contains(&("w".to_string(), 32.0)), "{:?}", g.inputs[0].fields);
+    // The structure is the same: what each node runs is all that changed.
+    let spine = mr_testing::graph("spine");
+    assert_eq!((g.edges.len(), g.nodes.len()), (spine.edges.len(), spine.nodes.len()));
+    // An output's connection is no setting.
+    assert_eq!(given("spine", &["image=none"]).unwrap(), spine);
+}
+
+#[test]
+fn a_setting_naming_nothing_there_is_refused_by_name_with_what_there_is() {
+    let refused = |words: &[&str]| given("spine", words).unwrap_err();
+    let cases = [
+        (&["shadd=face_shade"][..], "no node or input node `shadd` (there are: cam, store, walk, prim, shade, view, world)"),
+        (&["shade=no_such_shade"], "no component `no_such_shade` (there are: "),
+        (&["shade=shadow_rays"], "`shadow_rays` is of node type `sunlit_shading`, the node of node type `shading`"),
+        (&["walk.place=nowhere"], "no unit `nowhere` (units: none; device slots: "),
+        (&["view=face_shade"], "`view` is an input node, which runs no component"),
+        (&["view.w=wide"], "a field's value is a number, not `wide`"),
+    ];
+    for (words, said) in cases {
+        let e = refused(words);
+        assert!(e.contains(said), "{words:?}: {e}");
+        assert!(e.contains(&format!("`{}`", words[0])), "{words:?}: {e}");
+    }
+    assert!(Settings::parse(["=x"]).is_err() && Settings::parse(["n.=x"]).is_err());
+}
+
+/// `place` names a node's unit: a component's knob of that name cannot be set by name.
+#[test]
+fn a_knob_named_place_cannot_be_set_by_name() {
+    fn placed() -> Component {
+        let c = Component::new("Gives nothing.", mr_core::node_maker(|_| unimplemented!()));
+        Component { knobs: vec![KnobDecl { name: "place", ..Default::default() }], ..c }
+    }
+    let mut a = mr_parts::assembled(|s| _ = s.own_node("some_placed", placed).named("n")).unwrap();
+    let e = Settings::parse(["n.place=gpu"]).unwrap().apply(&mut a.graph, &a.library, &[]).unwrap_err();
+    assert!(e.contains("declares a knob `place`, which cannot be set by name"), "{e}");
 }

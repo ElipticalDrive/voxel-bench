@@ -256,7 +256,7 @@ use crate::command::Command;
 /// Every command of a script: its word, its arguments, what it does. A line of the text form
 /// above for each, and a line of the editor's document.
 pub const COMMANDS: &[(&str, &str, &str)] = &[
-    ("open", "PATH", "show the graph in that file, opening it if it is not open"),
+    ("open", "PATH [SETTING...]", "show the graph in that file, opening it if it is not open; a program given settings (NODE=COMPONENT, NODE.place=UNIT, NAME.KEY=VALUE) is opened anew with them"),
     ("open-beside", "PATH", "open the file another time, beside the one open"),
     ("open-copy", "PATH", "open the file as a copy: no file of its own, saving asks where and never writes that file"),
     ("new", "", "an empty graph"),

@@ -46,6 +46,21 @@ fn fed_by(world: &World, name: &str, ty: std::any::TypeId) -> Option<crate::NewF
     of_type.min_by_key(|m| m.0 != path(name)).map(|m| m.2)
 }
 
+/// The input nodes of `inputs` (name, type) some world feeds, each once: their settings are a
+/// world's ([`Feeder::set`]), not the structure's.
+pub fn fed_inputs(inputs: &[(String, String)]) -> Vec<String> {
+    let (lib, all) = (crate::library(), crate::worlds());
+    let mut fed: Vec<String> = vec![];
+    for (name, ty) in inputs {
+        let Ok(port) = mr_core::input::stored_type(&lib, ty) else { continue };
+        let input = name.split('.').next().unwrap_or(name).to_string();
+        if !fed.contains(&input) && all.iter().any(|w| fed_by(&w.1, name, port.ty).is_some()) {
+            fed.push(input);
+        }
+    }
+    fed
+}
+
 /// One input node fed by a world.
 struct Fed1 {
     input: String,

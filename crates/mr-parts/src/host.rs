@@ -38,7 +38,7 @@ use mr_core::{
     guard::{self, Verdict},
     known::StateReads,
     meta,
-    structure::{self, Assembled, Build, RENDERER},
+    structure::{self, Assembled, Build, RENDERER, Settings},
     worker::{self, Declared, Reported},
 };
 
@@ -275,8 +275,15 @@ pub fn command(program: &Path, options: &Options) -> Command {
 
 /// The host `host` ([`build`]) run in a worker process, compiling with `options`.
 pub fn start(host: &Host, options: &Options) -> Worker {
+    start_with(host, options, &Settings::default())
+}
+
+/// [`start`], its structure given `settings` ([`serve`]).
+pub fn start_with(host: &Host, options: &Options, settings: &Settings) -> Worker {
     let name = host.source.file_stem().map_or("renderer".into(), |s| s.to_string_lossy().to_string());
-    Worker::start(&name, command(&host.program, options), "")
+    let mut command = command(&host.program, options);
+    command.args(settings.words());
+    Worker::start(&name, command, "")
 }
 
 /// The library a structure the worker reported ([`Reported`]) is shown and fed by in another
@@ -304,12 +311,18 @@ pub fn reported(source: &Path) -> Result<Reported, String> {
 }
 
 /// Serves the renderer `R` as a worker ([`worker::serve_built`]): its structure, as an instance
-/// of it builds it, compiled with this library and the components it defines, and the options
-/// its command line gives ([`options_given`]).
+/// of it builds it, given the settings its command line gives ([`crate::set`]), compiled with
+/// this library and the components it defines, and the options its command line gives
+/// ([`options_given`]).
 pub fn serve<R: Build>() -> Result<(), String> {
-    let options = options_given()?;
+    let (options, settings) = (options_given()?, Settings::given()?);
     let compile = move |a: &Assembled| Program::compile_with(&a.graph, &a.library, options);
-    worker::serve_built(|| crate::assembled(structure::build::<R>), compile)
+    let made = move || {
+        let mut made = crate::assembled(structure::build::<R>)?;
+        crate::set(&mut made, &settings)?;
+        Ok(made)
+    };
+    worker::serve_built(made, compile)
 }
 
 /// The argument asking a host's program for the checks of the components its renderer defines

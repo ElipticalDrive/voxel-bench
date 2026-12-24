@@ -29,9 +29,10 @@
   settings given to the program (on a command line, `shade=soft_shadows walk.place=gpu`), not
   another program (owner, 2026-12-23). **◇** Two programs build the same structure when they
   hold the same nodes, by name and node type, joined by the same edges. The component of a node,
-  its unit and its knobs' values are not part of the structure, nor is which of its node type's
-  inputs the chosen component reads: an input nothing reads costs nothing. A node more or less,
-  another node type or another edge is another structure, and another program.
+  its unit, its knobs' values and the fields of an input node are not part of the structure, nor
+  is which of its node type's inputs the chosen component reads: an input nothing reads costs
+  nothing. A node more or less, another node type or another edge is another structure, and
+  another program.
 - **◇** A program may rebuild parts of its structure between values, as a knob needing
   recompilation does; a decision inside the making of one value belongs to a part.
 

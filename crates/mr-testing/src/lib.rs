@@ -6,8 +6,8 @@ pub mod recorded;
 
 use mr_core::compile::Output;
 use mr_core::graph::{EdgeSpec, End, GateSpec, GroupSpec, INPUT_PORT, InputSpec, NodeSpec};
-use mr_core::structure::{Input, Node, Structure, Unit};
-use mr_core::{Failure, Graph, InputValue, Invalid, Library, Options, Program, UnitSpec, compile::StoredOutput};
+use mr_core::structure::{Input, Node, PLACE, Settings, Structure, Unit};
+use mr_core::{Failure, Graph, InputValue, Invalid, Library, Options, Program, compile::StoredOutput};
 use mr_parts::{Fed, Feeder, image::Image};
 
 /// The shipped renderer (`mr_parts::programs`) `name`, also said as its program's file
@@ -68,10 +68,12 @@ pub fn placed<'s>(node: Node<'s>, unit: Option<Unit<'s>>) -> Node<'s> {
     }
 }
 
-/// Puts the nodes of `g` that `which` picks in a unit `gpu` of the device `gpu`, added to it.
+/// Puts the nodes of `g` that `which` picks in a unit `gpu` of the device `gpu`, added to it
+/// where it has none, as the settings `NODE.place=gpu` put them ([`Settings`]).
 pub fn on_gpu(g: &mut Graph, which: impl Fn(&mr_core::graph::NodeSpec) -> bool) {
-    g.topology.units.push(UnitSpec::on("gpu", &["gpu"]));
-    g.nodes.iter_mut().filter(|n| which(n)).for_each(|n| n.unit = Some("gpu".into()));
+    let words: Vec<String> = g.nodes.iter().filter(|n| which(n)).map(|n| format!("{}.{PLACE}=gpu", n.id)).collect();
+    let settings = Settings::parse(words.iter().map(String::as_str)).expect("settings of nodes by name");
+    settings.apply(g, &mr_parts::library(), &[]).unwrap_or_else(|e| panic!("{e}"));
 }
 
 /// The node `id` of `component` as a graph holds one, no knob set, in the default unit.

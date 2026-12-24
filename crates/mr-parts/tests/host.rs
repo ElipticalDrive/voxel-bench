@@ -15,7 +15,7 @@ use mr_core::{
     check::Sampling,
     compile::Output,
     source::Places,
-    structure::{Build, Structure},
+    structure::{Build, Settings, Structure},
 };
 use mr_testing::{outputs_at, sized};
 
@@ -103,6 +103,21 @@ fn a_component_of_the_program_runs_among_the_library_s_here_and_through_its_host
     let there = shot.outputs.unwrap();
     posterized_by_its_code(&there);
     assert_eq!(words(&there, "posterized"), words(&outputs, "posterized"));
+}
+
+/// A host's program given settings builds its structure with them, as a program here does.
+#[test]
+fn settings_given_a_host_s_worker_set_the_structure_it_serves() {
+    let settings = Settings::parse(["shade=sky_shade", "view.w=64"]).unwrap();
+    let mut here = mr_parts::assembled(|s| small::Renderer.build(s)).unwrap();
+    mr_parts::set(&mut here, &settings).unwrap();
+    let host = mr_parts::host::build(&source("small.rs")).unwrap_or_else(|d| panic!("{d:?}"));
+    let worker = mr_parts::host::start_with(&host, &Options::default(), &settings);
+    let reported = worker.structure().wait().unwrap().unwrap();
+    assert_eq!(reported.graph, here.graph);
+    assert!(reported.graph.nodes.iter().any(|n| n.id == "shade" && n.component == "sky_shade"));
+    let shot = worker.shoot_with(vec![], sized(&here.graph, SIZE), true).wait().unwrap();
+    assert!(shot.outputs.is_ok(), "{:?}", shot.outputs.err());
 }
 
 #[test]

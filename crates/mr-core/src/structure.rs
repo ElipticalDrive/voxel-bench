@@ -79,7 +79,9 @@ use crate::{
     source::{Call, Place, Places},
 };
 
+mod settings;
 mod written;
+pub use settings::{PLACE, Said, Settings};
 pub use written::written;
 
 /// A value given to a knob or a field: a number, or the name of one of the knob's modes.
@@ -109,10 +111,10 @@ impl From<&str> for Setting {
     }
 }
 
-type Settings = Vec<(String, Setting)>;
+type Values = Vec<(String, Setting)>;
 
 /// The numbers `set` gives the knobs `decls` declares.
-fn numbers(set: &Settings, decls: &[KnobDecl]) -> Result<Vec<(String, f64)>, String> {
+fn numbers(set: &Values, decls: &[KnobDecl]) -> Result<Vec<(String, f64)>, String> {
     let number = |(name, v): &(String, Setting)| {
         let v = match v {
             Setting::Number(v) => *v,
@@ -145,14 +147,14 @@ struct MadeUnit {
 struct MadeInput {
     name: Option<String>,
     ty: String,
-    fields: Settings,
+    fields: Values,
     places: Places,
 }
 
 struct MadeNode {
     name: Option<String>,
     component: String,
-    knobs: Settings,
+    knobs: Values,
     unit: Option<usize>,
     api: Option<String>,
     on: Vec<String>,
@@ -171,7 +173,7 @@ struct MadeEdge {
     to: usize,
     port: String,
     marks: Vec<Mark>,
-    knobs: Settings,
+    knobs: Values,
     gates: Vec<Gate>,
     observe: Option<String>,
     places: Places,
@@ -295,7 +297,7 @@ pub struct Shown<'s> {
 /// A gate to stand on an edge ([`crate::gate`]), its knobs at their defaults until set.
 #[derive(Clone, Debug, Default)]
 pub struct Gate {
-    knobs: Settings,
+    knobs: Values,
     places: Places,
 }
 

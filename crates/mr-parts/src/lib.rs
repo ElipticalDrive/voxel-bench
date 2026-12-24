@@ -40,6 +40,18 @@ impl Written {
         assembled(self.program)
     }
 
+    /// What it builds with `settings` applied ([`set`]), ready to compile.
+    pub fn assembled_with(&self, settings: &mr_core::structure::Settings) -> Result<mr_core::structure::Assembled, String> {
+        let mut made = self.assembled().map_err(|e| format!("{}: {e}", self.name))?;
+        set(&mut made, settings).map_err(|e| format!("{}: {e}", self.name))?;
+        Ok(made)
+    }
+
+    /// The graph it builds with `settings` applied ([`set`]).
+    pub fn graph_with(&self, settings: &mr_core::structure::Settings) -> Result<mr_core::Graph, String> {
+        self.assembled_with(settings).map(|a| a.graph)
+    }
+
     /// What its head comment says it is.
     pub fn description(&self) -> String {
         let lines = self.text.lines().map_while(|l| l.strip_prefix("//!"));
@@ -60,6 +72,19 @@ pub fn assembled(program: impl FnOnce(&mr_core::Structure)) -> Result<mr_core::s
     let s = mr_core::Structure::default();
     program(&s);
     s.assembled(library())
+}
+
+/// `settings` applied to the structure `made` ([`mr_core::structure::Settings::apply`]), the
+/// settings of an input node a world feeds left to the world ([`feed::fed_inputs`]): the one
+/// place a program's named settings are applied, for a shipped program and a host's alike,
+/// before anything is compiled or derived from it.
+pub fn set(made: &mut mr_core::structure::Assembled, settings: &mr_core::structure::Settings) -> Result<(), String> {
+    if settings.is_empty() {
+        return Ok(());
+    }
+    let fed = feed::fed_inputs(&inputs_of(&made.graph));
+    let fed: Vec<&str> = fed.iter().map(String::as_str).collect();
+    settings.apply(&mut made.graph, &made.library, &fed)
 }
 
 /// The renderer of [`programs`] named `name`.

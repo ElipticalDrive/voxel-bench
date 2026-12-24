@@ -25,6 +25,7 @@ use mr_core::{
 };
 
 use mr_core::source::{Call, Place};
+use mr_core::structure::Settings;
 
 use crate::{
     editor::same_file,
@@ -56,7 +57,7 @@ impl Content {
     /// or its program's file), a program's head comment as the leading comment; with how many
     /// comments it does not keep.
     pub fn read(path: &Path) -> Result<(Content, usize), String> {
-        read(path).map(|(c, n, _, _)| (c, n))
+        read(path, &Settings::default()).map(|(c, n, _, _)| (c, n))
     }
 
     /// The file's text.
@@ -72,13 +73,29 @@ impl Content {
 }
 
 /// [`Content::read`], with the source of a program run by its host, and a program's text. A
-/// program's description is its source's head comment, its graph the one it built.
-fn read(path: &Path) -> Result<(Content, usize, Option<Source>, Option<String>), String> {
-    if let Some(b) = built(path)? {
+/// program's description is its source's head comment, its graph the one it built given
+/// `settings` (refused for graph text).
+fn read(path: &Path, settings: &Settings) -> Result<(Content, usize, Option<Source>, Option<String>), String> {
+    if let Some(b) = built(path, settings)? {
         return Ok((Content { header: head(&b.text), graph: b.graph }, 0, b.source, Some(b.text)));
+    }
+    if !settings.is_empty() {
+        return Err(format!("settings ({}) are given to a program, and this is graph text", settings.words().join(" ")));
     }
     let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
     Ok((Content::parse(&text)?, dropped_comments(&text), None, None))
+}
+
+/// The words of an open command: the path, then the settings given the program (the words
+/// holding `=`, after it: [`Settings::parse`]).
+pub fn opened(words: &str) -> Result<(PathBuf, Settings), String> {
+    let all: Vec<&str> = words.split_whitespace().collect();
+    let at = all.iter().position(|w| w.contains('=')).unwrap_or(all.len());
+    let (path, set) = all.split_at(at);
+    if path.is_empty() {
+        return Err(format!("`{words}`: a path first, then the settings"));
+    }
+    Ok((PathBuf::from(path.join(" ")), Settings::parse(set.iter().copied())?))
 }
 
 /// The head comment of a program's source `text` (its `//!` lines), as a leading comment.
@@ -89,7 +106,7 @@ fn head(text: &str) -> String {
 /// The graph text of the renderer at `at`: the name of a shipped one, or the path of a file,
 /// holding graph text or (`.rs`) a renderer's source.
 pub fn graph_text(at: impl AsRef<Path>) -> Result<String, String> {
-    let built = built(at.as_ref())?;
+    let built = built(at.as_ref(), &Settings::default())?;
     let reasons = built.as_ref().and_then(|b| b.source.as_ref()).map_or(&[][..], |s| &s.reasons[..]);
     if !reasons.is_empty() {
         return Err(reasons.iter().map(|r| r.to_string()).collect::<Vec<_>>().join("\n"));
@@ -107,10 +124,11 @@ struct Built {
 /// The program at `at`: a shipped one as built in, any other `.rs` file as the worker of its
 /// host reports it ([`mr_parts::host`], built and started here, the worker kept); `None`: `at`
 /// is no program. A source that does not build, or whose program builds no structure, is read
-/// all the same: its structure empty, nothing started, its reasons why ([`Source`]).
-fn built(at: &Path) -> Result<Option<Built>, String> {
+/// all the same: its structure empty, nothing started, its reasons why ([`Source`]). Its
+/// structure is given `settings` ([`mr_parts::set`]; a host's, by its worker).
+fn built(at: &Path, settings: &Settings) -> Result<Option<Built>, String> {
     if let Some(p) = mr_parts::program_at(at)? {
-        return Ok(Some(Built { text: p.text.into(), graph: p.graph()?, source: None }));
+        return Ok(Some(Built { text: p.text.into(), graph: p.graph_with(settings)?, source: None }));
     }
     if at.extension().is_none_or(|x| x != "rs") {
         return Ok(None);
@@ -121,7 +139,7 @@ fn built(at: &Path) -> Result<Option<Built>, String> {
     let mut source = Source { file: file.clone(), host: None, reported: none, started: None, text: text.clone(), reasons: vec![] };
     match mr_parts::host::build(at) {
         Ok(host) => {
-            let worker = mr_parts::host::start(&host, &mr_core::Options::default());
+            let worker = mr_parts::host::start_with(&host, &mr_core::Options::default(), settings);
             match worker.structure().wait().map_err(|f| f.to_string()).and_then(|r| r) {
                 Ok(reported) => (source.host, source.reported, source.started) = (Some(host), reported, Some(worker)),
                 Err(why) => source.reasons = vec![mr_core::Invalid::new(file.display().to_string(), &why)],
@@ -881,9 +899,15 @@ impl Document {
     /// read as a copy, read only (its source written to a file of the user's, that is opened); a
     /// program's source run by its host is its file, its text saved ([`Code`]).
     pub fn open(path: impl Into<PathBuf>) -> Result<(Document, Option<String>), String> {
+        Document::open_with(path, &Settings::default())
+    }
+
+    /// [`Document::open`], a program's structure given `settings` (the editor's `open PATH
+    /// SETTINGS...`: [`opened`]).
+    pub fn open_with(path: impl Into<PathBuf>, settings: &Settings) -> Result<(Document, Option<String>), String> {
         let path = path.into();
         let said = |e: String| format!("{}: {e}", path.display());
-        let (content, dropped, source, code) = read(&path).map_err(said)?;
+        let (content, dropped, source, code) = read(&path, settings).map_err(said)?;
         let hosted = source.as_ref().map(|s| s.file.clone());
         let lost = match dropped {
             0 => None,

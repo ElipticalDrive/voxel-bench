@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use mr_core::{graph::End, requested::Grid};
+use mr_core::{graph::End, requested::Grid, structure::Settings};
 use mr_parts::{flown::Pose, sink::Sink};
 
 use crate::{
@@ -611,9 +611,14 @@ impl Editor {
 
     /// Reads the graph at `path` on a thread; it is opened once read (`copy`: as a copy).
     fn read(&mut self, path: PathBuf, copy: bool) {
+        self.read_with(path, copy, Settings::default())
+    }
+
+    /// [`Editor::read`], a program's structure given `settings`.
+    fn read_with(&mut self, path: PathBuf, copy: bool, settings: Settings) {
         let work = path.clone();
         self.files.put(&path, Way::Read, move || {
-            let read = if copy { Document::copy_of(&work) } else { Document::open(&work) };
+            let read = if copy { Document::copy_of(&work) } else { Document::open_with(&work, &settings) };
             Box::new(move |e: &mut Editor| {
                 let (doc, lost) = read?;
                 let name = doc.name();
@@ -864,12 +869,13 @@ impl Editor {
                 }
             }
             Command::Open { path, beside } => {
-                let path = PathBuf::from(path);
+                // A program opened given settings is another document of it, as one beside.
+                let (path, settings) = crate::doc::opened(&path)?;
                 let open = self.graphs.iter().find(|o| o.doc.path.as_ref().is_some_and(|p| same_file(p, &path)));
-                if let Some(id) = open.filter(|_| !beside).map(|o| o.id) {
+                if let Some(id) = open.filter(|_| !beside && settings.is_empty()).map(|o| o.id) {
                     self.shown = Some(id);
                 } else {
-                    self.read(path.clone(), false);
+                    self.read_with(path.clone(), false, settings);
                 }
                 self.remember(&path);
             }

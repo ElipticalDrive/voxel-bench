@@ -8,7 +8,7 @@ use std::{fs, path::Path, process::ExitCode, time::Instant};
 use mr_core::{
     Cache, EdgeHow, Graph, Isolated, KEPT_LIMIT, Library, Options, Program, Unmade, Worker, compile::Output, kept_limit,
     remove_kept,
-    worker,
+    structure::Settings, worker,
 };
 use mr_parts::{
     Fed, Feeder,
@@ -354,20 +354,22 @@ fn number(node: &str, knob: &str, word: &str) -> Result<f64, String> {
     word.parse().map_err(|_| format!("bad value in `{node}.{knob}={word}`"))
 }
 
-/// The `NODE.KNOB=VALUE` arguments.
+/// The settings given ([`Settings`]): the one parser of `NODE=COMPONENT`, `NODE.KEY=VALUE`.
+fn settings() -> Result<Settings, String> {
+    Settings::given()
+}
+
+/// The `NAME.KEY=VALUE` settings given (node, key, value): those a world feeding an input reads.
 fn knobs() -> Result<Vec<(String, String, String)>, String> {
-    std::env::args()
-        .skip(1)
-        // A name without a dot connects an output (`run`).
-        .filter(|a| a.split_once('=').is_some_and(|(k, _)| k.contains('.')) && !a.starts_with("--"))
-        .map(|a| {
-            let (k, v) = a.split_once('=').unwrap();
-            let (node, knob) = k
-                .split_once('.')
-                .ok_or(format!("`{a}` is not NODE.KNOB=VALUE"))?;
-            Ok((node.to_string(), knob.to_string(), v.to_string()))
-        })
-        .collect()
+    Ok(settings()?.0.into_iter().filter_map(|s| Some((s.name, s.key?, s.value))).collect())
+}
+
+/// The outputs' connections given (`OUTPUT=SINK`), the settings of the component of a node of
+/// one of the renderers `paths` (`NODE=COMPONENT`) left out.
+fn connections(paths: &[String]) -> Result<Vec<(String, Sink)>, String> {
+    let nodes: Vec<String> = paths.iter().filter_map(|p| graph(p).ok()).flat_map(|g| g.nodes).map(|n| n.id).collect();
+    let node = |a: &String| a.split_once('=').is_some_and(|(n, _)| nodes.iter().any(|m| m == n));
+    sink::connections(&std::env::args().skip(1).filter(|a| !node(a)).collect::<Vec<_>>())
 }
 
 /// Times `frame` after three unmeasured calls and prints the median and best per frame.
@@ -406,9 +408,9 @@ fn shipped(name: &str) -> Result<mr_parts::Written, String> {
     })
 }
 
-/// The graph of the shipped renderer named `name`.
+/// The graph of the shipped renderer named `name`, given the settings given.
 fn graph(name: &str) -> Result<Graph, String> {
-    shipped(name)?.graph().map_err(|e| format!("{name}: {e}"))
+    shipped(name)?.graph_with(&settings()?)
 }
 
 /// The graph of the renderer named `name` compiled with the options and knobs given, with the
@@ -419,13 +421,13 @@ fn compile(name: &str) -> Result<(Graph, Program), Unmade> {
 
 /// [`compile`], with each function and part of a frame timed when `timed`.
 fn compile_timed(name: &str, timed: bool) -> Result<(Graph, Program), Unmade> {
-    let made = shipped(name)?.assembled().map_err(|e| format!("{name}: {e}"))?;
+    let made = shipped(name)?.assembled_with(&settings()?)?;
     let program = compile_in(name, &made.graph, &made.library, timed)?;
     Ok((made.graph, program))
 }
 
-/// `graph`, named `path`, compiled with the options and knobs given: a field of an input node
-/// is given before, as one may say what is compiled (a feature its view requests).
+/// `graph`, named `path`, compiled with the options given (its settings are those of the
+/// structure it was made of).
 fn compile_graph(path: &str, graph: &Graph) -> Result<Program, Unmade> {
     compile_in(path, graph, &mr_parts::library(), options()?.time_functions)
 }
@@ -433,9 +435,8 @@ fn compile_graph(path: &str, graph: &Graph) -> Result<Program, Unmade> {
 /// `graph`, named `path`, compiled with `library`, each function and part of a frame timed when
 /// `timed`.
 fn compile_in(path: &str, graph: &Graph, library: &Library, timed: bool) -> Result<Program, Unmade> {
-    let graph = with_fields(graph.clone())?;
     let program = Program::compile_with(
-        &graph,
+        graph,
         library,
         Options { time_functions: timed, ..options()? },
     )
@@ -443,19 +444,8 @@ fn compile_in(path: &str, graph: &Graph, library: &Library, timed: bool) -> Resu
         let lines: Vec<String> = errs.iter().map(|e| format!("  {e}")).collect();
         Unmade::new(format!("{path} is invalid:\n{}", lines.join("\n")), errs)
     })?;
-    let mut program = program;
-    let inputs: Vec<String> = program.inputs().into_iter().map(|(name, _)| name).collect();
-    let fed = feeder(&program.inputs())?;
-    for (node, knob, v) in knobs()? {
-        match (fed.feeds(&node), inputs.contains(&node)) {
-            // The world's settings are the feeder's (see `feeder`), an input's fields the graph's.
-            (true, _) | (false, true) => {}
-            (false, false) => {
-                let v = program.knob_value(&node, &knob, &v).map_err(|e| format!("{node}.{knob}: {e}"))?;
-                program.set_knob(&node, &knob, v)?
-            }
-        }
-    }
+    // Its inputs fed as asked: a world chosen where several could feed one, settings it has.
+    feeder(&program.inputs())?;
     Ok(program)
 }
 
@@ -542,20 +532,6 @@ fn reference_graph(pipeline: &str) -> Option<Graph> {
             None
         }
     }
-}
-
-/// `graph` with the input fields given (`INPUT.FIELD=VALUE`, an input not fed a world) set on
-/// its input nodes, as its program is given them: the reference's input nodes take their
-/// values from it.
-fn with_fields(mut graph: Graph) -> Result<Graph, String> {
-    let fed = feeder(&mr_parts::inputs_of(&graph))?;
-    for (node, field, v) in knobs()? {
-        if let Some(i) = graph.inputs.iter_mut().find(|i| i.name == node && !fed.feeds(&node)) {
-            i.fields.retain(|(f, _)| *f != field);
-            i.fields.push((field.clone(), number(&node, &field, &v)?));
-        }
-    }
-    Ok(graph)
 }
 
 /// Says how the renderer `name`'s pipeline compared with the reference renderer, or why it was
@@ -931,7 +907,7 @@ fn run(args: &[String]) -> Result<(), String> {
             let (paths, rest) = graphs(&args[1..]);
             let s = size(rest.first())?;
             let out = Path::new(rest.get(1).map_or("runs", String::as_str));
-            let given = sink::connections(&std::env::args().skip(1).collect::<Vec<_>>())?;
+            let given = connections(paths)?;
             let display = sink::display();
             // Each output handed to its sink; the names of those connected to a window.
             let deliver = |dir: &Path, outputs: &[Output], inside: bool| -> Result<Vec<String>, String> {
@@ -964,7 +940,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 let graph = match graph(p) {
                     Ok(graph) => {
                         inputs.extend(feeder(&mr_parts::inputs_of(&graph))?.values());
-                        with_fields(graph)?
+                        graph
                     }
                     // Its renderer fails for the same reason.
                     Err(_) => Graph::default(),
@@ -985,7 +961,7 @@ fn run(args: &[String]) -> Result<(), String> {
                         let dir = if one { out.to_path_buf() } else { out.join(stem) };
                         let shown = deliver(&dir, &outputs, !one)?;
                         if !shown.is_empty() {
-                            let graph = with_fields(graph(path)?)?;
+                            let graph = graph(path)?;
                             let fed = feeder(&mr_parts::inputs_of(&graph))?;
                             windowed.push(((graph, r, fed), shown));
                         }
@@ -1113,7 +1089,7 @@ fn run(args: &[String]) -> Result<(), String> {
             let (paths, rest) = graphs(&args[1..]);
             let mut flown = vec![];
             for path in paths {
-                let graph = with_fields(graph(path)?)?;
+                let graph = graph(path)?;
                 let fed = feeder(&mr_parts::inputs_of(&graph))?;
                 flown.push((graph, isolated(path)?, fed));
             }
