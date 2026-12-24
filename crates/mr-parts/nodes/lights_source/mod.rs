@@ -1,12 +1,10 @@
 //! Makes lights.
 use crate::edges::the_world::lighting::sky;
-use mr_core::{EdgeOf, MetaField, NodeType};
+use mr_core::MetaField;
 
-pub fn node_type() -> NodeType {
-    NodeType {
-        doc: "Makes lights.",
-        outputs: vec![EdgeOf::of::<sky::Lights>()],
-        form: &[MetaField::IS_SOURCE],
-        ..Default::default()
-    }
+mr_core::node_type! {
+    LightsSource: "Makes lights.";
+    takes {}
+    gives { sky: sky::Lights }
+    form: &[MetaField::IS_SOURCE],
 }

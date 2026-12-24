@@ -1,13 +1,10 @@
 //! The quads of a world kept up to date by its changes.
 use crate::edges::{quads, the_world::geometry};
-use mr_core::{EdgeOf, MetaField, NodeType};
+use mr_core::MetaField;
 
-pub fn node_type() -> NodeType {
-    NodeType {
-        doc: "The quads of a world kept up to date by its changes: rectangles of its exposed faces, of one material and normal each, in any cut.",
-        inputs: vec![EdgeOf::of::<geometry::Value>()],
-        outputs: vec![EdgeOf::of::<quads::Value>()],
-        form: &[MetaField::IS_COMPARED],
-        ..Default::default()
-    }
+mr_core::node_type! {
+    ChangesQuads: "The quads of a world kept up to date by its changes: rectangles of its exposed faces, of one material and normal each, in any cut.";
+    takes { changes: geometry::Value }
+    gives { quads: quads::Value }
+    form: &[MetaField::IS_COMPARED],
 }

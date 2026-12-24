@@ -1,15 +1,12 @@
 //! A volume kept up to date by its changes.
 use crate::edges::{voxel_volume, the_world::geometry};
-use mr_core::{EdgeOf, MetaField, NodeType};
+use mr_core::MetaField;
 
-pub fn node_type() -> NodeType {
-    NodeType {
-        doc: "A volume kept up to date by its changes.",
-        inputs: vec![EdgeOf::of::<geometry::Value>()],
-        outputs: vec![EdgeOf::of::<voxel_volume::Value>()],
-        form: &[MetaField::IS_COMPARED],
-        ..Default::default()
-    }
+mr_core::node_type! {
+    ChangesVolume: "A volume kept up to date by its changes.";
+    takes { changes: geometry::Value }
+    gives { volume: voxel_volume::Value }
+    form: &[MetaField::IS_COMPARED],
 }
 
 /// The world's changes are what a storage of this type is kept by.

@@ -1,12 +1,10 @@
 //! Makes a world's media.
 use crate::edges::the_world::lighting::media;
-use mr_core::{EdgeOf, MetaField, NodeType};
+use mr_core::MetaField;
 
-pub fn node_type() -> NodeType {
-    NodeType {
-        doc: "Makes a world's media.",
-        outputs: vec![EdgeOf::shown::<media::Value>(media::CATEGORY)],
-        form: &[MetaField::IS_SOURCE],
-        ..Default::default()
-    }
+mr_core::node_type! {
+    MediaSource: "Makes a world's media.";
+    takes {}
+    gives { media: media::Value }
+    form: &[MetaField::IS_SOURCE],
 }

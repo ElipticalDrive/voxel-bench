@@ -1,13 +1,10 @@
 //! Probes world changes for breaches of their contract: the reference of world-change sources.
 use crate::edges::{contract, the_world::geometry};
-use mr_core::{EdgeOf, MetaField, NodeType};
+use mr_core::MetaField;
 
-pub fn node_type() -> NodeType {
-    NodeType {
-        doc: "Probes world changes for breaches of their contract: the reference of world-change sources.",
-        inputs: vec![EdgeOf::of::<geometry::Value>()],
-        outputs: vec![EdgeOf::of::<contract::Value>()],
-        form: &[MetaField::IS_REFERENCE],
-        ..Default::default()
-    }
+mr_core::node_type! {
+    ChangesBreaches: "Probes world changes for breaches of their contract: the reference of world-change sources.";
+    takes { changes: geometry::Value }
+    gives { breaches: contract::Value }
+    form: &[MetaField::IS_REFERENCE],
 }

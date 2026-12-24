@@ -6,7 +6,7 @@ use crate::edges::{
     camera_data::View,
     voxel_volume,
 };
-use mr_core::{EdgeOf, KnobDecl, Knobs, MetaField, NodeType, Spacing};
+use mr_core::{KnobDecl, Knobs, MetaField, Spacing};
 
 /// Which of a cube's cells stands for it.
 const RULE: MetaField = MetaField {
@@ -16,14 +16,11 @@ const RULE: MetaField = MetaField {
     ..MetaField::NONE
 };
 
-pub fn node_type() -> NodeType {
-    NodeType {
-        doc: "Each cell answers its type's rule over the aligned cube of side 2^k that holds it, k = clamp(floor(log2 f + coarseness), 0, levels) with f the footprint at the cell's centre of the ray through the view's middle pixel (k = 0 where f = 0); the bounds are the input's, rounded outward to multiples of 2^levels.",
-        inputs: vec![EdgeOf::of::<voxel_volume::Value>(), EdgeOf::of::<camera::Value>(), EdgeOf::of::<View>()],
-        outputs: vec![EdgeOf::of::<voxel_volume::Value>()],
-        form: &[MetaField::IS_COMPARED, RULE],
-        ..Default::default()
-    }
+mr_core::node_type! {
+    VolumeCoarsened: "Each cell answers its type's rule over the aligned cube of side 2^k that holds it, k = clamp(floor(log2 f + coarseness), 0, levels) with f the footprint at the cell's centre of the ray through the view's middle pixel (k = 0 where f = 0); the bounds are the input's, rounded outward to multiples of 2^levels.";
+    takes { volume: voxel_volume::Value, camera: camera::Value, view: View }
+    gives { volume: voxel_volume::Value }
+    form: &[MetaField::IS_COMPARED, RULE],
 }
 
 /// The knobs every component of the type declares.

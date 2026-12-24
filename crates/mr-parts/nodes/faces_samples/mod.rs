@@ -1,13 +1,10 @@
 //! Faces sampled at the samples of a view.
 use crate::edges::{camera_data, faces, field};
-use mr_core::{EdgeOf, MetaField, NodeType};
+use mr_core::MetaField;
 
-pub fn node_type() -> NodeType {
-    NodeType {
-        doc: "Faces sampled at the samples of a view.",
-        inputs: vec![EdgeOf::of::<faces::Value>(), EdgeOf::of::<camera_data::View>()],
-        outputs: vec![EdgeOf::of::<field::Value<faces::Sample>>()],
-        form: &[MetaField::IS_PROBE],
-        ..Default::default()
-    }
+mr_core::node_type! {
+    FacesSamples: "Faces sampled at the samples of a view.";
+    takes { faces: faces::Value, view: camera_data::View }
+    gives { samples: field::Value<faces::Sample> }
+    form: &[MetaField::IS_PROBE],
 }

@@ -1,13 +1,10 @@
 //! Divides a view into tiles.
 use crate::edges::{camera_data, tiles};
-use mr_core::{EdgeOf, MetaField, NodeType};
+use mr_core::MetaField;
 
-pub fn node_type() -> NodeType {
-    NodeType {
-        doc: "Divides a view into tiles.",
-        inputs: vec![EdgeOf::of::<camera_data::View>()],
-        outputs: vec![EdgeOf::of::<tiles::Value>()],
-        form: &[MetaField::IS_COMPARED],
-        ..Default::default()
-    }
+mr_core::node_type! {
+    ViewTiles: "Divides a view into tiles.";
+    takes { view: camera_data::View }
+    gives { tiles: tiles::Value }
+    form: &[MetaField::IS_COMPARED],
 }

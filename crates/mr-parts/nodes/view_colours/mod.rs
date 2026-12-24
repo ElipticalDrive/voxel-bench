@@ -1,14 +1,11 @@
 //! Makes colours for each sample of a view.
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
-use mr_core::{EdgeOf, MetaField, NodeType};
+use mr_core::MetaField;
 
-pub fn node_type() -> NodeType {
-    NodeType {
-        doc: "Makes colours for each sample of a view.",
-        inputs: vec![EdgeOf::of::<camera_data::View>()],
-        outputs: vec![EdgeOf::of::<field::Value<Rgb>>()],
-        form: &[MetaField::IS_SOURCE],
-        ..Default::default()
-    }
+mr_core::node_type! {
+    ViewColours: "Makes colours for each sample of a view.";
+    takes { view: camera_data::View }
+    gives { colour: field::Value<Rgb> }
+    form: &[MetaField::IS_SOURCE],
 }

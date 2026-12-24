@@ -1,6 +1,6 @@
 //! Triangles seen through a camera: the hit of each sample of a view.
 use crate::edges::{camera, camera_data, ray_query, triangles};
-use mr_core::{EdgeOf, MetaField, NodeType};
+use mr_core::MetaField;
 
 /// The WGSL of one triangle met with one pixel's ray, for `concat!`: `fn $self.pixel_hit(i, tri,
 /// prepared, px, screen, tmax) -> $type.hits`, the hit of triangle `i` (`prepared` from its
@@ -42,12 +42,9 @@ $end
 }
 pub(crate) use pixel_hit_wgsl;
 
-pub fn node_type() -> NodeType {
-    NodeType {
-        doc: "Triangles seen through a camera: the hit of each sample of a view.",
-        inputs: vec![EdgeOf::of::<triangles::Value>(), EdgeOf::of::<camera::Value>(), EdgeOf::of::<camera_data::View>()],
-        outputs: vec![EdgeOf::of::<ray_query::laid::Value>()],
-        form: &[MetaField::IS_COMPARED],
-        ..Default::default()
-    }
+mr_core::node_type! {
+    TrianglesHits: "Triangles seen through a camera: the hit of each sample of a view.";
+    takes { triangles: triangles::Value, camera: camera::Value, view: camera_data::View }
+    gives { hits: ray_query::laid::Value }
+    form: &[MetaField::IS_COMPARED],
 }

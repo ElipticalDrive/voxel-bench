@@ -1,6 +1,6 @@
 //! A camera for a view.
 use crate::edges::{camera, camera_data};
-use mr_core::{EdgeOf, MetaField, NodeType};
+use mr_core::MetaField;
 
 /// The projection a camera makes of the view: a node is compared only with references of its
 /// own projection.
@@ -11,12 +11,9 @@ const PROJECTION: MetaField = MetaField {
     ..MetaField::NONE
 };
 
-pub fn node_type() -> NodeType {
-    NodeType {
-        doc: "A camera for a view.",
-        inputs: vec![EdgeOf::of::<camera_data::View>()],
-        outputs: vec![EdgeOf::of::<camera::Value>()],
-        form: &[MetaField::IS_COMPARED, PROJECTION],
-        ..Default::default()
-    }
+mr_core::node_type! {
+    ViewCamera: "A camera for a view.";
+    takes { view: camera_data::View }
+    gives { camera: camera::Value }
+    form: &[MetaField::IS_COMPARED, PROJECTION],
 }

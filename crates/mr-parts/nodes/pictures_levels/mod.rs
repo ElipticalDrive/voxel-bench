@@ -1,13 +1,10 @@
 //! Makes the levels of means of a world's textures.
 use crate::edges::the_world::materials::{levels, pictures};
-use mr_core::{EdgeOf, MetaField, NodeType};
+use mr_core::MetaField;
 
-pub fn node_type() -> NodeType {
-    NodeType {
-        doc: "Makes the levels of means of a world's textures.",
-        inputs: vec![EdgeOf::of::<pictures::Value>()],
-        outputs: vec![EdgeOf::of::<levels::Value>()],
-        form: &[MetaField::IS_COMPARED],
-        ..Default::default()
-    }
+mr_core::node_type! {
+    PicturesLevels: "Makes the levels of means of a world's textures.";
+    takes { pictures: pictures::Value }
+    gives { levels: levels::Value }
+    form: &[MetaField::IS_COMPARED],
 }

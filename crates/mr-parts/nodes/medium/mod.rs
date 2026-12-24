@@ -15,10 +15,10 @@ use std::sync::Arc;
 use crate::edges::{
     camera, camera_data, field::{self, Field},
     ray_query::{self, Plain, RayQuery, Set},
-    the_world::lighting::{lights::{self, Light}, media::{self, Medium}, sky},
+    the_world::lighting::{lights::{self, Light}, media, sky},
 };
 use crate::image::Rgb;
-use mr_core::{Access, Domain, EdgeOf, ElementPart, Members, Extent, FnDecl, Io, MetaField, NodeType, Out, Port, Ray, Read, TypePart, Write};
+use mr_core::{Access, Domain, ElementPart, Members, Extent, FnDecl, Io, MetaField, Out, Port, Ray, Read, TypePart, Write};
 
 /// The subtype: how the light is taken away and scattered in.
 const MEDIUM: MetaField = MetaField {
@@ -28,22 +28,19 @@ const MEDIUM: MetaField = MetaField {
     ..MetaField::NONE
 };
 
-pub fn node_type() -> NodeType {
-    NodeType {
-        doc: "Sees a view's shaded colours through the world's media, lit by its lights and sky: the colour changed along the camera's ray up to what the query meets.",
-        inputs: vec![
-            EdgeOf::of::<field::Value<Rgb>>(),
-            EdgeOf::of::<camera_data::View>(),
-            EdgeOf::of::<sky::Lights>(),
-            EdgeOf::of::<lights::Value>(),
-            EdgeOf::shown::<media::Value>(media::CATEGORY),
-            EdgeOf::of::<camera::Value>(),
-            EdgeOf::of::<ray_query::Value>(),
-        ],
-        outputs: vec![EdgeOf::of::<field::Value<Rgb>>()],
-        form: &[MetaField::IS_COMPARED, MEDIUM],
-        ..Default::default()
+mr_core::node_type! {
+    Medium: "Sees a view's shaded colours through the world's media, lit by its lights and sky: the colour changed along the camera's ray up to what the query meets.";
+    takes {
+        colour: field::Value<Rgb>,
+        view: camera_data::View,
+        sky: sky::Lights,
+        lights: lights::Value,
+        media: media::Value,
+        camera: camera::Value,
+        query: ray_query::Value,
     }
+    gives { colour: field::Value<Rgb> }
+    form: &[MetaField::IS_COMPARED, MEDIUM],
 }
 
 /// The inputs of a component of this type, in this order: `colour` (the shaded colours),
@@ -114,7 +111,7 @@ pub fn length<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, ray: &Ray) -> f32 {
 /// some: per axis the t where the ray crosses the box's two sides (an infinite side never
 /// crossed, a ray along a side's plane taken as crossing it nowhere), the latest entry and the
 /// earliest exit.
-pub(crate) fn span(m: &Medium, ray: &Ray, length: f32) -> Option<(f32, f32)> {
+pub(crate) fn span(m: &media::Medium, ray: &Ray, length: f32) -> Option<(f32, f32)> {
     let (mut from, mut to) = (0.0f32, length);
     for k in 0..3 {
         let a = (m.lo[k] - ray.origin[k]) / ray.dir[k];
@@ -126,7 +123,7 @@ pub(crate) fn span(m: &Medium, ray: &Ray, length: f32) -> Option<(f32, f32)> {
 }
 
 /// The span of `ray` from 0 to `length` the box of `m` holds, as [`span`] in f64.
-pub fn span_exact(m: &Medium, ray: &Ray, length: f64) -> Option<(f64, f64)> {
+pub fn span_exact(m: &media::Medium, ray: &Ray, length: f64) -> Option<(f64, f64)> {
     let (mut from, mut to) = (0.0f64, length);
     for k in 0..3 {
         let d = f64::from(ray.dir[k]);
@@ -141,9 +138,9 @@ pub fn span_exact(m: &Medium, ray: &Ray, length: f64) -> Option<(f64, f64)> {
 /// Whether `m` holds nothing a reference of this type does not render: no emission, an even
 /// phase and an index of refraction of 1 (the world describes more than a technique renders: a
 /// reference refuses what it would otherwise ignore). Every shape of its extinction it renders
-/// (`Medium::depth_exact`).
-pub fn renders(m: &Medium) -> bool {
-    let none = Medium::everywhere(0.0);
+/// (`media::Medium::depth_exact`).
+pub fn renders(m: &media::Medium) -> bool {
+    let none = media::Medium::everywhere(0.0);
     (m.emission, m.anisotropy, m.ior) == (none.emission, none.anisotropy, none.ior)
 }
 
@@ -152,7 +149,7 @@ pub struct Inputs<'a> {
     /// The sky's light (the input `sky`; black where the function does not read it).
     pub sky: [f32; 3],
     pub lights: &'a [Light],
-    pub media: &'a [Medium],
+    pub media: &'a [media::Medium],
     pub query: &'a (dyn RayQuery<Plain> + Send + Sync),
 }
 

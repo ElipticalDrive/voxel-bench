@@ -7,16 +7,13 @@ use crate::edges::{
     camera_data, field,
     ray_query::{self, Held, Hit, laid},
 };
-use mr_core::{Access, Component, Domain, DynNode, EdgeOf, Extent, FnDecl, Io, MetaField, NodeType, Out, Read, Write};
+use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, MetaField, Out, Read, Write};
 
-pub fn node_type() -> NodeType {
-    NodeType {
-        doc: "Hits of a view at every pixel, from hits of which those at the pixels of odd x + y (one colour of a checkerboard) count as not cast: a technique must not read them, whatever they hold. Ideal: at every pixel the hit cast there.",
-        inputs: vec![EdgeOf::of::<ray_query::laid::Value>(), EdgeOf::of::<camera_data::View>()],
-        outputs: vec![EdgeOf::of::<ray_query::laid::Value>()],
-        form: &[MetaField::IS_COMPARED],
-        ..Default::default()
-    }
+mr_core::node_type! {
+    HitsFilled: "Hits of a view at every pixel, from hits of which those at the pixels of odd x + y (one colour of a checkerboard) count as not cast: a technique must not read them, whatever they hold. Ideal: at every pixel the hit cast there.";
+    takes { hits: ray_query::laid::Value, view: camera_data::View }
+    gives { hits: ray_query::laid::Value }
+    form: &[MetaField::IS_COMPARED],
 }
 
 /// The hit a filler gives a pixel, from the hits it is given, the pixel and the grid's size (an

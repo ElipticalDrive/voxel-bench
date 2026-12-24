@@ -1,12 +1,10 @@
 //! Makes views.
 use crate::edges::camera_data;
-use mr_core::{EdgeOf, MetaField, NodeType};
+use mr_core::MetaField;
 
-pub fn node_type() -> NodeType {
-    NodeType {
-        doc: "Makes views.",
-        outputs: vec![EdgeOf::of::<camera_data::View>()],
-        form: &[MetaField::IS_SOURCE],
-        ..Default::default()
-    }
+mr_core::node_type! {
+    ViewSource: "Makes views.";
+    takes {}
+    gives { view: camera_data::View }
+    form: &[MetaField::IS_SOURCE],
 }

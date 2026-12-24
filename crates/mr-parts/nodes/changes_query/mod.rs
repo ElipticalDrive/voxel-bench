@@ -1,13 +1,10 @@
 //! A ray query over a world kept up to date by its changes.
 use crate::edges::{ray_query, the_world::geometry};
-use mr_core::{EdgeOf, MetaField, NodeType};
+use mr_core::MetaField;
 
-pub fn node_type() -> NodeType {
-    NodeType {
-        doc: "A ray query over a world kept up to date by its changes.",
-        inputs: vec![EdgeOf::of::<geometry::Value>()],
-        outputs: vec![EdgeOf::of::<ray_query::Value>()],
-        form: &[MetaField::IS_COMPARED],
-        ..Default::default()
-    }
+mr_core::node_type! {
+    ChangesQuery: "A ray query over a world kept up to date by its changes.";
+    takes { changes: geometry::Value }
+    gives { query: ray_query::Value }
+    form: &[MetaField::IS_COMPARED],
 }

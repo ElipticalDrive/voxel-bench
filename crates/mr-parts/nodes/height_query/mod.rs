@@ -2,14 +2,11 @@
 pub mod march;
 
 use crate::edges::{heightfield, ray_query};
-use mr_core::{EdgeOf, MetaField, NodeType};
+use mr_core::MetaField;
 
-pub fn node_type() -> NodeType {
-    NodeType {
-        doc: "A ray query over a heightfield.",
-        inputs: vec![EdgeOf::of::<heightfield::Value>()],
-        outputs: vec![EdgeOf::of::<ray_query::Value>()],
-        form: &[MetaField::IS_COMPARED],
-        ..Default::default()
-    }
+mr_core::node_type! {
+    HeightQuery: "A ray query over a heightfield.";
+    takes { heightfield: heightfield::Value }
+    gives { query: ray_query::Value }
+    form: &[MetaField::IS_COMPARED],
 }

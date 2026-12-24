@@ -25,24 +25,26 @@ use crate::edges::{
     the_world::{self, lighting::{lights::{self, Light}, sky::{self, Lights}}, materials::{self, Seen, pictures::Textures, transmission::{self, Transmission}}},
 };
 use crate::image::Rgb;
-use mr_core::{Access, Domain, ElementPart, Members, EdgeOf, Extent, FnDecl, Io, MetaField, NodeType, Out, Port, Ray, Read, TypePart, Write};
+use mr_core::{Access, Domain, ElementPart, Members, Extent, FnDecl, Io, MetaField, Out, Port, Ray, Read, TypePart, Write};
 
-pub fn node_type() -> NodeType {
-    NodeType {
-        doc: "Shades a view's hits with materials, the sky's light and the world's lights, asking a ray query for shadows: ambient (the material times the side's light) plus, per light, direct (the material times its strength times max(0, n . toward) times the share of rays towards it across its extent meeting nothing); the sky on a miss.",
-        inputs: vec![
-            EdgeOf::of::<materials::Value>(),
-            EdgeOf::of::<ray_query::laid::Value>(),
-            EdgeOf::of::<camera_data::View>(),
-            EdgeOf::of::<sky::Lights>(),
-            EdgeOf::of::<lights::Value>(),
-            EdgeOf::of::<camera::Value>(),
-            EdgeOf::of::<ray_query::Value>(),
-        ],
-        outputs: vec![EdgeOf::of::<field::Value<Rgb>>()],
-        form: &[MetaField::IS_COMPARED],
-        ..Default::default()
+mr_core::node_type! {
+    SunlitShading: "Shades a view's hits with materials, the sky's light and the world's lights, asking a ray query for shadows: ambient (the material times the side's light) plus, per light, direct (the material times its strength times max(0, n . toward) times the share of rays towards it across its extent meeting nothing); the sky on a miss.";
+    takes {
+        materials: materials::Value,
+        hits: ray_query::laid::Value,
+        view: camera_data::View,
+        sky: sky::Lights,
+        lights: lights::Value,
+        camera: camera::Value,
+        query: ray_query::Value,
     }
+    may_take {
+        pictures: materials::pictures::Value,
+        levels: materials::levels::Value,
+        transmission: transmission::Value,
+    }
+    gives { colour: field::Value<Rgb> }
+    form: &[MetaField::IS_COMPARED],
 }
 
 /// The inputs of a component of this type, in this order: `hits` (holding `hits`' parts),

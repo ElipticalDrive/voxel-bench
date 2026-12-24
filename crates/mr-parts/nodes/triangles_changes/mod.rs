@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::edges::the_world::{self, geometry};
 use crate::edges::triangles;
-use mr_core::{Access, Component, Domain, DynNode, EdgeOf, FnDecl, Io, MetaField, NodeType, Out, Read, Write};
+use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, MetaField, Out, Read, Write};
 
 /// Which cells a mesh stands for: those its `surface` passes through.
 const FILL: MetaField = MetaField {
@@ -16,14 +16,11 @@ const FILL: MetaField = MetaField {
     ..MetaField::NONE
 };
 
-pub fn node_type() -> NodeType {
-    NodeType {
-        doc: "The cells the triangles cover, as changes since the last run: each covered cell set to the material of the first-listed triangle covering it, each cell covered at the last run and not now set to 0, a cell whose material is unchanged not listed; sorted by (z, y, x).",
-        inputs: vec![EdgeOf::of::<triangles::Value>()],
-        outputs: vec![EdgeOf::of::<geometry::Value>()],
-        form: &[MetaField::IS_COMPARED, FILL],
-        ..Default::default()
-    }
+mr_core::node_type! {
+    TrianglesChanges: "The cells the triangles cover, as changes since the last run: each covered cell set to the material of the first-listed triangle covering it, each cell covered at the last run and not now set to 0, a cell whose material is unchanged not listed; sorted by (z, y, x).";
+    takes { triangles: triangles::Value }
+    gives { changes: geometry::Value }
+    form: &[MetaField::IS_COMPARED, FILL],
 }
 
 /// A triangle's corners.

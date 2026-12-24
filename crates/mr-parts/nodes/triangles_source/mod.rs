@@ -1,12 +1,10 @@
 //! Makes triangles.
 use crate::edges::triangles;
-use mr_core::{EdgeOf, MetaField, NodeType};
+use mr_core::MetaField;
 
-pub fn node_type() -> NodeType {
-    NodeType {
-        doc: "Makes triangles.",
-        outputs: vec![EdgeOf::of::<triangles::Value>()],
-        form: &[MetaField::IS_SOURCE],
-        ..Default::default()
-    }
+mr_core::node_type! {
+    TrianglesSource: "Makes triangles.";
+    takes {}
+    gives { triangles: triangles::Value }
+    form: &[MetaField::IS_SOURCE],
 }

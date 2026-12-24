@@ -1,12 +1,10 @@
 //! Makes materials.
 use crate::edges::the_world::materials;
-use mr_core::{EdgeOf, MetaField, NodeType};
+use mr_core::MetaField;
 
-pub fn node_type() -> NodeType {
-    NodeType {
-        doc: "Makes materials.",
-        outputs: vec![EdgeOf::of::<materials::Value>()],
-        form: &[MetaField::IS_SOURCE],
-        ..Default::default()
-    }
+mr_core::node_type! {
+    MaterialsSource: "Makes materials.";
+    takes {}
+    gives { materials: materials::Value }
+    form: &[MetaField::IS_SOURCE],
 }

@@ -1,7 +1,7 @@
 //! Maps a view's colours to shown ones.
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
-use mr_core::{EdgeOf, MetaField, NodeType};
+use mr_core::MetaField;
 
 /// What the mapping is: its references and techniques are compared within one value only.
 const EFFECT: MetaField = MetaField {
@@ -11,12 +11,9 @@ const EFFECT: MetaField = MetaField {
     ..MetaField::NONE
 };
 
-pub fn node_type() -> NodeType {
-    NodeType {
-        doc: "Maps a view's colours to shown ones.",
-        inputs: vec![EdgeOf::of::<field::Value<Rgb>>(), EdgeOf::of::<camera_data::View>()],
-        outputs: vec![EdgeOf::of::<field::Value<Rgb>>()],
-        form: &[MetaField::IS_COMPARED, EFFECT],
-        ..Default::default()
-    }
+mr_core::node_type! {
+    Tone: "Maps a view's colours to shown ones.";
+    takes { colour: field::Value<Rgb>, view: camera_data::View }
+    gives { colour: field::Value<Rgb> }
+    form: &[MetaField::IS_COMPARED, EFFECT],
 }
