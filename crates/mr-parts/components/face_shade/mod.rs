@@ -52,7 +52,6 @@ impl DynNode for Node {
     }
 }
 
-/// Its node type.
 pub type Is<'s> = crate::nodes::shading::Shading<'s>;
 
 pub fn component() -> Component {

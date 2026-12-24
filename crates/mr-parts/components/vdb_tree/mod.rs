@@ -498,6 +498,8 @@ impl Layout for Vdb {
     }
 }
 
+pub type Is<'s> = crate::nodes::changes_volume::ChangesVolume<'s>;
+
 pub fn component() -> Component {
     kept::component::<Vdb>(
         "A hashed root over inner nodes of 32^3 and 16^3 and leaves of 8^3, with occupancy masks.",

@@ -307,6 +307,8 @@ impl Layout for Tree {
     }
 }
 
+pub type Is<'s> = crate::nodes::changes_volume::ChangesVolume<'s>;
+
 pub fn component() -> Component {
     kept::component::<Tree>(
         "A k-d tree over the non-empty cells, split at the median of the longest axis, leaves \

@@ -157,6 +157,8 @@ $end
 /// Its node, of the choices `C`.
 pub type Node<C> = walks::Node<Steps, C>;
 
+pub type Is<'s> = crate::nodes::volume_query::VolumeQuery<'s>;
+
 pub fn component() -> Component {
     walks::component(
         "Steps through the volume's bounds to the first non-empty cell, jumping squares of 16 to 1 columns as tall as the ray passes over them, asked empty largest first.",

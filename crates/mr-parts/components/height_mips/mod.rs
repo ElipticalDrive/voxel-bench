@@ -326,6 +326,8 @@ pub fn filled(node: &Node) -> Arc<Mips> {
     node.volume()
 }
 
+pub type Is<'s> = crate::nodes::changes_surface::ChangesSurface<'s>;
+
 pub fn component() -> Component {
     kept::component_of::<Mips>(
         "The world's top surface with max-height mipmaps: one solid column per (x, z), and per square of 2^l columns their lowest bottom and highest top, answering whether a box is empty.",

@@ -50,6 +50,8 @@ impl DynNode for Node {
     }
 }
 
+pub type Is<'s> = crate::nodes::tone::Tone<'s>;
+
 pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],

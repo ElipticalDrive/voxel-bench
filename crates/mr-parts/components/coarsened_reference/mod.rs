@@ -53,6 +53,8 @@ impl DynNode for Node {
     }
 }
 
+pub type Is<'s> = crate::nodes::volume_coarsened::VolumeCoarsened<'s>;
+
 pub fn component() -> Component {
     Component {
         inputs: vec![voxel_volume::port("volume"), camera::port("camera"), camera_data::port("view")],

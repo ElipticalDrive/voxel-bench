@@ -171,6 +171,8 @@ impl DynNode for Node {
 }
 
 // NEW(corner_ao): the component's ports, knobs, functions and facts: state this technique's (cases, regions, knobs, apis)
+pub type Is<'s> = crate::nodes::sunlit_shading::SunlitShading<'s>;
+
 pub fn component() -> Component {
     crate::featured::by_view(Component {
         inputs: sunlit_shading::ports(sunlit_shading::hits(), sunlit_shading::effect(sky::lit::port("sky"), OCCLUSION)),

@@ -221,6 +221,8 @@ fn $self.volume.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool {
 }
 ";
 
+pub type Is<'s> = crate::nodes::changes_volume::ChangesVolume<'s>;
+
 pub fn component() -> Component {
     kept::component::<Mips>(
         "A dense grid of materials under a pyramid of occupancy bits that answers `empty`.",

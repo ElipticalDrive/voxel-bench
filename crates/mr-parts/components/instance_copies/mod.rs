@@ -60,6 +60,8 @@ impl DynNode for Node {
     }
 }
 
+pub type Is<'s> = crate::nodes::instances_triangles::InstancesTriangles<'s>;
+
 pub fn component() -> Component {
     Component {
         inputs: vec![instances::port("instances"), triangles::port("triangles")],

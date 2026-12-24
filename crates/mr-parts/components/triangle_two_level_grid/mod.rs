@@ -130,6 +130,8 @@ pub fn query(node: &Node<Value, grid::Grid>) -> Mesh<Value, grid::Grid> {
     node.query()
 }
 
+pub type Is<'s> = crate::nodes::triangles_query::TrianglesQuery<'s>;
+
 pub fn component() -> mr_core::Component {
     trees::component::<Value, _>(
         "The nearest of a mesh's triangles along the ray, walking a two-level grid: a coarse top grid whose cells hold grids fitted to their triangles.",

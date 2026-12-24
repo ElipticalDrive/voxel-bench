@@ -69,7 +69,6 @@ impl DynNode for Node {
     }
 }
 
-/// Its node type.
 pub type Is<'s> = crate::nodes::query_hits::QueryHits<'s>;
 
 pub fn component() -> Component {

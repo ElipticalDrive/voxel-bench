@@ -127,6 +127,8 @@ fn $self.volume.material(cell: vec3<i32>) -> u32 {
 ",
 );
 
+pub type Is<'s> = crate::nodes::changes_volume::ChangesVolume<'s>;
+
 pub fn component() -> Component {
     kept::component::<Layers>(
         "One hash set of cells per material in use, asked material by material: the worst case for many materials.",

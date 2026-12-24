@@ -63,6 +63,8 @@ impl DynNode for Node {
     }
 }
 
+pub type Is<'s> = crate::nodes::changes_blocks::ChangesBlocks<'s>;
+
 pub fn component() -> Component {
     Component {
         inputs: vec![crate::edges::the_world::port("changes").reads("geometry").asynchronous().within(geometry::NEAR_2_29, &[])],

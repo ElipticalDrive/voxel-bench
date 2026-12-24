@@ -52,6 +52,8 @@ impl DynNode for Node {
     }
 }
 
+pub type Is<'s> = crate::nodes::height_hits::HeightHits<'s>;
+
 pub fn component() -> Component {
     Component {
         inputs: vec![camera::port("camera"), heightfield::port("heightfield"), camera_data::port("view")],

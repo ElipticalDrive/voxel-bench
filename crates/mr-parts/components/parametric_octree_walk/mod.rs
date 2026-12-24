@@ -354,6 +354,8 @@ $end
 /// Its node, of the choices `C`.
 pub type Node<C> = walks::Node<Steps, C>;
 
+pub type Is<'s> = crate::nodes::volume_query::VolumeQuery<'s>;
+
 pub fn component() -> Component {
     walks::component(
         "Traverses an implicit octree over the volume's bounds by the parametric method of Revelles et al. to the first non-empty cell, skipping the nodes the volume's empty-cube function reports empty.",

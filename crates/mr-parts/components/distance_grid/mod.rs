@@ -255,6 +255,8 @@ impl Layout for Grid {
     }
 }
 
+pub type Is<'s> = crate::nodes::changes_volume::ChangesVolume<'s>;
+
 pub fn component() -> Component {
     kept::component::<Grid>(
         "A dense grid keeping per empty cell its Chebyshev distance to the nearest non-empty cell.",

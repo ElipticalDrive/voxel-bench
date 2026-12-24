@@ -212,6 +212,8 @@ impl Layout for Tree {
     }
 }
 
+pub type Is<'s> = crate::nodes::changes_volume::ChangesVolume<'s>;
+
 pub fn component() -> Component {
     // It accepts only worlds spanning less than it holds.
     kept::component::<Tree>(

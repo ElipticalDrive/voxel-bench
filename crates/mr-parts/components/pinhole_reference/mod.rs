@@ -81,6 +81,8 @@ fn new(_: &mr_core::Knobs) -> Box<dyn DynNode> {
     Box::new(Node { camera: Arc::new(Node::aimed(&View::EMPTY)) })
 }
 
+pub type Is<'s> = crate::nodes::view_camera::ViewCamera<'s>;
+
 pub fn component() -> Component {
     Component {
         inputs: vec![camera_data::port("view")],

@@ -40,6 +40,8 @@ impl DynNode for Node {
     }
 }
 
+pub type Is<'s> = crate::nodes::shading::Shading<'s>;
+
 pub fn component() -> Component {
     crate::featured::by_view(Component {
         inputs: shading::ports(crate::edges::the_world::port("sky").reads("lighting.sky")),

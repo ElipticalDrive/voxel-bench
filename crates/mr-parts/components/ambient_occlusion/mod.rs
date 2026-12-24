@@ -129,6 +129,8 @@ impl DynNode for Node {
     }
 }
 
+pub type Is<'s> = crate::nodes::sunlit_shading::SunlitShading<'s>;
+
 pub fn component() -> Component {
     crate::featured::by_view(Component {
         inputs: sunlit_shading::ports(sunlit_shading::hits(), sunlit_shading::effect(sky::lit::port("sky"), OCCLUSION)),

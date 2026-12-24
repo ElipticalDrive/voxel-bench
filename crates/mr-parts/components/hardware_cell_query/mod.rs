@@ -145,6 +145,8 @@ impl DynNode for Node {
     }
 }
 
+pub type Is<'s> = crate::nodes::changes_query::ChangesQuery<'s>;
+
 pub fn component() -> Component {
     Component {
         inputs: vec![crate::edges::the_world::port("changes").reads("geometry").asynchronous()],

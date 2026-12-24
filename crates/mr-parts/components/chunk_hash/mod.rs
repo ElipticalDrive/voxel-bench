@@ -235,6 +235,8 @@ fn $self.volume.empty_at(lo: vec3<i32>, hi: vec3<i32>, at: ptr<function, $self.v
 ",
 );
 
+pub type Is<'s> = crate::nodes::changes_volume::ChangesVolume<'s>;
+
 pub fn component() -> Component {
     kept::component::<Chunks>(
         "Dense 16x16x16 chunks in a hash map by chunk, empty chunks absent; lookups resume from a cursor.",

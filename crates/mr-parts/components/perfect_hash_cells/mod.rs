@@ -281,6 +281,8 @@ impl Layout for Cells {
     }
 }
 
+pub type Is<'s> = crate::nodes::changes_volume::ChangesVolume<'s>;
+
 pub fn component() -> Component {
     kept::component::<Cells>(
         "The non-empty cells in a perfect spatial hash: a lookup reads one offset and one slot.",

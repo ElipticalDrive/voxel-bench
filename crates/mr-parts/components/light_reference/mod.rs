@@ -357,6 +357,8 @@ fn answers() -> Vec<mr_core::known::Known> {
     known::answers(true).into_iter().chain(known_through::answers(true)).chain(known_bounce::answers()).collect()
 }
 
+pub type Is<'s> = crate::nodes::sunlit_shading::SunlitShading<'s>;
+
 pub fn component() -> Component {
     crate::featured::by_view(Component {
         inputs: sunlit_shading::ports_through(sunlit_shading::effect(sunlit_shading::effect(sky::lit::port("sky"), BOUNCES), OCCLUSION), lights::across("lights")),

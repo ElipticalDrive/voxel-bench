@@ -4,6 +4,8 @@ use crate::box_tree::sah as tree;
 use crate::edges::{ray_query::trees, triangles::{self, Value, trees::BOX_TREE}};
 use crate::tree_mesh::{Rule, boxes};
 
+pub type Is<'s> = crate::nodes::triangles_query::TrianglesQuery<'s>;
+
 pub fn component() -> mr_core::Component {
     let triangles = triangles::port("triangles");
     trees::component::<Value, _>(

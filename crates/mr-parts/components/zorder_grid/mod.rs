@@ -145,6 +145,8 @@ impl Layout for Grid {
     }
 }
 
+pub type Is<'s> = crate::nodes::changes_volume::ChangesVolume<'s>;
+
 pub fn component() -> Component {
     kept::component::<Grid>(
         "A dense grid in Morton (Z-order) layout: every cell of the bounds, neighbours near.",

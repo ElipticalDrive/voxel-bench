@@ -43,6 +43,8 @@ impl DynNode for Node {
     }
 }
 
+pub type Is<'s> = crate::nodes::query_pair::QueryPair<'s>;
+
 pub fn component() -> Component {
     Component {
         inputs: vec![ray_query::port("first"), ray_query::port("second")],

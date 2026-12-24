@@ -53,6 +53,8 @@ impl DynNode for Node {
     }
 }
 
+pub type Is<'s> = crate::nodes::volume_query::VolumeQuery<'s>;
+
 pub fn component() -> Component {
     Component {
         inputs: vec![voxel_volume::port("volume")],

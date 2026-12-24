@@ -115,6 +115,8 @@ impl DynNode for Node {
     }
 }
 
+pub type Is<'s> = crate::nodes::blocks_query::BlocksQuery<'s>;
+
 pub fn component() -> Component {
     Component {
         inputs: vec![blocks::port("blocks")],

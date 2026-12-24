@@ -53,6 +53,8 @@ impl DynNode for Node {
     }
 }
 
+pub type Is<'s> = crate::nodes::colour_history::ColourHistory<'s>;
+
 pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), field::port::<Rgb>("last"), camera_data::port("view")],

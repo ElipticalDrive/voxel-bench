@@ -236,6 +236,8 @@ impl DynNode for Node {
     }
 }
 
+pub type Is<'s> = crate::nodes::triangles_query::TrianglesQuery<'s>;
+
 pub fn component() -> Component {
     Component {
         inputs: vec![triangles::port("triangles")],

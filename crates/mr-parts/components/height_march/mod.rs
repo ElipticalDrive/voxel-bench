@@ -160,6 +160,8 @@ impl DynNode for Node {
     }
 }
 
+pub type Is<'s> = crate::nodes::height_query::HeightQuery<'s>;
+
 pub fn component() -> Component {
     Component {
         inputs: vec![heightfield::port("heightfield")],

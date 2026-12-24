@@ -138,6 +138,8 @@ fn $self.camera.cone(screen: vec2<u32>) -> vec2<f32> {
     camera::aim_wgsl!(""),
 );
 
+pub type Is<'s> = crate::nodes::view_camera::ViewCamera<'s>;
+
 pub fn component() -> Component {
     Component {
         inputs: vec![camera_data::port("view")],

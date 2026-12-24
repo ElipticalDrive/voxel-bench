@@ -48,6 +48,8 @@ fn covered(v: &Corners) -> Vec<[i32; 3]> {
     bounds(v).filter(meets).collect()
 }
 
+pub type Is<'s> = crate::nodes::triangles_changes::TrianglesChanges<'s>;
+
 pub fn component() -> Component {
     Component {
         meta: &[("is", "reference"), ("fill", "surface")],

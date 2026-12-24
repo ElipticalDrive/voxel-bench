@@ -12,6 +12,8 @@ fn kept(hits: &laid::HitField, px: [u32; 2], screen: [u32; 2]) -> Hit<Held> {
     hits.get((px[1] * screen[0] + px[0]) as usize)
 }
 
+pub type Is<'s> = crate::nodes::hits_filled::HitsFilled<'s>;
+
 pub fn component() -> Component {
     Component {
         meta: &[("is", "reference")],

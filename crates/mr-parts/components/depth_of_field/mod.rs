@@ -92,6 +92,8 @@ impl DynNode for Node {
     }
 }
 
+pub type Is<'s> = crate::nodes::distance_tone::DistanceTone<'s>;
+
 pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), field::parted::<ray_query::Hits>("hits"), camera_data::port("view")],

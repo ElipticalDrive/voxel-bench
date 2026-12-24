@@ -33,6 +33,8 @@ fn $self.rays(px: vec2<u32>, screen: vec2<u32>) -> RaySample {
 }
 ";
 
+pub type Is<'s> = crate::nodes::camera_samples::CameraSamples<'s>;
+
 pub fn component() -> Component {
     Component {
         inputs: vec![camera::port("camera"), camera_data::port("view")],

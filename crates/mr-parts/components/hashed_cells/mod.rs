@@ -305,6 +305,8 @@ fn held(state: &[u32], words: &[u32]) -> Vec<([i32; 3], u16)> {
         .collect()
 }
 
+pub type Is<'s> = crate::nodes::changes_volume::ChangesVolume<'s>;
+
 pub fn component() -> Component {
     kept::component::<Cells>(
         "A hash map of the non-empty cells.",

@@ -58,6 +58,8 @@ const AIM_WGSL: &str = camera::aim_wgsl!("    $self.p[12] = tan(radians(pose.fov
 
 static CODE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| format!("{PINHOLE_WGSL}{AIM_WGSL}"));
 
+pub type Is<'s> = crate::nodes::view_camera::ViewCamera<'s>;
+
 pub fn component() -> Component {
     Component {
         inputs: vec![camera_data::port("view")],

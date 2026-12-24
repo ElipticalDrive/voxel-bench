@@ -78,6 +78,8 @@ impl DynNode for Node {
     }
 }
 
+pub type Is<'s> = crate::nodes::changes_surface::ChangesSurface<'s>;
+
 pub fn component() -> Component {
     let open = |name, port| FnDecl {
         reads: vec![Read::State],

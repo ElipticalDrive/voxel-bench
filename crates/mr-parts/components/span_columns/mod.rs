@@ -215,6 +215,8 @@ fn $self.volume.material(cell: vec3<i32>) -> u32 {
     return $self.mats[u32(i32($self.spans[s + 2u]) + r.y - i32($self.spans[s]))];
 }
 ";
+pub type Is<'s> = crate::nodes::changes_volume::ChangesVolume<'s>;
+
 pub fn component() -> Component {
     kept::component::<Spans>(
         "Per column, sorted solid spans with the cells' materials beside them, found by bisection.",

@@ -74,6 +74,8 @@ pub fn met<O: Members, I: Members, H, D, V>(
 ray_query::holdings!(met<H: laid::Indexed<O>, D: laid::Indexed<I>, V: VoxelVolume>(node: &Node,
     hits: &H, last: &faces::Value, volume: &V, drawn: &D, out: &mut Vec<Face>));
 
+pub type Is<'s> = crate::nodes::hits_faces_kept::HitsFacesKept<'s>;
+
 pub fn component() -> Component {
     Component {
         inputs: vec![

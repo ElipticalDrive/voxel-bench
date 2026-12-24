@@ -134,6 +134,8 @@ impl DynNode for Node {
     }
 }
 
+pub type Is<'s> = crate::nodes::hits_faces_kept::HitsFacesKept<'s>;
+
 pub fn component() -> Component {
     Component {
         inputs: vec![

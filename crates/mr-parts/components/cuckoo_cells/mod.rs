@@ -248,6 +248,8 @@ impl Layout for Cells {
     }
 }
 
+pub type Is<'s> = crate::nodes::changes_volume::ChangesVolume<'s>;
+
 pub fn component() -> Component {
     kept::component::<Cells>(
         "The non-empty cells in two cuckoo hash tables: a lookup reads at most two slots.",

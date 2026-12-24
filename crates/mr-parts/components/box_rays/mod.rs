@@ -49,6 +49,8 @@ pub fn hits<I: Members, O: Members, C: Camera + ?Sized>(_: &Node, px: [u32; 2], 
 ray_query::holdings!(hits<C: Camera>(node: &Node, px: [u32; 2], screen: [u32; 2], cam: &C,
     set: &blocks::Value) -> Hit<O>; sets);
 
+pub type Is<'s> = crate::nodes::blocks_hits::BlocksHits<'s>;
+
 pub fn component() -> Component {
     Component {
         inputs: vec![camera::port("camera"), blocks::port("blocks"), camera_data::port("view")],

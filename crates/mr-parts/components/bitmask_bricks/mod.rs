@@ -212,6 +212,8 @@ fn $self.volume.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool {
 }
 ";
 
+pub type Is<'s> = crate::nodes::changes_volume::ChangesVolume<'s>;
+
 pub fn component() -> Component {
     kept::component::<Bricks>(
         "A top grid of 8x8x8 bricks, each a 512-bit occupancy mask and the materials of its set cells, found by rank.",

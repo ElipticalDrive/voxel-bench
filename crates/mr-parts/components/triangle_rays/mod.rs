@@ -54,6 +54,8 @@ impl DynNode for Node {
     }
 }
 
+pub type Is<'s> = crate::nodes::triangles_hits::TrianglesHits<'s>;
+
 pub fn component() -> Component {
     Component {
         inputs: vec![triangles::port("triangles"), camera::port("camera"), camera_data::port("view")],

@@ -42,6 +42,8 @@ pub type Dag = dag::Dag<Equal>;
 /// The volume's functions in WGSL from the words [`kept::Layout::words`] gives.
 const WGSL: &str = dag::dag_wgsl!("0");
 
+pub type Is<'s> = crate::nodes::changes_volume::ChangesVolume<'s>;
+
 pub fn component() -> Component {
     // It accepts only worlds spanning less than it holds.
     kept::component::<Dag>(

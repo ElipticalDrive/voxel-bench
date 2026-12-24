@@ -385,6 +385,8 @@ impl Node {
     }
 }
 
+pub type Is<'s> = crate::nodes::tiled_hits::TiledHits<'s>;
+
 pub fn component() -> Component {
     Component {
         inputs: vec![camera::port("camera"), voxel_volume::port("volume"), ray_query::port("query"), tiles::port("tiles"), camera_data::port("view")],

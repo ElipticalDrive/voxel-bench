@@ -138,6 +138,8 @@ impl DynNode for Node {
     }
 }
 
+pub type Is<'s> = crate::nodes::query_samples::QuerySamples<'s>;
+
 pub fn component() -> Component {
     let knob = |name, default, doc| KnobDecl { name, default, doc, ..Default::default() };
     let whole = |name, default, doc| KnobDecl { step: 1.0, ..knob(name, default, doc) };

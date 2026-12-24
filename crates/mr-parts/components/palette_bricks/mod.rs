@@ -220,6 +220,8 @@ fn $self.volume.material(cell: vec3<i32>) -> u32 {
     return $self.data[start + (v & ((1u << w) - 1u))];
 }
 ";
+pub type Is<'s> = crate::nodes::changes_volume::ChangesVolume<'s>;
+
 pub fn component() -> Component {
     kept::component::<Bricks>(
         "Bricks of 4x4x4 cells, each a palette of its distinct values and per-cell indices of the fewest bits.",

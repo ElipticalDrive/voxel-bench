@@ -249,6 +249,8 @@ impl Layout for Octree {
     }
 }
 
+pub type Is<'s> = crate::nodes::changes_volume::ChangesVolume<'s>;
+
 pub fn component() -> Component {
     // It accepts only worlds inside the cube it holds.
     kept::component::<Octree>(

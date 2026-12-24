@@ -82,7 +82,6 @@ impl DynNode for Node {
     }
 }
 
-/// Its node type.
 pub type Is<'s> = crate::nodes::history_moved::HistoryMoved<'s>;
 
 pub fn component() -> Component {

@@ -90,6 +90,8 @@ impl DynNode for Node {
     }
 }
 
+pub type Is<'s> = crate::nodes::face_hits::FaceHits<'s>;
+
 pub fn component() -> Component {
     Component {
         inputs: vec![camera::port("camera"), faces::port("faces"), camera_data::port("view")],

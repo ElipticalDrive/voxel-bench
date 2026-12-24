@@ -21,6 +21,8 @@ impl DynNode for Node {
     }
 }
 
+pub type Is<'s> = crate::nodes::quads_triangles::QuadsTriangles<'s>;
+
 pub fn component() -> Component {
     Component {
         inputs: vec![quads::port("quads")],

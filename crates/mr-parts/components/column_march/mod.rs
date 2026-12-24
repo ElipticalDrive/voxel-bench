@@ -490,6 +490,8 @@ impl Ports {
     }
 }
 
+pub type Is<'s> = crate::nodes::height_hits::HeightHits<'s>;
+
 pub fn component() -> Component {
     let knob = |name, default, doc| KnobDecl { name, default, doc, ..Default::default() };
     Component {

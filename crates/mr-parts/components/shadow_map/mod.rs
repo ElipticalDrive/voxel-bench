@@ -114,6 +114,8 @@ const fn knob(name: &'static str, default: f64, range: (f64, f64), spacing: Spac
     KnobDecl { name, default, doc, range: Some(range), step: 1.0, spacing, ..KnobDecl::NONE }
 }
 
+pub type Is<'s> = crate::nodes::sunlit_shading::SunlitShading<'s>;
+
 pub fn component() -> Component {
     let mut colour = sunlit_shading::function(vec!["scalar"]);
     colour.reads.insert(0, Read::State);

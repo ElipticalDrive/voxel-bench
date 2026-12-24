@@ -169,6 +169,8 @@ impl DynNode for Node {
 }
 
 
+pub type Is<'s> = crate::nodes::medium::Medium<'s>;
+
 pub fn component() -> Component {
     crate::featured::by_view(Component {
         inputs: medium::ports(sky::seen_through::port("sky")),

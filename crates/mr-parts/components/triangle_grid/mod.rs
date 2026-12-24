@@ -95,6 +95,8 @@ pub fn query(node: &Node<Value, Grid>) -> Mesh<Value, Grid> {
     node.query()
 }
 
+pub type Is<'s> = crate::nodes::triangles_query::TrianglesQuery<'s>;
+
 pub fn component() -> mr_core::Component {
     trees::component::<Value, _>(
         "The nearest of a mesh's triangles along the ray, walking a uniform grid of binned triangles.",

@@ -74,6 +74,8 @@ impl DynNode for Node {
     }
 }
 
+pub type Is<'s> = crate::nodes::faces_triangles::FacesTriangles<'s>;
+
 pub fn component() -> Component {
     crate::featured::by_view(Component {
         inputs: vec![

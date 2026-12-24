@@ -206,6 +206,8 @@ $end
 /// Its node, of the choices `C`.
 pub type Node<C> = walks::Node<Steps, C>;
 
+pub type Is<'s> = crate::nodes::volume_query::VolumeQuery<'s>;
+
 pub fn component() -> Component {
     walks::component(
         "Steps through the volume's bounds by (x, z) columns to the first non-empty cell, asking the volume along y over the interval the ray covers in each column.",

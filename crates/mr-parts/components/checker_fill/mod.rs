@@ -21,6 +21,8 @@ pub fn filled<S: Copy, H: laid::Indexed<S> + ?Sized>(hits: &H, px: [u32; 2], scr
     nearest(hits, px, screen)
 }
 
+pub type Is<'s> = crate::nodes::hits_filled::HitsFilled<'s>;
+
 pub fn component() -> Component {
     Component {
         meta: &[("is", "technique")],

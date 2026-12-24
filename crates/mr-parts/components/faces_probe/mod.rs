@@ -14,6 +14,8 @@ use crate::edges::{
 use crate::probe;
 use mr_core::Component;
 
+pub type Is<'s> = crate::nodes::faces_samples::FacesSamples<'s>;
+
 pub fn component() -> Component {
     let samples = field::port::<Sample>("samples");
     let ports = [faces::port("faces"), camera_data::port("view"), samples];
