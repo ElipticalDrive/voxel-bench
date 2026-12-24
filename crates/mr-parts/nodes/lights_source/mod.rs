@@ -6,7 +6,7 @@ pub fn node_type() -> NodeType {
     NodeType {
         doc: "Makes lights.",
         outputs: vec![EdgeOf::of::<sky::Lights>()],
-        form: &[MetaField::IS_SOURCE, MetaField::SAMPLES],
+        form: &[MetaField::IS_SOURCE],
         ..Default::default()
     }
 }

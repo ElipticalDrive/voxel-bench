@@ -6,7 +6,7 @@ pub fn node_type() -> NodeType {
     NodeType {
         doc: "Makes a world's list of lights.",
         outputs: vec![EdgeOf::of::<lights::Value>()],
-        form: &[MetaField::IS_SOURCE, MetaField::SAMPLES],
+        form: &[MetaField::IS_SOURCE],
         ..Default::default()
     }
 }

@@ -3,7 +3,7 @@
 //! `day::sun_light`, knobs `hour`, `latitude`, `day`, `sun_size`), a second direction light
 //! from the west-north-west and above, bluish and of the angular size `sky_size`, and a point
 //! light off the cell grid near the origin, warm, of strength 40 at distance 1; the same each
-//! frame. Every input of its type is scored on it too (`samples` `every`), so each reader of
+//! frame. The reference generator of a world's lights (the type lists it first), so each reader of
 //! the list and its reference meet more than one light and more than one kind.
 use std::sync::Arc;
 
@@ -38,7 +38,7 @@ pub fn component() -> Component {
             apis: vec!["scalar"],
             ..FnDecl::new("lights", Domain::Once)
         }],
-        meta: &[("is", "generator"), ("samples", "every")],
+        meta: &[("is", "generator")],
         ..Component::new(
             "The sun of a day beside a second, bluish direction light and a warm point light: lights of more than one kind for the checks of their readers.",
             mr_core::node_maker(|k| Box::new(Node(mix(&Day::of(k), k.get("sun_size") as f32, k.get("sky_size") as f32)))),

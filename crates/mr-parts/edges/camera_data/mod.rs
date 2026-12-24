@@ -168,7 +168,7 @@ pub fn columns(words: &[u32]) -> [u32; 2] {
 /// ([`FRAME`], asked by `.reads(FRAME)` on a reader's input), eleven words, the number last
 /// (field `frame`), in WGSL a `ViewNumbered`.
 pub fn port(name: &'static str) -> Port {
-    Port { name, ..variant(0) }
+    Port { name, ..variant(0) }.generators(&["random_pose"])
 }
 
 /// The port of the type holding the parts `held` names (bit 0: [`FRAME`]; the features, bits 1

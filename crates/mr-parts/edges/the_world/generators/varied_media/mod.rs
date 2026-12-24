@@ -6,7 +6,7 @@
 //! scattering all of it; the same each frame. No two opposite sides of the box lie evenly
 //! about a plane of the cells' sides: a ray crossing both would have the middle of its span
 //! on that plane, where a march's shadow ray starts on a side and the f32 and f64 middles fall
-//! either way of it. Every input of its type is scored on it too (`samples` `every`), so each
+//! either way of it. The reference generator of a world's media (listed first), so each
 //! reader of the list and its reference meet more than one medium and every shape the
 //! description composes. A shape more is one medium more here, never a key more.
 use std::sync::Arc;
@@ -39,7 +39,7 @@ pub fn component() -> Component {
             apis: vec!["scalar"],
             ..FnDecl::new("media", Domain::Once)
         }],
-        meta: &[("is", "generator"), ("samples", "every")],
+        meta: &[("is", "generator")],
         ..Component::new(
             "A medium thinning with height, scattering a share per channel, and a box of an even one: media of more than one shape for the checks of their readers.",
             mr_core::node_maker(|_| Box::new(Node(mix()))),

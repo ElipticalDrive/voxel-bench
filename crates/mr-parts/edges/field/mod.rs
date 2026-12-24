@@ -67,7 +67,7 @@ pub fn port<T: Element>(name: &'static str) -> Port {
         elements: Some(elements::<T>),
         collect: Some(collected::<T>),
         ..Stored::new(T::WORDS, upload::<T>, download::<T>)
-    }).splits::<Field<T>>()
+    }).splits::<Field<T>>().generators(T::GENERATORS)
 }
 
 /// How a field divides: into tiles, each the whole width of some rows (what a function over a

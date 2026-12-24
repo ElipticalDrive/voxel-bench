@@ -25,7 +25,7 @@ pub fn component() -> Component {
             apis: vec!["scalar"],
             ..FnDecl::new("media", Domain::Once)
         }],
-        meta: &[("is", "generator"), ("samples", "every")],
+        meta: &[("is", "generator")],
         ..Component::new(
             "One medium filling all of space, of a density, scattering all it takes away: the media for the checks of their readers.",
             mr_core::node_maker(|k| Box::new(Node(Medium::everywhere(k.get("density") as f32)))),

@@ -3,7 +3,7 @@
 //! each factor drawn as [`crate::random`] says and every product and sum rounded in f32, so the
 //! values carry low bits as shading leaves them (where `random_colours` lies on a grid of
 //! 2^-22, on which sums and differences are often exact); in [0, 4), over the grid of the
-//! camera data's pixels. Every input of its type is scored on it too (`samples` `every`).
+//! camera data's pixels. Tried by every reader of the type in a run of its own.
 use std::sync::Arc;
 
 use crate::edges::{
@@ -45,7 +45,7 @@ pub fn component() -> Component {
             apis: vec!["scalar"],
             ..FnDecl::new("colour", Domain::Grid(Extent { input: 0, shape: camera_data::pixels }))
         }],
-        meta: &[("is", "generator"), ("samples", "every")],
+        meta: &[("is", "generator")],
         ..Component::new(
             "Fields of colours like shaded ones in [0, 4), for the checks.",
             mr_core::node_maker(|k| Box::new(Node { seed: k.get("seed") as u32 })),

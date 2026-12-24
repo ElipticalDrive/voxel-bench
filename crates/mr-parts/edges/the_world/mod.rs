@@ -35,8 +35,27 @@ fn variant(held: u32) -> Port {
 /// ([`Port::gives`]); its input node's knobs are the day it is shown at
 /// ([`lighting::lights::day::INPUT_KNOBS`]).
 pub fn port(name: &'static str) -> Port {
-    Port { name, ..variant(0) }.parts(Parts { parts: PARTS, variant: mr_core::variant(variant), stated: &[], members: true, input_knobs: lighting::lights::day::INPUT_KNOBS })
+    Port { name, ..variant(0) }.parts(Parts { parts: PARTS, variant: mr_core::variant(variant), stated: &[], members: true, input_knobs: lighting::lights::day::INPUT_KNOBS }).generators(GENERATORS)
 }
+
+/// The world's generators ([`generators`]), each giving one member part; per part, the one
+/// covering most first: the geometry (random cells, growing and shrinking), the colours, the
+/// pictures, the sky (a random one before a day's), the lights (a day's sun with a direction
+/// and a point light, before the sun alone and a random sun) and the media (of every shape,
+/// before one filling all of space). `stated_cells` is for tests planting a world by its knobs,
+/// no check's input.
+const GENERATORS: &[&str] = &[
+    "random_changes",
+    "random_materials",
+    "random_pictures",
+    "random_lights",
+    "day_lights",
+    "light_mix",
+    "day_sunlight",
+    "random_sunlight",
+    "varied_media",
+    "one_medium",
+];
 
 /// What a world states of its own: its geometry, its colours ([`materials::Coloured`]), its
 /// lights ([`lighting::sky::Lighting`]) and, where they are not made from its colours, its

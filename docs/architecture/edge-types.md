@@ -43,6 +43,10 @@ needed so far.
   or to a reader fused with it, on every device; the system applies it knowing only that the
   type states one, and no component writing the type does it itself (derived from the colour
   form, 2026-12-11).
+- An edge type supplies its own generators (owner, 2026-12-23), declared with it beside its
+  stored form and comparison: their code stands in the type's own directory, and the type lists
+  them, for each part a reader may read its reference generator first. How a check uses them,
+  [component-checks.md](component-checks.md) says.
 
 **What crosses an edge.**
 

@@ -190,11 +190,11 @@ fn a_record_reads_back() {
 }
 
 /// Planted: a library gaining a provider (a copy of the first that fed the technique's check,
-/// first in the library, so the checker takes it where it took the original): a key names no
-/// provider, so every key is the one recorded, equal to its record, none added and none gone,
-/// though the planted provider fed the check.
+/// first in the library): the inputs of a check are its types' own generators, never the
+/// library's by their order, so the copy feeds nothing, and every key is the one recorded,
+/// equal to its record, none added and none gone.
 #[test]
-fn a_provider_planted_first_renames_no_key() {
+fn a_provider_planted_first_changes_no_check() {
     let lib = mr_parts::library();
     let (name, _) = plantable(&lib);
     let good = check(&lib, name, &sampling());
@@ -210,13 +210,13 @@ fn a_provider_planted_first_renames_no_key() {
     gained.components_mut().insert(0, ("a_planted_provider", make));
     let scores = check(&gained, name, &sampling());
     let fed = |s: &mr_core::check::Score| s.outcome.as_ref().is_ok_and(|i| i.fed.iter().flatten().any(|p| p.starts_with("a_planted_provider")));
-    assert!(scores.iter().any(fed), "the planted provider fed no check");
+    assert!(!scores.iter().any(fed), "the planted provider ({provider}) fed a check");
     let judged = records.judge(&gained, &scores);
     for j in &judged {
         println!("gained a provider: {j}");
     }
     assert!(failures(&judged).is_empty(), "{:#?}", failures(&judged));
-    assert!(judged.iter().all(|j| !j.key.contains("a_planted_provider") && matches!(j.verdict, Verdict::Equal | Verdict::Unchecked(_))), "{judged:#?}");
+    assert!(judged.iter().all(|j| matches!(j.verdict, Verdict::Equal | Verdict::Unchecked(_))), "{judged:#?}");
     let keys: std::collections::BTreeSet<&String> = judged.iter().map(|j| &j.key).collect();
     assert_eq!(keys, records.scores.keys().collect(), "a key added or gone");
 }

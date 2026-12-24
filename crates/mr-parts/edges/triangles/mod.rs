@@ -643,7 +643,7 @@ pub(crate) fn held_out(k: &mr_core::Knobs, output: usize) -> u32 {
 
 /// A port carrying triangles (as declared: holding no part); stored, one `Triangle` per item.
 pub fn port(name: &'static str) -> Port {
-    Port { name, ..variant(0) }
+    Port { name, ..variant(0) }.generators(&["random_triangles"])
 }
 
 fn upload<S: Set>(v: &mr_core::Value) -> Vec<u32> {

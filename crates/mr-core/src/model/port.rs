@@ -80,6 +80,11 @@ pub struct Port {
     /// join: a part reading it less often than they are made receives every one, in order, none
     /// twice.
     pub changes: Option<ChangesJoin>,
+    /// The generators its type supplies, by name (components meaning
+    /// [`crate::Meaning::Generator`]), stated by the edge type: what a check feeds an input of
+    /// the type. Of those giving what the input reads, the first is its reference generator,
+    /// feeding it in every run, each other tried in a run of its own ([`crate::check`]).
+    pub generators: &'static [&'static str],
 }
 
 /// The category of information an edge type carries, as the user sees it (not its Rust type):
@@ -234,6 +239,7 @@ impl Port {
             category: None,
             truth_of: None,
             changes: None,
+            generators: &[],
         }
     }
     /// The name the user sees for its type: its category's whole name ([`Category::named`]); a
@@ -247,6 +253,12 @@ impl Port {
     /// A port of a type of category `category` (for the edge type's constructor).
     pub fn category(mut self, category: Category) -> Port {
         self.category = Some(category);
+        self
+    }
+    /// A port of a type supplying the generators `names`, its reference generator first (for the
+    /// edge type's constructor; [`Port::generators`](field@Port::generators)).
+    pub fn generators(mut self, names: &'static [&'static str]) -> Port {
+        self.generators = names;
         self
     }
     /// A port of a type whose values divide into pieces as `S` states (for the edge type's

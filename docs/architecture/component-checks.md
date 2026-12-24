@@ -14,6 +14,12 @@
   reference generator, while one input at a time is tried against the type's other generators
   (owner, 2026-12-23): inputs add up, they never multiply. **◇** A fault seen only in a mix of
   two inputs' generators is found by adding the case to a type's picked cases.
+- **◇** An input of a type that is made from other types' values and lists no generator (a ray
+  query, a field of hits) is made by the references of the node types giving that type, one per
+  node type, never by a technique; their inputs are fed by their own types' generators, and a
+  reference after the first adds only its own runs, one input at a time. A type with neither a
+  generator nor such a reference is refused by name where a check needs its input (proposal,
+  2026-12-23).
 - A component whose loss is rounding states, per device, the largest difference it was seen
   at, in rounding steps; a score beyond it, or on a device with no bound stated, fails
   (proposal accepted by the owner, 2026-12-07).

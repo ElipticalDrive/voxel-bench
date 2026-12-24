@@ -43,9 +43,9 @@ fn apis() -> (&'static str, &'static str) {
     *APIS.get().expect("set by `library`")
 }
 
-/// A list of words: one `u32` per element.
+/// A list of words: one `u32` per element, its one generator `values` ([`values`]).
 fn list(name: &'static str) -> Port {
-    mr_parts::planted::list(name, apis())
+    mr_parts::planted::list(name, apis()).generators(&["values"])
 }
 
 /// What `land` scatters into: one `u32` per index, of a type of its own (so that its type is not

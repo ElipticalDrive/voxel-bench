@@ -443,6 +443,7 @@ T11a p may    "a type states the form its values are written in: a function of o
 T11c o:12-12 must "the type states once, beside itself, that it has a form and its knobs, naming no API; the function's code for each API stands in an extension of that API, part of the API to the rest of the code; shared code holds no API's language for it"
 T11d o:12-12 must "a type stating a form that some API's extension lacks is refused, naming the type and the API"
 T11b p must   "every value of a type stating a form that a node writes passes through it, on an output or to a reader fused with it, on every device; the system applies it knowing only that the type states one [T4a]; no component writing the type does it itself"
+T11e o:12-23 must "an edge type supplies its own generators, declared with it beside its stored form and comparison: their code in the type's own directory, the type listing them, for each part a reader may read its reference generator first [Q11s]"
 
 # What crosses an edge
 T12 o  must   all n: Node | private(layout(state(n)))
@@ -829,6 +830,7 @@ Q11c o:12-07 must "a component whose loss is rounding states per device the larg
 Q11k o:12-23 must "a check is its name: the component, its reference, the API and device it runs on, its setting; what fed it is not recorded; its inputs are a sequence derived deterministically from that name and the node type's declared inputs (or stated by the type), so the generators and procedures are the same for a given name, and adding, changing or removing a generator renames no check and adds none"
 Q11s o:12-23 must "an edge type supplies its own generators, one of them its simple reference generator: a set of cases picked by hand; in a check every input is fed by its type's reference generator while one input at a time is tried against the type's other generators"   -- a sum, never a product
 Q11t p  must   "a fault seen only in a mix of two inputs' generators is found by adding the case to a type's picked cases"
+Q11u p  must   "an input of a type made from other types' values, listing no generator, is made by the references of the node types giving that type, one per node type, never by a technique; their inputs are fed by their own types' generators; a reference after the first adds only its own runs, one input at a time; a type with neither a generator nor such a reference is refused by name where a check needs its input"
 Q11d o:12-10 may  "a reference states, beside the contract a component is held to, the truth it approximates; the component's record also says the largest distance from the truth, which never fails a check by itself and may not grow"
 Q11b p may    "a function run once a frame states that the state it writes only chooses among samplings the checks hold equally good; no check demands that losing an update of it lower a score; the check runs the technique with that state at several values and requires their scores to agree within a spread the function states"
               -- a frame counter choosing a jitter, or the phase of a checkerboard

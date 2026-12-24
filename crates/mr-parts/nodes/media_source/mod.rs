@@ -6,7 +6,7 @@ pub fn node_type() -> NodeType {
     NodeType {
         doc: "Makes a world's media.",
         outputs: vec![EdgeOf::shown::<media::Value>(media::CATEGORY)],
-        form: &[MetaField::IS_SOURCE, MetaField::SAMPLES],
+        form: &[MetaField::IS_SOURCE],
         ..Default::default()
     }
 }

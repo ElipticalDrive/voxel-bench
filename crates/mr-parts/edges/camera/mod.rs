@@ -96,7 +96,7 @@ pub fn port(name: &'static str) -> Port {
         "// A camera provides: fn $self.PORT.ray(px: vec2<u32>, screen: vec2<u32>) -> Ray\n\
          // fn $self.PORT.cone(screen: vec2<u32>) -> vec2<f32> (width, spread)\n\
          // and fn $self.PORT.bounds(lo: vec3<f32>, hi: vec3<f32>, screen: vec2<u32>) -> vec4<u32>\n",
-    )
+    ).generators(&["random_camera"])
 }
 
 /// How far a ray of a screen column may stray from the column's vertical plane and still count

@@ -6,7 +6,7 @@ pub fn node_type() -> NodeType {
     NodeType {
         doc: "Makes views.",
         outputs: vec![EdgeOf::of::<camera_data::View>()],
-        form: &[MetaField::IS_SOURCE, MetaField::SAMPLES],
+        form: &[MetaField::IS_SOURCE],
         ..Default::default()
     }
 }

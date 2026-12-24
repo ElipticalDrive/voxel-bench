@@ -8,7 +8,7 @@ pub fn node_type() -> NodeType {
         doc: "Makes colours for each sample of a view.",
         inputs: vec![EdgeOf::of::<camera_data::View>()],
         outputs: vec![EdgeOf::of::<field::Value<Rgb>>()],
-        form: &[MetaField::IS_SOURCE, MetaField::SAMPLES],
+        form: &[MetaField::IS_SOURCE],
         ..Default::default()
     }
 }
