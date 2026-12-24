@@ -1014,6 +1014,35 @@ fn a_late_edge_asked_for_again_reads_no_value_older_than_the_run_before() {
     assert_eq!([debug(&mut p), debug(&mut p)], [Some(0), Some(12)], "the empty value, then the run before's");
 }
 
+/// What the caller asked for stays asked for as an edge is observed and as it is observed no
+/// longer: the outputs named are the ones given, those handed out where they live still are.
+#[test]
+fn an_edge_observed_the_outputs_asked_for_stay_asked_for() {
+    let graph = built(|s| {
+        let d = s.node("double").named("d");
+        d.read("in", s.node("knobbed").named("a").out("out"));
+        let b = s.node("knobbed").named("b");
+        s.output(s.group("two counts").member("a", d.out("out")).member("b", b.out("out"))).named("o");
+    });
+    let mut p = Program::compile_with(&graph, &knobbed(), narrowed_at_once()).unwrap();
+    let edge = graph.edges.iter().position(|e| e.from.node == "a").expect("the edge from `a`");
+    let given = |p: &mut Program| p.next_values().unwrap().into_iter().map(|o| o.name).collect::<Vec<_>>();
+    p.want_outputs(Some(&["o.b"])).unwrap();
+    p.take_where_it_lives(&["o.b"]).unwrap();
+    assert_eq!(given(&mut p), ["o.b"]);
+    for name in [Some("seen"), None] {
+        p.observe(edge, name).unwrap();
+        assert!(p.lives("o.b") && !p.lives("o.a"), "observed as {name:?}");
+        assert_eq!(given(&mut p), ["o.b"], "observed as {name:?}");
+    }
+    // An observation is given where it is asked for, as every output is.
+    p.observe(edge, Some("seen")).unwrap();
+    p.want_outputs(Some(&["o.b", "seen"])).unwrap();
+    assert_eq!(given(&mut p), ["o.b", "seen"]);
+    p.observe(edge, None).unwrap();
+    assert_eq!(given(&mut p), ["o.b"], "a name no output has any more is asked for no more");
+}
+
 struct TwoCounts;
 
 /// Two numbers arriving together, `a` and `b`.

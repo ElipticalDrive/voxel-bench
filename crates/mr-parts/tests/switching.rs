@@ -9,11 +9,13 @@
 //! stays within the cap; a member the graph cannot be switched to, a feature the type does not
 //! state and a value other than 0 or 1 are refused by name; no set prepares nothing. A switch
 //! takes over a running asynchronous producer with its state, as a program compiled anew does,
-//! and the values of a type of changes waiting for the part switched: every one arrives after it.
+//! and the values of a type of changes waiting for the part switched: every one arrives after it; what the
+//! caller counts (a gate's bytes, calls through open values) goes on being counted.
 use mr_core::{
     Access, Builds, Category, Component, Domain, DynNode, Feature, FnDecl, Graph, Io, Kind, Library,
     Options, Out, Port, Program, Read, Stored, Value, Write,
 };
+use mr_core::structure::Gate;
 use mr_parts::planted;
 use std::sync::atomic::{AtomicU64, Ordering};
 use mr_testing::{built, set_field};
@@ -158,11 +160,12 @@ fn glowing(f: Feature) -> Component {
     Component { inputs, outputs: vec![words("out").carries("x")], functions: vec![once("paint", &[0, 1])], ..Component::new("A planted part.", new) }
 }
 
-/// Gives `[n]` at its nth run: its state.
+/// Gives `[n]` at its nth run: its state. Counts as a call of an open value too.
 #[derive(Default)]
 struct Counting(u32);
 impl DynNode for Counting {
     fn call(&mut self, _: usize, io: &mut Io) {
+        io.open_calls().tick();
         self.0 += 1;
         io.put(0, Words(vec![self.0]));
     }
@@ -345,6 +348,32 @@ fn a_switch_takes_over_a_running_producer_with_its_state() {
     // Switched, the count goes on from where it was: the producer and its state taken over.
     let now = value(&mut p);
     assert!(now >= counted + 10, "{now}: the count restarted (was {counted}), the glow 10 added");
+}
+
+/// The counts a caller holds go on across a switch: the bytes of a gate only the combination
+/// switched to has, and the calls through open values.
+#[test]
+fn a_switch_goes_on_counting_where_the_caller_looks() {
+    let lib = planted_library();
+    let g = built(|s| {
+        let v = s.input("Vec<Sight<0>>").named("v").field("shine", 0).field("switchable.shine", 1);
+        let n = s.node("shines").named("shines");
+        n.read("x", s.node("counting").named("counting").out("out"));
+        n.read("glow", s.node("ten").named("ten").out("out")).gate(Gate::default().knob("latency", 0));
+        n.read("view", v);
+        s.output(n.out("out")).named("out");
+    });
+    let mut p = compiled(&g, &lib).unwrap();
+    p.finish_preparing().unwrap();
+    let (traffic, open) = (p.traffic(), p.open_calls());
+    open.counting(true);
+    assert_eq!((value(&mut p), traffic.taken(), open.calls()), (1, 0, 1));
+    p.set_knob("v", "shine", 1.0).unwrap();
+    assert_eq!(p.switching().unwrap().present, vec![true]);
+    assert_eq!(value(&mut p), 2 + 10);
+    assert_eq!(open.calls(), 2, "the calls the caller counts");
+    assert!(traffic.taken() > 0, "the bytes of the gate switched to");
+    assert_eq!(p.traffic().taken(), traffic.taken());
 }
 
 #[test]

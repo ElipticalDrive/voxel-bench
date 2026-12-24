@@ -7,7 +7,7 @@ use std::{
 };
 
 use crate::{Component, DynNode, Library, backend::Plan, graph::Graph, input::InputElement};
-use super::{Counted, NodeState, Program, Source, failure::{Invalid, invalid, panic_text, said}};
+use super::{NodeState, Program, Source, failure::{Invalid, invalid, panic_text, said}};
 
 /// Per node and per slot of a program compiled anew, the same one of the running program it
 /// takes over from ([`Program::mapping`]).
@@ -191,10 +191,8 @@ impl Program {
         self.producers = std::mem::take(&mut old.producers);
         self.gives = old.gives.take();
         self.failed = old.failed.take();
-        let Counted { build_costs, runs_begun, .. } = std::mem::take(&mut old.counted);
-        let own = std::mem::replace(&mut self.counted.build_costs, build_costs);
-        self.counted.build_costs.extend(own);
-        self.counted.runs_begun = runs_begun;
+        let own = std::mem::replace(&mut self.counted, std::mem::take(&mut old.counted));
+        self.counted.build_costs.extend(own.build_costs);
         self.caller = std::mem::take(&mut old.caller);
         let known = |n: &String| self.outputs.iter().any(|o| o.0 == *n);
         self.caller.wanted.iter_mut().for_each(|w| w.retain(known));
@@ -251,6 +249,8 @@ impl Program {
     /// none any more: a late edge's is made empty for a run, those waiting on an asynchronous
     /// edge are dropped, and an input node whose value was set whole has the one the graph's
     /// text gives until it is set again ([`Program::input_element`] tells what it now holds).
+    /// The outputs asked for stay so ([`Program::want_outputs`], [`Program::take_where_it_lives`]):
+    /// where some are named, what is observed is given once `name` is among them.
     /// Refused, nothing changed, where the graph has no such edge, the observation cannot be
     /// (as in the graph's text), a node to be made anew takes its state from no words, or making
     /// it anew fails (in the caller's part or in any producer).
@@ -263,9 +263,6 @@ impl Program {
         e.observe = name.map(str::to_string);
         let (lib, options) = (self.lib.clone(), self.options);
         *self = Program::compile_from(&graph, &lib, options, Some(self)).map_err(|e| said(&e))?;
-        // Every output is handed out as words again.
-        (self.caller.wanted, self.caller.lives) = Default::default();
-        self.not_read();
         Ok(())
     }
 }

@@ -141,9 +141,8 @@ pub(super) struct Running {
     pub(super) knobs: Vec<Knob>,
     /// The outputs it computes.
     pub(super) computes: Asked,
-    /// Where its gates count, and its nodes' open values.
+    /// Where its gates count: those of the new program too.
     pub(super) traffic: Arc<gate::Traffic>,
-    pub(super) open_calls: Arc<crate::OpenCalls>,
 }
 
 /// A program made that does not run yet: its producers are neither started nor taken over.
@@ -279,8 +278,6 @@ impl Program {
     /// [`Program::compile_with`] of `graph`, beside a running program (`running`), to take over
     /// from it later ([`super::switch`], [`super::asked`]): no switchable set of its own.
     pub(super) fn compiled_beside(graph: &Graph, lib: &Library, options: Options, running: Running) -> Result<Beside, Vec<Invalid>> {
-        // It counts apart from the running one.
-        let running = Running { traffic: Arc::default(), open_calls: Arc::default(), ..running };
         let made = || Program::gathered(graph, lib, options, Some((running, &[])), Some(graph), true);
         compiling(graph, made).map(|p| p.expect("made"))
     }
@@ -310,9 +307,9 @@ impl Program {
             let units = topology.units.iter().map(|u| &u.name);
             let scheduler = Scheduler::new(driven, units, options.deterministic).sharing(machine.group());
             let lines = Lines::of(&[], None, Arc::new(scheduler));
-            (Running { engines: vec![], lines, knobs: vec![], computes: None, traffic: Arc::default(), open_calls: Arc::default() }, &[])
+            (Running { engines: vec![], lines, knobs: vec![], computes: None, traffic: Arc::default() }, &[])
         });
-        let Running { engines, lines, knobs, computes, traffic, open_calls } = running;
+        let Running { engines, lines, knobs, computes, traffic } = running;
         // The generic parts made for the types bound to them; the graph as given is kept.
         let given_graph = graph;
         // What it puts on each far machine it names, as that machine is asked.
@@ -356,7 +353,7 @@ impl Program {
         // What fails from here on is no validity fault of the graph: a build, what the
         // machine gives, what the running program can take over.
         let mut program = (make_callers.make)(&split.callers, lib, given)?;
-        (program.counted.traffic, program.counted.open_calls) = (traffic, open_calls);
+        program.counted.traffic = traffic;
         program.edge_of = origins;
         program.source = Source::Graph(Box::new(given_graph.clone()));
         program.features = features;
@@ -425,7 +422,6 @@ impl Program {
             knobs: self.caller.knobs.clone(),
             computes: self.computes.clone(),
             traffic: self.counted.traffic.clone(),
-            open_calls: self.counted.open_calls.clone(),
         }
     }
 
