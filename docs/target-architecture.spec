@@ -527,11 +527,12 @@ N6  o  must   all f: Function | declares(f, domain(f)) and declares(f, "how it r
                 and declares(f, "what it writes: Write") and declares(f, pure(f)) and declares(f, backends(f))
                 and (writes(f, Scatter) => declares(f, combine(f)))
               -- Access: at its own index, at any index, by calling. Write: its own state, one value at its
-              -- own index, a scatter with a combine (unique, nearest wins), items emitted
+              -- own index, a scatter with a combine (unique, nearest wins, as its element's type states), items emitted
 N6b o  must   all f: Function | writes(f, State) and not declares(f, reads(State)) => state_from_declared_reads(f)
               -- a function states what it reads, its own state included; the checker runs it twice on equal
               -- reads from different starting states and shows a differing one
 N6a o  may    "the list of facts grows when a technique needs more"
+N6c p  is     all f: Function | pure(f) unless "f states otherwise"
 N7  p  must   all f: Function, k: Frame | writes(f, Scatter) => declares(f, grid_size(f, k))
               -- stated from a value f reads: the output's size the camera data carries, one element per pixel
 N7a p  must   all f: Function | writes(f, Scatter) => "the API gives every index the empty value first and combines what lands"
@@ -539,6 +540,7 @@ N7b p  may    all f: Function | writes(f, Scatter) => "f runs several times per 
 N7c o:11-30 never "a function whose scatter's API runs it several times per call writes anything but scatters"   -- any other scatter may sit beside other writes
 N7d o:11-30 is "a once-a-frame function has no index: it reads the whole of an input; 'at its own index' stated on one is a mismatch of facts"
 N7e p  must   all f: Function | combine(f) = Stated => "the element's type states the combine once (name, ordered or not, empty element), naming no API; each API's extension holds its code by name; a node scattering so where it lacks it is refused, naming the type and the API"
+N7f p  must   all f: Function | combine(f) = Stated => "the rounds join it by the same combine, earlier first; an API landing values in any order refuses an ordered combine, and one it cannot land, by name"
 
 # Work that creates work
 N8  o  must   all n: Node | emits_work(n) => "the work is returned to the caller, which decides whether to call again"
@@ -584,6 +586,7 @@ D22 o:12-21 may "GPU code invoked through draw calls"
 D22a o:12-21 must "GPU code with a domain of control of its own runs as a specialised unit, its data bridge optimised in compilation"
 D22b o:12-21 never "persistent GPU kernels relied on everywhere"
 D23 p  is     "units on one machine share its memory; across machines an edge is a gate with a real far end; purposes of machines are no concepts of the system"
+D23a p  must   "the two ends of an edge between machines compare what each runs: the cut, and per component its declared ports and functions and the digest of each part of code it runs; a difference is named by its component"
 
 # Devices
 D1  o  must   all d: Device, e: Device | same_rules(d, e) and "d and e are told apart only by" (apis(d), apis(e))
@@ -831,7 +834,7 @@ Q11a p must   all c: Component | lossy_by_design(c) => "c scores lower against i
               -- a top surface filling overhangs, a coarser level of detail
 Q11c o:12-07 must "a component whose loss is rounding states per device the largest difference it was seen at, in rounding steps; a score beyond it, or on a device with no bound stated, fails"
 Q11k o:12-23 must "a check is its name: the component, its reference, the API and device it runs on, its setting; what fed it is not recorded; its inputs are a sequence derived deterministically from that name and the node type's declared inputs (or stated by the type), so the generators and procedures are the same for a given name, and adding, changing or removing a generator renames no check and adds none"
-Q11s o:12-23 must "an edge type supplies its own generators, one of them its simple reference generator: a set of cases picked by hand; in a check every input is fed by its type's reference generator while one input at a time is tried against the type's other generators"   -- a sum, never a product
+Q11s o:12-23 must "an edge type's simple reference generator is a set of cases picked by hand; in a check every input is fed by its type's reference generator while one input at a time is tried against the type's other generators"   -- a sum, never a product
 Q11t p  must   "a fault seen only in a mix of two inputs' generators is found by adding the case to a type's picked cases"
 Q11u p  must   "an input of a type made from other types' values, listing no generator, is made by the references of the node types giving that type, one per node type, never by a technique; their inputs are fed by their own types' generators; a reference after the first adds only its own runs, one input at a time; read where no reference has code, it lists after them one generator with code there, the simplest technique's own function; a type with neither a generator nor such a reference is refused by name where a check needs its input"
 Q11d o:12-10 may  "a reference states, beside the contract a component is held to, the truth it approximates; the component's record also says the largest distance from the truth, which never fails a check by itself and may not grow"

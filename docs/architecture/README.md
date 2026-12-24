@@ -43,9 +43,9 @@ Files, in the document's order (`scripts/spec.py` reads this list):
 - [Colour](colour.md): the one form colour leaves the renderer in
 - [Timing](timing.md): when an edge's value arrives: groups, late and asynchronous edges
 - [Edge types](edge-types.md): data types on edges, their storage, splitting and conversion
-- [Nodes](nodes.md): node types, components, opaque nodes, work that creates work
+- [Nodes](nodes.md): node types, components, what a function states, work that creates work
 - [Devices, APIs and kernels](devices-apis-and-kernels.md): devices, APIs, the topology and kernels
-- [Control and compilation](control-and-compilation.md): knobs, control of a running structure, compiling it
+- [Control and compilation](control-and-compilation.md): control, compile-time options, fusion, builds
 - [Speed](speed.md): what speed demands
 - [Correctness and ideal-ness](correctness-and-ideal-ness.md): the scale outputs are judged on, and its two levels
 - [Node types and references](node-references.md): what a node type is and what its nodes are held against

@@ -8,7 +8,7 @@
   open functions by calling both with generated arguments. A component that is lossy
   by design (a top surface filling overhangs, a coarser level of detail) scores lower against
   its type's reference instead of failing someone else's.
-- An edge type supplies its own generators (owner, 2026-12-23). One of them is its simple
+- Generators are the edge type's own ([Edge types](edge-types.md)). One of them is its simple
   reference generator, which feeds a set of test cases picked by hand to try the various
   behaviours, rather than generating cases. In a check every input is fed by its type's
   reference generator, while one input at a time is tried against the type's other generators

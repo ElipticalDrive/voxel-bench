@@ -22,6 +22,7 @@ its domain (what one call covers); how it reads each input (at its own index, at
 by calling); what it writes (its own state, one value at its own index, a scatter with a
 combine such as unique, nearest-wins or the one its element's type states, or items emitted);
 whether it is pure; and its device and API pairs. The list may grow when a technique needs more.
+**◇** A function is pure unless it states otherwise.
 
 A function states what it reads, its own state included. One that writes its state without
 declaring that it reads it sets it from its declared reads alone, and the system relies on that:
@@ -41,6 +42,9 @@ that does read it undeclared.
   refuses an ordered combine by name, and its results differ from another order's only by
   the rounding of the combine; a check of one bounds that, asking no bit equality.
   One more combine is one statement in a type and one entry in each API's extension.
+  **◇** An API refuses by name a stated combine it cannot land: WGSL lands one word per element,
+  every grid starting at zero, so a combine of a wider element or a non-zero empty element is
+  refused there.
 - A once-a-frame function has no index: it reads the whole of an input (and may index it by
   a counter of its own, an abstraction compilation removes); "at its own index" stated on
   one is a mismatch of facts (owner, 2026-11-30).
