@@ -1,7 +1,10 @@
 //! The code of the library's parts, as the build derives it (`mr_core::far::Code`): a digest of
 //! each part's files and of each part shared, and per part the parts it runs.
 //!
-//! A part is a directory of a kind of part (`components/NAME`, `edges/NAME`, ...), a module of
+//! A part is a directory of a kind of part (`components/NAME`, `edges/NAME`, ...), a component's
+//! directory wherever it lies below one (a directory whose `mod.rs` has `pub fn component()`,
+//! named by its path, as `edges/NAME/generators/GENERATOR`; the component is named by its last
+//! directory), a module of
 //! the crate's own (`src/NAME`: its file and its directory), the crate's root (`src/lib.rs`), a
 //! renderer of `programs/` (`programs/NAME.rs`), the core (`mr-core`, its `src/`), and a renderer
 //! built through a host from a source elsewhere (`source/NAME.rs`: its file and the directory
@@ -12,8 +15,9 @@
 //!
 //! What a part runs: itself, the core, and each part a text of it names, and so on: after each
 //! `crate::` (or `mr_parts::`, as code it makes for elsewhere names the crate), the path, a group
-//! in braces taken as each of its paths; `KIND::NAME` is that part where it is one, `NAME` the
-//! crate's module where it is one, anything else the crate's root. A name in a comment counts as
+//! in braces taken as each of its paths; `KIND::NAME::...` is the longest part its names lead
+//! to (`KIND/NAME/...`), `NAME` the crate's module where it is one, anything else the crate's
+//! root. A name in a comment counts as
 //! one in code: a part may be held to run a little more than it does, never less.
 use std::{
     collections::BTreeMap,
@@ -26,10 +30,12 @@ pub const CORE: &str = "mr-core";
 /// The crate's root, as a part.
 pub const ROOT: &str = "src/lib.rs";
 
-/// The parts found: each one's digest (32 hexadecimal digits) and the parts its texts name.
+/// The parts found: each one's digest (32 hexadecimal digits) and the parts its texts name; and
+/// per component, by name, its part.
 #[derive(Default)]
 pub struct Parts {
     pub found: BTreeMap<String, (String, Vec<String>)>,
+    pub components: BTreeMap<String, String>,
 }
 
 /// Files, each a name relative to its base and its bytes as compared.
@@ -91,9 +97,8 @@ fn relative(path: &Path, base: &Path) -> String {
     rel.components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect::<Vec<_>>().join("/")
 }
 
-/// The paths of the crate a text names (see the module's doc): each path's first two names, the
-/// second empty where it has one only.
-pub fn named(text: &str) -> Vec<(String, String)> {
+/// The paths of the crate a text names (see the module's doc), each its names.
+pub fn named(text: &str) -> Vec<Vec<String>> {
     let mut found = vec![];
     for root in ["crate::", "mr_parts::"] {
         let mut from = 0;
@@ -110,7 +115,7 @@ pub fn named(text: &str) -> Vec<(String, String)> {
 }
 
 /// The paths at the head of `text`, each after `prefix`, into `found`; the text after them.
-fn paths<'t>(mut text: &'t str, prefix: &[String], found: &mut Vec<(String, String)>) -> &'t str {
+fn paths<'t>(mut text: &'t str, prefix: &[String], found: &mut Vec<Vec<String>>) -> &'t str {
     let mut path = prefix.to_vec();
     loop {
         text = text.trim_start();
@@ -135,11 +140,31 @@ fn paths<'t>(mut text: &'t str, prefix: &[String], found: &mut Vec<(String, Stri
             None => break,
         }
     }
-    let mut names = path.into_iter().filter(|n| n != "self");
-    if let Some(first) = names.next() {
-        found.push((first, names.next().unwrap_or_default()));
+    path.retain(|n| n != "self");
+    if !path.is_empty() {
+        found.push(path);
     }
     text
+}
+
+/// The part the path `path` of the crate names, of the parts `known` (see the module's doc).
+pub fn part_named(path: &[String], kinds: &[&str], known: &[String]) -> String {
+    let kind = path.first().is_some_and(|a| kinds.contains(&a.as_str()));
+    let led = (2..=path.len()).rev().filter(|_| kind).map(|n| path[..n].join("/"));
+    let module = path.first().map(|a| format!("src/{a}"));
+    led.chain(module).find(|p| known.contains(p)).unwrap_or_else(|| ROOT.into())
+}
+
+/// Every directory below `dir` whose `mod.rs` states a component ([`Parts::of`]), into `out`.
+fn components(dir: &Path, out: &mut Vec<PathBuf>) {
+    for name in names(dir, Path::is_dir) {
+        let sub = dir.join(name);
+        let text = fs::read_to_string(sub.join("mod.rs")).unwrap_or_default();
+        if text.contains("pub fn component()") {
+            out.push(sub.clone());
+        }
+        components(&sub, out);
+    }
 }
 
 /// The part of the renderer source `source`: `source/` and its file's name.
@@ -161,10 +186,22 @@ impl Parts {
             all.sort();
             made.push((name, all));
         };
+        let mut stated = vec![];
         for kind in kinds {
             for name in names(&root.join(kind), |p| p.join("mod.rs").is_file()) {
                 one(format!("{kind}/{name}"), &[root.join(kind).join(&name)], &[], root);
             }
+            components(&root.join(kind), &mut stated);
+        }
+        let mut owned = BTreeMap::new();
+        for dir in stated {
+            let part = relative(&dir, root);
+            // One of a kind (`KIND/NAME`) is a part already.
+            if part.matches('/').count() > 1 {
+                one(part.clone(), &[dir.clone()], &[], root);
+            }
+            let name = dir.file_name().map_or(String::new(), |n| n.to_string_lossy().to_string());
+            owned.insert(name, part);
         }
         let src = root.join("src");
         for file in names(&src, |p| p.extension().is_some_and(|x| x == "rs")) {
@@ -185,16 +222,12 @@ impl Parts {
             one(source_part(source), &own, &[source.into()], beside);
         }
         let known: Vec<String> = made.iter().map(|(n, _)| n.clone()).collect();
-        let mut parts = Parts::default();
+        let mut parts = Parts { components: owned, ..Parts::default() };
         for (name, files) in made {
             let mut uses = vec![];
             for (_, bytes) in &files {
                 let Ok(text) = std::str::from_utf8(bytes) else { continue };
-                for (a, b) in named(text) {
-                    let kind = kinds.contains(&a.as_str()).then(|| format!("{a}/{b}"));
-                    let part = [kind, Some(format!("src/{a}"))].into_iter().flatten().find(|p| known.contains(p));
-                    uses.push(part.unwrap_or_else(|| ROOT.into()));
-                }
+                uses.extend(named(text).iter().map(|path| part_named(path, kinds, &known)));
             }
             if name != CORE {
                 uses.push(CORE.into());
@@ -243,12 +276,12 @@ pub fn written(parts: &Parts, features: &[String]) -> String {
     let mut programs = String::new();
     for (name, (digest, _)) in &parts.found {
         digests.push_str(&format!("        ({name:?}, {digest:?}),\n"));
-        let ran = parts.runs(name);
-        if let Some(component) = name.strip_prefix("components/") {
-            runs.push_str(&format!("        ({component:?}, &{ran:?}),\n"));
-        } else if let Some(program) = name.strip_prefix("programs/").and_then(|p| p.strip_suffix(".rs")) {
-            programs.push_str(&format!("    ({program:?}, &{ran:?}),\n"));
+        if let Some(program) = name.strip_prefix("programs/").and_then(|p| p.strip_suffix(".rs")) {
+            programs.push_str(&format!("    ({program:?}, &{:?}),\n", parts.runs(name)));
         }
+    }
+    for (component, part) in &parts.components {
+        runs.push_str(&format!("        ({component:?}, &{:?}),\n", parts.runs(part)));
     }
     format!(
         "/// What the code of the library's parts is, as the build derived it.\n\
@@ -304,11 +337,26 @@ mod tests {
                     let x = crate::FAR; // see mr_parts::narrowing::{Unchanged::<V>}\n\
                     my_crate::not_this(); \"crate::grid::cells\"";
         let named = named(text);
-        let want = [("blend", ""), ("edges", ""), ("edges", "made"), ("edges", "made_up"), ("FAR", ""), ("grid", "cells"), ("narrowing", "Unchanged")];
-        for (a, b) in want {
-            assert!(named.contains(&(a.into(), b.into())), "{a}::{b} in {named:?}");
+        let want: [&[&str]; 7] = [
+            &["blend"], &["edges"], &["edges", "made", "Made"], &["edges", "made_up"], &["FAR"],
+            &["grid", "cells"], &["narrowing", "Unchanged"],
+        ];
+        for path in want {
+            assert!(named.iter().any(|n| n == path), "{path:?} in {named:?}");
         }
-        assert!(!named.iter().any(|(a, _)| a == "not_this"), "{named:?}");
+        assert!(!named.iter().any(|n| n[0] == "not_this"), "{named:?}");
+    }
+
+    #[test]
+    fn a_path_names_the_longest_part_it_leads_to() {
+        let known = ["edges/e", "edges/e/generators/g", "src/grid", ROOT].map(String::from);
+        let part = |text: &str| part_named(&named(text)[0], &["edges", "components"], &known);
+        assert_eq!(part("crate::edges::e::generators::g::technique()"), "edges/e/generators/g");
+        assert_eq!(part("crate::edges::e::generators::h::technique()"), "edges/e");
+        assert_eq!(part("crate::edges::e::Pose"), "edges/e");
+        assert_eq!(part("crate::grid::cells"), "src/grid");
+        assert_eq!(part("crate::edges::other"), ROOT);
+        assert_eq!(part("crate::FAR"), ROOT);
     }
 
     #[test]

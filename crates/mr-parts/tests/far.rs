@@ -658,8 +658,16 @@ fn the_build_derives_what_each_component_of_the_library_runs() {
     assert!(code.digest("mr-core").is_some_and(|d| d.len() == 32), "{:?}", code.digest("mr-core"));
     for (name, _) in lib.components() {
         let runs = code.runs(name).unwrap_or_else(|| panic!("{name}: no code derived"));
-        assert_eq!(runs[0], format!("components/{name}"));
+        // Its own directory, wherever it lies: named by the component, stating it.
+        let own = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(&runs[0]).join("mod.rs");
+        let stated = std::fs::read_to_string(&own).is_ok_and(|t| t.contains("pub fn component()"));
+        assert!(runs[0].rsplit('/').next() == Some(name) && stated, "{name}: {runs:?}");
         assert!(runs.iter().all(|p| code.digest(p).is_some()), "{name}: {runs:?}");
+    }
+    // A technique whose component is a generator's technique runs the generator's own code.
+    for (technique, generator) in [("dda", "dda_query"), ("top_surface", "top_heights")] {
+        let own = &code.runs(generator).unwrap()[0];
+        assert!(code.runs(technique).unwrap().contains(own), "{technique}: {:?}", code.runs(technique));
     }
 }
 
