@@ -388,22 +388,23 @@ fn one_component_stands_in_its_place() {
     assert!(t.failed.is_empty(), "{name}: {:#?}", t.failed);
 }
 
-/// A node whose stored outputs are each word inverted after every call; everything else passed
-/// to the node inside.
-struct Inverting {
+/// A node whose stored outputs have the lowest bit of each word turned after every call (a list of
+/// boxes stays one of about their number and size, so what reads it works no longer than on the
+/// right one); everything else passed to the node inside.
+struct Turning {
     inner: Box<dyn DynNode>,
     /// Per output, its type and stored form, and those of each variant of its type holding
     /// parts: the value's own type says which.
     stored: Vec<Vec<(std::any::TypeId, Option<mr_core::Stored>)>>,
 }
 
-impl DynNode for Inverting {
+impl DynNode for Turning {
     fn call(&mut self, function: usize, io: &mut Io) {
         self.inner.call(function, io);
         for (p, forms) in self.stored.iter().enumerate() {
             let form = io.output(p).and_then(|v| forms.iter().find(|(ty, _)| *ty == std::any::Any::type_id(&**v)));
             if let (Some((_, Some(s))), Some(v)) = (form, io.output(p)) {
-                let words: Vec<u32> = (s.upload)(v).iter().map(|w| !w).collect();
+                let words: Vec<u32> = (s.upload)(v).iter().map(|w| w ^ 1).collect();
                 io.put_value(p, (s.download)(&words, None, s.held));
             }
         }
@@ -422,19 +423,19 @@ impl DynNode for Inverting {
     }
 }
 
-/// `c` with its nodes [`Inverting`] and no code but its own node's.
-fn inverting(c: Component) -> Component {
+/// `c` with its nodes [`Turning`] and no code but its own node's.
+fn turning(c: Component) -> Component {
     let forms = |o: &mr_core::Port| {
         let variants = o.parts.as_ref().map_or(0, |p| p.parts.len());
         (0..1u32 << variants).map(|held| o.holding(held)).map(|v| (v.ty, v.stored)).collect::<Vec<_>>()
     };
     let stored: Vec<_> = c.outputs.iter().map(forms).collect();
     let new = c.new.clone();
-    Component { new: mr_core::node_maker(move |k| Box::new(Inverting { inner: new(k), stored: stored.clone() })), code: vec![], ..c }
+    Component { new: mr_core::node_maker(move |k| Box::new(Turning { inner: new(k), stored: stored.clone() })), code: vec![], ..c }
 }
 
 /// Planted: a technique of a shipped graph's node, exact by its records, giving each element of
-/// its first stored output another value (its words inverted). Swapped in, it is found.
+/// its first stored output another value (the lowest bit of its words turned). Swapped in, it is found.
 #[test]
 fn a_technique_planted_wrong_in_a_shipped_graph_is_found() {
     let lib = mr_parts::library();
@@ -458,11 +459,11 @@ fn a_technique_planted_wrong_in_a_shipped_graph_is_found() {
     assert!(t.failed.iter().any(|f| f.contains(&format!("as `{name}`"))), "{t:?}");
 }
 
-/// `lib` with component `name` [`inverting`].
+/// `lib` with component `name` [`turning`].
 fn planted(lib: &Library, name: &str) -> Library {
     let mut planted = lib.clone();
     let make = planted.listed(name).unwrap().1.clone();
-    planted.components_mut().iter_mut().find(|(n, _)| *n == name).unwrap().1 = mr_core::component_maker(move || inverting(make()));
+    planted.components_mut().iter_mut().find(|(n, _)| *n == name).unwrap().1 = mr_core::component_maker(move || turning(make()));
     planted
 }
 
