@@ -216,12 +216,13 @@ fn a_slightly_tilted_camera_is_taken_by_a_wider_tolerance() {
 
 /// A tilted view (looking down at a slant, no lens shift), which the exact march refuses, made
 /// level by the view input's knob `level`: the march is used on it over a world it was not
-/// shown on (the library's first other than the tests' world), its image the reference's (the
-/// same knob set there) on both frames.
+/// shown on (the world of known pictures, `mr_testing::pictured_by_side`, chosen by what it feeds:
+/// not the tests' world, and a new world moves it not), its image the reference's (the same knob
+/// set there) on both frames.
 #[test]
 fn a_tilted_view_made_level_by_the_view_input_is_marched_as_the_reference() {
-    let worlds = mr_parts::worlds();
-    let other = worlds.iter().map(|w| w.0).find(|&w| w != mr_testing::tests_world()).unwrap();
+    let other = mr_testing::pictured_by_side();
+    assert_ne!(other, mr_testing::tests_world(), "the march was shown the tests' world");
     let knobs = [("view", "ty", 4.0), ("view", "shift", 0.0), ("view", "level", 1.0)];
     let run = |g: &Graph| -> Option<Vec<Image>> {
         let p = match Program::compile(g, &mr_parts::library()) {

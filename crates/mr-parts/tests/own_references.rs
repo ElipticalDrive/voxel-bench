@@ -1,7 +1,7 @@
 //! Shipped graphs checked against their reference graph by declared facts
 //! (`mr_testing::reference_of`), where the plain reference renderer's ends are not theirs: on one
-//! world, the one feeding pictures whose pictures hold the most words at its default settings
-//! (the first such in the library's order), each graph reading pictures (on the CPU, fed the reference's camera, and on the GPU, by its
+//! world, the one whose pictures differ from side to side of a material
+//! (`mr_testing::pictured_by_side`, chosen by what it feeds, so a new world moves it not), each graph reading pictures (on the CPU, fed the reference's camera, and on the GPU, by its
 //! own) gives every frame the image of the reference graph reading pictures, every pixel within
 //! the rounding bound its components state for their devices (`mr_testing::rounding_bound`; none stated: exact), with the check on.
 //! One world, not every one: each world's own tests check what it feeds (its `tests.rs`;
@@ -21,12 +21,7 @@ fn graphs_reading_pictures_give_their_references_image() {
     let pipelines: Vec<_> = shipped().into_iter().filter(|(_, g)| reads(g) && !g.nodes.iter().all(|n| reference(&n.component))).collect();
     let on_gpu = |g: &mr_core::Graph| !g.topology.units.is_empty();
     assert!(pipelines.iter().any(|p| on_gpu(&p.1)) && pipelines.iter().any(|p| !on_gpu(&p.1)), "{:?}", pipelines.iter().map(|p| &p.0).collect::<Vec<_>>());
-    let ty = mr_core::input::stored_type(&lib, PICTURES).expect("pictures").ty;
-    let words = |w: &mr_parts::World| {
-        let defaults: Vec<f64> = w.settings.iter().map(|s| s.1).collect();
-        w.member_of(ty).map(|f| f(&defaults)().len())
-    };
-    let world = mr_parts::worlds().into_iter().filter_map(|(n, w)| words(&w).map(|k| (n, k))).rev().max_by_key(|w| w.1).map(|w| w.0).expect("no world feeds pictures");
+    let world = mr_testing::pictured_by_side();
     let mut ran = 0;
     let mut failed = vec![];
     for (name, g) in &pipelines {
