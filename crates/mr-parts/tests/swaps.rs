@@ -186,10 +186,54 @@ fn swaps(lib: &Library, graphs: &[(String, Graph)], records: &Records) -> Tally 
     let _keep = mr_core::Keep::new();
     let made = lib.made();
     let mut t = Tally::default();
-    for (_, context) in contexts(&made, graphs) {
-        node_swaps(lib, &made, records, context, None, &mut t);
+    for (ty, context) in contexts(&made, graphs) {
+        let mut of = Tally::default();
+        node_swaps(lib, &made, records, context, None, &mut of);
+        // Where the context's graph shows none of them (all lack code for their place there),
+        // the type's context is the smallest other graph where some run.
+        let mut others = holders(&made, graphs, ty);
+        others.retain(|h| h.0 != context.0);
+        others.sort_by_key(|h| h.1.nodes.len());
+        let mut tried = vec![];
+        for h in &others {
+            if of.lacking == 0 || of.compared + of.ran > 0 {
+                break;
+            }
+            tried.push(h.0);
+            let mut next = Tally::default();
+            node_swaps(lib, &made, records, *h, None, &mut next);
+            if next.compared + next.ran > 0 {
+                of = next;
+            }
+        }
+        t.failed.extend(stranded(ty, context.0, &tried, &of));
+        t.compared += of.compared;
+        t.exact += of.exact;
+        t.ran += of.ran;
+        t.lacking += of.lacking;
+        t.failed.extend(of.failed);
     }
     t
+}
+
+/// The nodes of type `ty` in `graphs`, one per graph (the first), by the graph's name.
+fn holders<'a>(made: &Made, graphs: &'a [(String, Graph)], ty: &str) -> Vec<(&'a str, &'a Graph, usize)> {
+    let at = |g: &Graph| g.nodes.iter().position(|n| made.part(&n.component).and_then(|p| made.type_name(p)) == Some(ty));
+    graphs.iter().filter_map(|(f, g)| at(g).map(|at| (f.as_str(), g, at))).collect()
+}
+
+/// A failure naming the type and both graphs when every swap of `ty` lacks code for its place
+/// (`t`, the swaps shown) in its context graph `file` and in the graphs `tried` after it: its
+/// swaps are shown nowhere.
+fn stranded(ty: &str, file: &str, tried: &[&str], t: &Tally) -> Option<String> {
+    if t.lacking == 0 || t.compared + t.ran > 0 {
+        return None;
+    }
+    Some(format!(
+        "node type `{ty}`: every swap lacks code for its place in its context graph `{file}` \
+         and in the others holding the type ({}): none is shown anywhere",
+        tried.iter().map(|g| format!("`{g}`")).collect::<Vec<_>>().join(", ")
+    ))
 }
 
 /// The swaps of node `at` of `g` (named `file`) into `t`: by every component of its type,
@@ -292,6 +336,29 @@ fn every_component_of_a_nodes_type_stands_in_its_place() {
     println!("{n} node types, one context each: {} compared ({} exact by their records), {} only run, {} lacking code for their place", t.compared, t.exact, t.ran, t.lacking);
     assert!(t.failed.is_empty(), "{:#?}", t.failed);
     assert!(t.compared > 0 && t.exact > 0, "{t:?}");
+}
+
+/// A type whose context graph moved to one where all its swaps lack code fails, naming the type
+/// and both graphs.
+#[test]
+fn a_type_whose_swaps_all_lack_code_because_its_context_moved_fails() {
+    let lib = mr_parts::library();
+    let made = lib.made();
+    let graphs = mr_testing::shipped();
+    let (ty, (file, g, at)) = contexts(&made, &graphs).into_iter().next().expect("a context");
+    let mut small = g.clone();
+    small.nodes = vec![g.nodes[at].clone()];
+    small.edges.clear();
+    let moved = vec![("planted_small".to_string(), small), (file.to_string(), g.clone())];
+    let (_, (now, ..)) = contexts(&made, &moved).into_iter().find(|(t, _)| *t == ty).unwrap();
+    assert_eq!(now, "planted_small");
+    let lacking = Tally { lacking: 3, ..Tally::default() };
+    let said = stranded(ty, now, &[file], &lacking).expect("a failure");
+    assert!(said.contains(ty) && said.contains("planted_small") && said.contains(file), "{said}");
+    // Not when something ran or compared, nor when nothing lacked.
+    assert!(stranded(ty, now, &[file], &Tally { lacking: 3, ran: 1, ..Tally::default() }).is_none());
+    assert!(stranded(ty, now, &[file], &Tally::default()).is_none());
+    assert_eq!(holders(&made, &moved, ty).len(), 2);
 }
 
 /// The swaps of the one component `MR_CHECK_COMPONENT` names, in its type's one context in the
