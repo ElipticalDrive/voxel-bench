@@ -402,28 +402,140 @@ fn use_misfit(apis: &[(&'static str, ApiDecl)], name: &str, c: &Component) -> Op
 
 /// Why `code` (a component's code for an API, its choices unmade) lacks the element item
 /// `name` under some choice of its lines (`$if`, `$with`, `$holds`), if it does: every
-/// combination of their conditions is made.
+/// combination of the conditions that can change the item named is made, each condition once
+/// however many lines ask it ([`free_conditions`]); past [`FREE_CONDITIONS`] of them, the code is
+/// refused, naming them.
 fn element_lacking(code: &str, name: &str) -> Option<String> {
-    let choice = |t: &str| ["$if ", "$with ", "$holds "].iter().any(|c| t.trim().starts_with(c));
-    let choices = code.lines().filter(|l| choice(l)).count();
-    (0..1u64 << choices.min(16)).find_map(|on| {
-        // The k-th condition met holds where bit k of `on` is set: the conditions are asked in
-        // line order, once each (one past the bits of `on`, as one past the 16 first: not met).
-        let k = std::cell::Cell::new(0u32);
-        let next = || {
-            let i = k.get();
-            k.set(i + 1);
-            on.checked_shr(i).is_some_and(|b| b & 1 == 1)
-        };
-        let made = crate::chosen(code, |_, _| next(), |_| next(), |_, _| next(), |_| None);
+    let free = free_conditions(code);
+    if free.len() > FREE_CONDITIONS {
+        return Some(format!(
+            "its code has {} conditions that can change its element function `{name}` ({}), past the {FREE_CONDITIONS} its check tries together",
+            free.len(),
+            free.join(", ")
+        ));
+    }
+    (0..1u32 << free.len()).find_map(|on| {
+        // The k-th free condition holds where bit k of `on` is set; any other is not met.
+        let met = |cond: String| free.iter().position(|c| *c == cond).is_some_and(|k| on >> k & 1 == 1);
+        let made = crate::chosen(
+            code,
+            |i, n| met(format!("$if {i}.{n}")),
+            |f| met(format!("$with {f}")),
+            |p, x| met(format!("$holds {p}.{x}")),
+            |_| None,
+        );
         match made {
             Err(why) => Some(format!("its code chooses wrongly: {why}")),
             Ok(made) if crate::code_item(Some(made.trim()), name).is_none() => {
-                Some(format!("its code states no element function `{name}` where its choices are made so ({on:#b} by line)"))
+                let held = free.iter().enumerate().filter(|(k, _)| on >> k & 1 == 1).map(|(_, c)| c.clone());
+                Some(format!("its code states no element function `{name}` where its choices are made so (met: {})", names(held)))
             }
             Ok(_) => None,
         }
     })
+}
+
+/// The most conditions [`element_lacking`] tries together: `2^FREE_CONDITIONS` codes made.
+const FREE_CONDITIONS: usize = 16;
+
+/// The conditions of `code`'s choices (`$if INPUT.NAME`, `$with FEATURE`, `$holds PORT.PART`,
+/// each as its line states it, trimmed) that can change the item it names
+/// ([`code_item`](crate::code_item)), each once, in line order. A choice cannot (and its
+/// condition is left out where every choice asking it is such a one) when it holds no choice
+/// inside, neither of its texts holds a brace, and either it stands in the module's path, both
+/// its texts segments of it (`::a::b`), or inside the angle brackets of a name, both its texts
+/// changing their depth alike and never closing those it stands in: neither then changes the
+/// module, where the names part, nor the last segment of any name. Where the text outside
+/// the choices does not end inside the names at depth zero, every condition can.
+fn free_conditions(code: &str) -> Vec<String> {
+    /// A choice open: its condition, its texts (whitespace dropped), whether in its `$else`
+    /// part, whether a choice stands inside it.
+    struct Open {
+        cond: String,
+        texts: [String; 2],
+        other: bool,
+        inner: bool,
+    }
+    // Where the text outside the choices stands: inside the names (past the first `::{`) and its
+    // depth in angle brackets there, unknown past a choice changing them; the last two
+    // characters of that text, past a choice none.
+    let mut at: Option<(bool, i32)> = Some((false, 0));
+    let mut tail = String::new();
+    let (mut all, mut free): (Vec<String>, Vec<String>) = (vec![], vec![]);
+    let mut open: Vec<Open> = vec![];
+    let walk = |(mut names, mut d): (bool, i32), text: &str, tail: &mut String| {
+        for c in text.chars() {
+            if !names {
+                names = c == '{' && tail.ends_with("::");
+            } else if c == '<' {
+                d += 1;
+            } else if c == '>' {
+                d -= 1;
+            }
+            tail.push(c);
+            if tail.len() > 2 {
+                tail.remove(0);
+            }
+        }
+        (names, d)
+    };
+    // Of a text: its change of depth and its least depth on the way (from zero).
+    let depth = |t: &str| {
+        t.chars().fold((0, 0), |(d, least), c| match c {
+            '<' => (d + 1, least),
+            '>' => (d - 1, least.min(d - 1)),
+            _ => (d, least),
+        })
+    };
+    for line in code.lines() {
+        let t = line.trim();
+        let cond = ["$if ", "$with ", "$holds "].iter().find_map(|c| t.strip_prefix(c).map(|r| format!("{c}{}", r.trim())));
+        if let Some(cond) = cond {
+            if !all.contains(&cond) {
+                all.push(cond.clone());
+            }
+            open.iter_mut().for_each(|o| o.inner = true);
+            open.push(Open { cond, texts: Default::default(), other: false, inner: false });
+        } else if t == "$else" {
+            // A misplaced `$else` or `$end` is `chosen`'s to refuse.
+            if let Some(o) = open.last_mut() {
+                o.other = true;
+            }
+        } else if t == "$end" {
+            let Some(o) = open.pop() else { continue };
+            if !open.is_empty() {
+                free.push(o.cond);
+                continue;
+            }
+            let braced = o.texts.iter().any(|t| t.contains(['{', '}']));
+            let [a, b] = [depth(&o.texts[0]), depth(&o.texts[1])];
+            let neutral = !o.inner
+                && !braced
+                && match at {
+                    Some((false, _)) => o.texts.iter().all(|t| {
+                        t.starts_with("::") && t.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+                    }),
+                    Some((true, d)) => a.0 == b.0 && d + a.1 >= 1 && d + b.1 >= 1,
+                    None => false,
+                };
+            if !neutral {
+                free.push(o.cond);
+            }
+            at = match at {
+                Some((names, d)) if !o.inner && !braced && (!names || a.0 == b.0) => Some((names, if names { d + a.0 } else { d })),
+                _ => None,
+            };
+            tail.clear();
+        } else if let Some(o) = open.last_mut() {
+            o.texts[o.other as usize].extend(t.split_whitespace());
+        } else if let Some(a) = at {
+            at = Some(walk(a, &t.split_whitespace().collect::<String>(), &mut tail));
+        }
+    }
+    if at != Some((true, 0)) {
+        return all;
+    }
+    all.into_iter().filter(|c| free.contains(c)).collect()
 }
 
 /// [`misfit`] within its node type.
@@ -502,4 +614,55 @@ fn names(t: impl Iterator<Item = String>) -> String {
 
 fn types(made: &Made, ends: &[EdgeOf]) -> String {
     names(ends.iter().map(|e| made.edge_named(e)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::element_lacking;
+
+    /// `n` choices by `$holds` inside the angle brackets of a name, each naming a part or
+    /// skipping it, as the code choosing a set of parts writes them; then `after`.
+    fn holding(n: usize, after: &str) -> String {
+        let mut code = "m::{Holds::<\n".to_string();
+        for k in 0..n {
+            code += &format!("$holds hits.p{k}\n::Has<::P{k},\n$else\n::Skip<\n$end\n");
+        }
+        code + "::Nil" + &">".repeat(n + 1) + after
+    }
+
+    /// Choices that cannot change the item named are not tried: twenty of them, and the one
+    /// that can, which hides the name where its condition holds, is found (before, past the
+    /// sixteenth choice line none was tried, so it was not).
+    #[test]
+    fn choices_that_cannot_change_the_item_are_not_tried() {
+        let good = holding(20, "\n::tint}\n");
+        assert_eq!(element_lacking(&good, "tint"), None);
+        let hidden = holding(20, "\n$with shine\n::other\n$else\n::tint\n$end\n}\n");
+        let why = element_lacking(&hidden, "tint").expect("the name hidden with shine is found");
+        assert!(why.contains("$with shine"), "{why}");
+    }
+
+    /// Each feature's segments of the module's path are not tried; a condition asked by several
+    /// lines is one.
+    #[test]
+    fn a_condition_is_tried_once_and_path_segments_not_at_all() {
+        let mut code = "m::holds\n".to_string();
+        for k in 0..20 {
+            code += &format!("$with f{k}\n::f{k}::on\n$else\n::f{k}::off\n$end\n");
+        }
+        assert_eq!(element_lacking(&(code.clone() + "::{tint}\n"), "tint"), None);
+        let twice = "m::{\n$with a\nb, tint\n$else\nb\n$end\n$with a\n\n$else\n, tint\n$end\n}\n";
+        assert_eq!(element_lacking(twice, "tint"), None);
+    }
+
+    /// Past the conditions the check tries together, the code is refused, naming them.
+    #[test]
+    fn too_many_conditions_are_refused_by_name() {
+        let mut code = "m::{tint".to_string();
+        for k in 0..17 {
+            code += &format!("\n$with f{k}\n, a{k}\n$else\n$end");
+        }
+        let why = element_lacking(&(code + "\n}\n"), "tint").expect("refused");
+        assert!(why.contains("17 conditions") && why.contains("$with f16"), "{why}");
+    }
 }
