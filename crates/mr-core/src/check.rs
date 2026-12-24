@@ -1156,10 +1156,18 @@ pub fn unchecked(lib: &Library) -> Vec<&'static str> {
 /// A value of the type of `port` made by the first generator its type lists giving what it
 /// reads.
 fn generated(made: &crate::meta::Made, port: &crate::Port) -> Option<Value> {
-    port.generators.iter().filter_map(|g| made.part(g)).filter(|p| p.meaning == Some(Meaning::Generator)).find_map(|p| {
-        let at = p.component.outputs.iter().position(|o| o.typed() == port.typed() && covers(o, port))?;
-        crate::known::call(&p.component, &[]).ok()?.swap_remove(at)
-    })
+    /// `within`: the generators whose inputs are being made, none of them taken again.
+    fn give(made: &crate::meta::Made, port: &crate::Port, within: &[&str]) -> Option<Value> {
+        let free = port.generators.iter().filter(|g| !within.contains(g));
+        free.filter_map(|g| Some((g, made.part(g)?))).filter(|(_, p)| p.meaning == Some(Meaning::Generator)).find_map(|(g, p)| {
+            let at = p.component.outputs.iter().position(|o| o.typed() == port.typed() && covers(o, port))?;
+            let within = [within, &[*g]].concat();
+            let own: Vec<Option<Value>> = p.component.inputs.iter().map(|i| give(made, i, &within)).collect();
+            let own: Vec<Option<&Value>> = own.iter().map(Option::as_ref).collect();
+            crate::known::call(&p.component, &own).ok()?.swap_remove(at)
+        })
+    }
+    give(made, port, &[])
 }
 
 /// A value of open functions of the type of `port` as words: what a probe of the library
