@@ -37,3 +37,9 @@
   survives any crash and costs a copy of the world and frame transfers.
 - A worker that hangs is not timed out by the system (a frame may take any time); a limit, if
   wanted, is the user's setting, never a number built in (owner, 2026-11-30).
+- A call of a function that runs on a GPU under the CPU's management (a draw or a dispatch the
+  host submits, the GPU having no kernel of its own in charge) has a time limit as a knob, in
+  milliseconds, and the limit is enforced: a call that exceeds it fails the program, naming the
+  call; 0 is no limit (owner, 2026-12-24). **◇** The knob has a default far beyond any honest
+  call, so that a hung driver is reported; calls submitted together may take the sum of their
+  limits, and have none if one of them has none.

@@ -399,7 +399,8 @@ G18a o:11-30 default all e: Edge | queue(e) = 0               -- one value ahead
 G18b o:11-30 must all e: Edge | setting(queue(e))             -- a knob of the edge: memory is the user's to control
 G17e o:12-24 must "a feature switch changing which nodes a section other than the main one holds makes another section: it starts fresh, and finished values still waiting to be read are lost"
 G17f o:12-24 must "the main section, the one the program itself runs, keeps its state when a switch changes its nodes, except state that must be reset as related to what the switch changed"
-G17g p  must   "state is reset where the node holding it now takes a value from other nodes than before (a history of a colour now made otherwise); a loaded world stays"
+G17g o:12-24 must "state is reset where anything it was made from, however far back in the section, late edges included, is now made otherwise (a history of a colour whose lighting was switched off); a loaded world stays"
+G17h o:12-24 must "a history that starts over begins with the present frame's own colour"
 
 G18c o:11-30 is "where the source of an asynchronous edge is joined to the structure's outputs the frame is the producer: each value reaches the input in the next frame, without the reset on a change of size"
 G18d o:11-30 is "on a cycle of asynchronous edges only, a reading producer has taken a value when it starts its next run; its first run reads the empty value"
@@ -976,6 +977,8 @@ I4d o:12-02 must "a gate and the node it gives values to are together an asynchr
 I5a o  accept survives(WorkerProcess, "any crash") and cost(WorkerProcess, "a copy of the world and frame transfers")
 I6  o:11-30 never some x | hangs(x) and timed_out_by(x, System)   -- a frame may take any time
 I6a o:11-30 may  setting("a limit for a hanging worker") and not builtin("a limit for a hanging worker")
+I6b o:12-24 must "a call of a function run on a GPU under the CPU's management (a draw or a dispatch the host submits, no kernel of the GPU's own in charge) has a time limit as a knob, in milliseconds, enforced: a call exceeding it fails the program, naming the call; 0 is no limit"
+I6c p  default "the knob's default is far beyond any honest call; calls submitted together may take the sum of their limits, and have none if one has none"
 
 ## Features
 sort Feature

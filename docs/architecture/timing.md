@@ -90,9 +90,11 @@ Edges may run in both directions and form cycles.
     values still waiting to be read are lost (owner, 2026-12-24).
   - The main section, the one the program itself runs, keeps its state when a switch changes
     its nodes, except state that must be reset because it is related to what the switch
-    changed (owner, 2026-12-24). **◇** State is reset where the node holding it now takes a
-    value from other nodes than before (a history of a colour now made otherwise); a loaded
-    world stays.
+    changed (owner, 2026-12-24). State is reset where anything it was made from, however far
+    back in the section, late edges included, is now made otherwise (a history of a colour
+    whose lighting was switched off); a loaded world stays. A history that starts over begins
+    with the present frame's own colour, so there is neither a ghost of the old picture nor a
+    dip to black (owner, 2026-12-24).
   - Where the source of an asynchronous edge is joined to the structure's outputs, the frame
     itself is the producer: each value it finishes reaches the input in the next frame (as
     over a late edge, without the reset on a change of size) (owner, 2026-11-30).
