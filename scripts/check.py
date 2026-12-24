@@ -59,7 +59,7 @@ why: `component NAME` for each component when every path is a component's own an
 named nowhere outside its own paths (the rule: scripts/changed.py), else the fallback, the
 arguments after `--else` (default: `clippy test units binding` and the test files the
 change touches); when every path is components' own but some are named elsewhere, the fallback
-also runs `component NAME` for each and the test files naming them. `--self-check`: the choice over made path lists, alone.
+also runs `component NAME` for each and the test files naming them. With a component go those whose recorded scores it judges. `--self-check`: the choice over made path lists, alone.
 `MR_CHECK_PROGRESS=1` (CI sets it): each cargo run is said as it starts and as it ends, with its
 seconds, its peak resident memory and the memory then available, so a run killed from outside
 names where it was. `MR_CHECK_SHARD=N` (CI sets it): each test module run as processes of at
@@ -941,7 +941,7 @@ if what[0] == "changed":
     kind, chosen, names, why = changed.choose(
         changed.paths(ROOT, a[0] if a else None),
         lambda n: (ROOT / changed.COMPONENTS / n / "mod.rs").is_file(),
-        lambda n: changed.named_by(ROOT, n))
+        lambda n: changed.named_by(ROOT, n), lambda n: changed.judged_by(ROOT, n))
     if kind == "none":
         sys.exit(print(f"changed: nothing to gate ({why})"))
     if kind == "component":
