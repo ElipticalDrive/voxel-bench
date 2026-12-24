@@ -105,6 +105,22 @@ fn component(input: bool, out: Port) -> Component {
     }
 }
 
+const PLANTED: crate::Feature = crate::Feature { name: "planted_feature", doc: "", concerns: &[] };
+
+/// A component whose node object asks whether it is made with `PLANTED`, which a port of it
+/// declares if `declared`.
+fn asking(declared: bool) -> Component {
+    let extra = Port::of::<u32>("extra").optional();
+    Component {
+        inputs: vec![Port::of::<u32>("in"), if declared { extra.only_with(PLANTED) } else { extra }],
+        new: crate::node_maker(|k| {
+            k.with("planted_feature");
+            Box::new(Num(0))
+        }),
+        ..component(true, num("out"))
+    }
+}
+
 /// Adds what is connected: one of `a` and `b` (alternatives), and `bias` if there.
 struct Sum;
 impl DynNode for Sum {
@@ -275,6 +291,8 @@ fn lib() -> Library {
                 c
             })),
             ("double", crate::component_maker(|| component(true, num("out")))),
+            ("asks_undeclared", crate::component_maker(|| asking(false))),
+            ("asks_declared", crate::component_maker(|| asking(true))),
             ("slow", crate::component_maker(|| Component {
                 new: crate::node_maker(|_| Box::new(Slow)),
                 ..component(true, num("out"))
@@ -491,6 +509,21 @@ fn only_a_once_function_writing_only_state_chooses_among_samplings() {
         let e = refused.expect_err("refused");
         assert!(e.starts_with("mismatch of facts: `advance` states that its state only chooses"), "{e}");
     }
+}
+
+/// A node whose code asks for a feature none of its component's ports declares is refused,
+/// naming the node and the feature; one whose component declares it is made.
+#[test]
+fn a_feature_no_port_declares_is_refused_by_name() {
+    let with = |component: &'static str| {
+        compile(|s: &Structure| {
+            let a = s.node("source").named("a");
+            s.node(component).named("b").read("in", a.out("out"));
+        })
+    };
+    let why = with("asks_undeclared").err().expect("refused").iter().map(|e| e.to_string()).collect::<Vec<_>>().join("\n");
+    assert!(why.contains("b:") && why.contains("`planted_feature`") && why.contains("only_with"), "{why}");
+    with("asks_declared").unwrap_or_else(|e| panic!("{e:?}"));
 }
 
 #[test]

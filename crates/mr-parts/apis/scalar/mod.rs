@@ -117,6 +117,9 @@ fn element(plan: &Plan, n: usize, f: usize) -> Result<String, String> {
     };
     let chosen = |c| mr_core::chosen(c, offered, |x| node.knobs.with(x), holds, |k| node.knobs.recompiled(k));
     let code = node.decl.code("scalar").map(chosen).transpose()?;
+    if let Some(why) = node.knobs.undeclared(&node.decl) {
+        return Err(why);
+    }
     let code = code.as_deref().map(str::trim);
     item(code, name).ok_or(format!("`{}` states no scalar element function", plan.name(n, f)))
 }

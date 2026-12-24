@@ -105,6 +105,8 @@ pub enum Choice {
     /// The value of the knob needing recompilation named ([`Knobs::recompiled`]); answered
     /// yes where one reaches the node.
     Recompiled(String),
+    /// Whether the node is made with the feature named ([`Knobs::with`]).
+    With(String),
 }
 
 /// The choices a node's code asked of its knobs, each once, as one record its knobs' clones
@@ -162,6 +164,7 @@ impl Knobs {
     }
     /// Whether the node is made with the feature named `feature`.
     pub fn with(&self, feature: &str) -> bool {
+        self.tested.add(Choice::With(feature.into()));
         !self.without.contains(&feature)
     }
     /// Whether the node bound to input `input` offers the optional function `name` and the
@@ -181,6 +184,7 @@ impl Knobs {
             Choice::InputHolds(i, p) => self.held_in.iter().any(|&(j, m)| j == *i && m == p),
             Choice::OutputHolds(o, p) => self.held_out.iter().any(|&(j, m)| j == *o && m == p),
             Choice::Recompiled(n) => self.recompiling.iter().any(|(m, _)| m == n),
+            Choice::With(f) => !self.without.iter().any(|w| w == f),
         };
         list.into_iter()
             .map(|c| {
@@ -188,6 +192,22 @@ impl Knobs {
                 (c, yes)
             })
             .collect()
+    }
+    /// Why the node's code may not run as `decl`: it asked for a feature none of `decl`'s ports
+    /// declares ([`Port::only_with`](crate::Port::only_with)), which [`Knobs::with`] would answer
+    /// yes whatever the graph asks. A feature is declared by the ports that exist only with it;
+    /// the model has no other declaration, so a feature that only changes code is put on one.
+    pub fn undeclared(&self, decl: &crate::Component) -> Option<String> {
+        let list = self.tested.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        let declared: Vec<&str> = decl.inputs.iter().chain(&decl.outputs).flat_map(|p| p.all_features()).map(|f| f.name).collect();
+        let asked = list.iter().find_map(|c| match c {
+            Choice::With(f) if !declared.contains(&f.as_str()) => Some(f),
+            _ => None,
+        })?;
+        Some(format!(
+            "its code asks for feature `{asked}`, which none of its ports declares, so it would be on whatever the graph asks: \
+             a port that exists only with it states it (`only_with`)"
+        ))
     }
     /// The value of knob `name`; panics if the component declares none so.
     pub fn get(&self, name: &str) -> f64 {

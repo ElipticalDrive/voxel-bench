@@ -54,7 +54,13 @@ impl Object {
     /// own failure, found only by making the object.
     pub(super) fn make(self, node: &Node, given: Given) -> Result<Box<dyn DynNode>, Invalid> {
         Ok(match self {
-            Object::Component => (node.decl.new)(&node.knobs),
+            Object::Component => {
+                let object = (node.decl.new)(&node.knobs);
+                match node.knobs.undeclared(&node.decl) {
+                    Some(why) => return Err(invalid(&node.id, why)),
+                    None => object,
+                }
+            }
             Object::Made(object) => object,
             Object::Arrival(a) => given.arrivals[a].receiver(),
             Object::Input(i) => given.inputs[i].giver(),

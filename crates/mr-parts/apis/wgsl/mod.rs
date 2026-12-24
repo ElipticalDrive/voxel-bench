@@ -707,6 +707,9 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
             None => node.decl.outputs.iter().position(|p| p.name == port).is_some_and(|o| node.knobs.output_holds(o, part)),
         };
         let src = chosen(src, offered, |f| node.knobs.with(f), holds, |k| node.knobs.recompiled(k)).map_err(|e| invalid(&node.id, format!("its WGSL: {e}")))?;
+        if let Some(why) = node.knobs.undeclared(&node.decl) {
+            return Err(invalid(&node.id, why));
+        }
         // The element of port `name` in WGSL (its stored form's, or that its open functions
         // answer with), and its fields.
         let port = |name: &str| node.decl.inputs.iter().chain(&node.decl.outputs).find(|p| p.name == name);
