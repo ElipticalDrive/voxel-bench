@@ -2787,7 +2787,7 @@ struct Steps(Vec<u32>);
 /// A port of [`Steps`], stating that its values are changes where `changes`.
 fn steps(name: &'static str, changes: bool) -> Port {
     let upload = |v: &mr_core::Value| v.downcast_ref::<Steps>().expect("steps").0.clone();
-    let download = |w: &[u32], _: Option<mr_core::Value>| -> mr_core::Value { Box::new(Steps(w.to_vec())) };
+    let download = |w: &[u32], _: Option<mr_core::Value>, _: u32| -> mr_core::Value { Box::new(Steps(w.to_vec())) };
     let port = Port::of::<Steps>(name).stored(Stored::new(1, upload, download));
     if changes { port.changes() } else { port }
 }

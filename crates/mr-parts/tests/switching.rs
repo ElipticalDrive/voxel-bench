@@ -176,7 +176,7 @@ struct Steps(Vec<u32>);
 
 fn steps(name: &'static str) -> Port {
     let upload = |v: &Value| v.downcast_ref::<Steps>().expect("steps").0.clone();
-    let download = |w: &[u32], _: Option<Value>| -> Value { Box::new(Steps(w.to_vec())) };
+    let download = |w: &[u32], _: Option<Value>, _: u32| -> Value { Box::new(Steps(w.to_vec())) };
     Port::of::<Steps>(name).stored(Stored::new(1, upload, download)).changes()
 }
 
