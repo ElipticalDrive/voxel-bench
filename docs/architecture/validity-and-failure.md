@@ -16,9 +16,10 @@
 - Late edges whose open functions call each other in a cycle are a self-reference error:
   each call around the cycle asks for a frame further back, without end. It is an error of
   its own kind, not a type mismatch (owner, 2026-12-01).
-- **◇** The only reasons for invalidity: mismatched types, a node missing an input it needs,
-  no implementation for a node's kernel devices and API, a feature its kernel does not offer,
-  a cycle with no timing to break it, a self-reference, and a generator as a node. A component cannot
+- **◇** A graph is invalid by what its nodes, edges and units declare and by nothing else:
+  mismatched types, a needed input missing, no implementation for a node's devices and API, a
+  cycle with no timing to break it, a statement of a function that its place in the graph cannot
+  keep ([Nodes](nodes.md)). Each refusal names the place and the reason. A component cannot
   refuse a named partner, a pairing, a position or a count.
 - A graph naming a generator as one of its nodes is invalid, by the generator's meaning alone:
   the refusal names the node and says it belongs outside the graph, feeding an input node

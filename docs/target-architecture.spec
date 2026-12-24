@@ -538,6 +538,7 @@ N6  o  must   all f: Function | declares(f, domain(f)) and declares(f, "how it r
                 and (writes(f, Scatter) => declares(f, combine(f))) and declares(f, band(f))
               -- Access: at its own index, at any index, by calling. Write: its own state, one value at its
               -- own index, a scatter with a combine (unique, nearest wins, as its element's type states), items emitted
+N6w p  must   "each output of a component is written by exactly one of its functions"
 N6f o:12-23 may "a function states that its calls run in bands: consecutive calls in the domain's order (items in order, a grid row by row) sharing room its code declares and waiting for each other, as the threads of one group on a GPU"
 N6g p  must   all f: Function | band(f) > 1 => (domain(f) = Items or domain(f) = Grid)
                 and (no i: Input | reads(f, i, OwnIndex)) and "its dynamic form is its node's own code"
@@ -840,6 +841,7 @@ Q15e o:12-01 must "corner cases and edge cases are the same thing and may be the
 Q9c p  must "a node whose type only its own technique has is checked the same way: its reference is the simplest node of that type; what the rounds leave when run to the end is compared; corner cases by the stated policy [Q15] and by the component's other implementations against its CPU one"
 Q10 o:11-30 must all r: Reference, x | scored_against(x, r) => hand_checked(r) and before(hand_checked(r), scored_against(x, r))
               -- hand-checked tiny worlds with known answers
+Q10a p must   "a reference has two known answers at least, so that an answer planted in another's place is caught"
 Q14 o:11-30 must all c: Component | source(c) => probes_contract(reference(node_type(c))) and not scored_against(c, "another's output")
 Q14a o:12-02 must "the node type of a source declares what checks its contract"
 Q14b o:12-02 must   "a source's node type declares its checks as node types, by the edge types they take (the source's outputs) and give, never by a component's name [N5b]; the references of those types check it; a declared type that takes something else, or of which the library has no reference, is refused with a plain message naming the source's type and the edge types; one declaring none has no reference, as any other node type without one"
@@ -870,6 +872,7 @@ Q13s o:12-10 may "a node type, or one value of its subtype, states a relation be
 Q13c p  may   all k: Knob | declares(k, range(k)) and "a value outside range(k) is accepted, nothing clamped"
 Q13e p  must  all k: Knob | "each end of range(k) that is not its default is checked, the reference at the same value, judged by the loss the component states alone [Q11a] [Q11c] (exact where it states none)"
 Q13h o:12-23 must "the records are a measured mapping from the accuracy demanded of a component to the error it gives, so choosing an accuracy picks the setting giving that error margin; the settings showing how the error depends on a knob are recorded, its range's ends at least"
+Q13u p must  "what was not tried does not count as right: a check in which an output equals the input it was compared with everywhere is refused (a setting leaving out a feature and a knob's end apart), and so is a declared feature that no input reads"
 Q13f p  must  "each part of an output its code tests is withheld alone, with the parts needing it [T14f]; all that remains equals bit for bit the same way with every part asked; no score or record per part withheld; the reference's ranked answers past rank 0 [Q15f] are excepted"
 Q13r o:12-02 may  "a region takes a number from a knob of the node stating it, naming the knob; the test of membership and the generator staying inside receive the knob's value; the number in the node is the knob's default"
 
@@ -924,9 +927,9 @@ L3a o  must   all n: Node, e: Edge | "n cannot support e" => not valid(g) and sh
 L3b o  must   all n: Node, x | uses(n, x) and not offers(kernel(n), x) => not valid(g)
 L3c o:12-01 must "a connection may be invalid for a technical reason; the refusal says plainly that the action is invalid and states the technical reason; no message misleads about why"
 L4  p  must   all g: Graph | not valid(g) <=> count(invalid(g)) > 0
-              -- the only reasons: mismatched types, a node missing an input it needs, no implementation for a node's
-              -- kernel devices and API, a feature its kernel does not offer, a cycle with no timing to break it, a self-reference,
-              -- a generator as a node
+              -- by what nodes, edges and units declare and nothing else: mismatched types, a needed input missing, no
+              -- implementation for a node's devices and API, a cycle with no timing to break it, a statement of a function that its
+              -- place cannot keep [N6h]; each refusal names the place and the reason
 L4c o:12-08 must all g: Graph, n: Node | "component(n) is a generator" => GeneratorNode in invalid(g) and shows(System, reason(n))
               -- by its meaning alone; the reason names the node and says it belongs outside the graph, feeding an input node
 L4b o:12-01 must "late edges whose open functions call each other in a cycle are a self-reference error, of its own kind, not a type mismatch: each call around the cycle asks for a frame further back, without end"

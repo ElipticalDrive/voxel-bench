@@ -83,6 +83,10 @@
     whole content. **◇** A setting leaving out a feature is judged as a
     knob's end is: an output giving its input back is no failure there, the reference at the
     same setting judging it (derived, 2026-12-12; owner, 2026-12-13).
+  - **◇** What was not tried does not count as right: a check in which an output equals the
+    input it was compared with everywhere is refused, since the technique did nothing there
+    (apart from the settings above), and so is a declared feature that no input reads, since it
+    could never be on.
   - **◇** A part of an output that the component's code tests is withheld alone, together with
     the parts of that output that need it (asking one asks them again), from every way the
     check runs; everything that remains (of the node, its reference and what feeds them) must

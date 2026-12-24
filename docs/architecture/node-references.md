@@ -43,7 +43,8 @@
   a reference cannot state are covered by the technique's stated policy, and by comparing
   the component's other implementations with its CPU one (the owner left the choice open,
   2026-11-30).
-- A reference node is trusted through hand-checked tiny worlds with known answers, before
+- A reference node is trusted through hand-checked tiny worlds with known answers (**◇** two at
+  least, so that an answer planted in another's place is caught), before
   anything is scored against it (owner, 2026-11-30).
 - A source has nothing to be compared with: its reference only probes that its output keeps
   its type's contract (owner, 2026-11-30). The source's node type declares what checks its
