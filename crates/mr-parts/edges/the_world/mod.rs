@@ -14,8 +14,13 @@ use mr_core::{Category, Parts, Port, TypePart};
 /// The world as a whole; never a value of its own (its members are).
 pub struct World;
 
+impl mr_core::structure::Holds<geometry::Value> for World {}
 impl mr_core::structure::Holds<materials::Value> for World {}
+impl mr_core::structure::Holds<materials::pictures::Value> for World {}
+impl mr_core::structure::Holds<materials::transmission::Value> for World {}
 impl mr_core::structure::Holds<lighting::sky::Lights> for World {}
+impl mr_core::structure::Holds<lighting::lights::Value> for World {}
+impl mr_core::structure::Holds<lighting::media::Value> for World {}
 
 const PARTS: &[TypePart] = &[
     TypePart { name: "geometry", doc: "this frame's changes to the cells, the whole world first", needs: &[] },
