@@ -1280,9 +1280,8 @@ fn a_node_object_is_one_type_for_every_set_of_its_features() {
             continue;
         }
         featured += 1;
-        let values: Vec<(&'static str, f64)> = c.knobs.iter().map(|k| (k.name, k.default)).collect();
         let made = |without: Vec<&'static str>| {
-            let knobs = mr_core::Knobs { values: values.clone(), without, ..Default::default() };
+            let knobs = mr_core::Knobs { without, ..mr_core::Knobs::checked(&c) };
             (c.new)(&knobs).as_any().type_id()
         };
         let mut types = vec![made(names.clone()), made(vec![])];

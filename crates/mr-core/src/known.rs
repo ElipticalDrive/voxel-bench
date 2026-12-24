@@ -106,13 +106,12 @@ fn whole_made(c: &Component) -> (Component, Knobs) {
     // Each knob needing recompilation the inputs' types state, their members' among them,
     // reaches the node at its value in the checks, as in a check's graph
     // ([`crate::InputKnob::checked`]).
-    let stated = decl.inputs.iter().flat_map(|p| p.stored.iter().flat_map(|s| s.input_knobs));
-    for k in stated.filter(|k| k.recompiles) {
-        if !held.knobs.iter().any(|(n, _)| *n == k.name) {
-            held.knobs.push((k.name, k.checked()));
+    let knobs = Knobs::checked(&decl);
+    for &(name, value) in &knobs.recompiling {
+        if !held.knobs.iter().any(|(n, _)| *n == name) {
+            held.knobs.push((name, value));
         }
     }
-    let knobs = Knobs { values: c.knobs.iter().map(|k| (k.name, k.default)).collect(), ..Knobs::default() };
     let knobs = crate::parts::knobs(knobs, &decl, &held);
     // The node reads and gives a port standing as one member as that member's value, so the
     // port here has that member's stored form.

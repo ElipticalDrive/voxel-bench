@@ -205,6 +205,18 @@ impl Tested {
 }
 
 impl Knobs {
+    /// What a node of `c` is made with outside a graph: its own knobs at their defaults, and
+    /// each knob needing recompilation its inputs' types state at its value in the checks
+    /// ([`crate::InputKnob::checked`]).
+    pub fn checked(c: &crate::Component) -> Knobs {
+        let mut recompiling: Vec<(&'static str, f64)> = vec![];
+        for k in c.inputs.iter().flat_map(|p| p.stored.iter().flat_map(|s| s.input_knobs)) {
+            if k.recompiles && !recompiling.iter().any(|(n, _)| *n == k.name) {
+                recompiling.push((k.name, k.checked()));
+            }
+        }
+        Knobs { values: c.knobs.iter().map(|k| (k.name, k.default)).collect(), recompiling, ..Knobs::default() }
+    }
     /// The value of the knob needing recompilation `name` reaching the node's inputs
     /// ([`Knobs::recompiling`]); none where none reaches it. A node object chooses its code by
     /// it when it is made: asking it makes the node one a change of the knob recompiles.

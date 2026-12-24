@@ -561,7 +561,7 @@ def gpu_room(name, longest=600):
             time.sleep(2)
         if free is not None and free < 2 * GPU_FREE_GB:
             time.sleep(3)
-    if (waited := time.monotonic() - began) >= 10:
+    if (waited := time.monotonic() - began) >= 120:
         print(f"{name} waited {waited:.0f} s for room on the GPU", flush=True)
 
 

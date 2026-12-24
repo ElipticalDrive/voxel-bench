@@ -2195,13 +2195,12 @@ fn hits_and_their_node_objects_are_one_type_for_every_set_of_parts() {
             continue;
         }
         holding += 1;
-        let values: Vec<(&'static str, f64)> = c.knobs.iter().map(|k| (k.name, k.default)).collect();
         let made = |bits: u32| {
             let at = |ports: &[usize]| {
                 ports.iter().flat_map(|&i| held(bits).into_iter().map(move |p| (i, p))).collect()
             };
             let (held_in, held_out) = (at(&ins), at(&outs));
-            let knobs = mr_core::Knobs { values: values.clone(), held_in, held_out, ..Default::default() };
+            let knobs = mr_core::Knobs { held_in, held_out, ..mr_core::Knobs::checked(&c) };
             (c.new)(&knobs).as_any().type_id()
         };
         let types = sets.iter().map(|&b| made(b)).collect();
