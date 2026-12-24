@@ -13,6 +13,10 @@
 //!   one it states ([`UnitSpec::driver`]), else the default unit; where that owns none, the
 //!   whole CPU.
 //!
+//! Units may together own more cores than the machine has: they run, sharing them as the
+//! operating system does, and the program says so, naming both numbers
+//! ([`crate::Program::cores_over`]).
+//!
 //! Units may stand together in the place of one, a work group ([`UnitSpec::members`]): it owns
 //! nothing itself, and a node placed on it is run by each member, on its own cores, over a piece
 //! of what it reads ([`crate::split`]).

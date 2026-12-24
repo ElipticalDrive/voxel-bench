@@ -187,6 +187,9 @@ crate::wire::wired! {
         pub relayed: u64,
         /// Pieces they have dropped ([`crate::gate::Traffic::dropped`]).
         pub dropped: u64,
+        /// Where its units together own more cores than the machine has: those they own, and
+        /// those it has ([`Program::cores_over`]).
+        pub cores_over: Option<(usize, usize)>,
     }
 }
 
@@ -224,6 +227,7 @@ impl Status {
             observed: program.observed(),
             relayed: program.traffic().relayed(),
             dropped: program.traffic().dropped(),
+            cores_over: program.cores_over(),
             ..Status::unmade(None, vec![])
         }
     }
@@ -290,6 +294,7 @@ impl Status {
             observed: vec![],
             relayed: 0,
             dropped: 0,
+            cores_over: None,
         }
     }
 }

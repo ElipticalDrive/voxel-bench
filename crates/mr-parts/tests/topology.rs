@@ -7,7 +7,7 @@
 //! deterministic schedule gives the values the free one gives. A graph of the caller's part with
 //! its nodes on two units, and one driving a GPU from a unit of one core, give the values they
 //! give on one. What no topology is, is refused, saying why; and a program is written with all
-//! of it.
+//! of it. Units together owning more cores than the machine has are said so by the status.
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -358,4 +358,28 @@ fn a_program_is_written_with_its_topology() {
     ] {
         assert!(program.contains(statement), "{statement} in\n{program}");
     }
+}
+
+/// Units together owning more cores than the machine has run all the same, and the program's
+/// status says so, naming the cores they own and those it has; within them, it says nothing.
+#[test]
+fn units_owning_more_cores_than_the_machine_has_are_said_so() {
+    let machine = mr_core::cores::Pool::machine().size();
+    let over = |cores: [usize; 2]| {
+        let g = built(|s| {
+            for (k, n) in cores.into_iter().enumerate() {
+                let unit = s.unit(&[HOST]).cores(n).named(&format!("u{k}"));
+                let node = s.node("source").named(&format!("a{k}")).knob("id", k as i32).knob("unit", k as i32).within(unit);
+                s.output(node.out("out")).named(&format!("a{k}"));
+            }
+        });
+        let (p, _) = planted(&g, true);
+        assert_eq!(p.cores_over(), mr_core::Status::of(&p).cores_over);
+        p.cores_over()
+    };
+    if machine >= 2 {
+        assert_eq!(over([1, 1]), None);
+    }
+    assert_eq!(over([machine, 1]), Some((machine + 1, machine)));
+    assert_eq!(over([machine, machine]), Some((2 * machine, machine)));
 }

@@ -189,6 +189,7 @@ fn told(status: &Status, graph: &Graph, library: &Described, out: &mut Vec<Group
         observed: _,
         relayed,
         dropped,
+        cores_over,
     } = status;
 
     let counts: [(&str, u64, &str); 5] = [
@@ -222,7 +223,11 @@ fn told(status: &Status, graph: &Graph, library: &Described, out: &mut Vec<Group
         vec![Cell::at(graph, id), component, unit.map_or(Cell::weak("-"), Cell::new), Cell::new(engines.join(", "))]
     };
     const PLACED: &[Column] = &[("node", false), ("component", false), ("unit", false), ("runs in", false)];
-    out.push(Group::new("placement", "placement", PLACED, placement.iter().map(placed).collect()));
+    let placed = Group::new("placement", "placement", PLACED, placement.iter().map(placed).collect());
+    out.push(match cores_over {
+        Some((owned, there)) => placed.said(format!("its units own {owned} cores together, and the machine has {there}: they share them")),
+        None => placed,
+    });
 
     let mut rows: Vec<Vec<Cell>> = vec![];
     for b in builds {

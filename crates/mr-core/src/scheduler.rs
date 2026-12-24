@@ -626,6 +626,13 @@ impl Scheduler {
         Placed { share, calls, callers: callers && group == self.default }
     }
 
+    /// The cores its units own together, and the machine's: the operating system shares the
+    /// machine's among them where they own more.
+    pub(crate) fn owned(&self) -> (usize, usize) {
+        let owned = self.groups.iter().skip(WHOLE + 1).map(|c| c.cores().size).sum();
+        (owned, self.groups[WHOLE].cores().size)
+    }
+
     /// What each group with a unit ran so far.
     pub(crate) fn ran_on(&self) -> Vec<RanOn> {
         let ran = |c: &Arc<Share>| {

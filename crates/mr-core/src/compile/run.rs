@@ -291,6 +291,13 @@ impl Program {
         self.scheduler.ran_on()
     }
 
+    /// Where its units together own more cores than the machine has: the cores they own, and
+    /// those it has. They run all the same, sharing the machine's as the operating system does.
+    pub fn cores_over(&self) -> Option<(usize, usize)> {
+        let (owned, there) = self.scheduler.owned();
+        (owned > there).then_some((owned, there))
+    }
+
     /// What the relays of its gates did so far, its producers' and those of the programs it
     /// was compiled from included: shared, so read while it runs.
     pub fn traffic(&self) -> std::sync::Arc<crate::gate::Traffic> {
