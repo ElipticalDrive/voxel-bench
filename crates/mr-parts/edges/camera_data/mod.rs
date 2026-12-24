@@ -293,3 +293,12 @@ pub fn viewpoints() -> Vec<crate::Viewpoint> {
 pub fn dimensions() -> Vec<crate::Dimensions> {
     vec![crate::Dimensions { ty: std::any::TypeId::of::<View>(), fields: ["w", "h"] }]
 }
+
+pub mod generators;
+
+/// The generators this type supplies, by name, for the library ([`generators`]).
+pub fn generators() -> Vec<(&'static str, mr_core::MakeComponent)> {
+    vec![
+        ("random_pose", mr_core::component_maker(generators::random_pose::component)),
+    ]
+}

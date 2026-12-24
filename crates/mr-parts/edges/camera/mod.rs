@@ -524,3 +524,12 @@ mod tests {
         eprintln!("steps of 2^-24 from f64: cpu form {:.1}, wgsl form {:.1}", absolute[0], absolute[1]);
     }
 }
+
+pub mod generators;
+
+/// The generators this type supplies, by name, for the library ([`generators`]).
+pub fn generators() -> Vec<(&'static str, mr_core::MakeComponent)> {
+    vec![
+        ("random_camera", mr_core::component_maker(generators::random_camera::component)),
+    ]
+}

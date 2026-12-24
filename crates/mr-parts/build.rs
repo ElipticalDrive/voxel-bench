@@ -2,7 +2,9 @@
 //! and `worlds/` with a `mod.rs` is one, named by its directory. Adding a part is adding its directory; no other
 //! file lists it. A component's `mod.rs` has `pub fn component() -> mr_core::Component`; a node
 //! type's `pub fn node_type() -> mr_core::NodeType`; an edge
-//! type's may have `pub fn observers() -> Vec<crate::Observer>` and
+//! type's may have `pub fn generators() -> Vec<(&'static str, mr_core::MakeComponent)>` (the
+//! components it supplies to make its values, listed in the library with the others),
+//! `pub fn observers() -> Vec<crate::Observer>` and
 //! `pub fn viewpoints() -> Vec<crate::Viewpoint>`, `pub fn dimensions() ->
 //! Vec<crate::Dimensions>`, `pub fn frame_numbers() -> Vec<crate::FrameNumber>`, `pub fn uses() -> Vec<crate::Uses>`; an API's has `pub fn api() -> mr_core::ApiDecl`; a world's
 //! `pub fn world() -> crate::World` (worlds are the program's, not the library's: not in `PARTS`).
@@ -24,6 +26,7 @@ fn main() {
     let mut apis = String::new();
     let mut types = String::new();
     let mut viewpoints = String::new();
+    let mut generators = String::new();
     let mut dimensions = String::new();
     let mut frame_numbers = String::new();
     let mut worlds = String::new();
@@ -99,6 +102,9 @@ fn main() {
                     if fs::read_to_string(&path).unwrap_or_default().contains("pub fn frame_numbers()") {
                         writeln!(frame_numbers, "    all.extend(edges::{name}::frame_numbers());").unwrap();
                     }
+                    if fs::read_to_string(&path).unwrap_or_default().contains("pub fn generators()") {
+                        writeln!(generators, "    all.extend(edges::{name}::generators());").unwrap();
+                    }
                     if fs::read_to_string(&path).unwrap_or_default().contains("pub fn viewpoints()") {
                         writeln!(viewpoints, "    all.extend(edges::{name}::viewpoints());").unwrap();
                     }
@@ -136,9 +142,10 @@ fn main() {
     writeln!(code, "/// Every part found, edge types, then components, then node types, then APIs, each kind sorted by name.\npub const PARTS: &[mr_core::Part] = &[\n{list}];").unwrap();
     writeln!(
         code,
-        "/// The library the system uses: every component, node type and API.\npub fn library() -> mr_core::Library {{\n    mr_core::Library::new(\n        vec![\n{components}        ],\n        vec![\n{types}        ],\n        vec![\n{apis}        ],\n    )\n    .with_code(code())\n}}"
+        "/// The library the system uses: every component (the edge types' generators among them, all by\n/// name), node type and API.\npub fn library() -> mr_core::Library {{\n    let mut components = vec![\n{components}    ];\n    components.extend(generators());\n    components.sort_by_key(|(name, _)| *name);\n    mr_core::Library::new(\n        components,\n        vec![\n{types}        ],\n        vec![\n{apis}        ],\n    )\n    .with_code(code())\n}}"
     )
     .unwrap();
+    writeln!(code, "/// Every generator an edge type supplies, by name.\npub fn generators() -> Vec<(&'static str, mr_core::MakeComponent)> {{\n    let mut all = vec![];\n{generators}    all\n}}").unwrap();
     writeln!(code, "/// Every way an edge type offers to show its values as an image.\npub fn observers() -> Vec<Observer> {{\n    let mut all = vec![];\n{observers}    all\n}}").unwrap();
     writeln!(code, "/// Every way an edge type offers to say which features a value of it uses.\npub fn uses() -> Vec<Uses> {{\n    let mut all = vec![];\n{uses}    all\n}}").unwrap();
     writeln!(code, "/// Every way an edge type offers to give its values as a width and height.\npub fn dimensions() -> Vec<Dimensions> {{\n    let mut all = vec![];\n{dimensions}    all\n}}").unwrap();

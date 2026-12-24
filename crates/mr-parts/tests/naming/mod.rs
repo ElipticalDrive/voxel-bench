@@ -1,6 +1,7 @@
 //! The naming rule of the binding tests, shared by `binding.rs` (over the whole tree) and
 //! `component.rs` (for one part): code outside a part's directory never names it (an edge type
-//! may be named by components, node types, worlds and renderers' sources, an API by components
+//! may be named by components, node types, worlds, renderers' sources and the generators an edge
+//! type supplies (in its `generators/`, components as any), an API by components
 //! and edge types, a node type by the components of that type, as the library finds their
 //! types).
 //! "Names" means, in code (comments and text for people left out, see [`code_of`]): the string
@@ -211,8 +212,10 @@ pub fn violations_typed(root: &Path, only: Option<(&str, &str)>, types: &[(&str,
             }
             let under = |k: &str| file.starts_with(root.join(PARTS).join(k));
             let source = PROGRAMS.iter().chain(SOURCES).any(|p| file.starts_with(root.join(p)));
+            // A generator an edge type supplies is a component: it names its ports' edge types.
+            let generator = file.strip_prefix(root.join(PARTS).join("edges")).is_ok_and(|f| f.iter().any(|c| c == "generators"));
             let user = match *kind {
-                "edges" => under("components") || under("nodes") || under("worlds") || source,
+                "edges" => under("components") || under("nodes") || under("worlds") || source || generator,
                 "apis" => under("components") || under("edges"),
                 "nodes" => types.iter().any(|(c, t)| t == name && file.starts_with(root.join(PARTS).join("components").join(c))),
                 _ => false,

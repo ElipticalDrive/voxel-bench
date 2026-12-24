@@ -741,3 +741,12 @@ impl PickParts for Narrow<'_> {
         Some(Arc::new(w.iter().map(|t| Triangle { corners: t.corners, material: t.material, parts: Plain::NONE }).collect()))
     }
 }
+
+pub mod generators;
+
+/// The generators this type supplies, by name, for the library ([`generators`]).
+pub fn generators() -> Vec<(&'static str, mr_core::MakeComponent)> {
+    vec![
+        ("random_triangles", mr_core::component_maker(generators::random_triangles::component)),
+    ]
+}
