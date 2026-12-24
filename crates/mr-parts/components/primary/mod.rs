@@ -1,13 +1,11 @@
 //! Primary rays: for every pixel, asks a ray query along the camera's ray. Its hits give the
 //! place on the face themselves (`ray_query::place`, from the hit's orientation), so every
 //! query giving the orientation gives it through them.
-use std::sync::Arc;
-
 use crate::edges::{
     camera_data,
     camera::{self, Camera},
     field,
-    ray_query::{self, Finds, Held, Hit, Members, laid},
+    ray_query::{self, Finds, Hit, Members, laid},
 };
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
 
@@ -57,22 +55,13 @@ pub fn hits<I: Members, O: Members, C: Camera + ?Sized, Q: Finds + ?Sized>(
 ray_query::holdings!(hits<C: Camera, Q: Finds>(node: &Node, px: [u32; 2], extent: [u32; 2], cam: &C,
     query: &Q) -> Hit<O>; sets);
 
-impl Node {
-    fn run(&self, io: &mut Io) {
-        let held = Held::new(self.held);
-        let cam: &camera::Value = io.input(0);
-        let query = ray_query::input(io, 1);
-        let extent = io.extent;
-        let out = laid::HitField::from_fn(held, io.extent, io.rows, |px| {
-            hit(&**cam, &query, px, extent, self.tmax, (held, held))
-        });
-        io.put::<laid::Value>(0, Arc::new(out));
-    }
-}
-
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        Node::run(self, io)
+        let cam = io.input::<camera::Value>(0).clone();
+        let query = ray_query::input(io, 1);
+        laid::run(io, self.held, |px, screen, held| {
+            hit(&*cam, &query, px, screen, self.tmax, (held, held))
+        });
     }
 }
 

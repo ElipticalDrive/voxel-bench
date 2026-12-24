@@ -3,13 +3,11 @@
 //! primary rays' do.
 mod known;
 
-use std::sync::Arc;
-
 use crate::edges::{
     camera_data,
     camera::{self, Camera},
     field,
-    ray_query::{self, Finds, Held, Hit, Members, laid},
+    ray_query::{self, Finds, Hit, Members, laid},
 };
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
@@ -35,18 +33,12 @@ ray_query::holdings!(hits<C: Camera, Q: Finds>(
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        run(self, io)
+        let cam = io.input::<camera::Value>(0).clone();
+        let query = ray_query::input(io, 1);
+        laid::run(io, self.0, |px, screen, held| {
+            hits(self, px, screen, &*cam, &query, (held, held))
+        });
     }
-}
-
-fn run(node: &Node, io: &mut Io) {
-    let held = Held::new(node.0);
-    let cam: &camera::Value = io.input(0);
-    let query = ray_query::input(io, 1);
-    let screen = io.extent;
-    let hit = |px| hits(node, px, screen, &**cam, &query, (held, held));
-    let out = laid::HitField::from_fn(held, io.extent, io.rows, hit);
-    io.put::<laid::Value>(0, Arc::new(out));
 }
 
 /// The reference, as the component of its node type declares it.

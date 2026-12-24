@@ -5,14 +5,12 @@
 //! last; free mode `any`, each by `rank` in the order of the set.
 use crate::nodes::face_hits::known;
 
-use std::sync::Arc;
-
 use crate::edges::{
     camera_data,
     camera::{self, Camera},
     faces::{self, Face},
     field,
-    ray_query::{self, Held, Hit, Members, laid},
+    ray_query::{self, Hit, Members, laid},
 };
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
@@ -25,7 +23,9 @@ const TIE: &[mr_core::Mode] = &[mr_core::Mode { value: 0.0, name: "ordered" }, m
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        Node::run(self, io)
+        let cam = io.input::<camera::Value>(0).clone();
+        let set = io.input::<faces::Value>(1).clone();
+        laid::run(io, self.2, |px, screen, held| hits(self, px, screen, &*cam, &set, (held, held)));
     }
 }
 
@@ -68,19 +68,6 @@ pub fn hits<I: Members, O: Members, C: Camera + ?Sized>(
 }
 ray_query::holdings!(hits<C: Camera>(node: &Node, px: [u32; 2], screen: [u32; 2], cam: &C,
     set: &faces::Value) -> Hit<O>; sets);
-
-impl Node {
-    fn run(&self, io: &mut Io) {
-        let held = Held::new(self.2);
-        let cam: &camera::Value = io.input(0);
-        let set: &faces::Value = io.input(1);
-        let screen = io.extent;
-        let out = laid::HitField::from_fn(held, io.extent, io.rows, |px| {
-            hits(self, px, screen, &**cam, set, (held, held))
-        });
-        io.put::<laid::Value>(0, Arc::new(out));
-    }
-}
 
 pub fn component() -> Component {
     Component {

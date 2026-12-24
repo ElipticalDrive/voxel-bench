@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use mr_core::{Across, Members, Set, Split};
+use mr_core::{Across, Io, Members, Set, Split};
 
 use super::{Full, Held, Hit};
 
@@ -169,6 +169,15 @@ impl HitField {
         }
         HitField { layout, words: out }
     }
+}
+
+/// The run of a function giving a hit per index of its grid: output 0 the field, its hits
+/// holding the parts set in `bits`, of `f` at each index of the rows the node is given, called
+/// with the index, the grid's size and what its hits hold.
+pub fn run<S: Members>(io: &mut Io, bits: u32, mut f: impl FnMut([u32; 2], [u32; 2], Held) -> Hit<S>) {
+    let (screen, held) = (io.extent, Held::new(bits));
+    let out = HitField::from_fn(held, screen, io.rows, |px| f(px, screen, held));
+    io.put::<Value>(0, Arc::new(out));
 }
 
 /// Hits as code reading a whole field of them reads them, by index, holding `S`: built code's

@@ -6,14 +6,12 @@
 //! storage that grows in a pass of its own to make them in.
 use crate::nodes::face_hits::known;
 
-use std::sync::Arc;
-
 use crate::edges::{
     camera::{self, Camera},
     camera_data::{self, View},
     faces::{self, Face},
     field,
-    ray_query::{self, Held, Hit, Members, laid},
+    ray_query::{self, Hit, Members, laid},
 };
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Read, Write};
 
@@ -104,21 +102,12 @@ impl DynNode for Node {
             let view = *io.input::<View>(2);
             bin(self, &*cam, &set, &view);
         } else {
-            Node::run(self, io)
-        }
-    }
-}
-
-impl Node {
-    fn run(&self, io: &mut Io) {
-        let held = Held::new(self.held);
-        let cam: &camera::Value = io.input(0);
-        let set: &faces::Value = io.input(1);
-        let screen = io.extent;
-            let out = laid::HitField::from_fn(held, io.extent, io.rows, |px| {
-                hits(self, px, screen, &**cam, set, (held, held))
+            let cam = io.input::<camera::Value>(0).clone();
+            let set = io.input::<faces::Value>(1).clone();
+            laid::run(io, self.held, |px, screen, held| {
+                hits(self, px, screen, &*cam, &set, (held, held))
             });
-        io.put::<laid::Value>(0, Arc::new(out));
+        }
     }
 }
 
@@ -165,6 +154,8 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use mr_seeded::next;
     use super::*;
     use crate::edges::ray_query::{Plain, Set};

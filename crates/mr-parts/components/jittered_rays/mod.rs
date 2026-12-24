@@ -8,13 +8,11 @@
 //! the type, `pixel_rays`): a jittered ray is another ray, its hit at another t, often in
 //! another cell at edges; only with `grid` odd and the middle sub-pixel drawn is a frame exact.
 //! Scalar only, as its pattern `pixel_rays`.
-use std::sync::Arc;
-
 use crate::edges::{
     camera::{self, Camera},
     camera_data,
     field,
-    ray_query::{self, Finds, Held, Hit, Members, laid},
+    ray_query::{self, Finds, Hit, Members, laid},
 };
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Read, Samplings, Write};
 use crate::random::{self, hash};
@@ -66,25 +64,16 @@ pub fn hits<I: Members, O: Members, C: Camera + ?Sized, Q: Finds + ?Sized>(
 ray_query::holdings!(hits<C: Camera, Q: Finds>(node: &Node, px: [u32; 2], extent: [u32; 2],
     cam: &C, query: &Q) -> Hit<O>; sets);
 
-impl Node {
-    fn run(&self, io: &mut Io) {
-        let held = Held::new(self.held);
-        let cam: &camera::Value = io.input(0);
-        let query = ray_query::input(io, 1);
-        let screen = io.extent;
-        let out = laid::HitField::from_fn(held, io.extent, io.rows, |px| {
-            hits(self, px, screen, &**cam, &query, (held, held))
-        });
-        io.put::<laid::Value>(0, Arc::new(out));
-    }
-}
-
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
         if f == 0 {
             advance(self);
         } else {
-            Node::run(self, io)
+            let cam = io.input::<camera::Value>(0).clone();
+            let query = ray_query::input(io, 1);
+            laid::run(io, self.held, |px, screen, held| {
+                hits(self, px, screen, &*cam, &query, (held, held))
+            });
         }
     }
 }

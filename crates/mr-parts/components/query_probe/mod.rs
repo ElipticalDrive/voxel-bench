@@ -4,14 +4,12 @@
 //! same in every API, a special ray's on a grid of 1/64 of a cell (some on cell faces). `seed`
 //! chooses the rays. With `aim` 1 each ray is made to meet cells where they touch
 //! ([`ray_query::CONTACTS`]).
-use std::sync::Arc;
-
 use crate::random::ray;
 
 use crate::edges::{
     camera_data,
     field,
-    ray_query::{self, Finds, Held, Hit, Members, laid},
+    ray_query::{self, Finds, Hit, Members, laid},
 };
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
 
@@ -102,19 +100,8 @@ ray_query::holdings!(hits<Q: Finds>(node: &Node, px: [u32; 2], extent: [u32; 2],
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        Node::run(self, io)
-    }
-}
-
-impl Node {
-    fn run(&self, io: &mut Io) {
-        let held = Held::new(self.held);
         let q = ray_query::input(io, 0);
-        let extent = io.extent;
-        let out = laid::HitField::from_fn(held, io.extent, io.rows, |px| {
-            hits(self, px, extent, &q, (held, held))
-        });
-        io.put::<laid::Value>(0, Arc::new(out));
+        laid::run(io, self.held, |px, screen, held| hits(self, px, screen, &q, (held, held)));
     }
 }
 

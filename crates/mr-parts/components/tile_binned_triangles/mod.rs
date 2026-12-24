@@ -8,13 +8,11 @@
 //! ([`ray_query::BEHIND`]) and the triangle's orientation turned towards the ray. Nothing hit:
 //! `Hit::MISS`. Scalar only: the bins are lists of a length known only after the triangles are
 //! counted, and WGSL here has no storage that grows in a pass of its own to make them in.
-use std::sync::Arc;
-
 use crate::edges::{
     camera::{self, Camera},
     camera_data::{self, View},
     field,
-    ray_query::{self, Held, Hit, Members, laid},
+    ray_query::{self, Hit, Members, laid},
     triangles,
 };
 use crate::tree_mesh::Nearest;
@@ -89,14 +87,11 @@ impl DynNode for Node {
             let view = *io.input::<View>(2);
             bin(self, &set, &*cam, &view);
         } else {
-            let set = &triangles::input(io, 0);
-            let cam: &camera::Value = io.input(1);
-            let screen = io.extent;
-            let held = Held::new(self.held);
-            let out = laid::HitField::from_fn(held, io.extent, io.rows, |px| {
-                hits(self, px, screen, set, &**cam, (held, held))
+            let set = triangles::input(io, 0);
+            let cam = io.input::<camera::Value>(1).clone();
+            laid::run(io, self.held, |px, screen, held| {
+                hits(self, px, screen, &set, &*cam, (held, held))
             });
-            io.put::<laid::Value>(0, Arc::new(out));
         }
     }
 }
@@ -152,6 +147,8 @@ pub fn component() -> Component {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
     use crate::edges::ray_query::{Set};
     use crate::edges::ray_query::Full;

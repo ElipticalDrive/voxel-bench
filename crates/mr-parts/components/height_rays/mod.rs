@@ -4,14 +4,12 @@
 //! state, which each pixel reads.
 mod known;
 
-use std::sync::Arc;
-
 use crate::edges::{
     camera_data,
     camera::{self, Camera},
     field,
     heightfield::{self, Heightfield},
-    ray_query::{self, Held, Hit, Members, laid},
+    ray_query::{self, Hit, Members, laid},
 };
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
@@ -46,20 +44,11 @@ impl DynNode for Node {
             let h: heightfield::Value = io.input::<heightfield::Value>(1).clone();
             list(self, &*h);
         } else {
-            Node::run(self, io)
+            let cam = io.input::<camera::Value>(0).clone();
+            laid::run(io, self.held, |px, screen, held| {
+                hits(self, px, screen, &*cam, (held, held))
+            });
         }
-    }
-}
-
-impl Node {
-    fn run(&self, io: &mut Io) {
-        let held = Held::new(self.held);
-        let cam: &camera::Value = io.input(0);
-        let screen = io.extent;
-        let out = laid::HitField::from_fn(held, io.extent, io.rows, |px| {
-            hits(self, px, screen, &**cam, (held, held))
-        });
-        io.put::<laid::Value>(0, Arc::new(out));
     }
 }
 

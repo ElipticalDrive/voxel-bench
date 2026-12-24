@@ -11,13 +11,11 @@
 //! each of them); `plane`, a ray in a triangle's plane meets it nowhere (`miss`). Of the answers a free case allows it gives the one of knob `rank`.
 mod known;
 
-use std::sync::Arc;
-
 use crate::edges::{
     camera::{self, Camera},
     camera_data,
     field,
-    ray_query::{self, Held, Hit, Members, laid},
+    ray_query::{self, Hit, Members, laid},
     triangles::{self, reference::{self, Rules}},
 };
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
@@ -48,14 +46,11 @@ ray_query::holdings!(hits<C: Camera>(node: &Node, px: [u32; 2], screen: [u32; 2]
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let set = &triangles::input(io, 0);
-        let cam: &camera::Value = io.input(1);
-        let screen = io.extent;
-        let held = Held::new(self.held);
-        let out = laid::HitField::from_fn(held, io.extent, io.rows, |px| {
-            hits(self, px, screen, set, &**cam, (held, held))
+        let set = triangles::input(io, 0);
+        let cam = io.input::<camera::Value>(1).clone();
+        laid::run(io, self.held, |px, screen, held| {
+            hits(self, px, screen, &set, &*cam, (held, held))
         });
-        io.put::<laid::Value>(0, Arc::new(out));
     }
 }
 

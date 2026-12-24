@@ -12,14 +12,12 @@
 //! nearer than the entry; the face is that of the ray's main axis, not the plane entered.
 use crate::nodes::points_hits::known;
 
-use std::sync::Arc;
-
 use crate::edges::{
     camera::{self, Camera},
     camera_data,
     field,
     points::{self, Point},
-    ray_query::{self, Held, Hit, Members, laid},
+    ray_query::{self, Hit, Members, laid},
 };
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
 
@@ -28,7 +26,9 @@ pub struct Node(u32);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        Node::run(self, io)
+        let cam = io.input::<camera::Value>(0).clone();
+        let set = io.input::<points::Value>(1).clone();
+        laid::run(io, self.0, |px, screen, held| hits(self, px, screen, &*cam, &set, (held, held)));
     }
 }
 
@@ -52,19 +52,6 @@ pub fn hits<I: Members, O: Members, C: Camera + ?Sized>(_: &Node, px: [u32; 2], 
 }
 ray_query::holdings!(hits<C: Camera>(node: &Node, px: [u32; 2], screen: [u32; 2], cam: &C,
     set: &points::Value) -> Hit<O>; sets);
-
-impl Node {
-    fn run(&self, io: &mut Io) {
-        let held = Held::new(self.0);
-        let cam: &camera::Value = io.input(0);
-        let set: &points::Value = io.input(1);
-        let screen = io.extent;
-        let out = laid::HitField::from_fn(held, io.extent, io.rows, |px| {
-            hits(self, px, screen, &**cam, set, (held, held))
-        });
-        io.put::<laid::Value>(0, Arc::new(out));
-    }
-}
 
 pub fn component() -> Component {
     Component {
