@@ -1,0 +1,272 @@
+//! Nodes placed as Rust values: a node type's inputs as methods, its outputs as fields, over the
+//! calls the structure records ([`Structure`]); the parent module's documentation shows them.
+use std::marker::PhantomData;
+
+use super::{Gate, Group, How, Input, Mark, Node, Output, Place, Setting, Structure, says_how};
+use crate::source::Call;
+
+/// A type whose value, read as it stands, gives one of type `T`: each type its own, and a type
+/// of members (stated beside it) each member's.
+#[diagnostic::on_unimplemented(
+    message = "an input taking `{T}` is given `{Self}`",
+    label = "this gives `{Self}`",
+    note = "an input is handed a value of its own edge type, or of a type of members holding it"
+)]
+pub trait Holds<T> {}
+
+impl<T> Holds<T> for T {}
+
+/// What an input taking a `T` may be handed: a value giving one, marked or not. A value of a
+/// node or an input placed by name states no type here: the graph's compiling checks it.
+#[diagnostic::on_unimplemented(
+    message = "an input taking `{T}` is handed `{Self}`, no value of a structure",
+    label = "not a value a node gives"
+)]
+pub trait Reads<'s, T> {
+    /// It, as an edge records it.
+    fn read(self) -> Read<'s>;
+}
+
+/// A value handed to an input, and how it is read.
+pub struct Read<'s> {
+    pub(super) from: Output<'s>,
+    pub(super) how: How,
+}
+
+/// What an object gives, a value of type `T`.
+pub struct Given<'s, T> {
+    from: From<'s>,
+    ty: PhantomData<fn() -> T>,
+}
+
+#[derive(Clone, Copy)]
+enum From<'s> {
+    Input(Input<'s>),
+    Node(Node<'s>, &'static str),
+}
+
+impl<T> Clone for Given<'_, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for Given<'_, T> {}
+
+impl<'s, T> std::convert::From<Given<'s, T>> for Output<'s> {
+    fn from(given: Given<'s, T>) -> Output<'s> {
+        match given.from {
+            From::Input(input) => input.into(),
+            From::Node(node, port) => node.out(port),
+        }
+    }
+}
+
+/// The value `value`, and how it is read.
+#[derive(Clone)]
+pub struct Marked<V> {
+    value: V,
+    how: How,
+}
+
+impl<V> Marked<V> {
+    /// `set` made on it by the method `call`, saying what it names `of`.
+    #[track_caller]
+    fn said(mut self, call: Call, of: &str, set: impl FnOnce(&mut How)) -> Self {
+        self.how.places.say(call, of, Place::of_caller());
+        set(&mut self.how);
+        self
+    }
+
+    says_how!(Self);
+}
+
+/// The methods marking a value.
+macro_rules! marked {
+    () => {
+        /// It, `set` made on how it is read ([`Marked`]).
+        #[track_caller]
+        fn said(self, call: Call, of: &str, set: impl FnOnce(&mut How)) -> Marked<Self> {
+            Marked { value: self, how: How::default() }.said(call, of, set)
+        }
+
+        says_how!(Marked<Self>);
+    };
+}
+
+impl<T> Given<'_, T> {
+    marked!();
+}
+
+impl Output<'_> {
+    marked!();
+}
+
+impl Input<'_> {
+    marked!();
+}
+
+impl Group<'_> {
+    marked!();
+}
+
+impl<'s, T, G: Holds<T>> Reads<'s, T> for Given<'s, G> {
+    fn read(self) -> Read<'s> {
+        Read { from: self.into(), how: How::default() }
+    }
+}
+
+impl<'s, T> Reads<'s, T> for Output<'s> {
+    fn read(self) -> Read<'s> {
+        Read { from: self, how: How::default() }
+    }
+}
+
+impl<'s, T> Reads<'s, T> for Input<'s> {
+    fn read(self) -> Read<'s> {
+        Read { from: self.into(), how: How::default() }
+    }
+}
+
+impl<'s, T> Reads<'s, T> for Group<'s> {
+    fn read(self) -> Read<'s> {
+        Read { from: self.into(), how: How::default() }
+    }
+}
+
+impl<'s, T, V: Reads<'s, T>> Reads<'s, T> for Marked<V> {
+    fn read(self) -> Read<'s> {
+        Read { how: self.how, ..self.value.read() }
+    }
+}
+
+/// A placed node of one node type ([`node_type!`](crate::node_type) makes them).
+pub trait Placed<'s>: Copy {
+    /// The node `node`, of this type.
+    fn over(node: Node<'s>) -> Self;
+}
+
+/// A component as a Rust value: what [`Structure::add`] places.
+pub trait Part {
+    /// Its name in the library.
+    const NAME: &'static str;
+    /// A node of it: its node type's.
+    type Is<'s>: Placed<'s>;
+}
+
+impl Structure {
+    /// A node: an instance of `part`, with its node type's inputs as methods and outputs as
+    /// fields.
+    #[track_caller]
+    pub fn add<P: Part>(&self, _part: P) -> P::Is<'_> {
+        P::Is::over(self.node(P::NAME))
+    }
+}
+
+impl<'s> Input<'s> {
+    /// Its value stated to be a `T`, so that it is handed only to inputs a `T` gives a value
+    /// to; that its type is that one the graph's compiling checks.
+    pub fn holding<T>(self) -> Given<'s, T> {
+        Given { from: From::Input(self), ty: PhantomData }
+    }
+}
+
+impl<'s> Node<'s> {
+    /// What its output port `port` gives, a `T` as its node type says.
+    pub fn gives<T>(self, port: &'static str) -> Given<'s, T> {
+        Given { from: From::Node(self, port), ty: PhantomData }
+    }
+}
+
+/// Declares a node type, once: `node_type()` (its [`NodeType`](crate::NodeType), each edge type
+/// labelled) and a struct, a placed node of the type, with a method per input and a field per
+/// output, by those labels, beside a node's own (`named`, `knob`, `within`, `api`, `on`; a label
+/// that is one of them is refused by the compiler). `may_take` lists the inputs its components
+/// may have beside those it takes (optional, existing only with features).
+#[macro_export]
+macro_rules! node_type {
+    (
+        $name:ident: $doc:literal;
+        takes { $($input:ident: $takes:ty),* $(,)? }
+        $(may_take { $($more:ident: $may:ty),* $(,)? })?
+        gives { $($output:ident: $gives:ty),* $(,)? }
+        form: $form:expr $(,)?
+    ) => {
+        #[doc = $doc]
+        pub fn node_type() -> $crate::NodeType {
+            $crate::NodeType {
+                doc: $doc,
+                inputs: vec![$($crate::EdgeOf::of::<$takes>().labelled(stringify!($input))),*],
+                optional: vec![$($($crate::EdgeOf::of::<$may>().labelled(stringify!($more))),*)?],
+                outputs: vec![$($crate::EdgeOf::of::<$gives>().labelled(stringify!($output))),*],
+                form: $form,
+                ..Default::default()
+            }
+        }
+
+        #[doc = concat!("A placed node: ", $doc)]
+        #[derive(Clone, Copy)]
+        pub struct $name<'s> {
+            node: $crate::structure::Node<'s>,
+            $(
+                #[doc = concat!("What its output `", stringify!($output), "` gives.")]
+                pub $output: $crate::structure::Given<'s, $gives>,
+            )*
+        }
+
+        impl<'s> $crate::structure::Placed<'s> for $name<'s> {
+            fn over(node: $crate::structure::Node<'s>) -> Self {
+                $name { node, $($output: node.gives(stringify!($output)),)* }
+            }
+        }
+
+        impl<'s> $name<'s> {
+            $crate::node_type!(@inputs $($input: $takes,)* $($($more: $may,)*)?);
+
+            /// Names it.
+            #[track_caller]
+            pub fn named(self, name: &str) -> Self {
+                self.node.named(name);
+                self
+            }
+
+            /// Sets its knob `name`.
+            #[track_caller]
+            pub fn knob(self, name: &str, value: impl Into<$crate::structure::Setting>) -> Self {
+                self.node.knob(name, value);
+                self
+            }
+
+            /// Puts it on the unit `unit` (else it is on the default one).
+            #[track_caller]
+            pub fn within(self, unit: $crate::structure::Unit<'s>) -> Self {
+                self.node.within(unit);
+                self
+            }
+
+            /// States the API it runs in.
+            #[track_caller]
+            pub fn api(self, name: &str) -> Self {
+                self.node.api(name);
+                self
+            }
+
+            /// States its devices, among its unit's; several split it.
+            #[track_caller]
+            pub fn on(self, devices: &[&str]) -> Self {
+                self.node.on(devices);
+                self
+            }
+        }
+    };
+    (@inputs $($input:ident: $takes:ty,)*) => {
+        $(
+            #[doc = concat!("Hands its input `", stringify!($input), "` the value `from`.")]
+            #[track_caller]
+            pub fn $input(self, from: impl $crate::structure::Reads<'s, $takes>) -> Self {
+                self.node.take(stringify!($input), from.read());
+                self
+            }
+        )*
+    };
+}

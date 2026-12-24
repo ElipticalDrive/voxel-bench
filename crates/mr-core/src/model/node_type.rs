@@ -132,21 +132,29 @@ pub struct EdgeOf {
     /// The category its type is shown as where no component's port carries it (a node type
     /// whose components are not made yet), stated by [`EdgeOf::shown`]; else the ports' own.
     pub category: Option<crate::Category>,
+    /// The name every component of the node type gives the port carrying it, where the type
+    /// states one ([`EdgeOf::labelled`]).
+    pub label: Option<&'static str>,
 }
 
 impl EdgeOf {
     /// The edge type of Rust type `T`.
     pub fn of<T: Any>() -> EdgeOf {
-        EdgeOf { ty: TypeId::of::<T>(), ty_name: std::any::type_name::<T>(), category: None }
+        EdgeOf { ty: TypeId::of::<T>(), ty_name: std::any::type_name::<T>(), category: None, label: None }
     }
     /// The edge type of Rust type `T`, shown as `category` where no component's port carries it.
     pub fn shown<T: Any>(category: crate::Category) -> EdgeOf {
         EdgeOf { category: Some(category), ..EdgeOf::of::<T>() }
     }
+    /// It, its port named `label` by every component of the node type.
+    pub fn labelled(self, label: &'static str) -> EdgeOf {
+        EdgeOf { label: Some(label), ..self }
+    }
 }
 
 /// A node type, declared once as a part of the library: what its nodes take and give (edge
-/// types, port names and order aside) and the form of the metadata every node of it states
+/// types, order aside; the name of each port where it states them, [`EdgeOf::labelled`], which
+/// tells no two types apart) and the form of the metadata every node of it states
 /// ([`Component::meta`]). A component's type is found from its ports ([`crate::meta`]). Its
 /// `Default` states nothing (no edge types, checks or form): a declaration states what differs
 /// (`..Default::default()`), its form always: it offers a value carrying a meaning to the checks
@@ -159,6 +167,9 @@ pub struct NodeType {
     pub doc: &'static str,
     /// The edge types its nodes take, in no order of ports.
     pub inputs: Vec<EdgeOf>,
+    /// The inputs a component of the type may have beside those, existing only with features:
+    /// stated where the type labels its ports, no part of what the type is.
+    pub optional: Vec<EdgeOf>,
     /// The edge types its nodes give.
     pub outputs: Vec<EdgeOf>,
     /// On a source's type (no inputs): the node types whose references check that its outputs

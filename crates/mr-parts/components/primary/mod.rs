@@ -76,6 +76,9 @@ impl DynNode for Node {
     }
 }
 
+/// Its node type.
+pub type Is<'s> = crate::nodes::query_hits::QueryHits<'s>;
+
 pub fn component() -> Component {
     Component {
         inputs: vec![camera::port("camera"), ray_query::port("query"), camera_data::port("view")],

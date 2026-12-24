@@ -1713,6 +1713,111 @@ fn the_shipped_graphs_are_chosen_from_another_directory() {
     }
 }
 
+/// Of nodes placed as Rust values: added, bound, marked, unbound, changed and removed.
+#[test]
+fn a_node_placed_as_a_rust_value_is_edited_as_one() {
+    use mr_core::source::Call as Api;
+    use mr_editor::splice::{Refused, Source, Splice, Value, made};
+    const TYPED: &str = r#"impl Build for Renderer {
+    fn build(&self, s: &Structure) {
+        let view = s.input("sight").named("view");
+        let cam = s.node("eye_maker").named("cam");
+        let prim = s.add(Primary).named("prim").view(view);
+        let shade = s.add(FaceShade).named("shade")
+            .hits(prim.hits.late())
+            .view(view);
+        prim.camera(cam.out("lens")).query(cam.out("walk"));
+    }
+}
+"#;
+    let at = |text: &str, what: &str, skip: usize| text.find(what).unwrap_or_else(|| panic!("no {what}")) + skip;
+    let s = Source::read(TYPED).unwrap();
+    let after = |splices: Result<Vec<Splice>, Refused>| {
+        let text = made(TYPED, splices.unwrap()).0;
+        Source::read(&text).unwrap();
+        text
+    };
+    let last = |line: &str| TYPED.replacen("    }\n}\n", &format!("        {line}\n    }}\n}}\n"), 1);
+    let change = |a: &str, b: &str| TYPED.replacen(a, b, 1);
+    let [view, cam, prim, shade] = ["input(", "node(", "add(Primary", "add(FaceShade"].map(|n| at(TYPED, n, 0));
+    let [hits, camera, query] = ["hits(prim", "camera(", "query("].map(|n| at(TYPED, n, 0));
+    // Added as a value where its component is one, else by name.
+    assert_eq!(after(s.add_node("primary", "more")), last("let more = s.add(mr_parts::parts::Primary).named(\"more\");"));
+    assert_eq!(after(s.add_node("tint_maker", "more")), last("let more = s.node(\"tint_maker\").named(\"more\");"));
+    // Bound: each end as its node was placed.
+    assert_eq!(after(s.bind(shade, "materials", view, None)), last("shade.materials(view);"));
+    assert_eq!(after(s.bind(shade, "hits", prim, Some("hits"))), last("shade.hits(prim.hits);"));
+    assert_eq!(after(s.bind(cam, "in", prim, Some("hits"))), last("cam.read(\"in\", prim.hits);"));
+    assert_eq!(after(s.add_output(prim, Some("hits"), "o")), last("s.output(prim.hits).named(\"o\");"));
+    // Marked, on the value read: added, there already, taken out.
+    assert_eq!(after(s.set(query, None, Api::Late, None, Some(&Value::Nothing))), change("out(\"walk\")", "out(\"walk\").late()"));
+    assert_eq!(s.set(hits, None, Api::Late, None, Some(&Value::Nothing)).unwrap(), vec![]);
+    assert_eq!(after(s.set(hits, None, Api::Late, None, None)), change(".late()", ""));
+    assert_eq!(after(s.set(hits, None, Api::Observe, None, Some(&Value::Word("o".into())))), change(".late()", ".late().observe(\"o\")"));
+    assert_eq!(after(s.add_gate(hits)), change(".late()", ".late().gate(mr_core::structure::Gate::default())"));
+    // Unbound: the call alone, or the statement holding nothing else.
+    assert_eq!(after(s.unbind(hits)), change("\n            .hits(prim.hits.late())", ""));
+    assert_eq!(after(s.unbind(camera)), change(".camera(cam.out(\"lens\"))", ""));
+    let text = after(s.unbind(camera));
+    let left = Source::read(&text).unwrap();
+    let text = made(&text, left.unbind(at(&text, "query(", 0)).unwrap()).0;
+    assert_eq!(text, change("        prim.camera(cam.out(\"lens\")).query(cam.out(\"walk\"));\n", ""));
+    // Its component changed to another that is a value; to none, refused at its line.
+    assert_eq!(after(s.argument(prim, "face_shade")), change("add(Primary)", "add(mr_parts::parts::FaceShade)"));
+    assert_eq!(s.argument(prim, "tint_maker").unwrap_err().0, 5);
+    // A knob on the node, not on what it reads.
+    assert_eq!(after(s.set(prim, None, Api::Knob, Some("tmax"), Some(&Value::Number(5.0)))), change(".view(view);", ".view(view).knob(\"tmax\", 5);"));
+    // Removed with its edges: its own statement, the statement of its reads, the call reading it.
+    let own = at(TYPED, "view(view);", 0);
+    let gone = change("        let prim = s.add(Primary).named(\"prim\").view(view);\n", "");
+    let gone = gone.replacen("\n            .hits(prim.hits.late())", "", 1).replacen("        prim.camera(cam.out(\"lens\")).query(cam.out(\"walk\"));\n", "", 1);
+    assert_eq!(after(s.remove(prim, &[own, hits, camera, query])), gone);
+}
+
+/// A program placing nodes as Rust values, edited on the canvas (a node added, its component
+/// changed, bound, an edge marked late, one unbound), builds the structure the canvas showed.
+#[test]
+fn a_program_of_typed_nodes_edited_builds_what_the_canvas_showed() {
+    let dir = config("typed");
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("typed.rs");
+    fs::copy(format!("{ROOT}/crates/mr-parts/tests/sources/heights_typed.rs"), &file).unwrap();
+    let mut doc = Document::open(&file).unwrap();
+    assert_eq!(doc.graph(), &graph("heights"));
+    let edge = |from: End, to: End| EdgeId { from, to };
+    let world = |port: &str| edge(end("world", mr_core::graph::INPUT_PORT), end("more", port));
+    let hits = edge(end("prim", "hits"), end("more", "hits"));
+    let view = |node: &str| edge(end("view", mr_core::graph::INPUT_PORT), end(node, "view"));
+    for e in [
+        Edit::AddNode { id: "more".into(), component: "primary".into() },
+        Edit::SetComponent { id: "more".into(), component: "face_shade".into() },
+        Edit::Bind(hits.clone()),
+        Edit::Bind(world("materials")),
+        Edit::Bind(world("lights")),
+        Edit::Bind(view("more")),
+        Edit::SetTiming { edge: hits, timing: Timing::Late },
+        Edit::Unbind(view("shade")),
+        Edit::Unbind(edge(end("world", mr_core::graph::INPUT_PORT), end("shade", "materials"))),
+    ] {
+        doc.edit(&e).unwrap_or_else(|why| panic!("{e:?}: {why}"));
+    }
+    let text = doc.text();
+    for line in ["let more = s.add(mr_parts::parts::FaceShade).named(\"more\");", "more.hits(prim.hits.late());", "shade.hits(prim.hits).lights(world);"] {
+        assert!(text.contains(line), "{line}\n{text}");
+    }
+    let of = |g: &Graph| {
+        let mut nodes: Vec<_> = g.nodes.iter().map(|n| (n.id.clone(), n.component.clone())).collect();
+        let mut edges: Vec<_> = g.edges.iter().map(|e| (e.to.to_string(), e.from.to_string(), e.late)).collect();
+        nodes.sort();
+        edges.sort();
+        (nodes, edges)
+    };
+    let shown = of(doc.graph());
+    fs::write(&file, &text).unwrap();
+    let built = Document::open(&file).unwrap();
+    assert_eq!(of(built.graph()), shown, "{text}");
+}
+
 /// A shipped renderer, a Rust program, is listed by its name and opens, by its name and by its
 /// program's file, as a copy of the structure it builds, its text the graph's: saving never
 /// writes it nor any Rust program, and asks for a file. One the editor was not built with

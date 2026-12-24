@@ -1,7 +1,9 @@
 //! A program's source edited at the calls its structure recorded: the text read as Rust (`syn`,
 //! its spans by line and column), the call found at its place, and text spliced there, every
 //! other byte kept (formatting and comments). It speaks of [`mr_core::structure::Structure`]'s
-//! calls as the API has them: `node`, `named`, `knob`, `read`, `out`.
+//! calls as the API has them: `node`, `named`, `knob`, `read`, `out`; and of a node placed as a
+//! Rust value (`add`), whose inputs are methods and outputs fields, an edge's marks on the
+//! value read.
 //!
 //! What it cannot write plainly it refuses, at the line in question: a value that is no
 //! literal, a call in a loop or a closure, an object bound to no name of its own, a statement
@@ -139,6 +141,24 @@ pub struct Source<'t> {
 /// other one gives it back.
 const GIVE_ANOTHER: [&str; 2] = ["out", "read"];
 
+/// The methods of a structure making an object.
+const MAKES: [&str; 8] = ["node", "own_node", "add", "input", "unit", "work_group", "output", "group"];
+
+/// The methods saying how an edge is read.
+const SAYS_HOW: [&str; 8] = ["fuse", "apart", "iterated", "late", "asynchronous", "knob", "observe", "gate"];
+
+/// Whether `call`, one that made something, made an edge as an input's method of a node placed as
+/// a Rust value.
+fn typed_edge(call: &Call) -> bool {
+    call.method != "read" && !MAKES.contains(&call.method.as_str())
+}
+
+/// The path of `component` as a Rust value, where it is one.
+fn part(component: &str) -> Option<String> {
+    let found = mr_parts::PLACED.iter().find(|(n, _)| *n == component);
+    found.map(|(_, value)| format!("mr_parts::parts::{value}"))
+}
+
 /// Whether the method `m` of an object made gives it back.
 fn gives_back(m: &str) -> bool {
     !GIVE_ANOTHER.contains(&m)
@@ -189,6 +209,28 @@ impl<'t> Source<'t> {
         chain
     }
 
+    /// The calls stating something of what the call at `made` made, in order, and where one more
+    /// goes: after it, on what it gives; of an edge that is an input's method, on the value read.
+    fn stating(&self, made: usize) -> Result<(Vec<&Call>, usize), Refused> {
+        let call = self.call(made)?;
+        let Some(read) = call.args.first().filter(|_| typed_edge(call)) else {
+            let chain = self.chain(call, gives_back);
+            let end = chain.last().unwrap().at.end;
+            return Ok((chain, end));
+        };
+        let (mut on, mut at) = (vec![], &read.at);
+        while let Some(c) = self.calls.iter().find(|c| c.at == *at && SAYS_HOW.contains(&c.method.as_str())) {
+            on.insert(0, c);
+            at = &c.receiver;
+        }
+        Ok((on, read.at.end))
+    }
+
+    /// Whether the call at `made` placed a node as a Rust value.
+    fn typed_node(&self, made: usize) -> Result<bool, Refused> {
+        self.call(made).map(|c| c.method == "add")
+    }
+
     /// The statement whose expression is `expr`.
     fn stmt_of(&self, expr: &Range<usize>) -> Option<&Stmt> {
         self.stmts.iter().find(|s| s.expr == *expr)
@@ -225,7 +267,7 @@ impl<'t> Source<'t> {
         let method = method.as_str();
         let what = key.map_or(method.to_string(), |k| format!("{method} {k}"));
         let sets = |c: &&Call| c.method == method && key.is_none_or(|k| c.args.first().and_then(|a| a.words.as_deref()) == Some(k));
-        let on = || self.call(made).ok().and_then(|c| self.chain(c, gives_back).into_iter().rev().find(sets).map(|c| c.name));
+        let on = || self.stating(made).ok().and_then(|(on, _)| on.into_iter().rev().find(sets).map(|c| c.name));
         let text = |v: &Value, was: Option<&Literal>| match v {
             Value::Bound(at) => self.binding(*at).map(|b| b.0.to_string()),
             v => written(v, was),
@@ -252,7 +294,7 @@ impl<'t> Source<'t> {
         if call.looped {
             return Err((self.line(made), format!("made in a loop or a closure: its {what} is not written")));
         }
-        let last = self.chain(call, gives_back).last().unwrap().at.end;
+        let last = self.stating(made)?.1;
         let value = text(value, None)?;
         Ok(vec![Splice { at: last..last, with: format!(".{method}({})", key.map_or(value.clone(), |k| format!("{k:?}, {value}"))) }])
     }
@@ -272,16 +314,15 @@ impl<'t> Source<'t> {
         if call.looped {
             return Err((self.line(made), "made in a loop or a closure: its gates are not written".into()));
         }
-        let last = self.chain(call, gives_back).last().unwrap().at.end;
+        let last = self.stating(made)?.1;
         Ok(vec![Splice { at: last..last, with: format!(".{}(mr_core::structure::Gate::default())", method(Api::Gate)) }])
     }
 
     /// The splices setting knob `knob` of the `gate`th gate on the edge made at `made` to
     /// `value` (`None`: its default, the call setting it taken out).
     pub fn gate_knob(&self, made: usize, gate: usize, knob: &str, value: Option<&Value>) -> Result<Vec<Splice>, Refused> {
-        let call = self.call(made)?;
         let gates = method(Api::Gate);
-        let on = self.chain(call, gives_back).into_iter().filter(|c| c.method == gates).nth(gate);
+        let on = self.stating(made)?.0.into_iter().filter(|c| c.method == gates).nth(gate);
         let Some(arg) = on.and_then(|c| c.args.first()) else { return Err((self.line(made), format!("no gate {gate} is stated there: set in the source"))) };
         let knobs = method(Api::Knob);
         let sets = |c: &&Call| c.method == knobs && arg.at.contains(&c.at.start) && c.args.first().and_then(|a| a.words.as_deref()) == Some(knob);
@@ -317,10 +358,14 @@ impl<'t> Source<'t> {
     }
 
     /// The splice making what the call at `made` states by its one argument, a literal (a node's
-    /// component, an input's type), `to`.
+    /// component, an input's type), `to`; of a node placed as a Rust value, the component's.
     pub fn argument(&self, made: usize, to: &str) -> Result<Vec<Splice>, Refused> {
         let call = self.call(made)?;
         match &call.args[..] {
+            [arg] if self.typed_node(made)? && !call.looped => match part(to) {
+                Some(part) => Ok(vec![Splice { at: arg.at.clone(), with: part }]),
+                None => Err((self.line(made), format!("`{to}` states no node type of its own to be placed as a Rust value: edited in the source"))),
+            },
             [arg] if arg.literal == Some(Literal::Str) && !call.looped => Ok(vec![Splice { at: arg.at.clone(), with: format!("{to:?}") }]),
             _ => Err((self.line(made), "stated by no literal of its own there: edited in the source".into())),
         }
@@ -332,9 +377,16 @@ impl<'t> Source<'t> {
         self.paste(line, |_| false).map(|s| vec![s])
     }
 
+    /// The call placing a node of `component`: as a Rust value where the source places nodes so
+    /// and the component is one, else by name.
+    pub fn placing(&self, component: &str) -> String {
+        let part = part(component).filter(|_| self.calls.iter().any(|c| c.method == "add"));
+        part.map_or_else(|| format!("node({component:?})"), |part| format!("add({part})"))
+    }
+
     /// The splices adding a node of `component` named `name`, bound to a name of its own.
     pub fn add_node(&self, component: &str, name: &str) -> Result<Vec<Splice>, Refused> {
-        self.add(&format!("let {} = s.node({component:?}).named({name:?});", ident(name)))
+        self.add(&format!("let {} = s.{}.named({name:?});", ident(name), self.placing(component)))
     }
 
     /// The splices adding an input node of the type `ty` named `name`, given `fields`.
@@ -355,11 +407,16 @@ impl<'t> Source<'t> {
         self.add(&format!("s.output({}).named({name:?});", self.value(from, out)?))
     }
 
+    /// How the call binding port `port` of the node made at `to` begins, up to the value read.
+    pub fn reading(&self, to: usize, port: &str) -> Result<String, Refused> {
+        Ok(if self.typed_node(to)? { format!("{port}(") } else { format!("read({port:?}, ") })
+    }
+
     /// The splices binding port `port` of the node made at `to` to what the call at `from`
     /// made (a node's output `out`, or an input's value where `out` is `None`).
     pub fn bind(&self, to: usize, port: &str, from: usize, out: Option<&str>) -> Result<Vec<Splice>, Refused> {
         let (target, _) = self.binding(to)?;
-        self.add(&format!("{target}.read({port:?}, {});", self.value(from, out)?))
+        self.add(&format!("{target}.{}{});", self.reading(to, port)?, self.value(from, out)?))
     }
 
     /// What the call at `made` made, as a value read: a node's output `out`, or an input's
@@ -367,6 +424,7 @@ impl<'t> Source<'t> {
     fn value(&self, made: usize, out: Option<&str>) -> Result<String, Refused> {
         let (source, _) = self.binding(made)?;
         Ok(match out {
+            Some(out) if self.typed_node(made)? => format!("{source}.{out}"),
             Some(out) => format!("{source}.out({out:?})"),
             None => source.to_string(),
         })
@@ -377,8 +435,7 @@ impl<'t> Source<'t> {
     fn edge_stmt(&self, made: usize) -> Result<(&Stmt, &Call), Refused> {
         let call = self.call(made)?;
         let line = self.line(made);
-        let says = ["fuse", "apart", "iterated", "late", "asynchronous", "knob", "observe", "gate"];
-        let top = self.chain(call, |m| says.contains(&m)).last().unwrap().at.clone();
+        let top = self.chain(call, |m| SAYS_HOW.contains(&m)).last().unwrap().at.clone();
         match self.stmt_of(&top) {
             Some(s) if s.looped || call.looped => Err((line, "made in a loop or a closure: unbound in the source".into())),
             Some(s) if s.binds.is_none() && call.method == "read" => Ok((s, call)),
@@ -386,10 +443,27 @@ impl<'t> Source<'t> {
         }
     }
 
+    /// What takes out the edge made at `made`, one of those `gone`: its statement; of one that is
+    /// an input's method, that call alone, unless its statement holds nothing but edges gone.
+    fn edge_cut(&self, made: usize, gone: &[usize]) -> Result<Range<usize>, Refused> {
+        let call = self.call(made)?;
+        if !typed_edge(call) {
+            return Ok(self.edge_stmt(made)?.0.at.clone());
+        }
+        let mut first = call;
+        while let Some(c) = self.calls.iter().find(|c| c.at == first.receiver) {
+            first = c;
+        }
+        let chain = self.chain(first, gives_back);
+        let stmt = self.stmt_of(&chain.last().unwrap().at).filter(|s| !s.looped && !call.looped);
+        let stmt = stmt.ok_or((self.line(made), "made in no plain statement: unbound in the source".into()))?;
+        let whole = stmt.binds.is_none() && first.receiver_name.is_some() && chain.iter().all(|c| gone.contains(&c.name));
+        Ok(if whole { stmt.at.clone() } else { call.receiver.end..call.at.end })
+    }
+
     /// The splices taking out the edge made at `made`.
     pub fn unbind(&self, made: usize) -> Result<Vec<Splice>, Refused> {
-        let (stmt, _) = self.edge_stmt(made)?;
-        Ok(vec![self.cut(stmt.at.clone())])
+        Ok(vec![self.cut(self.edge_cut(made, &[made])?)])
     }
 
     /// The splices taking out the node made at `made` and the edges `edges` at it; refused where
@@ -398,15 +472,16 @@ impl<'t> Source<'t> {
         let (name, stmt) = self.statement(made)?;
         let mut cut = vec![stmt.at.clone()];
         for &e in edges {
-            cut.push(self.edge_stmt(e)?.0.at.clone());
+            cut.push(self.edge_cut(e, edges)?);
         }
         let body = self.bodies.iter().filter(|b| b.contains(&stmt.at.start)).min_by_key(|b| b.len()).cloned().unwrap_or(0..self.text.len());
         let used = self.names.iter().find(|(n, at)| Some(n.as_str()) == name && body.contains(&at.start) && !cut.iter().any(|c| c.contains(&at.start)));
         if let Some((_, at)) = used {
             return Err((self.line(at.start), format!("`{}` is used there: removed in the source", name.unwrap_or_default())));
         }
-        cut.sort_by_key(|c| c.start);
-        cut.dedup();
+        // Each once, one inside another with it.
+        cut.sort_by_key(|c| (c.start, std::cmp::Reverse(c.end)));
+        cut.dedup_by(|c, before| c.end <= before.end);
         Ok(cut.into_iter().map(|c| self.cut(c)).collect())
     }
 
@@ -454,7 +529,6 @@ impl<'t> Source<'t> {
             given.push(to);
         }
         // The names it uses and does not bind: its structure, or what that function binds.
-        const MAKES: [&str; 6] = ["node", "own_node", "input", "unit", "output", "group"];
         for (name, r) in pasted.names.iter().filter(|(n, _)| !binds.iter().any(|b| b.0 == n)) {
             let calls = pasted.calls.iter().any(|c| c.receiver_name.as_deref() == Some(name) && c.receiver == *r && MAKES.contains(&c.method.as_str()));
             if calls {

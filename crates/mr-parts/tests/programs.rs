@@ -15,6 +15,8 @@ use mr_testing::{end, gated, input_node, link, node_of};
 
 #[path = "programs/every-statement.rs"]
 mod every_statement;
+#[path = "sources/heights_typed.rs"]
+mod heights_typed;
 
 /// The graph a program builds.
 fn built(program: fn(&Structure)) -> Graph {
@@ -38,6 +40,19 @@ fn every_shipped_program_builds_and_is_what_the_converter_writes_of_its_graph() 
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A program placing nodes as Rust values of their node types builds the graph the same program
+/// builds by names, edges in the same order; each of its edges has a place of its own.
+#[test]
+fn a_program_of_typed_nodes_builds_the_graph_of_names() {
+    let g = built(mr_core::structure::build::<heights_typed::Renderer>);
+    assert_eq!(g, built(mr_parts::program("heights").unwrap().program));
+    let mut places: Vec<_> = g.edges.iter().map(|e| e.places.made.map(|p| (p.line, p.column))).collect();
+    assert!(places.iter().all(|p| p.is_some()));
+    places.sort();
+    places.dedup();
+    assert_eq!(places.len(), g.edges.len());
 }
 
 /// A program stating everything one can is written again, word for word, from the graph it

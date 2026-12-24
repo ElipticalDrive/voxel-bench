@@ -5,7 +5,7 @@
 //! and edge types, a node type by the components of that type, as the library finds their
 //! types).
 //! "Names" means, in code (comments and text for people left out, see [`code_of`]): the string
-//! `"name"`, or `name` joined to a path by `::`.
+//! `"name"`, or `name` joined to a path by `::`, or a component's Rust value (`parts::Name`).
 // Each test binary including this module uses a part of it.
 #![allow(dead_code)]
 use std::{
@@ -175,6 +175,17 @@ pub fn names(code: &str, name: &str) -> bool {
     })
 }
 
+/// Whether `code` names the component `name` as the Rust value a program places
+/// (`parts::Value`, alone or in a group in braces).
+pub fn names_value(code: &str, name: &str) -> bool {
+    let value: String = name.split('_').map(|w| w[..1].to_uppercase() + &w[1..]).collect();
+    code.split("parts::").skip(1).any(|after| {
+        let named = after.strip_prefix('{').map_or(after, |g| g.split('}').next().unwrap_or(g));
+        let mut words = named.split(|c: char| !c.is_ascii_alphanumeric());
+        if after.starts_with('{') { words.any(|w| w == value) } else { words.next() == Some(&value) }
+    })
+}
+
 /// Every file under `root` that names a part it may not name.
 pub fn violations(root: &Path) -> Vec<String> {
     violations_of(root, None)
@@ -220,7 +231,10 @@ pub fn violations_typed(root: &Path, only: Option<(&str, &str)>, types: &[(&str,
                 "nodes" => types.iter().any(|(c, t)| t == name && file.starts_with(root.join(PARTS).join("components").join(c))),
                 _ => false,
             };
-            if !file.starts_with(dir) && !user && names(&code, name) {
+            // A component's Rust value is its name too, said by what states graphs alone.
+            let says = source || states_graphs(file.strip_prefix(root).unwrap());
+            let value = *kind == "components" && !says && names_value(&code, name);
+            if !file.starts_with(dir) && !user && (names(&code, name) || value) {
                 out.push(format!(
                     "{} names {kind}/{name}",
                     file.strip_prefix(root).unwrap().display()

@@ -538,6 +538,20 @@ fn free_conditions(code: &str) -> Vec<String> {
     all.into_iter().filter(|c| free.contains(c)).collect()
 }
 
+/// Why component `name` (`c`) of node type `t` (`ty`) has a port not named as its type names one
+/// of that edge type, where the type labels its ports ([`EdgeOf::labelled`]).
+fn label_misfit(made: &Made, t: &str, ty: &NodeType, name: &str, c: &Component) -> Option<String> {
+    let inputs: Vec<&EdgeOf> = ty.inputs.iter().chain(&ty.optional).collect();
+    let outputs: Vec<&EdgeOf> = ty.outputs.iter().collect();
+    let given = c.outputs.iter().filter(|p| p.truth_of.is_none());
+    let ports = c.inputs.iter().map(|p| (p, "input", &inputs)).chain(given.map(|p| (p, "output", &outputs)));
+    ports.filter(|(_, _, of)| of.iter().any(|e| e.label.is_some())).find_map(|(p, what, of)| {
+        let there = of.iter().any(|e| e.label == Some(p.name) && e.ty == p.typed());
+        let labels: Vec<String> = of.iter().map(|e| format!("`{}` ({})", e.label.unwrap_or("unnamed"), made.edge_named(e))).collect();
+        (!there).then(|| format!("component `{name}` of node type `{t}`: its {what} `{}` ({}) is none its type names: {}", p.name, p.category_name(), labels.join(", ")))
+    })
+}
+
 /// [`misfit`] within its node type.
 fn misfit_in_type(made: &Made, name: &str, c: &Component) -> Option<String> {
     match made.type_at(c).map(|t| &made.types[t]) {
@@ -550,7 +564,7 @@ fn misfit_in_type(made: &Made, name: &str, c: &Component) -> Option<String> {
             (!offers_meaning(ty)).then(|| {
                 format!("component `{name}` of node type `{t}`: the form of its type offers no value carrying a meaning to the checks, so no node of it is compared, nor stated unchecked by a value of the form")
             })
-        }).or_else(|| {
+        }).or_else(|| label_misfit(made, t, ty, name, c)).or_else(|| {
             let stated = c.inputs.iter().chain(&c.outputs).flat_map(|p| p.within.iter().map(|w| w.region));
             stated.chain(c.cases.decides.iter().flat_map(|d| d.made.iter().copied())).find_map(|r| match r.takes {
                 Takes::Knob(k) if !c.knobs.iter().any(|d| d.name == k) => {

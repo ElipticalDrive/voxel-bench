@@ -1348,7 +1348,7 @@ impl Document {
         match edit {
             Edit::AddNode { id, component } => {
                 unused(id)?;
-                making(source.add_node(component, id).map_err(at)?, item(Item::Node(id.clone())), ".node(")
+                making(source.add_node(component, id).map_err(at)?, item(Item::Node(id.clone())), &format!(".{}", source.placing(component)))
             }
             Edit::AddInput { name: n, ty } => {
                 unused(n)?;
@@ -1478,7 +1478,7 @@ impl Document {
             Edit::Bind(id) => {
                 let to = node(&id.to.node)?;
                 let (made, out) = from(&id.from)?;
-                making(source.bind(to, &id.to.port, made, out.as_deref()).map_err(at)?, item(Item::Edge(id.clone())), ".read(")
+                making(source.bind(to, &id.to.port, made, out.as_deref()).map_err(at)?, item(Item::Edge(id.clone())), &format!(".{}", source.reading(to, &id.to.port).map_err(at)?))
             }
             Edit::Unbind(id) | Edit::Rebind { edge: id, .. } => {
                 let e = edges.iter().find(|e| e.0 == *id).ok_or(format!("no edge {id}"))?;

@@ -1,6 +1,7 @@
 //! Finds the library's parts: every directory under `components/`, `nodes/`, `edges/`, `apis/`
 //! and `worlds/` with a `mod.rs` is one, named by its directory. Adding a part is adding its directory; no other
-//! file lists it. A component's `mod.rs` has `pub fn component() -> mr_core::Component`; a node
+//! file lists it. A component's `mod.rs` has `pub fn component() -> mr_core::Component`, and where it says
+//! `pub type Is<'s>` (its node type's placed node) it is a Rust value in `parts` too; a node
 //! type's `pub fn node_type() -> mr_core::NodeType`; an edge
 //! type's may have `pub fn generators() -> Vec<(&'static str, mr_core::MakeComponent)>` (the
 //! components it supplies to make its values, listed in the library with the others),
@@ -23,6 +24,7 @@ fn main() {
     let mut code = String::new();
     let mut list = String::new();
     let mut components = String::new();
+    let (mut typed, mut placed) = (String::new(), String::new());
     let mut observers = String::new();
     let mut uses = String::new();
     let mut apis = String::new();
@@ -93,6 +95,11 @@ fn main() {
                 .unwrap();
                 if dir == "components" {
                     writeln!(components, "            ({name:?}, mr_core::component_maker(components::{name}::component)),").unwrap();
+                    if fs::read_to_string(&path).unwrap_or_default().contains("pub type Is<'s>") {
+                        let value: String = name.split('_').map(|w| w[..1].to_uppercase() + &w[1..]).collect();
+                        writeln!(typed, "    /// The component `{name}`.\n    #[derive(Clone, Copy, Debug)]\n    pub struct {value};\n    impl mr_core::structure::Part for {value} {{\n        const NAME: &'static str = {name:?};\n        type Is<'s> = crate::components::{name}::Is<'s>;\n    }}").unwrap();
+                        writeln!(placed, "    ({name:?}, {value:?}),").unwrap();
+                    }
                 } else if dir == "nodes" {
                     writeln!(types, "            ({name:?}, nodes::{name}::node_type as fn() -> mr_core::NodeType),").unwrap();
                 } else if dir == "apis" {
@@ -122,6 +129,8 @@ fn main() {
         writeln!(code, "}}").unwrap();
         writeln!(linked, "}}").unwrap();
     }
+    writeln!(code, "/// The components stating their node type (`pub type Is<'s>`), each as the Rust value a\n/// program places ([`mr_core::Structure::add`]).\npub mod parts {{\n{typed}}}").unwrap();
+    writeln!(code, "/// Every component of [`parts`] with the name of its value there.\npub const PLACED: &[(&str, &str)] = &[\n{placed}];").unwrap();
     let mut programs = String::new();
     let base = Path::new(&manifest).join("programs");
     println!("cargo::rerun-if-changed={}", base.display());

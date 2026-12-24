@@ -199,6 +199,10 @@ fn a_program_names_components_only_as_a_graph_file_does() {
         ("src/says.rs", "fn program(s: &Structure) { s.node(\"some_part\"); }\n"),
         ("tests/says.rs", "fn program(s: &Structure) { s.node(\"some_part\"); }\n"),
         ("tests/reaches.rs", "use mr_parts::components::some_part::shared;\n"),
+        ("programs/places.rs", "use mr_parts::parts::{Other, SomePart};\n"),
+        ("src/places.rs", "fn program(s: &Structure) { s.add(mr_parts::parts::SomePart); }\n"),
+        ("src/groups.rs", "use mr_parts::parts::{Other, SomePart};\n"),
+        ("src/others.rs", "use mr_parts::parts::{Other, SomePartOther};\n"),
     ] {
         let file = tree.join(PARTS).join(file);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -207,7 +211,7 @@ fn a_program_names_components_only_as_a_graph_file_does() {
     let mut v = violations_typed(&tree, None, &[]);
     v.sort();
     let named = |f: &str| format!("crates/mr-parts/{f} names components/some_part");
-    assert_eq!(v, [named("programs/reaches.rs"), named("src/says.rs"), named("tests/reaches.rs")]);
+    assert_eq!(v, [named("programs/reaches.rs"), named("src/groups.rs"), named("src/places.rs"), named("src/says.rs"), named("tests/reaches.rs")]);
 }
 
 /// The words the core never says (lower case), with what each would name.

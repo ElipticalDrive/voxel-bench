@@ -67,6 +67,23 @@ fn a_source_that_does_not_compile_is_a_diagnostic_on_its_line() {
     assert!(d.message.contains("mismatched types"), "{d}");
 }
 
+/// Of nodes placed as Rust values, a wrong input, a value of another type and a wrong output are
+/// each refused by the compiler on its line, by name, and nothing else is.
+#[test]
+fn a_node_type_s_wrong_name_or_type_is_a_diagnostic_on_its_line() {
+    let said = mr_parts::host::build(&source("wrong_typed.rs")).unwrap_err();
+    let mut errors: Vec<(usize, &str)> = said.iter().filter(|d| d.error && d.line > 0).map(|d| (d.line, d.message.as_str())).collect();
+    errors.sort();
+    let text = std::fs::read_to_string(source("wrong_typed.rs")).unwrap();
+    let line = |what: &str| text.lines().position(|l| l.contains(what)).unwrap() + 1;
+    let want = [
+        (line("camra"), "no method named `camra` found for struct `QueryHits<'s>` in the current scope"),
+        (line("lights"), "an input taking `Lights` is given `View`"),
+        (line("prim.hit)"), "no field `hit` on type `QueryHits<'_>`"),
+    ];
+    assert_eq!(errors, want, "{said:?}");
+}
+
 /// The words of output `name` of `outputs`.
 fn words<'a>(outputs: &'a [Output], name: &str) -> &'a [u32] {
     &outputs.iter().find(|o| o.name == name).unwrap_or_else(|| panic!("no output `{name}`")).words

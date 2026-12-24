@@ -7,22 +7,20 @@ use std::sync::Arc;
 use crate::edges::{
     camera_data,
     field::{self, Field},
-    the_world::{self, lighting::sky::{self, Lights}, materials::{self, Seen, pictures}},
+    the_world::{self, lighting::sky::{self, Lights}, materials::{self, Seen, levels, pictures}},
     ray_query::{self, Held, Hit, laid},
 };
 use crate::image::Rgb;
 use mr_core::{
-    Access, Members, EdgeOf, Extent, Domain, FnDecl, Io, MetaField, NodeType, Out, Port, Read, Write,
+    Access, Members, Extent, Domain, FnDecl, Io, MetaField, Out, Port, Read, Write,
 };
 
-pub fn node_type() -> NodeType {
-    NodeType {
-        doc: "Shades a view's hits with materials and lights.",
-        inputs: vec![EdgeOf::of::<materials::Value>(), EdgeOf::of::<ray_query::laid::Value>(), EdgeOf::of::<camera_data::View>(), EdgeOf::of::<sky::Lights>()],
-        outputs: vec![EdgeOf::of::<field::Value<Rgb>>()],
-        form: &[MetaField::IS_COMPARED],
-        ..Default::default()
-    }
+mr_core::node_type! {
+    Shading: "Shades a view's hits with materials and lights.";
+    takes { hits: laid::Value, view: camera_data::View, materials: materials::Value, lights: sky::Lights }
+    may_take { pictures: pictures::Value, levels: levels::Value }
+    gives { colour: field::Value<Rgb> }
+    form: &[MetaField::IS_COMPARED],
 }
 
 /// The inputs a component of this type reads first, in this order: `hits` (orientation where

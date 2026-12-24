@@ -61,6 +61,45 @@
 //! assert!(a.library.component("my_part").is_some());
 //! ```
 //!
+//! **Nodes of a node type.** A node placed by its component as a Rust value
+//! ([`Structure::add`]) has its node type's inputs as methods and outputs as fields: a wrong
+//! name, a value of another type or an input it has not is refused by the compiler. The calls
+//! above are what they record, so the two are mixed freely. A node type is declared once
+//! ([`node_type!`](crate::node_type)); a mark is put on the value read.
+//!
+//! ```
+//! use mr_core::structure::{Holds, Part, Structure};
+//!
+//! pub struct Whole;
+//! pub struct Member;
+//! // Read where a member is asked for, a whole gives it.
+//! impl Holds<Member> for Whole {}
+//!
+//! mod walk {
+//!     mr_core::node_type! {
+//!         Walk: "Walks.";
+//!         takes { rays: super::Member, eye: u32 }
+//!         may_take { more: u64 }
+//!         gives { hits: u64 }
+//!         form: &[mr_core::MetaField::IS_COMPARED],
+//!     }
+//! }
+//! struct SomeWalk;
+//! impl Part for SomeWalk {
+//!     const NAME: &'static str = "some_walk";
+//!     type Is<'s> = walk::Walk<'s>;
+//! }
+//!
+//! let s = Structure::default();
+//! let whole = s.input("some whole").named("whole").holding::<Whole>();
+//! let eye = s.node("some_eye").named("eye");
+//! let walk = s.add(SomeWalk).named("walk").knob("far", 9).rays(whole).eye(eye.out("eye"));
+//! walk.more(walk.hits.late());
+//! s.output(walk.hits);
+//! let g = s.graph().unwrap();
+//! assert_eq!(g.edges.iter().map(|e| (e.to.port.as_str(), e.late)).collect::<Vec<_>>(), [("rays", false), ("eye", false), ("more", true)]);
+//! ```
+//!
 //! **Names.** An object has the name it is given. One given none is named, once the structure
 //! is asked for as a graph, after what it is: a node after its component, an input node after
 //! its type (its words joined by `_`), a group likewise, a unit after its devices (joined by `_`), a work group `work_group`, an output
@@ -80,8 +119,10 @@ use crate::{
 };
 
 mod settings;
+mod typed;
 mod written;
 pub use settings::{PLACE, Said, Settings};
+pub use typed::{Given, Holds, Marked, Part, Placed, Read, Reads};
 pub use written::written;
 
 /// A value given to a knob or a field: a number, or the name of one of the knob's modes.
@@ -172,6 +213,12 @@ struct MadeEdge {
     from: Source,
     to: usize,
     port: String,
+    how: How,
+}
+
+/// How an edge is read: what the calls marking it say.
+#[derive(Clone, Default)]
+struct How {
     marks: Vec<Mark>,
     knobs: Values,
     gates: Vec<Gate>,
@@ -461,7 +508,7 @@ impl Structure {
             let shown = end(&o.from);
             (o.name.as_ref(), if matches!(o.from, Source::Input(_) | Source::Group(_, None)) { shown.node } else { shown.port })
         });
-        let outputs = names("output or observed edge", given, made.edges.iter().filter_map(|e| e.observe.as_ref()))?;
+        let outputs = names("output or observed edge", given, made.edges.iter().filter_map(|e| e.how.observe.as_ref()))?;
 
         let mut g = Graph::default();
         for (k, name) in made.units.iter().zip(&units) {
@@ -495,10 +542,10 @@ impl Structure {
         for e in &made.edges {
             let (from, to) = (end(&e.from), End { node: nodes[e.to].clone(), port: e.port.clone() });
             let said = |why: String| format!("edge {from} -> {to}: {why}");
-            if e.marks.len() > 1 {
-                return Err(said(format!("marked more than once ({:?})", e.marks)));
+            if e.how.marks.len() > 1 {
+                return Err(said(format!("marked more than once ({:?})", e.how.marks)));
             }
-            let is = |m: Mark| e.marks.contains(&m);
+            let is = |m: Mark| e.how.marks.contains(&m);
             let decls = if is(Mark::Async) { asynchronous::KNOBS } else { &[] };
             let gate = |g: &Gate| Ok(GateSpec { knobs: numbers(&g.knobs, crate::gate::KNOBS)?, places: g.places.clone() });
             g.edges.push(EdgeSpec {
@@ -506,10 +553,10 @@ impl Structure {
                 iterated: is(Mark::Iterated),
                 late: is(Mark::Late),
                 asynchronous: is(Mark::Async),
-                knobs: numbers(&e.knobs, decls).map_err(said)?,
-                gates: e.gates.iter().map(gate).collect::<Result<_, String>>().map_err(said)?,
-                observe: e.observe.clone(),
-                places: e.places.clone(),
+                knobs: numbers(&e.how.knobs, decls).map_err(said)?,
+                gates: e.how.gates.iter().map(gate).collect::<Result<_, String>>().map_err(said)?,
+                observe: e.how.observe.clone(),
+                places: e.how.places.clone(),
                 from,
                 to,
             });
@@ -717,73 +764,88 @@ impl<'s> Node<'s> {
     /// Hands its input port `port` a reference to `from`: the edge between them.
     #[track_caller]
     pub fn read(self, port: &str, from: impl Into<Output<'s>>) -> Edge<'s> {
-        let from = from.into();
+        self.take(port, Read { from: from.into(), how: How::default() })
+    }
+
+    /// Hands its input port `port` the value `read`, marked as it says: the edge between them.
+    #[track_caller]
+    pub fn take(self, port: &str, read: Read<'s>) -> Edge<'s> {
+        let Read { from, mut how } = read;
         self.of.own(from.of, "a node reads");
+        how.places.made = Some(Place::of_caller());
         let all = &mut self.of.made.borrow_mut().edges;
-        let (marks, knobs, gates) = (vec![], vec![], vec![]);
-        all.push(MadeEdge { from: from.from, to: self.at, port: port.into(), marks, knobs, gates, observe: None, places: Places::made_at(Place::of_caller()) });
+        all.push(MadeEdge { from: from.from, to: self.at, port: port.into(), how });
         Edge { of: self.of, at: all.len() - 1 }
     }
 }
 
+/// The methods saying how an edge is read, each giving `$gives`: of an edge made
+/// ([`Edge`]), and of a value a node of a node type is handed ([`Reads`]).
+macro_rules! says_how {
+    ($gives:ty) => {
+        /// Marks it `fuse`: it must be fused.
+        #[track_caller]
+        pub fn fuse(self) -> $gives {
+            self.said(Call::Fuse, "", |e| e.marks.push(Mark::Fuse))
+        }
+
+        /// Marks it `apart`: it is never fused.
+        #[track_caller]
+        pub fn apart(self) -> $gives {
+            self.said(Call::Apart, "", |e| e.marks.push(Mark::Apart))
+        }
+
+        /// Marks it `iterated`: its value is read in the next round.
+        #[track_caller]
+        pub fn iterated(self) -> $gives {
+            self.said(Call::Iterated, "", |e| e.marks.push(Mark::Iterated))
+        }
+
+        /// Marks it `late`: the value read is the one before.
+        #[track_caller]
+        pub fn late(self) -> $gives {
+            self.said(Call::Late, "", |e| e.marks.push(Mark::Late))
+        }
+
+        /// Marks it `async`: its producer runs at its own pace.
+        #[track_caller]
+        pub fn asynchronous(self) -> $gives {
+            self.said(Call::Asynchronous, "", |e| e.marks.push(Mark::Async))
+        }
+
+        /// Sets its knob `name`, one its mark declares.
+        #[track_caller]
+        pub fn knob(self, name: &str, value: impl Into<Setting>) -> $gives {
+            self.said(Call::Knob, name, |e| e.knobs.push((name.into(), value.into())))
+        }
+
+        /// Hands its value to the caller under `name`.
+        #[track_caller]
+        pub fn observe(self, name: &str) -> $gives {
+            self.said(Call::Observe, "", |e| e.observe = Some(name.into()))
+        }
+
+        /// Puts a gate on it, after those it has.
+        #[track_caller]
+        pub fn gate(self, mut gate: Gate) -> $gives {
+            gate.places.made = Some(Place::of_caller());
+            self.said(Call::Gate, "", |e| e.gates.push(gate))
+        }
+    };
+}
+use says_how;
+
 impl Edge<'_> {
     /// `set` made on it by the method `call`, saying what it names `of`.
     #[track_caller]
-    fn with(self, call: Call, of: &str, set: impl FnOnce(&mut MadeEdge)) -> Self {
-        let made = &mut self.of.made.borrow_mut().edges[self.at];
+    fn said(self, call: Call, of: &str, set: impl FnOnce(&mut How)) -> Self {
+        let made = &mut self.of.made.borrow_mut().edges[self.at].how;
         made.places.say(call, of, Place::of_caller());
         set(made);
         self
     }
 
-    /// Marks it `fuse`: it must be fused.
-    #[track_caller]
-    pub fn fuse(self) -> Self {
-        self.with(Call::Fuse, "", |e| e.marks.push(Mark::Fuse))
-    }
-
-    /// Marks it `apart`: it is never fused.
-    #[track_caller]
-    pub fn apart(self) -> Self {
-        self.with(Call::Apart, "", |e| e.marks.push(Mark::Apart))
-    }
-
-    /// Marks it `iterated`: its value is read in the next round.
-    #[track_caller]
-    pub fn iterated(self) -> Self {
-        self.with(Call::Iterated, "", |e| e.marks.push(Mark::Iterated))
-    }
-
-    /// Marks it `late`: the value read is the one before.
-    #[track_caller]
-    pub fn late(self) -> Self {
-        self.with(Call::Late, "", |e| e.marks.push(Mark::Late))
-    }
-
-    /// Marks it `async`: its producer runs at its own pace.
-    #[track_caller]
-    pub fn asynchronous(self) -> Self {
-        self.with(Call::Asynchronous, "", |e| e.marks.push(Mark::Async))
-    }
-
-    /// Sets its knob `name`, one its mark declares.
-    #[track_caller]
-    pub fn knob(self, name: &str, value: impl Into<Setting>) -> Self {
-        self.with(Call::Knob, name, |e| e.knobs.push((name.into(), value.into())))
-    }
-
-    /// Hands its value to the caller under `name`.
-    #[track_caller]
-    pub fn observe(self, name: &str) -> Self {
-        self.with(Call::Observe, "", |e| e.observe = Some(name.into()))
-    }
-
-    /// Puts a gate on it, after those it has.
-    #[track_caller]
-    pub fn gate(self, mut gate: Gate) -> Self {
-        gate.places.made = Some(Place::of_caller());
-        self.with(Call::Gate, "", |e| e.gates.push(gate))
-    }
+    says_how!(Self);
 }
 
 impl Shown<'_> {
