@@ -143,7 +143,7 @@ fn the_world_inputs_hour_moves_its_sun_and_leaves_a_world_without_one() {
 #[test]
 fn the_days_knobs_leave_the_worlds_own_direction_lights_unmoved() {
     let _keep = mr_core::Keep::new();
-    let lights = read_by("spine-shadow-rays", "world.lighting.lights");
+    let lights = read_by("spine-sunlit", "world.lighting.lights");
     let n = lights.stored.expect("stored").words;
     let nine = generated(9.0, 45.0, 80.0);
     let direction = |l: &[u32]| l[0] == nine[0];
@@ -170,7 +170,7 @@ fn the_days_knobs_leave_the_worlds_own_direction_lights_unmoved() {
 #[test]
 fn a_world_feeding_a_light_that_moves_changes_the_lit_frame_as_the_reference() {
     let _keep = mr_core::Keep::new();
-    let lights = read_by("spine-shadow-rays", "world.lighting.lights");
+    let lights = read_by("spine-sunlit", "world.lighting.lights");
     let n = lights.stored.expect("stored").words;
     let moving: Vec<&str> = mr_parts::worlds()
         .iter()
@@ -184,7 +184,7 @@ fn a_world_feeding_a_light_that_moves_changes_the_lit_frame_as_the_reference() {
         })
         .collect();
     assert!(!moving.is_empty(), "no world's lights move by its feed");
-    let (lib, g) = (mr_parts::library(), mr_testing::graph("spine-shadow-rays"));
+    let (lib, g) = (mr_parts::library(), mr_testing::graph("spine-sunlit"));
     let options = mr_core::Options { builds: mr_core::Builds::Wait, ..Default::default() };
     for &world in &moving {
         if let Some(program) = mr_testing::compiled(&g, &lib, options) {
@@ -194,7 +194,7 @@ fn a_world_feeding_a_light_that_moves_changes_the_lit_frame_as_the_reference() {
             let (_, second, third) = (frame(), frame(), frame());
             assert_ne!(second.rgb, third.rgb, "{world}: a light moved, the frame did not");
         }
-        for name in ["spine-shadow-rays", "spine-soft-shadows", "spine-sunlit-medium"] {
+        for name in ["spine-sunlit", "spine-sunlit shade=soft_shadows view.extent=1", "spine-sunlit-medium"] {
             // Against the reference derived from the graph itself: what is compared is the
             // technique, within the bound its own components state given equal inputs.
             let g = mr_testing::graph(name);

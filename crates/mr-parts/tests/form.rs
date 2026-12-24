@@ -7,14 +7,9 @@ use mr_core::{Graph, Options, Program};
 
 const SIZE: [u32; 2] = [64, 40];
 
-/// The shipped graph `name` with its view's headroom set to `headroom`; a name ending in `+gpu`:
-/// the graph before it with its walk, primary rays and shading on the GPU.
+/// The shipped graph `name` (`NAME SETTING...`) with its view's headroom set to `headroom`.
 fn at(name: &str, headroom: u32) -> Graph {
-    let (file, gpu) = name.strip_suffix("+gpu").map_or((name, false), |f| (f, true));
-    let mut g = mr_testing::graph(file);
-    if gpu {
-        mr_testing::on_gpu(&mut g, |n| ["walk", "prim", "shade"].contains(&n.id.as_str()));
-    }
+    let mut g = mr_testing::graph(name);
     let view = g.inputs.iter_mut().find(|i| i.name == "view").expect("a view");
     view.fields.push(("headroom".into(), headroom.into()));
     g
@@ -62,14 +57,14 @@ fn a_shipped_graph_gives_its_colour_clipped_at_its_headroom() {
     }
 }
 
-/// The sunlit writers too: spine-shadow-rays, its light reaching above 1, clipped at headroom 0
+/// The sunlit writers too: spine-sunlit, its light reaching above 1, clipped at headroom 0
 /// and not at 2, on the CPU and the GPU.
 #[test]
 fn a_sunlit_writer_gives_its_colour_clipped_at_its_headroom() {
-    let top = clipped_at_the_headroom("spine-shadow-rays").expect("the CPU");
-    assert!(top > 1.0, "spine-shadow-rays: nothing above 1 at headroom 2 ({top})");
-    if let Some(top) = clipped_at_the_headroom("spine-shadow-rays+gpu") {
-        assert!(top > 1.0, "spine-shadow-rays on the GPU: nothing above 1 at headroom 2 ({top})");
+    let top = clipped_at_the_headroom("spine-sunlit").expect("the CPU");
+    assert!(top > 1.0, "spine-sunlit: nothing above 1 at headroom 2 ({top})");
+    if let Some(top) = clipped_at_the_headroom("spine-sunlit walk.place=gpu prim.place=gpu shade.place=gpu") {
+        assert!(top > 1.0, "spine-sunlit on the GPU: nothing above 1 at headroom 2 ({top})");
     }
 }
 

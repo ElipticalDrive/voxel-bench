@@ -24,8 +24,8 @@ spine-fog 2
 spine walk.place=gpu prim.place=gpu shade.place=gpu 0
 spine-mesh 0
 spine walk=brute_walk 0
-spine-shadow-rays 0
-spine-soft-shadows 0
+spine-sunlit 0
+spine-sunlit shade=soft_shadows view.extent=1 0
 spine-sunlit-medium 32
 spine-transparency 0
 spine 0

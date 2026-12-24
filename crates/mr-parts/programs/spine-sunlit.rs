@@ -1,5 +1,5 @@
-//! The spine shaded under the world's lights by shadow rays: each light's ray from the hit point
-//! through the same walk, the sky the world's.
+//! The spine shaded under the world's lights, each hit's light found through the same walk, the
+//! sky the world's.
 use mr_core::structure::{Build, Structure};
 
 /// The renderer.

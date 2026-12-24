@@ -67,10 +67,10 @@ fn third_fed(g: &Graph) -> Vec<u32> {
 #[test]
 fn soft_shadows_made_without_the_extent_shade_as_the_graph_asking_none_bit_for_bit() {
     let _keep = mr_core::Keep::new();
-    let soft = graph("spine-soft-shadows");
+    let soft = graph("spine-sunlit shade=soft_shadows view.extent=1");
     assert!(asks_extent(&soft), "the soft graph asks the extent");
     let without = asking(&soft, false);
-    let hard = graph("spine-shadow-rays");
+    let hard = graph("spine-sunlit");
     let world = mr_testing::tests_world();
     for (s, h) in [(without.clone(), hard.clone()), (all_on_gpu(&without), all_on_gpu(&hard))] {
         let Some(a) = third(&s, world) else { continue };
@@ -86,7 +86,7 @@ fn soft_shadows_made_without_the_extent_shade_as_the_graph_asking_none_bit_for_b
 #[test]
 fn a_view_asking_the_extent_is_refused_for_a_graph_holding_a_hard_reader() {
     let lib = mr_parts::library();
-    let spine = graph("spine-shadow-rays");
+    let spine = graph("spine-sunlit");
     // `spine` with its shading made by `component`.
     let shaded_by = |component: &str| {
         let mut g = spine.clone();
