@@ -6,8 +6,9 @@
 //! frames at each of a few sizes its seed gives (changing while it runs, no elements among them,
 //! an input stating one sometimes of its own: [`mr_core::sample::sizes`]; its input nodes fed
 //! values the library's generators make, [`mr_core::sample::Feeds`]), where a node refusing an
-//! input outside the region it states is a defined failure (counted) and any other failure is a finding. Then it is compiled fused
-//! (builds waited for) and runs the same frames; each output is compared with the unfused one
+//! input outside the region it states is a defined failure (counted) and any other failure is a
+//! finding. Then it is compiled fused (builds waited for) and runs the same frames, both on a
+//! deterministic schedule ([`compared`]); each output is compared with the unfused one
 //! in its type's own measure ([`Compared`]) and the ideal-ness printed per graph and in total,
 //! no tolerance asserted, with how many graphs fused an edge (at least [`FUSING`] in a full
 //! run: further seeds sampled until so many did, bounded, their findings kept; per graph the
@@ -34,6 +35,7 @@ use mr_core::{
     MetaValue, NodeType, Options, Out, Port, Program, Read, Stored, Write, input,
 };
 use std::sync::OnceLock;
+use std::time::Duration;
 
 /// Seeds sampled by default.
 const SEEDS: u64 = 100;
@@ -413,6 +415,16 @@ fn one(t: &mut Tally, seed: u64) {
     one_graph(t, seed, g, sizes);
 }
 
+/// The options a graph is run with to be compared, fused (builds waited for) or not: a
+/// deterministic schedule, so that the frames of both runs hold values made from the same
+/// inputs whatever the pace of their producers. Outputs made by different parts arrive at no
+/// time known in advance (an output's arrivals are no edge's, so none is reported); run on
+/// their own schedule two runs' frames would match by time, not by what made them.
+fn compared(fuse: bool) -> Options {
+    let builds = if fuse { Builds::Wait } else { Options::default().builds };
+    Options { fuse, builds, deterministic: true, ..Options::default() }
+}
+
 /// Graph `g` run unfused and fused over `sizes`, its inputs fed values of seed `seed`: tallied
 /// in `t`, what differs a finding.
 fn one_graph(t: &mut Tally, seed: u64, g: Graph, sizes: Vec<Size>) {
@@ -424,7 +436,6 @@ fn one_graph(t: &mut Tally, seed: u64, g: Graph, sizes: Vec<Size>) {
     if let Err(why) = written(&g, "") {
         return finding(t, seed, &g, &sizes, format!("no program builds it: {why}"));
     }
-    let unfused = Options { fuse: false, ..Options::default() };
     let fed = |t: &mut Tally, p: &Program| match Feeds::new(&lib, p, seed) {
         Ok(f) => Some(f),
         Err(e) => {
@@ -432,7 +443,7 @@ fn one_graph(t: &mut Tally, seed: u64, g: Graph, sizes: Vec<Size>) {
             None
         }
     };
-    let mut p = match Program::compile_with(&g, &lib, unfused) {
+    let mut p = match Program::compile_with(&g, &lib, compared(false)) {
         Ok(p) => p,
         Err(invalid) => {
             for i in &invalid {
@@ -459,8 +470,7 @@ fn one_graph(t: &mut Tally, seed: u64, g: Graph, sizes: Vec<Size>) {
     };
     drop(p);
     t.ran += 1;
-    let fused = Options { fuse: true, builds: Builds::Wait, ..Options::default() };
-    let mut q = match Program::compile_with(&g, &lib, fused) {
+    let mut q = match Program::compile_with(&g, &lib, compared(true)) {
         Ok(q) => q,
         Err(e) => return finding(t, format!("runs unfused, refused fused: {}", e.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))),
     };
@@ -590,6 +600,54 @@ fn reader<const HELD: u32>() -> Component {
     let parts = port.parts.as_ref().unwrap().names(HELD);
     let input = parts.into_iter().fold(port.clone(), |p, part| p.reads(part));
     hands(vec![input], Port { name: "out", parts: None, ..port.holding(HELD) }, |_| Box::new(Hands { held: HELD, reads: true }))
+}
+
+/// How long a run of [`slow`] takes.
+const SLOW: Duration = Duration::from_millis(100);
+
+/// A node reading every part of [`parted`]'s type and handing it on, each call taking [`SLOW`].
+fn slow() -> Component {
+    struct Slow(Hands);
+    impl DynNode for Slow {
+        fn call(&mut self, i: usize, io: &mut Io) {
+            std::thread::sleep(SLOW);
+            self.0.call(i, io);
+        }
+    }
+    let new = |_: &mr_core::Knobs| -> Box<dyn DynNode> { Box::new(Slow(Hands { held: u32::MAX, reads: true })) };
+    hands(reader::<{ u32::MAX }>().inputs, reader::<{ u32::MAX }>().outputs.remove(0), new)
+}
+
+/// Two outputs made apart, one by a node taking a while, compare frame by frame whatever their
+/// pace: run with the options of the comparison ([`compared`]) the frames are the same whether
+/// the caller waits between them, the slow part finishing meanwhile, or not.
+#[test]
+fn outputs_made_apart_compare_whatever_their_pace() {
+    let mut lib = mr_parts::library();
+    lib.components_mut().extend([("gives", mr_core::component_maker(generator)), ("every", mr_core::component_maker(reader::<{ u32::MAX }>)), ("slow", mr_core::component_maker(slow))]);
+    lib.types_mut().push(("planted_source", source));
+    let g = built(|s| {
+        let i = s.input(&parted().0).named("i");
+        let (r, w) = (s.node("every").named("r"), s.node("slow").named("w"));
+        r.read("in", i);
+        w.read("in", i);
+        s.output(r.out("out")).named("quick");
+        s.output(w.out("out")).named("slow");
+    });
+    let frames = |pause: Duration| {
+        let mut p = Program::compile_with(&g, &lib, compared(false)).unwrap_or_else(|e| panic!("{e:?}"));
+        let mut feeds = Feeds::new(&lib, &p, 1).unwrap();
+        let frame = |p: &mut Program, feeds: &mut Feeds| {
+            feeds.feed(p).unwrap();
+            let out: Vec<(String, Vec<u32>)> = p.next_stored().unwrap().into_iter().map(|(n, w, _)| (n, w.to_vec())).collect();
+            std::thread::sleep(pause);
+            (out, p.arrived())
+        };
+        (0..4).map(|_| frame(&mut p, &mut feeds)).collect::<Vec<_>>()
+    };
+    let (hurried, waited) = (frames(Duration::ZERO), frames(3 * SLOW));
+    assert!(waited.iter().any(|(out, _)| out.iter().any(|(n, w)| n == "slow" && !w.is_empty())), "the slow output arrives: {waited:?}");
+    assert_eq!(hurried, waited);
 }
 
 /// An input is fed the parts it holds, asked of the program, by a generator giving parts on
