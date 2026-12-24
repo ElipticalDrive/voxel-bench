@@ -31,7 +31,9 @@ In files of their own: [Node types and references](node-references.md) ·
   the range from the 5th to the 95th percentile. A new set of scores is judged against the
   recorded distribution by a two-sample rank test (Mann-Whitney), and worse is a finding; a
   technique recorded as exact is found worse at any score below 100 %; a single score below
-  everything recorded is reported with its seed and is no failure by itself. A new set that is better
+  everything recorded is reported with its seed and is no failure by itself. The search for such
+  scores (`multirenderer fuzz`) ends non-zero when it finds one: something was found, not failed.
+  A new set that is better
   by the same test at the same level replaces the recorded distribution, so that a later fall
   back to the old scores is found as worse; the replacement is shown when it happens (owner,
   2026-12-01).
