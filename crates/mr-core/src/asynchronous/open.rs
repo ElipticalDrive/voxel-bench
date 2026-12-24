@@ -69,14 +69,14 @@ pub(crate) fn values(called: &[Called]) -> Vec<(String, usize)> {
 
 /// What open functions handed between programs are made over.
 #[derive(Clone)]
-pub(crate) struct Closure {
+pub(crate) struct HandedClosure {
     /// Their node, then every node they call, at any depth ([`closure`]).
     pub(crate) nodes: Vec<Called>,
     /// The output of the first one (its index) they are the value of.
     pub(crate) output: usize,
 }
 
-impl Closure {
+impl HandedClosure {
     /// What a source hands on for them.
     pub(super) fn gift(&self) -> Gift {
         Gift::Open(self.nodes.iter().map(|n| n.id.clone()).collect(), values(&self.nodes), empties(&self.nodes))
@@ -109,10 +109,10 @@ pub(super) fn closure_of(
     gates: &[Gate],
     arrives: &dyn Fn(usize) -> bool,
     end: &End,
-) -> Result<Closure, String> {
+) -> Result<HandedClosure, String> {
     let (_, output) = source_of(graph, component, at, gates, end)?;
     let f = at(end).ok_or(format!("no node `{}`", end.node))?;
-    Ok(Closure { nodes: closure(lib, graph, component, at, gates, arrives, f)?, output })
+    Ok(HandedClosure { nodes: closure(lib, graph, component, at, gates, arrives, f)?, output })
 }
 
 /// The nodes the open functions of node `f` of `graph` are made over: `f` first, then every
@@ -274,7 +274,7 @@ fn visit(
 
 /// What a source hands on per output: open functions as the state words of `closures`' nodes,
 /// any other output as the program's output `name` gives it its port's name.
-pub(super) fn gifts(ports: &[Port], closures: &[Option<Closure>], name: impl Fn(&str) -> String) -> Vec<Gift> {
+pub(super) fn gifts(ports: &[Port], closures: &[Option<HandedClosure>], name: impl Fn(&str) -> String) -> Vec<Gift> {
     ports
         .iter()
         .zip(closures)

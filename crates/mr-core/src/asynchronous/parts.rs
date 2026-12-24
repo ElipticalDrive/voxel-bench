@@ -14,9 +14,9 @@ use crate::{
     model::{Out, Write},
 };
 use super::{
-    open::{Closure, Gift, closure_of, gifts},
+    open::{Gift, HandedClosure, closure_of, gifts},
     producer::{Lines, Paused, Producer, own_nodes, start},
-    queue::{Queue, Reader, carries, changes, waiting},
+    queue::{PartId, Queue, carries, changes, waiting},
     run::{Arrival, Given, Gives, Shared, given_name},
 };
 
@@ -38,12 +38,12 @@ pub(super) struct Part {
 /// A source node read asynchronously: its id, the outputs read so and how each is written,
 /// and the parts reading it (each with how many values may wait for it and whether it is on a
 /// cycle with the source's producer).
-type Source = (String, Vec<Port>, Vec<Out>, Vec<(Reader, Option<u64>, bool)>, Vec<Option<Closure>>);
+type Source = (String, Vec<Port>, Vec<Out>, Vec<(PartId, Option<u64>, bool)>, Vec<Option<HandedClosure>>);
 
 /// An asynchronous edge run: its index, the roots of its source's and its reader's parts, its
 /// output port, how that output is written, how many values may wait on it, and for open
 /// functions what they are made over.
-type Crossing = (usize, usize, usize, Port, Option<Out>, Option<u64>, Option<Closure>);
+type Crossing = (usize, usize, usize, Port, Option<Out>, Option<u64>, Option<HandedClosure>);
 
 /// Nodes that are one part's; by the name of the joining part joining what they make, if one does.
 pub(crate) type Together = (Option<String>, Vec<String>);
@@ -63,7 +63,7 @@ pub(crate) struct Split {
     pub(crate) lockstep: Vec<Option<Result<(), String>>>,
     parts: Vec<Part>,
     /// Every queue of the lines, on its line: made where it is not yet there.
-    queues: Vec<(Arc<Shared>, (String, Reader), Queue)>,
+    queues: Vec<(Arc<Shared>, (String, PartId), Queue)>,
 }
 
 pub(super) fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
@@ -257,14 +257,14 @@ pub(crate) fn split(
     // An edge whose source's program reads it is a late edge of that program, its value kept
     // across a change of size; it stays in the program's graph.
     taken.retain(|&(_, rf, rt, ..)| reader(rf) != reader(rt));
-    let part_of: Vec<Reader> = (0..graph.nodes.len()).map(|n| reader(root(&mut parent, n))).collect();
+    let part_of: Vec<PartId> = (0..graph.nodes.len()).map(|n| reader(root(&mut parent, n))).collect();
     // Per node, the parts holding it: its own; an input node read by ordinary edges also every
     // part reading it so, and its own only where it is not alone there (joined, a producer of
     // input nodes) or an output reads it.
     let roots_of: Vec<usize> = (0..graph.nodes.len()).map(|n| root(&mut parent, n)).collect();
     let mut sizes: HashMap<usize, usize> = HashMap::new();
     roots_of.iter().for_each(|&r| *sizes.entry(r).or_default() += 1);
-    let mut held_by: Vec<Vec<Reader>> = part_of.iter().map(|&k| vec![k]).collect();
+    let mut held_by: Vec<Vec<PartId>> = part_of.iter().map(|&k| vec![k]).collect();
     for e in graph.edges.iter().filter(|e| !e.asynchronous) {
         if let (Some(a), Some(b)) = (at(&e.from), at(&e.to))
             && !joins(a, b)
@@ -683,7 +683,7 @@ impl Split {
                 continue;
             }
             done.push(shared);
-            let keys: HashSet<&(String, Reader)> = self.queues.iter().filter(|(s, ..)| Arc::ptr_eq(s, shared)).map(|(_, k, _)| k).collect();
+            let keys: HashSet<&(String, PartId)> = self.queues.iter().filter(|(s, ..)| Arc::ptr_eq(s, shared)).map(|(_, k, _)| k).collect();
             shared.lock().queues.retain(|k, _| keys.contains(k));
         }
     }
@@ -705,7 +705,7 @@ impl Split {
         inputs: &[crate::input::Input],
     ) -> Result<Paused, Vec<Invalid>> {
         let paused = Paused::new(producers);
-        let other = |(shared, key, queue): &&(Arc<Shared>, (String, Reader), Queue)| shared.lock().queues.get(key).is_some_and(|q| q.carries != queue.carries);
+        let other = |(shared, key, queue): &&(Arc<Shared>, (String, PartId), Queue)| shared.lock().queues.get(key).is_some_and(|q| q.carries != queue.carries);
         let changed: Vec<_> = self.queues.iter().filter(other).cloned().collect();
         let mut anew = vec![];
         let mut refused = None;

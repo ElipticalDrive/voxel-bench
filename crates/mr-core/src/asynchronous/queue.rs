@@ -7,7 +7,7 @@ use std::{
 };
 
 use crate::{Port, compile::Failure, graph::EdgeSpec, input::InputSet, model::KnobDecl};
-use super::open::Closure;
+use super::open::HandedClosure;
 
 /// The knobs an asynchronous edge has.
 pub(crate) const KNOBS: &[KnobDecl] = &[KnobDecl {
@@ -32,8 +32,8 @@ pub(crate) fn waiting(e: &EdgeSpec) -> Result<Option<u64>, String> {
     }
 }
 
-/// A part reading an asynchronous edge: the caller's part, or the producer of that index.
-pub(super) type Reader = Option<usize>;
+/// A part of a split graph: the caller's, or the producer of that index.
+pub(crate) type PartId = Option<usize>;
 
 /// What a producer and the parts reading it share.
 #[derive(Default)]
@@ -41,17 +41,17 @@ pub(super) struct Line {
     /// Whether a part reading it ran; the producer runs only from then.
     pub(super) started: bool,
     /// Per source node and part reading it, what waits for that part.
-    pub(super) queues: HashMap<(String, Reader), Queue>,
+    pub(super) queues: HashMap<(String, PartId), Queue>,
     pub(super) failed: Option<Failure>,
-    /// It has a program to run ([`Shared::running`]): rousing it means something.
-    pub(super) runs: bool,
+    /// It has a program to run ([`Shared::program`]): rousing it means something.
+    pub(super) has_program: bool,
     /// How many changes wait for its program or are being made to it ([`Shared::change`]): it
     /// starts no run meanwhile.
     pub(super) asked: usize,
     /// Programs are being compiled anew: the producer runs nothing and gives nothing.
     pub(super) paused: bool,
     /// A run of the producer is under way.
-    pub(super) running: bool,
+    pub(super) in_run: bool,
     /// How many runs of the producer began.
     pub(super) begun: u64,
     /// Changes asked of the producer while a run of its was under way.
@@ -65,7 +65,7 @@ impl Line {
     /// Whether the producer is to start nothing now: it stops with its program, a change waits
     /// for it, or programs are being compiled anew.
     pub(super) fn held(&self) -> bool {
-        !self.runs || self.asked > 0 || self.paused
+        !self.has_program || self.asked > 0 || self.paused
     }
 }
 
@@ -75,12 +75,12 @@ pub(super) type Carries = Vec<(TypeId, Vec<crate::parts::Held>)>;
 
 /// Per output read asynchronously, where its type's values are changes ([`Port::changes`]), how
 /// they join.
-pub(super) fn changes(ports: &[Port], closures: &[Option<Closure>]) -> Vec<Option<crate::ChangesJoin>> {
+pub(super) fn changes(ports: &[Port], closures: &[Option<HandedClosure>]) -> Vec<Option<crate::ChangesJoin>> {
     ports.iter().zip(closures).map(|(p, c)| p.changes.filter(|_| c.is_none())).collect()
 }
 
-pub(super) fn carries(ports: &[Port], closures: &[Option<Closure>]) -> Carries {
-    let over = |c: &Option<Closure>| c.iter().flat_map(|c| &c.nodes).map(|n| n.held.clone()).collect();
+pub(super) fn carries(ports: &[Port], closures: &[Option<HandedClosure>]) -> Carries {
+    let over = |c: &Option<HandedClosure>| c.iter().flat_map(|c| &c.nodes).map(|n| n.held.clone()).collect();
     ports.iter().zip(closures).map(|(p, c)| (p.ty, over(c))).collect()
 }
 
@@ -136,6 +136,12 @@ pub(super) struct Queue {
 impl Queue {
     fn has_room(&self) -> bool {
         self.most.is_none_or(|most| (self.values.len() as u64) < most)
+    }
+
+    /// Whether the producer may give its next value here: there is room, or the queue never
+    /// holds it.
+    pub(super) fn takes(&self) -> bool {
+        self.observed || self.has_room()
     }
 
     /// Whether an output's type states that its values are changes.
@@ -212,13 +218,4 @@ fn join_all(changes: &[Option<crate::ChangesJoin>], all: Vec<Vec<Words>>) -> Opt
         }
     }
     Some(newest)
-}
-
-impl Queue {
-
-    /// Whether the producer may give its next value here: there is room, or the queue never
-    /// holds it.
-    pub(super) fn takes(&self) -> bool {
-        self.observed || self.has_room()
-    }
 }

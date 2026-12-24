@@ -358,9 +358,9 @@ impl Gate {
         let link = Link::open(self.setting, &self.traffic)
             .map_err(|e| format!("its connections could not be opened: {e}"))?;
         if self.open {
-            return Ok(Box::new(Closure { link, layout: vec![], words: vec![] }));
+            return Ok(Box::new(OpenGate { link, layout: vec![], words: vec![] }));
         }
-        Ok(Box::new(Crossing {
+        Ok(Box::new(ValueGate {
             stored: self.port.stored.expect("checked: stored"),
             link,
         }))
@@ -724,12 +724,12 @@ impl Expanded {
 }
 
 /// A gate's node: each value it is given, through its stored form, across the relay and back.
-struct Crossing {
+struct ValueGate {
     stored: Stored,
     link: Link,
 }
 
-impl DynNode for Crossing {
+impl DynNode for ValueGate {
     fn call(&mut self, _: usize, io: &mut Io) {
         let words = io.value(0).map(|v| (self.stored.upload)(v)).unwrap_or_default();
         let (arrived, _) = waiting(|| self.link.cross(&words, &[])).unwrap_or_else(|e| self.link.failed(e));
@@ -740,13 +740,13 @@ impl DynNode for Crossing {
 /// A gate's node on an edge of open functions: the words it is given (the state of the nodes
 /// they are made over) and their layout ([`crate::compile`]'s), across the relay and back, the
 /// layout as a header; it holds what arrived.
-struct Closure {
+struct OpenGate {
     link: Link,
     layout: Vec<u32>,
     words: Vec<u32>,
 }
 
-impl DynNode for Closure {
+impl DynNode for OpenGate {
     fn call(&mut self, _: usize, _: &mut Io) {
         (self.words, self.layout) = waiting(|| self.link.cross(&self.words, &self.layout)).unwrap_or_else(|e| self.link.failed(e));
     }

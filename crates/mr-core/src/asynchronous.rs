@@ -106,9 +106,9 @@ mod producer;
 mod queue;
 mod run;
 
-pub(crate) use open::{Called, Closure, Gift, empties, stored_beside, values};
+pub(crate) use open::{Called, Gift, HandedClosure as Closure, empties, stored_beside, values};
 pub(crate) use parts::{Split, Together, split};
 pub use producer::AskedInRuns;
 pub(crate) use producer::{Lines, Producer, asked_in_runs, round, settled};
-pub(crate) use queue::{KNOBS, Words, waiting};
+pub(crate) use queue::{KNOBS, PartId, Words, waiting};
 pub(crate) use run::{Arrival, Feed, Gives, Tap, feeds};

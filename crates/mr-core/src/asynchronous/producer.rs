@@ -14,7 +14,7 @@ use crate::{
     input::{InputElement, InputSet},
     scheduler::{Scheduler, Work},
 };
-use super::{parts::{Part, invalid}, run::{Given, Gives, Running, Shared, Unchanged, drop_contained}};
+use super::{parts::{Part, invalid}, run::{Given, Gives, PartProgram, Shared, Stopped, drop_contained}};
 
 /// The producers of a program ([`Program::asked_in_runs`]).
 pub struct AskedInRuns(Vec<Arc<Shared>>);
@@ -214,7 +214,7 @@ impl Producer {
         let mut line = self.shared.lock();
         match &line.failed {
             Some(f) => Err(f.to_string()),
-            None if !line.runs => Err(Unchanged::Ended.said(node)),
+            None if !line.has_program => Err(Stopped::Ended.said(node)),
             None => {
                 set(&mut line.set);
                 Ok(())
@@ -292,8 +292,8 @@ impl Producer {
         });
         let made = made.unwrap_or_else(|e| {
             Err(vec![match e {
-                Unchanged::Failed(f) => invalid(&f.at, &f.reason),
-                Unchanged::Ended => invalid("a producer", "its thread ended"),
+                Stopped::Failed(f) => invalid(&f.at, &f.reason),
+                Stopped::Ended => invalid("a producer", "its thread ended"),
             }])
         })?;
         let edges = edges.into_iter().zip(made.0.edges().to_vec()).collect();
@@ -340,10 +340,10 @@ fn contained_compiler<T>(make: impl FnOnce() -> Result<T, Vec<Invalid>>) -> Resu
 impl Drop for Producer {
     /// Its part stops: a run under way ends (at once where it waits at a gate), none follows.
     fn drop(&mut self) {
-        self.shared.lock().runs = false;
+        self.shared.lock().has_program = false;
         self.links.close();
-        let running = self.shared.running().take();
-        drop_contained(running);
+        let program = self.shared.program().take();
+        drop_contained(program);
     }
 }
 
@@ -397,9 +397,9 @@ pub(super) fn start(part: Part, lib: &Library, gates: &[Gate], inputs: &[crate::
         }
         let of_changes = |n: &String| producer.ports.get(n).is_some_and(|p| p.changes.is_some());
         let changing = producer.inputs.iter().filter(|(n, _)| of_changes(n)).cloned().collect();
-        *shared.running() = Some(Running { program, sources, on_arrival, finished: None, links, changing });
+        *shared.program() = Some(PartProgram { program, sources, on_arrival, finished: None, links, changing });
         let mut line = shared.lock();
-        line.runs = true;
+        line.has_program = true;
         shared.rouse(&line);
     }
     // A value the text gives is the first: whole elements, as made of its fields; refused only

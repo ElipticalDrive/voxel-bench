@@ -13,7 +13,7 @@ use crate::{
     model::{Out, Write},
     scheduler::{Scheduler, Step, Task, Work, waiting as waiting_for},
 };
-use super::{open::{Closure, Gift}, queue::{Line, Queue, Reader, Words, changes}};
+use super::{open::{Gift, HandedClosure}, queue::{Line, PartId, Queue, Words, changes}};
 
 /// A part as the scheduler and the parts reading it see it: its line and what runs it.
 pub(super) struct Shared {
@@ -21,7 +21,7 @@ pub(super) struct Shared {
     /// Its program and what goes with it, held for the length of a step or of a change; none
     /// where it runs nothing (made only of input nodes, or the caller's), after a crash past
     /// what its program contains, and once its producer is dropped. Locked before `line`.
-    pub(super) running: Mutex<Option<Running>>,
+    pub(super) program: Mutex<Option<PartProgram>>,
     pub(super) task: Task,
     pub(super) scheduler: Arc<Scheduler>,
     /// The lines of the producers reading it that run only on a value arriving: woken when a
@@ -30,19 +30,19 @@ pub(super) struct Shared {
 }
 
 /// Why no change is made to a producer's program.
-pub(super) enum Unchanged {
+pub(super) enum Stopped {
     /// It had failed.
     Failed(Failure),
     /// It crashed past what its program contains, as the change waited or in it.
     Ended,
 }
 
-impl Unchanged {
+impl Stopped {
     /// Said of a change at `node`.
     pub(super) fn said(self, node: &str) -> String {
         match self {
-            Unchanged::Failed(f) => f.to_string(),
-            Unchanged::Ended => format!("{node}: its producer's thread ended"),
+            Stopped::Failed(f) => f.to_string(),
+            Stopped::Ended => format!("{node}: its producer's thread ended"),
         }
     }
 }
@@ -52,7 +52,7 @@ impl Shared {
     pub(super) fn new(scheduler: &Arc<Scheduler>, home: usize) -> Arc<Shared> {
         Arc::new(Shared {
             line: Mutex::default(),
-            running: Mutex::default(),
+            program: Mutex::default(),
             task: Task::on(home),
             scheduler: scheduler.clone(),
             readers: Mutex::default(),
@@ -65,10 +65,10 @@ impl Shared {
 
     /// What runs it, once no other holds it: its holder may need a core to go on, so waiting
     /// for it holds none.
-    pub(super) fn running(&self) -> MutexGuard<'_, Option<Running>> {
-        let locked = || self.running.lock().unwrap_or_else(|e| e.into_inner());
-        match self.running.try_lock() {
-            Ok(running) => running,
+    pub(super) fn program(&self) -> MutexGuard<'_, Option<PartProgram>> {
+        let locked = || self.program.lock().unwrap_or_else(|e| e.into_inner());
+        match self.program.try_lock() {
+            Ok(program) => program,
             Err(TryLockError::Poisoned(e)) => e.into_inner(),
             Err(TryLockError::WouldBlock) => waiting_for(locked),
         }
@@ -76,23 +76,23 @@ impl Shared {
 
     /// Something changed for the producer, `line` its line locked: the scheduler steps it.
     pub(super) fn rouse(self: &Arc<Self>, line: &Line) {
-        if line.runs {
+        if line.has_program {
             self.scheduler.rouse(self.clone());
         }
     }
 
     /// Makes `change` to its program between two of its runs, on the thread asking: a run under
     /// way ends first, and none starts meanwhile.
-    pub(super) fn change<T>(self: &Arc<Self>, change: impl FnOnce(&mut Running) -> T) -> Result<T, Unchanged> {
+    pub(super) fn change<T>(self: &Arc<Self>, change: impl FnOnce(&mut PartProgram) -> T) -> Result<T, Stopped> {
         {
             let mut line = self.lock();
             if let Some(f) = &line.failed {
-                return Err(Unchanged::Failed(f.clone()));
+                return Err(Stopped::Failed(f.clone()));
             }
             line.asked += 1;
-            line.asked_in_runs += u64::from(line.running);
+            line.asked_in_runs += u64::from(line.in_run);
         }
-        let out = self.contained(&mut self.running(), |r| {
+        let out = self.contained(&mut self.program(), |r| {
             // What was set before it, first.
             let set = std::mem::take(&mut self.lock().set);
             r.take(&set);
@@ -101,25 +101,25 @@ impl Shared {
         let mut line = self.lock();
         line.asked -= 1;
         self.rouse(&line);
-        out.ok_or(Unchanged::Ended)
+        out.ok_or(Stopped::Ended)
     }
 
     /// `work` on what runs the part, if anything does; a crash in it (past what its program
     /// contains) fails the part, its program dropped.
-    fn contained<T>(&self, running: &mut Option<Running>, work: impl FnOnce(&mut Running) -> T) -> Option<T> {
-        let on = running.as_mut()?;
+    fn contained<T>(&self, program: &mut Option<PartProgram>, work: impl FnOnce(&mut PartProgram) -> T) -> Option<T> {
+        let on = program.as_mut()?;
         let links = on.links.clone();
         let out = catch_unwind(AssertUnwindSafe(|| crate::gate::opening_into(&links, || work(on))));
         out.map_err(|panic| {
             let mut line = self.lock();
-            line.running = false;
-            line.runs = false;
+            line.in_run = false;
+            line.has_program = false;
             line.failed = Some(Failure {
                 at: "the producer's thread".into(),
                 reason: format!("panicked: {}", panic_text(&*panic)),
             });
             drop(line);
-            drop_contained(running.take());
+            drop_contained(program.take());
             self.joined();
         })
         .ok()
@@ -173,7 +173,7 @@ impl Work for Shared {
     }
 
     fn step(&self) -> Step {
-        self.contained(&mut self.running(), |r| r.step(self)).unwrap_or(Step::Waits)
+        self.contained(&mut self.program(), |r| r.step(self)).unwrap_or(Step::Waits)
     }
 }
 
@@ -183,7 +183,7 @@ pub(super) fn drop_contained<T>(what: T) {
 }
 
 /// What runs a producer's part: its program and what its runs give.
-pub(super) struct Running {
+pub(super) struct PartProgram {
     pub(super) program: Program,
     /// Its source nodes read by other parts.
     pub(super) sources: Vec<Given>,
@@ -198,7 +198,7 @@ pub(super) struct Running {
     pub(super) changing: Vec<(String, InputElement)>,
 }
 
-impl Running {
+impl PartProgram {
     /// One step of the part `shared`: gives what it finished once every part reading it has
     /// room; with nothing to give, a run, once its readers run, while fewer values than may
     /// wait do wait for each part reading it that is not on a cycle with it (`on_arrival`: and
@@ -221,18 +221,18 @@ impl Running {
         if line.failed.is_some() || !line.started || !room || (self.on_arrival && !self.program.value_waits()) {
             return Step::Waits;
         }
-        line.running = true;
+        line.in_run = true;
         line.begun += 1;
         let set = std::mem::take(&mut line.set);
         drop(line);
         self.take(&set);
         let out = self.run();
         let mut line = shared.lock();
-        line.running = false;
+        line.in_run = false;
         match out {
             Ok(finished) => {
                 self.finished = Some(finished);
-                if !line.paused && line.runs {
+                if !line.paused && line.has_program {
                     self.give(shared, line);
                 }
             }
@@ -375,7 +375,7 @@ impl Gives {
 
 /// The line of a producer some program reads, as that program sees it: the line and the
 /// queues on it this program takes from.
-pub(crate) struct Feed(Arc<Shared>, Vec<(String, Reader)>);
+pub(crate) struct Feed(Arc<Shared>, Vec<(String, PartId)>);
 
 impl Feed {
     /// At the start of a run of its reader: tells the producer its reader runs and takes the
@@ -432,9 +432,9 @@ pub(crate) struct Arrival {
     pub(super) outs: Vec<Out>,
     /// Per output, for open functions, what they are made over: the reading program
     /// makes them again ([`Arrival::opened`]); the arriving node writes no such output.
-    pub(super) opened: Vec<Option<Closure>>,
+    pub(super) opened: Vec<Option<HandedClosure>>,
     pub(super) shared: Arc<Shared>,
-    pub(super) reader: Reader,
+    pub(super) reader: PartId,
     /// For an observed edge a producer reads: the observation's name.
     pub(crate) observed: Option<String>,
     /// An output another part makes: in a run in which nothing arrived it holds the last value
@@ -484,7 +484,7 @@ impl Arrival {
 
     /// Per output carrying open functions: its index, what they are made over, and where their
     /// state words arrive.
-    pub(crate) fn opened(&self) -> Vec<(usize, Closure, Tap)> {
+    pub(crate) fn opened(&self) -> Vec<(usize, HandedClosure, Tap)> {
         self.opened
             .iter()
             .enumerate()
@@ -515,7 +515,7 @@ impl Arrival {
 
 struct Receiver {
     node: String,
-    reader: Reader,
+    reader: PartId,
     /// Per output, its stored form (none: open functions, handed on to the nodes made again).
     stored: Vec<Option<Stored>>,
     shared: Arc<Shared>,
@@ -568,13 +568,13 @@ impl DynNode for Receiver {
 
 /// A source node read asynchronously as its producer gives it: its id, what it hands on per
 /// output read so ([`Gift`]) and the parts reading it.
-pub(super) type Given = (String, Vec<Gift>, Vec<Reader>);
+pub(super) type Given = (String, Vec<Gift>, Vec<PartId>);
 
 /// Where a reading program takes the state words of open functions that arrived: the value
 /// its part took this run, at one output.
 pub(crate) struct Tap {
     shared: Arc<Shared>,
-    key: (String, Reader),
+    key: (String, PartId),
     at: usize,
 }
 

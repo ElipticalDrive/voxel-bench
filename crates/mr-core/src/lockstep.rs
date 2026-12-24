@@ -23,17 +23,14 @@
 //! fusion, observing) holds across them, by the same code, and a chain of any length is one part.
 use std::collections::HashSet;
 
-use crate::{Component, Merge, graph::Graph};
-
-/// A part of a split graph: the caller's, or the producer of that index.
-type Part = Option<usize>;
+use crate::{Component, Merge, asynchronous::PartId, graph::Graph};
 
 /// An asynchronous edge between two parts.
 pub(crate) struct Crossed {
     /// Its index in the graph.
     pub(crate) edge: usize,
-    pub(crate) from: Part,
-    pub(crate) to: Part,
+    pub(crate) from: PartId,
+    pub(crate) to: PartId,
     /// How many finished values may wait on it (`None`: any number).
     pub(crate) waiting: Option<u64>,
 }
@@ -42,7 +39,7 @@ pub(crate) struct Crossed {
 pub(crate) struct Parts<'a> {
     pub(crate) graph: &'a Graph,
     /// Per node of the graph, its part.
-    pub(crate) of: &'a [Part],
+    pub(crate) of: &'a [PartId],
     /// Every asynchronous edge between two parts.
     pub(crate) crossed: &'a [Crossed],
     /// What a node of the graph declares.
@@ -58,12 +55,12 @@ pub(crate) struct Parts<'a> {
 }
 
 impl Parts<'_> {
-    fn nodes(&self, part: Part) -> impl Iterator<Item = usize> {
+    fn nodes(&self, part: PartId) -> impl Iterator<Item = usize> {
         self.of.iter().enumerate().filter(move |&(_, &p)| p == part).map(|(n, _)| n)
     }
 
     /// Whether what `from` finishes reaches `to` through asynchronous edges.
-    fn reaches(&self, from: Part, to: Part) -> bool {
+    fn reaches(&self, from: PartId, to: PartId) -> bool {
         let (mut seen, mut next) = (HashSet::from([from]), vec![from]);
         while let Some(at) = next.pop() {
             next.extend(self.crossed.iter().filter(|c| c.from == at).map(|c| c.to).filter(|&p| seen.insert(p)));
