@@ -42,7 +42,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-GITHUB = "https://github.com/ElipticalDrive/voxel-bench"
+GITHUB = "https://github.com/ElipticalDrive/multirenderer"
 WINDOWS = os.name == "nt"
 EXE = "multirenderer.exe" if WINDOWS else "multirenderer"
 HERE = Path(__file__).resolve().parent
