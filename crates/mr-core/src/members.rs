@@ -319,8 +319,33 @@ pub fn traced(graph: &Graph, lib: &Library) -> Result<(Graph, Vec<usize>), Vec<c
 /// compiler's stages, [`crate::compile::stages`]): an input of a type of members standing as its
 /// members held (`NAME.PART`); or what refuses it there, refusals of support aside.
 pub fn as_compiled(graph: &Graph, lib: &Library) -> Result<Graph, Vec<crate::Invalid>> {
-    let staged = crate::compile::stages(graph, lib, &[]);
-    if staged.refused.len() == staged.lacking { Ok(staged.traced) } else { Err(staged.refused) }
+    through(graph, lib, Through::Members).map(|(g, _)| g)
+}
+
+/// A prefix of the compiler's stages ([`crate::compile::stages`]), by the stage it ends with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Through {
+    /// Its generic parts made for the types bound to them, its features traced.
+    Features,
+    /// Every stage before its inputs are expanded: what each port holds and its members traced.
+    Members,
+}
+
+/// `graph` through the compiler's stages up to `stage`, with the library its nodes are made of
+/// there (the generic parts made for their types among them); or what refuses it on the way,
+/// refusals of support aside.
+pub fn through(graph: &Graph, lib: &Library, stage: Through) -> Result<(Graph, Library), Vec<crate::Invalid>> {
+    let (graph, lib, refused, lacking) = match stage {
+        Through::Features => {
+            let f = crate::compile::featured(graph, lib);
+            (f.featured, f.lib, f.refused, f.lacking)
+        }
+        Through::Members => {
+            let s = crate::compile::stages(graph, lib, &[]);
+            (s.traced, s.lib, s.refused, s.lacking)
+        }
+    };
+    if refused.len() == lacking { Ok((graph, lib.into_owned())) } else { Err(refused) }
 }
 
 /// [`traced`], and what is refused, the checks after it going on: an edge refused stays whole,

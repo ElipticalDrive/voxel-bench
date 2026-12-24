@@ -21,11 +21,12 @@ pub fn shipped() -> Vec<(String, Graph)> {
     mr_parts::programs().iter().map(|p| (p.name.to_string(), graph(p.name))).collect()
 }
 
-/// Whether `g`, made with the features its views request ([`mr_core::features::apply`]), has
+/// Whether `g`, made with the features its views request ([`mr_core::members::Through`]), has
 /// a node reading the part `part` (its last word, at any depth: `pictures` of
 /// `materials.pictures`) or a port of the stored type of that name.
 pub fn reads_part(lib: &Library, g: &Graph, part: &str) -> bool {
-    let Ok((g, _)) = mr_core::features::apply(g, lib) else { return false };
+    let Ok((g, lib)) = mr_core::members::through(g, lib, mr_core::members::Through::Features) else { return false };
+    let lib = &lib;
     let ty = mr_core::input::stored_type(lib, part).ok().map(|p| p.ty);
     g.edges.iter().any(|e| {
         let Some(n) = g.nodes.iter().find(|n| n.id == e.to.node) else { return false };

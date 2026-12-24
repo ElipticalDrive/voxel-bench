@@ -169,8 +169,7 @@ const REDRAWS: u64 = 32;
 /// Whether the part rule refuses `g` for a provider that does not give the parts its readers
 /// read or carry (the refusal is the rule's own, stated on the ports).
 fn parts_not_given(g: &Graph, lib: &Library) -> bool {
-    let Ok((featured, _)) = crate::features::apply(g, lib) else { return false };
-    let Err(errors) = crate::members::traced(&featured, lib) else { return false };
+    let Err(errors) = crate::members::as_compiled(g, lib) else { return false };
     errors.iter().any(|e| e.parts_not_given)
 }
 

@@ -142,7 +142,7 @@ pub use options::{Builds, OptionDecl, Options};
 pub use run::{Lives, Output, StoredOutput};
 pub use switch::{Combination, Member, SWITCHABLE, Switching};
 pub(crate) use arrived::arrived_id;
-pub(crate) use program::stages;
+pub(crate) use program::{featured, stages};
 pub(crate) use engines::Engine;
 pub(crate) use nodes::plan_nodes;
 pub(crate) use program::Checked;

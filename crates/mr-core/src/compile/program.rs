@@ -92,15 +92,32 @@ pub(crate) struct Staged<'a> {
     pub(crate) lacking: usize,
 }
 
-/// The stages a graph goes through before its inputs are expanded, in their order: its generic
-/// parts made for the types bound to them ([`crate::split::typed`]), its features traced, the
-/// knobs `knobs` set on the nodes as made, its members traced ([`crate::members`]); what each
-/// refuses gathered, those after it going on.
-pub(crate) fn stages<'a>(graph: &'a Graph, lib: &'a Library, knobs: &[Knob]) -> Staged<'a> {
+/// What the first of [`stages`] make, the prefix ending with features traced
+/// ([`crate::members::Through::Features`]); its fields as [`Staged`]'s.
+pub(crate) struct Featured<'a> {
+    pub(crate) lib: std::borrow::Cow<'a, Library>,
+    pub(crate) featured: Graph,
+    pub(crate) features: Vec<crate::features::Supported>,
+    pub(crate) origins: Vec<usize>,
+    pub(crate) refused: Vec<Invalid>,
+    pub(crate) lacking: usize,
+}
+
+/// The first of [`stages`]: its generic parts made for the types bound to them
+/// ([`crate::split::typed`]), its features traced; what each refuses gathered.
+pub(crate) fn featured<'a>(graph: &'a Graph, lib: &'a Library) -> Featured<'a> {
     let ((typed, lib), mut refused) = crate::split::typed(graph, lib);
-    let ((mut featured, features, origins, lacking), wrong) = crate::features::gathered(&typed, &lib);
+    let ((featured, features, origins, lacking), wrong) = crate::features::gathered(&typed, &lib);
     let count = lacking.len();
     refused.extend(wrong.into_iter().chain(lacking));
+    Featured { lib, featured, features, origins, refused, lacking: count }
+}
+
+/// The stages a graph goes through before its inputs are expanded, in their order: the first
+/// ([`featured`]), the knobs `knobs` set on the nodes as made, its members traced
+/// ([`crate::members`]); what each refuses gathered, those after it going on.
+pub(crate) fn stages<'a>(graph: &'a Graph, lib: &'a Library, knobs: &[Knob]) -> Staged<'a> {
+    let Featured { lib, mut featured, features, origins, mut refused, lacking: count } = featured(graph, lib);
     for (node, knob, value) in knobs {
         if let Some(n) = featured.nodes.iter_mut().find(|n| n.id == *node) {
             n.knobs.retain(|(k, _)| k != knob);

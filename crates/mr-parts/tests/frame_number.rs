@@ -31,12 +31,11 @@ fn reads_the_number(lib: &Library, component: &str) -> bool {
 
 /// The ports of `g` (node or input node, port, whether an output) holding the frame's number.
 fn holding_the_number(g: &Graph, lib: &Library) -> Vec<(String, &'static str)> {
-    let (g, _) = mr_core::features::apply(g, lib).unwrap();
-    let traced = mr_core::parts::apply(&g, lib).unwrap();
+    let (traced, lib) = mr_core::members::through(g, lib, mr_core::members::Through::Members).unwrap();
     let mut out = vec![];
-    for n in &g.nodes {
+    for n in &traced.nodes {
         let held = traced.held(&n.id);
-        let c = mr_core::parts::component(lib, &traced, n).expect("a known component");
+        let c = mr_core::parts::component(&lib, &traced, n).expect("a known component");
         let ports = held.inputs.iter().map(|(p, b)| (c.inputs.iter().find(|q| q.name == *p), *b));
         let ports = ports.chain(held.outputs.iter().map(|(p, b)| (c.outputs.iter().find(|q| q.name == *p), *b)));
         for (port, bits) in ports {
@@ -46,8 +45,8 @@ fn holding_the_number(g: &Graph, lib: &Library) -> Vec<(String, &'static str)> {
             }
         }
     }
-    for i in &g.inputs {
-        let port = mr_core::input::stored_type(lib, &i.ty).unwrap();
+    for i in &traced.inputs {
+        let port = mr_core::input::stored_type(&lib, &i.ty).unwrap();
         if mr_core::parts::names(&port, traced.held(&i.name).output(INPUT_PORT)).into_iter().any(is_the_number) {
             out.push((i.name.clone(), INPUT_PORT));
         }
