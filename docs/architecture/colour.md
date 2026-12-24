@@ -30,7 +30,7 @@
     or HDR (owner, 2026-12-08).
   - The mapping to a display only converts to the display's codes and does no tone mapping: a
     tone curve is a post effect, working in the common form of the colour (owner, 2026-12-09).
-    The resampling to the display's resolution stands before it (owner, 2026-12-09).
+    The resampling to the view's size stands before it (owner, 2026-12-09).
   - That the precision is met is a check, not a hope: a component's declared rounding loss
     (the largest difference it was seen at, in steps of floating point, per device) is held
     against the requested precision by measuring the scored output's difference in the

@@ -28,6 +28,10 @@
   should be a feature; The equivalent of 0 being a sample at a point."): a read covers what its
   footprint covers, and a footprint of zero width, its value without the feature, is a sample
   at a point.
+  **◇** The most samples along a footprint's long axis (anisotropic filtering) is a knob of the
+  view, 1 being one sample; no shader names a filter. The one read of materials holds it,
+  references read through the same filter, and a test of its own checks the filter against the
+  exact mean over the footprint.
   Textures are data as well as images (owner, 2026-12-08): a texture of the map may describe a
   property of a material as well as an image mapped on a block's face. The share of light a
   material lets through is a plain number of the material, which a texture may refine, so
@@ -113,28 +117,18 @@
   or both); rendering voxels at all, a feature whose support is definitional; shadows and ambient
   occlusion, effects with no input of their own. There is a list of them. The *type* of an edge
   names the category of information flowing through it, and is the abstraction the user sees. A
-  *part* is one of the sub-types of information within a type. A *form* is the low-level interface
-  or data type by which a type's information is sent between two nodes; one type can have several (a
-  stored form is one). A feature is *requested* (the request starts at the view), *supported*
+  *part* is one of the sub-types of information within a type. A *form* is the data type by which a type's information is sent between devices: its
+  stored form, one to a type. A feature is *requested* (the request starts at the view), *supported*
   (asked at the edge, above) and *used* (what a value holds).
-- Every port, input and output alike, states, for each feature it needs, the forms it has
-  code for, in descending order of preference (owner, 2026-12-07). The order is of the ways of sending one feature, never of
-  the features. A node asks for the features it needs and cannot make one up; its order says
-  how it is fed, or gives, most efficiently.
-- A node knows nothing of conversion (owner, 2026-12-07): the reader says which forms it
-  supports, the writer which it gives, and matching them is the compiler's work. The code
-  that adapts one form to another is a converter, inserted by the compiler; converters
-  are a library of their own and never part of a node, and the forms a port supports as seen
-  from outside are what it states together with what the library can convert to it.
-- The compiler chooses each edge's connection at compile time from these statements (owner,
-  2026-12-07). The choice is plain except where reader and writer rank differently; there
-  the costs given with the statements (what a conversion between two forms costs)
-  decide for the fastest, and where a cost is missing for want of measurement the choice is
-  a guess.
-- The choice is a property of the edge, and the user may override it on the edge; doing so
-  does not lower the level of the graph (owner, 2026-12-07).
-- Conversion is measured work (owner, 2026-12-07): an edge is an entity of the heat map like
-  a node, and benchmarks take what its conversion costs into account.
+- A type has one stored form, through which its values cross between devices ([Edge
+  types](edge-types.md)). So N types need N forms, and never a converter per pair of forms; a
+  node knows nothing of a form but its own type's.
+- A reader's code is chosen when the program is compiled, from what its input offers (an
+  optional function, a part), and the parts a type holds are given on demand (both in [Edge
+  types](edge-types.md)); nothing is stated per port, and there is no ranking of forms by
+  preference or cost.
+- The time a crossing takes, shown on its edge in the heat map, is a wish ([Open
+  questions](open-questions.md)).
 - So the user chooses the world and configures the view, and needs no more (owner,
   2026-12-07). A graph is agnostic to both for as long as the world and the view requested
   do not break its validity, which is known before anything runs. The editor uses that

@@ -31,7 +31,7 @@
 - An output read by a part that is fused and by one that is not stays fused where it is fused
   and is also written to a buffer for the other reader.
 - Whether two parts are fused may make no difference to the result's speed, because the
-  existing compilers optimise across the boundary either way; the graph may later also carry
+  existing compilers optimise across the boundary either way; the program may later also state
   overrides of those compilers' own choices (owner, 2026-11-29; not designed yet).
 - Fused and unfused outputs need not be identical bit for bit (a GPU driver, for one, may merge
   a multiply and an add differently once code is merged). No tolerance is fixed: the user

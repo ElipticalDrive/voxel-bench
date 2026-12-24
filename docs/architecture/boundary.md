@@ -42,10 +42,11 @@
   to be rendered, so it is a knob of the world input (owner, 2026-12-08); a world's sky and
   lights following it are the editor setting the graph's inputs by itself, no part of the
   graph.
-- The size of the display output is a knob, and it belongs to the camera, being a
-  description of the rendered output: it arrives with the camera data at its input node.
-  Changing it may require a rebuild. The screen is no domain of the core, only a grid sized
-  by that value (owner, 2026-11-30). **◇** So the core knows no image, colour or screen.
+- The size of a render is a knob of the view, arriving with the view's data at its input node,
+  and is agnostic to where the picture is used. Nothing states a display's size: fitting the
+  picture to a window or a screen is done by whoever shows it. Changing the size may require
+  a rebuild. The core knows only a grid sized by that value (owner, 2026-11-30). **◇** So the
+  core knows no image, colour or screen.
 - An output node carries any stored type (a field of colour, a field of hits, a set of
   items); the program outside decides how to show or save it (owner, 2026-11-30), a colour
   on a display by its own mapping (owner, 2026-12-08).

@@ -2,7 +2,8 @@
 
 - The editor always follows the architecture: it has no mechanism of its own, and where the
   architecture changes the editor changes with it (owner, 2026-12-07).
-- The graph is the document. Editing is always allowed; diagnostics sit on the node or edge at
+- The program's Rust source is the document; the graph is the way it is shown and edited.
+  Editing is always allowed; diagnostics sit on the node or edge at
   fault, with the reason. A choice that cannot work says why.
 - Knobs and API are on the node, devices on its kernel; changes apply live where they can.
 - **◇** A knob changed live remakes its node from its knobs (its state starts over, as at the

@@ -14,10 +14,10 @@
   rays per pixel, rays through a lens, rays spread over the frame's time) is generating, so a
   component of the graph; reached by working on the finished image, it is a post effect (owner,
   2026-12-09).
-- One post-processing step is always there: bringing the renderer's output to the display's
-  resolution by resampling. So a graph may give an image of another resolution or sample count,
-  and that step brings it to the display's; the resolve of a multisampled image is this step
-  (owner, 2026-12-09).
+- One post-processing step is always there: bringing the renderer's output to the view's size
+  by resampling. So a graph may give an image of another resolution or sample count, and that
+  step brings it to the view's; the resolve of a multisampled image is this step (owner,
+  2026-12-09). Fitting the result to a display is not part of it ([Boundary](boundary.md)).
 - **◇** The resampling step is a post effect like any (a checked library component,
   exchangeable), the one that cannot be absent.
 - The divisions the description states (graph, post effect, mapping to a display) are of the
@@ -29,7 +29,7 @@
 - A post effect is a component under the same rules as any other (typed inputs, devices,
   knobs, a reference), only run by the program instead of the graph (owner, 2026-12-09).
 - The chain of post effects (which ones, in what order, their knobs) is a setting of the
-  program (the editor), outside the renderer: no graph file and no format of the renderer
+  program (the editor), outside the renderer: no part of the renderer
   holds it, and the program may keep it with its own local state (owner, 2026-12-09).
 - **◇** The boundary hands the chain the program's whole view: the view's type with every
   part given on demand, not only the parts the graph reads, so a post effect reading a part
@@ -46,8 +46,8 @@
   effect that reads it: no graph is made for a post-processing technique, and one graph serves
   every chain of post effects (owner, 2026-12-09).
 - A graph may hold output nodes nobody reads. Such an output, and whatever only it needs, is
-  inactive: not compiled in, costing nothing. So turning a post effect on or off changes no
-  graph file; it is settled at compile, as a requested feature is (owner, 2026-12-09).
+  inactive: not compiled in, costing nothing. So turning a post effect on or off changes nothing
+  the renderer holds; it is settled at compile, as a requested feature is (owner, 2026-12-09).
   The check of a graph's validity made before compilation covers the whole graph, the outputs
   nobody reads and what only they need included; an inactive output that passes it is taken
   as valid, and nothing is compiled for it (owner, 2026-12-09).

@@ -4,7 +4,9 @@
   fuzzer or generator compares every component of that type with it (owner, 2026-11-29 and
   2026-11-30).
 - A node type is what a node takes and gives: its inputs' and outputs' edge types, never its
-  port names or its functions' facts, which say how and not what (owner, 2026-11-30).
+  port names or its functions' facts, which say how and not what (owner, 2026-11-30). An
+  optional input adds something used where it is connected and never makes another node
+  type; it need not belong to a feature.
 - Every node type gets a reference, trivial ones too: it states the type's contract,
   symbolically and functionally (owner, 2026-11-30). A component whose type differs from
   every existing one comes with that type's reference node. A new node type is made only

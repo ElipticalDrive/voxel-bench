@@ -92,8 +92,10 @@ needed so far.
   again without looking inside, so walks through hierarchies do not restart at the top.
 
 - The placements of repeated meshes are an edge type of their own, an instance buffer (owner,
-  2026-12-23). **◇** It is an optional input of the techniques that support it; without it a
-  mesh stands once, in place.
+  2026-12-23). **◇** It places copies of one mesh; several meshes are several pairs of mesh
+  and buffer. It is an optional input of the techniques that support it and needs no feature;
+  without it a mesh stands once, in place. The two-level form (one search tree per mesh,
+  placed per copy) is the same input: the list of copies.
 
 **◇ A first taxonomy,** incomplete by nature and not yet checked against today's techniques:
 

@@ -158,6 +158,7 @@ enum Hardware = Rasteriser | RayQueries
 O1  o  is     all c: Component | c = (state(c), functions(c), inputs(c), outputs(c), knobs(c))   -- a reusable unit
 O1z o:12-23 must all c: Component | "c states the default value of each of its knobs; it may be any value, not necessarily off"
 O1y o:12-23 never some x | builtin(x) and "x could be tuned"   -- it is a knob or is derived, in components too; a component's own layout may keep fixed numbers, each named with why
+O1w p  must all k: Knob | "k works in steps" => declares(k, "its step") and "the system rounds k to its step in one place, never the component on its own, and never silently"
 O1x o:12-23 must all k: Knob | "the nature of k is logarithmic" => "k is logarithmic"
 O2  o  is     all n: Node | "n is an instance, like an instance of a struct, of" component(n) and not has_control(n)
 O3  o  is     all e: Edge | e = (src(e), dst(e), timing(e))   -- a binding of an output to an input, with a timing
@@ -194,7 +195,7 @@ sort BackEnd
 ## The program
 R1  o:12-21 must "a renderer is set up by a program: plain Rust calling the library through a formal API; the system sees the structure as the code describes it"
 R2  o:12-21 is "the API is the description, not a graph format; the program is never limited by what a graph can say"
-R2a p  is     "what a program builds is the structure the document calls the graph; a graph file is one way of writing a program"
+R2a p  is     "what a program builds is the structure the document calls the graph"
 R3  o:12-21 may "a program is written by hand or generated"
 R4  o:12-21 never "a program needs a shape: a renderer function with fixed steps"
 R4a p  never  "the library names a camera, an image or rays as a step"
@@ -276,7 +277,7 @@ G9h o:12-01 must "the camera data describes everything the renderer needs to kno
 G9u o:12-07 never "a world contains or offers views"
 G9w o:12-07 must "what restricts or prepares a view (only level or only orthographic views for a component accepting no other; lights placed for the viewer's convenience from what is in view) is a knob of the view input, work of the editor's side, never a node of the renderer"
 G9z o:12-08 must "the view input describes which view inside the world is rendered; the day (hour, latitude, day of the year) describes the world to be rendered and is a knob of the world input; a world's sky and lights following it are the editor setting the graph's inputs by itself, no part of the graph"
-G9c o:11-30 must "the size of the display output is a knob belonging to the camera (a description of the rendered output), arriving with the camera data at its input node"
+G9c o:11-30 must "the size of a render is a knob of the view, arriving with the view's data at its input node, agnostic to where the picture is used; nothing states a display's size, and fitting the picture to a window or screen is done by whoever shows it"
 G9g o:11-30 may  "changing the size requires a rebuild"
 G9d o:11-30 never knows(Core, "a screen as a domain")          -- only a grid sized by that input
 G9e p  never  knows(Core, "an image") or knows(Core, "a colour") or knows(Core, "a screen")
@@ -298,16 +299,16 @@ G7q o:12-09 is "post-processing refines the constructed image and is no part of 
 G7r o:12-09 must "compositing constructs the frame, so it is rendering, inside the graph"
 G7s o:12-09 is "a post effect needs either the present frame's outputs alone or also information over time; temporal refinement is post-processing, its history held as [G7l] states"
 G7t o:12-09 must "the same aim reached by taking more samples while the image is made (multisampling: several rays per pixel, rays through a lens, rays spread over the frame's time) is generating, so a component of the graph; reached by working on the finished image, it is a post effect"
-G7u o:12-09 must "one post-processing step is always there: bringing the renderer's output to the display's resolution by resampling; a graph may give an image of another resolution or sample count, and that step brings it to the display's; the resolve of a multisampled image is this step"
+G7u o:12-09 must "one post-processing step is always there: bringing the renderer's output to the view's size by resampling; a graph may give an image of another resolution or sample count, and that step brings it to the view's; the resolve of a multisampled image is this step; fitting the result to a display is not part of it"
 G7v p is "the resampling step is a post effect like any (a checked library component, exchangeable), the one that cannot be absent"
 G7w o:12-09 may "what is compiled merges across the divisions the description states (graph, post effect, mapping to a display), whichever is faster, as long as it is functionally identical"   -- they are of the description, as the lines between nodes are [P5]
 G7x p must "that the merged form is functionally identical is shown as fusing is: the merged form against the divided one; the checking of a graph stays at its outputs in the divided form"
 G7i o:12-09 must "a post effect is a component under the same rules as any other (typed inputs, devices, knobs, a reference), only run by the program instead of the graph"
 G7j o:12-09 must "the chain of post effects (which ones, in what order, their knobs) is a setting of the program (the editor), outside the renderer"
-G7k o:12-09 never "a graph file or a format of the renderer holds the chain of post effects"   -- the program may keep it with its own local state
+G7k o:12-09 never "a part of the renderer holds the chain of post effects"   -- the program may keep it with its own local state
 G7l o:12-09 must "a temporal post effect's history is held by the program, one per post effect, and restarted when the view or the world jumps"
 G7d o:12-09 must "an output node is named for what it gives (colour, distance, the hit), never for a post effect that reads it; no graph is made for a post-processing technique, one graph serves every chain of post effects"
-G7e o:12-09 may "a graph holds output nodes nobody reads; such an output, and whatever only it needs, is inactive: not compiled in, costing nothing; turning a post effect on or off changes no graph file, it is settled at compile as a requested feature is"   -- replaces the proposal refusing every post effect whose input no output node gives
+G7e o:12-09 may "a graph holds output nodes nobody reads; such an output, and whatever only it needs, is inactive: not compiled in, costing nothing; turning a post effect on or off changes nothing the renderer holds, it is settled at compile as a requested feature is"   -- replaces the proposal refusing every post effect whose input no output node gives
 G7p o:12-09 must "the check of a graph's validity made before compilation covers the whole graph, the outputs nobody reads and what only they need included; an inactive output that passes it is taken as valid, and nothing is compiled for it"
 G7m o:12-09 must "where a post effect needs an output the graph lacks, the editor finds the edge by its type, as inputs are matched to worlds [G8e]: one candidate, it offers to add the output (a general output named for what it gives, kept from then on); several, it names them and the user picks; none, the post effect is refused, naming what is missing"
 G7n o:12-09 never "a graph is edited silently"
@@ -468,7 +469,7 @@ T15 p  may    all v: Value | cursor(v) => not looks_inside("the caller", v)
               -- handed back, kept and passed in again: walks through hierarchies do not restart at the top
 
 T15a o:12-23 is "the placements of repeated meshes are an edge type of their own, an instance buffer"
-T15b p may   "an instance buffer is an optional input of the techniques that support it; without it a mesh stands once, in place"
+T15b p may   "an instance buffer places copies of one mesh, several meshes being several pairs of mesh and buffer; it is an optional input of the techniques that support it and needs no feature; without it a mesh stands once, in place; the two-level form (one search tree per mesh, placed per copy) is the same input, the list of copies"
 
 # A first taxonomy (incomplete by nature; not yet checked against today's techniques)
 T16 p  is     family(t) = Sources       <=> "t enters the system from outside"          -- camera, the world and its changes, chunk supply, instance buffer
@@ -712,7 +713,7 @@ C6  p  is     all f: Function, i: Input, w: Function | w = writer(f, i) =>
 C6a p  must   all w: Function | "the value is still stored for any other reader" and (every_read_fused(w) => not runs(System, w))
 C7  o  must   all o: Output | "read by a fused part and by an unfused one" => "fused where fused, and also written to a buffer for the other reader"
 C8  o  accept "fusing two parts makes no difference to speed"  -- existing compilers optimise across the boundary either way
-C8a o:11-29 may "the graph later carries overrides of those compilers' own choices"   -- not designed yet
+C8a o:11-29 may "the program later states overrides of those compilers' own choices"   -- not designed yet
 C9  o  accept all g: Graph | not bitwise_equal("fused outputs", "unfused outputs")       -- a driver merges a multiply and an add
 C9a o  never  some x | threshold(x) and builtin(x) and "x is a tolerance between fused and unfused"
 C9b o  must   decides(User, "the degree of fusion")           -- and so exactly how things look and work
@@ -815,6 +816,7 @@ Q7  o:11-29 must all c: Component | scored_against(c, reference(node_type(c)))  
 Q7a o:11-30 never some n: Node, g: Graph | "n is tested against the whole graph g"
 Q8  o:11-30 is all n: Node | node_type(n) = ("the edge types of inputs(n)", "the edge types of outputs(n)")
               -- never its port names or its functions' facts, which say how and not what
+Q8a o:12-23 must "an optional input adds something used where it is connected and never makes another node type; it need not belong to a feature"
 Q9  o:11-30 must all t: NodeType | some r: Reference | r = reference(t)          -- trivial ones too
 Q9a o:11-30 is all t: NodeType | reference(t) = "the type's contract, stated symbolically and functionally"
 Q9b o:11-30 must all c: Component | "node_type(c) differs from every existing one" => "c comes with reference(node_type(c))"
@@ -987,6 +989,7 @@ F2h o:12-07 is  "mip levels are levels of the texture map"
 F2i o:12-07 must "whether the texture map is virtual is decided by a measurement"
 F2o o:12-22 is  "texture read footprints are a feature; a footprint of zero width, its value without the feature, is a sample at a point"
 F2k o:12-08 is  "textures are data as well as images: a texture of the map may describe a property of a material (the share of light it lets through) as well as an image mapped on a block's face"
+F2r p  must "the most samples along a footprint's long axis (anisotropic filtering) is a knob of the view, 1 being one sample; no shader names a filter; the one read of materials holds it, references read through the same filter, and a test of its own checks the filter against the exact mean over the footprint"
 F2q o:12-23 must "the share of light a material lets through is a plain number of the material, which a texture may refine; transparency needs no textures"
 F2j o:12-07 is  "textures on meshes are a feature of their own: the corners' coordinates into the texture map [F2m] are a part of the triangles type held only with that feature; meshes made from blocks take them from the block type's face mapping"
 F2m o:12-08 must "every mesh states coordinates into the texture map for each corner of its triangles, never optional; so a hit, on a block or a mesh, always has a place in the texture map"
@@ -1020,12 +1023,9 @@ F6c o:12-07 is "a request is no rule of its own: the features requested are what
 F6q o:12-12 must "support is asked by the edge: an output is asked to support a feature only when the input on the other side asks for it, an input asking the features requested of it that concern a kind its type carries; an output asked a feature it does not support refuses the graph before compilation, naming the output and the edge into the reader where support is lost"
 F6r o:12-12 is "an edge type declares once, knowing no node, the kinds of information its values carry; a feature states the kinds it concerns; at a graph's output what shows or takes it asks, as any input does; an output nobody asks is asked nothing; nothing is stated per port [F6q]"
 F6d o:12-07 is "a feature is something a renderer takes as input and makes use of, or an effect it can be asked for (texturing; lighting, the world's lighting part read [G8i]; rendering voxels at all, definitional; shadows and ambient occlusion); the type of an edge is the category of information the user sees; a part is a sub-type of information within a type; a form is the low-level interface or data type by which a type's information is sent between nodes, one type having several (a stored form is one); a feature is requested (starting at the view), supported (asked at the edge [F6q]) and used (what a value holds)"
-F6e o:12-07 must "every port, input and output alike, states, per feature it needs, the forms it has code for in descending order of preference; the order is of the ways of sending one feature, never of the features"
+F6e o:12-07 is "a type has one stored form, through which its values cross between devices: N types need N forms, never a converter per pair of forms"
 F6f o:12-07 never some n: Node | "n states or contains a conversion between forms"
-              -- converters are a library of their own, inserted by the compiler; a port's support seen from outside is its statement with what the library converts to it
-F6g o:12-07 must "the compiler chooses each edge's connection at compile time from the ports' statements; where reader and writer rank differently the costs of conversion decide for the fastest; a missing cost makes the choice a guess"
-F6h o:12-07 may "the user overrides the chosen connection on the edge, the level of the graph not lowered"
-F6i o:12-07 must "conversion is measured work: an edge is an entity of the heat map and benchmarks take its conversion into account"
+F6g p  is "a reader's code is chosen when the program is compiled, from what its input offers; the parts of a type are given on demand [T14d]; nothing is stated per port, and forms are neither ranked by preference nor chosen by cost"
 F6j o:12-07 is "the user chooses the world and configures the view and needs no more; a graph is agnostic to both while they do not break its validity, known before anything runs; the editor offers the requestable features from it"
 F6k o:12-07 must "a world able to give more than the view requests stays valid: validity is judged against what is requested"
 F6l o:12-07 must "the world states the features it uses, the request defaults to all of them, validity is judged against the request; a world using transparency fed to a graph without it is invalid until the user turns transparency off, and the report names what was left out"
@@ -1040,8 +1040,8 @@ rel editing_allowed(Any), diagnostic_on(Any, Any), at_fault(Any), applies_live(A
 rel holds_knob_values(Any), rebuilt(Any), remade(Node)
 fn views : Any -> Any
 
-E1  o  is     "the document" = Graph
-E1a o  must   editing_allowed(Graph)                          -- always
+E1  o  is     "the document" = "the program's Rust source"; "the graph" = "the way the document is shown and edited"
+E1a o  must   editing_allowed("the document")                        -- always
 E1b o  must   all x | at_fault(x) => diagnostic_on(x, reason(x))   -- on the node or edge at fault
 E1c o  must   all x | "x is a choice that cannot work" => shows(Editor, reason(x))
 E2  o  must   [G6a]                                           -- the editor owns everything beyond the boundary
