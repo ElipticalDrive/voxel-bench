@@ -971,6 +971,8 @@ F4b o:12-22 accept "redundant or near-redundant paths in the compiled output, as
 F4c p  must   "folding removes what lies outside the set switchable at run time, not everything the present request leaves unused; the set is stated with the pipeline, by knobs of the view; its paths are kept compiled as programs each folded for its combination: the present one and those a single switch away, never every combination"
 F4d p  never  "a hot path carries a flag for a switch: a switch chooses between compiled paths, the one switched to taking over what runs"   -- [S3]
 F4e o:12-23 may "a switchable feature is built in as long as it costs nothing while the program runs; a reasonable growth of the build is no cost"
+F4f o:12-23 is   "a renderer supports as many features as fit a reasonable size; a shader may serve several purposes as long as a feature that is off costs nothing"
+F4g p  must "that a feature that is off costs nothing is measured, not assumed"
 F5  o  must   all g: Graph | "supported_set(g) is determined from g at compile time" and not stated_by_user(supported_set(g))
 F5a p  must   all g: Graph | "supported_set(g) is worked out from what its nodes each declare"
 F5b o:11-30 must "the features supported are inferred from the graph, traced through it in the types of its edges; two outputs of one graph may hold different sets"

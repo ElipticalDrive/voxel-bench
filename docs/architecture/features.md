@@ -60,6 +60,10 @@
   it (see [Speed](speed.md)): the program compiled for the combination switched to takes over
   what runs. A switchable feature may be built in as long as it costs nothing while the program
   runs; a reasonable growth of the build is not counted as a cost (owner, 2026-12-23).
+- A renderer supports as many features as fit within a reasonable size, not every feature there
+  is. One shader may serve several purposes as long as a feature that is off costs nothing, as a
+  function that is not called does (owner, 2026-12-23). **◇** That it costs nothing is measured,
+  not assumed: code merely skipped at run time can still slow the program holding it.
 - Not every graph supports every feature. A graph's supported set is determined from the graph
   at compile time, never stated by the user. **◇** It is worked out from what its nodes each
   declare about themselves.
