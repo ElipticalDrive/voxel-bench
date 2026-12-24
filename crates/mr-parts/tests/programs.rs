@@ -356,3 +356,24 @@ fn a_knob_named_place_cannot_be_set_by_name() {
     let e = Settings::parse(["n.place=gpu"]).unwrap().apply(&mut a.graph, &a.library, &[]).unwrap_err();
     assert!(e.contains("declares a knob `place`, which cannot be set by name"), "{e}");
 }
+
+/// A knob the program wrote belongs to the component it wrote it for: another chosen by a
+/// setting keeps those it declares, whichever order the settings come in; a knob a setting names
+/// that the chosen component lacks is refused by name.
+#[test]
+fn a_component_chosen_by_a_setting_drops_the_program_s_knobs_it_lacks() {
+    let disc = |g: &Graph| g.nodes.iter().find(|n| n.id == "disc").unwrap().clone();
+    let first = given("discover-incremental", &["disc=quadtree_discover", "disc.tmax=50"]).unwrap();
+    let later = given("discover-incremental", &["disc.tmax=50", "disc=quadtree_discover"]).unwrap();
+    assert_eq!(first, later);
+    let d = disc(&first);
+    assert_eq!((d.component.as_str(), &d.knobs[..]), ("quadtree_discover", &[("tmax".to_string(), 50.0)][..]));
+    assert!(disc(&given("discover-incremental", &[]).unwrap()).knobs.iter().any(|(k, _)| k == "sky"));
+    for words in [["disc=quadtree_discover", "disc.sky=2"], ["disc.sky=2", "disc=quadtree_discover"]] {
+        let e = given("discover-incremental", &words).unwrap_err();
+        assert!(e.contains("`disc.sky=2`: `quadtree_discover` has no knob `sky`"), "{words:?}: {e}");
+    }
+    if let Some(p) = mr_testing::compiled(&first, &mr_parts::library(), Options::default()) {
+        p.unwrap_or_else(|e| panic!("{e:?}"));
+    }
+}

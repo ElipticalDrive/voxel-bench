@@ -3,7 +3,9 @@
 //! before it is compiled. None changes the structure: the nodes, their types and the edges stay;
 //! a setting chooses what each holds.
 //!
-//! - `NODE=COMPONENT`: the component the node runs, one of its node type's.
+//! - `NODE=COMPONENT`: the component the node runs, one of its node type's. The knobs the
+//!   program wrote belong to the component it wrote them for: those the chosen one does not
+//!   declare fall away.
 //! - `NODE.place=UNIT`: the unit it runs on: one of the structure's units by name, else a unit
 //!   added on the device slot of that name that some API of the library reaches, named after it
 //!   (as a unit given no name is).
@@ -15,6 +17,10 @@
 //! node has no unit: `INPUT.place` is its field. A name without a dot that is no node but an output
 //! of the structure is no setting (the output's connection, `OUTPUT=SINK`), and one naming both is
 //! refused. An input node another feeds (a world, by its settings) is left to that one.
+//!
+//! Their order does not matter but among those of one key: the components are chosen first, then
+//! the rest is set, so a knob a setting names is one of the chosen component's, else refused by
+//! name, whichever is said first.
 //!
 //! ```
 //! use mr_core::structure::{Settings, Structure};
@@ -98,11 +104,13 @@ impl Settings {
     }
 
     /// Applies them to `graph`, a structure built with `lib` (with the program's own
-    /// components), the input nodes `others` feed left to those. Refused at the first one
-    /// naming what the structure or the library has not, saying what there is; `graph` is then
-    /// partly set.
+    /// components), the input nodes `others` feed left to those: the components first, then the
+    /// rest. Refused at the first one naming what the structure or the library has not, saying
+    /// what there is; `graph` is then partly set.
     pub fn apply(&self, graph: &mut Graph, lib: &Library, others: &[&str]) -> Result<(), String> {
-        self.0.iter().try_for_each(|s| one(s, graph, lib, others).map_err(|e| format!("`{s}`: {e}")))
+        let (chosen, rest): (Vec<&Said>, Vec<&Said>) = self.0.iter().partition(|s| s.key.is_none());
+        let mut all = chosen.into_iter().chain(rest);
+        all.try_for_each(|s| one(s, graph, lib, others).map_err(|e| format!("`{s}`: {e}")))
     }
 }
 
@@ -155,6 +163,8 @@ fn one(s: &Said, g: &mut Graph, lib: &Library, others: &[&str]) -> Result<(), St
                     listed(theirs)
                 ));
             }
+            let declared = lib.component(&s.value).map_or(vec![], |c| c.knobs);
+            g.nodes[at].knobs.retain(|(k, _)| declared.iter().any(|d| d.name == k.as_str()));
             g.nodes[at].component = s.value.clone();
             Ok(())
         }
@@ -185,6 +195,10 @@ fn one(s: &Said, g: &mut Graph, lib: &Library, others: &[&str]) -> Result<(), St
             Ok(())
         }
         Some(knob) => {
+            if let Some(c) = decl.as_ref().filter(|c| !c.knobs.iter().any(|k| k.name == knob)) {
+                let all = c.knobs.iter().map(|k| k.name);
+                return Err(format!("`{running}` has no knob `{knob}` (its knobs: {})", listed(all)));
+            }
             let v = knob_value(decl.as_ref().map_or(&[][..], |c| &c.knobs), knob, &s.value)?;
             let knobs = &mut g.nodes[at].knobs;
             knobs.retain(|(k, _)| k != knob);
