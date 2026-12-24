@@ -1,14 +1,16 @@
-//! Every component of a node type that shipped graphs hold, in the place of that type's one
-//! context (`contexts`: the node of that type in the shipped graph of the fewest nodes, the
-//! first such in the programs' and the nodes' order), placed where that graph places the node and
+//! Every component of a node type that shipped graphs hold, in the place of that type's
+//! context (`holders`: the node of that type in the shipped graph of the fewest nodes, the
+//! first such in the programs' and the nodes' order), or, where that graph cannot show it, of the
+//! smallest other graph that can (one no graph shows is named with why, and fails only where its
+//! whole type is shown nowhere), placed where that graph places the node and
 //! at every placement the component's code offers (`mr_core::check::placements`): each compiles
 //! (or lacks only code for its place), runs, and a technique is compared with the same graph
 //! where its type's reference stands, set as its policy for the API it runs in says
 //! (`mr_core::check::policy`); where every node score recorded of it against that reference at
 //! the placement it ran at is exact (`records/node-scores/`), the graph's outputs must be equal.
 //! A reference, probe or a technique of a source (whose reference checks a contract) only
-//! compiles and runs; a generator, feeding graphs from outside, never stands in one. One context per type, not every node of every graph: a component's
-//! swaps are its own, a new graph adds none unless it holds a type no other does. (A technique
+//! compiles and runs; a generator, feeding graphs from outside, never stands in one. One graph per component, not every node of every graph: a component's
+//! swaps are its own, a new graph adds none unless it shows what no other does. (A technique
 //! against its reference on sampled inputs at every placement: references.rs; every shipped
 //! graph run as a whole: pipeline.rs.) Names no component and no node: they are found by their
 //! types and meanings.
@@ -155,109 +157,136 @@ struct Tally {
     exact: usize,
     /// Swaps that only ran (references, probes, techniques of sources).
     ran: usize,
-    /// Swaps that lack only code for their place.
+    /// Swaps that lack only code for their place, or a part or device there.
     lacking: usize,
+    /// Why those did not run.
+    refusals: std::collections::BTreeSet<String>,
     /// What failed.
     failed: Vec<String>,
 }
 
-/// The one context of each node type `graphs` hold: the graph (by name) and node where its
-/// components are swapped in, the node of that type in the graph of the fewest nodes, the first
-/// such in `graphs`' and the nodes' order.
-fn contexts<'a>(made: &Made, graphs: &'a [(String, Graph)]) -> Vec<(&'static str, (&'a str, &'a Graph, usize))> {
-    let mut of: Vec<(&'static str, (&'a str, &'a Graph, usize))> = vec![];
+impl Tally {
+    /// Whether something was shown: a swap ran, or failed.
+    fn shows(&self) -> bool {
+        self.compared + self.ran + self.failed.len() > 0
+    }
+    /// Adds what `of` gave.
+    fn add(&mut self, of: Tally) {
+        self.compared += of.compared;
+        self.exact += of.exact;
+        self.ran += of.ran;
+        self.lacking += of.lacking;
+        self.refusals.extend(of.refusals);
+        self.failed.extend(of.failed);
+    }
+}
+
+/// A graph (by name) and the node of it where components are swapped in.
+type Holder<'a> = (&'a str, &'a Graph, usize);
+
+/// Per node type `graphs` hold, in the order met, its first node in each graph holding it, the
+/// graph of the fewest nodes first (of equal ones the first in `graphs`' order): that one is
+/// the type's context.
+fn holders<'a>(made: &Made, graphs: &'a [(String, Graph)]) -> Vec<(&'static str, Vec<Holder<'a>>)> {
+    let mut of: Vec<(&'static str, Vec<Holder<'a>>)> = vec![];
     for (file, g) in graphs {
         for at in 0..g.nodes.len() {
             let Some(ty) = made.part(&g.nodes[at].component).and_then(|p| made.type_name(p)) else { continue };
             match of.iter_mut().find(|(t, _)| *t == ty) {
-                Some((_, c)) if c.1.nodes.len() > g.nodes.len() => *c = (file, g, at),
-                Some(_) => {}
-                None => of.push((ty, (file, g, at))),
+                Some((_, held)) if held.last().is_some_and(|h| h.0 == file) => {}
+                Some((_, held)) => held.push((file, g, at)),
+                None => of.push((ty, vec![(file, g, at)])),
             }
         }
+    }
+    for (_, held) in &mut of {
+        held.sort_by_key(|h| h.1.nodes.len());
     }
     of
 }
 
-/// Every swap of `lib`'s components of each node type in that type's one context in `graphs`
-/// ([`contexts`]), where the graph places the node and at every other placement the
-/// component's code offers.
-fn swaps(lib: &Library, graphs: &[(String, Graph)], records: &Records) -> Tally {
+/// The components of node type `ty` that stand in graphs: a generator sharing a technique's
+/// declaration has its type, but stands outside them.
+fn standing<'a>(made: &'a Made, ty: &'a str) -> impl Iterator<Item = &'a mr_core::meta::Part> {
+    made.of_type(ty).filter(|q| q.meaning != Some(Meaning::Generator))
+}
+
+/// The swaps of component `q` in its type's context, or where nothing of it is shown there in the
+/// first of the others `held` that shows it: what they gave, and the graphs tried, the last
+/// the one showing it if any did.
+fn component_swaps<'a>(lib: &Library, made: &Made, records: &Records, held: &[Holder<'a>], q: &mr_core::meta::Part) -> (Tally, Vec<&'a str>) {
+    let (mut all, mut tried) = (Tally::default(), vec![]);
+    for h in held {
+        let mut t = Tally::default();
+        node_swaps(lib, made, records, *h, q, &mut t);
+        tried.push(h.0);
+        if t.shows() {
+            return (t, tried);
+        }
+        all.add(t);
+    }
+    (all, tried)
+}
+
+/// The line naming component `name`, shown in none of the graphs `tried`, with why (`t`).
+fn nowhere(name: &str, tried: &[&str], t: &Tally) -> String {
+    let why = t.refusals.iter().map(|r| format!("\n  {r}")).collect::<String>();
+    format!("{name}: shown in no shipped graph (tried: {}){why}", tried.join(", "))
+}
+
+/// Every swap of `lib`'s components of each node type `graphs` hold ([`component_swaps`]), where
+/// the graph places the node and at every other placement the component's code offers; and the
+/// components shown nowhere, each with why ([`nowhere`]).
+fn swaps(lib: &Library, graphs: &[(String, Graph)], records: &Records) -> (Tally, Vec<String>) {
+    let _keep = mr_core::Keep::new();
+    let made = lib.made();
+    let (mut t, mut unshown) = (Tally::default(), vec![]);
+    for (ty, held) in holders(&made, graphs) {
+        let mut of = Tally::default();
+        for q in standing(&made, ty) {
+            let (one, tried) = component_swaps(lib, &made, records, &held, q);
+            if !one.shows() {
+                unshown.push(nowhere(q.name, &tried, &one));
+            }
+            of.add(one);
+        }
+        t.failed.extend(stranded(ty, &held.iter().map(|h| h.0).collect::<Vec<_>>(), &of));
+        t.add(of);
+    }
+    (t, unshown)
+}
+
+/// A failure naming the type and the graphs holding it when every swap of `ty` lacks code for its
+/// place (`t`, the swaps tried) in all of them: its swaps are shown nowhere.
+fn stranded(ty: &str, held: &[&str], t: &Tally) -> Option<String> {
+    if t.lacking == 0 || t.shows() {
+        return None;
+    }
+    let graphs = held.iter().map(|g| format!("`{g}`")).collect::<Vec<_>>().join(", ");
+    Some(format!("node type `{ty}`: every swap lacks code for its place in each graph holding the type ({graphs}): none is shown anywhere"))
+}
+
+/// The swaps of node `at` of `g` (named `file`) by component `q` into `t`.
+fn node_swaps(lib: &Library, made: &Made, records: &Records, (file, g, at): Holder, q: &mr_core::meta::Part, t: &mut Tally) {
+    let Some(was) = made.part(&g.nodes[at].component) else { return };
+    let mut seen = vec![];
+    one(lib, made, records, (file, g, at, &was.component), q, t, &mut seen);
+    for place in mr_core::check::placements(lib, &q.component) {
+        if !seen.contains(&place.shown) {
+            one(lib, made, records, (file, &placed(g, at, &place), at, &was.component), q, t, &mut seen);
+        }
+    }
+}
+
+/// The swaps of node `at` of `g` by every component of its type with `lib`.
+fn swaps_of_node(lib: &Library, records: &Records, (file, g, at): Holder) -> Tally {
     let _keep = mr_core::Keep::new();
     let made = lib.made();
     let mut t = Tally::default();
-    for (ty, context) in contexts(&made, graphs) {
-        let mut of = Tally::default();
-        node_swaps(lib, &made, records, context, None, &mut of);
-        // Where the context's graph shows none of them (all lack code for their place there),
-        // the type's context is the smallest other graph where some run.
-        let mut others = holders(&made, graphs, ty);
-        others.retain(|h| h.0 != context.0);
-        others.sort_by_key(|h| h.1.nodes.len());
-        let mut tried = vec![];
-        for h in &others {
-            if of.lacking == 0 || of.compared + of.ran > 0 {
-                break;
-            }
-            tried.push(h.0);
-            let mut next = Tally::default();
-            node_swaps(lib, &made, records, *h, None, &mut next);
-            if next.compared + next.ran > 0 {
-                of = next;
-            }
-        }
-        t.failed.extend(stranded(ty, context.0, &tried, &of));
-        t.compared += of.compared;
-        t.exact += of.exact;
-        t.ran += of.ran;
-        t.lacking += of.lacking;
-        t.failed.extend(of.failed);
+    let ty = made.part(&g.nodes[at].component).and_then(|p| made.type_name(p)).expect("of a node type");
+    for q in standing(&made, ty) {
+        node_swaps(lib, &made, records, (file, g, at), q, &mut t);
     }
-    t
-}
-
-/// The nodes of type `ty` in `graphs`, one per graph (the first), by the graph's name.
-fn holders<'a>(made: &Made, graphs: &'a [(String, Graph)], ty: &str) -> Vec<(&'a str, &'a Graph, usize)> {
-    let at = |g: &Graph| g.nodes.iter().position(|n| made.part(&n.component).and_then(|p| made.type_name(p)) == Some(ty));
-    graphs.iter().filter_map(|(f, g)| at(g).map(|at| (f.as_str(), g, at))).collect()
-}
-
-/// A failure naming the type and both graphs when every swap of `ty` lacks code for its place
-/// (`t`, the swaps shown) in its context graph `file` and in the graphs `tried` after it: its
-/// swaps are shown nowhere.
-fn stranded(ty: &str, file: &str, tried: &[&str], t: &Tally) -> Option<String> {
-    if t.lacking == 0 || t.compared + t.ran > 0 {
-        return None;
-    }
-    Some(format!(
-        "node type `{ty}`: every swap lacks code for its place in its context graph `{file}` \
-         and in the others holding the type ({}): none is shown anywhere",
-        tried.iter().map(|g| format!("`{g}`")).collect::<Vec<_>>().join(", ")
-    ))
-}
-
-/// The swaps of node `at` of `g` (named `file`) into `t`: by every component of its type,
-/// or by `only`.
-fn node_swaps(lib: &Library, made: &Made, records: &Records, (file, g, at): (&str, &Graph, usize), only: Option<&str>, t: &mut Tally) {
-    let Some(was) = made.part(&g.nodes[at].component) else { return };
-    let Some(ty) = made.type_name(was) else { return };
-    // A generator sharing a technique's declaration has its type, but stands outside graphs.
-    for q in made.of_type(ty).filter(|q| q.meaning != Some(Meaning::Generator) && only.is_none_or(|o| o == q.name)) {
-        let mut seen = vec![];
-        one(lib, made, records, (file, g, at, &was.component), q, t, &mut seen);
-        for place in mr_core::check::placements(lib, &q.component) {
-            if !seen.contains(&place.shown) {
-                one(lib, made, records, (file, &placed(g, at, &place), at, &was.component), q, t, &mut seen);
-            }
-        }
-    }
-}
-
-/// The swaps of node `at` of `g` with `lib`.
-fn swaps_of_node(lib: &Library, records: &Records, (file, g, at): (&str, &Graph, usize)) -> Tally {
-    let _keep = mr_core::Keep::new();
-    let mut t = Tally::default();
-    node_swaps(lib, &lib.made(), records, (file, g, at), None, &mut t);
     t
 }
 
@@ -269,6 +298,7 @@ fn one(lib: &Library, made: &Made, records: &Records, (file, g, at, was): (&str,
         Ok(f) => f,
         Err(e) if e.iter().all(lacking) => {
             t.lacking += 1;
+            t.refusals.insert(format!("{file}: {}", said(&e)));
             return;
         }
         Err(e) => return t.failed.push(format!("{file}: node `{id}` as `{}` placed {:?} {:?}: {}", q.name, g.nodes[at].unit, g.nodes[at].api, said(&e))),
@@ -296,6 +326,7 @@ fn one(lib: &Library, made: &Made, records: &Records, (file, g, at, was): (&str,
         Ok((_, f)) => f,
         Err(e) if e.iter().all(lacking) => {
             t.lacking += 1;
+            t.refusals.insert(format!("{file}: its reference `{}`: {}", policy.reference, said(&e)));
             return;
         }
         Err(e) => return t.failed.push(format!("{what}: its reference `{}` in its place: {}", policy.reference, said(&e))),
@@ -325,67 +356,153 @@ fn records() -> Records {
     Records::load(&root().join(mr_core::guard::NODE_SCORES)).unwrap()
 }
 
-/// Every swap into the shipped graphs' contexts compiles where it has code, runs and is compared
-/// as its meaning says.
+/// Every swap into the shipped graphs compiles where it has code, runs and is compared as its
+/// meaning says; the components shown nowhere are printed.
 #[test]
 fn every_component_of_a_nodes_type_stands_in_its_place() {
     let lib = mr_parts::library();
     let graphs = mr_testing::shipped();
-    let n = contexts(&lib.made(), &graphs).len();
-    let t = swaps(&lib, &graphs, &records());
-    println!("{n} node types, one context each: {} compared ({} exact by their records), {} only run, {} lacking code for their place", t.compared, t.exact, t.ran, t.lacking);
+    let n = holders(&lib.made(), &graphs).len();
+    let (t, unshown) = swaps(&lib, &graphs, &records());
+    println!("{n} node types: {} compared ({} exact by their records), {} only run, {} lacking code for their place", t.compared, t.exact, t.ran, t.lacking);
+    println!("{} components shown in no shipped graph:\n{}", unshown.len(), unshown.join("\n"));
     assert!(t.failed.is_empty(), "{:#?}", t.failed);
     assert!(t.compared > 0 && t.exact > 0, "{t:?}");
 }
 
-/// A type whose context graph moved to one where all its swaps lack code fails, naming the type
-/// and both graphs.
+/// A type whose context graph moved to one where all its swaps lack code, as they do in every
+/// other holding it, fails, naming the type and the graphs.
 #[test]
-fn a_type_whose_swaps_all_lack_code_because_its_context_moved_fails() {
+fn a_type_whose_swaps_all_lack_code_in_every_graph_fails() {
     let lib = mr_parts::library();
     let made = lib.made();
     let graphs = mr_testing::shipped();
-    let (ty, (file, g, at)) = contexts(&made, &graphs).into_iter().next().expect("a context");
+    let (ty, held) = holders(&made, &graphs).into_iter().next().expect("a type");
+    let (file, g, at) = held[0];
     let mut small = g.clone();
     small.nodes = vec![g.nodes[at].clone()];
     small.edges.clear();
-    let moved = vec![("planted_small".to_string(), small), (file.to_string(), g.clone())];
-    let (_, (now, ..)) = contexts(&made, &moved).into_iter().find(|(t, _)| *t == ty).unwrap();
-    assert_eq!(now, "planted_small");
+    let moved = vec![(file.to_string(), g.clone()), ("planted_small".to_string(), small)];
+    let (_, now) = holders(&made, &moved).into_iter().find(|(t, _)| *t == ty).unwrap();
+    let now: Vec<&str> = now.iter().map(|h| h.0).collect();
+    assert_eq!(now, ["planted_small", file]);
     let lacking = Tally { lacking: 3, ..Tally::default() };
-    let said = stranded(ty, now, &[file], &lacking).expect("a failure");
+    let said = stranded(ty, &now, &lacking).expect("a failure");
     assert!(said.contains(ty) && said.contains("planted_small") && said.contains(file), "{said}");
     // Not when something ran or compared, nor when nothing lacked.
-    assert!(stranded(ty, now, &[file], &Tally { lacking: 3, ran: 1, ..Tally::default() }).is_none());
-    assert!(stranded(ty, now, &[file], &Tally::default()).is_none());
-    assert_eq!(holders(&made, &moved, ty).len(), 2);
+    assert!(stranded(ty, &now, &Tally { lacking: 3, ran: 1, ..Tally::default() }).is_none());
+    assert!(stranded(ty, &now, &Tally::default()).is_none());
 }
 
-/// The swaps of the one component `MR_CHECK_COMPONENT` names, in its type's one context in the
-/// shipped graphs ([`contexts`]; `scripts/check.py component NAME`; the whole run's test above
-/// swaps every one).
+/// The swaps of component `name` alone, as the whole run's test makes them, and the line said of
+/// them.
+fn one_component(lib: &Library, graphs: &[(String, Graph)], records: &Records, name: &str) -> (Tally, String) {
+    let _keep = mr_core::Keep::new();
+    let made = lib.made();
+    let q = made.part(name).unwrap_or_else(|| panic!("`{name}` is no component"));
+    let ty = made.type_name(q);
+    let held = holders(&made, graphs).into_iter().find(|(t, _)| Some(*t) == ty).map_or(vec![], |h| h.1);
+    if held.is_empty() || !standing(&made, ty.unwrap()).any(|p| p.name == name) {
+        let why = if held.is_empty() { "none holds its type" } else { "a generator stands outside graphs" };
+        return (Tally::default(), format!("shown in no shipped graph: {why}"));
+    }
+    let (t, tried) = component_swaps(lib, &made, records, &held, q);
+    if !t.shows() {
+        let said = nowhere(name, &tried, &t).replace("\n ", ";");
+        return (t, said);
+    }
+    let (file, g, at) = held[tried.len() - 1];
+    let said = format!(
+        "in the place of node `{}` of {file}; {} compared ({} exact by their records), {} only run, \
+         {} lacking code for their place, {} failed",
+        g.nodes[at].id,
+        t.compared,
+        t.exact,
+        t.ran,
+        t.lacking,
+        t.failed.len()
+    );
+    (t, said)
+}
+
+/// The swaps of the one component `MR_CHECK_COMPONENT` names (`scripts/check.py component NAME`;
+/// the whole run's test above swaps every one).
 #[test]
 #[ignore = "run by `scripts/check.py component NAME`"]
 fn one_component_stands_in_its_place() {
     let name = std::env::var("MR_CHECK_COMPONENT").expect("MR_CHECK_COMPONENT names a component");
+    let (t, said) = one_component(&mr_parts::library(), &mr_testing::shipped(), &records(), &name);
+    println!("one component: {said}");
+    assert!(t.failed.is_empty(), "{name}: {:#?}", t.failed);
+}
+
+/// Planted: two graphs holding one type, the producer of the smaller (its type's context) not
+/// giving a part one technique of the type reads, another technique reading none. The first is
+/// shown in the larger graph, by the whole run and alone; without the larger it is named, with
+/// the part and the graph, and nothing fails.
+#[test]
+fn a_component_its_types_context_cannot_show_is_shown_in_another_graph() {
+    let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
     let made = lib.made();
-    let records = records();
-    let _keep = mr_core::Keep::new();
-    let mut t = Tally::default();
-    let graphs = mr_testing::shipped();
-    let ty = made.part(&name).and_then(|p| made.type_name(p));
-    let context = contexts(&made, &graphs).into_iter().find(|(t, _)| Some(*t) == ty).map(|c| c.1);
-    if let Some(context) = context {
-        node_swaps(&lib, &made, &records, context, Some(&name), &mut t);
+    // A technique of a shipped graph reading a part of an input only with a feature, so running
+    // without it, and the node giving it: (graph, reader, its input, the part, giver, its output).
+    let (g, at, input, part, from, output) = mr_testing::shipped()
+        .into_iter()
+        .find_map(|(_, g)| {
+            let found = g.edges.iter().find_map(|e| {
+                let node = |id: &str| g.nodes.iter().position(|n| n.id == id);
+                let (at, from) = (node(&e.to.node)?, node(&e.from.node)?);
+                let reader = made.part(&g.nodes[at].component).filter(|p| p.meaning == Some(Meaning::Compared))?;
+                let input = reader.component.inputs.iter().position(|p| p.name == e.to.port)?;
+                let giver = made.part(&g.nodes[from].component)?;
+                let output = giver.component.outputs.iter().position(|p| p.name == e.from.port)?;
+                // One the giver makes itself, not one it carries on from an input.
+                let gives = &giver.component.outputs[output].gives;
+                let part = reader.component.inputs[input].reads.iter().find(|(p, with)| with.is_some() && gives.contains(p))?.0;
+                Some((at, input, part, from, output))
+            })?;
+            Some((g, found.0, found.1, found.2, found.3, found.4))
+        })
+        .expect("a technique reading a part with a feature");
+    let (reader, giver) = (g.nodes[at].component.clone(), g.nodes[from].component.clone());
+    let mut wants = lib.component(&reader).unwrap();
+    wants.inputs[input] = wants.inputs[input].clone().reads(part);
+    let mut bare = lib.component(&giver).unwrap();
+    bare.outputs[output].gives.retain(|p| *p != part);
+    let mut planted = lib.clone();
+    planted.components_mut().push(("planted_wants", mr_core::component_maker(move || wants.clone())));
+    planted.components_mut().push(("planted_bare", mr_core::component_maker(move || bare.clone())));
+    let mut small = g.clone();
+    small.nodes[from].component = "planted_bare".into();
+    // One node more, read by nothing.
+    let mut large = g.clone();
+    large.nodes.push(mr_core::graph::NodeSpec { id: "planted_more".into(), ..g.nodes[at].clone() });
+    for e in g.edges.iter().filter(|e| e.to.node == g.nodes[at].id) {
+        let mut e = e.clone();
+        e.to.node = "planted_more".into();
+        large.edges.push(e);
     }
-    let (compared, exact, ran, lacking, failed) = (t.compared, t.exact, t.ran, t.lacking, t.failed.len());
-    let at = context.map_or("no shipped graph holds its type".into(), |(f, g, at)| format!("node `{}` of {f}", g.nodes[at].id));
-    println!(
-        "one component: its type's context {at}; {compared} compared ({exact} exact by their \
-         records), {ran} only run, {lacking} lacking code for their place, {failed} failed"
-    );
-    assert!(t.failed.is_empty(), "{name}: {:#?}", t.failed);
+    let graphs = [("large".to_string(), large), ("small".to_string(), small)];
+    let records = Records::default();
+    let made = planted.made();
+    let ty = made.type_name(made.part(&reader).unwrap()).unwrap();
+    let (_, held) = holders(&made, &graphs).into_iter().find(|(t, _)| *t == ty).unwrap();
+    assert_eq!(held.iter().map(|h| h.0).collect::<Vec<_>>(), ["small", "large"]);
+    // The other technique is shown in the context, this one is not, only lacking there.
+    let (t, tried) = component_swaps(&planted, &made, &records, &held[..1], made.part(&reader).unwrap());
+    assert!(t.compared > 0 && tried == ["small"], "{t:#?}");
+    let q = made.part("planted_wants").unwrap();
+    let (t, tried) = component_swaps(&planted, &made, &records, &held[..1], q);
+    assert!(!t.shows() && t.lacking > 0 && tried == ["small"], "{t:?}");
+    let (t, tried) = component_swaps(&planted, &made, &records, &held, q);
+    assert!(t.compared > 0 && t.failed.is_empty() && tried == ["small", "large"], "{t:?}");
+    let (t, said) = one_component(&planted, &graphs, &records, "planted_wants");
+    assert!(t.compared > 0 && said.contains("of large;"), "{said}");
+    // Without the larger graph: named with why, nothing failed.
+    let (t, said) = one_component(&planted, &graphs[1..], &records, "planted_wants");
+    println!("{said}");
+    assert!(t.failed.is_empty() && said.starts_with("planted_wants: shown in no shipped graph (tried: small)") && said.contains(part), "{said}");
 }
 
 /// A node whose stored outputs have the lowest bit of each word turned after every call (a list of
@@ -454,7 +571,7 @@ fn a_technique_planted_wrong_in_a_shipped_graph_is_found() {
             })
         })
         .expect("a native technique of a shipped graph, exact by its records");
-    let t = swaps(&planted(&lib, &name), &[(file.clone(), g.clone())], &records);
+    let (t, _) = swaps(&planted(&lib, &name), &[(file.clone(), g.clone())], &records);
     println!("{name} planted wrong at node `{}` of {file}: {:#?}", g.nodes[at].id, t.failed);
     assert!(t.failed.iter().any(|f| f.contains(&format!("as `{name}`"))), "{t:?}");
 }
