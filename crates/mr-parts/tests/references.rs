@@ -550,7 +550,8 @@ fn set_otherwise(name: &'static str, knob: &'static str, value: f64) -> Componen
 
 /// A technique's tolerance is a knob of its code on every API: of every technique declaring a
 /// knob `behind`, at another value every score is lower than at the default, and it is scored on
-/// every API. (That a copy at the default scores as the library's own is
+/// every API of its functions giving an output (one keeping state alone is no answer to score).
+/// (That a copy at the default scores as the library's own is
 /// [`a_region_takes_its_number_from_a_knob`]'s claim.)
 #[test]
 fn a_tolerance_of_another_value_scores_otherwise() {
@@ -584,7 +585,8 @@ fn a_tolerance_of_another_value_scores_otherwise() {
             assert!(c.total == a.total && c.equal < a.equal, "{other} against {same}");
         }
         let apis: Vec<&str> = same.iter().map(|s| s.placement.split(' ').next().unwrap()).collect();
-        let code = lib.component(name).unwrap().functions.into_iter().flat_map(|f| f.apis);
+        let gives = |f: &mr_core::FnDecl| f.writes.iter().any(|w| matches!(w, mr_core::Write::Output { .. }));
+        let code = lib.component(name).unwrap().functions.into_iter().filter(gives).flat_map(|f| f.apis);
         for api in code {
             assert!(apis.contains(&api), "{name}: not scored on {api}");
         }
@@ -1575,6 +1577,8 @@ fn unfused() -> mr_core::Options {
 /// a cache set once). Not seen: what neither words nor the outputs of three frames show.
 #[test]
 fn a_function_changes_no_state_it_does_not_declare() {
+    // The graphs answering on a device find it open.
+    let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
     let parts = mr_core::meta::meanings(&lib);
     let at = [places(&lib, true), places(&lib, false)].concat();
