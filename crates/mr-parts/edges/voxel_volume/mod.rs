@@ -235,6 +235,11 @@ pub fn open(v: &Value) -> &(dyn VoxelVolume + Send + Sync) {
 /// A port carrying a voxel volume. Its empty value: no cell (empty bounds, material 0
 /// everywhere).
 pub fn port(name: &'static str) -> Port {
+    declared_port(name).generated_after_references(&["dense_volume"])
+}
+
+/// The type's port as declared, but for its generators, which [`port`] adds.
+fn declared_port(name: &'static str) -> Port {
     let port = Port::of::<Value>(name).category(Category::new(
         "voxel volumes",
         "Which material fills any cell of the world, 0 for empty.",
@@ -437,4 +442,11 @@ pub fn answers(asked: Vec<([i32; 3], u16)>) -> mr_core::known::Expect {
         }
         differ
     })
+}
+
+pub mod generators;
+
+/// The generators this type supplies, by name, for the library ([`generators`]).
+pub fn generators() -> Vec<(&'static str, mr_core::MakeComponent)> {
+    vec![("dense_volume", mr_core::component_maker(generators::dense_volume::component))]
 }

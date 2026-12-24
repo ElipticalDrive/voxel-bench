@@ -567,3 +567,21 @@ fn what_remains_changed_where_a_part_was_withheld_fails() {
         assert!(matches!(&j[0].verdict, Verdict::Failed(why) if why.contains("gives no planted")), "{j:?}");
     }
 }
+
+/// A walk checked in WGSL reads an open volume, which only code on the GPU can give: no
+/// reference of a node type giving volumes has such code, so the volume type's generator (a
+/// technique's own declaration) feeds it there; nothing of the walk's check on the GPU fails
+/// for want of a provider (before, every one did: no way of feeding its inputs met).
+#[test]
+fn an_open_type_read_on_the_gpu_is_fed_by_its_generator() {
+    let lib = mr_parts::library();
+    let scores = check(&lib, "dda", &sampling());
+    let on_gpu: Vec<_> = scores.iter().filter(|s| s.placement.starts_with("wgsl")).collect();
+    assert!(!on_gpu.is_empty(), "dda has a WGSL placement");
+    for s in &on_gpu {
+        match &s.outcome {
+            Ok(i) => assert!(i.fed.iter().flatten().any(|p| p.starts_with("dense_volume")), "{}: {:?}", key(s), i.fed),
+            Err(e) => assert!(e.unreachable, "{}: {}", key(s), e.why),
+        }
+    }
+}

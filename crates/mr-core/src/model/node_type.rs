@@ -86,11 +86,12 @@ impl Default for MetaField {
 }
 
 impl MetaField {
-    /// The field `is` of a type whose nodes are references or techniques compared with one.
+    /// The field `is` of a type whose nodes are references or techniques compared with one, or
+    /// generators an edge type supplies that make its values from others' for the checks.
     pub const IS_COMPARED: MetaField = MetaField {
         name: "is",
-        doc: "A reference of the type, or a technique compared with one.",
-        values: &[MetaValue::REFERENCE, MetaValue::TECHNIQUE],
+        doc: "A reference of the type, a technique compared with one, or a generator making values for the checks.",
+        values: &[MetaValue::REFERENCE, MetaValue::TECHNIQUE, MetaValue::GENERATOR],
         default: None,
         subtype: false,
     };

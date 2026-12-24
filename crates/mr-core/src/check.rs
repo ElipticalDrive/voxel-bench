@@ -1393,6 +1393,10 @@ fn covers(out: &crate::Port, input: &crate::Port) -> bool {
 /// and staying inside `inside`, in its order; where none does (and never for a generator) the
 /// references of the node types giving the type, one per node type (the first the library
 /// lists), in the library's order: never a technique, so adding one changes no check's inputs.
+/// A type made from other types' values ([`crate::Port::references_first`]) has those
+/// references first and its generators after them: where no reference has code at the place
+/// the input is read, no way of theirs compiles and the first of its generators that does is
+/// the first way, one rule for every device.
 /// The ways, a sum and never a product: each provider's first way (its inputs at their first
 /// ways), left to the compiler, then at `place` where it has code there; then the first
 /// provider's inputs' other ways, one input at a time, the others at their first. The first way
@@ -1412,16 +1416,17 @@ fn ways_of(lib: &Library, port: &crate::Port, inside: &[Region], made: &[Region]
     let unit = place.unit.as_ref().map(|(k, _)| k.as_str());
     let lib_made = lib.made();
     // Each provider: its part, the output giving the value, the knobs keeping it inside.
-    type From<'a> = (&'a crate::meta::Part, usize, Vec<(String, f64)>);
-    let mut from: Vec<From> = vec![];
+    type Giver<'a> = (&'a crate::meta::Part, usize, Vec<(String, f64)>);
+    let mut generators: Vec<Giver> = vec![];
     for name in port.generators {
         let Some(p) = lib_made.part(name).filter(|p| p.meaning == Some(Meaning::Generator)) else { continue };
         let Some(o) = p.component.outputs.iter().position(|o| o.typed() == ty && covers(o, port)) else { continue };
         if let Some(stay) = staying(&p.component.outputs[o], inside) {
-            from.push((p, o, stay));
+            generators.push((p, o, stay));
         }
     }
-    if from.is_empty() && !for_generator {
+    let mut references: Vec<Giver> = vec![];
+    if !for_generator && (port.references_first || generators.is_empty()) {
         let mut types = vec![];
         for p in lib_made.parts.iter().filter(|p| p.meaning == Some(Meaning::Reference)) {
             let Some(o) = p.component.outputs.iter().position(|o| o.typed() == ty) else { continue };
@@ -1431,9 +1436,10 @@ fn ways_of(lib: &Library, port: &crate::Port, inside: &[Region], made: &[Region]
                 continue;
             }
             types.push(t);
-            from.push((p, o, stay));
+            references.push((p, o, stay));
         }
     }
+    let from: Vec<Giver> = if port.references_first { references.into_iter().chain(generators).collect() } else { generators.into_iter().chain(references).collect() };
     let mut firsts: Vec<Provided> = vec![];
     let mut rest: Vec<Provided> = vec![];
     for (p, o, stay) in from {

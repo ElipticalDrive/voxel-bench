@@ -1243,6 +1243,11 @@ fn query_variant(held: u32) -> Port {
 /// ray misses. Its WGSL code: `cast` returns the port's element (`$type.PORT`), the hit holding
 /// what the port holds.
 pub fn port(name: &'static str) -> Port {
+    declared_port(name).generated_after_references(&["dda_query"])
+}
+
+/// The type's port as declared, but for its generators, which [`port`] adds.
+fn declared_port(name: &'static str) -> Port {
     Port { name, ..query_variant(0) }
 }
 
@@ -2168,4 +2173,11 @@ mod tests {
         let s = math::unit_steps(&moved, &rounded);
         assert!((1..=4).contains(&s), "{s} steps");
     }
+}
+
+pub mod generators;
+
+/// The generators this type supplies, by name, for the library ([`generators`]).
+pub fn generators() -> Vec<(&'static str, mr_core::MakeComponent)> {
+    vec![("dda_query", mr_core::component_maker(generators::dda_query::component))]
 }

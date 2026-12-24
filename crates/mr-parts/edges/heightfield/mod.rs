@@ -94,6 +94,11 @@ pub fn open(v: &Value) -> &(dyn Heightfield + Send + Sync) {
 /// exclusive) and `fn $self.PORT.column(x: i32, z: i32) -> Column` (material 0: no column there).
 /// Its empty value: no column (empty bounds).
 pub fn port(name: &'static str) -> Port {
+    declared_port(name).generated_after_references(&["top_heights"])
+}
+
+/// The type's port as declared, but for its generators, which [`port`] adds.
+fn declared_port(name: &'static str) -> Port {
     Port::of::<Value>(name).category(Category::new(
         "heightfields",
         "The world as solid columns standing on a grid of cells, one material each.",
@@ -209,4 +214,11 @@ pub fn answers(asked: Vec<([i32; 2], Option<Column>)>) -> mr_core::known::Expect
         }
         differ
     })
+}
+
+pub mod generators;
+
+/// The generators this type supplies, by name, for the library ([`generators`]).
+pub fn generators() -> Vec<(&'static str, mr_core::MakeComponent)> {
+    vec![("top_heights", mr_core::component_maker(generators::top_heights::component))]
 }
