@@ -12,10 +12,8 @@ use crate::edges::{
     voxel_volume::{self, VoxelVolume, stepping::{self, Dda}},
 };
 use mr_core::{
-    Access, Component, Cursor, Domain, DynNode, FnDecl, Io, KnobDecl, No, Off, Out, Pick,
-    Ray, Read, Typed, Write, is_on,
+    Access, AtRun, Choices, Component, Cursor, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Ray, Read, Write,
 };
-use std::marker::PhantomData;
 
 /// The optional functions of its volume its code chooses by, in the order of its choices
 /// ([`Choices`]): choice [`EMPTY`] the code asking `empty`, [`CURSOR`] the code keeping a cursor.
@@ -23,24 +21,24 @@ const CHOICES: [&str; 2] = ["empty", "cursor"];
 const EMPTY: u32 = 0;
 const CURSOR: u32 = 1;
 
-/// The walk over volume `V`, its code chosen by `C` (when its node is made), with the volume's
+/// The walk over volume `V`, its code chosen by the choices `C`, with the volume's
 /// bounds and, where it skips, the side of the cubes it asks `empty` of (as a shift: the side
 /// is a power of two) asked once when it is made (once a frame), not per ray.
-pub struct Walk<V, C>(V, ([i32; 3], [i32; 3]), u32, PhantomData<C>);
+pub struct Walk<V, C>(V, ([i32; 3], [i32; 3]), u32, C);
 
-impl<V: VoxelVolume, C: Typed> Walk<V, C> {
+impl<V: VoxelVolume, C: Choices> Walk<V, C> {
     /// Asking `empty` of cubes of side `side` ([`Node`]'s).
-    fn over(volume: V, side: i32) -> Walk<V, C> {
+    fn over(volume: V, side: i32, choices: C) -> Walk<V, C> {
         let bounds = volume.bounds();
         let side = || if side > 0 { side } else { volume.empty_side() };
-        let shift = if is_on::<C>(EMPTY) { side().ilog2() } else { 0 };
-        Walk(volume, bounds, shift, PhantomData)
+        let shift = if choices.on(EMPTY) { side().ilog2() } else { 0 };
+        Walk(volume, bounds, shift, choices)
     }
 }
 
-impl<V: VoxelVolume, C: Typed> Finds for Walk<V, C> {
+impl<V: VoxelVolume, C: Choices> Finds for Walk<V, C> {
     fn find<O: Members>(&self, ray: &Ray, tmax: f32, none: O) -> Option<Hit<O>> {
-        let (skip, cursor) = const { (is_on::<C>(EMPTY), is_on::<C>(CURSOR)) };
+        let (skip, cursor) = (self.3.on(EMPTY), self.3.on(CURSOR));
         let ((lo, hi), shift) = (self.1, self.2);
         let mut w = Dda::enter(ray, lo, hi, tmax)?;
         // The cube last asked.
@@ -121,34 +119,24 @@ $end
 "
 );
 
-/// The node, of the choices `C`; its field: the knob `side` (0: the volume's own).
-pub struct Node<C>(i32, PhantomData<C>);
+/// The node: the knob `side` (0: the volume's own) and the choices its volume's offers make.
+pub struct Node(i32, AtRun);
 
 /// Its query, for scalar code built together (the volume compiled in where the build gives it
 /// as its provider's own value, the choices its volume's offers make given first) and its
 /// node's own `call` alike: the walk over the volume.
 #[inline]
-pub fn cast<C: Typed, V: VoxelVolume>(_: C, node: &Node<C>, volume: V) -> Walk<V, C> {
-    Walk::over(volume, node.0)
+pub fn cast<C: Choices, V: VoxelVolume>(choices: C, node: &Node, volume: V) -> Walk<V, C> {
+    Walk::over(volume, node.0, choices)
 }
 
 /// Its scalar code: its element function.
 const SCALAR: &str = concat!(module_path!(), "::{cast}");
 
-impl<C: Typed> DynNode for Node<C> {
+impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let volume: &voxel_volume::Value = io.input(0);
-        ray_query::put(io, 0, cast(C::VALUE, self, volume.clone()));
-    }
-}
-
-/// Makes its node, of the knob's side, with the choices it is given.
-struct Make(i32);
-
-impl Pick for Make {
-    type Out = Box<dyn DynNode>;
-    fn make<C: Typed>(self) -> Box<dyn DynNode> {
-        Box::new(Node::<C>(self.0, PhantomData))
+        ray_query::put(io, 0, cast(self.1, self, volume.clone()));
     }
 }
 
@@ -180,8 +168,8 @@ pub fn technique() -> Component {
         ..Component::new(
             "Steps cell by cell through the volume's bounds to the first non-empty cell.",
             mr_core::node_maker(|k| {
-                let made = Make(k.get("side") as i32);
-                mr_core::pick::<Off<Off<No>>, _, 2>(CHOICES.map(|c| k.offered(0, c)), made)
+                let choices = CHOICES.iter().map(|c| k.offered(0, c)).collect();
+                Box::new(Node(k.get("side") as i32, choices))
             }),
         )
     }
@@ -201,6 +189,7 @@ mod tests {
     use crate::edges::ray_query::{RayQuery, Set};
     use super::*;
     use crate::edges::ray_query::{Contact, Full, Orientation, axis_hit, nearest_cell_in};
+    use mr_core::{No, Off, On};
     use std::sync::Arc;
 
     const CELLS: [[i32; 3]; 2] = [[0, 0, 1], [1, 1, 0]];
@@ -212,33 +201,14 @@ mod tests {
         let ray = Ray { origin, dir };
         let want = nearest_cell_in(&cells, &ray, 1000.0, Rules { contact: Contact::Step, ..Rules::default() }, Full::NONE);
         let volume: voxel_volume::Value = Arc::new(voxel_volume::Given { bounds: ([0; 3], [2; 3]), cells });
-        let plain = Walk::<_, Off<Off<No>>>::over(volume.clone(), 0);
+        let plain = Walk::over(volume.clone(), 0, Off(Off(No)));
         let got: Option<Hit<Full>> = plain.cast(&ray, 1000.0);
-        let skipping = Walk::<_, mr_core::On<Off<No>>>::over(volume, 0);
+        let skipping = Walk::over(volume, 0, On(Off(No)));
         let skipping: Option<Hit<Full>> = skipping.cast(&ray, 1000.0);
         let bits = |h: Option<Hit<Full>>| h.map(|h| (h.t.to_bits(), h.cell, h.part::<Orientation>().map(f32::to_bits)));
         assert_eq!(bits(got), bits(want), "{ray:?}");
         assert_eq!(bits(skipping), bits(want), "{ray:?}, skipping");
         got
-    }
-
-    /// Each combination of what its volume offers makes a node of a type of its own, the walk
-    /// built once per combination with each choice a constant in it.
-    #[test]
-    fn each_combination_of_offers_is_a_node_type_of_its_own() {
-        let new = component().new;
-        let mut types: Vec<_> = (0..1usize << CHOICES.len())
-            .map(|bits| {
-                let on = CHOICES.iter().enumerate().filter(|(i, _)| bits >> i & 1 == 1);
-                let offered = on.map(|(_, &c)| (0, c)).collect();
-                let knobs = mr_core::Knobs { offered, values: vec![("side", 0.0)], ..Default::default() };
-                let node = new(&knobs);
-                (*node).as_any().type_id()
-            })
-            .collect();
-        types.sort();
-        types.dedup();
-        assert_eq!(types.len(), 1 << CHOICES.len());
     }
 
     /// A ray starting on the bounds' upper face z = 2: it is outside (each axis [lo, hi)), so
@@ -281,9 +251,9 @@ mod tests {
             let ray = Ray { origin, dir };
             let want = nearest_cell_in(&cells, &ray, 1000.0, rules, Full::NONE);
             let volume: voxel_volume::Value = Arc::new(voxel_volume::Given { bounds: ([-1; 3], [5; 3]), cells });
-            let plain: Option<Hit<Full>> = Walk::<_, Off<Off<No>>>::over(volume.clone(), 0).cast(&ray, 1000.0);
-            let skipping: Option<Hit<Full>> = Walk::<_, mr_core::On<Off<No>>>::over(volume.clone(), 0).cast(&ray, 1000.0);
-            let sided: Option<Hit<Full>> = Walk::<_, mr_core::On<Off<No>>>::over(volume, 1 << (k % 3)).cast(&ray, 1000.0);
+            let plain: Option<Hit<Full>> = Walk::over(volume.clone(), 0, Off(Off(No))).cast(&ray, 1000.0);
+            let skipping: Option<Hit<Full>> = Walk::over(volume.clone(), 0, On(Off(No))).cast(&ray, 1000.0);
+            let sided: Option<Hit<Full>> = Walk::over(volume, 1 << (k % 3), On(Off(No))).cast(&ray, 1000.0);
             assert_eq!(bits(sided), bits(want), "{ray:?}, side {}", 1 << (k % 3));
             assert_eq!(bits(plain), bits(want), "{ray:?}");
             assert_eq!(bits(skipping), bits(want), "{ray:?}, skipping");
@@ -316,8 +286,8 @@ mod tests {
         let ray = Ray { origin: [-30.0, -1.3, 2.2], dir: [47.0, 4.3, -11.2] };
         for (states, knob, side) in [(1, 0, 1), (2, 0, 2), (8, 0, 8), (16, 0, 16), (8, 2, 2), (2, 16, 16), (8, 7, 4)] {
             let volume = Sided(states, Default::default());
-            let plain: Option<Hit<Full>> = Walk::<_, Off<Off<No>>>::over(&volume, knob).cast(&ray, 1000.0);
-            let skipping: Option<Hit<Full>> = Walk::<_, mr_core::On<Off<No>>>::over(&volume, knob).cast(&ray, 1000.0);
+            let plain: Option<Hit<Full>> = Walk::over(&volume, knob, Off(Off(No))).cast(&ray, 1000.0);
+            let skipping: Option<Hit<Full>> = Walk::over(&volume, knob, On(Off(No))).cast(&ray, 1000.0);
             assert_eq!(skipping.map(|h| h.cell), Some([17, 3, -9]), "side {side}");
             assert_eq!(skipping.map(|h| h.cell), plain.map(|h| h.cell));
             let asked = volume.1.into_inner().unwrap();

@@ -11,7 +11,6 @@
 #[cfg(test)]
 mod planted;
 
-use std::marker::PhantomData;
 use std::sync::Arc;
 use crate::random::hash;
 
@@ -21,8 +20,7 @@ use crate::edges::{
     voxel_volume::{self, BoxSample, Sample, VoxelVolume, WalkSample},
 };
 use mr_core::{
-    Access, Component, Cursor, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, No, Off, Out,
-    Pick, Read, Typed, Write, is_on,
+    Access, AtRun, Choices, Component, Cursor, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Read, Write,
 };
 
 /// The optional functions of its volume it asks where offered, in the order of its choices.
@@ -65,20 +63,20 @@ fn box_of(i: u32, seed: u32, range: u32) -> ([i32; 3], [i32; 3]) {
     }
 }
 
-fn empty_box<C: Typed, T>(v: &T, i: u32, seed: u32, range: u32) -> BoxSample
+fn empty_box<C: Choices, T>(choices: C, v: &T, i: u32, seed: u32, range: u32) -> BoxSample
 where
     T: VoxelVolume + ?Sized,
 {
     let (lo, hi) = box_of(i, seed, range);
-    let wrong = const { is_on::<C>(EMPTY) } && v.empty(lo, hi) && holds_cell(v, lo, hi);
+    let wrong = choices.on(EMPTY) && v.empty(lo, hi) && holds_cell(v, lo, hi);
     BoxSample { lo, hi, wrong: wrong as u32 }
 }
 
-fn walk<C: Typed, T: VoxelVolume + ?Sized>(v: &T, i: u32, seed: u32, range: u32) -> WalkSample {
+fn walk<C: Choices, T: VoxelVolume + ?Sized>(choices: C, v: &T, i: u32, seed: u32, range: u32) -> WalkSample {
     let s = hash(hash(seed) ^ 0x68e3_1da4);
     let start = cell(s, 32 * i, range);
     let mut wrong = 0;
-    if const { is_on::<C>(CURSOR) } {
+    if choices.on(CURSOR) {
         let (mut c, mut at) = (start, Cursor::default());
         for step in 0..16 {
             let h = hash(s ^ (32 * i + 3 + step));
@@ -88,7 +86,7 @@ fn walk<C: Typed, T: VoxelVolume + ?Sized>(v: &T, i: u32, seed: u32, range: u32)
                 c[(h >> 3) as usize % 3] += if h >> 5 & 1 == 1 { 1 } else { -1 };
             }
             wrong += (v.material_at(c, &mut at) != v.material(c)) as u32;
-            if const { is_on::<C>(EMPTY) } {
+            if choices.on(EMPTY) {
                 let side = 1 << ((h >> 6) % 4);
                 let lo = c.map(|c| c & -side);
                 let hi = lo.map(|c| c + side);
@@ -177,20 +175,20 @@ $end
 ",
 );
 
-/// The node, its code chosen by `C`, what its volume offers.
-pub struct Node<C> {
+/// The node, with the choices its volume's offers make.
+pub struct Node {
     seed: u32,
     range: u32,
-    choices: PhantomData<C>,
+    choices: AtRun,
 }
 
 /// The sample at pixel `px`, for scalar code built together (the volume compiled in where the
 /// build gives it as its provider's own value, the choices its volume's offers make given
 /// first) and its node's own `call` alike.
 #[inline]
-pub fn samples<C: Typed, T: VoxelVolume + ?Sized>(
+pub fn samples<C: Choices, T: VoxelVolume + ?Sized>(
     _: C,
-    node: &Node<C>,
+    node: &Node,
     px: [u32; 2],
     extent: [u32; 2],
     v: &T,
@@ -200,33 +198,33 @@ pub fn samples<C: Typed, T: VoxelVolume + ?Sized>(
 
 /// The box asked at pixel `px` and what `empty` said of it, as [`samples`].
 #[inline]
-pub fn empties<C: Typed, T: VoxelVolume + ?Sized>(
-    _: C,
-    node: &Node<C>,
+pub fn empties<C: Choices, T: VoxelVolume + ?Sized>(
+    choices: C,
+    node: &Node,
     px: [u32; 2],
     extent: [u32; 2],
     v: &T,
 ) -> BoxSample {
-    empty_box::<C, T>(v, px[1] * extent[0] + px[0], node.seed, node.range)
+    empty_box(choices, v, px[1] * extent[0] + px[0], node.seed, node.range)
 }
 
 /// The walk with a cursor from pixel `px`'s cell, as [`samples`].
 #[inline]
-pub fn walks<C: Typed, T: VoxelVolume + ?Sized>(
-    _: C,
-    node: &Node<C>,
+pub fn walks<C: Choices, T: VoxelVolume + ?Sized>(
+    choices: C,
+    node: &Node,
     px: [u32; 2],
     extent: [u32; 2],
     v: &T,
 ) -> WalkSample {
-    walk::<C, T>(v, px[1] * extent[0] + px[0], node.seed, node.range)
+    walk(choices, v, px[1] * extent[0] + px[0], node.seed, node.range)
 }
 
-impl<C: Typed> DynNode for Node<C> {
+impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
         let v: &voxel_volume::Value = io.input(0);
         let extent = io.extent;
-        let (seed, range) = (self.seed, self.range);
+        let Node { seed, range, choices } = *self;
         let at = |px: [u32; 2]| px[1] * extent[0] + px[0];
         match f {
             0 => {
@@ -234,26 +232,16 @@ impl<C: Typed> DynNode for Node<C> {
                 io.put::<field::Value<Sample>>(0, Arc::new(out));
             }
             1 => {
-                let empty = |px| empty_box::<C, _>(&**v, at(px), seed, range);
+                let empty = |px| empty_box(choices, &**v, at(px), seed, range);
                 let out = Field::from_fn(io, empty);
                 io.put::<field::Value<BoxSample>>(1, Arc::new(out));
             }
             _ => {
-                let walks = |px| walk::<C, _>(&**v, at(px), seed, range);
+                let walks = |px| walk(choices, &**v, at(px), seed, range);
                 let out = Field::from_fn(io, walks);
                 io.put::<field::Value<WalkSample>>(2, Arc::new(out));
             }
         }
-    }
-}
-
-/// Makes its node with the choices it is given.
-struct Make(u32, u32);
-
-impl Pick for Make {
-    type Out = Box<dyn DynNode>;
-    fn make<C: Typed>(self) -> Box<dyn DynNode> {
-        Box::new(Node::<C> { seed: self.0, range: self.1, choices: PhantomData })
     }
 }
 
@@ -293,8 +281,8 @@ pub fn component() -> Component {
             "Samples a voxel volume: the materials of random cells, and any outside its bounds; \
              what its `empty` says of random boxes, and walks with its cursor, where offered.",
             mr_core::node_maker(|k| {
-                let made = Make(k.get("seed") as u32, (k.get("range") as u32).max(1));
-                mr_core::pick::<Off<Off<No>>, _, 2>(CHOICES.map(|c| k.offered(0, c)), made)
+                let choices = CHOICES.iter().map(|c| k.offered(0, c)).collect();
+                Box::new(Node { seed: k.get("seed") as u32, range: (k.get("range") as u32).max(1), choices })
             }),
         )
     }

@@ -561,3 +561,30 @@ fn the_walk_skips_empty_cubes_only_where_its_storage_offers_it() {
         }
     }
 }
+
+/// The node of every component whose code chooses by what its inputs offer is of one type
+/// whatever they offer (none of those functions, each alone, all), so its code is built once,
+/// not once per combination (a function more would double it).
+#[test]
+fn a_node_choosing_by_what_is_offered_is_one_type_for_every_offer() {
+    let mut choosing = 0;
+    for (name, make) in mr_parts::library().components() {
+        let c = make();
+        let by: Vec<(usize, &'static str)> = c.inputs.iter().enumerate()
+            .flat_map(|(i, p)| p.uses.iter().filter(|(_, u)| *u == mr_core::Use::Chooses).map(move |&(f, _)| (i, f)))
+            .collect();
+        if by.is_empty() {
+            continue;
+        }
+        choosing += 1;
+        let made = |offered: Vec<(usize, &'static str)>| {
+            let knobs = mr_core::Knobs { offered, ..mr_core::Knobs::checked(&c) };
+            mr_core::AsAny::as_any(&*(c.new)(&knobs)).type_id()
+        };
+        let none = made(vec![]);
+        for offered in by.iter().map(|&f| vec![f]).chain([by.clone()]) {
+            assert_eq!(made(offered.clone()), none, "component `{name}`: another type of node where {offered:?} is offered");
+        }
+    }
+    assert!(choosing > 0, "no component chooses by what its inputs offer");
+}
