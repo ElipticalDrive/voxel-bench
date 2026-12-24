@@ -14,14 +14,15 @@
   reference generator, while one input at a time is tried against the type's other generators
   (owner, 2026-12-23): inputs add up, they never multiply. **◇** A fault seen only in a mix of
   two inputs' generators is found by adding the case to a type's picked cases.
-- **◇** An input of a type that is made from other types' values and lists no generator (a ray
-  query, a field of hits) is made by the references of the node types giving that type, one per
-  node type, never by a technique; their inputs are fed by their own types' generators, and a
-  reference after the first adds only its own runs, one input at a time. Such a type read where
-  no reference has code (an open type on a GPU) lists, after the references, one generator with
-  code there: the simplest technique's own function, so that the technique's check vouches for
-  it. A type with neither a generator nor such a reference is refused by name where a check
-  needs its input (proposal, 2026-12-23).
+- **◇** A type made from other types' values (a ray query, a field of hits) lists generators
+  too, reading other generators' values: the function of a reference of a node type giving it,
+  or, where the type is read where no reference has code (an open type on a GPU), the simplest
+  technique's. The function stands in the type's directory and the component of that node type
+  declares it from there, so that component's known answers or check vouch for the generator.
+  A type lists the fewest that together meet its corner cases and optional functions. Nothing
+  else feeds a check: a part added to the library feeds none until a type lists it. A type
+  read by some input and listing no generator is refused by name with the library's metadata
+  (proposal, 2026-12-23).
 - A component whose loss is rounding states, per device, the largest difference it was seen
   at, in rounding steps; a score beyond it, or on a device with no bound stated, fails
   (proposal accepted by the owner, 2026-12-07).

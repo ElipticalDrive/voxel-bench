@@ -943,7 +943,9 @@ impl Family for Hits {
         let port = Port::of::<laid::Value>("")
             .code("scalar", concat!(module_path!(), "::laid::{view, at, len, collect, scattered, narrow, to}"))
             .stored(stored)
-            .splits::<laid::HitField>();
+            .splits::<laid::HitField>()
+            // What each query answers through a camera, every generator of a query in turn.
+            .generators(&["pixel_hits"]);
         if PARTS.iter().position(|p| p.name == PLACE).is_some_and(|b| held & 1 << b != 0) {
             return port.code("wgsl", PLACE_WGSL).code("wgsl", SIDE_WGSL);
         }
@@ -1333,7 +1335,9 @@ fn query_variant(held: u32) -> Port {
 /// ray misses. Its WGSL code: `cast` returns the port's element (`$type.PORT`), the hit holding
 /// what the port holds.
 pub fn port(name: &'static str) -> Port {
-    declared_port(name).generated_after_references(&["dda_query"])
+    // A walk with code on every device; cells, whose hits have an exit; and triangles, whose
+    // faces lie along no axis and whose hits have weights.
+    declared_port(name).generators(&["dda_query", "cells_query", "mesh_query"])
 }
 
 /// The type's port as declared, but for its generators, which [`port`] adds.

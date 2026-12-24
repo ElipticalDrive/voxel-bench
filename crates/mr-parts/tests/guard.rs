@@ -615,7 +615,7 @@ fn an_input_choosing_by_optional_functions_is_also_fed_offering_none() {
     }
     let hidden = |s: &&&mr_core::check::Score| s.outcome.as_ref().is_ok_and(|i| i.fed.iter().flatten().any(|p| p == "volume: offering none"));
     assert!(on_gpu.iter().all(|s| hidden(&s)), "{:#?}", on_gpu.iter().map(|s| (key(s), s.outcome.as_ref().map(|i| i.fed.clone()))).collect::<Vec<_>>());
-    assert!(on_gpu.iter().all(|s| s.variant.iter().all(|v| !v.contains("offers no"))), "a key of its own");
+    assert!(on_gpu.iter().all(|s| s.variant.iter().all(|v| !v.contains("offers no empty"))), "a key of its own");
 }
 
 /// An input whose reference's corner case is exercised by values made inside a region, where

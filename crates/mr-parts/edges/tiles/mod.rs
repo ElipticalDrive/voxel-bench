@@ -50,7 +50,8 @@ pub fn port(name: &'static str) -> Port {
         "tiles",
         "Rectangles of the frame's points, none empty.",
     )).code("scalar", concat!(module_path!(), "::{at, len, collect}"));
-    port.stored(Stored { types: TYPES, fields: FIELDS, ..Stored::new(4, upload, download) })
+    // The whole frame cut up, and only the tiles still to ask, some of the frame left out.
+    port.stored(Stored { types: TYPES, fields: FIELDS, ..Stored::new(4, upload, download) }).generators(&["frame_tiles", "asked_tiles"])
 }
 
 /// The tile at index `i`.
@@ -79,4 +80,11 @@ fn upload(v: &mr_core::Value) -> Vec<u32> {
 fn download(words: &[u32], _: Option<mr_core::Value>, _: u32) -> mr_core::Value {
     let tiles = words.as_chunks::<4>().0.iter().map(|w| Tile { x0: w[0], y0: w[1], x1: w[2], y1: w[3] }).collect();
     Box::new(Arc::new(tiles) as Value)
+}
+
+/// The generators this type supplies: components making its values for the checks of its
+/// readers (and for tests stating graphs), one directory each under `generators/`, found and
+/// listed in the library by the build as the components are.
+pub mod generators {
+    include!(concat!(env!("OUT_DIR"), "/generators/tiles.rs"));
 }

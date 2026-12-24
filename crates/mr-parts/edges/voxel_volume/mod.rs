@@ -235,7 +235,9 @@ pub fn open(v: &Value) -> &(dyn VoxelVolume + Send + Sync) {
 /// A port carrying a voxel volume. Its empty value: no cell (empty bounds, material 0
 /// everywhere).
 pub fn port(name: &'static str) -> Port {
-    declared_port(name).generated_after_references(&["dense_volume"])
+    // The grid, with code on every device, offering `empty`; and the cells in an ordered map,
+    // offering no optional function.
+    declared_port(name).generators(&["dense_volume", "cells_volume"])
 }
 
 /// The type's port as declared, but for its generators, which [`port`] adds.

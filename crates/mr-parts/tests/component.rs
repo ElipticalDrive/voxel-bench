@@ -51,7 +51,8 @@ fn the_library_takes_it() {
         panic!("{name}: the library refuses it: {why}");
     }
     let mine = format!("`{name}`");
-    let refused: Vec<String> = mr_core::meta::refused(&lib).into_iter().filter(|r| r.contains(&mine)).collect();
+    let all = mr_core::meta::refused(&lib).into_iter().chain(mr_core::meta::unfed(&lib));
+    let refused: Vec<String> = all.filter(|r| r.contains(&mine)).collect();
     assert!(refused.is_empty(), "{name}: the library refuses:\n{}", refused.join("\n"));
     match mr_core::check::state_reads(&lib, &c) {
         Err(why) => panic!("{name}: reads its state without declaring it: {why}"),

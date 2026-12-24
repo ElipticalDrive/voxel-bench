@@ -81,14 +81,13 @@ pub struct Port {
     /// twice.
     pub changes: Option<ChangesJoin>,
     /// The generators its type supplies, by name (components meaning
-    /// [`crate::Meaning::Generator`]), stated by the edge type: what a check feeds an input of
-    /// the type. Of those giving what the input reads, the first is its reference generator,
-    /// feeding it in every run, each other tried in a run of its own ([`crate::check`]).
+    /// [`crate::Meaning::Generator`]), stated by the edge type and nowhere else: all that a
+    /// check feeds an input of the type, so a part added to the library feeds nobody until a
+    /// type lists it. Of those giving what the input reads, the first is its reference
+    /// generator, feeding it in every run, each other tried in a run of its own
+    /// ([`crate::check`]). One may be made from other generators' values (the hits of a query
+    /// along a camera's rays).
     pub generators: &'static [&'static str],
-    /// Whether its type's values are made from other types' values, so that the references of
-    /// the node types giving it make an input of it first and its generators come after them,
-    /// for where no reference has code ([`Port::generated_after_references`]).
-    pub references_first: bool,
     /// For a type with parts: those it gives itself of a value whose provider does not give
     /// them, and how ([`Follows`]), stated by the edge type.
     pub follows: Option<Follows>,
@@ -247,7 +246,6 @@ impl Port {
             truth_of: None,
             changes: None,
             generators: &[],
-            references_first: false,
             follows: None,
         }
     }
@@ -268,15 +266,6 @@ impl Port {
     /// edge type's constructor; [`Port::generators`](field@Port::generators)).
     pub fn generators(mut self, names: &'static [&'static str]) -> Port {
         self.generators = names;
-        self
-    }
-    /// A port of a type whose values are made from other types' values: an input of it is made
-    /// by the references of the node types giving it, then by its generators `names` (for
-    /// where no reference has code, such as on a GPU), in that order (for the edge type's
-    /// constructor).
-    pub fn generated_after_references(mut self, names: &'static [&'static str]) -> Port {
-        self.generators = names;
-        self.references_first = true;
         self
     }
     /// A port of a type whose values divide into pieces as `S` states (for the edge type's

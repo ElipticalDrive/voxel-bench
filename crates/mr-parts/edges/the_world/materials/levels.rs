@@ -236,6 +236,7 @@ pub fn output(name: &'static str) -> Port {
     ))
         .stored(Stored { types: TYPES, fields: FIELDS, ..Stored::new(1, upload, download) })
         .code("wgsl", FOOTPRINT_WGSL)
+        .generators(&["texture_levels"])
 }
 
 fn upload(v: &mr_core::Value) -> Vec<u32> {

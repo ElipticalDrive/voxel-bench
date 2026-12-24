@@ -260,6 +260,33 @@ pub fn refused(lib: &Library) -> Vec<String> {
     out
 }
 
+/// What of `lib` no check could feed, or would be fed otherwise than its type says, each in
+/// plain words: an input of a type listing no generator giving it
+/// ([`Port::generators`](field@crate::Port::generators)), and a name listed that is no
+/// generator of the library. Asked of a whole library (one made for a test may
+/// hold types nothing is checked with).
+pub fn unfed(lib: &Library) -> Vec<String> {
+    let made = lib.made();
+    let mut out: Vec<String> = vec![];
+    for p in &made.parts {
+        for i in &p.component.inputs {
+            let listed: Vec<&Part> = i.generators.iter().filter_map(|g| made.part(g)).filter(|q| q.meaning == Some(Meaning::Generator)).collect();
+            let mut say = |why: String| {
+                if !out.contains(&why) {
+                    out.push(why);
+                }
+            };
+            for g in i.generators.iter().filter(|g| !listed.iter().any(|q| q.name == **g)) {
+                say(format!("edge type `{}` lists `{g}`, which is no generator of the library", i.category_name()));
+            }
+            if !listed.iter().any(|q| q.component.outputs.iter().any(|o| o.typed() == i.typed())) {
+                say(format!("component `{}`: its input `{}` is of edge type `{}`, which lists no generator giving it: no check can feed it", p.name, i.name, i.category_name()));
+            }
+        }
+    }
+    out
+}
+
 /// Why the library refuses component `name` (`c`), if it does: its ports match no declared node
 /// type, its metadata does not fit its type's form, its type's form offers no value carrying a
 /// meaning ([`offers_meaning`]), it reads a part only with a feature none of its ports declares

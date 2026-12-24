@@ -405,6 +405,25 @@ fn a_technique_no_reference_covers_is_found_unless_stated_unchecked() {
     assert!(!mr_core::check::unchecked(&lib).contains(&"stated_unchecked"));
 }
 
+/// Every input of the library is of a type listing a generator giving it, and every name listed
+/// is a generator of the library; a type listing none, and a name that is none, are refused by
+/// name.
+#[test]
+fn every_type_read_lists_what_feeds_it() {
+    let mut lib = mr_parts::library();
+    assert_eq!(mr_core::meta::unfed(&lib), Vec::<String>::new());
+    let name = lib.components().iter().find(|(_, m)| !m().inputs.is_empty()).expect("a component reading").0;
+    for (list, n) in [(&[][..], 1), (&["nowhere"][..], 2)] {
+        let mut c = lib.component(name).unwrap();
+        c.inputs[0].generators = list;
+        lib.components_mut().iter_mut().find(|(n, _)| *n == name).unwrap().1 = mr_core::component_maker(move || c.clone());
+        let refused = mr_core::meta::unfed(&lib);
+        assert_eq!(refused.len(), n, "{refused:?}");
+        assert!(refused[n - 1].contains(&format!("`{name}`")) && refused[n - 1].contains("lists no generator giving it"), "{refused:?}");
+        assert!(n == 1 || refused[0].contains("lists `nowhere`, which is no generator"), "{refused:?}");
+    }
+}
+
 /// Planted ([`mr_testing::formless`]): a node type left with its empty form and a component of it
 /// are refused, in words naming both, and the component is not listed unchecked; with the form
 /// stated (a value carrying a meaning, one carrying none), the component stating the latter is
@@ -553,29 +572,30 @@ fn references_match_themselves() {
 /// One frame of an output: its words and their stored form.
 type Shown = (Vec<u32>, mr_core::Stored);
 
-/// Feeds each input of node `into` of `g` (component `c`) but `but` from the first generator of
-/// the library giving its type, node `i{K}` for input K.
+/// The first generator the type of `input` lists: its name, its declaration and its output of
+/// the type.
+fn listed(lib: &Library, input: &Port) -> Option<(&'static str, Component, &'static str)> {
+    input.generators.iter().find_map(|g| {
+        let c = lib.component(g)?;
+        let port = c.outputs.iter().find(|o| o.typed() == input.typed())?.name;
+        Some((*g, c, port))
+    })
+}
+
+/// Feeds each input of node `into` of `g` (component `c`) but `but` from the first generator its
+/// type lists, node `i{K}` for input K.
 fn fed(g: &mut Graph, lib: &Library, into: &str, c: &Component, but: Option<usize>) {
     for (i, input) in c.inputs.iter().enumerate().filter(|&(i, _)| Some(i) != but) {
-        let (from, port) = mr_core::meta::meanings(lib)
-            .into_iter()
-            .filter(|(_, _, m)| *m == Some(Meaning::Generator))
-            .find_map(|(n, c, _)| c.outputs.iter().find(|o| o.typed() == input.typed()).map(|o| (n, o.name)))
-            .unwrap_or_else(|| panic!("no generator gives input `{}` of `{into}`", input.name));
+        let (from, _, port) = listed(lib, input).unwrap_or_else(|| panic!("no generator gives input `{}` of `{into}`", input.name));
         g.nodes.push(node_of(&format!("i{i}"), from));
         g.edges.push(link(&format!("i{i}.{port}"), &format!("{into}.{}", input.name)));
     }
 }
 
-/// Every input of node `into` of `c` fed by the first generator the library has giving its
-/// type, node `INTO_i{K}` for input K, and so on, each generator's inputs fed alike.
+/// Every input of node `into` of `c` fed by the first generator its type lists, node `INTO_i{K}` for input K, and so on, each generator's inputs fed alike.
 fn fed_whole(g: &mut Graph, lib: &Library, into: &str, c: &Component) {
     for (i, input) in c.inputs.iter().enumerate() {
-        let (from, made, port) = mr_core::meta::meanings(lib)
-            .into_iter()
-            .filter(|(_, _, m)| *m == Some(Meaning::Generator))
-            .find_map(|(n, c, _)| c.outputs.iter().find(|o| o.typed() == input.typed()).map(|o| (n, c.clone(), o.name)))
-            .unwrap_or_else(|| panic!("no generator gives input `{}` of `{into}`", input.name));
+        let (from, made, port) = listed(lib, input).unwrap_or_else(|| panic!("no generator gives input `{}` of `{into}`", input.name));
         let id = format!("{into}_i{i}");
         g.nodes.push(node_of(&id, from));
         g.edges.push(link(&format!("{id}.{port}"), &format!("{into}.{}", input.name)));
@@ -637,6 +657,10 @@ fn a_generator_read_only_on_the_gpu_moves_as_natively() {
     };
     let mut found = 0;
     for (generator, c, _) in parts.iter().filter(|(_, _, m)| *m == Some(Meaning::Generator)) {
+        // One with native code alone is read nowhere else.
+        if c.code.iter().all(|(a, _)| lib.apis().iter().any(|(n, d)| n == a && d.facts.native)) {
+            continue;
+        }
         for port in c.outputs.iter().filter(|o| o.stored_form().is_none()) {
             let (name, probe, at) = parts
                 .iter()
@@ -749,7 +773,7 @@ fn a_generator_giving_otherwise_on_the_gpu_is_found() {
     let (name, mut c) = made
         .parts
         .iter()
-        .filter(|p| p.meaning == Some(Meaning::Generator) && p.component.functions.len() == 1 && p.component.outputs.len() == 1)
+        .filter(|p| p.meaning == Some(Meaning::Generator) && p.component.inputs.is_empty() && p.component.functions.len() == 1 && p.component.outputs.len() == 1)
         .find(|p| p.component.functions[0].domain == Domain::Once && p.component.outputs[0].stored_form().is_some())
         .map(|p| (p.name, p.component.clone()))
         .expect("a generator writing one stored output once");
@@ -2201,13 +2225,13 @@ fn a_component_naming_an_api_wrongly_is_refused() {
 }
 
 /// Planted ([`mr_testing::unbuildable_where`]): a technique whose code for an API not native does
-/// not build, its first input of a type a generator gives and it does not, with that generator: a
+/// not build, its first input of a type a generator with no inputs gives and it does not, with that generator: a
 /// copy of the generator differs from it only in where it runs, whichever technique is picked.
 fn fed_by_a_generator(lib: &Library) -> (&'static str, &'static str, Library, Library, Component) {
     let made = lib.made();
     let generator = |ty: TypeId| {
         let gives = |p: &&mr_core::meta::Part| p.component.outputs.iter().any(|o| o.typed() == ty);
-        made.parts.iter().filter(|p| p.meaning == Some(Meaning::Generator)).find(gives).map(|p| p.component.clone())
+        made.parts.iter().filter(|p| p.meaning == Some(Meaning::Generator) && p.component.inputs.is_empty()).find(gives).map(|p| p.component.clone())
     };
     let fits = |c: &Component| {
         c.inputs.first().is_some_and(|i| !c.outputs.iter().any(|o| o.typed() == i.typed()) && generator(i.typed()).is_some())
@@ -2227,13 +2251,13 @@ fn listing_first(l: &mut Library, name: &str, first: &[&'static str]) {
 }
 
 /// The technique [`fed_by_a_generator`] picks is the same with a copy of a technique listed first
-/// whose first input no generator gives (one the rule of order alone would pick, its provider a
+/// whose first input no such generator gives (one the rule of order alone would pick, its provider a
 /// part with inputs of its own).
 #[test]
 fn the_technique_fed_by_a_generator_does_not_depend_on_order() {
     let lib = mr_parts::library();
     let made = lib.made();
-    let generated = |ty: TypeId| made.parts.iter().any(|p| p.meaning == Some(Meaning::Generator) && p.component.outputs.iter().any(|o| o.typed() == ty));
+    let generated = |ty: TypeId| made.parts.iter().any(|p| p.meaning == Some(Meaning::Generator) && p.component.inputs.is_empty() && p.component.outputs.iter().any(|o| o.typed() == ty));
     let native = |a: &str| lib.apis().iter().any(|(n, d)| *n == a && d.facts.native);
     let other = made
         .parts

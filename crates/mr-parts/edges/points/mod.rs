@@ -46,7 +46,7 @@ pub fn port(name: &'static str) -> Port {
     Port::of::<Value>(name).category(Category::new(
         "points",
         "Centres of cells of the grid, each with the cell's material and a size.",
-    )).code("scalar", concat!(module_path!(), "::{at, len}")).stored(Stored { types: TYPES, fields: FIELDS, ..Stored::new(5, upload, download) })
+    )).code("scalar", concat!(module_path!(), "::{at, len}")).stored(Stored { types: TYPES, fields: FIELDS, ..Stored::new(5, upload, download) }).generators(&["cell_points"])
 }
 
 /// The point at index `i`.
@@ -124,6 +124,13 @@ pub fn answers(mut want: Vec<Covered>) -> mr_core::known::Expect {
         let got = covered(set);
         if got == want { vec![] } else { vec![format!("stands in {got:?}, expected {want:?}")] }
     })
+}
+
+/// The generators this type supplies: components making its values for the checks of its
+/// readers (and for tests stating graphs), one directory each under `generators/`, found and
+/// listed in the library by the build as the components are.
+pub mod generators {
+    include!(concat!(env!("OUT_DIR"), "/generators/points.rs"));
 }
 
 #[cfg(test)]

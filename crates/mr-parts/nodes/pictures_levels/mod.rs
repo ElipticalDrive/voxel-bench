@@ -7,7 +7,7 @@ pub fn node_type() -> NodeType {
         doc: "Makes the levels of means of a world's textures.",
         inputs: vec![EdgeOf::of::<pictures::Value>()],
         outputs: vec![EdgeOf::of::<levels::Value>()],
-        form: &[MetaField::IS_REFERENCE],
+        form: &[MetaField::IS_COMPARED],
         ..Default::default()
     }
 }

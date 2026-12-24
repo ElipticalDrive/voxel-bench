@@ -94,7 +94,7 @@ pub fn open(v: &Value) -> &(dyn Heightfield + Send + Sync) {
 /// exclusive) and `fn $self.PORT.column(x: i32, z: i32) -> Column` (material 0: no column there).
 /// Its empty value: no column (empty bounds).
 pub fn port(name: &'static str) -> Port {
-    declared_port(name).generated_after_references(&["top_heights"])
+    declared_port(name).generators(&["top_heights"])
 }
 
 /// The type's port as declared, but for its generators, which [`port`] adds.

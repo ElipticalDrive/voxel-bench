@@ -57,7 +57,7 @@ pub fn port(name: &'static str) -> Port {
     Port::of::<Value>(name).category(Category::new(
         "faces",
         "Unit squares on the cell grid, each one side of a cell, with its material.",
-    )).code("scalar", concat!(module_path!(), "::{at, len, collect}")).stored(Stored { types: TYPES, fields: FACE_FIELDS, ..Stored::new(7, upload, download) })
+    )).code("scalar", concat!(module_path!(), "::{at, len, collect}")).stored(Stored { types: TYPES, fields: FACE_FIELDS, ..Stored::new(7, upload, download) }).generators(&["every_face"])
 }
 
 /// The face at index `i`.
@@ -181,6 +181,13 @@ pub fn answers(mut want: Vec<Face>) -> mr_core::known::Expect {
         got.sort_by_key(tie_key);
         if got == want { vec![] } else { vec![format!("{got:?}, expected {want:?}")] }
     })
+}
+
+/// The generators this type supplies: components making its values for the checks of its
+/// readers (and for tests stating graphs), one directory each under `generators/`, found and
+/// listed in the library by the build as the components are.
+pub mod generators {
+    include!(concat!(env!("OUT_DIR"), "/generators/faces.rs"));
 }
 
 #[cfg(test)]
