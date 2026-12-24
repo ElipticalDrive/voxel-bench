@@ -181,21 +181,32 @@ fn every_stored_type_names_every_word_of_its_element() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
-/// A colour is measured per channel in steps of 2^-24 times the larger magnitude of the pair,
-/// at least 1: a channel near 0 counts in the steps of a unit, not in its own tiny ones.
+/// A colour is measured per channel in steps of the last bit of the larger magnitude of the pair,
+/// a channel below 1 in those of 1: one near 0 does not count in its own tiny ones.
 #[test]
-fn colour_steps_are_relative_to_the_channels_size_and_at_least_one() {
+fn colour_steps_are_the_last_bit_of_the_channel_and_below_one_that_of_one() {
     use mr_core::Element;
     use mr_parts::image::Rgb;
     let measure = <Rgb as Element>::MEASURE.unwrap();
     let steps = |a: [f32; 3], b: [f32; 3]| -> Vec<u64> {
         measure(&Rgb(a), &Rgb(b)).iter().map(|d| d.steps.unwrap()).collect()
     };
-    // Near 0: one step of 2^-24 is a single step, not millions of float steps.
-    assert_eq!(steps([0.0, 0.0, 0.0], [2f32.powi(-24), 0.0, 0.0]), [1]);
+    let next = |x: f32| f32::from_bits(x.to_bits() + 1);
+    // Below 1: at most a step where the values' own steps are tens of thousands, never 0.
+    assert_eq!(steps([2.4e-7, 0.0, 0.0], [3.0e-7, 0.0, 0.0]), [1]);
     assert_eq!(steps([1e-30, 0.0, 0.0], [0.0, 0.0, 0.0]), [1]);
-    // Of size 1 and above: the float's own step (2^-23 at 1 is two steps; at 4 it is 2^-21).
-    assert_eq!(steps([1.0, 0.0, 0.0], [1.0 + 2f32.powi(-23), 0.0, 0.0]), [2]);
-    assert_eq!(steps([4.0, 0.0, 0.0], [4.0 + 2f32.powi(-21), 0.0, 0.0]), [2]);
+    assert_eq!(steps([-1e-7, 0.0, 0.0], [1e-7, 0.0, 0.0]), [2]);
+    assert_eq!(steps([0.0, 0.0, 0.0], [0.5, 0.0, 0.0]), [1 << 22]);
+    // From 1 on: the float's own step.
+    for x in [1.0, 1.5, 4.0, 100.0, 65504.0] {
+        assert_eq!(steps([x, 0.0, 0.0], [next(x), 0.0, 0.0]), [1], "{x}");
+        assert_eq!(steps([-x, 0.0, 0.0], [-next(x), 0.0, 0.0]), [1], "-{x}");
+    }
+    // No number of steps from a number to what is none.
+    for x in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        for y in [0.0, 1.0, f32::MAX] {
+            assert_eq!(steps([x, 0.0, 0.0], [y, 0.0, 0.0]), [u64::MAX], "{x} against {y}");
+        }
+    }
     assert!(steps([1.0, 2.0, 3.0], [1.0, 2.0, 3.0]).is_empty());
 }

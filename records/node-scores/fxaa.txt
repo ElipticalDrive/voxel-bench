@@ -1,5 +1,5 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
 # changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
-fxaa vs fxaa_reference (scalar on cpu)	smoothed	21772/24552	x=1120 largest 2 by 0,812,308	z=1064 largest 2 by 0,852,212	y=1276 largest 2 by 0,860,416	changed=6112/24552 of colour
-fxaa vs fxaa_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	smoothed	21980/24552	y=1216 largest 2 by 0,844,372	x=1020 largest 2 by 0,760,260	z=1072 largest 2 by 0,852,220	changed=6112/24552 of colour
+fxaa vs fxaa_reference (scalar on cpu)	smoothed	21772/24552	x=1120 largest 1 by 0,1120	z=1064 largest 1 by 0,1064	y=1276 largest 1 by 0,1276	changed=6112/24552 of colour
+fxaa vs fxaa_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	smoothed	21980/24552	y=1216 largest 1 by 0,1216	x=1020 largest 1 by 0,1020	z=1072 largest 1 by 0,1072	changed=6112/24552 of colour

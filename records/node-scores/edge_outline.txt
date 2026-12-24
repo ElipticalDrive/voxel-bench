@@ -1,5 +1,5 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
 # changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
-edge_outline vs sobel_reference (scalar on cpu)	outlined	23012/24552	x=1324 largest 52 by 0,476,376,228,128,80,36	y=1324 largest 68 by 0,520,348,208,160,60,24,4	z=1336 largest 80 by 0,516,288,252,184,76,16,4	changed=24524/24552 of colour
-edge_outline vs sobel_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	outlined	22912/24552	x=1420 largest 69 by 0,512,364,220,156,120,44,4	z=1408 largest 80 by 0,484,336,240,208,104,32,4	y=1416 largest 87 by 0,504,352,220,184,116,32,8	changed=24524/24552 of colour
+edge_outline vs sobel_reference (scalar on cpu)	outlined	23012/24552	x=1324 largest 26 by 0,732,316,144,88,44	y=1324 largest 34 by 0,720,328,172,72,28,4	z=1336 largest 40 by 0,684,332,188,104,24,4	changed=24524/24552 of colour
+edge_outline vs sobel_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	outlined	22912/24552	x=1420 largest 36 by 0,724,352,168,124,44,8	z=1408 largest 40 by 0,656,336,252,112,48,4	y=1416 largest 44 by 0,732,304,192,132,48,8	changed=24524/24552 of colour

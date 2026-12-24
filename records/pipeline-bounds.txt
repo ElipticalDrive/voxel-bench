@@ -20,13 +20,13 @@ mesh 0
 reference 0
 spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu 0
 spine-async 0
-spine-fog 2
+spine-fog 1
 spine walk.place=gpu prim.place=gpu shade.place=gpu 0
 spine-mesh 0
 spine walk=brute_walk 0
 spine-sunlit 0
 spine-sunlit shade=soft_shadows view.extent=1 0
-spine-sunlit-medium 32
+spine-sunlit-medium 3
 spine-transparency 0
 spine 0
 textured walk.place=gpu prim.place=gpu shade.place=gpu 0

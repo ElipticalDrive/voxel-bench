@@ -105,11 +105,10 @@ pub fn component() -> Component {
         code: vec![("wgsl", WGSL), ("scalar", crate::featured::featured_code!("fogged"; [media]))],
         meta: &[("is", "technique"), ("medium", "sky_scattered")],
         // Rounding: the depth within 5 steps of its integral (media::tests::depth_within_steps),
-        // the part kept exp(-tau) moving by tau times that, so by the depth: 2 steps seen where
-        // it stays below 3 (one_medium), 49 where a medium thickening downwards reaches some
-        // tens (varied_media); on a GPU its exp, not correctly rounded, off by more as its argument
-        // grows: 10 and 173 seen on NVIDIA.
-        loss: mr_core::Loss::Rounding(&[("cpu", 49), ("gpu", 173)]),
+        // the part kept exp(-tau) moving by tau times that, which falls as the depth grows:
+        // 4 steps seen; on a GPU its exp, not correctly rounded, off by more as its argument grows:
+        // 39 seen on NVIDIA, 41 on llvmpipe.
+        loss: mr_core::Loss::Rounding(&[("cpu", 4), ("gpu", 41)]),
         ..Component::new(
             "The colour given seen through the world's media towards the sky, each over the span of the camera's ray its box holds: per channel c seen through the optical depth extinction times span towards the sky times the medium's scattering share; up to what the query meets, a far distance on a miss.",
             mr_core::node_maker(|k| Box::new(Node(mr_core::made_with::<holds::Features>(k)))),

@@ -66,7 +66,9 @@ pub fn component() -> Component {
         functions: vec![field::window::function("outlined", &camera_data::PIXELS, vec!["scalar", "wgsl"])],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{outlined}"))],
         meta: &[("is", "technique"), ("effect", "outlining")],
-        loss: mr_core::Loss::Rounding(&[("cpu", 39934), ("gpu", 66557)]),
+        // Rounding: the measure of a strong edge is a sum in another order than the reference's,
+        // its rounding scaled by the pixel: 40 steps seen on the CPU and llvmpipe, 44 on NVIDIA.
+        loss: mr_core::Loss::Rounding(&[("cpu", 40), ("gpu", 44)]),
         ..Component::new(
             "Dark outlines: each pixel darkened by strength times its Sobel measure |gx| + |gy| of the lumas, at most 1.",
             mr_core::node_maker(|k| Box::new(Node { strength: k.get("strength").clamp(0.0, 1.0) as f32 })),

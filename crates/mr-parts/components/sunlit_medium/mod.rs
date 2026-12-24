@@ -180,15 +180,14 @@ pub fn component() -> Component {
         functions: vec![medium::function("shafts", vec!["scalar", "wgsl"])],
         code: vec![("wgsl", WGSL), ("scalar", crate::featured::featured_code!("shafts"; [media]))],
         meta: &[("is", "technique"), ("medium", "seen_through")],
-        // Rounding: by the optical depth, 3 steps below 1, 4 below 4, beyond 3/2 tau (scalar,
-        // `BOUND`); on a GPU a few more (its exp and division not correctly rounded), and under
-        // a point light's inverse-square term the point's other rounding there. On the CPU 3
-        // steps under a point light (light_mix): conditioning, not rounding, the inverse-square
-        // term magnifying the f32 rounding of the march's point; 30 through a medium thickening
-        // downwards to depths of some tens (varied_media), the depth's own rounding (within 5
-        // steps of its integral) moving exp(-tau) by tau times that; 32 in spine-sunlit-medium
-        // on the test world, whose ground fog reaches a little deeper.
-        loss: mr_core::Loss::Rounding(&[("cpu", 32), ("gpu", 124)]),
+        // Rounding: by the optical depth, in the light's own steps 3 below 1, 4 below 4, beyond
+        // 3/2 tau (scalar, `BOUND`), fewer in the colour's, which below 1 are those of 1; on
+        // a GPU a few more (its exp and division not correctly rounded), and under a point light's
+        // inverse-square term the point's other rounding there: 39 steps seen on NVIDIA, 41 on
+        // llvmpipe. On the CPU 14 (at the fewest steps; 13 at the default): the inverse-square term
+        // magnifying the f32 rounding of the march's point, and the depth's own rounding (within 5
+        // steps of its integral) moving exp(-tau) by tau times that.
+        loss: mr_core::Loss::Rounding(&[("cpu", 14), ("gpu", 41)]),
         ..Component::new(
             "The colour given seen through the world's media, each over the span of the camera's ray its box holds: times exp(-optical depth), plus each light's strength times the medium's scattering share times the shares of 1 - exp(-optical depth) of the span's parts whose middle sees the light; up to what the query meets, a far distance on a miss.",
             mr_core::node_maker(|k| {

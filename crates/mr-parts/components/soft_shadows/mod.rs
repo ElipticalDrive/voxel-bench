@@ -168,9 +168,9 @@ pub fn component() -> Component {
         // and the query's t by another formula), which a point light's inverse-square term
         // amplifies: 105 steps seen (light_mix, NVIDIA), 172 on llvmpipe, a direction light's
         // term exact. With transparency its front-to-back sums in f32 differ from the
-        // reference's back-to-front ones in f64, by a step on a world of panes (glass_shell), by
-        // up to 4 through the surfaces any walk meets behind one another, at 8 layers as at 64.
-        loss: mr_core::Loss::Rounding(&[("cpu", 4), ("gpu", 172)]),
+        // reference's back-to-front ones in f64, by up to 2 steps
+        // through the surfaces any walk meets behind one another.
+        loss: mr_core::Loss::Rounding(&[("cpu", 2), ("gpu", 172)]),
         ..Component::new(
             "The material's colour times the side's light, plus per light times its strength, n . toward and the share of shadow rays towards places across its extent meeting nothing; sky on a miss.",
             mr_core::node_maker(|k| {

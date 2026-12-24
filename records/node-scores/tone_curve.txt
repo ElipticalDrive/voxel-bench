@@ -1,5 +1,5 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
 # changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
-tone_curve vs tone_reference (scalar on cpu)	toned	24552/24552	truth=16868 largest 2 by 0,12788,4080	changed=24524/24552 of colour
-tone_curve vs tone_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	toned	24552/24552	truth=16868 largest 2 by 0,12788,4080	changed=24524/24552 of colour
+tone_curve vs tone_reference (scalar on cpu)	toned	24552/24552	truth=16868 largest 1 by 0,16868	changed=24524/24552 of colour
+tone_curve vs tone_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	toned	24552/24552	truth=16868 largest 1 by 0,16868	changed=24524/24552 of colour

@@ -1,5 +1,5 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key may not be worse.
 # changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
-vignette vs vignette_reference (scalar on cpu)	vignetted	24552/24552	truth=10372 largest 2 by 0,5328,5044	changed=24500/24552 of colour
-vignette vs vignette_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	vignetted	24552/24552	truth=10372 largest 2 by 0,5328,5044	changed=24500/24552 of colour
+vignette vs vignette_reference (scalar on cpu)	vignetted	24552/24552	truth=10372 largest 1 by 0,10372	changed=24500/24552 of colour
+vignette vs vignette_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	vignetted	24552/24552	truth=10372 largest 1 by 0,10372	changed=24500/24552 of colour

@@ -108,8 +108,8 @@ pub fn component() -> Component {
         functions: vec![field::map::function("toned", &camera_data::PIXELS)],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{Node::toned}"))],
         meta: &[("is", "technique"), ("effect", "agx")],
-        // Rounding on a GPU: 135 steps seen on NVIDIA, 143 on llvmpipe.
-        loss: mr_core::Loss::Rounding(&[("cpu", 124), ("gpu", 143)]),
+        // Rounding on a GPU: 63 steps seen on NVIDIA, 72 on llvmpipe.
+        loss: mr_core::Loss::Rounding(&[("cpu", 62), ("gpu", 72)]),
         ..Component::new(
             "AgX tone mapping: into the inset space, log2 within 16.5 stops, a polynomial sigmoid, back out and to linear by the power 2.2.",
             mr_core::node_maker(|_| Box::new(Node)),

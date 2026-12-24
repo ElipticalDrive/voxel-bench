@@ -47,6 +47,14 @@ impl From<Rgb> for mr_core::Vec3 {
     }
 }
 
+/// The step a channel of magnitude `m` is measured in: the last bit of an f32 of that size, and
+/// below 1 that of 1 ([`f32::EPSILON`]). Infinite for an infinite `m`.
+fn last_bit(m: f32) -> f64 {
+    // The power of two at or below it: its exponent alone.
+    let power = f32::from_bits(m.max(1.0).to_bits() & 0x7f80_0000);
+    f64::from(f32::EPSILON) * f64::from(power)
+}
+
 /// Stored as the core's three numbers, in the same words and fields, measured as they are; named
 /// `Rgb` in code of every API holding words, which declares it as its form of the core's vector.
 impl mr_core::Element for Rgb {
@@ -68,17 +76,16 @@ impl mr_core::Element for Rgb {
     fn read(w: &[u32]) -> Self {
         Rgb(mr_core::Vec3::read(w))
     }
-    /// Per channel, in steps of 2^-24 times the larger of its magnitudes and 1 (the rounding step
-    /// of a colour of that size: a channel near 0 is a sum rounded in the steps of the others).
+    /// Per channel, in steps of the last bit of the larger of its magnitudes, a channel below 1
+    /// in those of 1 ([`last_bit`]): a channel near 0 is a sum rounded in the steps of the
+    /// others, so its own finer steps say nothing of the error.
     const MEASURE: Option<fn(&Self, &Self) -> Vec<mr_core::Difference>> = Some(|a, b| {
         ["x", "y", "z"]
             .into_iter()
             .zip(a.0.iter().zip(b.0))
             .filter(|(_, (x, y))| x.to_bits() != y.to_bits())
             .map(|(kind, (x, y))| {
-                let (x, y) = (f64::from(*x), f64::from(y));
-                let step = mr_core::math::UNIT_STEP * x.abs().max(y.abs()).max(1.0);
-                let d = (x - y).abs() / step;
+                let d = (f64::from(*x) - f64::from(y)).abs() / last_bit(x.abs().max(y.abs()));
                 let steps = if d.is_nan() { u64::MAX } else { d.ceil() as u64 };
                 mr_core::Difference { kind, steps: Some(steps) }
             })
