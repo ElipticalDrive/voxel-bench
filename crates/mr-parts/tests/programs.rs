@@ -377,3 +377,22 @@ fn a_component_chosen_by_a_setting_drops_the_program_s_knobs_it_lacks() {
         p.unwrap_or_else(|e| panic!("{e:?}"));
     }
 }
+
+/// What an input holds is asked by its name as the program wrote it; one of a type of members
+/// stands as its members, and asked by its written name it names each of them, which answer.
+#[test]
+fn an_input_of_members_asked_by_its_written_name_names_its_members() {
+    let a = mr_parts::program("spine").unwrap().assembled().unwrap();
+    let held = |name: &str| mr_parts::input_held(&a.graph, &a.library, name);
+    let names = mr_parts::inputs_of(&a.graph).into_iter().map(|i| i.0);
+    let members: Vec<String> = names.filter(|n| n.starts_with("world.")).collect();
+    assert!(members.len() > 1, "{members:?}");
+    let e = held("world").unwrap_err();
+    assert!(e.starts_with("input node `world` stands as its members"), "{e}");
+    for m in &members {
+        assert!(e.contains(&format!("`{m}`")), "{m}: {e}");
+        held(m).unwrap_or_else(|e| panic!("{m}: {e}"));
+    }
+    assert!(held("view").is_ok());
+    assert_eq!(held("worl").unwrap_err(), "no input node `worl`");
+}

@@ -326,9 +326,20 @@ pub struct AsCompiled {
 
 impl AsCompiled {
     /// What input node `name` holds (its type and the parts of it its readers read) and the
-    /// port of that element: a value set at it whole is of that.
+    /// port of that element: a value set at it whole is of that. An input of a type of members,
+    /// asked by the name it was written with, stands as its members (`NAME.PART`), each set and
+    /// asked on its own: refused, naming them.
     pub fn input_held(&self, name: &str) -> Result<(crate::InputElement, Port), String> {
-        let spec = self.graph.inputs.iter().find(|i| i.name == name).ok_or(format!("no input node `{name}`"))?;
+        let Some(spec) = self.graph.inputs.iter().find(|i| i.name == name) else {
+            let of = |i: &&crate::graph::InputSpec| i.name.strip_prefix(name).is_some_and(|r| r.starts_with('.'));
+            let members: Vec<String> =
+                self.graph.inputs.iter().filter(of).map(|i| format!("`{}`", i.name)).collect();
+            return Err(if members.is_empty() {
+                format!("no input node `{name}`")
+            } else {
+                format!("input node `{name}` stands as its members {}: each is asked by its name", members.join(", "))
+            });
+        };
         let port = crate::input::stored_type(&self.library, &spec.ty)?;
         let held = self.graph.held(name).output(INPUT_PORT);
         Ok((crate::InputElement::given(&spec.ty, &port, held), port.holding(held)))

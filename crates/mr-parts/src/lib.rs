@@ -251,7 +251,9 @@ pub fn inputs_of(graph: &mr_core::Graph) -> Vec<(String, String)> {
 /// What input node `name` of `graph`, as written, holds (its type and the parts of it its
 /// readers read, as a program compiled of the graph holds), and the port of that element: a
 /// value set at it whole is of that. A graph the parts are not traced in (it does not compile)
-/// holds none. A graph as compiled says it of itself ([`mr_core::members::AsCompiled::input_held`]).
+/// holds none. A graph as compiled says it of itself ([`mr_core::members::AsCompiled::input_held`]);
+/// an input of a type of members stands there as its members, so asked by its written name it is
+/// refused, naming them (each is asked by its name, as [`inputs_of`] gives it).
 pub fn input_held(graph: &mr_core::Graph, lib: &mr_core::Library, name: &str) -> Result<(mr_core::InputElement, mr_core::Port), String> {
     if let Ok(traced) = mr_core::members::as_compiled(graph, lib) {
         return traced.input_held(name);
