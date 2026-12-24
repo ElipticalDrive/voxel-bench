@@ -22,7 +22,12 @@
   a block type's description holds, per face, ids into the map and, as a feature, the
   coordinates of the face's corners in it (owner, 2026-12-08), and a shader reads a texture
   only through that mapping. A face stating no coordinates is the unit square over its
-  picture, its corners at 0,0 1,0 1,1 and 0,1. Mip levels are levels of the map. Whether the map
+  picture, its corners at 0,0 1,0 1,1 and 0,1. The mapping is the standard one: each corner of
+  the face has its coordinates, and a point of the face takes the coordinates interpolated
+  between them, so turning and mirroring need nothing of their own (left 1 and right 0 is a
+  mirrored picture). Coordinates that are not whole numbers are a feature the view can request;
+  without it a face's coordinates are rounded to the nearest whole ones that fill a full
+  square, which need less arithmetic (owner, 2026-12-24). Mip levels are levels of the map. Whether the map
   is virtual (only the parts in use held) is decided by a measurement.
   Texture read footprints are a feature (owner, 2026-12-22: "Yes, texture read footprints
   should be a feature; The equivalent of 0 being a sample at a point."): a read covers what its

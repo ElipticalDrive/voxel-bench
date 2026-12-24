@@ -48,8 +48,13 @@ Edges may run in both directions and form cycles.
   tests and for finding faults. Checks compare values matched by what they were made from;
   that they hold may be shown empirically (owner, 2026-12-21).
 - The kinds of edge below (iterated, from the previous frame, asynchronous) are the older
-  lines' timings, read by the revision note; *in this frame* was the default before
-  2026-12-21 and is none now (owner, 2026-12-21).
+  lines' timings, read by the revision note.
+- **◇** An edge with no mark carries the value its writer makes in the same run of the section
+  (the owner left the choice to the agent, 2026-12-24, having imagined asynchronous edges as
+  the default). Within a section it costs no waiting and lets the two ends be fused, and it
+  keeps what was made from one view together; an asynchronous default would store every value
+  and show it one run late per edge. The decoupling the owner wants is what an asynchronous
+  edge states: its writer then works at a pace of its own and its reader never waits.
 - *Iterated*: see work that creates work, under [Nodes](nodes.md).
 - *From the previous frame*: the edge carries the value its output held at the end of the
   frame before; in the first frame, and in the first frame after the extent of its value's

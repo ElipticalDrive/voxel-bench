@@ -14,7 +14,8 @@
   reaches a node by another route. A structure cannot and should not generate its own world: the
   world and the camera data are inputs to the renderer (owner, 2026-11-30). A renderer structure
   changes neither the world nor the view: it converts them into another form (owner,
-  2026-12-07).
+  2026-12-07). A node may give a second view beside the one handed in, of another size with the
+  same camera, to render smaller and enlarge afterwards (owner, 2026-12-24).
 - An input node is code outside the structure handing data in (owner, 2026-12-07): the program's
   way of talking to the renderer, in the structure's own representation. Each is typed, and its
   value is set by the caller of the renderer. Compilation may reduce the distinction to a much

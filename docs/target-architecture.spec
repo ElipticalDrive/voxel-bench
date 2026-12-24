@@ -263,6 +263,7 @@ G8  o:11-30 must   all x | x in "camera, time, the world with its changes" => vi
 G8a o:11-30 never  some x, n: Node | reaches(x, n) and not via_boundary(x)
 G8b o:11-30 never some g: Structure | "g generates its own world" -- the world and the camera data are inputs to the renderer
 G8f o:12-07 never some g: Structure | alters(g, "the world") or alters(g, "the view") -- it converts them into another form
+G7z o:12-24 may "a node gives a second view beside the one handed in, of another size with the same camera; the one handed in stays as it is"
 G9  o:11-30 must all n: InputNode | "n is typed, and its value is set by the caller of the renderer"
 G9v o:12-07 is  all n: InputNode | "n is code outside the structure handing data in"
               -- the program's way of talking to the renderer, in the structure's own representation
@@ -370,7 +371,7 @@ G11g p  must  "the runtime schedules: a section runs when the inputs it needs ar
 G11h p  must  "a chain whose sections provably run in lockstep is collapsed into one synchronous block, fused by the rules of fusion"   -- agreed by the owner 2026-12-21
 G11l o:12-23 may  "sections are merged wherever one compiled output can hold them and stays correct; a merge that can lose something is a compile-time option"
 G11i p  may   "a deterministic schedule as a run option; checks compare values matched by what they were made from, shown empirically"
-G12 o:12-21 never "a default timing of in this frame"         -- InFrame was the default before 2026-12-21
+G12 p  is     "an edge with no mark carries the value its writer makes in the same run of the section; an asynchronous edge is marked"   -- the choice left to the agent by the owner, 2026-12-24
 G13 o  is     timing(e) = Iterated => [N9]
 G14 o:11-30 is all e: Edge, f: Frame | timing(e) = Late =>
                 value(dst(e), f) = (if first(f) or resized(e, f) then empty(type(e)) else at_end(src(e), prev(f)))
@@ -1003,6 +1004,8 @@ F2e o:12-01 must "while the foundation is built: the mechanism of features (ligh
 F2f o:12-07 must "textures are a feature the bench cannot be without: every block can have a texture, a picture on its faces in place of one flat colour"
 F2g o:12-07 must "textures are two layers: one texture map per world, a single picture loaded once from an embedded file or generated, a value of the world's materials part; a block type's description holds per face ids into the map and, as a feature, the coordinates of the face's corners in it [F2l]; a shader reads a texture only through that mapping"
 F2l o:12-08 must "a block face stating no texture coordinates is the unit square over its picture, its corners at 0,0 1,0 1,1 and 0,1"
+F2t o:12-24 must "a face's mapping is the standard one: coordinates at each corner, interpolated over the face; turning and mirroring follow from the coordinates and have no means of their own"
+F2u o:12-24 is  "coordinates that are not whole numbers are a feature the view can request; without it a face's coordinates are rounded to the nearest whole ones that fill a full square"
 F2h o:12-07 is  "mip levels are levels of the texture map"
 F2i o:12-07 must "whether the texture map is virtual is decided by a measurement"
 F2o o:12-22 is  "texture read footprints are a feature; a footprint of zero width, its value without the feature, is a sample at a point"
