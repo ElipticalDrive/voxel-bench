@@ -53,6 +53,22 @@ fn frames(p: &mut Fed, screen: [u32; 2], n: usize) -> Vec<Image> {
     (0..n).map(|_| frame(p, screen).unwrap().remove(0).1).collect()
 }
 
+/// The name a late edge is observed by.
+const SEEN: &str = "late";
+
+/// An observed value written over a grid: its name, words and grid.
+type Grid = (String, Vec<u32>, [u32; 2]);
+
+/// One frame of `p` at `screen`: the image, and the late edge observed where it holds a grid
+/// (each member, of a type of members).
+fn framed(p: &mut Fed, screen: [u32; 2]) -> (Image, Vec<Grid>) {
+    let all = mr_testing::outputs_at(p, screen).unwrap();
+    let ours = |n: &str| n == SEEN || n.starts_with(&format!("{SEEN}."));
+    let grids = all.iter().filter(|o| ours(&o.name)).filter_map(|o| Some((o.name.clone(), o.words.to_vec(), o.extent?))).collect();
+    let shown: Vec<_> = all.into_iter().filter(|o| !ours(&o.name)).collect();
+    (mr_parts::images(&shown, Some(screen)).remove(0).1, grids)
+}
+
 /// Whether node `to` depends on node `from` in `g` (through edges, any timing).
 fn depends(g: &Graph, from: &str, to: &str) -> bool {
     let (mut seen, mut todo) = (vec![from.to_string()], vec![from.to_string()]);
@@ -109,11 +125,12 @@ fn a_late_edge_carries_the_previous_frame() {
                 .filter(|&k| plain.edge_shown(k).is_some_and(|e| matches!(e.how, EdgeHow::Called(_) | EdgeHow::CompiledIn)))
                 .collect();
             let plain = frames(&mut plain, SCREEN, FRAMES);
-            let (mut carried, mut opened) = (0, 0);
+            let (mut carried, mut opened, mut grids) = (0, 0, 0);
             for k in 0..g.edges.len() {
                 let mut late = g.clone();
                 late.edges[k].late = true;
                 late.edges[k].fuse = None;
+                late.edges[k].observe = Some(SEEN.into());
                 let edge = format!("{} -> {}", g.edges[k].from, g.edges[k].to);
                 let mut p = match compile(&late, fuse).unwrap() {
                     Ok(p) => p,
@@ -128,7 +145,7 @@ fn a_late_edge_carries_the_previous_frame() {
                 let shown = p.edge_shown(k).unwrap();
                 assert_eq!(shown.how, EdgeHow::Late, "{name}, {edge}");
                 carried += 1;
-                let got = frames(&mut p, SCREEN, FRAMES);
+                let (got, seen): (Vec<Image>, Vec<Vec<Grid>>) = (0..FRAMES).map(|_| framed(&mut p, SCREEN)).unzip();
                 // A value not depending on the world is the same every frame, as is one whose
                 // parts read do not change (the world's materials): carried a frame late it
                 // changes nothing after the first.
@@ -155,14 +172,26 @@ fn a_late_edge_carries_the_previous_frame() {
                     let equal = got[i].matching(&plain[if same { i } else { i - 1 }]);
                     assert!(equal == 1.0, "{name} (fuse {fuse}), {edge} late, frame {i}: {:.4} % as the frame before", 100.0 * equal);
                 }
-                // The frame's size changed: a late grid starts over empty, at the new size.
-                let other = [40, 30];
-                frames(&mut p, other, 2);
-                frames(&mut p, SCREEN, 1);
+                // The frame's size changed: a late grid starts over empty, at the new size: as
+                // the edge gave it in its first frame, of the new size's elements. Also to the
+                // same number of elements, other rows.
+                for size in [[SCREEN[1], SCREEN[0]], [40, 30], SCREEN] {
+                    let (_, now) = framed(&mut p, size);
+                    for (seen, first, at) in &seen[0] {
+                        let one = &first[..first.len() / (at[0] * at[1]) as usize];
+                        assert!(first.chunks(one.len()).all(|e| e == one), "{name} (fuse {fuse}), {edge} late: {seen} in the first frame is not one element over");
+                        let got = now.iter().find(|g| g.0 == *seen).unwrap_or_else(|| panic!("{name}: {seen} gone"));
+                        assert_eq!(got.2, size, "{name} (fuse {fuse}), {edge} late: {seen}'s grid at {size:?}");
+                        let want = one.repeat((size[0] * size[1]) as usize);
+                        assert!(got.1 == want, "{name} (fuse {fuse}), {edge} late: {seen} at {size:?} is not empty in its first frame there");
+                    }
+                    grids += seen[0].len();
+                }
             }
             assert!(carried > 0, "{name}: no edge could be late");
             assert!(opens.len() < 2 || opened > 0, "{name}: no edge carrying open functions could be late");
-            println!("{name} (fuse {fuse}): {carried} of {} edges late ({opened} of them open), each frame the frame before's", g.edges.len());
+            assert!(grids > 0, "{name}: no late edge carried a grid");
+            println!("{name} (fuse {fuse}): {carried} of {} edges late ({opened} of them open), each frame the frame before's; {grids} grids empty after a change of size", g.edges.len());
         }
     }
 }
