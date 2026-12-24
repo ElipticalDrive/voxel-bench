@@ -21,10 +21,12 @@
   network, an edge between them a gate with a real far end. The purposes a machine serves
   (server, client, a farm) are no concepts of the system: they are programs and where their
   parts are placed.
-- **◇** The two ends of an edge between machines compare what each runs: the structure's cut,
-  and per component it uses its declared ports and functions and the digest of each part of code
-  it runs. A component a program defines counts as a shipped one does. A difference is named by
-  its component, never found by a wrong value.
+- **◇** The two ends of an edge between machines compare what each runs: the structure's cut
+  (each unit, node and edge), and per component it uses its declared ports and functions and
+  the digest of each part of code it runs. A component a program defines counts as a shipped
+  one does where its code is known (its program built from source through the host); one whose
+  code is not known stands on no far machine. A difference is named by the part that differs,
+  both values said, never found by a wrong value.
 
 **Devices.**
 

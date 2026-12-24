@@ -269,6 +269,7 @@ impl Program {
                 .into_iter()
                 .filter_map(|m| Some((m.to_string(), crate::far::identity(&crate::far::cut(graph, m, &[]).ok()?, lib))))
                 .collect();
+            refused.add(crate::far::underived(graph, lib));
             // The knobs as set since, on the nodes as made: the nodes made anew take the values
             // the old ones run with.
             let knobs = old.as_ref().map(|o| &o.knobs_set[..]).or(beside.as_ref().map(|b| b.1));

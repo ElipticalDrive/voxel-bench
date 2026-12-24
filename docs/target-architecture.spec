@@ -594,7 +594,7 @@ D22 o:12-21 may "GPU code invoked through draw calls"
 D22a o:12-21 must "GPU code with a domain of control of its own runs as a specialised unit, its data bridge optimised in compilation"
 D22b o:12-21 never "persistent GPU kernels relied on everywhere"
 D23 p  is     "units on one machine share its memory; across machines an edge is a gate with a real far end; purposes of machines are no concepts of the system"
-D23a p  must   "the two ends of an edge between machines compare what each runs: the cut, and per component its declared ports and functions and the digest of each part of code it runs; a difference is named by its component"
+D23a p  must   "the two ends of an edge between machines compare what each runs: the cut (each unit, node and edge), and per component its declared ports and functions and the digest of each part of code it runs; a component whose code is not known stands on no far machine; a difference is named by the part that differs, both values said"
 
 # Devices
 D1  o  must   all d: Device, e: Device | same_rules(d, e) and "d and e are told apart only by" (apis(d), apis(e))

@@ -20,11 +20,15 @@
 //! only, each edge leaving them an output of its own asking those parts ([`cut`]; one of a type
 //! of members an output per member held, `NAME.PART`, both ends naming it by one rule,
 //! [`output_names`]), and states
-//! what it runs (its cut and the library as far as the cut uses it, the code of its components
-//! too as the build derived it, and the features the library was built with, [`identity`]): a
-//! caller whose program puts other nodes there, whose components there run other code, or whose
-//! library has other features, is refused before the first value, naming the machine and what
-//! differs (the component, the part of code it shares with others, or the features). It answers one
+//! what it runs (its cut, a line per unit, node and edge, and the library as far as the cut uses
+//! it, the code of its components too as the build derived it, and the features the library was
+//! built with, [`identity`]): a caller whose program puts other nodes there, whose components
+//! there run other code, or whose library has other features, is refused before the first
+//! value, naming the machine and what differs, both values (the unit, node or edge, the
+//! component, the part of code it shares with others, or the features). A component whose code
+//! the build did not derive (made in the process, neither shipped nor built from source through
+//! the host) stands on no far machine: the caller's program and the far side are refused naming
+//! its node ([`underived`]). It answers one
 //! shot per run of the caller's side as a worker answers its parent; each value crossing states
 //! the parts it holds, and the gate here refuses, by name, one holding other parts than its edge.
 //! Nothing it receives names a path or a command.
@@ -174,14 +178,15 @@ impl Code {
     }
 }
 
-/// What a far machine runs, as both ends of a far edge compare it: `cut` (a program's [`cut`]) as
-/// written; per component it uses, by name, the ports (name and type) and functions (name and
-/// APIs) the library declares of it, and the parts of code it runs ([`Code`]); the features the
-/// library was built with; then the digest of each of those parts. A line per item, so a
-/// difference is named by its line: a component, the features or a part whose code differs is
-/// named, one the cut does not use is not in it.
+/// What a far machine runs, as both ends of a far edge compare it: `cut` (a program's [`cut`]),
+/// a line per unit, node, group, edge and output ([`cut_lines`]); per component it uses, by
+/// name, the ports (name and type) and functions (name and APIs) the library declares of it,
+/// and the parts of code it runs ([`Code`]); the features the library was built with; then the
+/// digest of each of those parts. A line per item, so a difference is named by its line, both
+/// values in it: a unit, a node's component or knob, an edge, a component, the features or a
+/// part whose code differs; one the cut does not use is not in it.
 pub fn identity(cut: &Graph, lib: &Library) -> String {
-    let mut text = unplaced(cut).to_string();
+    let mut text = cut_lines(cut).join("\n");
     for name in used_components(cut) {
         text.push_str(&format!("\ncomponent {name}:"));
         let Some(c) = lib.component(name) else {
@@ -211,20 +216,112 @@ pub fn identity(cut: &Graph, lib: &Library) -> String {
     text
 }
 
-/// `graph` without where its program said each thing ([`crate::source::Places`]): no part of
-/// what runs (places compare equal), and a source's path is where its checkout lies.
-fn unplaced(graph: &Graph) -> Graph {
-    let mut g = graph.clone();
-    g.places = Default::default();
-    g.topology.units.iter_mut().for_each(|u| u.places = Default::default());
-    g.inputs.iter_mut().for_each(|i| i.places = Default::default());
-    g.nodes.iter_mut().for_each(|n| n.places = Default::default());
-    g.groups.iter_mut().for_each(|w| w.places = Default::default());
-    for e in &mut g.edges {
-        e.places = Default::default();
-        e.gates.iter_mut().for_each(|t| t.places = Default::default());
+/// `cut` as [`identity`] writes it: a line per unit, node, group, edge and output, each with
+/// everything it states but where its program said it (a source's path is where its checkout
+/// lies), so the first line two cuts differ in names the part that differs. Every field is
+/// named here, so one added to a graph is written or left out on purpose.
+fn cut_lines(cut: &Graph) -> Vec<String> {
+    let Graph {
+        topology,
+        inputs,
+        nodes,
+        groups,
+        edges,
+        outputs,
+        without,
+        held,
+        asked,
+        stated,
+        gated,
+        refused,
+        checked,
+        unoffered,
+        derived,
+        places: _,
+    } = cut;
+    let knobs = |k: &[(String, f64)]| k.iter().map(|(n, v)| format!(" {n} {v}")).collect::<String>();
+    let mut lines = vec![];
+    for crate::UnitSpec { name, machine, devices, cores, driver, members, places: _ } in &topology.units {
+        let mut line = format!("unit {name} on {machine} with {}", devices.join(" "));
+        cores.iter().for_each(|c| line.push_str(&format!(", {c} cores")));
+        driver.iter().for_each(|d| line.push_str(&format!(", driven by {d}")));
+        if !members.is_empty() {
+            line.push_str(&format!(", of the members {}", members.join(" ")));
+        }
+        lines.push(line);
     }
-    g
+    lines.extend(topology.default.iter().map(|d| format!("the default unit {d}")));
+    lines.extend(inputs.iter().map(|i| format!("input {} of {}, fields{}", i.name, i.ty, knobs(&i.fields))));
+    for crate::graph::NodeSpec { id, component, knobs: set, unit, api, on, places: _ } in nodes {
+        let mut line = format!("node {id} runs {component}");
+        unit.iter().for_each(|u| line.push_str(&format!(" on unit {u}")));
+        api.iter().for_each(|a| line.push_str(&format!(" in {a}")));
+        if !on.is_empty() {
+            line.push_str(&format!(" on the devices {}", on.join(" ")));
+        }
+        if !set.is_empty() {
+            line.push_str(&format!(", knobs{}", knobs(set)));
+        }
+        lines.push(line);
+    }
+    for crate::graph::GroupSpec { name, ty, members, places: _ } in groups {
+        let members: Vec<String> = members.iter().map(|(m, end)| format!("{m} {end}")).collect();
+        lines.push(format!("group {name} of {ty}: {}", members.join(", ")));
+    }
+    for EdgeSpec { from, to, fuse, iterated, late, asynchronous, knobs: set, gates, observe, places: _ } in edges {
+        let mut line = format!("edge {from} -> {to}");
+        fuse.iter().for_each(|f| line.push_str(if *f { ", fused" } else { ", apart" }));
+        for (is, said) in [(iterated, ", iterated"), (late, ", late"), (asynchronous, ", asynchronous")] {
+            if *is {
+                line.push_str(said);
+            }
+        }
+        if !set.is_empty() {
+            line.push_str(&format!(", knobs{}", knobs(set)));
+        }
+        for crate::graph::GateSpec { knobs: k, places: _ } in gates {
+            line.push_str(&format!(", a gate of knobs{}", knobs(k)));
+        }
+        observe.iter().for_each(|o| line.push_str(&format!(", observed as {o}")));
+        lines.push(line);
+    }
+    lines.extend(outputs.iter().map(|(name, end)| format!("output {name} shows {end}")));
+    lines.extend(asked.iter().map(|(name, parts)| format!("output {name} asks the parts {}", parts.join(" "))));
+    // Set by the compiler, the system or the checks, never in a cut as made: written all the same.
+    let set = [
+        (!without.is_empty()).then(|| format!("without {without:?}")),
+        (!held.is_empty()).then(|| format!("held {held:?}")),
+        (!stated.is_empty()).then(|| format!("stated {stated:?}")),
+        (!gated.is_empty()).then(|| format!("gated {gated:?}")),
+        (!refused.is_empty()).then(|| format!("refused {refused:?}")),
+        checked.then(|| "checked".to_string()),
+        (!unoffered.is_empty()).then(|| format!("unoffered {unoffered:?}")),
+        derived.as_ref().map(|d| format!("derived {d:?}")),
+    ];
+    lines.extend(set.into_iter().flatten());
+    lines
+}
+
+/// The nodes of the far machines of `graph` whose component the library has and the build
+/// derived no code of (one made in the process, neither shipped nor built from source through
+/// the host), each refused by name: what runs there could not be held to what runs here.
+pub fn underived(graph: &Graph, lib: &Library) -> Vec<crate::Invalid> {
+    let mut refused = vec![];
+    for machine in graph.topology.far_machines() {
+        let Ok(cut) = cut(graph, machine, &[]) else { continue };
+        for n in cut.nodes.iter().filter(|n| lib.component(&n.component).is_some() && lib.code().runs(&n.component).is_none()) {
+            refused.push(crate::Invalid::new(
+                &n.id,
+                format!(
+                    "on machine `{machine}` it runs `{}`, whose code the build did not derive (a component made in \
+                     this process): a component stands on a far machine only where its code is known, its program \
+                     built from source through the host, or the component shipped in the library",
+                    n.component
+                ),
+            ));
+        }
+    }
+    refused
 }
 
 /// The components the nodes of `cut` are of, by name, sorted.
@@ -464,6 +561,10 @@ pub fn serve<E: Into<Unmade>>(
     let listener = TcpListener::bind(address).map_err(|e| format!("cannot listen on {address}: {e}"))?;
     let at = listener.local_addr().map_err(|e| format!("cannot listen on {address}: {e}"))?;
     let built = Arc::new(build()?);
+    let unknown = underived(&built.graph, &built.library);
+    if !unknown.is_empty() {
+        return Err(unknown.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n"));
+    }
     println!("far machine listening on {at}");
     let compile = Arc::new(compile);
     for stream in listener.incoming() {

@@ -13,7 +13,11 @@
 //! named alike at both ends. A far side built from a renderer's source through its host states
 //! what the components the source defines run as the build derived it, and the features its
 //! library was built with: one built of a changed source is refused naming the source's part, a
-//! caller whose library has other features is refused naming them. (What an input node holds, as the editor asks it, is held beside a
+//! caller whose library has other features is refused naming them. A component whose code is
+//! not known (made in the process) is refused from standing there, here and there alike; a far
+//! side given other settings (another component, a knob) is refused naming that node, both
+//! values said. The planted components here have their code stated as a build would derive it
+//! of this file. (What an input node holds, as the editor asks it, is held beside a
 //! work group to what the compiled program holds.)
 use std::{
     env,
@@ -266,8 +270,75 @@ fn library() -> Library {
         ("plus", mr_core::component_maker(move || plus.clone())),
         ("loose", mr_core::component_maker(move || loose.clone())),
         ("tight", mr_core::component_maker(move || tight.clone())),
+        ("far_view", mr_core::component_maker(far_own::given)),
+        ("rays_kept", mr_core::component_maker(rays_kept)),
     ]);
+    let planted = ["dueted", "duet", "framed", "piecewise", "shining", "paired", "narrow", "wide", "counter", "plus", "loose", "tight", "far_view", "rays_kept"];
+    derived(lib, &planted)
+}
+
+/// `lib` with the code of its components `names`, planted in this file, as a build would derive
+/// it of the file: each its own part, the file's and the core: a component whose code is not
+/// known stands on no far machine.
+fn derived(mut lib: Library, names: &[&str]) -> Library {
+    let code = lib.code_mut();
+    code.parts.push(("tests/far.rs".into(), "0".into()));
+    for (k, name) in names.iter().enumerate() {
+        let part = format!("tests/far.rs {name}");
+        code.parts.push((part.clone(), (k + 1).to_string()));
+        code.runs.push((name.to_string(), vec![part, "mr-core".into(), "tests/far.rs".into()]));
+    }
     lib
+}
+
+/// Gives the rays it reads, through their stored form.
+struct RaysKept(Stored);
+
+impl DynNode for RaysKept {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let words = (self.0.upload)(io.value(0).expect("rays"));
+        io.put_value(0, (self.0.download)(&words, None, self.0.held));
+    }
+}
+
+/// The port of the rays the library's camera probe gives.
+fn rays() -> Port {
+    let probe = mr_parts::library().component("ray_probe").expect("the camera probe");
+    Port { name: "rays", ..probe.outputs[0].clone() }
+}
+
+fn rays_kept() -> Component {
+    let stored = rays().stored.expect("a stored form");
+    let reads = vec![Read::Input { input: 0, how: Access::AtAny }];
+    Component {
+        inputs: vec![rays()],
+        outputs: vec![rays()],
+        functions: vec![FnDecl { reads, writes: vec![Write::Output { port: 0, how: Out::One }], apis: vec!["scalar"], ..FnDecl::new("f", Domain::Once) }],
+        ..Component::new("The rays it reads.", mr_core::node_maker(move |_| Box::new(RaysKept(stored))))
+    }
+}
+
+/// A view made on machine `machine` (`None`: this one), the camera of the library's `cam` over
+/// it and its rays probed there, read here; `settings` given.
+fn rays_program(machine: Option<&str>, settings: &[&str]) -> mr_core::structure::Assembled {
+    let s = Structure::default();
+    let mut there = s.unit(&["cpu"]).named("there");
+    if let Some(m) = machine {
+        there = there.on_machine(m);
+    }
+    let view = s.node("far_view").named("given").within(there);
+    let cam = s.node("pinhole_camera").named("cam").within(there);
+    cam.read("view", view.out("view"));
+    let probe = s.node("ray_probe").named("probe").within(there);
+    probe.read("camera", cam.out("camera"));
+    probe.read("view", view.out("view"));
+    let kept = s.node("rays_kept").named("kept");
+    kept.read("rays", probe.out("rays"));
+    s.output(kept.out("rays")).named("o");
+    let mut a = s.assembled(library()).unwrap_or_else(|e| panic!("{e}"));
+    let settings = mr_core::structure::Settings::parse(settings.iter().copied()).unwrap();
+    mr_parts::set(&mut a, &settings).unwrap_or_else(|e| panic!("{e}"));
+    a
 }
 
 /// The counter on a unit of machine `machine` (`None`: this one), read by `plus` here, whose
@@ -341,10 +412,13 @@ fn child() {
     let built = env::var(BUILT).unwrap_or_else(|_| "counter plus".into());
     let older = env::var(OLDER).ok();
     let build = move || {
-        let mut built = match built.split_once(' ') {
+        let mut built = match built.split_once(' ').filter(|_| !built.starts_with("rays")) {
             Some((source, reader)) => program(Some(&machine), source, reader),
             None if built == "grouped" => grouped(Some(&machine)),
-            None if built == "coded" => mr_core::structure::Assembled { library: coded(), ..grouped(Some(&machine)) },
+            None if built.starts_with("rays") => {
+                let settings: Vec<&str> = built.split(',').skip(1).collect();
+                rays_program(Some(&machine), &settings)
+            }
             None => switched(&machine, "counted"),
         };
         // Built of an older source: that part's code another.
@@ -585,7 +659,7 @@ fn changes_library() -> Library {
         ("stepper", mr_core::component_maker(move || stepper.clone())),
         ("passed", mr_core::component_maker(move || passed.clone())),
     ]);
-    lib
+    derived(lib, &["stepper", "passed"])
 }
 
 /// `stepper` on a unit of machine `machine` (`None`: this one), read here asynchronously by
@@ -634,22 +708,6 @@ fn a_type_of_changes_crosses_to_a_slower_reader_every_value_once_in_order() {
     assert!(most > 1, "no run took more than one: {all:?}");
 }
 
-/// The library, its components of this file running code as a build would derive it of the
-/// file: each its own part and the file's.
-fn coded() -> Library {
-    let mut lib = library();
-    let code = lib.code_mut();
-    let parts = [("tests/far.rs", "0"), ("tests/far.rs counter", "1"), ("tests/far.rs piecewise", "2"), ("tests/far.rs plus", "3")];
-    code.parts.extend(parts.map(|(p, d)| (p.to_string(), d.to_string())));
-    let runs: [(&str, &[&str]); 3] = [
-        ("counter", &["tests/far.rs counter", "mr-core", "tests/far.rs"]),
-        ("piecewise", &["tests/far.rs piecewise", "mr-core", "tests/far.rs"]),
-        ("plus", &["tests/far.rs plus", "mr-core", "tests/far.rs"]),
-    ];
-    code.runs.extend(runs.map(|(c, r)| (c.to_string(), r.iter().map(|r| r.to_string()).collect())));
-    lib
-}
-
 #[test]
 fn the_build_derives_what_each_component_of_the_library_runs() {
     let lib = mr_parts::library();
@@ -673,22 +731,17 @@ fn the_build_derives_what_each_component_of_the_library_runs() {
 
 #[test]
 fn a_far_side_running_other_code_is_refused_naming_the_part_that_differs() {
-    let code = coded().code().clone();
+    let code = library().code().clone();
     // A part no component on the far machine runs: no refusal of its own.
     let used: Vec<&str> = ["counter", "piecewise"].iter().flat_map(|c| code.runs(c).unwrap().iter().map(String::as_str)).collect();
     let unused = code.parts.iter().map(|(p, _)| p.as_str()).find(|p| !used.contains(p)).expect("a part not run there");
-    let coded = |machine: Option<&str>| {
-        let mut a = grouped(machine);
-        a.library = coded();
-        a
-    };
     for (k, older) in ["tests/far.rs counter", "tests/far.rs", "mr-core", "tests/far.rs plus", unused].into_iter().enumerate() {
         let machine = format!("far-older-{k}");
-        let side = start_older(&machine, "k", "coded", Some(older));
+        let side = start_older(&machine, "k", "grouped", Some(older));
         far::reach(&machine, side.1, key("k"));
-        match compile(&coded(Some(&machine))) {
+        match compile(&grouped(Some(&machine))) {
             Ok(mut two) if !used.contains(&older) => {
-                let mut one = compile(&coded(None)).unwrap();
+                let mut one = compile(&grouped(None)).unwrap();
                 let (a, b) = (values(&mut one).unwrap(), values(&mut two));
                 assert_eq!(Ok(a), b, "{older}");
             }
@@ -773,4 +826,78 @@ fn a_far_side_built_from_source_states_its_own_component_s_code_and_its_features
     let said = "it has `the code of source/far_own.rs is ";
     assert!(refused.contains(&format!("machine `{machine}`")) && refused.contains(said), "{refused}");
     assert!(refused.contains(&format!("where this program has `the code of source/far_own.rs is {}`", mr_parts::host::derived(&far_source()).digest)), "{refused}");
+}
+
+/// A number, the same declaration whatever it is.
+struct Given(u32);
+
+impl DynNode for Given {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        io.put(0, Arc::new(vec![self.0]) as Numbers);
+    }
+}
+
+/// The program's own component giving `n` on machine `machine`, read by `plus` here: made in
+/// this process, so its code is not known.
+fn own_on(machine: &str, n: u32) -> mr_core::structure::Assembled {
+    let s = Structure::default();
+    let there = s.unit(&["cpu"]).named("there").on_machine(machine);
+    let made = move || Component {
+        outputs: vec![numbers("numbers")],
+        functions: vec![FnDecl { writes: vec![Write::Output { port: 0, how: Out::One }], apis: vec!["scalar"], ..FnDecl::new("f", Domain::Once) }],
+        ..Component::new("A number.", mr_core::node_maker(move |_| Box::new(Given(n))))
+    };
+    let given = s.own_node("my_number", made).named("given").within(there);
+    let more = s.node("plus").named("more");
+    more.read("numbers", given.out("numbers"));
+    s.output(more.out("more")).named("o");
+    s.assembled(library()).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// A component made in this process, its code not known, is refused from standing on a far
+/// machine by name, before anything runs, by the caller and by the far side alike, saying how it
+/// can stand there. (Before, a far side giving 8 where this program's own gives 7 was accepted,
+/// and its value arrived.)
+#[test]
+fn a_component_whose_code_is_not_known_stands_on_no_far_machine() {
+    let said = "on machine `far-unknown` it runs `my_number`, whose code the build did not derive";
+    let how = "its program built from source through the host, or the component shipped in the library";
+    let refused = compile(&own_on("far-unknown", 7)).err().expect("refused here");
+    assert!(refused.contains("given") && refused.contains(said) && refused.contains(how), "{refused}");
+    let serving = far::serve(None, key("k"), || Ok(own_on("far-unknown", 8)), compile);
+    let refused = serving.expect_err("the far side refuses to serve it");
+    assert!(refused.starts_with("given: ") && refused.contains(said) && refused.contains(how), "{refused}");
+}
+
+/// The far side running other than this program puts there is refused naming the line that
+/// differs, both values in it: a setting given on one side only, a knob differing. Given the
+/// same on both, the values are the one-machine program's.
+#[test]
+fn a_far_side_given_other_settings_is_refused_naming_the_node_and_both_values() {
+    let ortho = ["cam=orthographic_camera", "cam.extent=3"];
+    let mut one = compile(&rays_program(None, &ortho)).unwrap();
+    let want = one.next_stored().unwrap().remove(0).1.to_vec();
+    // Per case: the machine, the settings here and there, and the lines it has and this program
+    // has where they differ.
+    type Case<'a> = (&'a str, &'a [&'a str], &'a [&'a str], Option<[&'a str; 2]>);
+    let cases: [Case; 4] = [
+        ("far-set-both", &ortho, &ortho, None),
+        ("far-set-here", &ortho, &[], Some(["node cam runs pinhole_camera on unit there", "node cam runs orthographic_camera on unit there, knobs extent 3"])),
+        ("far-set-there", &[], &ortho, Some(["node cam runs orthographic_camera on unit there, knobs extent 3", "node cam runs pinhole_camera on unit there"])),
+        ("far-set-knob", &ortho, &["cam=orthographic_camera", "cam.extent=5"], Some(["node cam runs orthographic_camera on unit there, knobs extent 5", "node cam runs orthographic_camera on unit there, knobs extent 3"])),
+    ];
+    for (machine, here, there, differs) in cases {
+        let side = start_built(machine, "k", &["rays"].iter().chain(there).copied().collect::<Vec<_>>().join(","));
+        far::reach(machine, side.1, key("k"));
+        let made = compile(&rays_program(Some(machine), here));
+        match differs {
+            None => assert_eq!(made.unwrap().next_stored().unwrap().remove(0).1.to_vec(), want, "{machine}"),
+            Some([has, ours]) => {
+                let refused = made.err().expect("refused");
+                let said = format!("machine `{machine}` runs other than this program puts there: it has `{has}` where this program has `{ours}`");
+                assert!(refused.contains(&said), "{machine}: {refused}");
+                assert!(refused.len() < 400, "{machine}: {} characters: {refused}", refused.len());
+            }
+        }
+    }
 }
