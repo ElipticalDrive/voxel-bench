@@ -82,6 +82,10 @@ needed so far.
   - A part may name the parts of the same value it is computed from (a hit's place on the
     face, from its orientation); asking it asks them too, on every edge that holds it, so
     whoever asks it gets a right one (accepted by the owner, 2026-12-07).
+  - **◇** A type may give, once, the parts that follow from what each of its values holds
+    (where a ray leaves the cell it hit, from the cell and the ray); such a part is computed
+    only where a reader reads it, and a node whose values differ states them itself
+    (2026-12-24).
   - **◇** A type may hold its parts as members, each a value of its own with its own stored
     form: a node reading a part is given that member alone, and a member no node reads is
     neither fed, stored nor bound (derived from the world as one edge, 2026-12-08).

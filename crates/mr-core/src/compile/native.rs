@@ -127,7 +127,8 @@ impl Program {
 
     /// `v`, what function `f` of node `n` put on output `p` in native engine `e`: of the type the
     /// output carries, in the form of its type where the type states one, by the API's
-    /// extension (its lack refused when the node was made).
+    /// extension (its lack refused when the node was made), giving the parts its type gives
+    /// itself there.
     pub(super) fn checked_output(&self, (n, f): Call, e: usize, p: usize, mut v: Value) -> Value {
         let node = &self.plan.nodes[n];
         assert!(
@@ -149,7 +150,11 @@ impl Program {
             };
             (form.apply)(&mut v, &form.values(&node.knobs), code);
         }
-        v
+        // The parts its type gives itself there, given ([`crate::Follows`]).
+        match (out.follows, node.knobs.given_out(p, out)) {
+            (Some(follows), bits) if bits != 0 => (follows.native)(&v, bits),
+            _ => v,
+        }
     }
 }
 

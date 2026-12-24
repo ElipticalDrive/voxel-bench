@@ -37,7 +37,7 @@ impl Edges {
         }
         best.map(|(t, n, facing, m, i)| {
             let weights = || triangles::reference::weights_of(&self.0[i], i as u32, o, d, t);
-            Hit::of(none, t as f32, ray_query::cell_behind64(o, d, t), m).orientation(|| triangles::orientation(n, facing)).with::<ray_query::Weights>(|| weights().into())
+            Hit::of(none, t as f32, ray_query::cell_behind64(o, d, t), m).orientation(|| triangles::orientation(n, facing)).with::<ray_query::Weights>(|| weights().into()).with::<ray_query::Exit>(|| t as f32)
         })
     }
 }

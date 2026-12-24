@@ -2115,6 +2115,36 @@ fn a_technique_whose_code_does_not_build_fails() {
     assert!(mr_core::guard::failures(&empty.judge(&lib, &scores)).is_empty());
 }
 
+/// Planted: every technique whose reference gives itself a part its type would give in its place
+/// ([`mr_core::Follows`]: a thin hit's exit), left without that part: refused, naming the
+/// output, the part and the reference, never scored with the part unasked and its readers
+/// given what the type says of it.
+#[test]
+fn a_technique_forgetting_a_part_its_type_would_give_is_refused() {
+    let lib = mr_parts::library();
+    let sampling = Sampling { seeds: vec![1], frames: 1, ways: Sampling::WAYS };
+    let mut planted = 0;
+    for p in lib.made().parts.iter().filter(|p| p.meaning == Some(Meaning::Compared)) {
+        let mut c = p.component.clone();
+        let Some((output, part)) = c.outputs.iter_mut().find_map(|o| {
+            let follows = o.follows?.parts;
+            let k = o.gives.iter().position(|g| follows.contains(g))?;
+            Some((o.name, o.gives.remove(k)))
+        }) else {
+            continue;
+        };
+        planted += 1;
+        let mut l = lib.clone();
+        l.components_mut().iter_mut().find(|(n, _)| *n == p.name).unwrap().1 = mr_core::component_maker(move || c.clone());
+        let scores = check(&l, p.name, &sampling);
+        let said: Vec<String> = scores.iter().map(ToString::to_string).collect();
+        let named = |s: &Score| s.outcome.as_ref().is_err_and(|e| !e.unreachable && [output, part, s.reference.as_str()].iter().all(|n| e.why.contains(&format!("`{n}`"))));
+        assert!(!scores.is_empty() && scores.iter().all(named), "{} without `{part}`: {said:#?}", p.name);
+        println!("{}", said.join("\n"));
+    }
+    assert!(planted > 0, "no technique gives a part its type would give");
+}
+
 /// Planted: a technique one of whose functions lists an API the library lacks, and one with
 /// code for an API (not native) none of its functions lists: each refused in plain words naming
 /// the API, by the library and by its check (one failed score, a failure of the guard).

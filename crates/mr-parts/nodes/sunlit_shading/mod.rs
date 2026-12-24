@@ -231,7 +231,8 @@ fn hits_through() -> Port {
 /// The inputs of a component seeing through surfaces: [`ports_reading`] (the lights read by
 /// `lights`) with [`hits_through`], its query read as one whose hits hold their orientation
 /// and where the ray leaves them with transparency, to ask again behind a surface letting light
-/// through (so a walk giving no exit cannot feed it there); shadow rays read none of its parts.
+/// through (a walk not giving the exit has it given by the type, [`ray_query::exit_of`]);
+/// shadow rays read none of its parts.
 pub(crate) fn ports_through(sky: Port, lights: Port) -> Vec<Port> {
     let mut inputs = ports_reading(hits_through(), sky, lights);
     inputs[6] = ray_query::port("query")

@@ -89,6 +89,9 @@ pub struct Port {
     /// the node types giving it make an input of it first and its generators come after them,
     /// for where no reference has code ([`Port::generated_after_references`]).
     pub references_first: bool,
+    /// For a type with parts: those it gives itself of a value whose provider does not give
+    /// them, and how ([`Follows`]), stated by the edge type.
+    pub follows: Option<Follows>,
 }
 
 /// The category of information an edge type carries, as the user sees it (not its Rust type):
@@ -245,6 +248,7 @@ impl Port {
             changes: None,
             generators: &[],
             references_first: false,
+            follows: None,
         }
     }
     /// The name the user sees for its type: its category's whole name ([`Category::named`]); a
@@ -516,6 +520,22 @@ impl Port {
     pub fn carries(mut self, input: &'static str) -> Port {
         self.carries.push(input);
         self
+    }
+    /// States the parts of the port's type that follow from what every value holds, given by
+    /// the type where a provider does not give them ([`Follows`]; for the edge type's
+    /// constructor).
+    pub fn follows(mut self, follows: Follows) -> Port {
+        self.follows = Some(follows);
+        self
+    }
+    /// The bits of the parts its value holds that its type gives itself ([`Follows`]): of an
+    /// output holding `held`, those that follow which it neither gives nor carries.
+    pub fn given_bits(&self, held: u32) -> u32 {
+        let (Some(parts), Some(follows)) = (&self.parts, &self.follows) else { return 0 };
+        if !self.carries.is_empty() {
+            return 0;
+        }
+        held & parts.bits(follows.parts.iter().copied()) & !parts.bits(self.gives.iter().copied())
     }
     /// States an optional function of the port's type (for the edge type's constructor).
     pub fn type_fn(mut self, f: TypeFn) -> Port {

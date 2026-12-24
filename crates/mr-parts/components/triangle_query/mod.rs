@@ -21,7 +21,7 @@ impl Finds for Mesh {
         for i in 0..self.0.len() as u32 {
             best.offer(&self.0, i, ray.origin, ray.dir, tmax);
         }
-        ray_query::trees::hit(&self.0, ray, self.1, best.0, none)
+        ray_query::trees::hit(&self.0, ray, self.1, best.0, none).map(ray_query::trees::thin)
     }
 }
 
@@ -142,7 +142,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![triangles::port("triangles")],
-        outputs: vec![ray_query::port("query").gives(ray_query::ORIENTATION).gives(ray_query::WEIGHTS)],
+        outputs: vec![ray_query::port("query").gives(ray_query::ORIENTATION).gives(ray_query::WEIGHTS).gives(ray_query::EXIT)],
         knobs: vec![KnobDecl {
             name: "behind",
             default: ray_query::BEHIND as f64,

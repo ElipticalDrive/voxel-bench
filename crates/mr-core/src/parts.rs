@@ -8,7 +8,9 @@
 //! the parts it gives itself; a graph output or an observed edge asks every part of what it
 //! shows. A part asked asks the parts of the same value it needs ([`crate::TypePart::needs`]),
 //! on every edge that holds it. An output gives the parts it states it gives ([`Port::gives`](field@Port::gives))
-//! and those it carries: a part held and not given is its
+//! and those it carries, and its type gives those that follow from what every value holds
+//! ([`crate::Follows`]) where it does neither, held only where a reader reads them (never for
+//! what is only shown): a part held and not given is its
 //! type's value of none, and a reader reading it (itself or through carrying nodes) bound to an
 //! output not giving it is refused. An input node gives on demand as any component: its
 //! caller's value is of the element held. A value read by several readers is one value: its
@@ -488,11 +490,17 @@ pub(crate) fn gathered(graph: &Graph, lib: &Library) -> (Graph, Vec<Invalid>) {
             break;
         }
     }
+    // A part its type gives itself ([`crate::Follows`]) is held only where a reader reads it,
+    // not where it is only shown: nothing of it is computed for a check or an observer.
+    for (o, bits) in asked_out.iter_mut() {
+        *bits &= !(out_port(*o).given_bits(*bits) & !need_out.get(o).copied().unwrap_or(0));
+    }
     for (o, bits) in stated_out {
         *asked_out.entry(o).or_default() |= bits;
     }
-    // What each output gives: the parts it states it gives and those it carries; an input
-    // node, whatever its caller gives; a group, the members it was given.
+    // What each output gives: the parts it states it gives, those its type gives itself
+    // ([`crate::Follows`]) and those it carries; an input node, whatever its caller gives; a
+    // group, the members it was given.
     let group = |n: usize| n.checked_sub(graph.nodes.len() + graph.inputs.len()).map(|g| &graph.groups[g]);
     let gives = |(n, p): (usize, usize)| {
         let port = out_port((n, p));
@@ -503,7 +511,8 @@ pub(crate) fn gathered(graph: &Graph, lib: &Library) -> (Graph, Vec<Invalid>) {
             return all(port);
         }
         let carries = carried.iter().filter(|(o, _)| *o == (n, p)).map(|&(_, i)| by_name(in_port(i), port, all(in_port(i))));
-        port.parts.as_ref().map_or(0, |parts| parts.bits(port.gives.iter().copied())) | carries.fold(0, |m, b| m | b)
+        let given = port.given_bits(!0);
+        port.parts.as_ref().map_or(0, |parts| parts.bits(port.gives.iter().copied())) | given | carries.fold(0, |m, b| m | b)
     };
     let mut held: Vec<Held> = vec![Held::default(); ids.len()];
     for (&(n, p), &bits) in &asked_out {

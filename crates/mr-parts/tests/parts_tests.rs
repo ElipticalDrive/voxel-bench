@@ -39,6 +39,7 @@
 #[path = "frame_number.rs"] mod frame_number;
 #[path = "fuzz.rs"] mod fuzz;
 #[path = "gates.rs"] mod gates;
+#[path = "given_parts.rs"] mod given_parts;
 #[path = "groups.rs"] mod groups;
 #[path = "guard.rs"] mod guard;
 #[path = "hardware_query.rs"] mod hardware_query;

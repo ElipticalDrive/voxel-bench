@@ -3,7 +3,7 @@
 //! port, the family's code and the rule. A hit names the cell just behind its point along the
 //! ray (how far, the knob `behind`), and where asked the item's orientation.
 use super::{
-    BEHIND, Finds, Hit, Members, ORIENTATION, WEIGHTS, Weights, cell_behind, held_out, port, put,
+    BEHIND, EXIT, Exit, Finds, Hit, Members, ORIENTATION, WEIGHTS, Weights, cell_behind, held_out, port, put,
 };
 use crate::tree_mesh::{Items, Mesh, Node, Rule, Walk};
 use mr_core::{
@@ -12,8 +12,14 @@ use mr_core::{
 
 impl<I: Items, T: Walk> Finds for Mesh<I, T> {
     fn find<O: Members>(&self, ray: &Ray, tmax: f32, none: O) -> Option<Hit<O>> {
-        hit(&self.items, ray, self.behind, self.nearest(ray.origin, ray.dir, tmax), none)
+        hit(&self.items, ray, self.behind, self.nearest(ray.origin, ray.dir, tmax), none).map(thin)
     }
+}
+
+/// Hit `h` given where the ray leaves what it hit: at its `t`, a triangle having no thickness.
+#[inline]
+pub fn thin<O: Members>(h: Hit<O>) -> Hit<O> {
+    h.with::<Exit>(|| h.t)
 }
 
 /// The hit of a ray on the item of `items` met (t, its index, the side; [`Nearest`]): its cell
@@ -77,7 +83,7 @@ pub fn component<I: Items, T: Walk>(
     };
     Component {
         inputs: vec![items],
-        outputs: vec![port("query").gives(ORIENTATION).gives(WEIGHTS)],
+        outputs: vec![port("query").gives(ORIENTATION).gives(WEIGHTS).gives(EXIT)],
         knobs: std::iter::once(behind).chain(rule.knobs).collect(),
         functions: vec![
             FnDecl {
@@ -160,7 +166,7 @@ pub(crate) fn answers_as_every_item_tried<I: Items, T: Walk>(rule: Rule<T>) {
             }
             let ray = Ray { origin, dir };
             let got: Option<Hit<Full>> = mesh.cast(&ray, 1000.0);
-            let want: Option<Hit<Full>> = every_item_tried(&items, &ray, 1000.0, BEHIND, Full::NONE);
+            let want: Option<Hit<Full>> = every_item_tried(&items, &ray, 1000.0, BEHIND, Full::NONE).map(thin);
             met += want.is_some() as u32;
             assert_eq!(got, want, "round {round}, ray {ray:?}");
         }

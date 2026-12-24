@@ -108,6 +108,76 @@ impl ElementPart for Exit {
     }
 }
 
+/// Where `ray` leaves the cell `cell`: its far side along the ray, the nearest of the planes
+/// it leaves the cell's slab by on each axis it moves along (infinite where it moves along
+/// none). What a hit's [`Exit`] follows from: the same in WGSL ([`FOLLOWS_WGSL`]). A hit on a
+/// box of merged cells holds the one cell met, so its exit is that cell's: the query asked
+/// again from there starts inside the box and meets its next cell, as a walk of cells does.
+#[inline]
+pub(crate) fn exit_of(ray: &Ray, cell: [i32; 3]) -> f32 {
+    (0..3).filter(|&a| ray.dir[a] != 0.0).fold(f32::INFINITY, |m, a| {
+        let side = cell[a] as f32 + if ray.dir[a] > 0.0 { 1.0 } else { 0.0 };
+        m.min((side - ray.origin[a]) / ray.dir[a])
+    })
+}
+
+/// The parts of a hit that follow from what every hit holds (its cell and the ray), given by
+/// the type where a query does not give them ([`mr_core::Follows`], [`Hit::followed`]): where
+/// the ray leaves the hit's cell ([`Exit`]). A query whose hits are not cells (a thin
+/// triangle's) gives it itself.
+const FOLLOWS: mr_core::Follows = mr_core::Follows { parts: &[EXIT], native: followed, code: &[("wgsl", FOLLOWS_WGSL)] };
+
+/// [`FOLLOWS`] in WGSL: around a query's `cast`, its hit given what follows ([`Hit::followed`],
+/// [`exit_of`]).
+const FOLLOWS_WGSL: &str = "// A query's hit given what follows from it (ray_query::Hit::followed).
+fn $self.PORT.given_cast(ray: Ray, tmax: f32) -> $type.PORT {
+    var h = $self.PORT.cast(ray, tmax);
+$holds PORT.exit
+    if (h.material != 0u) {
+        let side = vec3<f32>(vec3<i32>(h.cx, h.cy, h.cz)) + select(vec3<f32>(0.0), vec3<f32>(1.0), ray.dir > vec3<f32>(0.0));
+        let far = (side - ray.origin) / ray.dir;
+        var out = 3.4028235e38;
+        if (ray.dir.x != 0.0) { out = min(out, far.x); }
+        if (ray.dir.y != 0.0) { out = min(out, far.y); }
+        if (ray.dir.z != 0.0) { out = min(out, far.z); }
+        h.exit = out;
+    }
+$end
+    return h;
+}
+";
+
+/// The bit of part `name` among the parts of hits ([`PARTS`]).
+const fn bit(name: &str) -> u32 {
+    let mut k = 0;
+    while !mr_core::named(name, PARTS[k].name) {
+        k += 1;
+    }
+    1 << k
+}
+
+/// A query whose hits are given what follows of the parts whose bits are set ([`FOLLOWS`]).
+pub struct Followed<Q>(pub Q, pub u32);
+
+impl<Q: Finds> Finds for Followed<Q> {
+    #[inline]
+    fn find<S: Members>(&self, ray: &Ray, tmax: f32, none: S) -> Option<Hit<S>> {
+        self.0.find(ray, tmax, none).map(|h| h.followed(ray, self.1))
+    }
+}
+
+/// `q` giving what follows of the parts whose bits are set in `bits`: for built code, the
+/// scalar `given` of [`FOLLOWS`].
+#[inline]
+pub fn given<Q: Finds>(q: Q, bits: u32) -> Followed<Q> {
+    Followed(q, bits)
+}
+
+/// The query `v` (natively) giving what follows of the parts whose bits are set in `bits`.
+fn followed(v: &mr_core::Value, bits: u32) -> mr_core::Value {
+    Box::new(Arc::new(Followed(v.downcast_ref::<Value>().expect("a ray query").clone(), bits)) as Value)
+}
+
 /// The weights of a triangle's corners where the ray met it, and the triangle, as a part of hits:
 /// `[w1, w2]` the weights of its second and third corner (the first's `1 - w1 - w2`), the point
 /// met in the triangle's plane as the corners weighted so (its barycentric coordinates, as
@@ -280,39 +350,41 @@ pub fn place(ray: &Ray, t: f32, cell: [i32; 3], n: [f32; 3]) -> [f32; 2] {
 
 /// Calls `$m!` with the parts hits declare, each `(TYPE, "name", NAME)` in the order of their
 /// bits (`NAME` the type's own name, the code [`holdings_code`] chooses naming it so),
-/// and the arguments after it.
+/// and the arguments after it; the crate's tests plant one more after the first ([`planted`],
+/// [`planted_part`]).
+macro_rules! declared {
+    ($m:ident $(, $a:tt)*) => {
+        $crate::edges::ray_query::planted_part! {
+            $m,
+            ($crate::edges::ray_query::Orientation, "orientation", Orientation),
+            [
+                ($crate::edges::ray_query::Direction, "direction", Direction),
+                ($crate::edges::ray_query::Place, "place", Place),
+                ($crate::edges::ray_query::Exit, "exit", Exit),
+                ($crate::edges::ray_query::Weights, "weights", Weights),
+                ($crate::edges::ray_query::Footprint, "footprint", Footprint)
+            ] $(, $a)*
+        }
+    };
+}
+/// Calls `$m!` with the first part and the others of [`declared`] as one list.
 #[cfg(not(feature = "planted"))]
-macro_rules! declared {
-    ($m:ident $(, $a:tt)*) => {
-        $crate::edges::ray_query::$m! {
-            [
-                ($crate::edges::ray_query::Orientation, "orientation", Orientation),
-                ($crate::edges::ray_query::Direction, "direction", Direction),
-                ($crate::edges::ray_query::Place, "place", Place),
-                ($crate::edges::ray_query::Exit, "exit", Exit),
-                ($crate::edges::ray_query::Weights, "weights", Weights),
-                ($crate::edges::ray_query::Footprint, "footprint", Footprint)
-            ] $(, $a)*
-        }
+macro_rules! planted_part {
+    ($m:ident, $first:tt, [$($rest:tt),*] $(, $a:tt)*) => {
+        $crate::edges::ray_query::$m! { [$first, $($rest),*] $(, $a)* }
     };
 }
-/// Calls `$m!` with the parts hits declare: the crate's tests plant one more ([`planted`]).
+/// Calls `$m!` with the first part, the planted one ([`planted::Mark`]) and the others of
+/// [`declared`] as one list.
 #[cfg(feature = "planted")]
-macro_rules! declared {
-    ($m:ident $(, $a:tt)*) => {
+macro_rules! planted_part {
+    ($m:ident, $first:tt, [$($rest:tt),*] $(, $a:tt)*) => {
         $crate::edges::ray_query::$m! {
-            [
-                ($crate::edges::ray_query::Orientation, "orientation", Orientation),
-                ($crate::edges::ray_query::planted::Mark, "mark", Mark),
-                ($crate::edges::ray_query::Direction, "direction", Direction),
-                ($crate::edges::ray_query::Place, "place", Place),
-                ($crate::edges::ray_query::Exit, "exit", Exit),
-                ($crate::edges::ray_query::Weights, "weights", Weights),
-                ($crate::edges::ray_query::Footprint, "footprint", Footprint)
-            ] $(, $a)*
+            [$first, ($crate::edges::ray_query::planted::Mark, "mark", Mark), $($rest),*] $(, $a)*
         }
     };
 }
+pub(crate) use planted_part;
 pub(crate) use declared;
 
 /// The parts' statements, in order.
@@ -345,15 +417,21 @@ pub type Full = declared!(every, Has);
 /// No part held: a hit as declared.
 pub type Plain = declared!(every, Not);
 
+/// The set of the parts the orientation and the exit held, the others not.
+macro_rules! exiting {
+    ([$(($x:ty, $n:literal, $id:ident)),*]) => {
+        $crate::edges::ray_query::exiting!(@ $(($x, $id)),*)
+    };
+    (@) => { mr_core::Nil };
+    (@ ($x:ty, Orientation) $(, $r:tt)*) => { mr_core::Has<$x, $crate::edges::ray_query::exiting!(@ $($r),*)> };
+    (@ ($x:ty, Exit) $(, $r:tt)*) => { mr_core::Has<$x, $crate::edges::ray_query::exiting!(@ $($r),*)> };
+    (@ ($x:ty, $id:ident) $(, $r:tt)*) => { mr_core::Not<$x, $crate::edges::ray_query::exiting!(@ $($r),*)> };
+}
+pub(crate) use exiting;
+
 /// Hits holding their orientation and where the ray leaves what it hit: what a query repeated
 /// behind a surface is read as.
-#[cfg(not(feature = "planted"))]
-pub type Exiting = mr_core::Has<Orientation, mr_core::Not<Direction, mr_core::Not<Place, mr_core::Has<Exit, mr_core::Nil>>>>;
-/// Hits holding their orientation and where the ray leaves what it hit: what a query repeated
-/// behind a surface is read as.
-#[cfg(feature = "planted")]
-pub type Exiting =
-    mr_core::Has<Orientation, mr_core::Not<planted::Mark, mr_core::Not<Direction, mr_core::Not<Place, mr_core::Has<Exit, mr_core::Nil>>>>>;
+pub type Exiting = declared!(exiting);
 
 /// Where a ray first meets the world; `S`: the parts it holds ([`Set`]). Laid out as stated
 /// (`#[repr(C)]`, no padding: every field whole words), so a field of hits holding a set known at
@@ -431,6 +509,16 @@ impl<S: Members> Hit<S> {
         let n = self.part::<Orientation>();
         let placed = self.with::<Place>(|| place(ray, self.t, self.cell, n)).with::<Direction>(|| ray.dir);
         placed.with::<Footprint>(|| ray.cone)
+    }
+    /// It giving what follows from it along `ray` of the parts whose bits are set in `bits`
+    /// ([`FOLLOWS`]), each only where held, a miss as it is: where the ray leaves its cell
+    /// ([`exit_of`]).
+    #[inline]
+    pub fn followed(self, ray: &Ray, bits: u32) -> Hit<S> {
+        if self.material == 0 || bits & const { bit(EXIT) } == 0 {
+            return self;
+        }
+        self.with::<Exit>(|| exit_of(ray, self.cell))
     }
     /// Part `X`; its value of none where not held.
     #[inline]
@@ -1216,7 +1304,7 @@ fn query_variant(held: u32) -> Port {
     let w = words(held);
     let hits = Stored { types: w.types, fields: w.fields, measure: Some(measure), held, ..Stored::new(w.fields.len(), upload_field, download_field) };
     Port::of::<Value>("")
-        .code("scalar", concat!(module_path!(), "::{open, narrow, to}"))
+        .code("scalar", concat!(module_path!(), "::{open, narrow, to, given}"))
         .code("wgsl", WGSL)
         .code("wgsl", SIDE_WGSL)
         .code("wgsl", PLACE_WGSL)
@@ -1227,6 +1315,7 @@ fn query_variant(held: u32) -> Port {
             "Asked along a ray, answers with the first hit.",
         ))
         .parts(Parts { parts: PARTS, variant: mr_core::variant(query_variant), stated: &[], members: false, input_knobs: &[] })
+        .follows(FOLLOWS)
 }
 
 /// A port carrying a ray query (as declared: its hits holding no part). Its empty value: every
@@ -1331,14 +1420,11 @@ pub struct Rules {
     /// corner case `crossing`; its free mode `any` is what rounded distances decide.
     pub crossing: [usize; 3],
     pub tie: Tie,
-    /// Whether the hits are given where the ray leaves the cell met ([`Exit`]): only by a walk
-    /// whose query gives that part, so every other one holds its value of none.
-    pub exit: bool,
 }
 
 impl Default for Rules {
     fn default() -> Rules {
-        Rules { contact: Contact::Touch, crossing: [0, 1, 2], tie: Tie::Held, exit: false }
+        Rules { contact: Contact::Touch, crossing: [0, 1, 2], tie: Tie::Held }
     }
 }
 
@@ -1399,16 +1485,10 @@ impl Allowed {
                     1.0 => vec![Tie::First],
                     _ => vec![Tie::Held],
                 };
-                rules.extend(ties.into_iter().map(|tie| Rules { contact, crossing, tie, exit: false }));
+                rules.extend(ties.into_iter().map(|tie| Rules { contact, crossing, tie }));
             }
         }
         Allowed { rules, tied, rank: k.get(RANK.knob) as usize }
-    }
-    /// As it is, its hits given where the ray leaves the cell met ([`Rules::exit`]): for a walk
-    /// whose query gives [`EXIT`].
-    pub(crate) fn exits(mut self) -> Allowed {
-        self.rules.iter_mut().for_each(|r| r.exit = true);
-        self
     }
 }
 
@@ -1453,7 +1533,7 @@ impl Rules {
 pub(crate) fn nearest_cell_in<O: Members>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32, rules: Rules, none: O) -> Option<Hit<O>> {
     match rules.contact {
         Contact::Touch => touched_cell(cells, ray, tmax, rules, none),
-        Contact::Step => stepped_cell(cells, ray, tmax, rules.crossing, rules.exit, none),
+        Contact::Step => stepped_cell(cells, ray, tmax, rules.crossing, none),
     }
 }
 
@@ -1481,7 +1561,7 @@ fn touchable(cells: &[Cell], ray: &Ray, tmax: f32) -> Vec<Cell> {
 }
 
 /// Every cell closed ([`Contact::Touch`], [`Tie::First`]).
-const CLOSED: Rules = Rules { contact: Contact::Touch, crossing: [0, 1, 2], tie: Tie::First, exit: false };
+const CLOSED: Rules = Rules { contact: Contact::Touch, crossing: [0, 1, 2], tie: Tie::First };
 
 /// A world's cells as listed, binned once into nested boxes (each half of its parent's cells,
 /// split at the median along its longest side) so that a ray looks only into the boxes it
@@ -1644,8 +1724,6 @@ fn touched<O: Members>(cells: &[Cell], ray: &Ray, tmax: f32, rules: Rules, none:
 /// The cell `(cell, material)` met as a closed box ([`Contact::Touch`]), if it is.
 fn touch<O: Members>((cell, material): Cell, ray: &Ray, tmax: f32, rules: Rules, none: O) -> Option<Hit<O>> {
     let (mut t0, mut t1, mut axis) = (0.0f32, tmax, None);
-    // Where the ray leaves the cell, however far ([`Exit`]).
-    let mut out = f32::INFINITY;
     for a in rules.crossing {
         let (o, d, lo) = (ray.origin[a], ray.dir[a], cell[a] as f32);
         if d == 0.0 {
@@ -1660,18 +1738,14 @@ fn touch<O: Members>((cell, material): Cell, ray: &Ray, tmax: f32, rules: Rules,
             (t0, axis) = (near, Some(a));
         }
         t1 = t1.min(far);
-        out = out.min(far);
     }
-    (t0 <= t1).then(|| {
-        let hit = Hit::of(none, t0, cell, material).orientation(|| face(axis, ray.dir));
-        if rules.exit { hit.with::<Exit>(|| out) } else { hit }
-    })
+    (t0 <= t1).then(|| Hit::of(none, t0, cell, material).orientation(|| face(axis, ray.dir)))
 }
 
 /// The first cell of `cells` a walk stepping face by face visits ([`Contact::Step`]), faces met
 /// at once crossed in the order `crossing`, each cell tested on its own: the distances at which
 /// the ray enters and leaves each axis's slab of it.
-fn stepped_cell<O: Members>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32, crossing: [usize; 3], exits: bool, none: O) -> Option<Hit<O>> {
+fn stepped_cell<O: Members>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32, crossing: [usize; 3], none: O) -> Option<Hit<O>> {
     // The best so far, ordered by (t in, t out, axes entered at t in).
     let mut best: Option<(Hit<O>, f32, usize)> = None;
     'cells: for &(cell, material) in cells {
@@ -1713,34 +1787,13 @@ fn stepped_cell<O: Members>(cells: &[([i32; 3], u16)], ray: &Ray, tmax: f32, cro
         if best.as_ref().is_some_and(|(b, out, n)| (b.t, *out, *n) <= key) {
             continue;
         }
-        let hit = Hit::of(none, t, cell, material).orientation(|| face(axis, ray.dir));
-        best = Some((if exits { hit.with::<Exit>(|| t_out) } else { hit }, t_out, entering.len()));
+        best = Some((Hit::of(none, t, cell, material).orientation(|| face(axis, ray.dir)), t_out, entering.len()));
     }
     best.map(|(h, ..)| h)
 }
 
-
 /// For known answers: rays asked with their `tmax` and the hit expected of each (`None`: none),
 /// its orientation too (known answers are run on whole values).
-/// `asked`, each hit expected given where its ray leaves the cell expected (its box's far side
-/// along the ray, [`Exit`]): the answers of a query giving [`EXIT`], worked from the cells.
-pub(crate) fn exiting(asked: Vec<(Ray, f32, Option<Hit<Full>>)>) -> Vec<(Ray, f32, Option<Hit<Full>>)> {
-    let far = |ray: &Ray, cell: [i32; 3]| {
-        (0..3).filter(|&a| ray.dir[a] != 0.0).fold(f32::INFINITY, |m, a| {
-            let side = cell[a] as f32 + if ray.dir[a] > 0.0 { 1.0 } else { 0.0 };
-            m.min((side - ray.origin[a]) / ray.dir[a])
-        })
-    };
-    asked.into_iter().map(|(ray, tmax, hit)| (ray, tmax, hit.map(|h| { let cell = h.cell; h.with::<Exit>(|| far(&ray, cell)) }))).collect()
-}
-
-/// The answers of a query whose output `port` declares: `asked` as [`exiting`] where it gives
-/// [`EXIT`], else as they are.
-#[cfg(test)]
-fn declared_answers(port: &Port, asked: Vec<(Ray, f32, Option<Hit<Full>>)>) -> mr_core::known::Expect {
-    answers(if port.gives.contains(&EXIT) { exiting(asked) } else { asked })
-}
-
 pub fn answers(asked: Vec<(Ray, f32, Option<Hit<Full>>)>) -> mr_core::known::Expect {
     mr_core::known::Expect::asked(move |q: &Value| {
         asked
@@ -1938,7 +1991,7 @@ pub mod worked {
                     set(&mut c, "contact", way.value);
                     set(&mut c, d.knob, m.value);
                     for (cells, asked) in decided(d.knob, m.name, way.name) {
-                        let frames = vec![Frame { inputs: vec![given(&cells)], expect: vec![Some(declared_answers(&c.outputs[0], asked))] }];
+                        let frames = vec![Frame { inputs: vec![given(&cells)], expect: vec![Some(answers(asked))] }];
                         run(&c, &Known { name: m.name, frames }).unwrap_or_else(|e| panic!("{} {} ({}), {cells:?}: {e}", d.knob, m.name, way.name));
                     }
                 }
@@ -1973,18 +2026,22 @@ mod tests {
         nearest_cell_in(&cells, &Ray { origin, dir }, 1000.0, Rules { contact, ..Rules::default() }, Full::NONE).map(|h| (h.cell, h.t, h.part::<Orientation>().map(|c| c as i8)))
     }
 
-    /// A hit's exit is where the ray leaves the cell met, by both contacts; the query repeated
-    /// from just past it (a closed box still touches the ray at its far side) meets the cell
-    /// behind, not the one left.
+    /// A hit's exit, as the type gives it ([`Hit::followed`]), is where the ray leaves the
+    /// cell met, by both contacts; the query repeated from just past it (a closed box still
+    /// touches the ray at its far side) meets the cell behind, not the one left.
     #[test]
     fn a_hit_s_exit_is_the_far_side_and_a_query_from_it_meets_what_lies_behind() {
         let cells: Vec<([i32; 3], u16)> = vec![([2, 0, 0], 1), ([5, 0, 0], 2)];
         let dir = [1.0, 0.0, 0.0];
         for contact in [Contact::Touch, Contact::Step] {
-            let rules = Rules { contact, exit: true, ..Rules::default() };
-            let first = nearest_cell_in(&cells, &Ray { origin: [0.0, 0.5, 0.5], dir }, 1000.0, rules, Full::NONE).expect("met");
+            let rules = Rules { contact, ..Rules::default() };
+            let near = |origin| {
+                let ray = Ray { origin, dir };
+                nearest_cell_in(&cells, &ray, 1000.0, rules, Full::NONE).map(|h| h.followed(&ray, bit(EXIT)))
+            };
+            let first = near([0.0, 0.5, 0.5]).expect("met");
             assert_eq!((first.cell, first.t, first.part::<Exit>()), ([2, 0, 0], 2.0, 3.0), "{contact:?}");
-            let behind = nearest_cell_in(&cells, &Ray { origin: [3.25, 0.5, 0.5], dir }, 1000.0, rules, Full::NONE).expect("met behind");
+            let behind = near([3.25, 0.5, 0.5]).expect("met behind");
             assert_eq!((behind.cell, behind.t, behind.part::<Exit>()), ([5, 0, 0], 1.75, 2.75), "{contact:?}");
         }
     }
@@ -2008,7 +2065,7 @@ mod tests {
         let mut ways = vec![];
         for contact in [Contact::Touch, Contact::Step] {
             for crossing in CROSSINGS {
-                ways.extend([Tie::Held, Tie::First].map(|tie| Rules { contact, crossing, tie, exit: false }));
+                ways.extend([Tie::Held, Tie::First].map(|tie| Rules { contact, crossing, tie }));
             }
         }
         let (mut met, mut missed) = (0, 0);

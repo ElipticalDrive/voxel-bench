@@ -27,6 +27,7 @@ impl Finds for Mesh {
             let hit = Hit::of(none, t as f32, ray_query::cell_behind64(o, d, t), tri.material);
             hit.orientation(|| triangles::orientation(n, facing))
                 .with::<ray_query::Weights>(|| reference::weights_of(tri, i, o, d, t).into())
+                .with::<ray_query::Exit>(|| t as f32)
         };
         reference::nearest(&self.0, ray, f64::from(tmax), &self.1, hit, ray_query::allow_all)
     }
@@ -51,7 +52,7 @@ impl DynNode for Node {
 pub fn component() -> Component {
     Component {
         inputs: vec![triangles::port("triangles")],
-        outputs: vec![ray_query::port("query").gives(ray_query::ORIENTATION).gives(ray_query::WEIGHTS)],
+        outputs: vec![ray_query::port("query").gives(ray_query::ORIENTATION).gives(ray_query::WEIGHTS).gives(ray_query::EXIT)],
         knobs: vec![
             mr_core::KnobDecl {
                 name: "edge",

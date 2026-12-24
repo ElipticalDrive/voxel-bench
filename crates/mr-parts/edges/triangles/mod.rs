@@ -44,7 +44,8 @@ pub(crate) use meet_wgsl;
 /// facing, behind) -> $type.query`, the distance `t`, the cell `behind` past it, the material
 /// and, where asked for, the unit normal turned towards the side the ray came from (`facing`:
 /// it met the side the corners' normal points to; [`orientation32`]) and the corners' weights
-/// with the triangle's id, its index plus one ([`weights`], `triangle_weights`). Needs
+/// with the triangle's id, its index plus one ([`weights`], `triangle_weights`), and where the
+/// ray leaves it, its `t` (a triangle has no thickness). Needs
 /// `triangle_cross` and the list's tenth word per triangle as the material.
 macro_rules! hit_wgsl {
     () => {
@@ -62,6 +63,9 @@ macro_rules! hit_wgsl {
             "$holds query.weights\n",
             "    let w = triangle_weights($self.corner(k, 0u), $self.corner(k, 1u), $self.corner(k, 2u), ray.origin, ray.dir);\n",
             "    h.w1 = w.x; h.w2 = w.y; h.id = k + 1u;\n",
+            "$end\n",
+            "$holds query.exit\n",
+            "    h.exit = t;\n",
             "$end\n",
             "    return h;\n",
             "}\n"

@@ -243,6 +243,12 @@ impl Knobs {
         self.tested.add(Choice::OutputHolds(output, part.into()));
         self.held_out.contains(&(output, part))
     }
+    /// The bits of the parts the value on output `output` (its port `port`) holds that its
+    /// type gives itself ([`crate::Port::given_bits`]): its code asks nothing for them.
+    pub fn given_out(&self, output: usize, port: &crate::Port) -> u32 {
+        let held = self.held_out.iter().filter(|h| h.0 == output).map(|h| h.1);
+        port.parts.as_ref().map_or(0, |parts| port.given_bits(parts.bits(held)))
+    }
     /// Whether the node is made with the feature named `feature`.
     pub fn with(&self, feature: &str) -> bool {
         self.tested.add(Choice::With(feature.into()));

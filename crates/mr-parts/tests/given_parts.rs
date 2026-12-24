@@ -1,0 +1,180 @@
+//! The parts of a hit that follow from what every hit holds (where the ray leaves what it hit,
+//! from its cell and the ray), given by the ray query's type where a walk does not give them:
+//! every walk of the library not giving the exit, over cells, volumes or boxes, shows the
+//! panes of the world letting light through as the reference derived from its program shows
+//! them, the walk asked by the shading on the CPU and, for the rays, on the CPU and on the GPU;
+//! and a program not asking for the part holds no code of it, the one asking holds the type's.
+use mr_core::Graph;
+use mr_core::structure::{Input, Node, Structure};
+use mr_testing::{built, placed, recorded};
+
+/// The program showing transparency, whose walk of cells each walk stands in for.
+const THROUGH: &str = "spine-transparency";
+
+/// The world of panes the programs are fed, by its use of transparency.
+fn panes() -> &'static str {
+    let using = mr_parts::worlds().into_iter().find(|w| w.1.features(w.1.small).contains("transparency"));
+    using.expect("a world using transparency").0
+}
+
+const SIZE: [u32; 2] = [48, 32];
+const FRAMES: usize = 2;
+
+/// What a walk reads on the input named: the world's changes, or what a store makes of them.
+#[derive(Clone, Copy, Debug)]
+enum Reads {
+    Changes(&'static str),
+    /// The store, its input, its output, the walk's input.
+    Made(&'static str, &'static str, &'static str, &'static str),
+}
+
+/// The library's walks not giving the exit themselves: every component (no generator) giving a
+/// ray query on `query` whose one input it needs is the world's changes or a structure some
+/// component makes of the changes alone (a volume, boxes, heights), the first by name making
+/// it; and what it reads.
+fn walks() -> Vec<(&'static str, Reads, mr_core::Component)> {
+    let lib = mr_parts::library();
+    let g = mr_testing::graph(THROUGH);
+    let walk = g.nodes.iter().find(|n| n.id == "cells").expect("the walk of cells");
+    let walk = lib.component(&walk.component).expect("its component");
+    let (query, changes) = (walk.outputs[0].ty, walk.inputs[0].ty);
+    let made = |c: &mr_core::Component| mr_core::meta::meaning(&lib, c) != Some(mr_core::Meaning::Generator);
+    let mut all: Vec<(&'static str, mr_core::Component)> = lib.components().iter().filter_map(|(n, _)| Some((*n, lib.component(n)?))).filter(|(_, c)| made(c)).collect();
+    all.sort_by_key(|(n, _)| *n);
+    // The one input a component needs.
+    let needed = |c: &mr_core::Component| {
+        let mut needed = c.inputs.iter().filter(|i| i.need == mr_core::Need::Always);
+        needed.next().filter(|_| needed.next().is_none()).map(|i| (i.name, i.ty))
+    };
+    let reads = |(input, ty): (&'static str, std::any::TypeId)| {
+        if ty == changes {
+            return Some(Reads::Changes(input));
+        }
+        all.iter().find_map(|(store, c)| {
+            let (from, _) = needed(c).filter(|n| n.1 == changes)?;
+            let out = c.outputs.iter().find(|o| o.ty == ty)?;
+            Some(Reads::Made(store, from, out.name, input))
+        })
+    };
+    let gives = |c: &mr_core::Component| c.outputs.iter().any(|o| o.name == "query" && o.ty == query && !o.gives.contains(&"exit") && o.carries.is_empty());
+    let walks = all.iter().filter(|(_, c)| gives(c));
+    walks.filter_map(|(n, c)| Some((*n, reads(needed(c)?)?, c.clone()))).collect()
+}
+
+/// Whether component `c` states code for API `api`.
+fn has(c: &mr_core::Component, api: &str) -> bool {
+    c.code.iter().any(|(a, _)| *a == api)
+}
+
+/// The walk `walk` (reading as `reads`) fed from `world`, its query on `query`.
+fn walk_of<'s>(s: &'s Structure, walk: &str, reads: Reads, world: Input<'s>) -> Node<'s> {
+    let w = s.node(walk).named("cells");
+    match reads {
+        Reads::Changes(input) => w.read(input, world),
+        Reads::Made(store, from, out, input) => {
+            let st = s.node(store).named("store");
+            st.read(from, world);
+            w.read(input, st.out(out))
+        }
+    };
+    w
+}
+
+/// [`THROUGH`] with `walk` as its walk of cells, asked by the shading on the CPU and by the
+/// rays there or, when `gpu`, on the GPU (an open function runs in its caller).
+fn through(walk: &str, reads: Reads, gpu: bool, transparency: bool) -> Graph {
+    built(|s| {
+        let view = s.input("camera data").named("view").field("w", f64::from(SIZE[0])).field("h", f64::from(SIZE[1])).field("textures", 1);
+        let view = view.field("transparency", if transparency { 1 } else { 0 });
+        let world = s.input("world").named("world");
+        let unit = gpu.then(|| s.unit(&["gpu"]));
+        let cam = s.node("pinhole_camera").named("cam");
+        let cells = walk_of(s, walk, reads, world);
+        let rays = placed(s.node("primary").named("rays"), unit);
+        let shade = s.node("soft_shadows").named("shade");
+        cam.read("view", view);
+        rays.read("camera", cam.out("camera"));
+        rays.read("query", cells.out("query"));
+        rays.read("view", view);
+        shade.read("hits", rays.out("hits"));
+        for part in ["materials", "sky", "lights", "pictures"] {
+            shade.read(part, world);
+        }
+        shade.read("camera", cam.out("camera"));
+        shade.read("query", cells.out("query"));
+        shade.read("view", view);
+        s.output(shade.out("colour")).named("image");
+    })
+}
+
+/// Every walk of the library not giving the exit itself, whatever it reads made of the
+/// world's changes, shows the panes as its program's derived reference shows them, within the rounding its components
+/// state, its rays cast on the CPU and on the GPU (where it has code there); a walk lossy by
+/// design is not held to it.
+#[test]
+fn a_walk_that_never_heard_of_exit_shows_panes_as_its_reference() {
+    let _keep = mr_core::Keep::new();
+    let lib = mr_parts::library();
+    let world = panes();
+    let (mut failed, mut shown) = (vec![], [0usize; 2]);
+    let walks = walks();
+    for (name, reads, c) in &walks {
+        if c.loss == mr_core::Loss::Design {
+            println!("{name}: lossy by design, not held to its reference");
+            continue;
+        }
+        if !has(c, "scalar") {
+            println!("{name}: no scalar code, the shading's query not made of it");
+            continue;
+        }
+        for gpu in [false, true] {
+            if gpu && !has(c, "wgsl") {
+                continue;
+            }
+            let g = through(name, *reads, gpu, true);
+            let r = mr_parts::pipeline::reference_of(&lib, &g).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let steps = mr_testing::rounding_bound(&lib, &g);
+            match mr_testing::as_reference_at(&g, &r, world, &[], SIZE, FRAMES, steps) {
+                None => println!("{name} (gpu {gpu}): its devices cannot be opened here"),
+                Some(Ok(())) => {
+                    shown[gpu as usize] += 1;
+                    println!("{name} (gpu {gpu}, {reads:?}): as its reference");
+                }
+                Some(Err(e)) => failed.push(format!("{name} (gpu {gpu}): {e}")),
+            }
+        }
+    }
+    println!("walks {}; shown as their reference: {} with rays on the CPU, {} on the GPU", walks.len(), shown[0], shown[1]);
+    assert!(failed.is_empty(), "{}", failed.join("\n\n"));
+    assert!(shown[0] >= 2, "{shown:?} walks shown");
+}
+
+/// The sources built of [`through`] with the walk of cells reading the changes, its rays on
+/// the GPU when `gpu`, transparency on when `on`; `None` where the device does not open here.
+fn built_of(gpu: bool, on: bool) -> Option<Vec<String>> {
+    let (name, reads, _) = walks().into_iter().find(|w| has(&w.2, "scalar") && has(&w.2, "wgsl")).expect("a walk with code on both");
+    let g = through(name, reads, gpu, on);
+    let world = panes();
+    recorded::image(&g, SIZE, |p| mr_parts::Fed::with(p, world).unwrap_or_else(|e| panic!("{e}"))).map(|s| s.2)
+}
+
+/// Without transparency no edge holds the exit and no source built names the type's code
+/// giving it (the scalar build's Rust, the WGSL); with it, the rays' source calls it on the
+/// GPU and the built scalar code gives it through the type's `given`.
+#[test]
+fn a_program_not_asking_for_the_exit_holds_no_code_of_it() {
+    let _keep = mr_core::Keep::new();
+    for gpu in [false, true] {
+        let Some(plain) = built_of(gpu, false) else {
+            eprintln!("gpu {gpu}: no device, skipped");
+            continue;
+        };
+        let all = plain.join("\n");
+        for trace in ["given_cast", "::given(", ".exit"] {
+            assert!(!all.contains(trace), "gpu {gpu}: `{trace}` in a built source:\n{all}");
+        }
+        let asked = built_of(gpu, true).expect("opened before").join("\n");
+        let trace = if gpu { "given_cast" } else { "::given(" };
+        assert!(asked.contains(trace), "gpu {gpu}: no `{trace}` in the sources built with transparency:\n{asked}");
+    }
+}

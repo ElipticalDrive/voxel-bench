@@ -607,6 +607,9 @@ fn paired(from: &[crate::Port], i: usize, to: &[crate::Port]) -> usize {
 /// outputs, or with `r`'s inputs where `r` probes a source's contract), named with its type and,
 /// where it exists only with features, those features. Kinds of node alike may still differ so:
 /// an optional input existing only with a feature is no part of a kind ([`crate::meta::taken`]).
+/// And each part an output of `c` leaves to its type ([`crate::Follows`]) that the output paired
+/// with it gives itself: what `r` gives is then not what follows, and as `c` gives none the
+/// comparison would ask it of neither ([`unasked`]) while the readers of `c` are given another.
 fn unpaired(name: &str, c: &Component, reference: &str, r: &Component) -> Result<(), String> {
     let contract = probes_contract(c, r);
     let sides: [(&str, &[crate::Port], &str, &[crate::Port]); 2] = if contract {
@@ -617,7 +620,13 @@ fn unpaired(name: &str, c: &Component, reference: &str, r: &Component) -> Result
     let mut said = vec![];
     for (side, ours, theirs, to) in sides {
         for (i, p) in ours.iter().enumerate().filter(|(_, p)| p.truth_of.is_none()) {
-            if pairing(ours, i, to).is_some() {
+            if let Some(k) = pairing(ours, i, to) {
+                if side == "output" && !contract {
+                    let left = p.parts.as_ref().map_or(vec![], |t| t.names(p.given_bits(!0)));
+                    said.extend(left.iter().filter(|q| to[k].gives.contains(q)).map(|q| {
+                        format!("its output `{}` does not give the part `{q}`, which its reference `{reference}` gives itself: its type would give what follows from the rest, which is not the reference's; it gives the part too", p.name)
+                    }));
+                }
                 continue;
             }
             let with = p.only_with.iter().map(|f| format!("`{}`", f.name)).collect::<Vec<_>>();
@@ -1389,11 +1398,13 @@ type Asked = (TypeId, Vec<&'static str>, Vec<(&'static str, Option<u64>)>, usize
 type Found = HashMap<Asked, Vec<Provided>>;
 
 /// Whether output `out` gives every part input `input` reads, a part by its path (`PART.SUB`),
-/// but those its type's input nodes state ([`crate::Parts::stated`]), which no provider gives.
+/// those its type gives itself ([`crate::Follows`]) counted, but those its type's input nodes
+/// state ([`crate::Parts::stated`]), which no provider gives.
 fn covers(out: &crate::Port, input: &crate::Port) -> bool {
     let within = |a: &str, b: &str| a.strip_prefix(b).is_some_and(|t| t.starts_with('.'));
     let stated = |r: &str| input.parts.as_ref().is_some_and(|t| t.stated.iter().any(|s| r == *s || within(r, s)));
-    input.reads.iter().all(|(r, _)| stated(r) || out.gives.iter().any(|g| r == g || within(r, g) || within(g, r)))
+    let given = |r: &str| out.parts.as_ref().is_some_and(|p| out.given_bits(p.bits([r])) != 0);
+    input.reads.iter().all(|(r, _)| stated(r) || given(r) || out.gives.iter().any(|g| r == g || within(r, g) || within(g, r)))
 }
 
 /// [`providers`], the ways found kept in `known`. The providers are the generators the input's

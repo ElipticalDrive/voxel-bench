@@ -1,6 +1,6 @@
-//! The spine through panes: the walk of cells (it gives where a ray leaves a cell), primary rays
-//! and shading front to back through surfaces letting light through, the walk asked again behind
-//! each.
+//! The spine through panes: the walk of cells (where a ray leaves a cell given by its type),
+//! primary rays and shading front to back through surfaces letting light through, the walk asked
+//! again behind each.
 use mr_core::structure::{Build, Structure};
 
 /// The renderer.

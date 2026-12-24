@@ -67,7 +67,10 @@
 //!   differ;
 //! - an open edge type: `open(&V) -> &dyn Trait`, the carried value as its dynamic form, for an
 //!   open read the build does not make in place (its trait implemented for `&T`, so a value
-//!   made in place is passed by reference).
+//!   made in place is passed by reference); one stating parts that follow
+//!   ([`mr_core::Follows`]): `given(T, bits) -> U`, a provider's own value made in place given
+//!   those of them its output holds and it does not give (the bits), its calls compiled in
+//!   alike.
 #[cfg(test)]
 mod tests;
 pub mod extension;
@@ -152,6 +155,22 @@ fn port_fn(plan: &Plan, slot: usize, name: &str) -> Result<String, String> {
 fn named_fn(port: &mr_core::Port, name: &str) -> Result<String, String> {
     let found = port.code.iter().filter(|(a, _)| *a == "scalar").find_map(|(_, c)| item(Some(c), name));
     found.ok_or(format!("type `{}` states no scalar `{name}`", port.category_name()))
+}
+
+/// Of open function `f` of node `n`: its type's `given` and the bits of the parts it gives
+/// itself on the output `f` writes ([`mr_core::Follows`]), where it gives any there.
+fn given(plan: &Plan, n: usize, f: usize) -> Result<Option<(String, u32)>, String> {
+    let node = &plan.nodes[n];
+    let Some(port) = node.decl.functions[f].writes.iter().find_map(|w| match *w {
+        Write::Output { port, how: Out::Callable } => Some(port),
+        _ => None,
+    }) else {
+        return Ok(None);
+    };
+    match node.knobs.given_out(port, &node.decl.outputs[port]) {
+        0 => Ok(None),
+        bits => Ok(Some((port_fn(plan, node.slots[port], "given")?, bits))),
+    }
 }
 
 /// Whether `slot` holds a value of open functions.
@@ -421,7 +440,13 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
                 let call = element(self.plan, n, f)?;
                 let args: String = args.iter().map(|a| format!(", {a}")).collect();
                 let chosen = choices(self.plan, n);
-                writeln!(self.pre, "    let a{k} = {call}({chosen}&*{node}{args});").unwrap();
+                let made = format!("{call}({chosen}&*{node}{args})");
+                // Giving the parts its type gives itself there, through its type's `given`.
+                let made = match given(self.plan, n, f)? {
+                    Some((given, bits)) => format!("{given}({made}, {bits})"),
+                    None => made,
+                };
+                writeln!(self.pre, "    let a{k} = {made};").unwrap();
                 return Ok(format!("a{k}"));
             }
             let args = self.args(n, f, body)?;

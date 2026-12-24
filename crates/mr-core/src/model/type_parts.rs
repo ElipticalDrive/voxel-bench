@@ -15,6 +15,25 @@ pub struct TypePart {
     pub needs: &'static [&'static str],
 }
 
+/// The parts of a type that follow from what every value of it holds (a hit's far side, from
+/// its cell and the ray), stated once by the type: a provider that does not give one has it
+/// given by the type, only where a reader asks for it ([`Port::follows`](field@Port::follows)). A
+/// provider with a better answer gives the part itself, as any part.
+#[derive(Clone, Copy, Debug)]
+pub struct Follows {
+    /// The parts (by name) that follow.
+    pub parts: &'static [&'static str],
+    /// The value `v` giving the parts whose bits are set, natively (the value a provider's
+    /// object put).
+    pub native: fn(&Value, u32) -> Value,
+    /// Per API whose code is text, the code around a provider's function giving the parts:
+    /// `$self.PORT.given_NAME`, of the signature of the provider's `$self.PORT.NAME` and calling
+    /// it, compiled in as the function a reader calls; in it lines `$holds PORT.PART` choose by
+    /// whether the part is one given so. The scalar code names `given(value, bits)` beside
+    /// the type's other functions, alike.
+    pub code: &'static [(&'static str, &'static str)],
+}
+
 /// The parts a type states its providers give on demand, and the type holding each set of
 /// them. An edge's value holds the parts its readers read, traced back through the nodes that
 /// carry them ([`crate::parts`]); nothing else holds or computes them. Each set of parts held is

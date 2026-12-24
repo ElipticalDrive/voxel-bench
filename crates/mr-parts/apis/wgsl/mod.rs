@@ -77,6 +77,9 @@
 //!   ([`mr_core::chosen`]). Where a node calls
 //!   `$PORT.NAME` of an optional function its provider does not offer, the type's default is
 //!   compiled in as the provider's (its adapter where the node requires the function).
+//!   Where the type gives parts of what a provider's function answers itself
+//!   ([`mr_core::Follows`]: parts that follow which the provider does not give), the node calls
+//!   the type's code around it, `$self.PORT.given_NAME`, compiled in as the provider's.
 //!   A cursor ([`mr_core::Cursor`]) is such a function: its provider names its own type
 //!   `$self.PORT.cursor` (a struct; the start is its zero value), a reader holds a
 //!   `var at: $PORT.cursor;` and passes `&at` without naming its fields.
@@ -714,6 +717,34 @@ fn stand_ins(plan: &Plan, lacking: &[(usize, usize, &str, bool)]) -> Result<Stri
     Ok(code)
 }
 
+/// The type's code around each function called whose provider's type gives parts of it itself
+/// (`followed`: provider, output; [`mr_core::Follows`]): `$self.PORT.given_NAME`, its lines
+/// `$holds PORT.PART` kept where the part is one the type gives there, compiled in as the
+/// provider's.
+fn givers(plan: &Plan, followed: &[(usize, usize)]) -> Result<String, Invalid> {
+    let mut code = String::new();
+    for &(p, out) in followed {
+        let node = &plan.nodes[p];
+        let port = &node.decl.outputs[out];
+        let (Some(follows), Some(parts)) = (port.follows, &port.parts) else { continue };
+        let bits = node.knobs.given_out(out, port);
+        let text = follows.code.iter().find(|(a, _)| *a == API).map(|(_, t)| *t).expect("recorded as stated");
+        let given = |_: &str, part: &str| parts.bits([part]) & bits != 0;
+        let text = chosen(text, |_, _| false, |_| true, given, |_| None).map_err(|e| invalid(&node.id, format!("its type's code giving parts: {e}")))?;
+        let text = text.replace("$self.PORT.", &format!("$self.{}.", port.name)).replace("$type.PORT", &format!("$type.{}", port.name));
+        let element = port.stored.or(port.element).and_then(|s| s.element(API)).map(|t| t.name);
+        let text = gpu::rewrite(&text, &dotted([port]), |head, n, sub| match (head, sub) {
+            ("self", Some(sub)) => Ok((format!("n{p}_{}__{sub}", ident(n)), true)),
+            ("type", None) => element.map(|t| (t.to_string(), false)).ok_or(format!("`$type.{n}`: no element in WGSL")),
+            _ => Err(format!("`${head}.{n}`: a type's code giving parts names only the type's functions and element")),
+        })
+        .map_err(|e| invalid(&node.id, format!("its type's code giving parts: {e}")))?;
+        code += &text;
+        code.push('\n');
+    }
+    Ok(code)
+}
+
 /// The WGSL of function `f` of node `n`: its node's code and every open function it calls,
 /// compiled in, around a generated entry over its domain. The entry is made from the
 /// function's facts, one rule per fact: its domain gives the calls and their own index, each
@@ -748,6 +779,9 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
     // Every function called through a slot holding its type's empty value in some frames:
     // (slot, function name, the writer's function, the empty value's).
     let mut picks: Vec<(usize, String, String, String)> = vec![];
+    // Every function some included code calls whose provider's type gives parts of it itself
+    // ([`mr_core::Follows`]): (provider, output).
+    let mut followed: Vec<(usize, usize)> = vec![];
     // The functions `$as.PORT.FROM` names, each once.
     let mut converters: Vec<String> = vec![];
     while let Some(m) = todo.pop() {
@@ -959,7 +993,17 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
                     }
                 };
                 lacks(p, out);
-                let called = format!("n{p}_{}__{name}", ident(given.name));
+                // Where its type gives parts of it itself, its type's code around it is called.
+                let around = given.follows.is_some_and(|f| f.code.iter().any(|(a, t)| *a == API && t.contains(&format!("fn $self.PORT.given_{name}("))));
+                let called = match around && nodes[p].knobs.given_out(out, given) != 0 {
+                    true => {
+                        if !followed.iter().any(|x| x.0 == p && x.1 == out) {
+                            followed.push((p, out));
+                        }
+                        format!("n{p}_{}__given_{name}", ident(given.name))
+                    }
+                    false => format!("n{p}_{}__{name}", ident(given.name)),
+                };
                 let Some(&z) = plan.empty.get(&slot) else {
                     return Ok((called, false));
                 };
@@ -977,6 +1021,7 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
         code.push('\n');
     }
     code += &stand_ins(plan, &lacking)?;
+    code += &givers(plan, &followed)?;
     // Ray queries are an extension of WGSL.
     let enable = if boxes.is_empty() { "" } else { "enable wgpu_ray_query;\n" };
     let node = &nodes[n];
