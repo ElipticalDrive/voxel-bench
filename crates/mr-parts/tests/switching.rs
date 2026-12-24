@@ -12,7 +12,9 @@
 //! and the values of a type of changes waiting for the caller's part, switched: every one arrives
 //! after it; a producer whose own nodes the switch changes starts fresh, what waited for it and
 //! what it finished lost, and the parts beside it go on with it; what the
-//! caller counts (a gate's bytes, calls through open values) goes on being counted.
+//! caller counts (a gate's bytes, calls through open values) goes on being counted. A feature of
+//! the system itself (`mr_core::of_system`) is switched by its knob in no set, every part of the
+//! program following, and stays as set over a switch and an observation.
 use mr_core::{
     Access, Builds, Category, Component, Domain, DynNode, Feature, FnDecl, Graph, Io, Kind, Library,
     Merge, Options, Out, Port, Program, Read, Stored, Value, Write,
@@ -348,6 +350,24 @@ fn passing() -> Component {
     Component { inputs: vec![steps("x")], outputs: vec![steps("out")], functions: vec![once("pass", &[0])], ..Component::new("A planted part.", new) }
 }
 
+/// Per number `tag` of a planted tally, its calls so far.
+static CALLS: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
+
+/// Hands on what it reads, each call counted under its knob `tag`; it reads across parts or not.
+fn tallying(later: bool) -> Component {
+    struct Tallying(usize);
+    impl DynNode for Tallying {
+        fn call(&mut self, _: usize, io: &mut Io) {
+            CALLS[self.0].fetch_add(1, Ordering::SeqCst);
+            io.put(0, Words(io.input::<Words>(0).0.clone()));
+        }
+    }
+    let x = if later { words("x").asynchronous() } else { words("x") };
+    let knobs = vec![mr_core::KnobDecl { name: "tag", doc: "which count", ..mr_core::KnobDecl::NONE }];
+    let new = mr_core::node_maker(|k| Box::new(Tallying(k.get("tag") as usize)));
+    Component { inputs: vec![x], outputs: vec![words("out").carries("x")], knobs, functions: vec![once("tally", &[0])], ..Component::new("A planted part.", new) }
+}
+
 fn planted_library() -> Library {
     let mut lib = mr_parts::library();
     let counting = || {
@@ -361,6 +381,8 @@ fn planted_library() -> Library {
     };
     lib.components_mut().extend([
         ("counting", mr_core::component_maker(counting)),
+        ("tallies", mr_core::component_maker(|| tallying(false))),
+        ("tallies_later", mr_core::component_maker(|| tallying(true))),
         ("shines_later", mr_core::component_maker(shines_later)),
         ("stepping", mr_core::component_maker(stepping)),
         ("steps_later", mr_core::component_maker(steps_later)),
@@ -987,4 +1009,88 @@ fn no_set_prepares_nothing() {
     let mut g = planted_graph(3, &[true, false, false], &["shine"]);
     set_field(&mut g, "v", "switchable.shine", Some(0.0));
     assert_eq!(compiled(&g, &lib).unwrap().switching(), None);
+}
+
+// ---- A feature of the system itself.
+
+/// The feature switched.
+const SKIP: &str = mr_core::compile::SKIP_UNCHANGED.name;
+
+/// A view read by nothing; a constant tallied twice over, read late and tallied again; a constant
+/// tallied in a producer's part and read asynchronously; a producer's count read so: its tallies
+/// counted from `tag` on.
+fn tallied(tag: usize) -> Graph {
+    built(|s| {
+        s.input("Vec<Sight<0>>").named("v");
+        let tally = |name: &str, k: usize| s.node(name).knob("tag", (tag + k) as f64);
+        let (first, here) = (tally("tallies", 0).named("first"), tally("tallies", 0).named("here"));
+        let (late, there) = (tally("tallies", 0).named("late"), tally("tallies", 1).named("there"));
+        first.read("x", s.node("ten").named("ten").out("out"));
+        here.read("x", first.out("out"));
+        late.read("x", here.out("out")).late();
+        s.output(late.out("out")).named("late");
+        there.read("x", s.node("one").named("one").out("out"));
+        for (name, from) in [("made", there.out("out")), ("counted", s.node("counting").named("counting").out("out"))] {
+            let n = tally("tallies_later", 2).named(name);
+            n.read("x", from).asynchronous();
+            s.output(n.out("out")).named(&format!("{name}_there"));
+        }
+    })
+}
+
+/// Skipping what did not change, switched off and on while the program runs: each run gives what
+/// that run of a program never switched gives (late values, a producer's state and what waits
+/// for the caller's part among it). Off, every function of the caller's part and of a producer
+/// runs in every run of its part; on, once more, and then only where something changed.
+#[test]
+fn a_feature_of_the_system_is_switched_in_every_part_and_changes_no_value() {
+    let lib = planted_library();
+    let options = Options { deterministic: true, merge: Merge::Off, ..options() };
+    let made = |tag| Program::compile_with(&tallied(tag), &lib, options).unwrap_or_else(|e| panic!("{}", mr_core::compile::said(&e)));
+    let (mut still, mut switched) = (made(0), made(3));
+    let calls = |k: usize| CALLS[3 + k].load(Ordering::SeqCst);
+    let runs = |still: &mut Program, switched: &mut Program, n: u64| {
+        let before = [calls(0), calls(1)];
+        for _ in 0..n {
+            assert_eq!(switched.next_values().unwrap(), still.next_values().unwrap());
+        }
+        [calls(0) - before[0], calls(1) - before[1]]
+    };
+    runs(&mut still, &mut switched, 4);
+    let on = runs(&mut still, &mut switched, 6);
+    assert_eq!(on, [12, 0], "on: the late value's writer and reader alone, which the counts do not reach");
+    switched.set_knob("v", SKIP, 0.0).unwrap();
+    assert_eq!(runs(&mut still, &mut switched, 6), [18, 6], "off: each function in each run of its part");
+    assert_eq!(switched.ran().len(), switched.calls().len());
+    switched.set_knob("v", SKIP, 1.0).unwrap();
+    assert_eq!(runs(&mut still, &mut switched, 1), [3, 1], "on: the first run runs everything");
+    assert_eq!(runs(&mut still, &mut switched, 6), on);
+}
+
+/// Set off, it stays off over a switch of the set and an observation, and on again reaches the
+/// program they made; no knob of it makes a program.
+#[test]
+fn a_feature_of_the_system_stays_as_set_over_a_switch() {
+    let lib = planted_library();
+    let mut p = compiled(&planted_graph(3, &[true, false, false], &["gleam"]), &lib).unwrap();
+    p.finish_preparing().unwrap();
+    let steady = |p: &mut Program| {
+        value(p);
+        value(p);
+        (p.ran().len(), p.calls().len())
+    };
+    assert_eq!(steady(&mut p).0, 0);
+    p.set_knob("v", SKIP, 0.0).unwrap();
+    assert_eq!(p.switching().unwrap().compiled, 2, "nothing compiled for it");
+    let (ran, calls) = steady(&mut p);
+    assert_eq!(ran, calls);
+    p.set_knob("v", "gleam", 1.0).unwrap();
+    assert_eq!(p.switching().unwrap().waiting, None);
+    let (ran, calls) = steady(&mut p);
+    assert_eq!(ran, calls);
+    p.observe(0, Some("seen")).unwrap();
+    let (ran, calls) = steady(&mut p);
+    assert_eq!(ran, calls);
+    p.set_knob("v", SKIP, 1.0).unwrap();
+    assert_eq!(steady(&mut p).0, 0);
 }

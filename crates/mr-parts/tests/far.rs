@@ -215,6 +215,8 @@ fn library() -> Library {
     // A type with no stored form.
     let loose = Component { outputs: vec![Port::of::<Vec<f32>>("loose")], ..counter.clone() };
     let tight = Component { inputs: vec![Port::of::<Vec<f32>>("loose")], ..plus.clone() };
+    // The counter said pure: skipped where what did not change is.
+    let still = Component { functions: vec![f(vec![], true)], ..counter.clone() };
     let paired = Component {
         outputs: vec![pairs("pairs").gives("twice")],
         ..Component::new("Pairs, other each run.", mr_core::node_maker(|k| Box::new(Pairs(0, k.output_holds(0, "twice")))))
@@ -267,13 +269,14 @@ fn library() -> Library {
         ("narrow", mr_core::component_maker(move || narrow.clone())),
         ("wide", mr_core::component_maker(move || wide.clone())),
         ("counter", mr_core::component_maker(move || counter.clone())),
+        ("still", mr_core::component_maker(move || still.clone())),
         ("plus", mr_core::component_maker(move || plus.clone())),
         ("loose", mr_core::component_maker(move || loose.clone())),
         ("tight", mr_core::component_maker(move || tight.clone())),
         ("far_view", mr_core::component_maker(far_own::given)),
         ("rays_kept", mr_core::component_maker(rays_kept)),
     ]);
-    let planted = ["dueted", "duet", "framed", "piecewise", "shining", "paired", "narrow", "wide", "counter", "plus", "loose", "tight", "far_view", "rays_kept"];
+    let planted = ["dueted", "duet", "framed", "piecewise", "shining", "paired", "narrow", "wide", "counter", "still", "plus", "loose", "tight", "far_view", "rays_kept"];
     derived(lib, &planted)
 }
 
@@ -359,6 +362,8 @@ fn program(machine: Option<&str>, source: &str, reader: &str) -> mr_core::struct
     let more = s.node(reader).named("more");
     more.read(port, counted.out(port));
     s.output(more.out("more")).named("o");
+    // What a program requests of the system is asked by a view, read by nothing.
+    s.input("Vec<Sight<0>>").named("asks");
     s.assembled(library()).unwrap_or_else(|e| panic!("{e}"))
 }
 
@@ -603,6 +608,24 @@ fn a_session_outlives_a_switch_and_an_edit_here_and_an_edit_there_is_refused() {
     // An edit of what runs there: refused, naming the machine and what differs.
     let refused = compile(&switched("far-switch", "tallied")).err().expect("refused");
     assert!(refused.contains("machine `far-switch`") && refused.contains("tallied") && refused.contains("counted"), "{refused}");
+}
+
+/// What the views request of the system is requested of the far side too, as it is when first
+/// asked and as it is set while running: a counter said pure counts there in every run while
+/// skipping what did not change is off, once more when it is on again, and then no more.
+#[test]
+fn a_far_side_follows_what_is_requested_of_the_system() {
+    const SKIP: &str = mr_core::compile::SKIP_UNCHANGED.name;
+    let side = start_built("far-asked", "k", "still plus");
+    far::reach("far-asked", side.1, key("k"));
+    let mut p = compile(&program(Some("far-asked"), "still", "plus")).unwrap();
+    let mut counts = |set: Option<f64>| {
+        set.iter().for_each(|&v| p.set_knob("asks", SKIP, v).unwrap());
+        [count(&mut p), count(&mut p), count(&mut p)]
+    };
+    assert_eq!(counts(None), [1, 1, 1]);
+    assert_eq!(counts(Some(0.0)), [2, 3, 4]);
+    assert_eq!(counts(Some(1.0)), [5, 5, 5]);
 }
 
 // ---- A type of changes across a far crossing.

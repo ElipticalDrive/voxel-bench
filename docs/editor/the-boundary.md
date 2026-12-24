@@ -35,11 +35,13 @@ nowhere`: a picker; `view` where a tile can show the value), and its features as
 per feature its path supports, each the knob of the view feeding it (the input node the program
 names; on or off; set as that input's field is; fed by several views, a row per view, named
 `FEATURE (VIEW)`), `left out: ...` for what its view does not request and, dim, `FEATURE: not
-supported here`. With two views in a graph, each output shows its own view's. For a file there is `write` (every frame) and `write
-one` (the frame shown), and what was last written.
+supported here`. The features of the system itself (`skip_unchanged`) are rows beside them, on
+where the view says nothing, set on the running program. With two views in a graph, each output
+shows its own view's. For a file there is `write` (every frame) and `write one` (the frame
+shown), and what was last written.
 
 **The graph's own page** (the Inspector with nothing selected): the file's leading comment,
 editable; `run`: the compile options with their documentation (`fuse`, `builds`
-in the background or waiting, `swap checks`, `for this machine`, `gates async`, `skip
-unchanged`, `join rounds on device`, `write changed words`). The graph runs in a worker process,
+in the background or waiting, `swap checks`, `for this machine`, `gates async`,
+`join rounds on device`, `write changed words`). The graph runs in a worker process,
 whose crash of any kind leaves the editor running; it tells its reasons with their places.

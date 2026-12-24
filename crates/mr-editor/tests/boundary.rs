@@ -411,6 +411,31 @@ fn features_are_rows_of_outputs() {
     assert!(says(&lines(&e, "seen"), &format!("{on}: does not apply here")), "{:?}", lines(&e, "seen"));
 }
 
+/// A feature of the system itself is a row of an output beside the others, on where unsaid, and a
+/// knob of the view's own lines; set off, on by no word said, and off again it reaches the program
+/// running, none compiled for it, and the frame is the same.
+#[test]
+fn an_output_shows_the_features_of_the_system_and_sets_them_live() {
+    const SKIP: &str = mr_core::compile::SKIP_UNCHANGED.name;
+    let mut e = editor(&two_views());
+    let lit = settled(&mut e, SIZE);
+    until(&mut e, SIZE, "the status", |e| open(e).session.status().is_some_and(|s| s.features.len() == 2));
+    let r = row(&lines(&e, "lit"), SKIP);
+    let sets = Sets::Field { input: "near".into(), field: SKIP.into(), driven: false };
+    assert_eq!((r.value, r.default, r.modes.len(), r.sets.clone()), (1.0, Some(1.0), 2, sets));
+    assert!(!r.doc.is_empty());
+    assert_eq!(row(&lines(&e, "near"), SKIP).value, 1.0);
+    for (to, shown) in [(Some(0.0), 0.0), (None, 1.0), (Some(0.0), 0.0)] {
+        e.push(row(&lines(&e, "lit"), SKIP).set(to));
+        assert!(e.frame().is_empty());
+        assert_eq!(row(&lines(&e, "lit"), SKIP).value, shown);
+        assert_eq!(row(&lines(&e, "flat"), SKIP).value, 1.0, "the other view's own");
+        let live = ("near".to_string(), SKIP.to_string(), shown);
+        until(&mut e, SIZE, "set live", |e| open(e).session.status().is_some_and(|s| s.knobs_set.contains(&live)));
+    }
+    assert_eq!(open(&e).session.outputs()[0].words, lit);
+}
+
 /// Two views over one world, `near` requesting the lighting and `far` not, each seen through
 /// a spine of its own into an output of its own.
 fn two_views() -> Graph {

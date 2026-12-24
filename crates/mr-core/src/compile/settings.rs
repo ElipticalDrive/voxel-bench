@@ -38,7 +38,15 @@ impl Program {
     /// where it is ready, else from the first run after it is ([`Program::switching`]). Any
     /// other knob of an input node is one of its fields, set as [`Program::set_input_field`]
     /// sets it; a part it requests, or a knob it takes, is refused as a knob of no node is.
+    ///
+    /// A knob of a view requesting a feature of the system ([`crate::of_system`]) remakes and
+    /// compiles nothing either: every part does as asked from its next run on.
     pub fn set_knob(&mut self, node: &str, knob: &str, value: f64) -> Result<(), String> {
+        if let Some(asked) = self.requests.set(node, knob, value) {
+            asked?;
+            self.keep_knob(node, knob, value);
+            return Ok(());
+        }
         let switched = match self.switch_knob(node, knob, value) {
             Some(switched) => switched.map(|()| true)?,
             None if self.giver(node).is_ok_and(|g| !crate::input::passed_over(&g.port, knob)) => {
@@ -46,13 +54,18 @@ impl Program {
             }
             None => self.change_knob(node, knob, value).map(|()| false)?,
         };
-        self.unchanged.epoch += 1;
-        self.caller.knobs.retain(|(n, k, _)| (n.as_str(), k.as_str()) != (node, knob));
-        self.caller.knobs.push((node.into(), knob.into(), value));
+        self.unchanged.run_anew();
+        self.keep_knob(node, knob, value);
         if !switched {
             self.knobs_changed();
         }
         Ok(())
+    }
+
+    /// Knob `knob` of `node` joins those set ([`Program::knobs_set`]) at `value`.
+    fn keep_knob(&mut self, node: &str, knob: &str, value: f64) {
+        self.caller.knobs.retain(|(n, k, _)| (n.as_str(), k.as_str()) != (node, knob));
+        self.caller.knobs.push((node.into(), knob.into(), value));
     }
 
     /// Names the outputs the runs from now on give and read back ([`Program::next_values`]): `None`
@@ -162,7 +175,8 @@ impl Program {
             self.producers[p].set_input(name, words)?;
         }
         if let Some(words) = mine {
-            let changed = self.giver(name)?.set(words)?;
+            let compared = self.unchanged.counts();
+            let changed = self.giver(name)?.set(words, compared)?;
             self.input_changed(name, changed);
         }
         Ok(())
@@ -207,9 +221,10 @@ impl Program {
         if held && self.own_input(name).is_none() {
             return Ok(());
         }
+        let compared = self.unchanged.counts();
         let giver = self.giver(name)?;
         let words = crate::input::with_fields(&giver.port, giver.value.as_ref().map(|v| v.to_vec()), &[(field.to_string(), value)])?;
-        let changed = giver.set(words.expect("fields given").into())?;
+        let changed = giver.set(words.expect("fields given").into(), compared)?;
         self.input_changed(name, changed);
         Ok(())
     }

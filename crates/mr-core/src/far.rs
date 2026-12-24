@@ -397,7 +397,9 @@ pub(crate) fn machine_of<'g>(graph: &'g Graph, node: &str) -> &'g crate::Machine
 /// `graph` as far machine `machine` runs it: the nodes of its units, those units on the machine
 /// running it (this one, there), each edge between them, and an output for each edge leaving
 /// them ([`output_name`]), asking the parts `asked` names for it (by output; one not named asks
-/// every part). Refused where it has none of its units.
+/// every part). Its input nodes stand there by name and type alone, read by nothing, so that what
+/// a view requests of the system ([`crate::of_system`]) is requested there too. Refused where it
+/// has none of its units.
 pub fn cut(graph: &Graph, machine: &str, asked: &[(String, Vec<String>)]) -> Result<Graph, String> {
     let ours = |id: &str| machine_of(graph, id).far() == Some(machine);
     let mut topology = graph.topology.clone();
@@ -419,7 +421,7 @@ pub fn cut(graph: &Graph, machine: &str, asked: &[(String, Vec<String>)]) -> Res
     let kept = |end: &End| ours(&end.node);
     Ok(Graph {
         topology,
-        inputs: vec![],
+        inputs: graph.inputs.iter().map(|i| crate::graph::InputSpec { fields: vec![], knobs: vec![], ..i.clone() }).collect(),
         nodes: graph.nodes.iter().filter(|n| ours(&n.id)).cloned().collect(),
         groups: graph.groups.iter().filter(|g| g.members.iter().all(|(_, m)| kept(m))).cloned().collect(),
         asked: asked.iter().filter(|(o, _)| outputs.iter().any(|(n, _)| n == o)).cloned().collect(),
@@ -445,6 +447,8 @@ struct State {
     outputs: Vec<crate::compile::Output>,
     /// Those taken since.
     taken: Vec<String>,
+    /// What it was told the views request of the system.
+    told: Vec<crate::renderer::Knob>,
 }
 
 /// The connections to far machines some program holds: per machine, what it runs ([`identity`])
@@ -501,19 +505,23 @@ impl Session {
         if said != identity {
             return Err(format!("{at}: {}", differs(machine, &said, identity)));
         }
-        let state = State { stream: Ok(stream), outputs: vec![], taken: vec![] };
+        let state = State { stream: Ok(stream), outputs: vec![], taken: vec![], told: vec![] };
         Ok(Session { machine: machine.into(), address, state: Mutex::new(state) })
     }
 
-    /// The far side's output `name` this run: a shot asked of it where this run took none yet.
-    pub(crate) fn value(&self, name: &str) -> Result<crate::compile::Output, String> {
+    /// The far side's output `name` this run: a shot asked of it where this run took none yet,
+    /// told what of `requests` it was not told before.
+    pub(crate) fn value(&self, name: &str, requests: &crate::of_system::Requests) -> Result<crate::compile::Output, String> {
         let at = format!("machine `{}` at {}", self.machine, self.address);
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let state = &mut *state;
         if state.outputs.is_empty() || state.taken.iter().any(|t| t == name) {
             let stream = state.stream.as_mut().map_err(|e| e.clone())?;
-            match shoot(stream) {
+            let mut asked = requests.knobs();
+            let news: Vec<_> = asked.iter().filter(|k| !state.told.contains(k)).cloned().collect();
+            match shoot(stream, &news) {
                 Ok(Ok(outputs)) => {
+                    std::mem::swap(&mut state.told, &mut asked);
                     state.outputs = outputs;
                     state.taken.clear();
                 }
@@ -531,9 +539,10 @@ impl Session {
     }
 }
 
-/// One shot asked of a far side: its outputs, or its failure.
-fn shoot(stream: &mut TcpStream) -> io::Result<Result<Vec<crate::compile::Output>, crate::compile::Failure>> {
-    worker::asking(&[], &[], true).send(stream)?;
+/// One shot asked of a far side, `knobs` set first: its outputs, or its failure, a knob it
+/// refuses one.
+fn shoot(stream: &mut TcpStream, knobs: &[crate::renderer::Knob]) -> io::Result<Result<Vec<crate::compile::Output>, crate::compile::Failure>> {
+    worker::asking(knobs, &[], true).send(stream)?;
     // What it set first, then the shot.
     let mut set = In::receive(stream)?;
     if set.u32()? != 0 {
@@ -541,7 +550,10 @@ fn shoot(stream: &mut TcpStream) -> io::Result<Result<Vec<crate::compile::Output
         worker::list(&mut set, In::u32)?;
     }
     let mut m = In::receive(stream)?;
-    Ok(worker::answered(&mut m)?.and_then(|shot| shot.outputs))
+    Ok(worker::answered(&mut m)?.and_then(|shot| match shot.refused.is_empty() {
+        true => shot.outputs,
+        false => Err(crate::compile::Failure { at: "its knobs".into(), reason: shot.refused.join("; ") }),
+    }))
 }
 
 /// Serves as far machine for callers of the same program: listens on `address` (127.0.0.1 and a

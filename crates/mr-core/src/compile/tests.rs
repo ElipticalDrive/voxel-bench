@@ -277,9 +277,33 @@ fn set_node(input: bool, new: fn(&Knobs) -> Box<dyn DynNode>) -> Component {
     }
 }
 
+/// A planted view: one word, stating the feature `lit`.
+struct Look;
+
+/// A component reading a planted view: what makes its type one of the library's.
+fn viewed() -> Component {
+    const PARTS: &[crate::TypePart] = &[crate::TypePart { name: "lit", doc: "", needs: &[] }];
+    let view = |_| Port::of::<Look>("view").stored(crate::Stored::new(1, |_| vec![0], |_, _, _| Box::new(Look)));
+    let port = view(0).parts(crate::Parts { parts: PARTS, variant: crate::variant(view), stated: &["lit"], members: false, input_knobs: &[] });
+    Component { inputs: vec![port], ..component(true, num("out")) }
+}
+
+/// The view `v`, read by nothing, requesting `value` of [`SKIP_UNCHANGED`].
+fn asking_view(value: f64) -> crate::graph::InputSpec {
+    crate::graph::InputSpec { name: "v".into(), ty: "Look".into(), fields: vec![(SKIP_UNCHANGED.name.into(), value)], knobs: vec![], places: Default::default() }
+}
+
+/// `graph` not requesting that what did not change is skipped.
+fn running_all(graph: &Graph) -> Graph {
+    let mut g = graph.clone();
+    g.inputs.push(asking_view(0.0));
+    g
+}
+
 fn lib() -> Library {
     Library::new(
         vec![
+            ("viewed", crate::component_maker(viewed)),
             ("halve", crate::component_maker(halve)),
             ("seeds", crate::component_maker(|| set_node(false, |_| Box::new(Seeds)))),
             ("count", crate::component_maker(|| set_node(true, |_| Box::new(Count)))),
@@ -747,8 +771,7 @@ fn a_value_given_is_let_go_before_its_writer_is_called_again() {
             read.read("in", list.out("out"));
             s.output(read.out("out")).named("o");
         });
-        let off = Options { skip_unchanged: false, ..Options::default() };
-        let mut p = Program::compile_with(&graph, &lib(), off).unwrap();
+        let mut p = Program::compile(&running_all(&graph), &lib()).unwrap();
         let last = (0..4).map(|_| p.next_values().unwrap().remove(0).words).last();
         assert_eq!(last.unwrap()[..], [held], "{reader}");
     }
@@ -757,7 +780,7 @@ fn a_value_given_is_let_go_before_its_writer_is_called_again() {
 /// An output nothing wrote since it was last read is not read back again: a run in which no
 /// function ran reads none and hands the reader the very words it got before (the same shared
 /// buffer, no word copied); a run whose writers ran reads them, copying each word once, and
-/// with skipping off every run does.
+/// with the feature not requested every run does.
 #[test]
 fn an_output_nothing_wrote_since_it_was_read_is_not_read_again() {
     let graph = built(|s| {
@@ -780,13 +803,56 @@ fn an_output_nothing_wrote_since_it_was_read_is_not_read_again() {
         assert!(std::sync::Arc::ptr_eq(&stored[0].1, &first[0].words));
         assert_eq!((p.outputs_read(), p.words_copied()), (0, 0));
     }
-    let off = Options { skip_unchanged: false, ..Options::default() };
-    let mut p = Program::compile_with(&graph, &lib(), off).unwrap();
+    let mut p = Program::compile(&running_all(&graph), &lib()).unwrap();
     for _ in 0..3 {
         assert_eq!(p.next_values().unwrap(), first);
         assert_eq!((p.ran().len(), p.outputs_read()), (1, 1));
         assert_eq!(p.words_copied(), first[0].words.len());
     }
+}
+
+/// The feature not requested, nothing is counted or marked for it, from the next run on; what
+/// was read before counts begun anew is not taken for a run's of theirs. Any view requesting it
+/// is enough; a value but 0 and 1 is refused, set and stated, and so is a knob of its name at no
+/// view.
+#[test]
+fn what_did_not_change_is_skipped_while_a_view_requests_it() {
+    let graph = built(|s| {
+        s.output(s.node("dial").named("a").out("out")).named("o");
+    });
+    let run = |p: &mut Program| (p.next_values().unwrap().remove(0).words[0], p.ran().len(), p.unchanged.counts());
+    let mut p = Program::compile(&running_all(&graph), &lib()).unwrap();
+    for _ in 0..3 {
+        assert_eq!(run(&mut p), (1, 1, false));
+    }
+    p.set_knob("v", SKIP_UNCHANGED.name, 1.0).unwrap();
+    assert_eq!(run(&mut p), (1, 1, true), "the first run runs everything");
+    assert_eq!(run(&mut p), (1, 0, true));
+    p.set_knob("v", SKIP_UNCHANGED.name, 0.0).unwrap();
+    assert_eq!(run(&mut p), (1, 1, false));
+    // Read at the first count of the one before; not asked for while a run changes it.
+    p.set_knob("v", SKIP_UNCHANGED.name, 1.0).unwrap();
+    assert_eq!(run(&mut p), (1, 1, true));
+    p.set_knob("v", SKIP_UNCHANGED.name, 0.0).unwrap();
+    p.want_outputs(Some(&[])).unwrap();
+    p.next_values().unwrap();
+    p.set_knob("a", "k", 4.0).unwrap();
+    p.set_knob("v", SKIP_UNCHANGED.name, 1.0).unwrap();
+    p.next_values().unwrap();
+    p.want_outputs(None).unwrap();
+    assert_eq!(run(&mut p), (5, 0, true), "the words the last run left");
+    let mut two = running_all(&graph);
+    two.inputs.push(crate::graph::InputSpec { name: "w".into(), ..asking_view(1.0) });
+    let mut p = Program::compile(&two, &lib()).unwrap();
+    assert!(run(&mut p).2);
+    p.set_knob("w", SKIP_UNCHANGED.name, 0.0).unwrap();
+    assert!(!run(&mut p).2);
+    assert!(p.set_knob("w", SKIP_UNCHANGED.name, 0.5).unwrap_err().contains("not 0.5"));
+    assert!(p.set_knob("a", SKIP_UNCHANGED.name, 0.0).is_err());
+    let mut wrong = graph.clone();
+    wrong.inputs.push(asking_view(2.0));
+    let e = said(&Program::compile(&wrong, &lib()).err().expect("refused"));
+    assert!(e.contains("`skip_unchanged` requests a feature") && e.contains("not 2"), "{e}");
 }
 
 /// A planted set of changes, each a number to add.
@@ -861,7 +927,7 @@ fn folding(a: &Told, b: &Told) -> Library {
     let mut regardless = folds.clone();
     regardless.functions[0].pure = false;
     let hands_on = Component { outputs: vec![steps("out")], new: crate::node_maker(|_| Box::new(HandsOn(0))), ..folds.clone() };
-    let all = [("a", tells(a)), ("b", tells(b)), ("folds", folds), ("beside", beside), ("poked", poked), ("regardless", regardless), ("hands_on", hands_on)];
+    let all = [("a", tells(a)), ("b", tells(b)), ("folds", folds), ("beside", beside), ("poked", poked), ("regardless", regardless), ("hands_on", hands_on), ("viewed", viewed())];
     let made = all.into_iter().map(|(name, c)| (name, crate::component_maker(move || c.clone()))).collect();
     Library::new(made, vec![], apis())
 }
@@ -915,8 +981,7 @@ fn an_empty_change_runs_no_function_folding_changes() {
     assert_eq!(tell(&mut p, &[], &[]), ([3, 12, 15, 3], vec![], and(&[])));
     assert_eq!(tell(&mut p, &[3], &[]), ([6, 12, 18, 6], vec![3], and(&["after.fold", "beside.fold", "folds.fold"])));
     assert_eq!(tell(&mut p, &[], &[]), ([6, 12, 18, 6], vec![], and(&[])));
-    let off = Options { skip_unchanged: false, ..Options::default() };
-    let mut p = Program::compile_with(&graph, &lib, off).unwrap();
+    let mut p = Program::compile(&running_all(&graph), &lib).unwrap();
     assert_eq!(tell(&mut p, &[1, 2], &[5]).2, every);
     assert_eq!(tell(&mut p, &[], &[]), ([3, 5, 8, 3], vec![], every));
 }

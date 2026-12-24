@@ -12,6 +12,7 @@ pub mod cores;
 pub mod derive;
 pub mod far;
 pub mod features;
+pub mod of_system;
 pub mod feed;
 pub mod fuzz;
 pub mod gate;

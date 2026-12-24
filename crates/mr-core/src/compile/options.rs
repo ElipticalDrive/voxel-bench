@@ -154,10 +154,6 @@ options! {
         /// (off by default); the edge report says which edges it changed and which it could not.
         gates_async: bool = 0.0, words "gates async", says ["gates as written", "gates async"],
             doc "make every gated edge asynchronous where its input takes asynchronous edges";
-        /// Skip a pure function reading what it read when it last ran, its outputs keeping last
-        /// run's values (on by default). Off, every function scheduled runs in every run.
-        skip_unchanged: bool = 1.0, words "skip unchanged", says ["", "unchanged run"],
-            doc "skip a pure function reading what it read when it last ran, its outputs keeping their values; off, every function runs each time";
         /// Remove from the code a back end makes what the values known when it is made decide
         /// (on by default). Off, the code is left as made; no result changes either way.
         fold: bool = 1.0, words "fold", says ["", "unfolded code"],

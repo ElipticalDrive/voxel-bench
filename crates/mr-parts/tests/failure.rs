@@ -133,15 +133,12 @@ fn crashing(make: &MakeComponent, inject: &Arc<Inject>) -> MakeComponent {
     wrapped(make, move |n| Box::new(Crashing(n, inject.clone())))
 }
 
-/// `g` compiled unfused (so every native call goes through the nodes), or `None` where its
+/// `g` compiled unfused, every function run in every run (so every native call goes through the nodes), or `None` where its
 /// devices cannot be opened.
 fn compile(g: &Graph, lib: &mr_core::Library) -> Option<Fed> {
-    let options = Options {
-        fuse: false,
-        skip_unchanged: false,
-        ..Options::default()
-    };
-    match Program::compile_with(g, lib, options).map(mr_testing::fed) {
+    let options = Options { fuse: false, ..Options::default() };
+    let every_run = mr_testing::without(g, lib, mr_core::compile::SKIP_UNCHANGED.name);
+    match Program::compile_with(&every_run, lib, options).map(mr_testing::fed) {
         Ok(p) => Some(p),
         Err(e) if unopened(&e) => {
             eprintln!("SKIPPED: {e:?}");

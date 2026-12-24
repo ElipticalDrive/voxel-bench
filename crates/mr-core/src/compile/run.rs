@@ -345,8 +345,7 @@ impl Program {
         self.uploaded = 0;
         self.downloaded = 0;
         self.rounds_run = 0;
-        self.unchanged.ran.clear();
-        self.unchanged.kept_slots.clear();
+        self.follow_requests();
         self.outputs_read = 0;
         self.words_copied = 0;
         self.batches_run = 0;

@@ -209,8 +209,10 @@ pub(crate) struct Gate {
     setting: Setting,
     /// It carries open functions: their state's words cross, made again on the far side.
     pub(crate) open: bool,
-    /// Where its relay counts what it does: the program's ([`Expanded::counting_in`]).
+    /// Where its relay counts what it does: the program's ([`Expanded::sharing`]).
     traffic: Arc<Traffic>,
+    /// What the program's views request of the system, told to a far machine.
+    requests: Arc<crate::of_system::Requests>,
     /// Its far end, where it crosses from a far machine ([`crate::far`]): it reads nothing here.
     far: Option<FarEnd>,
 }
@@ -236,11 +238,12 @@ struct FarCrossing {
     output: String,
     parts: Vec<String>,
     session: Arc<crate::far::Session>,
+    requests: Arc<crate::of_system::Requests>,
 }
 
 impl DynNode for FarCrossing {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let given = waiting(|| self.session.value(&self.output)).unwrap_or_else(|e| panic!("{e}"));
+        let given = waiting(|| self.session.value(&self.output, &self.requests)).unwrap_or_else(|e| panic!("{e}"));
         if given.parts != self.parts {
             let said = |p: &[String]| if p.is_empty() { "no part".into() } else { p.join(", ") };
             panic!(
@@ -353,7 +356,7 @@ impl Gate {
             };
             let stored = self.port.stored.expect("checked: stored");
             let parts = held_parts(&self.port);
-            return Ok(Box::new(FarCrossing { stored, output: far.output.clone(), parts, session }));
+            return Ok(Box::new(FarCrossing { stored, output: far.output.clone(), parts, session, requests: self.requests.clone() }));
         }
         let link = Link::open(self.setting, &self.traffic)
             .map_err(|e| format!("its connections could not be opened: {e}"))?;
@@ -579,6 +582,7 @@ pub(crate) fn expand(
                 setting: Setting::of(&GateSpec::default()).expect("the defaults are valid"),
                 open: false,
                 traffic: Arc::default(),
+                requests: Arc::default(),
                 far: Some(FarEnd {
                     machine: machine.clone(),
                     output,
@@ -607,6 +611,7 @@ pub(crate) fn expand(
                 setting: *setting,
                 open: how == Some(Out::Callable),
                 traffic: Arc::default(),
+                requests: Arc::default(),
                 far: None,
             });
             let through = Through { edge: shown.clone(), source: e.from.clone(), gate: i + 1 };
@@ -645,9 +650,12 @@ pub(crate) fn expand(
 }
 
 impl Expanded {
-    /// Its gates' relays count what they do in `traffic`.
-    pub(crate) fn counting_in(&mut self, traffic: &Arc<Traffic>) {
-        self.gates.iter_mut().for_each(|g| g.traffic = traffic.clone());
+    /// Its gates' relays count what they do in `traffic`, and its far ends tell their machines
+    /// `requests`: the program's.
+    pub(crate) fn sharing(&mut self, traffic: &Arc<Traffic>, requests: &Arc<crate::of_system::Requests>) {
+        for g in &mut self.gates {
+            (g.traffic, g.requests) = (traffic.clone(), requests.clone());
+        }
     }
 
     /// The nodes a joining part ([`crate::groups`]) of `joined` stands beside, each set's in one

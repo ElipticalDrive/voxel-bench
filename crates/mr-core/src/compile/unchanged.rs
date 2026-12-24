@@ -27,8 +27,14 @@
 //! Everything runs where these counts do not reach: in rounds and what writes a value read in
 //! them, while built code is compared with what it replaces, split across engines, through
 //! gates, at late or copied slots, in nodes made again for others' state. Built code swapped in
-//! and knobs set run everything once again. With [`crate::Options::skip_unchanged`] off,
-//! everything runs in every run.
+//! and knobs set run everything once again.
+//!
+//! All of it is one feature of the system ([`SKIP_UNCHANGED`], [`crate::of_system`]), requested
+//! or not as a run begins. Not requested, every function runs in every run, and nothing is
+//! counted, marked, compared or kept for it. Requested while running, the counts begin with that
+//! run, which finds no mark and so runs everything there is to run (a function run once per item
+//! of nothing has none). No value rests on it: what must not happen twice (a change that arrived
+//! handed on, [`crate::asynchronous`]) is its giver's to see to, in either setting.
 
 use std::{
     collections::HashMap,
@@ -37,39 +43,95 @@ use std::{
 
 use crate::model::{Domain, Read, Write};
 use super::Program;
+use crate::of_system::SystemFeature;
+
+/// The feature: work on what did not change is not done again.
+pub const SKIP_UNCHANGED: SystemFeature = SystemFeature {
+    name: "skip_unchanged",
+    doc: "work on what did not change since the last run is not done again, its results kept; without it: every function runs in every run, and nothing is kept or compared for it",
+    default: true,
+};
+
+/// What a run did of what it could leave, and what says so.
+#[derive(Default)]
+pub(super) struct Unchanged {
+    /// The counts and marks, while the feature is requested ([`SKIP_UNCHANGED`]).
+    kept: Option<Counts>,
+    /// Whether every function runs now, whatever its mark (in rounds).
+    pub(super) all: bool,
+    /// The functions this run called, in order.
+    pub(super) ran: Vec<(usize, usize)>,
+}
 
 /// The counts and marks of [`Program`]'s functions, kept across runs.
 #[derive(Default)]
-pub(super) struct Unchanged {
+struct Counts {
     /// Per slot, its writer's runs.
     slot: HashMap<usize, u64>,
     /// Per node, the runs that changed its state.
     state: HashMap<usize, u64>,
     /// Counts the knobs set and builds swapped in: every mark changes with it.
-    pub(super) epoch: u64,
+    epoch: u64,
     /// Per function, its mark when it last ran.
     marks: HashMap<(usize, usize), Vec<u64>>,
     /// Per function folding changes, its mark without them as its last run left it.
     others: HashMap<(usize, usize), Vec<u64>>,
-    /// Whether every function runs now, whatever its mark (in rounds).
-    pub(super) all: bool,
-    /// The functions this run called, in order.
-    pub(super) ran: Vec<(usize, usize)>,
     /// The slots given the last run's values again this run, their writer not run.
-    pub(super) kept_slots: Vec<usize>,
+    kept_slots: Vec<usize>,
+}
+
+impl Counts {
+    /// The runs of slot `s`'s writer.
+    fn of(&self, s: usize) -> u64 {
+        self.slot.get(&s).copied().unwrap_or(0)
+    }
+}
+
+impl Unchanged {
+    /// Whether runs are counted: whether a value set anew differs matters only then.
+    pub(super) fn counts(&self) -> bool {
+        self.kept.is_some()
+    }
+
+    /// Every function runs in the next run, whatever its mark.
+    pub(super) fn run_anew(&mut self) {
+        self.kept.iter_mut().for_each(|c| c.epoch += 1);
+    }
 }
 
 /// How deep marks follow writers compiled into their callers before taking a slot as changed.
 const DEPTH: usize = 64;
 
 impl Program {
+    /// Does, from the run beginning now on, as the views request of the system.
+    pub(super) fn follow_requests(&mut self) {
+        self.unchanged.ran.clear();
+        match (self.requests.ask(&SKIP_UNCHANGED), &mut self.unchanged.kept) {
+            (true, Some(counts)) => counts.kept_slots.clear(),
+            (true, none) => {
+                *none = Some(Counts::default());
+                // Read by counts begun before these.
+                self.read.clear();
+            }
+            (false, kept) => *kept = None,
+        }
+    }
+
+    /// The counts, while the feature is requested.
+    fn counts(&mut self) -> &mut Counts {
+        self.unchanged.kept.as_mut().expect("counted")
+    }
+
     /// Whether function `f` of node `n` runs now. If not, its outputs take the last run's values
     /// again; if so, its run is counted (before it, so a later function reading what it writes
     /// sees it changed).
     pub(super) fn runs_now(&mut self, n: usize, f: usize) -> bool {
+        if !self.unchanged.counts() {
+            self.unchanged.ran.push((n, f));
+            return true;
+        }
         let decl = &self.plan.nodes[n].decl.functions[f];
         let free = decl.pure
-            && self.options.skip_unchanged
             && !self.unchanged.all
             && self.checking.is_none()
             && self.exec[n].len() == 1
@@ -89,26 +151,27 @@ impl Program {
             .all(|&s| self.last[s].native.is_some() || !self.last[s].held.is_empty());
         let folds = self.folds_changes(n, f);
         // The changes last: whether a value is empty may cost making its stored form.
-        let same = self.unchanged.marks.get(&(n, f)) == Some(&mark)
-            || folds && self.unchanged.others.get(&(n, f)) == Some(&self.mark(n, f, 0, false)) && self.no_changes(n, f);
+        let counts = self.unchanged.kept.as_ref().expect("counted");
+        let same = counts.marks.get(&(n, f)) == Some(&mark)
+            || folds && counts.others.get(&(n, f)) == Some(&self.mark(n, f, 0, false)) && self.no_changes(n, f);
         if free && kept && same {
             for s in written {
                 self.slots[s] = std::mem::take(&mut self.last[s]);
-                self.unchanged.kept_slots.push(s);
+                self.counts().kept_slots.push(s);
             }
             return false;
         }
-        self.unchanged.marks.insert((n, f), mark);
+        self.counts().marks.insert((n, f), mark);
         for s in written {
-            *self.unchanged.slot.entry(s).or_default() += 1;
+            *self.counts().slot.entry(s).or_default() += 1;
         }
         if self.plan.nodes[n].decl.functions[f].writes_state() {
-            *self.unchanged.state.entry(n).or_default() += 1;
+            *self.counts().state.entry(n).or_default() += 1;
         }
         if folds {
             // After its own write is counted: only another's differs from it.
             let others = self.mark(n, f, 0, false);
-            self.unchanged.others.insert((n, f), others);
+            self.counts().others.insert((n, f), others);
         }
         self.unchanged.ran.push((n, f));
         true
@@ -117,12 +180,12 @@ impl Program {
     /// Slot `s`'s writer's runs, if this run gave it the last run's value again (its writer
     /// not run): equal counts at two runs say no run wrote it between them.
     pub(super) fn unwritten(&self, s: usize) -> Option<u64> {
-        self.unchanged.kept_slots.contains(&s).then(|| self.unchanged.slot.get(&s).copied().unwrap_or(0))
+        self.unchanged.kept.as_ref().filter(|c| c.kept_slots.contains(&s)).map(|c| c.of(s))
     }
 
-    /// Slot `s`'s writer's runs so far.
+    /// Slot `s`'s writer's runs so far; 0 where they are not counted.
     pub(super) fn writes(&self, s: usize) -> u64 {
-        self.unchanged.slot.get(&s).copied().unwrap_or(0)
+        self.unchanged.kept.as_ref().map_or(0, |c| c.of(s))
     }
 
     /// Whether the values of `slot` are changes.
@@ -155,7 +218,7 @@ impl Program {
     /// inputs of changes too, or not (`changes`).
     fn mark(&self, n: usize, f: usize, depth: usize, changes: bool) -> Vec<u64> {
         let decl = &self.plan.nodes[n].decl.functions[f];
-        let mut mark = vec![self.unchanged.epoch];
+        let mut mark = vec![self.unchanged.kept.as_ref().map_or(0, |c| c.epoch)];
         for (input, slot) in self.plan.nodes[n].bound.iter().enumerate() {
             if decl.reads_input(input) && (changes || !slot.is_some_and(|s| self.of_changes(s))) {
                 mark.push(slot.map_or(0, |s| self.slot_count(s, depth)));
@@ -183,7 +246,7 @@ impl Program {
         let scheduled = plan.nodes[p].decl.functions[g].domain != Domain::Open
             && self.schedule.contains(&(p, g));
         if scheduled {
-            return self.unchanged.slot.get(&slot).copied().unwrap_or(0);
+            return self.writes(slot);
         }
         if !self.made_by_its_own_runs(p) {
             return always;
@@ -198,13 +261,13 @@ impl Program {
         if !self.made_by_its_own_runs(n) {
             return u64::MAX - self.counted.runs_begun;
         }
-        self.unchanged.state.get(&n).copied().unwrap_or(0)
+        self.unchanged.kept.as_ref().and_then(|c| c.state.get(&n)).copied().unwrap_or(0)
     }
 
     /// After input node `name`'s value was set: if `changed`, its state counts once more.
     pub(super) fn input_changed(&mut self, name: &str, changed: bool) {
-        if changed && let Some(n) = self.plan.nodes.iter().position(|p| p.id == name) {
-            *self.unchanged.state.entry(n).or_default() += 1;
+        if changed && self.unchanged.counts() && let Some(n) = self.plan.nodes.iter().position(|p| p.id == name) {
+            *self.counts().state.entry(n).or_default() += 1;
         }
     }
 

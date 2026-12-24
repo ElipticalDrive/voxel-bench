@@ -10,8 +10,8 @@
 //! storage, and uploads no more than the changes or the words they changed; its image is the
 //! one a program made anew from the patched world gives. Before, every function of the
 //! schedule ran in every frame (`Program::calls`), the storage's update over an empty list of
-//! changes included. With skipping off (`Options::skip_unchanged`) the steady frame runs the
-//! inputs and the storage again; with writing whole (`Options::write_changed` off) the edit's
+//! changes included. With the feature `skip_unchanged` not requested by the view the steady
+//! frame runs the inputs and the storage again; with writing whole (`Options::write_changed` off) the edit's
 //! frame uploads more; the images are the same either way.
 use mr_testing::unopened;
 use std::collections::BTreeMap;
@@ -33,12 +33,12 @@ struct Run {
 impl Run {
     /// `None` where a device of the graph cannot be opened.
     fn new(graph: &str) -> Option<Run> {
-        Run::with(graph, Options::default())
+        Run::with(graph, Options::default(), true)
     }
 
-    /// [`Run::new`] compiled with `options`.
-    fn with(graph: &str, options: Options) -> Option<Run> {
-        let g = mr_testing::graph(graph);
+    /// [`Run::new`] compiled with `options`, skipping what did not change requested or not.
+    fn with(graph: &str, options: Options, skips: bool) -> Option<Run> {
+        let g = asking(&mr_testing::graph(graph), &mr_parts::library(), skips);
         // Built code in place from the first frame: no build swapped in between frames.
         let wait = Options { builds: Builds::Wait, ..options };
         let mut p = match Program::compile_with(&g, &mr_parts::library(), wait) {
@@ -70,6 +70,14 @@ impl Run {
         (image, self.p.ran(), self.p.uploaded())
     }
 }
+
+/// `g`, its views requesting that what did not change is skipped, or not.
+fn asking(g: &Graph, lib: &Library, skips: bool) -> Graph {
+    if skips { g.clone() } else { mr_testing::without(g, lib, SKIP) }
+}
+
+/// The feature's name.
+const SKIP: &str = mr_core::compile::SKIP_UNCHANGED.name;
 
 /// The first world's geometry the graph's world source gives (all of it, as changes).
 fn first_world(graph: &str) -> World {
@@ -138,10 +146,11 @@ fn a_structure_is_kept_while_nothing_changes_and_patched_by_what_changed() {
 /// The steady frame's and the edit's frame's image, functions run and bytes uploaded.
 type Frames = [(Image, Vec<String>, usize); 2];
 
-/// A first frame, then a steady one and one editing a few cells, with `options`.
-fn steady_and_edit(graph: &str, options: Options) -> Option<Frames> {
+/// A first frame, then a steady one and one editing a few cells, with `options`, skipping what
+/// did not change requested or not.
+fn steady_and_edit(graph: &str, options: Options, skips: bool) -> Option<Frames> {
     let world = first_world(graph);
-    let mut run = Run::with(graph, options)?;
+    let mut run = Run::with(graph, options, skips)?;
     run.frame(&world);
     run.frame(&World::new());
     let steady = run.frame(&World::new());
@@ -149,14 +158,13 @@ fn steady_and_edit(graph: &str, options: Options) -> Option<Frames> {
 }
 
 #[test]
-fn each_option_off_gives_the_same_images_and_counts_its_difference() {
+fn the_feature_off_and_writing_whole_give_the_same_images_and_counts_its_difference() {
     let _keep = mr_core::Keep::new();
     let (mut shown, mut more) = (0, 0);
     for graph in ["spine", "spine walk.place=gpu prim.place=gpu shade.place=gpu", "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu"] {
-        let Some(on) = steady_and_edit(graph, Options::default()) else { continue };
-        let run_all = Options { skip_unchanged: false, ..Options::default() };
+        let Some(on) = steady_and_edit(graph, Options::default(), true) else { continue };
         let whole = Options { write_changed: false, ..Options::default() };
-        let (Some(all), Some(whole)) = (steady_and_edit(graph, run_all), steady_and_edit(graph, whole)) else { continue };
+        let (Some(all), Some(whole)) = (steady_and_edit(graph, Options::default(), false), steady_and_edit(graph, whole, true)) else { continue };
         for (k, frame) in ["steady", "edit"].iter().enumerate() {
             assert_eq!(all[k].0.matching(&on[k].0), 1.0, "{graph}: the {frame} frame's image with skipping off");
             assert_eq!(whole[k].0.matching(&on[k].0), 1.0, "{graph}: the {frame} frame's image writing whole");
@@ -174,6 +182,52 @@ fn each_option_off_gives_the_same_images_and_counts_its_difference() {
     assert!(shown > 0, "no graph ran");
     // A graph whose world crosses to a device writes more whole (none does on the CPU only).
     assert!(more > 0 || shown == 1, "writing whole uploaded no more on any graph");
+}
+
+/// The feature set while the program runs, off, on and off again, over steady frames and edits:
+/// each frame's image is that of the program never switched, off runs every function in every
+/// frame, and on, its first run runs everything (over no changes, all but what runs once per
+/// change) and those after what they would.
+#[test]
+fn the_feature_switched_while_running_changes_no_frame() {
+    let _keep = mr_core::Keep::new();
+    let mut shown = 0;
+    for graph in ["spine", "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu"] {
+        let world = first_world(graph);
+        let (Some(mut still), Some(mut switched)) = (Run::new(graph), Run::new(graph)) else { continue };
+        let g = mr_testing::graph(graph);
+        let view = mr_testing::input_of(&g, "camera data");
+        // A program's first run calls everything (an open function compiled into its callers is
+        // no call of its own).
+        let (_, calls, _) = still.frame(&world);
+        switched.frame(&world);
+        // Per frame, whether the feature is requested and whether cells change.
+        let frames = [(true, false), (true, true), (false, false), (false, false), (false, true), (true, false), (true, false), (true, true), (false, true), (false, false), (true, true), (true, false), (true, false)];
+        let (mut edit, mut before) = (few(&world), true);
+        for (k, (on, edits)) in frames.into_iter().enumerate() {
+            if on != before {
+                switched.p.set_knob(view, SKIP, f64::from(u8::from(on))).unwrap();
+            }
+            let changes = if edits { edit.clone() } else { World::new() };
+            if edits {
+                edit.values_mut().for_each(|m| *m = if *m == 1 { 2 } else { 1 });
+            }
+            let (a, b) = (still.frame(&changes), switched.frame(&changes));
+            assert_eq!(a.0.matching(&b.0), 1.0, "{graph}: frame {k}'s image");
+            match on && before {
+                true => assert_eq!(a.1, b.1, "{graph}: frame {k} runs what the one never switched does"),
+                false => {
+                    // On, the storage's update, once per change, has nothing to run over none.
+                    let idle = |c: &String| on && !edits && c.ends_with(".update");
+                    let all: Vec<_> = calls.iter().filter(|c| !idle(c)).cloned().collect();
+                    assert_eq!(b.1, all, "{graph}: frame {k} runs everything");
+                }
+            }
+            before = on;
+        }
+        shown += 1;
+    }
+    assert!(shown > 0, "no graph ran");
 }
 
 /// A node reading its view for the features it requests alone is made with them and not run
@@ -405,10 +459,10 @@ type Given = Vec<(Vec<(String, Vec<u32>)>, Vec<String>)>;
 /// What `g` gives over the whole world, three empty changes, an edit of a few cells and an empty
 /// change, its other inputs still, skipping what need not run or not. `None` where a device it
 /// needs cannot be opened.
-fn over_changes(lib: &Library, g: &Graph, skip_unchanged: bool) -> Option<Given> {
+fn over_changes(lib: &Library, g: &Graph, skips: bool) -> Option<Given> {
     // Nothing built: no build swapped in between frames.
-    let options = Options { fuse: false, skip_unchanged, ..Options::default() };
-    let mut p = mr_testing::made(g, lib, options)?;
+    let options = Options { fuse: false, ..Options::default() };
+    let mut p = mr_testing::made(&asking(g, lib, skips), lib, options)?;
     mr_parts::set_size(&mut p, [16, 16]).unwrap();
     let inputs = p.inputs();
     let of_changes = |name: &str| {

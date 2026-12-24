@@ -143,6 +143,7 @@ pub use options::{Builds, Merge, OptionDecl, Options};
 pub use run::{Lives, Output, StoredOutput};
 pub use swap_checks::SwapCheck;
 pub use switch::{Combination, Member, SWITCHABLE, Switching};
+pub use unchanged::SKIP_UNCHANGED;
 pub(crate) use arrived::arrived_id;
 pub(crate) use program::{featured, stages};
 pub(crate) use engines::Engine;
@@ -393,7 +394,7 @@ pub struct Program {
     /// Built code being compared with the dynamic form it replaces.
     checking: Option<Checking>,
     swap_checks: u32,
-    /// The options compiled with (those read while running: skipping, joining, writing).
+    /// The options compiled with (those read while running: joining, writing).
     options: Options,
     checks: Vec<SwapCheck>,
     /// While checking: the state each compared state-writing function's node had before it
@@ -425,6 +426,8 @@ pub struct Program {
     lib: Library,
     /// What need not run again ([`unchanged`]).
     unchanged: unchanged::Unchanged,
+    /// The features of the system its views request ([`crate::of_system`]), shared by its parts.
+    requests: Arc<crate::of_system::Requests>,
     /// The switchable set its graph states, and what is compiled for it ([`switch`]); none
     /// where it states none.
     switch: Option<Box<switch::Switches>>,

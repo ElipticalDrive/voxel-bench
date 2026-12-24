@@ -155,8 +155,9 @@ impl Program {
     }
 
     /// The functions the last run called, in order, as `node.function`, each as often as it ran
-    /// (in rounds, once a round): a pure function reading the same values and state as when it
-    /// last ran is not run again, its outputs keeping their values.
+    /// (in rounds, once a round): while [`super::SKIP_UNCHANGED`] is requested, a pure function
+    /// reading the same values and state as when it last ran is not run again, its outputs
+    /// keeping their values.
     pub fn ran(&self) -> Vec<String> {
         self.unchanged.ran.iter().map(|&(n, f)| self.plan.name(n, f)).collect()
     }

@@ -48,6 +48,8 @@
 //! A feature of the set a view states switchable at run time is switched by its knob with no
 //! recompilation: each combination near the present one is compiled apart, folded as here
 //! ([`crate::compile::Switching`]).
+//!
+//! A feature of the system itself concerns no value and is none of these: [`crate::of_system`].
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::graph::{EdgeSpec, End, Graph, InputSpec};
@@ -234,16 +236,18 @@ fn feeding(graph: &Graph, node: &str) -> HashSet<String> {
     seen
 }
 
+/// The features an input node of the type named `ty` requests by its knobs
+/// ([`crate::Parts::stated`]); none of a type stating none, or of no known one.
+pub(crate) fn stated_by(lib: &Library, ty: &str) -> &'static [&'static str] {
+    crate::input::stored_type(lib, ty).ok().and_then(|p| p.parts).map_or(&[], |p| p.stated)
+}
+
 /// The input nodes feeding `node` whose type states features (the views), each with those
 /// features, in the graph's order.
 fn views<'g>(graph: &'g Graph, lib: &Library, node: &str) -> Vec<(&'g InputSpec, &'static [&'static str])> {
     let seen = feeding(graph, node);
-    let states = |i: &InputSpec| {
-        let port = crate::input::stored_type(lib, &i.ty).ok();
-        port.and_then(|p| p.parts).map_or(&[][..], |p| p.stated)
-    };
     let fed = graph.inputs.iter().filter(|i| seen.contains(i.name.as_str()));
-    fed.map(|i| (i, states(i))).filter(|(_, s)| !s.is_empty()).collect()
+    fed.map(|i| (i, stated_by(lib, &i.ty))).filter(|(_, s)| !s.is_empty()).collect()
 }
 
 /// The features the views feeding `node` request (their stated parts with knob 1), and the

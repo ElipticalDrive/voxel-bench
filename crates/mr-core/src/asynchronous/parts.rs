@@ -785,6 +785,7 @@ impl Split {
         &mut self,
         lib: &Library,
         options: Options,
+        requests: &Arc<crate::of_system::Requests>,
         (gates, inputs): (&[Gate], &[crate::input::Input]),
         producers: &[Producer],
     ) -> Vec<Invalid> {
@@ -794,7 +795,7 @@ impl Split {
             let given = (&part.arrivals[..], gates, inputs);
             let (planned, wrong) = plan_nodes(&part.graph, lib, given);
             refused.extend(wrong);
-            match Program::checked(&part.graph, lib, options, given, reuse, &planned, (&part.shared.scheduler, None)) {
+            match Program::checked(&part.graph, lib, options, given, reuse, &planned, (&part.shared.scheduler, requests, None)) {
                 Ok(checked) => part.checked = Some(checked),
                 Err(e) => refused.extend(e),
             }

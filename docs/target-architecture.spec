@@ -556,7 +556,7 @@ N6h p  must   all f: Function | band(f) > 1 => "at most the largest band each AP
 N6b o  must   all f: Function | writes(f, State) and not declares(f, reads(State)) => state_from_declared_reads(f)
               -- a function states what it reads, its own state included; the checker runs it twice on equal
               -- reads from different starting states and shows a differing one
-N6i o:12-24 must "a pure function folding changes into its state is not run when every change it reads is empty and its other reads are as at its last run; one that has to run regardless states itself not pure, or reads something that moves"
+N6i o:12-24 must "with the feature of not doing unchanged work again [F8], a pure function folding changes into its state is not run when every change it reads is empty and its other reads are as at its last run; one that has to run regardless states itself not pure, or reads something that moves"
 N6a o  may    "the list of facts grows when a technique needs more"
 N6c p  is     all f: Function | pure(f) unless "f states otherwise"
 N7  p  must   all f: Function, k: Frame | writes(f, Scatter) => declares(f, grid_size(f, k))
@@ -1055,6 +1055,8 @@ F7  o:11-30 must "the first feature built" = Lighting        -- lit or unlit
 F7a o:11-30 must all n: Node, f: Feature, x | exists_only_with(x, f) => declares(n, exists_only_with(x, f))
               -- a fact on the functions and outputs that exist only with it
 F7b o:12-09 must "a port reading a part only with a feature, where its providers give that part on demand, declares that feature, as a port existing only with it does"
+F8  o:12-24 must "not doing work again where nothing changed is a feature: requested through the view, shown beside the others in the editor, switched while the renderer runs; a pipeline not requesting it runs everything in every run and pays nothing for it [P7]"
+F8a p  must "it is a feature of the system itself: it concerns no kind of information [F6b], so no edge asks for it and no component or type states anything of it; every view requests it by a knob needing no recompilation, on where nothing is said; it is of the whole program, requested while any view requests it; no value rests on it"
 
 ## The editor
 rel editing_allowed(Any), diagnostic_on(Any, Any), at_fault(Any), applies_live(Any)

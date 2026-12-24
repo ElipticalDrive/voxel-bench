@@ -34,6 +34,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use mr_core::of_system::OF_SYSTEM;
 use mr_core::{Failure, Graph, Invalid, Isolated, Knob, Library, Options, Program, Renderer, Shot, Status, SwapCheck, Worker, compile::Output, requested::Judgement, worker::Reported, structure::Settings};
 use mr_parts::{
     chain::Chain,
@@ -930,6 +931,13 @@ fn knobs_between(a: &Graph, b: &Graph, lib: &Library) -> Option<Vec<Knob>> {
     for (i, j) in a.inputs.iter().zip(&b.inputs) {
         for (field, v) in j.fields.iter().filter(|f| !i.fields.contains(f)) {
             out.push((j.name.clone(), field.clone(), *v));
+        }
+        // A feature of the system said no longer is as where unsaid.
+        for f in OF_SYSTEM {
+            let said = |i: &mr_core::graph::InputSpec| i.fields.iter().any(|(n, _)| n == f.name);
+            if said(i) && !said(j) {
+                out.push((j.name.clone(), f.name.into(), f64::from(u8::from(f.default))));
+            }
         }
     }
     for (m, n) in a.nodes.iter().zip(&b.nodes) {

@@ -150,6 +150,22 @@ pub fn set_field(g: &mut Graph, input: &str, field: &str, value: Option<f64>) {
     fields.extend(value.map(|v| (field.to_string(), v)));
 }
 
+/// `g`, of `lib`, its views not requesting `feature`, a feature of the system itself
+/// ([`mr_core::of_system`]); where it has no view, given one nothing reads, which requests as any.
+pub fn without(g: &Graph, lib: &Library, feature: &str) -> Graph {
+    let types = mr_core::input::stored_types(lib);
+    let views: Vec<&String> = types.iter().filter(|(_, p)| p.parts.as_ref().is_some_and(|p| !p.stated.is_empty())).map(|t| &t.0).collect();
+    let mut out = g.clone();
+    if !out.inputs.iter().any(|i| views.contains(&&i.ty)) {
+        out.inputs.push(input_node("the asking view", views.first().expect("a type of views"), &[]));
+    }
+    for i in out.inputs.iter_mut().filter(|i| views.contains(&&i.ty)) {
+        i.fields.retain(|f| f.0 != feature);
+        i.fields.push((feature.into(), 0.0));
+    }
+    out
+}
+
 /// The end `at` of a graph: `node.port`, or an input node or a group by its name alone.
 pub fn end(at: &str) -> End {
     let (node, port) = at.split_once('.').unwrap_or((at, INPUT_PORT));

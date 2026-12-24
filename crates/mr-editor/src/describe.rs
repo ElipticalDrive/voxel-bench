@@ -4,6 +4,7 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
 };
 
+use mr_core::of_system::{OF_SYSTEM, SystemFeature};
 use mr_core::{
     Component, Feature, Graph, KnobDecl, Library, Meaning, MetaField, Need, Number, Port, Stored, TypeFn, ApiDecl, ApiFacts, Cache, EdgeOf, NodeType,
     compile::Output,
@@ -418,6 +419,12 @@ impl Described {
         self.types.iter().find(|t| t.0 == ty).and_then(|t| t.1.parts.as_ref()).map_or(&[], |p| p.stated)
     }
 
+    /// The features of the system ([`mr_core::of_system`]) an input node of type `ty` requests by
+    /// its knobs: all, of a type stating features.
+    pub fn of_system(&self, ty: &str) -> &'static [SystemFeature] {
+        if self.stated(ty).is_empty() { &[] } else { OF_SYSTEM }
+    }
+
     /// The stored type named `ty`.
     fn stored_type(&self, ty: &str) -> Option<TypeId> {
         self.types.iter().find(|t| t.0 == ty).map(|t| t.1.ty)
@@ -555,6 +562,11 @@ impl Described {
             // The features it requests by its knobs: 0 (not requested) where unsaid.
             for &name in port.parts.as_ref().map_or(&[][..], |p| p.stated) {
                 out.push(FieldAbout { name: name.into(), value: given(name).unwrap_or(0.0), default: Some(0.0), doc: "" });
+            }
+            // The features of the system a view requests: as the system has them where unsaid.
+            for f in self.of_system(&i.ty) {
+                let default = f64::from(u8::from(f.default));
+                out.push(FieldAbout { name: f.name.into(), value: given(f.name).unwrap_or(default), default: Some(default), doc: f.doc });
             }
             // The input node's knobs, no part of its value: their defaults where unsaid.
             for k in input::declared(port) {

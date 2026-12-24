@@ -159,6 +159,15 @@
   - A port that reads a part only with a feature, where its providers give that part on
     demand, declares that feature as well, as a port existing only with it does (owner,
     2026-12-09).
+- Not doing work again where nothing changed is a feature (owner, 2026-12-24): requested through
+  the view as the others are, shown beside them in the editor, switched on and off while the
+  renderer runs. A pipeline not requesting it runs everything in every run and pays nothing for
+  it: nothing is counted, marked, compared or kept.
+  **◇** It is a feature of the system itself: it concerns no kind of information, so no edge asks
+  for it and no component or type states anything of it. Every view requests it by a knob needing
+  no recompilation, on where nothing is said; it is of the whole program, its producers and far
+  machines among it, requested while any view requests it. No value rests on it: that a change
+  arrives once holds in both settings.
 - **◇** A component's code over features is one element function generic over the features its
   node is made with: each feature's work is done where it is held, nothing where not. Built code
   takes the set as a type, every choice a constant; the dynamic form is one instance for every

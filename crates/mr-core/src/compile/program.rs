@@ -8,6 +8,7 @@ use crate::{
     backend::Plan,
     gate,
     graph::Graph,
+    of_system::Requests,
     renderer::Knob,
     scheduler::{Placed, Scheduler},
 };
@@ -143,6 +144,8 @@ pub(super) struct Running {
     pub(super) computes: Asked,
     /// Where its gates count: those of the new program too.
     pub(super) traffic: Arc<gate::Traffic>,
+    /// What its views request of the system: the new program's too.
+    pub(super) requests: Arc<Requests>,
 }
 
 /// A program made that does not run yet: its producers are neither started nor taken over.
@@ -315,9 +318,12 @@ impl Program {
             let units = topology.units.iter().map(|u| &u.name);
             let scheduler = Scheduler::new(driven, units, options.deterministic).sharing(machine.group());
             let lines = Lines::of(&[], None, Arc::new(scheduler));
-            (Running { engines: vec![], lines, knobs: vec![], computes: None, traffic: Arc::default() }, &[])
+            let (requests, wrong) = Requests::of(graph, lib);
+            refused.add(wrong);
+            let (traffic, requests) = (Arc::default(), Arc::new(requests));
+            (Running { engines: vec![], lines, knobs: vec![], computes: None, traffic, requests }, &[])
         });
-        let Running { engines, lines, knobs, computes, traffic } = running;
+        let Running { engines, lines, knobs, computes, traffic, requests } = running;
         // The generic parts made for the types bound to them; the graph as given is kept.
         let given_graph = graph;
         // What it puts on each far machine it names, as that machine is asked.
@@ -340,16 +346,16 @@ impl Program {
         let (expanded, inputs) = &refused.of(crate::input::expand(&featured, lib));
         let mut gated = refused.of(gate::expand(expanded, lib, options.gates_async, inputs, (&far, &far_names)));
         let together = gated.together(&joined);
-        gated.counting_in(&traffic);
+        gated.sharing(&traffic, &requests);
         let mut split = refused.of(asynchronous::split(&gated.graph, lib, &gated.gates, inputs, &lines, &together, options.merge));
         // Every producer's part and the caller's checked, no code made: what makes each,
         // kept for where it is made.
-        refused.add(split.check_parts(lib, options, (&gated.gates, inputs), producers));
+        refused.add(split.check_parts(lib, options, &requests, (&gated.gates, inputs), producers));
         let given = (&split.arrivals[..], &gated.gates[..], &inputs[..]);
         let planned = refused.of(plan_nodes(&split.callers, lib, given));
         // What the caller's part gives its producers is read by another part: always asked.
         let given_on: Vec<String> = split.gives.iter().flat_map(|g| g.names()).cloned().collect();
-        let caller = (lines.scheduler(), Some((computes.as_deref(), &given_on[..])));
+        let caller = (lines.scheduler(), &requests, Some((computes.as_deref(), &given_on[..])));
         let callers = Program::checked(&split.callers, lib, options, given, &engines, &planned, caller);
         let make_callers = callers.map_err(|e| refused.add(e));
         // Directly before any code is made: every refusal of the graph, or none.
@@ -427,6 +433,7 @@ impl Program {
             knobs: self.caller.knobs.clone(),
             computes: self.computes.clone(),
             traffic: self.counted.traffic.clone(),
+            requests: self.requests.clone(),
         }
     }
 
@@ -448,7 +455,7 @@ impl Program {
     /// A part of a graph (the caller's, a producer's), expanded and split, checked as
     /// [`Program::compile_with`] compiles it, its arrivals, gates and input nodes given, its nodes
     /// `planned` ([`plan_nodes`]), run by `scheduler` (the caller's part: said so by the outputs
-    /// it computes, all where it names none), on the engines `reuse` where it runs on them, no
+    /// it computes, all where it names none), what the views request of the system in `requests`, on the engines `reuse` where it runs on them, no
     /// code made (the engines it runs on opened, and the node objects asked whether they take
     /// words made: [`words_refused`]): every refusal
     /// of it but those of `planned` and those marked in `graph` (none where nothing else is), or
@@ -462,7 +469,7 @@ impl Program {
         (arrivals, gates, inputs): Around,
         reuse: &[Engine],
         planned: &[Option<Planned>],
-        (scheduler, asked): (&Arc<Scheduler>, Option<CallersAsked>),
+        (scheduler, requests, asked): (&Arc<Scheduler>, &Arc<Requests>, Option<CallersAsked>),
     ) -> Result<Checked, Vec<Invalid>> {
         // The caller's part is given the outputs it computes (none named: all), and those of
         // its outputs another part reads, which it always computes.
@@ -550,7 +557,7 @@ impl Program {
         // The slots read beside the functions' reads: what is watched, what rounds feed back.
         let kept: Vec<usize> =
             watched.iter().map(|w| w.1).chain(rounds.iter().flat_map(|r| &r.fed).map(|f| f.slot)).collect();
-        let scheduler = scheduler.clone();
+        let (scheduler, requests) = (scheduler.clone(), requests.clone());
         // Where the calls of the nodes the program placed run; the system's own run where their
         // part does.
         let place = |spec: &crate::graph::NodeSpec| {
@@ -715,6 +722,7 @@ impl Program {
                 counted: Counted { build_costs, ..Counted::default() },
                 lib: lib.clone(),
                 unchanged: Default::default(),
+                requests,
                 switch: None,
                 computes,
                 asking: Default::default(),

@@ -127,10 +127,12 @@ pub fn empty(port: &Port) -> Vec<u32> {
 }
 
 /// Whether `name`, said as a field of an input node of `port`'s type, is no field of its value
-/// ([`with_fields`]): a part it requests, or a knob of the node.
+/// ([`with_fields`]): a part it requests, a feature of the system a view requests, or a knob of
+/// the node.
 pub(crate) fn passed_over(port: &Port, name: &str) -> bool {
     let stated = port.parts.as_ref().map_or(&[][..], |p| p.stated);
-    stated.contains(&name) || name.starts_with(crate::compile::SWITCHABLE) || declared(port).any(|k| k.name == name)
+    let of_system = !stated.is_empty() && crate::of_system::of_system(name).is_some();
+    of_system || stated.contains(&name) || name.starts_with(crate::compile::SWITCHABLE) || declared(port).any(|k| k.name == name)
 }
 
 /// `words` (a value of `port`'s type, or its empty value when `None`) with each of `fields`
@@ -440,14 +442,15 @@ pub(crate) struct Giver {
 
 impl Giver {
     /// Takes `words`, as its knobs make them, as its value from the next run, or says
-    /// why they are not one; whether they differ from the value it held.
-    pub(crate) fn set(&mut self, words: Arc<[u32]>) -> Result<bool, String> {
+    /// why they are not one; whether they differ from the value it held, compared only if
+    /// `compared`.
+    pub(crate) fn set(&mut self, words: Arc<[u32]>, compared: bool) -> Result<bool, String> {
         whole(&self.port, &words)?;
         let words = match self.knobs.iter().all(|(k, v)| *v == k.default) {
             true => words,
             false => prepared(&self.port, &self.knobs, words.to_vec()).into(),
         };
-        let changed = self.value.as_ref().is_none_or(|v| *v != words);
+        let changed = compared && self.value.as_ref().is_none_or(|v| *v != words);
         self.value = Some(words);
         Ok(changed)
     }

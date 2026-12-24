@@ -33,12 +33,14 @@ list may grow when a technique needs more.
 
 A function states what it reads, its own state included. One that writes its state without
 declaring that it reads it sets it from its declared reads alone, and the system relies on that:
-it does not run such a function again while those reads are unchanged. The checker shows one
-that does read it undeclared.
+while those reads are unchanged it need not run such a function again, and does not where the
+feature of not doing unchanged work again is requested ([Features](features.md)). The checker
+shows one that does read it undeclared.
 
-An empty change changes nothing, so a pure function folding changes into its state is not run
-when every change it reads is empty and its other reads are as at its last run. One that has to
-run regardless states itself not pure, or reads something that moves (owner, 2026-12-24).
+An empty change changes nothing, so with that feature a pure function folding changes into its
+state is not run when every change it reads is empty and its other reads are as at its last run.
+One that has to run regardless states itself not pure, or reads something that moves (owner,
+2026-12-24).
 
 - **◇** Each output of a component is written by exactly one of its functions; a component
   stating none or two for an output is refused by the output's name.

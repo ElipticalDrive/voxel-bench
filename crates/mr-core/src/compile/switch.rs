@@ -140,8 +140,7 @@ pub(crate) fn stated(graph: &Graph, lib: &Library) -> (Vec<Member>, Vec<Invalid>
     for i in &graph.inputs {
         let named = i.fields.iter().filter_map(|(f, v)| Some((f.strip_prefix(SWITCHABLE)?, *v)));
         for (name, v) in named {
-            let port = crate::input::stored_type(lib, &i.ty).ok();
-            let stated = port.as_ref().and_then(|p| p.parts.as_ref()).map_or(&[][..], |p| p.stated);
+            let stated = crate::features::stated_by(lib, &i.ty);
             let Some(feature) = stated.iter().find(|s| **s == name).map(|f| f.to_string()) else {
                 let why = format!("knob `{SWITCHABLE}{name}`: its type `{}` states no feature `{name}`", i.ty);
                 refused.push(invalid(&i.name, why));

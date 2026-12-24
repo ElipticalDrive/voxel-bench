@@ -7,6 +7,7 @@
 //! and in the inspector. [`Boundary`] gives a running program its inputs' values.
 use std::path::PathBuf;
 
+use mr_core::of_system::OF_SYSTEM;
 use mr_core::{Graph, InputValue, Library, Mode, Options, Status, features::Supported, graph::InputSpec};
 use mr_parts::{
     Dimensions, Feeder, Viewpoint,
@@ -581,21 +582,28 @@ pub fn output(graph: &Graph, library: &Described, o: &Outside, name: &str) -> Ve
     // A feature its path gives is requested by the knob of the view feeding it (the program
     // says which input nodes those are; 0 where unsaid): set there, as any field of an input.
     // Fed by several views, each row names its view.
-    let rows = |s: &Supported, feature: &str| -> Vec<Row> {
-        let doc = library.features.get(feature).map_or("", |f| f.doc);
+    let rows = |s: &Supported, feature: &str, default: f64, doc: &str, states: &dyn Fn(&str) -> bool| -> Vec<Row> {
         let views = graph.inputs.iter().filter(|i| s.views.contains(&i.name));
-        let stating: Vec<_> = views.filter(|i| library.stated(&i.ty).contains(&feature)).collect();
+        let stating: Vec<_> = views.filter(|i| states(&i.ty)).collect();
         let several = stating.len() > 1;
         let row = |i: &&InputSpec| {
-            let value = i.fields.iter().rev().find(|f| f.0 == feature).map_or(0.0, |f| f.1);
+            let value = i.fields.iter().rev().find(|f| f.0 == feature).map_or(default, |f| f.1);
             let sets = Sets::Field { input: i.name.clone(), field: feature.into(), driven: false };
             let name = if several { format!("{feature} ({})", i.name) } else { feature.to_string() };
-            Row { modes: OFF_ON, ..Row::of(sets, &name, value, 0.0, doc) }
+            Row { modes: OFF_ON, ..Row::of(sets, &name, value, default, doc) }
         };
         stating.iter().map(row).collect()
     };
     if let Some(s) = supported {
-        out.extend(s.supported.iter().flat_map(|f| rows(s, f)).map(Line::Row));
+        let of_values = s.supported.iter().flat_map(|f| {
+            let doc = library.features.get(f).map_or("", |f| f.doc);
+            rows(s, f, 0.0, doc, &|ty| library.stated(ty).contains(f))
+        });
+        // Those of the system itself, which every graph has.
+        let of_system = OF_SYSTEM.iter().flat_map(|f| {
+            rows(s, f.name, f64::from(u8::from(f.default)), f.doc, &|ty| library.of_system(ty).contains(f))
+        });
+        out.extend(of_values.chain(of_system).map(Line::Row));
         if !s.left_out.is_empty() {
             out.push(Line::Said(format!("left out: {}", s.left_out.join(", "))));
         }

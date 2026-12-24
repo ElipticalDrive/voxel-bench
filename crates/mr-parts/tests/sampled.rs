@@ -528,9 +528,10 @@ enum Change {
     Split,
 }
 
-/// `options` with every option off that changes no result.
+/// `options` with every option off that changes no result; the feature skipping what did not
+/// change, which changes none either, is off beside them.
 fn plainly(options: Options) -> Options {
-    Options { skip_unchanged: false, fold: false, join_on_device: false, write_changed: false, merge: Merge::Off, ..options }
+    Options { fold: false, join_on_device: false, write_changed: false, merge: Merge::Off, ..options }
 }
 
 /// Whether component `c`, named `name`, gives its type's reference's values on every device: it
@@ -668,7 +669,7 @@ fn changed(lib: &Library, g: &Graph, seed: u64, sizes: &[Size], plain: &[Frame])
         }
     };
     let alike = |got: &[Frame]| differing(got, plain);
-    let mut all = vec![(Change::Plainly, run(Program::compile_with(g, lib, plainly(options)).map_err(refused), &alike))];
+    let mut all = vec![(Change::Plainly, run(Program::compile_with(&mr_testing::without(g, lib, mr_core::compile::SKIP_UNCHANGED.name), lib, plainly(options)).map_err(refused), &alike))];
     if let Some((at_home, exact)) = home(g, lib) {
         match Program::compile_with(&at_home, lib, options) {
             // A node it reads may have code of a device alone, which nothing on the host calls.
