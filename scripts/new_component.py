@@ -82,7 +82,7 @@ def marked(text):
             what = "code", "the pattern's code: rewrite, or keep where it is the same"
         elif t.startswith("cases:") or t.startswith("regions:"):
             what = "fact", "a fact of the pattern: true of this technique?"
-        elif re.match(r"\.\.Component::new\(", t) and i + 1 < len(lines):
+        elif re.match(r"\.\.(Component::new|filler)\(", t) and i + 1 < len(lines):
             what = "doc", "the component's doc (next line): say what it does (lossy by design or rounding otherwise than its reference: `loss`)"
         elif t.startswith("fn it_") or (in_test and re.match(r"fn \w+\(\)", t)):
             what = "test", "a unit test of the pattern: keep its form, compare with the reference (crate::same_bits)"

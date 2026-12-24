@@ -1,13 +1,13 @@
 //! Hits of a view at every pixel, of which those at half of the pixels count as not cast. In a
 //! graph's reference the node casting half of the rays is replaced by its own type's reference,
 //! which casts at every pixel, and this type's reference keeps every hit: the two together give
-//! the hits cast at every pixel. What its techniques share: which pixels are cast, and the
-//! nearest of a pixel's cast neighbours.
+//! the hits cast at every pixel. What its components share: their declaration and run
+//! ([`filler`]), which pixels are cast, and the nearest of a pixel's cast neighbours.
 use crate::edges::{
-    camera_data,
-    ray_query::{self, Hit, laid},
+    camera_data, field,
+    ray_query::{self, Held, Hit, laid},
 };
-use mr_core::{EdgeOf, MetaField, NodeType};
+use mr_core::{Access, Component, Domain, DynNode, EdgeOf, Extent, FnDecl, Io, MetaField, NodeType, Out, Read, Write};
 
 pub fn node_type() -> NodeType {
     NodeType {
@@ -16,6 +16,39 @@ pub fn node_type() -> NodeType {
         outputs: vec![EdgeOf::of::<ray_query::laid::Value>()],
         form: &[MetaField::IS_COMPARED],
         ..Default::default()
+    }
+}
+
+/// The hit a filler gives a pixel, from the hits it is given, the pixel and the grid's size (an
+/// index outside the hits a miss).
+type Fill = fn(&laid::HitField, [u32; 2], [u32; 2]) -> Hit<Held>;
+
+struct Node {
+    /// The parts its output's hits hold.
+    held: u32,
+    fill: Fill,
+}
+
+impl DynNode for Node {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let hits = io.input::<laid::Value>(0).clone();
+        laid::run(io, self.held, |px, screen, _| (self.fill)(&hits, px, screen));
+    }
+}
+
+/// A component of this type stating itself as `doc`, whose function gives each pixel by `fill`,
+/// reading the hits as `how` says, in `apis`.
+pub fn filler(doc: &'static str, how: Access, apis: Vec<&'static str>, fill: Fill) -> Component {
+    Component {
+        inputs: vec![field::parted::<ray_query::Hits>("hits"), camera_data::port("view")],
+        outputs: vec![field::parted::<ray_query::Hits>("filled").carries("hits")],
+        functions: vec![FnDecl {
+            reads: vec![Read::Input { input: 0, how }],
+            writes: vec![Write::Output { port: 0, how: Out::One }],
+            apis,
+            ..FnDecl::new("filled", Domain::Grid(Extent { input: 1, shape: &camera_data::PIXELS }))
+        }],
+        ..Component::new(doc, mr_core::node_maker(move |k| Box::new(Node { held: ray_query::held_out(k, 0), fill })))
     }
 }
 

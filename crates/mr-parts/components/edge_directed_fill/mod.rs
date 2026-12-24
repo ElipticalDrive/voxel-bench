@@ -8,15 +8,9 @@
 //! reference of its type: half of the pixels hold a neighbour's hit. Scalar only.
 mod known;
 
-use std::sync::Arc;
-
-use crate::edges::{
-    camera_data::{self, View},
-    field,
-    ray_query::{self, Held, Hit, laid},
-};
-use crate::nodes::hits_filled::{cast, nearer, nearest};
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
+use crate::edges::ray_query::{Hit, laid};
+use crate::nodes::hits_filled::{cast, filler, nearer, nearest};
+use mr_core::{Access, Component};
 
 /// How far apart the distances of `a` and `b` are: 0 for two misses, infinitely for a hit and
 /// a miss.
@@ -53,36 +47,16 @@ pub fn filled<S: Copy, H: laid::Indexed<S> + ?Sized>(hits: &H, px: [u32; 2], scr
     chosen.unwrap_or_else(|| nearest(hits, px, screen))
 }
 
-/// The parts its output's hits hold.
-struct Node(u32);
-
-impl DynNode for Node {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        let hits: laid::Value = io.input::<laid::Value>(0).clone();
-        let view: &View = io.input(1);
-        let (screen, held) = ([view.w, view.h], Held::new(self.0));
-        let fill = |px| filled(&*hits, px, screen).kept_in(held);
-        let out = laid::HitField::from_fn(held, io.extent, io.rows, fill);
-        io.put::<laid::Value>(0, Arc::new(out));
-    }
-}
-
 pub fn component() -> Component {
     Component {
-        inputs: vec![field::parted::<ray_query::Hits>("hits"), camera_data::port("view")],
-        outputs: vec![field::parted::<ray_query::Hits>("filled").carries("hits")],
-        functions: vec![FnDecl {
-            reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::Input { input: 1, how: Access::AtAny }],
-            writes: vec![Write::Output { port: 0, how: Out::One }],
-            apis: vec!["scalar"],
-            ..FnDecl::new("filled", Domain::Grid(Extent { input: 1, shape: &camera_data::PIXELS }))
-        }],
         meta: &[("is", "technique")],
         loss: mr_core::Loss::Design,
         known: mr_core::known_maker(known::answers),
-        ..Component::new(
+        ..filler(
             "The hits with the pixels of odd x + y filled from their neighbours along the direction they change less in. Lossy by design.",
-            mr_core::node_maker(|k| Box::new(Node(ray_query::held_out(k, 0)))),
+            Access::AtAny,
+            vec!["scalar"],
+            filled,
         )
     }
 }
