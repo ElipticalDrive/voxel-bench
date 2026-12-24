@@ -323,7 +323,7 @@ fn the_chain_refines_the_shown_output_reading_the_frame_number() {
     });
     let (effect, _) = effect.expect("a post effect reading the frame's number");
     // As compiled: an input of a type of members stands there as its members.
-    let traced = mr_core::members::as_compiled(&g, &lib).ok().expect("the spine compiles");
+    let traced = mr_core::members::as_compiled(&g, &lib).unwrap_or_else(|_| panic!("the spine compiles"));
     for i in &traced.graph.inputs {
         let (element, port) = traced.input_held(&i.name).unwrap();
         let held = numbers.iter().filter(|f| f.ty == port.ty).any(|f| element.parts.iter().any(|p| p == f.part));

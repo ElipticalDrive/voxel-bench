@@ -88,11 +88,17 @@ fn the_canvas_is_panned_and_zoomed_about_the_pointer() {
     for by in [150.0, -300.0, -100.0, -100.0, -100.0, 100.0, 100.0, 300.0] {
         let p = h.find(&prim).center();
         let was = h.zoom();
+        // The place in the node's box, the same in every form (the title's moves in the box with the form).
+        let place = |h: &Hand| {
+            // Without the margin `node_box` adds, which is the same at every zoom.
+            let node = h.node_box(&prim).shrink(14.0);
+            (p - node.min) / node.size()
+        };
+        let on = place(&h);
         h.wheel(p, by);
         assert!((h.zoom() > was) == (by > 0.0), "{by}: {was} to {}", h.zoom());
-        let now = h.find(&prim).center();
-        // Nothing is nearer to the pointer than the title it was on (in another form, its node).
-        assert!((now - p).length() < 30.0, "{by}: {p:?} to {now:?} at {}", h.zoom());
+        let now = place(&h);
+        assert!((now - on).length() < 0.02, "{by}: {on:?} to {now:?} at {}", h.zoom());
     }
     h.double(EMPTY);
     assert_eq!(h.camera(), Camera::Fit);
