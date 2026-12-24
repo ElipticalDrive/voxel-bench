@@ -1042,10 +1042,8 @@ fn sevens(how: Out) -> Component {
     Component { new: crate::node_maker(|_| Box::new(Sevens)), ..c }
 }
 
-/// A grid one call writes whole, read late at any index: the empty grid of the size its
-/// writer states now where the size is another than the run before's, as at a first run.
-#[test]
-fn a_grid_written_whole_by_one_call_is_fitted_where_it_is_read_late() {
+/// `knobbed`, `sevens` over the grid its input states, and `measured`, reading it.
+fn grids() -> Library {
     let mut lib = knobbed();
     lib.components_mut().push(("sevens", crate::component_maker(|| sevens(Out::Whole(WIDE)))));
     lib.components_mut().push(("measured", crate::component_maker(|| {
@@ -1054,6 +1052,14 @@ fn a_grid_written_whole_by_one_call_is_fitted_where_it_is_read_late() {
         c.functions[0].reads.push(Read::Input { input: 1, how: Access::AtAny });
         Component { new: crate::node_maker(|_| Box::new(Measured)), ..c }
     })));
+    lib
+}
+
+/// A grid one call writes whole, read late at any index: the empty grid of the size its
+/// writer states now where the size is another than the run before's, as at a first run.
+#[test]
+fn a_grid_written_whole_by_one_call_is_fitted_where_it_is_read_late() {
+    let lib = grids();
     let graph = built(|s| {
         let size = s.node("knobbed").named("size");
         let grid = s.node("sevens").named("grid");
@@ -1069,6 +1075,144 @@ fn a_grid_written_whole_by_one_call_is_fitted_where_it_is_read_late() {
         [0, 1].map(|_| p.next_values().unwrap()[0].words[0])
     };
     assert_eq!([runs(2.0), runs(4.0)], [[300, 321], [500, 535]]);
+}
+
+/// Open functions giving the sum of the set they read, those handed on by open functions
+/// calling them, and what open functions give.
+type Opened = std::sync::Arc<dyn Fn() -> u32 + Send + Sync>;
+struct Opens;
+impl DynNode for Opens {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let sum = io.input::<Set>(0).iter().sum::<u32>();
+        io.put::<Opened>(0, std::sync::Arc::new(move || sum));
+    }
+}
+struct Relays;
+impl DynNode for Relays {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let called = io.input::<Opened>(0).clone();
+        io.put::<Opened>(0, std::sync::Arc::new(move || called()));
+    }
+}
+struct Asks;
+impl DynNode for Asks {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        io.put(0, io.input::<Opened>(0)());
+    }
+}
+fn opened(name: &'static str) -> Port {
+    let none = || Box::new(std::sync::Arc::new(|| 0u32) as Opened) as Value;
+    Port::of::<Opened>(name).empty(crate::Empty { native: none, code: &[], offers: &[] })
+}
+
+/// Late readers of one grid as wide as knob `k` of `size` plus one, drawn in `order`, each an
+/// output: `m` measures it; any other gives its sum by open functions read late in turn, called
+/// by ones that cross a gate, so of the grid two runs before.
+fn late_readers(order: &[&str]) -> (Library, Graph) {
+    let mut lib = grids();
+    lib.components_mut().push(("opens", crate::component_maker(|| {
+        let mut c = component(true, opened("out"));
+        c.inputs = vec![set_port("in")];
+        c.functions[0].domain = crate::Domain::Open;
+        c.functions[0].writes = vec![Write::Output { port: 0, how: Out::Callable }];
+        Component { new: crate::node_maker(|_| Box::new(Opens)), ..c }
+    })));
+    lib.components_mut().push(("relays", crate::component_maker(|| {
+        let mut c = component(true, opened("out"));
+        c.inputs = vec![opened("in")];
+        c.functions[0].domain = crate::Domain::Open;
+        c.functions[0].reads = vec![Read::Input { input: 0, how: Access::Calls }];
+        c.functions[0].writes = vec![Write::Output { port: 0, how: Out::Callable }];
+        Component { new: crate::node_maker(|_| Box::new(Relays)), ..c }
+    })));
+    lib.components_mut().push(("asks", crate::component_maker(|| {
+        let mut c = component(true, num("out"));
+        c.inputs = vec![opened("in")];
+        c.functions[0].reads = vec![Read::Input { input: 0, how: Access::Calls }];
+        Component { new: crate::node_maker(|_| Box::new(Asks)), ..c }
+    })));
+    let graph = built(|s| {
+        let size = s.node("knobbed").named("size");
+        let grid = s.node("sevens").named("grid");
+        grid.read("size", size.out("out"));
+        for &id in order {
+            let shown = if id == "m" {
+                let m = s.node("measured").named(id);
+                m.read("size", size.out("out"));
+                m.read("in", grid.out("out")).late();
+                m
+            } else {
+                let opens = s.node("opens").named(id);
+                let relays = s.node("relays").named(&format!("relays_{id}"));
+                let asks = s.node("asks").named(&format!("asks_{id}"));
+                opens.read("in", grid.out("out")).late();
+                relays.read("in", opens.out("out")).late();
+                asks.read("in", relays.out("out")).gate(Gate::default().knob("latency", 0));
+                asks
+            };
+            s.output(shown.out("out")).named(id);
+        }
+    });
+    (lib, graph)
+}
+
+/// Late readers of one output, one read late itself (its open functions, called by ones that
+/// cross a gate, run over the value of two runs before), each hold after a takeover what they
+/// held before it: every run gives what the program never observed gives, whichever reader is
+/// drawn first, as the grid read changes its size from run to run (so one reader holds it
+/// fitted, the other as it was written).
+#[test]
+fn late_readers_of_one_output_each_keep_its_value_as_an_edge_is_observed() {
+    let sizes = [1.0, 4.0, 2.0, 2.0, 5.0, 3.0, 7.0, 6.0, 6.0, 6.0];
+    for order in [["m", "a", "b"], ["a", "m", "b"], ["b", "a", "m"]] {
+        let (lib, graph) = late_readers(&order);
+        let runs = |observed: Option<usize>| -> Vec<Vec<(String, u32)>> {
+            let mut p = Program::compile(&graph, &lib).unwrap_or_else(|e| panic!("{e:?}"));
+            let run = |k: usize| {
+                match observed {
+                    Some(edge) if k == 3 => p.observe(edge, Some("seen")).unwrap(),
+                    Some(edge) if k == 6 => p.observe(edge, None).unwrap(),
+                    _ => {}
+                }
+                p.set_knob("size", "k", sizes[k]).unwrap();
+                let given = p.next_values().unwrap().into_iter().filter(|o| o.name != "seen");
+                given.map(|o| (o.name.clone(), o.words[0])).collect()
+            };
+            (0..sizes.len()).map(run).collect()
+        };
+        let plain = runs(None);
+        let a = |k: usize| plain[k].iter().find(|o| o.0 == "a").unwrap().1;
+        // The sum of the grid two runs before.
+        assert_eq!([2, 3, 4, 5, 6, 7].map(a), [14, 35, 21, 21, 42, 28], "{order:?}");
+        for (k, edge) in graph.edges.iter().enumerate().filter(|(_, e)| e.from.node == "grid") {
+            assert_eq!(runs(Some(k)), plain, "{order:?}, {} -> {} observed", edge.from, edge.to);
+        }
+    }
+}
+
+/// A reader the running program had not holds, asked for again, what the reader it kept holds:
+/// the grid two runs before from the first run on.
+#[test]
+fn a_late_reader_asked_for_again_takes_the_value_another_kept() {
+    for order in [["a", "b"], ["b", "a"]] {
+        let (lib, graph) = late_readers(&order);
+        let mut p = Program::compile_with(&graph, &lib, narrowed_at_once()).unwrap();
+        let mut given = |k: usize, asked: Option<&[&str]>| {
+            p.want_outputs(asked).unwrap();
+            p.set_knob("size", "k", k as f64).unwrap();
+            let given = p.next_values().unwrap().into_iter();
+            given.map(|o| (o.name.clone(), o.words[0])).collect::<HashMap<_, _>>()
+        };
+        for k in 0..6 {
+            given(k, Some(&["a"]));
+        }
+        for k in 6..9 {
+            let sum = 7 * (k as u32 - 1);
+            let both = HashMap::from([("a".into(), sum), ("b".into(), sum)]);
+            assert_eq!(given(k, None), both, "{order:?}, run {k}");
+        }
+        assert_eq!(p.asking().switches, 2);
+    }
 }
 
 /// A write of a whole grid stated by a function over a grid, from an input there is not, or in

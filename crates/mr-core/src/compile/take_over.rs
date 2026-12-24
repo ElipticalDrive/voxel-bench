@@ -36,9 +36,11 @@ impl Program {
     /// Per node and per slot of this program, the same one of `old` (a program of the same
     /// graph but for what is observed, on the same engines), where it has one: nodes by id
     /// (the k-th of an id the k-th), an output's slot by its node and port, a late slot or a
-    /// copy by the slot it carries. A slot whose value holds other parts than before has none.
-    /// Refused where engines differ, a node of both has other outputs, or one to be made anew
-    /// (its ports' values hold other parts) keeps its state where it cannot be copied from.
+    /// copy by the slot it carries: the one the same input read, else, for a reader `old` had
+    /// not, the first carrying it (so several may have the same one). A slot whose value holds
+    /// other parts than before has none. Refused where engines differ, a node of both has other
+    /// outputs, or one to be made anew (its ports' values hold other parts) keeps its state
+    /// where it cannot be copied from.
     pub(super) fn mapping(&self, old: &Program) -> Result<Mapping, String> {
         if old.engines.len() != self.engines.len() {
             return Err("compiled anew, it has other engines than before".into());
@@ -53,6 +55,8 @@ impl Program {
         seen.clear();
         let mut nodes = vec![None; self.plan.nodes.len()];
         let mut slots = vec![None; self.slots.len()];
+        // Per slot an input reads, the one the same input of the running program reads.
+        let mut read_as: HashMap<usize, usize> = HashMap::new();
         for (n, node) in self.plan.nodes.iter().enumerate() {
             let k = seen.entry(&node.id).or_default();
             let m = by_id.get(&(node.id.as_str(), *k)).copied();
@@ -65,14 +69,26 @@ impl Program {
             for (&s, &o) in node.slots.iter().zip(&old.plan.nodes[m].slots) {
                 slots[s] = Some(o);
             }
+            let bound = node.bound.iter().zip(&old.plan.nodes[m].bound);
+            read_as.extend(bound.filter_map(|(&s, &o)| Some((s?, o?))));
         }
-        // Late slots and copies, by what they carry (late ones carrying late ones in turn).
+        // Late slots and copies, by what they carry (late ones carrying late ones in turn). Those
+        // of one source may differ, one reader's grid fitted: each is its own reader's.
+        let carried = [(&self.plan.late, &old.plan.late), (&self.plan.copies, &old.plan.copies)];
+        let carried = carried.map(|(new, old)| {
+            let mut first: HashMap<usize, usize> = HashMap::new();
+            for (&ol, &of) in old {
+                first.entry(of).and_modify(|l| *l = ol.min(*l)).or_insert(ol);
+            }
+            (new, old, first)
+        });
         loop {
             let mut more = false;
-            for carried in [(&self.plan.late, &old.plan.late), (&self.plan.copies, &old.plan.copies)] {
-                for (&l, &from) in carried.0 {
+            for (new, old, first) in &carried {
+                for (&l, &from) in *new {
                     let Some(o) = slots[from].filter(|_| slots[l].is_none()) else { continue };
-                    if let Some((&ol, _)) = carried.1.iter().find(|&(_, &of)| of == o) {
+                    let same = read_as.get(&l).filter(|&ol| old.get(ol) == Some(&o));
+                    if let Some(&ol) = same.or(first.get(&o)) {
                         slots[l] = Some(ol);
                         more = true;
                     }
@@ -172,13 +188,22 @@ impl Program {
                 self.states[n].copies.clear();
             }
         }
-        let slot_back: HashMap<usize, usize> = map.slots.iter().enumerate().filter_map(|(s, o)| Some(((*o)?, s))).collect();
+        // Per slot of `old`, the first here taking it over; another (a late slot or a copy, both
+        // stored) takes the same value from that one. The run before's slots and the memory read
+        // back into are only memory by now: those start empty.
+        let mut slot_back: HashMap<usize, usize> = HashMap::new();
         for (s, o) in map.slots.iter().enumerate() {
             let Some(o) = *o else { continue };
+            if let Some(&first) = slot_back.get(&o) {
+                self.copy_slot(first, s);
+                continue;
+            }
+            slot_back.insert(o, s);
             self.slots[s] = std::mem::take(&mut old.slots[o]);
             self.last[s] = std::mem::take(&mut old.last[o]);
             self.scratch[s] = std::mem::take(&mut old.scratch[o]);
         }
+        // Of nodes' outputs alone, each taken over by one slot.
         let slot = |o: &usize| slot_back.get(o).copied();
         self.emit_room = old.emit_room.iter().filter_map(|((o, k), &r)| Some(((slot(o)?, *k), r))).collect();
         self.empty_now = old.empty_now.iter().filter_map(slot).collect();
