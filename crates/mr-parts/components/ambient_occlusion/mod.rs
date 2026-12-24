@@ -35,7 +35,7 @@ fn diagonal(i: u32) -> [f32; 3] {
 /// `I` (none of its parts read).
 #[allow(clippy::too_many_arguments)]
 fn shade<S: Members, I: Set, Q: RayQuery<I> + ?Sized>(
-    h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, occluded: bool, rays: u32, seen: materials::Seen,
+    h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, ls: &[Light], faintest: f32, query: &Q, occluded: bool, rays: u32, seen: materials::Seen,
 ) -> Rgb {
     if h.material == 0 {
         return Rgb(l.sky);
@@ -54,7 +54,7 @@ fn shade<S: Members, I: Set, Q: RayQuery<I> + ?Sized>(
         share = free as f32 / rays as f32;
     }
     let c = seen.surface(h, list);
-    sun::lit(c, n, l, share, ls, origin, |li, d| [sunlit_shading::shadow(query, origin, li, d); 3])
+    sun::lit(c, n, l, share, ls, origin, faintest, |li, d| [sunlit_shading::shadow(query, origin, li, d); 3])
 }
 
 /// The same per pixel, in WGSL: the side's light times the share of free occlusion rays, the
@@ -90,8 +90,13 @@ fn $self.seen(px: vec2<u32>, origin: vec3<f32>, l: Light, d: vec3<f32>) -> f32 {
 "
 );
 
-/// The node; its fields: `occlusion_rays`, the features it is made with.
-pub struct Node(u32, mr_core::Chosen<holds::Features>);
+/// The node: its occlusion rays, how strong a light counts (`lights::faintest`) and the features
+/// it is made with.
+pub struct Node {
+    rays: u32,
+    faintest: f32,
+    features: mr_core::Chosen<holds::Features>,
+}
 
 /// `colour` per pixel, for scalar code built together (one function per holding of its hits
 /// and of the query it calls, so the build names the types: [`holds`]); generic over the camera
@@ -111,7 +116,7 @@ pub fn colour<O: Members, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F
     f: F,
     seen: materials::Seen,
 ) -> Rgb {
-    Rgb(shade(h, &cam.ray(px, extent), list, l, ls, query, f.holds::<Occluded>(), node.0, seen).0)
+    Rgb(shade(h, &cam.ray(px, extent), list, l, ls, node.faintest, query, f.holds::<Occluded>(), node.rays, seen).0)
 }
 materials::seen_holdings!([ray_query::holdings] colour<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
     h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, query: &Q) -> Rgb;
@@ -119,8 +124,8 @@ materials::seen_holdings!([ray_query::holdings] colour<C: Camera, Q: RayQuery<I>
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let (rays, occluded) = (self.0, self.1.holds::<Occluded>());
-        sunlit_shading::run(io, self.1, |_, h, ray, i: &Inputs| shade(h, ray, i.list, &i.sky, i.lights, i.query, occluded, rays, i.seen));
+        let (rays, occluded) = (self.rays, self.features.holds::<Occluded>());
+        sunlit_shading::run(io, self.features, |_, h, ray, i: &Inputs| shade(h, ray, i.list, &i.sky, i.lights, self.faintest, i.query, occluded, rays, i.seen));
     }
 }
 
@@ -143,7 +148,8 @@ pub fn component() -> Component {
         ..Component::new(
             "The material's colour times the side's light times (with occlusion) the share of free occlusion rays, plus times the sun's strength and n . toward where a ray from the hit point to the sun meets nothing; sky on a miss.",
             mr_core::node_maker(|k| {
-                Box::new(Node((k.get("occlusion_rays") as u32).clamp(1, 8), mr_core::made_with::<holds::Features>(k)))
+                let rays = (k.get("occlusion_rays") as u32).clamp(1, 8);
+                Box::new(Node { rays, faintest: lights::faintest(k), features: mr_core::made_with::<holds::Features>(k) })
             }),
         )
     })

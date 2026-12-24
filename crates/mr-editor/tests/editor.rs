@@ -2787,7 +2787,7 @@ fn the_view_input_lists_its_knobs_with_their_hints() {
     let fields = library.fields(view);
     let level = fields.iter().find(|f| f.name == "level").expect("the knob `level`");
     assert_eq!((level.value, level.default), (0.0, Some(0.0)));
-    let knobs = ["level", "headroom", "precision", "white"];
+    let knobs = ["level", "headroom", "precision", "white", "faintest_light"];
     for f in &fields {
         if knobs.contains(&f.name.as_str()) {
             assert!(f.doc.ends_with('.') && f.doc.matches(". ").count() == 0, "{}: {}", f.name, f.doc);

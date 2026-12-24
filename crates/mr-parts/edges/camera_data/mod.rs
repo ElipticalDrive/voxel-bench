@@ -187,8 +187,9 @@ fn variant(held: u32) -> Port {
 /// The knobs of an input node of camera data (`input view : camera data level=1`): `level`
 /// lets a component accepting only level views be used on any view through it; `headroom` and
 /// `precision` state the form of the colour the graph gives out and need recompilation;
-/// `white` is the user's offset from the default white point, read by the program's mapping.
-const KNOBS: &[InputKnob] = &[LEVEL, HEADROOM, PRECISION, WHITE];
+/// `white` is the user's offset from the default white point, read by the program's mapping;
+/// `faintest_light`, needing recompilation, is how faint a light still counts.
+const KNOBS: &[InputKnob] = &[LEVEL, HEADROOM, PRECISION, WHITE, FAINTEST_LIGHT];
 
 /// The headroom of the colour form above full white, in whole bits; 0 (none): SDR.
 const HEADROOM: InputKnob = InputKnob {
@@ -222,6 +223,19 @@ pub(crate) const WHITE: InputKnob = InputKnob {
     member: "",
     recompiles: false,
     most: f64::INFINITY,
+};
+
+/// How faint a light still counts, in stops below white (n: strength 2^-n), a whole number,
+/// at least 4: read by every node lit by the world's lights (`lights::faintest`), the
+/// references too.
+pub(crate) const FAINTEST_LIGHT: InputKnob = InputKnob {
+    name: "faintest_light",
+    default: 16.0,
+    doc: "How many stops below white a light's strength at a point may lie and still count there.",
+    apply: |_, _, _| {},
+    member: "",
+    recompiles: true,
+    most: 24.0,
 };
 
 /// Level views: the eye kept, the target lifted or lowered to the eye's height, the looking up

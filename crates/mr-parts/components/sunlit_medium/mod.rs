@@ -5,7 +5,7 @@
 //! ray its box holds ([`medium::span`], from a to b, S = b - a), per colour channel, tau(t, l)
 //! the medium's optical depth over the stretch from t of length l (`Medium::depth`, the world's
 //! description's: density l where it is even, whatever shape it has), the pixel is
-//! c exp(-tau(a, S)) plus, per light, its strength (at the span's middle) times the medium's
+//! c exp(-tau(a, S)) plus, per light counting there, its strength (at the span's middle) times the medium's
 //! scattering share times its S (of the medium it reads only the box, the extinction, its
 //! thinning with height and the scattering share), all summed by `crate::mean::Exact`. A
 //! light's S is its in-scattered share: the span cut in `steps` equal parts, part i (from the
@@ -51,13 +51,14 @@ const BOUND: fn(f64) -> u32 = |depth| if depth < 1.0 { 3 } else if depth < 4.0 {
 
 /// The colour `c` seen along `ray`, reaching `length`, through the medium `m` lit by `ls` in
 /// `steps` parts, by a query of hits holding `I`.
-fn through<I: Set, Q: RayQuery<I> + ?Sized>(c: Rgb, ray: &Ray, length: f32, m: &Medium, steps: u32, ls: &[Light], query: &Q) -> Rgb {
+#[allow(clippy::too_many_arguments)]
+fn through<I: Set, Q: RayQuery<I> + ?Sized>(c: Rgb, ray: &Ray, length: f32, m: &Medium, steps: u32, ls: &[Light], faintest: f32, query: &Q) -> Rgb {
     let Some((a, b)) = medium::span(m, ray, length) else { return c };
     let span = b - a;
     let n = steps as f32;
     let fade = m.depth(ray, a, span);
     let kept = [0, 1, 2].map(|k| c[k] * (-fade[k]).exp());
-    Rgb(lights::summed(kept, m.scattering, ls, sun::at(ray, a + span * 0.5), |li| {
+    Rgb(lights::summed(kept, m.scattering, ls, sun::at(ray, a + span * 0.5), faintest, |li| {
         let mut shares = [crate::mean::Exact::default(); 3];
         for i in 0..steps {
             let p = sun::at(ray, a + span * ((i as f32 + 0.5) / n));
@@ -72,9 +73,9 @@ fn through<I: Set, Q: RayQuery<I> + ?Sized>(c: Rgb, ray: &Ray, length: f32, m: &
 }
 
 /// The colour `c` seen along `ray` through every medium of `ms` in turn.
-fn seen<I: Set, Q: RayQuery<I> + ?Sized>(c: Rgb, ray: &Ray, ms: &[Medium], steps: u32, ls: &[Light], query: &Q) -> Rgb {
+fn seen<I: Set, Q: RayQuery<I> + ?Sized>(c: Rgb, ray: &Ray, ms: &[Medium], steps: u32, ls: &[Light], faintest: f32, query: &Q) -> Rgb {
     let length = medium::length(query, ray);
-    ms.iter().fold(c, |c, m| through(c, ray, length, m, steps, ls, query))
+    ms.iter().fold(c, |c, m| through(c, ray, length, m, steps, ls, faintest, query))
 }
 
 /// The same per pixel, in WGSL.
@@ -137,9 +138,11 @@ $end
 "
 );
 
-/// The node: the parts of a ray.
+/// The node: the parts of a ray, how strong a light counts (`lights::faintest`) and the features
+/// it is made with.
 pub struct Node {
     steps: u32,
+    faintest: f32,
     features: mr_core::Chosen<holds::Features>,
 }
 
@@ -153,15 +156,15 @@ pub fn shafts<C: Camera + ?Sized, Q: RayQuery<Plain> + ?Sized, F: Members>(
     node: &Node, px: [u32; 2], extent: [u32; 2], c: &Rgb, ls: &lights::Value, cam: &C, query: &Q, _: F,
     ms: Option<&media::Value>,
 ) -> Rgb {
-    ms.map_or(*c, |ms| seen(*c, &cam.ray(px, extent), ms, node.steps, ls, query))
+    ms.map_or(*c, |ms| seen(*c, &cam.ray(px, extent), ms, node.steps, ls, node.faintest, query))
 }
 crate::featured::featured!(shafts<C: Camera, Q: RayQuery<Plain>>(node: &Node, px: [u32; 2], extent: [u32; 2], c: &Rgb,
     ls: &lights::Value, cam: &C, query: &Q) -> Rgb; [media: medium::Mediated => ref ms: &media::Value]);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let steps = self.steps;
-        medium::run(io, self.features, |c, ray, i| seen(c, ray, i.media, steps, i.lights, i.query));
+        let (steps, faintest) = (self.steps, self.faintest);
+        medium::run(io, self.features, |c, ray, i| seen(c, ray, i.media, steps, i.lights, faintest, i.query));
     }
 }
 
@@ -186,7 +189,7 @@ pub fn component() -> Component {
             "The colour given seen through the world's media, each over the span of the camera's ray its box holds: times exp(-optical depth), plus each light's strength times the medium's scattering share times the shares of 1 - exp(-optical depth) of the span's parts whose middle sees the light; up to what the query meets, a far distance on a miss.",
             mr_core::node_maker(|k| {
                 let steps = (k.get("steps") as u32).clamp(1, MOST);
-                Box::new(Node { steps, features: mr_core::made_with::<holds::Features>(k) })
+                Box::new(Node { steps, faintest: lights::faintest(k), features: mr_core::made_with::<holds::Features>(k) })
             }),
         )
     })

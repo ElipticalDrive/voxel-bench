@@ -38,12 +38,13 @@ pub fn point(at: [f32; 3], n: [f32; 3]) -> [f32; 3] {
 /// which the share `open` of the side's light reaches it (1 where nothing occludes it) and
 /// `lights`: c side open plus, per light, c times its strength at `p` times n . d times its
 /// share seen per colour `seen(light, d)` (each 0 to 1), d its [`lights::toward`] from `p`,
-/// asked only where n . d is above 0 ([`lights::summed`]).
+/// asked only of a light counting at `p`, its strength there reaching `faintest`, and where
+/// n . d is above 0 ([`lights::summed`]).
 #[allow(clippy::too_many_arguments)]
 #[inline]
-pub fn lit(c: Vec3, n: [f32; 3], l: &Lights, open: f32, list: &[Light], p: [f32; 3], mut seen: impl FnMut(&Light, Vec3) -> Vec3) -> Rgb {
+pub fn lit(c: Vec3, n: [f32; 3], l: &Lights, open: f32, list: &[Light], p: [f32; 3], faintest: f32, mut seen: impl FnMut(&Light, Vec3) -> Vec3) -> Rgb {
     let side = l.side(n);
-    Rgb(lights::summed(c.map(|c| c * side * open), c, list, p, |light| {
+    Rgb(lights::summed(c.map(|c| c * side * open), c, list, p, faintest, |light| {
         let d = lights::toward(light, p);
         let facing = n[0] * d[0] + n[1] * d[1] + n[2] * d[2];
         if facing > 0.0 { seen(light, d).map(|share| facing * share) } else { [0.0; 3] }
@@ -54,9 +55,9 @@ pub fn lit(c: Vec3, n: [f32; 3], l: &Lights, open: f32, list: &[Light], p: [f32;
 /// `seen(point, light, d)`.
 #[allow(clippy::too_many_arguments)]
 #[inline]
-pub fn shade(c: Vec3, n: [f32; 3], t: f32, ray: &Ray, l: &Lights, list: &[Light], mut seen: impl FnMut([f32; 3], &Light, Vec3) -> Vec3) -> Rgb {
+pub fn shade(c: Vec3, n: [f32; 3], t: f32, ray: &Ray, l: &Lights, list: &[Light], faintest: f32, mut seen: impl FnMut([f32; 3], &Light, Vec3) -> Vec3) -> Rgb {
     let origin = point(at(ray, t), n);
-    lit(c, n, l, 1.0, list, origin, |light, d| seen(origin, light, d))
+    lit(c, n, l, 1.0, list, origin, faintest, |light, d| seen(origin, light, d))
 }
 
 /// The same as [`lit`] per pixel in WGSL, for a node of the family whose input ports are

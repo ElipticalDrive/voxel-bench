@@ -30,10 +30,11 @@ use crate::nodes::sunlit_shading::{self, Inputs};
 use map::{Knobs, Map};
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Members, Ray, Read, Spacing, Write};
 
-/// The node: its knobs, the features it is made with and its state, the frame's map per light in
-/// the list's order.
+/// The node: its knobs, how strong a light counts (`lights::faintest`), the features it is
+/// made with and its state, the frame's map per light in the list's order.
 pub struct Node {
     knobs: Knobs,
+    faintest: f32,
     features: mr_core::Chosen<holds::Features>,
     maps: Vec<Map>,
 }
@@ -60,7 +61,7 @@ fn shade<S: Members>(node: &Node, h: &Hit<S>, ray: &Ray, list: &[materials::Mate
     if h.material == 0 {
         return Rgb(l.sky);
     }
-    sun::shade(pics.surface(h, list), h.part::<Orientation>(), h.t, ray, l, ls, |p, light, _| {
+    sun::shade(pics.surface(h, list), h.part::<Orientation>(), h.t, ray, l, ls, node.faintest, |p, light, _| {
         let k = ls.iter().position(|x| std::ptr::eq(x, light)).expect("a light of the list");
         [node.maps[k].share(p, &node.knobs); 3]
     })
@@ -145,7 +146,7 @@ pub fn component() -> Component {
             mr_core::node_maker(|k| {
                 let whole = |name| k.get(name).max(0.0) as i32;
                 let knobs = Knobs { size: whole("size").max(1), filter: whole("filter"), bias: k.get("bias") as f32, search: whole("search") };
-                Box::new(Node { knobs, features: mr_core::made_with::<holds::Features>(k), maps: vec![] })
+                Box::new(Node { knobs, faintest: lights::faintest(k), features: mr_core::made_with::<holds::Features>(k), maps: vec![] })
             }),
         )
     })

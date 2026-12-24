@@ -57,7 +57,7 @@ fn seen<I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?Sized>(
 /// of its parts read), each light across its extent where `across`, through `panes` where given.
 #[allow(clippy::too_many_arguments)]
 fn shade<S: Members, I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?Sized>(
-    h: &Hit<S>, ray: &Ray, px: [u32; 2], rays: u32, across: bool, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q,
+    h: &Hit<S>, ray: &Ray, px: [u32; 2], rays: u32, across: bool, list: &[materials::Material], l: &Lights, ls: &[Light], faintest: f32, query: &Q,
     panes: Option<&Panes<B>>, pics: materials::Seen,
 ) -> Rgb {
     if h.material == 0 {
@@ -65,7 +65,7 @@ fn shade<S: Members, I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?
     }
     let n = h.part::<Orientation>();
     let c = pics.surface(h, list);
-    sun::shade(c, n, h.t, ray, l, ls, |o, li, d| seen(query, panes, o, li, d, px, rays, across))
+    sun::shade(c, n, h.t, ray, l, ls, faintest, |o, li, d| seen(query, panes, o, li, d, px, rays, across))
 }
 
 /// The same per pixel, in WGSL: the side's light unoccluded, each light seen by the share of
@@ -107,11 +107,12 @@ $end
 "
 );
 
-/// The node: the parts its hits hold, its rays per hit and light and the most surfaces met along
-/// one ray.
+/// The node: its rays per hit and light, the most surfaces met along one ray, how strong a light
+/// counts (`lights::faintest`) and the features it is made with.
 pub struct Node {
     rays: u32,
     layers: u32,
+    faintest: f32,
     features: mr_core::Chosen<holds::Features>,
 }
 
@@ -136,7 +137,7 @@ pub fn colour<O: Members, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F
 ) -> Rgb {
     let (across, panes) = (f.holds::<Extended>(), Panes::of(query, shares, &seen, node.layers));
     let c = sunlit_shading::through(h, &cam.ray(px, extent), panes.as_ref(), |h, ray| {
-        shade(h, ray, px, node.rays, across, list, l, ls, query, panes.as_ref(), seen)
+        shade(h, ray, px, node.rays, across, list, l, ls, node.faintest, query, panes.as_ref(), seen)
     });
     Rgb(c.0)
 }
@@ -150,7 +151,7 @@ impl DynNode for Node {
         sunlit_shading::run(io, self.features, |px, h, ray, i: &Inputs| {
             let panes = i.panes(layers);
             sunlit_shading::through(h, ray, panes.as_ref(), |h, ray| {
-                shade(h, ray, px, rays, across, i.list, &i.sky, i.lights, i.query, panes.as_ref(), i.seen)
+                shade(h, ray, px, rays, across, i.list, &i.sky, i.lights, self.faintest, i.query, panes.as_ref(), i.seen)
             })
         });
     }
@@ -181,6 +182,7 @@ pub fn component() -> Component {
                 Box::new(Node {
                     rays: (k.get("rays") as u32).clamp(1, MOST),
                     layers: sunlit_shading::layers(k),
+                    faintest: lights::faintest(k),
                     features: mr_core::made_with::<holds::Features>(k),
                 })
             }),

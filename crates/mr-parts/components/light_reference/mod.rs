@@ -229,14 +229,15 @@ fn through<S: Members, J: Set, B: RayQuery<J> + ?Sized>(
 }
 
 /// The node: its rays per hit and light, its occlusion rays per hit, the most surfaces met along one ray (`layers`), the
-/// seed of its bounces, the frame's number (how many frames `advance` began) and the features it
-/// is made with.
+/// seed of its bounces, the frame's number (how many frames `advance` began), how strong a
+/// light counts (`lights::faintest`) and the features it is made with.
 pub struct Node {
     rays: u32,
     occlusion_rays: u32,
     layers: u32,
     seed: u32,
     frame: u32,
+    faintest: f32,
     features: mr_core::Chosen<holds::Features>,
 }
 
@@ -253,7 +254,7 @@ impl Node {
         &self, f: &impl Members, c: [f32; 3], n: [f32; 3], p: [f32; 3], open: f32, a: &Around<Q, B>,
     ) -> Rgb {
         let across = f.holds::<Extended>();
-        sun::lit(c, n, a.l, open, a.ls, p, |li, _| {
+        sun::lit(c, n, a.l, open, a.ls, p, self.faintest, |li, _| {
             sampled(a.query, a.panes.as_ref(), p, li, self.rays, across, |i| lights::shape(li).place(a.px, i)).map(|s| s as f32)
         })
     }
@@ -374,6 +375,7 @@ pub fn component() -> Component {
                     layers: sunlit_shading::layers(k),
                     seed: k.get("seed") as u32,
                     frame: 0,
+                    faintest: lights::faintest(k),
                     features: mr_core::made_with::<holds::Features>(k),
                 })
             }),

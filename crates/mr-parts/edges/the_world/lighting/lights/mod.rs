@@ -125,21 +125,36 @@ pub fn strength(l: &Light, p: [f32; 3]) -> Vec3 {
     }
 }
 
-/// `first` plus, per light of `list`, `weight` times its [`strength`] at `p` times its
-/// `share(light)`, per colour, each product an f32 one: the one statement of the sum over the
-/// lights, for whatever they shine on. All terms summed exactly and rounded once
+/// The strength from which on a light counts at a point: 2^-n, n the view's knob
+/// `faintest_light` reaching a node made with `k`, rounded, 4 to 24 (WGSL: `$self.counts`,
+/// [`counts_wgsl!`]).
+pub fn faintest(k: &mr_core::Knobs) -> f32 {
+    let stops = k.recompiled("faintest_light").expect("a view reaches every node lit by the lights");
+    let stops = stops.round_ties_even().clamp(4.0, 24.0);
+    f32::from_bits((127 - stops as u32) << 23)
+}
+
+/// The lights of `list` that count at `p`, each with its [`strength`] there: those of which some
+/// colour's reaches `faintest` ([`faintest()`]).
+#[inline]
+pub fn reaching(list: &[Light], p: Vec3, faintest: f32) -> impl Iterator<Item = (&Light, Vec3)> {
+    list.iter().map(move |l| (l, strength(l, p))).filter(move |(_, s)| s.iter().any(|&c| c >= faintest))
+}
+
+/// `first` plus, per light of `list` counting at `p` ([`reaching`]), `weight` times its strength
+/// there times its `share(light)`, per colour, each product an f32 one: the one statement of the
+/// sum over the lights, for whatever they shine on. All terms summed exactly and rounded once
 /// ([`crate::mean::Exact`]), so in any order; a light whose share is 0 adds nothing.
 #[inline]
-pub fn summed(first: Vec3, weight: Vec3, list: &[Light], p: Vec3, mut share: impl FnMut(&Light) -> Vec3) -> Vec3 {
+pub fn summed(first: Vec3, weight: Vec3, list: &[Light], p: Vec3, faintest: f32, mut share: impl FnMut(&Light) -> Vec3) -> Vec3 {
     let mut sums = first.map(|x| {
         let mut sum = crate::mean::Exact::default();
         sum.add(x, 1);
         sum
     });
-    for light in list {
+    for (light, s) in reaching(list, p, faintest) {
         let share = share(light);
         if share != [0.0; 3] {
-            let s = strength(light, p);
             (0..3).for_each(|k| sums[k].add(weight[k] * s[k] * share[k], 1));
         }
     }
@@ -309,15 +324,30 @@ fn light_extent(l: Light, p: vec3<f32>) -> array<vec3<f32>, 2> {
 "
 );
 
+/// Whether a light counts at a point ([`reaching`]), in WGSL:
+/// `fn $self.counts(li: Light, p: vec3<f32>) -> bool`.
+macro_rules! counts_wgsl {
+    () => {
+        "
+fn $self.counts(li: Light, p: vec3<f32>) -> bool {
+    let stops = clamp(i32(round(f32($knob.faintest_light))), 4, 24);
+    return any(light_strength(li, p) >= vec3<f32>(bitcast<f32>(u32(127 - stops) << 23u)));
+}
+"
+    };
+}
+pub(crate) use counts_wgsl;
+
 /// The same as [`summed`] in WGSL, for a node whose port of lights is named `$lights`:
 /// `fn $self.light_sum(p: vec3<f32>, first: vec3<f32>, weight: vec3<f32> PARAMS) -> vec3<f32>`,
 /// calling the node's own `fn $self.share(li: Light, p: vec3<f32> PARAMS) -> vec3<f32>`, PARAMS
 /// (`", NAME: TYPE.."`) what a share is told besides, handed on as `$args` (`", NAME.."`). It
-/// holds `crate::mean`'s WGSL.
+/// holds `crate::mean`'s WGSL and [`counts_wgsl!`].
 macro_rules! sum_wgsl {
     ($lights:literal, $params:literal, $args:literal) => {
         concat!(
             crate::mean::exact_wgsl!(),
+            crate::edges::the_world::lighting::lights::counts_wgsl!(),
             "
 // One channel after another: three exact sums live at once came out 1-2 steps high on some
 // pixels on the GPU (NVIDIA, as pointers or by value; the CPU equal). A light's share is asked
@@ -333,7 +363,8 @@ fn $self.light_sum(p: vec3<f32>, first: vec3<f32>, weight: vec3<f32>", $params, 
             let li = $any.", $lights, "(i);
             var share = shares[min(i, 7u)];
             if (k == 0 || i >= 8u) {
-                share = $self.share(li, p", $args, ");
+                share = vec3<f32>(0.0);
+                if ($self.counts(li, p)) { share = $self.share(li, p", $args, "); }
                 if (i < 8u) { shares[i] = share; }
             }
             if (share[k] != 0.0) { $self.exact_add(&e, weight[k] * light_strength(li, p)[k] * share[k], 1); }
@@ -473,6 +504,38 @@ mod tests {
         let mut w = vec![];
         l.write(&mut w);
         assert_eq!((w.len(), Light::read(&w)), (Light::WORDS, l));
+    }
+
+    /// At a threshold of 2^-n a light just reaching it, in one colour, counts; one a step below,
+    /// a point light's falling off below it and one of no strength add nothing and their share
+    /// (its rays) is never asked.
+    #[test]
+    fn a_light_counts_from_the_threshold_on_and_a_fainter_one_is_never_asked() {
+        for stops in [4, 16, 24] {
+            let least = 0.5f32.powi(stops);
+            let toward = |s: Vec3| Light::direction([0.0, 1.0, 0.0], s, 0.0);
+            let list = [
+                toward([least.next_down(); 3]),
+                toward([0.0, least, 0.0]),
+                Light::point([0.0, 2.0, 0.0], [4.0 * least; 3]),
+                Light::point([0.0, 2.0, 0.0], [(4.0 * least).next_down(); 3]),
+                toward([0.0; 3]),
+            ];
+            let mut asked = vec![];
+            let sum = summed([0.0; 3], [1.0; 3], &list, [0.0; 3], least, |l| {
+                asked.push(*l);
+                [1.0; 3]
+            });
+            assert_eq!((sum, asked), ([least, 2.0 * least, least], vec![list[1], list[2]]), "{stops} stops");
+        }
+    }
+
+    #[test]
+    fn the_threshold_is_the_views_knob_in_whole_stops_kept_in_its_range() {
+        let at = |n| faintest(&mr_core::Knobs { recompiling: vec![("faintest_light", n)], ..Default::default() });
+        for (n, stops) in [(16.0, 16), (24.0, 24), (7.4, 7), (0.0, 4), (-3.0, 4)] {
+            assert_eq!(at(n), 0.5f32.powi(stops), "{n}");
+        }
     }
 
     #[test]

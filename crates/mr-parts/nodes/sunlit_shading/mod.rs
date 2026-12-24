@@ -6,8 +6,9 @@
 //! the light's strength at the hit point times max(0, n . toward) times the share of rays from
 //! the hit point towards the light (across its extent: a direction light's angular size, an
 //! area light's edges, a point's none) meeting nothing before it, so angular size zero is the
-//! hard shadow exactly; the terms are summed; a miss shows the sky. What
-//! else a component does is a feature a view asks for (`crate::featured`: extent, transparency,
+//! hard shadow exactly; a light whose strength at the hit point is fainter than the view's
+//! `faintest_light` counts nothing (`lights::reaching`); the terms are summed; a miss shows the
+//! sky. What else a component does is a feature a view asks for (`crate::featured`: extent, transparency,
 //! bounces, occlusion), each a term or a loop that may be left out; one reference holds them all.
 //!
 //! Its components share their inputs ([`ports`]), their function's reads ([`function`]), the

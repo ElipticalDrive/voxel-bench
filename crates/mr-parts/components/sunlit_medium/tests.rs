@@ -46,14 +46,14 @@ fn one_ray<Q: RayQuery<Plain>>(h: &Hit<Full>, ray: &Ray, sun: &Light, query: &Q)
     }
     let n = h.part::<Orientation>();
     let c = materials::colour(&LIST, h.material);
-    sun::shade(c, n, h.t, ray, &LIGHTS, &[*sun], |origin, _, dir| if query.cast(&Ray { origin, dir }, sun::TMAX).is_none() { [1.0; 3] } else { [0.0; 3] })
+    sun::shade(c, n, h.t, ray, &LIGHTS, &[*sun], 0.0, |origin, _, dir| if query.cast(&Ray { origin, dir }, sun::TMAX).is_none() { [1.0; 3] } else { [0.0; 3] })
 }
 
 /// The surface as one shadow ray shows it ([`one_ray`]) seen through a medium of `density`
 /// filling all of space, in `steps` parts, up to the hit's t (`FAR` on a miss).
 fn shade<Q: RayQuery<Plain>>(h: &Hit<Full>, ray: &Ray, density: f32, steps: u32, sun: &Light, query: &Q) -> Rgb {
     let length = if h.material == 0 { FAR } else { h.t };
-    through(one_ray(h, ray, sun, query), ray, length, &Medium::everywhere(density), steps, &[*sun], query)
+    through(one_ray(h, ray, sun, query), ray, length, &Medium::everywhere(density), steps, &[*sun], 0.0, query)
 }
 
 /// Density 0 is the colour given bit for bit (here one shadow ray's shading), whatever `steps` says: random suns,

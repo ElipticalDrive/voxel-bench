@@ -69,7 +69,7 @@ fn corner_share<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, cell: [i32; 3], n: [
 /// read).
 #[allow(clippy::too_many_arguments)]
 fn shade<S: Members, I: Set, Q: RayQuery<I> + ?Sized>(
-    h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, occluded: bool, seen: materials::Seen,
+    h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, ls: &[Light], faintest: f32, query: &Q, occluded: bool, seen: materials::Seen,
 ) -> Rgb {
     if h.material == 0 {
         return Rgb(l.sky);
@@ -78,12 +78,12 @@ fn shade<S: Members, I: Set, Q: RayQuery<I> + ?Sized>(
     let c = seen.surface(h, list);
     let origin = sun::point(sun::at(ray, h.t), n);
     let share = if occluded && n != [0.0; 3] { corner_share(query, h.cell, n, origin) } else { 1.0 };
-    sun::lit(c, n, l, share, ls, origin, |li, d| [sunlit_shading::shadow(query, origin, li, d); 3])
+    sun::lit(c, n, l, share, ls, origin, faintest, |li, d| [sunlit_shading::shadow(query, origin, li, d); 3])
 }
 
 /// The same per pixel, in WGSL.
 // NEW(corner_ao): code an API reads (WGSL text, or the path of the scalar function): rewrite
-const WGSL: &str = concat!(materials::seen_wgsl!("hits"), "
+const WGSL: &str = concat!(materials::seen_wgsl!("hits"), lights::counts_wgsl!(), "
 fn $self.solid(c: vec3<i32>, n: vec3<f32>) -> bool {
     let q = $query.cast(Ray(vec3<f32>(c) + vec3<f32>(0.5), n), 0.25);
     return q.material != 0u;
@@ -140,7 +140,7 @@ $end
         let li = $any.lights(i);
         let d = light_toward(li, origin);
         let facing = n.x * d.x + n.y * d.y + n.z * d.z;
-        if (facing > 0.0) {
+        if (facing > 0.0 && $self.counts(li, origin)) {
             let q = $query.cast(Ray(origin, d), light_reach(li, origin));
             if (q.material == 0u) {
                 let s = light_strength(li, origin);
@@ -152,8 +152,11 @@ $end
 }
 ");
 
-/// The node; its field: the parts its hits hold.
-pub struct Node(mr_core::Chosen<holds::Features>);
+/// The node: how strong a light counts (`lights::faintest`) and the features it is made with.
+pub struct Node {
+    faintest: f32,
+    features: mr_core::Chosen<holds::Features>,
+}
 
 /// `colour` per pixel, for scalar code built together (one function per holding of its hits
 /// and of the query it calls, so the build names the types: [`holds`]); generic over the camera
@@ -162,7 +165,7 @@ pub struct Node(mr_core::Chosen<holds::Features>);
 #[inline]
 // NEW(corner_ao): the pattern's code: rewrite, or keep where it is the same
 pub fn colour<O: Members, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Members>(
-    _: &Node,
+    node: &Node,
     px: [u32; 2],
     extent: [u32; 2],
     h: &Hit<O>,
@@ -174,7 +177,7 @@ pub fn colour<O: Members, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F
     f: F,
     seen: materials::Seen,
 ) -> Rgb {
-    Rgb(shade(h, &cam.ray(px, extent), list, l, ls, query, f.holds::<Occluded>(), seen).0)
+    Rgb(shade(h, &cam.ray(px, extent), list, l, ls, node.faintest, query, f.holds::<Occluded>(), seen).0)
 }
 materials::seen_holdings!([ray_query::holdings] colour<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
     h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, query: &Q) -> Rgb;
@@ -183,8 +186,8 @@ materials::seen_holdings!([ray_query::holdings] colour<C: Camera, Q: RayQuery<I>
 impl DynNode for Node {
     // NEW(corner_ao): the pattern's code: rewrite, or keep where it is the same
     fn call(&mut self, _: usize, io: &mut Io) {
-        let occluded = self.0.holds::<Occluded>();
-        sunlit_shading::run(io, self.0, |_, h, ray, i: &Inputs| shade(h, ray, i.list, &i.sky, i.lights, i.query, occluded, i.seen));
+        let occluded = self.features.holds::<Occluded>();
+        sunlit_shading::run(io, self.features, |_, h, ray, i: &Inputs| shade(h, ray, i.list, &i.sky, i.lights, self.faintest, i.query, occluded, i.seen));
     }
 }
 
@@ -202,7 +205,7 @@ pub fn component() -> Component {
         loss: mr_core::Loss::Design,
         ..Component::new(
             "The material's colour times the side's light times (with occlusion) the voxel corner occlusion of the face (lossy: not the reference's occlusion rays), plus times the sun's strength and n . toward where a ray from the hit point to the sun meets nothing; sky on a miss.",
-            mr_core::node_maker(|k| Box::new(Node(mr_core::made_with::<holds::Features>(k)))),
+            mr_core::node_maker(|k| Box::new(Node { faintest: lights::faintest(k), features: mr_core::made_with::<holds::Features>(k) })),
         )
     })
 }
@@ -266,7 +269,7 @@ mod tests {
         let list = [materials::Material { colour: [0.5, 0.25, 1.0] }];
         let l = Lights { sky: [0.1; 3], sides: [0.5; 6] };
         let ls = [Light::direction([0.0, 1.0, 0.0], [1.0, 1.0, 1.0], 0.0)];
-        let got = shade(&hit, &ray, &list, &l, &ls, &q, true, materials::Seen::default());
+        let got = shade(&hit, &ray, &list, &l, &ls, 0.0, &q, true, materials::Seen::default());
         assert_eq!(got, Rgb([0.5 * 0.5 + 0.5, 0.25 * 0.5 + 0.25, 0.5 + 1.0]));
     }
 }

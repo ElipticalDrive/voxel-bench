@@ -58,7 +58,8 @@ fn scattered<I: Set, Q: RayQuery<I> + ?Sized>(ray: &Ray, a: f64, s: f64, m: &Med
 }
 
 /// The colour `c` seen along `ray`, reaching `length`, through the medium `m` lit by `ls`.
-fn through<I: Set, Q: RayQuery<I> + ?Sized>(c: Rgb, ray: &Ray, length: f64, m: &Medium, steps: u32, ls: &[Light], query: &Q) -> Rgb {
+#[allow(clippy::too_many_arguments)]
+fn through<I: Set, Q: RayQuery<I> + ?Sized>(c: Rgb, ray: &Ray, length: f64, m: &Medium, steps: u32, ls: &[Light], faintest: f32, query: &Q) -> Rgb {
     let Some((a, b)) = medium::span_exact(m, ray, length) else { return c };
     if m.extinction.iter().all(|&e| e <= 0.0) {
         return c;
@@ -67,8 +68,7 @@ fn through<I: Set, Q: RayQuery<I> + ?Sized>(c: Rgb, ray: &Ray, length: f64, m: &
     let middle = at(ray, a + s * 0.5);
     let kept = m.depth_exact(ray, a, s);
     let mut out = [0, 1, 2].map(|k| f64::from(c[k]) * (-kept[k]).exp());
-    for li in ls {
-        let strength = lights::strength(li, middle);
+    for (li, strength) in lights::reaching(ls, middle, faintest) {
         let lit = scattered(ray, a, s, m, steps, li, query);
         (0..3).for_each(|k| out[k] += f64::from(strength[k]) * f64::from(m.scattering[k]) * lit[k]);
     }
@@ -76,17 +76,19 @@ fn through<I: Set, Q: RayQuery<I> + ?Sized>(c: Rgb, ray: &Ray, length: f64, m: &
 }
 
 /// The colour `c` seen along `ray` through every medium of `ms` in turn.
-fn seen<I: Set, Q: RayQuery<I> + ?Sized>(c: Rgb, ray: &Ray, ms: &[Medium], steps: u32, ls: &[Light], query: &Q) -> Rgb {
+fn seen<I: Set, Q: RayQuery<I> + ?Sized>(c: Rgb, ray: &Ray, ms: &[Medium], steps: u32, ls: &[Light], faintest: f32, query: &Q) -> Rgb {
     if let Some(m) = ms.iter().find(|m| !medium::renders(m)) {
         panic!("refused: a medium this reference does not render (emission, anisotropy or refraction): {m:?}");
     }
     let length = f64::from(medium::length(query, ray));
-    ms.iter().fold(c, |c, m| through(c, ray, length, m, steps, ls, query))
+    ms.iter().fold(c, |c, m| through(c, ray, length, m, steps, ls, faintest, query))
 }
 
-/// The node: the parts of a ray.
+/// The node: the parts of a ray, how strong a light counts (`lights::faintest`) and the features
+/// it is made with.
 pub struct Node {
     steps: u32,
+    faintest: f32,
     features: mr_core::Chosen<holds::Features>,
 }
 
@@ -100,15 +102,15 @@ pub fn colour<C: Camera + ?Sized, Q: RayQuery<Plain> + ?Sized, F: Members>(
     node: &Node, px: [u32; 2], extent: [u32; 2], c: &Rgb, ls: &lights::Value, cam: &C, query: &Q, _: F,
     ms: Option<&media::Value>,
 ) -> Rgb {
-    ms.map_or(*c, |ms| seen(*c, &cam.ray(px, extent), ms, node.steps, ls, query))
+    ms.map_or(*c, |ms| seen(*c, &cam.ray(px, extent), ms, node.steps, ls, node.faintest, query))
 }
 crate::featured::featured!(colour<C: Camera, Q: RayQuery<Plain>>(node: &Node, px: [u32; 2], extent: [u32; 2], c: &Rgb,
     ls: &lights::Value, cam: &C, query: &Q) -> Rgb; [media: medium::Mediated => ref ms: &media::Value]);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let steps = self.steps;
-        medium::run(io, self.features, |c, ray, i| seen(c, ray, i.media, steps, i.lights, i.query));
+        let (steps, faintest) = (self.steps, self.faintest);
+        medium::run(io, self.features, |c, ray, i| seen(c, ray, i.media, steps, i.lights, faintest, i.query));
     }
 }
 
@@ -126,7 +128,7 @@ pub fn component() -> Component {
             "Reference, its own march in f64: the colour given seen through the world's media, each over the span of the camera's ray its box holds: times exp(-density span), plus each light's strength times the medium's scattering share times the shares of 1 - exp(-density span) of the span's parts whose middle sees the light; up to what the query meets, a far distance on a miss.",
             mr_core::node_maker(|k| {
                 let steps = (k.get("steps") as u32).clamp(1, MOST);
-                Box::new(Node { steps, features: mr_core::made_with::<holds::Features>(k) })
+                Box::new(Node { steps, faintest: lights::faintest(k), features: mr_core::made_with::<holds::Features>(k) })
             }),
         )
     })

@@ -63,21 +63,21 @@ fn face(p: [f32; 3], cell: [i32; 3]) -> [f32; 3] {
 
 /// The ambient and direct terms of a hit of material `material` at `at` (before the offset)
 /// oriented `n`, its point moved off the face, and that point.
-fn lit<I: Set, Q: RayQuery<I> + ?Sized>(c: [f32; 3], at: [f32; 3], n: [f32; 3], l: &Lights, ls: &[Light], query: &Q) -> (Rgb, [f32; 3]) {
+fn lit<I: Set, Q: RayQuery<I> + ?Sized>(c: [f32; 3], at: [f32; 3], n: [f32; 3], l: &Lights, ls: &[Light], faintest: f32, query: &Q) -> (Rgb, [f32; 3]) {
     let origin = sun::point(at, n);
-    (sun::lit(c, n, l, 1.0, ls, origin, |li, d| [sunlit_shading::shadow(query, origin, li, d); 3]), origin)
+    (sun::lit(c, n, l, 1.0, ls, origin, faintest, |li, d| [sunlit_shading::shadow(query, origin, li, d); 3]), origin)
 }
 
 /// The colour of hit `h`, met along `ray` at pixel `px`, its bounce drawn for `seed` and
 /// `frame` where `bounced`, of a query of hits holding `I` (none of its parts read).
 #[allow(clippy::too_many_arguments)]
-fn shade<S: Members, I: Set, Q: RayQuery<I> + ?Sized>(h: &Hit<S>, ray: &Ray, px: [u32; 2], bounced: bool, seed: u32, frame: u32, list: &[materials::Material], l: &Lights, ls: &[Light], query: &Q, seen: materials::Seen) -> Rgb {
+fn shade<S: Members, I: Set, Q: RayQuery<I> + ?Sized>(h: &Hit<S>, ray: &Ray, px: [u32; 2], bounced: bool, seed: u32, frame: u32, list: &[materials::Material], l: &Lights, ls: &[Light], faintest: f32, query: &Q, seen: materials::Seen) -> Rgb {
     if h.material == 0 {
         return Rgb(l.sky);
     }
     let n = h.part::<Orientation>();
     let c = seen.surface(h, list);
-    let (own, origin) = lit(c, sun::at(ray, h.t), n, l, ls, query);
+    let (own, origin) = lit(c, sun::at(ray, h.t), n, l, ls, faintest, query);
     if !bounced {
         return own;
     }
@@ -91,17 +91,18 @@ fn shade<S: Members, I: Set, Q: RayQuery<I> + ?Sized>(h: &Hit<S>, ray: &Ray, px:
             // Along a bounce ray no camera made: read at a point.
             let place = ray_query::place(&Ray { origin, dir }, b.t, b.cell, m);
             let at = Spot { material: b.material, side: ray_query::side(m), place, ..Spot::default() };
-            *lit(seen.surface(at, list), p, m, l, ls, query).0
+            *lit(seen.surface(at, list), p, m, l, ls, faintest, query).0
         }
     };
     Rgb([0, 1, 2].map(|k| own[k] + c[k] * brought[k]))
 }
 
-/// The node: the parts its hits hold, its seed and the frame's number (how many frames
-/// `advance` began).
+/// The node: its seed, the frame's number (how many frames `advance` began), how strong a light
+/// counts (`lights::faintest`) and the features it is made with.
 pub struct Node {
     seed: u32,
     frame: u32,
+    faintest: f32,
     features: mr_core::Chosen<holds::Features>,
 }
 
@@ -129,7 +130,7 @@ pub fn colour<O: Members, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F
     f: F,
     seen: materials::Seen,
 ) -> Rgb {
-    Rgb(shade(h, &cam.ray(px, extent), px, f.holds::<Bounced>(), node.seed, node.frame, list, l, ls, query, seen).0)
+    Rgb(shade(h, &cam.ray(px, extent), px, f.holds::<Bounced>(), node.seed, node.frame, list, l, ls, node.faintest, query, seen).0)
 }
 materials::seen_holdings!([ray_query::holdings] colour<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
     h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, query: &Q) -> Rgb;
@@ -141,7 +142,7 @@ impl DynNode for Node {
             advance(self);
         } else {
             let (seed, frame, bounced) = (self.seed, self.frame, self.features.holds::<Bounced>());
-            sunlit_shading::run(io, self.features, |px, h, ray, i: &Inputs| shade(h, ray, px, bounced, seed, frame, i.list, &i.sky, i.lights, i.query, i.seen));
+            sunlit_shading::run(io, self.features, |px, h, ray, i: &Inputs| shade(h, ray, px, bounced, seed, frame, i.list, &i.sky, i.lights, self.faintest, i.query, i.seen));
         }
     }
 }
@@ -157,7 +158,7 @@ pub fn component() -> Component {
         ..Component::new(
             "The material's colour times the side's light, plus times the sun's strength and n . toward where a ray from the hit point to the sun meets nothing, plus (with bounces) times the shaded colour of what a bounce ray drawn per pixel and frame meets; sky on a miss.",
             mr_core::node_maker(|k| {
-                let node = Node { seed: k.get("seed") as u32, frame: 0, features: mr_core::made_with::<holds::Features>(k) };
+                let node = Node { seed: k.get("seed") as u32, frame: 0, faintest: lights::faintest(k), features: mr_core::made_with::<holds::Features>(k) };
                 Box::new(node)
             }),
         )
