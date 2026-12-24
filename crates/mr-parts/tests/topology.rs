@@ -111,9 +111,9 @@ fn planted(g: &Graph, deterministic: bool) -> (Program, Arc<Seen>) {
 }
 
 /// Asks `p` for values until `is` (60 s bound a hang).
-fn until(p: &mut Program, is: impl Fn() -> bool) {
+fn until(p: &mut Program, is: impl Fn(&Program) -> bool) {
     let start = Instant::now();
-    while !is() {
+    while !is(p) {
         assert!(start.elapsed() < Duration::from_secs(60), "a producer stopped: {:?}", p.ran_on());
         p.next_stored().unwrap_or_else(|f| panic!("{f}"));
     }
@@ -158,8 +158,11 @@ fn each_unit_runs_what_is_placed_on_it_on_its_cores() {
     for stated in [false, true] {
         let g = built(|s| units(s, stated));
         let (mut p, seen) = planted(&g, false);
-        let ids: Vec<u32> = (0..4).chain(100..104).chain(200..202).collect();
-        until(&mut p, || ids.iter().all(|&id| seen.gave(id).len() >= 20));
+        // Ten producers and their ten readers: these run at their own pace, so each is waited for.
+        until(&mut p, |p| {
+            let calls: Vec<u64> = p.ran_on().iter().flat_map(|r| r.calls.iter().map(|c| c.1)).collect();
+            calls.len() == 20 && calls.iter().all(|&n| n >= 20)
+        });
         let ran = p.ran_on();
         let (one, two) = (on(&ran, "one"), on(&ran, "two"));
         assert_eq!((one.cores, names(one)), (1, vec!["a0", "a1", "a2", "a3"]));
@@ -200,7 +203,7 @@ fn a_part_across_units_runs_each_node_on_its_own() {
     let mut gave: Vec<Vec<Vec<u32>>> = vec![];
     for deterministic in [false, true] {
         let (mut p, seen) = planted(&built(across), deterministic);
-        until(&mut p, || seen.gave(4).len() >= 20);
+        until(&mut p, |_| seen.gave(4).len() >= 20);
         assert_eq!(p.tasks(), 2);
         let apart = p.edges().iter().find(|e| e.edge == "c.out -> d.in").unwrap().lockstep.clone();
         assert_eq!(apart, Some(Err("its two parts run on the cores of two units".into())));
@@ -243,7 +246,7 @@ fn merging_parts_across_units_is_an_option_giving_the_same_values_at_each_settin
         let seen = Arc::new(Seen::default());
         let options = Options { merge, ..Options::default() };
         let mut p = Program::compile_with(&g, &library(&seen), options).unwrap_or_else(|e| panic!("{e:?}"));
-        until(&mut p, || seen.gave(4).len() >= 20);
+        until(&mut p, |_| seen.gave(4).len() >= 20);
         assert_eq!(p.tasks(), tasks, "{merge:?}");
         for (edge, why) in [("a.out -> b.in", a_b), ("b.out -> c.in", b_c)] {
             let shown = p.edges().iter().find(|e| e.edge == edge).unwrap().lockstep.clone();
@@ -268,7 +271,7 @@ fn the_deterministic_schedule_gives_the_values_the_free_one_gives() {
     let gave = |deterministic: bool| -> HashMap<u32, Vec<u32>> {
         let (mut p, seen) = planted(&g, deterministic);
         let ids: Vec<u32> = (0..4).chain(100..104).chain(200..202).collect();
-        until(&mut p, || ids.iter().all(|&id| seen.gave(id).len() >= 10));
+        until(&mut p, |_| ids.iter().all(|&id| seen.gave(id).len() >= 10));
         assert_eq!(names(on(&p.ran_on(), "two")), ["b0", "b1", "b2", "b3"]);
         ids.iter().map(|&id| (id, seen.gave(id)[..10].to_vec())).collect()
     };
