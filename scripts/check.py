@@ -256,7 +256,8 @@ def builder(args):
             time.sleep(1)
 
 
-# A test binary (with its children) whose CPU time stands still for HANG seconds, while none of
+# A test binary (with its children) using next to no CPU time (under 0.5 s: threads that only
+# poll) for HANG seconds, while none of
 # its processes waits for a core token of another checkout (it holds the queue file `wait.lock`
 # of the core tokens then, the one wait that may last long), is hung: its running tests named,
 # its threads' stacks shown as far as our own crates, and it is stopped (cargo counts it failed).
@@ -287,11 +288,13 @@ def hang_watch(pid, limit, stop, log=None, poll=5.0):
                        for d in os.listdir(f"/proc/{k}/fd"))
         except OSError:
             return False
+    ticks = os.sysconf("SC_CLK_TCK") / 2
     last, since = None, time.monotonic()
     while not stop.wait(poll):
         ps = below()
-        cpu = sorted(ps)
-        if cpu != last or any(locked(k) for k, _ in ps):
+        cpu = dict(ps)
+        if (last is None or cpu.keys() != last.keys() or sum(cpu.values()) - sum(last.values()) > ticks
+                or any(locked(k) for k in cpu)):
             last, since = cpu, time.monotonic()
         elif ps and time.monotonic() - since >= limit:
             text = log.read_text(errors="replace") if log else ""
@@ -313,7 +316,6 @@ def hang_self_check():
     """A planted process blocked on a pipe is stopped; one spinning, one holding the queue file
     of the core tokens are not."""
     import tempfile
-    import threading
     here = pathlib.Path(tempfile.mkdtemp()) / "mr-cores"
     here.mkdir()
     code = {"pipe": "import os; os.read(os.pipe()[0], 1)",
