@@ -13,7 +13,7 @@
 //! writes the grid whole and the grids join by the scatter's combine. An ordered combine there
 //! is refused by name, and so is a grid whose extent is read in pieces.
 use mr_core::structure::{Node, Structure, Unit};
-use mr_core::{Access, Combine, Component, Domain, DynNode, FnDecl, Graph, Io, Library, Options, Out, Program, Read, Write};
+use mr_core::{Access, Combine, Component, Domain, DynNode, FnDecl, Graph, Io, Library, Options, Out, Program, Read, UnitSpec, Write};
 use mr_testing::{built, end, frame_stored, graph, link, node_of};
 
 /// The device slot the system itself runs on.
@@ -349,6 +349,8 @@ fn library() -> Library {
         ("items_sum", mr_core::component_maker(items_sum)),
         ("items_ordered", mr_core::component_maker(items_ordered)),
         ("items_mark", mr_core::component_maker(items_mark)),
+        ("items_nearest", mr_core::component_maker(items_nearest)),
+        ("grid_nearest", mr_core::component_maker(grid_nearest)),
         ("crashing", planted(&colour, Access::AtOwn, view.1)),
         ("unsplit", planted(&tiles, Access::AtOwn, Domain::Items { input: 0 })),
         ("once", planted(&colour, Access::AtAny, Domain::Once)),
@@ -646,6 +648,31 @@ fn items_ordered() -> Component {
     c
 }
 
+/// `items_mark` scattering nearest-wins, whose keys the shares of a split do not hand.
+fn items_nearest() -> Component {
+    over_items(vec![words("mark", false)], Combine::Nearest, |_| Box::new(Mark))
+}
+
+/// A function over a grid scattering nearest-wins into `mark`, with code for the host's API and
+/// the device's, so it may be asked to run on both devices of a unit.
+fn grid_nearest() -> Component {
+    let extent = mr_core::Extent { input: 1, shape: mr_parts::planted::flat };
+    let (host, device) = apis();
+    let f = FnDecl {
+        writes: vec![Write::Output { port: 0, how: Out::Scatter(Combine::Nearest, extent) }],
+        pure: true,
+        apis: vec![host, device],
+        ..FnDecl::new("scatter", Domain::Grid(extent))
+    };
+    Component {
+        inputs: vec![words("in", true), words("size", false)],
+        outputs: vec![words("mark", false)],
+        functions: vec![f],
+        code: vec![(device, "")],
+        ..Component::new("A planted scatter over a grid.", mr_core::node_maker(|_| Box::new(Mark)))
+    }
+}
+
 /// Each item v at index v of `mark`, as 7 v + 1, uniquely.
 struct Mark;
 
@@ -715,4 +742,21 @@ fn a_scatter_on_a_work_group_joins_the_members_grids_by_its_combine() {
     let cut = said(&scattering("items_sum", &["count"], 2, true), &lib);
     let why = "`size` gives the extent of the grid `count` scatters into, and is in pieces: each member writes the same whole grid";
     assert!(cut.iter().any(|r| r.contains(why)), "{cut:?}");
+}
+
+/// A nearest-wins scatter is refused by name where its shares would join, on a work group and
+/// across devices alike, before any code runs: the keys it needs are not handed to the shares.
+#[test]
+fn a_nearest_wins_scatter_is_refused_where_its_shares_would_join() {
+    let lib = library();
+    let why = "scatters into `mark` nearest-wins, whose keys its shares do not hand";
+    let group = said(&scattering("items_nearest", &["mark"], 2, false), &lib);
+    assert!(group.iter().any(|r| r.contains("is put on a work group, and") && r.contains(why)), "{group:?}");
+    let mut across = scattering("grid_nearest", &["mark"], 0, false);
+    across.topology.units.push(UnitSpec::on("both", &["cpu", "gpu"]));
+    let node = mr_testing::node_mut(&mut across, "p");
+    node.unit = Some("both".into());
+    node.on = vec!["cpu".into(), "gpu".into()];
+    let devices = said(&across, &lib);
+    assert!(devices.iter().any(|r| r.contains("is split across devices, and") && r.contains(why)), "{devices:?}");
 }
