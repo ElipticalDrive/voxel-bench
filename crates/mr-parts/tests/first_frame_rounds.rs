@@ -1,4 +1,4 @@
-//! The first frame of rounds kept on a device against a steady one: discover-gpu, a
+//! The first frame of rounds kept on a device against a steady one: discover on the GPU, a
 //! program made anew per seed tile size, its first and third frames counted by `Program::rounds`,
 //! `Program::batches` and `Program::waits`. A steady frame runs one batch per round, one for the
 //! discoverer's sight of the volume (once a frame, before the rounds) and one for the shading
@@ -12,7 +12,7 @@ use mr_testing::unopened;
 
 use mr_core::{Builds, Options, Program};
 
-const GRAPH: &str = "discover-gpu";
+const GRAPH: &str = "discover store.place=gpu walk.place=gpu disc.place=gpu shade.place=gpu";
 
 /// What one frame counted: rounds, batches run (a batch run again counted again), waits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

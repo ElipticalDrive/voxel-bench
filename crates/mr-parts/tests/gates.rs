@@ -1,7 +1,7 @@
-//! Gates on edges. Every edge of the spine (on the CPU and all on the GPU) and faces gated in turn with
-//! no latency gives the plain graph's frames (marked late too: the late graph's frames), or is
-//! refused as a type mismatch, saying why. On the first edge of spine that takes a gate
-//! (found by trying, none named): latency L makes every frame take at least L with the same
+//! Gates on edges. Every edge of the spine (on the CPU and all on the GPU) and faces gated in
+//! turn with no latency gives the plain graph's frames (marked late too: the late graph's
+//! frames), or is refused as a type mismatch, saying why. On the first edge of spine that takes a
+//! gate (found by trying, none named): latency L makes every frame take at least L with the same
 //! frames, two gates add up, bandwidth B makes every frame take at least the bytes the relay
 //! passed over B (the relay's sockets are real: it passes bytes every frame). The world's
 //! asynchronous edge of spine-async gated: the first frame runs before any value arrives,
@@ -9,7 +9,7 @@
 //! number of its values, never fewer than before and never more than arrived, each value set
 //! once the one before is shown. With the option to make gated edges asynchronous, every in-frame
 //! edge gated is either made so (and streams) or reported with why not, the world's edge made
-//! so. The iterated edge of discover (on the CPU) and discover-gpu gated: it stays
+//! so. The iterated edge of discover on the CPU and on the GPU gated: it stays
 //! iterated, frames equal the ungated ones (on the CPU the rounds' joined items too), and each
 //! frame takes at least each gate's latency once per round, a round's values crossing it, the
 //! empty one ending the rounds among them. A graph states gates and their knobs; a knob a gate lacks is refused.
@@ -21,9 +21,9 @@
 //! again), the relays counting drops. Every edge of spine gated at loss 0.3, in its frame
 //! and late, the world's asynchronous edge of spine-async too, runs or fails contained;
 //! the iterated edge of discover resending gives its plain frames. Every edge carrying
-//! open functions of spine (on the CPU, its walk on the GPU, all on the GPU) and spine-mesh gated (latency 0
-//! and 5 ms): the state they run over crosses (the relay passes bytes), with the stored value
-//! they read where they read one (the triangles of spine-mesh), and the frames are
+//! open functions of spine (on the CPU, its walk on the GPU, all on the GPU) and spine-mesh
+//! gated (latency 0 and 5 ms): the state they run over crosses (the relay passes bytes), with
+//! the stored value they read where they read one (the triangles of spine-mesh), and the frames are
 //! the plain ones; late, the
 //! late graph's (or the same mismatch); at loss 1 the frame runs or fails contained. A problem
 //! of a gated edge names the edge, quoting names as given. Values set on an input led through a
@@ -430,7 +430,7 @@ fn a_gate_on_an_iterated_edge_is_crossed_once_a_round() {
         assert_eq!((report.gates.len(), &report.forced), (latencies.len(), &None), "{report}");
         assert_eq!(stored_frames(&mut p), want, "{edge} {latencies:?}: frames differ");
         let latency = Duration::from_secs_f64(latencies.iter().sum::<f64>() / 1e3);
-        for name in ["discover", "discover-gpu"] {
+        for name in ["discover", "discover store.place=gpu walk.place=gpu disc.place=gpu shade.place=gpu"] {
             let g = graph(name);
             let Some(plain) = compile(&g, &lib) else {
                 eprintln!("SKIPPED: {name}");

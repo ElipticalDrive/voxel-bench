@@ -1,4 +1,4 @@
-//! The rounds of an iterated edge kept on the device that runs them: discover-gpu runs
+//! The rounds of an iterated edge kept on the device that runs them: discover on the GPU runs
 //! its discoverer's rounds on the GPU, and its hits (a unique scatter over the screen) are read
 //! after the rounds, by the shading on the same GPU. Each round waits once for the device, at
 //! its unit's end, reading the count of the tiles it emitted (4 bytes) and nothing else: the
@@ -13,7 +13,7 @@ use mr_testing::unopened;
 
 use mr_core::{Builds, Options, Program};
 
-const GRAPH: &str = "discover-gpu";
+const GRAPH: &str = "discover store.place=gpu walk.place=gpu disc.place=gpu shade.place=gpu";
 
 /// What a steady frame (the third with the same seed size) counted: rounds, waits, bytes read
 /// back, bytes uploaded.

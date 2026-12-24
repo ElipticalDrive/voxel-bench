@@ -7,7 +7,7 @@ cells-hardware 0
 columns-filled-gpu 0
 columns march.place=gpu shade.place=gpu 0
 columns 0
-discover-gpu 0
+discover store.place=gpu walk.place=gpu disc.place=gpu shade.place=gpu 0
 discover-incremental-gpu 0
 discover-incremental 0
 discover 0

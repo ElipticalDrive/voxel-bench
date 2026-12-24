@@ -301,7 +301,7 @@ fn a_late_value_read_by_a_writer_compiled_into_its_reader() {
 
 #[test]
 fn a_cycle_needs_a_timing() {
-    for name in ["discover", "discover-gpu"] {
+    for name in ["discover", "discover store.place=gpu walk.place=gpu disc.place=gpu shade.place=gpu"] {
         let g = graph(name);
         let k = g.edges.iter().position(|e| e.iterated).expect("an iterated edge");
         // The cycle closed by a plain edge, the input's other edge removed.
