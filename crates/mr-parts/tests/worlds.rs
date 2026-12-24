@@ -7,7 +7,6 @@
 //! said by name; transparency, which the general program lacks, by the program shading through
 //! surfaces letting light through, on every world using it.
 use std::collections::BTreeSet;
-use std::sync::{Mutex, atomic::{AtomicUsize, Ordering}};
 
 use mr_core::Graph;
 use mr_parts::{Feeder, World};
@@ -117,21 +116,9 @@ fn shown(name: &str, world: &World, g: &Graph) -> Vec<String> {
 
 #[test]
 fn every_world_is_shown_by_the_general_program_as_its_reference_shows_it() {
-    let _keep = mr_core::Keep::new();
-    let (g, all) = (mr_testing::graph(PROGRAM), mr_parts::worlds());
-    let (next, failed) = (AtomicUsize::new(0), Mutex::new(vec![]));
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(all.len());
-    std::thread::scope(|s| {
-        for _ in 0..threads {
-            s.spawn(|| {
-                while let Some((name, world)) = all.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let said = shown(name, world, &g);
-                    failed.lock().unwrap_or_else(|e| e.into_inner()).extend(said);
-                }
-            });
-        }
-    });
-    let failed = failed.into_inner().unwrap_or_else(|e| e.into_inner());
+    let g = mr_testing::graph(PROGRAM);
+    let said = mr_core::check::each_at_once(&mr_parts::worlds(), |(name, world)| shown(name, world, &g));
+    let failed: Vec<String> = said.into_iter().flatten().collect();
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
