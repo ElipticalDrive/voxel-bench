@@ -113,7 +113,7 @@ pub fn component() -> Component {
         ],
         functions: vec![
             FnDecl {
-                reads: vec![Read::Input { input: 1, how: Access::AtAny }, Read::State],
+                reads: vec![Read::Input { input: 1, how: Access::AtAny }],
                 writes: vec![Write::State],
                 apis: vec!["scalar"],
                 ..FnDecl::new("build", Domain::Once)

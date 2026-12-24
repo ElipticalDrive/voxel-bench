@@ -30,6 +30,10 @@ impl Items for Value {
     fn weights(&self, i: u32, o: [f32; 3], d: [f32; 3]) -> ([f32; 2], u32) {
         (super::weights(self[i as usize].corners, o, d), i + 1)
     }
+    fn same(&self, other: &Self) -> bool {
+        let bits = |t: &Triangle| (t.corners.map(|c| c.map(f32::to_bits)), t.material);
+        self.len() == other.len() && self.iter().zip(other.iter()).all(|(a, b)| bits(a) == bits(b))
+    }
     fn words(&self) -> Vec<u32> {
         let mut words = vec![];
         for t in self.iter() {

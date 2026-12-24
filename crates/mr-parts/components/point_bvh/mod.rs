@@ -110,7 +110,7 @@ pub fn component() -> Component {
         knobs: vec![KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go", ..Default::default() }],
         functions: vec![
             FnDecl {
-                reads: vec![Read::Input { input: 1, how: Access::AtAny }, Read::State],
+                reads: vec![Read::Input { input: 1, how: Access::AtAny }],
                 writes: vec![Write::State],
                 apis: vec!["scalar"],
                 ..FnDecl::new("build", Domain::Once)

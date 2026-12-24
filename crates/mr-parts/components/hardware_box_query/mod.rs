@@ -5,8 +5,13 @@
 //! rounding: of the block's cells next to the point where the ray meets it, each met on its own,
 //! the nearest, of equally near ones the least by (z, y, x), its t and face; the nearest is
 //! kept, of equally near ones the first in (z, y, x) order of the cells. The blocks are kept on
-//! the host, the state set anew whenever they change, and given to the device as boxes. WGSL alone: the query is the device's.
-use crate::edges::{blocks, ray_query};
+//! the host and given to the device as boxes. WGSL alone: the query is the device's.
+use std::sync::Arc;
+
+use crate::edges::{
+    blocks::{self, Block},
+    ray_query,
+};
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
 /// The query in WGSL. Bindings: 0 the boxes (six floats per block: its least and greatest
@@ -59,56 +64,52 @@ $end
 }
 ";
 
-/// The blocks as words: per block its box (six `f32`) and its cell, material and extent (eight
-/// words), at one place in both, made anew whenever the blocks change.
+/// The blocks it was given last, given to the device as words: per block its box (six `f32`) and
+/// its cell, material and extent (eight words), at one place in both.
 #[derive(Default)]
 struct Node {
-    /// The blocks the words were made of.
-    blocks: Option<blocks::Value>,
-    boxes: Vec<u32>,
-    cells: Vec<u32>,
+    blocks: blocks::Value,
     /// How many times the blocks changed.
     version: u64,
-}
-
-impl Node {
-    /// The words of `set`, made anew where it differs from the blocks kept.
-    fn keep(&mut self, set: &blocks::Value) {
-        if self.blocks.as_ref().is_some_and(|b| **b == **set) {
-            return;
-        }
-        self.boxes = set
-            .iter()
-            .flat_map(|b| {
-                let lo = b.cell.map(|v| v as f32);
-                let hi: [f32; 3] = [0, 1, 2].map(|a| lo[a] + b.extent[a] as f32);
-                [lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]].map(f32::to_bits)
-            })
-            .collect();
-        self.cells = set
-            .iter()
-            .flat_map(|b| {
-                let [x, y, z] = b.cell.map(|v| v as u32);
-                let [ex, ey, ez] = b.extent;
-                [x, y, z, b.material as u32, ex, ey, ez, 0]
-            })
-            .collect();
-        self.blocks = Some(set.clone());
-        self.version += 1;
-    }
 }
 
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
         assert_eq!(f, 0, "its query's only API is wgsl");
-        let set: blocks::Value = io.input::<blocks::Value>(0).clone();
-        self.keep(&set);
+        let set: &blocks::Value = io.input(0);
+        // What makes them may have run again and given the same.
+        if **set != *self.blocks {
+            self.blocks = set.clone();
+            self.version += 1;
+        }
     }
     fn words_version(&self) -> u64 {
         self.version
     }
     fn words(&self) -> Vec<Vec<u32>> {
-        vec![self.boxes.clone(), self.cells.clone()]
+        let corners = |b: &Block| {
+            let lo = b.cell.map(|v| v as f32);
+            let hi: [f32; 3] = [0, 1, 2].map(|a| lo[a] + b.extent[a] as f32);
+            [lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]].map(f32::to_bits)
+        };
+        let cells = |b: &Block| {
+            let [x, y, z] = b.cell.map(|v| v as u32);
+            let [ex, ey, ez] = b.extent;
+            [x, y, z, b.material as u32, ex, ey, ez, 0]
+        };
+        vec![self.blocks.iter().flat_map(corners).collect(), self.blocks.iter().flat_map(cells).collect()]
+    }
+    fn takes_words(&self) -> bool {
+        true
+    }
+    fn take_words(&mut self, words: Vec<Vec<u32>>) {
+        let block = |&[x, y, z, material, ex, ey, ez, _]: &[u32; 8]| Block {
+            cell: [x, y, z].map(|v| v as i32),
+            extent: [ex, ey, ez],
+            material: material as u16,
+        };
+        self.blocks = Arc::new(words[1].as_chunks().0.iter().map(block).collect());
+        self.version += 1;
     }
 }
 
@@ -118,7 +119,7 @@ pub fn component() -> Component {
         outputs: vec![ray_query::port("query").gives(ray_query::ORIENTATION)],
         functions: vec![
             FnDecl {
-                reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
+                reads: vec![Read::Input { input: 0, how: Access::AtAny }],
                 writes: vec![Write::State],
                 apis: vec!["scalar"],
                 ..FnDecl::new("update", Domain::Once)

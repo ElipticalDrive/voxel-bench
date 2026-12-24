@@ -14,7 +14,7 @@ use mr_core::Knobs;
 pub(crate) type Corners = [[f32; 3]; 3];
 
 /// Items a ray meets, by index.
-pub trait Items: Clone + PartialEq + Default + Send + Sync + 'static {
+pub trait Items: Clone + Default + Send + Sync + 'static {
     /// What a query meeting them loses against the references of its type ([`mr_core::Loss`]).
     const LOSS: mr_core::Loss;
     fn corners(&self) -> Vec<Corners>;
@@ -32,6 +32,9 @@ pub trait Items: Clone + PartialEq + Default + Send + Sync + 'static {
     fn input(io: &mr_core::Io, i: usize) -> Self {
         io.input::<Self>(i).clone()
     }
+    /// Whether they are `other` word for word (-0 is not 0, a NaN is itself): what is made of
+    /// the one is then made of the other.
+    fn same(&self, other: &Self) -> bool;
     /// Their stored form, and back.
     fn words(&self) -> Vec<u32>;
     fn read(words: &[u32]) -> Self;
@@ -156,9 +159,10 @@ impl<I: Items, T: Walk> Node<I, T> {
         Node { items, tree, version, held, behind, build, knobs: knobs.clone() }
     }
 
-    /// Takes `items`, the tree built anew if they changed (or none was built yet).
+    /// Takes `items`, the tree built anew if they changed (or none was built yet): what makes
+    /// them may have run again and given the same.
     pub fn update(&mut self, items: &I) {
-        if *items != self.items || self.version == 0 {
+        if self.version == 0 || !items.same(&self.items) {
             self.take(items.clone());
         }
     }

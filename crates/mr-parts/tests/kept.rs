@@ -15,7 +15,7 @@
 use mr_testing::unopened;
 use std::collections::BTreeMap;
 
-use mr_core::{Builds, InputElement, Options, Program};
+use mr_core::{Builds, Component, Domain, FnDecl, Graph, InputElement, Library, Need, Options, Port, Program, Write, check};
 use mr_parts::image::Image;
 
 const SCREEN: [u32; 2] = [160, 100];
@@ -234,4 +234,150 @@ fn runs_when_the_view_moves(reading: bool) -> usize {
         ran += now;
     }
     ran
+}
+
+/// `port` as the member it stands as, where it does.
+fn stood(port: &Port) -> Port {
+    port.standing().unwrap_or_else(|| port.clone())
+}
+
+/// Whether `port` is read as a value given whole: stored, and no list of changes.
+fn whole(port: &Port) -> bool {
+    let port = stood(port);
+    port.stored.is_some() && port.changes.is_none()
+}
+
+/// The functions of `c` making its state of values given whole: once a run, pure, writing the
+/// state alone, reading such a value and no changes. Whether one reads the state it replaces
+/// is not asked, so one that stops reading it stays found.
+fn builds(c: &Component) -> Vec<usize> {
+    let once = |f: &FnDecl| f.domain == Domain::Once && f.pure && f.writes == [Write::State];
+    let reads = |f: &FnDecl| (0..c.inputs.len()).filter(|&i| f.reads_input(i)).collect::<Vec<_>>();
+    let fits = |f: &FnDecl| {
+        let read = reads(f);
+        once(f) && read.iter().any(|&i| whole(&c.inputs[i])) && read.iter().all(|&i| stood(&c.inputs[i]).changes.is_none())
+    };
+    (0..c.functions.len()).filter(|&f| fits(&c.functions[f])).collect()
+}
+
+/// Adds node `id` of component `name` to `g`, each of its inputs (but one `given` an output)
+/// read from what stands still: a stored value from an input node, open functions from the
+/// first component giving them that can itself be fed so. Refused, naming the type, where an
+/// input it needs has only makers fed by changes.
+fn fed_still(lib: &Library, g: &mut Graph, id: &str, name: &str, given: Option<(usize, &str)>, path: &[&str]) -> Result<(), String> {
+    let c = lib.component(name).expect("a component of the library");
+    g.nodes.push(mr_testing::node_of(id, name));
+    for (i, input) in c.inputs.iter().enumerate() {
+        let port = stood(input);
+        let own = format!("{id}_{}", input.name);
+        let from = match given {
+            Some((at, from)) if at == i => from.to_string(),
+            _ if whole(input) => {
+                g.inputs.push(mr_testing::input_node(&own, &input.category_name(), &[]));
+                own
+            }
+            _ => {
+                let gives = |c: &Component| c.outputs.iter().find(|o| o.typed() == port.typed()).map(|o| o.name);
+                let made = lib.components().iter().filter(|(n, _)| port.stored.is_none() && *n != name && !path.contains(n)).find_map(|(maker, make)| {
+                    let out = gives(&make())?;
+                    let mut tried = g.clone();
+                    fed_still(lib, &mut tried, &own, maker, None, &[path, &[name]].concat()).ok()?;
+                    *g = tried;
+                    Some(format!("{own}.{out}"))
+                });
+                match made {
+                    Some(from) => from,
+                    None if input.need == Need::Optional => continue,
+                    None => return Err(format!("its input `{}` ({}) has no maker fed by no changes", input.name, port.category_name())),
+                }
+            }
+        };
+        g.edges.push(mr_testing::link(&from, &format!("{id}.{}", input.name)));
+    }
+    Ok(())
+}
+
+/// The graph of node `c` of component `name` fed by what stands still ([`fed_still`]), each
+/// output shown, an open one through the probe of its type, on the device its code is for.
+fn still_graph(lib: &Library, name: &str) -> Result<Graph, String> {
+    let mut g = Graph::default();
+    fed_still(lib, &mut g, "c", name, None, &[])?;
+    let c = lib.component(name).expect("a component of the library");
+    let native: Vec<&str> = lib.apis().iter().filter(|a| a.1.facts.native).map(|a| a.0).collect();
+    let mut on_device = vec![];
+    for (p, port) in c.outputs.iter().enumerate() {
+        let from = format!("c.{}", port.name);
+        if port.stored_form().is_some() {
+            mr_testing::show(&mut g, port.name, &from);
+            continue;
+        }
+        let made = lib.made();
+        let (probe, at) = check::probe_of(&made, port.typed()).ok_or_else(|| format!("its output `{}` has no probe", port.name))?;
+        let id = format!("probe{p}");
+        fed_still(lib, &mut g, &id, probe.name, Some((at, &from)), &[])?;
+        mr_testing::show(&mut g, port.name, &format!("{id}.{}", probe.component.outputs[0].name));
+        if !c.functions.iter().any(|f| f.writes_output(p) && f.apis.iter().any(|a| native.contains(a))) {
+            on_device.push(id);
+        }
+    }
+    if !on_device.is_empty() {
+        mr_testing::on_gpu(&mut g, |n| on_device.contains(&n.id));
+    }
+    Ok(g)
+}
+
+/// The functions [`builds`] finds that need the state they replace, and so run in every run:
+/// `COMPONENT.FUNCTION` and why.
+const NEED_THEIR_STATE: &[(&str, &str)] = &[];
+
+/// Every component of the library making its state of a value given whole makes it once: with
+/// the same inputs in three runs, the first makes it and the third does not, unless it is
+/// listed with the reason it needs the state it replaces. One graph per component.
+#[test]
+fn a_state_made_of_a_value_given_whole_is_not_made_again_while_it_stands() {
+    let _keep = mr_core::Keep::new();
+    let lib = mr_parts::library();
+    let (mut shown, mut again, mut left) = (0, vec![], vec![]);
+    for (name, make) in lib.components() {
+        let c = make();
+        let found = builds(&c);
+        if found.is_empty() {
+            continue;
+        }
+        let g = match still_graph(&lib, name) {
+            Ok(g) => g,
+            Err(why) => {
+                // Only what cannot be fed without changes is left out: it reads open functions.
+                assert!(c.inputs.iter().any(|i| i.stored_form().is_none()), "{name}: {why}");
+                eprintln!("LEFT OUT {name}: {why}");
+                continue;
+            }
+        };
+        let options = Options { builds: Builds::Wait, ..Options::default() };
+        let Some(mut p) = mr_testing::made(&g, &lib, options) else {
+            eprintln!("SKIPPED {name}: a device it needs cannot be opened");
+            continue;
+        };
+        mr_parts::set_size(&mut p, [16, 16]).unwrap();
+        let mut runs = (0..3).map(|_| {
+            p.next_values().unwrap_or_else(|e| panic!("{name}: {e}"));
+            p.ran()
+        });
+        let (first, _, third) = (runs.next().unwrap(), runs.next().unwrap(), runs.next().unwrap());
+        for f in found {
+            let (function, said) = (format!("c.{}", c.functions[f].name), format!("{name}.{}", c.functions[f].name));
+            assert!(first.contains(&function), "{said} did not run in the first run: {first:?}");
+            let ran = third.contains(&function);
+            match NEED_THEIR_STATE.iter().any(|(l, _)| *l == said) {
+                true => left.push((said, ran)),
+                false if ran => again.push(said),
+                false => shown += 1,
+            }
+        }
+    }
+    eprintln!("{shown} made once, {} made again: {again:?}", again.len());
+    assert!(again.is_empty(), "made again of the same values: {again:?}");
+    let stale: Vec<_> = NEED_THEIR_STATE.iter().filter(|(l, _)| !left.iter().any(|(s, ran)| s == l && *ran)).collect();
+    assert!(stale.is_empty(), "listed, but not made again: {stale:?}");
+    assert!(shown > 0, "no component makes its state of a value given whole");
 }

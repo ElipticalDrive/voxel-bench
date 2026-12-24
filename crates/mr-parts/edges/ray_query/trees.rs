@@ -87,7 +87,7 @@ pub fn component<I: Items, T: Walk>(
         knobs: std::iter::once(behind).chain(rule.knobs).collect(),
         functions: vec![
             FnDecl {
-                reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
+                reads: vec![Read::Input { input: 0, how: Access::AtAny }],
                 writes: vec![Write::State],
                 apis: vec!["scalar"],
                 ..FnDecl::new("update", Domain::Once)

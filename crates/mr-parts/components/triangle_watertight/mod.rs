@@ -13,7 +13,8 @@ use crate::edges::{
     triangles::{self, Triangle},
 };
 use crate::edges::triangles::meet::sub;
-use mr_core::{Access, Component, Domain, DynNode, Element, FnDecl, Io, KnobDecl, Out, Ray, Read, Write};
+use crate::tree_mesh::Items;
+use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Ray, Read, Write};
 /// Where the ray from `o` along `d` meets `tri` within `[0, tmax]` by the watertight
 /// intersection: t, and whether from the side its normal points to.
 fn meet(tri: &Triangle, o: [f32; 3], d: [f32; 3], tmax: f32) -> Option<(f32, bool)> {
@@ -210,11 +211,6 @@ pub fn query(node: &Node) -> Mesh {
 #[derive(Default)]
 pub struct Node {
     tris: triangles::Value,
-    /// The triangles' stored form, kept by the changes: only the triangles that differ from
-    /// the last ones given are written again.
-    words: Vec<u32>,
-    /// Words written into `words` by changes.
-    touched: u64,
     /// How many times the triangles changed.
     version: u64,
     /// How far past a hit the point naming its cell is taken.
@@ -222,25 +218,11 @@ pub struct Node {
 }
 
 impl Node {
-    /// The stored form made that of `tris`: the triangles whose words differ from those kept
-    /// rewritten in place, the words cut or extended to the new count.
-    fn keep(&mut self, tris: &[Triangle]) {
-        const W: usize = <Triangle>::WORDS;
-        self.words.truncate(tris.len() * W);
-        let mut one = Vec::with_capacity(W);
-        for (k, t) in tris.iter().enumerate() {
-            one.clear();
-            Triangle::write(t, &mut one);
-            if let Some(kept) = self.words.get_mut(k * W..(k + 1) * W) {
-                // Compared as words: -0 and 0, or two NaNs, are not the same words.
-                if *kept == *one {
-                    continue;
-                }
-                kept.copy_from_slice(&one);
-            } else {
-                self.words.extend_from_slice(&one);
-            }
-            self.touched += W as u64;
+    /// Takes the triangles given, when they are not those held word for word ([`Items::same`]).
+    fn take(&mut self, tris: &triangles::Value) {
+        if !self.tris.same(tris) {
+            self.tris = tris.clone();
+            self.version += 1;
         }
     }
 }
@@ -248,12 +230,7 @@ impl Node {
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
         if f == 0 {
-            let tris = &triangles::input(io, 0);
-            if **tris != *self.tris {
-                self.keep(tris);
-                self.tris = tris.clone();
-                self.version += 1;
-            }
+            self.take(&triangles::input(io, 0));
         } else {
             ray_query::put(io, 0, query(self));
         }
@@ -262,18 +239,17 @@ impl DynNode for Node {
         self.version
     }
     fn words(&self) -> Vec<Vec<u32>> {
-        vec![self.words.clone()]
+        vec![self.tris.words()]
     }
     fn takes_words(&self) -> bool {
         true
     }
-    fn take_words(&mut self, mut words: Vec<Vec<u32>>) {
-        self.tris = words[0].as_chunks::<{ <Triangle>::WORDS }>().0.iter().map(|w| <Triangle>::read(w)).collect::<Vec<_>>().into();
-        self.words = std::mem::take(&mut words[0]);
-        self.words.truncate(self.tris.len() * <Triangle>::WORDS);
+    fn take_words(&mut self, words: Vec<Vec<u32>>) {
+        self.tris = Items::read(&words[0]);
         self.version += 1;
     }
 }
+
 pub fn component() -> Component {
     Component {
         inputs: vec![triangles::port("triangles")],
@@ -286,7 +262,7 @@ pub fn component() -> Component {
         }],
         functions: vec![
             FnDecl {
-                reads: vec![Read::Input { input: 0, how: Access::AtAny }, Read::State],
+                reads: vec![Read::Input { input: 0, how: Access::AtAny }],
                 writes: vec![Write::State],
                 apis: vec!["scalar"],
                 ..FnDecl::new("update", Domain::Once)
@@ -372,49 +348,6 @@ mod tests {
             let ray = Ray { origin: [0.5, 0.5, z], dir: [0.0, 0.0, -z.signum()] };
             let hit: Hit<ray_query::Full> = mesh.cast(&ray, 100.0).unwrap();
             assert_eq!(hit.part::<ray_query::Weights>(), ray_query::Weighed([0.25, 0.25], id));
-        }
-    }
-
-    /// After random sequences of meshes (triangles moved, recoloured, added, removed from the
-    /// end or the middle) the words kept are bit for bit those written afresh, and only the
-    /// triangles whose place holds another than before are written: ten words each.
-    #[test]
-    fn kept_words_are_those_written_afresh() {
-        let mut s = 5u64;
-        for round in 0..200 {
-            let mut r = |m: u32| next(&mut s) % m;
-            let mut node = Node::default();
-            let mut tris: Vec<Triangle> = vec![];
-            for _ in 0..20 {
-                let old = tris.clone();
-                match r(4) {
-                    0 => (0..r(5)).for_each(|_| tris.push(Triangle { corners: [[r(9) as f32, -(r(9) as f32), 0.5]; 3], material: 1 + r(3) as u16, parts: crate::edges::triangles::none() })),
-                    1 if !tris.is_empty() => {
-                        let k = r(tris.len() as u32) as usize;
-                        tris.remove(k);
-                    }
-                    2 if !tris.is_empty() => tris.truncate(r(tris.len() as u32) as usize),
-                    _ => {
-                        for _ in 0..r(3) {
-                            if let Some(t) = tris.get_mut(r(old.len().max(1) as u32) as usize) {
-                                t.corners[r(3) as usize][r(3) as usize] += 0.25;
-                                t.material = 1 + r(3) as u16;
-                            }
-                        }
-                    }
-                }
-                let value: triangles::Value = Arc::new(tris.clone());
-                let before = node.touched;
-                if *value != *node.tris {
-                    node.keep(&value);
-                    node.tris = value;
-                }
-                let mut fresh = vec![];
-                tris.iter().for_each(|t| Triangle::write(t, &mut fresh));
-                assert_eq!(node.words, fresh, "round {round}");
-                let differing = (0..tris.len()).filter(|&k| old.get(k) != Some(&tris[k])).count();
-                assert_eq!(node.touched - before, (differing * <Triangle>::WORDS) as u64, "round {round}");
-            }
         }
     }
 }
