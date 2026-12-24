@@ -25,6 +25,13 @@
 //! lost (followed back through carried inputs that ask for it, whose writers lack it too). The
 //! refusal is gathered with the graph's others before any code is made, none hiding another.
 //!
+//! Inside the graph an input asks its writer for the features the views feeding the writer
+//! request, but not for one its own node brings to that kind of information itself (an output of
+//! the node carries the kind and supports the feature by the node's own work: a node adding a
+//! feature to the values it reads does not ask it of them). So a node supporting a
+//! feature in what it gives still asks it of what it reads of another kind, and one carrying two
+//! inputs on asks it of both. An output supports no feature that turning on would so refuse.
+//!
 //! Features are requested where the view enters the graph: a type states the parts its input
 //! node requests by its knobs ([`crate::Parts::stated`], `input view : T lighting=1`), and
 //! [`crate::parts::stated`] traces what each edge holds of them. A feature a node's ports exist
@@ -41,8 +48,8 @@
 //! ([`crate::compile::Switching`]).
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use crate::graph::{End, Graph};
-use crate::{Component, Feature, Invalid, Library, Need, Port, Read, Write};
+use crate::graph::{EdgeSpec, End, Graph, InputSpec};
+use crate::{Component, Feature, Invalid, Kind, Library, Need, Port, Read, Write};
 
 crate::wire::wired! {
     /// What one output node supports: the features its path gives, those of them the view feeding
@@ -88,6 +95,17 @@ pub fn named<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
 
 type PortAt = (usize, usize);
 
+/// The output `e` names, among the nodes made as `comps`.
+fn port_at(graph: &Graph, comps: &[Option<Component>], e: &End) -> Option<PortAt> {
+    let n = graph.nodes.iter().position(|s| s.id == e.node)?;
+    Some((n, comps[n].as_ref()?.outputs.iter().position(|o| o.name == e.port)?))
+}
+
+/// Whether an edge of `graph` ends at input `input` of node `n`.
+fn is_bound(graph: &Graph, n: usize, input: &str) -> bool {
+    graph.edges.iter().any(|e| e.to.node == graph.nodes[n].id && e.to.port == input)
+}
+
 /// The features output `p` of component `c` supports by itself, its inputs bound where `bound`
 /// says (by name): those it exists only with, and those the inputs a function writing it reads
 /// declare ([`Port::features`]; an optional one only where it is bound), but none for which an
@@ -107,24 +125,18 @@ pub fn supported_by(c: &Component, p: usize, bound: impl Fn(&str) -> bool) -> BT
 
 /// Per (node, output) of `graph`, the features it supports (see the module's text).
 fn supports(graph: &Graph, comps: &[Option<Component>]) -> HashMap<PortAt, BTreeSet<&'static str>> {
-    let port_at = |e: &End| -> Option<PortAt> {
-        let n = graph.nodes.iter().position(|s| s.id == e.node)?;
-        let p = comps[n].as_ref()?.outputs.iter().position(|o| o.name == e.port)?;
-        Some((n, p))
-    };
-    let bound = |n: usize, input: &str| graph.edges.iter().any(|e| e.to.node == graph.nodes[n].id && e.to.port == input);
     let mut supports: HashMap<PortAt, BTreeSet<&'static str>> = HashMap::new();
     let mut carried: HashMap<PortAt, Vec<PortAt>> = HashMap::new();
     for (n, c) in comps.iter().enumerate() {
         let Some(c) = c else { continue };
         for (p, out) in c.outputs.iter().enumerate() {
-            supports.insert((n, p), supported_by(c, p, |input| bound(n, input)));
+            supports.insert((n, p), supported_by(c, p, |input| is_bound(graph, n, input)));
             let sources = out
                 .carries
                 .iter()
                 .flat_map(|input| graph.edges.iter().filter(move |e| e.to.node == graph.nodes[n].id && e.to.port == *input))
                 .flat_map(|e| graph.sources(&e.from))
-                .filter_map(|from| port_at(&from))
+                .filter_map(|from| port_at(graph, comps, &from))
                 .collect();
             carried.insert((n, p), sources);
         }
@@ -146,31 +158,79 @@ fn supports(graph: &Graph, comps: &[Option<Component>]) -> HashMap<PortAt, BTree
     supports
 }
 
-/// The features the input nodes feeding `node` request (their stated parts with knob 1): every
-/// input node it is reached from, over any edges; with those of them whose type states features
-/// (the views), in the graph's order.
-fn requested(graph: &Graph, lib: &Library, node: &str) -> (BTreeSet<&'static str>, Vec<String>) {
+/// An input asking a feature of an output that does not support it (see the module's text).
+struct Unanswered<'g> {
+    edge: &'g EdgeSpec,
+    /// The output asked.
+    writer: PortAt,
+    feature: &'static str,
+}
+
+/// Every input of `graph` asking a feature, were it requested, that what it reads does not
+/// support by `accounted` ([`supports`]); `on`: the features each node is made with.
+fn unanswered<'g>(
+    graph: &'g Graph, comps: &[Option<Component>], library: &BTreeMap<&'static str, Feature>,
+    accounted: &HashMap<PortAt, BTreeSet<&'static str>>, on: &[HashSet<&'static str>],
+) -> Vec<Unanswered<'g>> {
+    let carries = |p: &Port, k: &Kind| p.category.is_some_and(|c| c.carries(k));
+    let mut out = vec![];
+    for edge in &graph.edges {
+        let Some(n) = graph.nodes.iter().position(|s| s.id == edge.to.node) else { continue };
+        let Some(c) = &comps[n] else { continue };
+        let Some(input) = c.inputs.iter().find(|i| i.name == edge.to.port) else { continue };
+        for (&feature, f) in library {
+            // Whether a port of node `n` exists with `feature` on.
+            let exists = |p: &Port, n: usize| p.exists(|g| g == feature || on[n].contains(g));
+            // Brought to kind `k` by the node's own work.
+            let brought = |k: &Kind| {
+                let mut of = c.outputs.iter().enumerate().filter(|(_, o)| carries(o, k));
+                of.any(|(p, _)| supported_by(c, p, |i| is_bound(graph, n, i)).contains(feature))
+            };
+            if !exists(input, n) || !f.concerns.iter().any(|k| carries(input, k) && !brought(k)) {
+                continue;
+            }
+            let writers = graph.sources(&edge.from).into_iter().filter_map(|from| port_at(graph, comps, &from));
+            let written = |&(m, p): &PortAt| exists(&comps[m].as_ref().expect("known").outputs[p], m);
+            let lacks = writers.filter(written).filter(|w| !accounted[w].contains(feature));
+            out.extend(lacks.map(|writer| Unanswered { edge, writer, feature }));
+        }
+    }
+    out
+}
+
+/// The nodes and input nodes `node` is reached from, over any edges, itself among them.
+fn feeding(graph: &Graph, node: &str) -> HashSet<String> {
     let mut seen: HashSet<String> = HashSet::new();
     let mut todo = vec![node.to_string()];
-    let mut out = BTreeSet::new();
     while let Some(at) = todo.pop() {
         if !seen.insert(at.clone()) {
             continue;
         }
-        if let Some(i) = graph.inputs.iter().find(|i| i.name == at) {
-            let port = crate::input::stored_type(lib, &i.ty).ok();
-            let stated = port.as_ref().and_then(|p| p.parts.as_ref()).map_or(&[][..], |p| p.stated);
-            out.extend(stated.iter().filter(|s| i.fields.iter().rev().find(|f| f.0 == **s).is_some_and(|f| f.1 == 1.0)));
-        }
         let into = graph.edges.iter().filter(|e| e.to.node == at);
         todo.extend(into.flat_map(|e| graph.sources(&e.from)).map(|from| from.node));
     }
-    let states = |i: &&crate::graph::InputSpec| {
+    seen
+}
+
+/// The input nodes feeding `node` whose type states features (the views), each with those
+/// features, in the graph's order.
+fn views<'g>(graph: &'g Graph, lib: &Library, node: &str) -> Vec<(&'g InputSpec, &'static [&'static str])> {
+    let seen = feeding(graph, node);
+    let states = |i: &InputSpec| {
         let port = crate::input::stored_type(lib, &i.ty).ok();
-        port.and_then(|p| p.parts).is_some_and(|p| !p.stated.is_empty())
+        port.and_then(|p| p.parts).map_or(&[][..], |p| p.stated)
     };
-    let views = graph.inputs.iter().filter(|i| seen.contains(i.name.as_str())).filter(states).map(|i| i.name.clone());
-    (out, views.collect())
+    let fed = graph.inputs.iter().filter(|i| seen.contains(i.name.as_str()));
+    fed.map(|i| (i, states(i))).filter(|(_, s)| !s.is_empty()).collect()
+}
+
+/// The features the views feeding `node` request (their stated parts with knob 1), and the
+/// views' names, in the graph's order.
+fn requested(graph: &Graph, lib: &Library, node: &str) -> (BTreeSet<&'static str>, Vec<String>) {
+    let views = views(graph, lib, node);
+    let asks = |i: &InputSpec, s: &str| i.fields.iter().rev().find(|f| f.0 == s).is_some_and(|f| f.1 == 1.0);
+    let out = views.iter().flat_map(|&(i, stated)| stated.iter().copied().filter(move |s| asks(i, s)));
+    (out.collect(), views.iter().map(|(i, _)| i.name.clone()).collect())
 }
 
 /// `graph` as compiled: each node made with the features its view input holds
@@ -200,29 +260,7 @@ pub(crate) fn gathered(graph: &Graph, lib: &Library) -> (Applied, Vec<Invalid>) 
     let mut errors = vec![];
     let library = declared(lib);
     let node_of = |e: &End| graph.nodes.iter().position(|s| s.id == e.node);
-    let port_of = |e: &End| -> Option<PortAt> {
-        let n = node_of(e)?;
-        Some((n, comps[n].as_ref()?.outputs.iter().position(|o| o.name == e.port)?))
-    };
-    let outputs = crate::groups::outputs(graph);
-    let report = outputs
-        .iter()
-        .map(|(name, end)| {
-            let given: BTreeSet<&'static str> = port_of(end).map(|a| supports[&a].clone()).unwrap_or_default();
-            let (asked, views) = requested(graph, lib, &end.node);
-            let port = port_of(end).map(|(n, o)| &comps[n].as_ref().expect("known").outputs[o]);
-            let applies = |f: &&'static str| port.is_some_and(|p| asked_of(&library, p, f));
-            let missing = || library.keys().copied().filter(|f| !given.contains(f));
-            Supported {
-                output: name.clone(),
-                supported: given.iter().copied().collect(),
-                left_out: given.iter().copied().filter(|f| !asked.contains(f)).collect(),
-                does_not_apply: missing().filter(|f| !applies(f)).collect(),
-                unsupported: missing().filter(applies).collect(),
-                views,
-            }
-        })
-        .collect();
+    let port_of = |e: &End| port_at(graph, &comps, e);
     // A feature one of a node's inputs states the parts of (its value requested at an input
     // node, `crate::parts::stated`) is on where that input holds it; every other feature off.
     let (stated, _) = crate::parts::stated(graph, lib);
@@ -240,6 +278,33 @@ pub(crate) fn gathered(graph: &Graph, lib: &Library) -> (Applied, Vec<Invalid>) 
                 .flat_map(|(p, parts)| parts.stated.iter().filter(|&&n| own(n) && held.input(p.name) & parts.bits([n]) != 0))
                 .copied()
                 .collect()
+        })
+        .collect();
+    let unanswered = unanswered(graph, &comps, &library, &supports, &on);
+    let outputs = crate::groups::outputs(graph);
+    let report = outputs
+        .iter()
+        .map(|(name, end)| {
+            let mut given: BTreeSet<&'static str> = port_of(end).map(|a| supports[&a].clone()).unwrap_or_default();
+            // Not those an input on its path would ask in vain.
+            let path = feeding(graph, &end.node);
+            for u in unanswered.iter().filter(|u| path.contains(&u.edge.to.node)) {
+                if views(graph, lib, &graph.nodes[u.writer.0].id).iter().any(|(_, stated)| stated.contains(&u.feature)) {
+                    given.remove(u.feature);
+                }
+            }
+            let (asked, views) = requested(graph, lib, &end.node);
+            let port = port_of(end).map(|(n, o)| &comps[n].as_ref().expect("known").outputs[o]);
+            let applies = |f: &&'static str| port.is_some_and(|p| asked_of(&library, p, f));
+            let missing = || library.keys().copied().filter(|f| !given.contains(f));
+            Supported {
+                output: name.clone(),
+                supported: given.iter().copied().collect(),
+                left_out: given.iter().copied().filter(|f| !asked.contains(f)).collect(),
+                does_not_apply: missing().filter(|f| !applies(f)).collect(),
+                unsupported: missing().filter(applies).collect(),
+                views,
+            }
         })
         .collect();
     let mut out = graph.clone();
@@ -304,7 +369,7 @@ pub(crate) fn gathered(graph: &Graph, lib: &Library) -> (Applied, Vec<Invalid>) 
         true
     });
     out.refused.extend(refused);
-    ((out, report, origins, lacking(graph, lib, &comps)), errors)
+    ((out, report, origins, lacking(graph, lib, &comps, &library, &supports, &unanswered)), errors)
 }
 
 /// Whether a reader of `port`'s type asks for the feature `f`: the type carries a kind of
@@ -315,19 +380,23 @@ fn asked_of(library: &BTreeMap<&'static str, Feature>, port: &Port, f: &str) -> 
 }
 
 /// The refusals of support: a graph's output asked a feature it does not support, asked by its
-/// reader, of the output's type, as any input asks (see the module's text).
-fn lacking(graph: &Graph, lib: &Library, comps: &[Option<Component>]) -> Vec<Invalid> {
-    let accounted = supports(graph, comps);
-    let library = declared(lib);
+/// reader, of the output's type, as any input asks (see the module's text), and an input asking
+/// one its writer does not support (`unanswered`); of one loss, the first alone.
+fn lacking(
+    graph: &Graph, lib: &Library, comps: &[Option<Component>], library: &BTreeMap<&'static str, Feature>,
+    accounted: &HashMap<PortAt, BTreeSet<&'static str>>, unanswered: &[Unanswered],
+) -> Vec<Invalid> {
     // Whether a reader of `port`'s type asks for `f`: the type carries a kind `f` concerns.
-    let asks = |port: &Port, f: &str| asked_of(&library, port, f);
-    let port_of = |e: &End| -> Option<PortAt> {
-        let n = graph.nodes.iter().position(|s| s.id == e.node)?;
-        Some((n, comps[n].as_ref()?.outputs.iter().position(|o| o.name == e.port)?))
+    let asks = |port: &Port, f: &str| asked_of(library, port, f);
+    let port_of = |e: &End| port_at(graph, comps, e);
+    let request = |views: &[String]| match views {
+        [view] => format!("view `{view}` requests"),
+        _ => format!("views {} request", named(views.iter().map(String::as_str))),
     };
-    // The edges into the reader where `at`'s support of `f` is lost: followed back through a
-    // carried input asking for it whose writer the request reaches and lacks it too.
-    let lost = |mut at: PortAt, f: &str| -> Vec<String> {
+    // The output where `at`'s support of `f` is lost, and the edges into its node, or the node, as
+    // said: followed back through a carried input asking for it whose writer the request reaches
+    // and lacks it too.
+    let lost = |mut at: PortAt, f: &str| -> (PortAt, String) {
         let mut seen = HashSet::from([at]);
         'back: loop {
             let id = &graph.nodes[at.0].id;
@@ -348,27 +417,46 @@ fn lacking(graph: &Graph, lib: &Library, comps: &[Option<Component>]) -> Vec<Inv
                     }
                 }
             }
-            return into(None).into_iter().map(|e| format!("`{} -> {}`", e.from, e.to)).collect();
+            let edges: Vec<String> = into(None).into_iter().map(|e| format!("`{} -> {}`", e.from, e.to)).collect();
+            return (at, if edges.is_empty() { format!("`{id}`") } else { edges.join(", ") });
         }
     };
     let mut errors = vec![];
+    let mut said = HashSet::new();
     for (name, end) in &crate::groups::outputs(graph) {
         let Some(at) = port_of(end) else { continue };
         let (requested, views) = requested(graph, lib, &end.node);
         let port = &comps[at.0].as_ref().expect("known").outputs[at.1];
         for f in requested.iter().filter(|f| asks(port, f) && !accounted[&at].contains(*f)) {
-            let edges = lost(at, f);
+            let (root, edges) = lost(at, f);
+            said.insert((root, *f));
             errors.push(Invalid::unfit(
                 name,
                 format!(
-                    "its {} `{f}`, which this output does not support: support is lost at {}, a reader \
+                    "its {} `{f}`, which this output does not support: support is lost at {edges}, a reader \
                      neither supporting it nor carrying it on (its reader, of the output's type, asks for it: the \
                      type carries a kind of information the feature concerns)",
-                    match views.len() {
-                        1 => format!("view {} requests", named(views.iter().map(String::as_str))),
-                        _ => format!("views {} request", named(views.iter().map(String::as_str))),
-                    },
-                    if edges.is_empty() { format!("`{}`", end.node) } else { edges.join(", ") },
+                    request(&views),
+                ),
+            ));
+        }
+    }
+    for u in unanswered {
+        let (requested, views) = requested(graph, lib, &graph.nodes[u.writer.0].id);
+        if !requested.contains(u.feature) {
+            continue;
+        }
+        let (root, edges) = lost(u.writer, u.feature);
+        if said.insert((root, u.feature)) {
+            errors.push(Invalid::unfit(
+                &u.edge.to,
+                format!(
+                    "reads `{}`, whose {} `{}`, which that output does not support: support is lost at {edges} \
+                     (this input asks for it: its type carries a kind of information the feature concerns, to \
+                     which its own node does not bring it)",
+                    u.edge.from,
+                    request(&views),
+                    u.feature,
                 ),
             ));
         }

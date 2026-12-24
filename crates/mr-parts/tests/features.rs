@@ -6,8 +6,9 @@
 //! supports per output what its views request. With planted parts
 //! and the planted features `shine` and `gleam`, requested by a view each featured part reads
 //! (`mr_parts::planted::sight`): two outputs of one graph support different sets, traced through
-//! a carrying node, one of a type no feature concerns asked nothing (else refused); left out, an input existing only with a feature is not bound (its input node
-//! dropped); a function writing only an output existing with a feature is called only with it on,
+//! a carrying node, one of a type no feature concerns asked nothing (else refused); an input asks
+//! its writer for a feature its own node supports in another kind of information alone; left out,
+//! an input existing only with a feature is not bound (its input node dropped); a function writing only an output existing with a feature is called only with it on,
 //! and a reader needing that output of a node made without it is refused
 //! naming the edge; a function writing only an output nothing reads is neither built nor called,
 //! the feature on or off; an input and an output existing with two features together, natively and on
@@ -506,6 +507,133 @@ fn two_outputs_of_one_graph_support_different_sets() {
     assert_eq!(first_words(&mut p), [("a".to_string(), 11), ("b".to_string(), 11)]);
 }
 
+/// A planted kind of information apart from [`LOOK`], carried by [`Share`], and a planted feature
+/// concerning both.
+const PASSING: Kind = Kind { name: "passing", doc: "planted" };
+const GLINT: Feature = Feature { name: "glint", doc: "planted", concerns: &[LOOK, PASSING] };
+
+/// A planted value of another kind than [`Words`]: a word.
+struct Share(u32);
+
+fn share(name: &'static str) -> Port {
+    let upload = |v: &Value| vec![v.downcast_ref::<Share>().expect("a share").0];
+    let download = |w: &[u32], _: Option<Value>, _: u32| -> Value { Box::new(Share(w[0])) };
+    let category = Category::new("Share", "A planted share.").carrying(&[PASSING]);
+    Port::of::<Share>(name).stored(Stored { ..Stored::new(1, upload, download) }).category(category)
+}
+
+/// Gives the share 2.
+struct Shares;
+impl DynNode for Shares {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        io.put(0, Share(2));
+    }
+}
+
+/// The first of its shares.
+struct First;
+impl DynNode for First {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let s = io.input::<Share>(0).0;
+        io.put(0, Share(s));
+    }
+}
+
+/// Its share as words.
+struct Shaded;
+impl DynNode for Shaded {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let s = io.input::<Share>(0).0;
+        io.put(0, Words(vec![s]));
+    }
+}
+
+/// A node supporting a feature in what it gives asks it of what it reads of another kind too: the
+/// shading `s` brings `glint` to its words, and reads a share from `o`, which has none of it, from
+/// `c`, which has, or from both joined. Requested, a share without it is refused, once, naming the
+/// edge, also where the other one joined has it; not requested, the graph compiles and says it
+/// does not support it. The words `s` reads (`k`'s, fed by the view) it does not ask it of, as
+/// it brings it to them itself.
+#[test]
+fn an_input_asks_its_writer_for_a_feature_its_node_supports_in_another_kind() {
+    let mut lib = planted_library(&Arc::default());
+    let gives = |clear: bool| move || {
+        let out = share("out");
+        let (inputs, reads): (Vec<Port>, &[usize]) = match clear {
+            true => (vec![view(&[GLINT]), words("glow").only_with(GLINT)], &[1]),
+            false => (vec![view(&[GLINT])], &[]),
+        };
+        planted(inputs, vec![out], vec![once("give", reads, &[0])], |_| Box::new(Shares))
+    };
+    let joined = || {
+        let out = share("out").carries("first").carries("second");
+        planted(vec![share("first"), share("second")], vec![out], vec![once("join", &[0, 1], &[0])], |_| Box::new(First))
+    };
+    let shades = || {
+        let inputs = vec![share("share"), words("glow").only_with(GLINT), words("x"), view(&[GLINT])];
+        planted(inputs, vec![words("out")], vec![once("shade", &[0, 1, 2], &[0])], |_| Box::new(Shaded))
+    };
+    let dull = || planted(vec![view(&[GLINT])], vec![words("out")], vec![once("make", &[], &[0])], |_| Box::new(Base));
+    lib.components_mut().extend([
+        ("opaque", mr_core::component_maker(gives(false))),
+        ("clear", mr_core::component_maker(gives(true))),
+        ("joined", mr_core::component_maker(joined)),
+        ("shades", mr_core::component_maker(shades)),
+        ("dull", mr_core::component_maker(dull)),
+    ]);
+    let graph = |from: &str, glint: i32| {
+        built(|s| {
+            let v = requesting(s, &[("glint", glint)]);
+            let glow = s.input("Words").named("g");
+            let shade = s.node("shades").named("s");
+            let k = s.node("dull").named("k");
+            k.read("view", v);
+            let opaque = || {
+                let o = s.node("opaque").named("o");
+                o.read("view", v);
+                o.out("out")
+            };
+            let clear = || {
+                let c = s.node("clear").named("c");
+                c.read("view", v);
+                c.read("glow", glow);
+                c.out("out")
+            };
+            let share = match from {
+                "o" => opaque(),
+                "c" => clear(),
+                _ => {
+                    let m = s.node("joined").named("m");
+                    m.read("first", clear());
+                    m.read("second", opaque());
+                    m.out("out")
+                }
+            };
+            shade.read("share", share);
+            shade.read("glow", glow);
+            shade.read("x", k.out("out"));
+            shade.read("view", v);
+            s.output(shade.out("out")).named("a");
+        })
+    };
+    let options = Options { builds: Builds::Wait, ..Options::default() };
+    for (from, edge) in [("o", "s.share: reads `o.out`"), ("m", "m.second: reads `o.out`")] {
+        let said: Vec<String> = Program::refused(&graph(from, 1), &lib, options).iter().map(|e| e.to_string()).collect();
+        assert_eq!(said.len(), 1, "{from}: {said:?}");
+        assert!(said[0].contains(&format!("{edge}, whose view `v` requests `glint`, which that output does not support")), "{said:?}");
+        assert!(said[0].contains("support is lost at `v.value -> o.view`"), "{said:?}");
+    }
+    for (from, glint, supported) in [("c", 1, true), ("c", 0, true), ("o", 0, false), ("m", 0, false)] {
+        let mut p = compiled(&graph(from, glint), &lib).unwrap();
+        let f = &p.features()[0];
+        assert_eq!((f.supported.contains(&"glint"), f.unsupported.contains(&"glint")), (supported, !supported), "{from}: {f:?}");
+        if glint == 1 {
+            p.set_input("g", &InputElement::of("Words", &[]), vec![10]).unwrap();
+        }
+        assert_eq!(first_words(&mut p), [("a".to_string(), 2)], "{from}");
+    }
+}
+
 /// Every refusal of a graph is gathered before any code of it is made, none hiding another: an
 /// output lacking support beside a knob its node does not have, both named, by the gathering
 /// alone (which makes no code) as by compiling.
@@ -757,15 +885,16 @@ fn a_producers_fault_is_refused_beside_another() {
     // node `u` of the producer reading `o.f`):
     // the producer's fault (on its node, on the edge into it, in what is planted), what names it
     // and how many refusals there are in all (the lacking support, the fault, what follows it:
-    // the input a mismatched edge leaves unbound).
+    // the input a mismatched edge leaves unbound; where `u` reads its own words, that input asking
+    // it for the feature `v` requests, which it lacks).
     let faults: [(Plant, &str, usize); 18] = [
         (|f| { f.o.knob("zz", 1); }, "o: `opens` has no knob `zz`", 2),
         (|f| { f.o.read("view", f.v); }, "v.value -> o.view: o.view is already bound", 2),
         (|f| { f.bound.fuse(); }, "v.value -> o.view: marked `fuse`, and it cannot be: `o` reads it other than at its own index", 2),
         (|f| { based(f, "tied_nowhere"); }, "cannot be opened for `unopenable`: planted: no such device", 2),
         (|f| { based(f, "tied_stored"); }, "u.f: is read as stored, and what is bound to it is open", 2),
-        (|f| { let u = reading(f, "u", "tied"); u.read("x", u.out("out")); }, "a cycle with no timing to break it", 2),
-        (|f| { let u = based(f, "tied").0; u.read("x", u.out("out")).iterated(); }, "an iterated edge carries a set of items, and u.out", 2),
+        (|f| { let u = reading(f, "u", "tied"); u.read("x", u.out("out")); }, "a cycle with no timing to break it", 3),
+        (|f| { let u = based(f, "tied").0; u.read("x", u.out("out")).iterated(); }, "an iterated edge carries a set of items, and u.out", 3),
         (|f| { based(f, "tied_requires"); }, "requires `top` of u.f, which its provider does not offer", 2),
         (|f| { reading(f, "u", "tied"); }, "u: needs input `x`, which is not connected", 2),
         (|f| {
@@ -778,7 +907,7 @@ fn a_producers_fault_is_refused_beside_another() {
             let u = based(f, "tied").0;
             u.read("x", u.out("out")).iterated();
             u.read("x", u.out("out")).iterated();
-        }, "already has an iterated edge", 2),
+        }, "already has an iterated edge", 3),
         (|f| { let r = relayed(f, "relay"); r.read("h", r.out("g")).late(); }, "a self-reference", 2),
         (|f| { let r = relayed(f, "relay"); r.read("h", r.out("g")).gate(Gate::default()); }, "call themselves across gates", 2),
         (|f| { let r = relayed(f, "relay_stored"); r.read("h", r.out("g")).gate(Gate::default()); }, "open functions carried across a gate read", 2),
@@ -788,7 +917,7 @@ fn a_producers_fault_is_refused_beside_another() {
             based(f, "tied");
             let u = reading(f, "u2", "tied");
             u.read("x", u.out("out")).iterated();
-        }, "has no value for the first round", 3),
+        }, "has no value for the first round", 4),
         // What only a node's object says: whether it takes the words of a state that arrives.
         (|f| {
             let u = f.s.node("asks").named("u");
