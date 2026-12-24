@@ -1,14 +1,12 @@
 //! A walk: steps a ray cell by cell through a voxel volume's bounds and stops at the first
 //! non-empty cell, keeping no incremental state: at each step the box of the current cell is
-//! intersected with the ray by the slab method (the distance to the far face of each axis, the
-//! least the exit, the lowest axis on a tie), and the ray re-enters at the exit point: the next
-//! cell is the one across the exit face, on the other axes the cell holding the exit point
-//! (within the cell and its neighbour), never found by nudging the point by an epsilon. Where
-//! the ray leaves the cell through an edge or a corner (two distances equal) it crosses one face
-//! at a time, the lowest axis first, so the cells between that the ray is in for no length are
-//! visited, as a walk stepping face by face visits them (the exit point alone would hold the
-//! diagonal cell, passing a cell the ray touches). It never asks `empty`; where its volume offers
-//! a cursor, the walk keeps it from one lookup to the next.
+//! met with the ray anew by the slab method (the distance to the far face of each axis, the
+//! least the exit, the lowest axis on a tie), no distance carried from the step before, and the
+//! next cell is the one across the exit face. Where the ray leaves the cell through an edge or
+//! a corner it crosses one face at a time, the lowest axis first, so the cells between that the
+//! ray is in for no length are visited, as a walk stepping face by face visits them. It never
+//! asks `empty`; where its volume offers a cursor, the walk keeps it from one lookup to the
+//! next.
 use crate::edges::{ray_query::{Hit, Members}, voxel_volume::{VoxelVolume, stepping::Dda}};
 use crate::nodes::volume_query::walks::{self, Stepping, Walk};
 use mr_core::{Choices, Component, Cursor, No, Off, Ray};
@@ -28,7 +26,6 @@ impl Stepping for Steps {
     ) -> Option<Hit<O>> {
         let (lo, hi) = walk.bounds;
         let mut w = Dda::enter(ray, lo, hi, tmax)?;
-        let (o, d) = (ray.origin, ray.dir);
         let mut at = Cursor::default();
         for _ in 0..w.limit() {
             let cell = w.cell;
@@ -42,17 +39,9 @@ impl Stepping for Steps {
             if t > w.t_out || t.is_infinite() {
                 return None;
             }
-            // The cell re-entered: across the exit face; on an axis whose face is as near, the
-            // same cell (that face is crossed next, at the same distance); else the one holding
-            // the exit point.
-            let (faces, at_exit) = (w.exits(), [0, 1, 2].map(|b| (o[b] + d[b] * t).floor() as i32));
-            for b in 0..3 {
-                let (near, past) = (cell[b], cell[b] + w.step[b]);
-                let held = at_exit[b].clamp(near.min(past), near.max(past));
-                w.cell[b] = if b == a { past } else if faces[b] == t { near } else { held };
-            }
+            w.cell[a] += w.step[a];
             (w.t, w.axis) = (t, Some(a));
-            if (0..3).any(|b| w.cell[b] < lo[b] || w.cell[b] >= hi[b]) {
+            if w.cell[a] < lo[a] || w.cell[a] >= hi[a] {
                 return None;
             }
         }
@@ -68,8 +57,6 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
     var miss: $type.query;
     var w = volume_dda_enter(ray, $volume.bounds_min(), $volume.bounds_max(), tmax);
     if (!w.inside) { return miss; }
-    let o = ray.origin;
-    let d = ray.dir;
     let limit = volume_dda_limit(w);
 $if volume.cursor
     var at: $volume.cursor;
@@ -85,20 +72,10 @@ $end
         }
         let e = volume_dda_exit(w, ray);
         if (e.axis < 0 || e.t > w.t_out) { return miss; }
-        let exit_point = o + d * e.t;
-        let across = w.cell + w.step;
-        for (var b = 0; b < 3; b++) {
-            let near = w.cell[b];
-            let past = across[b];
-            let inside = floor_within(exit_point[b], min(near, past), max(near, past));
-            // A face as near as the exit's is crossed next, at the same distance.
-            let face = (f32(near + select(0, 1, w.step[b] > 0)) - o[b]) / d[b];
-            let tied = d[b] != 0.0 && face == e.t;
-            w.cell[b] = select(select(inside, near, tied), past, b == e.axis);
-        }
+        w.cell[e.axis] += w.step[e.axis];
         w.t = e.t;
         w.axis = e.axis;
-        if (any(w.cell < w.lo) || any(w.cell >= w.hi)) { return miss; }
+        if (w.cell[e.axis] < w.lo[e.axis] || w.cell[e.axis] >= w.hi[e.axis]) { return miss; }
     }
     return miss;
 }
@@ -110,7 +87,7 @@ pub type Node<C> = walks::Node<Steps, C>;
 
 pub fn component() -> Component {
     walks::component(
-        "Steps through the volume's bounds to the first non-empty cell, intersecting each cell's box by the slab method and re-entering at the exit point, with no state carried between steps.",
+        "Steps through the volume's bounds to the first non-empty cell, meeting each cell's box with the ray anew by the slab method and crossing its exit face, with no distance carried between steps.",
         vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{Node::cast}"))],
         |_| Steps,
     )

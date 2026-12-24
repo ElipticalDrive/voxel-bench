@@ -160,9 +160,10 @@ impl Stepping for Steps {
                 if material == 0 {
                     continue;
                 }
-                // Entered at the greatest distance of its three axes (the highest on a tie).
+                // Entered at the greatest distance of its three axes (the highest on a tie), of
+                // those crossed: the ray begins inside an axis it goes up from its lower face.
                 let latest = c0.into_iter().fold(f32::NEG_INFINITY, f32::max);
-                let across = [2, 1, 0].into_iter().find(|&a| c0[a] >= latest);
+                let across = [2, 1, 0].into_iter().find(|&a| c0[a] >= latest && !(d[a] > 0.0 && o[a] == blo[a] as f32));
                 return Some(Hit::of(none, latest, blo, material).orientation(|| {
                     let mut n = [0.0; 3];
                     if let Some(a) = across {
@@ -316,9 +317,10 @@ $else
 $end
             if (mat == 0u || all(blo == cell)) { continue; }
             var th = m_enter;
-            var across = 0;
-            if (c0.y >= m_enter) { across = 1; }
-            if (c0.z >= m_enter) { across = 2; }
+            var across = -1;
+            for (var a = 0; a < 3; a++) {
+                if (c0[a] >= m_enter && !(d[a] > 0.0 && o[a] == f32(blo[a]))) { across = a; }
+            }
             var h: $type.query;
             h.t = th; h.cx = blo.x; h.cy = blo.y; h.cz = blo.z; h.material = mat;
 $holds query.orientation
