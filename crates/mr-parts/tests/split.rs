@@ -13,7 +13,7 @@
 //! writes the grid whole and the grids join by the scatter's combine. An ordered combine there
 //! is refused by name, and so is a grid whose extent is read in pieces.
 use mr_core::structure::{Node, Structure, Unit};
-use mr_core::{Access, Combine, Component, Domain, DynNode, FnDecl, Graph, Io, Library, Options, Out, Program, Read, UnitSpec, Write};
+use mr_core::{Access, Cells, Combine, Component, Domain, DynNode, FnDecl, Graph, Io, Library, Options, Out, Program, Read, UnitSpec, Write};
 use mr_testing::{built, end, frame_stored, graph, link, node_of};
 
 /// The device slot the system itself runs on.
@@ -253,9 +253,10 @@ fn a_type_splits_by_its_stored_form() {
     let (form, split) = (tiles.stored.unwrap(), tiles.splitting.unwrap());
     let words: Vec<u32> = (0..20).collect();
     let whole = (form.download)(&words, None, form.held);
-    assert_eq!((split.count(&whole), split.shares(5, 2)), (5, vec![[0, 2], [2, 5]]));
-    let pieces: Vec<_> = split.shares(5, 2).into_iter().map(|s| split.piece(&whole, s)).collect();
-    assert_eq!((form.upload)(&pieces[1]), words[8..]);
+    let shares = split.shares([5, 1], 2).unwrap();
+    assert_eq!((split.count(&whole), &shares[..]), (5, &[Cells::from(0..2), Cells::from(2..5)][..]));
+    let pieces: Vec<_> = shares.into_iter().map(|cells| (cells.clone(), split.piece(&whole, &cells))).collect();
+    assert_eq!((form.upload)(&pieces[1].1), words[8..]);
     let last = split.same(&whole);
     assert_eq!((form.upload)(&split.join(pieces, Some(last))), words);
 

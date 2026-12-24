@@ -245,7 +245,7 @@ fn listed(name: &'static str) -> Port {
                 let all = &v.downcast_ref::<Listed>().expect("a member").0;
                 (all, all.len())
             }),
-            collect: Some(|_, _, e| Box::new(Listed(*e.downcast().expect("its elements")))),
+            collect: Some(|e| Box::new(Listed(*e.downcast().expect("its elements")))),
             ..Stored::new(1, upload, download)
         })
 }

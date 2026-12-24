@@ -8,8 +8,8 @@
 use std::sync::Arc;
 
 use mr_core::structure::{Structure, Unit};
-use mr_core::{Access, Across, Component, Domain, DynNode, FnDecl, Graph, Io, Joins, Library, Options, Out, Port, Program};
-use mr_core::{Read, Split, Stored, Write};
+use mr_core::{Access, Across, Cells, Component, Domain, DynNode, FnDecl, Graph, Io, Joins, Library, Options, Out, Port, Program};
+use mr_core::{Read, Split, Stored, Write, split::joined};
 
 /// The type split: numbers.
 type Numbers = Arc<Vec<u32>>;
@@ -30,11 +30,11 @@ impl Split for Runs {
     fn count(v: &Numbers) -> usize {
         v.len()
     }
-    fn piece(v: &Numbers, [first, end]: [u32; 2]) -> Run {
-        Run { first, numbers: v[first as usize..end as usize].to_vec() }
+    fn piece(v: &Numbers, cells: &Cells) -> Run {
+        Run { first: cells.runs().first().map_or(0, |r| r.start), numbers: cells.of(v, 1).collect::<Vec<_>>().concat() }
     }
-    fn join(pieces: Vec<Run>, _: Option<Numbers>) -> Numbers {
-        Arc::new(pieces.into_iter().flat_map(|r| r.numbers).collect())
+    fn join(pieces: Vec<(Cells, Run)>, _: Option<Numbers>) -> Numbers {
+        Arc::new(joined(pieces.into_iter().map(|(cells, r)| (cells, r.numbers)).collect(), 1))
     }
 }
 
@@ -254,7 +254,7 @@ fn every_type_stating_a_split_gives_its_values_back_word_for_word() {
     let caught = mr_core::check::split_round_trips(&planted);
     let wrong: Vec<_> = caught.iter().filter(|(_, r)| r.is_err()).collect();
     assert!(wrong.len() == 1 && wrong[0].0 == all[0].0, "{wrong:?}");
-    assert!(wrong[0].1.as_ref().unwrap_err().contains("the pieces are not the value split"), "{wrong:?}");
+    assert!(wrong[0].1.as_ref().unwrap_err().contains("a piece holds one value per cell of its share"), "{wrong:?}");
 }
 
 /// The numbers split over the `members` first of units `u0`.., placed by a node on that work

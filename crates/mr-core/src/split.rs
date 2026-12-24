@@ -2,15 +2,16 @@
 //! ([`Split`]), and the two generic parts converting between a value and its pieces.
 //!
 //! **What a type states.** How its value divides into as many pieces as a work group has
-//! members ([`Split::shares`], [`Split::piece`]), how pieces join back ([`Split::join`]), and how
-//! far a piece reads into its neighbours ([`Across`]), which says also which piece answers a query
+//! members ([`Split::shares`], [`Split::piece`]): any division of its cells ([`Cells`]), each in one
+//! share; how pieces join back ([`Split::join`]), whatever division they are of; and how far a
+//! piece reads into its neighbours ([`Across`]), which says also which piece answers a query
 //! crossing pieces and what happens where the answer lies in another. A type whose stored form
 //! says it all, each element standing alone, states only the reach ([`Port::splits_as_stored`]).
 //! A type stating none is not split, on a work group or over devices.
 //!
 //! **The split type.** What a piece is is a type of its own ([`Split::Piece`]): the members'
 //! nodes take it and write it, and splitting gives a bundle of its values. A type whose pieces
-//! are values of its own form (a run of a grid's rows is a grid) says so by naming its own value
+//! are values of its own form (some of a field's cells are a field) says so by naming its own value
 //! as its piece, and pays nothing for it: no piece of it is made where the members read the
 //! whole. Of another type, each member is given its own piece, made by [`Split::piece`]. A node
 //! given a whole where it takes a piece, or a piece where it takes a whole, is refused saying
@@ -48,14 +49,15 @@
 //! writing a type stating no split is refused, naming it.
 //!
 //! **What runs.** The members share the machine's memory, so a split hands its value on and no
-//! piece of a grid is copied: a function over a grid covers its member's share of the lines and
-//! reads the whole value ([`crate::Io::rows`]). A function over items has no other index than the
+//! piece of a grid is copied: a function over a grid covers its member's share of the cells and
+//! reads the whole value ([`crate::Io::cells`]). A function over items has no other index than the
 //! items': it is given the pieces themselves. The members run at once, each on its own cores,
 //! and the join puts what they wrote together, on its own unit.
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::any::TypeId;
 use std::marker::PhantomData;
+use std::ops::Range;
 use std::sync::Arc;
 
 use crate::graph::{EdgeSpec, End, Graph, NodeSpec};
@@ -72,6 +74,89 @@ pub enum Across {
     Anywhere,
 }
 
+/// Cells of a grid, counted row by row, or items of a set, counted in order: the runs of
+/// consecutive ones, ascending and apart. What a share of a value holds, and what a call covers.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Cells(Vec<Range<u32>>);
+
+impl Cells {
+    /// The cells of `runs`, given in ascending order, none meeting a cell twice.
+    pub fn new(runs: impl IntoIterator<Item = Range<u32>>) -> Cells {
+        let mut all: Vec<Range<u32>> = vec![];
+        for run in runs.into_iter().filter(|r| !r.is_empty()) {
+            match all.last_mut() {
+                Some(last) if last.end == run.start => last.end = run.end,
+                last => {
+                    assert!(last.is_none_or(|l| l.end < run.start), "runs of cells not in ascending order: {run:?} after {all:?}");
+                    all.push(run);
+                }
+            }
+        }
+        Cells(all)
+    }
+    /// All of a grid of `extent`.
+    pub fn whole([w, h]: [u32; 2]) -> Cells {
+        Cells::from(0..w * h)
+    }
+    /// The cells of a grid of `extent` in `members` shares, each one run, as equal as whole cells
+    /// are.
+    pub fn even([w, h]: [u32; 2], members: usize) -> Vec<Cells> {
+        let at = |k: usize| (w as usize * h as usize * k / members) as u32;
+        (0..members).map(|k| Cells::from(at(k)..at(k + 1))).collect()
+    }
+    /// How many.
+    pub fn len(&self) -> usize {
+        self.0.iter().map(ExactSizeIterator::len).sum()
+    }
+    /// Whether there are none.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+    /// Their runs, ascending, no two touching.
+    pub fn runs(&self) -> &[Range<u32>] {
+        &self.0
+    }
+    /// Their runs in a grid `width` wide, cut where its rows end: each a row and the columns of it.
+    pub fn spans(&self, width: u32) -> impl Iterator<Item = (u32, Range<u32>)> + use<> {
+        self.0.clone().into_iter().flat_map(move |run| {
+            (run.start / width..=(run.end - 1) / width).map(move |y| (y, run.start.max(y * width) - y * width..(run.end - y * width).min(width)))
+        })
+    }
+    /// The elements of `all` lying at them, `each` to a cell: one slice per run.
+    pub fn of<'a, T>(&'a self, all: &'a [T], each: usize) -> impl Iterator<Item = &'a [T]> {
+        self.0.iter().map(move |r| &all[r.start as usize * each..r.end as usize * each])
+    }
+}
+
+impl From<Range<u32>> for Cells {
+    /// One run.
+    fn from(run: Range<u32>) -> Cells {
+        Cells::new(std::iter::once(run))
+    }
+}
+
+/// The elements of `pieces` in the order of the cells they lie at, `each` to a cell: those of the
+/// value split, where the pieces hold together every cell of it once ([`Split::join`]).
+pub fn joined<T>(pieces: Vec<(Cells, Vec<T>)>, each: usize) -> Vec<T> {
+    let mut runs: Vec<(Range<u32>, usize)> = vec![];
+    let mut all = Vec::with_capacity(pieces.iter().map(|p| p.1.len()).sum());
+    let mut rest: Vec<std::vec::IntoIter<T>> = vec![];
+    for (k, (cells, elements)) in pieces.into_iter().enumerate() {
+        assert_eq!(elements.len(), cells.len() * each, "a piece holds one value per cell of its share");
+        runs.extend(cells.0.into_iter().map(|r| (r, k)));
+        rest.push(elements.into_iter());
+    }
+    runs.sort_unstable_by_key(|r| r.0.start);
+    for (run, k) in runs {
+        match run.len() * each {
+            // The last of its piece, moved at once.
+            n if n == rest[k].len() => all.extend(std::mem::take(&mut rest[k])),
+            n => all.extend(rest[k].by_ref().take(n)),
+        }
+    }
+    all
+}
+
 /// How values of a type divide into pieces and join back, stated once by the type.
 pub trait Split: 'static {
     /// The value an edge of the type carries.
@@ -83,16 +168,18 @@ pub trait Split: 'static {
     const REACH: Across;
     /// The number of elements of `v`.
     fn count(v: &Self::Value) -> usize;
-    /// The lines (first, one past the last) of each of `members` pieces of a value of `lines`
-    /// lines (a grid's rows, a set's items), in order, together all of them: as equal as whole
-    /// lines are, unless the type says otherwise.
-    fn shares(lines: u32, members: usize) -> Vec<[u32; 2]> {
-        equal(lines, members)
+    /// The cells of each of `members` pieces of a value over a grid of `extent` (a set of n items:
+    /// `[n, 1]`), together every cell once: as equal as whole cells are, each one run, unless the
+    /// type says otherwise.
+    fn shares(extent: [u32; 2], members: usize) -> Vec<Cells> {
+        Cells::even(extent, members)
     }
-    /// The elements `share` (first, one past the last) of `v`, as a value of its own.
-    fn piece(v: &Self::Value, share: [u32; 2]) -> Self::Piece;
-    /// The value whose pieces are `pieces`, in order; `reuse` as [`Stored::download`] takes it.
-    fn join(pieces: Vec<Self::Piece>, reuse: Option<Self::Value>) -> Self::Value;
+    /// The elements of `v` at `cells`, in their order, as a value of its own.
+    fn piece(v: &Self::Value, cells: &Cells) -> Self::Piece;
+    /// The value whose pieces are `pieces`, each with the cells it holds, together every cell once:
+    /// of any division, not only those [`Split::shares`] gives; `reuse` as [`Stored::download`]
+    /// takes it.
+    fn join(pieces: Vec<(Cells, Self::Piece)>, reuse: Option<Self::Value>) -> Self::Value;
 }
 
 /// A join a program states in place of the one a bundle carries ([`joining`]).
@@ -101,7 +188,8 @@ pub trait Joins: 'static {
     type Piece: Send + Sync + 'static;
     /// The value it gives.
     type Whole: Send + Sync + 'static;
-    /// The value whose pieces are `pieces`, in order; `reuse` as [`Split::join`] takes it.
+    /// The value whose pieces are `pieces`, in the members' order; `reuse` as [`Split::join`] takes
+    /// it.
     fn join(pieces: Vec<Self::Piece>, reuse: Option<Self::Whole>) -> Self::Whole;
 }
 
@@ -147,24 +235,18 @@ impl Divides for Unsplit {
     fn count(&self, _: &Value) -> usize {
         unreachable!("a joining part's own statement only joins")
     }
-    fn shares(&self, lines: u32, members: usize) -> Vec<[u32; 2]> {
-        equal(lines, members)
-    }
-    fn piece(&self, _: &Value, _: [u32; 2]) -> Value {
+    fn shares(&self, _: [u32; 2], _: usize) -> Vec<Cells> {
         unreachable!("a joining part's own statement only joins")
     }
-    fn join(&self, _: Vec<Value>, _: Option<Value>) -> Value {
+    fn piece(&self, _: &Value, _: &Cells) -> Value {
+        unreachable!("a joining part's own statement only joins")
+    }
+    fn join(&self, _: Vec<(Cells, Value)>, _: Option<Value>) -> Value {
         unreachable!("a joining part's own statement joins by its program's join")
     }
     fn same(&self, _: &Value) -> Value {
         unreachable!("a joining part's own statement only joins")
     }
-}
-
-/// Shares as equal as whole lines are.
-pub(crate) fn equal(lines: u32, members: usize) -> Vec<[u32; 2]> {
-    let at = |k: usize| (lines as usize * k / members) as u32;
-    (0..members).map(|k| [at(k), at(k + 1)]).collect()
 }
 
 /// A type's split as its ports carry it: its own [`Split`] ([`Port::splits`]), or its stored form
@@ -193,8 +275,8 @@ impl Splitting {
         let pieces = (!own).then(|| (TypeId::of::<S::Piece>(), std::any::type_name::<S::Piece>()));
         Splitting { reach: S::REACH, by: Arc::new(Own::<S>(PhantomData)), pieces, rejoin: None }
     }
-    /// The split every stored form gives, for a type whose elements stand each alone: runs of
-    /// whole elements, their words one after the other.
+    /// The split every stored form gives, for a type whose elements stand each alone: whole
+    /// elements, their words one after the other.
     pub(crate) fn as_stored(stored: Stored, reach: Across) -> Splitting {
         Splitting { reach, by: Arc::new(stored), pieces: None, rejoin: None }
     }
@@ -218,18 +300,37 @@ impl Splitting {
     pub fn count(&self, v: &Value) -> usize {
         self.by.count(v)
     }
-    /// [`Split::shares`].
-    pub fn shares(&self, lines: u32, members: usize) -> Vec<[u32; 2]> {
-        self.by.shares(lines, members)
+    /// [`Split::shares`]; or why they are none: not one per member, or a cell in no share or in
+    /// two.
+    pub fn shares(&self, extent: [u32; 2], members: usize) -> Result<Vec<Cells>, String> {
+        let shares = self.by.shares(extent, members);
+        let ([w, h], given) = (extent, shares.len());
+        let of = |why: String| Err(format!("its type divides {w} by {h} cells among {members} members wrong: {why}"));
+        if given != members {
+            return of(format!("{given} shares"));
+        }
+        let mut runs: Vec<&Range<u32>> = shares.iter().flat_map(Cells::runs).collect();
+        runs.sort_unstable_by_key(|r| r.start);
+        let mut next = 0;
+        for run in runs {
+            if run.start != next {
+                return of(format!("cell {} is in {}", run.start.min(next), if run.start < next { "two shares" } else { "none" }));
+            }
+            next = run.end;
+        }
+        match next == w * h {
+            true => Ok(shares),
+            false => of(format!("its shares end at cell {next}")),
+        }
     }
     /// [`Split::piece`].
-    pub fn piece(&self, v: &Value, share: [u32; 2]) -> Value {
-        self.by.piece(v, share)
+    pub fn piece(&self, v: &Value, cells: &Cells) -> Value {
+        self.by.piece(v, cells)
     }
     /// [`Split::join`], or the join a program states in its place ([`Joins`]).
-    pub fn join(&self, pieces: Vec<Value>, reuse: Option<Value>) -> Value {
+    pub fn join(&self, pieces: Vec<(Cells, Value)>, reuse: Option<Value>) -> Value {
         match &self.rejoin {
-            Some(r) => (r.join)(pieces, reuse),
+            Some(r) => (r.join)(pieces.into_iter().map(|p| p.1).collect(), reuse),
             None => self.by.join(pieces, reuse),
         }
     }
@@ -242,9 +343,9 @@ impl Splitting {
 /// What a [`Splitting`] does, over values whose type is not known.
 trait Divides: Send + Sync {
     fn count(&self, v: &Value) -> usize;
-    fn shares(&self, lines: u32, members: usize) -> Vec<[u32; 2]>;
-    fn piece(&self, v: &Value, share: [u32; 2]) -> Value;
-    fn join(&self, pieces: Vec<Value>, reuse: Option<Value>) -> Value;
+    fn shares(&self, extent: [u32; 2], members: usize) -> Vec<Cells>;
+    fn piece(&self, v: &Value, cells: &Cells) -> Value;
+    fn join(&self, pieces: Vec<(Cells, Value)>, reuse: Option<Value>) -> Value;
     fn same(&self, v: &Value) -> Value;
 }
 
@@ -267,14 +368,15 @@ impl<S: Split> Divides for Own<S> {
     fn count(&self, v: &Value) -> usize {
         S::count(Self::held(v))
     }
-    fn shares(&self, lines: u32, members: usize) -> Vec<[u32; 2]> {
-        S::shares(lines, members)
+    fn shares(&self, extent: [u32; 2], members: usize) -> Vec<Cells> {
+        S::shares(extent, members)
     }
-    fn piece(&self, v: &Value, share: [u32; 2]) -> Value {
-        Box::new(S::piece(Self::held(v), share))
+    fn piece(&self, v: &Value, cells: &Cells) -> Value {
+        Box::new(S::piece(Self::held(v), cells))
     }
-    fn join(&self, pieces: Vec<Value>, reuse: Option<Value>) -> Value {
-        Box::new(S::join(pieces.into_iter().map(Self::piece_taken).collect(), reuse.map(Self::taken)))
+    fn join(&self, pieces: Vec<(Cells, Value)>, reuse: Option<Value>) -> Value {
+        let pieces = pieces.into_iter().map(|(cells, p)| (cells, Self::piece_taken(p)));
+        Box::new(S::join(pieces.collect(), reuse.map(Self::taken)))
     }
     fn same(&self, v: &Value) -> Value {
         Box::new(Self::held(v).clone())
@@ -286,15 +388,16 @@ impl Divides for Stored {
     fn count(&self, v: &Value) -> usize {
         (self.upload)(v).len() / self.words
     }
-    fn shares(&self, lines: u32, members: usize) -> Vec<[u32; 2]> {
-        equal(lines, members)
+    fn shares(&self, extent: [u32; 2], members: usize) -> Vec<Cells> {
+        Cells::even(extent, members)
     }
-    fn piece(&self, v: &Value, share: [u32; 2]) -> Value {
-        let [first, end] = share.map(|i| i as usize * self.words);
-        (self.download)(&(self.upload)(v)[first..end], None, self.held)
+    fn piece(&self, v: &Value, cells: &Cells) -> Value {
+        let words = (self.upload)(v);
+        (self.download)(&cells.of(&words, self.words).collect::<Vec<_>>().concat(), None, self.held)
     }
-    fn join(&self, pieces: Vec<Value>, reuse: Option<Value>) -> Value {
-        (self.download)(&pieces.iter().flat_map(self.upload).collect::<Vec<u32>>(), reuse, self.held)
+    fn join(&self, pieces: Vec<(Cells, Value)>, reuse: Option<Value>) -> Value {
+        let pieces = pieces.into_iter().map(|(cells, p)| (cells, (self.upload)(&p)));
+        (self.download)(&joined(pieces.collect(), self.words), reuse, self.held)
     }
     fn same(&self, v: &Value) -> Value {
         (self.download)(&(self.upload)(v), None, self.held)
@@ -719,7 +822,7 @@ impl<'a> Pieces<'a> {
                 .collect();
             written.sort_unstable();
             written.dedup();
-            // A grid it only scatters over divides in equal lines.
+            // A grid it only scatters over divides evenly.
             if !decl.functions.iter().any(|f| matches!(f.domain, Domain::Grid(_))) {
                 out.push("no input of it is in pieces, and no grid of its own gives them: put a `split` before one".into());
             }
@@ -763,5 +866,27 @@ impl<'a> Pieces<'a> {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Cells, joined};
+
+    #[test]
+    fn runs_touching_are_one_and_are_cut_where_rows_end() {
+        let cells = Cells::new([1..1, 2..4, 4..9, 11..12]);
+        assert_eq!((cells.runs(), cells.len()), (&[2..9, 11..12][..], 8));
+        assert_eq!(cells.spans(4).collect::<Vec<_>>(), [(0, 2..4), (1, 0..4), (2, 0..1), (2, 3..4)]);
+        assert!(std::panic::catch_unwind(|| Cells::new([2..4, 3..5])).is_err(), "a cell twice");
+        assert_eq!(Cells::even([5, 1], 7).iter().map(Cells::len).sum::<usize>(), 5);
+    }
+
+    #[test]
+    fn pieces_join_where_their_cells_lie() {
+        let all: Vec<u32> = (0..12).collect();
+        let shares = [Cells::new([3..4, 5..6]), Cells::new([]), Cells::new([0..3, 4..5])];
+        let pieces = shares.map(|c| (c.clone(), c.of(&all, 2).collect::<Vec<_>>().concat()));
+        assert_eq!(joined(pieces.to_vec(), 2), all);
     }
 }

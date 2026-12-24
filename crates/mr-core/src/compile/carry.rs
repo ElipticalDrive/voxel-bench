@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::{ALL, Program, Slot, failure::Failure, over_gates::OverGate};
+use super::{Program, Slot, failure::Failure, over_gates::OverGate};
 
 /// The state words of several nodes ([`Program::closure_of`]) as their layout (per entry its
 /// count of bindings and each one's length) and all their words after each other.
@@ -222,7 +222,7 @@ impl Program {
         let (near, far): (Vec<usize>, Vec<usize>) = empties.into_iter().unzip();
         let (layout, words) = laid_out(&self.closure_of(&closure, &values, &near));
         self.with_node(gate, |d| d.take_words(vec![layout, words]));
-        self.run_on(gate, f, e, ALL);
+        self.run_on(gate, f, e, None);
         let states = self.with_node(gate, |d| {
             let [layout, words] = &d.words()[..] else { unreachable!("a gate of open functions") };
             taken_apart(layout, words)

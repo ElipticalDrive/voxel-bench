@@ -119,7 +119,7 @@ impl Making<'_> {
     pub(super) fn add(&mut self, id: String, decl: Component, knobs: Knobs, object: Object, engines: Vec<usize>) -> usize {
         let slots = (self.slot_count..self.slot_count + decl.outputs.len()).collect();
         self.slot_count += decl.outputs.len();
-        self.nodes.push(Node { id, bound: vec![None; decl.inputs.len()], decl, knobs, slots });
+        self.nodes.push(Node { id, bound: vec![None; decl.inputs.len()], decl, knobs, slots, split: engines.len() > 1 });
         self.objects.push(object);
         self.exec.push(engines);
         self.nodes.len() - 1

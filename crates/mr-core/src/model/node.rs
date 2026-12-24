@@ -97,7 +97,7 @@ pub trait DynNode: Send + AsAny {
 }
 
 /// What a call sees: the values bound to its inputs, places for its outputs, the extent of the
-/// grid it knows and, for a function over a grid, the rows of it it covers.
+/// grid it knows and, for a function over a grid, the cells of it it covers.
 pub struct Io<'a> {
     pub(crate) inputs: Vec<Option<&'a Value>>,
     pub(crate) outputs: Vec<Option<Value>>,
@@ -105,12 +105,12 @@ pub struct Io<'a> {
     /// a grid its own; any other the grid it scatters into or writes whole first; `[0, 0]`
     /// for none.
     pub extent: [u32; 2],
-    /// The rows of its grid a function over a grid covers, first and one past the last: all of
-    /// them unless its node is split across devices. It writes one value per index of these
-    /// rows, row by row, and the system joins the shares through the output's stored form.
+    /// The cells of its grid a function over a grid covers: all of them unless its node is split,
+    /// on a work group or across devices. It writes one value per cell of these, in their order,
+    /// and the system joins the shares as the output's type says ([`crate::Split::join`]).
     /// Inputs read at its own index hold the whole grid (one element per index: an index past
     /// a value's end holds the empty element).
-    pub rows: [u32; 2],
+    pub cells: crate::Cells,
     /// Per output, whether the system asks for its nearest-wins scatter's keys.
     pub(crate) keys_wanted: Vec<bool>,
     /// Per output, the keys handed.
@@ -141,18 +141,16 @@ impl Io<'_> {
     /// How many cells of its grid a function over a grid covers: one value per cell of each
     /// output it writes at its own index.
     pub fn count(&self) -> usize {
-        self.extent[0] as usize * (self.rows[1] - self.rows[0]) as usize
+        self.cells.len()
     }
     /// The indices of those cells, each its column and its row, in the order the call writes
     /// their values.
     pub fn places(&self) -> impl Iterator<Item = [u32; 2]> + use<> {
-        let (w, [first, end]) = (self.extent[0], self.rows);
-        (first..end).flat_map(move |y| (0..w).map(move |x| [x, y]))
+        self.cells.spans(self.extent[0]).flat_map(|(y, xs)| xs.map(move |x| [x, y]))
     }
     /// The same indices, each as one number, the grid's cells counted row by row.
     pub fn indices(&self) -> impl Iterator<Item = u32> + use<> {
-        let w = self.extent[0];
-        self.places().map(move |[x, y]| y * w + x)
+        self.cells.runs().to_vec().into_iter().flatten()
     }
     /// The value on input `i` as the system holds it, if connected.
     pub fn value(&self, i: usize) -> Option<&Value> {
@@ -207,15 +205,13 @@ fn keys_of(nearest: &[Option<f32>]) -> Vec<u32> {
 
 /// What code a native API built sees when it runs: what its bindings are bound to (by the
 /// [`crate::Bind`]s its build returned, in order), places for the outputs it writes, and the
-/// grid it covers.
+/// grid it covers whole.
 pub struct Group<'a> {
     pub(crate) binds: Vec<Bound<'a>>,
     /// As [`Io::extent`].
     pub extent: [u32; 2],
     /// Width and height of every grid the function states ([`FnDecl::extents`]), in order.
     pub extents: Vec<[u32; 2]>,
-    /// As [`Io::rows`].
-    pub rows: [u32; 2],
     /// Whether the build is only asked whether its nodes' objects are of the types its code
     /// takes ([`Group::probing`]).
     pub(crate) probe: bool,

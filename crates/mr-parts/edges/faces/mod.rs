@@ -72,10 +72,10 @@ pub fn len(v: &Value) -> usize {
     v.len()
 }
 
-/// Faces emitted: `f` called once per index of `rows` of a grid `extent` wide.
+/// The faces emitted, in order.
 #[inline]
-pub fn collect(extent: [u32; 2], rows: [u32; 2], mut f: impl FnMut([u32; 2]) -> Face) -> Value {
-    Arc::new((rows[0]..rows[1]).flat_map(|y| (0..extent[0]).map(move |x| [x, y])).map(&mut f).collect())
+pub fn collect(faces: Vec<Face>) -> Value {
+    Arc::new(faces)
 }
 
 fn upload(v: &mr_core::Value) -> Vec<u32> {

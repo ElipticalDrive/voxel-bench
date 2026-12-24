@@ -4,8 +4,8 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use crate::{Backend, DynNode, Io, Value, asynchronous, model::{Access, Combine, Domain, Out, Read, Write}, scheduler::{self, Placed}};
-use super::{ALL, Program, Slot, bind::written, failure::Failure, native::{called, io_of}};
+use crate::{Backend, Cells, DynNode, Io, Value, asynchronous, model::{Access, Combine, Domain, Out, Read, Write}, scheduler::{self, Placed}};
+use super::{Program, Slot, bind::written, failure::Failure, native::{called, io_of}};
 
 /// One output of a run: the output node's name, its type ([`crate::Port::category_name`]), its
 /// value in its stored form and, when its writer wrote it over a grid, that grid's width and
@@ -414,7 +414,7 @@ impl Program {
                 }
                 self.keep_starts(&calls);
                 self.running = calls.clone();
-                self.placed(self.lead(&calls), calls.len(), |p| p.batch(e, &calls, ALL));
+                self.placed(self.lead(&calls), calls.len(), |p| p.batch(e, &calls, None));
                 if self.options.time_functions {
                     // Run on a device: the host's wait for a batch is no function's time.
                     calls.iter().for_each(|&c| self.add_time(c, None));
@@ -436,7 +436,7 @@ impl Program {
                     None => {
                         // What it gave last is let go first: a node keeping it may patch it in place.
                         written(&p.plan.nodes[n], f).into_iter().for_each(|s| p.last[s].native = None);
-                        p.run_on(n, f, e, ALL);
+                        p.run_on(n, f, e, None);
                     }
                 }));
             } else {
@@ -504,7 +504,7 @@ impl Program {
             self.running = vec![(n, f)];
             self.take_back(n);
             // Called from the run's schedule (`kept`), not from a swap check's second run.
-            self.timed((n, f), kept, |p| p.native_call(n, f, caller, ALL));
+            self.timed((n, f), kept, |p| p.native_call(n, f, caller, None));
         }
     }
 
@@ -529,18 +529,18 @@ impl Program {
         }
     }
 
-    /// Runs function `f` of node `n` (not an open function) on engine `e`, over `rows` of its
-    /// grid if it is a function over a grid.
-    pub(super) fn run_on(&mut self, n: usize, f: usize, e: usize, rows: [u32; 2]) {
+    /// Runs function `f` of node `n` (not an open function) on engine `e`, over `cells` of its
+    /// grid if it is a function over a grid (none: all of it).
+    pub(super) fn run_on(&mut self, n: usize, f: usize, e: usize, cells: Option<&Cells>) {
         if !self.engines[e].facts.native {
-            return self.batch(e, &[(n, f)], rows);
+            return self.batch(e, &[(n, f)], cells);
         }
         if self.built.contains_key(&(n, f, e)) {
-            self.group_call(n, f, e, rows);
+            self.group_call(n, f, e);
             return self.mark_extents(n, f);
         }
         self.bring_read(n, f);
-        self.native_call(n, f, e, rows);
+        self.native_call(n, f, e, cells);
         self.mark_extents(n, f);
     }
 
@@ -572,37 +572,38 @@ impl Program {
             _ => None,
         };
         // Over a set, as its own type divides; over the pieces its members wrote, those; over a
-        // grid, as the first value it writes at its own index divides, else in equal lines.
+        // grid, as the first value it writes at its own index divides, else evenly.
         let scattered = self.scatters(n, f);
         let own = outs.iter().find(|s| !scattered.iter().any(|(t, _)| t == *s));
+        let given = items.and_then(|input| self.given_pieces(n, input));
+        let given = given.map(|pieces| pieces.iter().map(|p| p.0.clone()).collect::<Vec<Cells>>());
         let by = match (items, own) {
-            (Some(input), _) if self.given_pieces(n, input).is_some() => None,
+            _ if given.is_some() => None,
             (Some(input), _) => Some(self.splitting(n, input).clone()),
             (None, Some(&slot)) => Some(self.joined_by(slot).expect("checked: what is split says how")),
             (None, None) if outs.is_empty() => return,
             (None, None) => None,
         };
-        let lines = match items {
+        let extent = match items {
             Some(input) => {
                 self.bring_read(n, f);
-                self.read_by(n, input).zip(by.as_ref()).map_or(0, |(v, by)| by.count(v) as u32)
+                [self.read_by(n, input).zip(by.as_ref()).map_or(0, |(v, by)| by.count(v) as u32), 1]
             }
-            None => self.known_extent(n, f)[1],
+            None => self.known_extent(n, f),
         };
-        // Pieces given whole share no lines.
-        let shares = match by {
-            Some(by) => by.shares(lines, engines.len()),
-            None if items.is_none() => crate::split::equal(lines, engines.len()),
-            None => vec![[0, 0]; engines.len()],
+        let shares = match (given, by) {
+            (Some(given), _) => given,
+            (None, Some(by)) => by.shares(extent, engines.len()).unwrap_or_else(|why| super::refuse(why)),
+            (None, None) => Cells::even(extent, engines.len()),
         };
         let mut pieces: Vec<Vec<Value>> = vec![];
         if !members.is_empty() && engines.iter().all(|&e| self.engines[e].facts.native) {
             pieces = self.at_once(n, f, &shares, &members);
         } else {
-            for (k, (&e, &share)) in engines.iter().zip(&shares).enumerate() {
+            for (k, (&e, share)) in engines.iter().zip(&shares).enumerate() {
                 match members.get(k) {
-                    Some(member) => member.run(1, || self.run_on(n, f, e, share)),
-                    None => self.run_on(n, f, e, share),
+                    Some(member) => member.run(1, || self.run_on(n, f, e, Some(share))),
+                    None => self.run_on(n, f, e, Some(share)),
                 }
                 let piece = |&slot: &usize| {
                     self.bring_native(slot);
@@ -613,16 +614,16 @@ impl Program {
         }
         let mut pieces: Vec<_> = pieces.into_iter().map(Vec::into_iter).collect();
         for slot in outs {
-            let own = pieces.iter_mut().map(|p| p.next().expect("a piece of every output")).collect();
+            let own = pieces.iter_mut().map(|p| p.next().expect("a piece of every output"));
             self.slots[slot] = Slot::default();
             // Each share's grid whole, joined by the scatter's combine; of a type stating no
             // split, nothing but the join the bundle carries joins them.
             if let Some(&(_, combine)) = scattered.iter().find(|(s, _)| *s == slot) {
-                self.joined_by_combine(slot, combine, own);
+                self.joined_by_combine(slot, combine, own.collect());
             } else if self.joined_by_a_part(slot) || self.plan.ports[slot].splitting.is_none() {
-                self.pieces.insert(slot, own);
+                self.pieces.insert(slot, shares.iter().cloned().zip(own).collect());
             } else {
-                self.slots[slot].native = Some(self.joined(slot, own));
+                self.slots[slot].native = Some(self.joined(slot, shares.iter().cloned().zip(own).collect()));
             }
         }
         self.mark_extents(n, f);
@@ -652,8 +653,8 @@ impl Program {
         self.host_value(slot, joined);
     }
 
-    /// The value of `slot` whose pieces, in order, are `pieces`.
-    pub(super) fn joined(&mut self, slot: usize, pieces: Vec<Value>) -> Value {
+    /// The value of `slot` whose pieces, each with the cells it holds, are `pieces`.
+    pub(super) fn joined(&mut self, slot: usize, pieces: Vec<(Cells, Value)>) -> Value {
         let reuse = self.last[slot].native.take();
         self.joined_by(slot).expect("checked: what is split says how").join(pieces, reuse)
     }
@@ -675,9 +676,10 @@ impl Program {
             && !self.plan.late.values().chain(self.plan.copies.values()).any(|&s| s == slot)
     }
 
-    /// The pieces on input `input` of node `n`, one per member of its work group, where they
-    /// are those the members of a group of the same members wrote: member k reads piece k.
-    fn given_pieces(&self, n: usize, input: usize) -> Option<&[Value]> {
+    /// The pieces on input `input` of node `n`, one per member of its work group, each with the
+    /// cells it holds, where they are those the members of a group of the same members wrote:
+    /// member k reads piece k.
+    fn given_pieces(&self, n: usize, input: usize) -> Option<&[(Cells, Value)]> {
         let pieces = self.pieces.get(&self.plan.nodes[n].bound[input]?)?;
         (!self.members[n].is_empty() && pieces.len() == self.members[n].len()).then_some(&pieces[..])
     }
@@ -708,7 +710,7 @@ impl Program {
     /// call over its share of `shares`, all at once, each with an object of its own on a core of
     /// its own (`members`); deterministic, one after the other. Per member, what it wrote, in the
     /// order of the outputs.
-    fn at_once(&mut self, n: usize, f: usize, shares: &[[u32; 2]], members: &[Placed]) -> Vec<Vec<Value>> {
+    fn at_once(&mut self, n: usize, f: usize, shares: &[Cells], members: &[Placed]) -> Vec<Vec<Value>> {
         self.bring_read(n, f);
         let extent = self.known_extent(n, f);
         let fitted = self.fitted(n, f, extent);
@@ -723,7 +725,7 @@ impl Program {
         let mut own: Vec<usize> = own.filter(|&i| self.given_pieces(n, i).is_none()).collect();
         own.sort_unstable();
         own.dedup();
-        let cut = |&share: &[u32; 2]| -> Vec<(usize, Value)> {
+        let cut = |share: &Cells| -> Vec<(usize, Value)> {
             own.iter().filter_map(|&i| Some((i, self.splitting(n, i).piece(self.read_by(n, i)?, share)))).collect()
         };
         let cut: Vec<Vec<(usize, Value)>> = shares.iter().map(cut).collect();
@@ -733,11 +735,11 @@ impl Program {
         let mut calls = vec![];
         for (k, (mate, member)) in mates.iter_mut().zip(members).enumerate() {
             let given = if own.is_empty() { &fitted } else { &cut[k] };
-            let rows = shares[k].map(|r| r.min(extent[1]));
-            let mut io = io_of(&self.plan, &self.slots, (n, f), (extent, rows), given, (&self.counted.open_calls, &self.feeds));
+            let cells = matches!(decl.domain, Domain::Grid(_)).then(|| &shares[k]);
+            let mut io = io_of(&self.plan, &self.slots, (n, f), (extent, cells), given, (&self.counted.open_calls, &self.feeds));
             for (i, slot) in node.bound.iter().enumerate() {
                 let piece = slot.and_then(|s| self.pieces.get(&s)).filter(|p| p.len() == members.len());
-                if let Some(piece) = piece.map(|p| &p[k]) {
+                if let Some(piece) = piece.map(|p| &p[k].1) {
                     io.inputs[i] = Some(piece);
                 }
             }

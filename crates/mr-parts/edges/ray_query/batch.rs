@@ -2,7 +2,7 @@
 //! gives.
 use std::sync::Arc;
 
-use mr_core::{Across, Category, Field, Number, Port, Ray, Split, Stored};
+use mr_core::{Across, Category, Cells, Field, Number, Port, Ray, Split, Stored, split::joined};
 
 /// What an edge of rays carries.
 pub type Value = Arc<Vec<Ray>>;
@@ -17,7 +17,7 @@ const FIELDS: &[Field] = &[
     Field { name: "dz", word: 5, number: Number::F32 },
 ];
 
-/// How a batch divides: contiguous shares, each a batch, joined in order. No ray's answer depends
+/// How a batch divides: evenly, each share a batch. No ray's answer depends
 /// on another ray, so a piece reads nothing of its neighbours and no query crosses pieces.
 struct Batch;
 
@@ -28,11 +28,11 @@ impl Split for Batch {
     fn count(v: &Value) -> usize {
         v.len()
     }
-    fn piece(v: &Value, [first, end]: [u32; 2]) -> Value {
-        Arc::new(v[first as usize..end as usize].to_vec())
+    fn piece(v: &Value, cells: &Cells) -> Value {
+        Arc::new(cells.of(v, 1).collect::<Vec<_>>().concat())
     }
-    fn join(pieces: Vec<Value>, _: Option<Value>) -> Value {
-        Arc::new(pieces.iter().flat_map(|p| p.iter().copied()).collect())
+    fn join(pieces: Vec<(Cells, Value)>, _: Option<Value>) -> Value {
+        Arc::new(joined(pieces.into_iter().map(|(cells, p)| (cells, Arc::unwrap_or_clone(p))).collect(), 1))
     }
 }
 

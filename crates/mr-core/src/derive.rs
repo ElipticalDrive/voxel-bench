@@ -26,10 +26,8 @@ pub type Runner = fn(&mut dyn DynNode, &mut Io<'_>) -> bool;
 /// `Vec` of the element type (as [`Any`]), and how many.
 pub(crate) type Elements = fn(&Value) -> (&dyn Any, usize);
 
-/// A value from its elements, one per index in order (a boxed `Vec` of the element type), written
-/// over rows `[first, end]` of a grid `[w, h]` (items: `[n, 1]` and `[0, 1]`; once a run:
-/// `[1, 1]` and `[0, 1]`).
-pub(crate) type Collect = fn(grid: [u32; 2], rows: [u32; 2], elements: Box<dyn Any>) -> Value;
+/// A value from its elements, one per index in order (a boxed `Vec` of the element type).
+pub(crate) type Collect = fn(elements: Box<dyn Any>) -> Value;
 
 /// What a made dynamic form reads besides its node and values: the function's facts, the inputs
 /// it reads in argument order, and the stored form of each input's and output's value.
@@ -222,7 +220,7 @@ pub fn drive<R: Any>(io: &mut Io, index: Index, mut each: impl FnMut(At) -> R) {
         [(p, Out::One)] => Some(p),
         _ => panic!("`{name}`: a made dynamic form writes one value per index of one output at most"),
     };
-    let (extent, rows) = (io.extent, io.rows);
+    let extent = io.extent;
     let count = match (decl.domain, index) {
         (Domain::Grid(_), Index::Grid) | (Domain::Once, Index::Once) => 0,
         (Domain::Items { input }, Index::Items) => {
@@ -234,33 +232,30 @@ pub fn drive<R: Any>(io: &mut Io, index: Index, mut each: impl FnMut(At) -> R) {
         (d, _) => panic!("`{name}` is over {d:?}; its element function takes another index ({index:?})"),
     };
     let mut out = Vec::new();
-    let (grid, range) = match index {
+    match index {
         Index::Grid => {
-            out.reserve(extent[0] as usize * rows[1].saturating_sub(rows[0]) as usize);
-            for y in rows[0]..rows[1] {
-                for x in 0..extent[0] {
+            out.reserve(io.count());
+            for (y, xs) in io.cells.spans(extent[0]) {
+                for x in xs {
                     let i = y as usize * extent[0] as usize + x as usize;
                     out.push(each(At { px: [x, y], extent, i, count }));
                 }
             }
-            (extent, rows)
         }
         Index::Items => {
             out.reserve(count as usize);
             for i in 0..count {
                 out.push(each(At { px: [0, 0], extent, i: i as usize, count }));
             }
-            ([count, 1], [0, 1])
         }
         Index::Once => {
             out.push(each(At { px: [0, 0], extent, i: 0, count }));
-            ([1, 1], [0, 1])
         }
-    };
+    }
     if let Some(p) = port {
         let collect = io.facts.outputs[p].and_then(|s| s.collect);
         let collect = collect.unwrap_or_else(|| panic!("`{name}`: the type of output {p} states no collect"));
-        io.outputs[p] = Some(collect(grid, range, Box::new(out)));
+        io.outputs[p] = Some(collect(Box::new(out)));
     }
 }
 

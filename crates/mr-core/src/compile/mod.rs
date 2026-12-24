@@ -158,9 +158,6 @@ type Node = PlanNode;
 /// A function of a node: (node, function).
 type Call = (usize, usize);
 
-/// All rows of a grid, whatever its height.
-const ALL: [u32; 2] = [0, u32::MAX];
-
 /// A slot's stored form on an engine: (engine, buffer, number of elements).
 type Held = (usize, Buf, usize);
 
@@ -273,9 +270,9 @@ pub struct Program {
     /// Per node on a work group, an object of it for each member, made when first run: it holds
     /// no state, so its knobs are all they are.
     mates: HashMap<usize, Vec<Box<dyn DynNode>>>,
-    /// Per slot written in pieces and read by a joining part alone, the pieces, until it joins
-    /// them.
-    pieces: HashMap<usize, Vec<Value>>,
+    /// Per slot written in pieces and read by a joining part alone, the pieces, each with the cells
+    /// it holds, until it joins them.
+    pieces: HashMap<usize, Vec<(crate::Cells, Value)>>,
     /// What runs its producers, and its nodes' calls on their units' cores.
     scheduler: std::sync::Arc<Scheduler>,
     engines: Vec<Engine>,

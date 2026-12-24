@@ -243,14 +243,12 @@ pub fn kept_limit() -> Result<u64, String> {
 /// What one run of a function covers, for a back end that runs it.
 #[derive(Clone, Copy)]
 pub enum Calls<'a> {
-    /// The indices of rows `rows[0]..rows[1]` of a grid `extent` wide and high (all its rows
-    /// unless the node is split across devices); the output holds one value per index of
-    /// those rows.
+    /// The indices of a grid `extent` wide and high; the output holds one value per index run.
     Grid {
         /// The grid's width and height, in indices.
         extent: [u32; 2],
-        /// The first row run and the one after the last.
-        rows: [u32; 2],
+        /// Of a node split ([`PlanNode::split`]), those its share holds; of any other none: all.
+        cells: Option<&'a crate::Cells>,
     },
     /// `.0` items, one value per index.
     Items(usize),
@@ -508,6 +506,9 @@ pub struct PlanNode {
     pub bound: Vec<Option<usize>>,
     /// Per output, its slot.
     pub slots: Vec<usize>,
+    /// Whether it runs in shares, on a work group or across devices: each call of a function of
+    /// it over a grid covers the cells it is given ([`Calls::Grid`]).
+    pub split: bool,
 }
 
 /// The graph as compiled: nodes, the writer of every slot and every slot's port.

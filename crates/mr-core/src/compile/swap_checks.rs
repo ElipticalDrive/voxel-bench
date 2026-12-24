@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::backend::{Bind, Built};
-use super::{ALL, Program, Slot, bind::written, builds::{BuildWhen, Form, Made, build_timed}};
+use super::{Program, Slot, bind::written, builds::{BuildWhen, Form, Made, build_timed}};
 
 /// Built code being compared beside the dynamic form it replaces: the functions compared,
 /// which form runs, and the runs left to compare on.
@@ -246,7 +246,7 @@ impl Program {
             if self.plan.nodes[m].decl.functions[g].domain == crate::model::Domain::Open {
                 self.open_call(m, g, false);
             } else {
-                self.run_on(m, g, e, ALL);
+                self.run_on(m, g, e, None);
             }
         }
         self.running.clear();

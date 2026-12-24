@@ -18,8 +18,9 @@ pub mod window;
 
 use std::sync::Arc;
 
+use crate::bands::bands;
 use crate::image::{Image, Rgb};
-use mr_core::{Across, Category, Element, Family, Io, Parts, Port, Split, Stored};
+use mr_core::{Across, Category, Cells, Element, Family, Io, Parts, Port, Split, Stored, split::joined};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Field<T> {
@@ -66,9 +67,8 @@ pub fn port<T: Element>(name: &'static str) -> Port {
     }).splits::<Field<T>>().generators(T::GENERATORS)
 }
 
-/// How a field divides: into tiles, each the whole width of some rows (what a function over a
-/// grid can be asked to cover, [`mr_core::Io::rows`]), joined row after row. A tile reads any
-/// distance into its neighbours: the tile a cell lies in answers for it.
+/// How a field divides: in [`bands`]. A piece reads any distance into its neighbours: the piece a
+/// cell lies in answers for it.
 impl<T: Element> Split for Field<T> {
     type Value = Value<T>;
     type Piece = Value<T>;
@@ -76,18 +76,15 @@ impl<T: Element> Split for Field<T> {
     fn count(v: &Value<T>) -> usize {
         v.values.len()
     }
-    fn piece(v: &Value<T>, [first, end]: [u32; 2]) -> Value<T> {
-        Arc::new(Field { values: copies(&v.values[first as usize..end as usize]).collect() })
+    fn shares(extent: [u32; 2], members: usize) -> Vec<Cells> {
+        bands(extent, members)
     }
-    fn join(pieces: Vec<Value<T>>, _: Option<Value<T>>) -> Value<T> {
-        let mut values = Vec::with_capacity(pieces.iter().map(|p| p.values.len()).sum());
-        for piece in pieces {
-            match Arc::try_unwrap(piece) {
-                Ok(own) => values.extend(own.values),
-                Err(held) => values.extend(copies(&held.values)),
-            }
-        }
-        Arc::new(Field { values })
+    fn piece(v: &Value<T>, cells: &Cells) -> Value<T> {
+        Arc::new(Field { values: cells.of(&v.values, 1).flat_map(copies).collect() })
+    }
+    fn join(pieces: Vec<(Cells, Value<T>)>, _: Option<Value<T>>) -> Value<T> {
+        let own = |piece| Arc::try_unwrap(piece).map_or_else(|held: Value<T>| copies(&held.values).collect(), |own| own.values);
+        Arc::new(Field { values: joined(pieces.into_iter().map(|(cells, p)| (cells, own(p))).collect(), 1) })
     }
 }
 
@@ -107,10 +104,9 @@ fn elements<T: Element>(v: &mr_core::Value) -> (&dyn std::any::Any, usize) {
     (&f.values, f.values.len())
 }
 
-/// The field of `values` (a `Vec<T>`, the rows written in order), as [`collect`] writes it.
-fn collected<T: Element>(_: [u32; 2], _: [u32; 2], values: Box<dyn std::any::Any>) -> mr_core::Value {
-    let values = *values.downcast::<Vec<T>>().expect("values of the field's type");
-    Box::new(Arc::new(Field { values }) as Value<T>)
+/// The field of `values` (a `Vec<T>`), as [`collect`] writes it.
+fn collected<T: Element>(values: Box<dyn std::any::Any>) -> mr_core::Value {
+    Box::new(collect(*values.downcast::<Vec<T>>().expect("values of the field's type")))
 }
 
 /// The port of the fields of family `F`'s elements holding the parts set in `held` (the family's
@@ -291,12 +287,10 @@ pub fn scattered<T: Element>(extent: [u32; 2], mut f: impl FnMut(u32) -> Option<
     Arc::new(Field { values: (0..n).map(|k| f(k).unwrap_or_else(|| T::read(&zero))).collect() })
 }
 
-/// What a function over a grid of `extent` writes over `rows`, its value at each index given
-/// by `f`.
+/// The field of `values`, one per index written, in order.
 #[inline]
-pub fn collect<T>(extent: [u32; 2], rows: [u32; 2], f: impl FnMut([u32; 2]) -> T) -> Value<T> {
-    let indices = (rows[0]..rows[1]).flat_map(|y| (0..extent[0]).map(move |x| [x, y]));
-    Arc::new(Field { values: indices.map(f).collect() })
+pub fn collect<T>(values: Vec<T>) -> Value<T> {
+    Arc::new(Field { values })
 }
 
 /// Every value of the field `v` in the form of `T` ([`mr_core::Element::FORM`]), by `code`, an

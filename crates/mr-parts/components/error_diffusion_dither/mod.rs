@@ -55,10 +55,10 @@ struct Node;
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let extent @ [w, h] = io.extent;
+        let [w, h] = io.extent;
         let colour: &field::Value<Rgb> = io.input(0);
         let levels = diffuse(w as usize, h as usize, &colour.values);
-        let out = field::collect(extent, [0, h], |[x, y]| Rgb8::of(levels[y as usize * w as usize + x as usize]));
+        let out = field::collect(levels.into_iter().map(Rgb8::of).collect());
         io.put::<field::Value<Rgb8>>(0, out);
     }
 }
@@ -67,8 +67,8 @@ pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb8>("dithered")],
-        // Once a run, not over the grid: a grid's rows are split, and each piece would start
-        // without the errors of the rows above it.
+        // Once a run, not over the grid: a grid's cells are split, and each piece would start
+        // without the errors of the cells before it.
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::Whole(Extent { input: 1, shape: &camera_data::PIXELS }) }],

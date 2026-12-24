@@ -199,7 +199,7 @@ fn call_all(c: &Component, knobs: &Knobs, node: &mut dyn crate::DynNode, order: 
             inputs: c.inputs.iter().map(|p| p.stored.as_ref()).collect(),
             outputs: c.outputs.iter().map(|p| p.stored.as_ref()).collect(),
         };
-        let mut io = Io { inputs: inputs.to_vec(), outputs: (0..c.outputs.len()).map(|_| None).collect(), extent, rows: [0, extent[1]], keys_wanted: vec![], keys: vec![], open_calls: Default::default(), facts, newer: &[] };
+        let mut io = Io { inputs: inputs.to_vec(), outputs: (0..c.outputs.len()).map(|_| None).collect(), extent, cells: crate::Cells::whole(extent), keys_wanted: vec![], keys: vec![], open_calls: Default::default(), facts, newer: &[] };
         // Its dynamic form made by the system where it has one, else the node's own call.
         let mut call = |io: &mut Io| {
             if !c.functions[f].dynamic.is_some_and(|run| run(&mut *node, io)) {

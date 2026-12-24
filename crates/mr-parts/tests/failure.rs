@@ -302,8 +302,8 @@ enum Mode {
     BeyondSize,
     /// Every run over pixels or items covers more than a device dispatches.
     BeyondDispatch,
-    /// A build of a function with fused reads runs as if the screen were twice as tall: a
-    /// build that differs, its outputs of the same size.
+    /// A build of a function with fused reads runs as if the screen lay on its side: a build
+    /// that differs, its outputs of the same size.
     FusedBuildDiffers,
     /// What built native code puts, put again as a value of another type.
     BuiltPutsAnother,
@@ -319,9 +319,9 @@ struct Another;
 /// binds.
 struct Misputs(Built, usize);
 
-/// The grid a differing build runs over: twice as tall.
-fn taller(extent: [u32; 2]) -> [u32; 2] {
-    [extent[0], extent[1] * 2]
+/// The grid a differing build runs over: on its side, as many cells.
+fn turned([w, h]: [u32; 2]) -> [u32; 2] {
+    [h, w]
 }
 
 /// More words than any device holds in one buffer (2^62 bytes); asking allocates nothing.
@@ -379,7 +379,7 @@ impl Backend for Injecting {
     fn call_built(&self, built: &Built, group: &mut Group) {
         if let Some(Differs(b)) = built.downcast_ref::<Differs>() {
             let extent = group.extent;
-            group.extent = taller(extent);
+            group.extent = turned(extent);
             self.0.call_built(b, group);
             group.extent = extent;
             return;
@@ -393,12 +393,16 @@ impl Backend for Injecting {
     }
     fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls<'_>, screen: [u32; 2]) {
         if let Some(Differs(b)) = built.downcast_ref::<Differs>() {
-            return self.0.run(b, binds, calls, taller(screen));
+            let calls = match calls {
+                Calls::Grid { extent, cells } => Calls::Grid { extent: turned(extent), cells },
+                calls => calls,
+            };
+            return self.0.run(b, binds, calls, turned(screen));
         }
         let built = built.downcast_ref::<Misputs>().map_or(built, |m| &m.0);
         match (self.1.mode(), calls) {
-            (Mode::BeyondDispatch, Calls::Grid { extent, rows }) => {
-                self.0.run(built, binds, Calls::Grid { extent: [1 << 24, extent[1]], rows }, [1 << 24, screen[1]])
+            (Mode::BeyondDispatch, Calls::Grid { extent, cells }) => {
+                self.0.run(built, binds, Calls::Grid { extent: [1 << 24, extent[1]], cells }, [1 << 24, screen[1]])
             }
             (Mode::BeyondDispatch, Calls::Items(_)) => self.0.run(built, binds, Calls::Items(1 << 40), screen),
             _ => self.0.run(built, binds, calls, screen),

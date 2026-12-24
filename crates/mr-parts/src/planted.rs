@@ -65,8 +65,8 @@ pub mod grid {
     }
 
     #[inline]
-    pub fn collect(extent: [u32; 2], rows: [u32; 2], mut f: impl FnMut([u32; 2]) -> u32) -> Vec<u32> {
-        (rows[0]..rows[1]).flat_map(|y| (0..extent[0]).map(move |x| [x, y])).map(&mut f).collect()
+    pub fn collect(list: Vec<u32>) -> Vec<u32> {
+        list
     }
 
     #[inline]
@@ -89,6 +89,47 @@ pub fn list(name: &'static str, (native, device): (&'static str, &'static str)) 
         .code(native, grid::CODE)
 }
 
+/// A division of a [`list`] into shares ([`divided`]).
+pub trait Division: 'static {
+    /// [`mr_core::Split::shares`].
+    fn shares(extent: [u32; 2], members: usize) -> Vec<mr_core::Cells>;
+}
+
+/// Of n members, each every n-th cell: no two cells of a share touch.
+pub struct EveryNth;
+
+impl Division for EveryNth {
+    fn shares([w, h]: [u32; 2], members: usize) -> Vec<mr_core::Cells> {
+        (0..members).map(|k| mr_core::Cells::new((k as u32..w * h).step_by(members).map(|i| i..i + 1))).collect()
+    }
+}
+
+/// How a list divides as `D` says, a piece reading any distance into its neighbours.
+struct By<D>(std::marker::PhantomData<D>);
+
+impl<D: Division> mr_core::Split for By<D> {
+    type Value = Vec<u32>;
+    type Piece = Vec<u32>;
+    const REACH: mr_core::Across = mr_core::Across::Anywhere;
+    fn count(v: &Vec<u32>) -> usize {
+        v.len()
+    }
+    fn shares(extent: [u32; 2], members: usize) -> Vec<mr_core::Cells> {
+        D::shares(extent, members)
+    }
+    fn piece(v: &Vec<u32>, cells: &mr_core::Cells) -> Vec<u32> {
+        cells.of(v, 1).flatten().copied().collect()
+    }
+    fn join(pieces: Vec<(mr_core::Cells, Vec<u32>)>, _: Option<Vec<u32>>) -> Vec<u32> {
+        mr_core::split::joined(pieces, 1)
+    }
+}
+
+/// `port`, a [`list`], dividing as `D` says.
+pub fn divided<D: Division>(port: Port) -> Port {
+    port.splits::<By<D>>()
+}
+
 /// Scalar code of a list of `u32` over a grid, row by row (read at its own index, and written).
 pub mod frame {
     pub const CODE: &str = concat!(module_path!(), "::{at, collect}");
@@ -99,8 +140,8 @@ pub mod frame {
     }
 
     #[inline]
-    pub fn collect(extent: [u32; 2], rows: [u32; 2], f: impl FnMut([u32; 2]) -> u32) -> Vec<u32> {
-        super::grid::collect(extent, rows, f)
+    pub fn collect(list: Vec<u32>) -> Vec<u32> {
+        list
     }
 }
 
@@ -133,7 +174,7 @@ pub fn ramp_grid(_: &RampGrid, px: [u32; 2], _: [u32; 2]) -> u32 {
 
 impl DynNode for RampGrid {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let v: Vec<u32> = (0..count(io.extent) as u32).map(|i| (i * 5 + 2) % 53).collect();
+        let v: Vec<u32> = io.indices().map(|i| (i * 5 + 2) % 53).collect();
         io.put(0, v);
     }
 }
@@ -290,7 +331,8 @@ pub fn lift(_: &Lift, _: [u32; 2], _: [u32; 2], m: &u32) -> u32 {
 impl DynNode for Lift {
     fn call(&mut self, _: usize, io: &mut Io) {
         let m: &Vec<u32> = io.input(0);
-        io.put(0, m[..count(io.extent).min(m.len())].to_vec());
+        let v: Vec<u32> = io.indices().filter_map(|i| m.get(i as usize).copied()).collect();
+        io.put(0, v);
     }
 }
 
@@ -569,8 +611,8 @@ pub mod parts {
                     &v[i]
                 }
                 #[inline]
-                pub fn collect(extent: [u32; 2], rows: [u32; 2], f: impl FnMut([u32; 2]) -> $e) -> Vec<$e> {
-                    (rows[0]..rows[1]).flat_map(|y| (0..extent[0]).map(move |x| [x, y])).map(f).collect()
+                pub fn collect(list: Vec<$e>) -> Vec<$e> {
+                    list
                 }
             }
         };

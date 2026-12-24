@@ -50,9 +50,8 @@
 //!   node's own `call` runs the bands in order, each as a loop over its calls (it reads nothing
 //!   at its own index, so nothing is built for it);
 //! - an edge type: `at(&V, usize) -> &E`, the value at an index of a grid (row by row);
-//!   `collect([w, h], [first, end], impl FnMut([u32; 2]) -> E) -> V`, a value written over those
-//!   rows of a grid `w` wide (items emitted: `[n, 1]`, `[0, 1]`), `f` called once per index in
-//!   order, row by row; `scattered([w, h], impl FnMut(u32) -> Option<E>) -> V`, a scatter's
+//!   `collect(Vec<E>) -> V`, the value of the elements written, in order;
+//!   `scattered([w, h], impl FnMut(u32) -> Option<E>) -> V`, a scatter's
 //!   value, `f` giving what landed on each index of its grid (none: the type's empty value);
 //!   `len(&V) -> usize`, the number of items of a value a function runs over;
 //!   `view(&V) -> &W`, where stated, the form its built code reads a value in: every value
@@ -481,32 +480,32 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
     let mut args = w.args(n, f, &mut body)?;
     // Per output write: the list it gathers into (`oK`), and how its value is made after.
     let returned = decl.writes.iter().position(|x| matches!(x, Write::Output { how: Out::One, .. }));
-    // The loop over its domain, the index passed, and the grid of its values at its own index
-    // and the rows of it the call writes.
-    type Domained<'a> = (&'a str, fn(&str) -> String, (&'a str, &'a str));
-    let (index, looped, own): Domained = match decl.domain {
+    // The loop over its domain and the index passed.
+    let (index, looped): (&str, fn(&str) -> String) = match decl.domain {
         Domain::Grid(_) => ("px, extent", |body| {
             format!(
-                "    for y in rows[0]..rows[1] {{\n    for x in 0..extent[0] {{\n        let px = [x, y];\n        \
+                "    for y in 0..extent[1] {{\n    for x in 0..extent[0] {{\n        let px = [x, y];\n        \
                  let i = y as usize * extent[0] as usize + x as usize;\n{body}    }}\n    }}\n"
             )
-        }, ("extent", "rows")),
+        }),
         Domain::Items { input } => {
             let slot = node.bound[input].expect("checked by `buildable`");
             let len = port_fn(plan, slot, "len")?;
             let v = w.var(Bind::Input(slot), "input");
             writeln!(w.pre, "    let count = {len}({v}) as u32;").unwrap();
             let looped = |body: &str| format!("    for i in 0..count as usize {{\n{body}    }}\n");
-            ("i as u32, count, extent", looped, ("[count, 1]", "[0, 1]"))
+            ("i as u32, count, extent", looped)
         }
         Domain::Once => {
             let looped = |body: &str| format!("    {{\n        let i = 0usize;\n{body}    }}\n");
-            ("", looped, ("[1, 1]", "[0, 1]"))
+            ("", looped)
         }
         Domain::Open => unreachable!("refused by `buildable`"),
     };
     let mut lists = String::new();
     let mut after = String::new();
+    // What is said of the lists before any becomes a value.
+    let mut counted = String::new();
     // The grids it states after its own (none but over a grid): each scatter's, in write order.
     let mut grids = matches!(decl.domain, Domain::Grid(_)) as usize;
     for (k, x) in decl.writes.iter().enumerate() {
@@ -518,23 +517,18 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
         }
         w.binds.push(Bind::Output(slot));
         let b = w.binds.len() - 1;
-        let name = &node.decl.outputs[port].name;
         let value = match how {
             Out::One | Out::Emit | Out::Work => {
                 let collect = port_fn(plan, slot, "collect")?;
-                let (grid, range) = match how {
-                    Out::Emit | Out::Work => (format!("[o{k}.len() as u32, 1]"), "[0, 1]".to_string()),
-                    _ => (own.0.to_string(), own.1.to_string()),
-                };
-                format!(
-                    "{{\n        let (grid, range) = ({grid}, {range});\n        let mut o = o{k}.into_iter();\n        \
-                     {collect}(grid, range, |_| {})\n    }}",
-                    if Some(k) == returned {
-                        format!("o.next().expect(\"`{name}`: one value per call\")")
-                    } else {
-                        formed(plan, n, slot, &format!("o.next().expect(\"`{name}`: one value per call\")"))
-                    }
-                )
+                if how == Out::One && Some(k) != returned {
+                    let name = &node.decl.outputs[port].name;
+                    writeln!(counted, "    assert_eq!(o{k}.len(), o{}.len(), \"`{name}`: one value per call\");", returned.expect("one is returned")).unwrap();
+                }
+                // The one returned is in its form already.
+                match formed(plan, n, slot, "v") {
+                    v if v == "v" || Some(k) == returned => format!("{collect}(o{k})"),
+                    v => format!("{collect}(o{k}.into_iter().map(|v| {v}).collect())"),
+                }
             }
             Out::Scatter(combine, _) => {
                 let grid = grids;
@@ -618,7 +612,7 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
     );
     let text = format!(
         "// Built for `{}`.\n{TYPED}#[unsafe(no_mangle)]\n#[allow(unused_variables, clippy::all)]\npub fn mr_built(g: &mut ::mr_core::Group) {{\n    \
-         let (extent, rows) = (g.extent, g.rows);\n{pre}{lists}{looped}{after}}}\n",
+         let extent = g.extent;\n{pre}{lists}{looped}{counted}{after}}}\n",
         plan.name(n, f),
     );
     Ok((text, w.binds))

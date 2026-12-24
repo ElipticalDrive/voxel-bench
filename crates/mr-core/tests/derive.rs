@@ -59,7 +59,7 @@ fn weights_port(name: &'static str) -> Port {
         let all = &v.downcast_ref::<Weights>().unwrap().0;
         (all, all.len())
     }
-    fn collect(_: [u32; 2], _: [u32; 2], e: Box<dyn std::any::Any>) -> Value {
+    fn collect(e: Box<dyn std::any::Any>) -> Value {
         Box::new(Weights(*e.downcast::<Vec<Weight>>().unwrap()))
     }
     fn form(v: &mut Value, knobs: &[f64], code: mr_core::NativeForm) {

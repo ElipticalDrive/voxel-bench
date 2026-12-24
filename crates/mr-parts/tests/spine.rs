@@ -291,7 +291,7 @@ fn drawn_placements_give_what_the_host_does() {
     eprintln!("{} placements drawn from seed {s}, {valid} valid and matching", tried.len());
 }
 
-/// Nodes split across both devices of a unit of two (each device running a share of the rows),
+/// Nodes split across both devices of a unit of two (each device running a share of the cells),
 /// every other node on one of them: each node split alone, the rest on either device, once; and
 /// [`DRAWN`] more drawn from [`seed`] (the storage of its own subtype, each node split or on
 /// either device). Each valid graph gives what it gives on the host; an invalid one may only be split

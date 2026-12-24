@@ -2,13 +2,14 @@
 
 use std::sync::Arc;
 
-use crate::{Backend, DynNode, Extent, FnDecl, Group, Io, Value, backend::{Bind, Plan}, model::{Bound, Out, Write}};
+use crate::{Backend, Cells, DynNode, Extent, FnDecl, Group, Io, Value, backend::{Bind, Plan}, model::{Bound, Out, Write}};
 use super::{Call, Program, Slot, rounds::Keys};
 
 impl Program {
-    /// Runs the code native engine `e` built for function `f` of node `n` (it has fused reads):
+    /// Runs the code native engine `e` built for function `f` of node `n` (it has fused reads, so
+    /// it is not split: it covers its whole grid):
     /// its bindings bound to node objects, slots' Rust values and outputs to write.
-    pub(super) fn group_call(&mut self, n: usize, f: usize, e: usize, rows: [u32; 2]) {
+    pub(super) fn group_call(&mut self, n: usize, f: usize, e: usize) {
         // Built code binds the slots bound when it was built: an iterated input, rebound to the
         // value fed after the first round, is bound to that value instead of its first one.
         let fed: Vec<(usize, usize)> = self
@@ -36,7 +37,6 @@ impl Program {
             }
         }
         let extent = self.known_extent(n, f);
-        let rows = [rows[0].min(extent[1]), rows[1].min(extent[1])];
         let stated: Vec<Extent> = self.plan.nodes[n].decl.functions[f].extents().collect();
         let extents = stated.into_iter().map(|x| self.extent_now(n, x).unwrap_or([0, 0])).collect();
         let fitted = self.fitted_together(n, f, extent);
@@ -63,7 +63,6 @@ impl Program {
                 .collect(),
             extent,
             extents,
-            rows,
             probe: false,
             unfit: vec![],
         };
@@ -91,11 +90,10 @@ impl Program {
     }
 
     /// Calls function `f` of node `n` through native engine `e`.
-    pub(super) fn native_call(&mut self, n: usize, f: usize, e: usize, rows: [u32; 2]) {
+    pub(super) fn native_call(&mut self, n: usize, f: usize, e: usize, cells: Option<&Cells>) {
         let extent = self.known_extent(n, f);
-        let rows = [rows[0].min(extent[1]), rows[1].min(extent[1])];
         let fitted = self.fitted(n, f, extent);
-        let mut io = io_of(&self.plan, &self.slots, (n, f), (extent, rows), &fitted, (&self.counted.open_calls, &self.feeds));
+        let mut io = io_of(&self.plan, &self.slots, (n, f), (extent, cells), &fitted, (&self.counted.open_calls, &self.feeds));
         io.keys_wanted = self.plan.nodes[n].slots.iter().enumerate().map(|(p, &s)| {
             matches!(self.plan.nodes[n].decl.functions[f].writes.iter().find(|w| matches!(w, Write::Output { port, .. } if *port == p)),
                 Some(Write::Output { how: Out::Scatter(c, _), .. }) if c.keyed()) && self.keyed(s)
@@ -158,13 +156,13 @@ impl Program {
     }
 }
 
-/// What a call of function `f` of node `n` sees over `rows` of the grid `extent` it knows: the
-/// values of `slots`, but those of `given` (input, value) in their place.
+/// What a call of function `f` of node `n` sees over `cells` of the grid `extent` it knows (none:
+/// all of it): the values of `slots`, but those of `given` (input, value) in their place.
 pub(super) fn io_of<'a>(
     plan: &'a Plan,
     slots: &'a [Slot],
     (n, f): Call,
-    (extent, rows): ([u32; 2], [u32; 2]),
+    (extent, cells): ([u32; 2], Option<&Cells>),
     given: &'a [(usize, Value)],
     (open_calls, newer): (&Arc<crate::OpenCalls>, &'a [crate::asynchronous::Feed]),
 ) -> Io<'a> {
@@ -177,7 +175,7 @@ pub(super) fn io_of<'a>(
         inputs: node.bound.iter().enumerate().map(value).collect(),
         outputs: (0..node.slots.len()).map(|_| None).collect(),
         extent,
-        rows,
+        cells: cells.cloned().unwrap_or_else(|| Cells::whole(extent)),
         keys_wanted: vec![],
         keys: (0..node.slots.len()).map(|_| None).collect(),
         open_calls: open_calls.clone(),

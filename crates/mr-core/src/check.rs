@@ -39,7 +39,7 @@ use std::collections::{HashMap, HashSet};
 use crate::feed::Generated;
 
 use crate::{
-    ApiType, Component, Difference, Domain, Element, Library, Measure, Mode, Need, Out, Region, Options, Program, Stored, Takes, Write, Meaning, Rank, UnitSpec, Value,
+    ApiType, Cells, Component, Difference, Domain, Element, Library, Measure, Mode, Need, Out, Region, Options, Program, Stored, Takes, Write, Meaning, Rank, UnitSpec, Value,
     graph::{EdgeSpec, End, Graph, NodeSpec},
 };
 
@@ -1239,9 +1239,9 @@ type Way = (Generated, String, &'static str);
 /// Per type of the library's ports stating its split, once each and found by itself (by its
 /// name): how many values its generators gave (as a component's inputs are given theirs) that
 /// split into pieces and joined by the join they carry come back word for word, or the first
-/// that did not. Each value is split among a
-/// few member counts, 1 among them and more members than it has elements; the shares are
-/// checked to lie in order, together every element. A type nothing gives is checked over values
+/// that did not. Each value is split over a
+/// few grids among a few member counts, 1 among them and more members than it has elements, as its
+/// type divides it and as it does not; the shares are checked to hold together every cell once. A type nothing gives is checked over values
 /// its stored form makes of drawn words; one of no stored form to compare by fails, saying so.
 pub fn split_round_trips(lib: &Library) -> Vec<(&'static str, Result<usize, String>)> {
     let Some(&(api, _)) = lib.apis().iter().find(|(_, a)| a.facts.native) else { return vec![] };
@@ -1255,7 +1255,10 @@ pub fn split_round_trips(lib: &Library) -> Vec<(&'static str, Result<usize, Stri
                 continue;
             }
             seen.push(port.typed());
-            out.push((port.ty_name, round_trips(lib, port, split, &place)));
+            // What the type's own code panics of is a finding.
+            let tried = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| round_trips(lib, port, split, &place)));
+            let tried = tried.unwrap_or_else(|p| Err(format!("its split panicked: {}", crate::compile::panic_text(&*p))));
+            out.push((port.ty_name, tried));
         }
     }
     out
@@ -1295,21 +1298,26 @@ fn round_trips(lib: &Library, port: &crate::Port, split: &crate::Splitting, plac
     Ok(checked)
 }
 
-/// Whether the value of `words` (of form `stored`) split as `split` among a few member counts
-/// joins back to it word for word, its shares in order and together every element; else why not.
+/// Whether the value of `words` (of form `stored`) split as `split` joins back to it word for
+/// word, over a few grids its elements fill (a row, a column, the squarest), each among a few
+/// member counts: its shares together every cell once, and its pieces joining as those of a
+/// division no type chooses do too (each member every n-th cell); else why not.
 fn back(split: &crate::Splitting, stored: &Stored, words: &[u32]) -> Result<(), String> {
     let whole = (stored.download)(words, None, stored.held);
-    let lines = split.count(&whole) as u32;
-    for members in [1, 2, 3, 7, lines as usize + 3] {
-        let shares = split.shares(lines, members);
-        let ends: Vec<u32> = shares.iter().flatten().copied().collect();
-        let ordered = shares.len() == members && ends.first() == Some(&0) && ends.last() == Some(&lines);
-        if !ordered || shares.windows(2).any(|w| w[0][1] != w[1][0]) || shares.iter().any(|s| s[0] > s[1]) {
-            return Err(format!("{members} members of {lines} elements: shares {shares:?} are not in order, together every element"));
-        }
-        let pieces = shares.iter().map(|&s| split.piece(&whole, s)).collect();
-        if (stored.upload)(&split.join(pieces, None)) != words {
-            return Err(format!("{members} members of {lines} elements: joined, the pieces are not the value split"));
+    let count = split.count(&whole) as u32;
+    let squarest = (1..=count.isqrt()).rev().find(|w| count.is_multiple_of(*w)).unwrap_or(1);
+    let mut grids = vec![[count, 1], [1, count], [squarest, count / squarest]];
+    grids.dedup();
+    for extent @ [w, h] in grids {
+        for members in [1, 2, 3, 7, count as usize + 3] {
+            let every_nth = |k: usize| Cells::new((k as u32..count).step_by(members).map(|i| i..i + 1));
+            let divisions = [("its shares", split.shares(extent, members)?), ("every n-th cell", (0..members).map(every_nth).collect())];
+            for (named, shares) in divisions {
+                let pieces = shares.into_iter().map(|cells| (cells.clone(), split.piece(&whole, &cells))).collect();
+                if (stored.upload)(&split.join(pieces, None)) != words {
+                    return Err(format!("{members} members of {w} by {h} elements ({named}): joined, the pieces are not the value split"));
+                }
+            }
         }
     }
     Ok(())

@@ -156,7 +156,7 @@ fn choose_among(
 }
 
 /// Whether a node of component `c` can be split across devices: every function it runs is per index
-/// of a grid (each call's result depends on its own index only, so shares of the rows can run
+/// of a grid (each call's result depends on its own index only, so shares of its cells can run
 /// anywhere) and writes no state, and the type of each output states its split
 /// ([`crate::Splitting`]); none runs its calls in bands ([`crate::FnDecl::band`]). On a work group
 /// (`group`), per item of a set too: a piece of one is a set; and an output may be of a split type,

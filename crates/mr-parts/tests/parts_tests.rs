@@ -80,6 +80,7 @@
 #[path = "schedule.rs"] mod schedule;
 #[path = "settings.rs"] mod settings;
 #[path = "shapes.rs"] mod shapes;
+#[path = "shares.rs"] mod shares;
 #[path = "side_by_side.rs"] mod side_by_side;
 #[path = "speed.rs"] mod speed;
 #[path = "spine.rs"] mod spine;

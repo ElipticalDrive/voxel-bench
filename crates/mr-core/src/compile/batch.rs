@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::{Extent, backend::{Bind, Buf, Calls}, model::{Domain, Out, Write}, scheduler::waiting};
+use crate::{Cells, Extent, backend::{Bind, Buf, Calls}, model::{Domain, Out, Write}, scheduler::waiting};
 use super::{Held, HostWords, Program, Slot, bind::written, failure::refuse, rounds::Keys};
 
 /// A count of items a batch's call wrote on the device, for the batch's later calls: the counter
@@ -50,7 +50,7 @@ impl Program {
     /// at the end in one wait. When an emission outgrew its room or a state grew, the batch runs
     /// again: from each state it wrote as it started, except the grown ones, whose own code
     /// moved their contents across.
-    pub(super) fn batch(&mut self, e: usize, calls: &[(usize, usize)], rows: [u32; 2]) {
+    pub(super) fn batch(&mut self, e: usize, calls: &[(usize, usize)], cells: Option<&Cells>) {
         let mut writers: Vec<usize> = vec![];
         for &(n, f) in calls {
             if self.plan.nodes[n].decl.functions[f].writes_state() && !writers.contains(&n) {
@@ -76,7 +76,7 @@ impl Program {
             let start: Vec<Vec<(Buf, usize)>> = writers.iter().map(|&n| self.start_copy(e, n)).collect();
             let mut done = Written::default();
             for &(n, f) in calls {
-                self.words_call(n, f, e, rows, &mut done);
+                self.words_call(n, f, e, cells, &mut done);
                 self.mark_extents(n, f);
             }
             // The checks, in one wait, and with them the values written here the host reads.
@@ -269,10 +269,9 @@ impl Program {
     /// Runs function `f` of node `n`, built for engine `e`, which holds words, as part of a
     /// batch: an items input counted on the device in this batch is read there, and each counter
     /// of what it emits is added to `done`.
-    fn words_call(&mut self, n: usize, f: usize, e: usize, rows: [u32; 2], done: &mut Written) {
+    fn words_call(&mut self, n: usize, f: usize, e: usize, cells: Option<&Cells>, done: &mut Written) {
         let binds = self.built[&(n, f, e)].1.clone();
         let extent = self.known_extent(n, f);
-        let rows = [rows[0].min(extent[1]), rows[1].min(extent[1])];
         let scattered = self.scattered(n, f);
         let domain = self.plan.nodes[n].decl.functions[f].domain;
         let mut on_device = None;
@@ -288,7 +287,7 @@ impl Program {
                 }
             }
             Domain::Once => 1,
-            Domain::Grid(_) => extent[0] as usize * (rows[1] - rows[0]) as usize,
+            Domain::Grid(_) => cells.map_or(extent[0] as usize * extent[1] as usize, Cells::len),
             Domain::Open => unreachable!("an open function is compiled into its callers"),
         };
         if count == 0 && scattered.is_empty() {
@@ -324,7 +323,7 @@ impl Program {
         let calls = match (&on_device, domain) {
             (Some(c), _) => Calls::Counted(&c.counter, c.room),
             (None, Domain::Items { .. }) => Calls::Items(count),
-            (None, Domain::Grid(_)) => Calls::Grid { extent, rows },
+            (None, Domain::Grid(_)) => Calls::Grid { extent, cells },
             (None, _) => Calls::Once,
         };
         self.engines[e]

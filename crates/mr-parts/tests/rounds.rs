@@ -164,7 +164,7 @@ fn tree_decls(nearest: bool) -> (Vec<Port>, Vec<FnDecl>) {
         out(2, Out::Scatter(Combine::Unique, flat(1))),
         Write::State,
     ];
-    let mut outputs = vec![list("next"), list("seen"), list("mark"), list("last"), list("total")];
+    let mut outputs = vec![list("next"), list("seen"), planted::divided::<planted::EveryNth>(list("mark")), list("last"), list("total")];
     if nearest {
         writes.push(out(5, Out::Scatter(Combine::Nearest, flat(1))));
         outputs.push(list("near"));
@@ -254,7 +254,8 @@ fn step_bare<const BARE: usize>() -> Component {
 
 fn lift() -> Component {
     let f = decl("lift", Domain::Grid(flat(1)), vec![at(0, Access::AtOwn)], vec![out(0, Out::One)]);
-    let mut c = component(vec![list("m"), list("size")], vec![list("v")], vec![f], |_| Box::new(planted::Lift), LIFT);
+    let v = planted::divided::<planted::EveryNth>(list("v"));
+    let mut c = component(vec![list("m"), list("size")], vec![v], vec![f], |_| Box::new(planted::Lift), LIFT);
     c.code.push((apis().0, planted::LIFT));
     c
 }
@@ -746,7 +747,7 @@ fn a_scatter_split_across_devices_joins_the_shares_grids_by_its_combine() {
     let _keep = mr_core::Keep::new();
     let lib = library();
     // A ramp over a frame of several rows, summed by `sum` over the same frame, on one unit and
-    // split across the CPU and the GPU (each a share of the rows).
+    // split across the CPU and the GPU (each a share of the cells).
     let frame = |split: bool| {
         built(|s| {
             let (seed, r) = (named(s, "s", "square"), named(s, "r", "ramp_frame"));
@@ -775,6 +776,40 @@ fn a_scatter_split_across_devices_joins_the_shares_grids_by_its_combine() {
             assert!((g - c).abs() <= (n - 1) as f32 * f32::EPSILON * c.abs(), "weight {k}: {g} split, {c} on one unit");
         }
     }
+}
+
+#[test]
+fn a_node_split_by_cells_far_apart_in_every_round_gives_what_the_loop_does() {
+    let [_, (expected, _)] = sums_by_hand();
+    let lib = library();
+    let mut ran = 0;
+    for devices in [["cpu", "cpu"], ["cpu", "gpu"], ["gpu", "gpu"]] {
+        // The grid each round's marks are lifted into, a share of it each device's or member's.
+        let mut across = summed_rounds(false);
+        if devices[0] == devices[1] {
+            across.topology.units.extend(devices.iter().enumerate().map(|(k, d)| mr_core::UnitSpec::on(&format!("u{k}"), &[*d])));
+            let members = vec!["u0".into(), "u1".into()];
+            across.topology.units.push(mr_core::UnitSpec { members, ..mr_core::UnitSpec::on("both", &[]) });
+            mr_testing::edge_mut(&mut across, "t.mark", "l.m").from = mr_testing::end("cut.pieces");
+            mr_testing::edge_mut(&mut across, "l.v", "p.v").from = mr_testing::end("joined.whole");
+            across.nodes.extend([mr_testing::node_of("cut", "split"), mr_testing::node_of("joined", "join")]);
+            across.edges.extend([mr_testing::link("t.mark", "cut.whole"), mr_testing::link("l.v", "joined.pieces")]);
+        } else {
+            across.topology.units.push(mr_core::UnitSpec::on("both", &devices));
+            mr_testing::node_mut(&mut across, "l").on = devices.iter().map(|d| d.to_string()).collect();
+        }
+        mr_testing::node_mut(&mut across, "l").unit = Some("both".into());
+        let mut p = match Program::compile(&across, &lib) {
+            Err(e) if unopened(&e) => continue,
+            made => made.unwrap_or_else(|e| panic!("{devices:?}: {e:?}\n{across}")),
+        };
+        for _ in 0..2 {
+            assert_eq!(next_words(&mut p), expected, "{devices:?}");
+            assert!(p.rounds() > 3, "{devices:?}: {} rounds", p.rounds());
+        }
+        ran += 1;
+    }
+    assert!(ran > 0, "the host's group runs everywhere");
 }
 
 /// Where an input of the rule's loop comes from: the seed's items or a node's output (node,

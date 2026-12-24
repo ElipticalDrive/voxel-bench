@@ -320,6 +320,7 @@ pub fn images(outputs: &[mr_core::compile::Output], extent: Option<[u32; 2]>) ->
     outputs.iter().filter_map(|o| Some((o.name.clone(), show(o, extent)?))).collect()
 }
 
+pub(crate) mod bands;
 pub mod box_tree;
 pub mod kd_tree;
 pub mod chain;

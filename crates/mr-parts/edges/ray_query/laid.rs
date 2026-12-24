@@ -7,9 +7,10 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use mr_core::{Across, Io, Members, Set, Split};
+use mr_core::{Across, Cells, Io, Members, Set, Split, split::joined};
 
 use super::{Full, Held, Hit};
+use crate::bands::bands;
 
 /// An element computed in place as the one holding fewer parts ([`super::to`]).
 pub use super::to;
@@ -288,23 +289,11 @@ pub fn len<S>(v: &[Hit<S>]) -> usize {
     v.len()
 }
 
-/// What a function over a grid of `extent` writes over `rows`, its hit at each index given by
-/// `f`, written straight into the field's memory.
+/// The field of `hits`, one per index written, in order.
 #[inline]
-pub fn collect<S: Set>(
-    extent: [u32; 2],
-    rows: [u32; 2],
-    mut f: impl FnMut([u32; 2]) -> Hit<S>,
-) -> Value {
-    let mut out = HitField::new(S::BITS, extent[0] as usize * (rows[1] - rows[0]) as usize);
-    let hits = view_mut::<S>(&mut out);
-    let mut i = 0;
-    for y in rows[0]..rows[1] {
-        for x in 0..extent[0] {
-            hits[i] = f([x, y]);
-            i += 1;
-        }
-    }
+pub fn collect<S: Set>(hits: Vec<Hit<S>>) -> Value {
+    let mut out = HitField::new(S::BITS, hits.len());
+    view_mut::<S>(&mut out).copy_from_slice(&hits);
     Arc::new(out)
 }
 
@@ -328,7 +317,7 @@ pub fn narrow(v: &mr_core::Value, taken: u32) -> mr_core::Value {
     Box::new(Arc::new(f.narrowed(taken)) as Value)
 }
 
-/// How a field of hits divides: into runs of whole rows, as every field does.
+/// How a field of hits divides: as every field does ([`bands`]).
 impl Split for HitField {
     type Value = Value;
     type Piece = Value;
@@ -336,22 +325,20 @@ impl Split for HitField {
     fn count(v: &Value) -> usize {
         v.len()
     }
-    fn piece(v: &Value, [first, end]: [u32; 2]) -> Value {
-        let n = v.layout.size / 4;
-        let words = v.words[first as usize * n..end as usize * n].to_vec();
+    fn shares(extent: [u32; 2], members: usize) -> Vec<Cells> {
+        bands(extent, members)
+    }
+    fn piece(v: &Value, cells: &Cells) -> Value {
+        let words = cells.of(&v.words, v.layout.size / 4).collect::<Vec<_>>().concat();
         Arc::new(HitField { layout: v.layout, words })
     }
-    fn join(pieces: Vec<Value>, _: Option<Value>) -> Value {
-        let layout = pieces.first().map_or(layout(0), |p| p.layout);
-        let mut words = Vec::with_capacity(pieces.iter().map(|p| p.words.len()).sum());
-        for piece in pieces {
+    fn join(pieces: Vec<(Cells, Value)>, _: Option<Value>) -> Value {
+        let layout = pieces.first().map_or(layout(0), |p| p.1.layout);
+        let own = |(cells, piece): (Cells, Value)| {
             assert!(piece.layout == layout, "pieces of one field hold one set");
-            match Arc::try_unwrap(piece) {
-                Ok(own) => words.extend(own.words),
-                Err(held) => words.extend_from_slice(&held.words),
-            }
-        }
-        Arc::new(HitField { layout, words })
+            (cells, Arc::try_unwrap(piece).map_or_else(|held| held.words.clone(), |own| own.words))
+        };
+        Arc::new(HitField { layout, words: joined(pieces.into_iter().map(own).collect(), layout.size / 4) })
     }
 }
 

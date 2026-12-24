@@ -111,7 +111,7 @@
 //! API implements none that does. A function over items or a grid running its calls in bands of
 //! `N` (`mr_core::FnDecl::band`, at most 256) has each band run as one workgroup of `N`
 //! invocations, each a call with the arguments above, the band's calls consecutive in the
-//! domain's order (over a grid, the rows covered row by row). Its code declares the room a band
+//! domain's order (over a grid, row by row). Its code declares the room a band
 //! shares, `var<workgroup> $self.NAME: array<T, N>;`, and waits for the band's other calls with
 //! `workgroupBarrier()`. Every call of a band runs to its end, those past the domain's end too
 //! (an index at or past `count`, a pixel past the grid's last row), so the entry never returns
@@ -357,17 +357,32 @@ impl Backend for Wgsl {
                 (self.0.upload(&[count as u32, gx * group, extent[0], extent[1]]), Ok([gx, gy]))
             }
             Calls::Once => (self.0.upload(&[1, 1, extent[0], extent[1]]), Ok([1, 1])),
-            // The grid's width and height and the rows covered: tiles of 8 by 8, or runs of 64
-            // along a single row; in bands, the rows' calls in order, `group` per workgroup.
-            Calls::Grid { extent: [w, _], rows: [a, b] } => {
+            // The grid's width and height: tiles of 8 by 8, or runs of 64 along a single row; in
+            // bands, its cells in order, `group` per workgroup.
+            Calls::Grid { extent: [w, h], cells: None } => {
                 let groups = if shader.band > 1 {
-                    rows_of(w as usize * (b - a) as usize, group)
-                } else if b - a > 1 {
-                    [w.div_ceil(8), (b - a).div_ceil(8)]
+                    rows_of(w as usize * h as usize, group)
+                } else if h > 1 {
+                    [w.div_ceil(8), h.div_ceil(8)]
                 } else {
-                    [w.div_ceil(64), b - a]
+                    [w.div_ceil(64), h]
                 };
-                (self.0.upload(&[extent[0], extent[1], a, b]), Ok(groups))
+                (self.0.upload(&[w, h, 0, 0]), Ok(groups))
+            }
+            // Of a node split: the cells of its share in order, 64 per workgroup, found by the
+            // table of its runs (`SysShare`, never empty): the cells of the share before each,
+            // and its first cell.
+            Calls::Grid { extent: [w, h], cells: Some(cells) } => {
+                let mut table = vec![w, h, cells.len() as u32, cells.runs().len() as u32];
+                let mut before = 0;
+                for run in cells.runs() {
+                    table.extend([before, run.start]);
+                    before += run.len() as u32;
+                }
+                if cells.is_empty() {
+                    table.extend([0; 2]);
+                }
+                (self.0.upload(&table), Ok(rows_of(cells.len(), group)))
             }
         };
         fn groups(g: &Result<[u32; 2], wgpu::Buffer>) -> Groups<'_> {
@@ -1059,9 +1074,13 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
         );
     }
     let s = bind(Bind::System, &mut binds);
+    let (share, grid) = match node.split && matches!(decl.domain, Domain::Grid(_)) {
+        true => ("struct SysShare { extent: vec2<u32>, cells: u32, count: u32, runs: array<vec2<u32>> }\n", "SysShare"),
+        false => ("", "vec4<u32>"),
+    };
     // The call's item (for nearest wins) and where its own index's values go.
     entry += &format!(
-        "@group(0) @binding({s}) var<storage, read> sys_grid: vec4<u32>;\n\
+        "{share}@group(0) @binding({s}) var<storage, read> sys_grid: {grid};\n\
          var<private> sys_item: u32;\n\
          var<private> sys_at: u32;\n"
     );
@@ -1272,21 +1291,20 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
             banded("i, count, sys_grid.zw", "i < count")
         );
     } else if band > 1 {
-        // Over a grid in bands: a workgroup of `band` consecutive calls of the rows covered,
-        // row by row; `sys_grid` as below.
+        // Over a grid in bands: a workgroup of `band` consecutive cells; `sys_grid` as below. A
+        // node running its calls in bands is not split.
         entry += &format!(
             "@compute @workgroup_size({band})\n\
              fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>, \
              @builtin(local_invocation_index) l: u32) {{\n\
              \x20   let extent = sys_grid.xy;\n\
-             \x20   let k = (wg.y * nw.x + wg.x) * {band}u + l;\n\
-             \x20   let i = sys_grid.z * extent.x + k;\n\
+             \x20   let i = (wg.y * nw.x + wg.x) * {band}u + l;\n\
              \x20   let px = vec2<u32>(i % max(extent.x, 1u), i / max(extent.x, 1u));\n\
              \x20   sys_item = i;\n\
-             \x20   sys_at = k;\n\
+             \x20   sys_at = i;\n\
              \x20   {}\n\
              }}\n",
-            banded("px, extent", "k < (sys_grid.w - sys_grid.z) * extent.x")
+            banded("px, extent", "i < extent.x * extent.y")
         );
     } else if drawn(plan, n, f) {
         // The covers computed by a compute entry (one call per item, workgroups as below),
@@ -1354,21 +1372,43 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
              \x20   {call}\n\
              }}\n"
         );
+    } else if node.split {
+        // Over a share of a grid: call `k` is the share's `k`th cell, in the last run beginning
+        // at or before it (`SysShare`: per run, the cells of the share before it, its first cell);
+        // its value goes to the share's `k`th, its reads come from the whole grid.
+        entry += &format!(
+            "@compute @workgroup_size(64)\n\
+             fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>, \
+             @builtin(local_invocation_index) l: u32) {{\n\
+             \x20   let extent = sys_grid.extent;\n\
+             \x20   let k = (wg.y * nw.x + wg.x) * 64u + l;\n\
+             \x20   if (k >= sys_grid.cells) {{ return; }}\n\
+             \x20   var r = 0u;\n\
+             \x20   for (var end = sys_grid.count; end - r > 1u;) {{\n\
+             \x20       let mid = (r + end) / 2u;\n\
+             \x20       if (sys_grid.runs[mid].x <= k) {{ r = mid; }} else {{ end = mid; }}\n\
+             \x20   }}\n\
+             \x20   let i = sys_grid.runs[r].y + k - sys_grid.runs[r].x;\n\
+             \x20   let px = vec2<u32>(i % extent.x, i / extent.x);\n\
+             \x20   sys_item = i;\n\
+             \x20   sys_at = k;\n\
+             \x20   {}\n\
+             }}\n",
+            call("px, extent")
+        );
     } else {
-        // Over a grid: `sys_grid` holds its width and height and the rows covered (tiles of 8
-        // by 8 over several rows, runs of 64 along one); the values at its own index go to the
-        // rows covered, the reads come from the whole grid.
+        // Over a grid: `sys_grid` holds its width and height (tiles of 8 by 8 over several rows,
+        // runs of 64 along one).
         entry += &format!(
             "@compute @workgroup_size(64)\n\
              fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) l: u32) {{\n\
              \x20   let extent = sys_grid.xy;\n\
-             \x20   var at = vec2<u32>(wg.x * 64u + l, wg.y);\n\
-             \x20   if (sys_grid.w - sys_grid.z > 1u) {{ at = vec2<u32>(wg.x * 8u + l % 8u, wg.y * 8u + l / 8u); }}\n\
-             \x20   let px = vec2<u32>(at.x, at.y + sys_grid.z);\n\
-             \x20   if (px.x >= extent.x || px.y >= sys_grid.w) {{ return; }}\n\
+             \x20   var px = vec2<u32>(wg.x * 64u + l, wg.y);\n\
+             \x20   if (extent.y > 1u) {{ px = vec2<u32>(wg.x * 8u + l % 8u, wg.y * 8u + l / 8u); }}\n\
+             \x20   if (px.x >= extent.x || px.y >= extent.y) {{ return; }}\n\
              \x20   let i = px.y * extent.x + px.x;\n\
              \x20   sys_item = i;\n\
-             \x20   sys_at = at.y * extent.x + at.x;\n\
+             \x20   sys_at = i;\n\
              \x20   {}\n\
              }}\n",
             call("px, extent")
