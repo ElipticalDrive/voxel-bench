@@ -83,7 +83,11 @@ fn shade<S: Members, I: Set, Q: RayQuery<I> + ?Sized>(
 
 /// The same per pixel, in WGSL.
 // NEW(corner_ao): code an API reads (WGSL text, or the path of the scalar function): rewrite
-const WGSL: &str = concat!(materials::seen_wgsl!("hits"), lights::counts_wgsl!(), "
+const WGSL: &str = concat!(
+    materials::seen_wgsl!("hits"),
+    sky::sun::shade_wgsl!("hits", "materials", "sky", "lights", "camera"),
+    sky::sun::shadow_wgsl!("query"),
+    "
 fn $self.solid(c: vec3<i32>, n: vec3<f32>) -> bool {
     let q = $query.cast(Ray(vec3<f32>(c) + vec3<f32>(0.5), n), 0.25);
     return q.material != 0u;
@@ -116,41 +120,16 @@ fn $self.corner_share(h: $type.hits, n: vec3<f32>, p: vec3<f32>) -> f32 {
     let hi = fv * ((1.0 - fu) * $self.corner(f, n, u, v, -1, 1) + fu * $self.corner(f, n, u, v, 1, 1));
     return lo + hi;
 }
-fn $self.colour(px: vec2<u32>, screen: vec2<u32>, h: $type.hits) -> Rgb {
-    let l = $any.sky(0u);
-    if (h.material == 0u) { return Rgb(l.r, l.g, l.b); }
-    let count = $count.materials;
-    if (count == 0u) { return Rgb(0.0, 0.0, 0.0); }
-    let m = $any.materials(min(h.material - 1u, count - 1u));
-    let n = vec3<f32>(h.nx, h.ny, h.nz);
-    let side = lights_side(l, n);
-    let r = $camera.ray(px, screen);
-    let origin = r.origin + r.dir * h.t + n * (1.0 / 1024.0);
-    var share = 1.0;
+fn $self.open(px: vec2<u32>, h: $type.hits, origin: vec3<f32>, n: vec3<f32>) -> f32 {
 $with occlusion
-    if (any(n != vec3<f32>(0.0))) { share = $self.corner_share(h, n, origin); }
+    if (any(n != vec3<f32>(0.0))) { return $self.corner_share(h, n, origin); }
 $end
-$with textures
-    let c = $self.surface(h, vec3<f32>(m.r, m.g, m.b));
-$else
-    let c = vec3<f32>(m.r, m.g, m.b);
-$end
-    var out = vec3<f32>(c.x * side * share, c.y * side * share, c.z * side * share);
-    for (var i = 0u; i < $count.lights; i++) {
-        let li = $any.lights(i);
-        let d = light_toward(li, origin);
-        let facing = n.x * d.x + n.y * d.y + n.z * d.z;
-        if (facing > 0.0 && $self.counts(li, origin)) {
-            let q = $query.cast(Ray(origin, d), light_reach(li, origin));
-            if (q.material == 0u) {
-                let s = light_strength(li, origin);
-                out = vec3<f32>(out.x + c.x * s.x * facing, out.y + c.y * s.y * facing, out.z + c.z * s.z * facing);
-            }
-        }
-    }
-    return Rgb(out.x, out.y, out.z);
+    return 1.0;
 }
-");
+
+fn $self.seen(px: vec2<u32>, origin: vec3<f32>, l: Light, d: vec3<f32>) -> f32 { return $self.shadow(origin, l, d); }
+"
+);
 
 /// The node: how strong a light counts (`lights::faintest`) and the features it is made with.
 pub struct Node {

@@ -65,7 +65,7 @@ const WGSL: &str = concat!(
     sky::sun::shade_wgsl!("hits", "materials", "sky", "lights", "camera"),
     sky::sun::shadow_wgsl!("query"),
     "
-fn $self.open(px: vec2<u32>, origin: vec3<f32>, n: vec3<f32>) -> f32 {
+fn $self.open(px: vec2<u32>, h: $type.hits, origin: vec3<f32>, n: vec3<f32>) -> f32 {
 $with occlusion
     if (all(n == vec3<f32>(0.0))) { return 1.0; }
     let rays = clamp(u32($knob.occlusion_rays), 1u, 8u);

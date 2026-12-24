@@ -77,7 +77,7 @@ const WGSL: &str = concat!(
     materials::seen_wgsl!("hits"),
     sky::sun::shade_wgsl!("hits", "materials", "sky", "lights", "camera"),
     "
-fn $self.open(px: vec2<u32>, origin: vec3<f32>, n: vec3<f32>) -> f32 { return 1.0; }
+fn $self.open(px: vec2<u32>, h: $type.hits, origin: vec3<f32>, n: vec3<f32>) -> f32 { return 1.0; }
 
 // A light of no extent: one ray along d (one cast site only: a second one beside the loop's
 // kept the GPU from ending).
