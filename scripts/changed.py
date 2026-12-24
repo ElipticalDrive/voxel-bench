@@ -8,18 +8,22 @@ self-contained: its `mod.rs` exists, and no file outside its own paths says its 
 (a graph, test, script or other part naming it depends on it, so a change to it can break what
 `component NAME` does not run; documentation, `docs/` and markdown, runs nothing and is not
 read). The components a changed one judges, whose recorded scores (`records/node-scores/N.txt`)
-hold a key ` vs NAME (`, are checked with it: their scores hang on it (one with no directory of its own there, a
-generator of an edge type, by `references` in the fallback). Anything else takes the
-fallback. Where every path is components' own but some are named elsewhere, the fallback also runs
-`component N` for each touched component and each it judges, and the test files that name the
-touched (found by the same search), so it checks no less than the shortcut would. The work is a
-component's own checks, those of what it judges and the tests naming it."""
+hold a key ` vs NAME (`, are checked with it: their scores hang on it (one with no directory of
+its own there, a generator of an edge type, by `references` in the fallback). Anything else
+takes the fallback, with `references` (every score) where a path lies under `SCORED`, code every
+score hangs on. Where every path is components' own but some are named elsewhere, the fallback
+also runs `component N` for each touched component and each it judges, and the test files that
+name the touched (found by the same search), so it checks no less than the shortcut would. The
+work is a component's own checks, those of what it judges and the tests naming it."""
 import re
 import subprocess
 
 COMPONENTS = "crates/mr-parts/components/"
 OWN = re.compile(rf"^{re.escape(COMPONENTS)}([a-z][a-z0-9_]*)/|^records/[^/]+/([a-z][a-z0-9_]*)\.txt$")
 FALLBACK = ["clippy", "test", "units", "binding"]
+# The scheduler, compiler and checker, what tests share, and what components' code is made of.
+SCORED = ("crates/mr-core/", "crates/mr-testing/",
+          *(f"crates/mr-parts/{d}/" for d in ("src", "edges", "nodes", "apis", "build")))
 TEST_FILE = re.compile(r"^(?:crates/[^/]+/)?tests/([^/]+)\.rs$")
 
 
@@ -64,7 +68,7 @@ def choose(paths, exists, named_by, judged_by):
                                               + (f"; judging {', '.join(others)}" if others else ""))
         also = checked if all(map(exists, names)) else []
     touched = sorted({m[1] for p in paths if (m := TEST_FILE.match(p))} | naming
-                     | ({"references"} if apart else set()))
+                     | ({"references"} if apart or any(p.startswith(SCORED) for p in paths) else set()))
     return "fallback", [*FALLBACK, *[t for t in touched if t not in FALLBACK]], also, why
 
 
@@ -102,18 +106,26 @@ def self_check():
         ([f"{d}alpha/mod.rs", "records/node-scores/alpha.txt", "records/fuzz-scores/alpha.txt"],
          ("component", [], ["alpha"])),
         ([f"{d}alpha/tests.rs", f"{d}beta/mod.rs"], ("component", [], ["alpha", "beta"])),
-        ([f"{d}alpha/mod.rs", "crates/mr-parts/src/lib.rs"], ("fallback", FALLBACK, [])),
+        ([f"{d}alpha/mod.rs", "crates/mr-parts/src/lib.rs"], ("fallback", [*FALLBACK, "references"], [])),
         # A judge: what its scores judge is checked with it, not when its record alone changed.
         ([f"{d}judge/mod.rs"], ("component", [], ["alpha", "judge", "named"])),
         (["records/node-scores/judge.txt"], ("component", [], ["judge"])),
         ([f"{d}judge/mod.rs", f"{d}named/mod.rs"], ("fallback", [*FALLBACK, "spine"], ["alpha", "judge", "named"])),
         ([f"{d}apart/mod.rs"], ("fallback", [*FALLBACK, "references"], ["alpha", "apart"])),
+        # What every score hangs on.
+        (["crates/mr-core/src/check.rs"], ("fallback", [*FALLBACK, "references"], [])),
+        (["crates/mr-testing/src/lib.rs"], ("fallback", [*FALLBACK, "references"], [])),
+        (["crates/mr-parts/edges/camera/mod.rs"], ("fallback", [*FALLBACK, "references"], [])),
+        (["crates/mr-parts/nodes/shade/mod.rs"], ("fallback", [*FALLBACK, "references"], [])),
+        (["crates/mr-parts/apis/wgsl/mod.rs"], ("fallback", [*FALLBACK, "references"], [])),
+        (["crates/mr-parts/programs/spine.rs"], ("fallback", FALLBACK, [])),
+        (["crates/mr-editor/src/doc.rs"], ("fallback", FALLBACK, [])),
         (["crates/mr-parts/tests/spine.rs"], ("fallback", [*FALLBACK, "spine"], [])),
         ([f"{d}README.md"], ("fallback", FALLBACK, [])),
         (["records/node-scores/README.txt"], ("fallback", FALLBACK, [])),
         ([f"{d}named/mod.rs"], ("fallback", [*FALLBACK, "spine"], ["named"])),
         ([f"{d}named/mod.rs", f"{d}alpha/mod.rs"], ("fallback", [*FALLBACK, "spine"], ["alpha", "named"])),
-        ([f"{d}named/mod.rs", "crates/mr-parts/src/lib.rs"], ("fallback", FALLBACK, [])),
+        ([f"{d}named/mod.rs", "crates/mr-parts/src/lib.rs"], ("fallback", [*FALLBACK, "references"], [])),
         ([f"{d}gone/mod.rs"], ("fallback", FALLBACK, [])),
         ([], ("none", [], [])),
     ]
