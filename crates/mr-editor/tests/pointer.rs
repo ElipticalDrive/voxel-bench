@@ -84,23 +84,15 @@ fn the_canvas_is_panned_and_zoomed_about_the_pointer() {
         assert!((moved - vec2(50.0, -20.0)).length() < 2.0, "{by:?}: {moved:?}");
         assert!(h.asked().is_none(), "{by:?}");
     }
-    // What is under the pointer stays there, in every form; the zoom goes both ways. The camera says it
-    // exactly: a point of the screen shows `at + (p - middle) / zoom`, so each step gives the canvas'
-    // middle, and all give the same.
-    let camera = |h: &Hand| match h.camera() {
-        Camera::At { at, zoom } => (vec2(at[0], at[1]), zoom),
-        other => panic!("{other:?}"),
-    };
-    let mut middle: Option<egui::Pos2> = None;
+    // What is under the pointer stays there, in every form; the zoom goes both ways.
     for by in [150.0, -300.0, -100.0, -100.0, -100.0, 100.0, 100.0, 300.0] {
         let p = h.find(&prim).center();
-        let (at, was) = camera(&h);
+        let was = h.zoom();
         h.wheel(p, by);
-        let (to, now) = camera(&h);
-        assert!((now > was) == (by > 0.0), "{by}: {was} to {now}");
-        let here = p - (to - at) / (1.0 / was - 1.0 / now);
-        let first = *middle.get_or_insert(here);
-        assert!((here - first).length() < 1.0, "{by}: the canvas' middle {first:?} by the first step, {here:?} now, at {now}");
+        assert!((h.zoom() > was) == (by > 0.0), "{by}: {was} to {}", h.zoom());
+        // Its title may stand elsewhere in it in another form.
+        let node = h.node_box(&prim).shrink(14.0);
+        assert!(node.contains(p), "{by}: {p:?} is not on {node:?} at {}", h.zoom());
     }
     h.double(EMPTY);
     assert_eq!(h.camera(), Camera::Fit);

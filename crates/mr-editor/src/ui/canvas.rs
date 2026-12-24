@@ -82,9 +82,10 @@ pub(crate) struct Canvas {
     kept: scene::Kept,
     /// Where the open picker or menu is.
     asked: Option<Pos2>,
-    /// Zoomed to another form, which lays the nodes out otherwise: the node nearest to the
-    /// pointer, how far the pointer is from its middle, and where the pointer is.
-    anchor: Option<(Item, Vec2, Pos2)>,
+    /// Zoomed to another form, which lays the nodes out otherwise: the node under the pointer or
+    /// nearest to it, the place on it in parts of its size, how far beyond it the pointer is, and
+    /// where the pointer is.
+    anchor: Option<(Item, Vec2, Vec2, Pos2)>,
     /// The times per node of the last frames, while the run measures them.
     heat: scene::Heat,
     /// What the pointer is over, for the hint line.
@@ -405,7 +406,10 @@ impl Canvas {
                 (Pos2::new(at(0, middle.x), at(1, middle.y)), zoom)
             }
             Camera::At { at, zoom } => {
-                let kept = self.anchor.take().and_then(|(item, off, p)| Some((Pos2::from(scene.middle(&item)?) + off, p)));
+                let kept = self.anchor.take().and_then(|(item, part, off, p)| {
+                    let node = boxed(scene.nodes.iter().find(|n| n.item == item)?);
+                    Some((node.min + part * node.size() + off, p))
+                });
                 let at = kept.map_or(Pos2::from(*at), |(world, p)| world - (p - rect.center()) / *zoom);
                 if kept.is_some() {
                     done.0.push(Command::Look(Camera::At { at: at.into(), zoom: *zoom }));
@@ -500,9 +504,15 @@ impl Canvas {
                 // What is under the pointer stays there.
                 let at = frame.world(p) - (p - frame.rect.center()) / zoom;
                 if Form::at(zoom) != Form::at(frame.zoom) {
-                    let far = |n: &&Node| frame.screen(middle(n)).distance(p);
+                    // The node under it, else the nearest: another form has another size.
+                    let on = frame.world(p);
+                    let far = |n: &&Node| boxed(n).distance_to_pos(on);
                     let nearest = scene.nodes.iter().min_by(|a, b| far(a).total_cmp(&far(b)));
-                    self.anchor = nearest.map(|n| (n.item.clone(), frame.world(p) - Pos2::from(middle(n)), p));
+                    self.anchor = nearest.map(|n| {
+                        let (node, item) = (boxed(n), n.item.clone());
+                        let edge = node.clamp(on);
+                        (item, (edge - node.min) / node.size().max(Vec2::splat(1.0)), on - edge, p)
+                    });
                 }
                 done.0.push(Command::Look(Camera::At { at: at.into(), zoom }));
             }
@@ -1161,8 +1171,8 @@ fn alone(ui: &Ui, node: &Node, r: Rect, frame: &Frame) {
     }
 }
 
-fn middle(n: &Node) -> [f32; 2] {
-    [n.at[0] + n.size[0] / 2.0, n.at[1] + n.size[1] / 2.0]
+fn boxed(n: &Node) -> Rect {
+    Rect::from_min_size(Pos2::from(n.at), Vec2::from(n.size))
 }
 
 /// What a port of `item` is to a wire.
