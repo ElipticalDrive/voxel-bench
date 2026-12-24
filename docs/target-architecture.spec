@@ -247,7 +247,7 @@ G3  o  must   all x | casts_rays(x) => decides(x, method(x))
 G4  o  must   all c, d | "c and d are alternative mechanisms for one job" => some n: Node | fits(c, n) and fits(d, n)
 G4a o:11-29 must "several ways of implementing a technique are all built: as knobs where the difference lies at the level of the technique, generic down to the level of the node"
 G4b o:11-29 must all n: Node | unwieldy(n) => "n is split into nodes"
-G5  o:12-21 must "starting points are Rust programs: the shipped renderers are programs, and no graph file is shipped"
+G5  o:12-21 must "starting points are Rust programs: the shipped renderers are programs"
 G5a o  never  some x | preset(x) and knows(Code, x)           -- no presets, bases or kinds of pipeline
 
 # The boundary
@@ -291,9 +291,9 @@ G10b p may    all e: Edge | not (observed(e) or gated(e)) => not exists_in(e, co
 G10c p never  output_of("a timing", g)                        -- timings are measurements
 
 # Post-processing
-G7a o:12-09 never "post-processing is part of the renderer's graph"   -- so the graph is the same whatever post-processing follows it
+G7a o:12-09 never "post-processing is part of the renderer's graph"
 G7b o:12-09 is  "every post effect (tone curves, depth of field, anti-aliasing, history clamps, sharpening and the like) is a library component, checked against its reference as every component is"
-G7c o:12-09 must "the program runs the post effects after the graph, in the order the user chose, on what the graph gives out at its output nodes (colour, hits, distances); history is the post effects' own state, not the graph's"
+G7c o:12-09 must "the program runs the post effects after the graph, in the order the user chose, on what the graph gives out at its output nodes (colour, hits, distances)"
 G7q o:12-09 is "post-processing refines the constructed image and is no part of generating it (anti-aliasing, tone mapping, motion blur and the like)"
 G7r o:12-09 must "compositing constructs the frame, so it is rendering, inside the graph"
 G7s o:12-09 is "a post effect needs either the present frame's outputs alone or also information over time; temporal refinement is post-processing, its history held as [G7l] states"
@@ -640,7 +640,6 @@ enum Outcome = Fused | StoredWhy | OpenCompiledIn | OpenCalled
 enum Mark = Fuse | Apart | Unmarked
 enum BuildMode = Background | WaitFirst
 sort Option, Build, Rule
-rel erases(Program, Any), merges(Program, Any), reorders(Program, Any)
 rel affects_result(Any), has_setting_default(Option), runs(Any, Any)
 rel fusion_rule(Rule), speaks_of(Rule, Any), applies(Rule, Edge), meets(Rule, Mark)
 rel same_grid(Function, Function), same_backend(Function, Function), every_read_fused(Function)
@@ -663,9 +662,6 @@ fn kept_limit : Any -> Any
 # Control
 C1  o  never  some n: Node | has_control(n)                    -- control lies outside the nodes
 C1a p  must   decides(System, "what is called, when, in what order, and where results are held")
-C1b o:12-21 must "what calls the renderer is in charge; the system's choices are made inside what it is given"
-C2  o  may    all g: Graph, x | (erases(compiled(g), x) or merges(compiled(g), x) or reorders(compiled(g), x))
-                when same_behaviour(compiled(g), g)            -- across node boundaries; [P5]
 
 # Compile-time options
 C3  o:11-29 must all x | not affects_result(x) => x in Option and setting(x)

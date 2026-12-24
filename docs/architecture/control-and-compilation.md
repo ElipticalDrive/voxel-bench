@@ -4,9 +4,6 @@
 
 - Control lies outside the nodes. **◇** The system decides what is called, when, in what order
   and where results are held.
-- What calls the renderer is in charge: see [The program](program.md).
-- The compiled program may erase, merge or reorder across node boundaries as long as the
-  system's outputs for its inputs are unchanged.
 
 **Compile-time options.**
 

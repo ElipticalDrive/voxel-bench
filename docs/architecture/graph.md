@@ -13,6 +13,5 @@ In files of their own: [The boundary](boundary.md) · [Post-processing](post-pro
   implementing a technique are all built: as knobs where the difference lies at the level of
   the technique, generic down to the level of the node; a node grown unwieldy is split into
   nodes (owner, 2026-11-29).
-- Starting points are Rust programs: the shipped renderers are programs, and no graph file is
-  shipped (owner, 2026-12-21). There are no presets, bases or kinds of pipeline known to the
-  code.
+- Starting points are Rust programs: the shipped renderers are programs (owner, 2026-12-21).
+  There are no presets, bases or kinds of pipeline known to the code.

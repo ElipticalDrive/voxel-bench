@@ -1,12 +1,10 @@
 ### Post-processing
 
-- Post-processing is no part of the renderer's graph (owner, 2026-12-09), so the graph is the
-  same whatever post-processing follows it. Every post effect (tone curves, depth of field,
-  anti-aliasing, history clamps, sharpening and the like) is a library component, checked
-  against its reference as every component is; the program runs them after the graph, in the
-  order the user chose, on what the graph gives out at its output nodes (colour, hits,
-  distances).
-  History is the post effects' own state, not the graph's.
+- Post-processing is no part of the renderer's graph (owner, 2026-12-09). Every post effect
+  (tone curves, depth of field, anti-aliasing, history clamps, sharpening and the like) is a
+  library component, checked against its reference as every component is; the program runs
+  them after the graph, in the order the user chose, on what the graph gives out at its
+  output nodes (colour, hits, distances).
 - Post-processing refines the constructed image and is no part of generating it (anti-aliasing,
   tone mapping, motion blur and the like). Compositing constructs the frame, so it is rendering,
   inside the graph. A post effect needs either the present frame's outputs alone or also

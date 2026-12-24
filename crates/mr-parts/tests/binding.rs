@@ -24,7 +24,7 @@ use std::{
 };
 
 mod naming;
-use naming::{PARTS, SKIP, files, parts, root, violations, violations_typed};
+use naming::{PARTS, SKIP, code_of, files, parts, root, violations, violations_typed};
 
 /// Files of a copy by their path, each with the file it copies.
 type Files = BTreeMap<PathBuf, PathBuf>;
@@ -240,6 +240,67 @@ fn the_core_names_no_image_colour_screen_or_pixel() {
     fs::create_dir_all(&planted).unwrap();
     fs::write(planted.join("planted.rs"), "// the Screen of a frame\n").unwrap();
     assert_eq!(said_in(&planted).len(), 1);
+}
+
+/// What a part never reaches for: files, the environment, the clock and the network. Camera, time
+/// and the world enter through the boundary, and nothing reaches a node by another route.
+const NOT_IN_A_PART: &[&str] =
+    &["std::fs", "std::env", "std::time", "std::net", "SystemTime", "Instant"];
+
+/// The places in the non-test code under `dir` (a file's code ends at its `#[cfg(test)]`) saying
+/// one of [`NOT_IN_A_PART`] as a whole word: one sentence each, naming file, line, word and why.
+fn reached_in(dir: &Path) -> Vec<String> {
+    let mut out = vec![];
+    let mut all = vec![];
+    files(dir, false, &mut all);
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    for file in all.iter().filter(|f| f.extension().is_some_and(|e| e == "rs")) {
+        if file.components().any(|c| c.as_os_str() == "tests") {
+            continue;
+        }
+        let text = fs::read_to_string(file).unwrap_or_default();
+        for (n, line) in code_of(&text).lines().enumerate() {
+            if line.contains("#[cfg(test)]") {
+                break;
+            }
+            for w in NOT_IN_A_PART {
+                let whole = line.match_indices(w).any(|(i, _)| {
+                    !line[..i].ends_with(ident) && !line[i + w.len()..].starts_with(ident)
+                });
+                if whole {
+                    out.push(format!(
+                        "{}:{}: {w}: a part reaches nothing past the boundary (camera, time and \
+                         the world enter through it, and a part requests no loading)",
+                        file.display(),
+                        n + 1
+                    ));
+                }
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn no_part_reaches_for_files_the_environment_the_clock_or_the_network() {
+    for kind in ["components", "nodes", "edges"] {
+        let said = reached_in(&root().join(PARTS).join(kind));
+        assert!(said.is_empty(), "{kind} reach past the boundary:\n{}", said.join("\n"));
+    }
+    // Caught when reached: a component reading the clock.
+    let planted = root().join("target/binding/clock");
+    let _ = fs::remove_dir_all(&planted);
+    fs::create_dir_all(planted.join("grain")).unwrap();
+    fs::write(
+        planted.join("grain/mod.rs"),
+        "fn jitter() -> u64 { std::time::Instant::now().elapsed().as_nanos() as u64 }\n\
+         #[cfg(test)]\nmod tests { fn t() { let _ = std::fs::read(\"x\"); } }\n",
+    )
+    .unwrap();
+    let named = reached_in(&planted);
+    assert_eq!(named.len(), 2, "{named:?}");
+    assert!(named.iter().all(|m| m.contains("grain/mod.rs:1:") && m.contains("past the boundary")));
+    assert!(named.iter().any(|m| m.contains("std::time")) && named.iter().any(|m| m.contains("Instant")));
 }
 
 /// The script making a new part knows every kind of part the library finds

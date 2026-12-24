@@ -4,7 +4,6 @@
   architecture changes the editor changes with it (owner, 2026-12-07).
 - The graph is the document. Editing is always allowed; diagnostics sit on the node or edge at
   fault, with the reason. A choice that cannot work says why.
-- The editor owns everything beyond the graph's boundary (see [The boundary](boundary.md)).
 - Knobs and API are on the node, devices on its kernel; changes apply live where they can.
 - **◇** A knob changed live remakes its node from its knobs (its state starts over, as at the
   first frame) and rebuilds only code that holds knob values. The core states which input nodes
