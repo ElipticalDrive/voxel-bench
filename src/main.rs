@@ -15,7 +15,7 @@ use mr_parts::{
     sink::{self, Sink},
 };
 
-const USAGE: &str = "usage (GRAPH: a shipped renderer's name, as spine; edit opens a graph file's path too):
+const USAGE: &str = "usage (GRAPH: a shipped renderer's name, as spine; edit opens a `.rs` source's path too):
   multirenderer --help                         this text
   multirenderer | edit [GRAPH...]              the editor, the graphs given open in it: graphs built,
                                                edited, run and flown (MR_EDITOR_SCRIPT=FILE plays a

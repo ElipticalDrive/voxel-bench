@@ -133,8 +133,8 @@ the last graph that did compile still running (the state says so).
 
 **The units strip** is at the canvas's top: `default unit = DEVICE` (the host's device, which
 the graph cannot change), then each unit as `unit NAME = devices` with its colour chip.
-Clicking a unit's name renames it or removes it (a node in a removed unit stays in it, and
-says so); clicking its devices edits them; `+ unit` adds one by a name and a picker of the
+A unit is renamed or removed in the
+program's source; clicking its devices edits them; `+ unit` adds one by a name and a picker of the
 first device.
 
 **Input and output nodes** are boxes of their own shape holding the rows of the boundary (below).

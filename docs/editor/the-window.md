@@ -64,11 +64,13 @@ before (it stays until the graph changes), `leave` closes it. The tour is a file
 **The toolbar,** left to right:
 
 - 📂 Open: a window of its own (as a pane's window; Esc or closing it closes it, opening
-  nothing) holding the picker of an empty graph (`New`), the file typed if there is one, the recent files
+  nothing) holding `New` (a new program's source, written as a
+  `new.rs` file, not built yet), the file typed if there is one, the recent files
   and the shipped renderers, by name, every one of them listed there and opened as a copy of
   the structure its program builds. The
   repository records no graph as verified correct (its scores are per component), so the list
-  marks none. Each file says what it is, read from the file: its leading comment, then what it
+  marks none. Each file says what it is: a shipped program from what is built in; a source
+  of your own is built with cargo and run to be listed, as opening it does: its leading comment, then what it
   is made of (node types, components, input types, devices and APIs it states; with no comment,
   that first); the words typed narrow the list over the path, the comment and what it is made
   of, and Enter opens the first left; a click keys a file, a double click opens it. Beside each file its graph is drawn small, without text:
@@ -103,7 +105,7 @@ before (it stays until the graph changes), `leave` closes it. The tour is a file
   opens that file as the user's own program. A program's source not built in is opened as its
   file: 💾 Save writes its text. Its picker is the same window. The list takes the window's
   room; a path too long even so loses its beginning (`…` in its place), not its end. 💾 Save
-  writes the shown graph into its file; Save as asks for a path (relative to where the editor
+  writes the program's source into its file; Save as asks for a path (relative to where the editor
   was started) and says when it replaces a file; Esc or a click beside the question leaves it.
   ⟲ ⟳ undo and redo.
 - The open graphs as tabs: a dot with the graph's state (below), its name, `*` when it has

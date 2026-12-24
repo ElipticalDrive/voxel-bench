@@ -1,10 +1,9 @@
 //! What is selected, in full: a node, an edge, or the graph itself.
-use std::collections::HashMap;
 
-use egui::{Id, RichText, ScrollArea, TextEdit, Ui};
+use egui::{Id, RichText, ScrollArea, Ui};
 use mr_core::{Graph, KnobDecl, graph::EdgeSpec};
 
-use super::{RED, canvas::type_colour, keys, knobs, lines};
+use super::{RED, canvas::type_colour, knobs, lines};
 use crate::{
     boundary,
     command::{Command, Which},
@@ -14,10 +13,7 @@ use crate::{
 };
 
 #[derive(Default)]
-pub struct Inspector {
-    /// The leading comments being typed, per open graph, and what they were started from.
-    comments: HashMap<u64, (String, String)>,
-}
+pub struct Inspector;
 
 /// The rows of `declared` knobs as `set` gives them, and those it sets that are not declared;
 /// the one changed; those whose names `keep` says.
@@ -116,7 +112,7 @@ impl Inspector {
             match open.selected.as_slice() {
                 [Item::Edge(e)] => self.edge(editor, open, e, ui, &mut edits),
                 [item] => self.node(editor, open, item, ui, &mut edits, &mut commands),
-                [] => self.graph(editor, open, ui, &mut edits, &mut commands),
+                [] => self.graph(editor, open, ui, &mut commands),
                 many => {
                     ui.strong(format!("{} selected", many.len()));
                     many.iter().for_each(|i| {
@@ -260,25 +256,16 @@ impl Inspector {
     }
 
     /// The graph's own page.
-    fn graph(&mut self, editor: &Editor, open: &Open, ui: &mut Ui, edits: &mut Vec<Edit>, commands: &mut Vec<Command>) {
+    fn graph(&self, editor: &Editor, open: &Open, ui: &mut Ui, commands: &mut Vec<Command>) {
         let g: &Graph = open.doc.graph();
         ui.heading(RichText::new(open.doc.name()).strong());
         let counts = [(g.nodes.len(), "node"), (g.edges.len(), "edge"), (g.inputs.len(), "input"), (g.outputs.len(), "output")];
         let counts = counts.map(|(n, what)| format!("{n} {what}{}", if n == 1 { "" } else { "s" }));
         ui.weak(counts.join(", "));
-        head(ui, "description");
-        let now = open.doc.content().description();
-        let (typed, from) = self.comments.entry(open.id).or_insert_with(|| (now.clone(), now.clone()));
-        if *from != now {
-            (*typed, *from) = (now.clone(), now.clone());
-        }
-        let r = ui.add(TextEdit::multiline(typed).desired_width(f32::INFINITY).desired_rows(3).hint_text("the file's leading comment"));
-        if r.lost_focus() {
-            match ui.input(|i| keys::CANCEL.pressed(i)) {
-                true => typed.clone_from(&now),
-                false if *typed != now => edits.push(Edit::Describe(typed.clone())),
-                false => {}
-            }
+        let description = open.doc.content().description();
+        if !description.is_empty() {
+            head(ui, "description");
+            ui.label(description);
         }
         head(ui, "run");
         commands.extend(lines::all(ui, ui.id().with(("page", open.id)), &boundary::page(&editor.outside(open))));

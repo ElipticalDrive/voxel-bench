@@ -3,9 +3,8 @@
 //!
 //! An edit is made exactly as asked: nothing is filled in, dropped or rewritten beyond what it
 //! says, and a graph that cannot run is as editable as any. An edit is refused, saying why,
-//! only where there is nothing to make it on (no such node or edge), where a name it gives is
-//! taken (two things of one name could not be told apart), or where the text form could not
-//! say the result. A document of a program's Rust source not built in, run by its host
+//! only where there is nothing to make it on (no such node or edge), or where a name it gives is
+//! taken (two things of one name could not be told apart). A document of a program's Rust source not built in, run by its host
 //! ([`crate::session::Source`]), takes the node knobs live and writes them into its source; a
 //! structural edit is written into the source alone, where its calls are plain, else refused
 //! naming the line of the source that made what it edits (or the file): its structure comes
@@ -135,7 +134,7 @@ fn built(at: &Path, settings: &Settings, build: bool) -> Result<Option<Built>, S
 }
 
 /// Whether `path` is a renderer written as a Rust program (a shipped one's name, or a program's
-/// file), not a graph file.
+/// `.rs` file).
 pub(crate) fn is_program(path: &Path) -> bool {
     is_shipped(path) || path.extension().is_some_and(|x| x == "rs")
 }

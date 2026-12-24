@@ -14,8 +14,8 @@ API, with the limit, and `clear`). A node's or edge's name in a table selects it
 
 **Library.** What there is, filtered by words typed (each anywhere): components by node type
 with their form, ports, knobs (default, modes, documentation), APIs they have code for and
-recorded scores (`records/node-scores` found as the shipped graphs are, wherever the editor
-was started); the node types (what each takes and gives, optional functions, parts given
+recorded scores (`records/node-scores`, taken from beside the executable, else from the source tree it was
+built from); the node types (what each takes and gives, optional functions, parts given
 on demand, the fields it states); edge types; APIs (with the device slots reached here and, for
 each, the device's name); worlds (what they feed, their settings). Dragging a component onto
 the canvas adds a node of it there.

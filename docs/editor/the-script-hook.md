@@ -8,7 +8,8 @@ script whole before the window opens; a command that cannot be made is said in t
 the error output, and the script goes on. In arguments, `-` takes a value out (its default, or
 none); `ITEM` is `node ID`, `input NAME`, `output NAME` or `edge A.out B.in`; `A.out` is a node's
 port (a bare name is an input node); a node's or a unit's devices are comma-separated.
-A `PATH` read is a graph file's or a shipped renderer's name (always opened as a copy).
+A `PATH` read is a `.rs` source's path or a shipped renderer's name (a shipped one is opened as a
+copy, read only).
 
 | Command | Arguments | Does |
 |---|---|---|
@@ -17,8 +18,8 @@ A `PATH` read is a graph file's or a shipped renderer's name (always opened as a
 | `open-copy` | `PATH` | open the file as a copy: no file of its own, saving asks where and never writes that file |
 | `new` | `[PATH]` | a new program's source, its build empty, written to PATH (else the first free new.rs) and opened |
 | `select` | `GRAPH` | show the open graph of that name |
-| `save` |  | save the shown graph in its file |
-| `save-as` | `PATH` | save the shown graph in another file |
+| `save` |  | save the program's source in its file |
+| `save-as` | `PATH` | save the program's source in another `.rs` file |
 | `close` |  | close the shown graph (asks first when it has unsaved edits) |
 | `discard` |  | close the shown graph, its unsaved edits dropped |
 | `undo` |  | undo the last edit of the shown graph |
@@ -37,8 +38,8 @@ A `PATH` read is a graph file's or a shipped renderer's name (always opened as a
 | `swap` |  | the view and the graph change places (the toolbar's arrows) |
 | `scale` | `N` | the interface scale (0.5 to 3) |
 | `text-scale` | `N` | the text scale beside it (0.5 to 3) |
-| `picker` | `tree/list` | graph files shown as a tree of their kinds, or listed |
-| `picker-sort` | `name/changed/nodes up/down` | the listed graph files ordered by name, last change or number of nodes |
+| `picker` | `tree/list` | programs shown as a tree of their kinds, or listed |
+| `picker-sort` | `name/changed/nodes up/down` | the listed programs ordered by name, last change or number of nodes |
 | `hints` | `on/off` | the hint line along the canvas and the view shown, or not |
 | `source` | `TEXT` | the shown program's source as that text says (`\n` ends a line), typed, not saved |
 | `source-keep` | `file/mine` | its source's file changed on disk under unsaved text: take the file's, or keep the text typed (saving then writes it over the file's) |
@@ -88,7 +89,7 @@ A `PATH` read is a graph file's or a shipped renderer's name (always opened as a
 | `add-node` | `ID COMPONENT` | add a node |
 | `remove-node` | `ID` | remove a node with its edges |
 | `rename-node` | `ID NEW` | rename a node |
-| `duplicate-node` | `ID NEW` | a copy of a node under another id |
+| `duplicate-node` | `ID NEW` | a copy of a node under another id (refused: edited in the source) |
 | `component` | `ID COMPONENT` | change a node's component |
 | `unit` | `ID UNIT or -` | put a node in a unit (`-`: the default one) |
 | `api` | `ID API or -` | state a node's API (`-`: none) |
@@ -101,12 +102,12 @@ A `PATH` read is a graph file's or a shipped renderer's name (always opened as a
 | `fusion` | `A.out B.in F` | rules (none), fuse or apart |
 | `edge-knob` | `A.out B.in KNOB VALUE or -` | set an edge's knob |
 | `add-gate` | `A.out B.in` | add a gate to an edge |
-| `remove-gate` | `A.out B.in N` | remove gate N (counted from 0) |
+| `remove-gate` | `A.out B.in N` | remove gate N (counted from 0) (refused: edited in the source) |
 | `gate-knob` | `A.out B.in N KNOB VALUE or -` | set a gate's knob |
 | `observe` | `A.out B.in NAME or -` | the editor observes an edge under a name (`-`: not observed) |
 | `add-unit` | `NAME DEV,DEV` | add a unit with its devices |
-| `remove-unit` | `UNIT` | remove a unit |
-| `rename-unit` | `UNIT NEW` | rename a unit |
+| `remove-unit` | `UNIT` | remove a unit (refused: edited in the source) |
+| `rename-unit` | `UNIT NEW` | rename a unit (refused: edited in the source) |
 | `devices` | `UNIT DEV,DEV or -` | a unit's devices |
 | `add-input` | `NAME TYPE` | add an input node |
 | `remove-input` | `INPUT` | remove an input node |
@@ -116,7 +117,7 @@ A `PATH` read is a graph file's or a shipped renderer's name (always opened as a
 | `add-output` | `NAME A.out` | add an output node showing a port |
 | `remove-output` | `OUTPUT` | remove an output node |
 | `rename-output` | `OUTPUT NEW` | rename an output node |
-| `output-from` | `OUTPUT A.out` | what an output node shows |
+| `output-from` | `OUTPUT A.out` | what an output node shows (refused: edited in the source) |
 | `lock` | `INPUT FIELD [VALUE]` | make a field the value typed (the one it has, or the one given) |
 | `drive` | `INPUT FIELD` | what drives a field again (the pose flown, the size of the view) |
 | `world` | `WORLD` | the one world: it feeds every input of the graph it can feed |
@@ -131,7 +132,7 @@ A `PATH` read is a graph file's or a shipped renderer's name (always opened as a
 | `write` | `OUTPUT on/off` | whether an output's file is written every frame |
 | `write-one` | `OUTPUT` | write the frame shown to the output's file |
 | `option` | `OPTION VALUE or -` | a compile option |
-| `describe` | `TEXT` | the graph's description (`\n` ends a line) |
+| `describe` | `TEXT` | the graph's description (`\n` ends a line) (refused: edited in the source) |
 | `insert` | `TEXT` | paste source lines into the program's source, as pasting does (`\n` ends a line) |
 | `wait` | `N/compiled/SECONDS s` | N frames; until all graphs compiled or failed; that long |
 | `window` | `W H` | ask for that window size |

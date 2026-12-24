@@ -1,10 +1,10 @@
 # The editor
 
 Reference for a person using the editor: what it shows, what each gesture does and what it
-keeps. The graph is the document: a graph file, or a copy of a shipped renderer, is what is opened,
-edited, saved, run and flown. The shipped renderers are Rust programs built in, known by name
-(`spine`); wherever a graph is asked for, one of those names or a graph file's path is given. A
-renderer's Rust source of one's own (`.rs`) opens too, built and run by its host ([Editing](editing.md)).
+keeps. The program's Rust source is the way to describe a pipeline; the graph is the editor's
+view of it. The shipped renderers are Rust programs built in, known by name (`spine`), shown read
+only; a `.rs` file of your own opens in the editor, built and run by its host
+([Editing](editing.md)). `edit` takes a shipped renderer's name or a `.rs` file's path.
 Names of parts and graphs in this text are examples of what is typed.
 
 Files:

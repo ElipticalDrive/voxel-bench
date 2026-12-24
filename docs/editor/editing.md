@@ -1,7 +1,7 @@
 ## Editing
 
-Every change is an edit of the graph's text, exactly as asked: nothing is filled in, dropped or
-rewritten. All edits of a graph are on one undo stack (Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y). Any
+Every structural change is an edit of the program's source, made in a source of your own (a
+shipped program is read only). All edits of a graph are on one undo stack (Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y). Any
 edit other than a knob compiles the graph anew on the renderer's thread (the window does not
 stall); the new program replaces the old one when it gave its first frame.
 
@@ -77,13 +77,13 @@ gestures](keys-and-gestures.md)):
   unbind. Drop a new wire on empty canvas to open the picker of components with a port it fits,
   and make a node there, bound. Esc lets go of the wire.
 - *Pickers.* One widget for every list of choices (components, stored types, outputs, units,
-  APIs, devices, graph files, worlds, where an output goes): a filter field
+  APIs, devices, programs, worlds, where an output goes): a filter field
   with the keyboard in it (words, each anywhere in an entry, any case), entries grouped (components
   by node type), an entry's documentation in its tip, ✔ at what is chosen now. What cannot fit comes
   last, dim, with the reason in words, and so does a component whose description the library
   refuses, with the library's reason; picking it still makes the edit, and the compile says what
-  is wrong. Up, Down, PageUp, PageDown move (in the tree of graph files Left and Right fold and
-  open), Enter or a click picks, Esc closes. The pickers of graph files are a window of their
+  is wrong. Up, Down, PageUp, PageDown move (in the tree of programs Left and Right fold and
+  open), Enter or a click picks, Esc closes. The pickers of programs are a window of their
   own (📂 Open above); the others open where they were asked for.
 - *A component changed.* Click a node's component: another of the same node type is picked, and
   the knobs it does not declare and the edges at ports it has not are dropped, which the log
@@ -92,10 +92,11 @@ gestures](keys-and-gestures.md)):
   output node (what it shows is picked), paste.
 - *Node menu:* component, unit, API and devices (each a picker; devices only where the
   unit has several or some are stated), rename, copy, duplicate, remove (an output node has no
-  copy or duplicate). An input node's menu has its type; an output node's, what it shows.
+  copy or duplicate). An input node's menu has its
+  type; what an output node shows is changed in the source.
 - *Edge menu:* timing and fusion, one entry per word a script has for them, each labelled
   with its word and what it is (`late: handed on to the next frame`; an edge has one mark, so
-  a timing takes the place of a fusion mark and back), the edge's own knobs and each gate's knobs as rows, add a gate, a gate's ✖, `observe as` a name,
+  a timing takes the place of a fusion mark and back), the edge's own knobs and each gate's knobs as rows, add a gate (a gate is removed in the source), `observe as` a name,
   `show in the view`, `to X.port instead` / `from X.port instead` for the other ports the edge
   fits, remove.
 - *Port menu:* on an output port, `output` (an output node of it) and `show in the view`; on any
@@ -110,9 +111,7 @@ gestures](keys-and-gestures.md)):
   shipped program takes no paste. Ctrl+D duplicates; Delete removes the selection with its
   edges. These keys are the window's while a text is
   not being typed; a tile that has the keyboard keeps its own keys.
-- *The Text pane.* A program's source (above); else the graph's text, editable: Apply (Ctrl+Enter) reads it as one edit, Revert
-  gives the graph's text back; a text that does not read is refused with its error in red, and
-  the graph stays as it was. When the graph changed meanwhile the pane says so.
+- *The Text pane.* The program's source (above).
 - *The Inspector.* What is selected in full: a node's component, node type, placement (unit,
   devices and API asked for, what it runs in), ports with what is bound, knobs; an edge's type,
   timing, fusion, whether observed, knobs, gates and how it came out; nothing selected: the

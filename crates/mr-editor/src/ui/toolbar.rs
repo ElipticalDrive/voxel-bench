@@ -107,7 +107,7 @@ impl Toolbar {
         }
         ui.add_space(2.0);
         ui.horizontal_wrapped(|ui| {
-            if ui.button("📂 Open").tip("a graph file, or an empty graph").clicked() {
+            if ui.button("📂 Open").tip("a program: a new one, a source file, a recent one or a shipped renderer").clicked() {
                 editor.push(Command::Ask(Ask::pick(Choice::File { beside: false }, None)));
             }
             if ui.button("📄 Copy").tip("open a graph as a copy: of no file, saving asks where and never writes the file read").clicked() {

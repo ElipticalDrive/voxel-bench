@@ -234,7 +234,7 @@ pub struct Editor {
     asks: u64,
     /// The wire dragged.
     pub drag: Option<Drag>,
-    /// What was copied last, as graph text, and whether the window's clipboard is to have it.
+    /// What was copied last, as source lines, and whether the window's clipboard is to have it.
     copied: String,
     pub to_clipboard: Option<String>,
     /// The editor is to close.

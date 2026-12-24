@@ -16,7 +16,8 @@ GUI, tools and documents) is kept under the git tag `old-tree`.
   edge type (`edges/<name>/`), found by its `build.rs`; adding one is adding its directory. The
   shipped renderers are Rust programs, one file each (`programs/<name>.rs`), known by that name.
 - `crates/mr-editor`: the editor (`multirenderer` alone, or `multirenderer edit [GRAPH...]`):
-  graphs built on a canvas or as text, every edit and knob live, several graphs run side by side
+  programs shown as graphs, built on a canvas or typed as Rust source,
+  every edit and knob live, several graphs run side by side
   and flown, any value looked into, with the boundary, status, library and log in panes.
   Described in [docs/editor/](docs/editor/README.md).
 - `crates/mr-yardsticks`: one pipeline written by hand, the yardstick for speed.
@@ -59,18 +60,21 @@ Windows it exits at once, missing DLLs); its `update` does the same. Run this ch
 On Windows, `target\release\multirenderer.exe` runs as built too: the build puts Rust's std DLL
 beside it.
 
-The graph opens on a canvas with its renderer running; the View shows what it gives. A first
-few things to do: click a tile of the View and fly with W A S D and the mouse (Esc gives the
-keyboard back); click a knob's value on a node, type a number and press Enter; drag from an
-output port to an input port to rewire, or right-click the background to add a node; Ctrl+S
-saves, Ctrl+Z undoes. The Keys pane lists every key and gesture.
+The program opens on a canvas with its renderer running; the View shows what it gives. Click a
+tile of the View and fly with W A S D and the mouse (Esc gives the keyboard back). A shipped
+program is read only: press `open as my own copy` in the Text pane and give a file name. In your
+copy, click a knob's value on a node, type a number and press Enter; drag from an output port to
+an input port to rewire, or right-click the background to add a node; Ctrl+S saves, Ctrl+Z
+undoes. The Keys pane lists every key and gesture.
 
 ## Checking
 
 `python3 scripts/check.py` lints the architecture's symbolic form
 ([docs/target-architecture.spec](docs/target-architecture.spec); `scripts/spec.py ID` prints a
 rule), builds, runs clippy and the tests, warnings counting as failures
-(`all` adds the Windows cross-checks; full logs in `target/logs/`). Among the tests are the
+(one Windows target is
+cross-checked with clippy; `all` checks both and makes the release build; full logs in
+`target/logs/`). Among the tests are the
 binding tests: code outside a part's directory never names it, and a copy of the tree with
 only new part directories added builds and lists them.
 

@@ -119,8 +119,8 @@ Knobs, Inputs and Log panes with nothing to list say what they would list and ho
 | Up | the one before |  |
 | PageDown | a page on |  |
 | PageUp | a page back |  |
-| Left | in the tree of graph files: fold the branch (at a file, its branch) |  |
-| Right | in the tree of graph files: open the branch |  |
+| Left | in the tree of programs: fold the branch (at a file, its branch) |  |
+| Right | in the tree of programs: open the branch |  |
 | Enter, left click | pick the entry | `choose` |
 | Escape | close it |  |
 

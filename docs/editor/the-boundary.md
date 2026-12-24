@@ -40,8 +40,8 @@ where the view says nothing, set on the running program. With two views in a gra
 shows its own view's. For a file there is `write` (every frame) and `write one` (the frame
 shown), and what was last written.
 
-**The graph's own page** (the Inspector with nothing selected): the file's leading comment,
-editable; `run`: the compile options with their documentation (`fuse`, `builds`
-in the background or waiting, `swap checks`, `for this machine`, `gates async`,
+**The graph's own page** (the Inspector with nothing selected): the program's head comment (its
+`//!` lines; it is edited in the source); `run`: the compile options with their documentation
+(`fuse`, `builds` in the background or waiting, `swap checks`, `for this machine`, `gates async`,
 `join rounds on device`, `write changed words`). The graph runs in a worker process,
 whose crash of any kind leaves the editor running; it tells its reasons with their places.
