@@ -1,4 +1,4 @@
-//! Known answers, derived by hand, with the default extent, 32 cells: half the view's height is
+//! Known answers, derived by hand, most with the default height, 32 cells: half of it is
 //! 16. Looking along +z (y up) the camera's right is -x (forward x up) and its up +y.
 use crate::edges::camera_data::View;
 use crate::edges::camera::exact::rays;
@@ -6,9 +6,14 @@ use mr_core::known::{Frame, Known, given};
 use mr_core::Ray;
 
 /// A frame of camera data looking from `eye` at `target`, an output of `screen`, the lens shift
-/// `shift`.
-fn frame((eye, target): ([f32; 3], [f32; 3]), screen: [u32; 2], shift: f32, asked: Vec<([u32; 2], Ray)>) -> Frame {
-    Frame { inputs: vec![given(View { eye, target, w: screen[0], h: screen[1], shift, ..View::EMPTY })], expect: vec![Some(rays(asked, screen))] }
+/// `shift`, the default height.
+fn frame(pose: ([f32; 3], [f32; 3]), screen: [u32; 2], shift: f32, asked: Vec<([u32; 2], Ray)>) -> Frame {
+    high(pose, screen, (shift, View::EMPTY.height), asked)
+}
+
+/// [`frame`] with the view `height` cells high.
+fn high((eye, target): ([f32; 3], [f32; 3]), screen: [u32; 2], (shift, height): (f32, f32), asked: Vec<([u32; 2], Ray)>) -> Frame {
+    Frame { inputs: vec![given(View { eye, target, w: screen[0], h: screen[1], shift, height, ..View::EMPTY })], expect: vec![Some(rays(asked, screen))] }
 }
 
 pub fn answers() -> Vec<Known> {
@@ -36,6 +41,16 @@ pub fn answers() -> Vec<Known> {
             frames: vec![
                 frame(([0.0, 1.0, 0.0], [-3.0, 1.0, 0.0]), [1, 2], 0.0, vec![([0, 0], ray([0.0, 9.0, 0.0], [-1.0, 0.0, 0.0])), ([0, 1], ray([0.0, -7.0, 0.0], [-1.0, 0.0, 0.0]))]),
                 frame(([0.0, 1.0, 0.0], [-3.0, 1.0, 0.0]), [1, 2], 1.0, vec![([0, 0], ray([0.0, 25.0, 0.0], [-1.0, 0.0, 0.0])), ([0, 1], ray([0.0, 9.0, 0.0], [-1.0, 0.0, 0.0]))]),
+            ],
+        },
+        // The view follows the height of each frame: 8 cells, half of it 4, so the same two rows'
+        // centres lie at v = +-2: from (0, 3, 0) and (0, -1, 0); with a shift of 1 at a height of 4
+        // (half 2), at v = +-1 + 2: from (0, 4, 0) and (0, 2, 0).
+        Known {
+            name: "the height the camera data gives",
+            frames: vec![
+                high(([0.0, 1.0, 0.0], [-3.0, 1.0, 0.0]), [1, 2], (0.0, 8.0), vec![([0, 0], ray([0.0, 3.0, 0.0], [-1.0, 0.0, 0.0])), ([0, 1], ray([0.0, -1.0, 0.0], [-1.0, 0.0, 0.0]))]),
+                high(([0.0, 1.0, 0.0], [-3.0, 1.0, 0.0]), [1, 2], (1.0, 4.0), vec![([0, 0], ray([0.0, 4.0, 0.0], [-1.0, 0.0, 0.0])), ([0, 1], ray([0.0, 2.0, 0.0], [-1.0, 0.0, 0.0]))]),
             ],
         },
     ]

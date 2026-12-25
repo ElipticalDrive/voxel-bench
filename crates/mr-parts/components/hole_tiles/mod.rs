@@ -35,18 +35,8 @@ pub struct Node {
     /// The knob `jitter`.
     jitter: bool,
     /// The view of the frame before, its words.
-    view: Option<[u32; 10]>,
+    view: Option<Vec<u32>>,
     frame: u64,
-}
-
-fn words(v: &View) -> [u32; 10] {
-    let f = [v.eye[0], v.eye[1], v.eye[2], v.target[0], v.target[1], v.target[2], v.fov, v.shift];
-    let mut w = [0; 10];
-    for (k, x) in f.iter().enumerate() {
-        w[k] = x.to_bits();
-    }
-    (w[8], w[9]) = (v.w, v.h);
-    w
 }
 
 /// A cell's box's eight corners.
@@ -77,9 +67,9 @@ impl Node {
                 *sky = empty(p);
             }
         }
-        let now = words(view);
-        let moved = self.view != Some(now);
-        self.view = Some(now);
+        let now = Some(view.words());
+        let moved = self.view != now;
+        self.view = now;
         if moved {
             self.sky.fill(false);
         }

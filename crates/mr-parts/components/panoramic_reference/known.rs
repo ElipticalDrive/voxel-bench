@@ -6,10 +6,10 @@ use crate::edges::camera::exact::rays;
 use mr_core::known::{Frame, Known, given};
 use mr_core::Ray;
 
-/// A frame of camera data looking from `eye` at `target`, an output of `screen`; field of view
-/// and lens shift (not read) other than the default, to show it.
+/// A frame of camera data looking from `eye` at `target`, an output of `screen`; field of view,
+/// lens shift and height (not read) other than the default, to show it.
 fn frame((eye, target): ([f32; 3], [f32; 3]), screen: [u32; 2], asked: Vec<([u32; 2], Ray)>) -> Frame {
-    Frame { inputs: vec![given(View { eye, target, w: screen[0], h: screen[1], fov: 90.0, shift: 0.5, frame: 0 })], expect: vec![Some(rays(asked, screen))] }
+    Frame { inputs: vec![given(View { eye, target, w: screen[0], h: screen[1], fov: 90.0, shift: 0.5, height: 8.0, frame: 0 })], expect: vec![Some(rays(asked, screen))] }
 }
 
 pub fn answers() -> Vec<Known> {

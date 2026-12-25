@@ -1,8 +1,8 @@
 //! An orthographic camera as the camera data gives it: parallel rays along the direction from
 //! the eye to the target (y up), from points of the plane through the eye across that
-//! direction; the view `extent` cells high (a knob), as wide as the frame's aspect says, moved
-//! up by the camera data's lens shift in half-heights. The camera data's field of view is not
-//! read. Its WGSL bounds are the whole frame (always right).
+//! direction; the view as many cells high as the camera data's height says, as wide as the
+//! frame's aspect says, moved up by the camera data's lens shift in half-heights. The camera
+//! data's field of view is not read. Its WGSL bounds are the whole frame (always right).
 use std::sync::Arc;
 
 use crate::edges::{
@@ -46,10 +46,10 @@ impl Camera for Orthographic {
 }
 
 impl Orthographic {
-    /// Looking from `eye` at `target` (y up), the view `extent` high, moved up by `shift`.
-    fn looking(eye: Vec3, target: Vec3, extent: f32, shift: f32) -> Orthographic {
+    /// Looking from `eye` at `target` (y up), the view `height` cells high, moved up by `shift`.
+    fn looking(eye: Vec3, target: Vec3, height: f32, shift: f32) -> Orthographic {
         let [forward, right, up] = camera::axes(eye, target);
-        Orthographic { eye, forward, right, up, half: extent / 2.0, shift }
+        Orthographic { eye, forward, right, up, half: height / 2.0, shift }
     }
     /// What its WGSL binding holds: eye, forward, right, up, half the height, the shift.
     fn words(&self) -> Vec<u32> {
@@ -64,7 +64,6 @@ impl Orthographic {
 }
 
 pub struct Node {
-    extent: f32,
     camera: Arc<Orthographic>,
     version: u64,
 }
@@ -79,7 +78,7 @@ impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
         if f == 0 {
             let p = io.input::<View>(0);
-            let aimed = Orthographic::looking(p.eye, p.target, self.extent, p.shift);
+            let aimed = Orthographic::looking(p.eye, p.target, p.height, p.shift);
             if aimed.words() != self.camera.words() {
                 self.camera = Arc::new(aimed);
                 self.version += 1;
@@ -123,7 +122,7 @@ fn $self.camera.cone(screen: vec2<u32>) -> vec2<f32> {
 ",
     crate::divide::divide_wgsl!(),
     camera::whole_frame_wgsl!(),
-    camera::aim_wgsl!("    $self.p[12] = f32($knob.extent) / 2.0; $self.p[13] = pose.shift;\n"),
+    camera::aim_wgsl!("    $self.p[12] = pose.height / 2.0; $self.p[13] = pose.shift;\n"),
 );
 
 pub type Is<'s> = crate::nodes::view_camera::ViewCamera<'s>;
@@ -132,7 +131,6 @@ pub fn component() -> Component {
     Component {
         inputs: vec![camera_data::port("view")],
         outputs: vec![camera::port("camera")],
-        knobs: crate::edges::camera::knobs::EXTENT.to_vec(),
         functions: vec![
             FnDecl {
                 reads: vec![Read::Input { input: 0, how: Access::AtAny }],
@@ -149,13 +147,12 @@ pub fn component() -> Component {
         ],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{camera}"))],
         meta: &[("is", "technique"), ("projection", "orthographic")],
-        loss: mr_core::Loss::Rounding(&[("cpu", 4), ("gpu", 4)]),
+        loss: mr_core::Loss::Rounding(&[("cpu", 7), ("gpu", 4)]),
         ..Component::new(
-            "An orthographic camera as the camera data gives it (pose, lens shift), the view's height a knob; y is up.",
-            mr_core::node_maker(|k| {
-                let extent = k.get("extent") as f32;
+            "An orthographic camera as the camera data gives it (pose, lens shift, the view's height); y is up.",
+            mr_core::node_maker(|_| {
                 let p = View::EMPTY;
-                Box::new(Node { extent, camera: Arc::new(Orthographic::looking(p.eye, p.target, extent, p.shift)), version: 0 })
+                Box::new(Node { camera: Arc::new(Orthographic::looking(p.eye, p.target, p.height, p.shift)), version: 0 })
             }),
         )
     }
@@ -179,7 +176,7 @@ mod tests {
     }
 
     #[test]
-    fn rays_are_parallel_and_their_origins_span_the_extent() {
+    fn rays_are_parallel_and_their_origins_span_the_height() {
         let view = View { eye: [1.0, 2.0, 3.0], target: [5.0, 2.0, 3.0], ..View::EMPTY };
         let cam = Orthographic::looking(view.eye, view.target, 10.0, 0.0);
         let screen = [21, 11];

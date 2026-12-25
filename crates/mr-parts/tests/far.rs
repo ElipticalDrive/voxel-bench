@@ -273,7 +273,7 @@ fn library() -> Library {
         ("plus", mr_core::component_maker(move || plus.clone())),
         ("loose", mr_core::component_maker(move || loose.clone())),
         ("tight", mr_core::component_maker(move || tight.clone())),
-        ("far_view", mr_core::component_maker(far_own::given)),
+        ("far_view", mr_core::component_maker(far_view)),
         ("rays_kept", mr_core::component_maker(rays_kept)),
     ]);
     let planted = ["dueted", "duet", "framed", "piecewise", "shining", "paired", "narrow", "wide", "counter", "still", "plus", "loose", "tight", "far_view", "rays_kept"];
@@ -860,6 +860,22 @@ impl DynNode for Given {
     }
 }
 
+/// The hosted source's component, the eye's place a knob: at its default, the same view.
+fn far_view() -> Component {
+    let x = mr_core::KnobDecl { name: "x", default: 1.0, doc: "where the eye stands", ..Default::default() };
+    Component { knobs: vec![x], new: mr_core::node_maker(|k| Box::new(ViewFrom(k.get("x") as f32))), ..far_own::given() }
+}
+
+struct ViewFrom(f32);
+
+impl DynNode for ViewFrom {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let mut view = far_own::GIVEN;
+        view.eye[0] = self.0;
+        io.put(0, view);
+    }
+}
+
 /// The program's own component giving `n` on machine `machine`, read by `plus` here: made in
 /// this process, so its code is not known.
 fn own_on(machine: &str, n: u32) -> mr_core::structure::Assembled {
@@ -897,17 +913,19 @@ fn a_component_whose_code_is_not_known_stands_on_no_far_machine() {
 /// same on both, the values are the one-machine program's.
 #[test]
 fn a_far_side_given_other_settings_is_refused_naming_the_node_and_both_values() {
-    let ortho = ["cam=orthographic_camera", "cam.extent=3"];
-    let mut one = compile(&rays_program(None, &ortho)).unwrap();
+    let set = ["cam=orthographic_camera", "given.x=3"];
+    let mut one = compile(&rays_program(None, &set)).unwrap();
     let want = one.next_stored().unwrap().remove(0).1.to_vec();
     // Per case: the machine, the settings here and there, and the lines it has and this program
     // has where they differ.
     type Case<'a> = (&'a str, &'a [&'a str], &'a [&'a str], Option<[&'a str; 2]>);
+    let (ortho, pinhole) = ("node cam runs orthographic_camera on unit there", "node cam runs pinhole_camera on unit there");
+    let (three, five) = ("node given runs far_view on unit there, knobs x 3", "node given runs far_view on unit there, knobs x 5");
     let cases: [Case; 4] = [
-        ("far-set-both", &ortho, &ortho, None),
-        ("far-set-here", &ortho, &[], Some(["node cam runs pinhole_camera on unit there", "node cam runs orthographic_camera on unit there, knobs extent 3"])),
-        ("far-set-there", &[], &ortho, Some(["node cam runs orthographic_camera on unit there, knobs extent 3", "node cam runs pinhole_camera on unit there"])),
-        ("far-set-knob", &ortho, &["cam=orthographic_camera", "cam.extent=5"], Some(["node cam runs orthographic_camera on unit there, knobs extent 5", "node cam runs orthographic_camera on unit there, knobs extent 3"])),
+        ("far-set-both", &set, &set, None),
+        ("far-set-here", &set[..1], &[], Some([pinhole, ortho])),
+        ("far-set-there", &[], &set[..1], Some([ortho, pinhole])),
+        ("far-set-knob", &set, &["cam=orthographic_camera", "given.x=5"], Some([five, three])),
     ];
     for (machine, here, there, differs) in cases {
         let side = start_built(machine, "k", &["rays"].iter().chain(there).copied().collect::<Vec<_>>().join(","));

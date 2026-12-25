@@ -1,8 +1,8 @@
 //! The reference of orthographic cameras made of camera data: parallel rays along the direction
 //! from the eye to the target (y up), each from the point of the plane through the eye across it
-//! that its pixel's centre takes in a view `extent` cells high (a knob), as wide as the frame's
-//! aspect says, moved up by the lens shift in half-heights; written for clarity in `f64`, each
-//! ray rounded to `f32` last.
+//! that its pixel's centre takes in a view as many cells high as the camera data's height
+//! says, as wide as the frame's aspect says, moved up by the lens shift in half-heights; written
+//! for clarity in `f64`, each ray rounded to `f32` last.
 mod known;
 
 use std::sync::Arc;
@@ -48,16 +48,16 @@ impl Camera for Orthographic {
     }
 }
 
-pub struct Node {
-    extent: f64,
-    camera: Arc<Orthographic>,
+impl Orthographic {
+    /// The camera of the view `p`.
+    fn of(p: &View) -> Orthographic {
+        let Axes { eye, forward, right, up } = aimed(p.eye, p.target);
+        Orthographic { eye, forward, right, up, half: f64::from(p.height) / 2.0, shift: f64::from(p.shift) }
+    }
 }
 
-impl Node {
-    fn aimed(&self, p: &View) -> Orthographic {
-        let Axes { eye, forward, right, up } = aimed(p.eye, p.target);
-        Orthographic { eye, forward, right, up, half: self.extent / 2.0, shift: f64::from(p.shift) }
-    }
+pub struct Node {
+    camera: Arc<Orthographic>,
 }
 
 /// Its camera, for scalar code built together and its node's own `call` alike.
@@ -69,7 +69,7 @@ pub fn camera(node: &Node) -> Arc<Orthographic> {
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
         if f == 0 {
-            self.camera = Arc::new(self.aimed(io.input::<View>(0)));
+            self.camera = Arc::new(Orthographic::of(io.input::<View>(0)));
         } else {
             camera::give(io, 0, camera(self));
         }
@@ -82,7 +82,6 @@ pub fn component() -> Component {
     Component {
         inputs: vec![camera_data::port("view")],
         outputs: vec![camera::port("camera")],
-        knobs: crate::edges::camera::knobs::EXTENT.to_vec(),
         functions: vec![
             FnDecl {
                 reads: vec![Read::Input { input: 0, how: Access::AtAny }],
@@ -101,12 +100,8 @@ pub fn component() -> Component {
         meta: &[("is", "reference"), ("projection", "orthographic")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(
-            "Reference of orthographic cameras made of camera data: parallel rays toward the target from a view `extent` high, its lens shift the camera data's.",
-            mr_core::node_maker(|k| {
-                let mut n = Node { extent: k.get("extent"), camera: Arc::new(Orthographic { eye: [0.0; 3], forward: [0.0; 3], right: [0.0; 3], up: [0.0; 3], half: 0.0, shift: 0.0 }) };
-                n.camera = Arc::new(n.aimed(&View::EMPTY));
-                Box::new(n)
-            }),
+            "Reference of orthographic cameras made of camera data: parallel rays toward the target from a view of the camera data's height and lens shift.",
+            mr_core::node_maker(|_| Box::new(Node { camera: Arc::new(Orthographic::of(&View::EMPTY)) })),
         )
     }
 }
@@ -117,8 +112,8 @@ mod tests {
 
     #[test]
     fn a_point_of_a_pixel_s_ray_is_seen_at_that_pixel() {
-        let view = View { eye: [-30.0, 12.0, -40.0], target: [2.5, 0.5, 0.5], shift: 0.25, ..View::EMPTY };
-        let cam = Node { extent: 20.0, camera: Arc::new(Orthographic { eye: [0.0; 3], forward: [0.0; 3], right: [0.0; 3], up: [0.0; 3], half: 0.0, shift: 0.0 }) }.aimed(&view);
+        let view = View { eye: [-30.0, 12.0, -40.0], target: [2.5, 0.5, 0.5], shift: 0.25, height: 20.0, ..View::EMPTY };
+        let cam = Orthographic::of(&view);
         camera::pixel_holds(&cam);
         assert_eq!(cam.pixel([-62.5, 23.5, -80.5], [33, 33]), None);
     }

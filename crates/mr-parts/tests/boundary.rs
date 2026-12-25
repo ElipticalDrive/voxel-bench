@@ -370,6 +370,33 @@ fn a_world_given_through_the_input_equals_the_node_it_replaced() {
     assert!(images[0].rgb != images[3].rgb, "the edits left the image as it was");
 }
 
+/// The view's height in cells is said with the view, as its field of view is: it changes what a
+/// camera of parallel rays shows, a camera of a field of view does not read it, and it stays
+/// when the camera of the structure holding it is exchanged.
+#[test]
+fn the_view_s_height_is_said_with_the_view_whatever_camera_reads_it() {
+    let lib = mr_parts::library();
+    let shot = |g: &BuiltStructure| {
+        let mut p = mr_testing::fed(Program::compile(g, &lib).unwrap_or_else(|e| panic!("{e:?}")));
+        frame(&mut p, [64, 40]).unwrap().remove(0).1
+    };
+    let with = |component: &str, height: Option<f64>| {
+        let mut g = structure("spine");
+        let view = g.inputs.iter_mut().find(|i| i.name == "view").expect("a view");
+        view.fields.extend(height.map(|h| ("height".into(), h)));
+        g.nodes.iter_mut().find(|n| n.id == "cam").expect("a camera").component = component.into();
+        g
+    };
+    let mut swapped = with("pinhole_camera", Some(8.0));
+    assert!(shot(&swapped) == shot(&with("pinhole_camera", None)), "a pinhole camera reads the height");
+    swapped.nodes.iter_mut().find(|n| n.id == "cam").expect("a camera").component = "orthographic_camera".into();
+    let near = shot(&swapped);
+    assert!(near == shot(&with("orthographic_camera", Some(8.0))), "the height was lost with the camera");
+    let unsaid = shot(&with("orthographic_camera", None));
+    assert!(near != unsaid, "the height changes nothing");
+    assert!(unsaid == shot(&with("orthographic_camera", Some(32.0))), "unsaid, the view is 32 cells high");
+}
+
 /// The camera data's size changed between frames: each frame is a grid of the size it was
 /// given and the same pixels as a program given that size from its first frame.
 #[test]

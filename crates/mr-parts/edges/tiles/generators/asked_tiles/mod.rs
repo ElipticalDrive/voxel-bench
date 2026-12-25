@@ -41,11 +41,6 @@ fn mix(mut x: u32) -> u32 {
     x ^ x >> 16
 }
 
-fn same(a: &View, b: &View) -> bool {
-    let f = |v: &View| [v.eye, v.target].concat().into_iter().chain([v.fov, v.shift]).map(f32::to_bits).chain([v.w, v.h]).collect::<Vec<_>>();
-    f(a) == f(b)
-}
-
 /// The function `holes`, for scalar code built together (one per holding of its hits:
 /// [`holds`]) and its node's own `call` alike: the blocks into `out`.
 #[inline]
@@ -70,7 +65,7 @@ pub fn holes<O, H: laid::Indexed<O> + ?Sized, C: Camera + ?Sized>(
             node.sky[p] = empty[p];
         }
     }
-    let moved = !node.view.is_some_and(|v| same(&v, &view));
+    let moved = !node.view.is_some_and(|v| v.words() == view.words());
     node.view = Some(view);
     if moved {
         node.sky = vec![false; n];
@@ -229,6 +224,8 @@ mod known {
                 frame(|x, y| x < 8 && y + x > 1, &[[0, 0, 0]], VIEW, vec![B]),
                 // The view moved: both, though nothing is a hole.
                 frame(|_, _| true, &[], moved, vec![A, B]),
+                // Its height alone another: both again.
+                frame(|_, _| true, &[], View { height: 8.0, ..moved }, vec![A, B]),
             ],
         }, Known {
             name: "a view of another size starts again",

@@ -2,7 +2,7 @@
 //! stepped knob states values on its steps (its default, its range's ends, its modes); a range
 //! walked in ratio has both ends above 0; and a technique and a reference judging it that state a
 //! knob of the same name state the same range, step and spacing (one declaration for both, never
-//! two copies drifting apart).
+//! two copies drifting apart). A camera of a view states no knob: what it shows is the view's to say.
 use mr_core::{KnobDecl, Meaning, Spacing, check, meta};
 
 /// What is wrong with the declaration `k`: a default, an end or a mode off its steps, a step
@@ -75,4 +75,19 @@ fn defaults_lie_in_their_ranges_and_references_state_their_techniques_ranges() {
         }
     }
     assert!(ranged > 0 && compared > 0, "{ranged} ranges, {compared} knobs shared with a reference");
+}
+
+/// What a view shows is said by the view alone, so that it holds whatever camera reads it: no
+/// component making a camera of its inputs (technique or reference) declares a knob.
+#[test]
+fn no_camera_of_a_view_declares_a_knob() {
+    let lib = mr_parts::library();
+    let camera = lib.component("pinhole_camera").expect("a camera").outputs[0].ty;
+    let given = meta::meanings(&lib).into_iter().filter(|(_, c, m)| {
+        matches!(m, Some(Meaning::Compared | Meaning::Reference)) && c.outputs.iter().any(|o| o.ty == camera)
+    });
+    let cameras: Vec<_> = given.map(|(n, c, _)| (n, c.knobs.iter().map(|k| k.name).collect::<Vec<_>>())).collect();
+    assert!(cameras.len() > 1, "{cameras:?}");
+    let stating: Vec<_> = cameras.iter().filter(|(_, knobs)| !knobs.is_empty()).collect();
+    assert!(stating.is_empty(), "cameras stating knobs, the view's to say: {stating:?}");
 }
