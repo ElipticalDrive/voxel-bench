@@ -6,12 +6,16 @@
 //! measure says those words are apart (two float steps are up to four of a colour's). A
 //! reference giving no truth leaves the scores of its techniques without the kind. The technique
 //! and its reference are planted ones ([`mr_parts::planted::changing`]).
+//!
+//! The library's own references giving a truth work it out in a function of its own, so a
+//! structure reading only the contract never runs it.
 
 use std::sync::{Arc, atomic::{AtomicU64, Ordering}};
 
 use mr_core::check::{Sampling, TRUTH, Score, check};
-use mr_core::{Component, DynNode, Io, Library, Out, Stored, Write};
+use mr_core::{BuiltStructure, Component, DynNode, Io, Library, Options, Out, Stored, Write};
 use mr_parts::planted::changing::{self, KEPT, WHOLE};
+use mr_testing::{behind_the_output, end, made, structure};
 
 /// A node whose output `truth` is its output 0 with every word `by` up, through its stored form;
 /// `far` keeps the largest steps the type's measure finds between an element and the one so made.
@@ -106,4 +110,49 @@ fn a_technique_is_held_to_the_contract_and_scored_against_the_truth() {
     let contract = |s: &Seen| s.iter().map(|o| (o.0, o.1, o.2.clone())).collect::<Vec<_>>();
     assert_eq!(contract(&before), contract(&after), "the contract's score is as without the truth");
     assert!(after.iter().all(|o| o.3.is_some_and(|(n, _)| n > 0)), "the truth scored: {after:?}");
+}
+
+/// Every component of the library giving a truth, with its name, each such output's index and
+/// that of the function writing it.
+fn truths(lib: &Library) -> Vec<(&'static str, Component, usize, usize)> {
+    let mut found = vec![];
+    for (name, _) in lib.components() {
+        let c = lib.component(name).unwrap();
+        for truth in (0..c.outputs.len()).filter(|&o| c.outputs[o].truth_of.is_some()) {
+            let writes = |w: &Write| matches!(w, Write::Output { port, .. } if *port == truth);
+            let f = c.functions.iter().position(|f| f.writes.iter().any(writes)).expect("a function writing the truth");
+            found.push((*name, c.clone(), truth, f));
+        }
+    }
+    assert!(!found.is_empty(), "no component of the library gives a truth");
+    found
+}
+
+#[test]
+fn a_truth_is_written_by_a_function_of_its_own() {
+    let shared = truths(&mr_parts::library()).into_iter().filter(|(_, c, _, f)| c.functions[*f].writes.len() > 1);
+    let shared: Vec<_> = shared.map(|(name, c, _, f)| format!("{name}.{}", c.functions[f].name)).collect();
+    assert!(shared.is_empty(), "functions writing a truth and more: {shared:?}");
+}
+
+/// Each behind a structure's colour: its contract alone read, the truth's function is not run;
+/// the truth alone read, it is.
+#[test]
+fn a_truth_nothing_reads_is_not_worked_out() {
+    let (lib, spine) = (mr_parts::library(), structure("spine"));
+    let mut ran = vec![];
+    for (name, c, truth, f) in truths(&lib) {
+        let mut g = behind_the_output(&lib, &spine, name);
+        let call = format!("post.{}", c.functions[f].name);
+        let calls = |g: &BuiltStructure| made(g, &lib, Options::default()).expect("the CPU").calls();
+        let contract = calls(&g);
+        assert!(contract.iter().any(|c| c.starts_with("post.")), "{name}: the contract is worked out: {contract:?}");
+        if contract.contains(&call) {
+            ran.push(format!("{name}: {contract:?}"));
+        }
+        g.outputs[0].1 = end(&format!("post.{}", c.outputs[truth].name));
+        let read = calls(&g);
+        assert!(read.contains(&call), "{name}: the truth read is worked out: {read:?}");
+    }
+    assert!(ran.is_empty(), "a truth nothing reads is worked out:\n{}", ran.join("\n"));
 }

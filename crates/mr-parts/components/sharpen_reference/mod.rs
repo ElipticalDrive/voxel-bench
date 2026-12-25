@@ -17,7 +17,7 @@ use crate::edges::{
 };
 use crate::image::Rgb;
 use crate::real::Real;
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
+use mr_core::{Component, DynNode, Io};
 
 struct Node {
     strength: f64,
@@ -50,15 +50,12 @@ impl Node {
 }
 
 impl DynNode for Node {
-    fn call(&mut self, _: usize, io: &mut Io) {
+    fn call(&mut self, function: usize, io: &mut Io) {
         let colours: &field::Value<Rgb> = io.input(0);
-        let [w, h] = io.extent;
-        let (values, truth) = Field::two_from_fn(io, |[x, y]| {
-            let at = ([w as i64, h as i64], x as i64, y as i64);
-            (self.pixel::<f32>(&colours.values, at.0, at.1, at.2), self.pixel::<f64>(&colours.values, at.0, at.1, at.2))
-        });
-        io.put::<field::Value<Rgb>>(0, Arc::new(values));
-        io.put::<field::Value<Rgb>>(1, Arc::new(truth));
+        let [w, h] = io.extent.map(i64::from);
+        let pixel = if function == 0 { Self::pixel::<f32> } else { Self::pixel::<f64> };
+        let values = Field::from_fn(io, |[x, y]| pixel(self, &colours.values, [w, h], x as i64, y as i64));
+        io.put::<field::Value<Rgb>>(function, Arc::new(values));
     }
 }
 
@@ -69,12 +66,7 @@ pub fn component() -> Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("colour").carries("colour"), field::port::<Rgb>("truth").carries("colour").truth_of("colour")],
         knobs: crate::edges::field::knobs::SHARPENING.to_vec(),
-        functions: vec![FnDecl {
-            reads: vec![Read::Input { input: 0, how: Access::AtAny }],
-            writes: vec![Write::Output { port: 0, how: Out::One }, Write::Output { port: 1, how: Out::One }],
-            apis: vec!["scalar"],
-            ..FnDecl::new("sharpened", Domain::Grid(Extent { input: 1, shape: &camera_data::PIXELS }))
-        }],
+        functions: field::map::with_truth(field::window::function("sharpened", &camera_data::PIXELS, vec!["scalar"])),
         meta: &[("is", "reference"), ("effect", "sharpening")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(

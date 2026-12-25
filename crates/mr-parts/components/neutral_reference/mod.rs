@@ -41,9 +41,11 @@ impl Node {
     }
 }
 
-crate::called::called!(Node, field::map::run_with_truth, |node, _, _, c: &Rgb| {
-    (node.colour::<f32>(c), node.colour::<f64>(c))
-});
+crate::called::called!(
+    Node, field::map::run_with_truth,
+    |node, _, _, c: &Rgb| node.colour::<f32>(c),
+    |node, _, _, c: &Rgb| node.colour::<f64>(c)
+);
 
 pub type Is<'s> = crate::nodes::tone::Tone<'s>;
 
@@ -52,7 +54,7 @@ pub fn component() -> Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("colour").carries("colour"), field::port::<Rgb>("truth").carries("colour").truth_of("colour")],
         knobs: field::exposure::NEUTRAL.to_vec(),
-        functions: vec![field::map::with_truth(FnDecl { apis: vec!["scalar"], ..field::map::function("toned", &camera_data::PIXELS) })],
+        functions: field::map::with_truth(FnDecl { apis: vec!["scalar"], ..field::map::function("toned", &camera_data::PIXELS) }),
         meta: &[("is", "reference"), ("effect", "neutral")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(

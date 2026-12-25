@@ -33,28 +33,36 @@ pub(crate) fn also_whole(map: FnDecl, input: usize) -> FnDecl {
 pub fn run<N, A: Any, B: Any + Send + Sync>(
     node: &N, io: &mut Io, f: impl Fn(&N, [u32; 2], [u32; 2], &A) -> B,
 ) {
-    let (size, input): (_, &Value<A>) = (io.extent, io.input(0));
-    let out = Field::from_fn(io, |px| f(node, px, size, &input.values[(px[1] * size[0] + px[0]) as usize]));
-    io.put::<Value<B>>(0, Arc::new(out));
+    run_into(node, io, 0, f);
 }
 
-/// `map` (a [`function`]) also writing its node's output 1, the truth of output 0
-/// ([`mr_core::Port::truth_of`]).
-pub(crate) fn with_truth(map: FnDecl) -> FnDecl {
-    let mut writes = map.writes;
-    writes.push(Write::Output { port: 1, how: Out::One });
-    FnDecl { writes, ..map }
-}
-
-/// A map's run giving a truth beside its output ([`with_truth`]): outputs 0 and 1 the fields of
-/// the two values `f` gives of each pixel and its value of the field at input 0.
-pub(crate) fn run_with_truth<N, A: Any, B: Any + Send + Sync>(
-    node: &N, io: &mut Io, f: impl Fn(&N, [u32; 2], [u32; 2], &A) -> (B, B),
+/// [`run`], its field given at output `output`.
+fn run_into<N, A: Any, B: Any + Send + Sync>(
+    node: &N, io: &mut Io, output: usize, f: impl Fn(&N, [u32; 2], [u32; 2], &A) -> B,
 ) {
     let (size, input): (_, &Value<A>) = (io.extent, io.input(0));
-    let (contract, truth) = Field::two_from_fn(io, |px| f(node, px, size, &input.values[(px[1] * size[0] + px[0]) as usize]));
-    io.put::<Value<B>>(0, Arc::new(contract));
-    io.put::<Value<B>>(1, Arc::new(truth));
+    let out = Field::from_fn(io, |px| f(node, px, size, &input.values[(px[1] * size[0] + px[0]) as usize]));
+    io.put::<Value<B>>(output, Arc::new(out));
+}
+
+/// The functions of a reference giving a truth: `contract`, writing its node's output 0, and
+/// one alike writing output 1, the truth of output 0 ([`mr_core::Port::truth_of`]). They share
+/// no work, so each is a function of its own: the truth is worked out only where it is read.
+pub(crate) fn with_truth(contract: FnDecl) -> Vec<FnDecl> {
+    let truth = FnDecl { name: "truth", writes: vec![Write::Output { port: 1, how: Out::One }], ..contract.clone() };
+    vec![contract, truth]
+}
+
+/// The run of function `function` of two maps [`with_truth`] made: the field of `contract` or
+/// that of `truth`, each an element function as [`run`] takes it.
+pub(crate) fn run_with_truth<N, A: Any, B: Any + Send + Sync>(
+    node: &N, function: usize, io: &mut Io, contract: impl Fn(&N, [u32; 2], [u32; 2], &A) -> B,
+    truth: impl Fn(&N, [u32; 2], [u32; 2], &A) -> B,
+) {
+    match function {
+        0 => run_into(node, io, 0, contract),
+        _ => run_into(node, io, 1, truth),
+    }
 }
 
 /// A known answer of a map: with `grid` the value of input 1, the values `input` give `want`,

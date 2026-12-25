@@ -23,9 +23,11 @@ fn channel<R: Real>(c: f32) -> f32 {
     (numerator / denominator).max(R::of(0.0)).min(R::of(1.0)).f32()
 }
 
-crate::called::called!(Node, field::map::run_with_truth, |_, _, _, c: &Rgb| {
-    (Rgb(c.map(channel::<f32>)), Rgb(c.map(channel::<f64>)))
-});
+crate::called::called!(
+    Node, field::map::run_with_truth,
+    |_, _, _, c: &Rgb| Rgb(c.map(channel::<f32>)),
+    |_, _, _, c: &Rgb| Rgb(c.map(channel::<f64>))
+);
 
 pub type Is<'s> = crate::nodes::tone::Tone<'s>;
 
@@ -33,7 +35,7 @@ pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("colour").carries("colour"), field::port::<Rgb>("truth").carries("colour").truth_of("colour")],
-        functions: vec![field::map::with_truth(FnDecl { apis: vec!["scalar"], ..field::map::function("toned", &camera_data::PIXELS) })],
+        functions: field::map::with_truth(FnDecl { apis: vec!["scalar"], ..field::map::function("toned", &camera_data::PIXELS) }),
         meta: &[("is", "reference"), ("effect", "aces")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(

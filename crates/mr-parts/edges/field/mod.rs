@@ -37,11 +37,6 @@ impl<T> Field<T> {
         io.places().for_each(|px| values.push(f(px)));
         Field { values }
     }
-    /// Two of them at once, `f` giving the values of both.
-    pub(crate) fn two_from_fn<U>(io: &Io, f: impl FnMut([u32; 2]) -> (T, U)) -> (Field<T>, Field<U>) {
-        let (values, others) = io.places().map(f).unzip();
-        (Field { values }, Field { values: others })
-    }
 }
 
 /// What a field edge of value type `T` carries.
