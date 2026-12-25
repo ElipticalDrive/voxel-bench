@@ -565,16 +565,13 @@ impl Program {
         let needed_for = if misplaced.is_empty() { vec![] } else { used_for(&plan, &any) };
         let (misplaced, unplaced): (Vec<usize>, Vec<Invalid>) = misplaced
             .into_iter()
-            .map(|(n, e)| {
+            .map(|(n, mut e)| {
                 let features: Vec<&str> = needed_for.iter().filter(|f| e.unfit && f.1.contains(&n)).map(|f| f.0).collect();
-                match features.len() {
-                    0 => (n, e),
-                    k => {
-                        let what = if k == 1 { "the feature" } else { "the features" };
-                        let reason = format!("{}; it runs for {what} {} alone", e.reason, crate::features::named(features));
-                        (n, Invalid { reason, ..e })
-                    }
+                if !features.is_empty() {
+                    let what = if features.len() == 1 { "the feature" } else { "the features" };
+                    e.reason = format!("{}; it runs for {what} {} alone", e.reason, crate::features::named(features));
                 }
+                (n, e)
             })
             .unzip();
         errors.extend(unplaced);
