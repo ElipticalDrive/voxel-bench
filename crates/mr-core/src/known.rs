@@ -179,7 +179,7 @@ pub fn run(c: &Component, known: &Known) -> Result<(), String> {
         }
         let given: Vec<Option<&Value>> = frame.inputs.iter().map(Option::as_ref).collect();
         let inputs = spread(c, knobs, &given).map_err(at)?;
-        let outputs = call_all(c, knobs, &mut *node, &order, &inputs).map_err(at)?;
+        let outputs = call_all(c, &mut *node, &order, &inputs).map_err(at)?;
         for (&p, expect) in ports.iter().zip(&frame.expect) {
             let Some(expect) = expect else { continue };
             let port = &c.outputs[p];
@@ -205,27 +205,16 @@ pub fn run(c: &Component, known: &Known) -> Result<(), String> {
     Ok(())
 }
 
-/// Each function of `c` (made with `knobs` by [`whole_made`]) called once on `node` in `order`,
+/// Each function of `c` (made whole by [`whole_made`]) called once on `node` in `order`,
 /// on `inputs`: the outputs written.
-fn call_all(c: &Component, knobs: &Knobs, node: &mut dyn crate::DynNode, order: &[usize], inputs: &[Option<&Value>]) -> Result<Vec<Option<Value>>, String> {
+fn call_all(c: &Component, node: &mut dyn crate::DynNode, order: &[usize], inputs: &[Option<&Value>]) -> Result<Vec<Option<Value>>, String> {
     let mut outputs: Vec<Option<Value>> = (0..c.outputs.len()).map(|_| None).collect();
     for &f in order {
         let extent = extent(c, f, inputs);
-        let facts = crate::derive::Facts {
-            decl: &c.functions[f],
-            args: crate::derive::arguments(&c.functions[f], c.inputs.len(), &knobs.members_in),
-            written: crate::derive::written(&c.functions[f], c.outputs.len(), &knobs.members_out),
-            inputs: c.inputs.iter().map(|p| p.stored.as_ref()).collect(),
-            outputs: c.outputs.iter().map(|p| p.stored.as_ref()).collect(),
-        };
-        let mut io = Io { inputs: inputs.to_vec(), outputs: (0..c.outputs.len()).map(|_| None).collect(), extent, cells: crate::Cells::whole(extent), keys_wanted: vec![], keys: vec![], open_calls: Default::default(), facts, newer: &[] };
-        // Its dynamic form made by the system where it has one, else the node's own call.
-        let mut call = |io: &mut Io| {
-            if !c.functions[f].dynamic.is_some_and(|run| run(&mut *node, io)) {
-                node.call(f, io)
-            }
-        };
-        catch_unwind(AssertUnwindSafe(|| call(&mut io))).map_err(|p| format!("`{}` panicked: {}", c.functions[f].name, said(&p)))?;
+        let stored_in = c.inputs.iter().map(|p| p.stored.as_ref()).collect();
+        let stored_out = c.outputs.iter().map(|p| p.stored.as_ref()).collect();
+        let mut io = Io { inputs: inputs.to_vec(), outputs: (0..c.outputs.len()).map(|_| None).collect(), extent, cells: crate::Cells::whole(extent), keys_wanted: vec![], keys: vec![], open_calls: Default::default(), stored_in, stored_out, newer: &[] };
+        catch_unwind(AssertUnwindSafe(|| node.call(f, &mut io))).map_err(|p| format!("`{}` panicked: {}", c.functions[f].name, said(&p)))?;
         for (p, v) in io.outputs.into_iter().enumerate() {
             if let Some(v) = v {
                 if !c.functions[f].writes_output(p) {
@@ -252,7 +241,7 @@ pub fn call(c: &Component, inputs: &[Option<&Value>]) -> Result<Vec<Option<Value
     let mut order: Vec<usize> = (0..c.functions.len()).collect();
     order.sort_by_key(|&f| !c.functions[f].writes_state());
     let mut node = catch_unwind(AssertUnwindSafe(|| (c.new)(knobs))).map_err(|p| format!("making the node panicked: {}", said(&p)))?;
-    call_all(c, knobs, &mut *node, &order, &spread(c, knobs, inputs)?)
+    call_all(c, &mut *node, &order, &spread(c, knobs, inputs)?)
 }
 
 /// What the check of undeclared state reads ([`undeclared_state_reads`]) made of a component
@@ -364,8 +353,8 @@ pub fn undeclared_state_reads(lib: &crate::Library, c: &Component, reads: &[Vec<
             let ran = (|| -> Result<_, String> {
                 let (mut fresh, mut used) = (node()?, node()?);
                 let before: &[usize] = if writes { &[f] } else { &writers };
-                (0..2).try_for_each(|_| call_all(c, knobs, &mut *used, before, &inputs).map(drop))?;
-                let first = (call_all(c, knobs, &mut *fresh, &[f], &inputs)?, call_all(c, knobs, &mut *used, &[f], &inputs)?);
+                (0..2).try_for_each(|_| call_all(c, &mut *used, before, &inputs).map(drop))?;
+                let first = (call_all(c, &mut *fresh, &[f], &inputs)?, call_all(c, &mut *used, &[f], &inputs)?);
                 Ok((fresh, used, first))
             })();
             let (mut fresh, mut used, (a, b)) = match ran {
@@ -385,7 +374,7 @@ pub fn undeclared_state_reads(lib: &crate::Library, c: &Component, reads: &[Vec<
                     return Err(unsaid("its state differs".into()));
                 }
                 for k in 0..AFTER {
-                    let (Ok(a), Ok(b)) = (call_all(c, knobs, &mut *fresh, &every, &inputs), call_all(c, knobs, &mut *used, &every, &inputs)) else { break };
+                    let (Ok(a), Ok(b)) = (call_all(c, &mut *fresh, &every, &inputs), call_all(c, &mut *used, &every, &inputs)) else { break };
                     let (more, differs) = compare(&a, &b);
                     any |= more;
                     if let Some(p) = differs {

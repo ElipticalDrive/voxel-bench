@@ -456,11 +456,6 @@ fn band(c: &crate::Component, f: &crate::FnDecl, lib: &Library) -> Result<(), St
             c.inputs[input].name
         ));
     }
-    if f.dynamic.is_some() {
-        return Err(format!(
-            "mismatch of facts: `{name}` runs its calls in bands of {band}, and its dynamic form is made by the system call by call; its node's own `call` runs the bands"
-        ));
-    }
     for api in &f.apis {
         let Some((_, decl)) = lib.apis().iter().find(|(n, _)| n == api) else { continue };
         if band > decl.facts.band {

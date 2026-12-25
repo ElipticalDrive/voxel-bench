@@ -52,9 +52,9 @@
 - Every component ships compiled once in a dynamic form, its inputs called indirectly and
   every output stored. Any valid structure runs from it at once; the optimised build, checked
   against it, replaces it when ready.
-- **◇** A function with element code for the scalar API has its dynamic form made by the
-  system from that code and its facts, as its built forms are: it writes no loop over its
-  domain, no reading of its inputs and no writing of its outputs.
+- The dynamic form of a function with scalar element code calls that element function; it does
+  not state again what it works out. A loop several components share is written once, with
+  their type (owner, 2026-12-24).
 - **◇** Optimised code is built in the background by default: the structure runs at once in its
   dynamic form, and the built form replaces it between two frames when every build is ready; a
   failed build is shown and the dynamic form runs on. Waiting for the builds before the first

@@ -222,15 +222,12 @@ pub struct FnDecl {
     /// For a once-a-run function writing only state: that state only chooses among samplings
     /// the checks hold equally good ([`Samplings`]).
     pub chooses: Option<Samplings>,
-    /// Its dynamic form, made by the system from its element code and these facts
-    /// ([`crate::derived!`]); `None`: its node's own [`DynNode::call`].
-    pub dynamic: Option<crate::derive::Runner>,
     /// How many calls run as one band: consecutive calls in the domain's order (items in
     /// order; a grid row by row) that share room the component's code declares and wait for
     /// each other, as the threads of one group on a GPU. 1: each call runs alone. Above 1 only
     /// over items or a grid, reading nothing at its own index, at most the largest band each
-    /// API it has code for runs ([`crate::ApiFacts::band`]); never fused as a writer, split or
-    /// made by the system ([`crate::derived!`]).
+    /// API it has code for runs ([`crate::ApiFacts::band`]); never fused as a writer or
+    /// split.
     pub band: u32,
 }
 
@@ -248,8 +245,8 @@ pub struct Samplings {
 
 impl FnDecl {
     /// The function `name` over `domain`, stating nothing else: no reads, no writes, pure,
-    /// code for no API, choosing no sampling, its dynamic form its node's own `call`, each
-    /// call alone (`pure: false, ..FnDecl::new(name, domain)`).
+    /// code for no API, choosing no sampling, each call alone
+    /// (`pure: false, ..FnDecl::new(name, domain)`).
     pub fn new(name: &'static str, domain: Domain) -> FnDecl {
         FnDecl {
             name,
@@ -259,7 +256,6 @@ impl FnDecl {
             pure: true,
             apis: vec![],
             chooses: None,
-            dynamic: None,
             band: 1,
         }
     }

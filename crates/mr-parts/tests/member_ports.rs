@@ -4,7 +4,7 @@
 //! as `$self.out.a.get` and `$self.out.inner.u.get`; one reader calls `$t.a.get`, another
 //! `$t.inner.u.get`, over a grid. On the CPU and in a unit on the GPU, every value equals.
 //! And a node giving one stored member alone (`duo`, its member `a`) is known, asked for its
-//! state, compared with its reference, made its dynamic form by the system and drawn into
+//! state, compared with its reference, and drawn into
 //! sampled structures as one giving a value of that member's type is.
 //! And a node reading two members, each in another member of the value (`tree`: `x.a` and
 //! `y.b`), is handed both, in its dynamic form, built and for its known answers.
@@ -244,11 +244,6 @@ fn listed(name: &'static str) -> Port {
         .category(Category::new("duo a", "a stored member"))
         .stored(Stored {
             input_knobs: &[planted::sight::PRECISION],
-            elements: Some(|v| {
-                let all = &v.downcast_ref::<Listed>().expect("a member").0;
-                (all, all.len())
-            }),
-            collect: Some(|e| Box::new(Listed(*e.downcast().expect("its elements")))),
             ..Stored::new(1, upload, download)
         })
 }
@@ -532,28 +527,14 @@ fn inputs_of_one_edge_type_pair_by_their_names_in_whatever_order() {
     }
 }
 
-struct Minus;
-
-impl DynNode for Minus {
-    fn call(&mut self, _: usize, _: &mut Io) {
-        unreachable!("its dynamic form is made by the system")
-    }
-}
-
-/// Each item of its first input less that of its second.
-fn less(_: &Minus, _: u32, _: u32, _: [u32; 2], a: &u32, b: &u32) -> u32 {
-    a - b
-}
-
-/// The node of [`less`], its first input read as the member `a` of a `duo`, its second a value
-/// of that member's type, giving `out`; its dynamic form made by the system.
+/// Each item of its first input, read as the member `a` of a `duo`, less that of its second, a
+/// value of that member's type, giving `out`.
 fn minus(out: Port) -> Component {
     let read = |input| Read::Input { input, how: Access::AtOwn };
     let f = FnDecl {
         reads: vec![read(0), read(1)],
         writes: vec![Write::Output { port: 0, how: Out::One }],
         apis: vec![apis().0],
-        dynamic: Some(mr_core::derived!(less)),
         ..FnDecl::new("less", Domain::Items { input: 0 })
     };
     let known = || {
@@ -565,20 +546,19 @@ fn minus(out: Port) -> Component {
     };
     Component {
         known: mr_core::known_maker(known),
-        ..component(vec![duo("a").reads("a"), listed("b")], vec![out], f, |_| Box::new(Minus), "")
+        ..component(vec![duo("a").reads("a"), listed("b")], vec![out], f, |_| Box::new(Apart::<0>), "")
     }
 }
 
-/// A made dynamic form is handed, for its known answers, its arguments in the order of the
-/// inputs as declared, one of them standing as a member.
+/// A node is handed, for its known answers, a member standing as its input at that input.
 #[test]
-fn known_answers_hand_a_made_form_its_arguments_in_the_declared_order() {
+fn known_answers_hand_a_member_standing_as_an_input_at_that_input() {
     assert_eq!(known::trust(&minus(listed("out"))), Ok(1));
 }
 
-/// A made dynamic form writes an output standing as one member, known and in a program.
+/// A node writes an output standing as one member at that output, known and in a program.
 #[test]
-fn a_made_form_writes_an_output_standing_as_one_member() {
+fn a_node_writes_an_output_standing_as_one_member() {
     assert_eq!(known::trust(&minus(duo("out").gives("a"))), Ok(1));
     // A node of a structure, no generator, giving the values one makes.
     let source = |out, off| Component { meta: &[], outputs: vec![out], ..up(&[("is", "generator")], off) };
@@ -695,33 +675,18 @@ fn plant() -> Component {
     component(vec![], vec![tree("out").gives("x.a").gives("y.b")], f, new, "")
 }
 
-/// A list of words, its elements read and gathered by the forms the system makes.
-fn gathered(name: &'static str) -> Port {
-    let port = list(name);
-    let stored = Stored {
-        elements: Some(|v| {
-            let all = v.downcast_ref::<Vec<u32>>().expect("a list");
-            (all, all.len())
-        }),
-        collect: Some(|e| e.downcast::<Vec<u32>>().expect("a list")),
-        ..port.stored.expect("a list is stored")
-    };
-    port.stored(stored)
-}
-
 fn ramp() -> Component {
     let f = FnDecl { apis: vec![apis().0], ..planted::over_frame("ramp", &[], apis()) };
-    let c = component(vec![list("size")], vec![gathered("v")], f, |_| Box::new(planted::Ramp), "");
+    let c = component(vec![list("size")], vec![list("v")], f, |_| Box::new(planted::Ramp), "");
     Component { code: vec![(apis().0, planted::RAMP)], ..c }
 }
 
-/// The node of [`nested::nested`], its dynamic form made by the system.
+/// The node of [`nested::nested`].
 fn read_tree() -> Component {
     let read = |input, how| Read::Input { input, how };
     let f = FnDecl {
         reads: vec![read(1, Access::AtOwn), read(2, Access::AtAny)],
         apis: vec![apis().0],
-        dynamic: Some(mr_core::derived!(nested::nested)),
         ..planted::over_frame("nested", &[], apis())
     };
     let known = || {
@@ -732,11 +697,15 @@ fn read_tree() -> Component {
         };
         vec![Known { name: "two", frames: vec![frame] }]
     };
-    let inputs = vec![list("size"), gathered("v"), tree("t").reads("x.a").reads("y.b")];
+    let new = |k: &mr_core::Knobs| {
+        let leaf = |member, part| k.member_in(k.member_in(2, member).expect("held"), part).expect("held");
+        Box::new(nested::Nested { a: leaf("x", "a"), b: leaf("y", "b") }) as Box<dyn DynNode>
+    };
+    let inputs = vec![list("size"), list("v"), tree("t").reads("x.a").reads("y.b")];
     Component {
         known: mr_core::known_maker(known),
         code: vec![(apis().0, nested::CODE)],
-        ..component(inputs, vec![gathered("out")], f, |_| Box::new(nested::Nested), "")
+        ..component(inputs, vec![list("out")], f, new, "")
     }
 }
 

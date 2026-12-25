@@ -719,7 +719,7 @@ fn bands_over(extent: Extent) -> Component {
 }
 
 /// Facts a band cannot have, each refused by name: no call, a once function, a read at its own
-/// index, more calls than wgsl's band, a dynamic form made by the system.
+/// index, more calls than wgsl's band.
 fn bands_none() -> Component {
     bands_with(Access::AtAny, 0)
 }
@@ -736,15 +736,6 @@ fn bands_own() -> Component {
 
 fn bands_wide() -> Component {
     bands_with(Access::AtAny, 512)
-}
-
-fn bands_made() -> Component {
-    fn made(_: &mut dyn DynNode, _: &mut Io<'_>) -> bool {
-        unreachable!("refused before it runs")
-    }
-    let mut c = bands();
-    c.functions[0].dynamic = Some(made);
-    c
 }
 
 /// Bands drawn in the raster form, which runs per pixel an item covers.
@@ -791,7 +782,6 @@ fn library() -> mr_core::Library {
         ("bands_once", mr_core::component_maker(bands_once)),
         ("bands_own", mr_core::component_maker(bands_own)),
         ("bands_wide", mr_core::component_maker(bands_wide)),
-        ("bands_made", mr_core::component_maker(bands_made)),
         ("bands_drawn", mr_core::component_maker(bands_drawn)),
     ]);
     lib
@@ -1234,8 +1224,7 @@ fn calls_in_bands_run_in_wgsl_as_on_the_cpu() {
 }
 
 /// What a band cannot be is refused before code, naming why: a band of no call, one over a
-/// function run once, one reading at its own index, one wider than wgsl's, one whose dynamic
-/// form the system would make call by call; a writer in bands fused into its reader, a node in
+/// function run once, one reading at its own index, one wider than wgsl's; a writer in bands fused into its reader, a node in
 /// bands put on a work group, and in wgsl a band in the raster form.
 #[test]
 fn what_a_band_cannot_be_is_refused_by_name() {
@@ -1247,7 +1236,6 @@ fn what_a_band_cannot_be_is_refused_by_name() {
         ("bands_once", "mismatch of facts: `sums` runs its calls in bands of 64, and is over Once"),
         ("bands_own", "mismatch of facts: `sums` runs its calls in bands of 64 and reads input `c` at its own index"),
         ("bands_wide", wide.as_str()),
-        ("bands_made", "mismatch of facts: `sums` runs its calls in bands of 64, and its dynamic form is made by the system"),
     ] {
         let g = built(|s| {
             let seed = s.node("seed").named("s");

@@ -61,8 +61,6 @@ pub fn port<T: Element>(name: &'static str) -> Port {
         fields: T::FIELDS,
         form: T::FORM.map(|knobs| mr_core::Form { name: T::SHARED.unwrap_or(std::any::type_name::<T>()), apply: form::<T>, knobs }),
         combine: T::COMBINE,
-        elements: Some(elements::<T>),
-        collect: Some(collected::<T>),
         ..Stored::new(T::WORDS, upload::<T>, download::<T>)
     }).splits::<Field<T>>().generators(T::GENERATORS)
 }
@@ -96,17 +94,6 @@ fn copies<T: Element>(of: &[T]) -> impl Iterator<Item = T> {
         e.write(&mut words);
         T::read(&words)
     })
-}
-
-/// The values of the field `v`, for a dynamic form the system makes ([`mr_core::derive`]).
-fn elements<T: Element>(v: &mr_core::Value) -> (&dyn std::any::Any, usize) {
-    let f = v.downcast_ref::<Value<T>>().expect("a field of its type");
-    (&f.values, f.values.len())
-}
-
-/// The field of `values` (a `Vec<T>`), as [`collect`] writes it.
-fn collected<T: Element>(values: Box<dyn std::any::Any>) -> mr_core::Value {
-    Box::new(collect(*values.downcast::<Vec<T>>().expect("values of the field's type")))
 }
 
 /// The port of the fields of family `F`'s elements holding the parts set in `held` (the family's

@@ -117,8 +117,10 @@ pub struct Io<'a> {
     pub(crate) keys: Vec<Option<Vec<u32>>>,
     /// The program's count of calls through open values' dynamic forms.
     pub(crate) open_calls: std::sync::Arc<crate::OpenCalls>,
-    /// What a dynamic form the system makes reads besides values ([`crate::derive`]).
-    pub(crate) facts: crate::derive::Facts<'a>,
+    /// Per input, its port's stored form.
+    pub(crate) stored_in: Vec<Option<&'a Stored>>,
+    /// Per output, its port's stored form.
+    pub(crate) stored_out: Vec<Option<&'a Stored>>,
     /// The producers whose values the program running the call reads ([`Io::newer_waits`]).
     pub(crate) newer: &'a [crate::asynchronous::Feed],
 }

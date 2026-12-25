@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::{Backend, Cells, DynNode, Extent, FnDecl, Group, Io, Value, backend::{Bind, Plan}, model::{Bound, Out, Write}};
+use crate::{Cells, DynNode, Extent, Group, Io, Value, backend::{Bind, Plan}, model::{Bound, Out, Write}};
 use super::{Call, Program, Slot, rounds::Keys};
 
 impl Program {
@@ -93,14 +93,14 @@ impl Program {
     pub(super) fn native_call(&mut self, n: usize, f: usize, e: usize, cells: Option<&Cells>) {
         let extent = self.known_extent(n, f);
         let fitted = self.fitted(n, f, extent);
-        let mut io = io_of(&self.plan, &self.slots, (n, f), (extent, cells), &fitted, (&self.counted.open_calls, &self.feeds));
+        let mut io = io_of(&self.plan, &self.slots, n, (extent, cells), &fitted, (&self.counted.open_calls, &self.feeds));
         io.keys_wanted = self.plan.nodes[n].slots.iter().enumerate().map(|(p, &s)| {
             matches!(self.plan.nodes[n].decl.functions[f].writes.iter().find(|w| matches!(w, Write::Output { port, .. } if *port == p)),
                 Some(Write::Output { how: Out::Scatter(c, _), .. }) if c.keyed()) && self.keyed(s)
         }).collect();
         let node = &self.plan.nodes[n];
         let own = self.own_fn.get(&(n, f)).copied().unwrap_or(f);
-        called(&node.decl.functions[f], own, &*self.engines[e].backend, self.dynamic[n].as_mut(), &mut io);
+        self.engines[e].backend.call(self.dynamic[n].as_mut(), own, &mut io);
         // What it wrote on a port of members standing as one member is that member's value.
         for (o, m) in crate::members::standing(&node.knobs.members_out) {
             if io.outputs[m].is_none() {
@@ -156,18 +156,17 @@ impl Program {
     }
 }
 
-/// What a call of function `f` of node `n` sees over `cells` of the grid `extent` it knows (none:
+/// What a call of a function of node `n` sees over `cells` of the grid `extent` it knows (none:
 /// all of it): the values of `slots`, but those of `given` (input, value) in their place.
 pub(super) fn io_of<'a>(
     plan: &'a Plan,
     slots: &'a [Slot],
-    (n, f): Call,
+    n: usize,
     (extent, cells): ([u32; 2], Option<&Cells>),
     given: &'a [(usize, Value)],
     (open_calls, newer): (&Arc<crate::OpenCalls>, &'a [crate::asynchronous::Feed]),
 ) -> Io<'a> {
     let node = &plan.nodes[n];
-    let decl = &node.decl.functions[f];
     let value = |(i, s): (usize, &Option<usize>)| {
         given.iter().find(|x| x.0 == i).map(|x| &x.1).or_else(|| s.and_then(|s| slots[s].native.as_ref()))
     };
@@ -179,29 +178,16 @@ pub(super) fn io_of<'a>(
         keys_wanted: vec![],
         keys: (0..node.slots.len()).map(|_| None).collect(),
         open_calls: open_calls.clone(),
-        facts: crate::derive::Facts {
-            decl,
-            args: crate::derive::arguments(decl, node.bound.len(), &node.knobs.members_in),
-            written: crate::derive::written(decl, node.slots.len(), &node.knobs.members_out),
-            inputs: node.bound.iter().map(|s| s.and_then(|s| plan.ports[s].stored.as_ref())).collect(),
-            outputs: node.slots.iter().map(|&s| plan.ports[s].stored.as_ref()).collect(),
-        },
+        stored_in: node.bound.iter().map(|s| s.and_then(|s| plan.ports[s].stored.as_ref())).collect(),
+        stored_out: node.slots.iter().map(|&s| plan.ports[s].stored.as_ref()).collect(),
         newer,
     };
     for (i, m) in crate::members::standing(&node.knobs.members_in) {
         io.inputs[i] = io.inputs[m];
-        io.facts.inputs[i] = io.facts.inputs[m];
+        io.stored_in[i] = io.stored_in[m];
     }
     for (o, m) in crate::members::standing(&node.knobs.members_out) {
-        io.facts.outputs[o] = io.facts.outputs[m];
+        io.stored_out[o] = io.stored_out[m];
     }
     io
-}
-
-/// Calls the function declared `decl` of `object`, its component's own `own`, through `backend`:
-/// its dynamic form made by the system where it has one, else its node's own call.
-pub(super) fn called(decl: &FnDecl, own: usize, backend: &dyn Backend, object: &mut dyn DynNode, io: &mut Io) {
-    if !decl.dynamic.is_some_and(|run| run(object, io)) {
-        backend.call(object, own, io);
-    }
 }

@@ -2087,7 +2087,7 @@ fn breaking(name: &'static str, case: usize) -> Component {
                 None => (Domain::Open, Out::Callable),
                 Some(_) => (Domain::Once, Out::Emit),
             };
-            FnDecl { name: "out", domain, reads: vec![], writes: vec![Write::Output { port: p, how }], pure: true, apis: vec![native], chooses: None, dynamic: None, band: 1 }
+            FnDecl { name: "out", domain, reads: vec![], writes: vec![Write::Output { port: p, how }], pure: true, apis: vec![native], chooses: None, band: 1 }
         })
         .collect();
     let mut planted = Component {

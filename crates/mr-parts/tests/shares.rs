@@ -1,27 +1,18 @@
 //! A type alone states which cells of its values each member is given: a planted type whose
 //! shares are cells far apart, no two of a share touching, gives what it gives whole, on a work
-//! group and across devices, in the code of every API and in the form the system makes of an
-//! element function; one whose shares overlap, leave a gap or are too few is refused by name, as
+//! group and across devices, in the code of every API; one whose shares overlap, leave a gap or are too few is refused by name, as
 //! it runs and by the check of every type's split. (In rounds: rounds.rs.)
-use std::any::Any;
-
 use mr_core::structure::Structure;
-use mr_core::{Access, Cells, Component, Domain, DynNode, Extent, FnDecl, BuiltStructure, Io, Library, Out, Port, Program, Read, Stored, Value, Write, derived};
+use mr_core::{Access, Cells, Component, Domain, DynNode, Extent, FnDecl, BuiltStructure, Io, Library, Out, Port, Program, Read, Write};
 use mr_parts::planted::{self, Division, EveryNth, divided};
 use mr_testing::{built, unopened};
 
 /// The grid: no side a multiple of the members tried.
 const SIZE: [u32; 2] = [13, 7];
 
-/// A list dividing as `D` says, its elements read and gathered by the forms the system makes.
+/// A list dividing as `D` says.
 fn list<D: Division>(name: &'static str) -> Port {
-    fn elements(v: &Value) -> (&dyn Any, usize) {
-        let v = v.downcast_ref::<Vec<u32>>().expect("a list");
-        (v, v.len())
-    }
-    let port = planted::list(name, planted::apis(&mr_parts::library()));
-    let stored = Stored { elements: Some(elements), collect: Some(|e| e.downcast::<Vec<u32>>().expect("a list")), ..port.stored.expect("a list is stored") };
-    divided::<D>(port.stored(stored))
+    divided::<D>(planted::list(name, planted::apis(&mr_parts::library())))
 }
 
 /// Each cell's own value, where the cell lies and the value of the next, each in digits of its
@@ -29,8 +20,11 @@ fn list<D: Division>(name: &'static str) -> Port {
 struct Placed;
 
 impl DynNode for Placed {
-    fn call(&mut self, _: usize, _: &mut Io) {
-        unreachable!("its form is made by the system")
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let (v, all): (&Vec<u32>, _) = (io.input(1), io.input(2));
+        let own = |[x, y]: [u32; 2]| &v[(y * io.extent[0] + x) as usize];
+        let out: Vec<u32> = io.places().map(|px| placed(self, px, io.extent, own(px), all)).collect();
+        io.put(0, out);
     }
 }
 
@@ -61,7 +55,7 @@ fn library<D: Division>() -> Library {
     let placed = Component {
         inputs: vec![planted::list("size", apis), list::<D>("v"), list::<D>("all")],
         outputs: vec![list::<D>("out")],
-        functions: vec![FnDecl { reads, writes, apis: vec![apis.0, apis.1], dynamic: Some(derived!(placed)), ..FnDecl::new("placed", frame) }],
+        functions: vec![FnDecl { reads, writes, apis: vec![apis.0, apis.1], ..FnDecl::new("placed", frame) }],
         code: vec![(apis.1, PLACED)],
         ..Component::new("Each cell placed.", mr_core::node_maker(|_| Box::new(Placed)))
     };

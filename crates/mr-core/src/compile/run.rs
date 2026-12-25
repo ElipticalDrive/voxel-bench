@@ -5,7 +5,7 @@
 use std::{collections::HashMap, sync::Arc};
 
 use crate::{Backend, Cells, DynNode, Io, Value, asynchronous, model::{Access, Combine, Domain, Out, Read, Write}, scheduler::{self, Placed}};
-use super::{Program, Slot, bind::written, failure::Failure, native::{called, io_of}};
+use super::{Program, Slot, bind::written, failure::Failure, native::io_of};
 
 /// One output of a run: the output node's name, its type ([`crate::Port::category_name`]), its
 /// value in its stored form and, when its writer wrote it over a grid, that grid's width and
@@ -731,7 +731,7 @@ impl Program {
         for (k, (mate, member)) in mates.iter_mut().zip(members).enumerate() {
             let given = if own.is_empty() { &fitted } else { &cut[k] };
             let cells = matches!(decl.domain, Domain::Grid(_)).then(|| &shares[k]);
-            let mut io = io_of(&self.plan, &self.slots, (n, f), (extent, cells), given, (&self.counted.open_calls, &self.feeds));
+            let mut io = io_of(&self.plan, &self.slots, n, (extent, cells), given, (&self.counted.open_calls, &self.feeds));
             for (i, slot) in node.bound.iter().enumerate() {
                 let piece = slot.and_then(|s| self.pieces.get(&s)).filter(|p| p.len() == members.len());
                 if let Some(piece) = piece.map(|p| &p[k].1) {
@@ -741,7 +741,7 @@ impl Program {
             calls.push((member.share().clone(), (member, &*self.engines[self.exec[n][k]].backend, mate, io)));
         }
         let run = |(member, backend, mate, mut io): (&Placed, &dyn Backend, &mut Box<dyn DynNode>, Io)| {
-            member.run(1, || called(decl, function, backend, mate.as_mut(), &mut io));
+            member.run(1, || backend.call(mate.as_mut(), function, &mut io));
             io.outputs
         };
         let gave: Vec<Vec<Option<Value>>> = scheduler::at_once(calls, usize::MAX, run);

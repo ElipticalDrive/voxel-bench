@@ -172,8 +172,11 @@ pub mod nested {
     /// The carried value of the other.
     pub struct B(pub Vec<u32>);
 
-    /// The reader's node.
-    pub struct Nested;
+    /// The reader's node: which of its inputs is each member.
+    pub struct Nested {
+        pub a: usize,
+        pub b: usize,
+    }
 
     pub const CODE: &str = concat!(module_path!(), "::{nested}");
 
@@ -185,8 +188,11 @@ pub mod nested {
     }
 
     impl DynNode for Nested {
-        fn call(&mut self, _: usize, _: &mut Io) {
-            unreachable!("its dynamic form is made by the system")
+        fn call(&mut self, _: usize, io: &mut Io) {
+            let (v, a, b): (&Vec<u32>, _, _) = (io.input(1), io.input(self.a), io.input(self.b));
+            let own = |[x, y]: [u32; 2]| &v[(y * io.extent[0] + x) as usize];
+            let out: Vec<u32> = io.places().map(|px| nested(self, px, io.extent, own(px), a, b)).collect();
+            io.put(0, out);
         }
     }
 }

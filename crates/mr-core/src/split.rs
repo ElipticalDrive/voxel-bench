@@ -442,7 +442,7 @@ impl DynNode for HandsOn {
     fn call(&mut self, _: usize, io: &mut Io) {
         let v = io.value(0).expect("a value bound");
         // Its writer's holds every part some reader reads; what is handed on, those read here.
-        let out = match (io.facts.inputs[0], io.facts.outputs[0]) {
+        let out = match (io.stored_in[0], io.stored_out[0]) {
             (Some(gives), Some(takes)) if gives.held != takes.held => {
                 let words = gives.narrowed(takes, &(gives.upload)(v));
                 let words = words.expect("a type whose values hold parts names the fields of its elements, to be handed on without some");
