@@ -534,7 +534,7 @@ impl Side {
         let (held, named) = (of.clone(), by.map(Splitting::name));
         Component {
             inputs: vec![input],
-            outputs: vec![Port { carries: vec![takes], ..output }],
+            outputs: vec![Port { carries: vec![takes], ..output }.handed_on()],
             functions: vec![FnDecl {
                 reads: vec![Read::Input { input: 0, how: Access::AtAny }],
                 writes: vec![Write::Output { port: 0, how: Out::One }],

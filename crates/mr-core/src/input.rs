@@ -6,7 +6,7 @@
 use std::{any::TypeId, sync::Arc};
 
 use crate::{
-    Component, Domain, DynNode, FnDecl, Io, Library, Need, Out, Port, Read, Stored, Write,
+    Component, Domain, DynNode, FnDecl, Io, Library, Need, Out, Port, Read, Write,
     compile::Invalid,
     structure::{BuiltStructure, INPUT_PORT, NodeSpec},
 };
@@ -103,7 +103,7 @@ pub fn stored_type(lib: &Library, name: &str) -> Result<Port, String> {
 
 /// `words`, a value of `port`'s type holding the parts `given` holds, as the value `port` holds:
 /// the parts it holds besides dropped where the value enters, as an edge holds only what its
-/// readers read ([`Stored::narrowed`]). Refused when `given` lacks a part `port`
+/// readers read ([`crate::Stored::narrowed`]). Refused when `given` lacks a part `port`
 /// holds, or a stored form names no fields to take them by.
 pub fn narrowed(port: &Port, given: &InputElement, words: &[u32]) -> Result<Vec<u32>, String> {
     let Some(parts) = &port.parts else { return Err(format!("`{}` has no parts to drop", given.ty)) };
@@ -406,14 +406,10 @@ pub(crate) fn expand(structure: &BuiltStructure, lib: &Library) -> ((BuiltStruct
 
 impl Input {
     /// Its declaration: its type out, one function once a run writing it whole, with no code
-    /// of its own, so run by any native API. The value is its caller's, handed on as it was given:
-    /// the form values of its type are written in ([`crate::Element::FORM`]) is asked of the nodes
-    /// writing them, not here, where the form's knobs do not reach.
+    /// of its own, so run by any native API.
     pub(crate) fn component(&self, lib: &Library) -> Component {
-        let mut port = self.port.clone();
-        port.stored = port.stored.map(|s| Stored { form: None, ..s });
         Component {
-            outputs: vec![port],
+            outputs: vec![self.port.clone().handed_on()],
             functions: vec![FnDecl {
                 // Its value, set from outside, is its state.
                 reads: vec![Read::State],

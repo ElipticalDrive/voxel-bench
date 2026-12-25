@@ -106,6 +106,9 @@ pub struct Port {
     /// For a type with parts: those it gives itself of a value whose provider does not give
     /// them, and how ([`Follows`]), stated by the edge type.
     pub follows: Option<Follows>,
+    /// For an output: whether its node only hands on a value written before
+    /// (an input node, a gate, an arrival): the system's own say so, no component of a library.
+    pub handed_on: bool,
 }
 
 /// The category of information an edge type carries, as the user sees it (not its Rust type):
@@ -265,6 +268,7 @@ impl Port {
             changes: None,
             generators: &[],
             follows: None,
+            handed_on: false,
         }
     }
     /// The name the user sees for its type: its category's whole name ([`Category::named`]); a
@@ -498,6 +502,19 @@ impl Port {
     /// Its stored form: that of the member it stands as ([`Port::standing`]), else its own.
     pub fn stored_form(&self) -> Option<Stored> {
         self.standing().map_or(self.stored, |m| m.stored)
+    }
+    /// This port as the output of a node that only hands on a value another wrote, or its caller
+    /// gave: every node the system makes to carry one (input nodes, gates, far runs, arrivals,
+    /// splits and joins). The value is as it was given: the form its type states ([`Form`]) is
+    /// asked of the node writing it alone, whose knobs say it, and not again here, where they
+    /// need not reach.
+    pub(crate) fn handed_on(self) -> Port {
+        Port { handed_on: true, ..self }
+    }
+    /// The form its node puts what it writes here in ([`Stored::form`]), if any: none of a value
+    /// only handed on.
+    pub(crate) fn form_asked(&self) -> Option<Form> {
+        self.stored.filter(|_| !self.handed_on)?.form
     }
     /// Its type as ports are told apart by: the type of the member it stands as
     /// ([`Port::standing`]), else its own.

@@ -71,7 +71,7 @@ pub(super) fn carried_node(m: &mut Making, id: String, port: Port, beside: usize
         pure: false,
         ..FnDecl::new("give", Domain::Once)
     };
-    let decl = system_component("Gives a stored value open functions read, as it crossed or arrived.", port.clone(), give, vec![]);
+    let decl = system_component("Gives a stored value open functions read, as it crossed or arrived.", port.clone().handed_on(), give, vec![]);
     m.add(id, decl, Knobs::default(), Object::Made(Box::new(Carried { port, words: vec![] })), m.exec[beside].clone())
 }
 

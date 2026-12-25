@@ -387,7 +387,7 @@ fn knobs_of(lib: &Library, structure: &BuiltStructure, spec: &NodeSpec, decl: &C
     // The form of a type it writes counts as asked by it: a change of the form's knobs
     // recompiles every writer of the type.
     // Refused in an API it has code in whose extension states no code of the form.
-    for (port, form) in decl.outputs.iter().filter_map(|p| Some((p.name, p.stored?.form?))) {
+    for (port, form) in decl.outputs.iter().filter_map(|p| Some((p.name, p.form_asked()?))) {
         form.values(&knobs);
         for (api, a) in lib.apis() {
             if lib.has_code(decl, api) && form.in_api(a.forms).is_none() {

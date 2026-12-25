@@ -2,8 +2,15 @@
 //! needing recompilation `headroom` of its view, and keeps what lies below zero. A shipped
 //! structure at headroom 0 gives nothing above 1.0, at headroom 2 nothing above 4.0 and the same
 //! wherever its light lies below 1; a change of the headroom leaves stale exactly the nodes asking
-//! it, every writer of colour among them.
-use mr_core::{BuiltStructure, Options, Program};
+//! it, every writer of colour among them. A colour above full white, its view asking the headroom
+//! for it, comes through every node the system makes to hand it on as it was written: a gate, two
+//! of them, an asynchronous edge (gated too), a producer's output or observed edge, a split
+//! and a join; and so does one open functions read, where they are made again behind a gate or an asynchronous edge.
+use std::sync::Arc;
+
+use mr_core::structure::{Edge, Gate, Structure};
+use mr_core::{Access, BuiltStructure, Component, Domain, DynNode, Empty, FnDecl, Io, Library, Options, Out, Port, Program, Read, Stored, Write};
+use mr_parts::planted::{BRIGHT, bare};
 
 const SIZE: [u32; 2] = [64, 40];
 
@@ -121,4 +128,168 @@ fn a_headroom_above_the_highest_is_refused_by_name() {
     let Err(e) = made else { panic!("a headroom of {above} compiled") };
     let said = format!("{e:?}");
     assert!(said.contains("`headroom`") && said.contains("largest"), "{said}");
+}
+
+/// Numbers, one word each.
+fn numbers(name: &'static str) -> Port {
+    let up = |v: &mr_core::Value| v.downcast_ref::<Vec<u32>>().expect("numbers").clone();
+    Port::of::<Vec<u32>>(name).stored(Stored::new(1, up, |w, _, _| Box::new(w.to_vec())))
+}
+
+/// Open functions giving a word of a value by its place, none past its end.
+type Words = Arc<dyn Fn(usize) -> Option<u32> + Send + Sync>;
+
+fn words(name: &'static str) -> Port {
+    Port::of::<Words>(name).empty(Empty { native: || Box::new(Arc::new(|_| None) as Words), code: &[], offers: &[] })
+}
+
+/// Its input's stored words: as open functions made over them, or as numbers.
+struct WordsOf(Stored, bool);
+
+impl DynNode for WordsOf {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let words = (self.0.upload)(io.value(0).expect("a value bound"));
+        match self.1 {
+            true => io.put::<Words>(0, Arc::new(move |k| words.get(k).copied())),
+            false => io.put_value(0, Box::new(words)),
+        }
+    }
+}
+
+/// The stored form of a colour.
+fn stored() -> Stored {
+    bare::found().colour.stored.expect("a colour is stored")
+}
+
+/// The first three words the open functions it takes give, as numbers.
+struct Asked;
+
+impl DynNode for Asked {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let f = io.input::<Words>(0).clone();
+        io.put_value(0, Box::new((0..3).map_while(|k| f(k)).collect::<Vec<u32>>()));
+    }
+}
+
+/// The planted writers of bare colour, and planted readers giving the words they read, as they
+/// are: `seen` a colour's, `over` a colour's by open functions, `asked` those of such functions.
+fn library() -> Library {
+    let mut lib = bare::library();
+    let native = lib.apis().iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect::<Vec<_>>();
+    let part = |input: Port, output: Port, (read, out, domain), make: fn() -> Box<dyn DynNode>| {
+        let function = FnDecl {
+            reads: vec![Read::Input { input: 0, how: read }],
+            writes: vec![Write::Output { port: 0, how: out }],
+            apis: native.clone(),
+            ..FnDecl::new("f", domain)
+        };
+        let c = Component {
+            inputs: vec![input.asynchronous()],
+            outputs: vec![output],
+            functions: vec![function],
+            ..Component::new("A planted reader of words.", mr_core::node_maker(move |_| make()))
+        };
+        mr_core::component_maker(move || c.clone())
+    };
+    let colour = || Port { name: "in", ..bare::found().colour.clone() };
+    let once = |read| (read, Out::One, Domain::Once);
+    let parts = [
+        ("seen", part(colour(), numbers("out"), once(Access::AtAny), || Box::new(WordsOf(stored(), false)))),
+        ("over", part(colour(), words("out"), (Access::AtAny, Out::Callable, Domain::Open), || Box::new(WordsOf(stored(), true)))),
+        ("asked", part(words("in"), numbers("out"), once(Access::Calls), || Box::new(Asked))),
+    ];
+    lib.components_mut().extend(parts);
+    lib
+}
+
+/// The first colour output `o` of the program shows, once one arrived.
+fn arrived(name: &str, program: impl FnOnce(&Structure)) -> [f32; 3] {
+    let g = mr_testing::built(program);
+    let mut p = Program::compile_with(&g, &library(), Options::default()).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+    let started = std::time::Instant::now();
+    loop {
+        let shown = p.next_stored().unwrap_or_else(|f| panic!("{name}: {f}"));
+        let words = &shown.iter().find(|o| o.0 == "o").expect("an output o").1;
+        if words.len() >= 3 {
+            return [0, 1, 2].map(|k| f32::from_bits(words[k]));
+        }
+        assert!(started.elapsed().as_secs() < 60, "{name}: nothing arrived");
+        std::thread::yield_now();
+    }
+}
+
+/// Every way a value is handed on by the system gives the colour its writer wrote: saturated at
+/// the headroom 2 its view asks, so far above full white, and below zero kept.
+#[test]
+fn a_colour_the_system_hands_on_arrives_as_written() {
+    type Way = for<'s> fn(Edge<'s>) -> Edge<'s>;
+    const WAYS: [(&str, Way); 5] = [
+        ("an edge", |e| e),
+        ("a gate", |e| e.gate(Gate::default())),
+        ("two gates", |e| e.gate(Gate::default()).gate(Gate::default())),
+        ("an asynchronous edge", |e| e.asynchronous()),
+        ("an asynchronous gated edge", |e| e.asynchronous().gate(Gate::default())),
+    ];
+    let f = bare::found();
+    let written = BRIGHT.map(|c| c.min(4.0));
+    let mut wrong = vec![];
+    let mut hold = |name: String, got: [f32; 3], want: [f32; 3]| {
+        if got != want {
+            wrong.push(format!("{name}: {got:?}, written {want:?}"));
+        }
+    };
+    for (name, way) in WAYS {
+        let got = arrived(name, |s| {
+            let b = s.node(bare::ABOVE).named("b");
+            b.read("view", s.input(&f.input).named("view").field("w", 8).field("h", 4).field(f.knob, 2));
+            let seen = s.node("seen").named("seen");
+            way(seen.read("in", b.out("colour")));
+            s.output(seen.out("out")).named("o");
+        });
+        hold(name.into(), got, written);
+        let got = arrived(name, |s| {
+            let b = s.node(bare::ABOVE).named("b");
+            b.read("view", s.input(&f.input).named("view").field("w", 8).field("h", 4).field(f.knob, 2));
+            let (over, asked) = (s.node("over").named("over"), s.node("asked").named("asked"));
+            over.read("in", b.out("colour"));
+            way(asked.read("in", over.out("out")));
+            s.output(asked.out("out")).named("o");
+        });
+        hold(format!("open functions over it across {name}"), got, written);
+    }
+    // An output a producer makes, and an edge within one observed: each arrives by a node of its own.
+    for observed in [false, true] {
+        let name = if observed { "an observed edge of a producer" } else { "an output of a producer" };
+        let got = arrived(name, |s| {
+            let view = s.input(&f.input).named("view").field("w", 8).field("h", 4).field(f.knob, 2);
+            let (b, h) = (s.node(bare::ABOVE).named("b"), s.node(bare::HALVED).named("h"));
+            b.read("view", view);
+            h.read("view", view);
+            let within = h.read("colour", b.out("colour"));
+            match observed {
+                true => _ = within.observe("o"),
+                false => _ = s.output(b.out("colour")).named("o"),
+            }
+            let seen = s.node("seen").named("seen");
+            seen.read("in", h.out("colour")).asynchronous();
+            s.output(seen.out("out")).named("seen");
+        });
+        hold(name.into(), got, written);
+    }
+    // Split over a work group whose members halve it, and joined.
+    let got = arrived("a split and a join", |s| {
+        let all = s.work_group(&[s.unit(&["cpu"]).cores(1).named("u"), s.unit(&["cpu"]).cores(1).named("v")]).named("all");
+        let view = s.input(&f.input).named("view").field("w", 8).field("h", 4).field(f.knob, 2);
+        let (b, h) = (s.node(bare::ABOVE).named("b"), s.node(bare::HALVED).named("h").within(all));
+        let (cut, joined, seen) = (s.node("split").named("cut"), s.node("join").named("joined"), s.node("seen").named("seen"));
+        b.read("view", view);
+        cut.read("whole", b.out("colour"));
+        h.read("view", view);
+        h.read("colour", cut.out("pieces"));
+        joined.read("pieces", h.out("colour"));
+        seen.read("in", joined.out("whole"));
+        s.output(seen.out("out")).named("o");
+    });
+    hold("a split and a join".into(), got, written.map(|c| c * 0.5));
+    assert!(wrong.is_empty(), "handed on as another colour:\n{}", wrong.join("\n"));
 }

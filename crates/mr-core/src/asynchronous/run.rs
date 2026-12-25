@@ -466,7 +466,7 @@ impl Arrival {
             functions.push(FnDecl { writes: writes(true), apis, ..FnDecl::new("arrived", Domain::Open) });
         }
         Component {
-            outputs: self.ports.clone(),
+            outputs: self.ports.iter().cloned().map(Port::handed_on).collect(),
             functions,
             ..Component::new(
                 "Hands on what an asynchronous producer finished.",

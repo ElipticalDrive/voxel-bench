@@ -126,7 +126,7 @@ impl Program {
     }
 
     /// `v`, what function `f` of node `n` put on output `p` in native engine `e`: of the type the
-    /// output carries, in the form of its type where the type states one, by the API's
+    /// output carries, in the form asked of it ([`crate::Port::form_asked`]), by the API's
     /// extension (its lack refused when the node was made), giving the parts its type gives
     /// itself there.
     pub(super) fn checked_output(&self, (n, f): Call, e: usize, p: usize, mut v: Value) -> Value {
@@ -144,7 +144,7 @@ impl Program {
         if let Some(why) = out.refuses(&v).filter(|_| !bundle) {
             panic!("{} {why}", self.plan.name(n, f));
         }
-        if let Some(form) = node.decl.outputs[p].stored.and_then(|s| s.form) {
+        if let Some(form) = out.form_asked() {
             let Some(crate::FormCode::Native(code)) = form.in_api(self.engines[e].forms) else {
                 panic!("{}: the API's extension holds no native form of `{}`", self.plan.name(n, f), form.name)
             };

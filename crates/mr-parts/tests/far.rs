@@ -3,8 +3,8 @@
 //! reader here a gate with a real far end, and one from a node here to a node there. The values it
 //! gives are the one-machine program's, exactly, whichever way they cross (late, through a gate,
 //! from the program's own input, from one far machine to another, shown by an output, with parts,
-//! as members, as a group); what would have the far machine run twice in a run is refused, said
-//! so; a type with no stored form between machines is refused before anything runs, naming
+//! as members, as a group, a colour above full white); what would have the far machine run twice
+//! in a run is refused, said so; a type with no stored form between machines is refused before anything runs, naming
 //! the edge and both machines; a wrong key is refused; the far process killed is reported, named.
 //! A type with parts crosses holding what its readers here read: the far side gives exactly that.
 //! A switch and an edit here leave the far side's nodes running, their state kept; an edit of
@@ -34,6 +34,7 @@ use std::{
 use mr_core::structure::Structure;
 use mr_core::{Category, Component, Domain, DynNode, FnDecl, Io, Library, Options, Out, Parts, Port, Program, Read, Access, Stored, TypePart, Write};
 use mr_core::far::{self, Key};
+use mr_parts::planted::bare;
 
 #[path = "sources/far_own.rs"]
 mod far_own;
@@ -276,7 +277,7 @@ impl DynNode for Plus {
 }
 
 fn library() -> Library {
-    let mut lib = mr_parts::library();
+    let mut lib = bare::library();
     let f = |reads, pure| FnDecl { reads, writes: vec![Write::Output { port: 0, how: Out::One }], pure, apis: vec!["scalar"], ..FnDecl::new("f", Domain::Once) };
     let input = || vec![Read::Input { input: 0, how: Access::AtAny }];
     let counter = Component {
@@ -396,7 +397,7 @@ fn library() -> Library {
         ("far_view", mr_core::component_maker(far_view)),
         ("rays_kept", mr_core::component_maker(rays_kept)),
     ]);
-    let planted = ["dueted", "duet", "half_a", "half_b", "since", "seen", "dull", "glinting", "framed", "piecewise", "shining", "paired", "narrow", "wide", "counter", "still", "plus", "loose", "tight", "far_view", "rays_kept"];
+    let planted = ["dueted", "duet", "half_a", "half_b", "since", "seen", "dull", "glinting", "framed", "piecewise", "shining", "paired", "narrow", "wide", "counter", "still", "plus", "loose", "tight", "far_view", "rays_kept", bare::ABOVE, bare::HALVED];
     derived(lib, &planted)
 }
 
@@ -639,6 +640,17 @@ fn crossing(case: &str, far: bool) -> mr_core::structure::Assembled {
             more.read("view", v);
             s.output(more.out("more")).named("o");
         }
+        // A colour far above full white made here, halved there, its view asking headroom 2.
+        "bright" => {
+            let f = bare::found();
+            let view = s.input(&f.input).named("view").field("w", 8).field("h", 4).field(f.knob, 2);
+            let made = s.node(bare::ABOVE).named("made");
+            made.read("view", view);
+            let there = s.node(bare::HALVED).named("there").within(a);
+            there.read("view", view);
+            there.read("colour", made.out("colour"));
+            s.output(there.out("colour")).named("o");
+        }
         // Back in the run it was made in.
         "again" | "again_late" => {
             let there = plus("there").within(a);
@@ -876,6 +888,14 @@ fn a_far_node_is_made_with_what_a_view_here_requests() {
 fn a_far_node_lacking_a_feature_its_reader_here_brings_is_no_refusal() {
     let given = alike("brought", &["a"], 2, |_, _| {});
     assert_eq!(given[1][0].1, [2 + 12 + 1000 + 2, 4 + 12 + 1000 + 2, 7 + 12 + 1000 + 2]);
+}
+
+/// A colour above full white crosses to a node there and back as it was written, on both ways.
+#[test]
+fn a_colour_above_full_white_crosses_to_a_far_machine_and_back_as_written() {
+    let given = alike("bright", &["a"], 2, |_, _| {});
+    let first = [0, 1, 2].map(|k| f32::from_bits(given[1][0].1[k]));
+    assert_eq!(first, [-0.5, 0.25, 2.0], "half of the colour saturated at the headroom's top, 4");
 }
 
 /// A value going there, back here and there again in one run is a gap, said so before anything

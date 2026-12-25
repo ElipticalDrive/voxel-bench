@@ -438,7 +438,7 @@ impl Run {
     pub(crate) fn component(&self, lib: &Library) -> Component {
         Component {
             inputs: self.inputs.iter().map(|i| i.port.clone()).collect(),
-            outputs: self.outputs.iter().map(|o| o.port.clone()).collect(),
+            outputs: self.outputs.iter().map(|o| o.port.clone().handed_on()).collect(),
             functions: vec![FnDecl {
                 reads: (0..self.inputs.len()).map(|input| Read::Input { input, how: Access::AtAny }).collect(),
                 writes: self.outputs.iter().enumerate().map(|(port, o)| Write::Output { port, how: o.how }).collect(),

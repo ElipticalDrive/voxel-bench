@@ -282,7 +282,7 @@ impl Gate {
             // never called.
             return Component {
                 inputs: vec![port.clone()],
-                outputs: vec![port],
+                outputs: vec![port.handed_on()],
                 functions: vec![
                     FnDecl { writes: vec![Write::State], apis: apis.clone(), pure: false, ..FnDecl::new("cross", Domain::Once) },
                     FnDecl {
@@ -300,7 +300,7 @@ impl Gate {
         }
         Component {
             inputs: vec![port.clone()],
-            outputs: vec![port],
+            outputs: vec![port.handed_on()],
             functions: vec![FnDecl {
                 reads: vec![Read::Input {
                     input: 0,
