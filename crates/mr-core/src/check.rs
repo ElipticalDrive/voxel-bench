@@ -1177,9 +1177,10 @@ pub struct Place {
 }
 
 /// Every placement `c`'s code offers: each API some function of it runs in and every open
-/// function does ([`Component::runs_in`], [`Library::open_in`]), on each device that API
-/// reaches. Its open functions run where their callers do, the check's consumers at the place;
-/// where the node cannot be put whole ([`Library::has_code`]) only they run there.
+/// function does ([`Component::runs_in`], [`Library::open_in`]), on the first device slot that
+/// API reaches: its code is the same on each, so a further slot is nothing more to check. Its
+/// open functions run where their callers do, the check's consumers at the place; where the node
+/// cannot be put whole ([`Library::has_code`]) only they run there.
 pub fn placements(lib: &Library, c: &Component) -> Vec<Place> {
     let mut out = vec![];
     for (name, decl) in lib.apis() {
@@ -1187,7 +1188,7 @@ pub fn placements(lib: &Library, c: &Component) -> Vec<Place> {
         if !some || !lib.open_in(c, name) {
             continue;
         }
-        for reach in (decl.reaches)() {
+        if let Some(reach) = (decl.reaches)().first() {
             let unit = (!reach.host).then(|| (format!("k_{}", reach.device), reach.device.to_string()));
             out.push(Place { unit, api: name, shown: format!("{name} on {}", reach.device) });
         }

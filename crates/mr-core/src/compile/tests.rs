@@ -1629,5 +1629,16 @@ fn a_node_has_code_where_it_runs_its_functions_and_its_open_ones_run_where_calle
     assert_eq!(apis(&half), ["native"]);
 }
 
+/// A component is checked once per API its code is in, on the first slot the API reaches: a run
+/// with more devices of a kind multiplies no check.
+#[test]
+fn a_check_places_a_component_once_per_api_whatever_slots_it_reaches() {
+    let mut lib = lib();
+    lib.apis_mut()[1].1.reaches = || ["dev", "dev2"].map(|device| Reach { device, host: false }).into();
+    let c = built_and_queried(&["native", "text"], &["native", "text"]);
+    let shown: Vec<String> = crate::check::placements(&lib, &c).into_iter().map(|p| p.shown).collect();
+    assert_eq!(shown, ["native on host", "text on dev"]);
+}
+
 #[path = "members_tests.rs"]
 mod members;

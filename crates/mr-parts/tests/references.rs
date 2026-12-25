@@ -1277,10 +1277,11 @@ struct Place {
     device: &'static str,
 }
 
-/// Every place of the library on this host whose API is native (`native`) or is not.
+/// Every API of the library that is native (`native`) or is not, on the first slot it reaches on
+/// this host: its code is the same on each.
 fn places(lib: &Library, native: bool) -> Vec<Place> {
     let apis = lib.apis().iter().filter(|a| a.1.facts.native == native);
-    apis.flat_map(|(api, d)| (d.reaches)().into_iter().map(|r| Place { api, device: r.device })).collect()
+    apis.flat_map(|(api, d)| (d.reaches)().into_iter().next().map(|r| Place { api, device: r.device })).collect()
 }
 
 /// An output to read open functions of, by index, and the API they are called in.

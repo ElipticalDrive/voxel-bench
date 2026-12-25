@@ -227,14 +227,14 @@ fn inputs_crossing_to_a_device_upload_only_the_words_that_changed() {
 /// Every API of the library holding words writes into a buffer in place, ordered with the
 /// work around it: a copy made before the write keeps the old words, the buffer read after it
 /// holds the new ones. A back end answering `false` (the default) would upload every changed
-/// value whole.
+/// value whole. On the first slot it reaches: its code is the same on each.
 #[test]
 fn every_api_holding_words_writes_in_place() {
     let library = mr_parts::library();
     let apis = library.apis().iter().filter(|(_, d)| !d.facts.native);
     let mut written = 0;
     for (name, decl) in apis {
-        for reach in (decl.reaches)() {
+        if let Some(reach) = (decl.reaches)().first() {
             let backend = match (decl.open)(reach.device) {
                 Ok(b) => b,
                 Err(e) => {
