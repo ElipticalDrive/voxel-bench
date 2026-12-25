@@ -96,7 +96,7 @@ pub fn component() -> Component {
     Component {
         inputs: vec![camera::port("camera"), faces::port("faces"), camera_data::port("view")],
         outputs: vec![ray_query::casting(field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION))],
-        knobs: vec![KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go", ..Default::default() }],
+        knobs: vec![KnobDecl { name: "tmax", default: Some(1000.0), doc: "how far rays go", ..Default::default() }],
         functions: vec![
             FnDecl {
                 reads: vec![Read::Input { input: 1, how: Access::AtAny }],

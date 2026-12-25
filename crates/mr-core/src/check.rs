@@ -2247,7 +2247,7 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
 
 /// The default of knob `k` of `c` (none declared so: not a number).
 fn default(c: &Component, k: &str) -> f64 {
-    c.knobs.iter().find(|d| d.name == k).map_or(f64::NAN, |d| d.default)
+    c.knobs.iter().find(|d| d.name == k).map_or(f64::NAN, |d| d.default_value())
 }
 
 /// The regions input `i` of `c` accepts only values inside, made with `modes` (other knobs at
@@ -2312,7 +2312,7 @@ fn lacking_left_out(c: &Component, modes: &[(&'static str, Mode)], api: &str) ->
 /// swept) at the mode of its default value, else its first, in their declared order.
 fn defaults(c: &Component) -> Vec<(&'static str, Mode)> {
     let case = |k: &crate::KnobDecl| c.cases.decides.iter().any(|d| d.knob == k.name);
-    let at = |k: &crate::KnobDecl| *k.modes.iter().find(|m| m.value == k.default).unwrap_or(&k.modes[0]);
+    let at = |k: &crate::KnobDecl| *k.modes.iter().find(|m| m.value == k.default_value()).unwrap_or(&k.modes[0]);
     c.knobs.iter().filter(|k| !k.modes.is_empty() && !case(k)).map(|k| (k.name, at(k))).collect()
 }
 
@@ -2359,7 +2359,7 @@ fn ends(c: &Component, r: &Component) -> Vec<Vec<(&'static str, Mode)>> {
     let mut sets = vec![];
     for k in c.knobs.iter().filter(shared) {
         let Some((lo, hi)) = k.range else { continue };
-        for (value, name) in [lo, hi].into_iter().zip(ENDS).filter(|(v, _)| *v != k.default) {
+        for (value, name) in [lo, hi].into_iter().zip(ENDS).filter(|(v, _)| *v != k.default_value()) {
             sets.push(base.iter().copied().chain([(k.name, Mode { value, name })]).collect());
         }
     }
@@ -3128,7 +3128,7 @@ mod tests {
     /// is still told so; a setting of a knob alone is no end.
     #[test]
     fn a_feature_left_out_is_judged_as_an_end() {
-        let knob = crate::KnobDecl { name: "level", default: 1.0, ..Default::default() };
+        let knob = crate::KnobDecl { name: "level", default: Some(1.0), ..Default::default() };
         let c = Component { knobs: vec![knob], ..Component::new("", crate::node_maker(|_| unreachable!())) };
         const WITHOUT: Mode = Mode { value: 0.0, name: "without" };
         let left_out = [("planted_feature", WITHOUT)];

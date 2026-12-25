@@ -177,7 +177,7 @@ pub fn component() -> Component {
     Component {
         inputs: vec![camera::port("camera"), voxel_volume::port("volume"), ray_query::port("query"), tiles::port("tiles"), camera_data::port("view")],
         outputs: vec![tiles::port("children"), ray_query::casting(field::parted::<ray_query::Hits>("hits").carries("query"))],
-        knobs: vec![KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go", ..Default::default() }],
+        knobs: vec![KnobDecl { name: "tmax", default: Some(1000.0), doc: "how far rays go", ..Default::default() }],
         functions: vec![FnDecl {
             reads: vec![
                 Read::Input { input: 0, how: Access::Calls },

@@ -327,7 +327,7 @@ impl Around {
         out.extend(self.panes.iter().map(|(o, p)| format!("view-pane {} {}", command::word(o), p.name())));
         for k in Options::KNOBS.iter().map(|o| &o.knob) {
             let v = self.options.get(k.name).expect("an option");
-            if v != k.default {
+            if v != k.default_value() {
                 out.push(format!("option {} {v}", k.name));
             }
         }
@@ -485,7 +485,7 @@ impl<'a> Outside<'a> {
         let stated = library.stated(&i.ty);
         for f in fields.iter_mut().filter(|f| stated.contains(&f.name.as_str())) {
             let used = f64::from(u8::from(self.used(&f.name)));
-            f.decl = f.decl.map(|d| KnobDecl { default: used, ..d });
+            f.decl = f.decl.map(|d| KnobDecl { default: Some(used), ..d });
             if !i.fields.iter().any(|g| g.0 == f.name) {
                 f.value = used;
             }
@@ -575,7 +575,7 @@ impl Row {
 
     /// What setting it to `value` does (`None`: back to its default).
     pub fn set(&self, value: Option<f64>) -> Command {
-        let or_default = value.or(self.decl.map(|d| d.default)).unwrap_or(0.0);
+        let or_default = value.or(self.decl.map(|d| d.default_value())).unwrap_or(0.0);
         let on = or_default == 1.0;
         match self.sets.clone() {
             Sets::Field { input, field, driven: true } => change(Change::Lock { input, field, value: Some(or_default) }),
@@ -611,7 +611,7 @@ pub fn input(graph: &BuiltStructure, library: &Described, o: &Outside, i: &Input
         for k in world.settings {
             let set = o.around.settings.iter().find(|s| s.0 == world.name && s.1 == k.name);
             let sets = Sets::Setting { world: world.name, setting: k.name };
-            out.push(Line::Row(Row::of(sets, set.map_or(k.default, |s| s.2), *k)));
+            out.push(Line::Row(Row::of(sets, set.map_or(k.default_value(), |s| s.2), *k)));
         }
         out.push(Line::Row(Row::tick(Sets::Hold, "paused", o.held, "the worlds' values are held as they are (P in the view)")));
         return out;
@@ -674,7 +674,7 @@ pub fn output(graph: &BuiltStructure, library: &Described, o: &Outside, name: &s
         let stating: Vec<_> = views.filter(|i| states(&i.ty)).collect();
         let several = stating.len() > 1;
         let row = |i: &&InputSpec| {
-            let value = i.fields.iter().rev().find(|f| f.0 == decl.name).map_or(decl.default, |f| f.1);
+            let value = i.fields.iter().rev().find(|f| f.0 == decl.name).map_or(decl.default_value(), |f| f.1);
             let sets = Sets::Field { input: i.name.clone(), field: decl.name.into(), driven: false };
             let name = if several { format!("{} ({})", decl.name, i.name) } else { decl.name.to_string() };
             Row { name, ..Row::of(sets, value, decl) }
@@ -736,7 +736,7 @@ pub fn summary(lines: &[Line]) -> String {
     if typed > 0 {
         out.push(format!("{typed} typed"));
     }
-    for r in rows.iter().filter(|r| r.by.is_none() && r.decl.map(|d| d.default) != Some(r.value)) {
+    for r in rows.iter().filter(|r| r.by.is_none() && r.decl.map(|d| d.default_value()) != Some(r.value)) {
         out.push(match r.decl.and_then(|d| d.modes.iter().find(|m| m.value == r.value)) {
             Some(m) => format!("{} {}", r.name, m.name),
             None => format!("{} {}", r.name, r.value),

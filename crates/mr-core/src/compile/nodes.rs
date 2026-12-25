@@ -172,7 +172,7 @@ pub(super) fn open_functions(decl: &Component) -> Vec<usize> {
 
 /// `decl`'s knobs at their defaults.
 pub(super) fn default_knobs(decl: &Component) -> Knobs {
-    Knobs { values: decl.knobs.iter().map(|k| (k.name, k.default)).collect(), ..Knobs::default() }
+    Knobs { values: decl.knobs.iter().map(|k| (k.name, k.default_value())).collect(), ..Knobs::default() }
 }
 
 /// The devices of each unit by name, those of the default unit under no name; and the host's, where

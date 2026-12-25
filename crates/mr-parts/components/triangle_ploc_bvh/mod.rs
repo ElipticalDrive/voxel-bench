@@ -18,7 +18,7 @@ fn rule() -> Rule<tree::Tree> {
     Rule {
         knobs: vec![mr_core::KnobDecl {
             name: "radius",
-            default: 8.0,
+            default: Some(8.0),
             doc: "how many places on each side of a cluster in the Morton order its nearest \
                   neighbour is looked for (1 to 32)",
             step: 1.0,

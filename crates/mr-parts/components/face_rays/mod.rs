@@ -76,7 +76,7 @@ pub fn component() -> Component {
         inputs: vec![camera::port("camera"), faces::port("faces"), camera_data::port("view")],
         outputs: vec![ray_query::casting(field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION))],
         knobs: vec![
-            mr_core::KnobDecl { name: "tie", doc: "of faces met at equal t: 0 by the shared order, 1 the first given, 2 the last given, 3 any (the one of `rank`)", modes: TIE, ..Default::default() },
+            mr_core::KnobDecl { name: "tie", default: Some(0.0), doc: "of faces met at equal t: 0 by the shared order, 1 the first given, 2 the last given, 3 any (the one of `rank`)", modes: TIE, ..Default::default() },
             ray_query::rank_knob(),
         ],
         functions: vec![FnDecl {

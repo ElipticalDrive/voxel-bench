@@ -103,7 +103,7 @@ pub fn component() -> Component {
         outputs: vec![ray_query::port("query").gives(ray_query::ORIENTATION).gives(ray_query::WEIGHTS).gives(ray_query::EXIT)],
         knobs: vec![KnobDecl {
             name: "behind",
-            default: ray_query::BEHIND as f64,
+            default: Some(ray_query::BEHIND as f64),
             doc: "how far past a hit along the ray, at the least, in units of length, the point naming its cell is taken",
             ..Default::default()
         }],

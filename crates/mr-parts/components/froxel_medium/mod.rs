@@ -158,7 +158,7 @@ impl DynNode for Node {
 
 /// A knob of whole numbers from `range.0` to `range.1`, by its logarithm.
 const fn knob(name: &'static str, default: f64, range: (f64, f64), doc: &'static str) -> KnobDecl {
-    KnobDecl { name, default, doc, range: Some(range), step: 1.0, spacing: Spacing::Logarithmic, ..KnobDecl::NONE }
+    KnobDecl { name, default: Some(default), doc, range: Some(range), step: 1.0, spacing: Spacing::Logarithmic, ..KnobDecl::NONE }
 }
 
 pub type Is<'s> = crate::nodes::medium::Medium<'s>;

@@ -8,7 +8,7 @@ use mr_core::{Component, FnDecl, KnobDecl, Out};
 pub type Is<'s> = crate::nodes::view_source::ViewSource<'s>;
 
 pub fn component() -> Component {
-    let whole = |name, default, doc| KnobDecl { name, default, doc, step: 1.0, ..Default::default() };
+    let whole = |name, default, doc| KnobDecl { name, default: Some(default), doc, step: 1.0, ..Default::default() };
     picked::component(
         "Camera data of poses and lenses picked by hand, one a frame.",
         camera_data::port("view").gives(camera_data::FRAME).within(camera_data::ODD, &[("w", 33.0), ("h", 33.0)]),

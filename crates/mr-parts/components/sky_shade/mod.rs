@@ -71,7 +71,7 @@ pub fn component() -> Component {
         outputs: vec![field::port::<Rgb>("colour")],
         knobs: vec![KnobDecl {
             name: "fall",
-            default: 0.5,
+            default: Some(0.5),
             doc: "the share of the sky's colour lost from the top of the image to its bottom (0: the sky everywhere)",
             range: Some((0.0, 1.0)), ..Default::default()
         }],

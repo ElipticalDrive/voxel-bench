@@ -204,7 +204,7 @@ const KNOBS: &[InputKnob] = &[LEVEL, HEADROOM, PRECISION, WHITE, FAINTEST_LIGHT]
 const HEADROOM: InputKnob = InputKnob {
     knob: KnobDecl {
         name: "headroom",
-        default: 0.0,
+        default: Some(0.0),
         doc: "The bits above full white the colour given out holds; 0 (none): SDR.",
         range: Some((0.0, crate::image::HIGHEST as f64)),
         step: 1.0,
@@ -220,7 +220,7 @@ const HEADROOM: InputKnob = InputKnob {
 pub(crate) const PRECISION: InputKnob = InputKnob {
     knob: KnobDecl {
         name: "precision",
-        default: crate::image::ASKED,
+        default: Some(crate::image::ASKED),
         doc: "The bits after the point the colour given out holds at least.",
         range: Some((8.0, 24.0)),
         step: 1.0,
@@ -237,7 +237,7 @@ pub(crate) const PRECISION: InputKnob = InputKnob {
 pub(crate) const WHITE: InputKnob = InputKnob {
     knob: KnobDecl {
         name: "white",
-        default: 0.0,
+        default: Some(0.0),
         doc: "The offset of full white from 203 cd/m2, read by the mapping to a display.",
         range: Some((-123.0, 277.0)),
         ..KnobDecl::NONE
@@ -254,7 +254,7 @@ pub(crate) const WHITE: InputKnob = InputKnob {
 pub(crate) const FAINTEST_LIGHT: InputKnob = InputKnob {
     knob: KnobDecl {
         name: "faintest_light",
-        default: 16.0,
+        default: Some(16.0),
         doc: "How many stops below white a light's strength at a point may lie and still count there.",
         range: Some((4.0, 24.0)),
         step: 1.0,
@@ -274,7 +274,7 @@ pub(crate) const FAINTEST_LIGHT: InputKnob = InputKnob {
 pub const LEVEL: InputKnob = InputKnob {
     knob: KnobDecl {
         name: "level",
-        default: 0.0,
+        default: Some(0.0),
         doc: "At 1, makes every view level: the eye's height kept, looking up or down by lens shift only.",
         modes: &[Mode { value: 0.0, name: "off" }, Mode { value: 1.0, name: "on" }],
         ..KnobDecl::NONE

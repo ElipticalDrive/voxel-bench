@@ -48,7 +48,7 @@ fn a_declaration_of_only_the_required_fields_equals_the_one_written_in_full() {
     let new = maker();
     let short = Component {
         outputs: vec![Port::of::<u32>("out")],
-        knobs: vec![KnobDecl { name: "k", default: 1.0, ..Default::default() }],
+        knobs: vec![KnobDecl { name: "k", default: Some(1.0), ..Default::default() }],
         functions: vec![FnDecl {
             writes: vec![Write::Output { port: 0, how: Out::One }],
             pure: false,
@@ -62,7 +62,7 @@ fn a_declaration_of_only_the_required_fields_equals_the_one_written_in_full() {
         is: None,
         inputs: vec![],
         outputs: vec![Port::of::<u32>("out")],
-        knobs: vec![KnobDecl { name: "k", default: 1.0, doc: "", ..KnobDecl::NONE }],
+        knobs: vec![KnobDecl { name: "k", default: Some(1.0), doc: "", ..KnobDecl::NONE }],
         functions: vec![FnDecl {
             name: "give",
             domain: Domain::Once,
@@ -165,7 +165,7 @@ fn a_subtype_field_takes_any_value_and_lists_none() {
 /// value past either end is given as written.
 #[test]
 fn a_declared_range_reaches_the_library_and_clamps_nothing() {
-    const RANGED: KnobDecl = KnobDecl { name: "k", default: 2.0, range: Some((1.0, 4.0)), ..KnobDecl::NONE };
+    const RANGED: KnobDecl = KnobDecl { name: "k", default: Some(2.0), range: Some((1.0, 4.0)), ..KnobDecl::NONE };
     let lib = Library::new(
         vec![("number", mr_core::component_maker(|| Component { knobs: vec![RANGED, KnobDecl { name: "j", ..KnobDecl::NONE }], ..stating(&[]) }))],
         vec![("number", typed)],
@@ -179,6 +179,25 @@ fn a_declared_range_reaches_the_library_and_clamps_nothing() {
         let g = s.built_in(&lib).unwrap();
         assert_eq!(g.nodes[0].knobs, [("k".to_string(), v.parse().unwrap())]);
     }
+}
+
+/// A knob stating no default is 0 and warned of by its name and its component's, never refused;
+/// one stating 0 is not; nor is a knob without a doc, warned of too.
+#[test]
+fn a_knob_stating_no_default_is_0_and_warned_of() {
+    const STATED: KnobDecl = KnobDecl { name: "stated", default: Some(0.0), doc: "a number", ..KnobDecl::NONE };
+    const UNSTATED: KnobDecl = KnobDecl { name: "unstated", default: None, ..STATED };
+    const WORDLESS: KnobDecl = KnobDecl { name: "wordless", doc: "", ..STATED };
+    let warned = |knobs: &'static [KnobDecl]| {
+        let make = mr_core::component_maker(|| Component { knobs: knobs.to_vec(), ..stating(&[("is", "reference")]) });
+        let lib = Library::new(vec![("number", make)], vec![("number", typed)], vec![]);
+        assert_eq!(meta::refused(&lib), Vec::<String>::new());
+        meta::warned(&lib)
+    };
+    assert_eq!((UNSTATED.default_value(), STATED.default_value()), (0.0, 0.0));
+    assert_eq!(warned(&[STATED]), Vec::<String>::new());
+    let said = ["component `number`: its knob `unstated` states no default, so it is 0", "component `number`: its knob `wordless` does not say what it does (`doc`)"];
+    assert_eq!(warned(&[STATED, UNSTATED, WORDLESS]), said);
 }
 
 struct Idle;

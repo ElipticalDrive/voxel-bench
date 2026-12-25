@@ -17,7 +17,7 @@ impl DynNode for Node {
 pub type Is<'s> = crate::nodes::media_source::MediaSource<'s>;
 
 pub fn component() -> Component {
-    let density = KnobDecl { name: "density", default: 0.02, doc: "the medium's density per unit of distance", range: Some((0.0, 2.0)), ..Default::default() };
+    let density = KnobDecl { name: "density", default: Some(0.02), doc: "the medium's density per unit of distance", range: Some((0.0, 2.0)), ..Default::default() };
     Component {
         outputs: vec![crate::edges::the_world::port("media").gives("lighting.media")],
         knobs: vec![density],

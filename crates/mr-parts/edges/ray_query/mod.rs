@@ -1500,7 +1500,7 @@ pub(crate) const RANK: mr_core::Rank = mr_core::Rank { knob: "rank", most: 64 };
 
 /// The knob of [`RANK`].
 pub(crate) fn rank_knob() -> mr_core::KnobDecl {
-    mr_core::KnobDecl { name: RANK.knob, doc: "where a case is left free (`any`): which of the distinct answers allowed, the last where there are fewer", ..Default::default() }
+    mr_core::KnobDecl { name: RANK.knob, default: Some(0.0), doc: "where a case is left free (`any`): which of the distinct answers allowed, the last where there are fewer", ..Default::default() }
 }
 
 /// What a walk reference's knobs allow: the ways to decide, and which of the answers they give.
@@ -1554,7 +1554,7 @@ pub(crate) const CONTACTS: mr_core::Region = mr_core::Region { name: "contacts",
 impl Rules {
     /// The walk references' knobs, at their defaults [`Rules::default`].
     pub fn knobs() -> Vec<mr_core::KnobDecl> {
-        let knob = |name, doc, modes| mr_core::KnobDecl { name, doc, modes, ..Default::default() };
+        let knob = |name, doc, modes| mr_core::KnobDecl { name, default: Some(0.0), doc, modes, ..Default::default() };
         vec![
             knob("contact", "how a ray meets faces, edges and corners: 0 touch, 1 step (Contact), 2 any", Contact::MODES),
             knob("crossing", "the order faces met at once are crossed in: 0 xyz, 1 xzy, 2 yxz, 3 yzx, 4 zxy, 5 zyx, 6 any", CROSSING_MODES),
@@ -2035,6 +2035,7 @@ pub(crate) mod worked {
     /// ([`Rules::cases`]), where rays meet cells in either way: one for each world above, given by
     /// `given`.
     pub fn answers(given: fn(&[Cell]) -> Option<mr_core::Value>) -> Vec<Known> {
+        const WORLDS: [&str; 8] = ["world 1", "world 2", "world 3", "world 4", "world 5", "world 6", "world 7", "world 8"];
         let mut all = vec![];
         for way in Contact::MODES {
             for (case, modes) in [("contact", std::slice::from_ref(way)), ("crossing", CROSSING_MODES), ("tie", TIE_MODES)] {
@@ -2043,9 +2044,9 @@ pub(crate) mod worked {
                     if case != "contact" {
                         at.push((case, m.name));
                     }
-                    all.extend(decided(case, m.name, way.name).into_iter().map(|(cells, asked)| {
+                    all.extend(decided(case, m.name, way.name).into_iter().enumerate().map(|(k, (cells, asked))| {
                         let frames = vec![Frame { inputs: vec![given(&cells)], expect: vec![Some(super::answers(asked))] }];
-                        Known { name: "a mode worked by hand", at: at.clone(), frames }
+                        Known { name: WORLDS[k], at: at.clone(), frames }
                     }));
                 }
             }

@@ -547,7 +547,7 @@ fn a_technique_is_compared_only_with_references_of_its_subtype() {
 /// Technique `name`, the default of its knob `knob` the value.
 fn set_otherwise(name: &'static str, knob: &'static str, value: f64) -> Component {
     let mut c = mr_parts::library().component(name).unwrap();
-    c.knobs.iter_mut().find(|k| k.name == knob).expect("declared").default = value;
+    c.knobs.iter_mut().find(|k| k.name == knob).expect("declared").default = Some(value);
     c
 }
 
@@ -566,7 +566,7 @@ fn a_tolerance_of_another_value_scores_otherwise() {
         .filter_map(|(name, make)| {
             let c = make();
             let k = c.knobs.iter().find(|k| k.name == KNOB)?;
-            (meaning(&lib, &c) == Some(Meaning::Compared)).then_some((*name, k.default))
+            (meaning(&lib, &c) == Some(Meaning::Compared)).then_some((*name, k.default_value()))
         })
         .collect();
     assert!(!found.is_empty(), "no technique declares the knob `{KNOB}`");
@@ -1351,7 +1351,7 @@ impl<'a> Wiring<'a> {
             ..node_of(&id, name)
         });
         let path = [path, &[name]].concat();
-        let default = |k: &str| c.knobs.iter().find(|d| d.name == k).map_or(f64::NAN, |d| d.default);
+        let default = |k: &str| c.knobs.iter().find(|d| d.name == k).map_or(f64::NAN, |d| d.default_value());
         for (i, input) in c.inputs.iter().enumerate() {
             let from = match given {
                 Some((at, from)) if at == i => Some(from.to_string()),
@@ -1871,7 +1871,7 @@ fn a_planted_region_is_respected() {
     let native = |api: &str| apis.iter().any(|(n, d)| *n == api && d.facts.native);
     let regions: Vec<Region> = lib.components().iter().filter(|(_, c)| meaning(&lib, &c()) == Some(Meaning::Generator)).flat_map(|(n, c)| {
         let c = c();
-        let default = |k: &str| c.knobs.iter().find(|d| d.name == k).expect("declared").default;
+        let default = |k: &str| c.knobs.iter().find(|d| d.name == k).expect("declared").default_value();
         // Only regions it stays inside under a setting of its own: at its defaults it may leave
         // them, so a technique not stating one is seen fed outside. A stored output's first
         // frame at the defaults shows whether they do leave it (the size it gives may lie inside).
@@ -1940,7 +1940,7 @@ fn numbered((name, input, region, value, stated): Numbered, own: f64, fed: Fed) 
     let Takes::Knob(knob) = region.takes else { panic!("takes no knob's value") };
     let mut c = mr_parts::library().component(name).unwrap();
     let (new, within) = (c.new.clone(), c.inputs[input].within.clone());
-    c.knobs.iter_mut().find(|k| k.name == knob).expect("declared").default = value;
+    c.knobs.iter_mut().find(|k| k.name == knob).expect("declared").default = Some(value);
     if let Some(n) = stated {
         for w in c.inputs[input].within.iter_mut().filter(|w| w.region == region) {
             w.region.takes = Takes::Number(n);
@@ -1981,7 +1981,7 @@ fn a_region_takes_its_number_from_a_knob() {
             c.inputs.iter().enumerate().find_map(|(i, p)| {
                 let r = p.within.iter().map(|w| w.region).find(|r| matches!(r.takes, Takes::Knob(_)))?;
                 let Takes::Knob(knob) = r.takes else { unreachable!() };
-                let default = c.knobs.iter().find(|k| k.name == knob).expect("declared").default;
+                let default = c.knobs.iter().find(|k| k.name == knob).expect("declared").default_value();
                 Some((*name, i, r, default, None))
             })
         })
@@ -2525,7 +2525,7 @@ fn set(name: &'static str, case: &'static str, mode: Mode, stated: &'static str)
     for k in &mut c.knobs {
         k.modes = &[];
         if k.name == case {
-            k.default = mode.value;
+            k.default = Some(mode.value);
         }
     }
     c

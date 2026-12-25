@@ -9,7 +9,7 @@ type Settings = [mr_core::KnobDecl];
 
 /// The defaults of `settings`, those of `knobs` at their values instead.
 pub(crate) fn with(settings: &Settings, knobs: &[(&str, f64)]) -> Vec<f64> {
-    let mut values: Vec<f64> = settings.iter().map(|s| s.default).collect();
+    let mut values: Vec<f64> = settings.iter().map(|s| s.default_value()).collect();
     for (name, value) in knobs {
         values[settings.iter().position(|s| s.name == *name).unwrap()] = *value;
     }

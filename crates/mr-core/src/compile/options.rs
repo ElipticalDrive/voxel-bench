@@ -113,7 +113,7 @@ macro_rules! options {
                 says: $says,
                 knob: KnobDecl {
                     name: stringify!($name),
-                    default: $default,
+                    default: Some($default),
                     doc: $doc,
                     modes: <$ty as OptionValue>::MODES,
                     $($walk: $walked,)*
@@ -261,6 +261,6 @@ impl Options {
 
     /// The options that are not at their defaults, as `(name, value)`.
     pub fn changed(&self) -> impl Iterator<Item = (&'static str, f64)> + '_ {
-        Options::KNOBS.iter().map(|d| (d.knob.name, (d.get)(self), d.knob.default)).filter(|o| o.1 != o.2).map(|o| (o.0, o.1))
+        Options::KNOBS.iter().map(|d| (d.knob.name, (d.get)(self), d.knob.default_value())).filter(|o| o.1 != o.2).map(|o| (o.0, o.1))
     }
 }

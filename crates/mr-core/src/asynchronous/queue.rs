@@ -12,7 +12,7 @@ use super::open::HandedClosure;
 /// The knobs an asynchronous edge has.
 pub(crate) const KNOBS: &[KnobDecl] = &[KnobDecl {
     name: "waiting",
-    default: 1.0,
+    default: Some(1.0),
     doc: "how many finished values may wait on the edge (a whole number from 1, or inf)",
     range: Some((1.0, 64.0)),
     step: 1.0,

@@ -240,7 +240,7 @@ pub(super) fn declared_out(m: Out, d: &Declared) -> Out {
     };
     let m = count(count(option(m.str(d.name).str(d.doc), &d.node_type, |m, t| m.str(t)), &d.inputs, port), &d.outputs, port);
     let m = count(m, &d.knobs, |m, k| {
-        let m = count(m.str(k.name).f64(k.default).str(k.doc), k.modes, |m, mode| m.f64(mode.value).str(mode.name));
+        let m = count(option(m.str(k.name), &k.default, |m, v| m.f64(*v)).str(k.doc), k.modes, |m, mode| m.f64(mode.value).str(mode.name));
         let m = option(m, &k.range, |m, (lo, hi)| m.f64(*lo).f64(*hi));
         m.f64(k.step).u32(u32::from(k.spacing == Spacing::Logarithmic))
     });
@@ -257,7 +257,7 @@ pub(super) fn declared_in(m: &mut In) -> io::Result<Declared> {
     let (name, doc, node_type) = (m.name()?, m.name()?, optional(m, In::name)?);
     let (inputs, outputs) = (list(m, port)?, list(m, port)?);
     let knobs = list(m, |m| {
-        let (name, default, doc) = (m.name()?, m.f64()?, m.name()?);
+        let (name, default, doc) = (m.name()?, optional(m, In::f64)?, m.name()?);
         let modes = kept_slice(list(m, |m| Ok(Mode { value: m.f64()?, name: m.name()? }))?);
         let range = optional(m, |m| Ok((m.f64()?, m.f64()?)))?;
         let step = m.f64()?;
@@ -360,7 +360,7 @@ mod tests {
         static MODES: [Mode; 2] = [Mode { value: 0.0, name: "off" }, Mode { value: 1.0, name: "on" }];
         let knob = KnobDecl {
             name: "k",
-            default: 1.0,
+            default: Some(1.0),
             doc: "a knob",
             modes: &MODES,
             range: Some((1.0, 2.0)),
@@ -372,7 +372,8 @@ mod tests {
             is: Some(TypeId::of::<u32>()),
             inputs: vec![Port { need: Need::OneOf("either"), asynchronous: true, starts_as: Some("c"), ..Port::of::<u32>("a") }],
             outputs: vec![Port { carries: vec!["a"], ..Port::of::<f32>("b") }],
-            knobs: vec![knob],
+            // One stating no default is told from one stating 0.
+            knobs: vec![knob, KnobDecl { name: "unstated", default: None, ..knob }, KnobDecl { name: "zero", default: Some(0.0), ..knob }],
             meta: &[("is", "technique")],
             ..Component::new("Gives b.", crate::node_maker(|_| unimplemented!()))
         };

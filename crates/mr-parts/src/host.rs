@@ -42,6 +42,7 @@ use std::{
 
 use cargo_metadata::{Message, diagnostic::DiagnosticLevel};
 use mr_core::{
+    model::unstated,
     BuiltStructure, Library, Options, Program, Worker,
     check::{self, Sampling},
     guard::{self, Verdict},
@@ -470,7 +471,7 @@ const FAILED: &str = "failed: ";
 
 /// The checks of the components `a`'s program defines, each as a component of the library is
 /// checked: the library takes it ([`meta::refusal`]), every feature it declares can be on
-/// ([`check::never_on`]), it declares the state it reads
+/// ([`check::never_on`]), what is warned of its knobs is said ([`unstated`]), it declares the state it reads
 /// ([`check::state_reads`]), and, where some reference of its type judges it, its check against
 /// that reference at every placement its code offers ([`check::check`], over `sampling`), each
 /// score judged by the loss the component states alone ([`guard::within`]: one not reachable on
@@ -484,6 +485,7 @@ pub fn checks(a: &Assembled, sampling: &Sampling) -> Checked {
             out.failures.push(why);
             continue;
         }
+        out.lines.extend(unstated(&format!("component `{name}`"), &c.knobs).into_iter().map(|w| format!("warning: {w}")));
         match check::state_reads(lib, &c) {
             Err(why) => {
                 out.failures.push(format!("{name}: reads its state without declaring it: {why}"));

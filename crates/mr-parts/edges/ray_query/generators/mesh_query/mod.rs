@@ -102,19 +102,22 @@ fn declared(placing: bool) -> Component {
         knobs: vec![
             mr_core::KnobDecl {
                 name: "edge",
+                default: Some(0.0),
                 doc: "a point on an edge or corner: 0 closed (the triangle's), 1 open (not), 2 any",
                 modes: &[mr_core::Mode { value: 0.0, name: "closed" }, mr_core::Mode { value: 1.0, name: "open" }],
                 ..Default::default()
             },
             mr_core::KnobDecl {
                 name: "overlap",
+                default: Some(0.0),
                 doc: "of equally near triangles: 0 the first listed, 1 the last, 2 any",
                 modes: &[mr_core::Mode { value: 0.0, name: "first" }, mr_core::Mode { value: 1.0, name: "last" }],
                 ..Default::default()
             },
-            mr_core::KnobDecl { name: "plane", doc: "a ray in a triangle's plane: 0 misses it", modes: &[mr_core::Mode { value: 0.0, name: "miss" }], ..Default::default() },
+            mr_core::KnobDecl { name: "plane", default: Some(0.0), doc: "a ray in a triangle's plane: 0 misses it", modes: &[mr_core::Mode { value: 0.0, name: "miss" }], ..Default::default() },
             mr_core::KnobDecl {
                 name: "start",
+                default: Some(0.0),
                 doc: "a triangle the ray starts on (t = 0): 0 met, 1 missed (what is behind it hit), 2 any",
                 modes: &[mr_core::Mode { value: 0.0, name: "met" }, mr_core::Mode { value: 1.0, name: "missed" }],
                 ..Default::default()

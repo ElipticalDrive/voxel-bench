@@ -270,7 +270,7 @@ pub fn technique() -> Component {
     Component {
         knobs: vec![KnobDecl {
             name: "brick",
-            default: BRICK,
+            default: Some(BRICK),
             doc: "the side of a brick, in cells (rounded down to a power of two, at least 1)",
             step: 1.0,
             ..Default::default()

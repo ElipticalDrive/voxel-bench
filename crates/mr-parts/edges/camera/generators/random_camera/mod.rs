@@ -48,15 +48,15 @@ impl Drawn {
 pub type Is<'s> = crate::nodes::camera_source::CameraSource<'s>;
 
 pub fn component() -> Component {
-    let knob = |name, default, doc| KnobDecl { name, default, doc, ..Default::default() };
+    let knob = |name, default, doc| KnobDecl { name, default: Some(default), doc, ..Default::default() };
     let whole = |name, default, doc| KnobDecl { step: 1.0, ..knob(name, default, doc) };
     moving::component(
         "Random pinhole cameras around the origin, a new one each frame.",
         camera::port("camera").within(camera::level("in_plane"), &[("level", 1.0)]).within(camera::BETWEEN, &[("between", 1.0)]),
         vec![whole("seed", 1.0, "which cameras"), knob("distance", 30.0, "eyes within this many cells of the origin"),
-            KnobDecl { name: "level", doc: "1: level cameras only (target at the eye's height)", modes: &[Mode { value: 0.0, name: "any" }, Mode { value: 1.0, name: "level" }], ..Default::default() },
+            KnobDecl { name: "level", default: Some(0.0), doc: "1: level cameras only (target at the eye's height)", modes: &[Mode { value: 0.0, name: "any" }, Mode { value: 1.0, name: "level" }], ..Default::default() },
             knob("in_plane", camera::IN_PLANE as f64, "with level 1: how far a ray may stray from the vertical plane of its screen column (camera::level); what it has beyond its default is tilt"),
-            KnobDecl { name: "between", doc: "1: eye and target in a plane between two layers of cells along x", modes: &[Mode { value: 0.0, name: "any" }, Mode { value: 1.0, name: "between" }], ..Default::default() },
+            KnobDecl { name: "between", default: Some(0.0), doc: "1: eye and target in a plane between two layers of cells along x", modes: &[Mode { value: 0.0, name: "any" }, Mode { value: 1.0, name: "between" }], ..Default::default() },
         ],
         |k| {
             let drawn = Drawn { seed: k.get("seed") as u32, distance: k.get("distance") as f32, level: k.get("level") >= 0.5, in_plane: k.get("in_plane") as f32, between: k.get("between") >= 0.5 };

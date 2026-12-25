@@ -13,7 +13,7 @@ use mr_core::{Members, Ray};
 pub(crate) fn layers_knob() -> mr_core::KnobDecl {
     mr_core::KnobDecl {
         name: "layers",
-        default: 8.0,
+        default: Some(8.0),
         doc: "the most surfaces met along one ray, 1 or more (whole); the light let through the last of them is lost",
         range: Some((1.0, 64.0)),
         step: 1.0,

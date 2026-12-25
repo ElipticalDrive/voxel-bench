@@ -52,7 +52,7 @@ pub fn node(count: u32) -> Box<dyn DynNode> {
 pub fn component() -> Component {
     let levels = KnobDecl {
         name: "levels",
-        default: 5.0,
+        default: Some(5.0),
         doc: "how many levels each channel keeps, 2 to 256 (its whole part, clamped)",
         range: Some((2.0, 256.0)),
         ..KnobDecl::NONE

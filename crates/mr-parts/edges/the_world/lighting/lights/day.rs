@@ -45,7 +45,7 @@ fn follow(words: &mut [u32], at: usize, knobs: &[(&str, f64)]) {
     if at != 0 || light.kind != Kind::Direction {
         return;
     }
-    let of = |i: usize| knobs.iter().find(|k| k.0 == DAY[i].name).map_or(DAY[i].default, |k| k.1);
+    let of = |i: usize| knobs.iter().find(|k| k.0 == DAY[i].name).map_or(DAY[i].default_value(), |k| k.1);
     let mut sun = vec![];
     sun_light(&Day { hour: of(0), latitude: of(1), day: of(2) }, light.size).write(&mut sun);
     words.copy_from_slice(&sun);
@@ -126,7 +126,7 @@ pub(crate) fn with_day(own: &'static [KnobDecl]) -> &'static [KnobDecl] {
 
 /// The day of [`DAY`]'s defaults, the one a world is fed at before its input's knobs act.
 fn default_day() -> Day {
-    Day { hour: DAY[0].default, latitude: DAY[1].default, day: DAY[2].default }
+    Day { hour: DAY[0].default_value(), latitude: DAY[1].default_value(), day: DAY[2].default_value() }
 }
 
 /// The lights of a world's settings' values, the same each value: the sun of [`sun_light`] alone

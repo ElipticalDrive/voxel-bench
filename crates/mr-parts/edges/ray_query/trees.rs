@@ -92,7 +92,7 @@ pub fn declared(
 ) -> Component {
     let behind = KnobDecl {
         name: "behind",
-        default: BEHIND as f64,
+        default: Some(BEHIND as f64),
         doc: "how far past a hit along the ray, at the least, in units of length, the point \
               naming its cell is taken",
         ..Default::default()
@@ -156,7 +156,7 @@ pub(crate) fn every_item_tried<I: Meets, O: Members>(
 /// The knobs of `c` at their defaults.
 #[cfg(test)]
 pub(crate) fn defaults(c: &Component) -> mr_core::Knobs {
-    let values = c.knobs.iter().map(|k| (k.name, k.default)).collect();
+    let values = c.knobs.iter().map(|k| (k.name, k.default_value())).collect();
     mr_core::Knobs { values, ..Default::default() }
 }
 

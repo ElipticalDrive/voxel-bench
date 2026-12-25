@@ -148,7 +148,7 @@ pub fn technique() -> Component {
         outputs: vec![ray_query::port("query").gives(ray_query::ORIENTATION)],
         knobs: vec![KnobDecl {
             name: "side",
-            default: 0.0,
+            default: Some(0.0),
             doc: "the side of the cubes `empty` is asked of, in cells, rounded down to a power of two (0: the side the volume states)",
             step: 1.0,
             ..Default::default()

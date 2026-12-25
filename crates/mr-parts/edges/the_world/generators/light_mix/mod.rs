@@ -32,7 +32,7 @@ impl DynNode for Node {
 pub type Is<'s> = crate::nodes::light_list_source::LightListSource<'s>;
 
 pub fn component() -> Component {
-    let sky = KnobDecl { name: "sky_size", default: 0.2, doc: "the second direction light's angular size, radians", range: Some((0.0, 1.5)), ..Default::default() };
+    let sky = KnobDecl { name: "sky_size", default: Some(0.2), doc: "the second direction light's angular size, radians", range: Some((0.0, 1.5)), ..Default::default() };
     Component {
         outputs: vec![crate::edges::the_world::port("lights").gives("lighting.lights")],
         knobs: day::knobs().into_iter().chain([day::size_knob(), sky]).collect(),

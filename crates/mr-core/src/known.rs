@@ -184,7 +184,7 @@ fn set(c: &Component, known: &Known) -> Result<Component, String> {
             None if modes.is_empty() => word.parse().map_err(|_| format!("`{word}` is not a number, and knob `{knob}` has no modes")),
             None => Err(format!("knob `{knob}` has no such mode, only {}", modes.iter().map(|m| format!("`{}`", m.name)).collect::<Vec<_>>().join(", "))),
         };
-        k.default = k.rounded(value.map_err(refused)?);
+        k.default = Some(k.rounded(value.map_err(refused)?));
     }
     Ok(c)
 }
@@ -493,13 +493,13 @@ pub fn trust_reference(c: &Component) -> Result<usize, String> {
 fn covered(c: &Component, all: &[Known], k: usize, mode: crate::Mode, modes: &[crate::Mode]) -> Result<bool, String> {
     for known in all {
         let mut own = set(c, known)?;
-        if own.knobs[k].default != mode.value {
+        if own.knobs[k].default_value() != mode.value {
             continue;
         }
         let met = match modes.len() {
             1 => known.at.iter().any(|(knob, _)| *knob == c.knobs[k].name),
             _ => modes.iter().filter(|o| o.value != mode.value).any(|other| {
-                own.knobs[k].default = other.value;
+                own.knobs[k].default = Some(other.value);
                 run_as_set(&own, known).is_err()
             }),
         };

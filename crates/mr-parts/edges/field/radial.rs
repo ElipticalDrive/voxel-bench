@@ -23,7 +23,7 @@ pub(crate) const MOST: u32 = 16;
 pub const KNOBS: [KnobDecl; 4] = [
     KnobDecl {
         name: "samples",
-        default: 8.0,
+        default: Some(8.0),
         doc: "how many pixels are averaged along the line to the centre, 1 to 16 (whole; held to 1 to 16, the samples its exact mean is sized for); 1 the input given back",
         range: Some((1.0, 16.0)),
         step: 1.0,
@@ -32,7 +32,7 @@ pub const KNOBS: [KnobDecl; 4] = [
     },
     KnobDecl {
         name: "strength",
-        default: 0.25,
+        default: Some(0.25),
         doc: "the share of the way to the centre the samples cover, 0 to 1 in steps of 1/256 (held to 0 to 1); 0 the input given back",
         range: Some((0.0, 1.0)),
         step: 1.0 / 256.0,
@@ -40,7 +40,7 @@ pub const KNOBS: [KnobDecl; 4] = [
     },
     KnobDecl {
         name: "x",
-        default: 0.5,
+        default: Some(0.5),
         doc: "the centre's place across the frame, 0 (left) to 1 (right), in steps of 1/65536 (held to 0 to 1)",
         range: Some((0.0, 1.0)),
         step: 1.0 / 65536.0,
@@ -48,7 +48,7 @@ pub const KNOBS: [KnobDecl; 4] = [
     },
     KnobDecl {
         name: "y",
-        default: 0.5,
+        default: Some(0.5),
         doc: "the centre's place down the frame, 0 (top) to 1 (bottom), in steps of 1/65536 (held to 0 to 1)",
         range: Some((0.0, 1.0)),
         step: 1.0 / 65536.0,

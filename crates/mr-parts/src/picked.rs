@@ -28,7 +28,7 @@ pub(crate) fn inside<V: Clone + Send + Sync + 'static>(mut all: Cases<V>, region
 
 /// The knob `seed` of a generator of picked cases.
 pub(crate) fn seed() -> KnobDecl {
-    KnobDecl { name: "seed", default: 1.0, doc: "where in the list of cases it starts", step: 1.0, ..Default::default() }
+    KnobDecl { name: "seed", default: Some(1.0), doc: "where in the list of cases it starts", step: 1.0, ..Default::default() }
 }
 
 struct Node<V> {

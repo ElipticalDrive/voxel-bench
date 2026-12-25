@@ -6,7 +6,7 @@ use mr_core::KnobDecl;
 pub(crate) const OCCLUSION_RAYS: [KnobDecl; 1] = [
     KnobDecl {
         name: "occlusion_rays",
-        default: 4.0,
+        default: Some(4.0),
         doc: "how many occlusion rays per hit (1 to 8, whole)",
         range: Some((1.0, 8.0)),
         step: 1.0,
@@ -19,7 +19,7 @@ pub(crate) const OCCLUSION_RAYS: [KnobDecl; 1] = [
 pub(crate) const SOFT_SHADOWS: [KnobDecl; 1] = [
     KnobDecl {
         name: "rays",
-        default: 8.0,
+        default: Some(8.0),
         doc: "how many shadow rays per hit and light towards places across the light's extent, 1 to 16 (whole); a light of no extent takes one",
         range: Some((1.0, 16.0)),
         step: 1.0,
@@ -32,7 +32,7 @@ pub(crate) const SOFT_SHADOWS: [KnobDecl; 1] = [
 pub(crate) const SUNLIT_MEDIUM: [KnobDecl; 1] = [
     KnobDecl {
         name: "steps",
-        default: 8.0,
+        default: Some(8.0),
         doc: "how many equal parts of the ray ask how much of each light is seen from their middle, 1 to 32 (whole)",
         range: Some((1.0, 32.0)),
         step: 1.0,
@@ -45,7 +45,7 @@ pub(crate) const SUNLIT_MEDIUM: [KnobDecl; 1] = [
 pub(crate) const BOUNCES: [KnobDecl; 1] = [
     KnobDecl {
         name: "seed",
-        default: 1.0,
+        default: Some(1.0),
         doc: "which bounces",
         step: 1.0,
         ..KnobDecl::NONE

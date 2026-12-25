@@ -4,14 +4,15 @@ use super::*;
 
 /// A number a person or program may set, whoever declares it: a component, an edge's timing, a
 /// gate, an input node's type ([`crate::InputKnob`]), a world, the compile options. Its `Default` is
-/// [`KnobDecl::NONE`]: a declaration states its name and what differs (`..Default::default()`,
-/// in a constant `..KnobDecl::NONE`).
+/// [`KnobDecl::NONE`]: a declaration states its name, its default, what it does and what differs
+/// (`..Default::default()`, in a constant `..KnobDecl::NONE`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct KnobDecl {
     /// The knob's name in the structure.
     pub name: &'static str,
-    /// The value it has when the structure does not set it.
-    pub default: f64,
+    /// The value it has when the structure does not set it; `None`: the declaration states none,
+    /// so it is 0 ([`KnobDecl::default_value`]) and warned of ([`unstated`]).
+    pub default: Option<f64>,
     /// What it does and what its values mean.
     pub doc: &'static str,
     /// Its distinct modes, if it has any (each a value that picks a different way of working,
@@ -76,9 +77,17 @@ impl Spacing {
 }
 
 impl KnobDecl {
-    /// A knob stating nothing: no name, 0, no doc, no modes, no range, no step, linear.
+    /// A knob stating nothing: no name, no default, no doc, no modes, no range, no step, linear.
     pub const NONE: KnobDecl =
-        KnobDecl { name: "", default: 0.0, doc: "", modes: &[], range: None, step: 0.0, spacing: Spacing::Linear };
+        KnobDecl { name: "", default: None, doc: "", modes: &[], range: None, step: 0.0, spacing: Spacing::Linear };
+
+    /// The value it has when the structure does not set it: the default stated, else 0.
+    pub const fn default_value(&self) -> f64 {
+        match self.default {
+            Some(value) => value,
+            None => 0.0,
+        }
+    }
 
     /// `value` taken to the nearest of the knob's steps (ties away from 0), unchanged without
     /// steps or where it is not finite: the one rounding of a knob, applied before any code
@@ -115,6 +124,17 @@ pub fn declared_twice<'a>(of: &str, decls: impl IntoIterator<Item = &'a KnobDecl
         again
     })?;
     Some(format!("{of} declares two knobs named `{twice}`: the second could never be set"))
+}
+
+/// What is warned of the declaration `of` (what it is of, in words) of the knobs `decls`, none of
+/// it refused: a knob stating no default, which is then 0, and one not saying what it does.
+pub fn unstated<'a>(of: &str, decls: impl IntoIterator<Item = &'a KnobDecl>) -> Vec<String> {
+    let lacks = |k: &KnobDecl| {
+        let default = k.default.is_none().then(|| format!("{of}: its knob `{}` states no default, so it is 0", k.name));
+        let doc = k.doc.is_empty().then(|| format!("{of}: its knob `{}` does not say what it does (`doc`)", k.name));
+        default.into_iter().chain(doc)
+    };
+    decls.into_iter().flat_map(lacks).collect()
 }
 
 /// The value code reads for `value` set to knob `knob` of `decls`: on the knob's steps
@@ -228,7 +248,7 @@ impl Knobs {
                 recompiling.push((k.knob.name, k.checked()));
             }
         }
-        Knobs { values: c.knobs.iter().map(|k| (k.name, k.default)).collect(), recompiling, ..Knobs::default() }
+        Knobs { values: c.knobs.iter().map(|k| (k.name, k.default_value())).collect(), recompiling, ..Knobs::default() }
     }
     /// The value of the knob needing recompilation `name` reaching the node's inputs
     /// ([`Knobs::recompiling`]); none where none reaches it. A node object chooses its code by

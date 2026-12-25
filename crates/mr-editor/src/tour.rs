@@ -133,7 +133,7 @@ impl Done {
             Done::Output { component, port } => g.outputs.iter().any(|(_, e)| e.port == *port && of(component, e)),
             Done::World(t) => g.inputs.iter().any(|i| i.ty == *t && open.around.world(library, i).is_some()),
             Done::Knob { component, knob } => g.nodes.iter().any(|n| {
-                let default = library.component(component).and_then(|a| a.knobs.iter().find(|k| k.name == *knob)).map(|k| k.default);
+                let default = library.component(component).and_then(|a| a.knobs.iter().find(|k| k.name == *knob)).map(|k| k.default_value());
                 n.component == *component && n.knobs.iter().any(|(k, v)| k == knob && Some(*v) != default)
             }),
             Done::Runs => matches!(open.session.state(), State::Runs { .. }),

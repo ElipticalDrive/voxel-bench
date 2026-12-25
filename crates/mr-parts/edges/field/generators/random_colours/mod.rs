@@ -32,7 +32,7 @@ pub fn component() -> Component {
     Component {
         inputs: vec![camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("colour")],
-        knobs: vec![KnobDecl { name: "seed", default: 1.0, doc: "which colours", step: 1.0, ..Default::default() }],
+        knobs: vec![KnobDecl { name: "seed", default: Some(1.0), doc: "which colours", step: 1.0, ..Default::default() }],
         functions: vec![FnDecl {
             writes: vec![Write::Output { port: 0, how: Out::One }],
             apis: vec!["scalar"],

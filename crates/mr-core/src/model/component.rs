@@ -87,7 +87,7 @@ impl Departs {
     /// How a node of `c` departs from its defaults, its knobs set to `values` and made without
     /// the features `without`.
     pub fn of(c: &Component, values: &[(&'static str, f64)], without: &[&'static str]) -> Vec<Departs> {
-        let default = |(name, value): &&(&str, f64)| c.knobs.iter().any(|d| d.name == *name && d.default == *value);
+        let default = |(name, value): &&(&str, f64)| c.knobs.iter().any(|d| d.name == *name && d.default_value() == *value);
         let knobs = values.iter().filter(|v| !default(v)).map(|(name, value)| Departs::Knob(name, *value));
         knobs.chain(without.iter().map(|f| Departs::Without(f))).collect()
     }
@@ -178,7 +178,7 @@ impl Loss {
             let why = match d {
                 Departs::Knob(k, value) => match c.knobs.iter().find(|x| x.name == *k) {
                     None => "it declares no such knob",
-                    Some(x) if x.default == *value => "the knob's default, which its statement of the defaults is of",
+                    Some(x) if x.default_value() == *value => "the knob's default, which its statement of the defaults is of",
                     Some(_) => "",
                 },
                 Departs::Without(f) if !has(f) => "no port of it declares the feature",
@@ -379,7 +379,7 @@ mod tests {
     /// A statement of what the component has not, of a knob's default, or made twice is refused.
     #[test]
     fn a_statement_of_no_value_the_component_can_be_made_at_is_refused() {
-        let c = Component { knobs: vec![KnobDecl { name: "far", default: 4.0, ..KnobDecl::NONE }], ..Component::new("", maker()) };
+        let c = Component { knobs: vec![KnobDecl { name: "far", default: Some(4.0), ..KnobDecl::NONE }], ..Component::new("", maker()) };
         let why = |departing| Loss::RoundingAt(&[], departing).misfit("a", &c);
         assert_eq!(why(&[(Departs::Knob("far", 8.0), &[]), (Departs::Knob("far", 2.0), &[])]), None);
         for (departing, said) in [

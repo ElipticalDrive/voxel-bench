@@ -145,7 +145,7 @@ pub fn component() -> Component {
             field::parted::<ray_query::Hits>("drawn").reads(ray_query::ORIENTATION),
         ],
         outputs: vec![faces::port("faces")],
-        knobs: vec![KnobDecl { name: "keep", default: 8.0, doc: "frames a face stays without a hit meeting it", step: 1.0, ..Default::default() }],
+        knobs: vec![KnobDecl { name: "keep", default: Some(8.0), doc: "frames a face stays without a hit meeting it", step: 1.0, ..Default::default() }],
         functions: vec![FnDecl {
             reads: vec![
                 Read::Input { input: 0, how: Access::AtAny },

@@ -95,7 +95,7 @@ impl DynNode for Node {
 
 /// A knob of whole steps from `range.0` to `range.1`.
 const fn knob(name: &'static str, default: f64, range: (f64, f64), spacing: Spacing, doc: &'static str) -> KnobDecl {
-    KnobDecl { name, default, doc, range: Some(range), step: 1.0, spacing, ..KnobDecl::NONE }
+    KnobDecl { name, default: Some(default), doc, range: Some(range), step: 1.0, spacing, ..KnobDecl::NONE }
 }
 
 pub type Is<'s> = crate::nodes::light_shares::LightShares<'s>;

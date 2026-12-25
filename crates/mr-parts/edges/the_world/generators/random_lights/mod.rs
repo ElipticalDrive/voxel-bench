@@ -24,7 +24,7 @@ pub type Is<'s> = crate::nodes::lights_source::LightsSource<'s>;
 pub fn component() -> Component {
     Component {
         outputs: vec![crate::edges::the_world::port("sky").gives("lighting.sky")],
-        knobs: vec![KnobDecl { name: "seed", default: 1.0, doc: "which lights", step: 1.0, ..Default::default() }],
+        knobs: vec![KnobDecl { name: "seed", default: Some(1.0), doc: "which lights", step: 1.0, ..Default::default() }],
         functions: vec![FnDecl {
             reads: vec![Read::State],
             writes: vec![Write::State, Write::Output { port: 0, how: Out::One }],

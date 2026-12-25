@@ -250,7 +250,7 @@ pub fn technique() -> Component {
     Component {
         knobs: vec![KnobDecl {
             name: "update",
-            default: 1.0,
+            default: Some(1.0),
             doc: "1 patches the columns changed (rebuilding when their box changes), 0 rebuilds on any change",
             modes: &[Mode { value: 1.0, name: "patch" }, Mode { value: 0.0, name: "rebuild" }],
             ..KnobDecl::NONE

@@ -403,7 +403,7 @@ fn $self.ramp(px: vec2<u32>, extent: vec2<u32>) -> u32 {
         c
     };
     let sized = move || Component {
-        knobs: ["w", "h"].map(|name| KnobDecl { name, doc: "planted", default: 4.0, ..KnobDecl::NONE }).to_vec(),
+        knobs: ["w", "h"].map(|name| KnobDecl { name, doc: "planted", default: Some(4.0), ..KnobDecl::NONE }).to_vec(),
         new: mr_core::node_maker(|k| Box::new(planted::Given(["w", "h"].map(|n| k.get(n) as u32).to_vec()))),
         ..planted::size(&[], apis)
     };

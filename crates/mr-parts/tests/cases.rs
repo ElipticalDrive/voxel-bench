@@ -225,7 +225,7 @@ fn values() -> Component {
     );
     c.is = is::<Values>();
     c.knobs = vec![
-        KnobDecl { name: "seed", default: 1.0, doc: "which values", ..Default::default() },
+        KnobDecl { name: "seed", default: Some(1.0), doc: "which values", ..Default::default() },
         KnobDecl { name: "ties", doc: "1: a value twice, the largest three times", ..Default::default() },
     ];
     c
@@ -1364,7 +1364,7 @@ fn telling<const K: u8, const TOO: bool>() -> Component {
     let new = mr_core::node_maker(move |k| Box::new(Telling { seed: if K == 0 { k.get("seed") as u32 } else { 0 }, frame: 0, make }));
     let mut c = Component { inputs, outputs: vec![told::<K>("told")], functions: vec![once("tell", reads, vec![ONE])], meta: GENERATOR, is: is::<Tells<K>>(), ..Component::new("Planted generator of told lists.", new) };
     if K == 0 {
-        c.knobs = vec![KnobDecl { name: "seed", default: 1.0, doc: "which values", ..Default::default() }];
+        c.knobs = vec![KnobDecl { name: "seed", default: Some(1.0), doc: "which values", ..Default::default() }];
     }
     c
 }

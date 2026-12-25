@@ -80,7 +80,7 @@ const NEAR: &[(&str, f64)] = &[("size", 8.0), ("step", 3.0), ("far", 100.0)];
 
 pub fn component() -> Component {
     let docs = ["the cube held, cells a side", "cells it moves on along each axis", "cells it goes away along each axis"];
-    let knob = |name, default, doc| KnobDecl { name, default, doc, step: 1.0, ..Default::default() };
+    let knob = |name, default, doc| KnobDecl { name, default: Some(default), doc, step: 1.0, ..Default::default() };
     let sizes = NEAR.iter().zip(docs).map(|(&(name, default), doc)| knob(name, default, doc));
     Component {
         outputs: vec![

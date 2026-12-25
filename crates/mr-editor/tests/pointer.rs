@@ -1250,7 +1250,7 @@ fn a_knob_with_a_declared_range_offers_a_slider_over_it() {
     assert!(lib.node(&g, prim).component.unwrap().knobs.iter().all(|k| k.range.is_none()));
     // The explaining sentences.
     let said = |decl| {
-        let row = mr_editor::ui::knobs::Row { mark: "", marked: "", switch: false, value: knob.default, default: Some(knob.default), name: knob.name, doc: knob.doc, modes: knob.modes, decl, refused: &[] };
+        let row = mr_editor::ui::knobs::Row { mark: "", marked: "", switch: false, value: knob.default_value(), default: Some(knob.default_value()), name: knob.name, doc: knob.doc, modes: knob.modes, decl, refused: &[] };
         mr_editor::explain::row(&row)
     };
     assert!(said(Some(&knob)).contains(&mr_editor::explain::range_said((low, high))), "{:?}", said(Some(&knob)));
@@ -1296,7 +1296,7 @@ fn a_knob_with_a_declared_range_offers_a_slider_over_it() {
 fn a_slider_walks_a_logarithmic_range_in_ratio() {
     use mr_core::{KnobDecl, Spacing};
     use mr_editor::ui::knobs::{slid, slider_place};
-    let log = KnobDecl { name: "size", default: 4.0, range: Some((1.0, 100.0)), spacing: Spacing::Logarithmic, ..KnobDecl::NONE };
+    let log = KnobDecl { name: "size", default: Some(4.0), range: Some((1.0, 100.0)), spacing: Spacing::Logarithmic, ..KnobDecl::NONE };
     let even = KnobDecl { spacing: Spacing::Linear, ..log };
     let whole = KnobDecl { range: Some((1.0, 64.0)), step: 1.0, ..log };
     let stepped = KnobDecl { range: Some((0.0, 1.0)), step: 0.25, spacing: Spacing::Linear, ..log };

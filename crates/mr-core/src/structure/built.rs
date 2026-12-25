@@ -147,7 +147,7 @@ impl GateSpec {
     pub fn knob(&self, name: &str) -> Option<f64> {
         let declared = crate::gate::KNOBS.iter().find(|k| k.name == name)?;
         let set = self.knobs.iter().rev().find(|(n, _)| n == name);
-        Some(set.map_or(declared.default, |(_, v)| declared.rounded(*v)))
+        Some(set.map_or(declared.default_value(), |(_, v)| declared.rounded(*v)))
     }
 }
 
@@ -177,7 +177,7 @@ impl EdgeSpec {
     pub fn knob(&self, name: &str) -> Option<f64> {
         let declared = self.declared_knobs().iter().find(|k| k.name == name)?;
         let set = self.knobs.iter().rev().find(|(n, _)| n == name);
-        Some(set.map_or(declared.default, |(_, v)| declared.rounded(*v)))
+        Some(set.map_or(declared.default_value(), |(_, v)| declared.rounded(*v)))
     }
 }
 

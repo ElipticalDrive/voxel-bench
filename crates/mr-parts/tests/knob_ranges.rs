@@ -4,14 +4,14 @@
 //! walked in ratio has both ends above 0; and a technique and a reference judging it that state a
 //! knob of the same name state the same range, step and spacing (one declaration for both, never
 //! two copies drifting apart). A camera of a view states no knob: what it shows is the view's to say.
-use mr_core::{Component, InputKnob, KnobDecl, Meaning, Options, Parts, Port, Spacing, Stored, check, meta, model::declared_twice};
+use mr_core::{Component, InputKnob, KnobDecl, Meaning, Options, Parts, Spacing, Stored, check, meta, model::declared_twice};
 
 /// What is wrong with the declaration `k`: a default, an end or a mode off its steps, a step
 /// below 0, a range walked in ratio with an end at or below 0 (or none to walk).
 fn faults(k: &KnobDecl) -> Vec<String> {
     let mut out = vec![];
     let ends = k.range.map_or(vec![], |(low, high)| vec![low, high]);
-    for v in [k.default].into_iter().chain(ends).chain(k.modes.iter().map(|m| m.value)) {
+    for v in [k.default_value()].into_iter().chain(ends).chain(k.modes.iter().map(|m| m.value)) {
         if k.rounded(v) != v {
             out.push(format!("knob {}: {v} lies between its steps of {}", k.name, k.step));
         }
@@ -30,38 +30,34 @@ fn faults(k: &KnobDecl) -> Vec<String> {
 /// from 1/4 has none.
 #[test]
 fn a_planted_knob_off_its_steps_or_spacing_is_refused() {
-    let log = KnobDecl { name: "k", default: 2.0, range: Some((0.25, 64.0)), spacing: Spacing::Logarithmic, ..KnobDecl::NONE };
+    let log = KnobDecl { name: "k", default: Some(2.0), range: Some((0.25, 64.0)), spacing: Spacing::Logarithmic, ..KnobDecl::NONE };
     assert!(faults(&KnobDecl { step: 0.25, ..log }).is_empty());
     assert_eq!(faults(&KnobDecl { range: Some((0.0, 64.0)), ..log }).len(), 1);
     assert_eq!(faults(&KnobDecl { range: Some((-1.0, 64.0)), ..log }).len(), 1);
     assert_eq!(faults(&KnobDecl { range: None, ..log }).len(), 1);
     let stepped = KnobDecl { step: 1.0, range: Some((1.0, 64.0)), spacing: Spacing::Linear, ..log };
-    assert_eq!(faults(&KnobDecl { default: 2.5, ..stepped }).len(), 1);
+    assert_eq!(faults(&KnobDecl { default: Some(2.5), ..stepped }).len(), 1);
     assert_eq!(faults(&KnobDecl { range: Some((0.5, 64.0)), ..stepped }).len(), 1);
 }
 
-/// Every knob declared by whatever declares one, with what: the components, the types' input
-/// nodes (a type of members' and its members'), an asynchronous edge, a gate, the options, the worlds.
+/// Every knob declared by whatever declares one, with what: those of the library
+/// ([`meta::knobs`]) and of the worlds.
 fn declared() -> Vec<(String, KnobDecl)> {
-    fn of_type(port: &Port, out: &mut Vec<(String, KnobDecl)>) {
-        out.extend(mr_core::input::declared(port).map(|k| (format!("edge type {}", port.category_name()), k.knob)));
-        if let Some(parts) = port.parts.as_ref().filter(|p| p.members) {
-            (0..parts.parts.len()).for_each(|k| of_type(&port.member(k), out));
-        }
-    }
+    let worlds = mr_parts::worlds().into_iter().map(|(n, w)| (format!("world `{n}`"), w.settings.to_vec()));
+    let all = meta::knobs(&mr_parts::library()).into_iter().chain(worlds);
+    all.flat_map(|(of, knobs)| knobs.into_iter().map(move |k| (of.clone(), k))).collect()
+}
+
+/// Nothing is warned of the library and its worlds as they are: every knob states its default and
+/// what it does. A world's setting stating no default is warned of, naming both.
+#[test]
+fn every_knob_states_its_default_and_what_it_does() {
     let lib = mr_parts::library();
-    let mut out = vec![];
-    for (name, c) in lib.components().iter().filter_map(|(n, _)| lib.component(n).map(|c| (*n, c))) {
-        out.extend(c.knobs.iter().map(|k| (name.to_string(), *k)));
-    }
-    mr_core::input::stored_types(&lib).iter().for_each(|(_, port)| of_type(port, &mut out));
-    of_type(&(mr_parts::worlds()[0].1.port)("world"), &mut out);
-    let edge = mr_testing::structure("spine-async").edges.into_iter().find(|e| e.asynchronous).expect("an asynchronous edge");
-    out.extend(edge.declared_knobs().iter().map(|k| ("an asynchronous edge".into(), *k)));
-    out.extend(mr_core::gate::KNOBS.iter().map(|k| ("a gate".into(), *k)));
-    out.extend(Options::KNOBS.iter().map(|o| ("the options".into(), o.knob)));
-    out.extend(mr_parts::worlds().iter().flat_map(|(n, w)| w.settings.iter().map(move |k| (format!("world {n}"), *k))));
-    out
+    assert_eq!(mr_parts::warned(&lib, &mr_parts::worlds()), Vec::<String>::new());
+    let (_, one) = mr_parts::worlds().swap_remove(0);
+    let settings = &[KnobDecl { name: "k", default: None, doc: "planted", ..KnobDecl::NONE }];
+    let said = mr_parts::warned(&lib, &[("planted", mr_parts::World { settings, ..one })]);
+    assert_eq!(said, ["world `planted`: its knob `k` states no default, so it is 0"]);
 }
 
 /// No knob has a fault ([`faults`]), whoever declares it, and a range holds its default; the
@@ -69,12 +65,12 @@ fn declared() -> Vec<(String, KnobDecl)> {
 #[test]
 fn every_knob_states_values_on_its_steps_and_a_walk_it_can_take() {
     let all = declared();
-    for of in ["edge type camera data", "edge type world", "an asynchronous edge", "a gate", "the options", "world "] {
+    for of in ["edge type `camera data`", "edge type `world`", "an asynchronous edge", "a gate", "the set of compile options", "world `"] {
         assert!(all.iter().any(|(o, k)| o.starts_with(of) && k.range.is_some()), "{of}: no range declared");
     }
     let mut found: Vec<String> = all.iter().flat_map(|(of, k)| faults(k).into_iter().map(move |f| format!("{of}: {f}"))).collect();
-    let outside = |k: &KnobDecl| k.range.is_some_and(|(low, high)| !(low < high && (low..=high).contains(&k.default)));
-    found.extend(all.iter().filter(|(_, k)| outside(k)).map(|(of, k)| format!("{of}: knob {}: {} in {:?}", k.name, k.default, k.range)));
+    let outside = |k: &KnobDecl| k.range.is_some_and(|(low, high)| !(low < high && (low..=high).contains(&k.default_value())));
+    found.extend(all.iter().filter(|(_, k)| outside(k)).map(|(of, k)| format!("{of}: knob {}: {} in {:?}", k.name, k.default_value(), k.range)));
     for (name, w) in mr_parts::worlds() {
         let off = |(n, v): &&(&str, f64)| w.settings.iter().find(|k| k.name == *n).is_none_or(|k| k.rounded(*v) != *v);
         found.extend(w.small.iter().filter(off).map(|(n, v)| format!("world {name}: small at {n} {v}")));
@@ -86,7 +82,7 @@ fn every_knob_states_values_on_its_steps_and_a_walk_it_can_take() {
 /// library and its worlds as they are have none.
 #[test]
 fn two_knobs_of_one_name_in_one_declaration_are_refused() {
-    let k = |default| KnobDecl { name: "k", default, ..KnobDecl::NONE };
+    let k = |default| KnobDecl { name: "k", default: Some(default), ..KnobDecl::NONE };
     let twice = |of: &str| format!("{of} declares two knobs named `k`: the second could never be set");
     assert_eq!(meta::refused(&mr_parts::library()), Vec::<String>::new());
     assert_eq!(mr_parts::refused_worlds(&mr_parts::worlds()), Vec::<String>::new());
@@ -113,6 +109,20 @@ fn two_knobs_of_one_name_in_one_declaration_are_refused() {
         p.stored = p.stored.map(|s| Stored { input_knobs: &[K, K], ..s });
     });
     assert!(said.contains(&twice("edge type `camera data`")), "{said:#?}");
+    // One name for two settings of one view: a knob, and a part it requests, a feature of the
+    // system or a field of its value.
+    let c = mr_parts::library().component("pinhole_camera").expect("a camera");
+    let view = c.inputs.into_iter().find(|p| p.stored.is_some_and(|s| !s.input_knobs.is_empty())).expect("a view");
+    let part = view.parts.as_ref().expect("parts").stated[0];
+    for name in [part, mr_core::of_system::OF_SYSTEM[0].name, view.stored.expect("stored").fields[0].name] {
+        let knobs: &'static [InputKnob] = Box::leak(Box::new([InputKnob { knob: KnobDecl { name, ..K.knob }, ..K }]));
+        let said = refused(&|c| {
+            let p = c.inputs.iter_mut().find(|p| p.ty == view.ty).expect("a view");
+            p.stored = p.stored.map(|s| Stored { input_knobs: knobs, ..s });
+        });
+        let twice = format!("edge type `camera data` declares two knobs named `{name}`: the second could never be set");
+        assert!(said.contains(&twice), "{said:#?}");
+    }
     let said = refused(&|c| {
         let mut world = (mr_parts::worlds()[0].1.port)("world");
         world.parts = world.parts.map(|p| Parts { input_knobs: &[K, K], ..p });

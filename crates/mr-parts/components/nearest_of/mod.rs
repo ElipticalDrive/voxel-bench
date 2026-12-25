@@ -49,6 +49,7 @@ pub fn component() -> Component {
         outputs: vec![ray_query::port("query").carries("first").carries("second")],
         knobs: vec![mr_core::KnobDecl {
             name: "join",
+            default: Some(0.0),
             doc: "of the two queries' hits at equal t: 0 the first's, 1 the second's",
             modes: &[mr_core::Mode { value: 0.0, name: "first" }, mr_core::Mode { value: 1.0, name: "second" }],
             ..Default::default()

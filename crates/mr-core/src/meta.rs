@@ -6,7 +6,7 @@ use std::any::TypeId;
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use crate::{Among, ApiDecl, CheckedBy, Component, EdgeOf, BuiltStructure, Library, Meaning, MetaField, Need, NodeType, Port, Takes, model::declared_twice};
+use crate::{Among, ApiDecl, CheckedBy, Component, EdgeOf, BuiltStructure, Library, Meaning, MetaField, Need, NodeType, Port, Takes, model::{KnobDecl, declared_twice, unstated}};
 
 /// Sorted types.
 fn sorted(t: impl Iterator<Item = TypeId>) -> Vec<TypeId> {
@@ -286,27 +286,47 @@ pub fn refused(lib: &Library) -> Vec<String> {
     out.extend(types.iter().flat_map(|(n, t)| checks(&made, n, t).1));
     out.extend(types.iter().flat_map(|(n, t)| same_misfit(n, t)));
     out.extend(made.parts.iter().filter_map(|p| misfit(&made, lib.apis(), p.name, &p.component).or_else(|| undecided(lib, &made, p.name, &p.component))));
-    let options = crate::Options::KNOBS.iter().map(|o| &o.knob);
-    out.extend(declared_twice("an asynchronous edge", crate::asynchronous::KNOBS));
-    out.extend(declared_twice("a gate", crate::gate::KNOBS));
-    out.extend(declared_twice("the set of compile options", options));
-    let mut seen = vec![];
-    for p in made.parts.iter().flat_map(|p| p.component.inputs.iter().chain(&p.component.outputs)) {
-        input_knobs_twice(p, &mut seen, &mut out);
-    }
+    out.extend(shared_knobs(&made).iter().filter_map(|(of, knobs)| declared_twice(of, knobs)));
     out
 }
 
-/// Why the knobs an input node of `port`'s type holds, and one of each of its members' types, are
-/// refused ([`declared_twice`]), each type once (those met: `seen`).
-fn input_knobs_twice(port: &Port, seen: &mut Vec<TypeId>, out: &mut Vec<String>) {
-    if seen.contains(&port.ty) {
+/// What is warned of `lib`, each in plain words, none of it refused: a knob whose declaration
+/// states no default, which is then 0, or does not say what it does ([`unstated`]).
+pub fn warned(lib: &Library) -> Vec<String> {
+    knobs(lib).iter().flat_map(|(of, knobs)| unstated(of, knobs)).collect()
+}
+
+/// Every declaration of knobs of `lib`: what declares them, in words, with its knobs, of the
+/// components, the edge types (their input nodes'), an asynchronous edge, a gate and the options.
+pub fn knobs(lib: &Library) -> Vec<(String, Vec<KnobDecl>)> {
+    let made = lib.made();
+    let components = made.parts.iter().map(|p| (format!("component `{}`", p.name), p.component.knobs.clone()));
+    components.chain(shared_knobs(&made)).collect()
+}
+
+/// The declarations of [`knobs`] that are no component's.
+fn shared_knobs(made: &Made) -> Vec<(String, Vec<KnobDecl>)> {
+    let mut types = vec![];
+    for p in made.parts.iter().flat_map(|p| p.component.inputs.iter().chain(&p.component.outputs)) {
+        with_members(p, &mut types);
+    }
+    let of_type = |p: &Port| (format!("edge type `{}`", p.category_name()), crate::input::declared(p).map(|k| k.knob).collect());
+    let mut out: Vec<_> = types.iter().map(of_type).collect();
+    out.push(("an asynchronous edge".into(), crate::asynchronous::KNOBS.to_vec()));
+    out.push(("a gate".into(), crate::gate::KNOBS.to_vec()));
+    out.push(("the set of compile options".into(), crate::Options::KNOBS.iter().map(|o| o.knob).collect()));
+    out
+}
+
+/// Adds to `types` a port of `port`'s type and of each of its members', to any depth, each type
+/// once.
+fn with_members(port: &Port, types: &mut Vec<Port>) {
+    if types.iter().any(|p| p.ty == port.ty) {
         return;
     }
-    seen.push(port.ty);
-    out.extend(declared_twice(&format!("edge type `{}`", port.category_name()), crate::input::declared(port).map(|k| &k.knob)));
+    types.push(port.clone());
     if let Some(parts) = port.parts.as_ref().filter(|p| p.members) {
-        (0..parts.parts.len()).for_each(|k| input_knobs_twice(&port.member(k), seen, out));
+        (0..parts.parts.len()).for_each(|k| with_members(&port.member(k), types));
     }
 }
 

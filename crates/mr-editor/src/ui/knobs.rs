@@ -61,7 +61,7 @@ impl<'a> Row<'a> {
             marked: "",
             switch: false,
             value,
-            default: decl.map(|d| d.default),
+            default: decl.map(|d| d.default_value()),
             name,
             doc: decl.map_or("", |d| d.doc),
             modes: decl.map_or(&[], |d| d.modes),

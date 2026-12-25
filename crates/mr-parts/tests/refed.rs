@@ -231,7 +231,7 @@ fn a_storage_remade_is_given_what_the_programs_own_supplier_holds() {
     let moved = shown(8, None);
     assert!(moved != first, "the window moved");
     assert!(shown(8, Some(other)) == moved, "the storage remade, the window standing");
-    assert!(shown(16, Some(knob.default)) != moved, "the storage remade as the window moves");
+    assert!(shown(16, Some(knob.default_value())) != moved, "the storage remade as the window moves");
 }
 
 /// A world's setting changed while its program runs shows the world of the new value alone, as a

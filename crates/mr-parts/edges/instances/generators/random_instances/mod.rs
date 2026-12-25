@@ -84,7 +84,7 @@ impl DynNode for Node {
 pub type Is<'s> = crate::nodes::instances_source::InstancesSource<'s>;
 
 pub fn component() -> Component {
-    let whole = |name, default, doc| KnobDecl { name, default, doc, step: 1.0, ..Default::default() };
+    let whole = |name, default, doc| KnobDecl { name, default: Some(default), doc, step: 1.0, ..Default::default() };
     Component {
         outputs: vec![instances::port("instances").within(instances::WHOLE, &[("whole", 1.0)])],
         knobs: vec![

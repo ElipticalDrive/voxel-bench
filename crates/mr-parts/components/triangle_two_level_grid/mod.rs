@@ -146,7 +146,7 @@ fn rule() -> Rule<grid::Grid> {
         knobs: vec![
             mr_core::KnobDecl {
                 name: "density",
-                default: 2.0,
+                default: Some(2.0),
                 doc: "about how many sub-cells per triangle (at most 8 along an axis, 0.1 to 16)",
                 range: Some((0.1, 16.0)),
                 spacing: mr_core::Spacing::Logarithmic,
@@ -162,7 +162,7 @@ fn rule() -> Rule<grid::Grid> {
 fn the_grid_answers_as_every_triangle_tried() {
     for density in [0.5, 2.0, 8.0] {
         let mut rule = rule();
-        rule.knobs[0].default = density;
+        rule.knobs[0].default = Some(density);
         trees::answers_as_every_item_tried::<Value, _>(rule);
     }
 }

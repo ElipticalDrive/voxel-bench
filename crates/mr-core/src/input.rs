@@ -180,7 +180,7 @@ pub fn with_fields(port: &Port, words: Option<Vec<u32>>, fields: &[(String, f64)
 /// type's order.
 pub fn knobs(port: &Port, fields: &[(String, f64)]) -> Vec<(crate::InputKnob, f64)> {
     let said = |k: &crate::InputKnob| {
-        fields.iter().rev().find(|(n, _)| n == k.knob.name).map_or(k.knob.default, |f| k.knob.rounded(f.1))
+        fields.iter().rev().find(|(n, _)| n == k.knob.name).map_or(k.knob.default_value(), |f| k.knob.rounded(f.1))
     };
     declared(port).map(|k| (*k, said(k))).collect()
 }
@@ -197,7 +197,7 @@ pub fn declared(port: &Port) -> impl Iterator<Item = &'static crate::InputKnob> 
 /// elements, each seeing the values of all ([`crate::InputKnob::apply`]).
 pub fn prepared(port: &Port, knobs: &[(crate::InputKnob, f64)], mut words: Vec<u32>) -> Vec<u32> {
     let n = port.stored.expect("an input's type is stored").words;
-    if knobs.iter().all(|(k, v)| *v == k.knob.default) {
+    if knobs.iter().all(|(k, v)| *v == k.knob.default_value()) {
         return words;
     }
     let values: Vec<(&str, f64)> = knobs.iter().map(|(k, v)| (k.knob.name, *v)).collect();
@@ -535,7 +535,7 @@ pub(crate) fn expand(structure: &BuiltStructure, lib: &Library) -> ((BuiltStruct
         let port = port.holding(held);
         let knobs: Vec<_> = spec.knobs.iter().copied().chain(knobs(&port, &spec.fields)).collect();
         let given = match with_fields(&port, None, &spec.fields) {
-            Ok(given) if knobs.iter().all(|(k, v)| *v == k.knob.default) => given,
+            Ok(given) if knobs.iter().all(|(k, v)| *v == k.knob.default_value()) => given,
             Ok(given) => Some(prepared(&port, &knobs, given.unwrap_or_else(|| empty(&port)))),
             Err(e) => {
                 errors.push(invalid(&spec.name, e));
@@ -613,7 +613,7 @@ impl Giver {
             return Ok(true);
         }
         self::whole(&self.port, &words)?;
-        let words: Arc<[u32]> = match self.knobs.iter().all(|(k, v)| *v == k.knob.default) {
+        let words: Arc<[u32]> = match self.knobs.iter().all(|(k, v)| *v == k.knob.default_value()) {
             true => words,
             false => prepared(&self.port, &self.knobs, words.to_vec()).into(),
         };

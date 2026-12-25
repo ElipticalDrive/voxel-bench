@@ -15,12 +15,12 @@ pub(crate) const fn size(name: &'static str, default: f64, range: (f64, f64), do
 
 /// Any number of its range, walked evenly: a share, an angle.
 pub(crate) const fn share(name: &'static str, default: f64, range: (f64, f64), doc: &'static str) -> KnobDecl {
-    KnobDecl { name, default, doc, range: Some(range), ..KnobDecl::NONE }
+    KnobDecl { name, default: Some(default), doc, range: Some(range), ..KnobDecl::NONE }
 }
 
 /// Off (0, the default) or on (1).
 pub(crate) const fn switch(name: &'static str, doc: &'static str) -> KnobDecl {
-    KnobDecl { name, doc, modes: &[Mode { value: 0.0, name: "off" }, Mode { value: 1.0, name: "on" }], ..KnobDecl::NONE }
+    KnobDecl { name, default: Some(0.0), doc, modes: &[Mode { value: 0.0, name: "off" }, Mode { value: 1.0, name: "on" }], ..KnobDecl::NONE }
 }
 
 /// How many cells a world changes each value after the first (none by default).

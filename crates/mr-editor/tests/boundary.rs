@@ -305,7 +305,7 @@ fn one_world_feeds_its_inputs() {
     assert!(says(&first, &named));
     for k in world.settings {
         let r = &row(&first, k.name);
-        assert_eq!((r.value, r.decl, r.by), (k.default, Some(*k), None));
+        assert_eq!((r.value, r.decl, r.by), (k.default_value(), Some(*k), None));
         // Drawn as a component's knob is: its range walked by a slider.
         assert_eq!(mr_editor::ui::knobs::Row::of(r).decl.map(|d| d.range), Some(k.range));
         assert!(k.range.is_some() || !k.modes.is_empty(), "{}", k.name);
@@ -384,7 +384,7 @@ fn features_are_rows_of_outputs() {
     // Requested by the view (its knob; as the world uses it where unsaid); off it is another
     // frame, and said in the structure, on the view.
     let r = row(&lines(&e, "image"), on);
-    assert_eq!((r.value, r.decl.map(|d| d.default)), (1.0, Some(1.0)));
+    assert_eq!((r.value, r.decl.map(|d| d.default_value())), (1.0, Some(1.0)));
     e.push(r.set(Some(0.0)));
     assert!(e.frame().is_empty());
     assert!(!open(&e).doc.dirty() && open(&e).around.fields.iter().any(|f| f.1 == on && f.2 == 0.0), "{:?}", open(&e).around.fields);
@@ -428,7 +428,7 @@ fn a_world_using_what_the_program_lacks_is_refused_at_the_view_s_rows() {
     until(&mut e, SIZE, "refused", refused);
     for f in lacking {
         let r = placed(&e, f);
-        assert_eq!((r.value, r.decl.map(|d| d.default)), (1.0, Some(1.0)), "{f}");
+        assert_eq!((r.value, r.decl.map(|d| d.default_value())), (1.0, Some(1.0)), "{f}");
         assert!(r.refused.iter().any(|w| w.contains("does not support")), "{f}: {:?}", open(&e).session.reasons());
     }
     assert!(placed(&e, "lighting").refused.is_empty());
@@ -440,7 +440,7 @@ fn a_world_using_what_the_program_lacks_is_refused_at_the_view_s_rows() {
     assert!(!refused(&e) && !open(&e).doc.dirty(), "{:?}", open(&e).session.reasons());
     for f in lacking {
         let r = placed(&e, f);
-        assert_eq!((r.value, r.decl.map(|d| d.default), r.refused.len()), (0.0, Some(1.0), 0), "{f}");
+        assert_eq!((r.value, r.decl.map(|d| d.default_value()), r.refused.len()), (0.0, Some(1.0), 0), "{f}");
         assert!(says(&lines(&e, "view"), &format!("without {f}, which glass_shell uses")), "{:?}", lines(&e, "view"));
     }
     e.push(placed(&e, "transparency").set(None));
@@ -461,7 +461,7 @@ fn an_output_shows_the_features_of_the_system_and_sets_them_live() {
     let r = row(&lines(&e, "lit"), SKIP);
     let sets = Sets::Field { input: "near".into(), field: SKIP.into(), driven: false };
     let k = r.decl.expect("a feature declared");
-    assert_eq!((r.value, k.default, k.modes.len(), r.sets.clone()), (1.0, 1.0, 2, sets));
+    assert_eq!((r.value, k.default_value(), k.modes.len(), r.sets.clone()), (1.0, 1.0, 2, sets));
     assert!(!k.doc.is_empty());
     assert_eq!(row(&lines(&e, "near"), SKIP).value, 1.0);
     for (to, shown) in [(Some(0.0), 0.0), (None, 1.0), (Some(0.0), 0.0)] {
@@ -701,7 +701,7 @@ fn a_storage_remade_by_a_knob_is_filled_again_from_the_world() {
         for value in mr_testing::other_values(k) {
             let mut fresh = g.clone();
             fresh.nodes.iter_mut().find(|n| n.id == store.id).unwrap().knobs.push((k.name.into(), value));
-            cases.push((k.name, k.default, value, settled(&mut editor(&fresh), SIZE)));
+            cases.push((k.name, k.default_value(), value, settled(&mut editor(&fresh), SIZE)));
         }
     }
     assert!(!cases.is_empty(), "{} declares no knob", store.component);
@@ -833,7 +833,7 @@ fn textures_are_a_feature_of_outputs_fed_by_the_textured_world() {
     until(&mut e, SIZE, "the status", |e| open(e).session.status().is_some_and(|s| !s.features.is_empty()));
     // Requested by the view: its knob, as the world uses it where unsaid.
     let r = row(&lines(&e, "image"), "textures");
-    assert_eq!((r.value, r.decl.map(|d| d.default)), (1.0, Some(1.0)));
+    assert_eq!((r.value, r.decl.map(|d| d.default_value())), (1.0, Some(1.0)));
     // Off: rebuilt, another frame, the view's knob said so.
     e.push(r.set(Some(0.0)));
     assert!(e.frame().is_empty());

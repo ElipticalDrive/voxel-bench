@@ -26,7 +26,7 @@ mr_core::node_type! {
 pub fn thickness() -> KnobDecl {
     KnobDecl {
         name: "thickness",
-        default: 0.0,
+        default: Some(0.0),
         doc: "how deep what a pixel saw is taken to be, as the log2 of cells: 2^thickness",
         range: Some((-4.0, 4.0)),
         step: 0.25,

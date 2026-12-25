@@ -47,7 +47,7 @@ impl DynNode for Node {
 pub type Is<'s> = crate::nodes::openness_samples::OpennessSamples<'s>;
 
 pub fn component() -> Component {
-    let whole = |name, default, doc| KnobDecl { name, default, doc, step: 1.0, ..Default::default() };
+    let whole = |name, default, doc| KnobDecl { name, default: Some(default), doc, step: 1.0, ..Default::default() };
     Component {
         inputs: vec![sky_openness::port("openness"), camera_data::port("view")],
         outputs: vec![field::port::<Sample>("samples")],

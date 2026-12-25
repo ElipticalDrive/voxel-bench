@@ -171,7 +171,7 @@ impl DynNode for BatchNode {
 pub fn batch() -> Component {
     Component {
         outputs: vec![super::batch::port("rays")],
-        knobs: vec![KnobDecl { name: "count", default: 100.0, step: 1.0, ..Default::default() }],
+        knobs: vec![KnobDecl { name: "count", default: Some(100.0), step: 1.0, ..Default::default() }],
         functions: vec![FnDecl {
             writes: vec![Write::Output { port: 0, how: Out::One }],
             apis: vec!["scalar"],

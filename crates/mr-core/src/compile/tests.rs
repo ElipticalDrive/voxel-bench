@@ -345,7 +345,7 @@ fn lib() -> Library {
             ("dial", crate::component_maker(|| Component {
                 knobs: vec![crate::KnobDecl {
                     name: "k",
-                    default: 0.0,
+                    default: Some(0.0),
                     doc: "its value",
                     step: 1.0,
                     ..crate::KnobDecl::NONE
@@ -1320,7 +1320,7 @@ struct TwoNumbers;
 fn knobbed() -> Library {
     let mut lib = lib();
     let make = || Component {
-        knobs: vec![crate::KnobDecl { name: "k", default: 0.0, doc: "its value", ..crate::KnobDecl::NONE }],
+        knobs: vec![crate::KnobDecl { name: "k", default: Some(0.0), doc: "its value", ..crate::KnobDecl::NONE }],
         new: crate::node_maker(|k| Box::new(Num(k.get("k") as u32))),
         ..component(false, num("out"))
     };

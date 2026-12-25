@@ -513,7 +513,7 @@ fn library() -> Library {
     let sums = vec![Read::Input { input: 0, how: Access::AtAny }, Read::State];
     let summed = Component {
         functions: vec![FnDecl { writes: vec![Write::State, Write::Output { port: 0, how: Out::One }], ..f(sums, false) }],
-        knobs: vec![mr_core::KnobDecl { name: "scale", default: 1.0, ..Default::default() }],
+        knobs: vec![mr_core::KnobDecl { name: "scale", default: Some(1.0), ..Default::default() }],
         new: mr_core::node_maker(|k| Box::new(Summed(k.get("scale") as u32, vec![]))),
         ..plus.clone()
     };
@@ -540,7 +540,7 @@ fn library() -> Library {
     let sevens = Component {
         inputs: vec![],
         functions: vec![FnDecl { writes: vec![Write::Output { port: 0, how: Out::Whole(mr_core::GridSize::Knobs(&WIDTH)) }], ..f(vec![], true) }],
-        knobs: vec![mr_core::KnobDecl { name: "width", default: 1.0, ..Default::default() }],
+        knobs: vec![mr_core::KnobDecl { name: "width", default: Some(1.0), ..Default::default() }],
         new: mr_core::node_maker(|_| Box::new(Sevens)),
         ..rowed.clone()
     };
@@ -1892,7 +1892,7 @@ impl DynNode for Given {
 
 /// The hosted source's component, the eye's place a knob: at its default, the same view.
 fn far_view() -> Component {
-    let x = mr_core::KnobDecl { name: "x", default: 1.0, doc: "where the eye stands", ..Default::default() };
+    let x = mr_core::KnobDecl { name: "x", default: Some(1.0), doc: "where the eye stands", ..Default::default() };
     Component { knobs: vec![x], new: mr_core::node_maker(|k| Box::new(ViewFrom(k.get("x") as f32))), ..far_own::given() }
 }
 

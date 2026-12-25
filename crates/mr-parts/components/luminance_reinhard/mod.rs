@@ -65,7 +65,7 @@ pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("colour").carries("colour")],
-        knobs: vec![KnobDecl { name: "white", default: 2.0, doc: "the luminance mapped to 1", ..Default::default() }],
+        knobs: vec![KnobDecl { name: "white", default: Some(2.0), doc: "the luminance mapped to 1", ..Default::default() }],
         functions: vec![field::map::function("toned", &camera_data::PIXELS)],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{Node::toned}"))],
         meta: &[("is", "technique"), ("effect", "curve")],

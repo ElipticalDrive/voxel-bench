@@ -181,7 +181,7 @@ impl Card {
 /// The entry of world `w` feeding `inputs`: its doc, its picture, the inputs it feeds as facts,
 /// its settings with their defaults in its card.
 fn world(w: &crate::describe::WorldAbout, inputs: &[String], now: bool) -> Entry {
-    let settings = w.settings.iter().map(|s| format!("{} = {}: {}", s.name, s.default, s.doc));
+    let settings = w.settings.iter().map(|s| format!("{} = {}: {}", s.name, s.default_value(), s.doc));
     let description = std::iter::once(w.doc.to_string()).chain(settings).collect::<Vec<_>>().join("\n");
     let facts = inputs.iter().map(|i| ("feeds".to_string(), i.clone())).collect();
     let doc = w.doc.into();

@@ -67,7 +67,7 @@ impl DynNode for Node {
 pub type Is<'s> = crate::nodes::share_samples::ShareSamples<'s>;
 
 pub fn component() -> Component {
-    let whole = |name, default, doc| KnobDecl { name, default, doc, step: 1.0, ..Default::default() };
+    let whole = |name, default, doc| KnobDecl { name, default: Some(default), doc, step: 1.0, ..Default::default() };
     crate::featured::by_view(Component {
         inputs: vec![light_share::port("share").reads_with(COLOUR, COLOURED_SHADOWS), camera_data::port("view")],
         outputs: vec![field::port::<Sample>("samples")],

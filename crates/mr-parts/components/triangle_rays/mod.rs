@@ -62,17 +62,19 @@ pub fn component() -> Component {
         knobs: vec![
             mr_core::KnobDecl {
                 name: "edge",
+                default: Some(0.0),
                 doc: "a point on an edge or corner: 0 closed (the triangle's), 1 open (not), 2 any",
                 modes: &[mr_core::Mode { value: 0.0, name: "closed" }, mr_core::Mode { value: 1.0, name: "open" }],
                 ..Default::default()
             },
             mr_core::KnobDecl {
                 name: "tie",
+                default: Some(0.0),
                 doc: "of equally near triangles: 0 the first listed, 1 the last, 2 any",
                 modes: &[mr_core::Mode { value: 0.0, name: "first" }, mr_core::Mode { value: 1.0, name: "last" }],
                 ..Default::default()
             },
-            mr_core::KnobDecl { name: "plane", doc: "a ray in a triangle's plane: 0 misses it", modes: &[mr_core::Mode { value: 0.0, name: "miss" }], ..Default::default() },
+            mr_core::KnobDecl { name: "plane", default: Some(0.0), doc: "a ray in a triangle's plane: 0 misses it", modes: &[mr_core::Mode { value: 0.0, name: "miss" }], ..Default::default() },
             ray_query::rank_knob(),
         ],
         functions: vec![FnDecl {

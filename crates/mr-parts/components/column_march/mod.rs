@@ -493,7 +493,7 @@ impl Ports {
 pub type Is<'s> = crate::nodes::height_hits::HeightHits<'s>;
 
 pub fn component() -> Component {
-    let knob = |name, default, doc| KnobDecl { name, default, doc, ..Default::default() };
+    let knob = |name, default, doc| KnobDecl { name, default: Some(default), doc, ..Default::default() };
     Component {
         knobs: vec![
             knob("tmax", 1000.0, "how far rays go"),
@@ -501,6 +501,7 @@ pub fn component() -> Component {
             knob("in_plane", camera::IN_PLANE as f64, "how far a ray may stray from the vertical plane of its screen column and count as in it, in units of its direction and of the world (tilt 0)"),
             KnobDecl {
                 name: "tilt",
+                default: Some(0.0),
                 doc: "cameras whose screen columns are not vertical planes: 0 refused (exact), 1 rays projected into the column's plane",
                 modes: &[Mode { value: 0.0, name: "exact" }, Mode { value: 1.0, name: "project" }],
                 ..Default::default()

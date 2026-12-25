@@ -183,7 +183,7 @@ pub fn component() -> Component {
             hits_query::thickness(),
             KnobDecl {
                 name: "stride",
-                default: 1.0,
+                default: Some(1.0),
                 doc: "how many pixels each step along the line passes, one of them asked",
                 range: Some((1.0, 8.0)),
                 step: 1.0,

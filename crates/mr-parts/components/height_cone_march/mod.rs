@@ -140,7 +140,7 @@ pub fn component() -> Component {
         outputs: vec![ray_query::port("query").gives(ray_query::ORIENTATION)],
         knobs: vec![KnobDecl {
             name: "reach",
-            default: 16.0,
+            default: Some(16.0),
             doc: "how many cells around a column are regarded, and one more than a ray is taken sideways at once (2 to 64): farther steps, for more work whenever the heightfield changes (by its square)",
             range: Some((2.0, 64.0)), step: 1.0, spacing: Spacing::Logarithmic, ..Default::default()
         }],

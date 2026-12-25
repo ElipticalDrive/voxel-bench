@@ -234,8 +234,8 @@ pub fn component() -> Component {
         inputs: vec![heightfield::port("heightfield")],
         outputs: vec![ray_query::port("query").gives(ray_query::ORIENTATION)],
         knobs: vec![
-            KnobDecl { name: "step", default: STEP, doc: "the distance between points of the linear search, in cells of the plane (at least 1/64)", ..Default::default() },
-            KnobDecl { name: "refine", default: REFINE, doc: "the halvings of the binary search", step: 1.0, ..Default::default() },
+            KnobDecl { name: "step", default: Some(STEP), doc: "the distance between points of the linear search, in cells of the plane (at least 1/64)", ..Default::default() },
+            KnobDecl { name: "refine", default: Some(REFINE), doc: "the halvings of the binary search", step: 1.0, ..Default::default() },
         ],
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::Calls }],

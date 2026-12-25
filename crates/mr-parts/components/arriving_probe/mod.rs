@@ -48,7 +48,7 @@ impl DynNode for Node {
 pub type Is<'s> = crate::nodes::arriving_samples::ArrivingSamples<'s>;
 
 pub fn component() -> Component {
-    let whole = |name, default, doc| KnobDecl { name, default, doc, step: 1.0, ..Default::default() };
+    let whole = |name, default, doc| KnobDecl { name, default: Some(default), doc, step: 1.0, ..Default::default() };
     Component {
         inputs: vec![arriving_light::port("arriving"), camera_data::port("view")],
         outputs: vec![field::port::<Sample>("samples")],

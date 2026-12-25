@@ -330,7 +330,7 @@ mod tests {
         let one = |mut out: Vec<Option<mr_core::Value>>| out.remove(0).expect("given");
         let from = |port: Port, seed: u32| {
             let mut c = made.part(port.generators[0]).expect("listed").component.clone();
-            c.knobs.iter_mut().filter(|k| k.name == "seed").for_each(|k| k.default = f64::from(seed));
+            c.knobs.iter_mut().filter(|k| k.name == "seed").for_each(|k| k.default = Some(f64::from(seed)));
             one(call(&c, &[]).unwrap())
         };
         let asked = super::super::reference();

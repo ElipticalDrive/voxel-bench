@@ -111,7 +111,7 @@ fn rule() -> Rule<Grid> {
         knobs: vec![
             mr_core::KnobDecl {
                 name: "density",
-                default: 2.0,
+                default: Some(2.0),
                 doc: "about how many grid cells per triangle (at most 64 along an axis)",
                 ..Default::default()
             },
@@ -125,7 +125,7 @@ fn rule() -> Rule<Grid> {
 fn the_grid_answers_as_every_triangle_tried() {
     for density in [0.5, 2.0, 8.0] {
         let mut rule = rule();
-        rule.knobs[0].default = density;
+        rule.knobs[0].default = Some(density);
         trees::answers_as_every_item_tried::<Value, _>(rule);
     }
 }

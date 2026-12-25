@@ -21,7 +21,7 @@ use crate::{
 
 /// The declared default of knob `knob` of `component`; `None`: it declares none of that name.
 pub(crate) fn knob_default(lib: &Library, component: &str, knob: &str) -> Option<f64> {
-    lib.component(component)?.knobs.iter().find(|k| k.name == knob).map(|k| k.default)
+    lib.component(component)?.knobs.iter().find(|k| k.name == knob).map(|k| k.default_value())
 }
 
 /// A port, as its component declares it (or only as an edge names it).
@@ -143,7 +143,7 @@ pub struct NodeAbout {
 /// Something off (0) or on (1) as a knob is declared, `on` by default.
 pub(crate) fn feature(name: &'static str, on: bool, doc: &'static str) -> KnobDecl {
     const OFF_ON: &[Mode] = &[Mode { value: 0.0, name: "off" }, Mode { value: 1.0, name: "on" }];
-    KnobDecl { name, default: f64::from(u8::from(on)), doc, modes: OFF_ON, ..KnobDecl::NONE }
+    KnobDecl { name, default: Some(f64::from(u8::from(on))), doc, modes: OFF_ON, ..KnobDecl::NONE }
 }
 
 /// A field of an input node's value, as the structure gives it.
@@ -183,7 +183,7 @@ impl WorldAbout {
     /// type it feeds is shown.
     pub fn picture(&self) -> Option<Picture> {
         let make = || {
-            let defaults: Vec<f64> = self.settings.iter().map(|s| s.default).collect();
+            let defaults: Vec<f64> = self.settings.iter().map(|s| s.default_value()).collect();
             let observers = mr_parts::observers();
             self.made.iter().find_map(|(ty, feed)| {
                 let o = observers.iter().find(|o| o.ty == *ty)?;
@@ -596,7 +596,7 @@ impl Described {
     pub fn fields(&self, i: &InputSpec) -> Vec<FieldAbout> {
         let given = |name: &str| i.fields.iter().rev().find(|(n, _)| n == name).map(|f| f.1);
         let mut out = vec![];
-        let about = |k: KnobDecl| FieldAbout { name: k.name.into(), value: given(k.name).unwrap_or(k.default), decl: Some(k) };
+        let about = |k: KnobDecl| FieldAbout { name: k.name.into(), value: given(k.name).unwrap_or(k.default_value()), decl: Some(k) };
         if let Some((_, port)) = self.types.iter().find(|(n, _)| *n == i.ty) {
             let fields = port.stored.map_or(&[][..], |s| s.fields);
             let words = if fields.is_empty() { vec![] } else { input::empty(port) };
@@ -607,7 +607,7 @@ impl Described {
                     Number::U32 => word as f64,
                     Number::I32 => word as i32 as f64,
                 };
-                out.push(about(KnobDecl { name: f.name, default: empty, ..KnobDecl::NONE }));
+                out.push(about(KnobDecl { name: f.name, default: Some(empty), ..KnobDecl::NONE }));
             }
             // The features it requests by its knobs: 0 (not requested) where unsaid.
             for &name in port.parts.as_ref().map_or(&[][..], |p| p.stated) {

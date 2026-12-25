@@ -63,7 +63,7 @@ pub fn component() -> Component {
         "Meshes picked by hand, one a frame.",
         triangles::port("triangles").gives(triangles::COORDINATES).within(triangles::TOUCHING, &[("touch", 1.0)]).within(triangles::CROWDED, &[("touch", 2.0)]),
         FnDecl { apis: vec!["scalar"], ..picked::give(Out::Emit) },
-        vec![KnobDecl { name: "touch", default: 0.0, doc: "1: those alone whose triangles touch on the cell grid; 2: of those, the ones near the origin with legs of 1, 2 or 4 cells", step: 1.0, ..Default::default() }],
+        vec![KnobDecl { name: "touch", default: Some(0.0), doc: "1: those alone whose triangles touch on the cell grid; 2: of those, the ones near the origin with legs of 1, 2 or 4 cells", step: 1.0, ..Default::default() }],
         kept,
     )
 }

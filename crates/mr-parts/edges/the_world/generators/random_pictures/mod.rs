@@ -59,7 +59,7 @@ impl DynNode for Node {
 pub type Is<'s> = crate::nodes::pictures_source::PicturesSource<'s>;
 
 pub fn component() -> Component {
-    let knob = |name, default, doc| KnobDecl { name, default, doc, ..Default::default() };
+    let knob = |name, default, doc| KnobDecl { name, default: Some(default), doc, ..Default::default() };
     let whole = |name, default, doc| KnobDecl { step: 1.0, ..knob(name, default, doc) };
     Component {
         outputs: vec![crate::edges::the_world::port("pictures").gives("materials.pictures")],

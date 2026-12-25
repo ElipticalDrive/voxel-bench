@@ -210,7 +210,7 @@ fn option_help() -> String {
          \x20                                              have their defaults:",
     );
     for d in Options::KNOBS {
-        let default = d.knob.modes.iter().find(|m| m.value == d.knob.default).map_or(d.knob.default.to_string(), |m| m.name.to_string());
+        let default = d.knob.modes.iter().find(|m| m.value == d.knob.default_value()).map_or(d.knob.default_value().to_string(), |m| m.name.to_string());
         let values = d.knob.modes.iter().map(|m| m.name).collect::<Vec<_>>().join("|");
         let values = if values.is_empty() { "N".to_string() } else { values };
         text.push_str(&format!("\n    {}={values} (default {default}): {}", d.knob.name, d.knob.doc));
@@ -979,7 +979,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 // Each option says what it has, those named only when changed last, so runs with
                 // them at their defaults are compared with those recorded before they were options.
                 let given = options()?;
-                let said = |d: &mr_core::compile::OptionDecl| d.says[((d.get)(&given) != d.knob.default) as usize];
+                let said = |d: &mr_core::compile::OptionDecl| d.says[((d.get)(&given) != d.knob.default_value()) as usize];
                 let mut options: Vec<&str> =
                     Options::KNOBS.iter().filter(|d| !d.says[0].is_empty()).map(said).collect();
                 options.push(if cfg!(debug_assertions) { "debug assertions on" } else { "debug assertions off" });
@@ -1065,6 +1065,10 @@ fn main() -> ExitCode {
     if args.first().is_some_and(|c| c != "run") && connected.is_ok_and(|c| !c.is_empty()) {
         eprintln!("OUTPUT=SINK connects outputs for `run` only");
         return ExitCode::FAILURE;
+    }
+    // A worker's is said by the command that started it.
+    if args.first().is_none_or(|c| c != "worker") {
+        mr_parts::warned(&mr_parts::library(), &mr_parts::worlds()).iter().for_each(|w| eprintln!("warning: {w}"));
     }
     match run(&args) {
         Ok(()) => ExitCode::SUCCESS,

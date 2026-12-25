@@ -28,7 +28,7 @@ pub fn knobs() -> Vec<KnobDecl> {
     vec![
         KnobDecl {
             name: "coarseness",
-            default: 0.0,
+            default: Some(0.0),
             doc: "how many footprints wide a block may be, in stops: 2^coarseness",
             range: Some((-2.0, 3.0)),
             step: 0.25,
@@ -36,7 +36,7 @@ pub fn knobs() -> Vec<KnobDecl> {
         },
         KnobDecl {
             name: "levels",
-            default: 3.0,
+            default: Some(3.0),
             doc: "the coarsest level: blocks of 2^levels cells a side",
             range: Some((0.0, 6.0)),
             step: 1.0,

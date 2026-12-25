@@ -409,7 +409,7 @@ fn seeded<const MEMBER: bool>() -> Component {
     let out = if MEMBER { listed("out") } else { list("out") };
     Component {
         meta: &[("is", "generator")],
-        knobs: vec![KnobDecl { name: "seed", default: 1.0, doc: "which values", ..Default::default() }],
+        knobs: vec![KnobDecl { name: "seed", default: Some(1.0), doc: "which values", ..Default::default() }],
         ..component(vec![], vec![out], f, |k| Box::new(Seeded::<MEMBER>(k.get("seed") as u32)), "")
     }
 }

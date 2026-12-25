@@ -473,8 +473,8 @@ pub fn unfed(g: &BuiltStructure) -> &mr_core::structure::NodeSpec {
 /// a magnitude: twice its default, or 1.
 pub fn other_values(k: &mr_core::KnobDecl) -> Vec<f64> {
     match k.modes {
-        [] => vec![if k.default == 0.0 { 1.0 } else { k.default * 2.0 }],
-        modes => modes.iter().map(|m| m.value).filter(|&v| v != k.default).collect(),
+        [] => vec![if k.default_value() == 0.0 { 1.0 } else { k.default_value() * 2.0 }],
+        modes => modes.iter().map(|m| m.value).filter(|&v| v != k.default_value()).collect(),
     }
 }
 

@@ -19,7 +19,7 @@ pub const MODES: [Mode; 2] = [Mode { value: 0.0, name: "rgb" }, Mode { value: 1.
 /// The knob `space`: the space a colour is judged in, stated by a filter and its reference.
 pub const KNOB: KnobDecl = KnobDecl {
     name: "space",
-    default: 0.0,
+    default: Some(0.0),
     doc: "the space the colours are compared in: 0 rgb (the channels as given), 1 ycocg (luma and two chromas)",
     modes: &MODES,
     ..KnobDecl::NONE

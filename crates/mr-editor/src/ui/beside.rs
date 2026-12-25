@@ -239,9 +239,9 @@ impl Seen<'_> {
     fn knobs(&self, ui: &mut Ui, n: &NodeSpec, about: &NodeAbout) {
         let declared = about.component.as_ref().map_or(&[][..], |c| &c.knobs);
         for d in declared {
-            let value = n.knobs.iter().rev().find(|k| k.0 == d.name).map_or(d.default, |k| k.1);
+            let value = n.knobs.iter().rev().find(|k| k.0 == d.name).map_or(d.default_value(), |k| k.1);
             let said = d.modes.iter().find(|m| m.value == value).map_or_else(|| number(value), |m| m.name.into());
-            let colour = if value == d.default { knobs::DIM } else { knobs::BRIGHT };
+            let colour = if value == d.default_value() { knobs::DIM } else { knobs::BRIGHT };
             ui.add(Label::new(self.words(format!("{} {said}", d.name)).color(colour)).extend()).tip(d.doc);
         }
     }

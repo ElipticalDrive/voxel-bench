@@ -145,8 +145,8 @@ fn world(editor: &Editor, ui: &mut Ui, name: &str) {
 fn knob(ui: &mut Ui, k: &mr_core::KnobDecl) {
     ui.horizontal_wrapped(|ui| {
         ui.label(k.name);
-        let mode = k.modes.iter().find(|m| m.value == k.default);
-        ui.weak(format!("default {}", mode.map_or(number(k.default), |m| m.name.into())));
+        let mode = k.modes.iter().find(|m| m.value == k.default_value());
+        ui.weak(format!("default {}", mode.map_or(number(k.default_value()), |m| m.name.into())));
         if !k.modes.is_empty() {
             ui.weak(format!("modes: {}", k.modes.iter().map(|m| m.name).collect::<Vec<_>>().join(", ")));
         }

@@ -1100,7 +1100,7 @@ fn a_component_changed_keeps_what_both_have() {
             if !met.insert(ty(&about)) {
                 continue;
             }
-            g.nodes[k].knobs = about.knobs.iter().map(|d| (d.name.to_string(), d.default)).collect();
+            g.nodes[k].knobs = about.knobs.iter().map(|d| (d.name.to_string(), d.default_value())).collect();
             let n = g.nodes[k].clone();
             let (same, others): (Vec<_>, Vec<_>) = library.components().into_iter().partition(|(_, to)| ty(to) == ty(&about));
             for (other, to) in same.into_iter().chain(mr_testing::drawn::drawn(&format!("{:?} given others", ty(&about)), &others, OTHERS)) {
@@ -2543,7 +2543,7 @@ fn the_world_picker_lists_each_world_with_its_doc_and_card_and_picking_one_feeds
         let card = choose::Card::of(e).unwrap();
         assert_eq!(card.facets, vec![("feeds".to_string(), inputs.clone())]);
         for k in w.settings {
-            assert!(card.description.contains(&format!("{} = {}", k.name, k.default)), "{}: {}", w.name, k.name);
+            assert!(card.description.contains(&format!("{} = {}", k.name, k.default_value())), "{}: {}", w.name, k.name);
         }
     }
     // Typing narrows it.
@@ -2778,7 +2778,7 @@ fn the_view_input_lists_its_knobs_with_their_hints() {
     let view = g.inputs.iter().find(|i| i.name == "view").unwrap();
     let fields = library.fields(view);
     let level = fields.iter().find(|f| f.name == "level").expect("the knob `level`");
-    assert_eq!((level.value, level.decl.map(|d| d.default)), (0.0, Some(0.0)));
+    assert_eq!((level.value, level.decl.map(|d| d.default_value())), (0.0, Some(0.0)));
     let knobs = ["level", "headroom", "precision", "white", "faintest_light"];
     for f in &fields {
         let doc = f.decl.expect("declared").doc;
@@ -2791,6 +2791,21 @@ fn the_view_input_lists_its_knobs_with_their_hints() {
         }
     }
     assert!(knobs.iter().all(|k| fields.iter().any(|f| f.name == *k)));
+}
+
+/// The library as shipped is opened without a warning; what is warned of one is a line of the
+/// log, said once.
+#[test]
+fn a_knob_stating_no_default_is_warned_of_in_the_log_once() {
+    let mut editor = Editor::launched(Launch::TestThread);
+    let lines = |e: &Editor| e.log.iter().map(|l| l.text.clone()).filter(|t| t.starts_with("warning")).collect::<Vec<_>>();
+    assert_eq!(lines(&editor), Vec::<String>::new());
+    let mut lib = mr_parts::library();
+    let mut c = lib.component("pinhole_camera").expect("a camera");
+    c.knobs.push(mr_core::KnobDecl { name: "k", doc: "planted", ..Default::default() });
+    lib.components_mut().push(("planted", mr_core::component_maker(move || c.clone())));
+    (0..2).for_each(|_| editor.warn(mr_parts::warned(&lib, &[])));
+    assert_eq!(lines(&editor), ["warning: component `planted`: its knob `k` states no default, so it is 0"]);
 }
 
 /// The world input lists the day as its knobs (`hour`, `latitude`, `day`), each its default
@@ -2807,7 +2822,7 @@ fn the_world_input_lists_the_day_as_its_knobs_with_their_hints() {
     for k in declared.iter().map(|k| k.knob) {
         let f = fields.iter().find(|f| f.name == k.name).unwrap_or_else(|| panic!("no knob {}", k.name));
         assert!(!k.doc.is_empty(), "{}: no hint", k.name);
-        assert_eq!((f.value, f.decl), (k.default, Some(k)), "{}", k.name);
+        assert_eq!((f.value, f.decl), (k.default_value(), Some(k)), "{}", k.name);
     }
 }
 

@@ -51,7 +51,7 @@ pub fn component() -> Component {
     // By default a floor of 8 x 8 cells (a) and one cell on it (b).
     let defaults = [[0.0, 0.0, 0.0, 8.0, 1.0, 8.0, 1.0], [3.0, 1.0, 3.0, 4.0, 2.0, 4.0, 2.0]];
     let docs = ["lower corner x", "lower corner y", "lower corner z", "upper corner x (not included)", "upper corner y (not included)", "upper corner z (not included)", "material (0: no box)"];
-    let knobs = (0..2).flat_map(|b| (0..7).map(move |k| KnobDecl { name: NAMES[b][k], default: defaults[b][k], doc: docs[k], ..Default::default() })).collect();
+    let knobs = (0..2).flat_map(|b| (0..7).map(move |k| KnobDecl { name: NAMES[b][k], default: Some(defaults[b][k]), doc: docs[k], ..Default::default() })).collect();
     Component {
         outputs: vec![crate::edges::the_world::port("changes").gives("geometry")],
         knobs,

@@ -48,7 +48,7 @@ const fn out(port: usize, how: Out) -> Write {
 fn sized(inputs: Vec<Port>, outputs: Vec<Port>, functions: Vec<FnDecl>, new: fn(&mr_core::Knobs) -> Box<dyn DynNode>, [scalar, wgsl]: [&'static str; 2]) -> Component {
     let (host, device) = apis();
     let apis = if wgsl.is_empty() { vec![host] } else { vec![host, device] };
-    let knob = |name, default| KnobDecl { name, default, doc: "Planted.", ..Default::default() };
+    let knob = |name, default| KnobDecl { name, default: Some(default), doc: "Planted.", ..Default::default() };
     Component {
         inputs,
         outputs,

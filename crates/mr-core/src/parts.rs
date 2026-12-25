@@ -332,7 +332,7 @@ impl Table<'_> {
         // A value made inside the structure says nothing of its type's knobs: each at its default,
         // as an input node leaving it unsaid (in a check's structure at its value in the checks); a
         // carrier hands on what reached it instead.
-        let unsaid_at = |k: &crate::InputKnob| if self.structure.checked { k.checked() } else { k.knob.default };
+        let unsaid_at = |k: &crate::InputKnob| if self.structure.checked { k.checked() } else { k.knob.default_value() };
         for (n, ports) in self.ports.iter().enumerate().take(first) {
             let Some(ports) = ports.as_ref().map(|p| &p.1) else { continue };
             for (j, port) in ports.iter().enumerate().filter(|(j, _)| !carried.iter().any(|&(o, _)| o == (n, *j))) {

@@ -19,7 +19,7 @@ const _: () = assert!(STEPS * (2 * MOST + 1).pow(2) <= super::mean::MOST_WEIGHT 
 pub const KNOBS: [KnobDecl; 4] = [
     KnobDecl {
         name: "reach",
-        default: 2.0,
+        default: Some(2.0),
         doc: "the window's half side r, 0 to 4 (whole; held to 4, the window its exact mean is sized for): (2 r + 1)^2 pixels around each pixel",
         range: Some((0.0, 4.0)),
         step: 1.0,
@@ -27,19 +27,19 @@ pub const KNOBS: [KnobDecl; 4] = [
     },
     KnobDecl {
         name: "bias",
-        default: 0.25,
+        default: Some(0.25),
         doc: "the distance, 0 or more, a neighbour must lie nearer than the pixel to count as an occluder",
         ..KnobDecl::NONE
     },
     KnobDecl {
         name: "range",
-        default: 4.0,
+        default: Some(4.0),
         doc: "the distance, above 0, beyond which a nearer neighbour is no occluder: a far-off foreground casts no halo",
         ..KnobDecl::NONE
     },
     KnobDecl {
         name: "strength",
-        default: 0.5,
+        default: Some(0.5),
         doc: "the darkening when every pixel of the window occludes, 0 to 1 in steps of 1/128 (held to 0 to 1, the weights its exact mean is sized for)",
         range: Some((0.0, 1.0)),
         step: 1.0 / STEPS as f64,

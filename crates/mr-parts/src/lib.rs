@@ -211,7 +211,7 @@ pub struct World {
 impl World {
     /// Its settings' values where nothing is said.
     pub fn defaults(&self) -> Vec<f64> {
-        self.settings.iter().map(|s| s.default).collect()
+        self.settings.iter().map(|s| s.default_value()).collect()
     }
 
     /// The members of its value it feeds, to any depth: path, the member's port, its feed.
@@ -269,6 +269,14 @@ impl World {
 /// settings of one name ([`mr_core::model::declared_twice`]).
 pub fn refused_worlds(all: &[(&'static str, World)]) -> Vec<String> {
     all.iter().filter_map(|(name, w)| mr_core::model::declared_twice(&format!("world `{name}`"), w.settings)).collect()
+}
+
+/// What is warned of the library `lib` and the worlds `all` (name, world), none of it refused:
+/// what the core warns of a library ([`mr_core::meta::warned`]), and of the worlds' settings the
+/// same. Said where a library is read: by the command line as it starts, by the editor in its log.
+pub fn warned(lib: &mr_core::Library, all: &[(&'static str, World)]) -> Vec<String> {
+    let worlds = all.iter().flat_map(|(name, w)| mr_core::model::unstated(&format!("world `{name}`"), w.settings));
+    mr_core::meta::warned(lib).into_iter().chain(worlds).collect()
 }
 
 /// A world's feed of one member, made from its settings' values.

@@ -557,7 +557,7 @@ pub fn dropping(mut lib: mr_core::Library, name: &str, function: usize, drops: f
     *make = mr_core::component_maker(move || {
         let mut c = original();
         if !c.knobs.iter().any(|k| k.name == "seed") {
-            c.knobs.push(mr_core::KnobDecl { name: "seed", doc: "the check's seed", ..Default::default() });
+            c.knobs.push(mr_core::KnobDecl { name: "seed", default: Some(0.0), doc: "the check's seed", ..Default::default() });
         }
         let new = c.new.clone();
         c.new = mr_core::node_maker(move |k| {
@@ -1541,7 +1541,7 @@ pub mod sight {
     /// A knob of the view needing recompilation: it changes no value, the nodes asking it
     /// ([`mr_core::Knobs::recompiled`]) are made by it.
     pub const PRECISION: InputKnob = InputKnob {
-        knob: KnobDecl { name: "precision", default: 8.0, doc: "planted", range: Some((8.0, 24.0)), step: 1.0, ..KnobDecl::NONE },
+        knob: KnobDecl { name: "precision", default: Some(8.0), doc: "planted", range: Some((8.0, 24.0)), step: 1.0, ..KnobDecl::NONE },
         apply: |_, _, _| {},
         member: "",
         recompiles: true,
@@ -2040,7 +2040,7 @@ pub mod changing {
     /// the default and [`STATED`], and not of [`UNSTATED`].
     pub const STEPS_OFF: KnobDecl = KnobDecl {
         name: "off",
-        default: 1.0,
+        default: Some(1.0),
         doc: "how many rounding steps a level is off",
         modes: &[Mode { value: 1.0, name: "little" }, Mode { value: STATED, name: "more" }, Mode { value: UNSTATED, name: "most" }],
         ..KnobDecl::NONE
@@ -2160,7 +2160,7 @@ fn $self.give(px: vec2<u32>, extent: vec2<u32>) -> f32 {
     pub fn source() -> Component {
         Component {
             outputs: vec![readings()],
-            knobs: vec![KnobDecl { name: "seed", default: 1.0, doc: "which readings", ..Default::default() }],
+            knobs: vec![KnobDecl { name: "seed", default: Some(1.0), doc: "which readings", ..Default::default() }],
             functions: vec![once("read", vec![Read::State], vec![Write::State, ONE])],
             meta: &[("is", "generator")],
             ..Component::new(

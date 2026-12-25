@@ -181,7 +181,7 @@ pub fn component() -> Component {
     Component {
         knobs: vec![KnobDecl {
             name: "stack",
-            default: 3.0,
+            default: Some(3.0),
             doc: "entries of the short stack",
             step: 1.0,
             ..Default::default()

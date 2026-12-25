@@ -32,7 +32,7 @@ impl DynNode for Node {
 
 /// `reference` as a technique leaving out `out`, its knobs at their defaults.
 fn planted(reference: Component, out: LeavesOut) -> Component {
-    let (new, knobs) = (reference.new.clone(), reference.knobs.iter().map(|k| (k.name, k.default)).collect::<Vec<_>>());
+    let (new, knobs) = (reference.new.clone(), reference.knobs.iter().map(|k| (k.name, k.default_value())).collect::<Vec<_>>());
     Component {
         doc: "Planted technique.",
         new: mr_core::node_maker(move |k| Box::new(Node(new(&Knobs { values: knobs.clone(), ..k.clone() }), out))),

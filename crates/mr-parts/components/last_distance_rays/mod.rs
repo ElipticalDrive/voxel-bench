@@ -81,10 +81,10 @@ pub fn component() -> Component {
         ],
         outputs: vec![ray_query::casting(field::parted::<ray_query::Hits>("hits").carries("query"))],
         knobs: vec![
-            KnobDecl { name: "tmax", default: 1000.0, doc: "how far rays go", ..Default::default() },
+            KnobDecl { name: "tmax", default: Some(1000.0), doc: "how far rays go", ..Default::default() },
             KnobDecl {
                 name: "back",
-                default: 1.0,
+                default: Some(1.0),
                 doc: "how far before the hint's distance a ray starts, in lengths of its direction; a surface nearer than that which the hint does not hold is missed",
                 range: Some((0.0, 8.0)),
                 ..Default::default()

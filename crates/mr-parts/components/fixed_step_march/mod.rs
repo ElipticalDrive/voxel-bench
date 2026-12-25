@@ -137,7 +137,7 @@ pub fn component() -> Component {
         outputs: vec![ray_query::port("query").gives(ray_query::ORIENTATION)],
         knobs: vec![KnobDecl {
             name: "step",
-            default: STEP,
+            default: Some(STEP),
             doc: "the distance between samples along the ray, in units of the ray's direction (at least 1/64)",
             ..Default::default()
         }],

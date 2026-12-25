@@ -263,7 +263,7 @@ impl InputKnob {
     /// it unsaid: its range's high end where it widens what passes, else its default. So a
     /// check's code is made with the least a knob trading range takes away.
     pub fn checked(&self) -> f64 {
-        self.knob.range.filter(|_| self.widens).map_or(self.knob.default, |(_, high)| high)
+        self.knob.range.filter(|_| self.widens).map_or(self.knob.default_value(), |(_, high)| high)
     }
 }
 

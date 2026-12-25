@@ -138,11 +138,11 @@ fn a_headroom_above_the_highest_is_refused_by_the_form_by_name() {
 /// Why [`bare::ABOVE`], stating `loss`, is refused with a view asking `headroom` and
 /// `precision` (none: neither said); `None`: it compiles.
 fn refused(loss: Loss, asked: Option<(u32, u32)>) -> Option<String> {
-    refused_at(loss, asked, COARSE.default)
+    refused_at(loss, asked, COARSE.default_value())
 }
 
 /// A knob of [`refused_at`]'s writer that its code does not read.
-const COARSE: KnobDecl = KnobDecl { name: "coarse", default: 1.0, doc: "planted", ..KnobDecl::NONE };
+const COARSE: KnobDecl = KnobDecl { name: "coarse", default: Some(1.0), doc: "planted", ..KnobDecl::NONE };
 
 /// [`refused`], the writer's knob [`COARSE`] at `coarse`.
 fn refused_at(loss: Loss, asked: Option<(u32, u32)>, coarse: f64) -> Option<String> {

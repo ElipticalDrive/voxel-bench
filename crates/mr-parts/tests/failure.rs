@@ -505,7 +505,7 @@ fn injected_failures_leave_the_program_running() {
                 .iter()
                 .flat_map(|n| {
                     let decls = lib.component(&n.component).map(|c| c.knobs).unwrap_or_default();
-                    decls.into_iter().map(|d| (n.id.clone(), d.name, d.default + 1.0))
+                    decls.into_iter().map(|d| (n.id.clone(), d.name, d.default_value() + 1.0))
                 })
                 .collect();
             for (node, knob, value) in knobs {
@@ -723,7 +723,7 @@ fn built_code_is_compared_where_it_replaces_the_dynamic_form() {
             let first_knob = |held: &HashSet<String>, inside: bool| {
                 g.nodes.iter().filter(|n| held.contains(&n.id) == inside).find_map(|n| {
                     let decls = lib.component(&n.component).map(|c| c.knobs).unwrap_or_default();
-                    decls.first().map(|d| (n.id.clone(), d.name, d.default + 1.0))
+                    decls.first().map(|d| (n.id.clone(), d.name, d.default_value() + 1.0))
                 })
             };
             for (differs, checks) in [(false, 1), (true, 1), (false, 0)] {

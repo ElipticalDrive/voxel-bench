@@ -134,6 +134,8 @@ fn show_prints_the_program_and_each_edge_with_what_came_of_it() {
     let program = mr_parts::program("spine").unwrap();
     let (ok, said, err) = multirenderer(&["show", "spine"]);
     assert!(ok, "{err}");
+    // Every knob of the library as shipped states its default: a start warns of nothing.
+    assert!(!err.contains("warning"), "{err}");
     assert!(said.starts_with(program.text), "{said}");
     let edges = program.built().unwrap().edges;
     let line = |said: &str, edge: &str| said.lines().find(|l| l.starts_with(&format!("// edge {edge}: "))).unwrap_or_else(|| panic!("{edge} in\n{said}")).to_string();

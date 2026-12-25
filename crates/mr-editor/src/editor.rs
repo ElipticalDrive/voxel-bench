@@ -330,8 +330,9 @@ fn test_programs() -> PathBuf {
 impl Default for Editor {
     fn default() -> Editor {
         let leaving = Leaving::default();
-        Editor {
-            library: Described::new(&mr_parts::library()),
+        let library = mr_parts::library();
+        let mut editor = Editor {
+            library: Described::new(&library),
             graphs: vec![],
             shown: None,
             opened: 0,
@@ -384,8 +385,15 @@ impl Default for Editor {
             stamps: Default::default(),
             leaving,
             outlived: false,
-        }
+        };
+        editor.warn(mr_parts::warned(&library, &mr_parts::worlds()));
+        editor
     }
+}
+
+/// What is warned of the components a program defines, `declared`.
+fn own_warned(declared: &[mr_core::worker::Declared]) -> Vec<String> {
+    declared.iter().flat_map(|d| mr_core::model::unstated(&format!("component `{}`", d.name), &d.knobs)).collect()
 }
 
 /// `path` as one file is told from another.
@@ -490,6 +498,15 @@ impl Editor {
     /// Adds a line to the log.
     pub fn say(&mut self, graph: &str, text: impl Into<String>) {
         self.note(graph, Said::new(Kind::Other, "", text));
+    }
+
+    /// Adds what is warned of the library or of a program's own components to the log, each once.
+    pub fn warn(&mut self, warned: Vec<String>) {
+        for text in warned.into_iter().map(|w| format!("warning: {w}")) {
+            if !self.log.iter().any(|l| l.text == text) {
+                self.say("", text);
+            }
+        }
     }
 
     /// Adds what was said of `graph` to the log.
@@ -610,7 +627,7 @@ impl Editor {
         }
         self.measure_for_cost();
         let drive = Drive { pose: self.pose.as_ref(), paused: self.paused, held: self.held, cap: self.cap, want: self.want, launch: self.launch, chain: &self.chain };
-        let mut said = vec![];
+        let (mut said, mut warned) = (vec![], vec![]);
         for i in 0..self.graphs.len() {
             let name = self.graphs[i].name(&self.graphs);
             let read = self.outputs_read(i);
@@ -642,12 +659,14 @@ impl Editor {
                 }
                 open.followed = open.doc.version();
                 self.library.own(&rebuilt.lib, &rebuilt.reported.own);
+                warned.extend(own_warned(&rebuilt.reported.own));
             }
             said.extend(lines.into_iter().map(|l| (name.clone(), l)));
         }
         for (name, line) in said {
             self.note(&name, line);
         }
+        self.warn(warned);
         self.take_out();
         self.look();
         self.follow_tour();
@@ -930,6 +949,7 @@ impl Editor {
         let lib = source.as_ref().map_or_else(mr_parts::library, |s| mr_parts::host::library(&s.reported));
         if let Some(s) = &source {
             self.library.own(&lib, &s.reported.own);
+            self.warn(own_warned(&s.reported.own));
         }
         if self.pose.is_none() {
             self.pose = boundary::pose(doc.graph(), &lib);

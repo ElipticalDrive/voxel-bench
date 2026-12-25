@@ -69,8 +69,8 @@ fn listed() -> Component {
     Component {
         outputs: vec![list("words")],
         knobs: vec![
-            KnobDecl { name: "seed", default: 1.0, doc: "the first word", ..Default::default() },
-            KnobDecl { name: "moves", default: 0.0, doc: "how much more it is each run", ..Default::default() },
+            KnobDecl { name: "seed", default: Some(1.0), doc: "the first word", ..Default::default() },
+            KnobDecl { name: "moves", default: Some(0.0), doc: "how much more it is each run", ..Default::default() },
         ],
         functions: vec![FnDecl { writes: vec![Write::Output { port: 0, how: Out::One }], apis: native(), pure: false, ..FnDecl::new("list", Domain::Once) }],
         meta: &[("is", "generator")],
