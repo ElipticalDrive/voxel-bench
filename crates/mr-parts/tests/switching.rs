@@ -1193,8 +1193,14 @@ fn a_switch_takes_over_a_running_producer_with_its_state() {
     assert!(counted >= 5, "{counted}");
     p.set_knob("v", "shine", 1.0).unwrap();
     assert_eq!(p.switching().unwrap().present, vec![true]);
-    // Switched, the count goes on from where it was: the producer and its state taken over.
-    let now = value(&mut p);
+    // Switched, the count goes on from where it was: the producer and its state taken over. A
+    // run in which no count arrived reads the empty value, the glow alone.
+    let (start, mut now) = (std::time::Instant::now(), value(&mut p));
+    while now == 10 {
+        assert!(start.elapsed() < std::time::Duration::from_secs(30), "no count arrived after the switch");
+        std::thread::yield_now();
+        now = value(&mut p);
+    }
     assert!(now >= counted + 10, "{now}: the count restarted (was {counted}), the glow 10 added");
 }
 
