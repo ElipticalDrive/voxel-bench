@@ -627,12 +627,17 @@ fn the_script_parses_every_command_it_documents() {
 /// Frames of `app` painted by `ctx`, given events, a sixtieth of a second apart: the texts each
 /// paints, each with where it is painted.
 fn frames(ctx: &egui::Context) -> impl FnMut(&mut App, Vec<egui::Event>) -> Vec<(String, egui::Rect)> + '_ {
+    frames_of(egui::vec2(1200.0, 800.0), ctx)
+}
+
+/// The same in a window of `size`.
+fn frames_of(size: egui::Vec2, ctx: &egui::Context) -> impl FnMut(&mut App, Vec<egui::Event>) -> Vec<(String, egui::Rect)> + '_ {
     let (t, mut time) = (Instant::now(), 0.0);
     move |app, events| {
         assert!(t.elapsed() < Duration::from_secs(900)); // a guard against never ending, not a statement of speed
         time += 1.0 / 60.0;
         std::thread::sleep(Duration::from_millis(1));
-        painted(app, ctx, time, events)
+        common::painted_at(size, app, ctx, time, events)
     }
 }
 
@@ -2983,10 +2988,11 @@ fn the_programs_shipped_classify_into_a_tree_of_kinds_no_branch_holding_all_and_
 #[test]
 fn the_inputs_pane_lists_the_inputs_and_sets_a_field_as_the_inspector_does() {
     let ctx = egui::Context::default();
-    // A world the program lacks nothing of: every line fits in the window.
+    // A world the program lacks nothing of, and a window as tall as every line needs, however many
+    // features a view may be asked for.
     let steps = script::parse("world forest\nfold input view on\ndock inputs centre\nwait compiled").unwrap();
     let mut app = App::new(&[source("spine")], Some(Script::new(steps)), Launch::TestThread);
-    let mut frame = frames(&ctx);
+    let mut frame = frames_of(egui::vec2(1200.0, 4000.0), &ctx);
     let find = |texts: &[(String, egui::Rect)], text: &str| texts.iter().find(|t| t.0 == text).map(|t| t.1);
     // The value left of a row's name, on its line.
     let field = |texts: &[(String, egui::Rect)], name: &str| {
