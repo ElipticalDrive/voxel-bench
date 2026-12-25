@@ -355,7 +355,7 @@ impl Gate {
                 None => session.insert(crate::far::Session::of(&far.machine, &far.identity, asked)?).clone(),
             };
             let stored = self.port.stored.expect("checked: stored");
-            let parts = held_parts(&self.port);
+            let parts = crate::parts::given(&self.port);
             return Ok(Box::new(FarCrossing { stored, output: far.output.clone(), parts, session, requests: self.requests.clone() }));
         }
         let link = Link::open(self.setting, &self.traffic)
@@ -368,11 +368,6 @@ impl Gate {
             link,
         }))
     }
-}
-
-/// The parts of its type `port` holds, by name.
-fn held_parts(port: &Port) -> Vec<String> {
-    port.parts.as_ref().map_or(vec![], |p| p.names(port.held()).into_iter().map(String::from).collect())
 }
 
 /// A structure with each gate stood on its edge as a node ([`BuiltStructure::gated`] says which),
@@ -559,10 +554,10 @@ pub(crate) fn expand(
             let mut shared = session.lock().unwrap_or_else(|e| e.into_inner());
             let asked = &mut shared.0;
             match member {
-                None => asked.push((output.clone(), held_parts(&port))),
+                None => asked.push((output.clone(), crate::parts::given(&port))),
                 // The whole asked to hold the member, and in it what the member holds.
                 Some((whole, part)) => {
-                    let held = std::iter::once(part.clone()).chain(held_parts(&port).into_iter().map(|p| format!("{part}.{p}")));
+                    let held = std::iter::once(part.clone()).chain(crate::parts::given(&port).into_iter().map(|p| format!("{part}.{p}")));
                     match asked.iter_mut().find(|(o, _)| *o == whole) {
                         Some((_, parts)) => parts.extend(held),
                         None => asked.push((whole, held.collect())),

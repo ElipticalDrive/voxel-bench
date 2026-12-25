@@ -77,6 +77,23 @@ impl std::fmt::Debug for Parts {
 }
 
 impl Parts {
+    /// The most parts a type may state: a set of them is the bits of a `u32`, and the set of all
+    /// is worked as one bit past the last, less one.
+    pub const MOST: usize = 31;
+    /// The bits of all its parts.
+    pub fn all(&self) -> u32 {
+        (1 << self.parts.len()) - 1
+    }
+    /// The sets of its parts a check of the type goes over, each once: none, each part alone and
+    /// all, so its work grows with the parts, not with the sets of them.
+    pub fn sets_checked(&self) -> Vec<u32> {
+        let mut sets = vec![0];
+        sets.extend((0..self.parts.len()).map(|k| 1 << k));
+        if self.parts.len() > 1 {
+            sets.push(self.all());
+        }
+        sets
+    }
     /// The bits of the parts named in `names` (other names ignored); a name `PART.SUB` (a
     /// part of a member, [`Parts::members`]) names its part `PART`.
     pub fn bits<'a>(&self, names: impl IntoIterator<Item = &'a str>) -> u32 {
@@ -118,4 +135,59 @@ pub trait Family: 'static {
     /// The port of its container of elements holding the parts whose bits are set in `held`,
     /// stating no category (the container's: [`Family::CATEGORY`] its element's).
     fn port(held: u32) -> Port;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    const fn part(name: &'static str) -> TypePart {
+        TypePart { name, doc: "", needs: &[] }
+    }
+
+    fn parts(parts: &'static [TypePart], of: impl Fn(u32) -> Port + Send + Sync + 'static) -> Parts {
+        Parts { parts, variant: variant(of), stated: &[], members: false, input_knobs: &[] }
+    }
+
+    /// A port of a type of three parts is made holding a set of them by one call of the type's
+    /// variant, not one per set: it and its stored form say the set, the type's code is that of
+    /// the variant and the port's own stays; so by the parts' names, in their order alone.
+    #[test]
+    fn a_port_holding_parts_is_made_by_one_variant() {
+        const THREE: &[TypePart] = &[part("a"), part("b"), part("c")];
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
+        fn of(held: u32) -> Port {
+            CALLS.fetch_add(1, Ordering::Relaxed);
+            const CODE: [&str; 8] = ["0", "1", "2", "3", "4", "5", "6", "7"];
+            Port::of::<u32>("").code("text", CODE[held as usize]).stored(Stored::new(1, |_| vec![], |_, _, _| Box::new(())))
+        }
+        let port = of(0).parts(parts(THREE, of)).code("text", "own");
+        let calls = |of: &dyn Fn() -> Port| {
+            let before = CALLS.load(Ordering::Relaxed);
+            (of(), CALLS.load(Ordering::Relaxed) - before)
+        };
+        let (held, n) = calls(&|| port.holding(0b101));
+        assert_eq!((n, held.held, held.stored.unwrap().held), (1, 0b101, 0b101));
+        assert_eq!(held.decls("text"), ["5", "own"]);
+        assert_eq!(held.holding(0b1010).decls("text"), ["2", "own"], "bits past the parts are ignored");
+        let named = |names: &[&str]| port.holding_parts(&names.iter().map(|n| n.to_string()).collect::<Vec<_>>());
+        let (held, n) = calls(&|| named(&["b", "c"]).expect("its parts"));
+        assert_eq!((n, held.held), (1, 0b110));
+        assert!(named(&["c", "b"]).is_none() && named(&["b", "d"]).is_none());
+        assert_eq!(port.parts.unwrap().sets_checked(), [0, 1, 2, 4, 7]);
+    }
+
+    /// A type of more parts than a set of them has bits for is refused, saying how many it may
+    /// state; one of as many as that holds them all.
+    #[test]
+    fn a_type_of_too_many_parts_is_refused() {
+        const MANY: &[TypePart] = &[part("p"); Parts::MOST + 1];
+        let of = |_| Port::of::<u32>("");
+        let port = of(0).parts(parts(&MANY[1..], of));
+        assert_eq!(port.holding(!0).held.count_ones() as usize, Parts::MOST);
+        let refused = std::panic::catch_unwind(|| of(0).parts(parts(MANY, of))).expect_err("refused");
+        let why = refused.downcast_ref::<String>().expect("said");
+        assert!(why.contains("states 32 parts") && why.contains("31 at most"), "{why}");
+    }
 }

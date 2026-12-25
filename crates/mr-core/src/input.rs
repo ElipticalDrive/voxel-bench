@@ -107,9 +107,9 @@ pub fn stored_type(lib: &Library, name: &str) -> Result<Port, String> {
 /// holds, or a stored form names no fields to take them by.
 pub fn narrowed(port: &Port, given: &InputElement, words: &[u32]) -> Result<Vec<u32>, String> {
     let Some(parts) = &port.parts else { return Err(format!("`{}` has no parts to drop", given.ty)) };
-    let held = port.held();
+    let held = port.held;
     let wide = port.holding(held & parts.stated_bits() | parts.bits(given.parts.iter().map(String::as_str)));
-    if wide.held() & held != held {
+    if wide.held & held != held {
         return Err(format!("{given} lacks parts the input holds"));
     }
     let (Some(from), Some(to)) = (wide.stored, port.stored) else { return Err(format!("{given} is not stored")) };

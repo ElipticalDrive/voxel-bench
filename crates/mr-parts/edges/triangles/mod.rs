@@ -793,8 +793,8 @@ mod tests {
         let whole = Value::of(&[1, 2].map(|k| triangle(k).with::<Coordinates>(|| [[f32::from(k), 0.5]; 3])));
         let bare = Value::of(&[1, 2].map(triangle));
         for held in 0..1 << PARTS.len() {
-            let port = variant(held);
-            assert_eq!((port.ty, port.held()), (std::any::TypeId::of::<Value>(), held));
+            let port = variant(0).holding(held);
+            assert_eq!((port.ty, port.held), (std::any::TypeId::of::<Value>(), held));
             let stored = port.stored.unwrap();
             let mesh = whole.narrowed(held);
             assert!(Arc::ptr_eq(&mesh.triangles, &whole.triangles));

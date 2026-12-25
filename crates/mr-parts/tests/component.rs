@@ -398,7 +398,7 @@ fn top_level(code: &str) -> Vec<String> {
     out
 }
 
-/// Every edge type's WGSL declarations (each set of parts its type may hold, too) and the
+/// Every edge type's WGSL declarations (holding no part, each alone and all, too) and the
 /// prelude's share one namespace in every shader: each top-level name is declared by one text
 /// (texts alike are one: a shader holds each once), and none is a builtin's or a keyword.
 #[test]
@@ -412,7 +412,7 @@ fn every_top_level_wgsl_name_of_the_edge_types_and_the_prelude_is_declared_once(
         for p in c.inputs.iter().chain(&c.outputs) {
             let mut ports = vec![p.clone()];
             if let Some(parts) = &p.parts {
-                ports.extend((1..1u32 << parts.parts.len()).map(|held| (parts.variant)(held)));
+                ports.extend(parts.sets_checked().into_iter().map(|held| p.holding(held)));
             }
             for q in &ports {
                 let who = format!("edge type `{}`", q.ty_name);

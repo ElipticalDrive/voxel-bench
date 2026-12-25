@@ -124,8 +124,8 @@ fn unmeasured_is_equality_only_and_missing_is_counted() {
     assert!(c.to_string().contains("equality only"), "{c}");
 }
 
-/// Every stored type of the library's ports, once, with its name: also each variant of a type
-/// with parts (the hits with and without the orientation).
+/// Every stored type of the library's ports, once, with its name: also of a type with
+/// parts those holding none, each alone and all (the hits with and without the orientation).
 fn stored_types() -> Vec<(String, Stored)> {
     let mut seen: Vec<TypeId> = vec![];
     let mut out = vec![];
@@ -134,7 +134,7 @@ fn stored_types() -> Vec<(String, Stored)> {
         for p in c.inputs.iter().chain(&c.outputs) {
             let mut ports = vec![p.clone()];
             if let Some(parts) = &p.parts {
-                ports.extend((1..1u32 << parts.parts.len()).map(|held| (parts.variant)(held)));
+                ports.extend(parts.sets_checked().into_iter().map(|held| p.holding(held)));
             }
             for p in ports {
                 if let Some(s) = p.stored

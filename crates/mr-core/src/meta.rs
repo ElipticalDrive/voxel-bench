@@ -358,7 +358,7 @@ fn narrow_misfit(apis: &[(&'static str, ApiDecl)], name: &str, c: &Component) ->
     let parted = c.inputs.iter().chain(&c.outputs).filter(|p| p.parts.as_ref().is_some_and(|q| !q.members));
     apis.iter().filter(|(_, d)| d.facts.native && d.facts.fuses).find_map(|(api, _)| {
         parted.clone().find_map(|p| {
-            let states = |item| p.code.iter().filter(|(a, _)| a == api).any(|(_, code)| crate::code_item(Some(code), item).is_some());
+            let states = |item| p.all_code().filter(|(a, _)| a == api).any(|(_, code)| crate::code_item(Some(code), item).is_some());
             let (item, what) = ["narrow", "to"].into_iter().zip(["a value", "an element computed in place"]).find(|(i, _)| !states(i))?;
             Some(format!("component `{name}`: its port `{}` is of type `{}`, which has parts and states no `{item}` in its code for API `{api}`: a build narrows {what} to the parts its reader takes", p.name, p.category_name()))
         })
@@ -377,7 +377,7 @@ fn api_misfit(apis: &[(&'static str, ApiDecl)], name: &str, c: &Component) -> Op
     };
     let functions = c.functions.iter().flat_map(|f| f.apis.iter().map(move |a| (*a, format!("its function `{}`", f.name))));
     let code = c.code.iter().map(|(a, _)| (*a, "its code".to_string()));
-    let ports = c.inputs.iter().chain(&c.outputs).flat_map(|p| p.code.iter().map(move |(a, _)| (*a, format!("the code of its port `{}`", p.name))));
+    let ports = c.inputs.iter().chain(&c.outputs).flat_map(|p| p.all_code().map(move |(a, _)| (*a, format!("the code of its port `{}`", p.name))));
     let keeps = c.cases.keeps.iter().flat_map(|k| k.apis.iter().map(move |a| (*a, format!("the case `{}` it keeps", k.case))));
     if let Some(why) = functions.chain(code).chain(ports).chain(keeps).find_map(|(a, what)| lacks(a, what)) {
         return Some(why);
@@ -459,7 +459,7 @@ fn use_misfit(apis: &[(&'static str, ApiDecl)], name: &str, c: &Component) -> Op
             uses.push((port, item));
         }
         uses.into_iter().find_map(|(p, item)| {
-            let states = p.code.iter().any(|(a, code)| *a == api && crate::code_item(Some(code), item).is_some());
+            let states = p.all_code().any(|(a, code)| *a == api && crate::code_item(Some(code), item).is_some());
             (!states).then(|| {
                 said(format!("its port `{}` is of type `{}`, which states no `{item}` in its code for that API", p.name, p.category_name()))
             })

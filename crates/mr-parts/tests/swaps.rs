@@ -461,8 +461,8 @@ fn a_component_its_types_context_cannot_show_is_shown_in_another_structure() {
 /// right one); everything else passed to the node inside.
 struct Turning {
     inner: Box<dyn DynNode>,
-    /// Per output, its type and stored form, and those of each variant of its type holding
-    /// parts: the value's own type says which.
+    /// Per output, its type and stored form, holding no part of its type, each alone and all:
+    /// the value's own type says which.
     stored: Vec<Vec<(std::any::TypeId, Option<mr_core::Stored>)>>,
 }
 
@@ -494,8 +494,8 @@ impl DynNode for Turning {
 /// `c` with its nodes [`Turning`] and no code but its own node's.
 fn turning(c: Component) -> Component {
     let forms = |o: &mr_core::Port| {
-        let variants = o.parts.as_ref().map_or(0, |p| p.parts.len());
-        (0..1u32 << variants).map(|held| o.holding(held)).map(|v| (v.ty, v.stored)).collect::<Vec<_>>()
+        let sets = o.parts.as_ref().map_or(vec![0], |p| p.sets_checked());
+        sets.into_iter().map(|held| o.holding(held)).map(|v| (v.ty, v.stored)).collect::<Vec<_>>()
     };
     let stored: Vec<_> = c.outputs.iter().map(forms).collect();
     let new = c.new.clone();

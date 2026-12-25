@@ -28,7 +28,7 @@ fn every_port_type_declares_one_category_of_its_own() {
                 said = k.of;
             }
             if let Some(parts) = &p.parts {
-                for held in 0..1u32 << parts.parts.len() {
+                for held in parts.sets_checked() {
                     let v = p.holding(held);
                     assert_eq!(v.category, p.category, "{component}.{} holding {held:#b}", p.name);
                 }

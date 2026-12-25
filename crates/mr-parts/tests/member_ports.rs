@@ -803,3 +803,86 @@ fn a_member_has_a_place_where_no_port_above_it_stands_for_it() {
     assert_eq!(places(4, &[x, (1, "a", 2), (1, "b", 3)]), [(0, 1), (2, 2), (3, 3)], "x.a and x.b");
     assert_eq!(places(3, &[x, (1, "a", 2)]), [(0, 2)], "x.a");
 }
+
+/// A value of a type of three parts, of one Rust type whatever it holds: per element a word and
+/// one for each part held.
+#[derive(Clone)]
+struct Three {
+    held: u32,
+    words: Vec<u32>,
+}
+
+/// The third is stated by input nodes alone, so a value no input node stated it of holds the
+/// first two at most.
+const THREE: &[TypePart] = &[
+    TypePart { name: "x", doc: "a part given on demand", needs: &[] },
+    TypePart { name: "y", doc: "a part given on demand", needs: &[] },
+    TypePart { name: "z", doc: "a part stated", needs: &[] },
+];
+
+fn width(held: u32) -> usize {
+    1 + held.count_ones() as usize
+}
+
+/// How a [`Three`] holding the parts `HELD` divides; it takes no other.
+struct Holding<const HELD: u32>;
+
+impl<const HELD: u32> mr_core::Split for Holding<HELD> {
+    type Value = Three;
+    type Piece = Three;
+    const REACH: mr_core::Across = mr_core::Across::Anywhere;
+    fn count(v: &Three) -> usize {
+        v.words.len() / width(v.held)
+    }
+    fn piece(v: &Three, cells: &mr_core::Cells) -> Three {
+        assert_eq!(v.held, HELD, "split as a value holding other parts");
+        Three { held: HELD, words: cells.of(&v.words, width(HELD)).flatten().copied().collect() }
+    }
+    fn join(pieces: Vec<(mr_core::Cells, Three)>, _: Option<Three>) -> Three {
+        assert!(pieces.iter().all(|(_, p)| p.held == HELD), "joined of pieces holding other parts");
+        let words = pieces.into_iter().map(|(cells, p)| (cells, p.words)).collect();
+        Three { held: HELD, words: mr_core::split::joined(words, width(HELD)) }
+    }
+}
+
+/// Every variant shares one Rust type and one `upload`; that of `x` and `y` alone divides their
+/// values.
+fn three_variant(held: u32) -> Port {
+    let upload = |v: &Value| v.downcast_ref::<Three>().expect("its value").words.clone();
+    let download = |w: &[u32], _: Option<Value>, held: u32| Box::new(Three { held, words: w.to_vec() }) as Value;
+    let port = Port::of::<Three>("").category(Category::new("planted threes", "a word and three parts")).stored(Stored::new(width(held), upload, download));
+    if held == 0b11 { port.splits::<Holding<0b11>>() } else { port.splits::<Holding<0>>() }
+}
+
+struct Threes(u32);
+
+impl DynNode for Threes {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        io.put(0, Three { held: self.0, words: (0..5 * width(self.0) as u32).map(|k| 7 * k + 1).collect() });
+    }
+}
+
+/// A value holding two of its type's three parts is split by the variant holding those two and
+/// comes back word for word holding them, though all variants share one Rust type and one stored
+/// form's functions: what it holds is stated, not found by them.
+#[test]
+fn a_value_holding_two_of_three_parts_comes_back_from_its_split() {
+    let out = || {
+        Port { name: "out", ..three_variant(0) }
+            .parts(Parts { parts: THREE, variant: mr_core::variant(three_variant), stated: &["z"], members: false, input_knobs: &[] })
+            .generators(&["planted_threes"])
+            .gives("x")
+            .gives("y")
+    };
+    let f = || FnDecl { writes: vec![Write::Output { port: 0, how: Out::One }], apis: vec![apis().0], ..FnDecl::new("threes", Domain::Once) };
+    let held = |k: &mr_core::Knobs| THREE.iter().enumerate().filter(|(_, p)| k.output_holds(0, p.name)).fold(0, |m, (b, _)| m | 1 << b);
+    let mut lib = mr_parts::library();
+    lib.types_mut().push(("planted_three", || planted_type::<Three>(vec![], vec![("out", EdgeOf::of::<Three>())], &[MetaField::IS_SOURCE])));
+    lib.components_mut().push((
+        "planted_threes",
+        mr_core::component_of::<Three>(move || Component { meta: &[("is", "generator")], ..component(vec![], vec![out()], f(), move |k| Box::new(Threes(held(k))), "") }),
+    ));
+    let tried = mr_core::check::split_round_trips(&lib);
+    let (_, of) = tried.iter().find(|(n, _)| *n == std::any::type_name::<Three>()).expect("the type's split tried");
+    assert!(matches!(of, Ok(n) if *n > 0), "{of:?}");
+}

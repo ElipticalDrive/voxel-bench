@@ -103,6 +103,14 @@ pub fn names(port: &Port, bits: u32) -> Vec<&'static str> {
     port.parts.as_ref().map_or(vec![], |p| p.names(bits))
 }
 
+/// The parts of its type a value of `port` was given holding, by name: those `port` holds
+/// ([`Port::held`]) but what an input node states ([`Parts::stated`](field@Parts::stated)), a
+/// request and no part of the value.
+pub(crate) fn given(port: &Port) -> Vec<String> {
+    let stated = port.parts.as_ref().map_or(0, Parts::stated_bits);
+    names(port, port.held & !stated).into_iter().map(String::from).collect()
+}
+
 /// `bits` of `port`'s parts with the parts they need ([`crate::Parts::closed`]).
 fn closed(port: &Port, bits: u32) -> u32 {
     port.parts.as_ref().map_or(bits, |p| p.closed(bits))
@@ -436,7 +444,7 @@ pub(crate) fn gathered(structure: &BuiltStructure, lib: &Library) -> (BuiltStruc
     }
     let mut asked_in = reads.clone();
     let mut asked_out: HashMap<(usize, usize), u32> = HashMap::new();
-    let all = |p: &Port| p.parts.as_ref().map_or(0, |parts| (1u32 << parts.parts.len()) - 1);
+    let all = |p: &Port| p.parts.as_ref().map_or(0, Parts::all);
     for (name, end) in &structure.outputs {
         if let Some(o) = output_at(end) {
             let port = out_port(o);

@@ -17,7 +17,7 @@ pub struct Output {
     pub name: String,
     /// Its type's name ([`crate::Port::category_name`]).
     pub ty: String,
-    /// The parts of its type it holds, by name ([`crate::Port::held`]): with `ty`, what tells
+    /// The parts of its type it holds, by name ([`crate::parts::given`]): with `ty`, what tells
     /// its stored form ([`crate::Port::holding_parts`]).
     pub parts: Vec<String>,
     /// Its value in its stored form.
@@ -82,8 +82,7 @@ impl Program {
                 None => p.output_words(slot),
             };
             let port = &p.plan.ports[slot];
-            let parts = crate::parts::names(port, port.held()).into_iter().map(String::from).collect();
-            Output { name, ty: port.category_name(), parts, words, extent: p.slots[slot].extent, lives }
+            Output { name, ty: port.category_name(), parts: crate::parts::given(port), words, extent: p.slots[slot].extent, lives }
         })
     }
 

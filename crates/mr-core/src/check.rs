@@ -1262,21 +1262,15 @@ fn round_trips(lib: &Library, port: &crate::Port, split: &crate::Splitting, plac
         }
         return Ok(1);
     }
-    // The variants of the type, by the parts they hold: the value given is of one of them.
-    let variants: Vec<crate::Port> = match &port.parts {
-        Some(p) => (0..1u32 << p.parts.len()).map(|held| port.holding(held)).collect(),
-        None => vec![port.clone()],
-    };
     let mut checked = 0;
     for (k, ((mut fed, id, given), _)) in ways.into_iter().enumerate() {
         fed.output(lib, "value".into(), crate::structure::End { node: id, port: given.into() });
         let mut p = Program::compile_fed(&fed, lib, Options::default()).map_err(|e| format!("way {k}: {e:?}"))?;
         let outputs = p.next_stored().map_err(|f| format!("way {k}: a run failed: {f}"))?;
         let (_, words, form) = &outputs[0];
-        let of = |v: &&crate::Port| v.stored_form().is_some_and(|s| std::ptr::fn_addr_eq(s.upload, form.upload));
-        let variant = variants.iter().find(of).ok_or(format!("way {k}: the value given is of no variant of the type"))?;
-        let split = variant.splitting.as_ref().unwrap_or(split);
-        back(split, form, words).map_err(|e| format!("way {k}, {e}"))?;
+        // Of a value holding other parts than the port, the split of the variant holding those.
+        let other = if form.held == port.held { None } else { port.holding(form.held).splitting };
+        back(other.as_ref().unwrap_or(split), form, words).map_err(|e| format!("way {k}, {e}"))?;
         checked += 1;
     }
     Ok(checked)

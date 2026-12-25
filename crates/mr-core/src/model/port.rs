@@ -18,8 +18,12 @@ pub struct Port {
     /// The carried type's name, for diagnostics.
     pub ty_name: &'static str,
     /// Per API, the declarations code using values of this type needs (and, for a type of
-    /// open functions, the signatures a provider defines, as a comment).
+    /// open functions, the signatures a provider defines, as a comment): its type's own, stated
+    /// before the type's parts ([`Port::parts`](fn@Port::parts)).
     pub code: Vec<(&'static str, &'static str)>,
+    /// Per API, the declarations this port states beyond its type's, a type with parts: stated
+    /// after them, kept whatever parts it holds ([`Port::holding`]).
+    pub own_code: Vec<(&'static str, &'static str)>,
     /// The type's stored form, if it has one: values as words, how they cross between
     /// devices and how code of an API that holds words sees them. Of a component's port as
     /// declared, ask [`Port::stored_form`]: a port standing as one member has none of its own.
@@ -63,6 +67,9 @@ pub struct Port {
     /// The parts its type states that providers give on demand ([`Parts`]), stated by the
     /// edge type.
     pub parts: Option<Parts>,
+    /// The parts of its type it holds, as bits, as [`Port::holding`] made it; 0: none, the type
+    /// as declared.
+    pub held: u32,
     /// For an input: the parts of its type (by name) the node reads, each always or only with
     /// one of the node's own features on.
     pub reads: Vec<(&'static str, Option<Feature>)>,
@@ -229,6 +236,7 @@ impl Port {
             ty: TypeId::of::<T>(),
             ty_name: std::any::type_name::<T>(),
             code: vec![],
+            own_code: vec![],
             stored: None,
             splitting: None,
             element: None,
@@ -242,6 +250,7 @@ impl Port {
             only_with: vec![],
             carries: vec![],
             parts: None,
+            held: 0,
             reads: vec![],
             gives: vec![],
             category: None,
@@ -285,8 +294,10 @@ impl Port {
         self
     }
     /// A port of a type whose providers give `parts` on demand ([`Parts`]; for the edge
-    /// type's constructor).
+    /// type's constructor, after the type's code). Panics past [`Parts::MOST`] of them.
     pub fn parts(mut self, parts: Parts) -> Port {
+        let n = parts.parts.len();
+        assert!(n <= Parts::MOST, "{} states {n} parts: a set of them is held as the bits of one word, {} at most", self.category_name(), Parts::MOST);
         self.parts = Some(parts);
         self
     }
@@ -394,20 +405,19 @@ impl Port {
     }
     /// This port as the variant of its type holding `held` ([`Parts::variant`]; bits past its
     /// parts ignored): its type's Rust type, stored form, declarations and functions, the
-    /// node's facts kept.
+    /// node's facts and the port's own code kept. It and its stored form say what it holds
+    /// ([`Port::held`], [`Stored::held`]).
     pub fn holding(&self, held: u32) -> Port {
         let Some(parts) = &self.parts else { return self.clone() };
-        let v = (parts.variant)(held & ((1u64 << parts.parts.len()) - 1) as u32);
-        // The code the port states beyond its type's (code no variant of the type has) stays.
-        let types: Vec<_> = (0..1u32 << parts.parts.len()).flat_map(|h| (parts.variant)(h).code).collect();
-        let own = self.code.iter().filter(|c| !types.contains(c));
-        let code = v.code.iter().chain(own).copied().collect();
+        let held = held & parts.all();
+        let v = (parts.variant)(held);
         Port {
             name: self.name,
             ty: v.ty,
             ty_name: v.ty_name,
-            code,
-            stored: v.stored,
+            code: v.code,
+            held,
+            stored: v.stored.map(|s| Stored { held, ..s }),
             splitting: v.splitting,
             element: v.element,
             type_fns: v.type_fns,
@@ -434,6 +444,8 @@ impl Port {
             ty: v.ty,
             ty_name: v.ty_name,
             code: v.code,
+            own_code: vec![],
+            held: 0,
             stored: v.stored,
             splitting: v.splitting,
             element: v.element,
@@ -478,22 +490,12 @@ impl Port {
     pub fn has_members(&self) -> bool {
         self.parts.as_ref().is_some_and(|p| p.members)
     }
-    /// The parts this port's type holds, as bits ([`Port::holding`]): those its stored form
-    /// states ([`Stored::held`]), else which variant of its type its Rust type is (none: 0).
-    pub fn held(&self) -> u32 {
-        let Some(parts) = &self.parts else { return 0 };
-        // A type of one Rust type for every set says the set in its stored form.
-        if let Some(s) = self.stored.filter(|s| s.held != 0) {
-            return s.held;
-        }
-        (0..1u32 << parts.parts.len()).find(|&held| (parts.variant)(held).ty == self.ty).unwrap_or(0)
-    }
-    /// This port as the variant of its type holding the parts named `parts` (none: when its
-    /// type states no such parts).
+    /// This port as the variant of its type holding the parts named `parts`, in the order of its
+    /// parts (none: when its type states no such parts).
     pub fn holding_parts(&self, parts: &[String]) -> Option<Port> {
         let Some(p) = &self.parts else { return parts.is_empty().then(|| self.clone()) };
-        let held = (0..1u32 << p.parts.len()).find(|&held| p.names(held) == parts)?;
-        Some(self.holding(held))
+        let held = p.bits(parts.iter().map(String::as_str));
+        (p.names(held) == parts).then(|| self.holding(held))
     }
     /// A port that exists only with `feature`, and with every other it says so of
     /// ([`Port::only_with`](field@Port::only_with)).
@@ -584,10 +586,19 @@ impl Port {
         self.need = Need::OneOf(group);
         self
     }
-    /// What code of `api` needs of the type.
+    /// What code of `api` needs of the type; stated of a type whose parts are stated, this
+    /// port's own ([`Port::own_code`](field@Port::own_code)).
     pub fn code(mut self, api: &'static str, decls: &'static str) -> Port {
-        self.code.push((api, decls));
+        match self.parts {
+            Some(_) => self.own_code.push((api, decls)),
+            None => self.code.push((api, decls)),
+        }
         self
+    }
+    /// Its type's code and then its own ([`Port::code`](field@Port::code),
+    /// [`Port::own_code`](field@Port::own_code)), each with its API.
+    pub fn all_code(&self) -> impl Iterator<Item = &(&'static str, &'static str)> {
+        self.code.iter().chain(&self.own_code)
     }
     /// States the stored form of the type's values ([`Stored`]), for a port whose values cross
     /// between devices or sit in buffers.
@@ -626,7 +637,7 @@ impl Port {
             .chain(&self.element)
             .filter_map(|s| s.element(api))
             .map(|t| t.decls);
-        let code = self.code.iter().filter(|(a, _)| *a == api).map(|(_, d)| *d);
+        let code = self.all_code().filter(|(a, _)| *a == api).map(|(_, d)| *d);
         stored.chain(code).collect()
     }
 }
