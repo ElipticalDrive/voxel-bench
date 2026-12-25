@@ -12,6 +12,7 @@ This is a whole one, [`spine`](../../crates/mr-parts/programs/spine.rs):
 ```rust
 //! The spine: a camera and a world, one voxel storage, a walk, primary rays, shading.
 use mr_core::structure::{Build, Structure};
+use mr_parts::parts::{Dda, DenseGrid, FaceShade, PinholeCamera, Primary};
 
 /// The renderer.
 #[derive(Default)]
@@ -26,22 +27,22 @@ impl Build for Renderer {
             .field("h", 200)
             .field("lighting", 1);
         let world = s.input("world").named("world");
-        let cam = s.node("pinhole_camera").named("cam");
-        let store = s.node("dense_grid").named("store");
-        let walk = s.node("dda").named("walk");
-        let prim = s.node("primary").named("prim");
-        let shade = s.node("face_shade").named("shade");
-        cam.read("view", view);
-        store.read("changes", world);
-        walk.read("volume", store.out("volume"));
-        prim.read("camera", cam.out("camera"));
-        prim.read("query", walk.out("query"));
-        shade.read("hits", prim.out("hits"));
-        shade.read("materials", world);
-        shade.read("sky", world);
-        prim.read("view", view);
-        shade.read("view", view);
-        s.output(shade.out("colour")).named("image");
+        let cam = s.add(PinholeCamera).named("cam");
+        let store = s.add(DenseGrid).named("store");
+        let walk = s.add(Dda).named("walk");
+        let prim = s.add(Primary).named("prim");
+        let shade = s.add(FaceShade).named("shade");
+        cam.view(view);
+        store.changes(world);
+        walk.volume(store.volume);
+        prim.camera(cam.camera);
+        prim.query(walk.query);
+        shade.hits(prim.hits);
+        shade.materials(world);
+        shade.sky(world);
+        prim.view(view);
+        shade.view(view);
+        s.output(shade.colour).named("image");
     }
 }
 ```
@@ -49,7 +50,7 @@ impl Build for Renderer {
 It places parts, hands each the values it reads, and says what comes out. `cam` turns the view
 into a camera, `store` keeps the world's cells, `walk` follows a ray through them, `prim` casts a
 ray for each pixel and `shade` colours what the rays hit. Each part is a *node*; the technique
-it is made of is a *component*, named by a word such as `dda`.
+it is made of is a *component*, a Rust type such as `Dda`, called `dda` outside the program.
 
 ![A small forest of cubes on a square of ground, seen from above a corner](pictures/forest.webp)
 

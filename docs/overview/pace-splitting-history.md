@@ -11,7 +11,7 @@ taken when it is there, and no frame waits for it. The program
 [`spine-async`](../../crates/mr-parts/programs/spine-async.rs) reads its world so:
 
 ```rust
-store.read("changes", world).asynchronous().knob("waiting", f64::INFINITY);
+store.changes(world.asynchronous().knob("waiting", f64::INFINITY));
 ```
 
 The knob says how many finished values may wait. Here it is any number, so that no change of the
@@ -29,29 +29,30 @@ copy of `spine` one CPU core and the GPU shade the same frame, each its share of
 hits are cut before the shading and the colours joined after it:
 
 ```diff
- let prim = s.node("primary").named("prim");
--let shade = s.node("face_shade").named("shade");
+ let prim = s.add(Primary).named("prim");
+-let shade = s.add(FaceShade).named("shade");
 +let core = s.unit(&["cpu"]).cores(1).named("core");
 +let card = s.unit(&["gpu"]).named("card");
 +let both = s.work_group(&[core, card]).named("both");
 +let cut = s.node("split").named("cut");
-+let shade = s.node("face_shade").named("shade").within(both);
++let shade = s.add(FaceShade).named("shade").within(both);
 +let joined = s.node("join").named("joined");
- cam.read("view", view);
+ cam.view(view);
 @@
- prim.read("query", walk.out("query"));
--shade.read("hits", prim.out("hits"));
-+cut.read("whole", prim.out("hits"));
-+shade.read("hits", cut.out("pieces"));
- shade.read("materials", world);
+ prim.query(walk.query);
+-shade.hits(prim.hits);
++cut.read("whole", prim.hits);
++shade.hits(cut.out("pieces"));
+ shade.materials(world);
 @@
- shade.read("view", view);
--s.output(shade.out("colour")).named("image");
-+joined.read("pieces", shade.out("colour"));
+ shade.view(view);
+-s.output(shade.colour).named("image");
++joined.read("pieces", shade.colour);
 +s.output(joined.out("whole")).named("image");
 ```
 
-Its picture is equal to that of `spine` in every pixel.
+`split` and `join` have no Rust type of their own, so they and their ports are named as text. The
+picture is equal to that of `spine` in every pixel.
 
 ## The frame before
 
@@ -60,21 +61,22 @@ Here the rays go through another point of each pixel in every frame, and `blend`
 with the last mix:
 
 ```diff
- let walk = s.node("dda").named("walk");
--let prim = s.node("primary").named("prim");
-+let prim = s.node("jittered_rays").named("prim");
- let shade = s.node("face_shade").named("shade");
+ let walk = s.add(Dda).named("walk");
+-let prim = s.add(Primary).named("prim");
++let prim = s.add(JitteredRays).named("prim");
+ let shade = s.add(FaceShade).named("shade");
 @@
- shade.read("view", view);
--s.output(shade.out("colour")).named("image");
-+let blend = s.node("temporal_accumulate").named("blend");
-+blend.read("colour", shade.out("colour"));
-+blend.read("last", blend.out("colour")).late();
-+blend.read("view", view);
-+s.output(blend.out("colour")).named("image");
+ shade.view(view);
+-s.output(shade.colour).named("image");
++let blend = s.add(TemporalAccumulate).named("blend");
++blend.colour(shade.colour);
++blend.last(blend.colour.late());
++blend.view(view);
++s.output(blend.colour).named("image");
 ```
 
-Over a few frames the steps along the edges smooth out. A piece of the picture, enlarged:
+`JitteredRays` and `TemporalAccumulate` take the place of `Primary` in the `use` line. Over a few
+frames the steps along the edges smooth out. A piece of the picture, enlarged:
 
 | `spine` | With history, after 16 frames |
 |---|---|

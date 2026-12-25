@@ -32,15 +32,16 @@ Copy `spine-sunlit.rs`, which is `spine` with a shading that casts rays to the l
 file `toned.rs` in the same directory. Then give the picture a tone curve before it leaves:
 
 ```diff
- shade.read("view", view);
--s.output(shade.out("colour")).named("image");
-+let tone = s.node("tone_curve").named("tone");
-+tone.read("colour", shade.out("colour"));
-+tone.read("view", view);
-+s.output(tone.out("colour")).named("image");
+ shade.view(view);
+-s.output(shade.colour).named("image");
++let tone = s.add(ToneCurve).named("tone");
++tone.colour(shade.colour);
++tone.view(view);
++s.output(tone.colour).named("image");
 ```
 
-There is no list to add it to: the build finds the file, and `toned` can be run like the others.
+`ToneCurve` joins the names in the `use` line. There is no list to add the file to: the build finds
+it, and `toned` can be run like the others.
 
 ```sh
 cargo build --release
@@ -73,9 +74,10 @@ The program does not choose these; it can ask for them, by a mark on the value r
 
 ## Names or Rust values
 
-`s.node("primary")` places a component by its name. `s.add(Primary)` places the same one as a Rust
-value: its inputs are then methods and its outputs fields, so the Rust compiler finds a wrong
-name. This piece of [a test](../../crates/mr-parts/tests/sources/wrong_typed.rs) is wrong in its last three
+`s.add(Primary)` places a component as a Rust value: its inputs are methods and its outputs fields,
+so the Rust compiler finds a wrong name. `s.node("primary")` places the same one by its name as
+text, which a program may choose while it runs; `.read("camera", ..)` and `.out("hits")` then name
+its ports. This piece of [a test](../../crates/mr-parts/tests/sources/wrong_typed.rs) is wrong in its last three
 lines:
 
 ```rust
