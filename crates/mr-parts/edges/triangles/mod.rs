@@ -11,7 +11,7 @@ pub mod trees;
 
 use std::sync::Arc;
 
-use mr_core::{ApiType, Category, Chosen, Difference, Element, ElementPart, Field, Has, Io, Members, Nil, Not, Number, Parts, Port, Set, Stored, TypePart, math::rounding_steps};
+use mr_core::{Across, ApiType, Category, Chosen, Difference, Element, ElementPart, Field, Has, Io, Members, Nil, Not, Number, Parts, Port, Set, Stored, TypePart, math::rounding_steps};
 
 /// The WGSL of a triangle list a component keeps in its storage `$self.tris` (ten words each, as
 /// [`Triangle`]'s stored form): `fn $self.corner(k, c) -> vec3<f32>`, triangle `k`'s corner `c`.
@@ -724,6 +724,8 @@ fn variant(held: u32) -> Port {
         .code("wgsl", WGSL)
         .code("scalar", concat!(module_path!(), "::{narrow, to, at, len}"))
         .stored(Stored { types: w.types, fields: w.fields, measure: Some(measure), held, ..Stored::new(w.fields.len(), upload, download) })
+        // Each triangle holds its own corners, so it stands alone; the pieces join in the list's order.
+        .splits_as_stored(Across::Anywhere)
         .category(Category::new(
             "triangles",
             "A mesh of triangles in world coordinates, each with a material.",

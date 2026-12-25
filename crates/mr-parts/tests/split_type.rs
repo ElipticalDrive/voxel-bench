@@ -240,6 +240,10 @@ fn every_type_stating_a_split_gives_its_values_back_word_for_word() {
     assert!(all.len() > 1 && failed.is_empty(), "{} types; failed: {failed:#?}", all.len());
     // Planted: the first type found splits by a stored form losing an element.
     let ports = lib.made().parts.iter().flat_map(|p| p.component.inputs.iter().chain(&p.component.outputs).cloned()).collect::<Vec<_>>();
+    // The lists are among them.
+    let split = |list: &str| ports.iter().any(|p| p.category_name() == list && p.splitting.is_some());
+    let unsplit: Vec<_> = ["faces", "points", "quads", "triangles", "tiles", "instances"].into_iter().filter(|list| !split(list)).collect();
+    assert!(unsplit.is_empty(), "{unsplit:?} state no split");
     let first = ports.iter().find(|p| p.ty_name == all[0].0).expect("the type found");
     FORM.set(first.stored_form().expect("a stored form")).ok();
     let mut planted = lib.clone();

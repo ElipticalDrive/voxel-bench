@@ -275,6 +275,51 @@ fn a_type_splits_by_its_stored_form() {
     }
 }
 
+/// Each item of its input with every word one more, by the stored form of the list's type.
+struct Moved(mr_core::Stored);
+
+impl DynNode for Moved {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let words: Vec<u32> = (self.0.upload)(io.value(0).expect("bound")).iter().map(|w| w + 1).collect();
+        io.put_value(0, (self.0.download)(&words, None, self.0.held));
+    }
+}
+
+/// A list divides over a work group: a node over the tiles of a frame, planted, is given its
+/// member's run of them, and what the members write joins into the list it gives whole.
+#[test]
+fn a_node_over_a_list_split_over_a_group_gives_its_values() {
+    let mut lib = mr_parts::library();
+    let tiles = lib.component("screen_tiles").unwrap().outputs[0].clone();
+    let form = tiles.stored.expect("a stored form");
+    let moved = Component {
+        inputs: vec![mr_core::Port { name: "in", ..tiles.clone() }],
+        outputs: vec![mr_core::Port { name: "out", ..tiles }],
+        functions: vec![FnDecl {
+            reads: vec![Read::Input { input: 0, how: Access::AtOwn }],
+            writes: vec![Write::Output { port: 0, how: Out::One }],
+            apis: vec![apis().0],
+            ..FnDecl::new("f", Domain::Items { input: 0 })
+        }],
+        ..Component::new("Planted.", mr_core::node_maker(move |_| Box::new(Moved(form))))
+    };
+    lib.components_mut().push(("moved", mr_core::component_maker(move || moved.clone())));
+    let whole = mr_testing::built_in(&lib, |s| {
+        let from = s.node("screen_tiles").knob("size", 8);
+        from.read("view", s.input("camera data").named("view"));
+        let moved = s.node("moved").named("moved");
+        moved.read("in", from.out("tiles"));
+        s.output(moved.out("out")).named("o");
+    });
+    let want = runs(made(&whole, &lib, false)).0;
+    assert!(want.iter().all(|w| w.len() > 4), "one tile: nothing to split");
+    for n in [2, 3] {
+        let (words, ran) = runs(made(&split(&whole, "moved", "in", "out", n), &lib, false));
+        assert!(words == want, "over {n} units: other values");
+        assert_eq!(ran.iter().filter(|r| r.calls.contains(&("moved".into(), 3))).count(), n, "{ran:?}");
+    }
+}
+
 /// A knob set while the program runs reaches every member.
 #[test]
 fn a_knob_set_reaches_every_member_of_the_group() {
@@ -332,7 +377,7 @@ fn library() -> Library {
         let c = lib.component("fxaa").unwrap();
         (c.inputs[0].clone(), (c.inputs[1].clone(), c.functions[0].domain))
     };
-    let tiles = lib.component("screen_tiles").unwrap().outputs[0].clone();
+    let unsplit = words("", false);
     let port = |p: &mr_core::Port, name| mr_core::Port { name, ..p.clone() };
     let planted = |of: &mr_core::Port, how: Access, domain: Domain| {
         let inputs = vec![port(of, "in"), view.0.clone()];
@@ -358,9 +403,9 @@ fn library() -> Library {
         ("items_nearest", mr_core::component_maker(items_nearest)),
         ("grid_nearest", mr_core::component_maker(grid_nearest)),
         ("crashing", planted(&colour, Access::AtOwn, view.1)),
-        ("unsplit", planted(&tiles, Access::AtOwn, Domain::Items { input: 0 })),
+        ("unsplit", planted(&unsplit, Access::AtOwn, Domain::Items { input: 0 })),
         ("once", planted(&colour, Access::AtAny, Domain::Once)),
-        ("over_tiles", planted(&tiles, Access::AtAny, view.1)),
+        ("over_unsplit", planted(&unsplit, Access::AtAny, view.1)),
     ];
     lib.components_mut().extend(made);
     lib
@@ -396,16 +441,12 @@ type Case<'a> = (&'a dyn Fn(&Structure), &'a str);
 fn what_is_not_split_is_refused_saying_why() {
     let lib = library();
     let refused = |state: &dyn Fn(&Structure)| said(&mr_testing::built_in(&lib, state), &lib);
-    // The frame: its size, its tiles, a colour for each of its cells.
-    fn given(s: &Structure) -> [Node<'_>; 2] {
-        let view = s.input("camera data").named("view");
-        let colour = s.input("field of colours").named("colour");
-        let tiles = s.node("screen_tiles").named("tiles");
-        tiles.read("view", view);
+    // The frame's colours, one for each of its cells.
+    fn given(s: &Structure) -> Node<'_> {
         let blur = s.node("binomial_blur").named("blur");
-        blur.read("colour", colour);
-        blur.read("view", view);
-        [tiles, blur]
+        blur.read("colour", s.input("field of colours").named("colour"));
+        blur.read("view", s.input("camera data").named("view"));
+        blur
     }
     /// A `component` on the group reading `from` by `port`, split before it.
     fn on<'s>(s: &'s Structure, component: &str, port: &str, from: mr_core::structure::Output<'s>) -> Node<'s> {
@@ -421,28 +462,28 @@ fn what_is_not_split_is_refused_saying_why() {
         join.read("pieces", node.out(out));
         s.output(join.out("whole")).named("o");
     }
-    assert_eq!(refused(&|s| joined(s, on(s, "fxaa", "colour", given(s)[1].out("colour")), "colour")), Vec::<String>::new());
+    assert_eq!(refused(&|s| joined(s, on(s, "fxaa", "colour", given(s).out("colour")), "colour")), Vec::<String>::new());
     let whole = |s: &Structure| {
         let node = s.node("fxaa").named("n").within(all(s, 2));
-        node.read("colour", given(s)[1].out("colour"));
+        node.read("colour", given(s).out("colour"));
         node.read("view", s.input("camera data").named("size"));
         joined(s, node, "colour");
     };
     assert_eq!(refused(&whole), Vec::<String>::new());
     let cases: [Case; 13] = [
         (
-            &|s| joined(s, on(s, "unsplit", "in", given(s)[0].out("tiles")), "out"),
-            "cut: `tiles` states no split: nothing says how a value of it divides into pieces and joins back",
+            &|s| joined(s, on(s, "unsplit", "in", s.node("seeds").out("size")), "out"),
+            "cut: `Vec<u32>` states no split: nothing says how a value of it divides into pieces and joins back",
         ),
         (
-            &|s| joined(s, on(s, "once", "in", given(s)[1].out("colour")), "out"),
+            &|s| joined(s, on(s, "once", "in", given(s).out("colour")), "out"),
             "n: is put on a work group, and `f` is not a function over a grid or a set writing one value per index or scattering, and no state",
         ),
-        (&|s| { s.output(on(s, "fxaa", "colour", given(s)[1].out("colour")).out("colour")).named("o"); }, "o: `n.colour` is in pieces, and only"),
+        (&|s| { s.output(on(s, "fxaa", "colour", given(s).out("colour")).out("colour")).named("o"); }, "o: `n.colour` is in pieces, and only"),
         (
             &|s| {
                 let after = s.node("fxaa").named("after");
-                after.read("colour", on(s, "fxaa", "colour", given(s)[1].out("colour")).out("colour"));
+                after.read("colour", on(s, "fxaa", "colour", given(s).out("colour")).out("colour"));
                 after.read("view", s.input("camera data").named("v"));
                 s.output(after.out("colour")).named("o");
             },
@@ -450,26 +491,26 @@ fn what_is_not_split_is_refused_saying_why() {
         ),
         (
             &|s| {
-                let node = s.node("over_tiles").named("n").within(all(s, 2));
-                node.read("in", given(s)[0].out("tiles"));
+                let node = s.node("over_unsplit").named("n").within(all(s, 2));
+                node.read("in", s.node("seeds").out("size"));
                 node.read("view", s.input("camera data").named("size"));
                 joined(s, node, "out");
             },
-            "n: on work group `all`: no input of it is in pieces, and its output `out`: `tiles` states no split",
+            "n: on work group `all`: no input of it is in pieces, and its output `out`: `Vec<u32>` states no split",
         ),
         (
             &|s| {
                 let node = s.node("crashing").named("n").within(all(s, 2));
-                node.read("in", given(s)[1].out("colour"));
+                node.read("in", given(s).out("colour"));
                 node.read("view", s.input("camera data").named("size"));
                 joined(s, node, "out");
             },
             "n: on work group `all`: `in` is read at each call's own index, so it is taken in pieces: put a `split` before it",
         ),
-        (&|s| joined(s, given(s)[1], "colour"), "blur.colour -> joined.pieces: `blur.colour` is one value, and a `join` takes the pieces of one"),
+        (&|s| joined(s, given(s), "colour"), "blur.colour -> joined.pieces: `blur.colour` is one value, and a `join` takes the pieces of one"),
         (
             &|s| {
-                let node = on(s, "fxaa", "colour", given(s)[1].out("colour"));
+                let node = on(s, "fxaa", "colour", given(s).out("colour"));
                 let twice = s.node("split").named("twice");
                 twice.read("whole", node.out("colour"));
                 joined(s, twice, "pieces");

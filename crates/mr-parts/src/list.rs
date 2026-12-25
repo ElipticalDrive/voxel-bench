@@ -3,18 +3,20 @@
 //! what every such type does alike is written here once, for any element.
 use std::sync::Arc;
 
-use mr_core::{Element, Port, Stored, measure_of};
+use mr_core::{Across, Element, Port, Stored, measure_of};
 
 /// What an edge carrying a list of `T` carries.
 pub type Value<T> = Arc<Vec<T>>;
 
 /// A port carrying a list of `T`, of the element's category and generators; stored, one element
-/// per item. A type whose lists native code built together reads or writes adds [`CODE`] under
-/// that API.
+/// per item. Each element stands alone, saying nothing of another, so a list divides into runs of
+/// whole elements by its stored form; a piece reads any distance into its neighbours. A type whose
+/// lists native code built together reads or writes adds [`CODE`] under that API.
 pub fn port<T: Element>(name: &'static str) -> Port {
     Port::of::<Value<T>>(name)
         .category(T::CATEGORY)
         .stored(stored::<T>())
+        .splits_as_stored(Across::Anywhere)
         .generators(T::GENERATORS)
 }
 
