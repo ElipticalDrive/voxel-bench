@@ -5,8 +5,8 @@
 //! answers' inputs, else on values the library's generators give; comparing its stored
 //! outputs, its open ones through a probe of their type, its state words and the outputs of the
 //! frames after. What it cannot compare it names as not covered. An open function reading the
-//! state its node builds unsaid makes its readers skip under edits, showing the old world: a
-//! planted one does, and is refused naming its component and function.
+//! state its node builds unsaid leaves that state not kept up, as nothing says it reads it, so the
+//! world is never shown: a planted one does, and is refused naming its component and function.
 use mr_core::known::StateReads;
 use mr_core::{Component, Domain, DynNode, FnDecl, BuiltStructure, Io, Library, Out, Port, Read, Stored, Write, check, known};
 use mr_parts::image::Image;
@@ -207,11 +207,11 @@ fn edited(lib: &Library, g: &BuiltStructure) -> Vec<Image> {
     (0..FRAMES).map(|_| mr_testing::frame(&mut p, [80, 50]).unwrap().into_iter().find(|(n, _)| n == "image").unwrap().1).collect()
 }
 
-/// Planted: an open function reading what its node built, declaring no read of the state,
-/// lets its reader skip while the camera stands still, so the world's edits are never shown;
-/// the check of state reads refuses it, naming the component and the function.
+/// Planted: an open function reading what its node built, declaring no read of the state:
+/// a state nothing says it reads is not kept up, so neither the world nor its edits are ever
+/// shown; the check of state reads refuses it, naming the component and the function.
 #[test]
-fn an_open_function_reading_its_state_unsaid_shows_the_old_world_and_is_refused() {
+fn an_open_function_reading_its_state_unsaid_shows_no_world_and_is_refused() {
     let lib = mr_parts::library();
     let g = mr_testing::structure("spine walk=brute_walk");
     let (name, f) = open_reader(&lib, &g);
@@ -219,9 +219,9 @@ fn an_open_function_reading_its_state_unsaid_shows_the_old_world_and_is_refused(
     let (good, bad) = (edited(&lib, &g), edited(&planted, &g));
     // As the edits test: the second frame on, the edits change the image.
     assert!(good[1].matching(&good[FRAMES - 1]) < 0.99, "the edits left the image as it was");
-    assert_eq!(bad[1].matching(&good[1]), 1.0, "the second frames differ");
-    for (i, b) in bad.iter().enumerate().skip(2) {
-        assert_eq!(b.matching(&bad[1]), 1.0, "frame {i}: the planted {name} shows the world as it was");
+    for (i, (b, g)) in bad.iter().zip(&good).enumerate() {
+        assert_eq!(b.matching(&bad[0]), 1.0, "frame {i}: the planted {name} shows what it did first");
+        assert!(b.matching(g) < 0.9, "frame {i}: the planted {name} shows the world");
     }
     let function = lib.component(name).unwrap().functions[f].name;
     let declared = check::state_reads(&lib, &lib.component(name).unwrap());
