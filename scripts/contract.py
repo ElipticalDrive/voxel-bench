@@ -23,7 +23,7 @@ PROMISE = re.compile(r"^        (rule|says)\(\s*" + STRING + r",\s*(\w+),\s*(\w+
 KEEPS = {"Author": "whoever writes one", "Program": "whoever writes a program", "Core": "the core"}
 HOLDS = {
     "Type": "the compiler, by `{}`", "Build": "the build, which stops saying \"{}\"",
-    "Test": "the test `{}`", "Walk": "asked of every one by the tables' test",
+    "Test": "the test `{}`", "Walk": "a walk over every one, in the table",
     "Review": "review alone", "Nothing": "NOTHING", "Untrue": "NOTHING: the code does not keep it",
 }
 
@@ -39,7 +39,7 @@ def kinds():
     for table in sorted(ROOT.glob("crates/*/tests/contract.rs")):
         for body in TABLE.findall(table.read_text()):
             field = {f: words(re.search(rf"^    {f}: " + STRING, body, re.M).group(1)) for f in ("name", "ty")}
-            at = [m for m in PROMISE.finditer(body)]
+            at = list(PROMISE.finditer(body))
             promises = []
             for m, end in zip(at, [m.start() for m in at[1:]] + [len(body)]):
                 said, text, by, held = m.groups()
@@ -72,7 +72,9 @@ def declared(path):
     crate, *_, last = path.split("::")
     holder = path.split("::")[-2]
     name, member = (holder, last) if holder[0].isupper() else (last, None)
-    for file in sorted((ROOT / "crates" / crate.replace("_", "-") / "src").rglob("*.rs")):
+    # Of several types of one name, that of the module the path names.
+    files = sorted((ROOT / "crates" / crate.replace("_", "-") / "src").rglob("*.rs"))
+    for file in sorted(files, key=lambda f: f.stem not in path.split("::")):
         lines = file.read_text().splitlines()
         for i, line in enumerate(lines):
             if not re.match(rf"\s*pub (struct|enum|trait|type|const|static) {name}\b", line):
@@ -120,7 +122,7 @@ def main():
     if not args:
         for name, ty, promises in all_kinds:
             loose = sum(p[3] in ("Nothing", "Untrue") for p in promises)
-            print(f"{name:20} {ty:40} {len(promises)} promises, {loose} held by nothing")
+            print(f"{name:20} {ty:40} promises: {len(promises)}, held by nothing: {loose}")
         return 0
     for a in args:
         found = [k for k in all_kinds if k[0] == a]

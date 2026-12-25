@@ -9,6 +9,7 @@
 #[path = "common/mod.rs"] mod common;
 
 #[path = "boundary.rs"] mod boundary;
+#[path = "contract.rs"] mod contract;
 #[path = "editor.rs"] mod editor;
 #[path = "hosted.rs"] mod hosted;
 #[path = "inside.rs"] mod inside;
