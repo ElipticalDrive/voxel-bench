@@ -170,3 +170,11 @@ fn a_structure_several_worlds_could_feed_needs_one_chosen() {
     let (ok, _, why) = multirenderer(&["show", "spine", "--world=none_such"]);
     assert!(!ok && why.contains("no world `none_such`"), "{why}");
 }
+
+/// A setting naming a component there is none of is refused as such, naming those there are, not
+/// taken as an output's sink.
+#[test]
+fn an_unknown_component_is_named() {
+    let (ok, _, why) = multirenderer(&["run", "spine", "walk=ddda"]);
+    assert!(!ok && why.contains("no component `ddda`") && why.contains("there are:") && !why.contains("sink"), "{why}");
+}

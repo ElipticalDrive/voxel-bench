@@ -316,9 +316,11 @@ fn knobs() -> Result<Vec<(String, String, String)>, String> {
 }
 
 /// The outputs' connections given (`OUTPUT=SINK`), the settings of the component of a node of
-/// one of the renderers `paths` (`NODE=COMPONENT`) left out.
+/// one of the renderers `paths` (`NODE=COMPONENT`) left out. Refused as a renderer is, where a
+/// setting given names what it has not.
 fn connections(paths: &[String]) -> Result<Vec<(String, Sink)>, String> {
-    let nodes: Vec<String> = paths.iter().filter_map(|p| structure(p).ok()).flat_map(|g| g.nodes).map(|n| n.id).collect();
+    let structures = paths.iter().map(|p| structure(p)).collect::<Result<Vec<_>, _>>()?;
+    let nodes: Vec<String> = structures.into_iter().flat_map(|g| g.nodes).map(|n| n.id).collect();
     let node = |a: &String| a.split_once('=').is_some_and(|(n, _)| nodes.iter().any(|m| m == n));
     sink::connections(&std::env::args().skip(1).filter(|a| !node(a)).collect::<Vec<_>>())
 }
