@@ -152,7 +152,7 @@ pub use unchanged::SKIP_UNCHANGED;
 pub(crate) use arrived::arrived_id;
 pub(crate) use program::{featured, stages};
 pub(crate) use engines::Engine;
-pub(crate) use nodes::plan_nodes;
+pub(crate) use nodes::{check_declaration, plan_nodes};
 pub(crate) use program::Checked;
 pub(crate) use failure::{panic_text, unrefused};
 pub(crate) use late::{carried_late, late_id};

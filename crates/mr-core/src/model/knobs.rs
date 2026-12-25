@@ -117,10 +117,15 @@ impl Default for KnobDecl {
 /// Why the declaration `of` (what it is of, in words) of the knobs `decls` is refused, if it is:
 /// two of them have one name, so the second could never be set.
 pub fn declared_twice<'a>(of: &str, decls: impl IntoIterator<Item = &'a KnobDecl>) -> Option<String> {
-    let mut names = vec![];
-    let twice = decls.into_iter().map(|k| k.name).find(|n| {
-        let again = names.contains(n);
-        names.push(*n);
+    named_twice(of, decls.into_iter().map(|k| k.name))
+}
+
+/// [`declared_twice`], of the names `names` whatever set by them is declared as.
+pub(crate) fn named_twice<'a>(of: &str, names: impl IntoIterator<Item = &'a str>) -> Option<String> {
+    let mut seen = vec![];
+    let twice = names.into_iter().find(|n| {
+        let again = seen.contains(n);
+        seen.push(*n);
         again
     })?;
     Some(format!("{of} declares two knobs named `{twice}`: the second could never be set"))

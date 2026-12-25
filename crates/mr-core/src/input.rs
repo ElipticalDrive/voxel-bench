@@ -192,6 +192,15 @@ pub fn declared(port: &Port) -> impl Iterator<Item = &'static crate::InputKnob> 
     stored.iter().chain(port.parts.as_ref().map_or(&[][..], |p| p.input_knobs))
 }
 
+/// Every name a setting of an input node of `port`'s type is given by: the parts it requests,
+/// the features of the system a view requests, its knobs and the fields of its value.
+pub(crate) fn settable(port: &Port) -> Vec<&'static str> {
+    let stated = port.parts.as_ref().map_or(&[][..], |p| p.stated);
+    let of_system = crate::of_system::OF_SYSTEM.iter().filter(|_| !stated.is_empty()).map(|f| f.name);
+    let fields = port.stored.map_or(&[][..], |s| s.fields).iter().map(|f| f.name);
+    stated.iter().copied().chain(of_system).chain(declared(port).map(|k| k.knob.name)).chain(fields).collect()
+}
+
 /// `words` (whole elements of `port`'s type) as an input node of the `knobs` hands them on: when
 /// any of them is off its default, each element made by every knob acting on the type's own
 /// elements, each seeing the values of all ([`crate::InputKnob::apply`]).

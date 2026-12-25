@@ -510,7 +510,7 @@ fn band(c: &crate::Component, f: &crate::FnDecl, lib: &Library) -> Result<(), St
 }
 
 /// What a component must say of itself for the system to drive it (in `lib`'s APIs).
-pub(super) fn check_declaration(c: &crate::Component, lib: &Library) -> Result<(), String> {
+pub(crate) fn check_declaration(c: &crate::Component, lib: &Library) -> Result<(), String> {
     for (p, port) in c.outputs.iter().enumerate() {
         let writers = c.functions.iter().filter(|f| f.writes_output(p)).count();
         if writers != 1 {

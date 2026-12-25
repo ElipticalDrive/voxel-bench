@@ -432,17 +432,27 @@ pub fn undeclared_state_reads(lib: &crate::Library, c: &Component, reads: &[Vec<
     Ok(StateReads::Compared { runs })
 }
 
-/// Runs every known answer of `c`: how many passed, or why it is not trusted (it has none, or
-/// one failed).
+/// Runs every known answer of `c`: how many passed, or why it is not trusted (it has none, one
+/// failed or expects nothing, or two have one name and settings).
 pub fn trust(c: &Component) -> Result<usize, String> {
     passed(c).map(|all| all.len())
 }
 
-/// The known answers of `c`, every one passed; or why it is not trusted ([`trust`]).
+/// The known answers of `c`, every one passed; or why it is not trusted ([`trust`]): one that
+/// expects nothing and two of one name and settings are refused too.
 fn passed(c: &Component) -> Result<Vec<Known>, String> {
     let all = catch_unwind(AssertUnwindSafe(|| (c.known)())).map_err(|p| format!("giving its known answers panicked: {}", said(&p)))?;
     if all.is_empty() {
         return Err("no known answers".into());
+    }
+    // Two slips that would count as an answer and prove nothing.
+    for (k, known) in all.iter().enumerate() {
+        if known.frames.iter().all(|f| f.expect.iter().all(Option::is_none)) {
+            return Err(format!("{} expects nothing of any output", named(known)));
+        }
+        if all[..k].iter().any(|before| named(before) == named(known)) {
+            return Err(format!("two known answers are `{}`: one stands twice, or a report cannot tell them apart", named(known)));
+        }
     }
     for k in &all {
         run(c, k).map_err(|e| format!("known answer failed: {e}"))?;

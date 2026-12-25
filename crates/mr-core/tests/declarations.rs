@@ -113,7 +113,8 @@ fn typed() -> NodeType {
 }
 
 fn stating(meta: &'static [(&'static str, &'static str)]) -> Component {
-    Component { is: number(), outputs: vec![Port::of::<u32>("out")], meta, ..Component::new("Gives a number.", maker()) }
+    let give = FnDecl { writes: vec![Write::Output { port: 0, how: Out::One }], ..FnDecl::new("give", Domain::Once) };
+    Component { is: number(), outputs: vec![Port::of::<u32>("out")], functions: vec![give], meta, ..Component::new("Gives a number.", maker()) }
 }
 
 #[test]
@@ -181,6 +182,44 @@ fn a_declared_range_reaches_the_library_and_clamps_nothing() {
     }
 }
 
+/// A wrong fact of a function is refused where the component is listed, before anything compiles
+/// it: of two functions writing one output, and of one reading an input there is not.
+#[test]
+fn a_wrong_function_fact_is_refused_when_the_part_is_listed() {
+    let refused = |c: Component| {
+        let made = c.clone();
+        let lib = Library::new(vec![("number", mr_core::component_maker(move || made.clone()))], vec![("number", typed)], vec![]);
+        assert_eq!(meta::refusal(&lib, "number", &c).into_iter().collect::<Vec<_>>(), meta::refused(&lib));
+        meta::refused(&lib)
+    };
+    let right = stating(&[("is", "reference")]);
+    assert_eq!(refused(right.clone()), Vec::<String>::new());
+    let mut twice = right.clone();
+    twice.functions.push(FnDecl { name: "again", ..right.functions[0].clone() });
+    assert_eq!(refused(twice), ["component `number` declares itself wrongly: output `out` is written by 2 functions, not one"]);
+    let mut reading = right;
+    reading.functions[0].reads = vec![Read::Input { input: 0, how: Access::AtAny }];
+    assert_eq!(refused(reading), ["component `number` declares itself wrongly: `give` reads input 0, which does not exist"]);
+}
+
+/// A known answer expecting nothing of any output, or standing twice, is refused by its name:
+/// either would count as an answer and prove nothing.
+#[test]
+fn a_known_answer_that_expects_nothing_or_stands_twice_is_refused() {
+    let trust = |answers: &'static [(&'static str, Option<u32>)]| {
+        let known = |&(name, out): &(&'static str, Option<u32>)| {
+            let expect = vec![out.map(|v| known::Expect::Stored(Box::new(v)))];
+            known::Known { name, at: vec![], frames: vec![known::Frame { inputs: vec![], expect }] }
+        };
+        let known = known_maker(move || answers.iter().map(known).collect());
+        known::trust(&Component { known, ..stating(&[]) }).expect_err("refused")
+    };
+    let said = trust(&[("asks", Some(1)), ("empty", None)]);
+    assert!(said == "empty expects nothing of any output", "{said}");
+    let said = trust(&[("asks", Some(1)), ("asks", Some(1))]);
+    assert!(said.starts_with("two known answers are `asks`"), "{said}");
+}
+
 /// A knob stating no default is 0 and warned of by its name and its component's, never refused;
 /// one stating 0 is not; nor is a knob without a doc, warned of too.
 #[test]
@@ -241,7 +280,7 @@ fn tinted() -> NodeType {
 /// without them the node would run unfused.
 #[test]
 fn a_type_with_parts_without_narrow_or_to_is_refused_with_its_name() {
-    let giving = |code: &'static str| Component { is: number(), outputs: vec![parted(code)], meta: &[("is", "technique")], ..Component::new("Gives a number.", maker()) };
+    let giving = |code: &'static str| Component { outputs: vec![parted(code)], ..stating(&[("is", "technique")]) };
     let lib = |code: &'static str| Library::new(vec![("tinted", mr_core::component_maker(move || giving(code)))], vec![("tinted", tinted)], fusing());
     let refused = meta::refused(&lib("m::{at}"));
     assert_eq!(refused.len(), 1, "{refused:?}");
@@ -269,7 +308,7 @@ fn user(domain: Domain, how: Out, code: &'static str, port: &'static str) -> Com
     };
     Component {
         is: number(),
-        inputs: vec![Port::of::<u32>("a").code("host", port)],
+        inputs: vec![Port::of::<u32>("a").code("host", port).stored(Stored::new(1, upload, download))],
         outputs: vec![Port::of::<u32>("out").code("host", port)],
         functions: vec![f],
         code: vec![("host", code)],
@@ -324,13 +363,15 @@ fn every_domain_built_is_refused_lacking_what_its_build_takes() {
     static ONE: mr_core::Shape = mr_core::Shape::new(|_| [1, 1]);
     let mut whole = calling(Domain::Once, "t::{open, collect}");
     whole.functions[0].writes = vec![Write::Output { port: 0, how: Out::Whole(mr_core::Extent { input: 0, shape: &ONE }) }];
+    let mut once = user(Domain::Once, Out::One, "m::{f}", "t::{at}");
+    once.functions[0].reads = vec![Read::Input { input: 0, how: Access::AtAny }];
     let cases = [
         (calling(Domain::Once, "t::{open}"), Some("states no `collect`")),
         (calling(Domain::Once, "t::{open, collect}"), None),
         (whole, Some("writes the whole grid of its output `out` by one call")),
         (calling(items, "t::{open, collect}"), Some("states no `len`")),
         (calling(items, "t::{open, len, collect}"), None),
-        (user(Domain::Once, Out::One, "m::{f}", "t::{at}"), None),
+        (once, None),
     ];
     for (c, why) in cases {
         let refused = meta::refused(&lib(c));

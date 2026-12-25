@@ -6,7 +6,7 @@ use std::any::TypeId;
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use crate::{Among, ApiDecl, CheckedBy, Component, EdgeOf, BuiltStructure, Library, Meaning, MetaField, Need, NodeType, Port, Takes, model::{KnobDecl, declared_twice, unstated}};
+use crate::{Among, ApiDecl, CheckedBy, Component, EdgeOf, BuiltStructure, Library, Meaning, MetaField, Need, NodeType, Port, Takes, compile::check_declaration, model::{KnobDecl, declared_twice, named_twice, unstated}};
 
 /// Sorted types.
 fn sorted(t: impl Iterator<Item = TypeId>) -> Vec<TypeId> {
@@ -269,8 +269,10 @@ pub(crate) fn checks(made: &Made, name: &str, t: &NodeType) -> (Vec<Vec<&'static
 /// give it its value, or as another of its type's components does not
 /// ([`Port::starts_as`](fn@Port::starts_as)), a component compared that two
 /// references judge equally, two probes of one edge type ([`undecided`]), two knobs of one name in
-/// one declaration, of a component, an edge type, an edge's timing, a gate or the options
-/// ([`crate::model::declared_twice`]).
+/// one declaration, of a component, an edge's timing, a gate or the options
+/// ([`crate::model::declared_twice`]), one name for two of what is set at an input node of an edge
+/// type (a part or a feature requested, a knob, a field of its value), a function's facts that no
+/// compile takes.
 pub fn refused(lib: &Library) -> Vec<String> {
     let made = lib.made();
     let types = &made.types;
@@ -285,8 +287,9 @@ pub fn refused(lib: &Library) -> Vec<String> {
     }
     out.extend(types.iter().flat_map(|(n, t)| checks(&made, n, t).1));
     out.extend(types.iter().flat_map(|(n, t)| same_misfit(n, t)));
-    out.extend(made.parts.iter().filter_map(|p| misfit(&made, lib.apis(), p.name, &p.component).or_else(|| undecided(lib, &made, p.name, &p.component))));
-    out.extend(shared_knobs(&made).iter().filter_map(|(of, knobs)| declared_twice(of, knobs)));
+    out.extend(made.parts.iter().filter_map(|p| misfit(&made, lib, p.name, &p.component).or_else(|| undecided(lib, &made, p.name, &p.component))));
+    out.extend(carried(&made).iter().filter_map(|p| named_twice(&edge_type(p), crate::input::settable(p))));
+    out.extend(core_knobs().iter().filter_map(|(of, knobs)| declared_twice(of, knobs)));
     out
 }
 
@@ -301,21 +304,31 @@ pub fn warned(lib: &Library) -> Vec<String> {
 pub fn knobs(lib: &Library) -> Vec<(String, Vec<KnobDecl>)> {
     let made = lib.made();
     let components = made.parts.iter().map(|p| (format!("component `{}`", p.name), p.component.knobs.clone()));
-    components.chain(shared_knobs(&made)).collect()
+    let of_type = |p: &Port| (edge_type(p), crate::input::declared(p).map(|k| k.knob).collect());
+    components.chain(carried(&made).iter().map(of_type)).chain(core_knobs()).collect()
 }
 
-/// The declarations of [`knobs`] that are no component's.
-fn shared_knobs(made: &Made) -> Vec<(String, Vec<KnobDecl>)> {
+/// The declarations of [`knobs`] the core itself makes.
+fn core_knobs() -> [(String, Vec<KnobDecl>); 3] {
+    [
+        ("an asynchronous edge".into(), crate::asynchronous::KNOBS.to_vec()),
+        ("a gate".into(), crate::gate::KNOBS.to_vec()),
+        ("the set of compile options".into(), crate::Options::KNOBS.iter().map(|o| o.knob).collect()),
+    ]
+}
+
+/// The type of `port`, in words.
+fn edge_type(port: &Port) -> String {
+    format!("edge type `{}`", port.category_name())
+}
+
+/// A port of each edge type the components of `made` carry and of its members, each type once.
+fn carried(made: &Made) -> Vec<Port> {
     let mut types = vec![];
     for p in made.parts.iter().flat_map(|p| p.component.inputs.iter().chain(&p.component.outputs)) {
         with_members(p, &mut types);
     }
-    let of_type = |p: &Port| (format!("edge type `{}`", p.category_name()), crate::input::declared(p).map(|k| k.knob).collect());
-    let mut out: Vec<_> = types.iter().map(of_type).collect();
-    out.push(("an asynchronous edge".into(), crate::asynchronous::KNOBS.to_vec()));
-    out.push(("a gate".into(), crate::gate::KNOBS.to_vec()));
-    out.push(("the set of compile options".into(), crate::Options::KNOBS.iter().map(|o| o.knob).collect()));
-    out
+    types
 }
 
 /// Adds to `types` a port of `port`'s type and of each of its members', to any depth, each type
@@ -406,7 +419,7 @@ pub fn unfed(lib: &Library) -> Vec<String> {
 /// is none, or nothing says which part checks it ([`undecided`]).
 pub fn refusal(lib: &Library, name: &str, c: &Component) -> Option<String> {
     let made = lib.made();
-    misfit(&made, lib.apis(), name, c).or_else(|| {
+    misfit(&made, lib, name, c).or_else(|| {
         let (t, ty) = &made.types[made.type_at(c)?];
         let why = checks(&made, t, ty).1.into_iter().next();
         why.map(|why| format!("component `{name}`: {why}")).or_else(|| undecided(lib, &made, name, c))
@@ -417,14 +430,18 @@ pub fn refusal(lib: &Library, name: &str, c: &Component) -> Option<String> {
 /// not the type's, its metadata not fitting the form, or the form offering no value carrying a
 /// meaning), or a region it states names a knob it does not declare, or a case it leaves free has
 /// no rank ([`crate::Cases::rank`]), or it reads a part only with a feature none of its ports
-/// declares, or it names an API wrongly ([`api_misfit`]), or it declares two knobs of one name, or states its rounding at a value it cannot depart by, if so.
-fn misfit(made: &Made, apis: &[(&'static str, ApiDecl)], name: &str, c: &Component) -> Option<String> {
+/// declares, or it names an API wrongly ([`api_misfit`]), or it declares two knobs of one name, or
+/// states its rounding at a value it cannot depart by, or a fact of its functions that no compile
+/// takes ([`check_declaration`]), if so.
+fn misfit(made: &Made, lib: &Library, name: &str, c: &Component) -> Option<String> {
+    let apis = lib.apis();
     api_misfit(apis, name, c)
         .or_else(|| narrow_misfit(apis, name, c))
         .or_else(|| use_misfit(apis, name, c))
         .or_else(|| declared_twice(&format!("component `{name}`"), &c.knobs))
         .or_else(|| c.loss.misfit(name, c))
         .or_else(|| misfit_in_type(made, name, c))
+        .or_else(|| check_declaration(c, lib).err().map(|why| format!("component `{name}` declares itself wrongly: {why}")))
 }
 
 /// Why component `name` (`c`) has a port of a type with parts that states no `narrow` (of a
