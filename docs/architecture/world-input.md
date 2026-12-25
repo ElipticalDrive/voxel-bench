@@ -9,7 +9,8 @@
   told that something is missing. What stands in the place of an absent part is decided by
   what supplies the world, written in the program's Rust (owner, 2026-12-24). Worlds larger
   than memory may be queried and serialised by nodes and by the program's code (owner,
-  2026-12-23).
+  2026-12-23). A program's own supplier gives what changes and, to a reader made anew, all that
+  is held now, as a shipped world's does.
 - Only what supplies an authoritative world can give a measure of completeness, and only
   where that world may be compared with another (owner, 2026-12-24).
 - **◇** Which world feeds an input is chosen by the program around the structure (the editor, a

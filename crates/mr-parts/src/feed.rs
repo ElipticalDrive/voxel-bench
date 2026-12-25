@@ -6,7 +6,9 @@
 //! not made. A reader made anew while the program runs is given what is held now of an input whose
 //! values are changes ([`mr_core::Port::changes`]): the first value joined with every change since.
 //! So is a member the program held no more for a while (an edge no longer observed) once it holds
-//! it again: its feed went on meanwhile, given to nobody.
+//! it again: its feed went on meanwhile, given to nobody. Whatever gives a member's values is a
+//! [`Supplier`]: a shipped world's feed is one, and a program may write its own
+//! ([`Feeder::supplying`]).
 use std::collections::BTreeSet;
 use std::ops::{Deref, DerefMut};
 
@@ -66,22 +68,51 @@ pub fn fed_inputs(inputs: &[(String, String)]) -> Vec<String> {
     fed
 }
 
-/// One input node fed by a world.
+/// What gives an input node its values, one a frame. One whose values are changes
+/// ([`mr_core::Port::changes`]) owns what is held: it may hold a world in part, by whatever its
+/// Rust hears of (a pose the program copies from an output, a disk), and what stands in the
+/// place of an absent part is what it says there. Its readers are never told.
+pub trait Supplier: Send {
+    /// Its next value, in its stored form: of changes, those since the value before, of the first
+    /// value since nothing. One going over to another world gives the departures of the one before
+    /// among them.
+    fn next(&mut self) -> Vec<u32>;
+    /// All its values so far come to, as changes from nothing; the values after go on from it. It
+    /// is given to a reader made anew, joined after the newest value: a reader not made anew hears
+    /// it too, and what it took away. Asked only of a supplier of changes.
+    fn held(&mut self) -> Vec<u32>;
+}
+
+/// One input node fed.
 struct Fed1 {
     input: String,
     /// What its values are made of: its type, with no parts.
     element: InputElement,
-    /// Its world in [`Feeder::worlds`] and that world's feed of the member it is.
-    world: usize,
-    new: crate::NewFeed,
-    /// The feed under way; `None`: its next value is its first.
-    feed: Option<crate::Feed>,
-    /// Of an input whose values are changes, what its readers hold beyond its first value.
-    held: Option<Held>,
+    /// Its port, by which its values are changes or not.
+    port: mr_core::Port,
+    /// What gives its values, and the world in [`Feeder::worlds`] that is of; `None`: the
+    /// program's own.
+    supplier: Box<dyn Supplier>,
+    world: Option<usize>,
+    /// Its supplier gave a value.
+    begun: bool,
+    /// Its newest value, where that is changes and not the first: some reader may not have had it.
+    newest: Vec<u32>,
     /// Its next value is all that is held then: a reader's state started over.
     anew: bool,
     /// The program holds it no more: its feed goes on, given to nobody ([`Feeder::follow`]).
     gone: bool,
+}
+
+/// The supplier of a world's member: its feed at the world's settings, what is held kept as the
+/// feed's first value, made again where it is asked for, and the changes since.
+struct OfWorld {
+    new: crate::NewFeed,
+    settings: Vec<f64>,
+    /// The feed under way; `None`: its next value is its first.
+    feed: Option<crate::Feed>,
+    /// Of an input whose values are changes, what its readers hold beyond its first value.
+    held: Option<Held>,
 }
 
 /// What the readers of an input whose values are changes hold beyond its first value: the
@@ -96,18 +127,19 @@ struct Held {
     /// The words of the first value, and those the changes had when last settled.
     first: usize,
     settled: usize,
-    /// What was held when the world was set anew, until its next value is given.
-    before: Option<Vec<u32>>,
+    /// What was held of the world before, until the first value is given.
+    before: Vec<u32>,
 }
 
 impl Held {
-    /// Of an input held as `port`; `None` where its values are no changes.
-    fn of(port: &mr_core::Port) -> Option<Held> {
+    /// Of an input held as `port`, its readers holding `before`; `None` where its values are no
+    /// changes.
+    fn of(port: &mr_core::Port, before: Vec<u32>) -> Option<Held> {
         let join = port.changes?;
         let between = crate::between().into_iter().find(|b| b.ty == port.ty).map(|b| b.changes);
         let unsaid = || panic!("`{}`: a type of changes a world feeds states `between()`", port.ty_name);
         let between = between.unwrap_or_else(unsaid);
-        Some(Held { join, between, later: vec![], first: 0, settled: 0, before: None })
+        Some(Held { join, between, later: vec![], first: 0, settled: 0, before })
     }
 
     /// All held now, as one value: `first` and every change since.
@@ -121,9 +153,10 @@ impl Held {
     /// The feed begins with `first`: the value to give, which also takes away what readers hold
     /// of the world before.
     fn begin(&mut self, first: Vec<u32>) -> Vec<u32> {
-        let apart = self.before.take().map(|before| (self.between)(&before, &first));
+        let before = std::mem::take(&mut self.before);
         (self.first, self.settled) = (first.len(), 0);
-        self.later = apart.into_iter().filter(|v| !v.is_empty()).collect();
+        self.later = if before.is_empty() { vec![] } else { vec![(self.between)(&before, &first)] };
+        self.later.retain(|v| !v.is_empty());
         if self.later.is_empty() { first } else { self.now(&first) }
     }
 
@@ -147,34 +180,71 @@ impl Held {
     }
 }
 
-impl Fed1 {
-    /// Input `input` of type `ty`, held as `port`, fed by `new` of world `world`.
-    fn of(input: &str, ty: &str, port: &mr_core::Port, world: usize, new: crate::NewFeed) -> Fed1 {
-        let (input, element, held) = (input.into(), InputElement::of(ty, &[]), Held::of(port));
-        Fed1 { input, element, world, new, feed: None, held, anew: false, gone: false }
-    }
-
-    /// Its next value, its world's settings being `settings`.
-    fn next(&mut self, settings: &[f64]) -> Vec<u32> {
-        let anew = std::mem::take(&mut self.anew);
+impl Supplier for OfWorld {
+    fn next(&mut self) -> Vec<u32> {
         let Some(feed) = &mut self.feed else {
-            let first = self.feed.insert((self.new)(settings))();
+            let first = self.feed.insert((self.new)(&self.settings))();
             return match &mut self.held {
                 Some(held) => held.begin(first),
                 None => first,
             };
         };
         let value = feed();
-        let Some(held) = &mut self.held else { return value };
-        held.take(&value, || (self.new)(settings)());
-        if anew { held.now(&(self.new)(settings)()) } else { value }
+        if let Some(held) = &mut self.held {
+            held.take(&value, || (self.new)(&self.settings)());
+        }
+        value
     }
 
-    /// All its readers hold now, as one value; `None` before its first value, and of an input
-    /// whose values are no changes (the program holds its value whole).
-    fn now(&self, settings: &[f64]) -> Option<Vec<u32>> {
-        let held = self.held.as_ref().filter(|_| self.feed.is_some())?;
-        Some(held.now(&(self.new)(settings)()))
+    fn held(&mut self) -> Vec<u32> {
+        let held = self.held.as_ref().expect("asked of changes only");
+        if self.feed.is_some() { held.now(&(self.new)(&self.settings)()) } else { held.before.clone() }
+    }
+}
+
+/// The supplier of `world`'s member the input node `name`, held as `port`, is, at the settings
+/// `settings`, its readers holding `before` of another; `None` where the world has no such member.
+fn supplier(world: &World, name: &str, port: &mr_core::Port, settings: &[f64], before: Vec<u32>) -> Option<Box<dyn Supplier>> {
+    let new = fed_by(world, name, port.ty)?;
+    Some(Box::new(OfWorld { new, settings: settings.to_vec(), feed: None, held: Held::of(port, before) }))
+}
+
+impl Fed1 {
+    /// Input `input` of type `ty`, held as `port`, fed by `supplier`, of world `world`.
+    fn of(input: &str, ty: &str, port: mr_core::Port, supplier: Box<dyn Supplier>, world: Option<usize>) -> Fed1 {
+        let (input, element) = (input.into(), InputElement::of(ty, &[]));
+        Fed1 { input, element, port, supplier, world, begun: false, newest: vec![], anew: false, gone: false }
+    }
+
+    /// Its next value; all that is held then, where a reader's state started over.
+    fn next(&mut self) -> Vec<u32> {
+        let value = self.supplier.next();
+        // A first value is all that is held.
+        let first = !std::mem::replace(&mut self.begun, true);
+        let anew = std::mem::take(&mut self.anew);
+        if first || self.port.changes.is_none() {
+            return value;
+        }
+        self.newest = value;
+        if anew { self.held() } else { self.newest.clone() }
+    }
+
+    /// All its readers hold now, as one value: its first value where it gave none; `None` of an
+    /// input whose values are no changes (the program holds its value whole).
+    fn now(&mut self) -> Option<Vec<u32>> {
+        if !self.begun {
+            return Some(self.next());
+        }
+        self.anew = false;
+        self.port.changes.is_some().then(|| self.held())
+    }
+
+    /// All held, as changes for a reader made anew and for one that heard all but the newest.
+    fn held(&mut self) -> Vec<u32> {
+        let (join, held) = (self.port.changes.expect("asked of changes only"), self.supplier.held());
+        let mut all = vec![];
+        join(&[&self.newest, &held], &mut all);
+        all
     }
 }
 
@@ -225,7 +295,8 @@ impl Asked {
     }
 }
 
-/// The worlds fed to a program's input nodes, each with its settings.
+/// What feeds a program's input nodes: worlds, each with its settings, and suppliers of the
+/// program's own.
 pub struct Feeder {
     /// The worlds feeding some input, by name, with their settings' values.
     worlds: Vec<(&'static str, World, Vec<f64>)>,
@@ -294,16 +365,44 @@ impl Feeder {
                     w
                 }
             };
-            let Some(new) = feeds(w, k) else { continue };
+            if feeds(w, k).is_none() {
+                continue;
+            }
             let world = used.iter().position(|&u| u == w).unwrap_or_else(|| {
                 used.push(w);
                 let (name, world) = &all[w];
                 worlds.push((*name, world.clone(), world.defaults()));
                 worlds.len() - 1
             });
-            fed.push(Fed1::of(name, ty, port, world, new));
+            let (_, of, settings) = &worlds[world];
+            let supplier = supplier(of, name, port, settings, vec![]).expect("it feeds the input");
+            fed.push(Fed1::of(name, ty, port.clone(), supplier, Some(world)));
         }
         Ok(Feeder { worlds, fed })
+    }
+
+    /// Feeds input `input` (name, type; of a type of members, one of them, as
+    /// [`Program::inputs`] names it) by `supplier`, the program's own, in place of a world's
+    /// member. Refused, saying why, for a type no input is of, and for one whose changes another
+    /// supplier began: its readers hold them.
+    pub fn supplying(&mut self, input: &(String, String), supplier: Box<dyn Supplier>) -> Result<(), String> {
+        let (name, ty) = input;
+        let port = mr_core::input::stored_type(&crate::library(), ty)?;
+        let at = self.fed.iter().position(|f| f.input == *name);
+        if at.is_some_and(|k| self.fed[k].begun) && port.changes.is_some() {
+            return Err(format!("the changes of input node `{name}` were begun by another supplier"));
+        }
+        let fed = Fed1::of(name, ty, port, supplier, None);
+        match at {
+            Some(k) => self.fed[k] = fed,
+            None => self.fed.push(fed),
+        }
+        Ok(())
+    }
+
+    /// The world, by its place in `worlds`, feeding input `input` or a member of it.
+    fn world_of(&self, input: &str) -> Option<usize> {
+        self.fed.iter().filter(|f| is(&f.input, input)).find_map(|f| f.world)
     }
 
     /// `structure`, of `lib`, its views asking for what the worlds fed use, at their settings: for
@@ -332,19 +431,19 @@ impl Feeder {
         asked
     }
 
-    /// Whether input `input` is fed by a world.
+    /// Whether input `input` is fed.
     pub fn feeds(&self, input: &str) -> bool {
         self.fed.iter().any(|f| !f.gone && is(&f.input, input))
     }
 
     /// The world feeding input `input`.
     pub fn world(&self, input: &str) -> Option<&'static str> {
-        self.fed.iter().find(|f| is(&f.input, input)).map(|f| self.worlds[f.world].0)
+        self.world_of(input).map(|w| self.worlds[w].0)
     }
 
     /// The settings of the world feeding input `input`.
     pub fn settings(&self, input: &str) -> &'static [mr_core::KnobDecl] {
-        self.fed.iter().find(|f| is(&f.input, input)).map_or(&[], |f| self.worlds[f.world].1.settings)
+        self.world_of(input).map_or(&[], |w| self.worlds[w].1.settings)
     }
 
     /// Sets `setting` of the world feeding input `input` to `value`, on its
@@ -353,21 +452,18 @@ impl Feeder {
     /// readers hold of the one before). Refused, saying why, for an input fed by none or a
     /// setting it has not.
     pub fn set(&mut self, input: &str, setting: &str, value: f64) -> Result<(), String> {
-        let w = self.fed.iter().find(|f| is(&f.input, input)).ok_or(format!("no input node `{input}` fed by a world"))?.world;
+        let w = self.world_of(input).ok_or(format!("no input node `{input}` fed by a world"))?;
         let (_, world, values) = &mut self.worlds[w];
         let Some(i) = world.settings.iter().position(|s| s.name == setting) else {
             let names: Vec<&str> = world.settings.iter().map(|s| s.name).collect();
             return Err(format!("the world feeding `{input}` has no setting `{setting}` (it has: {})", names.join(", ")));
         };
-        let value = world.settings[i].rounded(value);
-        for f in self.fed.iter_mut().filter(|f| f.world == w) {
-            let now = f.now(values);
-            if let (Some(held), Some(now)) = (&mut f.held, now) {
-                held.before = Some(now);
-            }
-            f.feed = None;
+        values[i] = world.settings[i].rounded(value);
+        for f in self.fed.iter_mut().filter(|f| f.world == Some(w)) {
+            let before = if f.port.changes.is_some() { f.supplier.held() } else { vec![] };
+            f.supplier = supplier(world, &f.input, &f.port, values, before).expect("the world feeds the input");
+            (f.begun, f.newest) = (false, vec![]);
         }
-        values[i] = value;
         Ok(())
     }
 
@@ -381,9 +477,8 @@ impl Feeder {
     /// Each fed input's next value, in its stored form; that of one the program holds no more is
     /// made and given to nobody.
     pub fn values(&mut self) -> Vec<InputValue> {
-        let worlds = &self.worlds;
         let next = |f: &mut Fed1| {
-            let value = f.next(&worlds[f.world].2);
+            let value = f.next();
             (!f.gone).then(|| (f.input.clone(), f.element.clone(), value))
         };
         self.fed.iter_mut().filter_map(next).collect()
@@ -394,14 +489,8 @@ impl Feeder {
     /// theirs. An input given nothing yet is given its first value; one whose values are no
     /// changes is left out, the program holding its value whole.
     pub fn refed(&mut self, inputs: &[String]) -> Vec<InputValue> {
-        let mut out = vec![];
-        for f in self.fed.iter_mut().filter(|f| !f.gone && inputs.contains(&f.input)) {
-            let settings = &self.worlds[f.world].2;
-            let value = if f.feed.is_none() { Some(f.next(settings)) } else { f.now(settings) };
-            f.anew = false;
-            out.extend(value.map(|v| (f.input.clone(), f.element.clone(), v)));
-        }
-        out
+        let asked = self.fed.iter_mut().filter(|f| !f.gone && inputs.contains(&f.input));
+        asked.filter_map(|f| f.now().map(|v| (f.input.clone(), f.element.clone(), v))).collect()
     }
 
     /// The fed inputs as the program holds them now (`inputs`: name, type): where observing
@@ -425,10 +514,11 @@ impl Feeder {
                 continue;
             }
             let input = name.split('.').next().unwrap_or(name);
-            let Some(world) = self.fed.iter().find(|f| is(&f.input, input)).map(|f| f.world) else { continue };
+            let Some(world) = self.world_of(input) else { continue };
             let Ok(port) = mr_core::input::stored_type(&lib, ty) else { continue };
-            let Some(new) = fed_by(&self.worlds[world].1, name, port.ty) else { continue };
-            self.fed.push(Fed1::of(name, ty, &port, world, new));
+            let (_, of, settings) = &self.worlds[world];
+            let Some(supplier) = supplier(of, name, &port, settings, vec![]) else { continue };
+            self.fed.push(Fed1::of(name, ty, port, supplier, Some(world)));
         }
     }
 
@@ -579,6 +669,9 @@ mod tests {
     #[test]
     fn a_reader_made_anew_ends_as_one_that_was_not_however_long_the_feed() {
         let (mut feeder, mut kept) = (feeder(), Reader::default());
+        // The feeder's supplier of it, seen from inside.
+        let held = Held::of(&changing().1, vec![]);
+        let mut beside = OfWorld { new: moving, settings: vec![0.0], feed: None, held };
         let (first, moved) = ((SIDE * SIDE * SIDE * 4) as usize, (2 * SIDE * SIDE * 4) as usize);
         for step in 0..3000 {
             if step % 7 == 3 {
@@ -592,7 +685,8 @@ mod tests {
             }
             assert_eq!(kept.0, filled(0, step), "kept, step {step}");
             // What differs from the first value: the first box gone and the box now.
-            let held: usize = feeder.fed[0].held.as_ref().unwrap().later.iter().map(Vec::len).sum();
+            beside.next();
+            let held: usize = beside.held.as_ref().unwrap().later.iter().map(Vec::len).sum();
             assert!(held <= first + 2 * (2 * first) + 2 * moved, "{held} words held at step {step}");
         }
     }
@@ -671,11 +765,11 @@ mod tests {
         let world = crate::worlds()[0].0;
         let programs = crate::programs().into_iter().map(|p| crate::inputs_of(&p.built().unwrap()));
         let feeders = programs.map(|inputs| Feeder::of_world(&inputs, world).unwrap());
-        let both = |f: &Feeder| f.fed.iter().any(|f| f.held.is_some()) && f.fed.iter().any(|f| f.held.is_none());
+        let both = |f: &Feeder| [true, false].iter().all(|&c| f.fed.iter().any(|f| f.port.changes.is_some() == c));
         let mut feeder = feeders.into_iter().find(both).expect("a program reading changes and more of its world");
         let fed: Vec<String> = feeder.fed.iter().map(|f| f.input.clone()).collect();
         assert_eq!(feeder.refed(&fed).len(), fed.len(), "each its first value");
-        let changes: Vec<String> = feeder.fed.iter().filter(|f| f.held.is_some()).map(|f| f.input.clone()).collect();
+        let changes: Vec<String> = feeder.fed.iter().filter(|f| f.port.changes.is_some()).map(|f| f.input.clone()).collect();
         let again: Vec<String> = feeder.refed(&fed).into_iter().map(|v| v.0).collect();
         assert!(again == changes, "{again:?} of {fed:?}");
     }

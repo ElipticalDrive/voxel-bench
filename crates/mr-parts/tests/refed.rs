@@ -1,6 +1,10 @@
 //! A knob changed live remakes its node, its state starting over as at the first frame (a
 //! storage made anew is filled again from the world): asked of every component's knobs, once
 //! each, and of a renderer started anew.
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI32, Ordering};
+
 use mr_testing::holders::{Holder, holders, placed, standing, swapped};
 use mr_testing::{frame_stored, structure, unopened};
 
@@ -156,6 +160,78 @@ fn a_storage_remade_answers_as_the_one_beside_it() {
     let [remade, beside] = shown(&|p| p.set_knob(&store.id, knob.name, mr_testing::other_values(knob)[0]).unwrap());
     assert!(beside == edited, "the storage beside it");
     assert!(remade == edited, "the storage remade");
+}
+
+/// The tests' world held in part: the cells of a window along x, moved by a number the program
+/// sets, the floor alone standing for what lies outside, all of one material.
+struct Window {
+    whole: Vec<[u32; 4]>,
+    at: Arc<AtomicI32>,
+    /// The cells its values so far come to.
+    held: BTreeMap<[u32; 3], u32>,
+}
+
+impl mr_parts::Supplier for Window {
+    fn next(&mut self) -> Vec<u32> {
+        let at = self.at.load(Ordering::Relaxed);
+        let stands = |&[x, y, z, material]: &[u32; 4]| match (at..at + 16).contains(&(x as i32)) {
+            true => Some(([x, y, z], material)),
+            false => (y == 0).then_some(([x, y, z], 1)),
+        };
+        let now: BTreeMap<_, _> = self.whole.iter().filter_map(stands).collect();
+        let gone = self.held.keys().filter(|c| !now.contains_key(*c)).map(|&c| (c, 0));
+        let come = now.iter().filter(|(c, m)| self.held.get(*c) != Some(m)).map(|(&c, &m)| (c, m));
+        let changes = gone.chain(come).flat_map(|([x, y, z], m)| [x, y, z, m]).collect();
+        self.held = now;
+        changes
+    }
+    fn held(&mut self) -> Vec<u32> {
+        self.held.iter().flat_map(|(&[x, y, z], &m)| [x, y, z, m]).collect()
+    }
+}
+
+/// A program's own supplier of the world's changes, a window moved while it runs, the rest of the
+/// world the tests': of two storages, the one a knob remakes is given what the supplier holds now,
+/// so it answers as the one beside it, the window standing or moving in that frame.
+#[test]
+fn a_storage_remade_is_given_what_the_programs_own_supplier_holds() {
+    let _keep = mr_core::Keep::new();
+    let (g, mut lib) = (structure("spine"), mr_parts::library());
+    let store = mr_testing::storage(&g);
+    let component = lib.component(&store.component).expect("the storage's component");
+    let knob = component.knobs.first().expect("a storage's knob");
+    let mut both = twinned(&g);
+    mr_testing::together(&mut both, &mut lib);
+    let p = Program::compile(&both, &lib).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut feeder = mr_testing::feeder(&p.inputs());
+    let changes = |i: &&(String, String)| mr_core::input::stored_type(&lib, &i.1).unwrap().changes.is_some();
+    let inputs = p.inputs();
+    let input = inputs.iter().find(changes).expect("the world's changes");
+    let first = feeder.values().into_iter().find(|v| v.0 == input.0).unwrap().2;
+    let at = Arc::new(AtomicI32::new(0));
+    let window = || Window { whole: first.as_chunks::<4>().0.to_vec(), at: at.clone(), held: BTreeMap::new() };
+    let begun = feeder.supplying(input, Box::new(window())).unwrap_err();
+    assert!(begun.contains(&input.0), "{begun}");
+    let mut feeder = mr_testing::feeder(&inputs);
+    feeder.supplying(input, Box::new(window())).unwrap();
+    let mut p = mr_parts::Fed::of(p, feeder);
+    let (name, other) = (knob.name, mr_testing::other_values(knob)[0]);
+    let mut shown = |to: i32, set: Option<f64>| {
+        at.store(to, Ordering::Relaxed);
+        if let Some(value) = set {
+            p.program.set_knob(&store.id, name, value).unwrap();
+        }
+        let images = mr_testing::frame(&mut p, SCREEN).unwrap_or_else(|e| panic!("{e}"));
+        let of = |name: &str| images.iter().find(|(n, _)| n == name).unwrap_or_else(|| panic!("no {name}")).1.rgb.clone();
+        let [image, beside] = [of("o.image"), of("o.image_twin")];
+        assert!(image == beside, "the two storages, the window at {to}");
+        image
+    };
+    let first = shown(0, None);
+    let moved = shown(8, None);
+    assert!(moved != first, "the window moved");
+    assert!(shown(8, Some(other)) == moved, "the storage remade, the window standing");
+    assert!(shown(16, Some(knob.default)) != moved, "the storage remade as the window moves");
 }
 
 /// A world's setting changed while its program runs shows the world of the new value alone, as a
