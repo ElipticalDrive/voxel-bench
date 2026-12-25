@@ -268,8 +268,9 @@ impl<'g> Table<'g> {
             }
         }
         // Whether a reader supports a request is unknown where a node is of no known component or
-        // an edge is refused (each said elsewhere): then no request is said unsupported.
-        let known = self.ports[..first].iter().all(Option::is_some) && self.structure.refused.is_empty();
+        // an edge is refused (each said elsewhere), and in a far machine's part, some of whose readers
+        // the rest of its program has: then no request is said unsupported.
+        let known = self.structure.given.is_none() && self.ports[..first].iter().all(Option::is_some) && self.structure.refused.is_empty();
         for (k, spec) in self.structure.inputs.iter().enumerate() {
             let at = (first + k, 0);
             let lacking = out.get(&at).copied().unwrap_or(0) & !read_out.get(&at).copied().unwrap_or(0);

@@ -468,7 +468,10 @@ pub(crate) fn gathered(structure: &BuiltStructure, lib: &Library) -> (Applied, V
         true
     });
     out.refused.extend(refused);
-    ((out, report, origins, lacking(&asking, lib)), errors)
+    // Of a far machine's part, the readers its outputs have are the rest's, where the whole
+    // structure was judged.
+    let lacking = if structure.given.is_some() { vec![] } else { lacking(&asking, lib) };
+    ((out, report, origins, lacking), errors)
 }
 
 /// Whether a reader of `port`'s type asks for the feature `f`: the type carries a kind of

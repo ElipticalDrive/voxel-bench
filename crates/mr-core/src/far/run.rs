@@ -164,6 +164,10 @@ pub(crate) struct Told {
     asked: Vec<(String, Vec<String>)>,
     /// Per input node given a value, the parts of its type that value holds.
     given: Vec<(String, Vec<String>)>,
+    /// Per input node given a value, what the value states of the nodes it reaches, as the fields
+    /// of an input node state it: the features requested ([`crate::Parts::stated`]) and the knobs
+    /// they are made by ([`crate::InputKnob::recompiles`]).
+    stated: Vec<(String, Vec<(String, f64)>)>,
 }
 
 /// `parts` held by the member `path` (itself where empty) of `whole` join `list`.
@@ -186,10 +190,13 @@ fn hold(list: &mut Vec<(String, Vec<String>)>, whole: &str, path: &str, parts: V
 
 impl Told {
     pub(super) fn put(&self, m: wire::Out) -> wire::Out {
-        [&self.asked, &self.given].into_iter().fold(m, |m, list| {
+        let m = [&self.asked, &self.given].into_iter().fold(m, |m, list| {
             list.iter().fold(m.u64(list.len() as u64), |m, (name, parts)| {
                 parts.iter().fold(m.str(name).u64(parts.len() as u64), |m, p| m.str(p))
             })
+        });
+        self.stated.iter().fold(m.u64(self.stated.len() as u64), |m, (name, fields)| {
+            fields.iter().fold(m.str(name).u64(fields.len() as u64), |m, (f, v)| m.str(f).f64(*v))
         })
     }
 
@@ -198,7 +205,10 @@ impl Told {
         let list = |m: &mut wire::In| {
             (0..m.u64()?).map(|_| Ok((m.str()?, strings(m)?))).collect::<std::io::Result<Vec<(String, Vec<String>)>>>()
         };
-        Ok(Told { asked: list(m)?, given: list(m)? })
+        let fields = |m: &mut wire::In| (0..m.u64()?).map(|_| Ok((m.str()?, m.f64()?))).collect::<std::io::Result<Vec<_>>>();
+        let (asked, given) = (list(m)?, list(m)?);
+        let stated = (0..m.u64()?).map(|_| Ok((m.str()?, fields(m)?))).collect::<std::io::Result<_>>()?;
+        Ok(Told { asked, given, stated })
     }
 
     /// `cut` as its caller has it run: giving the outputs it reads, each holding what it holds
@@ -209,6 +219,9 @@ impl Told {
         let fed = |node: &str| self.given.iter().any(|(n, _)| n == node);
         let inputs = &cut.inputs;
         cut.edges.retain(|e| fed(&e.from.node) || !inputs.iter().any(|i| i.name == e.from.node));
+        for (name, fields) in self.stated {
+            cut.inputs.iter_mut().filter(|i| i.name == name).for_each(|i| i.fields.extend(fields.iter().cloned()));
+        }
         cut.asked = self.asked;
         cut.given = Some(self.given);
     }
@@ -351,13 +364,31 @@ impl Run {
     }
 
     /// Its input for the value of `port` read at `to` by the edge made of edge `given` of the
-    /// structure as given, `reader` the port reading it there and `late` the edge's mark.
-    pub(crate) fn enters(&mut self, given: usize, to: &End, port: &Port, (reader, late): (&Port, bool)) -> End {
+    /// structure as given, `reader` the port reading it there, `late` the edge's mark and
+    /// `knobs` those its reader is made by ([`crate::parts::Held::knobs`]).
+    pub(crate) fn enters(
+        &mut self,
+        given: usize,
+        to: &End,
+        port: &Port,
+        (reader, late): (&Port, bool),
+        knobs: &[(&'static str, f64)],
+    ) -> End {
         let x = self.entering.iter().find(|x| x.edge == given).expect("an edge entering it");
         let path = member(&to.port, &x.port).unwrap_or_default();
         let name = if path.is_empty() { x.name.clone() } else { format!("{}.{path}", x.name) };
         let k = self.inputs.iter().position(|i| i.name == name).unwrap_or_else(|| {
             hold(&mut self.told.given, &x.name, path, crate::parts::given(port));
+            let requests = crate::parts::names(port, port.held & !crate::parts::given_bits(port));
+            let own = |k: &str| port.stored.is_some_and(|s| s.input_knobs.iter().any(|d| d.recompiles && d.name == k));
+            let stated = requests.into_iter().map(|f| (f, 1.0)).chain(knobs.iter().copied().filter(|k| own(k.0)));
+            let within = |f: &str| if path.is_empty() { f.to_string() } else { format!("{path}.{f}") };
+            let stated: Vec<(String, f64)> = stated.map(|(f, v)| (within(f), v)).collect();
+            match self.told.stated.iter_mut().find(|(n, _)| *n == x.name) {
+                Some((_, all)) => all.extend(stated),
+                None if stated.is_empty() => {}
+                None => self.told.stated.push((x.name.clone(), stated)),
+            }
             let starts_as = reader.starts_as.filter(|_| late).map(|s| End { node: to.node.clone(), port: s.into() });
             let element = InputElement::given(&port.holding(0).category_name(), port, port.held);
             self.inputs.push(Entering { port: port_named(port, to), name, element, ends: vec![], starts_as });

@@ -21,10 +21,12 @@
 //! environment, never an argument, never printed or logged); before that it reads a bounded
 //! number of bytes and nothing else. The caller names the machine it is to be (a name of the
 //! program) and tells, per value entering and leaving it, the parts of its type the value holds
-//! here ([`crate::parts`]: a value is held alike by all its readers, wherever they run); the far
-//! side runs the nodes of that machine's units only, an input node for each value entering them
-//! and an output for each leaving them, both named by the output they stand for ([`cut`]), and
-//! states
+//! here ([`crate::parts`]: a value is held alike by all its readers, wherever they run), and,
+//! per value entering, the features and knobs it states of the nodes it reaches (a view's).
+//! Whether what gives a value supports what is requested of it is judged here, where all its
+//! readers are known ([`crate::features`]). The far side runs the nodes of that machine's units
+//! only, an input node for each value entering them and an output for each leaving them, both
+//! named by the output they stand for ([`cut`]), and states
 //! what it runs (its cut, a line per unit, node and edge, and the library as far as the cut uses
 //! it, the code of its components too as the build derived it, and the features the library was
 //! built with, [`identity`]): a caller whose program puts other nodes there, whose components
@@ -39,8 +41,9 @@
 //! Nothing it receives names a path or a command.
 //!
 //! The connection to a machine is kept while a program holds it: a program compiled anew (a live
-//! edit, a switch of features) whose nodes there are the same and whose values crossing hold the
-//! same parts goes on with it, the far side's nodes and their state kept.
+//! edit, a switch of features) whose nodes there are the same and whose values crossing hold and
+//! state the same goes on with it, the far side's nodes and their state kept; for any other the
+//! far side makes them anew.
 //!
 //! The far side dying, or the connection dropping, is the failure of that machine's run,
 //! named with the machine and its address, as a worker's death is; the caller waits for nothing

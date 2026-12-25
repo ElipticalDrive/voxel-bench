@@ -137,6 +137,40 @@ impl DynNode for Shining {
     }
 }
 
+/// A kind of information, and a feature concerning it: asked of what is of a type carrying it.
+const LIGHT: mr_core::Kind = mr_core::Kind { name: "light", doc: "planted" };
+const GLINT: mr_core::Feature = mr_core::Feature { name: "glint", doc: "planted", concerns: &[LIGHT] };
+
+/// Numbers of a type carrying [`LIGHT`].
+struct Lit(Vec<u32>);
+
+fn lit(name: &'static str) -> Port {
+    let up = |v: &mr_core::Value| v.downcast_ref::<Lit>().expect("lit").0.clone();
+    let down = |w: &[u32], _: Option<mr_core::Value>, _: u32| Box::new(Lit(w.to_vec())) as mr_core::Value;
+    Port::of::<Lit>(name).stored(Stored::new(1, up, down)).category(Category::new("lit numbers", "numbers of light").carrying(&[LIGHT]))
+}
+
+/// Each number and the `precision` its view brings, as lit numbers.
+struct Dull(u32);
+
+impl DynNode for Dull {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let given = io.value(0).expect("connected").downcast_ref::<Numbers>().expect("numbers");
+        io.put_value(0, Box::new(Lit(given.iter().map(|n| n + self.0).collect())));
+    }
+}
+
+/// Each lit number plus 1000, and the first of `glints` where made with `glint`.
+struct Glinting(bool);
+
+impl DynNode for Glinting {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let glint = if self.0 { io.value(1).expect("connected").downcast_ref::<Numbers>().expect("numbers")[0] } else { 0 };
+        let given = &io.value(0).expect("connected").downcast_ref::<Lit>().expect("lit").0;
+        io.put_value(0, Box::new(Lit(given.iter().map(|n| n + 1000 + glint).collect())));
+    }
+}
+
 /// The native API and one holding words, of the library.
 fn apis() -> (&'static str, &'static str) {
     mr_parts::planted::apis(&mr_parts::library())
@@ -275,6 +309,18 @@ fn library() -> Library {
     };
     let (paired, narrow, wide) = (Component { functions: counter.functions.clone(), ..paired }, Component { outputs: plus.outputs.clone(), functions: plus.functions.clone(), ..narrow }, Component { outputs: plus.outputs.clone(), functions: plus.functions.clone(), ..wide });
     let view = mr_parts::planted::sight::sight("view", apis().0, apis().1);
+    let dull = Component {
+        inputs: vec![numbers("numbers"), view.clone()],
+        outputs: vec![lit("lit")],
+        functions: vec![f(input(), true)],
+        ..Component::new("Each number and its view's precision.", mr_core::node_maker(|k| Box::new(Dull(k.recompiled("precision").unwrap_or(0.0) as u32))))
+    };
+    let glinting = Component {
+        inputs: vec![lit("lit"), numbers("glints").only_with(GLINT), view.clone().reads(GLINT.name)],
+        outputs: vec![lit("more")],
+        functions: vec![f(vec![Read::Input { input: 0, how: Access::AtAny }, Read::Input { input: 1, how: Access::AtAny }], true)],
+        ..Component::new("Each number plus 1000, and with glint its glints.", mr_core::node_maker(|k| Box::new(Glinting(k.with(GLINT.name)))))
+    };
     let shining = Component {
         inputs: vec![numbers("numbers"), numbers("glow").only_with(SHINE), view.reads(SHINE.name)],
         outputs: plus.outputs.clone(),
@@ -333,6 +379,8 @@ fn library() -> Library {
         ("half_a", mr_core::component_maker(move || half_a.clone())),
         ("half_b", mr_core::component_maker(move || half_b.clone())),
         ("since", mr_core::component_maker(move || since.clone())),
+        ("dull", mr_core::component_maker(move || dull.clone())),
+        ("glinting", mr_core::component_maker(move || glinting.clone())),
         ("seen", mr_core::component_maker(move || seen.clone())),
         ("framed", mr_core::component_maker(move || framed.clone())),
         ("piecewise", mr_core::component_maker(move || piecewise.clone())),
@@ -348,7 +396,7 @@ fn library() -> Library {
         ("far_view", mr_core::component_maker(far_view)),
         ("rays_kept", mr_core::component_maker(rays_kept)),
     ]);
-    let planted = ["dueted", "duet", "half_a", "half_b", "since", "seen", "framed", "piecewise", "shining", "paired", "narrow", "wide", "counter", "still", "plus", "loose", "tight", "far_view", "rays_kept"];
+    let planted = ["dueted", "duet", "half_a", "half_b", "since", "seen", "dull", "glinting", "framed", "piecewise", "shining", "paired", "narrow", "wide", "counter", "still", "plus", "loose", "tight", "far_view", "rays_kept"];
     derived(lib, &planted)
 }
 
@@ -570,6 +618,27 @@ fn crossing(case: &str, far: bool) -> mr_core::structure::Assembled {
             there.read("loose", s.node("loose").named("counted").out("loose"));
             read_here(there.out("more"));
         }
+        // A feature requested here of a node there, off until switched.
+        "requested" => {
+            let v = s.input("Vec<Sight<0>>").named("v").field("shine", 0).field("switchable.shine", 1);
+            let there = s.node("shining").named("there").within(a);
+            there.read("numbers", counted());
+            there.read("glow", s.node("counter").named("glowing").out("numbers"));
+            there.read("view", v);
+            read_here(there.out("more"));
+        }
+        // A feature the reader here brings, which the node there, fed by the same view, has not.
+        "brought" => {
+            let v = s.input("Vec<Sight<0>>").named("v").field("glint", 1).field("precision", 12);
+            let there = s.node("dull").named("there").within(a);
+            there.read("numbers", counted());
+            there.read("view", v);
+            let more = s.node("glinting").named("more");
+            more.read("lit", there.out("lit"));
+            more.read("glints", s.node("counter").named("glints").out("numbers"));
+            more.read("view", v);
+            s.output(more.out("more")).named("o");
+        }
         // Back in the run it was made in.
         "again" | "again_late" => {
             let there = plus("there").within(a);
@@ -785,6 +854,28 @@ fn what_is_not_built_of_values_entering_a_far_machine_is_refused_by_name() {
     let said = refused("started_there");
     assert!(said.starts_with("there.before: over a late edge it starts as `there.now`"), "{said}");
     assert!(said.contains("machine `far-started_there-a`") && said.contains("not built"), "{said}");
+}
+
+/// The features and the knobs of its code a view requests here are requested of a node there as of
+/// one here, set as it runs too.
+#[test]
+fn a_far_node_is_made_with_what_a_view_here_requests() {
+    let given = alike("requested", &["a"], 3, |run, p| {
+        p.finish_preparing().unwrap();
+        if run == 2 {
+            p.set_knob("v", "shine", 1.0).unwrap();
+        }
+    });
+    let first: Vec<u32> = given.iter().map(|g| g[0].1[0]).collect();
+    assert_eq!(first, [2001, 2002 + 2, 2003 + 3], "with the glow from the second run on");
+}
+
+/// Support is asked of an output by the input reading it: a node there that has not a feature its
+/// view requests is refused no more than here where its reader brings the feature itself.
+#[test]
+fn a_far_node_lacking_a_feature_its_reader_here_brings_is_no_refusal() {
+    let given = alike("brought", &["a"], 2, |_, _| {});
+    assert_eq!(given[1][0].1, [2 + 12 + 1000 + 2, 4 + 12 + 1000 + 2, 7 + 12 + 1000 + 2]);
 }
 
 /// A value going there, back here and there again in one run is a gap, said so before anything

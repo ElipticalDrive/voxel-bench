@@ -239,7 +239,8 @@ pub struct BuiltStructure {
     pub asked: Vec<(String, Vec<String>)>,
     /// Of a far machine's part of a program ([`crate::far`]): per input node the rest of the
     /// program gives a value, the parts of its type that value holds; set by the system. Its
-    /// outputs are all of one run, as the rest asks for them.
+    /// outputs are all of one run, as the rest asks for them, and what a view requests of them was
+    /// judged with their readers there ([`crate::features`]).
     pub given: Option<Vec<(String, Vec<String>)>>,
     /// Per generator's output feeding an input node of a structure compiled with its generators
     /// ([`crate::feed::Generated::joined`]), the fields that input node was given (the parts of its

@@ -617,7 +617,7 @@ pub(crate) fn expand(
         last.from = from;
         if let Some(m) = to_far {
             let reader = into.expect("checked: known");
-            last.to = run_of(&mut runs, m).enters(origins[of], &e.to, &port, (reader, e.late));
+            last.to = run_of(&mut runs, m).enters(origins[of], &e.to, &port, (reader, e.late), &structure.held(&e.to.node).knobs);
         }
         // Entering with others as one value, it is there already.
         let one = out.structure.edges.iter().position(|d| to_far.is_some() && d.to == last.to);
