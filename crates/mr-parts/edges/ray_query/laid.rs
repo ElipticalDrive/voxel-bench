@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use mr_core::{Across, Cells, Io, Members, Set, Split, split::joined};
 
 use super::{Full, Held, Hit};
-use crate::bands::bands;
+use crate::bands::{BANDS, bands};
 
 /// An element computed in place as the one holding fewer parts ([`super::to`]).
 pub use super::to;
@@ -319,6 +319,7 @@ pub fn narrow(v: &mr_core::Value, taken: u32) -> mr_core::Value {
 
 /// How a field of hits divides: as every field does ([`bands`]).
 impl Split for HitField {
+    const NAME: &'static str = BANDS;
     type Value = Value;
     type Piece = Value;
     const REACH: Across = Across::Anywhere;

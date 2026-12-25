@@ -567,7 +567,8 @@ impl Program {
             _ => None,
         };
         // Over a set, as its own type divides; over the pieces its members wrote, those; over a
-        // grid, as the first value it writes at its own index divides, else evenly.
+        // grid, as the split it reads the pieces of divides, else as the first value it writes at
+        // its own index does, else evenly.
         let scattered = self.scatters(n, f);
         let own = outs.iter().find(|s| !scattered.iter().any(|(t, _)| t == *s));
         let given = items.and_then(|input| self.given_pieces(n, input));
@@ -575,6 +576,7 @@ impl Program {
         let by = match (items, own) {
             _ if given.is_some() => None,
             (Some(input), _) => Some(self.splitting(n, input).clone()),
+            (None, _) if self.divided_by(n, f).is_some() => self.divided_by(n, f).cloned(),
             (None, Some(&slot)) => Some(self.joined_by(slot).expect("checked: what is split says how")),
             (None, None) if outs.is_empty() => return,
             (None, None) => None,
@@ -615,7 +617,7 @@ impl Program {
             // split, nothing but the join the bundle carries joins them.
             if let Some(&(_, combine)) = scattered.iter().find(|(s, _)| *s == slot) {
                 self.joined_by_combine(slot, combine, own.collect());
-            } else if self.joined_by_a_part(slot) || self.plan.ports[slot].splitting.is_none() {
+            } else if self.joined_by_a_part(slot) || self.plan.ports[slot].splittings.is_empty() {
                 self.pieces.insert(slot, shares.iter().cloned().zip(own).collect());
             } else {
                 self.slots[slot].native = Some(self.joined(slot, shares.iter().cloned().zip(own).collect()));
@@ -659,7 +661,7 @@ impl Program {
     fn joined_by(&self, slot: usize) -> Option<crate::Splitting> {
         let reader = (0..self.plan.nodes.len()).filter(|&m| self.plan.nodes[m].bound.contains(&Some(slot)));
         let carried = reader.filter_map(|m| self.dynamic[m].joins()).next();
-        carried.or(self.plan.ports[slot].splitting.as_ref()).cloned()
+        carried.or(self.plan.ports[slot].splitting()).cloned()
     }
 
     /// Whether nothing but joining parts of this run reads `slot`: they join its pieces.
@@ -679,13 +681,31 @@ impl Program {
         (!self.members[n].is_empty() && pieces.len() == self.members[n].len()).then_some(&pieces[..])
     }
 
-    /// How the value on input `input` of node `n` splits: as the split of what is bound says,
-    /// where its pieces are of a split type of their own, else as the type taken does.
+    /// How the value on input `input` of node `n` splits: as what is bound says (the pieces of a
+    /// split, by the way it divides), else as the type taken does.
     fn splitting(&self, n: usize, input: usize) -> &crate::Splitting {
-        let bound = self.plan.nodes[n].bound[input].and_then(|s| self.plan.ports[s].splitting.as_ref());
-        let taken = self.plan.nodes[n].decl.inputs[input].splitting.as_ref();
-        let bundle = bound.filter(|_| self.of_split_type(n, input));
-        bundle.or(taken).or(bound).expect("checked: what is read in pieces says how")
+        let bound = self.plan.nodes[n].bound[input].and_then(|s| self.plan.ports[s].splitting());
+        let taken = self.plan.nodes[n].decl.inputs[input].splitting();
+        bound.or(taken).expect("checked: what is read in pieces says how")
+    }
+
+    /// The split whose pieces function `f` of node `n` reads at its own index, the edge between
+    /// them of whatever timing and gates; of several, all divide by one algorithm
+    /// ([`crate::split`]). None: it reads none's.
+    fn divided_by(&self, n: usize, f: usize) -> Option<&crate::Splitting> {
+        let node = &self.plan.nodes[n];
+        node.decl.functions[f].reads.iter().find_map(|r| {
+            let Read::Input { input, how: Access::AtOwn } = *r else { return None };
+            let mut slot = node.bound[input]?;
+            loop {
+                let &(w, _) = self.plan.writer.get(&slot)?;
+                let (writer, gives) = (&self.plan.nodes[w], &self.dynamic[w]);
+                match gives.splits() {
+                    None if self.hands_on.contains(&w) && gives.joins().is_none() => slot = writer.bound[0]?,
+                    split => return split,
+                }
+            }
+        })
     }
 
     /// Whether input `input` of node `n` is given a bundle of a split type of its own: then each
@@ -693,7 +713,7 @@ impl Program {
     fn of_split_type(&self, n: usize, input: usize) -> bool {
         let Some(slot) = self.plan.nodes[n].bound[input] else { return false };
         let port = &self.plan.ports[slot];
-        port.splitting.as_ref().is_some_and(|s| s.piece_type() == Some(port.ty))
+        port.splitting().is_some_and(|s| s.piece_type() == Some(port.ty))
     }
 
     /// The Rust value on input `input` of node `n`.

@@ -76,6 +76,9 @@ pub struct NodeSpec {
     pub api: Option<String>,
     /// Its devices, among its unit's (empty: the unit's only one); several split it.
     pub on: Vec<String>,
+    /// Of a `split`: the name of the way its type divides by, among those the type states
+    /// ([`crate::Port::splittings`]; `None`: the first).
+    pub by: Option<String>,
     /// Where the program said it.
     pub places: Places,
 }
@@ -84,7 +87,7 @@ impl NodeSpec {
     /// A node of the system's own, standing for something of the structure in a compiled program (a
     /// gate, or a value arriving): it names no component, as what it stands for declares it.
     pub(crate) fn system(id: String, places: Places) -> NodeSpec {
-        NodeSpec { id, component: String::new(), knobs: vec![], unit: None, api: None, on: vec![], places }
+        NodeSpec { id, component: String::new(), knobs: vec![], unit: None, api: None, on: vec![], by: None, places }
     }
 }
 

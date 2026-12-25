@@ -486,7 +486,7 @@ fn make(c: &mut Content, edit: &Edit) -> Result<(), String> {
     match edit {
         Edit::AddNode { id, component } => {
             free(g, id)?;
-            g.nodes.push(NodeSpec { id: id.clone(), component: component.clone(), knobs: vec![], unit: None, api: None, on: vec![], places: Default::default() });
+            g.nodes.push(NodeSpec { id: id.clone(), component: component.clone(), knobs: vec![], unit: None, api: None, on: vec![], by: None, places: Default::default() });
         }
         Edit::RemoveNode { id } => {
             node(g, id)?;
@@ -865,10 +865,11 @@ fn flat(edit: &Edit) -> Vec<Edit> {
     }
 }
 
-/// Whether the canvas's edits make all of `g`: no groups, and units of devices alone.
+/// Whether the canvas's edits make all of `g`: no groups, no split naming how it divides, and
+/// units of devices alone.
 fn plain(g: &BuiltStructure) -> bool {
     let unit = |u: &UnitSpec| u.cores.is_none() && u.driver.is_none() && u.members.is_empty() && u.machine == mr_core::Machine::This;
-    g.groups.is_empty() && g.topology.units.iter().all(unit)
+    g.groups.is_empty() && g.nodes.iter().all(|n| n.by.is_none()) && g.topology.units.iter().all(unit)
 }
 
 /// The canvas's edits that make `g` ([`plain`]) beside what is there, in an order each finds

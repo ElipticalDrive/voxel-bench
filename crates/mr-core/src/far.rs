@@ -250,13 +250,14 @@ fn cut_lines(cut: &BuiltStructure) -> Vec<String> {
     }
     lines.extend(topology.default.iter().map(|d| format!("the default unit {d}")));
     lines.extend(inputs.iter().map(|i| format!("input {} of {}, fields{}", i.name, i.ty, knobs(&i.fields))));
-    for crate::structure::NodeSpec { id, component, knobs: set, unit, api, on, places: _ } in nodes {
+    for crate::structure::NodeSpec { id, component, knobs: set, unit, api, on, by, places: _ } in nodes {
         let mut line = format!("node {id} runs {component}");
         unit.iter().for_each(|u| line.push_str(&format!(" on unit {u}")));
         api.iter().for_each(|a| line.push_str(&format!(" in {a}")));
         if !on.is_empty() {
             line.push_str(&format!(" on the devices {}", on.join(" ")));
         }
+        by.iter().for_each(|b| line.push_str(&format!(" by {b}")));
         if !set.is_empty() {
             line.push_str(&format!(", knobs{}", knobs(set)));
         }

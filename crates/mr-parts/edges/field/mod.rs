@@ -18,7 +18,7 @@ pub mod window;
 
 use std::sync::Arc;
 
-use crate::bands::bands;
+use crate::bands::{BANDS, Interleaved, bands};
 use crate::image::{Image, Rgb};
 use mr_core::{Across, Category, Cells, Element, Family, Io, Parts, Port, Split, Stored, split::joined};
 
@@ -57,12 +57,13 @@ pub fn port<T: Element>(name: &'static str) -> Port {
         form: T::FORM.map(|knobs| mr_core::Form { name: T::SHARED.unwrap_or(std::any::type_name::<T>()), apply: form::<T>, knobs }),
         combine: T::COMBINE,
         ..Stored::new(T::WORDS, upload::<T>, download::<T>)
-    }).splits::<Field<T>>().generators(T::GENERATORS)
+    }).splits::<Field<T>>().splits::<Interleaved<Field<T>>>().generators(T::GENERATORS)
 }
 
-/// How a field divides: in [`bands`]. A piece reads any distance into its neighbours: the piece a
-/// cell lies in answers for it.
+/// How a field divides: in [`bands`], or its rows dealt out in turn ([`Interleaved`]). A piece
+/// reads any distance into its neighbours: the piece a cell lies in answers for it.
 impl<T: Element> Split for Field<T> {
+    const NAME: &'static str = BANDS;
     type Value = Value<T>;
     type Piece = Value<T>;
     const REACH: Across = Across::Anywhere;

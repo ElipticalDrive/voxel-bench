@@ -7,7 +7,10 @@
 //! piece reads into its neighbours ([`Across`]), which says also which piece answers a query
 //! crossing pieces and what happens where the answer lies in another. A type whose stored form
 //! says it all, each element standing alone, states only the reach ([`Port::splits_as_stored`]).
-//! A type stating none is not split, on a work group or over devices.
+//! A type stating none is not split, on a work group or over devices. A type may state several
+//! algorithms, each of a name of its own ([`Split::NAME`]): a `split` a program states divides by
+//! the one it names ([`crate::structure::Node::by`]), else by the type's first; any division
+//! joins, so what is joined does not depend on the one named.
 //!
 //! **The split type.** What a piece is is a type of its own ([`Split::Piece`]): the members'
 //! nodes take it and write it, and splitting gives a bundle of its values. A type whose pieces
@@ -39,8 +42,10 @@
 //! in the place of one, a node on it run by each of them. What such a node reads at its own index
 //! it reads in pieces, one per member: a node `split` ([`GENERIC`]) makes them of a value, and
 //! what the node writes is in pieces too, until a node `join` makes one value of them. Both are
-//! generic: made for the type bound to them ([`typed`]), whatever it is, by what it states. A
-//! grid it scatters into is the exception: each member writes it whole, and the members' grids
+//! generic: made for the type bound to them ([`typed`]), whatever it is, by what it states, a
+//! split for the algorithm named too. What a node reads at its own index of several splits is
+//! divided by one algorithm: refused otherwise, naming both.
+//! A grid it scatters into is the exception: each member writes it whole, and the members' grids
 //! join by the scatter's own combine through the stored form, as the rounds join theirs, so it
 //! leaves the group one value; a combine depending on the order values land in is refused, and
 //! so is a grid whose extent is read in pieces (each member sizes the same grid).
@@ -49,10 +54,11 @@
 //! writing a type stating no split is refused, naming it.
 //!
 //! **What runs.** The members share the machine's memory, so a split hands its value on and no
-//! piece of a grid is copied: a function over a grid covers its member's share of the cells and
-//! reads the whole value ([`crate::Io::cells`]). A function over items has no other index than the
-//! items': it is given the pieces themselves. The members run at once, each on its own cores,
-//! and the join puts what they wrote together, on its own unit.
+//! piece of a grid is copied: a function over a grid covers its member's share of the cells, as
+//! the split it reads the pieces of divides them, and reads the whole value
+//! ([`crate::Io::cells`]). A function over items has no other index than the items': it is given
+//! the pieces themselves. The members run at once, each on its own cores, and the join puts what
+//! they wrote together, on its own unit.
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::any::TypeId;
@@ -159,6 +165,8 @@ pub fn joined<T>(pieces: Vec<(Cells, Vec<T>)>, each: usize) -> Vec<T> {
 
 /// How values of a type divide into pieces and join back, stated once by the type.
 pub trait Split: 'static {
+    /// Its name, by which a program chooses it among those of the type.
+    const NAME: &'static str;
     /// The value an edge of the type carries.
     type Value: Clone + Send + Sync + 'static;
     /// A piece of one, the split type: `Self::Value` where a piece is a value of the type
@@ -214,9 +222,16 @@ pub fn joining<J: Joins>() -> Component {
             Box::new(J::join(pieces.into_iter().map(taken).collect(), reuse)) as Value
         }),
     };
-    let marked = Splitting { reach: Across::Never, by: Arc::new(Unsplit), identity: Identity::Own(TypeId::of::<Unsplit>()), pieces: Some(rejoin.piece), rejoin: Some(rejoin) };
+    let marked = Splitting {
+        name: "stated by the program",
+        reach: Across::Never,
+        by: Arc::new(Unsplit),
+        identity: Identity::Own(TypeId::of::<Unsplit>()),
+        pieces: Some(rejoin.piece),
+        rejoin: Some(rejoin),
+    };
     let mut c = Component::new("Joins pieces as the program states, in place of the join they carry.", crate::node_maker(|_| Box::new(Unsplit)));
-    c.inputs = vec![Port { splitting: Some(marked), ..Port::of::<J::Piece>(PIECES) }];
+    c.inputs = vec![Port { splittings: vec![marked], ..Port::of::<J::Piece>(PIECES) }];
     c.outputs = vec![Port::of::<J::Whole>(WHOLE)];
     c
 }
@@ -249,10 +264,15 @@ impl Divides for Unsplit {
     }
 }
 
-/// A type's split as its ports carry it: its own [`Split`] ([`Port::splits`]), or its stored form
+/// The name of the split a type's stored form gives ([`Port::splits_as_stored`]): each piece one run
+/// of elements.
+const AS_STORED: &str = "runs";
+
+/// A split of a type as its ports carry it: its own [`Split`] ([`Port::splits`]), or its stored form
 /// with a reach ([`Port::splits_as_stored`]).
 #[derive(Clone)]
 pub struct Splitting {
+    name: &'static str,
     /// How far a piece reads into its neighbours.
     pub reach: Across,
     by: Arc<dyn Divides>,
@@ -275,7 +295,7 @@ pub(crate) enum Identity {
 
 impl std::fmt::Debug for Splitting {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        f.debug_struct("Splitting").field("reach", &self.reach).finish_non_exhaustive()
+        f.debug_struct("Splitting").field("name", &self.name).field("reach", &self.reach).finish_non_exhaustive()
     }
 }
 
@@ -284,13 +304,17 @@ impl Splitting {
     pub fn of<S: Split>() -> Splitting {
         let own = TypeId::of::<S::Piece>() == TypeId::of::<S::Value>();
         let pieces = (!own).then(|| (TypeId::of::<S::Piece>(), std::any::type_name::<S::Piece>()));
-        Splitting { reach: S::REACH, by: Arc::new(Own::<S>(PhantomData)), identity: Identity::Own(TypeId::of::<S>()), pieces, rejoin: None }
+        Splitting { name: S::NAME, reach: S::REACH, by: Arc::new(Own::<S>(PhantomData)), identity: Identity::Own(TypeId::of::<S>()), pieces, rejoin: None }
     }
     /// The split every stored form gives, for a type whose elements stand each alone: whole
     /// elements, their words one after the other.
     pub(crate) fn as_stored(stored: Stored, reach: Across) -> Splitting {
         let identity = Identity::Stored { words: stored.words, held: stored.held, fields: stored.fields, reach };
-        Splitting { reach, by: Arc::new(stored), identity, pieces: None, rejoin: None }
+        Splitting { name: AS_STORED, reach, by: Arc::new(stored), identity, pieces: None, rejoin: None }
+    }
+    /// Its name among those its type states ([`Split::NAME`]).
+    pub fn name(&self) -> &'static str {
+        self.name
     }
     /// Whether a piece is a value of the type split, not of a split type of its own.
     pub fn is_own(&self) -> bool {
@@ -435,7 +459,7 @@ pub(crate) const GENERIC: [(&str, Side); 2] = [("split", Side::Split), ("join", 
 const WHOLE: &str = "whole";
 const PIECES: &str = "pieces";
 
-/// Hands its input's value on; of a join, the split it joins by.
+/// Hands its input's value on, dividing or joining by the split.
 struct HandsOn(Splitting, Side);
 
 impl DynNode for HandsOn {
@@ -458,6 +482,9 @@ impl DynNode for HandsOn {
     fn joins(&self) -> Option<&Splitting> {
         (self.1 == Side::Join).then_some(&self.0)
     }
+    fn splits(&self) -> Option<&Splitting> {
+        (self.1 == Side::Split).then_some(&self.0)
+    }
 }
 
 impl Side {
@@ -469,9 +496,10 @@ impl Side {
         }
     }
 
-    /// It for values of the type of `of`, run by any native API of `lib`; a join joining by
-    /// `rejoin` where a program states one.
-    fn component(self, of: &Port, lib: &Library, rejoin: Option<Rejoin>) -> Component {
+    /// It for values of the type of `of` by the split `by` of those the type states (none: it
+    /// states none, and is refused), run by any native API of `lib`; a join joining by `rejoin`
+    /// where a program states one. The pieces' port states that split alone.
+    fn component(self, of: &Port, by: Option<&Splitting>, lib: &Library, rejoin: Option<Rejoin>) -> Component {
         let [takes, gives] = self.ports();
         let bare = |name| Port {
             name,
@@ -492,15 +520,18 @@ impl Side {
             Side::Join => ("Joins the pieces a work group's members wrote into one value.", "join"),
         };
         // The bundle, of the split type where it is another.
-        let bundle = |name| match of.splitting.as_ref().and_then(|s| s.pieces) {
-            Some((ty, ty_name)) => Port { ty, ty_name, stored: None, parts: None, category: None, ..bare(name) },
-            None => bare(name),
+        let bundle = |name| {
+            let pieces = Port { splittings: by.cloned().into_iter().collect(), ..bare(name) };
+            match by.and_then(|s| s.pieces) {
+                Some((ty, ty_name)) => Port { ty, ty_name, stored: None, parts: None, category: None, ..pieces },
+                None => pieces,
+            }
         };
         let (input, output) = match self {
             Side::Split => (bare(takes), bundle(gives)),
             Side::Join => (bundle(takes), bare(gives)),
         };
-        let held = of.clone();
+        let (held, named) = (of.clone(), by.map(Splitting::name));
         Component {
             inputs: vec![input],
             outputs: vec![Port { carries: vec![takes], ..output }],
@@ -516,7 +547,7 @@ impl Side {
                     // The value's own type is that of the parts its readers read.
                     let parts = k.held_out.iter().filter(|h| h.0 == 0).map(|h| h.1);
                     let port = held.holding(held.parts.as_ref().map_or(0, |p| p.bits(parts)));
-                    let by = port.splitting.expect("a type stating its split, whatever it holds");
+                    let by = named.and_then(|name| port.splitting_named(name)).expect("a type stating its split, whatever it holds");
                     Box::new(HandsOn(rejoin.clone().map_or_else(|| by.clone(), |r| by.rejoined(r)), self))
                 }),
             )
@@ -524,9 +555,11 @@ impl Side {
     }
 }
 
-/// A name for the generic part `word` of the type of `of`: one per type.
-fn name(word: &str, of: &Port) -> &'static str {
-    crate::wire::kept(&format!("{word} of {}", of.ty_name))
+/// A name for the generic part `word` of the type of `of` by the split `by`: one per type and
+/// split.
+fn name(word: &str, of: &Port, by: Option<&Splitting>) -> &'static str {
+    let by = by.map_or(String::new(), |s| format!(" by {}", s.name));
+    crate::wire::kept(&format!("{word} of {}{by}", of.ty_name))
 }
 
 /// A structure and the library its nodes are made from.
@@ -547,7 +580,7 @@ fn sides<'a>(structure: &'a BuiltStructure, lib: &Library) -> (HashMap<&'a str, 
     };
     let rejoins: HashMap<&str, Rejoin> = structure.nodes.iter().filter(|n| side(n).is_none()).filter_map(|n| {
         let input = lib.component(&n.component)?.inputs.into_iter().next()?;
-        Some((n.id.as_str(), input.splitting?.rejoin?))
+        Some((n.id.as_str(), input.splittings.into_iter().next()?.rejoin?))
     }).collect();
     let mut sides: HashMap<&str, Side> = structure.nodes.iter().filter_map(|n| Some((n.id.as_str(), side(n)?))).collect();
     sides.extend(rejoins.keys().map(|&n| (n, Side::Join)));
@@ -556,12 +589,18 @@ fn sides<'a>(structure: &'a BuiltStructure, lib: &Library) -> (HashMap<&'a str, 
 
 /// `structure` with each generic part made for the type bound to it: a component of its own, in the
 /// library returned; and what is refused, the checks after it going on. Refused: one bound to
-/// nothing (it stays [`untyped`]) or to a type stating no split, and whatever is read in pieces
+/// nothing (it stays [`untyped`]) or to a type stating no split, one naming a split its type does
+/// not state, a node naming one that is no `split`, and whatever is read in pieces
 /// where a whole value is taken, or the other way round ([`Pieces::refused`]).
 pub(crate) fn typed<'g, 'l>(structure: &'g BuiltStructure, lib: &'l Library) -> (Made<'g, 'l>, Vec<Invalid>) {
     let (sides, rejoins) = sides(structure, lib);
+    let no_split_by = |n: &NodeSpec| {
+        let by = n.by.as_ref().filter(|_| sides.get(n.id.as_str()) != Some(&Side::Split))?;
+        Some(Invalid::new(&n.id, format!("is to divide by `{by}`, and it is no `split`: only one divides a value")))
+    };
+    let mut errors: Vec<Invalid> = structure.nodes.iter().filter_map(no_split_by).collect();
     if sides.is_empty() && !structure.topology.units.iter().any(|u| u.is_group()) {
-        return ((Cow::Borrowed(structure), Cow::Borrowed(lib)), vec![]);
+        return ((Cow::Borrowed(structure), Cow::Borrowed(lib)), errors);
     }
     let direct = crate::groups::direct(structure);
     // The splits upstream of the bundle `node` writes, nearest first: those whose pieces reach it
@@ -583,9 +622,8 @@ pub(crate) fn typed<'g, 'l>(structure: &'g BuiltStructure, lib: &'l Library) -> 
         found
     };
     let (mut g, mut l) = (structure.clone(), lib.clone());
-    let mut errors = vec![];
-    // Per split made, the value it splits.
-    let mut wholes: HashMap<&str, Port> = HashMap::new();
+    // Per split made, the value it splits and the split it divides by.
+    let mut wholes: HashMap<&str, (Port, Option<Splitting>)> = HashMap::new();
     let mut left: Vec<usize> = (0..g.nodes.len()).filter(|&n| sides.contains_key(g.nodes[n].id.as_str())).collect();
     // Per part waiting, the part it waits for and the edge it waits through.
     let mut waits: HashMap<&str, (&str, &EdgeSpec)> = HashMap::new();
@@ -593,7 +631,7 @@ pub(crate) fn typed<'g, 'l>(structure: &'g BuiltStructure, lib: &'l Library) -> 
         let waiting: HashSet<&str> = left.iter().map(|&n| structure.nodes[n].id.as_str()).collect();
         let before = left.len();
         left.retain(|&n| {
-            let NodeSpec { id, component, .. } = &structure.nodes[n];
+            let NodeSpec { id, component, by: named, .. } = &structure.nodes[n];
             let side = sides[id.as_str()];
             let [takes, _] = side.ports();
             let Some(e) = direct.edges.iter().find(|e| e.to.node == *id && e.to.port == takes) else {
@@ -622,18 +660,34 @@ pub(crate) fn typed<'g, 'l>(structure: &'g BuiltStructure, lib: &'l Library) -> 
                 }
                 Ok(port) => port,
             };
-            // What a join joins into: the type the bundle carries the join of.
-            let whole = match side {
-                Side::Join if !port.splitting.as_ref().is_some_and(Splitting::is_own) => {
-                    let carried = splits.iter().filter_map(|s| wholes.get(s)).find(|w| {
-                        w.splitting.as_ref().and_then(Splitting::piece_type) == Some(port.typed())
-                    });
-                    carried.cloned().unwrap_or(port.clone())
+            // What a split splits, by the one named; what a join joins into, by the join the bundle
+            // carries: the type and the split of a split it reads itself, else of its own type's
+            // where that is its own piece, else of the split its pieces are of.
+            let first = |port: &Port| (port.clone(), port.splitting().cloned());
+            let (whole, by) = match (side, wholes.get(e.from.node.as_str())) {
+                (Side::Split, _) => {
+                    let named = named.as_ref().filter(|_| !port.splittings.is_empty());
+                    let found = named.and_then(|name| port.splitting_named(name));
+                    if let Some(name) = named.filter(|_| found.is_none()) {
+                        let states: Vec<String> = port.splittings.iter().map(|s| format!("`{}`", s.name)).collect();
+                        let why = format!("`{}` states no split named `{name}`: it states {}", port.category_name(), states.join(", "));
+                        errors.push(Invalid::new(id, why));
+                    }
+                    (port.clone(), found.or(port.splitting()).cloned())
                 }
-                _ => port.clone(),
+                (Side::Join, Some(split)) => split.clone(),
+                (Side::Join, None) => match port.splittings.iter().find(|s| s.is_own()) {
+                    Some(own) => (port.clone(), Some(own.clone())),
+                    None => {
+                        let carried = splits.iter().filter_map(|s| wholes.get(s)).find(|(_, by)| {
+                            by.as_ref().and_then(Splitting::piece_type) == Some(port.typed())
+                        });
+                        carried.cloned().unwrap_or_else(|| first(&port))
+                    }
+                },
             };
             // Its type is known all the same, for the checks after this one.
-            if whole.splitting.is_none() {
+            if by.is_none() {
                 errors.push(Invalid::new(id, no_split(&whole)));
             }
             let rejoin = rejoins.get(id.as_str()).cloned();
@@ -646,14 +700,15 @@ pub(crate) fn typed<'g, 'l>(structure: &'g BuiltStructure, lib: &'l Library) -> 
                 }
             }
             if side == Side::Split {
-                wholes.insert(id.as_str(), port.clone());
+                wholes.insert(id.as_str(), (port.clone(), by.clone()));
             }
-            let name = name(component, &whole);
+            let name = name(component, &whole, by.as_ref());
             if !l.components().iter().any(|c| c.0 == name) {
-                let made = side.component(&whole, lib, rejoin);
+                let made = side.component(&whole, by.as_ref(), lib, rejoin);
                 l.components_mut().push((name, crate::component_maker(move || made.clone())));
             }
-            g.nodes[n].component = name.into();
+            // The component says the split now.
+            (g.nodes[n].component, g.nodes[n].by) = (name.into(), None);
             false
         });
         if left.len() == before {
@@ -715,7 +770,7 @@ fn alike(structure: &BuiltStructure, a: &str, b: &str) -> bool {
 /// Why `gives` cannot be bound to `takes` where the one is a whole and the other a piece of it,
 /// by name.
 pub(crate) fn whole_or_piece(gives: &Port, takes: &Port) -> Option<String> {
-    let piece_of = |whole: &Port, piece: &Port| whole.splitting.as_ref().and_then(Splitting::piece_type) == Some(piece.typed());
+    let piece_of = |whole: &Port, piece: &Port| whole.splittings.iter().any(|s| s.piece_type() == Some(piece.typed()));
     let (g, t) = (gives.category_name(), takes.category_name());
     if piece_of(gives, takes) {
         Some(format!(": it gives a whole `{g}` where a piece of it (`{t}`) is taken: put a `split` between"))
@@ -799,7 +854,7 @@ impl<'a> Pieces<'a> {
                 (None, None, In::One) => continue,
                 (None, Some(on), In::Group(of)) if !self.alike(on, of) => {
                     let port = crate::groups::output(self.structure, self.lib, &e.from).ok();
-                    let lacks = port.filter(|p| p.splitting.is_none()).map(|p| format!(" ({})", no_split(&p)));
+                    let lacks = port.filter(|p| p.splittings.is_empty()).map(|p| format!(" ({})", no_split(&p)));
                     let lacks = lacks.unwrap_or_default();
                     format!("is in the pieces of work group `{of}`, and is read on `{on}`, of other members{lacks}: put a `join` and a `split` between")
                 }
@@ -821,10 +876,11 @@ impl<'a> Pieces<'a> {
         errors
     }
 
-    /// Why node `n`, declared as `decl`, cannot run in pieces, by what it reads: an input read at
-    /// its own index whole, or at any index where pieces cannot answer, or giving the extent of a
-    /// grid it scatters into in pieces (by what it writes: refused as a node over several devices
-    /// is, where it is placed, [`crate::Combine::join_words`] joining its scatters).
+    /// Why node `n`, declared as `decl`, cannot run in pieces, by what it reads: inputs read at its
+    /// own index in the pieces of splits of different algorithms, one read so whole, one read at any
+    /// index where pieces cannot answer, or one giving the extent of a grid it scatters into in
+    /// pieces (by what it writes: refused as a node over several devices is, where it is placed,
+    /// [`crate::Combine::join_words`] joining its scatters).
     fn on_group(&self, n: &NodeSpec, decl: &Component) -> Vec<String> {
         let bound = |port: &Port| self.structure.edges.iter().find(|e| e.to.node == n.id && e.to.port == port.name);
         let read: Vec<Option<In>> = decl.inputs.iter().map(|p| bound(p).map(|e| self.read(&e.from))).collect();
@@ -844,10 +900,27 @@ impl<'a> Pieces<'a> {
             }
             for port in written {
                 let given = &decl.outputs[port];
-                if given.splitting.is_none() {
+                if given.splittings.is_empty() {
                     out.push(format!("no input of it is in pieces, and its output `{}`: {}", given.name, no_split(given)));
                 }
             }
+        }
+        // The splits it reads the pieces of at its own index, and their algorithms.
+        let at_own = |k: usize, r: &Read| matches!(*r, Read::Input { input, how: Access::AtOwn } if input == k);
+        let own = |k: usize| decl.functions.iter().flat_map(|f| &f.reads).any(|r| at_own(k, r));
+        let ports = decl.inputs.iter().enumerate().filter(|(k, _)| own(*k)).filter_map(|(_, p)| bound(p));
+        let ends = ports.flat_map(|e| self.structure.sources(&e.from));
+        let splits: Vec<(String, &str)> = ends.filter(|end| self.is_in(end) == In::Split).filter_map(|end| {
+            let port = crate::groups::output(self.structure, self.lib, &end).ok()?;
+            Some((end.node.to_string(), port.splitting()?.name))
+        }).collect();
+        if let Some((first, by)) = splits.first()
+            && let Some((other, another)) = splits.iter().find(|s| s.1 != *by)
+        {
+            out.push(format!(
+                "what it reads at each call's own index is in the pieces of `{first}`, by `{by}`, and of `{other}`, by \
+                 `{another}`: they divide by one algorithm"
+            ));
         }
         // What is bound, as its writer declares it.
         let given: Vec<Option<Port>> = decl.inputs.iter().map(|p| crate::groups::output(self.structure, self.lib, &bound(p)?.from).ok()).collect();
@@ -865,7 +938,7 @@ impl<'a> Pieces<'a> {
             for r in &f.reads {
                 let Read::Input { input, how } = *r else { continue };
                 let (port, Some(read)) = (&decl.inputs[input], read[input]) else { continue };
-                let reach = port.splitting.as_ref().or(given[input].as_ref().and_then(|g| g.splitting.as_ref())).map(|s| s.reach);
+                let reach = given[input].as_ref().and_then(Port::splitting).or(port.splitting()).map(|s| s.reach);
                 match (how, read) {
                     (Access::AtOwn, In::One) => out.push(format!("`{}` is read at each call's own index, so it is taken in pieces: put a `split` before it", port.name)),
                     (Access::AtAny, In::Split | In::Group(_)) if reach == Some(Across::Never) => out.push(format!(

@@ -29,5 +29,8 @@ default that is always right, and perhaps an adapter giving it from the type's o
 
 A type whose values can be worked on in pieces states how, once (`mr_core::Split`, on its port by
 `Port::splits`): how a value divides among the members of a work group, how the pieces join back,
-and how far a piece reads into its neighbours. The generic parts `split` and `join` then work on
-it, as does splitting a node across devices; a type stating none is not split.
+and how far a piece reads into its neighbours. It may state several ways, each a `Split` of a
+name of its own (`Split::NAME`) and one more `Port::splits` in the type's directory: a `split`
+in a program names one (`.by("NAME")`), and the first stated is the type's default. The generic
+parts `split` and `join` then work on it, as does splitting a node across devices; a type stating
+none is not split.

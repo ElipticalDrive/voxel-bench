@@ -41,6 +41,10 @@ pub trait DynNode: Send + AsAny {
     fn joins(&self) -> Option<&crate::Splitting> {
         None
     }
+    /// For a splitting part (the system's own): the split it divides by.
+    fn splits(&self) -> Option<&crate::Splitting> {
+        None
+    }
     /// For the node's code in an API holding words: a number that changes whenever
     /// [`DynNode::words`] would.
     fn words_version(&self) -> u64 {

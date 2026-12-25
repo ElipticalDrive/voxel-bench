@@ -29,9 +29,11 @@ pub struct Port {
     /// declared, ask [`Port::stored_form`]: a port standing as one member has none of its own.
     /// This field is the form of a port of a plan, whose members are ports of their own.
     pub stored: Option<Stored>,
-    /// How values of the type divide into pieces and join back, if it states so
-    /// ([`crate::Split`], or by its stored form).
-    pub splitting: Option<crate::Splitting>,
+    /// The ways its type states for values of it to divide into pieces and join back
+    /// ([`crate::Split`], or by its stored form), each of a name of its own; a program names one
+    /// where it splits ([`crate::structure::Node::by`]), and the first is the type's default.
+    /// None: a value of it is not split.
+    pub splittings: Vec<crate::Splitting>,
     /// For a type of open functions answering with elements of a stored type (a ray query's
     /// hits): the stored form of a container of them, so code names the element as a stored
     /// port's (its declarations are the port's).
@@ -242,7 +244,7 @@ impl Port {
             code: vec![],
             own_code: vec![],
             stored: None,
-            splitting: None,
+            splittings: vec![],
             element: None,
             need: Need::Always,
             asynchronous: false,
@@ -284,19 +286,30 @@ impl Port {
         self.generators = names;
         self
     }
-    /// A port of a type whose values divide into pieces as `S` states (for the edge type's
-    /// constructor).
-    pub fn splits<S: crate::Split>(mut self) -> Port {
-        self.splitting = Some(crate::Splitting::of::<S>());
-        self
+    /// A port of a type whose values divide into pieces as `S` states, beside the ways stated
+    /// before (for the edge type's constructor). Panics where one of its name is.
+    pub fn splits<S: crate::Split>(self) -> Port {
+        self.split_so(crate::Splitting::of::<S>())
     }
     /// A port of a type whose values divide into pieces as its stored form, stated before
     /// ([`Port::stored`]), gives them: runs of whole elements, each standing alone, a piece
     /// reading as far as `reach` into its neighbours (for the edge type's constructor).
-    pub fn splits_as_stored(mut self, reach: crate::Across) -> Port {
+    pub fn splits_as_stored(self, reach: crate::Across) -> Port {
         let stored = self.stored.expect("a stored form, stated before the split by it");
-        self.splitting = Some(crate::Splitting::as_stored(stored, reach));
+        self.split_so(crate::Splitting::as_stored(stored, reach))
+    }
+    fn split_so(mut self, by: crate::Splitting) -> Port {
+        assert!(self.splitting_named(by.name()).is_none(), "{} states two splits named `{}`", self.category_name(), by.name());
+        self.splittings.push(by);
         self
+    }
+    /// How values of its type divide where no program says: the first way stated.
+    pub fn splitting(&self) -> Option<&crate::Splitting> {
+        self.splittings.first()
+    }
+    /// The way of dividing its type states by the name `name`.
+    pub fn splitting_named(&self, name: &str) -> Option<&crate::Splitting> {
+        self.splittings.iter().find(|s| s.name() == name)
     }
     /// A port of a type whose providers give `parts` on demand ([`Parts`]; for the edge
     /// type's constructor, after the type's code). Panics past [`Parts::MOST`] of them.
@@ -423,7 +436,7 @@ impl Port {
             code: v.code,
             held,
             stored: v.stored.map(|s| Stored { held, ..s }),
-            splitting: v.splitting,
+            splittings: v.splittings,
             element: v.element,
             type_fns: v.type_fns,
             empty: v.empty,
@@ -452,7 +465,7 @@ impl Port {
             own_code: vec![],
             held: 0,
             stored: v.stored,
-            splitting: v.splitting,
+            splittings: v.splittings,
             element: v.element,
             type_fns: v.type_fns,
             empty: v.empty,

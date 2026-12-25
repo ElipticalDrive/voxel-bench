@@ -206,7 +206,7 @@ pub(super) fn splits(c: &crate::Component, group: bool) -> Result<(), String> {
                 how: Out::One,
             } = *w
                 && !group
-                && c.outputs[port].splitting.is_none()
+                && c.outputs[port].splittings.is_empty()
             {
                 return Err(format!(
                     "{how}, and its output `{}`: {}",

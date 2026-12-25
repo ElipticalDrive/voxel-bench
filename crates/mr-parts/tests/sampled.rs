@@ -41,7 +41,7 @@ use mr_core::check::Compared;
 use mr_core::feed::Generated;
 use mr_core::guard::Records;
 use mr_core::sample::{Feeds, NODES, draws, sample, sample_from, sizes};
-use mr_core::structure::{Structure, written};
+use mr_core::structure::{NodeSpec, Structure, written};
 use mr_core::{
     Access, Builds, Component, Domain, DynNode, EdgeHow, EdgeOf, FnDecl, BuiltStructure, InputElement, Io, Library, Meaning, Merge,
     MetaField, MetaValue, NodeType, Options, Out, Port, Program, Read, Stored, UnitSpec, Write, input,
@@ -575,8 +575,9 @@ fn home(g: &BuiltStructure, lib: &Library) -> Option<(BuiltStructure, bool)> {
 }
 
 /// `g` with its node `k` on a work group of two units of the host's: the input `port` it reads
-/// split before it (none: every one read whole), its output `out` joined after it.
-fn split(g: &BuiltStructure, k: usize, port: Option<&str>, out: &str) -> BuiltStructure {
+/// split before it by the algorithm it is given with (none: every one read whole), its output `out`
+/// joined after it.
+fn split(g: &BuiltStructure, k: usize, port: Option<(&str, Option<&str>)>, out: &str) -> BuiltStructure {
     let mut g = g.clone();
     g.topology.units.extend(built(|s| {
         let units = [0, 1].map(|u| s.unit(&["cpu"]).cores(1).named(&format!("split{u}")));
@@ -589,26 +590,28 @@ fn split(g: &BuiltStructure, k: usize, port: Option<&str>, out: &str) -> BuiltSt
     g.outputs.iter_mut().filter(|o| o.1 == from).for_each(|o| o.1 = joined.clone());
     g.nodes.push(node_of("joined", "join"));
     g.edges.push(link(&from.to_string(), "joined.pieces"));
-    if let Some(port) = port {
+    if let Some((port, by)) = port {
         let to = end(&format!("{id}.{port}"));
         let read = g.edges.iter_mut().find(|e| e.to == to).expect("a bound port");
         let whole = std::mem::replace(&mut read.from, end("cut.pieces"));
-        g.nodes.push(node_of("cut", "split"));
+        g.nodes.push(NodeSpec { by: by.map(Into::into), ..node_of("cut", "split") });
         g.edges.push(link(&whole.to_string(), "cut.whole"));
     }
     g
 }
 
-/// `g` split ([`split`]) at the first of its nodes on the default unit that can be, compiled with
-/// `lib`; `None`: at none. One the compiler panicked on, in place of refusing it: `Err`, said.
-fn first_split(g: &BuiltStructure, lib: &Library) -> Option<Result<Program, String>> {
+/// `g` split ([`split`]) at the first of its nodes on the default unit that can be, by one of the
+/// algorithms the type split states, the one `seed` draws, compiled with `lib`; `None`: at none.
+/// One the compiler panicked on, in place of refusing it: `Err`, said.
+fn first_split(g: &BuiltStructure, lib: &Library, seed: u64) -> Option<Result<Program, String>> {
     let plain = |port: &str, id: &str| {
         let mut to = g.edges.iter().filter(|e| e.to.node == id && e.to.port == port);
         to.any(|e| !e.late && !e.asynchronous && !e.iterated)
     };
     g.nodes.iter().enumerate().filter(|(_, n)| n.unit.is_none()).find_map(|(k, n)| {
         let c = lib.component(&n.component)?;
-        let ports = c.inputs.iter().map(|p| p.name).filter(|p| plain(p, &n.id)).map(Some).chain([None]);
+        let drawn = |p: &mr_core::Port| p.splittings.get(seed as usize % p.splittings.len().max(1)).map(|s| s.name());
+        let ports = c.inputs.iter().filter(|p| plain(p.name, &n.id)).map(|p| Some((p.name, drawn(p)))).chain([None]);
         let read = g.outputs.iter().map(|o| &o.1).chain(g.edges.iter().map(|e| &e.from));
         let outs = c.outputs.iter().map(|o| o.name).filter(|o| read.clone().any(|x| x.node == n.id && x.port == *o));
         let outs: Vec<&str> = outs.collect();
@@ -680,7 +683,7 @@ fn changed(lib: &Library, g: &BuiltStructure, seed: u64, sizes: &[Size], plain: 
             p => all.push((Change::Home, run(p.map_err(refused), &|got| beyond(got, plain, exact)))),
         }
     }
-    if let Some(p) = first_split(g, lib) {
+    if let Some(p) = first_split(g, lib, seed) {
         all.push((Change::Split, run(p, &alike)));
     }
     all

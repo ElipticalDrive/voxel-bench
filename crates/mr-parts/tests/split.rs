@@ -248,9 +248,9 @@ fn a_split_hands_on_the_parts_its_readers_read() {
 /// gives its values.
 #[test]
 fn a_type_splits_by_its_stored_form() {
-    let by_form = |p: &mr_core::Port| p.clone().splits_as_stored(mr_core::Across::Anywhere);
+    let by_form = |p: &mr_core::Port| mr_core::Port { splittings: vec![], ..p.clone() }.splits_as_stored(mr_core::Across::Anywhere);
     let tiles = by_form(&mr_parts::library().component("screen_tiles").unwrap().outputs[0]);
-    let (form, split) = (tiles.stored.unwrap(), tiles.splitting.unwrap());
+    let (form, split) = (tiles.stored.unwrap(), tiles.splitting().unwrap());
     let words: Vec<u32> = (0..20).collect();
     let whole = (form.download)(&words, None, form.held);
     let shares = split.shares([5, 1], 2).unwrap();
@@ -272,6 +272,20 @@ fn a_type_splits_by_its_stored_form() {
     for deterministic in [false, true] {
         let cut = self::split(&g, "after", "colour", gives("fxaa"), 3);
         assert!(runs(made(&cut, &lib, deterministic)).0 == want, "deterministic {deterministic}: other values");
+    }
+}
+
+/// Whichever way of the type of what it reads a split divides by, the values are those unsplit:
+/// the shading's rows dealt out in turn, on two units, on three and on more than the machine may
+/// have cores.
+#[test]
+fn a_program_split_by_an_algorithm_it_names_gives_its_values() {
+    let g = structure("spine");
+    let shade = mr_testing::shown(&g).id.clone();
+    for n in [2, 3, 16] {
+        let mut cut = split(&g, &shade, "hits", "colour", n);
+        mr_testing::node_mut(&mut cut, "cut").by = Some("interleaved".into());
+        same("spine", &g, &cut, &shade, n);
     }
 }
 

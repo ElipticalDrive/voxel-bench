@@ -1145,6 +1145,7 @@ pub(crate) fn node(id: &str, component: &str, c: &Component, unit: Option<&str>,
         unit: unit.map(Into::into),
         api: api.map(Into::into),
         on: vec![],
+        by: None,
         places: Default::default(),
     }
 }
@@ -1222,21 +1223,22 @@ pub(crate) fn unplaced(lib: &Library, c: &Component) -> String {
 /// A fragment of structure providing a value: its nodes and edges, and the node and port giving it.
 type Way = (Generated, String, &'static str);
 
-/// Per type of the library's ports stating its split and each split stated of it, once each and
-/// found by itself (by the type's name): how many values its generators gave (as a component's inputs are given theirs) that
-/// split into pieces and joined by the join they carry come back word for word, or the first
-/// that did not. Each value is split over a
-/// few grids among a few member counts, 1 among them and more members than it has elements, as its
-/// type divides it and as it does not; the shares are checked to hold together every cell once. A type nothing gives is checked over values
-/// its stored form makes of drawn words; one of no stored form to compare by fails, saying so.
-pub fn split_round_trips(lib: &Library) -> Vec<(&'static str, Result<usize, String>)> {
+/// Per type of the library's ports stating its splits and each split stated of it, once each and
+/// found by itself (by the type's name and the split's): how many values its generators gave (as a
+/// component's inputs are given theirs) that split into pieces and joined by the join they carry
+/// come back word for word, or the first that did not. Each value is split over a few grids among
+/// a few member counts, 1 among them and more members than it has elements, as its type divides
+/// it and as it does not; the shares are checked to hold together every cell once. A type nothing
+/// gives is checked over values its stored form makes of drawn words; one of no stored form to
+/// compare by fails, saying so.
+pub fn split_round_trips(lib: &Library) -> Vec<(&'static str, &'static str, Result<usize, String>)> {
     let Some(&(api, _)) = lib.apis().iter().find(|(_, a)| a.facts.native) else { return vec![] };
     let place = Place { unit: None, api, shown: String::new() };
     let mut seen: Vec<(TypeId, crate::split::Identity)> = vec![];
     let mut out = vec![];
     for (_, c) in components(lib) {
-        for port in c.inputs.iter().chain(&c.outputs) {
-            let Some(split) = port.splitting.as_ref().filter(|s| !s.is_rejoin()) else { continue };
+        let ports = c.inputs.iter().chain(&c.outputs);
+        for (port, split) in ports.flat_map(|p| p.splittings.iter().map(move |s| (p, s))).filter(|(_, s)| !s.is_rejoin()) {
             let stated = (port.typed(), split.identity());
             if seen.contains(&stated) {
                 continue;
@@ -1245,7 +1247,7 @@ pub fn split_round_trips(lib: &Library) -> Vec<(&'static str, Result<usize, Stri
             // What the type's own code panics of is a finding.
             let tried = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| round_trips(lib, port, split, &place)));
             let tried = tried.unwrap_or_else(|p| Err(format!("its split panicked: {}", crate::compile::panic_text(&*p))));
-            out.push((port.ty_name, tried));
+            out.push((port.ty_name, split.name(), tried));
         }
     }
     out
@@ -1271,9 +1273,10 @@ fn round_trips(lib: &Library, port: &crate::Port, split: &crate::Splitting, plac
         let mut p = Program::compile_fed(&fed, lib, Options::default()).map_err(|e| format!("way {k}: {e:?}"))?;
         let outputs = p.next_stored().map_err(|f| format!("way {k}: a run failed: {f}"))?;
         let (_, words, form) = &outputs[0];
-        // Of a value holding other parts than the port, the split of the variant holding those.
-        let other = if form.held == port.held { None } else { port.holding(form.held).splitting };
-        back(other.as_ref().unwrap_or(split), form, words).map_err(|e| format!("way {k}, {e}"))?;
+        // Of a value holding other parts than the port, that split of the variant holding those.
+        let variant = port.holding(form.held);
+        let other = variant.splitting_named(split.name()).filter(|_| form.held != port.held);
+        back(other.unwrap_or(split), form, words).map_err(|e| format!("way {k}, {e}"))?;
         checked += 1;
     }
     Ok(checked)

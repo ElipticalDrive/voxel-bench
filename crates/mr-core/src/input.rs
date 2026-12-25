@@ -395,7 +395,7 @@ pub(crate) fn expand(structure: &BuiltStructure, lib: &Library) -> ((BuiltStruct
                 None
             }
         };
-        g.nodes.push(NodeSpec { id: spec.name.clone(), component: format!("input : {}", spec.ty), knobs: vec![], unit: None, api: None, on: vec![], places: spec.places.clone() });
+        g.nodes.push(NodeSpec { id: spec.name.clone(), component: format!("input : {}", spec.ty), knobs: vec![], unit: None, api: None, on: vec![], by: None, places: spec.places.clone() });
         inputs.push(Input { node: spec.name.clone(), element, port, given, knobs });
     }
     g.refused.extend(structure.edges.iter().filter(|e| none.contains(&&e.from.node)).map(|e| e.to.clone()));

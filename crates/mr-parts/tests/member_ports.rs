@@ -797,6 +797,7 @@ fn width(held: u32) -> usize {
 struct Holding<const HELD: u32>;
 
 impl<const HELD: u32> mr_core::Split for Holding<HELD> {
+    const NAME: &'static str = "held";
     type Value = Three;
     type Piece = Three;
     const REACH: mr_core::Across = mr_core::Across::Anywhere;
@@ -852,6 +853,6 @@ fn a_value_holding_two_of_three_parts_comes_back_from_its_split() {
         mr_core::component_of::<Three>(move || Component { meta: &[("is", "generator")], ..component(vec![], vec![out()], f(), move |k| Box::new(Threes(held(k))), "") }),
     ));
     let tried = mr_core::check::split_round_trips(&lib);
-    let (_, of) = tried.iter().find(|(n, _)| *n == std::any::type_name::<Three>()).expect("the type's split tried");
+    let (_, _, of) = tried.iter().find(|(n, ..)| *n == std::any::type_name::<Three>()).expect("the type's split tried");
     assert!(matches!(of, Ok(n) if *n > 0), "{of:?}");
 }

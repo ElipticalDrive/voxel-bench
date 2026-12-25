@@ -79,7 +79,7 @@ pub fn on_gpu(g: &mut BuiltStructure, which: impl Fn(&mr_core::structure::NodeSp
 
 /// The node `id` of `component` as a structure holds one, no knob set, in the default unit.
 pub fn node_of(id: &str, component: &str) -> NodeSpec {
-    NodeSpec { id: id.into(), component: component.into(), knobs: vec![], unit: None, api: None, on: vec![], places: Default::default() }
+    NodeSpec { id: id.into(), component: component.into(), knobs: vec![], unit: None, api: None, on: vec![], by: None, places: Default::default() }
 }
 
 /// The edge `from -> to` ([`end`]) as a structure holds one, unmarked.

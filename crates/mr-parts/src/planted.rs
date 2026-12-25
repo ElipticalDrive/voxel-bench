@@ -91,6 +91,8 @@ pub fn list(name: &'static str, (native, device): (&'static str, &'static str)) 
 
 /// A division of a [`list`] into shares ([`divided`]).
 pub trait Division: 'static {
+    /// [`mr_core::Split::NAME`].
+    const NAME: &'static str;
     /// [`mr_core::Split::shares`].
     fn shares(extent: [u32; 2], members: usize) -> Vec<mr_core::Cells>;
 }
@@ -99,6 +101,7 @@ pub trait Division: 'static {
 pub struct EveryNth;
 
 impl Division for EveryNth {
+    const NAME: &'static str = "every n-th";
     fn shares([w, h]: [u32; 2], members: usize) -> Vec<mr_core::Cells> {
         (0..members).map(|k| mr_core::Cells::new((k as u32..w * h).step_by(members).map(|i| i..i + 1))).collect()
     }
@@ -108,6 +111,7 @@ impl Division for EveryNth {
 struct By<D>(std::marker::PhantomData<D>);
 
 impl<D: Division> mr_core::Split for By<D> {
+    const NAME: &'static str = D::NAME;
     type Value = Vec<u32>;
     type Piece = Vec<u32>;
     const REACH: mr_core::Across = mr_core::Across::Anywhere;
@@ -125,7 +129,7 @@ impl<D: Division> mr_core::Split for By<D> {
     }
 }
 
-/// `port`, a [`list`], dividing as `D` says.
+/// `port`, a [`list`], dividing as `D` says too.
 pub fn divided<D: Division>(port: Port) -> Port {
     port.splits::<By<D>>()
 }

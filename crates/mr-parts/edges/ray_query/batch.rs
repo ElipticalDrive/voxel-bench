@@ -22,6 +22,7 @@ const FIELDS: &[Field] = &[
 struct Batch;
 
 impl Split for Batch {
+    const NAME: &'static str = "runs";
     type Value = Value;
     type Piece = Value;
     const REACH: Across = Across::Never;

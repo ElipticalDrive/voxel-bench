@@ -241,6 +241,7 @@ struct MadeNode {
     unit: Option<usize>,
     api: Option<String>,
     on: Vec<String>,
+    by: Option<String>,
     places: Places,
 }
 
@@ -460,7 +461,7 @@ impl Structure {
     pub fn node(&self, component: &str) -> Node<'_> {
         let all = &mut self.made.borrow_mut().nodes;
         let component = component.into();
-        all.push(MadeNode { name: None, component, knobs: vec![], unit: None, api: None, on: vec![], places: Places::made_at(Place::of_caller()) });
+        all.push(MadeNode { name: None, component, knobs: vec![], unit: None, api: None, on: vec![], by: None, places: Places::made_at(Place::of_caller()) });
         Node { of: self, at: all.len() - 1 }
     }
 
@@ -610,6 +611,7 @@ impl Structure {
                 unit: n.unit.map(|k| units[k].clone()),
                 api: n.api.clone(),
                 on: n.on.clone(),
+                by: n.by.clone(),
                 places: n.places.clone(),
             });
         }
@@ -832,6 +834,13 @@ impl<'s> Node<'s> {
     #[track_caller]
     pub fn on(self, devices: &[&str]) -> Self {
         self.with(Call::On, "", |n| n.on = owned(devices))
+    }
+
+    /// Of a `split`: names the way it divides by, among those the type of what it splits states
+    /// ([`crate::Split::NAME`]; else the type's first).
+    #[track_caller]
+    pub fn by(self, algorithm: &str) -> Self {
+        self.with(Call::By, "", |n| n.by = Some(algorithm.into()))
     }
 
     /// What its output port `port` gives.

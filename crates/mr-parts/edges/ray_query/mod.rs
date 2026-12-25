@@ -954,6 +954,7 @@ impl Family for Hits {
             .code("scalar", concat!(module_path!(), "::laid::{view, at, len, collect, scattered, narrow, to}"))
             .stored(stored)
             .splits::<laid::HitField>()
+            .splits::<crate::bands::Interleaved<laid::HitField>>()
             // What each query answers through a camera, every generator of a query in turn.
             .generators(&["pixel_hits"]);
         if PARTS.iter().position(|p| p.name == PLACE).is_some_and(|b| held & 1 << b != 0) {

@@ -778,7 +778,7 @@ fn pieces_first(plan: &Plan, structure: &BuiltStructure) -> (Vec<(Call, Call)>, 
     for (m, node) in plan.nodes.iter().enumerate() {
         for &slot in node.bound.iter().flatten() {
             let Some(&(w, _)) = plan.writer.get(&slot) else { continue };
-            if on[w].is_none() || plan.ports[slot].splitting.is_some() || plan.late.contains_key(&slot) {
+            if on[w].is_none() || !plan.ports[slot].splittings.is_empty() || plan.late.contains_key(&slot) {
                 continue;
             }
             readers.entry(slot).or_default()[usize::from(on[m] != on[w])].push(m);

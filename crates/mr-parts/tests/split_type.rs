@@ -24,6 +24,7 @@ struct Run {
 struct Runs;
 
 impl Split for Runs {
+    const NAME: &'static str = "placed runs";
     type Value = Numbers;
     type Piece = Run;
     const REACH: Across = Across::Never;
@@ -236,12 +237,14 @@ fn dropping(words: &[u32], reuse: Option<mr_core::Value>, held: u32) -> mr_core:
 fn every_type_stating_a_split_gives_its_values_back_word_for_word() {
     let lib = mr_parts::library();
     let all = mr_core::check::split_round_trips(&lib);
-    let failed: Vec<_> = all.iter().filter(|(_, r)| !matches!(r, Ok(n) if *n > 0)).collect();
-    assert!(all.len() > 1 && failed.is_empty(), "{} types; failed: {failed:#?}", all.len());
+    let failed: Vec<_> = all.iter().filter(|(_, _, r)| !matches!(r, Ok(n) if *n > 0)).collect();
+    assert!(all.len() > 1 && failed.is_empty(), "{} splits; failed: {failed:#?}", all.len());
+    // Each of the algorithms of a type stating several.
+    assert!(all.iter().any(|(ty, by, _)| all.iter().any(|(other, another, _)| ty == other && by != another)), "{all:?}");
     // Planted: the first type found splits by a stored form losing an element.
     let ports = lib.made().parts.iter().flat_map(|p| p.component.inputs.iter().chain(&p.component.outputs).cloned()).collect::<Vec<_>>();
     // The lists are among them.
-    let split = |list: &str| ports.iter().any(|p| p.category_name() == list && p.splitting.is_some());
+    let split = |list: &str| ports.iter().any(|p| p.category_name() == list && !p.splittings.is_empty());
     let unsplit: Vec<_> = ["faces", "points", "quads", "triangles", "tiles", "instances"].into_iter().filter(|list| !split(list)).collect();
     assert!(unsplit.is_empty(), "{unsplit:?} state no split");
     let first = ports.iter().find(|p| p.ty_name == all[0].0).expect("the type found");
@@ -250,15 +253,15 @@ fn every_type_stating_a_split_gives_its_values_back_word_for_word() {
     for (_, make) in planted.components_mut().iter_mut() {
         let mut c = make();
         for p in c.inputs.iter_mut().chain(c.outputs.iter_mut()).filter(|p| p.ty == first.ty) {
-            let wrong = Port { stored: Some(Stored { download: dropping, ..*FORM.get().unwrap() }), ..p.clone() };
-            p.splitting = wrong.splits_as_stored(Across::Anywhere).splitting;
+            let wrong = Port { stored: Some(Stored { download: dropping, ..*FORM.get().unwrap() }), splittings: vec![], ..p.clone() };
+            p.splittings = wrong.splits_as_stored(Across::Anywhere).splittings;
         }
         *make = mr_core::component_maker(move || c.clone());
     }
     let caught = mr_core::check::split_round_trips(&planted);
-    let wrong: Vec<_> = caught.iter().filter(|(_, r)| r.is_err()).collect();
+    let wrong: Vec<_> = caught.iter().filter(|(_, _, r)| r.is_err()).collect();
     assert!(wrong.len() == 1 && wrong[0].0 == all[0].0, "{wrong:?}");
-    assert!(wrong[0].1.as_ref().unwrap_err().contains("a piece holds one value per cell of its share"), "{wrong:?}");
+    assert!(wrong[0].2.as_ref().unwrap_err().contains("a piece holds one value per cell of its share"), "{wrong:?}");
 }
 
 /// The numbers split over the `members` first of units `u0`.., placed by a node on that work
@@ -362,4 +365,111 @@ fn a_member_reading_its_own_piece_and_their_join_is_refused_naming_both_reads() 
         let apart: Vec<u32> = once.iter().zip(&numbers).map(|(p, n)| 3 * p - n).collect();
         assert_eq!(run(&beside(members, true)), apart, "{members} members, apart");
     }
+}
+
+/// Numbers divide so that member k holds every n-th from the k-th on, a piece numbers itself.
+struct Dealt;
+
+impl Split for Dealt {
+    const NAME: &'static str = "dealt";
+    type Value = Numbers;
+    type Piece = Numbers;
+    const REACH: Across = Across::Never;
+    fn count(v: &Numbers) -> usize {
+        v.len()
+    }
+    fn shares([w, h]: [u32; 2], members: usize) -> Vec<Cells> {
+        (0..members).map(|k| Cells::new((k as u32..w * h).step_by(members).map(|i| i..i + 1))).collect()
+    }
+    fn piece(v: &Numbers, cells: &Cells) -> Numbers {
+        Arc::new(cells.of(v, 1).collect::<Vec<_>>().concat())
+    }
+    fn join(pieces: Vec<(Cells, Numbers)>, _: Option<Numbers>) -> Numbers {
+        Arc::new(joined(pieces.into_iter().map(|(cells, p)| (cells, p.to_vec())).collect(), 1))
+    }
+}
+
+/// Each pair of numbers of its two inputs summed.
+struct Paired;
+
+impl DynNode for Paired {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let of = |i: usize| io.value(i).expect("numbers").downcast_ref::<Numbers>().expect("the numbers").clone();
+        let sums: Vec<u32> = of(0).iter().zip(of(1).iter()).map(|(a, b)| a + b).collect();
+        io.put_value(0, Box::new(Arc::new(sums) as Numbers));
+    }
+}
+
+/// The numbers, stating two ways to divide, split twice, by `first` and by `second` (none: the
+/// type's default), summed pair by pair by a node on a work group of two; `source`: the way the
+/// source is said to divide by, which divides nothing.
+fn paired(first: Option<&str>, second: Option<&str>, source: Option<&str>) -> (BuiltStructure, Library) {
+    let port = |name| {
+        let up = |v: &mr_core::Value| v.downcast_ref::<Numbers>().expect("numbers").to_vec();
+        let down = |w: &[u32], _: Option<mr_core::Value>, _: u32| Box::new(Arc::new(w.to_vec()) as Numbers) as mr_core::Value;
+        Port::of::<Numbers>(name).stored(Stored::new(1, up, down)).splits_as_stored(Across::Never).splits::<Dealt>()
+    };
+    let writes = vec![Write::Output { port: 0, how: Out::One }];
+    let given = Component {
+        outputs: vec![port("numbers")],
+        functions: vec![FnDecl { writes: writes.clone(), apis: vec!["scalar"], ..FnDecl::new("f", Domain::Once) }],
+        ..Component::new("The numbers to COUNT.", mr_core::node_maker(|_| Box::new(Counted)))
+    };
+    let reads = vec![Read::Input { input: 0, how: Access::AtOwn }, Read::Input { input: 1, how: Access::AtOwn }];
+    let paired = Component {
+        inputs: vec![port("a"), port("b")],
+        outputs: vec![port("sums")],
+        functions: vec![FnDecl { reads, writes, apis: vec!["scalar"], ..FnDecl::new("f", Domain::Items { input: 0 }) }],
+        ..Component::new("Numbers summed pair by pair.", mr_core::node_maker(|_| Box::new(Paired)))
+    };
+    let mut lib = mr_parts::library();
+    lib.components_mut().extend([
+        ("given", mr_core::component_maker(move || given.clone())),
+        ("paired", mr_core::component_maker(move || paired.clone())),
+    ]);
+    let s = Structure::default();
+    let by = |node: mr_core::structure::Node<'_>, by: Option<&str>| { by.map(|b| node.by(b)); };
+    let given = s.node("given").named("source");
+    by(given, source);
+    let sum = s.node("paired").named("sum").within(all(&s, 2));
+    for (name, port, way) in [("one", "a", first), ("two", "b", second)] {
+        let cut = s.node("split").named(name);
+        by(cut, way);
+        cut.read("whole", given.out("numbers"));
+        sum.read(port, cut.out("pieces"));
+    }
+    let joined = s.node("join").named("joined");
+    joined.read("pieces", sum.out("sums"));
+    s.output(joined.out("whole")).named("o");
+    (s.built_in(&lib).unwrap_or_else(|e| panic!("{e}")), lib)
+}
+
+/// A split names one of the algorithms its type states, or none for the first; whichever, the
+/// values are the same.
+#[test]
+fn a_split_divides_by_any_algorithm_of_its_type() {
+    let twice: Vec<u32> = (0..COUNT).map(|n| 2 * n).collect();
+    for (first, second) in [(None, None), (Some("runs"), Some("runs")), (Some("dealt"), Some("dealt")), (None, Some("runs"))] {
+        assert_eq!(run(&paired(first, second, None)), twice, "by {first:?} and {second:?}");
+    }
+}
+
+#[test]
+fn a_split_by_an_algorithm_its_type_does_not_state_is_refused_listing_those_it_does() {
+    let unknown = said(&paired(Some("diagonal"), None, None));
+    let why = "states no split named `diagonal`: it states `runs`, `dealt`";
+    assert!(unknown.starts_with("one: ") && unknown.contains(why), "{unknown}");
+}
+
+#[test]
+fn an_algorithm_named_by_a_node_that_splits_nothing_is_refused() {
+    let elsewhere = said(&paired(None, None, Some("dealt")));
+    assert_eq!(elsewhere, "source: is to divide by `dealt`, and it is no `split`: only one divides a value");
+}
+
+#[test]
+fn a_node_reading_the_pieces_of_two_algorithms_is_refused_naming_both() {
+    let mixed = said(&paired(None, Some("dealt"), None));
+    let why = "in the pieces of `one`, by `runs`, and of `two`, by `dealt`";
+    assert!(mixed.starts_with("sum: ") && mixed.contains(why), "{mixed}");
 }
