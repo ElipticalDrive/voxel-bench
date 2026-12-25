@@ -686,6 +686,15 @@ fn crossing(case: &str, far: bool) -> mr_core::structure::Assembled {
                 _ => _ = s.output(kept.out("more")).named("o"),
             }
         }
+        // Sums there of a counter here, read as it is or late.
+        "entering" | "entering_late" => {
+            let kept = s.node("summed").named("kept").within(a);
+            let edge = kept.read("numbers", counted());
+            if case == "entering_late" {
+                edge.late();
+            }
+            beside(kept.out("more"));
+        }
         // Sums there of an input's words, through a node there or here.
         "knob" | "knob_through" => {
             let seen = s.node("seen").named("seen");
@@ -748,15 +757,15 @@ fn crossing(case: &str, far: bool) -> mr_core::structure::Assembled {
 /// own, gives in each of `runs` runs what it gives with all of them here: every output's words,
 /// per run, `set` done to both before each; and names every
 /// input to be given again that that names.
-fn alike(case: &str, machines: &[&str], runs: u32, set: impl Fn(u32, &mut Program)) -> Vec<Vec<(String, Vec<u32>)>> {
-    let mut one = compile(&crossing(case, false)).unwrap();
+fn alike(case: &str, machines: &[&str], runs: u32, mut set: impl FnMut(u32, &mut Program)) -> Vec<Vec<(String, Vec<u32>)>> {
+    let mut one = waited(&crossing(case, false)).unwrap();
     let sides: Vec<FarSide> = machines.iter().map(|m| {
         let machine = format!("far-{case}-{m}");
         let side = start_built(&machine, "k", &format!("crossing {case}"));
         far::reach(&machine, side.1, key("k"));
         side
     }).collect();
-    let mut two = compile(&crossing(case, true)).unwrap_or_else(|e| panic!("{case}: {e}"));
+    let mut two = waited(&crossing(case, true)).unwrap_or_else(|e| panic!("{case}: {e}"));
     let next = |p: &mut Program| -> Vec<(String, Vec<u32>)> {
         let given = p.next_stored().unwrap_or_else(|f| panic!("{case}: {f}"));
         given.into_iter().map(|(name, words, _)| (name, words.to_vec())).collect()
@@ -773,6 +782,12 @@ fn alike(case: &str, machines: &[&str], runs: u32, set: impl Fn(u32, &mut Progra
     let all = all.collect();
     drop(sides);
     all
+}
+
+/// [`compile`], every build waited for, so that what is handed takes over at once.
+fn waited(a: &mr_core::structure::Assembled) -> Result<Program, String> {
+    let options = Options { builds: mr_core::Builds::Wait, ..Options::default() };
+    Program::compile_with(&a.structure, &a.library, options).map_err(|e| format!("{e:?}"))
 }
 
 fn compile(a: &mr_core::structure::Assembled) -> Result<Program, String> {
@@ -1183,6 +1198,27 @@ fn a_structure_handed_with_something_else_on_a_far_machine_is_refused() {
     let refused = refused.expect_err("something else there");
     assert!(refused.contains("something else on far machine `far-handed`"), "{refused}");
     assert_eq!(counted, 3);
+}
+
+/// A structure handed that changes only how a value enters a far machine takes over: what is made
+/// of it there starts over, as here, and the counter beside it counts on.
+#[test]
+fn a_structure_handed_reading_a_value_late_there_starts_over_what_is_made_of_it() {
+    let late = |far: bool| {
+        let mut g = crossing("entering_late", far).structure;
+        // On the machine of the one running.
+        g.topology.units.iter_mut().filter(|_| far).for_each(|u| u.machine = mr_core::Machine::Far("far-entering-a".into()));
+        g
+    };
+    let mut runs = [false, true].into_iter();
+    let given = std::cell::RefCell::new(vec![]);
+    alike("entering", &["a"], 4, |run, p| {
+        if run == 3 {
+            p.take_structure(&late(runs.next().expect("two programs")));
+            given.borrow_mut().push(p.took_structure().expect("builds are waited for"));
+        }
+    });
+    assert_eq!(given.into_inner(), [Ok(()), Ok(())]);
 }
 
 /// What the views request of the system is requested of the far side too, as it is when first
