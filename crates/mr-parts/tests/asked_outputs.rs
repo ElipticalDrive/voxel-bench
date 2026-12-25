@@ -24,11 +24,16 @@
 //! anew without the calls the shaded output alone reads, once, and gives the hits of the program
 //! computing both, bit for bit; built in the background, the running program gives the hits each
 //! frame until the new one takes over (`Program::asking`).
+//!
+//! Outputs no edge joins, each made by a part of its own: one not asked for, its part runs nothing,
+//! nor does what that part alone reads; a part reading the same source goes on at its pace, and the
+//! changes the source made meanwhile reach the part left out once it is asked for again, each once.
+use std::sync::{Arc, atomic::{AtomicU64, Ordering}};
 use std::time::Instant;
 
 use mr_core::compile::{Format, Output, Shared};
-use mr_core::{Builds, BuiltStructure, Options, Program};
-use mr_testing::{Framed, opened, structure, show, unopened};
+use mr_core::{Access, Builds, BuiltStructure, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Library, Merge, Options, Out, Port, Program, Read, Stored, Value, Write};
+use mr_testing::{Framed, built, opened, structure, show, unopened};
 
 /// The structure's shaded output and the two given beside it.
 const SHOWN: &str = "image";
@@ -257,4 +262,112 @@ fn an_output_not_asked_for_is_not_computed() {
         let (b, _, _) = frame(&mut one, Some(s));
         assert_eq!(of(&b, SECOND), of(&a, SECOND), "shift {s}: the hits, bit for bit");
     }
+}
+
+/// A planted list of steps, a type whose values are changes, joined end to end.
+struct Steps(Vec<u32>);
+
+fn steps(name: &'static str) -> Port {
+    let upload = |v: &Value| v.downcast_ref::<Steps>().expect("steps").0.clone();
+    Port::of::<Steps>(name).stored(Stored::new(1, upload, |w, _, _| Box::new(Steps(w.to_vec())))).changes(mr_core::end_to_end)
+}
+
+/// Every step taken so far.
+fn taken(name: &'static str) -> Port {
+    let upload = |v: &Value| v.downcast_ref::<Vec<u32>>().expect("numbers").clone();
+    Port::of::<Vec<u32>>(name).stored(Stored::new(1, upload, |w, _, _| Box::new(w.to_vec())))
+}
+
+/// How many runs each planted node made, by its knob `at`.
+type Runs = Arc<[AtomicU64; 5]>;
+
+/// Gives `[n]` in its nth run.
+struct Step(Runs, usize);
+impl DynNode for Step {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let n = self.0[self.1].fetch_add(1, Ordering::SeqCst) + 1;
+        io.put(0, Steps(vec![n as u32]));
+    }
+}
+
+/// Gives every step it took so far, in the order taken.
+struct Gather(Runs, usize, Vec<u32>);
+impl DynNode for Gather {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        self.0[self.1].fetch_add(1, Ordering::SeqCst);
+        self.2.extend(&io.input::<Steps>(0).0);
+        io.put(0, self.2.clone());
+    }
+}
+
+/// The library with the planted `step` and `gather`, counting their runs in `runs`.
+fn counting(runs: &Runs) -> Library {
+    let mut lib = mr_parts::library();
+    let native: Vec<&'static str> = lib.apis().iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect();
+    let planted = |inputs: Vec<Port>, output: Port, new: fn(Runs, usize) -> Box<dyn DynNode>| {
+        let (runs, apis) = (runs.clone(), native.clone());
+        mr_core::component_maker(move || {
+            let runs = runs.clone();
+            Component {
+                functions: vec![FnDecl {
+                    reads: (0..inputs.len()).map(|input| Read::Input { input, how: Access::AtAny }).collect(),
+                    writes: vec![Write::Output { port: 0, how: Out::One }],
+                    apis: apis.clone(),
+                    pure: false,
+                    ..FnDecl::new("run", Domain::Once)
+                }],
+                inputs: inputs.clone(),
+                outputs: vec![output.clone()],
+                knobs: vec![KnobDecl { name: "at", ..Default::default() }],
+                ..Component::new("A planted node.", mr_core::node_maker(move |k| new(runs.clone(), k.get("at") as usize)))
+            }
+        })
+    };
+    let step = planted(vec![], steps("out"), |runs, at| Box::new(Step(runs, at)));
+    let gather = planted(vec![steps("in").asynchronous()], taken("out"), |runs, at| Box::new(Gather(runs, at, vec![])));
+    lib.components_mut().extend([("step", step), ("gather", gather)]);
+    lib
+}
+
+#[test]
+fn an_output_a_part_of_its_own_makes_costs_nothing_while_not_asked_for() {
+    // `both` is read by `a` and `b`, `alone` by `c`: five parts, three making an output.
+    let [both, a, b, alone, c] = [0, 1, 2, 3, 4];
+    let g = built(|s| {
+        let source = |name, at: usize| s.node("step").named(name).knob("at", at as i32);
+        let (shared, own) = (source("both", both), source("alone", alone));
+        for (name, at, from) in [("a", a, shared), ("b", b, shared), ("c", c, own)] {
+            let n = s.node("gather").named(name).knob("at", at as i32);
+            n.read("in", from.out("out")).asynchronous();
+            s.output(n.out("out")).named(name);
+        }
+    });
+    let runs: Runs = Arc::default();
+    // Its producers run once at most after each run of the caller's part.
+    let options = Options { narrow_after: 0, builds: Builds::Wait, deterministic: true, merge: Merge::Off, ..Options::default() };
+    let mut p = Program::compile_with(&g, &counting(&runs), options).unwrap_or_else(|e| panic!("{e:?}"));
+    let count = || [both, a, b, alone, c].map(|k| runs[k].load(Ordering::SeqCst));
+    // One run of the caller's part: the steps `name` gave, each once and in order.
+    let frame = |p: &mut Program, name: &str| -> u64 {
+        let out = p.next_values().unwrap();
+        let got = out.iter().find(|o| o.name == name).unwrap_or_else(|| panic!("no output {name}")).words.to_vec();
+        assert!(got.iter().copied().eq(1..=got.len() as u32), "{name}: {got:?}");
+        got.len() as u64
+    };
+    (0..5).for_each(|_| _ = frame(&mut p, "b"));
+    p.want_outputs(Some(&["a"])).unwrap();
+    assert_eq!(p.asking().switches, 1);
+    let left = count();
+    assert!(left.iter().all(|&n| n > 0), "every part ran while asked for: {left:?}");
+    let shown: Vec<u64> = (0..20).map(|_| frame(&mut p, "a")).collect();
+    let hidden = count();
+    assert_eq!([b, alone, c].map(|k| hidden[k]), [b, alone, c].map(|k| left[k]), "left out, they run nothing: {left:?} -> {hidden:?}");
+    assert_eq!([both, a].map(|k| hidden[k]), [both, a].map(|k| left[k] + 20), "asked for, each runs in every frame");
+    assert!(shown[19] >= shown[0] + 19, "what is asked for goes on at its pace: {shown:?}");
+    // Asked for again: they go on, `b` taking every step made meanwhile.
+    p.want_outputs(None).unwrap();
+    let took = (0..5).map(|_| frame(&mut p, "b")).last().unwrap();
+    assert!(took >= hidden[both], "{took} of the {} steps made while it was left out", hidden[both]);
+    let again = count();
+    assert!([b, alone, c].iter().all(|&k| again[k] > hidden[k]), "{hidden:?} -> {again:?}");
 }

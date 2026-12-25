@@ -1,7 +1,7 @@
 //! Running a part: its program stepped by the scheduler, what its runs give the parts reading it,
 //! and how that arrives in a reader's program.
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{Arc, Mutex, MutexGuard, TryLockError, Weak},
 };
@@ -199,8 +199,9 @@ impl PartProgram {
     /// One step of the part `shared`: gives what it finished once every part reading it has
     /// room; with nothing to give, a run, once its readers run, while fewer values than may
     /// wait do wait for each part reading it that is not on a cycle with it (`on_arrival`: and
-    /// a value waits for it), what it finished given at once where there is room. Its program
-    /// reads the producers it takes values from as the caller's does.
+    /// a value waits for it), what it finished given at once where there is room; no run while
+    /// nothing that runs reads any of its queues ([`Queue::unread`]). Its program reads the
+    /// producers it takes values from as the caller's does.
     fn step(&mut self, shared: &Shared) -> Step {
         let line = shared.lock();
         if line.held() {
@@ -208,6 +209,9 @@ impl PartProgram {
         }
         if self.finished.is_some() {
             return if self.give(shared, line) { Step::Gave } else { Step::Waits };
+        }
+        if line.queues.values().all(|q| q.unread) {
+            return Step::Waits;
         }
         let mut line = line;
         // Run only on a value arriving: the producers it reads start once it is started.
@@ -356,7 +360,8 @@ impl Gives {
 
 /// The line of a producer some program reads, as that program sees it: the line and the
 /// queues on it this program takes from.
-pub(crate) struct Feed(Arc<Shared>, Vec<(String, Reader)>);
+#[derive(Clone)]
+pub(crate) struct Feed(pub(super) Arc<Shared>, pub(super) Vec<(String, Reader)>);
 
 impl Feed {
     /// At the start of a run of its reader: tells the producer its reader runs and takes the
@@ -393,10 +398,11 @@ impl Feed {
     }
 }
 
-/// The producers a program holding these arriving nodes reads, each once.
-pub(crate) fn feeds(arrivals: &[Arrival]) -> Vec<Feed> {
+/// The producers a program holding these arriving nodes reads, each once: of those arriving
+/// nodes something in it reads (`read`, by name).
+pub(crate) fn feeds(arrivals: &[Arrival], read: &HashSet<String>) -> Vec<Feed> {
     let mut feeds: Vec<Feed> = vec![];
-    for a in arrivals {
+    for a in arrivals.iter().filter(|a| read.contains(&a.node)) {
         let key = (a.node.clone(), a.reader.clone());
         match feeds.iter_mut().find(|f| Arc::ptr_eq(&f.0, &a.shared)) {
             Some(f) => f.1.push(key),
@@ -545,6 +551,10 @@ impl DynNode for Receiver {
                 self.extents.push(None);
                 continue;
             };
+            if !io.wants(i) {
+                self.extents.push(None);
+                continue;
+            }
             io.outputs[i] = Some((stored.download)(words, None, stored.held));
             self.extents.push(extent);
         }
@@ -585,6 +595,14 @@ pub(crate) struct Waiting {
 }
 
 impl Tap {
+    /// The arriving node whose queue it takes from, if it does.
+    pub(crate) fn arriving(&self) -> Option<&str> {
+        match self {
+            Tap::Queue(w) => Some(&w.key.0),
+            Tap::Input(_) | Tap::Run(..) => None,
+        }
+    }
+
     /// Of a producer's line: the words that arrived this run, if any did (taken: once a run).
     pub(crate) fn take(&self) -> Option<Arc<[u32]>> {
         let Tap::Queue(Waiting { shared, key, at }) = self else { return None };

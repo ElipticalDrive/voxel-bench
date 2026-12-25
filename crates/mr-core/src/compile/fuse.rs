@@ -327,9 +327,10 @@ pub(super) fn fused_schedule(
 /// The writes of `plan` nothing reads, of the functions of `full` that run though (each writes
 /// something else that is read, or state that is, or has an effect of its own), are marked so
 /// ([`Write::Unread`]), in every form alike: with no read fused, a slot nothing reads is read by
-/// no fused form either. Open functions stay as they are. Returns the slots read.
-pub(super) fn mark_unread(plan: &mut Plan, full: &[Call], kept: &Taken) -> HashSet<usize> {
-    let (run, read) = run_and_read(plan, &HashSet::new(), full, kept);
+/// no fused form either. Open functions stay as they are. Returns the slots read, and the nodes
+/// whose state is.
+pub(super) fn mark_unread(plan: &mut Plan, full: &[Call], kept: &Taken) -> (HashSet<usize>, HashSet<usize>) {
+    let (run, read, states) = run_and_read(plan, &HashSet::new(), full, kept);
     for (n, f) in run {
         let node = &mut plan.nodes[n];
         for w in &mut node.decl.functions[f].writes {
@@ -341,18 +342,18 @@ pub(super) fn mark_unread(plan: &mut Plan, full: &[Call], kept: &Taken) -> HashS
             }
         }
     }
-    read
+    (read, states)
 }
 
 /// The functions of `full` that run ([`fused_schedule`]), and the slots they and the system read
-/// stored: what is followed back ([`Followed`]) from what the system takes and from the functions
-/// with an effect of their own.
+/// stored, and the nodes whose state they read: what is followed back ([`Followed`]) from what the
+/// system takes and from the functions with an effect of their own.
 fn run_and_read(
     plan: &Plan,
     inline: &HashSet<(usize, usize, usize)>,
     full: &[Call],
     kept: &Taken,
-) -> (Vec<Call>, HashSet<usize>) {
+) -> (Vec<Call>, HashSet<usize>, HashSet<usize>) {
     let all = every(plan);
     let mut writers: HashMap<usize, Vec<Call>> = HashMap::new();
     for &(n, f) in &all {
@@ -367,7 +368,7 @@ fn run_and_read(
     while let Some(c) = back.todo.pop() {
         back.reads_of(c);
     }
-    (full.iter().copied().filter(|c| back.run.contains(c)).collect(), back.read)
+    (full.iter().copied().filter(|c| back.run.contains(c)).collect(), back.read, back.states)
 }
 
 /// What is read, followed back from its readers to what makes it, each function, slot and state

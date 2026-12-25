@@ -13,7 +13,7 @@ use crate::{
     input::{InputElement, InputSet},
     scheduler::{Scheduler, Work},
 };
-use super::{open::Gift, parts::{Part, invalid}, run::{Arrival, Given, Gives, PartProgram, Shared, Stopped, drop_contained}};
+use super::{open::Gift, parts::{Part, invalid}, run::{Arrival, Feed, Given, Gives, PartProgram, Shared, Stopped, drop_contained}};
 
 /// The producers of a program ([`Program::asked_in_runs`]).
 pub struct AskedInRuns(Vec<Arc<Shared>>);
@@ -74,6 +74,8 @@ pub(crate) struct Producer {
     /// such input node, its type's port and its value now.
     pub(super) fed: HashMap<String, (Port, Vec<u32>)>,
     pub(super) sources: Vec<Given>,
+    /// What its program takes from other parts ([`Program::feeds`]).
+    feeds: Vec<Feed>,
     /// Its nodes read asynchronously within it, in lockstep.
     pub(super) inside: Vec<String>,
     /// What its program was compiled for.
@@ -199,6 +201,27 @@ pub(crate) fn settled(producers: &[Producer]) -> bool {
 pub(crate) fn round(producers: &[Producer]) {
     if let Some(p) = producers.first() {
         p.shared.scheduler.round(producers.iter().map(|p| &*p.shared as &dyn Work).collect());
+    }
+}
+
+/// Marks every queue of the lines of `producers` and of the caller's part (`gives`) read or not
+/// ([`Queue::unread`](super::queue::Queue::unread)): read is what the caller's program takes
+/// (`callers`) and what a producer takes, one of whose own queues is read. What only parts nobody
+/// reads take, a ring of them too, is unread, and those parts run nothing. Changes given meanwhile
+/// join what waits, none lost to a part read again; of any other type the newest waits.
+pub(crate) fn mark_read(callers: &[Feed], producers: &[Producer], gives: Option<&Gives>) {
+    let mut read: Vec<&Feed> = vec![];
+    let mut todo: Vec<&Feed> = callers.iter().collect();
+    while let Some(feed) = todo.pop() {
+        if !read.iter().any(|r| Arc::ptr_eq(&r.0, &feed.0)) {
+            todo.extend(producers.iter().filter(|p| Arc::ptr_eq(&p.shared, &feed.0)).flat_map(|p| &p.feeds));
+        }
+        read.push(feed);
+    }
+    for shared in producers.iter().map(|p| &p.shared).chain(gives.map(|g| &g.shared)) {
+        for (key, queue) in &mut shared.lock().queues {
+            queue.unread = !read.iter().any(|f| Arc::ptr_eq(&f.0, shared) && f.1.contains(key));
+        }
     }
 }
 
@@ -393,6 +416,7 @@ impl Producer {
         let Remade { edges, sources, anew } = remade;
         let read = |sources: &[Given]| sources.iter().map(|s| (s.node.clone(), s.readers.clone())).collect::<Vec<_>>();
         if let Some(Anew { made, seen, changed }) = anew {
+            self.feeds = made.0.feeds().to_vec();
             let named = self.shared.change(|r| {
                 r.sources = sources.clone();
                 r.finished.iter_mut().for_each(|f| f.retain(|(node, _)| !changed.contains(node)));
@@ -478,6 +502,7 @@ pub(super) fn start(part: Part, lib: &Library, gates: &[Gate], inputs: &[crate::
         edges: edges.into_iter().zip(program.edges().to_vec()).collect(),
         fed,
         sources: sources.clone(),
+        feeds: program.feeds().to_vec(),
         inside,
         compiled: Compiled::of(&structure, &arrivals, gates, inputs, &sources),
         engines,

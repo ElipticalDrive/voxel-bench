@@ -124,6 +124,9 @@ pub(super) struct Queue {
     pub(super) held: Option<Vec<Words>>,
     /// The part reading it started a run (on a cycle, its first run reads the empty value).
     pub(super) started: bool,
+    /// Nothing that runs reads what waits here ([`super::producer::mark_read`]): no run of the
+    /// part takes it, and it holds the producer back no further than the queues that are read.
+    pub(super) unread: bool,
     pub(super) by: ReadBy,
     /// The node its values are reported under: the source of the edge as drawn (a gate's
     /// values: its edge's source, [`BuiltStructure::gated`]).
@@ -168,6 +171,7 @@ impl Queue {
             replaced: 0,
             held: None,
             started: false,
+            unread: false,
             by,
             shown,
         }
@@ -178,14 +182,18 @@ impl Queue {
         matches!(self.by, ReadBy::Edge { in_cycle: true, .. })
     }
 
+    /// Whether one more value may wait: unread, the newest alone.
     fn has_room(&self) -> bool {
-        self.most.is_none_or(|most| (self.values.len() as u64) < most)
+        match self.unread {
+            true => self.values.is_empty(),
+            false => self.most.is_none_or(|most| (self.values.len() as u64) < most),
+        }
     }
 
     /// Whether the producer may give its next value here: there is room, or the queue never
     /// holds it.
     pub(super) fn takes(&self) -> bool {
-        matches!(self.by, ReadBy::Observation) || self.has_room()
+        self.unread || matches!(self.by, ReadBy::Observation) || self.has_room()
     }
 
     /// Whether an output's type states that its values are changes.
@@ -195,7 +203,7 @@ impl Queue {
 
     /// `value` joins those waiting. Where as many wait as may and its writer is not held back:
     /// of changes it joins the newest waiting, taken with it, none lost; any other value
-    /// replaces the oldest, counted where `counted`.
+    /// replaces the oldest, counted where `counted` and the queue is read.
     ///
     /// The values piled on the newest are joined into one once their words reach twice what
     /// they were after the last such joining, and at least twice [`crate::PILE_FLOOR`]: what
@@ -219,7 +227,7 @@ impl Queue {
                 return;
             }
             self.values.pop_front();
-            self.replaced += u64::from(counted);
+            self.replaced += u64::from(counted && !self.unread);
         }
         self.values.push_back(vec![value]);
     }

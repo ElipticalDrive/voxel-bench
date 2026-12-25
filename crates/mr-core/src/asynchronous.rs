@@ -34,7 +34,9 @@
 //! ([`KNOBS`]): a producer starts its next run only while, for every edge from it, fewer values
 //! than that wait for the part reading it (several edges from one source into one part share the
 //! values waiting, so the smallest holds). By default that is one: the producer is never more
-//! than one value ahead and nothing queues. Producers so feed
+//! than one value ahead and nothing queues. A producer nothing that runs reads (only an output
+//! not asked for does, [`crate::compile`], itself or through other producers) starts no run, and
+//! what waits for such a part holds nobody ([`producer::mark_read`]). Producers so feed
 //! producers to any depth, in chains, trees and cycles; on a cycle (a producer reading,
 //! through asynchronous edges only, a producer reading it), a producer starts its next run
 //! whatever waits for the producers on its cycle, and gives what it finished once there is
@@ -113,6 +115,6 @@ mod whole;
 pub(crate) use open::{Called, Gift, HandedClosure, empties, handed, stored_beside, values};
 pub(crate) use parts::{AsyncEdge, Split, Together, split};
 pub use producer::AskedInRuns;
-pub(crate) use producer::{Lines, Producer, asked_in_runs, round, settled};
+pub(crate) use producer::{Lines, Producer, asked_in_runs, mark_read, round, settled};
 pub(crate) use queue::{KNOBS, PartId, Words, waiting};
 pub(crate) use run::{Arrival, Feed, Gives, Tap, arrive_as, feeds};

@@ -4,7 +4,7 @@ use std::{collections::{BTreeSet, HashMap, HashSet}, panic::{AssertUnwindSafe, c
 
 use crate::{
     Library,
-    asynchronous::{self, Arrival, Lines, Producer},
+    asynchronous::{self, Arrival, Feed, Lines, Producer},
     backend::Plan,
     gate,
     structure::BuiltStructure,
@@ -381,9 +381,13 @@ impl Program {
                 self.given_as_said(old, inputs);
                 restarted.into_iter().for_each(|i| self.restart(i));
                 split.prune();
+                asynchronous::mark_read(&self.feeds, &self.producers, gives.as_ref());
                 drop(paused);
             }
-            None => self.producers = split.start(lib, &gated.gates, inputs)?,
+            None => {
+                self.producers = split.start(lib, &gated.gates, inputs)?;
+                asynchronous::mark_read(&self.feeds, &self.producers, gives.as_ref());
+            }
         }
         let mut shown = vec![None; gated.structure.edges.len()];
         for (k, e) in in_callers.into_iter().zip(std::mem::take(&mut self.edges)) {
@@ -412,6 +416,11 @@ impl Program {
         self.joins = joined.into_iter().map(|j| j.join).collect();
         self.not_read();
         Ok(())
+    }
+
+    /// What it takes from the producers it reads.
+    pub(crate) fn feeds(&self) -> &[Feed] {
+        &self.feeds
     }
 
     /// What a program compiled anew from it takes of it as it is compiled ([`Running`]).
@@ -576,8 +585,13 @@ impl Program {
             .unzip();
         errors.extend(unplaced);
         // What nothing reads is written nowhere, and joined over no rounds.
-        let read = mark_unread(&mut plan, &full, &kept);
+        let (read, states_read) = mark_unread(&mut plan, &full, &kept);
         rounds.iter_mut().for_each(|r| r.collect.retain(|c| read.contains(&c.0)));
+        // The arriving nodes something reads, themselves or as the nodes made again for the open
+        // functions arriving there: what arrives at any other is not taken.
+        let is_read = |n: usize| states_read.contains(&n) || plan.nodes[n].slots.iter().any(|s| read.contains(s));
+        let mut heard: HashSet<String> = (0..plan.nodes.len()).filter(|&n| is_read(n)).map(|n| plan.nodes[n].id.clone()).collect();
+        heard.extend(arriving.iter().filter(|a| a.shadows.iter().any(|&s| is_read(s))).filter_map(|a| Some(a.tap.arriving()?.to_string())));
         let (scheduler, requests) = (scheduler.clone(), requests.clone());
         // Where the calls of the nodes the program placed run; the system's own run where their
         // part does.
@@ -741,7 +755,7 @@ impl Program {
                 inside: None,
                 failed: None,
                 producers: vec![],
-                feeds: asynchronous::feeds(arrivals),
+                feeds: asynchronous::feeds(arrivals, &heard),
                 gives: None,
                 caller: CallerSet::default(),
                 counted: Counted { build_costs, ..Counted::default() },
