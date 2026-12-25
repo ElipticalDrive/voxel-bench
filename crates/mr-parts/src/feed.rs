@@ -5,6 +5,8 @@
 //! their type, among several of one type by their path; no part is named. A member nobody reads is
 //! not made. A reader made anew while the program runs is given what is held now of an input whose
 //! values are changes ([`mr_core::Port::changes`]): the first value joined with every change since.
+//! So is a member the program held no more for a while (an edge no longer observed) once it holds
+//! it again: its feed went on meanwhile, given to nobody.
 use std::collections::BTreeSet;
 use std::ops::{Deref, DerefMut};
 
@@ -78,6 +80,8 @@ struct Fed1 {
     held: Option<Held>,
     /// Its next value is all that is held then: a reader's state started over.
     anew: bool,
+    /// The program holds it no more: its feed goes on, given to nobody ([`Feeder::follow`]).
+    gone: bool,
 }
 
 /// What the readers of an input whose values are changes hold beyond its first value: the
@@ -147,7 +151,7 @@ impl Fed1 {
     /// Input `input` of type `ty`, held as `port`, fed by `new` of world `world`.
     fn of(input: &str, ty: &str, port: &mr_core::Port, world: usize, new: crate::NewFeed) -> Fed1 {
         let (input, element, held) = (input.into(), InputElement::of(ty, &[]), Held::of(port));
-        Fed1 { input, element, world, new, feed: None, held, anew: false }
+        Fed1 { input, element, world, new, feed: None, held, anew: false, gone: false }
     }
 
     /// Its next value, its world's settings being `settings`.
@@ -330,7 +334,7 @@ impl Feeder {
 
     /// Whether input `input` is fed by a world.
     pub fn feeds(&self, input: &str) -> bool {
-        self.fed.iter().any(|f| is(&f.input, input))
+        self.fed.iter().any(|f| !f.gone && is(&f.input, input))
     }
 
     /// The world feeding input `input`.
@@ -374,10 +378,15 @@ impl Feeder {
         self.fed.iter_mut().filter(|f| inputs.contains(&f.input)).for_each(|f| f.anew = true);
     }
 
-    /// Each fed input's next value, in its stored form.
+    /// Each fed input's next value, in its stored form; that of one the program holds no more is
+    /// made and given to nobody.
     pub fn values(&mut self) -> Vec<InputValue> {
         let worlds = &self.worlds;
-        self.fed.iter_mut().map(|f| (f.input.clone(), f.element.clone(), f.next(&worlds[f.world].2))).collect()
+        let next = |f: &mut Fed1| {
+            let value = f.next(&worlds[f.world].2);
+            (!f.gone).then(|| (f.input.clone(), f.element.clone(), value))
+        };
+        self.fed.iter_mut().filter_map(next).collect()
     }
 
     /// What is held now of each fed input of `inputs`, whose readers' state started over, in its
@@ -386,7 +395,7 @@ impl Feeder {
     /// changes is left out, the program holding its value whole.
     pub fn refed(&mut self, inputs: &[String]) -> Vec<InputValue> {
         let mut out = vec![];
-        for f in self.fed.iter_mut().filter(|f| inputs.contains(&f.input)) {
+        for f in self.fed.iter_mut().filter(|f| !f.gone && inputs.contains(&f.input)) {
             let settings = &self.worlds[f.world].2;
             let value = if f.feed.is_none() { Some(f.next(settings)) } else { f.now(settings) };
             f.anew = false;
@@ -396,15 +405,20 @@ impl Feeder {
     }
 
     /// The fed inputs as the program holds them now (`inputs`: name, type): where observing
-    /// changed the members an input of a type of members stands as, a member gone is fed no
-    /// more, and one come is fed by the world chosen for its input (from its first value: the
-    /// whole world); the others go on.
+    /// changed the members an input of a type of members stands as, a member gone is given no
+    /// more, its feed going on; back, it is given what is held now, as one whose readers' state
+    /// started over ([`Feeder::restart_inputs`]), never its first value again. One come that was
+    /// never held is fed by the world chosen for its input, from its first value; the others
+    /// go on.
     fn follow(&mut self, inputs: &[(String, String)]) {
-        let now = |f: &Fed1| inputs.iter().any(|(n, _)| *n == f.input);
-        if self.fed.iter().all(now) && inputs.iter().all(|(n, _)| self.fed.iter().any(|f| f.input == *n)) {
+        for f in &mut self.fed {
+            let gone = !inputs.iter().any(|(n, _)| *n == f.input);
+            f.anew |= f.gone && !gone;
+            f.gone = gone;
+        }
+        if inputs.iter().all(|(n, _)| self.fed.iter().any(|f| f.input == *n)) {
             return;
         }
-        self.fed.retain(now);
         let lib = crate::library();
         for (name, ty) in inputs {
             if self.fed.iter().any(|f| f.input == *name) {
@@ -581,6 +595,26 @@ mod tests {
             let held: usize = feeder.fed[0].held.as_ref().unwrap().later.iter().map(Vec::len).sum();
             assert!(held <= first + 2 * (2 * first) + 2 * moved, "{held} words held at step {step}");
         }
+    }
+
+    /// A member the program holds no more for some frames, then again (an edge observed no longer,
+    /// then again): it is given what is held now, a reader made with it ending as one that heard
+    /// every value, and its feed goes on from there.
+    #[test]
+    fn a_member_gone_and_back_is_given_what_is_held_now() {
+        let (mut feeder, mut kept) = (feeder(), Reader::default());
+        let held = [(all().remove(0), changing().1.category_name())];
+        (0..3).for_each(|_| kept.hear(&feeder.values()));
+        feeder.follow(&[]);
+        assert!(!feeder.feeds("world"));
+        (0..4).for_each(|_| assert!(feeder.values().is_empty(), "gone, it is given nothing"));
+        feeder.follow(&held);
+        let (now, mut anew) = (feeder.values(), Reader::default());
+        anew.hear(&now);
+        kept.hear(&now);
+        assert_eq!((&anew.0, &kept.0), (&filled(0, 7), &filled(0, 7)));
+        kept.hear(&feeder.values());
+        assert_eq!(kept.0, filled(0, 8));
     }
 
     #[test]
