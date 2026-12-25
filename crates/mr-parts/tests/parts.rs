@@ -2180,11 +2180,17 @@ fn an_unknown_giver_is_refused_for_itself_not_for_the_part() {
     assert!(why.contains("no_such_component") && !why.contains("on demand"), "{why}");
 }
 
-/// A component of the library reading a part only with a feature, changed by `change`.
+/// The library's first technique with `has`: never a reference, whose copy planted beside it
+/// would be a second one, nothing saying which judges.
+fn technique(has: impl Fn(&Component) -> bool) -> Option<Component> {
+    let of = mr_core::meta::meanings(&mr_parts::library());
+    of.into_iter().find(|(_, c, m)| *m == Some(mr_core::Meaning::Compared) && has(c)).map(|(_, c, _)| c)
+}
+
+/// A technique of the library reading a part only with a feature, changed by `change`.
 fn reading_with(change: impl FnOnce(&mut Component)) -> Component {
     let with = |p: &Port| p.reads.iter().any(|(_, f)| f.is_some());
-    let lib = mr_parts::library();
-    let mut c = lib.components().iter().map(|(_, c)| c()).find(|c| c.inputs.iter().any(with)).expect("a part read only with a feature");
+    let mut c = technique(|c| c.inputs.iter().any(with)).expect("a part read only with a feature");
     change(&mut c);
     c
 }
@@ -2211,8 +2217,7 @@ fn a_part_read_with_a_feature_declares_it() {
     }
     fn stated() -> Component {
         let of_view = |p: &Port| p.reads.iter().any(|(r, _)| p.parts.as_ref().is_some_and(|t| t.stated.contains(r)));
-        let lib = mr_parts::library();
-        let mut c = lib.components().iter().map(|(_, c)| c()).find(|c| c.inputs.iter().any(of_view)).expect("a stated part read");
+        let mut c = technique(|c| c.inputs.iter().any(of_view)).expect("a stated part read");
         let p = c.inputs.iter_mut().find(|p| of_view(p)).expect("found");
         let stated = p.parts.as_ref().expect("parts").stated;
         p.reads.iter_mut().filter(|(r, _)| stated.contains(r)).for_each(|(_, f)| *f = Some(SHINE));
