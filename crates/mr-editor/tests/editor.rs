@@ -2349,6 +2349,12 @@ fn a_save_writes_the_program_as_asked_off_the_ui_thread_and_an_edit_meanwhile_st
     let mut e = Editor::launched(Launch::TestThread);
     e.push(Command::parse(&format!("new {}", file.display())).unwrap());
     assert!(e.settle().is_empty());
+    // Its build ended: one still reading the file would read the pipe in the test's place, and
+    // both would then wait for a writer, the build holding every other build's lock.
+    while !e.compiled() {
+        assert!(e.frame().is_empty());
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     let asked = e.graphs[0].doc.text();
     // The file becomes a pipe: the save is held until the test reads it.
     fs::remove_file(&file).unwrap();
