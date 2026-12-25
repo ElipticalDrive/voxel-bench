@@ -3,7 +3,7 @@
 //! one number, and a technique not giving the colours' is refused there; what the provider's type
 //! takes and the provider does not read is not made, nor what a shading reads with a feature left
 //! out. So of how open the sky is and of the light arriving from other surfaces, asked of nodes of
-//! their own too: a technique for one of the three goes with every one for the others, unchanged.
+//! their own too: a technique for one of the three goes with those standing for the others, unchanged.
 use mr_core::structure::BuiltStructure;
 use mr_core::{Builds, Component, Library, Options};
 use mr_testing::{built, frame_stored, on_gpu, unopened};
@@ -203,49 +203,31 @@ fn a_technique_without_the_colours_is_refused_where_they_are_requested() {
 }
 
 /// One technique planted for the shares of lights, for how open the sky is or for the light arriving
-/// goes with every technique the library has for the other two: nothing is written per pair.
+/// goes with the shipped structure's own for the other two, unchanged: nothing is written per pair,
+/// and nothing tried per pair (that a technique of the library runs in its place: swaps.rs).
 #[test]
-fn a_technique_goes_with_every_technique_for_the_rest_of_the_light() {
+fn a_technique_goes_with_what_stands_for_the_rest_of_the_light() {
     let _keep = mr_core::Keep::new();
     let mut lib = mr_parts::library();
     // Each a generator of its edge type made a node: written in a file of its own, naming none.
-    let planted = [("planted_shares", "light_rays", "hard_shares"), ("planted_openness", "ambient_occlusion", "told_openness"), ("planted_light", "bounce_rays", "told_arriving")];
+    let planted = [("planted_shares", "share", "hard_shares"), ("planted_openness", "openness", "told_openness"), ("planted_light", "arriving", "told_arriving")];
     for (name, _, from) in planted {
         let made = lib.component(from).expect("in the library");
         lib.components_mut().push((name, mr_core::component_maker(move || Component { meta: &[], ..made.clone() })));
     }
-    // The techniques the library has of the type of `like`, the planted ones left out.
-    let made = lib.made();
-    let of = |like: &str| -> Vec<String> {
-        let ty = made.type_name(made.part(like).expect("listed")).expect("typed");
-        let own = made.of_type(ty).filter(|p| p.meaning == Some(mr_core::Meaning::Compared) && planted.iter().all(|t| t.0 != p.name));
-        own.map(|p| p.name.to_string()).collect()
-    };
-    let [shares, opens, arrivings] = planted.map(|(_, like, _)| of(like));
-    assert!(shares.len() > 1 && opens.len() > 1 && !arrivings.is_empty(), "{shares:?} {opens:?} {arrivings:?}");
-    let own = |i: usize| vec![planted[i].0.to_string()];
-    let mut tried = 0;
-    for (shares, opens, arrivings) in [(own(0), opens.clone(), arrivings.clone()), (shares.clone(), own(1), arrivings), (shares, opens, own(2))] {
-        let all = shares.len() * opens.len() * arrivings.len();
-        for i in 0..all {
-            let (s, o, a) = (&shares[i % shares.len()], &opens[i / shares.len() % opens.len()], &arrivings[i / shares.len() / opens.len()]);
-            let picture = |feature: &str| {
-                let mut g = mr_testing::structure(&format!("spine-sunlit {feature}"));
-                for (id, component) in [("share", s), ("openness", o), ("arriving", a)] {
-                    mr_testing::node_mut(&mut g, id).component = component.clone();
-                }
-                let made = mr_testing::compile_feeding(&g, &lib, Options { builds: Builds::Wait, swap_checks: 0, ..Options::default() });
-                let mut p = made.map(mr_testing::fed).unwrap_or_else(|e| panic!("{s} {o} {a} {feature}: {e:?}"));
-                let words = mr_testing::words::<Vec<(String, Vec<u32>)>>(frame_stored(&mut p, SCREEN).unwrap()).swap_remove(0).1;
-                let ran = p.program.ran();
-                (words, ran)
-            };
-            let [plain, open, lit] = ["", "view.occlusion=1", "view.bounces=1"].map(picture);
-            assert!(plain.0 != open.0 && plain.0 != lit.0 && open.0 != lit.0, "{s} {o} {a}: each feature shows");
-            assert!(plain.1.iter().all(|f| f != "arriving.arriving" && f != "openness.openness"), "{:?}", plain.1);
-            assert!(open.1.iter().all(|f| f != "arriving.arriving"), "{:?}", open.1);
-            tried += 1;
-        }
+    for (name, id, _) in planted {
+        let picture = |feature: &str| {
+            let mut g = mr_testing::structure(&format!("spine-sunlit {feature}"));
+            mr_testing::node_mut(&mut g, id).component = name.into();
+            let made = mr_testing::compile_feeding(&g, &lib, Options { builds: Builds::Wait, swap_checks: 0, ..Options::default() });
+            let mut p = made.map(mr_testing::fed).unwrap_or_else(|e| panic!("{name} {feature}: {e:?}"));
+            let words = mr_testing::words::<Vec<(String, Vec<u32>)>>(frame_stored(&mut p, SCREEN).unwrap()).swap_remove(0).1;
+            let ran = p.program.ran();
+            (words, ran)
+        };
+        let [plain, open, lit] = ["", "view.occlusion=1", "view.bounces=1"].map(picture);
+        assert!(plain.0 != open.0 && plain.0 != lit.0 && open.0 != lit.0, "{name}: each feature shows");
+        assert!(plain.1.iter().all(|f| f != "arriving.arriving" && f != "openness.openness"), "{:?}", plain.1);
+        assert!(open.1.iter().all(|f| f != "arriving.arriving"), "{:?}", open.1);
     }
-    println!("{tried} combinations");
 }

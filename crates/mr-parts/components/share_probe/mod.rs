@@ -74,7 +74,7 @@ pub fn component() -> Component {
         knobs: vec![
             whole("seed", 1.0, "which points and lights"),
             whole("range", 12.0, "points are drawn within this many cells of the origin"),
-            whole("lights", 3.0, "how many of the world's lights are asked of, from the first"),
+            whole("lights", 4.0, "how many of the world's lights are asked of, from the first"),
         ],
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::Calls }],

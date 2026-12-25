@@ -75,6 +75,11 @@ impl Light {
     pub const fn point(at: Vec3, strength: Vec3) -> Light {
         Light { kind: Kind::Point, at, strength, size: 0.0, u: [0.0; 3], v: [0.0; 3] }
     }
+
+    /// An area light about `at`, its half-edges `u` and `v`.
+    pub const fn area(at: Vec3, strength: Vec3, u: Vec3, v: Vec3) -> Light {
+        Light { kind: Kind::Area, at, strength, size: 0.0, u, v }
+    }
 }
 
 /// What a lights edge carries.

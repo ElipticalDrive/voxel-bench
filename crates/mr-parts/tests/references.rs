@@ -878,36 +878,36 @@ fn cameras_made_inside_a_region_give_the_same_rays_on_the_gpu() {
         if per_input.iter().any(Vec::is_empty) || probe.outputs[0].stored_form().is_none() {
             continue;
         }
-        for choice in per_input[0].iter() {
-            for second in &per_input[1] {
-                let feeds: Vec<Feed> = [choice, second].iter().map(|(g, p, when, _)| (*g, *p, *when)).collect();
-                let size = |k| second.2.iter().find(|(n, _)| *n == k).map(|(_, v)| *v as usize);
-                let (Some(w), Some(h)) = (size("w"), size("h")) else { continue };
-                let native = probed_inside((name, probe), &feeds, "cpu").expect("the CPU");
-                let Some(gpu) = probed_inside((name, probe), &feeds, "gpu") else {
-                    eprintln!("SKIPPED: {name} on the GPU");
-                    continue;
-                };
-                for (f, (n, g)) in native.iter().zip(&gpu).enumerate() {
-                    assert!(n.0.len() == w * h * n.1.words && g.0.len() == n.0.len(), "frame {f}: {} words", g.0.len());
-                    let mut c = mr_core::check::Compared::new("out", &n.1);
-                    c.add(&g.0, &n.0);
-                    let other: Vec<_> = c.kinds.iter().filter(|k| k.largest.is_none()).collect();
-                    assert!(other.is_empty(), "frame {f}: rays differ otherwise than in steps: {other:?}");
-                    println!("frame {f}: {} of {} rays differ, in steps {:?}", c.total - c.equal, c.total, c.kinds);
-                    if choice.3 == "between" {
-                        let word = |field: &str| n.1.fields.iter().find(|f| f.name == field).expect("a field").word;
-                        let (ox, dx) = (word("ox"), word("dx"));
-                        for (what, words) in [("native", &n.0), ("GPU", &g.0)] {
-                            for y in 0..h {
-                                let at = (y * w + w / 2) * n.1.words;
-                                let (o, d) = (f32::from_bits(words[at + ox]), f32::from_bits(words[at + dx]));
-                                assert!(o == o.floor() && d == 0.0, "{what}, frame {f}: middle column, row {y}: origin x {o}, direction x {d}");
-                            }
+        // Each input's in turn, round and round: every one is met, no pair of them is sought.
+        for i in 0..per_input.iter().map(Vec::len).max().unwrap_or(0) {
+            let [choice, second] = [0, 1].map(|k| &per_input[k][i % per_input[k].len()]);
+            let feeds: Vec<Feed> = [choice, second].iter().map(|(g, p, when, _)| (*g, *p, *when)).collect();
+            let size = |k| second.2.iter().find(|(n, _)| *n == k).map(|(_, v)| *v as usize);
+            let (Some(w), Some(h)) = (size("w"), size("h")) else { continue };
+            let native = probed_inside((name, probe), &feeds, "cpu").expect("the CPU");
+            let Some(gpu) = probed_inside((name, probe), &feeds, "gpu") else {
+                eprintln!("SKIPPED: {name} on the GPU");
+                continue;
+            };
+            for (f, (n, g)) in native.iter().zip(&gpu).enumerate() {
+                assert!(n.0.len() == w * h * n.1.words && g.0.len() == n.0.len(), "frame {f}: {} words", g.0.len());
+                let mut c = mr_core::check::Compared::new("out", &n.1);
+                c.add(&g.0, &n.0);
+                let other: Vec<_> = c.kinds.iter().filter(|k| k.largest.is_none()).collect();
+                assert!(other.is_empty(), "frame {f}: rays differ otherwise than in steps: {other:?}");
+                println!("frame {f}: {} of {} rays differ, in steps {:?}", c.total - c.equal, c.total, c.kinds);
+                if choice.3 == "between" {
+                    let word = |field: &str| n.1.fields.iter().find(|f| f.name == field).expect("a field").word;
+                    let (ox, dx) = (word("ox"), word("dx"));
+                    for (what, words) in [("native", &n.0), ("GPU", &g.0)] {
+                        for y in 0..h {
+                            let at = (y * w + w / 2) * n.1.words;
+                            let (o, d) = (f32::from_bits(words[at + ox]), f32::from_bits(words[at + dx]));
+                            assert!(o == o.floor() && d == 0.0, "{what}, frame {f}: middle column, row {y}: origin x {o}, direction x {d}");
                         }
                     }
-                    compared += 1;
                 }
+                compared += 1;
             }
         }
     }

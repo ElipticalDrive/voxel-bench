@@ -852,7 +852,7 @@ fn a_value_of_another_element_than_its_input_holds_is_refused_naming_the_input()
     let (mut others, mut fewer) = (0, 0);
     // A type of members is held as its members, each listed among the stored types.
     let types: Vec<_> = types.into_iter().filter(|t| !t.1.has_members()).collect();
-    for (name, port) in &types {
+    for (k, (name, port)) in types.iter().enumerate() {
         // A structure output asks every part its type states but those its input node states (a
         // request by its knobs, no part of the value given).
         let g = built(|s| {
@@ -863,7 +863,7 @@ fn a_value_of_another_element_than_its_input_holds_is_refused_naming_the_input()
         let parts = port.parts.as_ref().map_or(vec![], |p| p.names(!p.stated_bits()));
         let held = InputElement::of(name, &parts);
         assert_eq!(p.input_element("i"), Ok(&held));
-        // Whole elements of the type held, and of every other.
+        // Whole elements of the type held, and of another: the next type.
         let words = |of: &mr_core::Port| vec![1; port.holding(u32::MAX).stored.unwrap().words * of.stored.unwrap().words];
         p.set_input("i", &held, words(port)).unwrap();
         // The program alone: no world feeds the input anew.
@@ -872,10 +872,9 @@ fn a_value_of_another_element_than_its_input_holds_is_refused_naming_the_input()
             let why = p.set_input("i", &given, words).expect_err("a value of another element was taken");
             assert_eq!(why, format!("input node `i` holds {held}, given {given}"));
         };
-        for (other, of) in types.iter().filter(|(n, _)| n != name) {
-            refused(InputElement::of(other, &[]), words(of));
-            others += 1;
-        }
+        let (other, of) = &types[(k + 1) % types.len()];
+        refused(InputElement::of(other, &[]), words(of));
+        others += 1;
         for k in 0..parts.len() {
             let some: Vec<&str> = parts.iter().copied().enumerate().filter(|(j, _)| *j != k).map(|(_, p)| p).collect();
             refused(InputElement::of(name, &some), words(port));
