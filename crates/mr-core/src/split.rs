@@ -61,7 +61,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use crate::structure::{EdgeSpec, End, BuiltStructure, NodeSpec};
-use crate::{Access, Component, Domain, DynNode, FnDecl, Invalid, Io, Library, Need, Out, Port, Read, Stored, Value, Write};
+use crate::{Access, Component, Domain, DynNode, Field, FnDecl, Invalid, Io, Library, Need, Out, Port, Read, Stored, Value, Write};
 
 /// How far a piece of a value reads into its neighbours.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -214,7 +214,7 @@ pub fn joining<J: Joins>() -> Component {
             Box::new(J::join(pieces.into_iter().map(taken).collect(), reuse)) as Value
         }),
     };
-    let marked = Splitting { reach: Across::Never, by: Arc::new(Unsplit), pieces: Some(rejoin.piece), rejoin: Some(rejoin) };
+    let marked = Splitting { reach: Across::Never, by: Arc::new(Unsplit), identity: Identity::Own(TypeId::of::<Unsplit>()), pieces: Some(rejoin.piece), rejoin: Some(rejoin) };
     let mut c = Component::new("Joins pieces as the program states, in place of the join they carry.", crate::node_maker(|_| Box::new(Unsplit)));
     c.inputs = vec![Port { splitting: Some(marked), ..Port::of::<J::Piece>(PIECES) }];
     c.outputs = vec![Port::of::<J::Whole>(WHOLE)];
@@ -256,10 +256,21 @@ pub struct Splitting {
     /// How far a piece reads into its neighbours.
     pub reach: Across,
     by: Arc<dyn Divides>,
+    identity: Identity,
     /// The split type, where it is another than the type split.
     pieces: Option<(TypeId, &'static str)>,
     /// The join a program states in its place.
     rejoin: Option<Rejoin>,
+}
+
+/// Which split a [`Splitting`] is: what tells two stated of one type apart.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Identity {
+    /// The type's own [`Split`], by its Rust type.
+    Own(TypeId),
+    /// By the type's stored form, as far as it says what it is (its functions tell nothing), and
+    /// how far a piece reads.
+    Stored { words: usize, held: u32, fields: &'static [Field], reach: Across },
 }
 
 impl std::fmt::Debug for Splitting {
@@ -273,12 +284,13 @@ impl Splitting {
     pub fn of<S: Split>() -> Splitting {
         let own = TypeId::of::<S::Piece>() == TypeId::of::<S::Value>();
         let pieces = (!own).then(|| (TypeId::of::<S::Piece>(), std::any::type_name::<S::Piece>()));
-        Splitting { reach: S::REACH, by: Arc::new(Own::<S>(PhantomData)), pieces, rejoin: None }
+        Splitting { reach: S::REACH, by: Arc::new(Own::<S>(PhantomData)), identity: Identity::Own(TypeId::of::<S>()), pieces, rejoin: None }
     }
     /// The split every stored form gives, for a type whose elements stand each alone: whole
     /// elements, their words one after the other.
     pub(crate) fn as_stored(stored: Stored, reach: Across) -> Splitting {
-        Splitting { reach, by: Arc::new(stored), pieces: None, rejoin: None }
+        let identity = Identity::Stored { words: stored.words, held: stored.held, fields: stored.fields, reach };
+        Splitting { reach, by: Arc::new(stored), identity, pieces: None, rejoin: None }
     }
     /// Whether a piece is a value of the type split, not of a split type of its own.
     pub fn is_own(&self) -> bool {
@@ -287,6 +299,10 @@ impl Splitting {
     /// Whether it states only a program's join in place of one ([`joining`]): no split.
     pub fn is_rejoin(&self) -> bool {
         self.rejoin.is_some()
+    }
+    /// Which split it is.
+    pub(crate) fn identity(&self) -> Identity {
+        self.identity
     }
     /// The split type, where it is another than the type split.
     pub fn piece_type(&self) -> Option<TypeId> {

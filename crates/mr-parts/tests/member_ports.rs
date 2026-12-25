@@ -356,7 +356,7 @@ fn a_node_giving_one_stored_member_is_held_to_its_known_answers() {
 fn a_node_giving_one_stored_member_is_seen_to_read_its_state() {
     let mut c = up(&[("is", "generator")], 0);
     c.functions[0].reads.clear();
-    let why = known::undeclared_state_reads(&c, &known::known_reads(&c), &|_, _| None).expect_err("unsaid");
+    let why = known::undeclared_state_reads(&mr_parts::library(), &c, &known::known_reads(&c), &|_, _| None).expect_err("unsaid");
     assert!(why.contains("`out` differs"), "{why}");
     let mut c = up(&[("is", "technique")], 0);
     c.new = mr_core::node_maker(|k| {

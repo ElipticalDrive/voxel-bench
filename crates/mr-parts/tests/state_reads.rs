@@ -58,7 +58,7 @@ fn counter(declares: bool, reads_it: bool) -> Component {
 
 /// [`known::undeclared_state_reads`] on the reads of `c`'s known answers.
 fn on_known(c: &Component) -> Result<StateReads, String> {
-    known::undeclared_state_reads(c, &known::known_reads(c), &|_, _| None)
+    known::undeclared_state_reads(&mr_parts::library(), c, &known::known_reads(c), &|_, _| None)
 }
 
 #[test]
@@ -129,6 +129,41 @@ fn native_state_is_compared_through_the_frames_after() {
     open.outputs[0].stored = None;
     let not = on_known(&open);
     assert!(matches!(&not, Ok(StateReads::NotCovered(why)) if why.contains("nothing it gives can be compared")), "{not:?}");
+}
+
+/// Counts its runs in `tick`; `asked` has code for the device alone, and called on the host panics.
+struct Elsewhere(u32);
+
+impl DynNode for Elsewhere {
+    fn call(&mut self, f: usize, io: &mut Io) {
+        assert_eq!(f, 0, "code for the device alone");
+        self.0 += 1;
+        io.put(0, vec![7u32]);
+    }
+}
+
+/// Planted: a function with code for no native API is never called, so a node whose call of it
+/// panics is compared by its others, in the run and in the frames after; one whose every
+/// function in question is such is named not covered.
+#[test]
+fn a_function_without_native_code_is_passed_over() {
+    let lib = mr_parts::library();
+    let device = lib.apis().iter().find(|(_, a)| !a.facts.native).expect("an API of text").0;
+    let mut c = counter(false, false);
+    c.outputs.push(Port { name: "asked", ..numbers() });
+    c.functions.push(FnDecl {
+        reads: vec![Read::State],
+        writes: vec![Write::Output { port: 1, how: Out::One }],
+        apis: vec![device],
+        ..FnDecl::new("asked", Domain::Once)
+    });
+    c.new = mr_core::node_maker(|_| Box::new(Elsewhere(0)));
+    assert_eq!(check::state_reads(&lib, &c), Ok(StateReads::Compared { runs: 1 }));
+    c.functions[1].reads.clear();
+    assert_eq!(check::state_reads(&lib, &c), Ok(StateReads::Compared { runs: 1 }), "one in question passed over");
+    c.functions[0].apis = vec![device];
+    let not = check::state_reads(&lib, &c);
+    assert!(matches!(&not, Ok(StateReads::NotCovered(why)) if why.contains("no native API")), "{not:?}");
 }
 
 /// A node of `g` fed by its world whose component has a pure open function declaring the read

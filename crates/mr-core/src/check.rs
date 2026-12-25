@@ -1,6 +1,6 @@
 //! Checks of components, each against the reference of its type, through the compiler like
-//! any structure (so code of every API is checked where it runs), their ports paired by name. The
-//! check builds one structure: chains of
+//! any structure (so code of every API is checked where it runs), their ports paired by name. For
+//! each way of feeding the component the check builds one structure: chains of
 //! generators, those the inputs' types list (each where the compiler puts it or at the
 //! component's placement), make the inputs, which the component and
 //! the reference both read; each stored output of the two is compared
@@ -11,8 +11,9 @@
 //! the type's own measure ([`crate::Element::MEASURE`]: kinds such as a wrong cell told apart
 //! from rounding steps, how many of each and how far), never pass or fail, no tolerance. A reference is first
 //! trusted through its known answers ([`crate::known`]); one with none, or one failing, is
-//! untrusted, and nothing is scored against it. Every combination of the modes its knobs declare
-//! is checked ([`crate::KnobDecl::modes`]), a reference's knob of the same name declaring a
+//! untrusted, and nothing is scored against it. It is checked with its knobs' modes as declared
+//! by default, then at each other mode ([`crate::KnobDecl::modes`]), one knob at a time
+//! ([`mode_sets`]), a reference's knob of the same name declaring a
 //! mode of the same name set to it, each input sampled inside the regions it accepts in
 //! that mode ([`crate::Port::within`]) by providers stating they stay inside them; alike with
 //! and without each feature its ports exist only with ([`crate::features`]: without it, mode
@@ -303,8 +304,8 @@ pub struct Compared {
 }
 
 /// How many of an output's elements differ bit for bit from those of an input of its type, of
-/// all compared (over every seed and frame where both held as many): none is a node doing
-/// nothing to that input where it was checked.
+/// all compared (over every seed and frame; an element only one of the two holds differs): none
+/// is a node doing nothing to that input where it was checked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Changed {
     /// The input's name.
@@ -349,7 +350,8 @@ impl Compared {
     }
 
     /// Counts one frame's elements of the output, `ours`, differing bit for bit from those of
-    /// input `input`, `fed` ([`Changed`]); a frame where they hold not as many is not counted.
+    /// input `input`, `fed` ([`Changed`]); where one holds more, each element past the other's
+    /// end is one differing.
     pub(crate) fn add_changed(&mut self, input: &str, ours: &[u32], fed: &[u32]) {
         let k = match self.changed.iter().position(|c| c.input == input) {
             Some(k) => k,
@@ -358,12 +360,10 @@ impl Compared {
                 self.changed.len() - 1
             }
         };
-        if ours.len() != fed.len() {
-            return;
-        }
         let c = &mut self.changed[k];
-        c.count += ours.chunks(self.words).zip(fed.chunks(self.words)).filter(|(x, y)| x != y).count();
-        c.total += ours.len().div_ceil(self.words);
+        let (n, m) = (ours.len().div_ceil(self.words), fed.len().div_ceil(self.words));
+        c.count += ours.chunks(self.words).zip(fed.chunks(self.words)).filter(|(x, y)| x != y).count() + n.abs_diff(m);
+        c.total += n.max(m);
     }
 
     /// The differences of kind `name` found, if any.
@@ -1102,14 +1102,15 @@ fn probed(made: &crate::meta::Made, port: &crate::Port, v: &Value) -> Option<Vec
 /// [`crate::known::undeclared_state_reads`] of `c` on its known answers' inputs
 /// ([`crate::known::known_reads`]); for a component with inputs and no known answers, on one
 /// value of each input made by the first generator its type lists giving it (an input no
-/// generator gives left unconnected where it need not be; not covered where it must be). Its
+/// generator gives left unconnected where it need not be; not covered where it must be). A
+/// function without code for a native API is not run ([`crate::known::undeclared_state_reads`]). Its
 /// open outputs are seen through a probe of their type ([`probed`]).
 pub fn state_reads(lib: &Library, c: &Component) -> Result<crate::known::StateReads, String> {
     let made = lib.made();
     let seen = |port: &crate::Port, v: &Value| probed(&made, port, v);
     let known = crate::known::known_reads(c);
     if !known.is_empty() {
-        return crate::known::undeclared_state_reads(c, &known, &seen);
+        return crate::known::undeclared_state_reads(lib, c, &known, &seen);
     }
     let mut inputs = vec![];
     for port in &c.inputs {
@@ -1125,7 +1126,7 @@ pub fn state_reads(lib: &Library, c: &Component) -> Result<crate::known::StateRe
             (None, _) => inputs.push(None),
         }
     }
-    crate::known::undeclared_state_reads(c, &[inputs], &seen)
+    crate::known::undeclared_state_reads(lib, c, &[inputs], &seen)
 }
 
 /// Every component of the library with what the check of undeclared state reads made of it
@@ -1221,8 +1222,8 @@ pub(crate) fn unplaced(lib: &Library, c: &Component) -> String {
 /// A fragment of structure providing a value: its nodes and edges, and the node and port giving it.
 type Way = (Generated, String, &'static str);
 
-/// Per type of the library's ports stating its split, once each and found by itself (by its
-/// name): how many values its generators gave (as a component's inputs are given theirs) that
+/// Per type of the library's ports stating its split and each split stated of it, once each and
+/// found by itself (by the type's name): how many values its generators gave (as a component's inputs are given theirs) that
 /// split into pieces and joined by the join they carry come back word for word, or the first
 /// that did not. Each value is split over a
 /// few grids among a few member counts, 1 among them and more members than it has elements, as its
@@ -1231,15 +1232,16 @@ type Way = (Generated, String, &'static str);
 pub fn split_round_trips(lib: &Library) -> Vec<(&'static str, Result<usize, String>)> {
     let Some(&(api, _)) = lib.apis().iter().find(|(_, a)| a.facts.native) else { return vec![] };
     let place = Place { unit: None, api, shown: String::new() };
-    let mut seen: Vec<TypeId> = vec![];
+    let mut seen: Vec<(TypeId, crate::split::Identity)> = vec![];
     let mut out = vec![];
     for (_, c) in components(lib) {
         for port in c.inputs.iter().chain(&c.outputs) {
             let Some(split) = port.splitting.as_ref().filter(|s| !s.is_rejoin()) else { continue };
-            if seen.contains(&port.typed()) {
+            let stated = (port.typed(), split.identity());
+            if seen.contains(&stated) {
                 continue;
             }
-            seen.push(port.typed());
+            seen.push(stated);
             // What the type's own code panics of is a finding.
             let tried = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| round_trips(lib, port, split, &place)));
             let tried = tried.unwrap_or_else(|p| Err(format!("its split panicked: {}", crate::compile::panic_text(&*p))));
@@ -2350,8 +2352,8 @@ fn refused(refusals: &[Vec<crate::Invalid>]) -> Unscored {
 /// as in it (a sum of the inputs' ways, never a product): a case of its own ([`Provided`]) run
 /// wherever it compiles, the first way placed otherwise only where it gives a variant of the
 /// checked node's code no other gives (the choices its code tested, answered:
-/// [`Program::choices_of`]); and with each of those, each subset of the parts its code tests on
-/// each output shown held, the structure outputs showing it asking every other part as ever. A
+/// [`Program::choices_of`]); and with each of those, each part its code tests on an output shown
+/// withheld alone, the structure outputs showing it asking every other part as ever. A
 /// refusal for a fault in any structure compiled, such as in code one provider chooses, is a
 /// failure whichever compiled; where none compiled, the refusals say why ([`refused`]). A fault
 /// arising only from a mix of two inputs' generators is found by adding the case to a type's
@@ -2949,8 +2951,8 @@ mod tests {
     }
 
     /// What changed is counted per element bit for bit (equal, wholly different, one element
-    /// different), not where the two hold not as many, and only from inputs of the output's
-    /// type: an output of no input's type has no field.
+    /// different), an element only one of the two holds a change, whichever holds more, and only
+    /// from inputs of the output's type: an output of no input's type has no field.
     #[test]
     fn what_an_output_changed_from_an_input_of_its_type_is_counted() {
         let stored = crate::Stored::new(2, |_| vec![], |_, _, _| Box::new(()));
@@ -2958,9 +2960,11 @@ mod tests {
         c.add_changed("same", &[1, 2, 3, 4], &[1, 2, 3, 4]);
         c.add_changed("other", &[1, 2, 3, 4], &[5, 6, 7, 8]);
         c.add_changed("one", &[1, 2, 3, 4], &[1, 2, 3, 5]);
-        c.add_changed("one", &[1, 2], &[1, 2, 3, 4]);
+        c.add_changed("fewer", &[1, 2], &[1, 2, 3, 4]);
+        c.add_changed("more", &[1, 2, 3, 4, 5, 6], &[1, 2]);
         let said = |input: &str| c.changed.iter().find(|d| d.input == input).map(|d| (d.count, d.total));
         assert_eq!((said("same"), said("other"), said("one")), (Some((0, 2)), Some((2, 2)), Some((1, 2))));
+        assert_eq!((said("fewer"), said("more")), (Some((1, 2)), Some((2, 3))));
         let (out, a, b) = (crate::Port::of::<u32>("out"), crate::Port::of::<u32>("a"), crate::Port::of::<f32>("b"));
         assert_eq!(alike_inputs(&out, &[a.clone(), b.clone(), a]).collect::<Vec<_>>(), ["a", "a"]);
         assert_eq!(alike_inputs(&crate::Port::of::<i64>("out"), &[b]).count(), 0);

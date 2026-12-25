@@ -306,21 +306,27 @@ pub type Seen<'a> = &'a dyn Fn(&crate::Port, &Value) -> Option<Vec<u32>>;
 /// run on a fresh node and one that ran it twice, also its state words where it takes words and
 /// the outputs of [`AFTER`] frames more (every function once, state writers first), which show
 /// native state any function reads; one not writing it on a fresh node and one whose state
-/// writers ran twice. One that differs reads its state without saying so (`Err`). Not covered
-/// where no run could be compared (no reads, every run failing) or nothing of it can be (no
+/// writers ran twice. A function listing no native API of `lib` has no code the host could call:
+/// it is passed over, never called. One that differs reads its state without saying so (`Err`). Not covered
+/// where no run could be compared (no reads, every run failing, no code to call) or nothing of it can be (no
 /// output seen, its state not words).
-pub fn undeclared_state_reads(c: &Component, reads: &[Vec<Option<Value>>], seen: Seen) -> Result<StateReads, String> {
+pub fn undeclared_state_reads(lib: &crate::Library, c: &Component, reads: &[Vec<Option<Value>>], seen: Seen) -> Result<StateReads, String> {
     let (c, knobs) = &whole_made(c);
     let silent = silent(c);
     if silent.is_empty() {
         return Ok(StateReads::Declared);
     }
-    let silent_names = || silent.iter().map(|&f| format!("`{}`", c.functions[f].name)).collect::<Vec<_>>().join(", ");
+    let native = |f: &usize| c.functions[*f].apis.iter().any(|a| lib.apis().iter().any(|(n, d)| n == a && d.facts.native));
+    let names = |fs: &[usize]| fs.iter().map(|&f| format!("`{}`", c.functions[f].name)).collect::<Vec<_>>().join(", ");
+    let (silent, passed): (Vec<usize>, Vec<usize>) = silent.into_iter().partition(native);
+    if silent.is_empty() {
+        return Ok(StateReads::NotCovered(format!("{} declare no read of its state, and have code for no native API to run", names(&passed))));
+    }
     if reads.is_empty() {
-        return Ok(StateReads::NotCovered(format!("{} declare no read of its state, and no reads are given to run them on", silent_names())));
+        return Ok(StateReads::NotCovered(format!("{} declare no read of its state, and no reads are given to run them on", names(&silent))));
     }
     let node = || catch_unwind(AssertUnwindSafe(|| (c.new)(knobs))).map_err(|p| format!("making the node panicked: {}", said(&p)));
-    let mut every: Vec<usize> = (0..c.functions.len()).collect();
+    let mut every: Vec<usize> = (0..c.functions.len()).filter(native).collect();
     every.sort_by_key(|&f| !c.functions[f].writes_state());
     let writers: Vec<usize> = every.iter().copied().filter(|&f| c.functions[f].writes_state()).collect();
     let words = |o: &Option<Value>, p: usize| {
@@ -398,7 +404,7 @@ pub fn undeclared_state_reads(c: &Component, reads: &[Vec<Option<Value>>], seen:
         }
     }
     if runs == 0 {
-        return Ok(StateReads::NotCovered(format!("{}: no run on the reads given could be compared ({})", silent_names(), failed.unwrap_or_default())));
+        return Ok(StateReads::NotCovered(format!("{}: no run on the reads given could be compared ({})", names(&silent), failed.unwrap_or_default())));
     }
     Ok(StateReads::Compared { runs })
 }

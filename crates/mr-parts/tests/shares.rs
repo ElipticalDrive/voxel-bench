@@ -177,3 +177,21 @@ fn a_type_whose_shares_are_not_each_cell_once_is_refused() {
     refused::<Without>("cell 0 is in none");
     refused::<Fewer>("1 shares");
 }
+
+/// Every split stated of a type is checked, not only that of the first port found: one port
+/// states a right one, a later port of the same type a wrong one, which is named.
+#[test]
+fn a_second_split_of_a_type_is_checked_too() {
+    let mut lib = library::<EveryNth>();
+    let apis = planted::apis(&lib);
+    let other = Component { outputs: vec![list::<Twice>("out")], ..planted::size(&SIZE, apis) };
+    lib.components_mut().push(("other", mr_core::component_maker(move || other.clone())));
+    let lists = |lib: &Library| -> Vec<Result<usize, String>> {
+        let tried = mr_core::check::split_round_trips(lib);
+        tried.into_iter().filter(|(n, _)| *n == std::any::type_name::<Vec<u32>>()).map(|(_, r)| r).collect()
+    };
+    let one = lists(&library::<EveryNth>());
+    assert!(matches!(&one[..], [Ok(_)]), "one split stated by many ports is tried once: {one:?}");
+    let both = lists(&lib);
+    assert!(matches!(&both[..], [Ok(_), Err(why)] if why.contains("its type divides") && why.contains("wrong")), "{both:?}");
+}
