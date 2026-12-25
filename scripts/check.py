@@ -2,7 +2,7 @@
 """Quiet verification: prints only problems and one-line totals; full logs in target/logs/.
 A test module far over its usual time gets a SLOW line (the history: scripts/checktimes.py).
 A test process using no CPU time for MR_CHECK_HANG s (180) and not waiting for a core token is
-named, its stack shown and stopped (`hang --self-check` plants three).
+named, its stack shown and stopped (`hang --self-check` plants five).
 A score worse than its record fails nothing: every run judging scores says each, whole, under a
 heading of its own, though the tests passed.
 Before each step (and each stage of `component`) whose usual time passes 30 s, one line says its
@@ -312,7 +312,8 @@ def builder(args):
 # A test binary (with its children) using next to no CPU time (under 0.5 s: threads that only
 # poll) for HANG seconds, while none of
 # its processes waits for a core token of another checkout (it holds the file `waiting` of the
-# core tokens open then, the one wait that may last long), is hung: its running tests named,
+# core tokens open then) and none is a cargo waiting for another's lock on a target directory
+# (two tests that build hosts, after a change of the library), the waits that may last long, is hung: its running tests named,
 # its threads' stacks shown as far as our own crates, and it is stopped (cargo counts it failed).
 # 180 s: a test using the GPU waits seconds on it, and its driver threads spin meanwhile.
 HANG = float(os.environ.get("MR_CHECK_HANG", "180"))
@@ -341,18 +342,25 @@ def hang_watch(pid, limit, stop, log=None, poll=5.0):
                        for d in os.listdir(f"/proc/{k}/fd"))
         except OSError:
             return False
+    def queued(k):
+        """A cargo blocked on a file lock: the kernel lists who waits for one behind `->`."""
+        try:
+            return (open(f"/proc/{k}/comm").read().strip() == "cargo"
+                    and any(l.split()[1] == "->" and l.split()[5] == str(k) for l in open("/proc/locks")))
+        except OSError:
+            return False
     ticks = os.sysconf("SC_CLK_TCK") / 2
     last, since = None, time.monotonic()
     while not stop.wait(poll):
         ps = below()
         cpu = dict(ps)
         if (last is None or cpu.keys() != last.keys() or sum(cpu.values()) - sum(last.values()) > ticks
-                or any(locked(k) for k in cpu)):
+                or any(locked(k) or queued(k) for k in cpu)):
             last, since = cpu, time.monotonic()
         elif ps and time.monotonic() - since >= limit:
             text = log.read_text(errors="replace") if log else ""
             names = re.findall(r"test (\S+) has been running for over", text)
-            out = [f"HANG: no CPU time used for {limit:.0f} s and no wait for a core token; "
+            out = [f"HANG: no CPU time used for {limit:.0f} s and no wait for a core token or cargo's lock; "
                    f"tests still running: {', '.join(names) or 'unknown (none over 60 s said)'}"]
             for k, _ in ps:
                 r = (subprocess.run(["eu-stack", "-p", str(k)], capture_output=True, text=True)
@@ -366,17 +374,23 @@ def hang_watch(pid, limit, stop, log=None, poll=5.0):
 
 
 def hang_self_check():
-    """A planted process blocked on a pipe is stopped; one spinning, one marking that it waits for
-    a core token are not."""
+    """A planted process blocked on a pipe is stopped, and one blocked on a file lock; one
+    spinning, one marking that it waits for a core token, a cargo blocked on a file lock are not."""
+    import fcntl
     import tempfile
     here = pathlib.Path(tempfile.mkdtemp()) / "mr-cores"
     here.mkdir()
     code = {"pipe": "import os; os.read(os.pipe()[0], 1)",
             "spin": "while True: pass",
             "token": f"import time; f = open({str(here / 'waiting')!r}, 'w'); time.sleep(60)"}
+    held = open(here / "lock", "w")
+    fcntl.flock(held, fcntl.LOCK_EX)
+    code["lock"] = code["cargo"] = f"import fcntl; fcntl.flock(open({str(here / 'lock')!r}), fcntl.LOCK_EX)"
+    (here / "cargo").symlink_to(sys.executable)  # a process is named by the file it was started from
     got = {}
     for k, c in code.items():
-        p = subprocess.Popen(["sh", "-c", f"{sys.executable} -c \"$0\"; true", c],
+        program = here / "cargo" if k == "cargo" else sys.executable
+        p = subprocess.Popen(["sh", "-c", f"{program} -c \"$0\"; true", c],
                              start_new_session=True)
         stop = threading.Event()
         t = threading.Timer(4, stop.set)
@@ -387,6 +401,7 @@ def hang_self_check():
             os.killpg(p.pid, 9)
         p.wait()
     ok = got["pipe"] is not None and got["spin"] is None and got["token"] is None
+    ok = ok and got["lock"] is not None and got["cargo"] is None
     print(f"hang --self-check: {'ok' if ok else 'FAILED'}")
     if got["pipe"]:
         print(got["pipe"])
