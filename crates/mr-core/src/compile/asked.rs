@@ -225,7 +225,10 @@ impl Program {
     /// Becomes `new`, compiled for the outputs asked for, which takes over what runs.
     fn become_asked(&mut self, new: Beside) -> Result<(), String> {
         let mut new = new.takes_over(self).map_err(|e| format!("taking over for the outputs asked for: {}", super::said(&e)))?;
-        new.switch = self.switch.take();
+        if let Some(mut s) = self.switch.take() {
+            s.computing_as(&new);
+            new.switch = Some(s);
+        }
         std::mem::swap(&mut new.asking, &mut self.asking);
         new.asking.switches += 1;
         *self = new;

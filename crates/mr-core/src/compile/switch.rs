@@ -24,14 +24,23 @@
 //! and late values, and the input nodes filling such state are named ([`Program::restarted`]);
 //! what keeps histories of the outputs outside is told too ([`Program::switched`]). Input values
 //! set are kept, also for input nodes the new one lacks, and given again where a later switch
-//! brings them back. A producer of asynchronous edges is taken over with its state as a program
+//! brings them back.
+//!
+//! What the set's programs take and give is stated once, over all its combinations: the input
+//! nodes any of them has, which one requesting every member does (a feature brings ports, and
+//! takes none away), and the outputs each computes, those the running program does. Every program
+//! is compiled for them, and compiled again as the outputs asked for change ([`super::asked`]),
+//! so a switch finds none made for others. Their devices need no stating: every node of the
+//! structure stands in every combination, so each runs on the same ones.
+//!
+//! A producer of asynchronous edges is taken over with its state as a program
 //! compiled anew takes it over, by the same function ([`Beside::takes_over`]): compiled beside the
 //! running one, on its producers' lines, a combination starts no producer of its own; switched
 //! to, each running producer is compiled anew from its part there where that differs.
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use crate::{Library, structure::BuiltStructure};
-use super::{Invalid, Options, Program, failure::invalid, program::Beside};
+use super::{Invalid, Options, Program, asked::Asked, failure::invalid, program::{Beside, Running}};
 
 /// The prefix of a view's knobs stating the switchable set: `switchable.FEATURE`.
 pub const SWITCHABLE: &str = "switchable.";
@@ -86,14 +95,17 @@ pub(crate) struct Switches {
     structure: BuiltStructure,
     options: Options,
     lib: Library,
-    /// The input nodes of the present combination and those a switch away.
+    /// The input nodes of all its combinations.
     inputs: Vec<String>,
+    /// The outputs every program of the set computes: those the running one does.
+    outputs: Asked,
     prepared: Vec<Prepared>,
     preparing: Vec<(Combination, u64)>,
     waiting: Option<Combination>,
     compiled: usize,
     refused: Vec<(Combination, String)>,
-    /// Counts changes of knobs outside the set: a program compiled before one is not used.
+    /// Counts changes of what its programs are compiled with (knobs outside the set, the outputs
+    /// computed): a program compiled before one is not used.
     generation: u64,
     send: Sender<Arrived>,
     arrive: Receiver<Arrived>,
@@ -186,10 +198,7 @@ impl Switches {
     /// compiled.
     pub(crate) fn start(program: &Program, set: Vec<Member>, structure: &BuiltStructure, options: Options, lib: &Library) -> Switches {
         let present: Combination = set.iter().map(|m| requests(structure, &m.input, &m.feature)).collect();
-        let mut inputs: Vec<String> = program.inputs().into_iter().map(|i| i.0).collect();
-        for c in neighbours(&present) {
-            inputs.extend(input_nodes(&with(structure, &set, &c), lib).into_iter().filter(|i| !inputs.contains(i)).collect::<Vec<_>>());
-        }
+        let inputs = input_nodes(&with(structure, &set, &vec![true; set.len()]), lib);
         let (send, arrive) = channel();
         let mut s = Switches {
             set,
@@ -198,6 +207,7 @@ impl Switches {
             options,
             lib: lib.clone(),
             inputs,
+            outputs: program.computes.clone(),
             prepared: vec![],
             preparing: vec![],
             waiting: None,
@@ -229,7 +239,8 @@ impl Switches {
             return;
         }
         let structure = with(&self.structure, &self.set, &c);
-        let (lib, options, running) = (self.lib.clone(), self.options, program.running());
+        let (lib, options) = (self.lib.clone(), self.options);
+        let running = Running { computes: self.outputs.clone(), ..program.running() };
         let send = self.send.clone();
         self.preparing.push((c.clone(), generation));
         let spawned = std::thread::Builder::new().name("a switch prepared".into()).spawn(move || {
@@ -254,6 +265,19 @@ impl Switches {
         self.drop_stale(program);
         let around: Vec<Combination> = neighbours(&self.present).chain(self.waiting.clone()).collect();
         around.into_iter().for_each(|c| self.prepare(c, program));
+    }
+
+    /// What its programs are compiled with changed: all but `program`, which runs, compiled again.
+    fn prepare_anew(&mut self, program: &Program) {
+        self.generation += 1;
+        self.prepared.clear();
+        self.prepare_around(program);
+    }
+
+    /// `program`, computing other outputs, runs from now on: so does every program of the set.
+    pub(super) fn computing_as(&mut self, program: &Program) {
+        self.outputs = program.computes.clone();
+        self.prepare_anew(program);
     }
 
     /// Takes what arrived from the background; `wait`: until nothing is being compiled.
@@ -404,9 +428,7 @@ impl Program {
     pub(super) fn knobs_changed(&mut self) {
         self.asking.forget();
         let Some(mut s) = self.switch.take() else { return };
-        s.generation += 1;
-        s.prepared.clear();
-        s.prepare_around(self);
+        s.prepare_anew(self);
         self.switch = Some(s);
     }
 
@@ -421,10 +443,6 @@ impl Program {
         s.present = c;
         if s.waiting.as_ref() == Some(&s.present) {
             s.waiting = None;
-        }
-        for c in neighbours(&s.present) {
-            let more = input_nodes(&with(&s.structure, &s.set, &c), &s.lib);
-            s.inputs.extend(more.into_iter().filter(|i| !s.inputs.contains(i)).collect::<Vec<_>>());
         }
         s.prepare_around(&new);
         s.trim();

@@ -711,6 +711,107 @@ fn three_features_compile_one_plus_three_programs_and_switch_at_once() {
     assert_eq!(value(&mut p), 1101);
 }
 
+/// `g` compiled, every combination a switch away ready.
+fn all_ready(g: &BuiltStructure, lib: &Library, options: Options) -> Program {
+    let mut p = Program::compile_with(g, lib, options).unwrap_or_else(|e| panic!("{e:?}"));
+    p.finish_preparing().unwrap();
+    p
+}
+
+/// An input node only a combination two switches away reads is one of the set's all the same: its
+/// value set before is kept, and given once both features are on.
+#[test]
+fn an_input_of_any_combination_is_set_before_it_is_switched_to() {
+    let lib = planted_library();
+    // `k` lights `inner` with `gleam`, which lights `shines` with `shine`.
+    let mut g = planted_structure(2, &[false, false], &["shine", "gleam"]);
+    g.inputs.push(mr_testing::input_node("k", "Words", &[]));
+    g.nodes.push(mr_testing::node_of("inner", "gleams"));
+    mr_testing::edge_mut(&mut g, "ten.out", "shines.glow").from = mr_testing::end("inner.out");
+    g.edges.extend([("ten.out", "inner.x"), ("k", "inner.glow"), ("v", "inner.view")].map(|(a, b)| mr_testing::link(a, b)));
+    let mut p = all_ready(&g, &lib, options());
+    assert_eq!(value(&mut p), 1);
+    p.set_input("k", &mr_core::InputElement::of("Words", &[]), vec![5]).unwrap();
+    for (feature, want) in [("shine", 11), ("gleam", 116)] {
+        p.set_knob("v", feature, 1.0).unwrap();
+        p.finish_preparing().unwrap();
+        assert_eq!(value(&mut p), want, "{feature} on");
+    }
+    assert!(p.set_input("nothing", &mr_core::InputElement::of("Words", &[]), vec![5]).is_err());
+}
+
+/// The library with one more native API, reaching two devices of its own, `first` and `second`, and
+/// a constant in it.
+fn on_other_devices() -> Library {
+    struct Calls;
+    impl mr_core::Backend for Calls {
+        fn call(&self, node: &mut dyn DynNode, f: usize, io: &mut Io) {
+            node.call(f, io);
+        }
+    }
+    let api = mr_core::ApiDecl {
+        facts: mr_core::ApiFacts { native: true, shader: false, allocates: true, fuses: false, ties: &[], repeats: &[], band: u32::MAX },
+        reaches: || ["first", "second"].map(|device| mr_core::Reach { device, host: false }).into(),
+        open: mr_core::opener(|_| Ok(Box::new(Calls))),
+        cache: mr_core::Cache::None("a test's"),
+        forms: &[],
+        combines: &[],
+    };
+    let mut lib = planted_library();
+    lib.apis_mut().push(("beside", api));
+    let there = || {
+        let mut c = constant(10);
+        c.functions[0].apis = vec!["beside"];
+        c
+    };
+    lib.components_mut().push(("ten_beside", mr_core::component_maker(there)));
+    lib
+}
+
+/// Whatever devices the nodes a feature brings run on, a combination compiled before another was
+/// switched to is switched to from it: the programs of a set run on the same devices.
+#[test]
+fn a_combination_kept_from_before_another_device_was_opened_is_switched_to() {
+    let lib = on_other_devices();
+    let mut g = planted_structure(2, &[false, false], &["shine", "gleam"]);
+    for (node, device) in [("ten", "first"), ("hundred", "second")] {
+        g.topology.units.push(mr_core::UnitSpec::on(device, &[device]));
+        let n = mr_testing::node_mut(&mut g, node);
+        (n.component, n.unit) = ("ten_beside".into(), Some(device.into()));
+    }
+    let mut p = all_ready(&g, &lib, options());
+    for (feature, on, want) in [("shine", 1.0, 11), ("gleam", 1.0, 21), ("shine", 0.0, 11), ("gleam", 0.0, 1)] {
+        p.set_knob("v", feature, on).unwrap_or_else(|e| panic!("{feature} {on}: {e}"));
+        assert_eq!(p.switching().unwrap().waiting, None);
+        assert_eq!(value(&mut p), want, "{feature} {on}");
+        p.finish_preparing().unwrap();
+    }
+}
+
+/// A switch computes the outputs asked for as it is made, whatever was asked for as the
+/// combination was first compiled: fewer than then, and more.
+#[test]
+fn a_switch_computes_the_outputs_asked_for_now() {
+    let lib = planted_library();
+    let mut g = planted_structure(2, &[false, false], &["shine", "gleam"]);
+    mr_testing::show(&mut g, "bare", "one.out");
+    let mut p = all_ready(&g, &lib, Options { narrow_after: 0, ..options() });
+    let mut lit = 0.0;
+    for asked in [Some(&["out"][..]), None] {
+        p.want_outputs(asked).unwrap();
+        p.next_values().unwrap();
+        let computes = asked.map(|a| a.iter().map(|n| n.to_string()).collect::<Vec<_>>());
+        assert_eq!(p.asking().computes, computes, "as asked");
+        p.finish_preparing().unwrap();
+        lit = 1.0 - lit;
+        p.set_knob("v", "shine", lit).unwrap();
+        assert_eq!((p.switching().unwrap().waiting, p.asking().computes), (None, computes), "switched, {asked:?} asked");
+        assert_eq!(p.next_values().unwrap().len(), asked.map_or(2, <[_]>::len));
+        // A knob of a node compiles the neighbours again, for the same outputs.
+        p.finish_preparing().unwrap();
+    }
+}
+
 /// What is made, however far back, of something a switch makes otherwise starts over: a history
 /// past a node handing on begins anew, over its own late edge and over one from what the switch
 /// changes itself.
