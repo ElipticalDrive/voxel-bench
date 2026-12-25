@@ -137,7 +137,9 @@ impl Program {
                 p.part("give to the producers", Program::give);
                 let given = |o: &&(String, usize)| p.wants(&o.0) && p.computes(&o.0);
                 let outputs: Vec<_> = p.outputs.iter().filter(given).cloned().collect();
-                p.part("read the outputs back", |p| outputs.into_iter().map(|(name, slot)| of(p, name, slot)).collect())
+                let out = p.part("read the outputs back", |p| outputs.into_iter().map(|(name, slot)| of(p, name, slot)).collect());
+                p.changes_received();
+                out
             })?;
             if self.options.deterministic && !self.producers.is_empty() {
                 self.part("run the producers", |p| asynchronous::round(&p.producers));

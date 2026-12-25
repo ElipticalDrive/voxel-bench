@@ -1022,6 +1022,27 @@ fn folding(a: &Told, b: &Told) -> Library {
     Library::new(made, vec![], apis())
 }
 
+/// A change set at an input node is received by one run: left standing, it is folded by no
+/// second, whether what did not change is skipped or every function runs each time.
+#[test]
+fn a_change_set_once_is_received_once() {
+    let structure = built(|s| {
+        let folds = s.node("folds").named("folds");
+        folds.read("changes", s.input("Steps").named("k"));
+        s.output(folds.out("out")).named("sum");
+    });
+    let lib = folding(&Told::default(), &Told::default());
+    let element = crate::InputElement::of("Steps", &[]);
+    for g in [structure.clone(), running_all(&structure)] {
+        let mut p = Program::compile(&g, &lib).unwrap();
+        p.set_input("k", &element, vec![1, 2]).unwrap();
+        let sums: Vec<u32> = (0..3).map(|_| p.next_values().unwrap()[0].words[0]).collect();
+        assert_eq!(sums, [3, 3, 3]);
+        p.set_input("k", &element, vec![4]).unwrap();
+        assert_eq!(p.next_values().unwrap()[0].words[0], 7);
+    }
+}
+
 /// A pure function folding changes into its state runs in no run in which every change it reads
 /// is empty and nothing else it reads differs, its output kept: its changes' source runs each
 /// time all the same. It runs where another input was written or another function wrote its

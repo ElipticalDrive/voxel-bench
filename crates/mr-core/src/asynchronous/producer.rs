@@ -467,9 +467,7 @@ pub(super) fn start(part: Part, lib: &Library, gates: &[Gate], inputs: &[crate::
         if on_arrival {
             arrivals.iter().for_each(|a| a.shared.read_by(shared));
         }
-        let of_changes = |n: &String| producer.ports.get(n).is_some_and(|p| p.changes.is_some());
-        let changing = producer.inputs.iter().filter(|(n, _)| of_changes(n)).cloned().collect();
-        *shared.program() = Some(PartProgram { program, sources, on_arrival, finished: None, links, changing });
+        *shared.program() = Some(PartProgram { program, sources, on_arrival, finished: None, links });
         let mut line = shared.lock();
         line.has_program = true;
         shared.rouse(&line);

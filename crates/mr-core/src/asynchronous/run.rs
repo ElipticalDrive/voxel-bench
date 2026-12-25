@@ -9,7 +9,7 @@ use std::{
 use crate::{
     Component, Domain, DynNode, FnDecl, Io, Library, Port, Stored,
     compile::{Failure, Program, panic_text},
-    input::{InputElement, InputSet},
+    input::InputSet,
     model::{Out, Write},
     scheduler::{Scheduler, Step, Task, Work, waiting as waiting_for},
 };
@@ -193,9 +193,6 @@ pub(super) struct PartProgram {
     pub(super) finished: Option<Vec<(String, Vec<Words>)>>,
     /// The links its gates opened.
     pub(super) links: Arc<crate::gate::Links>,
-    /// Its input nodes of a type of changes, with what each holds: one set nothing since a run
-    /// began holds no change in the next (none taken twice).
-    pub(super) changing: Vec<(String, InputElement)>,
 }
 
 impl PartProgram {
@@ -247,16 +244,12 @@ impl PartProgram {
     }
 
     /// Its input nodes take what the caller set at them ([`Line::set`]), each found a value of
-    /// its node as it was set (of changes, all set since, joined; one of changes set nothing, the
-    /// empty value); those of a failed program nothing.
+    /// its node as it was set (of changes, all set since, joined; one of changes set nothing
+    /// holds the empty value, as its program left it after its last run:
+    /// [`crate::Program::next_values`]); those of a failed program nothing.
     fn take(&mut self, set: &[InputSet]) {
         if self.program.failure().is_some() {
             return;
-        }
-        for (name, element) in &self.changing {
-            if !set.iter().any(|i| i.name == *name && i.words.is_some()) {
-                self.program.give_input(name, element, Arc::from([])).expect("its own input node");
-            }
         }
         for i in set {
             if let Some((element, words)) = &i.words {

@@ -137,8 +137,9 @@ impl Program {
     }
 
     /// Sets input node `name`'s value (in its type's stored form), made of `element`, from the
-    /// next run on, until set again. Unlike a knob it remakes no node and builds nothing.
-    /// A value holding parts besides those its readers read is taken without them
+    /// next run on, until set again; one of a type of changes for the next run alone, which
+    /// receives it ([`Program::changes_received`]). Unlike a knob it remakes no node and builds
+    /// nothing. A value holding parts besides those its readers read is taken without them
     /// ([`crate::input::narrowed`]). Refused, with nothing changed, when there is no such input
     /// (one nothing reads is dropped), when it holds another element than `element` (but for
     /// such parts besides, [`Program::input_element`]),
@@ -179,6 +180,23 @@ impl Program {
             self.input_changed(name, changed);
         }
         Ok(())
+    }
+
+    /// The run just made received the changes set at its input nodes: each of a type of changes
+    /// ([`crate::Port::changes`]) holds the empty change from now on, until set again, so that
+    /// one left standing is taken in by no second run. A state it filled that starts over later
+    /// is given what is held then by the program around ([`Program::restarted`]).
+    pub(super) fn changes_received(&mut self) {
+        let compared = self.unchanged.counts();
+        for n in 0..self.plan.nodes.len() {
+            let Some(giver) = self.dynamic[n].as_any_mut().downcast_mut::<crate::input::Giver>() else { continue };
+            if giver.port.changes.is_none() || giver.value.as_ref().is_none_or(|v| v.is_empty()) {
+                continue;
+            }
+            let changed = giver.set(Arc::from([]), compared).expect("no words are whole elements");
+            let name = self.plan.nodes[n].id.clone();
+            self.input_changed(&name, changed);
+        }
     }
 
     /// Sets field `field` of input node `name`'s value (in its first element) to `value`, the
