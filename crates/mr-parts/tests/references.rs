@@ -2615,18 +2615,18 @@ fn values_made_for_a_case_meet_it() {
     mr_core::check::whole_count("values_made: case met by values sampled as usual", met_only_there);
 }
 
-/// One reference per meaning, its features inside it: the techniques of `soft_shadows`' type
+/// One reference per meaning, its features inside it: the techniques of the type of `lit_shade`
 /// are judged by one reference, whatever features each holds. A feature planted in that
-/// reference and in `soft_shadows` (read by their hits, of their direction) adds one set of modes the technique is
+/// reference and in `lit_shade` (read by their hits, of their direction) adds one set of modes the technique is
 /// checked at (the feature left out), no reference: linear in the features, never a reference
 /// per combination of them.
 #[test]
 fn one_feature_more_adds_one_check_and_no_reference() {
     const PLANTED: mr_core::Feature = mr_core::Feature { name: "planted_feature", doc: "", concerns: &[] };
     let lib = mr_parts::library();
-    let soft = lib.component("soft_shadows").unwrap();
-    let references = mr_core::check::references_of(&lib, &soft);
-    assert_eq!(references.len(), 1, "one reference of soft_shadows' meaning: {references:?}");
+    let lit = lib.component("lit_shade").unwrap();
+    let references = mr_core::check::references_of(&lib, &lit);
+    assert_eq!(references.len(), 1, "one reference of lit_shade's meaning: {references:?}");
     let made = lib.made();
     let alike: Vec<&str> = made
         .parts
@@ -2650,14 +2650,14 @@ fn one_feature_more_adds_one_check_and_no_reference() {
         mr_core::component_maker(move || c.clone())
     };
     let mut planted = lib.clone();
-    for name in ["soft_shadows", references[0]] {
+    for name in ["lit_shade", references[0]] {
         let c = lib.component(name).unwrap();
         let at = planted.components_mut().iter().position(|(n, _)| *n == name).expect("listed");
         planted.components_mut()[at].1 = planting(c);
     }
-    let grown = planted.component("soft_shadows").unwrap();
-    assert_eq!(features(&grown).len(), features(&soft).len() + 1);
-    assert_eq!(mr_core::check::mode_sets(&grown).len(), mr_core::check::mode_sets(&soft).len() + 1, "one set of modes more");
+    let grown = planted.component("lit_shade").unwrap();
+    assert_eq!(features(&grown).len(), features(&lit).len() + 1);
+    assert_eq!(mr_core::check::mode_sets(&grown).len(), mr_core::check::mode_sets(&lit).len() + 1, "one set of modes more");
     assert_eq!(mr_core::check::references_of(&planted, &grown), references, "no reference more");
     for name in &alike {
         assert_eq!(mr_core::check::references_of(&planted, &planted.component(name).unwrap()), references, "{name}");

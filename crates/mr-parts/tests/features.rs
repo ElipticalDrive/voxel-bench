@@ -200,7 +200,7 @@ fn every_shipped_structure_supports_per_output_what_its_views_request() {
     // Beside the shipped programs, the components a setting chooses in them.
     let set = &[
         "spine walk=brute_walk",
-        "spine-sunlit shade=soft_shadows view.extent=1",
+        "spine-sunlit view.extent=1",
         "faces raster=hardware_face_raster raster.place=gpu shade.place=gpu",
         "blocks bvh=hardware_box_query prim.place=gpu shade.place=gpu",
     ];
@@ -632,6 +632,45 @@ fn an_input_asks_its_writer_for_a_feature_its_node_supports_in_another_kind() {
             p.set_input("g", &InputElement::of("Words", &[]), vec![10]).unwrap();
         }
         assert_eq!(first_words(&mut p), [("a".to_string(), 2)], "{from}");
+    }
+}
+
+/// A node carrying the features of an input supports none it does only in part: `h` brings `glint`
+/// by its optional input `glow` and carries what its share supports. With `glow` bound both do it;
+/// left unbound, the share alone would: not supported, and refused where requested.
+#[test]
+fn a_carried_feature_an_unbound_input_exists_only_with_is_not_supported() {
+    let mut lib = planted_library(&Arc::default());
+    let clear = || planted(vec![view(&[GLINT]), words("glow").only_with(GLINT)], vec![share("out")], vec![once("give", &[1], &[0])], |_| Box::new(Shares));
+    let halves = || {
+        let inputs = vec![share("share"), words("glow").only_with(GLINT).optional(), view(&[GLINT])];
+        planted(inputs, vec![words("out").carries("share")], vec![once("shade", &[0, 1], &[0])], |_| Box::new(Shaded))
+    };
+    lib.components_mut().extend([("clear", mr_core::component_maker(clear)), ("halves", mr_core::component_maker(halves))]);
+    let structure = |bound: bool, glint: i32| {
+        built(|s| {
+            let v = requesting(s, &[("glint", glint)]);
+            let glow = s.input("Words").named("g");
+            let c = s.node("clear").named("c");
+            c.read("view", v);
+            c.read("glow", glow);
+            let h = s.node("halves").named("h");
+            h.read("share", c.out("out"));
+            h.read("view", v);
+            if bound {
+                h.read("glow", glow);
+            }
+            s.output(h.out("out")).named("a");
+        })
+    };
+    for bound in [true, false] {
+        let p = compiled(&structure(bound, 0), &lib).unwrap();
+        assert_eq!(p.features()[0].supported.contains(&"glint"), bound, "{:?}", p.features()[0]);
+        let options = Options { builds: Builds::Wait, ..Options::default() };
+        let said: Vec<String> = Program::refused(&structure(bound, 1), &lib, options).iter().map(|e| e.to_string()).collect();
+        let refused = said.iter().any(|e| e.starts_with("a: its view `v` requests `glint`, which this output does not support"));
+        assert_eq!(refused, !bound, "{said:?}");
+        assert_eq!(said.is_empty(), bound, "{said:?}");
     }
 }
 

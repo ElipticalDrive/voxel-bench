@@ -1,7 +1,8 @@
 //! The share of a light given by a node of its own: a reader asking it has its provider compiled
 //! in, natively and in a shader; only where coloured shadows are requested is a share more than
 //! one number, and a technique not giving the colours' is refused there; what the provider's type
-//! takes and the provider does not read is not made.
+//! takes and the provider does not read is not made, nor what a shading reads with a feature left
+//! out.
 use mr_core::structure::BuiltStructure;
 use mr_core::{Builds, Component, Library, Options};
 use mr_testing::{built, frame_stored, on_gpu, unopened};
@@ -143,6 +144,41 @@ fn what_a_provider_does_not_read_is_not_made() {
         let s = said(&asking("light_rays", &[]), &lib, fuse).expect("runs on the CPU");
         assert!(s.ran.iter().any(|f| f.starts_with("read.")), "{:?}", s.ran);
         assert!(s.ran.iter().all(|f| !f.starts_with("prim.")), "fuse {fuse}: {:?}", s.ran);
+    }
+}
+
+/// What feeds an input of a shading that exists only with a feature is not made without it: here
+/// the levels of pictures, on the CPU built together or not, the shading's shares found as before.
+#[test]
+fn what_feeds_a_shading_s_feature_is_not_made_without_it() {
+    let lib = mr_parts::library();
+    let shading = |on: i32| {
+        built(|s| {
+            let view = s.input("camera data").named("view").field("w", 64).field("h", 40).field("textures", 1);
+            let view = view.field("mip_levels", on).field("footprint", on);
+            let world = s.input("world").named("world");
+            let of = [("pinhole_camera", "cam"), ("dense_grid", "store"), ("dda", "walk"), ("primary", "prim")];
+            let [cam, store, walk, prim] = of.map(|(c, id)| s.node(c).named(id));
+            let shade = s.node("lit_shade").named("shade");
+            mr_testing::spine(s, view, world, [cam, store, walk, prim, shade]);
+            shade.read("lights", world);
+            shade.read("camera", cam.out("camera"));
+            shade.read("pictures", world);
+            mr_testing::shared(s, "light_rays", None, view, world, [cam, walk, prim, shade]);
+            let levels = s.node("picture_levels").named("levels");
+            levels.read("pictures", world);
+            shade.read("levels", levels.out("levels"));
+        })
+    };
+    for (on, fuse) in [(0, false), (0, true), (1, false), (1, true)] {
+        let options = Options { fuse, builds: Builds::Wait, swap_checks: 0, ..Options::default() };
+        let made = mr_testing::compile_feeding(&shading(on), &lib, options);
+        let mut p = made.map(mr_testing::fed).unwrap_or_else(|e| panic!("{e:?}"));
+        frame_stored(&mut p, SCREEN).unwrap();
+        let ran = p.program.ran();
+        let of = |id: &str| ran.iter().any(|f| f.starts_with(id));
+        assert!(of("store.") && of("shade."), "{ran:?}");
+        assert_eq!(of("levels."), on == 1, "mip levels {on}, fuse {fuse}: {ran:?}");
     }
 }
 

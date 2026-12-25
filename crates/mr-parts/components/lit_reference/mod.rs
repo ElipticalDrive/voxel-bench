@@ -1,0 +1,124 @@
+//! The reference of shading by the world's lights, the share of each seen from a point given by
+//! another node, as plainly as it is stated. One surface is shaded as `sky::sun::lit` states it
+//! ([`Node::surface`]), a light's share asked at the hit point, one number or with the feature
+//! `coloured_shadows` one per colour. With the feature `transparency` the surfaces the camera's ray
+//! meets through those letting light through are listed (`ray_query::panes::met`) and composited
+//! back to front in f64, each shaded as one surface (`ray_query::panes::through`); without it,
+//! the first surface alone. With the feature `textures` (pictures fed on the port `pictures`) the
+//! material's colour is the texel at the place on the side hit where its material has a picture
+//! there.
+mod known;
+
+use crate::edges::{
+    camera::Camera,
+    light_share::{Coloured, Shares},
+    ray_query::{self, Exiting, Full, Hit, Orientation, RayQuery, Set, panes::{layers, layers_knob, through}},
+    the_world::lighting::{lights::{self, Light}, sky::{sun, Lights}},
+    the_world::materials::{self, transmission::{self, Transparent}},
+};
+use crate::image::Rgb;
+use crate::nodes::lit_shading::{self, Inputs};
+use mr_core::{Component, DynNode, Io, Members, Ray};
+
+/// The node: the most surfaces met along one ray, how strong a light counts (`lights::faintest`)
+/// and the features it is made with.
+pub struct Node {
+    layers: u32,
+    faintest: f32,
+    features: mr_core::Chosen<holds::Features>,
+}
+
+/// What every surface of a pixel is shaded from: the pixel, the world's materials and lights, the
+/// shares of these and the textures.
+struct Around<'a, L: ?Sized> {
+    px: [u32; 2],
+    list: &'a [materials::Material],
+    l: &'a Lights,
+    ls: &'a [Light],
+    share: &'a L,
+    seen: materials::Seen<'a>,
+}
+
+impl Node {
+    /// The colour of one surface, hit `h` met along `ray`: a miss shows the sky; else the light of
+    /// the sky's side and of each light, its share seen from the hit point.
+    fn surface<L: Shares + ?Sized>(&self, coloured: bool, h: &Hit<Full>, ray: &Ray, a: &Around<L>) -> Rgb {
+        if h.material == 0 {
+            return Rgb(a.l.sky);
+        }
+        let (n, c) = (h.part::<Orientation>(), a.seen.surface(h, a.list));
+        let p = sun::point(sun::at(ray, h.t), n);
+        sun::lit(c, n, a.l, 1.0, a.ls, p, self.faintest, |which, _, _| lit_shading::seen(a.share, coloured, p, which, a.px))
+    }
+}
+
+/// `colour` per pixel, for scalar code built together (one function per holding of its hits and of
+/// the query it calls, so the build names the types: [`holds`]). The query and the light let
+/// through are given only with transparency.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub fn colour<O: Members, I: Set, C: Camera + ?Sized, L: Shares + ?Sized, Q: RayQuery<I> + ?Sized, F: Members>(
+    node: &Node,
+    px: [u32; 2],
+    extent: [u32; 2],
+    h: &Hit<O>,
+    list: &materials::Value,
+    l: &Lights,
+    ls: &lights::Value,
+    cam: &C,
+    share: &L,
+    query: Option<&Q>,
+    f: F,
+    seen: materials::Seen,
+    transmission: Option<&transmission::Value>,
+) -> Rgb {
+    let panes = query.and_then(|q| lit_shading::panes(q, transmission, seen.textures(), node.layers));
+    let a = Around { px, list, l, ls, share, seen };
+    through(h, &cam.ray(px, extent), panes.as_ref(), |h, ray| node.surface(f.holds::<Coloured>(), h, ray, &a))
+}
+materials::seen_holdings!([ray_query::holdings] colour<C: Camera, L: Shares, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
+    h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, share: &L, query: Option<&Q>) -> Rgb;
+    []; [coloured_shadows: Coloured, transparency: Transparent => ref transmission: &transmission::Value]);
+
+impl DynNode for Node {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let coloured = self.features.holds::<Coloured>();
+        lit_shading::run(io, self.features, |px, h, ray, i: &Inputs| {
+            let a = Around { px, list: i.list, l: &i.sky, ls: i.lights, share: i.share, seen: i.seen };
+            through::<_, Exiting, _, _>(h, ray, i.panes(self.layers).as_ref(), |h, ray| self.surface(coloured, h, ray, &a))
+        });
+    }
+}
+
+pub type Is<'s> = crate::nodes::lit_shading::LitShading<'s>;
+
+pub fn component() -> Component {
+    crate::featured::by_view(Component {
+        inputs: lit_shading::ports(),
+        outputs: vec![lit_shading::colour()],
+        knobs: vec![layers_knob()],
+        functions: vec![lit_shading::function(vec!["scalar"])],
+        code: vec![("scalar", materials::seen_code!([ray_query::holdings_code] ("colour", "hits", "query"); []; [coloured_shadows, transparency]))],
+        meta: &[("is", "reference")],
+        known: mr_core::known_maker(known::answers),
+        ..Component::new(
+            "Reference: per surface the material's colour times the side's light, plus per light times its strength, n . toward and the share of it seen from the hit point, as the node giving the shares says; sky on a miss; with transparency the surfaces met composited back to front in f64.",
+            mr_core::node_maker(|k| Box::new(Node { layers: layers(k), faintest: lights::faintest(k), features: mr_core::made_with::<holds::Features>(k) })),
+        )
+    })
+}
+
+/// Made without some of its features, the node gives the answers of the rest: each set's its own
+/// (those with every feature are the ones it is trusted by).
+#[cfg(test)]
+#[test]
+fn each_feature_left_out_gives_its_answers() {
+    for (without, answers) in [("transparency", known::opaque()), ("coloured_shadows", known::grey())] {
+        let c = component();
+        let new = c.new.clone();
+        let c = Component { new: mr_core::node_maker(move |k| new(&mr_core::Knobs { without: vec![without], ..k.clone() })), ..c };
+        for k in answers {
+            mr_core::known::run(&c, &k).unwrap_or_else(|e| panic!("without {without}: {e}"));
+        }
+    }
+}

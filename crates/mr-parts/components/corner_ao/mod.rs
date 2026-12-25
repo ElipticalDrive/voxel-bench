@@ -127,7 +127,7 @@ $end
     return 1.0;
 }
 
-fn $self.seen(px: vec2<u32>, origin: vec3<f32>, l: Light, d: vec3<f32>) -> f32 { return $self.shadow(origin, l, d); }
+fn $self.seen(px: vec2<u32>, origin: vec3<f32>, which: u32, l: Light, d: vec3<f32>) -> f32 { return $self.shadow(origin, l, d); }
 "
 );
 

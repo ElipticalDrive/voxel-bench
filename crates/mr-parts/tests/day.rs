@@ -18,7 +18,7 @@ fn at(hour: f64) -> Image {
         let store = s.node("dense_grid").named("store");
         let walk = s.node("dda").named("walk");
         let prim = s.node("primary").named("prim");
-        let shade = s.node("soft_shadows").named("shade");
+        let shade = s.node("lit_shade").named("shade");
         let sun = s.node("day_sunlight").named("sun").knob("hour", hour).knob("latitude", 45);
         let sky = s.node("day_lights").named("sky").knob("hour", hour).knob("latitude", 45);
         store.read("changes", world);
@@ -30,7 +30,7 @@ fn at(hour: f64) -> Image {
         shade.read("sky", sky.out("sky"));
         shade.read("lights", sun.out("lights"));
         shade.read("camera", cam.out("camera"));
-        shade.read("query", walk.out("query"));
+        mr_testing::shared(s, "light_rays", None, view, sun.out("lights"), [cam, walk, prim, shade]);
         prim.read("view", view);
         shade.read("view", view);
         s.output(shade.out("colour")).named("image");

@@ -1846,6 +1846,7 @@ pub(crate) mod mixed;
 pub(crate) mod batch;
 pub mod trees;
 pub mod laid;
+pub mod panes;
 
 #[cfg(feature = "planted")]
 pub mod planted;

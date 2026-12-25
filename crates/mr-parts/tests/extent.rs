@@ -1,13 +1,13 @@
-//! A light's size (the feature `extent`): soft shadows made without it are shadow rays bit for
-//! bit, on the CPU and on the GPU, on the tests' world: a comparison of two structures, which
-//! the world feeds alike (run on every world before, the others showed nothing more); a view asking it is refused for a structure whose
-//! lit output a reader of lights without it gives, naming the output and the edges.
-use mr_core::{BuiltStructure, Options};
+//! A light's size (the feature `extent`): the shares of lights by rays across them, made without
+//! it, are those one ray each finds bit for bit, on the CPU and on the GPU, on the tests' world: a
+//! comparison of two structures, which the world feeds alike (run on every world before, the
+//! others showed nothing more); a view asking it is refused for a structure whose lit output a
+//! reader of lights without it gives, naming the output and the edges.
+use mr_core::{BuiltStructure, Library, Options};
 use mr_core::structure::NodeSpec;
 use mr_testing::{edge_mut, end, structure, on_gpu};
 
 const SCREEN: [u32; 2] = [64, 40];
-
 
 /// `g` with every node on the device (a unit `gpu` added).
 fn all_on_gpu(g: &BuiltStructure) -> BuiltStructure {
@@ -38,13 +38,25 @@ fn sized_sun(g: &BuiltStructure) -> BuiltStructure {
     let knobs = vec![("hour".into(), 10.0), ("latitude".into(), 45.0), ("sun_size".into(), 0.3)];
     let (component, id) = ("day_sunlight".into(), "sun".into());
     g.nodes.push(NodeSpec { id, component, knobs, unit: None, api: None, on: vec![], by: None, places: Default::default() });
-    edge_mut(&mut g, "world", "shade.lights").from = end("sun.lights");
+    for reader in ["share", "shade"] {
+        edge_mut(&mut g, "world", &format!("{reader}.lights")).from = end("sun.lights");
+    }
     g
+}
+
+/// The library with `one_ray` beside its components: the shares of lights by one ray towards each
+/// light's centre, which the type of shares has as a generator, as a node of a structure.
+fn with_one_ray() -> Library {
+    let mut lib = mr_parts::library();
+    let made = lib.component("hard_shares").expect("in the library");
+    let node = move || mr_core::Component { meta: &[], ..made.clone() };
+    lib.components_mut().push(("one_ray", mr_core::component_maker(node)));
+    lib
 }
 
 /// The words of the third frame of `g` fed `world`; `None` where its device is not here.
 fn third(g: &BuiltStructure, world: &str) -> Option<Vec<u32>> {
-    let lib = mr_parts::library();
+    let lib = with_one_ray();
     let options = Options { builds: mr_core::Builds::Wait, ..Default::default() };
     let program = mr_testing::compiled(g, &lib, options)?.unwrap_or_else(|e| panic!("{e:?}"));
     let mut fed = mr_parts::Fed::with(program, world).unwrap();
@@ -56,7 +68,7 @@ fn third(g: &BuiltStructure, world: &str) -> Option<Vec<u32>> {
 
 /// The words of the third frame of `g`, its generators fed from outside (as the bench does).
 fn third_fed(g: &BuiltStructure) -> Vec<u32> {
-    let p = mr_testing::compile_feeding(g, &mr_parts::library(), Default::default()).unwrap_or_else(|e| panic!("{e:?}"));
+    let p = mr_testing::compile_feeding(g, &with_one_ray(), Default::default()).unwrap_or_else(|e| panic!("{e:?}"));
     let mut fed = mr_testing::fed(p);
     mr_parts::set_size(&mut fed, SCREEN).unwrap();
     fed.frame().unwrap();
@@ -65,16 +77,18 @@ fn third_fed(g: &BuiltStructure) -> Vec<u32> {
 }
 
 #[test]
-fn soft_shadows_made_without_the_extent_shade_as_the_structure_asking_none_bit_for_bit() {
+fn rays_across_lights_made_without_the_extent_shade_as_one_ray_each_bit_for_bit() {
     let _keep = mr_core::Keep::new();
-    let soft = structure("spine-sunlit shade=soft_shadows view.extent=1");
+    let soft = structure("spine-sunlit view.extent=1");
     assert!(asks_extent(&soft), "the soft structure asks the extent");
     let without = asking(&soft, false);
-    let hard = structure("spine-sunlit");
+    // One ray towards each light's centre, by another component.
+    let mut hard = without.clone();
+    mr_testing::node_mut(&mut hard, "share").component = "one_ray".into();
     let world = mr_testing::tests_world();
     for (s, h) in [(without.clone(), hard.clone()), (all_on_gpu(&without), all_on_gpu(&hard))] {
         let Some(a) = third(&s, world) else { continue };
-        assert_eq!(Some(a), third(&h, world), "{world}: soft shadows without the extent");
+        assert_eq!(Some(a), third(&h, world), "{world}: rays across lights without the extent");
     }
     // Asked, the extent shows: a sun 0.3 radians across shades otherwise than its centre.
     let (asked, centre) = (third_fed(&sized_sun(&soft)), third_fed(&sized_sun(&hard)));
@@ -87,11 +101,14 @@ fn soft_shadows_made_without_the_extent_shade_as_the_structure_asking_none_bit_f
 fn a_view_asking_the_extent_is_refused_for_a_structure_holding_a_hard_reader() {
     let lib = mr_parts::library();
     let spine = structure("spine-sunlit");
-    // `spine` with its shading made by `component`.
+    // `spine` with its shading made by `component`, which casts its shadow rays itself.
     let shaded_by = |component: &str| {
         let mut g = spine.clone();
-        let shade = g.nodes.iter_mut().find(|n| n.id == "shade").expect("the shading");
-        shade.component = component.into();
+        mr_testing::node_mut(&mut g, "shade").component = component.into();
+        g.nodes.retain(|n| n.id != "share");
+        g.edges.retain(|e| e.to.node != "share");
+        let shares = edge_mut(&mut g, "share.share", "shade.share");
+        (shares.from, shares.to) = (end("walk.query"), end("shade.query"));
         g
     };
     let structures = [

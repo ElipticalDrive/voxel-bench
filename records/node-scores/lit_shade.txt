@@ -1,0 +1,13 @@
+# Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
+# Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
+lit_shade vs lit_reference (scalar on cpu)	colour	137227/208692	x=37180 largest 2 by 0,37134,46	z=26230 largest 2 by 0,26221,9	y=34101 largest 2 by 0,34096,5
+lit_shade vs lit_reference (scalar on cpu; coloured_shadows without)	colour	137227/208692	x=37180 largest 2 by 0,37134,46	z=26230 largest 2 by 0,26221,9	y=34101 largest 2 by 0,34096,5
+lit_shade vs lit_reference (scalar on cpu; footprint without)	colour	137467/208692	y=34172 largest 2 by 0,34154,18	x=36943 largest 2 by 0,36907,36	z=26165 largest 2 by 0,26155,10
+lit_shade vs lit_reference (scalar on cpu; mip_levels without)	colour	137467/208692	y=34172 largest 2 by 0,34154,18	x=36943 largest 2 by 0,36907,36	z=26165 largest 2 by 0,26155,10
+lit_shade vs lit_reference (scalar on cpu; textures without)	colour	132552/208692	x=36851 largest 2 by 0,36827,24	y=36332 largest 2 by 0,36312,20	z=36740 largest 2 by 0,36736,4
+lit_shade vs lit_reference (scalar on cpu; transparency without)	colour	208692/208692
+lit_shade vs lit_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; coloured_shadows without; transparency without; share holds no colour)	colour	121290/122760	x=1294 largest 105 by 0,838,228,117,47,22,34,8	y=1229 largest 65 by 0,661,310,92,95,48,16,7	z=669 largest 79 by 0,420,113,43,37,35,13,8
+lit_shade vs lit_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; footprint without; transparency without; hits holds no footprint)	colour	121295/122760	x=1293 largest 105 by 0,884,193,114,39,21,34,8	y=1168 largest 65 by 0,617,264,124,86,54,16,7	z=619 largest 79 by 0,361,131,35,43,28,13,8
+lit_shade vs lit_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; mip_levels without; transparency without; hits holds no direction)	colour	121295/122760	x=1293 largest 105 by 0,884,193,114,39,21,34,8	y=1168 largest 65 by 0,617,264,124,86,54,16,7	z=619 largest 79 by 0,361,131,35,43,28,13,8
+lit_shade vs lit_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; textures without; transparency without)	colour	121301/122760	x=1305 largest 105 by 0,632,374,161,74,43,13,8	y=1084 largest 65 by 0,556,324,87,75,27,8,7	z=1229 largest 79 by 0,852,184,98,45,29,13,8
+lit_shade vs lit_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; transparency without)	colour	121290/122760	x=1294 largest 105 by 0,838,228,117,47,22,34,8	y=1229 largest 65 by 0,661,310,92,95,48,16,7	z=669 largest 79 by 0,420,113,43,37,35,13,8

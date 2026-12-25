@@ -13,13 +13,13 @@ mod known;
 
 use crate::edges::{
     light_share::{self, Coloured, Shares},
-    ray_query::{Exiting, Finds, Plain},
+    ray_query::{Exiting, Finds, Plain, panes::{layers, layers_knob}},
     the_world::{
         lighting::{lights::{self, Extended}, sky::knobs},
         materials::{pictures::{self, Textured}, transmission::{self, Transparent}},
     },
 };
-use crate::nodes::light_shares::{self, Around, exact, panes};
+use crate::nodes::light_shares::{self, Around, exact};
 use mr_core::{Component, DynNode, Io, Members};
 
 /// The most rays per point and light.
@@ -42,7 +42,7 @@ impl<Q: Finds, F: Members> Shares for Sampled<Q, F> {
         let Some(light) = a.light(which) else { return [0.0; N] };
         let (panes, across) = (a.panes(), a.features.holds::<Extended>());
         let place = |i| lights::shape(&light).place(px, i);
-        exact::sampled::<Plain, Q, Exiting, Q, N>(&a.query, panes.as_ref(), p, &light, *rays, across, place).map(|s| s as f32)
+        exact::sampled::<Plain, Q, Exiting, Q, _, N>(&a.query, panes.as_ref(), p, &light, *rays, across, place).map(|s| s as f32)
     }
 }
 
@@ -69,7 +69,7 @@ pub fn reference() -> Component {
     crate::featured::by_view(Component {
         inputs: light_shares::ports_through(),
         outputs: vec![light_share::port("share").gives(light_share::COLOUR)],
-        knobs: knobs::SOFT_SHADOWS.into_iter().chain([panes::layers_knob()]).collect(),
+        knobs: knobs::SOFT_SHADOWS.into_iter().chain([layers_knob()]).collect(),
         functions: vec![light_shares::function_through(vec!["scalar"])],
         code: vec![("scalar", crate::featured::featured_code!("share"; [extent, textures, transparency, coloured_shadows]))],
         meta: &[("is", "reference")],
@@ -79,7 +79,7 @@ pub fn reference() -> Component {
             mr_core::node_maker(|k| {
                 Box::new(Node {
                     rays: (k.get("rays") as u32).clamp(1, MOST),
-                    layers: panes::layers(k),
+                    layers: layers(k),
                     features: mr_core::made_with::<holds::Features>(k),
                 })
             }),

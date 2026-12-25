@@ -30,7 +30,7 @@
   but not looked into, so it is neither fused, nor checked part by part, nor moved to another
   device.
 - One program stands for one structure; which component a node runs and where it runs are named
-  settings given to the program (on a command line, `shade=soft_shadows walk.place=gpu`), not
+  settings given to the program (on a command line, `share=light_rays walk.place=gpu`), not
   another program (owner, 2026-12-23). **◇** Two programs build the same structure when they
   hold the same nodes, by name and node type, joined by the same edges; **◇** an edge's marks
   (late, asynchronous, not fused) say when and how its value travels, so they belong to the

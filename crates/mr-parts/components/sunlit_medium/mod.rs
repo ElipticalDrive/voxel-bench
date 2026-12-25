@@ -63,7 +63,7 @@ $with media
     lights::sum_wgsl!("lights", ", me: Medium, r: Ray, a: f32, span: f32", ", me, r, a, span"),
     "
 // The shares of the parts of the span whose middle sees the light.
-fn $self.share(li: Light, p: vec3<f32>, me: Medium, r: Ray, a: f32, span: f32) -> vec3<f32> {
+fn $self.share(which: u32, li: Light, p: vec3<f32>, me: Medium, r: Ray, a: f32, span: f32) -> vec3<f32> {
     let count = clamp(u32($knob.steps), 1u, 32u);
     let n = f32(count);
     var sr: array<i32, 21>;

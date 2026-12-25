@@ -1,115 +1,37 @@
-//! Rays towards a light going on through surfaces letting light through: what such a ray needs
-//! ([`Panes`]), the share of light going along it, and the share of a light seen by several across
-//! it ([`seen`], [`across`]), for every technique casting rays towards the lights; and the same in
-//! WGSL, where every surface stops a ray ([`seen_wgsl!`]).
+//! Rays towards a light going on through surfaces letting light through (`ray_query::panes`): the
+//! share of light going along one, and the share of a light seen by several across it ([`seen`],
+//! [`across`]), for every technique casting rays towards the lights; and the same in WGSL, where
+//! every surface stops a ray ([`seen_wgsl!`]).
 use crate::edges::{
-    camera, light_share,
-    ray_query::{self, Exit, Full, Hit, RayQuery, Set},
-    the_world::{
-        lighting::{lights::{self, Light}, sky::sun},
-        materials::{pictures::Textures, transmission::{self, Transmission}},
-    },
+    light_share,
+    ray_query::{RayQuery, Set, panes::{Panes, Passes, from, leaving}},
+    the_world::lighting::{lights::{self, Light}, sky::sun},
 };
 use mr_core::Ray;
 
-/// The knob `layers` of a component seeing through surfaces ([`Panes`]): the most surfaces met
-/// along one ray, the light let through the last of them lost; its technique and its reference
-/// state it alike.
-pub(crate) fn layers_knob() -> mr_core::KnobDecl {
-    mr_core::KnobDecl {
-        name: "layers",
-        default: 8.0,
-        doc: "the most surfaces met along one ray, 1 or more (whole); the light let through the last of them is lost",
-        range: Some((1.0, 64.0)),
-        step: 1.0,
-        spacing: mr_core::Spacing::Logarithmic,
-        ..Default::default()
-    }
-}
-
-/// The knob `layers` of `k` ([`layers_knob`]), at least 1.
-pub fn layers(k: &mr_core::Knobs) -> u32 {
-    (k.get("layers") as u32).max(1)
-}
-
-/// How far a ray goes on behind the place it leaves a surface, in units of its direction.
-pub(crate) const OFFSET: f32 = 1.0 / 1024.0;
-
-/// What a ray needs to go on through the surfaces letting light through, held only with
-/// transparency: the query asked again behind each, the light the materials let through, the
-/// textures refining it, and the most surfaces met along one ray ([`layers_knob`]).
-pub struct Panes<'a, Q: ?Sized> {
-    query: &'a Q,
-    list: &'a [Transmission],
-    pics: Option<&'a Textures>,
-    pub(crate) layers: u32,
-}
-
-impl<'a, Q: ?Sized> Panes<'a, Q> {
-    /// Of the query, the input `transmission` (given only with transparency; `None` without) and
-    /// the textures of a node, where it takes them.
-    #[inline]
-    pub fn of(query: &'a Q, list: Option<&'a transmission::Value>, pics: Option<&'a Textures>, layers: u32) -> Option<Self> {
-        list.map(|list| Panes { query, list, pics, layers })
-    }
-
-    /// The share of light, per colour, hit `h` lets through ([`transmission::share`] at its side
-    /// and place); none on a miss.
-    #[inline]
-    pub(crate) fn share(&self, h: &Hit<Full>) -> [f32; 3] {
-        transmission::share(self.list, self.pics, h.material, || (ray_query::side(h.part::<ray_query::Orientation>()), h.part::<ray_query::Place>()))
-    }
-
-    /// The hit of the query along `ray` up to `reach`, holding every part: those it gives, and
-    /// the place its caster gives ([`Hit::placed`]); a miss where it meets nothing, or `reach`
-    /// is below 0.
-    #[inline]
-    pub(crate) fn met<I: Set>(&self, ray: &Ray, reach: f32) -> Hit<Full>
-    where
-        Q: RayQuery<I>,
-    {
-        let met = if reach < 0.0 { None } else { self.query.cast(ray, reach) };
-        met.map_or(Hit::MISS, |b| b.to::<Full>().placed(&camera::Cast::point(*ray)))
-    }
-
-    /// The share of light going along `ray` from its origin up to `reach`, in `N` numbers
-    /// ([`light_share::numbers`]): 1 where it meets nothing, else the product of the shares the surfaces
-    /// met let through, 0 once one lets nothing through or `layers` surfaces were met. Each step
-    /// an f32 one.
-    #[inline]
-    fn passing<I: Set, const N: usize>(&self, ray: &Ray, reach: f32) -> [f32; N]
-    where
-        Q: RayQuery<I>,
-    {
-        let (mut ray, mut gone, mut left) = (*ray, 0.0, [1.0f32; N]);
-        for _ in 0..self.layers {
-            let h = self.met(&ray, reach - gone);
-            if h.material == 0 {
-                return left;
-            }
-            let s: [f32; N] = light_share::numbers(self.share(&h));
-            (0..N).for_each(|k| left[k] *= s[k]);
-            if left == [0.0; N] {
-                break;
-            }
-            let t = leaving(&h);
-            (ray, gone) = (from(&ray, t), gone + t);
+/// The share of light going along `ray` from its origin up to `reach`, in `N` numbers
+/// ([`light_share::numbers`]): 1 where it meets nothing, else the product of the shares the surfaces
+/// met let through, 0 once one lets nothing through or `layers` surfaces were met. Each step
+/// an f32 one.
+#[inline]
+fn passing<I: Set, Q: RayQuery<I> + ?Sized, S: Passes, const N: usize>(
+    panes: &Panes<Q, S>, ray: &Ray, reach: f32,
+) -> [f32; N] {
+    let (mut ray, mut gone, mut left) = (*ray, 0.0, [1.0f32; N]);
+    for _ in 0..panes.layers {
+        let h = panes.met(&ray, reach - gone);
+        if h.material == 0 {
+            return left;
         }
-        [0.0; N]
+        let s: [f32; N] = light_share::numbers(panes.share(&h));
+        (0..N).for_each(|k| left[k] *= s[k]);
+        if left == [0.0; N] {
+            break;
+        }
+        let t = leaving(&h);
+        (ray, gone) = (from(&ray, t), gone + t);
     }
-}
-
-/// Where a ray goes on behind the surface `h` it met: where it leaves it plus [`OFFSET`], in
-/// units of its direction.
-#[inline]
-pub(crate) fn leaving(h: &Hit<Full>) -> f32 {
-    h.part::<Exit>() + OFFSET
-}
-
-/// `ray` from `t` along it on.
-#[inline]
-pub(crate) fn from(ray: &Ray, t: f32) -> Ray {
-    Ray { origin: [0, 1, 2].map(|k| ray.origin[k] + ray.dir[k] * t), dir: ray.dir }
+    [0.0; N]
 }
 
 /// The share of `light` seen from `origin`, in `N` numbers ([`light_share::numbers`]): the mean over
@@ -118,8 +40,8 @@ pub(crate) fn from(ray: &Ray, t: f32) -> Ray {
 /// the light the surfaces met let through (the product of their shares, summed exactly over the
 /// rays). The one statement of it for a technique casting rays towards the lights.
 #[inline]
-pub fn seen<I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?Sized, const N: usize>(
-    query: &Q, panes: Option<&Panes<B>>, origin: [f32; 3], light: &Light, rays: u32, dir: impl Fn(u32) -> [f32; 3],
+pub fn seen<I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?Sized, S: Passes, const N: usize>(
+    query: &Q, panes: Option<&Panes<B, S>>, origin: [f32; 3], light: &Light, rays: u32, dir: impl Fn(u32) -> [f32; 3],
 ) -> [f32; N] {
     let reach = lights::reach(light, origin);
     let ray = |i| Ray { origin, dir: dir(i) };
@@ -129,7 +51,7 @@ pub fn seen<I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?Sized, co
     };
     let mut sums = [crate::mean::Exact::default(); N];
     for i in 0..rays {
-        let share: [f32; N] = panes.passing(&ray(i), reach);
+        let share: [f32; N] = passing(panes, &ray(i), reach);
         (0..N).for_each(|k| sums[k].add(share[k], 1));
     }
     sums.map(|s| s.mean())
@@ -142,8 +64,8 @@ pub fn seen<I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?Sized, co
 /// along `d`. By a query of hits holding `I`, through `panes` where given.
 #[allow(clippy::too_many_arguments)]
 #[inline]
-pub fn across<I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?Sized, const N: usize>(
-    query: &Q, panes: Option<&Panes<B>>, origin: [f32; 3], light: &Light, d: [f32; 3], px: [u32; 2], rays: u32, across: bool,
+pub fn across<I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?Sized, S: Passes, const N: usize>(
+    query: &Q, panes: Option<&Panes<B, S>>, origin: [f32; 3], light: &Light, d: [f32; 3], px: [u32; 2], rays: u32, across: bool,
 ) -> [f32; N] {
     let one = || seen(query, panes, origin, light, 1, |_| d);
     if !across {
@@ -196,3 +118,72 @@ $end
     };
 }
 pub(crate) use seen_wgsl;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::edges::ray_query::{Hit, Plain};
+
+    /// A roof: the plane y = 1 over x from `from` to `to` (every z), met within tmax.
+    struct Roof {
+        from: f32,
+        to: f32,
+    }
+
+    impl RayQuery<Plain> for Roof {
+        fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<Plain>> {
+            if ray.dir[1] <= 0.0 {
+                return None;
+            }
+            let t = (1.0 - ray.origin[1]) / ray.dir[1];
+            let x = ray.origin[0] + ray.dir[0] * t;
+            (t <= tmax && x >= self.from && x <= self.to).then_some(Hit { material: 1, ..Hit::MISS })
+        }
+    }
+
+    /// The share of `sun` seen at `p` under `roof` by `rays` rays across it at pixel `px`.
+    fn share(roof: &Roof, p: [f32; 3], sun: &Light, px: [u32; 2], rays: u32) -> f32 {
+        let dir = lights::toward(sun, p);
+        let [s] = across::<Plain, _, Plain, Roof, _, 1>(roof, None::<&Panes<Roof>>, p, sun, dir, px, rays, true);
+        s
+    }
+
+    /// In the open the whole sun, under a roof far wider than the disc none, at a shadow's edge
+    /// strictly between at a radius above 0 (and wholly one or the other at radius 0).
+    #[test]
+    fn open_roofed_and_at_the_edge() {
+        let seen = |from, to, radius: f32, rays| {
+            let sun = Light::direction([0.0, 1.0, 0.0], [1.0; 3], 2.0 * radius.atan());
+            share(&Roof { from, to }, [0.0, 0.0, 0.25], &sun, [3, 5], rays)
+        };
+        for rays in [1, 4, 8, 16] {
+            assert_eq!(seen(1.0e9, 2.0e9, 0.0625, rays), 1.0);
+            assert_eq!(seen(-100.0, 100.0, 0.0625, rays), 0.0);
+        }
+        for rays in [4, 8, 16] {
+            let s = seen(0.0, 100.0, 0.0625, rays);
+            assert!(s > 0.0 && s < 1.0, "{rays} rays at the edge: {s}");
+        }
+        assert!([0.0, 1.0].contains(&seen(0.0, 100.0, 0.0, 16)));
+    }
+
+    /// Angular size 0 is one ray along the light's direction, whatever `rays` says: random suns,
+    /// roofs and points.
+    #[test]
+    fn angular_size_0_is_one_shadow_ray() {
+        let mut s = 4242u64;
+        let mut f = move || (mr_seeded::next(&mut s) >> 8) as f32 / 16_777_216.0;
+        let mut hidden = 0;
+        for i in 0..4000 {
+            let d = lights::unit([f() * 2.0 - 1.0, f() + 1.0 / 16.0, f() * 2.0 - 1.0]);
+            let sun = Light::direction(d, [1.0; 3], 0.0);
+            let from = f() * 4.0 - 2.0;
+            let roof = Roof { from, to: from + f() * 8.0 };
+            let origin = [f() * 4.0 - 2.0, f() * 0.5, f()];
+            let one = if roof.cast(&Ray { origin, dir: d }, lights::FAR).is_none() { 1.0 } else { 0.0 };
+            hidden += u32::from(one == 0.0);
+            assert_eq!(share(&roof, origin, &sun, [i % 320, i % 200], 1 + i % 16), one, "case {i}");
+        }
+        assert!(hidden > 400 && hidden < 3600, "{hidden} hidden");
+    }
+}

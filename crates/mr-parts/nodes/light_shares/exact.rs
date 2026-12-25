@@ -1,9 +1,8 @@
 //! The share of a light seen from a point as plainly as it is stated, for the references: rays
 //! towards it with their directions and shares in f64 ([`sampled`]), the surfaces a ray meets
-//! listed ([`met`]).
-use super::panes::{Panes, from, leaving};
+//! listed (`ray_query::panes::met`).
 use crate::edges::{
-    ray_query::{Full, Hit, RayQuery, Set},
+    ray_query::{RayQuery, Set, panes::{Panes, Passes, met}},
     the_world::lighting::{lights::{self, Light}, sky::sun},
 };
 use mr_core::Ray;
@@ -40,25 +39,6 @@ pub(crate) fn seen_fraction<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, origin: 
     free as f64 / cells.len() as f64
 }
 
-/// The surfaces met along a ray from `h`, met along `ray`, each with the ray it was met by: the
-/// query of `panes` asked again from where the ray leaves each surface letting light through plus
-/// 1/1024, up to `reach` of how far the ray has gone from `ray`'s origin, until a surface lets
-/// nothing through, nothing is met (a miss, listed last), or `layers` were met.
-pub fn met<J: Set, B: RayQuery<J> + ?Sized>(panes: &Panes<B>, h: Hit<Full>, ray: &Ray, reach: impl Fn(f32) -> f32) -> Vec<(Hit<Full>, Ray)> {
-    let (mut met, mut gone) = (vec![(h, *ray)], 0.0);
-    while met.len() < panes.layers as usize {
-        let (h, ray) = met[met.len() - 1];
-        if h.material == 0 || panes.share(&h) == [0.0; 3] {
-            break;
-        }
-        let t = leaving(&h);
-        gone += t;
-        let on = from(&ray, t);
-        met.push((panes.met(&on, reach(gone)), on));
-    }
-    met
-}
-
 /// The share `c` of light let through, per colour, in `N` numbers as
 /// [`light_share::numbers`](crate::edges::light_share::numbers) states them:
 /// three are the
@@ -70,7 +50,9 @@ fn numbers<const N: usize>(c: [f32; 3]) -> [f64; N] {
 
 /// The share of light going along `ray` up to `reach`, in `N` numbers: of the surfaces [`met`] the
 /// product in f64 of the shares they let through, 0 where the list ends in one.
-fn passing<J: Set, B: RayQuery<J> + ?Sized, const N: usize>(panes: &Panes<B>, ray: &Ray, reach: f32) -> [f64; N] {
+fn passing<J: Set, B: RayQuery<J> + ?Sized, S: Passes, const N: usize>(
+    panes: &Panes<B, S>, ray: &Ray, reach: f32,
+) -> [f64; N] {
     let met = met(panes, panes.met(ray, reach), ray, |gone| reach - gone);
     let (last, before) = met.split_last().expect("the first");
     if last.0.material != 0 {
@@ -88,8 +70,8 @@ fn passing<J: Set, B: RayQuery<J> + ?Sized, const N: usize>(panes: &Panes<B>, ra
 /// 1 / `sky::sun::HALF`), its
 /// direction in f64 ([`towards`]), the share in f64; no extent, or not `across`: one ray along d.
 #[allow(clippy::too_many_arguments)]
-pub fn sampled<I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?Sized, const N: usize>(
-    query: &Q, panes: Option<&Panes<B>>, origin: [f32; 3], light: &Light, rays: u32, across: bool, place: impl Fn(u32) -> [i32; 2],
+pub fn sampled<I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?Sized, S: Passes, const N: usize>(
+    query: &Q, panes: Option<&Panes<B, S>>, origin: [f32; 3], light: &Light, rays: u32, across: bool, place: impl Fn(u32) -> [i32; 2],
 ) -> [f64; N] {
     let one = !across || narrow(light, origin);
     let rays = if one { 1 } else { rays };
@@ -116,7 +98,7 @@ pub fn sampled<I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?Sized,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::edges::ray_query::Plain;
+    use crate::edges::ray_query::{Hit, Plain};
 
     /// A roof: the plane y = 1 where x is at least `edge` (every z), met within tmax. Seen from the
     /// origin with the sun straight up (u = +x, v = -z), it blocks the disc of radius r where its x
@@ -182,7 +164,7 @@ mod tests {
         let truth = seen_fraction(&roof, [0.0; 3], &light(RADIUS));
         let limit = 4.0 * 0.5 / f64::from(rays * m).sqrt() + BOUND;
         let mean = |place: &dyn Fn([u32; 2], u32) -> [i32; 2]| {
-            let sum: f64 = (0..m).map(|i| sampled::<_, _, _, _, 1>(&roof, None::<&Panes<Roof>>, [0.0; 3], &light(RADIUS), rays, true, |k| place([i % 64, i / 64], k))[0]).sum();
+            let sum: f64 = (0..m).map(|i| sampled::<_, _, _, _, _, 1>(&roof, None::<&Panes<Roof>>, [0.0; 3], &light(RADIUS), rays, true, |k| place([i % 64, i / 64], k))[0]).sum();
             sum / f64::from(m)
         };
         let right = mean(&sun::place);
@@ -243,7 +225,7 @@ mod tests {
         let truth = seen_fraction(&roof, [0.0; 3], &square());
         assert!((truth - 0.9375).abs() <= 2.0 * SQUARE, "the corner beyond 0.5: {truth}");
         let limit = 4.0 * 0.5 / f64::from(rays * m).sqrt() + 2.0 * SQUARE;
-        let sum: f64 = (0..m).map(|i| sampled::<_, _, _, _, 1>(&roof, None::<&Panes<Corner>>, [0.0; 3], &square(), rays, true, |k| lights::Shape::Square.place([i % 64, i / 64], k))[0]).sum();
+        let sum: f64 = (0..m).map(|i| sampled::<_, _, _, _, _, 1>(&roof, None::<&Panes<Corner>>, [0.0; 3], &square(), rays, true, |k| lights::Shape::Square.place([i % 64, i / 64], k))[0]).sum();
         let mean = sum / f64::from(m);
         assert!((mean - truth).abs() <= limit, "the square's places: mean {mean}, true {truth}, limit {limit}");
     }

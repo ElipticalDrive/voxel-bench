@@ -389,7 +389,7 @@ fn a_setting_naming_nothing_there_is_refused_by_name_with_what_there_is() {
     let cases = [
         (&["shadd=face_shade"][..], "no node or input node `shadd` (there are: cam, store, walk, prim, shade, view, world)"),
         (&["shade=no_such_shade"], "no component `no_such_shade` (there are: "),
-        (&["shade=soft_shadows"], "`soft_shadows` is of node type `sunlit_shading`, the node of node type `shading`"),
+        (&["shade=lit_shade"], "`lit_shade` is of node type `lit_shading`, the node of node type `shading`"),
         (&["walk.place=nowhere"], "no unit `nowhere` (units: none; device slots: "),
         (&["view=face_shade"], "`view` is an input node, which runs no component"),
         (&["view.w=wide"], "a field's value is a number, not `wide`"),

@@ -39,11 +39,13 @@ On the node `walk`, click the component's name, `dda`, pick `esvo_walk`, and sav
 word of the source changes. The old program runs on until the new one is built, and the picture
 stays the same.
 
-## 4. Swap the shading and the tone curve
+## 4. Swap the tone curve and the shading
 
-On `shade`, change `soft_shadows` to `ambient_occlusion`; on `tone`, change `tone_curve` to
-`aces_tone`; then save. The shadows go and the colours change. `occlusion` is now among the
-features `left out`.
+On `tone`, change `tone_curve` to `aces_tone`. The shading that darkens corners is of another type
+of node than `lit_shade` and casts its shadow rays itself, so it goes in as text: under `📄 text`,
+make [this edit](combinations.md#where-the-programs-text-changes), `AmbientOcclusion` joining the
+names in the `use` line. Then save. The box `share` is gone and the colours change. `occlusion` is
+now among the features `left out`.
 
 ## 5. Move nodes to the GPU
 

@@ -1,7 +1,8 @@
-//! The spine shaded under the world's lights by shadow rays, seen through the world's media lit
-//! by its lights: light shafts by sunlit_medium, its shadow rays cast through the same walk.
+//! The spine shaded under the world's lights, their shares by shadow rays, seen through the world's
+//! media lit by its lights: light shafts by sunlit_medium, its shadow rays cast through the same
+//! walk.
 use mr_core::structure::{Build, Structure};
-use mr_parts::parts::{Dda, DenseGrid, PinholeCamera, Primary, SoftShadows, SunlitMedium};
+use mr_parts::parts::{Dda, DenseGrid, LightRays, LitShade, PinholeCamera, Primary, SunlitMedium};
 
 /// The renderer.
 #[derive(Default)]
@@ -20,19 +21,25 @@ impl Build for Renderer {
         let store = s.add(DenseGrid).named("store");
         let walk = s.add(Dda).named("walk");
         let prim = s.add(Primary).named("prim");
-        let shade = s.add(SoftShadows).named("shade");
+        let share = s.add(LightRays).named("share");
+        let shade = s.add(LitShade).named("shade");
         let seen = s.add(SunlitMedium).named("seen");
         cam.view(view);
         store.changes(world);
         walk.volume(store.volume);
         prim.camera(cam.camera);
         prim.query(walk.query);
+        share.hits(prim.hits);
+        share.camera(cam.camera);
+        share.lights(world);
+        share.query(walk.query);
+        share.view(view);
         shade.hits(prim.hits);
         shade.materials(world);
         shade.sky(world);
         shade.lights(world);
         shade.camera(cam.camera);
-        shade.query(walk.query);
+        shade.share(share.share);
         prim.view(view);
         shade.view(view);
         seen.colour(shade.colour);

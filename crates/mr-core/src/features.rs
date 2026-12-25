@@ -11,7 +11,9 @@
 //! reads an input that declares it ([`Port::features`]: exists only with it, or reads a part
 //! given on demand only with it; an optional one only where it is bound: left unconnected, the
 //! structure does not use the feature) while no optional input of its node existing only with it is
-//! left unbound ([`supported_by`]), or when it carries an input whose bound value supports it: as if the type of the value it gives held a flag per feature. An output node
+//! left unbound ([`supported_by`]), or when it carries an input whose bound value supports it, again
+//! while no optional input of its node existing only with it is left unbound: as if the type of the
+//! value it gives held a flag per feature. An output node
 //! supports what the port it shows supports; two outputs of one structure may support different
 //! sets.
 //!
@@ -136,14 +138,20 @@ fn is_bound(structure: &BuiltStructure, n: usize, input: &str) -> bool {
 /// supported only where everything existing only with it is fed.
 pub fn supported_by(c: &Component, p: usize, bound: impl Fn(&str) -> bool) -> BTreeSet<&'static str> {
     let fed = |input: &Port| input.need != Need::Optional || bound(input.name);
-    let unfed: BTreeSet<&'static str> =
-        c.inputs.iter().filter(|i| !fed(i)).flat_map(|i| i.exists_with()).map(|f| f.name).collect();
+    let unfed = unfed(c, &bound);
     let mut own: BTreeSet<&'static str> = c.outputs[p].only_with.iter().map(|f| f.name).collect();
     for f in c.functions.iter().filter(|f| f.writes_output(p)) {
         let read = c.inputs.iter().enumerate().filter(|&(i, input)| f.reads_input(i) && fed(input));
         own.extend(read.flat_map(|(_, i)| i.features()).map(|f| f.name).filter(|f| !unfed.contains(f)));
     }
     own
+}
+
+/// The features an optional input of `c` exists only with, left unbound (`bound`, by name): its
+/// node would do them in part at most.
+fn unfed(c: &Component, bound: impl Fn(&str) -> bool) -> BTreeSet<&'static str> {
+    let left = c.inputs.iter().filter(|i| i.need == Need::Optional && !bound(i.name));
+    left.flat_map(|i| i.exists_with()).map(|f| f.name).collect()
 }
 
 /// Per (node, output) of `structure`, the features it supports (see the module's text).
@@ -168,7 +176,10 @@ fn supports(structure: &BuiltStructure, comps: &[Option<Component>]) -> HashMap<
     loop {
         let mut changed = false;
         for (at, sources) in &carried {
-            let add: BTreeSet<&'static str> = sources.iter().flat_map(|s| supports[s].iter().copied()).collect();
+            let c = comps[at.0].as_ref().expect("known");
+            let unfed = unfed(c, |input| is_bound(structure, at.0, input));
+            let carried = sources.iter().flat_map(|s| supports[s].iter().copied());
+            let add: BTreeSet<&'static str> = carried.filter(|f| !unfed.contains(f)).collect();
             let set = supports.get_mut(at).expect("every port");
             let before = set.len();
             set.extend(add);

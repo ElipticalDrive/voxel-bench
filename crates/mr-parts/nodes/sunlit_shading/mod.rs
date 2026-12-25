@@ -12,20 +12,17 @@
 //! bounces, occlusion), each a term or a loop that may be left out; one reference holds them all.
 //!
 //! Its components share their inputs ([`ports`]), their function's reads ([`function`]), the
-//! run ([`run`]) and the hard shadow of one ray ([`shadow`]); those taking
-//! transparency the surfaces' light let through ([`Panes`]), which the camera's ray ([`through`])
-//! and the rays towards a light ([`seen`]) go on through.
+//! run ([`run`]) and the hard shadow of one ray ([`shadow`]).
 use std::sync::Arc;
 
 use crate::edges::{
     camera::{self, Camera},
     camera_data,
     field::{self, Field},
-    ray_query::{self, Exit, Full, Held, Hit, Plain, RayQuery, Set, laid},
-    the_world::{self, lighting::{lights::{self, Light}, sky::{self, Lights}}, materials::{self, Seen, pictures::Textures, transmission::{self, Transmission}}},
+    ray_query::{self, Full, Held, Hit, Plain, RayQuery, Set, laid, panes::{Panes, Passes, on}},
+    the_world::{self, lighting::{lights::{self, Light}, sky::{self, Lights}}, materials::{self, Seen, pictures::Textures, transmission::{self, Transparent}}},
 };
 use crate::image::Rgb;
-pub use crate::edges::the_world::materials::transmission::Transparent;
 use mr_core::{Access, Domain, ElementPart, Members, Extent, FnDecl, Io, MetaField, Out, Port, Ray, Read, TypePart, Write};
 
 mr_core::node_type! {
@@ -120,28 +117,16 @@ pub(crate) fn shadow<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, origin: [f32; 3
     if query.cast(&Ray { origin, dir: d }, lights::reach(light, origin)).is_none() { 1.0 } else { 0.0 }
 }
 
-/// The knob `layers` of a component seeing through surfaces ([`through`], [`seen`]): the most
-/// surfaces met along one ray, the light let through the last of them lost; its technique and its
-/// reference state it alike.
-pub(crate) fn layers_knob() -> mr_core::KnobDecl {
-    mr_core::KnobDecl {
-        name: "layers",
-        default: 8.0,
-        doc: "the most surfaces met along one ray, 1 or more (whole); the light let through the last of them is lost",
-        range: Some((1.0, 64.0)),
-        step: 1.0,
-        spacing: mr_core::Spacing::Logarithmic,
-        ..Default::default()
-    }
+/// What its rays go on through, at most `layers` surfaces each: `query` asked again behind each,
+/// the light `list` lets through refined by the textures `pics`; none without `list` (transparency
+/// off).
+#[inline]
+pub fn panes<'a, Q: ?Sized>(
+    query: &'a Q, list: Option<&'a transmission::Value>, pics: Option<&'a Textures>, layers: u32,
+) -> Option<Panes<'a, Q, impl Passes>> {
+    let share = |list: &'a transmission::Value| move |h: &Hit<Full>| transmission::share(list, pics, h.material, || on(h));
+    list.map(|list| Panes::new(query, layers, share(list)))
 }
-
-/// The knob `layers` of `k` ([`layers_knob`]), at least 1.
-pub fn layers(k: &mr_core::Knobs) -> u32 {
-    (k.get("layers") as u32).max(1)
-}
-
-/// How far the references move the hit point off the face, along its orientation.
-pub(crate) const OFFSET: f32 = 1.0 / 1024.0;
 
 /// What a node of this type reads for a pixel besides its hit.
 pub struct Inputs<'a> {
@@ -161,8 +146,8 @@ pub type Behind = dyn RayQuery<ray_query::Exiting> + Send + Sync;
 
 impl<'a> Inputs<'a> {
     /// What its rays go on through, at most `layers` surfaces each: only with transparency.
-    pub fn panes(&self, layers: u32) -> Option<Panes<'a, Behind>> {
-        self.behind.and_then(|(query, list)| Panes::of(query, Some(list), &self.seen, layers))
+    pub fn panes(&self, layers: u32) -> Option<Panes<'a, Behind, impl Passes>> {
+        self.behind.and_then(|(query, list)| panes(query, Some(list), self.seen.textures(), layers))
     }
 }
 
@@ -238,135 +223,4 @@ pub(crate) fn ports_through(sky: Port, lights: Port) -> Vec<Port> {
     debug_assert_eq!(inputs.len(), TRANSMISSION);
     inputs.push(transmission::reading("transmission"));
     inputs
-}
-
-/// How far a query behind a surface reaches, in units of the ray's direction.
-pub(crate) const BEHIND: f32 = 1000.0;
-
-/// What a ray needs to go on through the surfaces letting light through, held only with
-/// transparency: the query asked again behind each, the light the materials let through, the
-/// textures refining it, and the most surfaces met along one ray ([`layers_knob`]).
-pub struct Panes<'a, Q: ?Sized> {
-    query: &'a Q,
-    list: &'a [Transmission],
-    pics: Option<&'a Textures>,
-    pub(crate) layers: u32,
-}
-
-impl<'a, Q: ?Sized> Panes<'a, Q> {
-    /// Of the query, the input `transmission` (given only with transparency; `None` without) and
-    /// the pictures of a node.
-    #[inline]
-    pub fn of(query: &'a Q, list: Option<&'a transmission::Value>, seen: &Seen<'a>, layers: u32) -> Option<Self> {
-        list.map(|list| Panes { query, list, pics: seen.textures(), layers })
-    }
-
-    /// The share of light, per colour, hit `h` lets through ([`transmission::share`] at its side
-    /// and place); none on a miss.
-    #[inline]
-    pub(crate) fn share(&self, h: &Hit<Full>) -> [f32; 3] {
-        transmission::share(self.list, self.pics, h.material, || (ray_query::side(h.part::<ray_query::Orientation>()), h.part::<ray_query::Place>()))
-    }
-
-    /// The hit of the query along `ray` up to `reach`, holding every part: those it gives, and
-    /// the place its caster gives ([`Hit::placed`]); a miss where it meets nothing, or `reach`
-    /// is below 0.
-    #[inline]
-    pub(crate) fn met<I: Set>(&self, ray: &Ray, reach: f32) -> Hit<Full>
-    where
-        Q: RayQuery<I>,
-    {
-        let met = if reach < 0.0 { None } else { self.query.cast(ray, reach) };
-        met.map_or(Hit::MISS, |b| b.to::<Full>().placed(&camera::Cast::point(*ray)))
-    }
-
-    /// The share of light, per colour, going along `ray` from its origin up to `reach`: 1 where
-    /// it meets nothing, else the product of the shares the surfaces met let through, 0 once one
-    /// lets nothing through or `layers` surfaces were met. Each step an f32 one.
-    #[inline]
-    fn passing<I: Set>(&self, ray: &Ray, reach: f32) -> [f32; 3]
-    where
-        Q: RayQuery<I>,
-    {
-        let (mut ray, mut gone, mut left) = (*ray, 0.0, [1.0f32; 3]);
-        for _ in 0..self.layers {
-            let h = self.met(&ray, reach - gone);
-            if h.material == 0 {
-                return left;
-            }
-            let s = self.share(&h);
-            (0..3).for_each(|k| left[k] *= s[k]);
-            if left == [0.0; 3] {
-                break;
-            }
-            let t = leaving(&h);
-            (ray, gone) = (from(&ray, t), gone + t);
-        }
-        [0.0; 3]
-    }
-}
-
-/// Where a ray goes on behind the surface `h` it met: where it leaves it plus [`OFFSET`], in
-/// units of its direction.
-#[inline]
-pub(crate) fn leaving(h: &Hit<Full>) -> f32 {
-    h.part::<Exit>() + OFFSET
-}
-
-/// `ray` from `t` along it on.
-#[inline]
-pub(crate) fn from(ray: &Ray, t: f32) -> Ray {
-    Ray { origin: [0, 1, 2].map(|k| ray.origin[k] + ray.dir[k] * t), dir: ray.dir }
-}
-
-/// The share of `light`, per colour, seen from `origin`: the mean over `rays` rays, ray `i`
-/// along `dir(i)` up to the light ([`lights::reach`]), of what goes along each: without `panes`
-/// (transparency off) all or nothing, every surface stopping it; with them the light the
-/// surfaces met let through (the product of their shares, summed exactly over the rays). The one
-/// statement of it for a technique casting rays towards the lights.
-#[inline]
-pub fn seen<I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?Sized>(
-    query: &Q, panes: Option<&Panes<B>>, origin: [f32; 3], light: &Light, rays: u32, dir: impl Fn(u32) -> [f32; 3],
-) -> [f32; 3] {
-    let reach = lights::reach(light, origin);
-    let ray = |i| Ray { origin, dir: dir(i) };
-    let Some(panes) = panes else {
-        let free = (0..rays).filter(|&i| query.cast(&ray(i), reach).is_none()).count();
-        return [free as f32 / rays as f32; 3];
-    };
-    let mut sums = [crate::mean::Exact::default(); 3];
-    for i in 0..rays {
-        let share = panes.passing(&ray(i), reach);
-        (0..3).for_each(|k| sums[k].add(share[k], 1));
-    }
-    sums.map(|s| s.mean())
-}
-
-/// Front to back along the camera's ray: the colour `shade(hit, ray)` gives each surface met
-/// (the sky on a miss), each weighted by the share of light let through by the surfaces before
-/// it and by the share it does not let through itself ([`Panes::share`]), the query of `panes`
-/// asked again from just past each surface letting light through ([`leaving`]), until a surface
-/// lets nothing through, the sky, or `panes.layers` surfaces were met; the light let through the
-/// last of those is lost. Each step an f32 one. Without `panes` (transparency off):
-/// `shade(h, ray)` alone.
-pub fn through<S: Members, I: Set, Q: RayQuery<I> + ?Sized>(
-    h: &Hit<S>, ray: &Ray, panes: Option<&Panes<Q>>, shade: impl Fn(&Hit<Full>, &Ray) -> Rgb,
-) -> Rgb {
-    let (mut h, mut ray) = (h.kept_in(Full::NONE), *ray);
-    let Some(panes) = panes else { return shade(&h, &ray) };
-    let (mut out, mut left) = ([0.0f32; 3], [1.0f32; 3]);
-    for _ in 0..panes.layers {
-        let c = shade(&h, &ray);
-        let s = panes.share(&h);
-        (0..3).for_each(|k| {
-            out[k] += left[k] * (1.0 - s[k]) * c[k];
-            left[k] *= s[k];
-        });
-        if h.material == 0 || left == [0.0; 3] {
-            break;
-        }
-        ray = from(&ray, leaving(&h));
-        h = panes.met(&ray, BEHIND);
-    }
-    Rgb(out)
 }

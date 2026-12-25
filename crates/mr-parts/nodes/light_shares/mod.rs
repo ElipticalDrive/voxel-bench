@@ -14,11 +14,10 @@ pub mod panes;
 
 pub(crate) use panes::seen_wgsl;
 
-use panes::Panes;
 use crate::edges::{
     camera, camera_data, field,
     light_share,
-    ray_query::{self, Finds, laid},
+    ray_query::{self, Finds, Full, Hit, laid, panes::{Panes, Passes, on}},
     the_world::{
         lighting::lights::{self, Light},
         materials::{self, pictures, transmission::{self, Transparent}},
@@ -115,11 +114,13 @@ impl<Q: Finds, F: Members> Around<Q, F> {
 
     /// What its rays go on through: only with transparency.
     #[inline]
-    pub fn panes(&self) -> Option<Panes<'_, Q>> {
+    pub fn panes(&self) -> Option<Panes<'_, Q, impl Passes>> {
         if !self.features.holds::<Transparent>() {
             return None;
         }
-        Panes::of(&self.query, self.transmission.as_ref(), self.pictures.as_deref(), self.layers)
+        let (list, pics) = (self.transmission.as_ref()?, self.pictures.as_deref());
+        let share = move |h: &Hit<Full>| transmission::share(list, pics, h.material, || on(h));
+        Some(Panes::new(&self.query, self.layers, share))
     }
 }
 

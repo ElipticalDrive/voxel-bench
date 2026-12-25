@@ -91,7 +91,7 @@ fn through(walk: &str, reads: Reads, gpu: bool, transparency: bool) -> BuiltStru
         let cam = s.node("pinhole_camera").named("cam");
         let cells = walk_of(s, walk, reads, world);
         let rays = placed(s.node("primary").named("rays"), unit);
-        let shade = s.node("soft_shadows").named("shade");
+        let shade = s.node("lit_shade").named("shade");
         cam.read("view", view);
         rays.read("camera", cam.out("camera"));
         rays.read("query", cells.out("query"));
@@ -103,6 +103,10 @@ fn through(walk: &str, reads: Reads, gpu: bool, transparency: bool) -> BuiltStru
         shade.read("camera", cam.out("camera"));
         shade.read("query", cells.out("query"));
         shade.read("view", view);
+        let share = mr_testing::shared(s, "light_rays", None, view, world, [cam, cells, rays, shade]);
+        for part in ["pictures", "transmission"] {
+            share.read(part, world);
+        }
         s.output(shade.out("colour")).named("image");
     })
 }

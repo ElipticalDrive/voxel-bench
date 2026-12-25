@@ -1,7 +1,7 @@
-//! The spine shaded under the world's lights, each hit's light found through the same walk, the
-//! sky the world's.
+//! The spine shaded under the world's lights, the share of each light a hit sees found by rays
+//! through the same walk, the sky the world's.
 use mr_core::structure::{Build, Structure};
-use mr_parts::parts::{Dda, DenseGrid, PinholeCamera, Primary, SoftShadows};
+use mr_parts::parts::{Dda, DenseGrid, LightRays, LitShade, PinholeCamera, Primary};
 
 /// The renderer.
 #[derive(Default)]
@@ -16,18 +16,24 @@ impl Build for Renderer {
         let store = s.add(DenseGrid).named("store");
         let walk = s.add(Dda).named("walk");
         let prim = s.add(Primary).named("prim");
-        let shade = s.add(SoftShadows).named("shade");
+        let share = s.add(LightRays).named("share");
+        let shade = s.add(LitShade).named("shade");
         cam.view(view);
         store.changes(world);
         walk.volume(store.volume);
         prim.camera(cam.camera);
         prim.query(walk.query);
+        share.hits(prim.hits);
+        share.camera(cam.camera);
+        share.lights(world);
+        share.query(walk.query);
+        share.view(view);
         shade.hits(prim.hits);
         shade.materials(world);
         shade.sky(world);
         shade.lights(world);
         shade.camera(cam.camera);
-        shade.query(walk.query);
+        shade.share(share.share);
         prim.view(view);
         shade.view(view);
         s.output(shade.colour).named("image");

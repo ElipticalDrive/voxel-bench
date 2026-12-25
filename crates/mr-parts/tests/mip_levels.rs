@@ -105,6 +105,9 @@ fn shaded(shader: &str, asked: bool, gpu: bool) -> BuiltStructure {
         if ports.contains(&"query") {
             shade.read("query", walk.out("query"));
         }
+        if ports.contains(&"share") {
+            mr_testing::shared(s, "light_rays", unit, view, cells, [cam, walk, prim, shade]);
+        }
         if asked {
             let lv = s.node("picture_levels").named("lv");
             lv.read("pictures", cells);
@@ -115,12 +118,12 @@ fn shaded(shader: &str, asked: bool, gpu: bool) -> BuiltStructure {
 
 /// Every shader reads pictures through one statement, so a far texture shows its levels in any
 /// shader: with the levels the image of a shader of each node type (`face_shade`;
-/// `soft_shadows`, its shadow rays reading no picture) differs from the one of textures alone, on
+/// `lit_shade`, its shadow rays reading no picture) differs from the one of textures alone, on
 /// the CPU and on the GPU.
 #[test]
 fn every_shader_shows_far_textures_by_their_levels() {
     let _keep = mr_core::Keep::new();
-    for shader in ["face_shade", "soft_shadows"] {
+    for shader in ["face_shade", "lit_shade"] {
         for gpu in [false, true] {
             let Some(levels) = image(&shaded(shader, true, gpu)) else {
                 eprintln!("{shader} gpu {gpu}: its devices cannot be opened here, skipped");

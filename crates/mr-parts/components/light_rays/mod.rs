@@ -14,7 +14,7 @@
 use crate::edges::{
     field,
     light_share::{self, Coloured, Shares},
-    ray_query::{Exiting, Finds, Plain},
+    ray_query::{Exiting, Finds, Plain, panes::{layers, layers_knob}},
     the_world::{
         lighting::{lights::{self, Extended}, sky},
         materials::{pictures::{self, Textured}, transmission::{self, Transparent}},
@@ -66,7 +66,7 @@ impl<Q: Finds, F: Members> Shares for Cast<Q, F> {
         let Cast(a, rays) = self;
         let Some(light) = a.light(which) else { return [0.0; N] };
         let (panes, across) = (a.panes(), a.features.holds::<Extended>());
-        panes::across::<Plain, Q, Exiting, Q, N>(&a.query, panes.as_ref(), p, &light, lights::toward(&light, p), px, *rays, across)
+        panes::across::<Plain, Q, Exiting, Q, _, N>(&a.query, panes.as_ref(), p, &light, lights::toward(&light, p), px, *rays, across)
     }
 }
 
@@ -94,7 +94,7 @@ pub fn component() -> Component {
     crate::featured::by_view(Component {
         inputs: light_shares::ports_through(),
         outputs: vec![light_share::port("share").gives(light_share::COLOUR)],
-        knobs: sky::knobs::SOFT_SHADOWS.into_iter().chain([panes::layers_knob()]).collect(),
+        knobs: sky::knobs::SOFT_SHADOWS.into_iter().chain([layers_knob()]).collect(),
         functions: vec![light_shares::function_through(vec!["scalar", "wgsl"])],
         code: vec![
             ("wgsl", WGSL),
@@ -109,7 +109,7 @@ pub fn component() -> Component {
             mr_core::node_maker(|k| {
                 Box::new(Node {
                     rays: (k.get("rays") as u32).clamp(1, MOST),
-                    layers: panes::layers(k),
+                    layers: layers(k),
                     features: mr_core::made_with::<holds::Features>(k),
                 })
             }),

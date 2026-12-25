@@ -3,7 +3,7 @@
 //! nothing before it and none where it does, of every colour alike.
 use crate::edges::{
     light_share::{self, Shares},
-    ray_query::{Exiting, Finds, Plain},
+    ray_query::{Exiting, Finds, Plain, panes::Panes},
     the_world::lighting::lights,
 };
 use crate::nodes::light_shares::{self, Around, panes};
@@ -24,7 +24,7 @@ pub struct Hard<Q>(Around<Q, Nil>);
 impl<Q: Finds> Shares for Hard<Q> {
     fn share<const N: usize>(&self, p: [f32; 3], which: usize, _: [u32; 2]) -> [f32; N] {
         let Some(light) = self.0.light(which) else { return [0.0; N] };
-        panes::seen::<Plain, Q, Exiting, Q, N>(&self.0.query, None, p, &light, 1, |_| lights::toward(&light, p))
+        panes::seen::<Plain, Q, Exiting, Q, _, N>(&self.0.query, None::<&Panes<Q>>, p, &light, 1, |_| lights::toward(&light, p))
     }
 }
 

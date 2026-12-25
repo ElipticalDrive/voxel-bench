@@ -14,11 +14,11 @@ const MIDDLE: usize = (SIDE / 2 * SIDE + SIDE / 2) as usize;
 /// The one light's strength in each colour, a direction light shining towards -z.
 const SUN: f32 = 0.4;
 
-/// The ways of showing it: name, walk, rays, shading, whether on the GPU.
-const WAYS: [(&str, [&str; 3], bool); 3] = [
-    ("reference", ["brute_walk", "pixel_rays", "light_reference"], false),
-    ("cpu", ["dda", "primary", "soft_shadows"], false),
-    ("gpu", ["dda", "primary", "soft_shadows"], true),
+/// The ways of showing it: name, walk, rays, shares of the light, shading, whether on the GPU.
+const WAYS: [(&str, [&str; 4], bool); 3] = [
+    ("reference", ["brute_walk", "pixel_rays", "share_reference", "lit_reference"], false),
+    ("cpu", ["dda", "primary", "light_rays", "lit_shade"], false),
+    ("gpu", ["dda", "primary", "light_rays", "lit_shade"], true),
 ];
 
 /// The feed of the world whose pictures differ by side (blocks at x = 0, 2, 4 of materials 1, 2,
@@ -35,9 +35,9 @@ fn lit(path: &str) -> Option<mr_parts::NewFeed> {
     (worlds.iter().find(|w| w.0 == mr_testing::pictured_by_side()).expect("the world").1.feed)(path)
 }
 
-/// The world of [`lit`] seen from `eye` looking at `at` by `parts` (a way's walk, rays and
-/// shading), the view requesting textures where `textures`, pictures fed where `pictures`.
-fn scene(eye: [f32; 3], at: [f32; 3], parts: [&str; 3], gpu: bool, textures: bool, pictures: bool) -> BuiltStructure {
+/// The world of [`lit`] seen from `eye` looking at `at` by `parts` (a way's walk, rays,
+/// shares and shading), the view requesting textures where `textures`, pictures fed where `pictures`.
+fn scene(eye: [f32; 3], at: [f32; 3], parts: [&str; 4], gpu: bool, textures: bool, pictures: bool) -> BuiltStructure {
     built(|s| {
         let unit = gpu.then(|| s.unit(&["gpu"]));
         let pose = ["x", "y", "z", "tx", "ty", "tz"].into_iter().zip(eye.into_iter().chain(at).map(f64::from));
@@ -49,11 +49,11 @@ fn scene(eye: [f32; 3], at: [f32; 3], parts: [&str; 3], gpu: bool, textures: boo
         let cells = s.input("world").named("cells");
         let cam = s.node("pinhole_camera").named("cam");
         let store = s.node("dense_grid").named("store");
-        let [walk, prim, shade] = [(parts[0], "walk"), (parts[1], "prim"), (parts[2], "shade")].map(|(c, id)| placed(s.node(c).named(id), unit));
+        let [walk, prim, shade] = [(parts[0], "walk"), (parts[1], "prim"), (parts[3], "shade")].map(|(c, id)| placed(s.node(c).named(id), unit));
         spine(s, view, cells, [cam, store, walk, prim, shade]);
         shade.read("lights", cells);
         shade.read("camera", cam.out("camera"));
-        shade.read("query", walk.out("query"));
+        mr_testing::shared(s, parts[2], unit, view, cells, [cam, walk, prim, shade]);
         if pictures {
             shade.read("pictures", cells);
         }

@@ -68,12 +68,12 @@ pub fn shade(c: Vec3, n: [f32; 3], t: f32, ray: &Ray, l: &Lights, list: &[Light]
 /// hit point from the camera's ray at the hit's `t`. It calls the node's own
 /// `fn $self.open(px: vec2<u32>, h: $type.HITS, origin: vec3<f32>, n: vec3<f32>) -> f32` (the
 /// share of the side's light) and
-/// `fn $self.seen(px: vec2<u32>, origin: vec3<f32>, l: Light, d: vec3<f32>) -> f32` (a light's
-/// share seen, asked only where n . d is above 0; one number, no node's WGSL seeing through
-/// surfaces). It holds `lights::sum_wgsl!`, which sums the terms. With the feature `textures`
-/// (pictures on the node's port `pictures`, its hits holding their place) the material's colour is the
-/// surface's colour by the node's own `$self.surface(h, c)` (`materials::seen_wgsl!`, which the
-/// node holds).
+/// `fn $self.seen(px: vec2<u32>, origin: vec3<f32>, which: u32, l: Light, d: vec3<f32>) -> f32`
+/// (the share seen of light `l`, at index `which` of the list, asked only where n . d is above 0;
+/// one number, or a `vec3<f32>`, one per colour). It holds `lights::sum_wgsl!`, which sums the
+/// terms. With the feature `textures` (pictures on the node's port `pictures`, its hits holding
+/// their place) the material's colour is the surface's colour by the node's own
+/// `$self.surface(h, c)` (`materials::seen_wgsl!`, which the node holds).
 macro_rules! shade_wgsl {
     ($hits:literal, $materials:literal, $sky:literal, $lights:literal, $camera:literal) => {
         concat!(
@@ -107,10 +107,10 @@ $end
 }
 
 // n . d times the light's share seen from p, 0 where n . d is not above 0.
-fn $self.share(li: Light, p: vec3<f32>, px: vec2<u32>, n: vec3<f32>) -> vec3<f32> {
+fn $self.share(which: u32, li: Light, p: vec3<f32>, px: vec2<u32>, n: vec3<f32>) -> vec3<f32> {
     let d = light_toward(li, p);
     let facing = n.x * d.x + n.y * d.y + n.z * d.z;
-    if (facing > 0.0) { return vec3<f32>(facing * $self.seen(px, p, li, d)); }
+    if (facing > 0.0) { return vec3<f32>(facing * $self.seen(px, p, which, li, d)); }
     return vec3<f32>(0.0);
 }
 "

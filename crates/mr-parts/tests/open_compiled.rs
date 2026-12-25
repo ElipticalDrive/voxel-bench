@@ -36,7 +36,7 @@ fn native_callers_make_no_indirect_call_of_open_functions_compiled_in() {
     let _keep = mr_core::Keep::new();
     let mut seen = 0;
     // Beside the shipped programs, the native callers of open functions a setting chooses.
-    for (name, g) in shipped_and(&["spine walk=brute_walk", "spine-sunlit shade=soft_shadows view.extent=1"]) {
+    for (name, g) in shipped_and(&["spine walk=brute_walk", "spine-sunlit view.extent=1"]) {
         let (dynamic, through) = counted(&g, Options { fuse: false, ..Options::default() });
         if through == 0 {
             // No open function called natively (on a device, or none at all).
@@ -93,7 +93,7 @@ fn every_native_component_with_open_functions_states_its_element_functions() {
     assert!(lacking.is_empty(), "with open functions, no element function: {lacking:?}");
 }
 
-/// The spine shaded by shadow rays, its query `query` (`walk` the primary rays' own, its hits
+/// The spine under a shading casting its own shadow rays, its query `query` (`walk` the primary rays' own, its hits
 /// holding the orientation the shading reads; `plain` another, holding no part).
 fn shadowed(query: &str) -> BuiltStructure {
     built(|s| {
@@ -105,7 +105,7 @@ fn shadowed(query: &str) -> BuiltStructure {
         let walk = s.node("dda").named("walk");
         let plain = s.node("brute_walk").named("plain");
         let prim = s.node("primary").named("prim");
-        let shade = s.node("soft_shadows").named("shade");
+        let shade = s.node("ambient_occlusion").named("shade");
         let sun = s.node("random_sunlight").named("sun");
         store.read("changes", world);
         walk.read("volume", store.out("volume"));

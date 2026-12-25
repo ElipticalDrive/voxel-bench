@@ -137,6 +137,22 @@ pub fn spine<'s>(s: &'s Structure, view: Input<'s>, cells: Input<'s>, stages: [N
     s.output(shade.out("colour")).named("image");
 }
 
+/// Hands the shading `shade` the share of each of `lights` seen from a point, as `component` (a
+/// node `share` in `unit`) finds them for the hits of `prim` among what `walk` answers.
+pub fn shared<'s>(
+    s: &'s Structure, component: &str, unit: Option<Unit<'s>>, view: Input<'s>, lights: impl Into<mr_core::structure::Output<'s>>,
+    [cam, walk, prim, shade]: [Node<'s>; 4],
+) -> Node<'s> {
+    let share = placed(s.node(component).named("share"), unit);
+    share.read("hits", prim.out("hits"));
+    share.read("view", view);
+    share.read("camera", cam.out("camera"));
+    share.read("lights", lights);
+    share.read("query", walk.out("query"));
+    shade.read("share", share.out("share"));
+    share
+}
+
 /// The node `id` of `g`, to change.
 pub fn node_mut<'g>(g: &'g mut BuiltStructure, id: &str) -> &'g mut NodeSpec {
     g.nodes.iter_mut().find(|n| n.id == id).unwrap_or_else(|| panic!("no node {id}"))

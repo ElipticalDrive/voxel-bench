@@ -341,9 +341,9 @@ pub(crate) use counts_wgsl;
 
 /// The same as [`summed`] in WGSL, for a node whose port of lights is named `$lights`:
 /// `fn $self.light_sum(p: vec3<f32>, first: vec3<f32>, weight: vec3<f32> PARAMS) -> vec3<f32>`,
-/// calling the node's own `fn $self.share(li: Light, p: vec3<f32> PARAMS) -> vec3<f32>`, PARAMS
-/// (`", NAME: TYPE.."`) what a share is told besides, handed on as `$args` (`", NAME.."`). It
-/// holds `crate::mean`'s WGSL and [`counts_wgsl!`].
+/// calling the node's own `fn $self.share(which: u32, li: Light, p: vec3<f32> PARAMS) -> vec3<f32>`
+/// (`which` the light's index in the list), PARAMS (`", NAME: TYPE.."`) what a share is told
+/// besides, handed on as `$args` (`", NAME.."`). It holds `crate::mean`'s WGSL and [`counts_wgsl!`].
 macro_rules! sum_wgsl {
     ($lights:literal, $params:literal, $args:literal) => {
         concat!(
@@ -365,7 +365,7 @@ fn $self.light_sum(p: vec3<f32>, first: vec3<f32>, weight: vec3<f32>", $params, 
             var share = shares[min(i, 7u)];
             if (k == 0 || i >= 8u) {
                 share = vec3<f32>(0.0);
-                if ($self.counts(li, p)) { share = $self.share(li, p", $args, "); }
+                if ($self.counts(li, p)) { share = $self.share(i, li, p", $args, "); }
                 if (i < 8u) { shares[i] = share; }
             }
             if (share[k] != 0.0) { $self.exact_add(&e, weight[k] * light_strength(li, p)[k] * share[k], 1); }
