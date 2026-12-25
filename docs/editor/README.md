@@ -5,20 +5,20 @@ keeps. The program's Rust source is the way to describe a pipeline; the graph is
 view of it. The shipped renderers are Rust programs built in, known by name (`spine`), shown read
 only; a `.rs` file of your own opens in the editor, built and run by its host
 ([Editing](editing.md)). `edit` takes a shipped renderer's name or a `.rs` file's path.
-Names of parts and graphs in this text are examples of what is typed.
+Names of parts and programs in this text are examples of what is typed.
 
 Files:
 
 - [Starting it](starting-it.md): the commands that open it
 - [The window](the-window.md): panes, tabs, menus and the layout
 - [The canvas](the-canvas.md): how the graph is drawn and its marks
-- [Editing](editing.md): changing the graph
+- [Editing](editing.md): changing the program
 - [Knobs](knobs.md): setting knobs
-- [The boundary](the-boundary.md): the graph's inputs and outputs
+- [The boundary](the-boundary.md): the program's inputs and outputs
 - [The view](the-view.md): the rendered picture and flying in it
 - [Status, Library and Log](status-library-and-log.md): the Status, Library and Log panes
 - [Keys and gestures](keys-and-gestures.md): every key, gesture and menu item
-- [Post effects](post-effects.md): effects after the graph
+- [Post effects](post-effects.md): effects after the program
 - [Preferences and what is kept](preferences-and-what-is-kept.md): preferences and the files written
 - [The script hook](the-script-hook.md): driving the editor by a script
 - [What it does not do](what-it-does-not-do.md): its limits

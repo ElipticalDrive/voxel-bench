@@ -1,4 +1,4 @@
-//! The log: what happened, with its time, graph and kind.
+//! The log: what happened, with its time, program and kind.
 use crate::ui::tip::Tip;
 use std::sync::Arc;
 
@@ -13,11 +13,11 @@ use crate::{
     said::Kind,
 };
 
-/// What the log's rows are made of: the lines said, the kinds hidden, each graph's (number,
+/// What the log's rows are made of: the lines said, the kinds hidden, each program's (number,
 /// version, name).
 type LogKey = (u64, String, Vec<(u64, u64, String)>);
 
-/// The item a line names, if its graph is open and has it.
+/// The item a line names, if its program is open and has it.
 fn named(editor: &Editor, l: &Line) -> Option<Item> {
     let open = editor.graphs.iter().find(|o| o.name(&editor.graphs) == l.graph)?;
     Cell::at(open.doc.graph(), &l.place).item.filter(|_| !l.place.is_empty())
@@ -51,7 +51,7 @@ pub fn draw(editor: &mut Editor, ui: &mut egui::Ui) {
         }
     });
     ui.separator();
-    // The rows are made again only when a line was said, kinds hidden or shown, or a graph
+    // The rows are made again only when a line was said, kinds hidden or shown, or a program
     // changed (what a line names).
     let id = ui.id().with("log rows");
     let mut hidden: Vec<&str> = editor.hidden.iter().map(|k| k.name()).collect();
@@ -66,7 +66,7 @@ pub fn draw(editor: &mut Editor, ui: &mut egui::Ui) {
     });
     ui.data_mut(|d| d.insert_temp(id, kept.clone()));
     ScrollArea::vertical().id_salt("log").auto_shrink(false).stick_to_bottom(true).show(ui, |ui| {
-        const COLUMNS: &[(&str, bool)] = &[("seconds", true), ("graph", false), ("kind", false), ("what", false)];
+        const COLUMNS: &[(&str, bool)] = &[("seconds", true), ("program", false), ("kind", false), ("what", false)];
         if kept.2.is_empty() {
             let kinds = Kind::ALL.iter().filter(|k| !editor.hidden.contains(k)).map(|k| k.name()).collect::<Vec<_>>();
             ui.weak(format!("Nothing yet: what happens is listed here as it does, of the kinds ticked ({}).", kinds.join(", ")));

@@ -546,7 +546,7 @@ pub fn scattered(seed: u64, count: usize, wires: usize, keep_apart: bool) -> (Ve
     (boxes.clone(), ends.collect())
 }
 
-/// The editor's lines choosing the tests' world for the inputs of graph `g`.
+/// The editor's lines choosing the tests' world for the inputs of program `g`.
 pub fn world_lines(g: &mr_core::BuiltStructure) -> Vec<String> {
     mr_testing::worlds_chosen(g).iter().take(1).map(|(_, w)| format!("world {w}")).collect()
 }
@@ -603,7 +603,7 @@ pub fn until(s: &mut Session, drive: &Drive, what: &str, done: impl Fn(&Session)
     said
 }
 
-/// Goes on, the frames of every open graph shown in a tile of `size`, until `done`; a test
+/// Goes on, the frames of every open program shown in a tile of `size`, until `done`; a test
 /// waiting over ten minutes fails saying what it waited for, the shown session's state and the
 /// log.
 pub fn until_shown(e: &mut mr_editor::editor::Editor, size: [u32; 2], what: &str, done: impl Fn(&mr_editor::editor::Editor) -> bool) {

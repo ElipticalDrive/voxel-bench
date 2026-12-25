@@ -18,7 +18,7 @@ type Work = Box<dyn FnOnce() -> Then + Send>;
 pub enum Way {
     Read,
     Write,
-    /// Reads or writes a file of the editor's own (what the chooser shows of a graph file,
+    /// Reads or writes a file of the editor's own (what the chooser shows of a program,
     /// what the editor keeps): no command waits for it, and the toolbar does not say it.
     Aside,
 }

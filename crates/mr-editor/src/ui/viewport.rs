@@ -1,4 +1,4 @@
-//! The view: a tile per output and observed edge of every open graph's program that goes there.
+//! The view: a tile per output and observed edge of every open program that goes there.
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Vec2};
 
 use std::{
@@ -92,7 +92,7 @@ enum Of {
     Nothing,
 }
 
-/// One tile: a graph, and a value its program gives.
+/// One tile: a program, and a value its program gives.
 struct Tile {
     graph: u64,
     name: String,
@@ -121,7 +121,7 @@ fn columns(n: usize, size: Vec2) -> usize {
 }
 
 impl Ui {
-    /// Every tile of the open graphs.
+    /// Every tile of the open programs.
     fn tiles(&mut self, editor: &Editor) -> Vec<Tile> {
         let mut tiles = vec![];
         for o in &editor.graphs {
@@ -155,7 +155,7 @@ impl Ui {
         self.flying = false;
         let tiles = self.tiles(editor);
         if tiles.is_empty() {
-            let why = if editor.graphs.is_empty() { "No graph is open: 📂 Open" } else { "No output goes to the view" };
+            let why = if editor.graphs.is_empty() { "No program is open: 📂 Open" } else { "No output goes to the view" };
             ui.painter().text(all.center(), Align2::CENTER_CENTER, why, FontId::proportional(18.0), Color32::GRAY);
             return;
         }
@@ -178,8 +178,8 @@ impl Ui {
             let ppp = ui.ctx().pixels_per_point();
             let snap = |p: Pos2| (p * ppp).round() / ppp;
             let rect = Rect::from_min_max(snap(rect.min), snap(rect.max));
-            // A graph's frames are of the size of its first tile's; those of a graph whose frames
-            // are not shown stay of the last.
+            // A program's frames are of the size of its first tile's; those of a program whose
+            // frames are not shown stay of the last.
             let given = editor.graphs.iter().any(|o| o.id == tiles[i].graph && !o.session.outputs().is_empty());
             let sizes = tiles[i].value().is_some() || !given;
             if sizes && !sized.contains(&tiles[i].graph) {

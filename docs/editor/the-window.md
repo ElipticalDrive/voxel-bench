@@ -6,19 +6,19 @@ place: the centre, a group of tabs, or a window of its own.
 
 | Pane | Starts in | Shows |
 |---|---|---|
-| Graph | the centre | the shown graph's canvas or, by the switch above it, its text |
-| View | the right dock, upper | what the open graphs give, flown through |
+| Graph | the centre | the shown program's canvas or, by the switch above it, its text |
+| View | the right dock, upper | what the open programs give, flown through |
 | Inspector | the right dock, lower | what is selected, in full |
-| Knobs | the right dock, lower | every knob of the shown graph, by node, with a filter |
-| Post effects | the right dock, lower | the chain of post effects run after the graphs, with their knobs: the editor's setting |
-| Status | the right dock, lower | how every open graph runs: speed, placement, builds |
+| Knobs | the right dock, lower | every knob of the shown program, by node, with a filter |
+| Post effects | the right dock, lower | the chain of post effects run after the programs, with their knobs: the editor's setting |
+| Status | the right dock, lower | how every open program runs: speed, placement, builds |
 | Keys | the right dock, lower | every key and mouse gesture |
 | Library | the left dock | what there is: components, edge types, APIs, worlds |
-| Text | the left dock | the shown graph's program's source, and why it does not build |
-| Log | the bottom dock | what happened, with its time and graph |
-| Cost | the right dock, lower | what the shown graph's frame costs, row by row: functions, the rest, unaccounted |
+| Text | the left dock | the shown program's source, and why it does not build |
+| Log | the bottom dock | what happened, with its time and program |
+| Cost | the right dock, lower | what the shown program's frame costs, row by row: functions, the rest, unaccounted |
 | Explain | the right dock, lower | what the pointer is over, else what is selected, in sentences; with neither, what each mark of the canvas means |
-| Inputs | the right dock, lower | every input node of the shown graph, its fields, world and settings, with a filter |
+| Inputs | the right dock, lower | every input node of the shown program, its fields, world and settings, with a filter |
 
 The left and bottom docks start collapsed to a strip.
 
@@ -44,21 +44,21 @@ Esc in a tile leaves it.
 command of the script's table (below), each with its arguments, what it does and the keys that
 make it; the words typed narrow it as in the Open picker, and Enter or a click picks one. A
 command with arguments then lists the choices for each in turn: the panes, the places and sides
-of the docks, groups of tabs, the words it takes (`on`/`off` and the like), the shown graph's
+of the docks, groups of tabs, the words it takes (`on`/`off` and the like), the shown program's
 nodes, inputs and outputs, a node's knobs, the library's components and worlds, `-` where it
 takes a value out, `without it` where the rest may be left out, and what is typed (any other
 argument, a number or a path, is typed). Whole, the command is made as its script line is;
 Escape leaves. A command that cannot be made now is dim and says why: nothing to undo or redo,
-nothing selected, nothing copied, no graph shown, or a step only a script takes (`wait`,
+nothing selected, nothing copied, no program shown, or a step only a script takes (`wait`,
 `window`, `shot`).
 
 **The tour.** The command `tour` (in the palette; the empty graph's hint names it) opens a
 new program (`new`: its source written, its build empty, not built until it is saved; unless the
 one shown is empty) and a window at the bottom left that builds a first
-graph step by step, up to a picture in the view: each step says what to do and where, in the
-library's own words for what it names, and goes on once the graph or its program is as the step
-says, however it was done. `do it for me` makes the step's script lines, `back` shows the step
-before (it stays until the graph changes), `leave` closes it. The tour is a file of steps
+program step by step, up to a picture in the view: each step says what to do and where, in the
+library's own words for what it names, and goes on once the program, or how it runs, is as the
+step says, however it was done. `do it for me` makes the step's script lines, `back` shows the step
+before (it stays until the program changes), `leave` closes it. The tour is a file of steps
 (`tours/`), its format in `tour.rs`.
 
 **The toolbar,** left to right:
@@ -68,7 +68,7 @@ before (it stays until the graph changes), `leave` closes it. The tour is a file
   `new.rs` file, not built yet), the file typed if there is one, the recent files
   and the shipped renderers, by name, every one of them listed there and opened as a copy of
   the structure its program builds. The
-  repository records no graph as verified correct (its scores are per component), so the list
+  repository records no program as verified correct (its scores are per component), so the list
   marks none. Each file says what it is: a shipped program from what is built in; a source
   of your own is built with cargo and run to be listed, as opening it does: its leading comment, then what it
   is made of (node types, components, input types, devices and APIs it states; with no comment,
@@ -87,7 +87,7 @@ before (it stays until the graph changes), `leave` closes it. The tour is a file
   it; `−` folds it again. A click keeps only the files
   having it, another click lets it go, several keep the files having every one, and the words
   typed narrow the list as well. Above the files, `tree | list` (kept with the session): as a
-  tree (the default), the files are classed by kinds derived from each graph, nothing named by
+  tree (the default), the files are classed by kinds derived from each program, nothing named by
   hand, rank by rank: how the image comes about (the node type of what feeds the first node
   every input reaches, from where two inputs meet: `query_hits`, `face_hits`, `height_hits`,
   `tiled_hits`), what stands between it and the inputs that reach that node only through it
@@ -98,7 +98,7 @@ before (it stays until the graph changes), `leave` closes it. The tour is a file
   opens or folds a branch, Right opens and Left folds it (at a file, its branch). The words
   typed and the chips narrow the tree: branches of no match are gone, the rest open. A file of
   no kind (not read, or `New`) stands at the top. As a list, the files are in their groups as
-  before. 📄 Copy: the same files, each opened as a copy: a graph of no file (its tab says
+  before. 📄 Copy: the same files, each opened as a copy: a program of no file (its tab says
   `(copy)`, its tip the file read); 💾 Save is off for it, Ctrl+S and Save as ask for a place,
   and the file read is refused there: a copy never writes it. A shipped renderer is only ever
   opened as a copy; Save as onto a `.rs` file (the Text pane's `open as my own copy`) writes its source there and
@@ -108,19 +108,19 @@ before (it stays until the graph changes), `leave` closes it. The tour is a file
   writes the program's source into its file; Save as asks for a path (relative to where the editor
   was started) and says when it replaces a file; Esc or a click beside the question leaves it.
   ⟲ ⟳ undo and redo.
-- The open graphs as tabs: a dot with the graph's state (below), its name, `*` when it has
-  unsaved edits, ✖ to close it (it asks first when there are unsaved edits). `+` opens a graph
+- The open programs as tabs: a dot with the program's state (below), its name, `*` when it has
+  unsaved edits, ✖ to close it (it asks first when there are unsaved edits). `+` opens a program
   beside, even one that is open. Hovering a tab gives its path.
 - ⏸/▶ (Ctrl+P) pauses and runs every renderer: paused, no frames are asked for and edits do not
   reach the renderers (nothing is compiled, no knob set; the view says it is paused); running
-  again applies each graph as it then stands. ↻ restarts the shown graph's renderer (F5); `cap fps`
-  and `want fps` take a frame cap and the rate wanted (a number above 0, empty for none; typed as
-  a number under [Knobs](knobs.md) is, a refused value red).
+  again applies each program as it then stands. ↻ restarts the shown program's renderer (F5);
+  `cap fps` and `want fps` take a frame cap and the rate wanted (a number above 0, empty for none; typed
+  as a number under [Knobs](knobs.md) is, a refused value red).
 - ⇄ swaps the View and the graph; ⚙ opens the
   [preferences](preferences-and-what-is-kept.md); a notice and the reason a command was refused
   are written at the end.
 
-**A graph's state** is the dot on its tab, the line under the canvas's top edge (one row, cut
+**A program's state** is the dot on its tab, the line under the canvas's top edge (one row, cut
 where it is longer, whole on hover: the canvas does not move when it changes), in the Status
 and in the View's tiles. It is one of:
 
@@ -129,6 +129,6 @@ and in the View's tiles. It is one of:
 | running as shown | green | `runs`, and what its outputs leave out, if anything |
 | compiling | blue | `compiling…`, and that the old program still runs when it does |
 | building | green, a quarter disc in a ring | `runs in its dynamic form; builds under way` |
-| not as shown | orange | `does not compile (N reasons); still running the last graph that did` |
+| not as shown | orange | `does not compile (N reasons); still running the last program that did` |
 | nothing runs | orange | `does not compile (N reasons)` |
 | failed | red | `failed at NODE: REASON`, with a `↻ restart` button |

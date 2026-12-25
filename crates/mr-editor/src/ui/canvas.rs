@@ -1,4 +1,4 @@
-//! The shown graph's canvas: its nodes and wires, where they can be read, what is wrong with
+//! The shown program's canvas: its nodes and wires, where they can be read, what is wrong with
 //! them, selected and moved.
 use crate::ui::tip::Tip;
 use egui::{Align2, Color32, CornerRadius, FontId, Galley, Id, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2, epaint::CubicBezierShape};
@@ -231,7 +231,7 @@ impl Canvas {
 
     pub fn draw(&mut self, editor: &mut Editor, ui: &mut Ui) {
         let Some(open) = editor.shown() else {
-            ui.centered_and_justified(|ui| ui.label("No graph is open: 📂 Open"));
+            ui.centered_and_justified(|ui| ui.label("No program is open: 📂 Open"));
             return;
         };
         let (graph, session) = (open.doc.graph(), &open.session);
@@ -284,7 +284,7 @@ impl Canvas {
         done.0.into_iter().for_each(|c| editor.push(c));
     }
 
-    /// The graph's state, and what belongs to nothing drawn. The state is one row whatever it
+    /// The program's state, and what belongs to nothing drawn. The state is one row whatever it
     /// says (cut, whole on hover): the canvas under it stays where it is when the state changes.
     fn state(&mut self, ui: &mut Ui, (state, timed): (&State, bool), paused: bool, scene: &Scene, done: &mut Done) {
         ui.add_space(3.0);
@@ -335,7 +335,7 @@ impl Canvas {
         let under = |r: &egui::Response| last.map(|f| f.world(r.rect.left_bottom()).into());
         ui.horizontal_wrapped(|ui| {
             ui.add_space(4.0);
-            let why = "A node of no unit of its own is in the default unit. It lives on the host's device, the one the system itself runs on: the graph does not say it and cannot change it.";
+            let why = "A node of no unit of its own is in the default unit. It lives on the host's device, the one the system itself runs on: the program does not say it and cannot change it.";
             let host = scene.host.as_deref().unwrap_or("none: no API of the library reaches the host");
             ui.label(RichText::new(format!("default unit = {host}")).color(knobs::DIM)).tip(why);
             ui.add_space(8.0);

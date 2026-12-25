@@ -1,8 +1,8 @@
 ## The view
 
-A tile per output that goes to the view and per observed edge shown, of every open graph, side
-by side. A tile shows its value scaled to fit, and in its corner: graph, output name and type;
-frames per second and the frame time; the graph's state when it is not plain `runs` (a failure
+A tile per output that goes to the view and per observed edge shown, of every open program, side
+by side. A tile shows its value scaled to fit, and in its corner: program, output name and type;
+frames per second and the frame time; the program's state when it is not plain `runs` (a failure
 whole, with `↻ restart`); what the output leaves out; the element under the pointer (each field of
 it by name and value). O hides these texts.
 
@@ -23,13 +23,13 @@ gestures](keys-and-gestures.md); shown one frame pixel per screen pixel (Z), a f
   pointer;
 - `table`: a set of items: how many, and rows with a column per field, drawn on demand.
 
-The choice and the maximum are kept per graph and output. An open value (no stored form) says
+The choice and the maximum are kept per program and output. An open value (no stored form) says
 it cannot be shown, and why. `save picture` writes the tile as it is shown, with the words of the
 value beside it, into `runs/`. `remove the tile` sends the output nowhere; for an observed edge
 it can also stop observing.
 
 **Observing an edge.** `show in the view` on an edge observes it under a name and gives it a
-tile: the editor's (`observe A.out B.in NAME`, kept with the graph's session, never in the
+tile: the editor's (`observe A.out B.in NAME`, kept with the program's session, never in the
 program's source), its program compiled anew by its worker of its own structure, no build. On an
 output port it uses an output node or an edge of the port that there is, and where there is neither adds an output node, which is written into
 the program's source (refused for a shipped program).

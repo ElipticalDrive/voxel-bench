@@ -52,7 +52,7 @@ fn no_label_of_a_library_component_names_a_rust_type() {
 }
 
 /// The library's refusals, the refusal of a type it has not and of a field a type has not, and
-/// per graph file the refusals of the graph with its first and last edges' sources swapped
+/// per program the refusals of its structure with its first and last edges' sources swapped
 /// (mismatched types, each named).
 #[test]
 fn no_refusal_names_a_rust_type() {
@@ -83,10 +83,10 @@ fn no_refusal_names_a_rust_type() {
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
-/// The image a shipped graph gives is shown as a field of colours: the spine's output `image`
+/// The image a shipped program gives is shown as a field of colours: the spine's output `image`
 /// is read off the port of the node writing it.
 #[test]
-fn the_image_of_a_shipped_graph_reads_field_of_colours() {
+fn the_image_of_a_shipped_program_reads_field_of_colours() {
     let lib = mr_parts::library();
     let g = mr_testing::structure("spine");
     let (_, end) = g.outputs.iter().find(|(name, _)| name == "image").expect("an output image");

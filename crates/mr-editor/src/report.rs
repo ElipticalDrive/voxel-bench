@@ -1,4 +1,4 @@
-//! An open graph's status as groups of rows: everything its running program reports and its
+//! An open program's status as groups of rows: everything it reports as it runs and its
 //! session knows, each name of a node or edge with the item it is.
 use std::time::Duration;
 

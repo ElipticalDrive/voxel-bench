@@ -80,7 +80,7 @@ fn closing_does_not_wait_for_a_renderer() {
 }
 
 #[test]
-fn routing_a_shipped_graph_is_fast_enough_for_every_frame_of_a_drag() {
+fn routing_a_shipped_program_is_fast_enough_for_every_frame_of_a_drag() {
     let library = Described::new(&mr_parts::library());
     let mut slowest = Duration::ZERO;
     for path in shipped() {

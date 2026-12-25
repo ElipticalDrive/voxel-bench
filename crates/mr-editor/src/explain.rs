@@ -240,7 +240,7 @@ pub enum Explained {
     Said(Vec<String>),
 }
 
-/// What the Explain pane says of the shown graph: its selection, else the legend.
+/// What the Explain pane says of the shown program: its selection, else the legend.
 pub fn of(editor: &Editor) -> Explained {
     at(editor, None)
 }
@@ -265,7 +265,7 @@ pub fn at(editor: &Editor, pointed: Option<&Pointed>) -> Explained {
     }
 }
 
-/// Sentences of one port of the shown graph: its type, what feeds or reads it, why it is
+/// Sentences of one port of the shown program: its type, what feeds or reads it, why it is
 /// unconnected; then the reasons naming its node.
 pub fn port(editor: &Editor, open: &Open, end: &End, input: bool) -> Vec<String> {
     let g = open.doc.graph();
@@ -365,7 +365,7 @@ fn type_of(ty: Option<&str>) -> String {
     ty.map_or("a type not known".into(), |t| format!("`{t}`"))
 }
 
-/// Sentences of one item of the shown graph.
+/// Sentences of one item of the shown program.
 pub fn item(editor: &Editor, open: &Open, item: &Item) -> Vec<String> {
     let g = open.doc.graph();
     let lib = &editor.library;

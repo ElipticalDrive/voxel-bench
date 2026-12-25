@@ -1,8 +1,8 @@
-//! The boundary of a graph: what feeds each input node, where each output goes, how the graph is
-//! run. What drives a field, what feeds a type and which features there are is found
+//! The boundary of a structure: what feeds each input node, where each output goes, how the
+//! structure is run. What drives a field, what feeds a type and which features there are is found
 //! by type among what the library and the worlds declare.
 //!
-//! [`Around`] is what the program around a graph sets beside what its file holds, [`Change`] a
+//! [`Around`] is what the program around a structure sets beside what its file holds, [`Change`] a
 //! change of it. [`input`], [`output`] and [`page`] are it as lines, drawn alike on the canvas
 //! and in the inspector. [`Boundary`] gives a running program its inputs' values.
 use std::path::PathBuf;
@@ -31,7 +31,7 @@ pub enum By {
     Typed,
     /// The viewpoint flown.
     Flown,
-    /// The size of the tile the graph's frames are shown in.
+    /// The size of the tile the structure's frames are shown in.
     View,
 }
 
@@ -46,14 +46,14 @@ impl By {
 
     pub fn doc(self) -> &'static str {
         match self {
-            By::Typed => "the value typed, kept with the graph by the editor",
+            By::Typed => "the value typed, kept with the program by the editor",
             By::Flown => "flown: follows the camera flown in the view",
             By::View => "follows the view: the size of the tile the frames are shown in",
         }
     }
 }
 
-/// What the program around a graph sets, beside what its file holds.
+/// What the program around a structure sets, beside what its file holds.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Around {
     /// The fields typed though something drives them: input, field.
@@ -64,7 +64,7 @@ pub struct Around {
     /// The edges observed otherwise than the program says: the edge, the name it is seen
     /// under (`None`: not observed).
     pub observed: Vec<(EdgeId, Option<String>)>,
-    /// The world chosen: it feeds every input of the graph it can.
+    /// The world chosen: it feeds every input of the structure it can.
     pub world: Option<String>,
     /// The worlds' settings: world, setting, value.
     pub settings: Vec<(String, String, f64)>,
@@ -90,7 +90,7 @@ pub enum Change {
     Field { input: String, field: String, value: Option<f64> },
     /// An edge is observed under `name` (`None`: not observed).
     Observe { edge: EdgeId, name: Option<String> },
-    /// The one world: it feeds every input of the graph it can.
+    /// The one world: it feeds every input of the structure it can.
     World(String),
     /// `None`: its default.
     Setting { world: String, setting: String, value: Option<f64> },
@@ -178,7 +178,7 @@ impl Change {
             Change::World(world) => {
                 let all = feeders(graph, library);
                 let these = || names(all.iter().map(|(w, _)| w.name).collect());
-                all.iter().find(|(w, _)| w.name == world).map(drop).ok_or_else(|| format!("no world `{world}` feeds an input of this graph (these do: {})", these()))
+                all.iter().find(|(w, _)| w.name == world).map(drop).ok_or_else(|| format!("no world `{world}` feeds an input of this program (these do: {})", these()))
             }
             Change::Setting { world, setting, .. } => {
                 let all = || names(library.worlds.iter().map(|w| w.name).collect());
@@ -327,7 +327,7 @@ impl Around {
         }
     }
 
-    /// `graph` with the values and observing said here over what its program says: the graph
+    /// `graph` with the values and observing said here over what its program says: the structure
     /// shown and run.
     pub fn over(&self, graph: &mut BuiltStructure) {
         for (input, field, value) in &self.fields {
@@ -343,7 +343,7 @@ impl Around {
         }
     }
 
-    /// Whether running its graph otherwise than `other` says takes another program: its worlds
+    /// Whether running its structure otherwise than `other` says takes another program: its worlds
     /// start from a state of nothing.
     pub fn anew(&self, other: &Around) -> bool {
         (&self.options, &self.world, &self.settings) != (&other.options, &other.world, &other.settings)
@@ -386,7 +386,7 @@ impl Around {
     }
 }
 
-/// What a line of the boundary is drawn from, beside the graph and the library.
+/// What a line of the boundary is drawn from, beside the structure and the library.
 #[derive(Clone, Copy)]
 pub struct Outside<'a> {
     pub around: &'a Around,
@@ -401,7 +401,7 @@ pub struct Outside<'a> {
 }
 
 impl<'a> Outside<'a> {
-    /// Of a graph that does not run.
+    /// Of a structure that does not run.
     pub fn of(around: &'a Around) -> Outside<'a> {
         Outside { around, pose: None, size: None, held: false, features: &[], written: &[] }
     }
@@ -455,7 +455,7 @@ pub struct Row {
     pub refused: Vec<String>,
 }
 
-/// A line of an input node, an output node or the graph's own page.
+/// A line of an input node, an output node or the program's own page.
 #[derive(Clone, Debug)]
 pub enum Line {
     Row(Row),
@@ -472,7 +472,7 @@ fn change(c: Change) -> Command {
     Command::Around(Which::Shown, c)
 }
 
-/// The run of the graph shown measures the time of each function its frames run, or no longer
+/// The run of the structure shown measures the time of each function its frames run, or no longer
 /// does (the option `time_functions`, back to its default): what the canvas's heat map shows.
 pub fn timed(on: bool) -> Command {
     change(Change::Option { name: "time_functions".into(), value: on.then_some(1.0) })
@@ -599,7 +599,7 @@ pub fn output(graph: &BuiltStructure, library: &Described, o: &Outside, name: &s
             let doc = library.features.get(f).map_or("", |f| f.doc);
             rows(s, f, 0.0, doc, &|ty| library.stated(ty).contains(f))
         });
-        // Those of the system itself, which every graph has.
+        // Those of the system itself, which every structure has.
         let of_system = OF_SYSTEM.iter().flat_map(|f| {
             rows(s, f.name, f64::from(u8::from(f.default)), f.doc, &|ty| library.of_system(ty).contains(f))
         });
@@ -649,7 +649,7 @@ pub fn summary(lines: &[Line]) -> String {
     out.join(" · ")
 }
 
-/// The rows of how a graph is run.
+/// The rows of how a structure is run.
 pub fn page(o: &Outside) -> Vec<Line> {
     let a = o.around;
     let mut run = vec![];
@@ -730,7 +730,7 @@ impl Boundary {
     /// (its compilation then gives the reasons too).
     pub fn of(graph: &BuiltStructure, lib: &Library, around: &Around) -> Result<Boundary, String> {
         let feeder = feeder(graph, around)?;
-        // What each value holds is traced from its readers: the graph's edges kept.
+        // What each value holds is traced from its readers: the structure's edges kept.
         let read = BuiltStructure { inputs: graph.inputs.iter().filter(|i| is_read(graph, &i.name)).cloned().collect(), ..graph.clone() };
         let graph = BuiltStructure { inputs: read.inputs.clone(), ..BuiltStructure::default() };
         Ok(Boundary {
@@ -773,7 +773,7 @@ impl Boundary {
             let own: Vec<_> = own.map(|f| (f.1.clone(), f.2)).collect();
             set.extend(own);
         }
-        // An input none of whose fields is driven keeps its value in the graph, given all the
+        // An input none of whose fields is driven keeps its value in the structure, given all the
         // same: it may have been driven before.
         let driven = self.given.words(fields)?;
         let whole = self.whole.words(whole)?;

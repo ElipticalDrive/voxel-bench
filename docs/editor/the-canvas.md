@@ -1,8 +1,8 @@
 ## The canvas
 
-Above the graph pane, always, a switch: `✏ graph` shows the shown graph's canvas, `📄 text` its
-program's source, editable as in the Text pane (`form text`, `form graph`; per open graph;
-graphs open as text when the preference `open graphs as text` is on, `open-as-text on`).
+Above the graph pane, always, a switch: `✏ graph` shows the shown program's canvas, `📄 text` its
+program's source, editable as in the Text pane (`form text`, `form graph`; per open program;
+programs open as text when the preference `open programs as text` is on, `open-as-text on`).
 
 The graph is drawn from the input nodes on the left to the output nodes on the right: columns
 by the longest path from the inputs (edges marked late, async or iterated do not count), rows
@@ -21,7 +21,7 @@ plainly (out, across halfway, in) until the routing comes; a routing under way i
 when a newer one is asked. A node that was moved keeps its place;
 `tidy` (under
 the canvas's top edge, and the script's `tidy`) puts every node back where the layout puts it.
-Under the top edge are also the graph's state and `fit`.
+Under the top edge are also the program's state and `fit`.
 
 **Forms by zoom.** What a node draws, and the room it takes, depends on the zoom: from 0.66 up
 all of it (header, ports, knobs, reasons); from 0.5 its header and ports; below, its header
@@ -48,7 +48,7 @@ averaged over the last 8 frames measured. A box run on a device says `not measur
 its time is not known, never shown as cheap.
 
 **The Cost pane** (🔥 Cost, `show cost`) is the same measuring as a table. Shown, it turns the
-measuring on for the shown graph (the run starts again measuring); hidden again (another tab in
+measuring on for the shown program (the run starts again measuring); hidden again (another tab in
 front, its dock collapsed) it turns off what it turned on, unless 🔥 had turned it on before.
 Its header says the last measured frame's milliseconds (the driver's turn giving it: inputs,
 knobs, the renderer's frame, files written, the status asked), the frames per second over the
@@ -69,7 +69,7 @@ nothing changed runs no function: its rows are the parts alone.
 
 **The Explain pane** (💡 Explain, `show explain`) says what the pointer is over, as the hint line
 learns it (kept while the pointer is over the pane itself, to be read), else what is selected on the
-shown graph's canvas, in sentences: a port, its type, what feeds or reads it and why it has no
+shown program's canvas, in sentences: a port, its type, what feeds or reads it and why it has no
 connection, then the reasons naming its node; a value's row (on the canvas, in the Knobs pane, the
 Inspector or an input node), its value and documentation, its default, the values it takes by name,
 who sets it and what a click on its mark does, why it is refused; a node, its component and what the
@@ -128,11 +128,11 @@ Badges sit at the middle of a wire where they cover no box; they show at the ful
 
 **Reasons in place.** Every reason the compiler gives is written where it belongs: on the node,
 the port, the edge, the knob row, or, where it names nothing drawn, under the canvas's top edge.
-Nothing is only on hover. A graph that does not compile is shown as it is, with the program of
-the last graph that did compile still running (the state says so).
+Nothing is only on hover. A program that does not compile is shown as it is, with the
+last one that did compile still running (the state says so).
 
 **The units strip** is at the canvas's top: `default unit = DEVICE` (the host's device, which
-the graph cannot change), then each unit as `unit NAME = devices` with its colour chip.
+the program cannot change), then each unit as `unit NAME = devices` with its colour chip.
 A unit is renamed or removed in the
 program's source; clicking its devices edits them; `+ unit` adds one by a name and a picker of the
 first device.

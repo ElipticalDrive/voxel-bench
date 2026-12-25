@@ -1,13 +1,13 @@
 ## Editing
 
 Every structural change is an edit of the program's source, made in a source of your own (a
-shipped program is read only). All edits of a graph are on one undo stack (Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y). Any
-edit other than a knob compiles the graph anew on the renderer's thread (the window does not
-stall); the new program replaces the old one when it gave its first frame.
+shipped program is read only). All edits of a program are on one undo stack (Ctrl+Z, Ctrl+Shift+Z or
+Ctrl+Y). Any edit other than a knob compiles the program anew on the renderer's thread (the window
+does not stall); the new program replaces the old one when it gave its first frame.
 
 **A program's Rust source** (a `.rs` file not built in) is opened by building its host (a small
 Rust project cargo builds under `target/hosts/`) and run in that host's worker process, compiled
-with the graph's options; the components it defines are known by their declarations, on the
+with the program's options; the components it defines are known by their declarations, on the
 canvas and in what feeds the inputs. Its files (the source and every file cargo
 says the host was built from) are watched: a change builds the host again and starts its
 worker, and the program running goes on and is shown until the new one gave its first frame;
@@ -25,7 +25,7 @@ not saved`. Where the value is no literal (a constant, an expression, a helper's
 the call is in a loop, the knob is set live alone and the pane says at which line it is
 computed. The text is edited where the structure recorded its calls (the places the program's
 calls gave), every other byte kept, comments and formatting with them. A plain structural edit
-is applied to the structure shown at once, as to any graph, and written into the text, not
+is applied to the structure shown at once, as to any program, and written into the text, not
 saved; refused by either, neither changes, and undo takes both back. Saved, the structure its
 build gives is shown in place of the one shown, whatever that was; where the canvas edited it
 and the build gives another, the log says so once. What is added is one call as a program written by hand states it, put where a
@@ -115,12 +115,12 @@ gestures](keys-and-gestures.md)):
 - *The Inspector.* What is selected in full: a node's component, node type, placement (unit,
   devices and API asked for, what it runs in), ports with what is bound, knobs; an edge's type,
   timing, fusion, whether observed, knobs, gates and how it came out; nothing selected: the
-  graph's own page (below).
-- *The Knobs pane.* Every knob of the shown graph without searching the canvas: a heading per
+  program's own page (below).
+- *The Knobs pane.* Every knob of the shown program without searching the canvas: a heading per
   node (its name and component), per edge and per gate that has knobs, the rows under it as the
   inspector draws them (below). A change there is the same edit as on the canvas, undone alike.
   The filter on top keeps the headings and knob names that have each of its words.
-- *The Inputs pane.* Every input node of the shown graph without searching the canvas: a
+- *The Inputs pane.* Every input node of the shown program without searching the canvas: a
   heading per input (its name, type and what feeds it, as a folded node says it), its lines
   under it as the inspector draws them (the boundary, below): each field with its mark, the
   world, the world's settings, paused, `empty value`, `not read`. A change there is the same

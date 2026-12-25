@@ -1,15 +1,15 @@
-//! One open graph running, in a renderer isolated by a worker process.
+//! One open program running, in a renderer isolated by a worker process.
 //!
 //! The session follows its document ([`Session::follow`]). A change of node knobs alone goes to
 //! the running program, and so does one of an input node's fields (the editor's: it sets them
 //! as knobs of the input node; a part it requests is refused so, and compiled anew). Observing
 //! another edge compiles anew; so does any other change, starting a renderer of its own from
-//! the edited graph, compiling on its thread (of a source: its worker compiles the graph shown,
-//! [`Worker::start_built`], in place of its structure); the program running until
+//! the edited structure, compiling on its thread (of a source: its worker compiles the structure
+//! shown, [`Worker::start_built`], in place of its own); the program running until
 //! then goes on, and is shown, until the new one gave its first frame (it is then dropped) or
 //! failed to compile (it then stays, and the reasons are kept). A knob the program refuses
-//! makes the graph compile anew, which tells the reasons where they belong. A program that failed is shown failed, and is made anew only by
-//! [`Session::restart`] or an edit that compiles the graph anew.
+//! makes the structure compile anew, which tells the reasons where they belong. A program that failed is shown failed, and is made anew only by
+//! [`Session::restart`] or an edit that compiles the structure anew.
 //!
 //! A program written as Rust source not built in runs in the worker of its host
 //! ([`mr_parts::host`], [`Session::hosted`]); everything after the command that starts the
@@ -102,17 +102,17 @@ pub struct Drive<'a> {
     pub chain: &'a crate::chain::Setting,
 }
 
-/// The state of an open graph, always one of these.
+/// The state of an open program, always one of these.
 #[derive(Clone, Debug, PartialEq)]
 pub enum State {
     /// Running as shown; what its outputs leave out.
     Runs { left_out: Vec<String> },
-    /// Being compiled, its graph anew or for an output asked for that its program does not
+    /// Being compiled, its structure anew or for an output asked for that its program does not
     /// compute; whether a program runs meanwhile.
     Compiling { runs: bool },
     /// Running in its dynamic form while builds are under way.
     Building,
-    /// Does not compile (so many reasons); the last graph that did runs.
+    /// Does not compile (so many reasons); the last structure that did runs.
     NotAsShown(usize),
     /// Does not compile (so many reasons); nothing runs.
     NothingRuns(usize),
@@ -128,7 +128,7 @@ impl std::fmt::Display for State {
             State::Compiling { runs: false } => write!(f, "compiling…"),
             State::Compiling { runs: true } => write!(f, "compiling… (the old program still runs)"),
             State::Building => write!(f, "runs in its dynamic form; builds under way"),
-            State::NotAsShown(n) => write!(f, "does not compile ({}); still running the last graph that did", reasons(n)),
+            State::NotAsShown(n) => write!(f, "does not compile ({}); still running the last program that did", reasons(n)),
             State::NothingRuns(n) => write!(f, "does not compile ({})", reasons(n)),
             State::Failed(why) => write!(f, "failed at {}: {}", why.at, why.reason),
         }
@@ -745,11 +745,11 @@ pub struct Speed {
     pub worst: f64,
 }
 
-/// An open graph running.
+/// An open program running.
 pub struct Session {
     name: String,
     lib: Library,
-    /// The graph the newest program is made of, the knobs set since among it.
+    /// The structure the newest program is made of, the knobs set since among it.
     graph: BuiltStructure,
     /// The program shown.
     current: Option<Run>,
@@ -774,7 +774,7 @@ pub struct Session {
     leaving: Leaving,
     /// Of a program built from its source by a host: the host, and the watch on its files.
     hosted: Option<Hosted>,
-    /// Of a source, whether the program compiled last was not handed the graph shown (it could
+    /// Of a source, whether the program compiled last was not handed the structure shown (it could
     /// not be: [`Worker::start_built`]), its knobs set on its own structure.
     unhanded: bool,
     /// Of a shipped program: its name, handed a worker process started by [`Launch`] with the
@@ -1017,7 +1017,7 @@ impl Session {
         }
     }
 
-    /// Makes a program of the graph anew, beside the one running: in its host's worker, the
+    /// Makes a program of the structure anew, beside the one running: in its host's worker, the
     /// knobs set live set first, or as `drive` launches one; of a source that never built,
     /// none.
     fn compile(&mut self, drive: &Drive) {
@@ -1051,8 +1051,8 @@ impl Session {
             }
             (None, Launch::Process(command)) => match (command(&options), &self.shipped) {
                 // The structure shown, as opened with its settings and set live since, compiled
-                // with the library the program of that name assembles. A shipped program's graph
-                // holds nothing only the system sets.
+                // with the library the program of that name assembles. A shipped program's
+                // structure holds nothing only the system sets.
                 (Ok(command), Some(program)) => match Worker::start_built(name, command, program, &self.graph) {
                     Ok(worker) => (Box::new(worker), vec![]),
                     Err(e) => (Box::new(Renderer::start(name, move || Err(e.clone()))), vec![]),
@@ -1068,7 +1068,7 @@ impl Session {
         self.run(renderer, knobs, drive);
     }
 
-    /// Runs the graph in `renderer` (setting `knobs` first) beside the one running.
+    /// Runs the structure in `renderer` (setting `knobs` first) beside the one running.
     fn run(&mut self, renderer: Box<dyn Isolated + Send>, knobs: Vec<Knob>, drive: &Drive) {
         self.started += 1;
         let run = Run::start(&self.graph, &self.lib, (renderer, knobs), self.around.clone(), &self.shown, self.size, drive);
@@ -1150,7 +1150,7 @@ impl Session {
         self.hosted.as_ref().and_then(|h| h.runs.as_deref())
     }
 
-    /// The library its graph is shown and fed by.
+    /// The library its structure is shown and fed by.
     pub fn library(&self) -> &Library {
         &self.lib
     }
@@ -1180,7 +1180,7 @@ impl Session {
             }
         }
         match (knobs, self.next.as_mut().or(self.current.as_mut())) {
-            // Set on a failed program, a knob would be refused: it is in the graph, for the
+            // Set on a failed program, a knob would be refused: it is in the structure, for the
             // restart.
             // A source's reasons are its build's: its program runs.
             (Some(knobs), Some(run)) if self.reasons.is_empty() || self.hosted.is_some() => run.tell(|s| s.knobs.extend(knobs)),
@@ -1188,7 +1188,7 @@ impl Session {
         }
     }
 
-    /// Feeds and runs its graph as `around` says from now on: by the newest program, or by one
+    /// Feeds and runs its structure as `around` says from now on: by the newest program, or by one
     /// made anew where it takes one.
     pub(crate) fn surround(&mut self, around: &Around, drive: &Drive) {
         if *self.around == *around {
@@ -1228,7 +1228,7 @@ impl Session {
         Said::new(Kind::File, output, format!("output {output}: {said}"))
     }
 
-    /// Makes a program of the graph anew, as asked.
+    /// Makes a program of the structure anew, as asked.
     pub fn restart(&mut self, drive: &Drive) {
         self.compile(drive);
     }
@@ -1339,8 +1339,8 @@ impl Session {
         }
     }
 
-    /// Knobs the current program refused: the graph is compiled anew with them, unless that is
-    /// under way. Of a source whose worker could not be handed the graph shown, one compiled
+    /// Knobs the current program refused: the structure is compiled anew with them, unless that is
+    /// under way. Of a source whose worker could not be handed the structure shown, one compiled
     /// anew would be set them and refuse them again: they are the reasons the program does not
     /// run as shown, on their nodes.
     fn refused(&mut self, refused: Vec<(String, String)>, drive: &Drive, say: &mut Vec<Said>) {
@@ -1359,7 +1359,7 @@ impl Session {
         }
     }
 
-    /// The state of its graph now.
+    /// The state of its structure now.
     pub fn state(&self) -> State {
         let runs = self.current.as_ref().is_some_and(|r| r.failure.is_none());
         match &self.current {
@@ -1374,7 +1374,7 @@ impl Session {
         }
     }
 
-    /// Why the graph does not compile (empty when it does, or is being compiled for the first
+    /// Why the structure does not compile (empty when it does, or is being compiled for the first
     /// time).
     pub fn reasons(&self) -> &[Invalid] {
         &self.reasons
@@ -1438,7 +1438,7 @@ impl Session {
         (self.started, self.frames)
     }
 
-    /// The frame's size applied (`None`: the graph's own).
+    /// The frame's size applied (`None`: the structure's own).
     pub fn size(&self) -> Option<[u32; 2]> {
         self.size
     }
@@ -1454,7 +1454,7 @@ impl Session {
         self.current.as_ref()?.cost.as_deref()
     }
 
-    /// What it says it observes: the name, and the edge of its graph ([`Status::observed`]).
+    /// What it says it observes: the name, and the edge of its structure ([`Status::observed`]).
     pub fn observed(&self) -> &[(String, String)] {
         self.status().map_or(&[], |s| &s.observed)
     }

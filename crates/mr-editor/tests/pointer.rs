@@ -23,7 +23,7 @@ use crate::common;
 use common::*;
 
 
-/// A fit keeps what is drawn readable, a larger graph from its inputs on.
+/// A fit keeps what is drawn readable, a larger program from its inputs on.
 #[test]
 fn a_fit_stays_readable() {
     let mut h = Hand::new("spine-mesh", "wait compiled");
@@ -49,7 +49,7 @@ fn node(name: &str) -> Item {
     Item::Node(name.into())
 }
 
-/// A node of the spine, found by the graph's shape.
+/// A node of the spine, found by the program's shape.
 fn spine(find: for<'a> fn(&'a mr_core::BuiltStructure) -> &'a mr_core::structure::NodeSpec) -> mr_core::structure::NodeSpec {
     find(&mr_testing::structure("spine")).clone()
 }
@@ -73,7 +73,7 @@ fn store_id() -> String {
 
 #[test]
 fn the_canvas_is_panned_and_zoomed_about_the_pointer() {
-    // The rays: found by the graph's shape.
+    // The rays: found by the program's shape.
     let prim = mr_testing::rays(&mr_testing::structure("spine")).id.clone();
     let mut h = Hand::new("spine", CANVAS);
     h.settle();
@@ -103,7 +103,7 @@ fn the_canvas_is_panned_and_zoomed_about_the_pointer() {
 
 #[test]
 fn nodes_are_selected_and_dragged() {
-    // The rays: found by the graph's shape.
+    // The rays: found by the program's shape.
     let prim = mr_testing::rays(&mr_testing::structure("spine")).id.clone();
     let mut h = Hand::new("spine", CANVAS);
     h.settle();
@@ -692,7 +692,7 @@ fn a_unit_wraps_whole() {
 }
 
 /// A button that asks for a choice does so also while a menu is open (the click closes it). The
-/// graph files' window is a window of its own: the editor's buttons stay beside it.
+/// programs' window is a window of its own: the editor's buttons stay beside it.
 #[test]
 fn a_button_works_while_a_picker_or_menu_is_open() {
     let mut h = Hand::new("spine", CANVAS);
@@ -919,10 +919,10 @@ fn tabs_are_dragged_into_another_order() {
     assert_eq!(names(&h, Group::Right), ["keys", "view"]);
 }
 
-/// 📂 Open, a node type typed, Enter: the first graph file listed with a node of it opens (a
+/// 📂 Open, a node type typed, Enter: the first program listed with a node of it opens (a
 /// shipped one, as a copy).
 #[test]
-fn the_open_picker_opens_the_first_graph_file_typed_for() {
+fn the_open_picker_opens_the_first_program_typed_for() {
     let library = mr_editor::describe::Described::new(&mr_parts::library());
     let ty_of = |n: &mr_core::structure::NodeSpec| library.component(&n.component).and_then(|a| a.node_type).map(|t| t.0.to_string());
     let shipped = shipped();
@@ -1056,7 +1056,7 @@ fn the_hint_line_says_what_can_be_done_where_the_pointer_is() {
     h.at(EMPTY);
     h.frames(2);
     assert!(!h.texts.iter().any(|t| t.0.starts_with("the background")));
-    // A new graph says how to begin.
+    // A new program says how to begin.
     h.run("new");
     h.frames(3);
     let begin = line(&h, "An empty graph");
@@ -1199,8 +1199,8 @@ fn every_mark_is_painted_as_its_row_says() {
     h.settle();
     let cam = cam_id();
     let carried = h.edge_from(&cam);
-    check(&h, "a graph at rest", &[Mark::InFrame, Mark::Arrow], h.wire_box((&carried.from.node, &carried.from.port), (&carried.to.node, &carried.to.port)));
-    check(&h, "a graph at rest", &[Mark::Fold, Mark::KnobDefault], h.node_box(&prim));
+    check(&h, "a program at rest", &[Mark::InFrame, Mark::Arrow], h.wire_box((&carried.from.node, &carried.from.port), (&carried.to.node, &carried.to.port)));
+    check(&h, "a program at rest", &[Mark::Fold, Mark::KnobDefault], h.node_box(&prim));
     h.run(&format!("pick node {prim}"));
     h.settle();
     check(&h, "a node picked", &[Mark::Picked], h.node_box(&prim));
@@ -1342,7 +1342,7 @@ fn every_mark_is_painted_as_its_row_says() {
     h.settle();
     check(&h, "a node with an optional input unbound", &[Mark::Optional], h.port_box("ways", "maybe"));
     check(&h, "a node with one of a group unbound", &[Mark::OneOf], h.port_box("ways", "either"));
-    // Marks of what a program does as it runs, by a graph and the commands of the row: frame by
+    // Marks of what a program does as it runs, by a program and the commands of the row: frame by
     // frame until the state is there, the draw list of that frame holding each mark of the row on
     // the node in that state.
     type Holds = fn(&Hand) -> Option<String>;
@@ -1456,19 +1456,19 @@ fn a_tip_in_a_menu_covers_none_of_its_rows() {
     }
 }
 
-/// Open shows the graph files in a window of their own: typed for, one is opened by Enter and
+/// Open shows the programs in a window of their own: typed for, one is opened by Enter and
 /// by a double click, and the tab shows it; Escape closes it, opening nothing.
 #[test]
-fn the_graph_files_are_a_window_of_their_own() {
+fn the_programs_are_a_window_of_their_own() {
     let shipped = shipped();
     let spine = mr_testing::structure("spine");
-    let other = shipped.iter().map(|p| (p.clone(), mr_editor::choose::head(p).unwrap().graph)).find(|g| g.1 != spine).expect("a graph file not the spine's");
+    let other = shipped.iter().map(|p| (p.clone(), mr_editor::choose::head(p).unwrap().graph)).find(|g| g.1 != spine).expect("a program not the spine's");
     let stem = other.0.file_stem().unwrap().to_string_lossy().into_owned();
     let mut h = Hand::new("spine", "");
     let open = |h: &mut Hand| {
         h.click(h.find("📂 Open").center());
         assert!(matches!(h.asked(), Some(Asked::Pick(Choice::File { .. }))));
-        assert!(h.seen("MultiRenderer: open").is_some(), "no window of graph files");
+        assert!(h.seen("MultiRenderer: open").is_some(), "no window of programs");
     };
     // Escape: closed, nothing opened.
     open(&mut h);

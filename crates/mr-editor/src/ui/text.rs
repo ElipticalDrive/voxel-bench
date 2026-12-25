@@ -27,7 +27,7 @@ pub struct Text {
 }
 
 impl Text {
-    /// Of the open graph `id`: its program's source.
+    /// Of the open program `id`: its program's source.
     pub fn draw(&mut self, editor: &mut Editor, id: u64, ui: &mut egui::Ui) {
         let Some(open) = editor.graphs.iter().find(|o| o.id == id) else { return };
         if open.doc.code().is_none() {

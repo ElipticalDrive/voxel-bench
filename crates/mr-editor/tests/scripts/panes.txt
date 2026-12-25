@@ -1,4 +1,4 @@
-# The Status, Library and Log panes: a CPU and a GPU graph while building and after, a component,
+# The Status, Library and Log panes: a CPU and a GPU program while building and after, a component,
 # an edge type and an API open, the log after a refused knob and a failure.
 window 1700 1000
 dock status centre

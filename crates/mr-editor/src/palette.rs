@@ -2,8 +2,8 @@
 //! keys of the Keys table running it, listed by the picker and narrowed by the words typed there
 //! as any picker's entries are.
 //! A command with arguments asks for each in turn, offering the choices the editor knows (the
-//! panes, places, sides, groups of tabs, the words a command takes, the open graphs, the
-//! commands, the log's kinds, edges' timings, fusions and knobs, gates' knobs, the compile options, the shown graph's nodes, inputs, outputs, ports, units, an
+//! panes, places, sides, groups of tabs, the words a command takes, the open programs, the
+//! commands, the log's kinds, edges' timings, fusions and knobs, gates' knobs, the compile options, the shown program's nodes, inputs, outputs, ports, units, an
 //! input's fields, a node's knobs and a knob's modes, the library's components, worlds and
 //! their settings, APIs, devices and stored types) and what is typed;
 //! whole, the line is made as the script makes it.
@@ -123,7 +123,7 @@ fn choices(o: &Offer, line: &str, arg: &Arg) -> Vec<(String, String)> {
         "OUTPUT" => named(&mut o.graph.outputs.iter().map(|p| p.0.clone()), "an output node"),
         "COMPONENT" => o.library.components().into_iter().map(|(n, a)| (n.to_string(), a.doc.to_string())).collect(),
         "WORLD" => o.library.worlds.iter().map(|w| (w.name.to_string(), w.doc.to_string())).collect(),
-        "GRAPH" => {
+        "PROGRAM" => {
             let file = |o: &crate::editor::Open| o.doc.path.as_ref().map_or("no file".into(), |p| p.display().to_string());
             o.open.iter().map(|g| (g.name(o.open), file(g))).collect()
         }
@@ -183,7 +183,7 @@ fn choices(o: &Offer, line: &str, arg: &Arg) -> Vec<(String, String)> {
 }
 
 /// The knobs of a node's component.
-/// The forms of a table of first words over the loaded graph: a word taking nothing, else each
+/// The forms of a table of first words over the loaded program: a word taking nothing, else each
 /// choice of its one argument after it; a word whose arguments are offered no choices (a place,
 /// a new name, two ports) is left to be typed.
 fn forms(o: &Offer, line: &str, table: &[(&str, &str, &str)]) -> Vec<(String, String)> {

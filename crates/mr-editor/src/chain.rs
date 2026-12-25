@@ -1,13 +1,13 @@
-//! The chain of post effects as the editor holds it: its own setting, not a graph's (no graph
-//! file holds it), kept with its other settings ([`crate::prefs::Kept::chain`]). It is the
-//! effects, in order, each a library component by its name with its knobs
-//! ([`mr_parts::chain::Effect`]), and the graph output it refines where it names one
+//! The chain of post effects as the editor holds it: its own setting, not a structure's (no
+//! structure file holds it), kept with its other settings ([`crate::prefs::Kept::chain`]). It is
+//! the effects, in order, each a library component by its name with its knobs
+//! ([`mr_parts::chain::Effect`]), and the structure output it refines where it names one
 //! ([`Setting`]); the changes the user makes to it are [`Change`]s, the same from the pane, a
 //! script and the kept lines.
 use mr_core::{BuiltStructure, Library};
 pub use mr_parts::chain::Effect;
 
-/// The chain as the editor holds it: its effects, in order, and the graph output it refines by
+/// The chain as the editor holds it: its effects, in order, and the structure output it refines by
 /// name (`None`: the only output of the type its first effect refines).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Setting {
@@ -35,7 +35,7 @@ pub enum Change {
     Move(usize, usize),
     /// A knob of the effect at this place set, or (`None`) back at its default.
     Knob(usize, String, Option<f64>),
-    /// The graph output of this name refined, or (`None`) the only one of the type refined.
+    /// The structure output of this name refined, or (`None`) the only one of the type refined.
     Refines(Option<String>),
 }
 
@@ -62,8 +62,8 @@ impl Change {
 }
 
 /// `setting` changed by `change`; refused, unchanged, where a place is beyond its end or a
-/// component is not in `lib`. The output named is not held to a graph: the chain runs after
-/// every graph opened, and one giving no output of that name refuses it as it runs.
+/// component is not in `lib`. The output named is not held to a structure: the chain runs after
+/// every structure opened, and one giving no output of that name refuses it as it runs.
 pub fn apply(setting: &mut Setting, change: &Change, lib: &Library) -> Result<(), String> {
     let chain = &mut setting.effects;
     let len = chain.len();
@@ -133,7 +133,7 @@ pub fn outputs(graph: &BuiltStructure, lib: &Library) -> Vec<(String, String)> {
 }
 
 /// Of `carriers`, the components the chain may take after `graph`: those refining a type one of
-/// the graph's outputs is of.
+/// the structure's outputs is of.
 pub fn offered<'a>(carriers: &'a [(&'static str, String)], graph: &BuiltStructure, lib: &Library) -> Vec<&'a (&'static str, String)> {
     let given = outputs(graph, lib);
     carriers.iter().filter(|(_, t)| given.iter().any(|(_, g)| g == t)).collect()

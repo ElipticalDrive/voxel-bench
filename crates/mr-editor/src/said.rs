@@ -29,7 +29,7 @@ macro_rules! kinds {
 
 kinds! {
     Compiled "compiled" "a program made anew",
-    Reason "reasons" "why a graph does not compile",
+    Reason "reasons" "why a program does not compile",
     Refused "refused" "a knob or an input's value refused",
     Failure "failures" "a program that failed while running",
     Restart "restarts" "a renderer started again",
@@ -50,7 +50,7 @@ impl Kind {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Said {
     pub kind: Kind,
-    /// Where in its graph, as the compiler and a program write places; empty: nowhere.
+    /// Where in its program, as the compiler and the program running write places; empty: nowhere.
     pub at: String,
     pub text: String,
 }

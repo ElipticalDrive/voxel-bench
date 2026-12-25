@@ -1,8 +1,8 @@
-//! An open graph as a document: its graph, the leading comment lines of its file, every change
-//! as an [`Edit`], undo and redo.
+//! An open program as a document: its structure, the leading comment lines of its file, every
+//! change as an [`Edit`], undo and redo.
 //!
 //! An edit is made exactly as asked: nothing is filled in, dropped or rewritten beyond what it
-//! says, and a graph that cannot run is as editable as any. An edit is refused, saying why,
+//! says, and a structure that cannot run is as editable as any. An edit is refused, saying why,
 //! only where there is nothing to make it on (no such node or edge), or where a name it gives is
 //! taken (two things of one name could not be told apart). A document of a program's Rust source not built in, run by its host
 //! ([`crate::session::Source`]), takes the node knobs live and writes them into its source; a
@@ -55,7 +55,7 @@ impl Content {
 }
 
 /// [`Content::read`], with the source of a program run by its host, and a program's text. A
-/// program's description is its source's head comment, its graph the one it built given
+/// program's description is its source's head comment, its structure what it built given
 /// `settings`.
 fn read(path: &Path, settings: &Settings) -> Result<(Content, Option<Source>, Option<String>), String> {
     read_built(path, settings, true)
@@ -86,7 +86,7 @@ fn head(text: &str) -> String {
     text.lines().map_while(|l| l.strip_prefix("//!")).map(|l| format!("#{l}\n")).collect()
 }
 
-/// A program read: its text, the graph it builds, and how it runs where its host builds it.
+/// A program read: its text, the structure it builds, and how it runs where its host builds it.
 struct Built {
     text: String,
     graph: BuiltStructure,
@@ -164,7 +164,7 @@ impl std::fmt::Display for EdgeId {
     }
 }
 
-/// Something of a graph that can be pointed at.
+/// Something of a structure that can be pointed at.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Item {
     Node(String),
@@ -195,7 +195,7 @@ impl Item {
     }
 }
 
-/// How a graph's canvas is arranged, beside what its file holds (no edit, not undone).
+/// How a structure's canvas is arranged, beside what its file holds (no edit, not undone).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Layout {
     /// The places of the nodes moved by hand (top left corners).
@@ -321,7 +321,7 @@ impl Timing {
     }
 }
 
-/// A change of a graph. A knob, field or gate knob set to `None` is taken out of the text: it
+/// A change of a structure. A knob, field or gate knob set to `None` is taken out of the text: it
 /// has its declared default.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Edit {
@@ -379,7 +379,8 @@ pub enum Edit {
 
     /// The leading comment.
     Describe(String),
-    /// A graph's units, nodes, groups, edges and outputs beside those there, none of a name taken.
+    /// A structure's units, nodes, groups, edges and outputs beside those there, none of a name
+    /// taken.
     Insert(Box<BuiltStructure>),
     /// Source lines (statements calling on a structure, as copied from a program) pasted into
     /// a program's source ([`splice::Source::paste`]).
@@ -673,7 +674,7 @@ fn make(c: &mut Content, edit: &Edit) -> Result<(), String> {
     Ok(())
 }
 
-/// An open graph.
+/// An open program.
 #[derive(Default)]
 pub struct Document {
     /// Its file; `None`: not saved yet.
@@ -685,7 +686,7 @@ pub struct Document {
     undo: Vec<Step>,
     redo: Vec<Step>,
     /// Counts the structures a program run by its host was built to: a step of the history
-    /// gives back its graph only where it is of the same.
+    /// gives back its structure only where it is of the same.
     builds: u64,
     /// Counts the changes: what is made of it is as of one.
     version: u64,
@@ -763,7 +764,7 @@ impl Made {
     }
 }
 
-/// A state of a document, to go back to: its graph, of the structure built `build`th, and its
+/// A state of a document, to go back to: its structure, of the one built `build`th, and its
 /// program's source.
 #[derive(Clone)]
 struct Step {
@@ -1094,7 +1095,7 @@ impl Document {
     }
 
     /// The structure its source builds now, built from the source's text `text`, its program
-    /// shown: its graph from now on, saved as it is; a step of the history before gives back
+    /// shown: its structure from now on, saved as it is; a step of the history before gives back
     /// its source's text alone.
     /// Where the canvas edited the structure since it was built and the build gives another,
     /// that is said (once): the build's is shown whatever was.
@@ -1179,13 +1180,13 @@ impl Document {
         self.code.as_ref().is_some_and(|c| self.hosted.is_some() && c.text != c.saved)
     }
 
-    /// How a list of open graphs names it: its file's name, or that it has none.
+    /// How a list of open programs names it: its file's name, or that it has none.
     pub fn name(&self) -> String {
         let stem = |p: &PathBuf| p.file_stem().map(|s| s.to_string_lossy().into_owned());
         match (self.path.as_ref().and_then(stem), self.from.as_ref().and_then(stem)) {
             (Some(stem), _) => stem,
             (None, Some(from)) => format!("{from} (copy)"),
-            (None, None) => "new graph".into(),
+            (None, None) => "new program".into(),
         }
     }
 
@@ -1218,7 +1219,7 @@ impl Document {
         Ok(())
     }
 
-    /// `edit` made in its source's text (the structure shown takes it as a graph does): a
+    /// `edit` made in its source's text (the structure shown takes it as any does): a
     /// built node's knob, set live, is written into the literal of the call setting it (a call
     /// added where none does); where it can be set alone (a value computed, a call in a loop) it
     /// is set live alone and [`Code::said`] says at which line. A structural edit (and a knob of
@@ -1527,7 +1528,7 @@ impl Document {
         true
     }
 
-    /// Goes to `step`: its graph where it is of the structure shown, its source's text (the
+    /// Goes to `step`: its structure where it is of the one shown, its source's text (the
     /// file's as it is); the step back to where it was.
     fn went(&mut self, step: Step) -> Step {
         let back = Step { content: self.content.clone(), code: self.code.clone(), build: self.builds };

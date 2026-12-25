@@ -1,5 +1,5 @@
 //! A graph drawn small, without text: its boxes and wires laid out as the canvas lays them
-//! (`layout::lay`), sized by the ports its edges use. Made once per graph file read, beside it.
+//! (`layout::lay`), sized by the ports its edges use. Made once per program read, beside it.
 use mr_core::{BuiltStructure, structure::End};
 
 use crate::{
@@ -31,7 +31,7 @@ pub struct Sketched {
     pub rect: [f32; 4],
 }
 
-/// A graph laid out: its boxes (nodes, inputs, outputs in that order), its wires as start and
+/// A structure laid out: its boxes (nodes, inputs, outputs in that order), its wires as start and
 /// end, everything within `[0, 0]`..`size`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Sketch {

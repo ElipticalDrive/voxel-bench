@@ -1,7 +1,7 @@
 ## The script hook
 
 `MR_EDITOR_SCRIPT=FILE` plays a script: one command per line, blank lines and lines starting
-with `#` skipped. The commands are those the interface gives, acting on the graph shown, plus
+with `#` skipped. The commands are those the interface gives, acting on the program shown, plus
 waits, `window`, `shot` and `quit`; they are for checks and for showing how things look.
 `MR_EDITOR_SECONDS=N` closes the editor after N seconds. A line that is no command refuses the
 script whole before the window opens; a command that cannot be made is said in the log and on
@@ -13,20 +13,20 @@ copy, read only).
 
 | Command | Arguments | Does |
 |---|---|---|
-| `open` | `PATH [SETTING...]` | show the graph in that file, opening it if it is not open; a program given settings (NODE=COMPONENT, NODE.place=UNIT, NAME.KEY=VALUE) is opened anew with them |
+| `open` | `PATH [SETTING...]` | show the program in that file, opening it if it is not open; a program given settings (NODE=COMPONENT, NODE.place=UNIT, NAME.KEY=VALUE) is opened anew with them |
 | `open-beside` | `PATH` | open the file another time, beside the one open |
 | `open-copy` | `PATH` | open the file as a copy: no file of its own, saving asks where and never writes that file |
 | `new` | `[PATH]` | a new program's source, its build empty, written to PATH (else the first free new.rs) and opened |
-| `select` | `GRAPH` | show the open graph of that name |
+| `select` | `PROGRAM` | show the open program of that name |
 | `save` |  | save the program's source in its file |
 | `save-as` | `PATH` | save the program's source in another `.rs` file |
-| `close` |  | close the shown graph (asks first when it has unsaved edits) |
-| `discard` |  | close the shown graph, its unsaved edits dropped |
-| `undo` |  | undo the last edit of the shown graph |
+| `close` |  | close the shown program (asks first when it has unsaved edits) |
+| `discard` |  | close the shown program, its unsaved edits dropped |
+| `undo` |  | undo the last edit of the shown program |
 | `redo` |  | redo it |
-| `restart` |  | restart the shown graph's renderer |
+| `restart` |  | restart the shown program's renderer |
 | `pause` |  | stop every renderer asking for frames and following edits |
-| `run` |  | let them ask again, each graph as it now stands |
+| `run` |  | let them ask again, each program as it now stands |
 | `hold` | `on/off` | hold the worlds' values, or let them go on |
 | `show` | `PANE` | bring a pane in front, opening its dock |
 | `front` | `PANE` | bring a pane in front of its tabs |
@@ -43,16 +43,16 @@ copy, read only).
 | `hints` | `on/off` | the hint line along the canvas and the view shown, or not |
 | `source` | `TEXT` | the shown program's source as that text says (`\n` ends a line), typed, not saved |
 | `source-keep` | `file/mine` | its source's file changed on disk under unsaved text: take the file's, or keep the text typed (saving then writes it over the file's) |
-| `form` | `text/graph` | the shown graph in the graph pane as its program's source or its canvas (the switch above the pane) |
-| `open-as-text` | `on/off` | graphs opened shown as their text in the graph pane, or as their canvas |
+| `form` | `text/graph` | the shown program in the graph pane as its source or its canvas (the switch above the pane) |
+| `open-as-text` | `on/off` | programs opened shown as their text in the graph pane, or as their canvas |
 | `preferences` | `on/off` | the preferences window |
 | `heard` |  | take the notice of a start away |
-| `chain-add` | `NAME` | the component NAME at the end of the chain of post effects run after the graphs (the editor's setting) |
+| `chain-add` | `NAME` | the component NAME at the end of the chain of post effects run after the programs (the editor's setting) |
 | `chain-remove` | `N` | the chain's Nth post effect taken out (from 0) |
 | `chain-move` | `N N` | the chain's post effect at the first place moved to the second |
 | `chain-knob` | `N NAME VALUE` | a knob of the chain's Nth post effect set (`-`: back at its default) |
-| `chain-refines` | `OUTPUT or -` | the graph output the chain refines (`-`: the only output of the type its first effect refines) |
-| `pick` | `ITEM or -` | select one item (`-`: none); `ITEM of GRAPH` shows that graph |
+| `chain-refines` | `OUTPUT or -` | the program output the chain refines (`-`: the only output of the type its first effect refines) |
+| `pick` | `ITEM or -` | select one item (`-`: none); `ITEM of PROGRAM` shows that program |
 | `pick-also` | `ITEM` | select another beside what is selected |
 | `delete` |  | remove what is selected |
 | `move` | `ITEM X Y` | put an item's top left corner at a place of the canvas |
@@ -120,7 +120,7 @@ copy, read only).
 | `output-from` | `OUTPUT A.out` | what an output node shows (refused: edited in the source) |
 | `lock` | `INPUT FIELD [VALUE]` | make a field the value typed (the one it has, or the one given) |
 | `drive` | `INPUT FIELD` | what drives a field again (the pose flown, the size of the view) |
-| `world` | `WORLD` | the one world: it feeds every input of the graph it can feed |
+| `world` | `WORLD` | the one world: it feeds every input of the program it can feed |
 | `setting` | `WORLD NAME VALUE or -` | set one of a world's settings |
 | `goes` | `OUTPUT WHERE` | where an output goes: view, nowhere or file PATH |
 | `show-as` | `OUTPUT HOW or -` | image, by FIELD, table or `-` (as its type is): how a value is shown |
@@ -132,9 +132,9 @@ copy, read only).
 | `write` | `OUTPUT on/off` | whether an output's file is written every frame |
 | `write-one` | `OUTPUT` | write the frame shown to the output's file |
 | `option` | `OPTION VALUE or -` | a compile option |
-| `describe` | `TEXT` | the graph's description (`\n` ends a line) (refused: edited in the source) |
+| `describe` | `TEXT` | the program's description (`\n` ends a line) (refused: edited in the source) |
 | `insert` | `TEXT` | paste source lines into the program's source, as pasting does (`\n` ends a line) |
-| `wait` | `N/compiled/SECONDS s` | N frames; until all graphs compiled or failed; that long |
+| `wait` | `N/compiled/SECONDS s` | N frames; until all programs compiled or failed; that long |
 | `window` | `W H` | ask for that window size |
 | `shot` | `PATH` | save the window as a PNG |
 | `quit` |  | close the editor, unsaved edits dropped |

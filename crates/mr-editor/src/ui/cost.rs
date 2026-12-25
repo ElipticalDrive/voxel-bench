@@ -1,4 +1,4 @@
-//! The Cost pane: what the shown graph's last measured frame cost, row by row.
+//! The Cost pane: what the shown program's last measured frame cost, row by row.
 use crate::ui::tip::Tip;
 use std::time::Duration;
 
@@ -13,11 +13,11 @@ use crate::{
 
 pub fn pane(editor: &mut Editor, ui: &mut egui::Ui) {
     let Some(open) = editor.shown() else {
-        ui.label("No graph is shown.");
+        ui.label("No program is shown.");
         return;
     };
     let Some(c) = open.session.cost() else {
-        ui.label("Measuring the shown graph's frames: the first comes with its next frame.");
+        ui.label("Measuring the shown program's frames: the first comes with its next frame.");
         ui.ctx().request_repaint_after(Duration::from_millis(250));
         return;
     };

@@ -128,7 +128,7 @@ pub struct Device {
     pub apis: Vec<&'static str>,
 }
 
-/// A node of a graph: its component's declaration, and the ports its edges name that it has
+/// A node of a structure: its component's declaration, and the ports its edges name that it has
 /// not.
 #[derive(Clone)]
 pub struct NodeAbout {
@@ -138,7 +138,7 @@ pub struct NodeAbout {
     pub outputs: Vec<PortAbout>,
 }
 
-/// A field of an input node's value, as the graph gives it.
+/// A field of an input node's value, as the structure gives it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FieldAbout {
     pub name: String,
@@ -542,7 +542,7 @@ impl Described {
         NodeAbout { component, inputs, outputs }
     }
 
-    /// The fields of input node `i` with their values as the graph gives them (the type's
+    /// The fields of input node `i` with their values as the structure gives them (the type's
     /// empty value where it does not); those the type has not are shown too.
     pub fn fields(&self, i: &InputSpec) -> Vec<FieldAbout> {
         let given = |name: &str| i.fields.iter().rev().find(|(n, _)| n == name).map(|f| f.1);

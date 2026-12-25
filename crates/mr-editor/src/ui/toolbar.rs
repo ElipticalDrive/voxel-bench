@@ -1,4 +1,4 @@
-//! The toolbar: files, undo, the open graphs, run and pause, the rates.
+//! The toolbar: files, undo, the open programs, run and pause, the rates.
 use crate::ui::tip::Tip;
 use std::path::Path;
 
@@ -62,7 +62,7 @@ impl Rate {
 }
 
 /// A button of two arrows, one each way (the fonts have no such sign).
-/// The worlds that feed an input of the shown graph, the button naming those chosen: it opens
+/// The worlds that feed an input of the shown program, the button naming those chosen: it opens
 /// their picker, where picking one makes it feed every input it can.
 fn worlds(editor: &mut Editor, ui: &mut egui::Ui) {
     let Some(open) = editor.shown() else { return };
@@ -70,7 +70,7 @@ fn worlds(editor: &mut Editor, ui: &mut egui::Ui) {
     let chosen = |w: &str| open.around.world.as_deref() == Some(w);
     let names: Vec<_> = all.iter().filter(|(w, _)| chosen(w.name)).map(|(w, _)| w.name).collect();
     let title = if names.is_empty() { "none chosen".into() } else { names.join(", ") };
-    let tip = format!("the world: pick one to feed every input of the shown graph it can ({})", keyed("world"));
+    let tip = format!("the world: pick one to feed every input of the shown program it can ({})", keyed("world"));
     if ui.add_enabled(!all.is_empty(), egui::Button::new(format!("🌍 {title}"))).tip(tip).clicked() {
         editor.push(Command::Ask(Ask::pick(Choice::Worlds, None)));
     }
@@ -110,7 +110,7 @@ impl Toolbar {
             if ui.button("📂 Open").tip("a program: a new one, a source file, a recent one or a shipped renderer").clicked() {
                 editor.push(Command::Ask(Ask::pick(Choice::File { beside: false }, None)));
             }
-            if ui.button("📄 Copy").tip("open a graph as a copy: of no file, saving asks where and never writes the file read").clicked() {
+            if ui.button("📄 Copy").tip("open a program as a copy: of no file, saving asks where and never writes the file read").clicked() {
                 editor.push(Command::Ask(Ask::pick(Choice::Copy, None)));
             }
             if ui.add_enabled(path.is_some(), egui::Button::new("💾 Save")).tip(keyed("save")).clicked() {
@@ -136,7 +136,7 @@ impl Toolbar {
             if ui.button(mark).tip(format!("{said} every renderer ({})", keyed(said))).clicked() {
                 editor.push(Command::Pause(!editor.paused));
             }
-            if ui.add_enabled(some, egui::Button::new("↻")).tip(format!("restart the shown graph's renderer ({})", keys::RESTART.names())).clicked() {
+            if ui.add_enabled(some, egui::Button::new("↻")).tip(format!("restart the shown program's renderer ({})", keys::RESTART.names())).clicked() {
                 editor.push(Command::Restart(Which::Shown));
             }
             if let Some(fps) = self.cap.draw(ui, "cap fps", editor.cap, "the frame cap, in frames per second; empty: none") {
@@ -174,7 +174,7 @@ impl Toolbar {
         ui.add_space(1.0);
     }
 
-    /// The open graphs.
+    /// The open programs.
     fn tabs(&mut self, editor: &mut Editor, ui: &mut egui::Ui) {
         let shown = editor.shown().map(|o| o.id);
         let tabs: Vec<_> = editor

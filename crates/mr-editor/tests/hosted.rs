@@ -231,7 +231,7 @@ fn settle(app: &mut App, ctx: &egui::Context, what: &str, done: impl Fn(&App) ->
     }
 }
 
-/// The graph open of the file `file`.
+/// The program open of the file `file`.
 fn of<'a>(app: &'a App, file: &Path) -> &'a Open {
     app.editor.graphs.iter().find(|o| o.doc.path.as_ref().is_some_and(|p| p.canonicalize().ok() == file.canonicalize().ok())).expect("open")
 }
@@ -360,7 +360,7 @@ fn a_source_is_the_document_typed_saved_drafted_and_its_lines_are_its_nodes() {
     app.editor.push(Command::Code(Which::Shown, Typing::Text("// mine".into())));
     settle(&mut app, &ctx, "refused", |a| a.editor.refused.is_some());
     assert!(app.editor.refused.as_ref().unwrap().contains("read only"), "{:?}", app.editor.refused);
-    // An edit on its canvas is refused, offering its own copy: never graph text, nor saved as any
+    // An edit on its canvas is refused, offering its own copy: never program text, nor saved as any
     // file but a program's.
     let offered = |app: &mut App| frame(app, &ctx).iter().filter(|t| *t == "open as my own copy").count();
     app.editor.refused = None;
@@ -372,9 +372,9 @@ fn a_source_is_the_document_typed_saved_drafted_and_its_lines_are_its_nodes() {
     let doc = &app.editor.shown().unwrap().doc;
     assert_eq!((doc.graph(), doc.dirty(), doc.can_undo()), (&before.1, false, false));
     assert_eq!(offered(&mut app), before.0 + 1);
-    app.editor.push(Command::SaveAs(file.with_file_name("spine-mine.graph").display().to_string()));
+    app.editor.push(Command::SaveAs(file.with_file_name("spine-mine.txt").display().to_string()));
     settle(&mut app, &ctx, "refused", |a| a.editor.refused.as_ref().is_some_and(|r| r.contains(".rs")));
-    assert!(!file.with_file_name("spine-mine.graph").exists());
+    assert!(!file.with_file_name("spine-mine.txt").exists());
     let copy = file.with_file_name("spine-mine.rs");
     let _ = fs::remove_file(&copy);
     app.editor.push(Command::SaveAs(copy.display().to_string()));

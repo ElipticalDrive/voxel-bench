@@ -1,5 +1,5 @@
 //! The status, the library and the log without a window: what their models list of running
-//! graphs and of the whole library, and their groups, filters and names by commands.
+//! programs and of the whole library, and their groups, filters and names by commands.
 use crate::common;
 
 use common::{make, until_shown, world_lines};
@@ -186,7 +186,7 @@ fn the_log_is_filtered_and_copied() {
     make(&mut e, &[&k]);
     until_shown(&mut e, SIZE, "the refusal", |e| !said(e, Kind::Refused).is_empty() || !said(e, Kind::Reason).is_empty());
     assert!(e.log.iter().any(|l| matches!(l.kind, Kind::Refused | Kind::Reason) && l.place.starts_with(&node)));
-    // An item of a graph named is selected, its graph shown.
+    // An item of a program named is selected, its program shown.
     let name = open(&e).doc.name();
     make(&mut e, &["new", &format!("pick node {node} of {name}")]);
     assert_eq!((open(&e).doc.name(), open(&e).selected.clone()), (name.clone(), vec![Item::Node(node)]));
@@ -304,7 +304,7 @@ fn the_heat_map_shows_each_nodes_share_of_the_frames_measured_time() {
 }
 
 /// The heat map's toggle: off, as by default, the run is not asked to measure and gives no
-/// times; on, it measures every function a frame runs and each node of the graph gets its time,
+/// times; on, it measures every function a frame runs and each node of the program gets its time,
 /// their shares summing to the whole and their times to at most the frame's measured time; off
 /// again, the times stop.
 #[test]
@@ -329,7 +329,7 @@ fn the_heat_map_asks_the_run_for_times_only_while_on() {
     until_shown(&mut e, SIZE, "times no longer measured", |e| times(e).is_some_and(|t| t.is_empty()));
 }
 
-/// The Cost pane: shown, the shown graph's frames are measured and the last one comes as rows,
+/// The Cost pane: shown, the shown program's frames are measured and the last one comes as rows,
 /// one per function it ran (each run counted), each part outside them, and `unaccounted`, their
 /// times summing to the frame's; hidden again, the measuring it turned on stops.
 #[test]

@@ -1,4 +1,4 @@
-//! Every input node of the shown graph in one list: a heading per input (its name, type and
+//! Every input node of the shown program in one list: a heading per input (its name, type and
 //! what feeds it), its lines under it as the inspector draws them, a filter on top. A change is
 //! the same command the inspector and the canvas give.
 use egui::{RichText, ScrollArea, TextEdit, Ui};
@@ -17,7 +17,7 @@ impl Inputs {
         let hint = "filter: input, type, world or field";
         ui.add(TextEdit::singleline(&mut self.filter).hint_text(hint).desired_width(f32::INFINITY));
         let Some(open) = editor.shown() else {
-            ui.label("No graph is open.");
+            ui.label("No program is open.");
             return;
         };
         let mut commands = vec![];
@@ -45,7 +45,7 @@ impl Inputs {
             }
             if !any {
                 match self.filter.trim().is_empty() {
-                    true => ui.weak(format!("The graph has no inputs: an input node is listed here once there is one ({}).", super::hint::reached(super::menu::ADD_INPUT))),
+                    true => ui.weak(format!("The program has no inputs: an input node is listed here once there is one ({}).", super::hint::reached(super::menu::ADD_INPUT))),
                     false => ui.weak("No input is as the filter says."),
                 };
             }

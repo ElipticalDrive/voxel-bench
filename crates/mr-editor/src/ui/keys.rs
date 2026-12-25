@@ -25,7 +25,7 @@ impl On {
     const ALL: [(On, &'static str); 7] = [
         (On::Window, "everywhere"),
         (On::Panes, "panes"),
-        (On::Canvas, "the graph's canvas"),
+        (On::Canvas, "the program's canvas"),
         (On::View, "a tile of the view"),
         (On::Rows, "values and names typed"),
         (On::Picker, "a picker"),
@@ -104,11 +104,11 @@ macro_rules! gestures {
 }
 
 gestures! {
-    SAVE: Window [By::Key(COMMAND, Key::S)] "save the shown graph (not while a tile has the keyboard)" => "save";
+    SAVE: Window [By::Key(COMMAND, Key::S)] "save the shown program (not while a tile has the keyboard)" => "save";
     UNDO: Window [By::Key(COMMAND, Key::Z)] "undo" => "undo";
     REDO: Window [By::Key(COMMAND.plus(SHIFT), Key::Z), By::Key(COMMAND, Key::Y)] "redo" => "redo";
-    RESTART: Window [By::Key(NONE, Key::F5)] "restart the shown graph's renderer" => "restart";
-    WORLDS: Window [By::Key(COMMAND, Key::W)] "pick the world feeding the shown graph's inputs" => "world";
+    RESTART: Window [By::Key(NONE, Key::F5)] "restart the shown program's renderer" => "restart";
+    WORLDS: Window [By::Key(COMMAND, Key::W)] "pick the world feeding the shown program's inputs" => "world";
     PAUSE: Window [By::Key(COMMAND, Key::P)] "pause every renderer (no frames, edits wait), or run it again" => "pause", "run";
     FULLSCREEN: Window [By::Key(NONE, Key::F11)] "the active pane (pressed in last) fullscreen, or not" => "fullscreen";
     LARGER: Window [By::Key(COMMAND, Key::Plus), By::Key(COMMAND, Key::Equals)] "a larger interface" => "scale";
@@ -417,7 +417,7 @@ pub(crate) fn shortcuts(editor: &mut Editor, ctx: &Context, flying: bool) {
     }
 }
 
-/// The keys of the tile that has the keyboard, of graph `id`, the `tiles` of the view counted.
+/// The keys of the tile that has the keyboard, of program `id`, the `tiles` of the view counted.
 /// Whether it keeps the keyboard.
 pub fn tile(editor: &mut Editor, ui: &egui::Ui, id: u64, tiles: usize) -> bool {
     ui.input(|i| {

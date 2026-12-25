@@ -1,5 +1,5 @@
 //! What a picker lists and what picking an entry makes: components, stored types, outputs,
-//! units, APIs, devices, graph files. Entries that cannot fit come last, with why; they may
+//! units, APIs, devices, programs. Entries that cannot fit come last, with why; they may
 //! be picked all the same, the compile saying what is wrong.
 use std::{
     collections::{BTreeSet, HashMap},
@@ -40,11 +40,11 @@ pub enum Choice {
     UnitDevices { name: String },
     /// The first device of a new unit.
     NewUnit { name: String },
-    /// A graph file to open; `beside`: another time even if it is open.
+    /// A program to open; `beside`: another time even if it is open.
     File { beside: bool },
-    /// A graph file to open as a copy (no file of its own).
+    /// A program to open as a copy (no file of its own).
     Copy,
-    /// A world feeding every input of the shown graph it can.
+    /// A world feeding every input of the shown program it can.
     Worlds,
     /// Where an output goes.
     Goes { output: String },
@@ -74,22 +74,22 @@ pub struct Entry {
     /// Whether the end of its text says most (a path's does): where the text is cut, its
     /// beginning gives way.
     pub tail: bool,
-    /// A graph file's graph drawn small, each box's tint (an input's or output's type).
+    /// A program's graph drawn small, each box's tint (an input's or output's type).
     pub sketch: Option<(Sketch, Vec<Option<String>>)>,
-    /// A graph file's facts: each facet with a value it has.
+    /// A program's facts: each facet with a value it has.
     pub facts: Vec<(String, String)>,
-    /// A graph file's leading comment; a world's doc and settings.
+    /// A program's leading comment; a world's doc and settings.
     pub description: String,
-    /// A graph file's kind at each of [`RANKS`], as [`kinds`] derives it.
+    /// A program's kind at each of [`RANKS`], as [`kinds`] derives it.
     pub kinds: Vec<String>,
     /// A world's picture.
     pub picture: Option<crate::describe::Picture>,
-    /// A graph file's number of nodes, and when it last changed: what the list is sorted by.
+    /// A program's number of nodes, and when it last changed: what the list is sorted by.
     pub nodes: Option<usize>,
     pub changed: Option<std::time::SystemTime>,
 }
 
-/// What the list of graph files can be ordered by.
+/// What the list of programs can be ordered by.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum By {
     #[default]
@@ -110,7 +110,7 @@ impl By {
     }
 }
 
-/// How the list of graph files is ordered: by what, ascending or descending.
+/// How the list of programs is ordered: by what, ascending or descending.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Sort {
     pub by: By,
@@ -154,7 +154,7 @@ pub fn sorted(groups: &[Group], sort: Sort) -> Vec<Group> {
         .collect()
 }
 
-/// What hovering a graph file shows: its whole description, its facts by facet, its graph drawn
+/// What hovering a program shows: its whole description, its facts by facet, its graph drawn
 /// larger with its boxes' names.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Card {
@@ -170,7 +170,7 @@ pub struct Card {
 type CardSketch = ([f32; 4], Vec<([f32; 4], String)>, Vec<[[f32; 2]; 2]>);
 
 impl Card {
-    /// The card of `e`, if it is a graph file read or a world.
+    /// The card of `e`, if it is a program read or a world.
     pub fn of(e: &Entry) -> Option<Card> {
         if e.sketch.is_none() && e.picture.is_none() && e.description.is_empty() {
             return None;
@@ -242,16 +242,16 @@ pub struct Offer<'a> {
     pub around: &'a Around,
     /// What is typed in the picker (a file may be named by its path).
     pub typed: &'a str,
-    /// What was read of the graph files listed.
+    /// What was read of the programs listed.
     pub heads: &'a Heads,
-    /// The open graphs.
+    /// The open programs.
     pub open: &'a [crate::editor::Open],
 }
 
-/// What was read of each graph file, or why it does not read.
+/// What was read of each program, or why it does not read.
 pub type Heads = HashMap<PathBuf, Result<Head, String>>;
 
-/// What a graph file says of itself: its leading comment and its graph, laid out small.
+/// What a program says of itself: its leading comment and its graph, laid out small.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Head {
     /// When the file last changed, if the system says.
@@ -292,14 +292,14 @@ pub(crate) fn stamp(path: &Path) -> Option<Stamp> {
     Some((m.modified().ok()?, m.len()))
 }
 
-/// What the graph file at `path` says of itself, or why it does not read; reads the file.
+/// What the program at `path` says of itself, or why it does not read; reads the file.
 pub fn head(path: &Path) -> Result<Head, String> {
     let read = Content::read(path);
     let changed = std::fs::metadata(path).and_then(|m| m.modified()).ok();
     read.map(|c| Head { changed, description: c.description(), sketch: Sketch::of(&c.graph), graph: c.graph })
 }
 
-/// What a graph is made of, as the library knows its parts: the node types of its nodes, their
+/// What a program is made of, as the library knows its parts: the node types of its nodes, their
 /// components, the types of its inputs, its units' devices and the APIs it states, each
 /// sorted, once.
 pub fn facts(library: &Described, graph: &BuiltStructure) -> String {
@@ -307,7 +307,7 @@ pub fn facts(library: &Described, graph: &BuiltStructure) -> String {
     said.collect::<Vec<_>>().join("; ")
 }
 
-/// What a graph is made of, by facet (as `facts` says it): each facet's values, sorted, once;
+/// What a program is made of, by facet (as `facts` says it): each facet's values, sorted, once;
 /// facets of no value left out.
 pub fn facets_of(library: &Described, graph: &BuiltStructure) -> Vec<(&'static str, Vec<String>)> {
     let of = |n: &NodeSpec| library.component(&n.component).and_then(|a| a.node_type).map(|t| t.0.to_string());
@@ -327,7 +327,7 @@ pub fn facets_of(library: &Described, graph: &BuiltStructure) -> Vec<(&'static s
     said
 }
 
-/// A graph file, once read: its leading comment, else what it is made of, first; then what it is
+/// A program, once read: its leading comment, else what it is made of, first; then what it is
 /// made of (nothing shown before).
 fn file(path: &Path, heads: &Heads, library: &Described) -> Entry {
     let kinds = match heads.get(path) {
@@ -358,14 +358,14 @@ fn file(path: &Path, heads: &Heads, library: &Described) -> Entry {
     Entry { key: text.clone(), text, doc, no, tail: true, sketch, facts, description, kinds, nodes, changed, ..Entry::default() }
 }
 
-/// The ranks graph files are classed by, the most telling first: how the image comes about
+/// The ranks programs are classed by, the most telling first: how the image comes about
 /// (the node type of what feeds the first node every input reaches, from where two inputs
 /// meet), what stands between the inputs that reach it only through that and it (their nodes
 /// fed by them alone, by component), where those run (devices, APIs), and the variant (a
 /// reference among them, nodes after the image's, edges asynchronous, late, iterated or gated).
 pub const RANKS: [&str; 4] = ["image by", "storage", "runs on", "variant"];
 
-/// A graph's kind at each of [`RANKS`], derived from the graph and what its components
+/// A program's kind at each of [`RANKS`], derived from its structure and what its components
 /// declare.
 pub fn kinds(library: &Described, graph: &BuiltStructure) -> Vec<String> {
     let graph = &graph.ungrouped();
@@ -537,7 +537,7 @@ pub fn components(library: &Described, now: Option<&str>, no: &dyn Fn(&About) ->
     out
 }
 
-/// Every output of the graph, by node.
+/// Every output of the program, by node.
 fn outputs(o: &Offer, now: Option<&End>) -> Vec<Group> {
     let mut out = vec![];
     let entry = |end: End, name: &str, ty: &str| Entry {
@@ -556,11 +556,11 @@ fn outputs(o: &Offer, now: Option<&End>) -> Vec<Group> {
     }
     let end = |name: &String| End { node: name.clone(), port: mr_core::structure::INPUT_PORT.into() };
     let inputs = o.graph.inputs.iter().map(|i| entry(end(&i.name), &i.name, &i.ty)).collect();
-    out.push(Group { name: "inputs".into(), doc: "the values given to the graph".into(), entries: inputs });
+    out.push(Group { name: "inputs".into(), doc: "the values given to the program".into(), entries: inputs });
     out
 }
 
-/// The graph files listed: the one typed (if not listed otherwise), those opened last, those
+/// The programs listed: the one typed (if not listed otherwise), those opened last, those
 /// shipped (`copies`: every one, else those not opened last).
 fn paths(o: &Offer, copies: bool) -> (Option<PathBuf>, Vec<PathBuf>) {
     let typed = Path::new(o.typed.trim());
@@ -570,12 +570,12 @@ fn paths(o: &Offer, copies: bool) -> (Option<PathBuf>, Vec<PathBuf>) {
     (typed, shipped.into_iter().filter(|p| copies || !o.recent.iter().any(|r| same_file(r, p))).collect())
 }
 
-/// Whether a choice is of graph files: its picker is a window of its own.
+/// Whether a choice is of programs: its picker is a window of its own.
 pub(crate) fn of_files(choice: &Choice) -> bool {
     matches!(choice, Choice::File { .. } | Choice::Copy)
 }
 
-/// The graph files a choice lists, whose leading comments it shows.
+/// The programs a choice lists, whose leading comments it shows.
 pub fn listed(o: &Offer, choice: &Choice) -> Vec<PathBuf> {
     let copies = match choice {
         Choice::File { .. } => true,
@@ -586,8 +586,8 @@ pub fn listed(o: &Offer, choice: &Choice) -> Vec<PathBuf> {
     typed.into_iter().chain(o.recent.iter().cloned()).chain(rest).collect()
 }
 
-/// The graph files: the one typed, those opened last, those shipped. `copies`: the shipped
-/// ones, the basic graphs, are opened as copies (their keys say so), every one of them listed.
+/// The programs: the one typed, those opened last, those shipped. `copies`: the shipped
+/// ones, the basic programs, are opened as copies (their keys say so), every one of them listed.
 fn files(o: &Offer, copies: bool) -> Vec<Group> {
     let mut out = vec![];
     let (typed, rest) = paths(o, copies);
@@ -718,7 +718,7 @@ pub fn groups(o: &Offer, choice: &Choice) -> Vec<Group> {
         Choice::Worlds => {
             let chosen = |w: &str| o.around.world.as_deref() == Some(w);
             let entry = |(w, inputs): &(&crate::describe::WorldAbout, Vec<String>)| world(w, inputs, chosen(w.name));
-            one("worlds", "each feeds every input of the graph it can", boundary::feeders(o.graph, o.library).iter().map(entry).collect())
+            one("worlds", "each feeds every input of the program it can", boundary::feeders(o.graph, o.library).iter().map(entry).collect())
         }
         Choice::Goes { output } => {
             let Some((_, end)) = o.graph.outputs.iter().find(|p| p.0 == *output) else { return vec![] };

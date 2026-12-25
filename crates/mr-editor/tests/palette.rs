@@ -75,7 +75,7 @@ fn the_palette_lists_every_command_narrows_by_words_and_runs_them_whole() {
 }
 
 #[test]
-fn the_palette_offers_the_shown_graphs_nodes_and_a_nodes_knobs() {
+fn the_palette_offers_the_shown_programs_nodes_and_a_nodes_knobs() {
     let mut app = App::new(&[common::source("spine")], None, Launch::TestThread);
     let e = &mut app.editor;
     let graph = e.shown().unwrap().doc.graph().clone();
@@ -107,7 +107,7 @@ const TYPED: &[&str] = &["PATH", "N", "SHARE", "X", "Y", "ZOOM", "WORDS", "FPS",
 const NOT_OFFERED: &[(&str, &str)] = &[("max", "FIELD"), ("edge-knob", "KNOB"), ("open", "SETTING...")];
 
 #[test]
-fn every_argument_of_a_kind_the_editor_knows_is_offered_choices_in_a_loaded_graph() {
+fn every_argument_of_a_kind_the_editor_knows_is_offered_choices_in_a_loaded_program() {
     let mut app = App::new(&["faces raster.place=gpu shade.place=gpu".to_string()], None, Launch::TestThread);
     let e = &mut app.editor;
     for (name, spec, _) in COMMANDS {
@@ -135,7 +135,7 @@ fn every_argument_of_a_kind_the_editor_knows_is_offered_choices_in_a_loaded_grap
 }
 
 #[test]
-fn the_palette_offers_a_knobs_modes_the_open_graphs_and_the_logs_kinds() {
+fn the_palette_offers_a_knobs_modes_the_open_programs_and_the_logs_kinds() {
     let mut app = App::new(&["spine".to_string(), "columns march.place=gpu shade.place=gpu".to_string()], None, Launch::TestThread);
     let e = &mut app.editor;
     let graph = e.shown().unwrap().doc.graph().clone();
@@ -156,9 +156,9 @@ fn the_palette_offers_a_knobs_modes_the_open_graphs_and_the_logs_kinds() {
 }
 
 /// `ask`, `menu` and `drag` offer each form of their tables (command::ASKS, MENUS, DRAGS) over
-/// the loaded graph, and each form offered is a command the editor takes.
+/// the loaded program, and each form offered is a command the editor takes.
 #[test]
-fn the_palette_offers_the_pickers_and_menus_of_the_loaded_graph_each_a_command() {
+fn the_palette_offers_the_pickers_and_menus_of_the_loaded_program_each_a_command() {
     use mr_editor::command::{ASKS, DRAGS, MENUS};
     let mut app = App::new(&["faces raster.place=gpu shade.place=gpu".to_string()], None, Launch::TestThread);
     let e = &mut app.editor;

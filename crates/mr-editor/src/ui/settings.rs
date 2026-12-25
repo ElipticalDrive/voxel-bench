@@ -1,4 +1,4 @@
-//! Every knob of the shown graph in one list: a heading per node (its name and component),
+//! Every knob of the shown program in one list: a heading per node (its name and component),
 //! per edge and per gate that has knobs, the rows under it as the inspector draws them, a filter
 //! on top. A change is the same edit the inspector and the canvas make.
 use egui::{RichText, ScrollArea, TextEdit, Ui};
@@ -37,7 +37,7 @@ impl Settings {
     pub fn draw(&mut self, editor: &mut Editor, ui: &mut Ui) {
         ui.add(TextEdit::singleline(&mut self.filter).hint_text("filter: node, component or knob").desired_width(f32::INFINITY));
         let Some(open) = editor.shown() else {
-            ui.label("No graph is open.");
+            ui.label("No program is open.");
             return;
         };
         let g = open.doc.graph();
@@ -89,7 +89,7 @@ impl Settings {
             }
             if !any {
                 match self.filter.trim().is_empty() {
-                    true => ui.weak(format!("The graph has no knobs: a node's are listed here once it has any ({}).", super::hint::reached(super::menu::ADD_NODE))),
+                    true => ui.weak(format!("The program has no knobs: a node's are listed here once it has any ({}).", super::hint::reached(super::menu::ADD_NODE))),
                     false => ui.weak("No knob is as the filter says."),
                 };
             }

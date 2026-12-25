@@ -184,7 +184,7 @@ fn shown(ui: &mut Ui, library: &Described, graph: &BuiltStructure, from: &End, s
     }
 }
 
-/// The background menu's entries that begin a graph.
+/// The background menu's entries that begin a program.
 /// The background menu's entries, by the key a tour names them with (`{menu KEY}`).
 pub(crate) const ENTRIES: [(&str, &str); 3] = [("node", ADD_NODE), ("input", ADD_INPUT), ("output", ADD_OUTPUT)];
 

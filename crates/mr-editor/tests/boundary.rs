@@ -25,8 +25,8 @@ use mr_editor::{
 };
 use mr_parts::image::Image;
 
-/// The spine's rays and its edges, found by the graph's shape: the rays' id, the camera's edge
-/// into them (as `unbind` gives it), the rays' hits and the graph's output (the shading's).
+/// The spine's rays and its edges, found by the structure's shape: the rays' id, the camera's edge
+/// into them (as `unbind` gives it), the rays' hits and the structure's output (the shading's).
 fn spine_ids() -> (String, String, String, String) {
     let g = structure("spine");
     let prim = rays(&g);
@@ -166,7 +166,7 @@ fn fields_are_driven_until_typed() {
     until(&mut e, [80, 30], "the size", |e| open(e).session.outputs()[0].extent == Some([80, 30]));
     until(&mut e, SIZE, "the size", |e| open(e).session.outputs()[0].extent == Some(SIZE));
     assert_eq!(settled(&mut e, SIZE), moved);
-    // Switched by the mark to the value typed: it has the one it had, in the graph's text.
+    // Switched by the mark to the value typed: it has the one it had, in the structure's text.
     e.push(row(&lines(&e, "view"), "y").other.unwrap());
     e.push(row(&lines(&e, "view"), "w").other.unwrap());
     assert!(e.frame().is_empty());
@@ -209,7 +209,7 @@ fn fields_are_driven_until_typed() {
     }
 }
 
-/// The spine with its lights from a second world input, `sky`: a graph of two inputs of type
+/// The spine with its lights from a second world input, `sky`: a structure of two inputs of type
 /// world.
 fn two_worlds() -> BuiltStructure {
     let mut g = structure("spine");
@@ -228,7 +228,7 @@ fn with_hits() -> BuiltStructure {
     g
 }
 
-/// The world feeding each input of `e`'s shown graph, by input, sorted.
+/// The world feeding each input of `e`'s shown program, by input, sorted.
 fn fed(e: &Editor) -> Vec<(String, String)> {
     let o = open(e);
     let mut all: Vec<_> = o.doc.graph().inputs.iter().filter_map(|i| Some((i.name.clone(), o.around.world(&e.library, i)?.name.to_string()))).collect();
@@ -239,7 +239,7 @@ fn fed(e: &Editor) -> Vec<(String, String)> {
 /// With several worlds and none chosen, each input a world could feed says so on its world line,
 /// which opens the one world chooser, listing for each input exactly the worlds feeding it; a
 /// world picked there feeds every input it can, the second saying it is fed by the same world;
-/// another picked after replaces it for all; the graph runs.
+/// another picked after replaces it for all; the structure runs.
 #[test]
 fn each_inputs_world_line_picks_the_one_world_for_every_input() {
     let mut e = unchosen(&two_worlds());
@@ -272,9 +272,9 @@ fn each_inputs_world_line_picks_the_one_world_for_every_input() {
     settled(&mut e, SIZE);
 }
 
-/// The toolbar's world menu: it lists every world feeding an input of the graph with the inputs
+/// The toolbar's world menu: it lists every world feeding an input of the structure with the inputs
 /// it feeds; one picked feeds every input it can, replacing the one chosen before; a world that
-/// feeds none is refused, naming those that do; the graph runs.
+/// feeds none is refused, naming those that do; the structure runs.
 #[test]
 fn one_world_picked_feeds_every_input_it_can() {
     let mut e = unchosen(&structure("spine"));
@@ -386,7 +386,7 @@ fn features_are_rows_of_outputs() {
     // The first it supports that the view requests.
     let on = *features[0].supported.iter().find(|f| !features[0].left_out.iter().any(|l| l == *f)).unwrap();
     // Requested by the view (its knob; not requested where unsaid); off it is another frame,
-    // and said in the graph, on the view.
+    // and said in the structure, on the view.
     let r = row(&lines(&e, "image"), on);
     assert_eq!((r.value, r.default), (1.0, Some(0.0)));
     e.push(r.set(Some(0.0)));
@@ -473,7 +473,7 @@ fn each_output_shows_the_features_of_its_own_view() {
     let views: Vec<_> = open(&e).session.status().unwrap().features.iter().map(|f| (f.output.clone(), f.views.clone())).collect();
     let named = |o: &str, v: &str| (o.to_string(), vec![v.to_string()]);
     assert_eq!(views, [named("lit", "near"), named("flat", "far")]);
-    // Nothing is made twice for a feature: every edge of the graph is made once, but the one
+    // Nothing is made twice for a feature: every edge of the structure is made once, but the one
     // the far view's lighting, not requested, leaves out.
     let made = &open(&e).session.status().unwrap().made_from;
     let edges = open(&e).doc.graph().edges.iter().map(|g| format!("{} -> {}", g.from, g.to));
@@ -601,7 +601,7 @@ fn alike(s: &Status) -> Status {
 
 /// A storage a knob remakes is filled again from the world through the session, as at the first
 /// frame: for each knob the spine's storage declares, each value other than its default, the
-/// image after the knob is set live equals the image of the graph made with the value, and
+/// image after the knob is set live equals the image of the structure made with the value, and
 /// setting it back gives the image before; so too while the world is held, on the test
 /// harness's thread; the shipped program in a worker process gives the frame of the thread.
 #[test]
@@ -753,7 +753,7 @@ fn textures_are_a_feature_of_outputs_fed_by_the_textured_world() {
 }
 
 #[test]
-fn a_graph_fed_no_pictures_says_textures_are_not_supported() {
+fn a_program_fed_no_pictures_says_textures_are_not_supported() {
     let mut e = editor(&structure("spine"));
     settled(&mut e, SIZE);
     until(&mut e, SIZE, "the status", |e| open(e).session.status().is_some_and(|s| !s.features.is_empty()));

@@ -1,5 +1,5 @@
 //! A script of the editor (`MR_EDITOR_SCRIPT=FILE`): one command per line, blank lines and
-//! lines starting with `#` skipped. The commands are those the UI gives, the graph shown being
+//! lines starting with `#` skipped. The commands are those the UI gives, the program shown being
 //! the one meant; `-` takes a value out (its declared default, or none).
 //!
 //! ```text
@@ -180,8 +180,8 @@
 //! tour
 //! ```
 //!
-//! `open` shows the graph if it is open already, `open-beside` opens it another time,
-//! `open-copy` opens it as a copy: a graph of no file, which `save` refuses and `save-as` never
+//! `open` shows the program if it is open already, `open-beside` opens it another time,
+//! `open-copy` opens it as a copy: a program of no file, which `save` refuses and `save-as` never
 //! writes over the file read.
 //! `hold` holds the worlds' values; `fly AHEAD RIGHT UP YAW PITCH` moves and turns the pose
 //! flown (lengths, radians). `bind A.out B.in` adds an edge (a bare name is an input node);
@@ -193,8 +193,8 @@
 //! out anew. `zoom` shows an item (or the graph) in the canvas's middle, `look X Y ZOOM` a
 //! point, `fit` the whole graph until the next. A node's knob is set by `knob`. `describe` and `insert` take the rest of the line, `\n` ending lines in it.
 //!
-//! `pick ... of GRAPH` shows that graph, the item selected; `add-at` adds a node at a place, as a
-//! component dragged onto the canvas. `section KEY on|off` opens or folds a group of the status
+//! `pick ... of PROGRAM` shows that program, the item selected; `add-at` adds a node at a place, as
+//! a component dragged onto the canvas. `section KEY on|off` opens or folds a group of the status
 //! (`status/graph NAME`, `status/builds`) or the library (`library/type NAME`,
 //! `library/component NAME`, `library/edge types`); `filter` says the words the library's entries
 //! shown have, `log-kind` whether the log shows lines of a kind, `copy-log` copies the lines
@@ -211,7 +211,7 @@
 //! node at a place, bound by a wire from an output or into an input; of another component of a
 //! node; of a new input node's type or one's there; of what a new output node or one there
 //! shows; of a node's unit, API or devices; of a unit's devices, or the first of a new unit; of a
-//! graph file; of the one world; of where an output goes. `choose` picks one of its entries by its
+//! program; of the one world; of where an output goes. `choose` picks one of its entries by its
 //! key (its name; `-`: none stated; `New`: an empty graph), `menu` opens a menu, `dismiss` closes
 //! either. `connect` binds as a wire dropped on an input does (what is bound there gives way);
 //! `rewire` takes an edge to other ends likewise; `drag` holds a wire at a place of the canvas (a
@@ -228,9 +228,9 @@
 //! finite values). `show-edge` observes an edge and shows it in the view, `show-port` what an
 //! output port hands on; `save-picture` saves a tile as it is shown and beside it the value's
 //! words, `point` shows the element at a pixel of a tile (counted from 0) as if pointed at. A
-//! space in the name of a value is written `\s`. `option` says how the graph is compiled.
+//! space in the name of a value is written `\s`. `option` says how the program is compiled.
 //!
-//! `wait N` waits N of the window's frames; `wait compiled` until every open graph gave a frame
+//! `wait N` waits N of the window's frames; `wait compiled` until every open program gave a frame
 //! of its newest program, does not compile or failed; `wait SECONDS s` that long. `window W H`
 //! asks for that size; `shot PATH` saves the window as a PNG. `quit` closes the editor, unsaved edits dropped. A
 //! script with a line that is no command is refused whole before the window opens; a command
@@ -246,20 +246,20 @@ use crate::command::Command;
 /// Every command of a script: its word, its arguments, what it does. A line of the text form
 /// above for each, and a line of the editor's document.
 pub const COMMANDS: &[(&str, &str, &str)] = &[
-    ("open", "PATH [SETTING...]", "show the graph in that file, opening it if it is not open; a program given settings (NODE=COMPONENT, NODE.place=UNIT, NAME.KEY=VALUE) is opened anew with them"),
+    ("open", "PATH [SETTING...]", "show the program in that file, opening it if it is not open; a program given settings (NODE=COMPONENT, NODE.place=UNIT, NAME.KEY=VALUE) is opened anew with them"),
     ("open-beside", "PATH", "open the file another time, beside the one open"),
     ("open-copy", "PATH", "open the file as a copy: no file of its own, saving asks where and never writes that file"),
     ("new", "[PATH]", "a new program's source, its build empty, written to PATH (else the first free new.rs) and opened"),
-    ("select", "GRAPH", "show the open graph of that name"),
+    ("select", "PROGRAM", "show the open program of that name"),
     ("save", "", "save the program's source in its file"),
     ("save-as", "PATH", "save the program's source in another `.rs` file"),
-    ("close", "", "close the shown graph (asks first when it has unsaved edits)"),
-    ("discard", "", "close the shown graph, its unsaved edits dropped"),
-    ("undo", "", "undo the last edit of the shown graph"),
+    ("close", "", "close the shown program (asks first when it has unsaved edits)"),
+    ("discard", "", "close the shown program, its unsaved edits dropped"),
+    ("undo", "", "undo the last edit of the shown program"),
     ("redo", "", "redo it"),
-    ("restart", "", "restart the shown graph's renderer"),
+    ("restart", "", "restart the shown program's renderer"),
     ("pause", "", "stop every renderer asking for frames and following edits"),
-    ("run", "", "let them ask again, each graph as it now stands"),
+    ("run", "", "let them ask again, each program as it now stands"),
     ("hold", "on/off", "hold the worlds' values, or let them go on"),
     ("show", "PANE", "bring a pane in front, opening its dock"),
     ("front", "PANE", "bring a pane in front of its tabs"),
@@ -276,16 +276,16 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("hints", "on/off", "the hint line along the canvas and the view shown, or not"),
     ("source", "TEXT", "the shown program's source as that text says (`\\n` ends a line), typed, not saved"),
     ("source-keep", "file/mine", "its source's file changed on disk under unsaved text: take the file's, or keep the text typed (saving then writes it over the file's)"),
-    ("form", "text/graph", "the shown graph in the graph pane as its program's source or its canvas (the switch above the pane)"),
-    ("open-as-text", "on/off", "graphs opened shown as their text in the graph pane, or as their canvas"),
+    ("form", "text/graph", "the shown program in the graph pane as its source or its canvas (the switch above the pane)"),
+    ("open-as-text", "on/off", "programs opened shown as their text in the graph pane, or as their canvas"),
     ("preferences", "on/off", "the preferences window"),
     ("heard", "", "take the notice of a start away"),
-    ("chain-add", "NAME", "the component NAME at the end of the chain of post effects run after the graphs (the editor's setting)"),
+    ("chain-add", "NAME", "the component NAME at the end of the chain of post effects run after the programs (the editor's setting)"),
     ("chain-remove", "N", "the chain's Nth post effect taken out (from 0)"),
     ("chain-move", "N N", "the chain's post effect at the first place moved to the second"),
     ("chain-knob", "N NAME VALUE", "a knob of the chain's Nth post effect set (`-`: back at its default)"),
-    ("chain-refines", "OUTPUT or -", "the graph output the chain refines (`-`: the only output of the type its first effect refines)"),
-    ("pick", "ITEM or -", "select one item (`-`: none); `ITEM of GRAPH` shows that graph"),
+    ("chain-refines", "OUTPUT or -", "the program output the chain refines (`-`: the only output of the type its first effect refines)"),
+    ("pick", "ITEM or -", "select one item (`-`: none); `ITEM of PROGRAM` shows that program"),
     ("pick-also", "ITEM", "select another beside what is selected"),
     ("delete", "", "remove what is selected"),
     ("move", "ITEM X Y", "put an item's top left corner at a place of the canvas"),
@@ -353,7 +353,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("output-from", "OUTPUT A.out", "what an output node shows (refused: edited in the source)"),
     ("lock", "INPUT FIELD [VALUE]", "make a field the value typed (the one it has, or the one given)"),
     ("drive", "INPUT FIELD", "what drives a field again (the pose flown, the size of the view)"),
-    ("world", "WORLD", "the one world: it feeds every input of the graph it can feed"),
+    ("world", "WORLD", "the one world: it feeds every input of the program it can feed"),
     ("setting", "WORLD NAME VALUE or -", "set one of a world's settings"),
     ("goes", "OUTPUT WHERE", "where an output goes: view, nowhere or file PATH"),
     ("show-as", "OUTPUT HOW or -", "image, by FIELD, table or `-` (as its type is): how a value is shown"),
@@ -365,9 +365,9 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("write", "OUTPUT on/off", "whether an output's file is written every frame"),
     ("write-one", "OUTPUT", "write the frame shown to the output's file"),
     ("option", "OPTION VALUE or -", "a compile option"),
-    ("describe", "TEXT", "the graph's description (`\\n` ends a line) (refused: edited in the source)"),
+    ("describe", "TEXT", "the program's description (`\\n` ends a line) (refused: edited in the source)"),
     ("insert", "TEXT", "paste source lines into the program's source, as pasting does (`\\n` ends a line)"),
-    ("wait", "N/compiled/SECONDS s", "N frames; until all graphs compiled or failed; that long"),
+    ("wait", "N/compiled/SECONDS s", "N frames; until all programs compiled or failed; that long"),
     ("window", "W H", "ask for that window size"),
     ("shot", "PATH", "save the window as a PNG"),
     ("quit", "", "close the editor, unsaved edits dropped"),
@@ -437,7 +437,7 @@ impl Script {
         Script { steps, wait: None }
     }
 
-    /// What it does this frame, up to its next wait; `compiled`: every open graph's newest
+    /// What it does this frame, up to its next wait; `compiled`: every open program's newest
     /// program is made, or is not to be.
     pub fn frame(&mut self, compiled: bool) -> Vec<Act> {
         match &mut self.wait {

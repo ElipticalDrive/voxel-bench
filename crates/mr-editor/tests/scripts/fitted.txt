@@ -1,4 +1,4 @@
-# Three graphs' canvases fitted in panes 450, 800 and 1300 points wide, and zoomed out to the forms below.
+# Three programs' canvases fitted in panes 450, 800 and 1300 points wide, and zoomed out to the forms below.
 window 1600 1000
 collapse left on
 collapse bottom on

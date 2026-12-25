@@ -1,4 +1,4 @@
-# A graph built from nothing: nodes by the picker, bound by the wire they are made from.
+# A program built from nothing: nodes by the picker, bound by the wire they are made from.
 new
 wait 5
 ask input 0 0

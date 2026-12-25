@@ -23,7 +23,7 @@ fn no_mark_is_unstated() {
     }
 }
 
-/// A wire of a running graph, explained, says how it came out (the program's reason) and, under
+/// A wire of a running program, explained, says how it came out (the program's reason) and, under
 /// it, what that word means.
 #[test]
 fn a_compiled_wire_is_explained_with_its_words_meaning() {

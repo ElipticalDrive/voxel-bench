@@ -139,7 +139,7 @@ fn ways_are_near_the_shortest() {
 
 #[test]
 fn two_tracks_crossing_twice_are_exchanged_past_a_third() {
-    // From a shipped graph: three wires up through one gap between two columns of boxes (b to
+    // From a shipped program: three wires up through one gap between two columns of boxes (b to
     // e, c to g, d to g), one down (a to h). The wires from c and d crossed twice there: d's
     // track left of c's, b's between them, whose exchange with either changes nothing.
     let boxes = [
@@ -307,7 +307,7 @@ fn a_routing_is_given_up_when_told() {
 }
 
 #[test]
-fn a_large_graph_is_routed_with_bounded_work_and_ways_as_good() {
+fn a_large_program_is_routed_with_bounded_work_and_ways_as_good() {
     // 200 boxes, 300 wires. Bounds measured on 2026-12-04: the router of e0e86426 did
     // 333_643_644 work (28_518_196 search states, 304_725_448 section pairs compared, the rest
     // grid points) for 11334 crossings and a length of 402326; with only the sections near

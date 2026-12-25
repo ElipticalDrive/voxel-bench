@@ -1,4 +1,4 @@
-//! What the last measured frame of a graph cost, as rows: each function the frame ran with its
+//! What the last measured frame of a program cost, as rows: each function the frame ran with its
 //! node's sum, each part of the frame outside the functions measured by the program or by its
 //! driver, and what is left of the frame's time, unaccounted. What the Cost pane shows.
 use std::time::Duration;

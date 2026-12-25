@@ -1,5 +1,5 @@
 //! The Explain pane: what the pointer is over (as the hint line learns it), else what is selected
-//! on the shown graph's canvas, in sentences; with neither, the legend of every mark the canvas
+//! on the shown program's canvas, in sentences; with neither, the legend of every mark the canvas
 //! draws, each drawn small beside its meaning.
 use egui::{ScrollArea, Sense, Ui, Vec2};
 

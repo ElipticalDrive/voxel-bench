@@ -1,7 +1,7 @@
-//! A tour: a file of steps played over the shown graph, one at a time. A step says what to do
+//! A tour: a file of steps played over the shown program, one at a time. A step says what to do
 //! and why, holds the script's lines that do it ("do it for me") and the conditions on the
-//! graph or its program that say it is done; the player goes on once they hold. Nothing here
-//! names a component, a graph or a step: those are the file's.
+//! structure or its program that say it is done; the player goes on once they hold. Nothing here
+//! names a component, a structure or a step: those are the file's.
 //!
 //! The file: steps parted by blank lines, `#` lines skipped; each line of a step starts with a
 //! word:
@@ -25,7 +25,7 @@
 //! `node`: a node of the component is there; `input`: an input node of the type; `wire`: an
 //! edge joins the ends, each `COMPONENT.PORT` or a bare type (an input node's); `output`: an
 //! output node shows the port; `world`: a world feeds the input of the type; `knob`: a node of
-//! the component has the knob away from its default; `runs`: the program runs as the graph
+//! the component has the knob away from its default; `runs`: the program runs as the structure
 //! is; `picture`: an output gave a picture.
 use mr_core::structure::{End, BuiltStructure};
 
@@ -117,7 +117,7 @@ impl Done {
         })
     }
 
-    /// Whether it holds of graph `open`.
+    /// Whether it holds of structure `open`.
     pub fn holds(&self, open: &Open, library: &Described) -> bool {
         let g = open.doc.graph();
         let of = |component: &str, end: &End| g.nodes.iter().any(|n| n.id == end.node && n.component == component);
@@ -255,7 +255,7 @@ pub struct Playing {
     pub steps: Vec<Step>,
     /// The step shown.
     pub at: usize,
-    /// Gone back to: the graph's version then; the step does not go on by itself until it
+    /// Gone back to: the structure's version then; the step does not go on by itself until it
     /// changes.
     pub held: Option<u64>,
 }
@@ -265,7 +265,7 @@ impl Playing {
         Playing { steps, at: 0, held: None }
     }
 
-    /// Whether the step shown reads the outputs of the graph shown (looks for a picture).
+    /// Whether the step shown reads the outputs of the structure shown (looks for a picture).
     pub(crate) fn reads_outputs(&self) -> bool {
         self.steps.get(self.at).is_some_and(|s| s.done.contains(&Done::Picture))
     }
@@ -297,7 +297,7 @@ impl Playing {
     }
 }
 
-/// Whether graph `g` is empty: no node, input or output.
+/// Whether structure `g` is empty: no node, input or output.
 pub fn empty(g: &BuiltStructure) -> bool {
     g.nodes.is_empty() && g.inputs.is_empty() && g.outputs.is_empty()
 }
@@ -328,7 +328,7 @@ impl crate::editor::Editor {
         Ok(())
     }
 
-    /// The tour played goes on past the steps done in the shown graph.
+    /// The tour played goes on past the steps done in the shown program.
     pub(crate) fn follow_tour(&mut self) {
         let Some(mut playing) = self.tour.take() else { return };
         if let Some(open) = self.shown() {

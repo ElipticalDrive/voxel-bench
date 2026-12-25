@@ -1,5 +1,5 @@
-//! How the open graphs run: an open graph's state as a line and the reasons it does not compile;
-//! the pane of every one's status.
+//! How the open programs run: an open program's state as a line and the reasons it does not
+//! compile; the pane of every one's status.
 use crate::ui::tip::Tip;
 use std::time::Duration;
 
@@ -14,7 +14,7 @@ use crate::{
     session::{SEEN, State},
 };
 
-/// The state and the reasons of graph `id`, named `name`.
+/// The state and the reasons of program `id`, named `name`.
 pub fn state(editor: &mut Editor, id: u64, name: &str, ui: &mut egui::Ui) {
     let Some(open) = editor.graphs.iter().find(|o| o.id == id) else { return };
     let state = open.session.state();
@@ -103,10 +103,10 @@ fn group(editor: &Editor, ui: &mut egui::Ui, g: &Group, pushed: &mut Vec<Command
     }
 }
 
-/// Every open graph's status.
+/// Every open program's status.
 pub fn pane(editor: &mut Editor, ui: &mut egui::Ui) {
     if editor.graphs.is_empty() {
-        ui.label("No graph is open.");
+        ui.label("No program is open.");
         return;
     }
     let mut pushed = vec![];
@@ -126,7 +126,7 @@ pub fn pane(editor: &mut Editor, ui: &mut egui::Ui) {
                         pushed.push(Command::Restart(Which::Id(open.id)));
                     }
                     if runs_another {
-                        ui.weak("What follows is of the last graph that compiled.");
+                        ui.weak("What follows is of the last program that compiled.");
                     }
                     for g in report::groups(open, &editor.library, editor.disk.now()) {
                         group(editor, ui, &g, &mut pushed, |ui, pushed| {

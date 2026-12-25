@@ -1,6 +1,6 @@
 //! The chain of post effects, as the editor holds it ([`crate::chain`]): its effects in order,
 //! each with its knobs drawn by the rows every knob has ([`super::inspector::rows`]), buttons
-//! moving and removing it, and the components the chain may take after the shown graph to add.
+//! moving and removing it, and the components the chain may take after the shown program to add.
 //! A change is a [`Command::Chain`], as a script's.
 use egui::{ComboBox, RichText, ScrollArea, Ui};
 use mr_core::Library;
@@ -26,12 +26,12 @@ impl Chain {
             (lib, all)
         });
         let mut changes = vec![];
-        ui.weak("Run after the graphs, in this order: the editor's setting, no graph's.");
+        ui.weak("Run after the programs, in this order: the editor's setting, no program's.");
         let fits = editor.shown().map_or(vec![], |o| offered(all, o.doc.graph(), lib));
         ui.horizontal(|ui| {
             ComboBox::from_id_salt("chain add").selected_text("add an effect").show_ui(ui, |ui| {
                 if fits.is_empty() {
-                    ui.weak("No component refines what the shown graph gives.");
+                    ui.weak("No component refines what the shown program gives.");
                 }
                 for (name, ty) in &fits {
                     if ui.selectable_label(false, *name).tip(format!("refines a `{ty}`")).clicked() {
@@ -40,7 +40,7 @@ impl Chain {
                 }
             });
         });
-        // The outputs of the shown graph of the type the first effect refines: the one named is
+        // The outputs of the shown program of the type the first effect refines: the one named is
         // refined, or else the only one.
         let first = editor.chain.effects.first().and_then(|e| all.iter().find(|(n, _)| *n == e.component));
         let given = editor.shown().map_or(vec![], |o| outputs(o.doc.graph(), lib));
@@ -65,7 +65,7 @@ impl Chain {
         let last = editor.chain.effects.len().saturating_sub(1);
         ScrollArea::vertical().id_salt("chain").auto_shrink(false).show(ui, |ui| {
             if editor.chain.effects.is_empty() {
-                ui.weak("The chain holds no effect: the graphs' outputs are shown as they are.");
+                ui.weak("The chain holds no effect: the programs' outputs are shown as they are.");
             }
             for (at, effect) in editor.chain.effects.iter().enumerate() {
                 ui.add_space(6.0);

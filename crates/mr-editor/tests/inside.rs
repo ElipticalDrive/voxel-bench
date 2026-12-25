@@ -1,4 +1,4 @@
-//! Looking inside, without a window: every type and value of the shipped graphs shown some way;
+//! Looking inside, without a window: every type and value of the shipped programs shown some way;
 //! a field's colours, legend and categories; the element at a pixel; edges observed by the
 //! view's commands, a tile each, the frames unchanged; looks, maxima and a tile's menu.
 use crate::common;
@@ -99,7 +99,7 @@ fn a_port_of_members_is_described_by_what_stands_there() {
 }
 
 #[test]
-fn every_value_of_the_shipped_graphs_is_shown() {
+fn every_value_of_the_shipped_programs_is_shown() {
     // Its many programs find the devices open.
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
@@ -277,7 +277,7 @@ fn every_edge_of_the_spine_is_seen() {
         let version = e.shown().unwrap().doc.version();
         assert!(make(&mut e, &line).is_empty());
         assert_eq!((e.shown().unwrap().around.goes(&name), e.shown().unwrap().doc.version()), (mr_parts::sink::Sink::Window, version));
-        // Observed no longer (the editor's: no edit to undo), the graph is as it was.
+        // Observed no longer (the editor's: no edit to undo), the program is as it was.
         assert!(make(&mut e, &format!("observe {} {} -", edge.from, edge.to)).is_empty());
         assert_eq!(*e.shown().unwrap().doc.graph(), g);
     }
@@ -289,15 +289,15 @@ fn every_edge_of_the_spine_is_seen() {
     let edge = g.edges.iter().find(|x| gesture::handed_out(&e.library, &g, &x.from).is_err()).unwrap();
     assert!(make(&mut e, &format!("observe {} {} calls", edge.from, edge.to)).is_empty());
     until_shown(&mut e, SIZE, "the handle", |e| e.shown().unwrap().session.status().is_some_and(|s| s.handles.iter().any(|h| h.0 == "calls")));
-    // What an edge of the graph is not.
+    // What an edge of the program is not.
     assert!(make(&mut e, "show-edge prim.hits prim.hits")[0].contains("no edge"));
 }
 
-/// The pictures edge of the graph with textures, looked into: its usual look is the image its
+/// The pictures edge of the program with textures, looked into: its usual look is the image its
 /// type's observer makes, the sheet of the materials' sides, material 1's checker of white and
 /// dark red at its first cell.
 #[test]
-fn the_pictures_edge_of_the_textured_graph_is_its_sheet() {
+fn the_pictures_edge_of_the_textured_program_is_its_sheet() {
     let mut e = Editor::launched(Launch::TestThread);
     assert!(make(&mut e, &format!("open {}", common::source("textured"))).is_empty());
     // The world of known pictures, chosen for them, feeds every input it can.
@@ -461,7 +461,7 @@ fn a_tile_is_shown_as_its_menu_says() {
 fn the_file_picker_is_as_wide_as_its_paths_and_cuts_their_beginnings() {
     let ctx = egui::Context::default();
     let mut app = App::new(&[], None, Launch::TestThread);
-    // One path wider than the least width, one wider than the window, both graphs.
+    // One path wider than the least width, one wider than the window, both programs.
     let tmp = scratch().display().to_string();
     let wide = format!("{tmp}/{}useful-end.rs", "a-start/".repeat(3));
     let wider = format!("{tmp}/{}far-end.rs", "a-very-long-common-start/".repeat(40));
@@ -561,7 +561,7 @@ fn paused_an_edit_waits_until_it_runs_again() {
     assert!(given(&app, "image"));
     let seen = |app: &App| app.editor.shown().is_some_and(|s| s.session.outputs().iter().any(|o| o.name == name || o.name.starts_with(&format!("{name}."))));
     assert!(!seen(&app));
-    // Running again, the graph as it now stands.
+    // Running again, the program as it now stands.
     app.editor.push(Command::parse("run").unwrap());
     while !seen(&app) {
         frame(&mut app, vec![]);
@@ -748,7 +748,7 @@ fn a_paused_or_failed_run_is_marked_on_its_pictures_and_its_canvas() {
         };
         let state = |app: &App| app.editor.shown().unwrap().session.state();
         // Running, its tile's picture is of a frame at the size the tile asks (the first frames
-        // can be of the graph's own): the frames after it are the same.
+        // can be of the program's own): the frames after it are the same.
         let sized = |app: &App, drawn: &[egui::Shape]| {
             pictured(&ctx, drawn).is_some_and(|p| Some(p) == app.editor.shown().unwrap().session.size())
         };
@@ -816,7 +816,7 @@ fn a_paused_or_failed_run_is_marked_on_its_pictures_and_its_canvas() {
 }
 
 #[test]
-fn the_open_picker_shows_the_graph_files_as_a_tree_folded_by_the_arrows_or_listed() {
+fn the_open_picker_shows_the_programs_as_a_tree_folded_by_the_arrows_or_listed() {
     let ctx = egui::Context::default();
     let mut app = App::new(&[], None, Launch::TestThread);
     let mut time = 0.0;
@@ -887,7 +887,7 @@ fn spine_opened(name: &str, before: &[&str]) -> (App, std::path::PathBuf) {
 }
 
 #[test]
-fn with_the_preference_set_a_graph_opens_as_text() {
+fn with_the_preference_set_a_program_opens_as_text() {
     let ctx = egui::Context::default();
     let mut frame = framer(&ctx);
     let (mut app, _) = spine_opened("opened-as-text.rs", &["open-as-text on"]);

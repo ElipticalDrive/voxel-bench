@@ -33,11 +33,11 @@ Knobs, Inputs and Log panes with nothing to list say what they would list and ho
 
 | Key or gesture | Does | Runs |
 |---|---|---|
-| Ctrl+S | save the shown graph (not while a tile has the keyboard) | `save` |
+| Ctrl+S | save the shown program (not while a tile has the keyboard) | `save` |
 | Ctrl+Z | undo | `undo` |
 | Ctrl+Shift+Z, Ctrl+Y | redo | `redo` |
-| F5 | restart the shown graph's renderer | `restart` |
-| Ctrl+W | pick the world feeding the shown graph's inputs | `world` |
+| F5 | restart the shown program's renderer | `restart` |
+| Ctrl+W | pick the world feeding the shown program's inputs | `world` |
 | Ctrl+P | pause every renderer (no frames, edits wait), or run it again | `pause`, `run` |
 | F11 | the active pane (pressed in last) fullscreen, or not | `fullscreen` |
 | Ctrl+Plus, Ctrl+Equals | a larger interface | `scale` |
@@ -55,7 +55,7 @@ Knobs, Inputs and Log panes with nothing to list say what they would list and ho
 | left click | a dock's strip: opens the dock | `collapse` |
 | left drag | the gap beside a dock: its size | `dock-size` |
 
-**The graph's canvas**
+**The program's canvas**
 
 | Key or gesture | Does | Runs |
 |---|---|---|

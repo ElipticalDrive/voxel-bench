@@ -1,4 +1,4 @@
-//! What is selected, in full: a node, an edge, or the graph itself.
+//! What is selected, in full: a node, an edge, or the program itself.
 
 use egui::{Id, RichText, ScrollArea, Ui};
 use mr_core::{BuiltStructure, KnobDecl, structure::EdgeSpec};
@@ -58,7 +58,7 @@ fn head(ui: &mut Ui, title: &str) {
 
 pub use crate::explain::reasons;
 
-/// The lines of input node `i` of the shown graph, the reasons naming a row placed under it;
+/// The lines of input node `i` of the shown program, the reasons naming a row placed under it;
 /// the other reasons of `why`. The inspector and the Inputs pane draw them alike.
 pub fn input(editor: &Editor, open: &Open, i: &mr_core::structure::InputSpec, why: Vec<String>) -> (Vec<boundary::Line>, Vec<String>) {
     let mut lines = boundary::input(open.doc.graph(), &editor.library, &editor.outside(open), i);
@@ -102,7 +102,7 @@ fn mark(e: &EdgeSpec) -> String {
 impl Inspector {
     pub fn draw(&mut self, editor: &mut Editor, ui: &mut Ui) {
         let Some(open) = editor.shown() else {
-            ui.label("No graph is open.");
+            ui.label("No program is open.");
             return;
         };
         let mut edits = vec![];
@@ -193,7 +193,7 @@ impl Inspector {
                 }
                 let placed = open.session.status().and_then(|s| s.placement.iter().find(|p| p.0 == *id));
                 let compiles = open.session.reasons().is_empty();
-                let none = if compiles { "nothing yet" } else { "nothing: the graph does not compile" };
+                let none = if compiles { "nothing yet" } else { "nothing: the program does not compile" };
                 line(ui, "runs in", placed.filter(|_| compiles).map_or(none.into(), |p| p.1.join(", ")));
                 if !about.inputs.is_empty() {
                     head(ui, "inputs");
@@ -251,11 +251,11 @@ impl Inspector {
         let status = open.session.status().filter(|_| compiles);
         match status.and_then(|s| s.edge_shown(&id.to_string())) {
             Some(how) => came_out(ui, how),
-            None => _ = ui.weak(if compiles { "nothing yet" } else { "the graph does not compile" }),
+            None => _ = ui.weak(if compiles { "nothing yet" } else { "the program does not compile" }),
         }
     }
 
-    /// The graph's own page.
+    /// The program's own page.
     fn graph(&self, editor: &Editor, open: &Open, ui: &mut Ui, commands: &mut Vec<Command>) {
         let g: &BuiltStructure = open.doc.graph();
         ui.heading(RichText::new(open.doc.name()).strong());

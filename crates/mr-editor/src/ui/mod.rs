@@ -1,4 +1,4 @@
-//! The window's UI: a toolbar, the view of the running graphs, the shown graph's text and
+//! The window's UI: a toolbar, the view of the running programs, the shown program's text and
 //! state, the status, the library, the log. It reads the editor and pushes commands; it changes nothing itself.
 use crate::ui::tip::Tip;
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
@@ -55,13 +55,13 @@ pub struct Ui {
     picker: picker::Picker,
     library: library::Library,
     menu: menu::Menu,
-    /// The text being edited, per open graph.
+    /// The text being edited, per open program.
     texts: HashMap<u64, text::Text>,
-    /// The tiles' pictures, by graph and output.
+    /// The tiles' pictures, by program and output.
     pictures: HashMap<(u64, String), viewport::Picture>,
     /// The tile being saved.
     saving: Option<viewport::Saving>,
-    /// Where the graphs with no file are to be saved, asked before closing.
+    /// Where the programs with no file are to be saved, asked before closing.
     files: HashMap<u64, String>,
     /// Whether a tile has the keyboard.
     flying: bool,
@@ -195,7 +195,7 @@ impl Ui {
         }
     }
 
-    /// The graph pane: the switch between the shown graph's canvas and its text, and beside it
+    /// The graph pane: the switch between the shown program's canvas and its text, and beside it
     /// whether the text's notes say all the canvas shows; then the one chosen.
     fn graph(&mut self, editor: &mut Editor, ui: &mut egui::Ui) {
         let shown = editor.shown().map(|o| (o.id, o.as_text));
@@ -218,11 +218,11 @@ impl Ui {
         }
     }
 
-    /// The shown graph's state, the reasons it does not compile, its text.
+    /// The shown program's state, the reasons it does not compile, its text.
     fn text(&mut self, editor: &mut Editor, ui: &mut egui::Ui) {
         ui.add_space(4.0);
         let Some(open) = editor.shown() else {
-            ui.label("No graph is open.");
+            ui.label("No program is open.");
             return;
         };
         let (id, name) = (open.id, open.name(&editor.graphs));

@@ -21,7 +21,7 @@ pub fn draw(editor: &mut Editor, ctx: &Context) {
                 ui.label(said);
             }
             None => {
-                ui.label("The tour is done: the graph is yours to change.");
+                ui.label("The tour is done: the program is yours to change.");
             }
         }
         ui.horizontal(|ui| {

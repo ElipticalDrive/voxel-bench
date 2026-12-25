@@ -75,7 +75,7 @@ pub fn window(editor: &mut Editor, ctx: &Context) {
             }
             ui.end_row();
             let mut as_text = editor.open_as_text;
-            if ui.checkbox(&mut as_text, "open graphs as text").tip("the graph pane starts in the text form; the switch above it works as ever").changed() {
+            if ui.checkbox(&mut as_text, "open programs as text").tip("the graph pane starts in the text form; the switch above it works as ever").changed() {
                 editor.push(Command::OpenAsText(as_text));
             }
             ui.end_row();

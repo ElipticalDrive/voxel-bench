@@ -1,4 +1,4 @@
-//! The editor without its UI: the open graphs, what drives them, and every command made.
+//! The editor without its UI: the open programs, what drives them, and every command made.
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
@@ -25,14 +25,14 @@ use crate::{
     ui::panes::Pane,
 };
 
-/// How many graphs opened last are kept.
+/// How many programs opened last are kept.
 const RECENT: usize = 12;
 /// The log's lines kept.
 const LOG: usize = 2000;
 /// What APIs keep on disk is looked at this often while it is shown.
 const LOOKED: Duration = Duration::from_secs(3);
 
-/// One graph open.
+/// One program open.
 pub struct Open {
     pub id: u64,
     pub doc: Document,
@@ -62,7 +62,7 @@ impl Open {
         }
     }
 
-    /// Its name among the open graphs (numbered where two share one).
+    /// Its name among the open programs (numbered where two share one).
     /// Of a program run by its host, whether what runs is the source's text shown.
     pub fn running(&self) -> Option<Running> {
         let code = self.doc.code().filter(|_| self.doc.hosted().is_some())?;
@@ -127,10 +127,10 @@ impl std::fmt::Display for Running {
 pub struct Line {
     /// Seconds since the editor started.
     pub at: f64,
-    /// The graph it is of, if one.
+    /// The program it is of, if one.
     pub graph: String,
     pub kind: Kind,
-    /// Where in the graph; empty: nowhere.
+    /// Where in the program; empty: nowhere.
     pub place: String,
     pub text: String,
 }
@@ -154,10 +154,10 @@ pub struct View {
     pub overlays: bool,
     /// A tile and the pixel of its picture pointed at by command.
     pub pointed: Option<(usize, [u32; 2])>,
-    /// The tile to be saved once it is drawn: graph, output, file.
+    /// The tile to be saved once it is drawn: program, output, file.
     pub to_save: Option<(u64, String, PathBuf)>,
     /// The values the view's tiles show, where it shows fewer than every output going to it
-    /// (one large): graph, output.
+    /// (one large): program, output.
     pub narrowed: Option<Vec<(u64, String)>>,
 }
 
@@ -175,7 +175,7 @@ pub struct Editor {
     /// The one shown, by its number.
     shown: Option<u64>,
     opened: u64,
-    /// The pose flown, one for every graph; `None`: no graph yet had an input to steer.
+    /// The pose flown, one for every program; `None`: no program yet had an input to steer.
     pub pose: Option<Pose>,
     /// Lengths flown per second.
     pub speed: f64,
@@ -183,9 +183,9 @@ pub struct Editor {
     pub held: bool,
     pub cap: Option<f64>,
     pub want: Option<f64>,
-    /// The graph files listed, not shown as a tree of their kinds.
+    /// The programs listed, not shown as a tree of their kinds.
     pub picker_list: bool,
-    /// How the listed graph files are ordered.
+    /// How the listed programs are ordered.
     pub picker_sort: crate::choose::Sort,
     /// What starts a worker process.
     pub launch: Launch,
@@ -200,9 +200,9 @@ pub struct Editor {
     pub preferences: bool,
     /// The hint line along the canvas and the view shown.
     pub hints: bool,
-    /// Graphs opened shown as their text in the graph pane.
+    /// Programs opened shown as their text in the graph pane.
     pub open_as_text: bool,
-    /// The chain of post effects run after the graphs: the editor's own setting, no graph's.
+    /// The chain of post effects run after the programs: the editor's own setting, no program's.
     pub chain: crate::chain::Setting,
     /// What the editor has to say at its start.
     pub notice: Option<String>,
@@ -240,19 +240,19 @@ pub struct Editor {
     /// The editor is to close.
     pub leave: bool,
     started: Instant,
-    /// The graph whose frames are measured because the Cost pane is shown.
+    /// The program whose frames are measured because the Cost pane is shown.
     cost_measures: Option<u64>,
     pub(crate) leaving: Leaving,
     /// The files being read and written.
     pub files: Files,
-    /// What was read of the graph files the picker lists ([`Editor::read_heads`]), kept across
+    /// What was read of the programs the picker lists ([`Editor::read_heads`]), kept across
     /// openings; the picker opened the files were last looked at for, those looked at.
     pub heads: choose::Heads,
     /// The tour played, if one is.
     pub tour: Option<crate::tour::Playing>,
     heads_of: u64,
     looked: BTreeSet<PathBuf>,
-    /// Each graph file's modification time and size when its head was last read: kept across
+    /// Each program's modification time and size when its head was last read: kept across
     /// openings of the picker, a file is read again only when they change.
     stamps: BTreeMap<PathBuf, choose::Stamp>,
     /// Another waits for the renderers' threads ([`Editor::hand_over`]).
@@ -416,9 +416,9 @@ impl Editor {
         }
     }
 
-    /// The outputs of graph `i` shown or used ([`Session::show`]): those going to the view (but
+    /// The outputs of program `i` shown or used ([`Session::show`]): those going to the view (but
     /// those of tiles not shown), the one to be saved; all while the tour looks for a picture in
-    /// the graph shown, and while the chain of post effects holds any.
+    /// the program shown, and while the chain of post effects holds any.
     fn outputs_read(&self, i: usize) -> Option<Vec<String>> {
         let open = &self.graphs[i];
         let tour = self.tour.as_ref().is_some_and(|t| t.reads_outputs());
@@ -429,7 +429,7 @@ impl Editor {
         }
         let tiled = |name: &str| self.view.narrowed.as_ref().is_none_or(|n| n.iter().any(|t| t.0 == open.id && t.1 == name));
         let viewed = |name: &&String| open.around.goes(name) == Sink::Window && tiled(name);
-        // An observed edge is given under the names its program says, beside the graph's outputs.
+        // An observed edge is given under the names it says, beside the program's outputs.
         let observed = open.session.observed().iter().map(|o| &o.0);
         let mut names: Vec<String> = open.doc.graph().outputs.iter().map(|o| &o.0).chain(observed).filter(viewed).cloned().collect();
         names.extend(self.view.to_save.iter().filter(|s| s.0 == open.id).map(|s| s.1.clone()));
@@ -447,8 +447,8 @@ impl Editor {
             Which::Named(n) => o.name(&self.graphs) == *n,
         });
         at.ok_or_else(|| match which {
-            Which::Named(n) => format!("no open graph `{n}`"),
-            _ => "no graph is open".into(),
+            Which::Named(n) => format!("no open program `{n}`"),
+            _ => "no program is open".into(),
         })
     }
 
@@ -457,12 +457,12 @@ impl Editor {
         Ok(&mut self.graphs[at])
     }
 
-    /// Whether any open graph has unsaved edits.
+    /// Whether any open program has unsaved edits.
     fn unsaved(&self) -> bool {
         self.graphs.iter().any(|o| o.doc.dirty())
     }
 
-    /// No file is being read or written, and every open graph's newest program gave a frame of
+    /// No file is being read or written, and every open program's newest build gave a frame of
     /// every output asked for, failed, or does not compile.
     pub fn compiled(&self) -> bool {
         !self.files.busy() && !self.graphs.iter().any(|o| matches!(o.session.state(), State::Compiling { .. }))
@@ -478,7 +478,7 @@ impl Editor {
         }
         let mut commands = self.queue.drain().into_iter();
         while let Some(c) = commands.next() {
-            // What follows a graph being read waits for it, as does what asks whether a graph
+            // What follows a program being read waits for it, as does what asks whether a program
             // is saved while one is being written.
             if self.files.reading() || (self.files.writing() && c.asks_saved()) {
                 self.queue.hold(std::iter::once(c).chain(commands));
@@ -537,8 +537,8 @@ impl Editor {
         refused
     }
 
-    /// The Cost pane shown has the frames of the shown graph measured (the option
-    /// `time_functions`); hidden again, or another graph shown, what it turned on is turned off
+    /// The Cost pane shown has the frames of the shown program measured (the option
+    /// `time_functions`); hidden again, or another program shown, what it turned on is turned off
     /// again: measuring the 🔥 heat map turned on itself stays.
     fn measure_for_cost(&mut self) {
         let wanted = Pane::named("cost").is_some_and(|p| self.docks.visible(p));
@@ -585,7 +585,7 @@ impl Editor {
         refused
     }
 
-    /// Reads on threads, once per picker opened, the graph files the picker open lists with
+    /// Reads on threads, once per picker opened, the programs the picker open lists with
     /// `typed` in its filter that are not read yet or changed (modification time or size) since
     /// they were; each shows what was read once it is. What was read is kept across openings.
     pub(crate) fn read_heads(&mut self, typed: &str) {
@@ -642,7 +642,7 @@ impl Editor {
         Ok(())
     }
 
-    /// Reads the graph at `path` on a thread; it is opened once read (`copy`: as a copy).
+    /// Reads the program at `path` on a thread; it is opened once read (`copy`: as a copy).
     fn read(&mut self, path: PathBuf, copy: bool) {
         self.read_with(path, copy, Settings::default())
     }
@@ -659,8 +659,8 @@ impl Editor {
         });
     }
 
-    /// Writes the graph shown to `to` (`None`: its file) on a thread, as it is now: it is saved as
-    /// of this text once written, whatever was edited meanwhile.
+    /// Writes the program shown to `to` (`None`: its file) on a thread, as it is now: it is saved
+    /// as of this text once written, whatever was edited meanwhile.
     fn write(&mut self, to: Option<PathBuf>) -> Result<(), String> {
         let open = self.get(&Which::Shown)?;
         let (path, text, opens) = open.doc.to_write(to.as_deref())?;
@@ -736,7 +736,7 @@ impl Editor {
                 Command::Save | Command::Close(_) | Command::Discard(_) | Command::Restart(_) | Command::Look(_) | Command::Tidy
                     if shown.is_none() =>
                 {
-                    "no graph is shown"
+                    "no program is shown"
                 }
                 _ => return None,
             },
@@ -747,7 +747,7 @@ impl Editor {
     }
 
     /// What the boundary of `open` is drawn from.
-    /// What the canvas of `open` is of, drawn in `form`: its graph, the reasons it does not
+    /// What the canvas of `open` is of, drawn in `form`: its program, the reasons it does not
     /// compile, what its running program reports.
     pub(crate) fn shown_of<'a>(&'a self, open: &'a Open, form: crate::scene::Form) -> crate::scene::Shown<'a> {
         let session = &open.session;
@@ -757,7 +757,7 @@ impl Editor {
             library: &self.library,
             reasons: session.reasons(),
             failure: session.failure(),
-            // Of a graph that does not compile none came out: what runs is another.
+            // Of a program that does not compile none came out: what runs is another.
             status: session.status().filter(|_| session.reasons().is_empty()),
             building: session.building(),
             form,
@@ -771,7 +771,7 @@ impl Editor {
         of.with(s.status())
     }
 
-    /// Makes `change` of the graph at `at`.
+    /// Makes `change` of the program at `at`.
     fn around(&mut self, at: usize, change: &Change) -> Result<(), String> {
         let open = &self.graphs[at];
         change.refused(open.doc.graph(), &self.library, open.session.observed())?;
@@ -787,7 +787,7 @@ impl Editor {
         Ok(())
     }
 
-    /// Puts the graph `more` beside what the shown one has (another of what is selected).
+    /// Puts the program `more` beside what the shown one has (another of what is selected).
     fn paste(&mut self, more: &mr_core::BuiltStructure) -> Result<(), String> {
         let open = self.get(&Which::Shown)?;
         let (edit, items) = gesture::paste(open.doc.graph(), more);
@@ -837,7 +837,7 @@ impl Editor {
         }
     }
 
-    /// Opens a graph as it was; its number.
+    /// Opens a program as it was; its number.
     pub(crate) fn reopen(&mut self, was: &Was) -> Result<u64, String> {
         let mut doc = match (&was.text, &was.path) {
             (Some(text), Some(path)) => Document::draft(path, &was.settings, text)?,
@@ -852,7 +852,7 @@ impl Editor {
         Ok(self.opened)
     }
 
-    /// The graph open at `at`, closed.
+    /// The program open at `at`, closed.
     fn close(&mut self, at: usize) {
         let open = self.graphs.remove(at);
         if Some(open.id) == self.shown {
@@ -987,7 +987,7 @@ impl Editor {
             Command::Pick { items, add } => {
                 let open = self.get(&Which::Shown)?;
                 if let Some(no) = items.iter().find(|i| !i.is_in(open.doc.graph())) {
-                    return Err(format!("the graph has no {no:?}"));
+                    return Err(format!("the program has no {no:?}"));
                 }
                 match add {
                     true => items.into_iter().for_each(|i| match open.selected.iter().position(|s| *s == i) {
@@ -1063,7 +1063,7 @@ impl Editor {
                 let at = self.find(&which)?;
                 let open = &mut self.graphs[at];
                 if !item.is_in(open.doc.graph()) {
-                    return Err(format!("the graph has no {item:?}"));
+                    return Err(format!("the program has no {item:?}"));
                 }
                 open.selected = vec![item];
                 let id = open.id;
@@ -1095,12 +1095,12 @@ impl Editor {
             Command::Cap(fps) => self.cap = rate(fps)?,
             Command::Want(fps) => self.want = rate(fps)?,
             Command::Fly { go, turn: [yaw, pitch] } => {
-                let pose = self.pose.as_mut().ok_or("no open graph has an input to fly")?;
+                let pose = self.pose.as_mut().ok_or("no open program has an input to fly")?;
                 pose.go(go);
                 pose.turn(yaw, pitch);
             }
             Command::Place(eye, [yaw, pitch]) => {
-                let pose = self.pose.as_mut().ok_or("no open graph has an input to fly")?;
+                let pose = self.pose.as_mut().ok_or("no open program has an input to fly")?;
                 *pose = Pose { eye, yaw, pitch };
                 for open in &mut self.graphs {
                     open.session.jump();
@@ -1118,7 +1118,7 @@ impl Editor {
             Command::Overlays(o) => self.view.overlays = o,
             Command::SeeEdge(id) => {
                 let graph = self.get(&Which::Shown)?.doc.graph();
-                let seen = gesture::observe(graph, &id).ok_or(format!("the graph has no edge {id}"))?;
+                let seen = gesture::observe(graph, &id).ok_or(format!("the program has no edge {id}"))?;
                 self.see(&id.from, seen)?;
             }
             Command::SeePort(from) => {
@@ -1167,7 +1167,7 @@ impl Editor {
         Ok(())
     }
 
-    /// Takes the pose of the first open graph that states one, if none is flown yet.
+    /// Takes the pose of the first open program that states one, if none is flown yet.
     fn steer(&mut self) {
         if self.pose.is_none() {
             let lib = mr_parts::library();

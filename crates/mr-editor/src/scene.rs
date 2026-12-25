@@ -1,4 +1,4 @@
-//! A graph's canvas as boxes and wires: what is in each, how large, where. No UI: what draws
+//! A structure's canvas as boxes and wires: what is in each, how large, where. No UI: what draws
 //! it gives how large text comes out.
 use std::{collections::VecDeque, time::Duration};
 
@@ -136,7 +136,7 @@ pub struct Knob {
     pub value: f64,
     /// `None`: the component declares no such knob.
     pub decl: Option<KnobDecl>,
-    /// Whether the graph gives it.
+    /// Whether the structure gives it.
     pub given: bool,
     pub y: f32,
     /// The reasons naming it.
@@ -530,7 +530,7 @@ impl Scene {
         Some([n.at[0] + if output { n.size[0] } else { 0.0 }, n.at[1] + y])
     }
 
-    /// Joins the boxes by the graph's edges and what its output nodes show; what reads a group
+    /// Joins the boxes by the structure's edges and what its output nodes show; what reads a group
     /// by a wire from what gives each of its members, all of the one edge.
     fn wire(&mut self, shown: &Shown) {
         let g = shown.graph;

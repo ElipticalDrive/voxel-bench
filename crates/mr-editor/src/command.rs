@@ -13,7 +13,7 @@ use crate::{
     ui::panes::Pane,
 };
 
-/// An open graph.
+/// An open program.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Which {
     /// The one shown.
@@ -80,7 +80,7 @@ pub enum Command {
     Redo,
     /// Opens a file; `beside`: another time even if it is open.
     Open { path: String, beside: bool },
-    /// Opens a file as a copy: a graph of no file, saving asks where and never writes the file
+    /// Opens a file as a copy: a program of no file, saving asks where and never writes the file
     /// read.
     OpenCopy(String),
     /// A new program's source, its build empty, written to that file (`None`: the first free
@@ -88,13 +88,13 @@ pub enum Command {
     New(Option<String>),
     Save,
     SaveAs(String),
-    /// Closes a graph, asking first if it has unsaved edits.
+    /// Closes a program, asking first if it has unsaved edits.
     Close(Which),
-    /// Closes a graph, its unsaved edits dropped.
+    /// Closes a program, its unsaved edits dropped.
     Discard(Which),
     Select(Which),
     Restart(Which),
-    /// A change of how a graph is fed and run, and where its outputs go.
+    /// A change of how a program is fed and run, and where its outputs go.
     Around(Which, Change),
     /// Writes an output of the frame shown to its file.
     WriteOne(Which, String),
@@ -142,9 +142,9 @@ pub enum Command {
     Exact(bool),
     /// The tiles' texts shown or not.
     Overlays(bool),
-    /// Selects items of the shown graph, alone or beside what is selected.
+    /// Selects items of the shown program, alone or beside what is selected.
     Pick { items: Vec<Item>, add: bool },
-    /// Shows a graph, an item of it selected.
+    /// Shows a program, an item of it selected.
     PickIn(Which, Item),
     /// A group of a pane, by its key, opened or folded.
     Section(String, bool),
@@ -195,24 +195,24 @@ pub enum Command {
     SavePicture(Which, String, String),
     /// The element at a pixel of a tile's picture (counted from 0) is shown as if pointed at.
     Point(Option<(usize, [u32; 2])>),
-    /// Closes the editor, asking first if a graph has unsaved edits.
+    /// Closes the editor, asking first if a program has unsaved edits.
     Quit,
     /// Closes the editor, unsaved edits dropped.
     Leave,
     /// Takes back a question asked before closing.
     Stay,
-    /// The graph files listed (true) or as a tree of their kinds (false).
+    /// The programs listed (true) or as a tree of their kinds (false).
     PickerList(bool),
-    /// The listed graph files ordered by name, change or number of nodes, up or down.
+    /// The listed programs ordered by name, change or number of nodes, up or down.
     PickerSort(crate::choose::Sort),
     /// The hint line along the canvas and the view shown or not.
     Hints(bool),
-    /// A graph shown in the graph pane as its text (true) or its canvas (false).
+    /// A program shown in the graph pane as its text (true) or its canvas (false).
     AsText(Which, bool),
     /// A change of a program's source in its document: typed, or which side kept when its file
     /// changed under unsaved text.
     Code(Which, crate::doc::Typing),
-    /// Graphs opened shown as their text (true) or their canvas.
+    /// Programs opened shown as their text (true) or their canvas.
     OpenAsText(bool),
     /// A change of the chain of post effects.
     Chain(crate::chain::Change),
@@ -451,7 +451,7 @@ pub const ASKS: &[(&str, &str, &str)] = &[
     ("new-unit", "NEW", "the devices of a new unit of that name"),
     ("file", "", "a program to open"),
     ("file-beside", "", "a program to open beside the shown one"),
-    ("copy", "", "a graph to copy into the shown one"),
+    ("copy", "", "a program to copy into the shown one"),
     ("worlds", "", "a world to see"),
     ("goes", "OUTPUT", "where an output goes"),
 ];
@@ -518,7 +518,7 @@ fn drag(words: &[&str]) -> Result<Drag, String> {
 }
 
 impl Command {
-    /// Whether it asks whether a graph is saved: it waits for a graph being written.
+    /// Whether it asks whether a program is saved: it waits for a program being written.
     pub(crate) fn asks_saved(&self) -> bool {
         matches!(self, Command::Close(_) | Command::Quit)
     }
@@ -596,7 +596,7 @@ impl Command {
             ["heard"] => Command::Heard,
             ["pick", "-"] => Command::Pick { items: vec![], add: false },
             ["pick", w @ ..] if w.iter().skip(2).any(|w| *w == "of") => {
-                let (picked, graph) = rest.split_once(" of ").ok_or("no graph is named after `of`")?;
+                let (picked, graph) = rest.split_once(" of ").ok_or("no program is named after `of`")?;
                 Command::PickIn(Which::Named(graph.trim().into()), item(&picked.split_whitespace().collect::<Vec<_>>())?)
             }
             ["pick", w @ ..] => Command::Pick { items: vec![item(w)?], add: false },
