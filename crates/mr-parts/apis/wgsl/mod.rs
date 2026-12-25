@@ -3,6 +3,11 @@
 //! buffers; a component's code is WGSL text ([`mr_core::Component::code`]); open functions are
 //! compiled into their callers; code cannot allocate while it runs.
 //!
+//! Its device slots are the run's to say, in `MR_GPU`: a list separated by commas, an entry per
+//! slot (`gpu`, `gpu2`, `gpu3`, ..), each part of the name of the adapter wanted there, or empty
+//! for the best by kind that no slot before took. `MR_GPU=nvidia,intel` gives those two, `MR_GPU=,`
+//! the two best, a card named twice serves both slots; not set, there is `gpu` alone, the best.
+//!
 //! A component's WGSL is written with these names, which are rewritten per node:
 //!
 //! - `$self.NAME`: every top-level name it defines (functions, bindings), so two nodes of one
@@ -532,13 +537,8 @@ pub fn api() -> ApiDecl {
             // A band is one workgroup, of at most the invocations every device offers.
             band: 256,
         },
-        reaches: || {
-            vec![Reach {
-                device: "gpu",
-                host: false,
-            }]
-        },
-        open: mr_core::opener(|_| Ok(Box::new(Wgsl(Gpu::get()?)))),
+        reaches: || gpu::slots().iter().map(|s| Reach { device: s.name, host: false }).collect(),
+        open: mr_core::opener(|slot| Ok(Box::new(Wgsl(Gpu::get(slot)?)))),
         cache: Cache::None("the GPU driver caches compiled code"),
         forms: extension::FORMS,
         combines: extension::COMBINES,

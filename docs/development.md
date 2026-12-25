@@ -21,7 +21,9 @@ GUI, tools and documents) is kept under the git tag `old-tree`.
   options: `--speed`, `--fast`, `--look`, `--mouse`, `--pitch-limit`; the compile options are
   given as `--option=NAME=VALUE`, e.g. `--option=fuse=off`, listed with `multirenderer --help`); `builds` lists the
   builds kept on disk, `builds clear` removes them (`MR_BUILDS_LIMIT` sets their size limit,
-  4 GB by default).
+  4 GB by default). `MR_GPU` says which GPUs a run has: a list separated by commas, an entry per
+  device slot (`gpu`, `gpu2`, ..), each part of a GPU's name, or empty for the best not taken yet
+  (`MR_GPU=nvidia,intel`; `MR_GPU=,` for the two best; not set: `gpu` alone, the best).
 
 ## Checking
 

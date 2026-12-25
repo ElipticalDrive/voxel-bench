@@ -58,7 +58,7 @@ fn value(d: Double) -> f64 {
 
 #[test]
 fn the_wgsl_gives_the_rust_words() {
-    let gpu = match Gpu::get() {
+    let gpu = match Gpu::get(super::gpu::FIRST) {
         Ok(g) => g,
         Err(e) => {
             eprintln!("SKIPPED: {e}");

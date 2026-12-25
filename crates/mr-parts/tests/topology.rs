@@ -10,13 +10,19 @@
 //! with its nodes on two units, and one driving a GPU from a unit of one core, give the values they
 //! give on one. What no topology is, is refused, saying why; and a program is written with all
 //! of it. Units together owning more cores than the machine has are said so by the status.
+//!
+//! Nodes on several GPUs, in a process whose run gives them (`MR_GPU`): one card named twice (two
+//! devices, neither taking the other's buffers) gives the values of one device, for values and for
+//! state crossing between them, and for a node split over both; a card beside a software adapter
+//! gives planted whole numbers as worked by hand. A GPU the run does not give is refused by name.
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use mr_core::structure::{Structure, Unit};
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, BuiltStructure, Io, KnobDecl, Library, Merge, Options, Out, Port, Program, RanOn, Read, Stored, Write};
+use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, BuiltStructure, Io, KnobDecl, Library, Merge, Options, Out, Port, Program, RanOn, Read, Stored, Write};
+use mr_parts::planted::{self, EveryNth, divided};
 use mr_testing::{built, frame_stored, structure, unopened};
 
 /// The device slot the system itself runs on.
@@ -333,6 +339,156 @@ fn a_gpu_is_a_unit_driven_from_the_cores_of_another() {
     let drives = on(&ran, "gpu");
     assert_eq!((&drives.units[..], drives.cores, drives.at_once), (&["drives".to_string(), "gpu".to_string()][..], 1, 1));
     assert!(names(drives).iter().all(|n| placed.iter().any(|p| p == n)) && !drives.calls.is_empty(), "{ran:?}");
+}
+
+/// What the child process [`several_gpus`] starts runs, by name.
+const CHILD: &str = "MR_TOPOLOGY_CHILD";
+
+/// Runs [`nodes_run_on_several_gpus`] as a process doing `what`, its run giving the GPUs `gpus`;
+/// what it skipped is said here.
+fn several_gpus(what: &str, gpus: Option<&str>) {
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    let name = mr_testing::test_name(module_path!(), "nodes_run_on_several_gpus");
+    command.args(["--exact", &name, "--nocapture", "--test-threads=1"]).env(CHILD, what).env_remove("MR_GPU");
+    let out = command.envs(gpus.map(|g| ("MR_GPU", g))).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success() && text.contains("1 passed"), "`{what}` with the GPUs {gpus:?} failed:\n{text}");
+    text.lines().filter(|l| l.contains("SKIPPED")).for_each(|l| eprintln!("{l}"));
+}
+
+#[test]
+fn nodes_run_on_several_gpus() {
+    let _keep = mr_core::Keep::new();
+    match std::env::var(CHILD).as_deref() {
+        Ok("shipped") => return shipped_over_two_gpus(),
+        Ok("whole numbers") => return whole_numbers_over_two_gpus(),
+        Ok("not given") => return a_gpu_not_given_is_refused(),
+        _ => {}
+    }
+    several_gpus("not given", None);
+    let Some(p) = mr_testing::made(&structure("spine walk.place=gpu"), &mr_parts::library(), Options::default()) else {
+        return eprintln!("SKIPPED: no GPU opens here");
+    };
+    // Its name up to a comma, which parts the entries.
+    let card = p.device_names().remove(0);
+    let card = card.split(',').next().unwrap();
+    let twice = format!("{card},{card}");
+    several_gpus("shipped", Some(&twice));
+    several_gpus("whole numbers", Some(&twice));
+    if !card.starts_with("llvmpipe") {
+        several_gpus("whole numbers", Some(&format!("{card},llvmpipe")));
+    }
+}
+
+/// Shipped structures with nodes on two GPUs give what they give on one: values crossing there and
+/// back, and state one GPU owns, its nodes' functions writing it there, called on the other.
+fn shipped_over_two_gpus() {
+    for (whole, moved) in [("spine walk.place=gpu prim.place=gpu shade.place=gpu", "prim"), ("discover-incremental-gpu", "disc")] {
+        let (one, two) = (structure(whole), structure(&format!("{whole} {moved}.place=gpu2")));
+        let runs = |g| shown(g).expect("the parent opened it").0;
+        assert!(runs(&one) == runs(&two), "{whole}: other values with `{moved}` on a second GPU");
+        let p = Program::compile(&two, &mr_parts::library()).unwrap_or_else(|e| panic!("{e:?}"));
+        let on = |gpu: &str| p.placement().iter().any(|(_, at)| at.iter().any(|e| e.ends_with(&format!(" on {gpu}"))));
+        assert!(on("gpu") && on("gpu2"), "{whole}: {:?}", p.placement());
+    }
+}
+
+/// The frame of the planted whole numbers: no side a multiple of the devices.
+const FRAME: [u32; 2] = [13, 7];
+
+/// A node whose code is all the device's.
+struct OnDevice;
+
+impl DynNode for OnDevice {
+    fn call(&mut self, _: usize, _: &mut Io) {
+        unreachable!("runs on the device")
+    }
+}
+
+/// Planted nodes in the API of text alone: `ramp`, numbers over a frame, and `mixed`, each of what
+/// it reads with the next one.
+fn whole_numbers() -> Library {
+    let mut lib = mr_parts::library();
+    let apis = planted::apis(&lib);
+    let list = move |name| divided::<EveryNth>(planted::list(name, apis));
+    let over = move |name, inputs: Vec<Port>, reads, code| {
+        let frame = Domain::Grid(Extent { input: 0, shape: &planted::FRAME });
+        let writes = vec![Write::Output { port: 0, how: Out::One }];
+        Component {
+            inputs: [vec![planted::list("size", apis)], inputs].concat(),
+            outputs: vec![list("out")],
+            functions: vec![FnDecl { reads, writes, apis: vec![apis.1], ..FnDecl::new(name, frame) }],
+            code: vec![(apis.1, code)],
+            ..Component::new("Planted whole numbers.", mr_core::node_maker(|_| Box::new(OnDevice)))
+        }
+    };
+    let ramp = move || {
+        over("ramp", vec![], vec![], "fn $self.ramp(px: vec2<u32>, extent: vec2<u32>) -> u32 { return px.x + 100u * px.y; }")
+    };
+    let mixed = move || {
+        let reads = vec![Read::Input { input: 1, how: Access::AtOwn }, Read::Input { input: 2, how: Access::AtAny }];
+        let code = "fn $self.mixed(px: vec2<u32>, extent: vec2<u32>, v: u32) -> u32 {
+            return 3u * v + $any.all((px.y * extent.x + px.x + 1u) % $count.all);
+        }";
+        over("mixed", vec![list("v"), list("all")], reads, code)
+    };
+    lib.components_mut().extend([
+        ("size", mr_core::component_maker(move || planted::size(&FRAME, apis))),
+        ("ramp", mr_core::component_maker(ramp)),
+        ("mixed", mr_core::component_maker(mixed)),
+    ]);
+    lib
+}
+
+/// Whole numbers made on `gpu`, mixed on `gpu2`, on `gpu` again, and by both, a share each, are
+/// those worked by hand.
+fn whole_numbers_over_two_gpus() {
+    let g = built(|s| {
+        let (first, second) = (s.unit(&["gpu"]).named("first"), s.unit(&["gpu2"]).named("second"));
+        let both = s.unit(&["gpu", "gpu2"]).named("both");
+        let size = s.node("size").named("size");
+        let ramp = s.node("ramp").named("ramp").within(first);
+        ramp.read("size", size.out("size"));
+        let there = s.node("mixed").named("there").within(second);
+        let back = s.node("mixed").named("back").within(first);
+        let shared = s.node("mixed").named("shared").within(both).on(&["gpu", "gpu2"]);
+        for (node, from) in [(&there, &ramp), (&back, &there), (&shared, &back)] {
+            node.read("size", size.out("size"));
+            node.read("v", from.out("out")).apart();
+            node.read("all", from.out("out"));
+        }
+        s.output(back.out("out")).named("back");
+        s.output(shared.out("out")).named("shared");
+    });
+    let mut p = match Program::compile(&g, &whole_numbers()) {
+        Err(e) if e.iter().all(|e| e.at == "gpu2" && e.reason.contains("no GPU adapter's name contains")) => {
+            return eprintln!("SKIPPED: {e:?}");
+        }
+        made => made.unwrap_or_else(|e| panic!("{e:?}")),
+    };
+    let at = |node: &str| p.placement().into_iter().find(|n| n.0 == node).expect("placed").1;
+    let api = planted::apis(&mr_parts::library()).1;
+    assert_eq!((at("there"), at("back")), (vec![format!("{api} on gpu2")], vec![format!("{api} on gpu")]));
+    assert_eq!(at("shared"), [format!("{api} on gpu"), format!("{api} on gpu2")]);
+    let [w, h] = FRAME;
+    let mixed = |v: &[u32]| (0..v.len()).map(|i| 3 * v[i] + v[(i + 1) % v.len()]).collect::<Vec<u32>>();
+    let back = mixed(&mixed(&(0..w * h).map(|i| i % w + 100 * (i / w)).collect::<Vec<_>>()));
+    for _ in 0..2 {
+        let got: HashMap<String, Vec<u32>> = mr_testing::stored_words(&mut p);
+        assert_eq!(got["back"], back);
+        assert_eq!(got["shared"], mixed(&back));
+    }
+    eprintln!("whole numbers over {:?}", p.device_names());
+}
+
+/// Where the run gives one GPU, a second is refused by name, whatever adapters there are.
+fn a_gpu_not_given_is_refused() {
+    let g = built(|s| {
+        s.output(s.node("source").named("a").within(s.unit(&["gpu2"]).named("u")).out("out")).named("a");
+    });
+    let said = Program::refused(&g, &library(&Arc::default()), Options::default());
+    let said: Vec<String> = said.iter().map(ToString::to_string).collect();
+    assert_eq!(said, ["u: no device `gpu2` in this run (there are: cpu, gpu)"]);
 }
 
 /// What states a topology, and how its refusal begins.

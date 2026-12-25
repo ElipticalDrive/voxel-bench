@@ -102,7 +102,7 @@ fn each_form_is_folded_and_the_float_forms_are_left() {
 
 #[test]
 fn the_folded_shader_gives_the_words_of_the_shader_as_made() {
-    let gpu = match Gpu::get() {
+    let gpu = match Gpu::get(super::gpu::FIRST) {
         Ok(g) => g,
         Err(e) => {
             eprintln!("SKIPPED: {e}");

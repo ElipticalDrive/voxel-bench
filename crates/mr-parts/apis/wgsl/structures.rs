@@ -46,7 +46,7 @@ fn asked<const N: usize>(gpu: &Arc<Gpu>, geometry: Geometry, primitives: &[[f32;
 
 /// The device, where it offers ray queries; else says that nothing is compared.
 fn tracing() -> Option<Arc<Gpu>> {
-    match Gpu::get() {
+    match Gpu::get(super::gpu::FIRST) {
         Ok(g) if g.ray_query => return Some(g),
         Ok(g) => eprintln!("SKIPPED: nothing compared, {} offers no hardware ray queries", g.name),
         Err(e) => eprintln!("SKIPPED: nothing compared, {e}"),

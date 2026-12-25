@@ -138,8 +138,9 @@ fn bytes(words: &[u32]) -> Vec<u8> {
 }
 
 impl GpuSpine {
-    /// Opens the GPU (the adapter whose name contains `MR_GPU` if set, else a discrete one,
-    /// else the best other; Vulkan unless `WGPU_BACKEND` says otherwise) and uploads the world.
+    /// Opens the GPU (the adapter whose name contains the first entry of the list `MR_GPU` if it
+    /// says one, else a discrete one, else the best other; Vulkan unless `WGPU_BACKEND` says
+    /// otherwise) and uploads the world.
     pub fn new(grid: &Grid, pose: Pose, screen: Screen, tmax: f32) -> Result<GpuSpine, String> {
         let mut desc = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
         if std::env::var_os("WGPU_BACKEND").is_none() {
@@ -147,7 +148,8 @@ impl GpuSpine {
         }
         let instance = wgpu::Instance::new(desc);
         let adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
-        let filter = std::env::var("MR_GPU").ok().map(|f| f.to_lowercase());
+        let first = |l: String| l.split(',').next().map(|f| f.trim().to_lowercase());
+        let filter = std::env::var("MR_GPU").ok().and_then(first).filter(|f| !f.is_empty());
         let rank = |a: &wgpu::Adapter| {
             let info = a.get_info();
             if let Some(f) = &filter {

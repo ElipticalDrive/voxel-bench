@@ -1,11 +1,11 @@
-//! The GPU's machinery: a device the process opens once for all who use it, compute and render
-//! pipelines built from WGSL, dispatches, draws, and transfers.
+//! The GPUs' machinery: the slots the run gives, a device the process opens once per slot for all
+//! who use it, compute and render pipelines built from WGSL, dispatches, draws, and transfers.
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
-/// An opened GPU: one at a time per process, shared by every program placed on it. What is made
+/// An opened GPU: one at a time per slot and process, shared by every program placed on it. What is made
 /// on it (buffers, built functions) holds it, so it closes with the last of them: the driver
 /// compiles on threads of its own, and one still compiling when the process runs its exit
 /// handlers crashes it; closing the device ends them.
@@ -149,27 +149,83 @@ pub(crate) enum Groups<'a> {
     Indirect(&'a wgpu::Buffer),
 }
 
+/// The first slot, which every run has.
+pub(crate) const FIRST: &str = "gpu";
+
+/// A device slot of GPUs.
+pub(crate) struct Slot {
+    pub name: &'static str,
+    /// What the run asks its adapter's name to contain (empty: any).
+    wanted: String,
+    /// Its GPU while anything holds it.
+    open: Mutex<Weak<Gpu>>,
+}
+
+/// The slots the run gives: `gpu`, then `gpu2`, `gpu3`, .., one per entry of the list `MR_GPU`
+/// (separated by commas; not set: one empty entry). Read once per process; opens nothing.
+pub(crate) fn slots() -> &'static [Slot] {
+    static SLOTS: OnceLock<Vec<Slot>> = OnceLock::new();
+    SLOTS.get_or_init(|| {
+        let list = std::env::var("MR_GPU").unwrap_or_default();
+        let slot = |(k, wanted): (usize, &str)| Slot {
+            name: if k == 0 { FIRST } else { format!("{FIRST}{}", k + 1).leak() },
+            wanted: wanted.trim().to_string(),
+            open: Mutex::default(),
+        };
+        list.split(',').enumerate().map(slot).collect()
+    })
+}
+
+/// Which of `adapters` (their names and kinds) serves the last of `wanted`, what the slots up to it
+/// ask for in order: of those whose name contains it (whatever the case), one the fewest slots
+/// before took, of these the best kind (a discrete GPU, an integrated one, a virtual one, the
+/// processor). So two alike give a slot each, and one asked for twice serves both.
+fn pick(adapters: &[(String, wgpu::DeviceType)], wanted: &[&str]) -> Result<usize, String> {
+    let kind = |i: usize| match adapters[i].1 {
+        wgpu::DeviceType::DiscreteGpu => 1,
+        wgpu::DeviceType::IntegratedGpu => 2,
+        wgpu::DeviceType::VirtualGpu => 3,
+        wgpu::DeviceType::Cpu => 4,
+        wgpu::DeviceType::Other => 5,
+    };
+    let mut taken = vec![0; adapters.len()];
+    let mut last = None;
+    for w in wanted {
+        let w = w.to_lowercase();
+        let matching = (0..adapters.len()).filter(|&i| adapters[i].0.to_lowercase().contains(&w));
+        last = matching.min_by_key(|&i| (taken[i], kind(i)));
+        if let Some(i) = last {
+            taken[i] += 1;
+        }
+    }
+    let names = || adapters.iter().map(|a| a.0.as_str()).collect::<Vec<_>>().join(", ");
+    last.ok_or_else(|| match adapters.is_empty() {
+        true => "no GPU adapter found".into(),
+        false => format!("no GPU adapter's name contains `{}`, as `MR_GPU` asks (there are: {})", wanted.last().unwrap_or(&""), names()),
+    })
+}
+
 impl Gpu {
-    /// The process's GPU, opened where it is not open or is gone: the adapter whose name
-    /// contains `MR_GPU` (case-insensitive) if set, else a discrete one, else the best other. Vulkan unless
-    /// `WGPU_BACKEND` says otherwise.
-    pub fn get() -> Result<Arc<Gpu>, String> {
-        static GPU: Mutex<Weak<Gpu>> = Mutex::new(Weak::new());
-        Gpu::shared(&GPU)
+    /// The GPU of slot `name`, opened where it is not open or is gone: the adapter [`pick`]
+    /// gives it, among Vulkan's unless `WGPU_BACKEND` says otherwise.
+    pub fn get(name: &str) -> Result<Arc<Gpu>, String> {
+        let slot = slots().iter().position(|s| s.name == name).ok_or_else(|| format!("the run gives no GPU `{name}`"))?;
+        Gpu::shared(&slots()[slot].open, slot)
     }
 
-    /// The GPU `gpu` holds, unless it is gone; else one opened and held there.
-    fn shared(gpu: &Mutex<Weak<Gpu>>) -> Result<Arc<Gpu>, String> {
+    /// The GPU `gpu` holds, unless it is gone; else that of slot number `slot`, opened and held
+    /// there.
+    fn shared(gpu: &Mutex<Weak<Gpu>>, slot: usize) -> Result<Arc<Gpu>, String> {
         let mut gpu = gpu.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(open) = gpu.upgrade().filter(|g| g.gone.get().is_none()) {
             return Ok(open);
         }
-        let open = Arc::new(mr_core::tally::time("gpu.open", None, Gpu::open)?);
+        let open = Arc::new(mr_core::tally::time("gpu.open", None, || Gpu::open(slot))?);
         *gpu = Arc::downgrade(&open);
         Ok(open)
     }
 
-    fn open() -> Result<Gpu, String> {
+    fn open(slot: usize) -> Result<Gpu, String> {
         let mut desc = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
         if std::env::var_os("WGPU_BACKEND").is_none() {
             desc.backends = wgpu::Backends::VULKAN;
@@ -182,30 +238,10 @@ impl Gpu {
             desc.flags.remove(wgpu::InstanceFlags::DEBUG);
         }
         let instance = wgpu::Instance::new(desc);
-        let adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
-        let filter = std::env::var("MR_GPU").ok().map(|f| f.to_lowercase());
-        let rank = |a: &wgpu::Adapter| {
-            let info = a.get_info();
-            if let Some(f) = &filter {
-                return if info.name.to_lowercase().contains(f) {
-                    0
-                } else {
-                    9
-                };
-            }
-            match info.device_type {
-                wgpu::DeviceType::DiscreteGpu => 1,
-                wgpu::DeviceType::IntegratedGpu => 2,
-                wgpu::DeviceType::VirtualGpu => 3,
-                wgpu::DeviceType::Cpu => 4,
-                wgpu::DeviceType::Other => 5,
-            }
-        };
-        let adapter = adapters
-            .into_iter()
-            .filter(|a| rank(a) < 9)
-            .min_by_key(rank)
-            .ok_or("no GPU adapter found")?;
+        let mut adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
+        let named: Vec<_> = adapters.iter().map(|a| a.get_info()).map(|i| (i.name, i.device_type)).collect();
+        let given: Vec<&str> = slots()[..=slot].iter().map(|s| s.wanted.as_str()).collect();
+        let adapter = adapters.swap_remove(pick(&named, &given)?);
         let wgpu::AdapterInfo { name, device_type, .. } = adapter.get_info();
         let ray_query = adapter.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY);
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
@@ -902,12 +938,33 @@ mod tests {
         assert_eq!(r.unwrap(), "<self:o.a:Some(\"h\")>(); <o.a:h:None>(); <o:ab:None>; <o:a_b:Some(\"h\")>", "a dotted name is one word, as a whole word only");
     }
 
+    /// Which adapter serves each slot: by kind where nothing is asked, by name where it is, one no
+    /// slot before took while there is one; none matching is refused, naming what there is.
+    #[test]
+    fn each_slot_is_given_the_adapter_it_asks_for() {
+        use wgpu::DeviceType::{Cpu, DiscreteGpu, IntegratedGpu};
+        let list = |of: &[(&str, wgpu::DeviceType)]| of.iter().map(|a| (a.0.to_string(), a.1)).collect::<Vec<_>>();
+        let each = |adapters: &[_], wanted: &[&str]| (1..=wanted.len()).map(|k| pick(adapters, &wanted[..k])).collect::<Vec<_>>();
+        let one = list(&[("Card A", DiscreteGpu)]);
+        assert_eq!(each(&one, &["", ""]), [Ok(0), Ok(0)]);
+        assert_eq!(each(&one, &["card", "a"]), [Ok(0), Ok(0)]);
+        let alike = list(&[("Card A", DiscreteGpu), ("Card A", DiscreteGpu)]);
+        assert_eq!(each(&alike, &["card a", "card a", "card a"]), [Ok(0), Ok(1), Ok(0)]);
+        let mixed = list(&[("Soft", Cpu), ("Chip", IntegratedGpu), ("Card", DiscreteGpu)]);
+        assert_eq!(each(&mixed, &["", "", ""]), [Ok(2), Ok(1), Ok(0)]);
+        assert_eq!(each(&mixed, &["", "soft"]), [Ok(2), Ok(0)]);
+        assert_eq!(each(&mixed, &["CARD", ""]), [Ok(2), Ok(1)]);
+        let none = Err("no GPU adapter's name contains `other`, as `MR_GPU` asks (there are: Soft, Chip, Card)".to_string());
+        assert_eq!(each(&mixed, &["other", "", "other"]), [none.clone(), Ok(2), none]);
+        assert_eq!(each(&[], &[""]), [Err("no GPU adapter found".to_string())]);
+    }
+
     /// A device that is gone (said so here: no work that does not end is made) gives no words,
     /// though it would have; asked for again, another is opened, which does.
     #[test]
     fn a_device_that_is_gone_is_read_no_more_and_another_is_opened() {
         let slot = Mutex::new(Weak::new());
-        let first = match Gpu::shared(&slot) {
+        let first = match Gpu::shared(&slot, 0) {
             Ok(g) => g,
             Err(e) => return eprintln!("SKIPPED: {e}"),
         };
@@ -916,11 +973,11 @@ mod tests {
             let mut words = [vec![]];
             catch_unwind(AssertUnwindSafe(|| gpu.read(&[(&held, 1)], &mut words, None))).map(|()| words[0].clone())
         };
-        assert!(Arc::ptr_eq(&first, &Gpu::shared(&slot).unwrap()));
+        assert!(Arc::ptr_eq(&first, &Gpu::shared(&slot, 0).unwrap()));
         assert_eq!(read(&first).unwrap(), [7]);
         first.gone.set("gone".into()).unwrap();
         assert!(read(&first).is_err());
-        let second = Gpu::shared(&slot).unwrap();
+        let second = Gpu::shared(&slot, 0).unwrap();
         assert!(!Arc::ptr_eq(&first, &second));
         assert_eq!(read(&second).unwrap(), [7]);
     }
