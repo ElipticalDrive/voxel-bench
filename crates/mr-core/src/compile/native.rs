@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::{Cells, DynNode, Extent, Group, Io, Value, backend::{Bind, Plan}, model::{Bound, Out, Write}};
+use crate::{Access, Cells, DynNode, Extent, Group, Io, Read, Value, backend::{Bind, Plan}, model::{Bound, Out, Write}};
 use super::{Call, Program, Slot, rounds::Keys};
 
 impl Program {
@@ -93,12 +93,15 @@ impl Program {
     pub(super) fn native_call(&mut self, n: usize, f: usize, e: usize, cells: Option<&Cells>) {
         let extent = self.known_extent(n, f);
         let fitted = self.fitted(n, f, extent);
+        let adapted;
         let mut io = io_of(&self.plan, &self.slots, (n, f), (extent, cells), &fitted, (&self.counted.open_calls, &self.feeds));
         io.keys_wanted = self.plan.nodes[n].slots.iter().enumerate().map(|(p, &s)| {
             matches!(self.plan.nodes[n].decl.functions[f].writes.iter().find(|w| matches!(w, Write::Output { port, .. } if *port == p)),
                 Some(Write::Output { how: Out::Scatter(c, _), .. }) if c.keyed()) && self.keyed(s)
         }).collect();
         let node = &self.plan.nodes[n];
+        adapted = self.adapted((n, f), &io);
+        give_adapted(&mut io, node, &adapted);
         let own = self.own_fn.get(&(n, f)).copied().unwrap_or(f);
         self.engines[e].backend.call(self.dynamic[n].as_mut(), own, &mut io);
         // What it wrote on a port of members standing as one member is that member's value.
@@ -123,6 +126,27 @@ impl Program {
                 self.slots[self.plan.nodes[n].slots[p]] = Slot { native: Some(v), ..Slot::default() };
             }
         }
+    }
+
+    /// The values given function `f` of node `n` in `io` for the inputs it calls requiring optional
+    /// functions they do not offer ([`Plan::adapted`]), each giving them by its type's adapters,
+    /// one around another ([`crate::TypeFn::native`]): (input, value).
+    pub(super) fn adapted(&self, (n, f): Call, io: &Io) -> Vec<(usize, Value)> {
+        let node = &self.plan.nodes[n];
+        let calls = node.decl.functions[f].reads.iter().filter_map(|r| match *r {
+            Read::Input { input, how: Access::Calls } => Some(input),
+            _ => None,
+        });
+        let giving = |i: usize| {
+            let empty = node.bound[i].is_some_and(|s| self.empty_now.contains(&s));
+            let mut value: Option<Value> = None;
+            for f in self.plan.adapted(n, i, empty) {
+                let native = f.native.expect("refused where it is placed: no native adapter");
+                value = Some(native(value.as_ref().or(io.inputs[i])?));
+            }
+            Some((i, value?))
+        };
+        calls.filter_map(giving).collect()
     }
 
     /// `v`, what function `f` of node `n` put on output `p` in native engine `e`: of the type the
@@ -154,6 +178,17 @@ impl Program {
         match (out.follows, node.knobs.given_out(p, out)) {
             (Some(follows), bits) if bits != 0 => (follows.native)(&v, bits),
             _ => v,
+        }
+    }
+}
+
+/// Gives a call of `node` the values `adapted` (input, value: [`Program::adapted`]) in place of
+/// those in `io`, and to the ports standing as such an input.
+pub(super) fn give_adapted<'a>(io: &mut Io<'a>, node: &crate::PlanNode, adapted: &'a [(usize, Value)]) {
+    for (i, v) in adapted {
+        io.inputs[*i] = Some(v);
+        for (port, _) in crate::members::standing(&node.knobs.members_in).into_iter().filter(|s| s.1 == *i) {
+            io.inputs[port] = Some(v);
         }
     }
 }

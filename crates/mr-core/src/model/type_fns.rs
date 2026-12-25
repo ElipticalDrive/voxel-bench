@@ -1,6 +1,5 @@
 //! The optional functions of an edge type and how a reader's code is chosen by what its input
 //! offers.
-#[cfg(doc)]
 use super::*;
 
 /// A function of an edge type that only makes a structure faster (is this whole cube
@@ -18,15 +17,19 @@ pub struct TypeFn {
     /// Per API whose code is text, the adapter: code giving the function from the type's other
     /// functions, which works for every provider but slower; compiled in for a reader that
     /// requires the function where its provider lacks it. Text as for `default`. A reader
-    /// requiring it of a provider lacking it is refused in an API with none here (a native API
-    /// compiles nothing in, so it never has one).
+    /// requiring it of a provider lacking it is refused in an API with no adapter.
     pub adapter: &'static [(&'static str, &'static str)],
+    /// The adapter for native APIs, as `adapter`: a value of the type giving the function so, every
+    /// other function being that of the value taken (of several functions lacking, one's
+    /// adapter is put around another's). Given to the reader requiring the function alone: the
+    /// provider's other readers call its own value.
+    pub native: Option<fn(&Value) -> Value>,
 }
 
 impl TypeFn {
     /// An optional function stating nothing: no name, no default, no adapter (a declaration
     /// states what differs: `..TypeFn::NONE`, or `..Default::default()` outside a constant).
-    pub const NONE: TypeFn = TypeFn { name: "", default: &[], adapter: &[] };
+    pub const NONE: TypeFn = TypeFn { name: "", default: &[], adapter: &[], native: None };
 }
 
 impl Default for TypeFn {

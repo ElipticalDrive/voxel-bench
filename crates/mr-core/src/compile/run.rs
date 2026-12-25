@@ -5,7 +5,7 @@
 use std::{collections::HashMap, sync::Arc};
 
 use crate::{Backend, Cells, DynNode, Io, Value, asynchronous, model::{Access, Combine, Domain, Out, Read, Write}, scheduler::{self, Placed}};
-use super::{Program, Slot, bind::written, failure::Failure, native::io_of};
+use super::{Program, Slot, bind::written, failure::Failure, native::{give_adapted, io_of}};
 
 /// One output of a run: the output node's name, its type ([`crate::Port::category_name`]), its
 /// value in its stored form and, when its writer wrote it over a grid, that grid's width and
@@ -750,8 +750,8 @@ impl Program {
         let node = &self.plan.nodes[n];
         let mut mates = self.mates.remove(&n).unwrap_or_else(|| members.iter().map(|_| (node.decl.new)(&node.knobs)).collect());
         let function = self.own_fn.get(&(n, f)).copied().unwrap_or(f);
-        let mut calls = vec![];
-        for (k, (mate, member)) in mates.iter_mut().zip(members).enumerate() {
+        let mut ios = vec![];
+        for k in 0..members.len() {
             let given = if own.is_empty() { &fitted } else { &cut[k] };
             let cells = matches!(decl.domain, Domain::Grid(_)).then(|| &shares[k]);
             let mut io = io_of(&self.plan, &self.slots, (n, f), (extent, cells), given, (&self.counted.open_calls, &self.feeds));
@@ -761,6 +761,13 @@ impl Program {
                     io.inputs[i] = Some(piece);
                 }
             }
+            ios.push(io);
+        }
+        // Around what each member is given: the whole value or its piece.
+        let adapted: Vec<Vec<(usize, Value)>> = ios.iter().map(|io| self.adapted((n, f), io)).collect();
+        let mut calls = vec![];
+        for (k, ((mate, member), mut io)) in mates.iter_mut().zip(members).zip(ios).enumerate() {
+            give_adapted(&mut io, node, &adapted[k]);
             calls.push((member.share().clone(), (member, &*self.engines[self.exec[n][k]].backend, mate, io)));
         }
         let run = |(member, backend, mate, mut io): (&Placed, &dyn Backend, &mut Box<dyn DynNode>, Io)| {

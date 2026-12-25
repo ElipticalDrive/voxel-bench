@@ -85,6 +85,7 @@ pub(crate) const EMPTY: TypeFn = TypeFn {
     name: "empty",
     default: &[("wgsl", "fn $self.PORT.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool { return false; }\n")],
     adapter: &[("wgsl", EMPTY_ADAPTED_WGSL)],
+    ..TypeFn::NONE
 };
 
 /// [`EMPTY`]'s adapter in WGSL, as [`empty_adapted`].

@@ -218,6 +218,13 @@ fn buildable(plan: &Plan, n: usize, f: usize, reader: bool, fused: Option<usize>
         if held != taken {
             port_fn(plan, slot, "narrow")?;
         }
+        if let (Access::Calls, Some(f)) = (how, plan.adapted(n, input, true).first()) {
+            let port = node.decl.inputs[input].name;
+            return Err(format!(
+                "`{}` requires `{}` of its input `{port}`, given by its type's adapter, which goes around the value called at run time",
+                node.id, f.name
+            ));
+        }
         if plan.inline.contains(&(n, f, input)) || fused == Some(slot) {
             continue;
         }

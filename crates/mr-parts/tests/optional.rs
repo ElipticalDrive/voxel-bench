@@ -4,9 +4,9 @@
 //! adapter; a provider offering `zero` and one not; a reader with code with `zero` and code
 //! without (which code is built follows the provider: its calls of `get` on the CPU, its shader
 //! on the GPU, where the other code leaves no trace), a reader requiring `zero` (the
-//! provider's own or, on the GPU, the adapter, equal results; on the CPU, which compiles in no
-//! adapter, refused with a provider lacking it), a reader requiring `top` of a provider lacking
-//! it refused. With the library: the spine's walk over a storage offering `empty` and
+//! provider's own or the adapter, equal results, also on a work group and in a frame with no
+//! value yet), a reader requiring `top` of a provider lacking it refused, and one requiring `rest`
+//! where the API its code runs in has no adapter. With the library: the spine's walk over a storage offering `empty` and
 //! one not (each storage's own `empty` is the component checks'), on the CPU and the GPU, fused and not, equal to the spine as shipped, the choice reported
 //! per edge and seen in the shader.
 use mr_testing::{structure, recorded, stored_words, unopened};
@@ -68,6 +68,26 @@ fn zero_adapted(t: &(dyn Table + Send + Sync), lo: u32, hi: u32) -> bool {
     (lo..hi.min(N)).all(|k| t.get(k) == 0)
 }
 
+/// A table giving `zero` by its adapter.
+struct Zeroed(TableValue);
+
+impl Table for Zeroed {
+    fn get(&self, k: u32) -> u32 {
+        self.0.get(k)
+    }
+    fn zero(&self, lo: u32, hi: u32) -> bool {
+        zero_adapted(&*self.0, lo, hi)
+    }
+    fn rest(&self, k: u32) -> bool {
+        self.0.rest(k)
+    }
+}
+
+/// The table `v` giving `zero` by its adapter, natively.
+fn zeroed(v: &mr_core::Value) -> mr_core::Value {
+    Box::new(Arc::new(Zeroed(v.downcast_ref::<TableValue>().expect("a table").clone())) as TableValue)
+}
+
 const ZERO_DEFAULT: &str = "fn $self.PORT.zero(lo: u32, hi: u32) -> bool { return false; }\n";
 
 const ZERO_ADAPTED: &str = "
@@ -101,6 +121,7 @@ fn type_fns() -> [TypeFn; 3] {
                 name: "zero",
                 default: leak(vec![(text, ZERO_DEFAULT)]),
                 adapter: leak(vec![(text, ZERO_ADAPTED)]),
+                native: Some(zeroed),
             },
             TypeFn { name: "top", ..Default::default() },
             TypeFn { name: "rest", adapter: leak(vec![(text, REST_ADAPTED)]), ..Default::default() },
@@ -259,7 +280,7 @@ fn seeker() -> Component {
     )
 }
 
-/// Per index `k`: 1 if `zero(k, k + 4)`, else 0; `zero` the provider's own.
+/// Per index `k`: 1 if `zero(k, k + 4)`, else 0.
 struct Zeros;
 
 impl DynNode for Zeros {
@@ -404,9 +425,8 @@ fn given(p: &mr_core::Program, edge: &str) -> Vec<FnGiven> {
 /// The reader choosing gets the code with `zero` from the provider offering it and the code
 /// without from the other, chosen at compile time: on the CPU its node object (seen by its
 /// calls of `get`), on the GPU its shader holding the chosen code only; the reader requiring
-/// `zero` gets the provider's own or, on the GPU, the type's adapter; on the CPU, which compiles
-/// in no adapter, it is refused with the provider lacking `zero`, naming it and the API; every
-/// result equals.
+/// `zero` gets the provider's own or the type's adapter, which the reader choosing beside it is not
+/// given; every result equals.
 #[test]
 fn the_reader_s_code_follows_what_its_input_offers() {
     let seen = Arc::new(Seen::default());
@@ -421,32 +441,20 @@ fn the_reader_s_code_follows_what_its_input_offers() {
         }
         for (table, fast) in [("plain_table", false), ("fast_table", true)] {
             let what = format!("{table}, {}", if on_gpu { "gpu" } else { "cpu" });
-            let adapted = on_gpu && !fast;
-            let required = fast || on_gpu;
-            if !required {
-                let e = mr_core::Program::compile(&planted_structure(table, false, true), &lib).err().expect("refused");
-                let said = "requires `zero` of z.table, which its provider does not offer and its type has no adapter for in";
-                assert!(e.iter().any(|e| e.reason.contains(&format!("{said} {}", apis().0))), "{what}: {e:?}");
-            }
             seen.recorded();
-            let g = planted_structure(table, on_gpu, required);
+            let g = planted_structure(table, on_gpu, true);
             let mut p = mr_core::Program::compile(&g, &lib).unwrap_or_else(|e| panic!("{what}: {e:?}"));
             let sources = seen.recorded();
             let (choose, require) = if fast { (Given::Own, Given::Own) } else { (Given::Without, Given::Adapter) };
             assert_eq!(given(&p, "t.table -> s.table"), vec![FnGiven { name: "zero", how: choose }], "{what}");
-            if required {
-                assert_eq!(given(&p, "t.table -> z.table"), vec![FnGiven { name: "zero", how: require }], "{what}");
-            }
+            assert_eq!(given(&p, "t.table -> z.table"), vec![FnGiven { name: "zero", how: require }], "{what}");
             let shown = p.edges().iter().map(|e| e.to_string()).collect::<Vec<_>>().join("\n");
             assert!(shown.contains(if fast { "`zero` offered" } else { "`zero` not offered" }), "{what}: {shown}");
-            assert_eq!(shown.contains("adapter"), adapted, "{what}: the adapter in use is named: {shown}");
-            seen.gets.store(0, Ordering::Relaxed);
+            assert_eq!(shown.contains("adapter"), !fast, "{what}: the adapter in use is named: {shown}");
             for frame in 0..2 {
                 let out = stored_words(&mut p);
                 assert_eq!(out["seek"], seek, "{what}, frame {frame}");
-                if required {
-                    assert_eq!(out["zeros"], zeros, "{what}, frame {frame}");
-                }
+                assert_eq!(out["zeros"], zeros, "{what}, frame {frame}");
             }
             if on_gpu {
                 let seeking: Vec<&String> = sources.iter().filter(|s| s.contains("the code with zero")).collect();
@@ -461,6 +469,10 @@ fn the_reader_s_code_follows_what_its_input_offers() {
                     }
                 }
             } else {
+                // The reader choosing, alone.
+                let mut p = mr_core::Program::compile(&planted_structure(table, false, false), &lib).unwrap_or_else(|e| panic!("{what}: {e:?}"));
+                seen.gets.store(0, Ordering::Relaxed);
+                assert_eq!(stored_words(&mut p)["seek"], seek, "{what}, alone");
                 gets.insert(fast, seen.gets.load(Ordering::Relaxed));
             }
         }
@@ -567,23 +579,122 @@ fn an_empty_value_offers_what_its_type_says() {
         ("zero_fast", mr_core::component_maker({ let seen = seen.clone(); move || late::<true>(fast_table(seen.clone())) })),
         ("zero_zeros", mr_core::component_maker(|| late::<true>(zeros()))),
     ]);
-    if !gpu_opens(&lib) {
-        return;
-    }
+    let gpu = gpu_opens(&lib);
     let own: Vec<u32> = (0..N).map(|k| !DATA.iter().enumerate().any(|(j, &v)| v != 0 && (k..k + 4).contains(&(j as u32))) as u32).collect();
-    for (parts, empty) in [("late", 1), ("zero", 0)] {
+    for (on_gpu, parts, empty) in [(false, "late", 1), (false, "zero", 0), (true, "late", 1), (true, "zero", 0)] {
+        if on_gpu && !gpu {
+            continue;
+        }
         let text = |s: &Structure| {
-            let gpu = s.unit(&["gpu"]);
+            let gpu = on_gpu.then(|| s.unit(&["gpu"]));
             let n = s.node("size").named("n");
-            let t = s.node(&format!("{parts}_fast")).named("t").within(gpu);
-            let z = s.node(&format!("{parts}_zeros")).named("z").within(gpu);
+            let t = placed(s.node(&format!("{parts}_fast")).named("t"), gpu);
+            let z = placed(s.node(&format!("{parts}_zeros")).named("z"), gpu);
             z.read("size", n.out("size"));
             z.read("table", t.out("table")).late();
             s.output(z.out("out")).named("zeros");
         };
+        let parts = format!("{parts}, on the GPU: {on_gpu}");
         let mut p = mr_core::Program::compile(&built(text), &lib).unwrap_or_else(|e| panic!("{parts}: {e:?}"));
         assert_eq!(stored_words(&mut p)["zeros"], vec![empty; N as usize], "{parts}: the first frame, the empty value's");
         assert_eq!(stored_words(&mut p)["zeros"], own, "{parts}: the provider's own of the frame before");
+    }
+}
+
+/// A function required of a provider offering it, over a late edge whose type's empty value lacks it:
+/// refused where the API has no adapter for the frames holding that value, and only there.
+#[test]
+fn an_empty_value_lacking_what_is_required_is_refused_without_an_adapter() {
+    let seen = Arc::new(Seen::default());
+    let mut lib = library(&seen);
+    let full = move || {
+        let c = late::<false>(fast_table(seen.clone()));
+        Component { outputs: c.outputs.into_iter().map(|p| p.offers("rest")).collect(), ..c }
+    };
+    lib.components_mut().extend([
+        ("full", mr_core::component_maker(full)),
+        ("late_rests", mr_core::component_maker(|| late::<false>(rests()))),
+        ("late_reads", mr_core::component_maker(|| late::<false>(reads()))),
+    ]);
+    for is_late in [false, true] {
+        let text = |s: &Structure| {
+            let r = s.node("late_rests").named("r");
+            let edge = r.read("of", s.node("full").named("t").out("table"));
+            if is_late {
+                edge.late();
+            }
+            let x = s.node("late_reads").named("x");
+            x.read("size", s.node("size").named("n").out("size"));
+            x.read("table", r.out("table"));
+            s.output(x.out("out")).named("out");
+        };
+        let said = match mr_core::Program::compile(&built(text), &lib) {
+            Ok(_) => String::new(),
+            Err(e) => format!("{e:?}"),
+        };
+        assert_eq!(said.contains("requires `rest` of r.of, which its type's empty value"), is_late, "{said}");
+        assert_eq!(said.is_empty(), !is_late, "{said}");
+    }
+}
+
+/// Per item `k`: 1 if `zero(k, k + 4)`, else 0.
+struct Each;
+
+impl DynNode for Each {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let (ks, t) = (io.input::<Vec<u32>>(0), io.input::<TableValue>(1));
+        let out: Vec<u32> = ks.iter().map(|&k| t.zero(k, k + 4) as u32).collect();
+        io.put(0, out);
+    }
+}
+
+/// Per index, the index.
+struct Indices;
+
+impl DynNode for Indices {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        io.put(0, io.places().map(|px| px[0]).collect::<Vec<u32>>());
+    }
+}
+
+/// On a work group each member is given the adapter's value beside its piece of the items it runs
+/// over.
+#[test]
+fn the_members_of_a_work_group_are_given_the_adapter() {
+    let seen = Arc::new(Seen::default());
+    let mut lib = library(&seen);
+    let split = |name| planted::divided::<planted::EveryNth>(list(name));
+    let indices = move || {
+        let f = FnDecl { reads: vec![], apis: vec![apis().0], ..grid_decl("indices") };
+        component(vec![list("size")], vec![split("ks")], f, |_| Box::new(Indices), "")
+    };
+    let each = move || {
+        let f = FnDecl {
+            reads: vec![Read::Input { input: 0, how: Access::AtOwn }, Read::Input { input: 1, how: Access::Calls }],
+            writes: vec![Write::Output { port: 0, how: Out::One }],
+            apis: vec![apis().0],
+            ..FnDecl::new("each", Domain::Items { input: 0 })
+        };
+        component(vec![split("ks"), table("table").requires("zero")], vec![split("out")], f, |_| Box::new(Each), "")
+    };
+    lib.components_mut().extend([("indices", mr_core::component_maker(indices)), ("each", mr_core::component_maker(each))]);
+    let want: Vec<u32> = (0..N).map(|k| zero_adapted(&Data { fast: false, seen: seen.clone() }, k, k + 4) as u32).collect();
+    let g = built(|s| {
+        let ks = s.node("indices").named("ks");
+        ks.read("size", s.node("size").named("n").out("size"));
+        let units = ["a", "b", "c"].map(|u| s.unit(&["cpu"]).cores(1).named(u));
+        let split = s.node("split").named("cut");
+        split.read("whole", ks.out("ks"));
+        let each = s.node("each").named("each").within(s.work_group(&units).named("all"));
+        each.read("ks", split.out("pieces"));
+        each.read("table", s.node("plain_table").named("t").out("table"));
+        let joined = s.node("join").named("joined");
+        joined.read("pieces", each.out("out"));
+        s.output(joined.out("whole")).named("out");
+    });
+    let mut p = mr_core::Program::compile(&g, &lib).unwrap_or_else(|e| panic!("{e:?}"));
+    for frame in 0..2 {
+        assert_eq!(stored_words(&mut p)["out"], want, "frame {frame}");
     }
 }
 

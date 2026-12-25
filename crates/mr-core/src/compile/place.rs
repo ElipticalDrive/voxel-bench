@@ -77,7 +77,8 @@ pub(super) fn place(
     ((p.native_open, p.shadow_engines, p.words), p.errors)
 }
 
-/// Refuses each input requiring an optional function its provider lacks where its type states no
+/// Refuses each input requiring an optional function its provider (or its type's empty value,
+/// where it holds that in some runs) lacks where its type states no
 /// adapter in an API the code calling it runs in, the first such API named: open functions run
 /// where their callers run, whatever unit their own node is in (`placed`: each function placed,
 /// with its engine); of an input no function placed calls, the APIs of its node's own unit.
@@ -85,7 +86,7 @@ fn unadapted(plan: &Plan, engines: &[Engine], exec: &[Vec<usize>], placed: &Hash
     let mut refused = vec![];
     for (n, node) in plan.nodes.iter().enumerate() {
         for (i, inp) in node.decl.inputs.iter().enumerate() {
-            let required = plan.adapted(n, i);
+            let required = plan.adapted(n, i, true);
             if required.is_empty() {
                 continue;
             }
@@ -95,17 +96,23 @@ fn unadapted(plan: &Plan, engines: &[Engine], exec: &[Vec<usize>], placed: &Hash
                 on.extend(&exec[n]);
             }
             for f in required {
-                // An adapter counts in an API that compiles it in (one whose code is text).
                 let lacks = |e: &&usize| {
                     let engine = &engines[**e];
-                    engine.facts.native || !f.adapter.iter().any(|(a, _)| *a == engine.api)
+                    match engine.facts.native {
+                        true => f.native.is_none(),
+                        false => !f.adapter.iter().any(|(a, _)| *a == engine.api),
+                    }
                 };
                 if let Some(&e) = on.iter().find(lacks) {
                     let (name, id) = (f.name, &node.id);
+                    let who = match node.knobs.offered.contains(&(i, name)) {
+                        true => "its type's empty value, held until a value comes,",
+                        false => "its provider",
+                    };
                     refused.push((n, invalid(
                         id,
                         format!(
-                            "requires `{name}` of {id}.{}, which its provider does not offer and its type has no adapter for in {}",
+                            "requires `{name}` of {id}.{}, which {who} does not offer and its type has no adapter for in {}",
                             inp.name, engines[e].api
                         ),
                     )));

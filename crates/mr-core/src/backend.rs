@@ -567,11 +567,15 @@ impl Plan {
     }
     /// The optional functions input `input` of node `n` requires ([`crate::Use::Requires`]) and
     /// what is bound to it does not offer: its type's adapter gives them
-    /// ([`crate::TypeFn::adapter`]). None of an input nothing is bound to.
-    pub fn adapted(&self, n: usize, input: usize) -> Vec<&crate::TypeFn> {
+    /// ([`crate::TypeFn::adapter`]). None of an input nothing is bound to. `empty`: in the runs
+    /// it holds its type's empty value, where it does in some ([`Plan::empty`]), those that
+    /// value lacks too.
+    pub fn adapted(&self, n: usize, input: usize, empty: bool) -> Vec<&crate::TypeFn> {
         let node = &self.nodes[n];
         let port = &node.decl.inputs[input];
-        let lacks = |name: &str| node.bound[input].is_some() && !node.knobs.offered.contains(&(input, name));
+        let Some(slot) = node.bound[input] else { return vec![] };
+        let held = self.empty.get(&slot).filter(|_| empty).map(|&z| &self.nodes[z].decl.outputs[0].offers);
+        let lacks = |name: &&str| !node.knobs.offered.contains(&(input, *name)) || held.is_some_and(|h| !h.contains(name));
         let required = port.uses.iter().filter(|(name, how)| *how == crate::Use::Requires && lacks(name));
         required.filter_map(|(name, _)| port.type_fn_named(name)).collect()
     }
