@@ -470,6 +470,9 @@ fn failures(program: &Program) {
     for f in program.build_failures() {
         eprintln!("fused build failed, running unfused: {f}");
     }
+    for n in program.features().iter().filter_map(|f| f.notice()) {
+        eprintln!("{n}");
+    }
 }
 
 /// Prints every build made for the program and what it cost, each line after `lead`.
@@ -798,6 +801,9 @@ fn run(args: &[String]) -> Result<(), String> {
                     Ok(outputs) => {
                         let dir = if one { out.to_path_buf() } else { out.join(stem) };
                         let shown = deliver(&dir, &outputs, !one)?;
+                        for n in r.status().wait().map_err(|f| f.to_string())?.features.iter().filter_map(|f| f.notice()) {
+                            eprintln!("{n}");
+                        }
                         if !shown.is_empty() {
                             let structure = structure(path)?;
                             let fed = feeder(&mr_parts::inputs_of(&structure))?;

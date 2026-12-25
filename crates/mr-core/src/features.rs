@@ -78,6 +78,23 @@ crate::wire::wired! {
     }
 }
 
+impl Supported {
+    /// What there is to tell of the features made without: those [`Supported::left_out`] of an
+    /// output a view feeds, which its knobs would request. A notice, no refusal.
+    pub fn notice(&self) -> Option<String> {
+        if self.left_out.is_empty() || self.views.is_empty() {
+            return None;
+        }
+        let quoted = |l: &mut dyn Iterator<Item = &str>| l.map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ");
+        Some(format!(
+            "output `{}` is made without {}: what makes it has each, and no knob of {} requests it",
+            self.output,
+            quoted(&mut self.left_out.iter().copied()),
+            quoted(&mut self.views.iter().map(String::as_str))
+        ))
+    }
+}
+
 /// Every feature some part of `lib` declares a port exists only with, by name.
 pub fn declared(lib: &Library) -> BTreeMap<&'static str, Feature> {
     lib.made()

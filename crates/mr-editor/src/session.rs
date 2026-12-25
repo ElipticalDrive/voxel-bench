@@ -557,6 +557,7 @@ struct Told {
     builds: usize,
     failures: Vec<Invalid>,
     swaps: Vec<SwapCheck>,
+    features: Vec<String>,
 }
 
 impl Run {
@@ -659,6 +660,11 @@ impl Run {
             say.push(Said::new(Kind::Build, b.function.clone(), format!("built {b}")));
         }
         told.builds = s.builds.len();
+        let unrequested: Vec<String> = s.features.iter().filter_map(|f| f.notice()).collect();
+        for n in unrequested.iter().filter(|n| !told.features.contains(n)) {
+            say.push(Said::new(Kind::Other, "", n.clone()));
+        }
+        told.features = unrequested;
         // One said as a build of its own is not said twice.
         let known = |f: &Invalid| s.builds.iter().any(|b| b.function == f.at && b.how.is_err());
         for f in s.build_failures.iter().filter(|f| !told.failures.contains(f) && !known(f)) {

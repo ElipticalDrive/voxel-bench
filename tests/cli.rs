@@ -178,3 +178,13 @@ fn an_unknown_component_is_named() {
     let (ok, _, why) = multirenderer(&["run", "spine", "walk=ddda"]);
     assert!(!ok && why.contains("no component `ddda`") && why.contains("there are:") && !why.contains("sink"), "{why}");
 }
+
+/// A run of a structure whose component has a feature its view does not request says so.
+#[test]
+fn a_feature_no_view_requests_is_said() {
+    let out = std::env::temp_dir().join(format!("mr-cli-left-{}.ppm", std::process::id()));
+    let image = format!("image=file:{}", out.display());
+    let (ok, _, why) = multirenderer(&["run", "spine-sunlit", "shade=bounce_rays", "32x20", &image]);
+    let _ = std::fs::remove_file(&out);
+    assert!(ok && why.contains("`bounces`") && why.contains("`view`"), "{why}");
+}
