@@ -844,8 +844,8 @@ fn marks<const BESIDE: bool>() -> Component {
 
 /// A value set at an input node is refused when it is of another element than the input holds
 /// (another type, however its words divide; fewer parts than it holds), naming the input, what
-/// it holds and what was given; the program runs on as it was. One a world feeds to it fails
-/// the frame.
+/// it holds and what was given; the program runs on as it was, a change set and not yet received
+/// still to be. One a world feeds to it fails the frame.
 #[test]
 fn a_value_of_another_element_than_its_input_holds_is_refused_naming_the_input() {
     let types = mr_core::input::stored_types(&mr_parts::library());
@@ -868,6 +868,11 @@ fn a_value_of_another_element_than_its_input_holds_is_refused_naming_the_input()
         p.set_input("i", &held, words(port)).unwrap();
         // The program alone: no world feeds the input anew.
         let before = p.program.next_stored().unwrap()[0].1.clone();
+        // Changes are received by one run: the same set again stand while others are refused.
+        if port.changes.is_some() {
+            assert!(!before.is_empty(), "{name}: the changes set");
+            p.set_input("i", &held, words(port)).unwrap();
+        }
         let mut refused = |given: InputElement, words: Vec<u32>| {
             let why = p.set_input("i", &given, words).expect_err("a value of another element was taken");
             assert_eq!(why, format!("input node `i` holds {held}, given {given}"));

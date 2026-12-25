@@ -97,7 +97,8 @@ fn passed(ty: &str, k: usize, fields: &[(&str, i32)]) -> BuiltStructure {
 }
 
 /// An input of each stored type, read by a planted node whose output is the structure's: unset it
-/// is the type's empty value; set by the caller, the next frame's output is it and holds; set
+/// is the type's empty value; set by the caller, the next frame's output is it and holds, but for
+/// a type of changes, which one run receives: the frame after has the empty change; set
 /// again, the next frame changes. The output (of any stored type) is handed over as its stored
 /// words, shown as an image only where an observer of its type exists. A type with fields
 /// given in the text starts with them, as the type stores them.
@@ -129,7 +130,8 @@ fn an_input_of_each_stored_type_reaches_its_reader_and_holds() {
         let element = InputElement::of(name, &[]);
         p.set_input("i", &element, a.clone()).unwrap();
         assert_eq!(*output(&mut p), canonical(&a), "{name}: set, the next frame");
-        assert_eq!(*output(&mut p), canonical(&a), "{name}: held");
+        let after = if port.changes.is_some() { empty } else { canonical(&a) };
+        assert_eq!(*output(&mut p), after, "{name}: held, or changes received once");
         p.set_input("i", &element, b.clone()).unwrap();
         assert_eq!(*output(&mut p), canonical(&b), "{name}: set again");
         if stored.words > 1 {
