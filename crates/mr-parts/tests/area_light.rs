@@ -75,7 +75,7 @@ fn steps(a: &[[f32; 3]], b: &[[f32; 3]]) -> u64 {
 /// Rounding steps stated per API.
 type Bounds = &'static [(&'static str, u64)];
 
-/// The techniques of soft light (those declaring the feature `extent`), each with the rounding steps it states per API (but those
+/// The techniques of soft light (the shadings, giving `colour`, that declare the feature `extent`), each with the rounding steps it states per API (but those
 /// lossy by design, which state none) and the reference judging it.
 fn soft() -> Vec<(&'static str, Bounds, &'static str)> {
     let lib = mr_parts::library();
@@ -83,6 +83,7 @@ fn soft() -> Vec<(&'static str, Bounds, &'static str)> {
     let judge = |n: &str, c: &mr_core::Component| mr_core::check::policy(&lib, c, None).unwrap_or_else(|| panic!("{n}: no reference")).reference;
     let made = lib.made();
     let techniques = made.parts.iter().filter(|p| p.meaning == Some(mr_core::Meaning::Compared) && extent(&p.component));
+    let techniques = techniques.filter(|p| p.component.outputs.iter().any(|o| o.name == "colour"));
     techniques
         .filter_map(|p| match p.component.loss {
             mr_core::Loss::Rounding(bounds) => Some((p.name, bounds, judge(p.name, &p.component))),

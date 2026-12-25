@@ -245,6 +245,12 @@ macro_rules! node_type {
                 self.node.read(port, from)
             }
 
+            /// What its output `port` gives, one its component has beside its type's.
+            #[track_caller]
+            pub fn out(self, port: &str) -> $crate::structure::Output<'s> {
+                self.node.out(port)
+            }
+
             /// Names it.
             #[track_caller]
             pub fn named(self, name: &str) -> Self {

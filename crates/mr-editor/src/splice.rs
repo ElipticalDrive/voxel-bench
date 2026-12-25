@@ -231,14 +231,14 @@ impl<'t> Source<'t> {
         self.call(made).map(|c| c.method == "add")
     }
 
-    /// Whether the node made at `made` was placed as a Rust value whose node type names the
-    /// input `port`: a method of it.
-    fn names_input(&self, made: usize, port: &str) -> Result<bool, Refused> {
+    /// Whether the node made at `made` was placed as a Rust value whose node type names `port`
+    /// among the ports `of` gives: a method of it (an input) or a field (an output).
+    fn names(&self, made: usize, port: &str, of: fn(&mr_core::structure::Typed) -> &[&'static str]) -> Result<bool, Refused> {
         let value = self.call(made)?.args.first().filter(|_| self.typed_node(made).is_ok_and(|t| t));
         let value = value.and_then(|a| self.text[a.at.clone()].rsplit("::").next()).map(str::trim);
         let component = mr_parts::PLACED.iter().find(|(_, v)| Some(*v) == value).map(|(n, _)| *n);
         let typed = component.and_then(|c| mr_parts::typed(&mr_parts::library(), c));
-        Ok(typed.is_some_and(|t| t.inputs.contains(&port)))
+        Ok(typed.is_some_and(|t| of(&t).contains(&port)))
     }
 
     /// The statement whose expression is `expr`.
@@ -419,7 +419,7 @@ impl<'t> Source<'t> {
 
     /// How the call binding port `port` of the node made at `to` begins, up to the value read.
     pub fn reading(&self, to: usize, port: &str) -> Result<String, Refused> {
-        Ok(if self.names_input(to, port)? { format!("{port}(") } else { format!("read({port:?}, ") })
+        Ok(if self.names(to, port, |t| &t.inputs)? { format!("{port}(") } else { format!("read({port:?}, ") })
     }
 
     /// The splices binding port `port` of the node made at `to` to what the call at `from`
@@ -434,7 +434,7 @@ impl<'t> Source<'t> {
     fn value(&self, made: usize, out: Option<&str>) -> Result<String, Refused> {
         let (source, _) = self.binding(made)?;
         Ok(match out {
-            Some(out) if self.typed_node(made)? => format!("{source}.{out}"),
+            Some(out) if self.names(made, out, |t| &t.outputs)? => format!("{source}.{out}"),
             Some(out) => format!("{source}.out({out:?})"),
             None => source.to_string(),
         })
