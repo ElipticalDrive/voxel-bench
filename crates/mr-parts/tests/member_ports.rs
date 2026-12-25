@@ -439,9 +439,20 @@ fn hinted(is: &'static [(&'static str, &'static str)], hint: Option<u32>) -> Com
     };
     Component {
         meta: is,
-        known: mr_core::known_maker(if is == REFERENCE { answers } else { mr_core::known::none }),
+        known: match (is == REFERENCE, hint) {
+            (true, None) => mr_core::known_maker(answers),
+            (true, Some(_)) => mr_core::known_maker(unhinted),
+            _ => mr_core::known_maker(mr_core::known::none),
+        },
         ..component(inputs, vec![listed("out")], f, move |_| Box::new(Hinted(hint)), "")
     }
+}
+
+/// The [`answers`] with no `hint` connected.
+fn unhinted() -> Vec<Known> {
+    let mut all = answers();
+    all.iter_mut().flat_map(|k| &mut k.frames).for_each(|f| f.inputs.push(None));
+    all
 }
 
 const REFERENCE: &[(&str, &str)] = &[("is", "reference")];
@@ -478,6 +489,27 @@ fn an_optional_input_the_reference_lacks_is_fed_to_the_checked_node_alone() {
     for s in scores {
         let ideal = s.outcome.as_ref().unwrap_or_else(|e| panic!("{s}: {e}"));
         assert!(ideal.total > 0 && ideal.equal == ideal.total, "{s}");
+    }
+}
+
+/// An optional input of no feature is fed one way more, not connected, the others fed as ever: a
+/// node wrong only there scores less, whether or not its reference takes that input, and one right
+/// there scores fully.
+#[test]
+fn a_node_wrong_only_where_an_optional_input_is_not_connected_is_found() {
+    for (reference, more) in [(None, 0), (None, 3), (Some(0), 0), (Some(0), 3)] {
+        let mut lib = hinted_library();
+        lib.components_mut().extend([
+            ("hinted_reference", mr_core::component_of::<Up>(move || hinted(REFERENCE, reference))),
+            ("hinted", mr_core::component_of::<Up>(move || hinted(TECHNIQUE, Some(more)))),
+        ]);
+        let scores = check(&lib, "hinted", &Sampling { seeds: vec![1, 2], frames: 2, ways: Sampling::WAYS });
+        assert_eq!(scores.len(), 1, "the way is no key of its own");
+        let ideal = scores[0].outcome.as_ref().unwrap_or_else(|e| panic!("{}: {e}", scores[0]));
+        let unfed = ideal.fed.iter().filter(|f| f.iter().any(|p| p == "hint: not connected")).count();
+        assert_eq!(unfed, 1, "{:?}", ideal.fed);
+        let wrong = if more > 0 { ideal.total / ideal.fed.len() } else { 0 };
+        assert_eq!(ideal.equal, ideal.total - wrong, "a reference taking {reference:?}, {more} more: {}", scores[0]);
     }
 }
 

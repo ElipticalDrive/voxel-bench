@@ -1685,8 +1685,10 @@ fn structures(lib: &Library, name: &str, c: &Component, reference: &str, r: &Com
             continue;
         }
         let (ways, own) = ways.into_iter().unzip();
+        let needed = pairing(input, &r.inputs).is_some_and(|k| r.inputs[k].need != Need::Optional);
+        let spare = input.need == Need::Optional && input.exists_with().is_empty() && !needed;
         let member = input.standing().map(|_| input.reads[0].0.to_string());
-        feeds.push(Feed { input: i, member, c: input.name, refs: ri.map_or(vec![], |r| refs.iter().map(|id| (id.clone(), r)).collect()), ways, own });
+        feeds.push(Feed { input: i, member, c: input.name, refs: ri.map_or(vec![], |r| refs.iter().map(|id| (id.clone(), r)).collect()), ways, own, spare });
     }
     Ok(Candidates { sets: vec![(base, feeds)], shown, alike })
 }
@@ -1706,6 +1708,25 @@ struct Feed {
     /// Per way, whether it is a case of its own ([`Provided`]): a run of its own wherever it
     /// compiles, not only where its variant is new.
     own: Vec<bool>,
+    /// Whether it may be left unconnected in every structure alike: an optional input of no
+    /// feature (one of a feature is left out where that is, [`left_out`]), which the reference does
+    /// without too.
+    spare: bool,
+}
+
+/// One structure of a check's candidates: the `k`-th, with the feed of index `without` (among
+/// its base's) not connected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct At {
+    k: usize,
+    without: Option<usize>,
+}
+
+impl At {
+    /// The `k`-th, every input fed.
+    fn fed(k: usize) -> At {
+        At { k, without: None }
+    }
 }
 
 /// The structures of a check in the order to try, made one at a time when asked (every combination
@@ -1781,6 +1802,11 @@ impl Candidates {
         before + self.sets[s].1.iter().zip(picks).fold(0, |k, (feed, &w)| k * feed.ways.len() + w)
     }
 
+    /// The name of the input `at` leaves unconnected, if it leaves one.
+    fn left(&self, at: At) -> Option<&'static str> {
+        at.without.map(|f| self.sets[self.locate(at.k).0].1[f].c)
+    }
+
     /// The structures of the base of structure `k` differing from it in the way of one
     /// feed alone: each other way of each feed once, the other feeds as in `k`; each as (feed, its
     /// way, the structure's index).
@@ -1797,10 +1823,10 @@ impl Candidates {
         found
     }
 
-    /// The `k`-th structure, its outputs showing each output of the checked node listed in `leave`
+    /// The structure `at`, its outputs showing each output of the checked node listed in `leave`
     /// asking every part but those listed with it (none listed: every part).
-    fn structure_leaving(&self, lib: &Library, k: usize, leave: &[(usize, Vec<&'static str>)]) -> Generated {
-        let mut g = self.structure(lib, k);
+    fn structure_leaving(&self, lib: &Library, at: At, leave: &[(usize, Vec<&'static str>)]) -> Generated {
+        let mut g = self.structure(lib, at);
         for (o, out) in leave {
             for (name, parts) in self.shown.iter().filter(|(p, _)| p == o).flat_map(|(_, n)| n) {
                 g.structure.asked.retain(|(n, _)| n != name);
@@ -1812,26 +1838,26 @@ impl Candidates {
 
     /// [`Candidates::structure_leaving`] as compiled and run for checked node `c` (with `modes`):
     /// its structure's inputs requested what `c` reads of them ([`left_out`]).
-    fn fed_leaving(&self, lib: &Library, c: &Component, modes: &[(&'static str, Mode)], k: usize, leave: &[(usize, Vec<&'static str>)]) -> Generated {
-        let mut fed = self.structure_leaving(lib, k, leave);
+    fn fed_leaving(&self, lib: &Library, c: &Component, modes: &[(&'static str, Mode)], at: At, leave: &[(usize, Vec<&'static str>)]) -> Generated {
+        let mut fed = self.structure_leaving(lib, at, leave);
         fed.structure = left_out(lib, c, modes, fed.structure);
         fed
     }
 
     /// [`Candidates::fed_leaving`] leaving nothing, input `hides` of the checked node given none
     /// of its provider's optional functions.
-    fn fed_hiding(&self, lib: &Library, c: &Component, modes: &[(&'static str, Mode)], k: usize, hides: Option<&str>) -> Generated {
-        let mut fed = self.fed_leaving(lib, c, modes, k, &[]);
+    fn fed_hiding(&self, lib: &Library, c: &Component, modes: &[(&'static str, Mode)], at: At, hides: Option<&str>) -> Generated {
+        let mut fed = self.fed_leaving(lib, c, modes, at, &[]);
         fed.structure.unoffered.extend(hides.map(|i| End { node: "c".into(), port: i.into() }));
         fed
     }
 
-    /// The `k`-th structure.
-    fn structure(&self, lib: &Library, k: usize) -> Generated {
-        let (s, picks) = self.locate(k);
+    /// The structure `at`.
+    fn structure(&self, lib: &Library, at: At) -> Generated {
+        let (s, picks) = self.locate(at.k);
         let (base, feeds) = &self.sets[s];
         let mut g = base.clone();
-        for (feed, &w) in feeds.iter().zip(&picks) {
+        for (_, (feed, &w)) in feeds.iter().zip(&picks).enumerate().filter(|(f, _)| at.without != Some(*f)) {
             let (way, id, port) = &feed.ways[w];
             let from = g.splice(lib, way, &way_prefix(feed.input, w), id);
             g.edge(lib, edge((&from, port), ("c", feed.c)));
@@ -2318,7 +2344,7 @@ type Making<'a> = dyn Fn(u32, &Setup) -> Result<(Candidates, usize), Unscored> +
 /// and the variant of the checked node's code it makes ([`Program::choices_of`]); for the
 /// first seed, its program.
 struct Run {
-    k: usize,
+    at: At,
     choices: Choices,
     program: Option<Program>,
     /// The same structure with a part withheld, each run beside it and held to what remains
@@ -2356,7 +2382,8 @@ fn refused(refusals: &[Vec<crate::Invalid>]) -> Unscored {
 /// as in it (a sum of the inputs' ways, never a product): a case of its own ([`Provided`]) run
 /// wherever it compiles, the first way placed otherwise only where it gives a variant of the
 /// checked node's code no other gives (the choices its code tested, answered:
-/// [`Program::choices_of`]); and with each of those, each part its code tests on an output shown
+/// [`Program::choices_of`]); each optional input of no feature once not connected, the others fed
+/// as in the first, a case of its own; and with each of those, each part its code tests on an output shown
 /// withheld alone, the structure outputs showing it asking every other part as ever. A
 /// refusal for a fault in any structure compiled, such as in code one provider chooses, is a
 /// failure whichever compiled; where none compiled, the refusals say why ([`refused`]). A fault
@@ -2368,19 +2395,19 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
     // The structures compiled, for `MR_CHECK_WAYS`.
     let compiled = std::cell::Cell::new(0usize);
     // A structure compiled, or its errors, kept too; none of one tried before.
-    let mut compile = |k: usize, leave: &[(usize, Vec<&'static str>)]| -> Result<Program, Vec<crate::Invalid>> {
-        if !tried.insert((k, leave.to_vec())) {
+    let mut compile = |at: At, leave: &[(usize, Vec<&'static str>)]| -> Result<Program, Vec<crate::Invalid>> {
+        if !tried.insert((at, leave.to_vec())) {
             return Err(vec![]);
         }
         compiled.set(compiled.get() + 1);
-        Program::compile_fed(&candidates.fed_leaving(lib, c, modes, k, leave), lib, options).inspect_err(|e| refusals.push(e.clone()))
+        Program::compile_fed(&candidates.fed_leaving(lib, c, modes, at, leave), lib, options).inspect_err(|e| refusals.push(e.clone()))
     };
     let mut kept: Vec<Run> = vec![];
     // A way is kept where its variant is new.
     let keep = |kept: &mut Vec<Run>, k: usize, p: Program| {
         let choices = p.choices_of("c");
         if !kept.iter().any(|w| w.choices == choices) {
-            kept.push(Run { k, choices, program: Some(p), withheld: vec![], hides: None });
+            kept.push(Run { at: At::fed(k), choices, program: Some(p), withheld: vec![], hides: None });
         }
     };
     // The first candidate compiling, sought until one is found or a refusal is a fault: a fault
@@ -2396,7 +2423,7 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
             let (s, picks) = candidates.locate(k);
             (s, candidates.sets[s].1.iter().zip(picks).map(|(f, w)| (f.input, w)).collect())
         },
-        |k| compile(k, &[]).map_err(|e| (Refused::of(&e) != Refused::Fault).then_some(e)),
+        |k| compile(At::fed(k), &[]).map_err(|e| (Refused::of(&e) != Refused::Fault).then_some(e)),
     );
     let (built, skipped) = (walked.built, walked.skipped);
     if std::env::var_os("MR_CHECK_WAYS").is_some() && walked.first.is_none() {
@@ -2417,13 +2444,21 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
     // of its own, counted into its variant's score; the first way placed otherwise is kept where
     // its variant is new.
     for (f, w, j) in candidates.each_way(k0) {
-        if let Ok(p) = compile(j, &[]) {
+        if let Ok(p) = compile(At::fed(j), &[]) {
             if feeds[f].own[w] {
                 let choices = p.choices_of("c");
-                kept.push(Run { k: j, choices, program: Some(p), withheld: vec![], hides: None });
+                kept.push(Run { at: At::fed(j), choices, program: Some(p), withheld: vec![], hides: None });
             } else {
                 keep(&mut kept, j, p);
             }
+        }
+    }
+    // Each input that may be left unconnected ([`Feed::spare`]) left so once, the others fed as in
+    // the first: a case of its own.
+    for f in (0..feeds.len()).filter(|&f| feeds[f].spare) {
+        let at = At { k: k0, without: Some(f) };
+        if let Ok(p) = compile(at, &[]) {
+            kept.push(Run { at, choices: p.choices_of("c"), program: Some(p), withheld: vec![], hides: None });
         }
     }
     // Each input whose code chooses by optional functions of its type, one at a time, fed a
@@ -2435,10 +2470,10 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
         let ways = kept.len();
         for w in 0..ways {
             compiled.set(compiled.get() + 1);
-            let Ok(p) = Program::compile_fed(&candidates.fed_hiding(lib, c, modes, kept[w].k, Some(f.c)), lib, options) else { continue };
+            let Ok(p) = Program::compile_fed(&candidates.fed_hiding(lib, c, modes, kept[w].at, Some(f.c)), lib, options) else { continue };
             let choices = p.choices_of("c");
             if !kept.iter().any(|r| r.choices == choices) {
-                kept.push(Run { k: kept[w].k, choices, program: Some(p), withheld: vec![], hides: Some((f.c, w)) });
+                kept.push(Run { at: kept[w].at, choices, program: Some(p), withheld: vec![], hides: Some((f.c, w)) });
                 break;
             }
         }
@@ -2479,7 +2514,7 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
     }
     for w in kept.iter_mut().filter(|w| w.hides.is_none()) {
         for leave in &leaves {
-            if let Ok(p) = compile(w.k, leave) {
+            if let Ok(p) = compile(w.at, leave) {
                 w.withheld.push((leave.clone(), Some(p)));
             }
         }
@@ -2603,10 +2638,10 @@ fn run_way(c: &Component, contract: bool, mut way: Run, sampling: &Sampling, set
         // Kept once the ranks run were enough for every frame.
         let mut ideal = kept.clone();
         let (candidates, whole) = candidates(seed, setup)?;
-        if way.k >= candidates.len() {
+        if way.at.k >= candidates.len() {
             return Err(refused(&[]));
         }
-        let fed = candidates.fed_hiding(lib, c, modes, way.k, way.hides.map(|(i, _)| i));
+        let fed = candidates.fed_hiding(lib, c, modes, way.at, way.hides.map(|(i, _)| i));
         let g = &fed.joined();
         let compiled = |fed: &Generated| Program::compile_fed(fed, lib, options).map_err(|e| refused(&[e]));
         let mut p = match way.program.take() {
@@ -2618,7 +2653,7 @@ fn run_way(c: &Component, contract: bool, mut way: Run, sampling: &Sampling, set
         for (leave, program) in &mut way.withheld {
             let q = match program.take() {
                 Some(q) => q,
-                None => compiled(&candidates.fed_leaving(lib, c, modes, way.k, leave))?,
+                None => compiled(&candidates.fed_leaving(lib, c, modes, way.at, leave))?,
             };
             held.push((withholding(c, leave), q));
         }
@@ -2635,9 +2670,10 @@ fn run_way(c: &Component, contract: bool, mut way: Run, sampling: &Sampling, set
                     None => n.component.clone(),
                 })
                 .chain(way.hides.map(|(i, _)| format!("{i}: offering none")))
+                .chain(candidates.left(way.at).map(|i| format!("{i}: not connected")))
                 .collect(),
         ];
-        ideal.open_only = way.k >= whole;
+        ideal.open_only = way.at.k >= whole;
         ideal.devices = p.device_names();
         for frame in 0..sampling.frames {
             let outputs = p
@@ -2791,7 +2827,7 @@ fn first_way(lib: &Library, name: &str, fed: bool) -> Result<(crate::Program, Op
     let options = Options { fuse: false, ..Options::default() };
     let ways = ways(lib, &c, &modes, &candidates, options).map_err(|u| u.why)?;
     let way = ways.into_iter().find(|w| w.program.is_some()).ok_or_else(|| "no way compiles".to_string())?;
-    let made = fed.then(|| candidates.fed_leaving(lib, &c, &modes, way.k, &[]));
+    let made = fed.then(|| candidates.fed_leaving(lib, &c, &modes, way.at, &[]));
     Ok((way.program.expect("found"), made))
 }
 
