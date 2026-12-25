@@ -1338,8 +1338,10 @@ fn every_mark_is_painted_as_its_row_says() {
     h.key(Key::Enter);
     check(&h, "a value typed that is no number", &[Mark::RowRefused], h.row_box(&prim, "tmax"));
     // A program that fails: columns' march refuses a camera that is not level (the spine's does
-    // not), as tests/inside.rs sets the pose.
+    // not), as tests/inside.rs sets the pose. The view is drawn: what is drawn nowhere is not
+    // asked for, so its march would not run, nor fail.
     let mut h = Hand::new("columns", &format!("{CANVAS}\nzoom 1"));
+    h.run("collapse right off");
     h.settle();
     let level = h.app.editor.pose.unwrap();
     h.app.editor.pose = Some(mr_parts::flown::Pose { pitch: -0.5, ..level });
@@ -1380,7 +1382,7 @@ fn every_mark_is_painted_as_its_row_says() {
     check(&h, "a node with one of a group unbound", &[Mark::OneOf], h.port_box("ways", "either"));
     // Marks of what a program does as it runs, by a program and the commands of the row: frame by
     // frame until the state is there, the draw list of that frame holding each mark of the row on
-    // the node in that state.
+    // the node in that state; the view drawn, as nothing runs for what is drawn nowhere.
     type Holds = fn(&Hand) -> Option<String>;
     fn ran(h: &Hand) -> Vec<(String, usize)> {
         let shown = h.app.editor.shown().unwrap();
@@ -1396,6 +1398,7 @@ fn every_mark_is_painted_as_its_row_says() {
     ];
     for (keys, graph, lines, holds) in by_run {
         let mut h = Hand::new(graph, &format!("{CANVAS}\nzoom 1"));
+        h.run("collapse right off");
         h.settle();
         lines.iter().for_each(|l| h.app.editor.push(Command::parse(l).unwrap()));
         for _ in 0..2000 {
