@@ -6,7 +6,7 @@
 use std::{any::TypeId, sync::Arc};
 
 use crate::{
-    Component, Domain, DynNode, FnDecl, Io, Library, Need, Out, Port, Read, Write,
+    Component, Domain, DynNode, FnDecl, Io, Library, Need, Out, Port, Read, Stored, Write,
     compile::Invalid,
     structure::{BuiltStructure, INPUT_PORT, NodeSpec},
 };
@@ -406,10 +406,14 @@ pub(crate) fn expand(structure: &BuiltStructure, lib: &Library) -> ((BuiltStruct
 
 impl Input {
     /// Its declaration: its type out, one function once a run writing it whole, with no code
-    /// of its own, so run by any native API.
+    /// of its own, so run by any native API. The value is its caller's, handed on as it was given:
+    /// the form values of its type are written in ([`crate::Element::FORM`]) is asked of the nodes
+    /// writing them, not here, where the form's knobs do not reach.
     pub(crate) fn component(&self, lib: &Library) -> Component {
+        let mut port = self.port.clone();
+        port.stored = port.stored.map(|s| Stored { form: None, ..s });
         Component {
-            outputs: vec![self.port.clone()],
+            outputs: vec![port],
             functions: vec![FnDecl {
                 // Its value, set from outside, is its state.
                 reads: vec![Read::State],

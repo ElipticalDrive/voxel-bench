@@ -442,6 +442,33 @@ fn switching_a_feature_restarts_the_chains_histories() {
     }
 }
 
+/// The headroom the user sets on the running program is the chain's too: a glow gives colours
+/// above full white from then on.
+#[test]
+fn the_headroom_set_live_is_the_chains() {
+    let lib = mr_parts::library();
+    let g = structure("spine");
+    let glows = |c: &mr_core::Component| c.meta.contains(&("effect", "glow"));
+    let all = mr_editor::chain::carriers(&lib);
+    let effect = all.iter().find(|(n, _)| !n.ends_with("_reference") && lib.component(n).is_some_and(|c| glows(&c))).expect("a glow").0;
+    let chain = mr_editor::chain::Setting { effects: vec![mr_editor::chain::Effect::new(effect, &[("threshold", 0.0)])], refines: None };
+    let drive = Drive { chain: &chain, held: true, launch: Launch::TestThread, ..Drive::default() };
+    let mut s = Session::start("glowing", &g, &chosen(&g), &drive, Leaving::default());
+    s.shown_at([64, 40]);
+    let shown = &g.outputs[0].0;
+    let top = |s: &Session| {
+        let o = s.outputs().iter().find(|o| o.name == *shown).map(|o| o.words.clone());
+        o.map_or(0.0, |w| w.iter().map(|w| f32::from_bits(*w)).fold(0.0, f32::max))
+    };
+    until(&mut s, &drive, "the chain's output", |s| s.outputs().iter().any(|o| o.name == format!("{shown} bare")));
+    another(&mut s, &drive);
+    assert_eq!(top(&s), 1.0, "no headroom: clipped at full white");
+    let mut more = g.clone();
+    more.inputs.iter_mut().find(|i| i.name == "view").unwrap().fields.push(("headroom".into(), 2.0));
+    s.follow(&more, &drive);
+    until(&mut s, &drive, "colours above full white", |s| top(s) > 1.0);
+}
+
 #[test]
 fn a_failure_is_kept_until_restart() {
     let g = structure("columns");

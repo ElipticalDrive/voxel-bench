@@ -11,6 +11,11 @@
 //! output it refines (traced by the structure's edges), and where none is of it the chain is
 //! refused, naming the type. Nothing depends on which effects these are.
 //!
+//! A value given from an input node of the structure is given as that node states it: with every
+//! knob of its type needing recompilation ([`mr_core::InputKnob::recompiles`]) at the value it has
+//! there, so what an effect writes is in the form the view asks, as what the structure's nodes
+//! write is.
+//!
 //! Resampling to the display's resolution comes last in every chain; the library holds no resampling component yet, so nothing stands there.
 use mr_core::compile::Output;
 use mr_core::input::InputElement;
@@ -45,6 +50,13 @@ pub fn carried(c: &Component) -> Option<&Port> {
 /// words.
 type Given = (String, InputElement, Vec<u32>);
 
+/// The knobs needing recompilation an input node states, by name, with their values.
+type Stated = Vec<(String, f64)>;
+
+/// What a chain's program is made for: the types given, what each states, and the place of the one
+/// refined.
+type MadeFor = (Vec<(InputElement, Stated)>, usize);
+
 /// A chain of post effects and the program running it, made at its first frame and kept between
 /// frames (holding every effect's history) until [`Chain::restart`], or until the types it is
 /// given change.
@@ -53,8 +65,10 @@ pub struct Chain {
     effects: Vec<Effect>,
     /// The structure output it refines, by name; `None`: the only one of the type it refines.
     output: Option<String>,
-    /// The program running it, made for the types given and the place of the one refined.
-    run: Option<((Vec<InputElement>, usize), Program)>,
+    /// The program running it, and what it was made for.
+    run: Option<(MadeFor, Program)>,
+    /// The types of the input nodes met, by name: looked up in the library once.
+    types: Vec<(String, Port)>,
 }
 
 /// The input nodes of `structure` whose values reach its output `output`, traced back by its edges
@@ -92,7 +106,7 @@ pub const OUTPUT: &str = "refined";
 impl Chain {
     /// The chain of `effects` in this order, their components taken from `lib`.
     pub fn new(lib: Library, effects: Vec<Effect>) -> Chain {
-        Chain { lib, effects, output: None, run: None }
+        Chain { lib, effects, output: None, run: None, types: vec![] }
     }
 
     /// The chain refining the structure output named `output`; `None`: the only one of the type its
@@ -157,15 +171,18 @@ impl Chain {
     }
 
     /// The structure running the chain on values of the types `given` (in this order, the input
-    /// nodes [`given_name`]), the first effect refining the `first`th, its output [`OUTPUT`];
+    /// nodes [`given_name`], each stating the knobs beside its type), the first effect refining
+    /// the `first`th, its output [`OUTPUT`];
     /// refused when an effect is not in the library, carries no input to its output, or needs a
     /// type nothing given is of (named).
-    pub fn built(&self, given: &[InputElement], first: usize) -> Result<BuiltStructure, String> {
+    pub fn built(&self, given: &[(InputElement, Vec<(String, f64)>)], first: usize) -> Result<BuiltStructure, String> {
         if self.effects.is_empty() {
             return Err("the chain holds no effect".into());
         }
         let s = Structure::default();
-        let inputs: Vec<Input> = given.iter().enumerate().map(|(k, g)| s.input(&g.ty).named(&given_name(k))).collect();
+        let inputs: Vec<Input> = given.iter().enumerate().map(|(k, (g, stated))| {
+            stated.iter().fold(s.input(&g.ty).named(&given_name(k)), |i, (knob, v)| i.field(knob, *v))
+        }).collect();
         // The output giving the colour the next effect refines, and its type's name.
         let mut previous: Option<(structure::Output, String)> = None;
         for (k, effect) in self.effects.iter().enumerate() {
@@ -177,7 +194,7 @@ impl Chain {
             };
             let refined = out.carries[0];
             let of_type = |ty: &str| {
-                let at: Vec<usize> = (0..given.len()).filter(|&j| given[j].ty == ty).collect();
+                let at: Vec<usize> = (0..given.len()).filter(|&j| given[j].0.ty == ty).collect();
                 match at[..] {
                     [j] => Ok(inputs[j].into()),
                     [] => Err(format!("`{}` needs a `{ty}`, which nothing given is", effect.component)),
@@ -192,7 +209,7 @@ impl Chain {
                         Some((_, was)) => {
                             return Err(format!("`{}` refines a `{ty}`, given a `{was}`", effect.component));
                         }
-                        None if given.get(first).is_some_and(|g| g.ty == ty) => inputs[first].into(),
+                        None if given.get(first).is_some_and(|g| g.0.ty == ty) => inputs[first].into(),
                         None => return Err(format!("`{}` refines a `{ty}`, given no such value", effect.component)),
                     }
                 } else if input.ty == out.ty {
@@ -210,12 +227,24 @@ impl Chain {
         s.built_in(&self.lib)
     }
 
+    /// The knobs needing recompilation input node `input` of `structure` states, with their values.
+    fn stated(&mut self, structure: &BuiltStructure, input: &str) -> Result<Stated, String> {
+        let spec = structure.inputs.iter().find(|i| i.name == input).ok_or(format!("the structure has no input node `{input}`"))?;
+        if !self.types.iter().any(|t| t.0 == spec.ty) {
+            self.types.push((spec.ty.clone(), mr_core::input::stored_type(&self.lib, &spec.ty)?));
+        }
+        let port = &self.types.iter().find(|t| t.0 == spec.ty).expect("just looked up").1;
+        let all = mr_core::input::knobs(port, &spec.fields).into_iter();
+        Ok(all.filter(|(k, _)| k.recompiles).map(|(k, v)| (k.name.to_string(), v)).collect())
+    }
+
     /// The chain run once on `outputs` (`structure`'s after a frame) and `views` (the values of the
     /// inputs the program drives, each holding every part of its type: the whole view), of
     /// which those [`feeding`] the output it refines ([`Chain::refines`]) are given: the last
     /// effect's output. Each is taken as the parts its effects read, those besides dropped where
     /// it enters ([`mr_core::input::narrowed`]). The program is made at the first frame and anew
-    /// when the types given change (its histories then start again).
+    /// when the types given change or a knob needing recompilation of an input node of `structure`
+    /// giving one (its histories then start again).
     pub fn frame(&mut self, structure: &BuiltStructure, outputs: &[Output], views: &[Given]) -> Result<Output, String> {
         let refined = self.refines(outputs)?;
         let fed = feeding(structure, &outputs[refined].name);
@@ -224,8 +253,16 @@ impl Chain {
             .map(|o| (o.name.clone(), InputElement { ty: o.ty.clone(), parts: o.parts.clone() }, o.words.to_vec()))
             .collect();
         given.extend(views.iter().filter(|v| fed.contains(&v.0)).cloned());
-        let elements: Vec<InputElement> = given.iter().map(|g| g.1.clone()).collect();
-        let made_for = (elements, refined);
+        let mut types = vec![];
+        for (k, g) in given.iter().enumerate() {
+            // An output states nothing: only what an input node gives is given with its knobs.
+            let stated = match k < outputs.len() {
+                true => vec![],
+                false => self.stated(structure, &g.0)?,
+            };
+            types.push((g.1.clone(), stated));
+        }
+        let made_for = (types, refined);
         if self.run.as_ref().is_none_or(|(was, _)| *was != made_for) {
             let structure = self.built(&made_for.0, refined)?;
             let program = Program::compile_with(&structure, &self.lib, Options::default())

@@ -356,6 +356,8 @@ impl Shares {
 /// Drives `renderer`, running `graph`, until told to stop.
 fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &BuiltStructure, lib: &Library, around: &Around) {
     let mut boundary = Boundary::of(graph, lib, around);
+    // The structure as it runs: the knobs of its input nodes set live since are in it.
+    let mut graph = graph.clone();
     let (mut first, mut told) = (true, None::<Instant>);
     // The outputs last asked of the renderer: all, as it starts.
     let mut asked_for = None::<Vec<String>>;
@@ -396,8 +398,14 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &BuiltStructure, lib: 
                 asks = first || !knobs.is_empty() || s.got.awaited;
                 s.pace.asked();
                 drop(s);
+                let set: Vec<Knob> = knobs.iter().filter(|k| graph.inputs.iter().any(|i| i.name == k.0)).cloned().collect();
                 given = Some(shot(renderer, knobs, values, boundary.as_mut().ok(), &mut restarted, wants));
                 if let Some(Ok(g)) = &given {
+                    for (input, knob, v) in set.into_iter().filter(|k| !g.knobs_refused.iter().any(|r| r.0 == k.0)) {
+                        let i = graph.inputs.iter_mut().find(|i| i.name == input).expect("one of its inputs");
+                        i.fields.retain(|f| f.0 != knob);
+                        i.fields.push((knob, v));
+                    }
                     parts.push(("set changed knobs", g.knobs_took));
                 }
                 shared.lock().pace.given();
@@ -406,7 +414,7 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &BuiltStructure, lib: 
                     if let Some(c) = chain.as_mut().filter(|_| jumped || *switched) {
                         c.restart();
                     }
-                    let why = refine(&mut chain, &effects, graph, outputs, &whole).err();
+                    let why = refine(&mut chain, &effects, &graph, outputs, &whole).err();
                     if why.is_some() && why != refused {
                         shared.lock().got.said.extend(why.iter().map(|w| format!("the chain of post effects: {w}")));
                     }

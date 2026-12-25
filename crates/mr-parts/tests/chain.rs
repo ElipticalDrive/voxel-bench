@@ -4,7 +4,8 @@
 //! nothing given is of is refused by name; a history begins with the frame's own colours, and a
 //! restart drops the one an effect holds; and of
 //! two outputs of one type, each fed by its own view, the chain refines the one it names, given
-//! the view feeding it, and says which it could refine where it names none.
+//! the view feeding it, and says which it could refine where it names none; and an effect gives
+//! its colours in the form the view feeding the output refined asks, the headroom among it.
 use mr_core::compile::Output;
 use mr_core::input::InputElement;
 use mr_core::{Component, BuiltStructure, Options};
@@ -145,8 +146,8 @@ fn chained(g: &BuiltStructure, given: &[Output], effect: &str, knobs: &[(&str, f
     let lib = mr_parts::library();
     let mut chain = Chain::new(mr_parts::library(), vec![Effect::new(effect, knobs)]);
     let seen = view(g);
-    let mut all: Vec<InputElement> = given.iter().map(|o| InputElement { ty: o.ty.clone(), parts: o.parts.clone() }).collect();
-    all.push(seen.1.clone());
+    let mut all: Vec<_> = given.iter().map(|o| (InputElement { ty: o.ty.clone(), parts: o.parts.clone() }, vec![])).collect();
+    all.push((seen.1.clone(), vec![]));
     let bound = mr_testing::rounding_bound(&lib, &chain.built(&all, chain.refines(given)?)?);
     let frames = (0..2).map(|_| chain.frame(g, given, std::slice::from_ref(&seen)).map(|o| o.words.to_vec())).collect::<Result<_, _>>()?;
     Ok((frames, bound))
@@ -212,9 +213,36 @@ fn a_missing_type_is_refused_by_name() {
     let name = effect_where(|c| !holding_history(c) && !others(c).is_empty());
     let c = lib.component(&name).unwrap();
     let chain = Chain::new(lib, vec![Effect::new(&name, &[])]);
-    let given = [InputElement::of(&refined(&c), &[]), view.clone()];
+    let given = [(InputElement::of(&refined(&c), &[]), vec![]), (view.clone(), vec![])];
     let refused = chain.built(&given, 0).unwrap_err();
     assert!(refused.contains(&format!("`{}`", others(&c)[0])), "{refused}");
+}
+
+/// The view asking headroom 2, a colour of 3 leaves the chain above full white, by a planted
+/// effect halving it and by a glow alike: what is mapped to a display. Asking none, each effect
+/// clips at full white, in the same chain, and again as before once it asks 2 again.
+#[test]
+fn an_effect_keeps_the_headroom_the_view_asks() {
+    use mr_parts::planted::bare;
+    let g = structure("spine");
+    let Some(given) = outputs(&g) else { return };
+    let bright = vec![0; given[0].words.len()].into_iter().map(|_: u32| 3.0f32.to_bits()).collect::<Vec<_>>();
+    let given = [Output { words: bright.into(), ..given[0].clone() }];
+    let seen = view(&g);
+    let asking = |headroom: f64| {
+        let mut g = g.clone();
+        g.inputs.iter_mut().filter(|i| i.name == seen.0).for_each(|i| i.fields.push(("headroom".into(), headroom)));
+        g
+    };
+    let glow = effect_where(|c| c.meta.contains(&("effect", "glow")));
+    for (effect, least) in [(bare::HALVED, 1.5), (glow.as_str(), 3.0)] {
+        let mut chain = Chain::new(bare::library(), vec![Effect::new(effect, &[])]);
+        for (headroom, least, most) in [(2.0, least, 4.0), (0.0, 1.0, 1.0), (2.0, least, 4.0)] {
+            let made = floats(&chain.frame(&asking(headroom), &given, std::slice::from_ref(&seen)).unwrap());
+            let off = made.iter().find(|c| !(least..=most).contains(*c));
+            assert_eq!(off, None, "{effect} at headroom {headroom}: not {least} to {most}");
+        }
+    }
 }
 
 /// `o`, colours, each half as bright.
