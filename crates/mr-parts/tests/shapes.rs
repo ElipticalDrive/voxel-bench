@@ -390,6 +390,13 @@ fn tally() -> Component {
     )
 }
 
+/// `tally` with a second function writing its state: the count set to 0 once it was counted.
+fn tally_reset() -> Component {
+    let mut c = tally();
+    c.functions.push(FnDecl { apis: vec![apis().0], ..decl("reset", Domain::Once, vec![], vec![Write::State]) });
+    c
+}
+
 /// `tally` whose function takes its arguments in another order than its inputs (planted).
 fn tally_swapped() -> Component {
     let mut c = tally();
@@ -850,6 +857,7 @@ fn library() -> mr_core::Library {
         ("picky", mr_core::component_maker(|| picky(Arc::default()))),
         ("skewed", mr_core::component_maker(skewed)),
         ("tally", mr_core::component_maker(tally)),
+        ("tally_reset", mr_core::component_maker(tally_reset)),
         ("tally_swapped", mr_core::component_maker(tally_swapped)),
         ("table", mr_core::component_maker(table)),
         ("relay", mr_core::component_maker(relay)),
@@ -1037,6 +1045,23 @@ fn every_reader_of_a_fused_writer_builds_as_it_runs_apart() {
                 Ok(e) => assert_eq!(e, 1.0, "{f}"),
                 Err(why) => panic!("{f} not compared: {why}"),
             }
+        }
+    }
+}
+
+/// Built code of a function whose node's state another function writes too in the run is shown as not
+/// compared, and why: the state it left is not there to compare. The others are compared.
+#[test]
+fn a_state_two_functions_write_is_not_compared() {
+    let options = Options { builds: Builds::Wait, swap_checks: 1, ..Options::default() };
+    let mut p = Program::compile_with(&fused_structure(true, "split", "tally_reset"), &library(), options).unwrap();
+    outputs(&mut p);
+    let checks: Vec<_> = p.swap_checks().iter().map(|c| (c.function.as_str(), c.equal.clone())).collect();
+    assert_eq!(checks.len(), 3, "{checks:?}");
+    for (f, equal) in &checks {
+        match equal {
+            Err(why) => assert!(*f == "t.tally" && why.contains("writes its state in the same run"), "{f}: {why}"),
+            Ok(share) => assert!(*f != "t.tally" && *share == 1.0, "{f}: {share}"),
         }
     }
 }

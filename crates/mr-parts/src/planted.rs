@@ -251,7 +251,7 @@ impl DynNode for Split {
 
 /// State: a base and a count. Over the frame, `v` at its own index and `b` at any: `out` =
 /// v + b[i % |b|] + base at pixel index i; the odd ones' indices emitted into `odd` and
-/// counted. Once: `total` = the count.
+/// counted. Once: `total` = the count; asked for a third function, the count set to 0.
 pub struct Tally {
     pub base: u32,
     pub odd: u32,
@@ -285,6 +285,10 @@ impl DynNode for Tally {
     fn call(&mut self, f: usize, io: &mut Io) {
         if f == 1 {
             io.put(2, vec![self.odd]);
+            return;
+        }
+        if f == 2 {
+            self.odd = 0;
             return;
         }
         let v: &Vec<u32> = io.input(0);

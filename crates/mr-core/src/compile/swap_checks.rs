@@ -216,6 +216,12 @@ impl Program {
             return Err(format!("output slot {slot} has no stored form to compare"));
         }
         let state = self.plan.nodes[n].decl.functions[f].writes_state();
+        // Neither the start kept nor the state at the run's end is this function's own then.
+        let functions = &self.plan.nodes[n].decl.functions;
+        let writes_too = |&&(m, g): &&(usize, usize)| m == n && g != f && functions[g].writes_state();
+        if let Some(&(_, g)) = self.schedule.iter().find(writes_too).filter(|_| state) {
+            return Err(format!("another function of its node, `{}`, writes its state in the same run", functions[g].name));
+        }
         let start = match (state, self.starts.get(&n)) {
             (false, _) => None,
             (true, Some(Ok(words))) => Some(words.clone()),
