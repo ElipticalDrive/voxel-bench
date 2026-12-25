@@ -1208,11 +1208,13 @@ fn what_a_drawn_function_cannot_write_is_refused() {
     let lib = library();
     // A nearest-wins scatter beside other writes in wgsl, which runs such a function several
     // times per call (its stated fact), is a wrong declaration, refused for the node.
-    for (component, at, says) in [
-        ("drawn_one", "d.draw", "no implementation in wgsl: its code is in the raster form"),
-        ("drawn_two", "d.draw", "no implementation in wgsl: its code is in the raster form"),
+    // Each node's first output is read: of a node nothing reads, code it lacks is not asked for.
+    for (component, read, at, says) in [
+        ("drawn_one", "x", "d.draw", "no implementation in wgsl: its code is in the raster form"),
+        ("drawn_two", "x", "d.draw", "no implementation in wgsl: its code is in the raster form"),
         (
             "drawn_near_state",
+            "u",
             "d",
             "component `drawn_near_state` declares itself wrongly: `draw` scatters into `near` with Nearest in `wgsl`, which runs such a function several times per call, so it writes nothing but scatters; it writes its state too",
         ),
@@ -1222,6 +1224,7 @@ fn what_a_drawn_function_cannot_write_is_refused() {
             let (seed, d) = (s.node("seed").named("s"), s.node(component).named("d").within(gpu));
             d.read("v", seed.out("a"));
             d.read("size", seed.out("size"));
+            s.output(d.out(read)).named("o");
         });
         let e = match Program::compile(&g, &lib) {
             Err(e) if unopened(&e) => {
@@ -1392,6 +1395,7 @@ fn what_a_band_cannot_be_is_refused_by_name() {
         let (seed, d) = (s.node("seed").named("s"), s.node("bands_drawn").named("d").within(gpu));
         d.read("v", seed.out("c"));
         d.read("size", seed.out("size"));
+        s.output(d.out("u")).named("o");
     });
     let e = match Program::compile(&drawn, &lib) {
         Err(e) if unopened(&e) => {
