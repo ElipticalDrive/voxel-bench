@@ -406,6 +406,10 @@ G17e o:12-24 must "a feature switch changing which nodes a section other than th
 G17f o:12-24 must "the main section, the one the program itself runs, keeps its state when a switch changes its nodes, except state that must be reset as related to what the switch changed"
 G17g o:12-24 must "state is reset where anything it was made from, however far back in the section, late edges included, is now made otherwise (a history of a colour whose lighting was switched off); a loaded world stays"
 G17h o:12-24 must "a history that starts over begins with the present frame's own colour"
+G17i o:12-24 must "a node swapped for another component: its own state in memory and what was made from it start over; the loaded world and the state of nodes not made from it stay"   -- [G17g]
+G17j o:12-24 must "what a node keeps on disk outlives the swap, under a label: the data it was made from, the component and settings that made it, its stored form"
+G17k o:12-24 must "data on disk is read again only where its label matches what is asked for now, by the same component or by another whose stored form is the same edge type; else it is left alone and made anew"
+G17l o:12-24 must setting(kept_limit("data of nodes on disk")) and "a command clears it"   -- as [C17b] for builds
 
 G18c o:11-30 is "where the source of an asynchronous edge is joined to the structure's outputs the frame is the producer: each value reaches the input in the next frame, without the reset on a change of size"
 G18d o:11-30 is "on a cycle of asynchronous edges only, a reading producer has taken a value when it starts its next run; its first run reads the empty value"
