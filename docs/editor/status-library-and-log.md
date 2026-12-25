@@ -10,18 +10,17 @@ on and pieces dropped by gates); `asynchronous values` (arrived and replaced); `
 component, unit and what it runs in); `builds` (function, API, when, seconds, size, how;
 failures and those under way); `swap checks`; `joining parts` (of the program's groups, where there are any); `features` (per output: supported, left out,
 unsupported); `edges` (how each came out; folded at first); `builds kept on disk` (per
-API, with the limit, and `clear`). A node's or edge's name in a table selects it on the canvas.
+API, with the limit, and `clear`). A node's or edge's name in a table selects it.
 
 **Library.** What there is, filtered by words typed (each anywhere): components by node type
 with their form, ports, knobs (default, modes, documentation), APIs they have code for and
 recorded scores (`records/node-scores`, taken from beside the executable, else from the source tree it was
 built from); the node types (what each takes and gives, optional functions, parts given
 on demand, the fields it states); edge types; APIs (with the device slots reached here and, for
-each, the device's name); worlds (what they feed, their settings). Dragging a component onto
-the canvas adds a node of it there.
+each, the device's name); worlds (what they feed, their settings).
 
 **Log.** Every event with its time in seconds, program, kind and text, newest at the bottom.
 The kinds are `compiled`, `reasons`, `refused`, `failures`, `restarts`, `builds`, `swaps`,
 `files`, `commands` and `other`, each with a tick to show or hide it. `copy` puts the
-lines shown on the clipboard. A line that names a node or edge, a click selects it on the canvas
+lines shown on the clipboard. A line that names a node or edge, a click selects it
 (showing its program). Reasons, refused knobs and failures are red.

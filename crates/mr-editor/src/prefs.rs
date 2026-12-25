@@ -1,6 +1,6 @@
 //! What is kept between sessions, in the user's configuration directory (`multirenderer/`, or
 //! the one [`CONFIG`] names): the scales, the panes' places and groups folded, the files opened last, the open
-//! programs with how they are arranged and flown, and a draft of every program with unsaved edits;
+//! programs with how they are fed and flown, and a draft of every program with unsaved edits;
 //! by eframe, the window's place and how far panes are scrolled.
 //!
 //! Each is a file of lines. One that does not read is ignored, saying so in the log. A file is
@@ -25,7 +25,7 @@ use mr_core::structure::Settings;
 use crate::{
     boundary::{Around, Change},
     command,
-    doc::{Item, Layout, is_program, kept_as},
+    doc::{is_program, kept_as},
     docks::Docks,
     editor::{Editor, Open, same_file},
     files::{Then, Way},
@@ -128,7 +128,6 @@ pub struct Was {
     pub settings: Settings,
     /// It was the one shown.
     pub shown: bool,
-    pub layout: Layout,
     /// How it was fed and run, and where its outputs went.
     pub around: Around,
     /// Its text where that is not its file's.
@@ -142,7 +141,7 @@ impl Was {
         let path = o.doc.path.as_ref().or(from).map(|p| kept_as(p));
         let settings = o.doc.settings().clone();
         let copy = o.doc.path.is_none() && from.is_some();
-        Was { path, copy, settings, shown, layout: o.doc.layout.clone(), around: Around { write: vec![], ..o.around.clone() }, text: o.doc.dirty().then(|| o.doc.draft_text()) }
+        Was { path, copy, settings, shown, around: Around { write: vec![], ..o.around.clone() }, text: o.doc.dirty().then(|| o.doc.draft_text()) }
     }
 
     /// Its lines, without its text.
@@ -160,18 +159,6 @@ impl Was {
         if self.shown {
             out += "shown\n";
         }
-        let item = |i: &Item| match i {
-            Item::Node(n) => format!("node {n}"),
-            Item::Input(n) => format!("input {n}"),
-            Item::Output(n) => format!("output {n}"),
-            Item::Edge(e) => format!("edge {} {}", e.from, e.to),
-        };
-        for (i, [x, y]) in &self.layout.moved {
-            out += &format!("at {} {x} {y}\n", item(i));
-        }
-        for (i, on) in &self.layout.folds {
-            out += &format!("{} {}\n", if *on { "folded" } else { "opened" }, item(i));
-        }
         self.around.lines().iter().for_each(|l| out += &format!("{l}\n"));
         out
     }
@@ -183,8 +170,8 @@ impl Was {
             ["given", set @ ..] => self.settings = Settings::parse(set.iter().copied())?,
             ["shown"] => self.shown = true,
             ["copy"] => self.copy = true,
-            ["at", i @ .., x, y] => self.layout.place(command::item(i)?, command::place(x, y)?),
-            [on @ ("folded" | "opened"), i @ ..] => self.layout.fold(command::item(i)?, *on == "folded"),
+            // Where a drawing of it had its boxes: nothing is drawn from it any more.
+            ["at" | "folded" | "opened", ..] => {}
             _ => {
                 let rest = line.split_once(char::is_whitespace).map_or("", |(_, r)| r.trim());
                 let change = Change::parse(&words, rest)?.ok_or(format!("`{line}` says nothing of a program"))?;
@@ -232,8 +219,6 @@ pub struct Kept {
     pub sort: crate::choose::Sort,
     /// The hint line hidden.
     pub hints_off: bool,
-    /// Programs opened shown as their text.
-    pub as_text: bool,
     /// The chain of post effects ([`crate::chain`]).
     pub chain: crate::chain::Setting,
 }
@@ -251,7 +236,6 @@ impl Kept {
             list: editor.picker_list,
             sort: editor.picker_sort,
             hints_off: !editor.hints,
-            as_text: editor.open_as_text,
             chain: editor.chain.clone(),
         }
     }
@@ -274,9 +258,6 @@ impl Kept {
         }
         if self.hints_off {
             out += "hints off\n";
-        }
-        if self.as_text {
-            out += "open-as-text on\n";
         }
         out += &crate::chain::lines(&self.chain);
         out + &self.graphs.iter().map(Was::lines).collect::<String>()
@@ -312,7 +293,8 @@ impl Kept {
                     k.sort = crate::choose::Sort { by, down: *dir == "down" };
                 }
                 ["hints", "off"] => k.hints_off = true,
-                ["open-as-text", "on"] => k.as_text = true,
+                // Every program is shown as its text.
+                ["open-as-text", ..] => {}
                 _ => return Err(format!("`{line}` says nothing of a session")),
             }
         }
@@ -412,7 +394,6 @@ impl Store {
         (editor.cap, editor.want, editor.picker_list) = (kept.cap, kept.want, kept.list);
         editor.picker_sort = kept.sort;
         editor.hints = !kept.hints_off;
-        editor.open_as_text = kept.as_text;
         editor.chain.clone_from(&kept.chain);
         let mut graphs = kept.graphs;
         if paths.is_empty() {
@@ -501,7 +482,7 @@ impl Store {
         Ok(dir.join(format!("{id}.{DRAFT}")))
     }
 
-    /// Writes the drafts of the programs edited, and if `arranged` of those arranged anew; takes
+    /// Writes the drafts of the programs edited, and if `arranged` of those fed or shown anew; takes
     /// out those of programs with no unsaved edits. What could not be written.
     fn draft(&mut self, editor: &Editor, arranged: bool) -> Vec<String> {
         let mut failed = vec![];
@@ -511,7 +492,7 @@ impl Store {
                 continue;
             }
             let now = Was::of(o, Some(o.id) == shown);
-            let arrangement = |was: &Was| was.layout == now.layout && was.around == now.around && was.shown == (Some(o.id) == shown);
+            let arrangement = |was: &Was| was.around == now.around && was.shown == (Some(o.id) == shown);
             let same = self.drafted.get(&o.id).is_some_and(|(version, was)| *version == o.doc.version() && (!arranged || arrangement(was)));
             if same {
                 continue;

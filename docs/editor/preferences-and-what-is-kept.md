@@ -4,8 +4,7 @@
 interface scale (also Ctrl+Plus, Ctrl+Minus, Ctrl+0) and, apart from it, the text scale (text
 styles only), each from 0.5 to 3, `Reset` setting both to 1; the fly speed; the frame cap and the
 rate wanted, each turned on (at 60 and 30 at first) or off; the hint line, on at first (kept
-with the session as `hints off` when turned off); open programs as text, off at first (kept as
-`open-as-text on`). The chain of post effects is
+with the session as `hints off` when turned off). The chain of post effects is
 kept with the session, a line `effect NAME KNOB=VALUE ...` per effect in order, and `refines
 OUTPUT` where it names the output it refines.
 
@@ -18,7 +17,7 @@ What is kept is in the configuration directory: `$MR_EDITOR_CONFIG` if it is set
 | `docks` | each pane's place, the tabs in front, collapsed docks, sizes |
 | `recent` | the recently opened programs |
 | `sections` | the groups of the Status and Library opened and folded |
-| `session` | the open programs and how each is arranged, fed, run; the camera, speed, cap, rate; the programs listed or as a tree |
+| `session` | the open programs and how each is fed and run; the camera, speed, cap, rate; the programs listed or as a tree |
 | `drafts/` | per running editor: the source text of programs with unsaved edits, and a lock |
 | `editor.ron` | the window's place and size (with none kept, the window opens at 80 % of its screen) and how far panes are scrolled |
 

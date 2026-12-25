@@ -16,8 +16,8 @@ const HEIGHT: f32 = 430.0;
 /// The size a window of programs opens at.
 const WINDOW: [f32; 2] = [1000.0, 700.0];
 const ROW: f32 = 20.0;
-/// A row's height where entries are drawn small beside their names.
-const SKETCHED: f32 = 30.0;
+/// A row's height where entries have pictures beside their names.
+const PICTURED: f32 = 30.0;
 /// The most room the chips take before they scroll.
 const CHIPS: f32 = 110.0;
 
@@ -86,13 +86,13 @@ const INDENT: f32 = 14.0;
 /// What the choice is of, in words.
 fn title(choice: &Choice) -> String {
     match choice {
-        Choice::Node { wire: None, .. } => "a new node of".into(),
-        Choice::Node { wire: Some(crate::gesture::Loose::From(e)), .. } => format!("a new node taking {e}, of"),
-        Choice::Node { wire: Some(crate::gesture::Loose::Into(e)), .. } => format!("a new node giving {e}, of"),
+        Choice::Node { bound: None } => "a new node of".into(),
+        Choice::Node { bound: Some(crate::gesture::Loose::From(e)) } => format!("a new node taking {e}, of"),
+        Choice::Node { bound: Some(crate::gesture::Loose::Into(e)) } => format!("a new node giving {e}, of"),
         Choice::Component { id } => format!("the component of {id}"),
-        Choice::Input { .. } => "a new input node of type".into(),
+        Choice::Input => "a new input node of type".into(),
         Choice::InputType { name } => format!("the type of {name}"),
-        Choice::Output { .. } => "a new output node showing".into(),
+        Choice::Output => "a new output node showing".into(),
         Choice::OutputFrom { name } => format!("{name} shows"),
         Choice::Unit { id } => format!("the unit of {id}"),
         Choice::Api { id } => format!("the API of {id}"),
@@ -214,8 +214,8 @@ impl Picker {
 
     fn inside(&mut self, ui: &mut Ui, choice: &Choice, width: f32, height: f32) -> Option<String> {
         ui.set_width(width);
-        let sketched = self.groups.iter().flat_map(|g| &g.entries).any(|e| e.sketch.is_some() || e.picture.is_some());
-        let tall = if sketched { SKETCHED } else { ROW } * super::text_scale(ui);
+        let pictured = self.groups.iter().flat_map(|g| &g.entries).any(|e| e.picture.is_some());
+        let tall = if pictured { PICTURED } else { ROW } * super::text_scale(ui);
         let key = |g: keys::Gesture| g.taken(ui.ctx());
         let step = key(keys::NEXT_ENTRY) as isize - key(keys::LAST_ENTRY) as isize + 12 * (key(keys::PAGE_DOWN) as isize - key(keys::PAGE_UP) as isize);
         let enter = key(keys::CHOOSE);
@@ -469,12 +469,12 @@ fn chips(ui: &mut Ui, chips: &[Chip], open: &[String], chosen: &[Fact]) -> Optio
     clicked
 }
 
-/// A card's width and its sketch's most height.
+/// A card's width and its picture's side.
 const CARD: f32 = 380.0;
-const CARD_SKETCH: f32 = 240.0;
+const PICTURE: f32 = 240.0;
 
-/// The card of a program beside the picker at `beside` (right of it, else left): its whole
-/// description, its facts by facet, its graph drawn larger with its boxes' names.
+/// The card of an entry beside the picker at `beside` (right of it, else left): its whole
+/// description, its facts by facet, a world's picture.
 fn card_beside(ui: &Ui, beside: Rect, card: &Card) {
     let room = ui.ctx().content_rect();
     let x = if beside.max.x + 8.0 + CARD + MARGIN <= room.max.x { beside.max.x + 8.0 } else { (beside.min.x - 8.0 - CARD - MARGIN).max(room.min.x) };
@@ -498,25 +498,10 @@ fn card_inside(ui: &mut Ui, card: &Card) {
             ui.label(RichText::new(values.join(", ")).size(small).color(knobs::BRIGHT));
         });
     }
-    let left = ui.cursor().min + Vec2::new(0.0, 6.0);
-    if let Some((rect, boxes, wires)) = card.placed([left.x, left.y], CARD, CARD_SKETCH) {
-        let tints = card.sketch.as_ref().map_or(&[][..], |s| &s.1[..]);
-        let rect = Rect::from_min_max(Pos2::new(rect[0], rect[1]), Pos2::new(rect[2], rect[3]));
-        ui.allocate_rect(rect.expand2(Vec2::new(0.0, 3.0)), Sense::hover());
-        draw(ui, rect, &boxes, &wires, tints, true);
-    }
     if let Some(p) = &card.picture {
-        let side = CARD_SKETCH.min(CARD);
-        let (rect, _) = ui.allocate_exact_size(Vec2::splat(side), Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(Vec2::splat(PICTURE), Sense::hover());
         picture(ui, rect, p);
     }
-}
-
-/// A graph drawn small in `rect`: its boxes, tinted as on the canvas, and its wires.
-fn sketch(ui: &Ui, rect: Rect, (sketch, tints): &(crate::sketch::Sketch, Vec<Option<String>>)) {
-    let (boxes, wires) = sketch.placed([rect.min.x, rect.min.y, rect.max.x, rect.max.y]);
-    let boxes: Vec<([f32; 4], String)> = boxes.into_iter().map(|b| (b, String::new())).collect();
-    draw(ui, rect, &boxes, &wires, tints, false);
 }
 
 /// A world's picture in `rect`, its texture made once per picture and kept in egui's memory.
@@ -534,29 +519,6 @@ fn picture(ui: &Ui, rect: Rect, p: &crate::describe::Picture) {
     ui.painter_at(rect).image(texture.id(), square, uv, Color32::WHITE);
 }
 
-/// Boxes (each with its name, written where it fits when `named`) and wires, clipped to `rect`.
-fn draw(ui: &Ui, rect: Rect, boxes: &[([f32; 4], String)], wires: &[[[f32; 2]; 2]], tints: &[Option<String>], named: bool) {
-    let painter = ui.painter_at(rect);
-    for w in wires {
-        painter.line_segment([Pos2::new(w[0][0], w[0][1]), Pos2::new(w[1][0], w[1][1])], Stroke::new(1.0, Color32::from_gray(120)));
-    }
-    let font = FontId::proportional(10.0 * super::text_scale(ui));
-    for ((b, name), tint) in boxes.iter().zip(tints) {
-        let fill = match tint {
-            None => Color32::from_gray(110),
-            Some(ty) => Color32::from_gray(110).lerp_to_gamma(super::canvas::type_colour(Some(ty)), 0.6),
-        };
-        let r = Rect::from_min_max(Pos2::new(b[0], b[1]), Pos2::new(b[2], b[3]));
-        painter.rect_filled(r, 1.0, fill);
-        if named && !name.is_empty() {
-            let g = painter.layout_no_wrap(name.clone(), font.clone(), Color32::from_gray(20));
-            if g.size().x + 4.0 <= r.width() && g.size().y <= r.height() {
-                painter.galley(Pos2::new(r.center().x - g.size().x / 2.0, r.min.y + (r.height().min(20.0) - g.size().y) / 2.0), g, Color32::from_gray(20));
-            }
-        }
-    }
-}
-
 /// Kept free between the picker and the window's edges, and beside the scroll bar.
 const MARGIN: f32 = 16.0;
 /// Room left for what an entry says of itself, where it says something.
@@ -568,28 +530,22 @@ fn wanted(ui: &Ui, e: &Entry) -> f32 {
     let wide = |text: &str, size: f32| ui.painter().layout_no_wrap(text.into(), FontId::proportional(size * s), Color32::WHITE).size().x;
     let marks: f32 = e.marks.iter().map(|m| wide(m, 11.0) + 13.0).sum();
     let said = if e.no.is_some() || !e.doc.is_empty() { SAID } else { 0.0 };
-    let said = said + if e.sketch.is_some() || e.picture.is_some() { SKETCHED * s * WIDE + 8.0 } else { 0.0 };
+    let said = said + if e.picture.is_some() { PICTURED * s * WIDE + 8.0 } else { 0.0 };
     // As `entry` places them, and the scroll bar.
     24.0 + wide(e.text.lines().next().unwrap_or(""), 13.0) + 8.0 + marks + said + MARGIN
 }
 
-/// A sketch's width, in its row's heights.
+/// A picture's width, in its row's heights.
 const WIDE: f32 = 2.4;
 
 /// An entry: its name, its marks, then why it cannot fit or the start of what it says of itself;
-/// a program's graph drawn small at its right.
+/// a world's picture at its right.
 fn entry(ui: &Ui, e: &Entry, rect: Rect, at: bool, hovered: bool) {
     let painter = ui.painter_at(rect);
     if at || hovered {
         painter.rect_filled(rect, 3.0, if at { Color32::from_rgb(44, 66, 104) } else { Color32::from_gray(50) });
     }
     let mut rect = rect;
-    if let Some(drawn) = &e.sketch {
-        let wide = rect.height() * WIDE;
-        let place = Rect::from_min_max(Pos2::new(rect.max.x - wide - 4.0, rect.min.y + 3.0), Pos2::new(rect.max.x - 4.0, rect.max.y - 3.0));
-        sketch(ui, place, drawn);
-        rect.max.x = place.min.x - 4.0;
-    }
     if let Some(p) = &e.picture {
         let wide = rect.height() * WIDE;
         let place = Rect::from_min_max(Pos2::new(rect.max.x - wide - 4.0, rect.min.y + 3.0), Pos2::new(rect.max.x - 4.0, rect.max.y - 3.0));

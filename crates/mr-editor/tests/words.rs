@@ -7,7 +7,7 @@ use mr_editor::{
     command::Command,
     doc::{OUTCOME, OUTCOME_SAID},
     editor::Editor,
-    explain::{self, Explained, Key, MARKS},
+    explain::{self, Explained, MARKS},
 };
 use mr_editor::session::Launch;
 
@@ -16,17 +16,16 @@ fn no_mark_is_unstated() {
     for m in MARKS.iter() {
         assert!(!m.means.trim().is_empty(), "{}: no meaning", m.mark);
     }
-    let outcome = &MARKS[Key::Outcome as usize].means;
     for w in OUTCOME.all() {
         let said = OUTCOME_SAID.of(w).unwrap();
-        assert!(said.split_whitespace().count() > 3 && outcome.contains(said), "`{w}`: {outcome}");
+        assert!(said.split_whitespace().count() > 3, "`{w}`: {said}");
     }
 }
 
-/// A wire of a running program, explained, says how it came out (the program's reason) and, under
+/// An edge of a running program, explained, says how it came out (the program's reason) and, under
 /// it, what that word means.
 #[test]
-fn a_compiled_wire_is_explained_with_its_words_meaning() {
+fn a_compiled_edge_is_explained_with_its_words_meaning() {
     let name = "spine";
     let mut e = Editor::launched(Launch::TestThread);
     let lines = std::iter::once(format!("open {name}"));
@@ -46,7 +45,7 @@ fn a_compiled_wire_is_explained_with_its_words_meaning() {
     for x in &g.edges {
         e.push(Command::parse(&format!("pick edge {} {}", x.from, x.to)).unwrap());
         assert_eq!(e.settle(), Vec::<String>::new());
-        let Explained::Said(lines) = explain::of(&e) else { panic!("the legend, not the wire") };
+        let Explained::Said(lines) = explain::of(&e) else { panic!("the legend, not the edge") };
         let compiled = lines.iter().position(|l| l.starts_with("Compiled: "));
         let after = lines.iter().skip_while(|l| !l.starts_with("Compiled: "));
         for l in after.filter(|l| l.starts_with("  `")) {

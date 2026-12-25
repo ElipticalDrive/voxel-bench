@@ -2,7 +2,7 @@
 # pixel; discover's tiles as a table; a tile saved.
 window 1700 950
 dock view centre
-dock graph right
+dock text right
 open spine walk.place=gpu prim.place=gpu shade.place=gpu
 wait compiled
 show-edge prim.hits shade.hits

@@ -7,8 +7,19 @@ use super::keys;
 use crate::{
     boundary,
     explain::{Key, look},
-    scene::{BODY, KNOB, MARK, MARKED, SLIDER, VALUE, number},
+    values::number,
 };
+
+/// The font size of a row's words.
+pub(super) const BODY: f32 = 12.5;
+/// A knob's row: its height, its mark's, its value's and its slider's widths (a slider's where the
+/// knob declares a range).
+pub const KNOB: f32 = 21.0;
+pub(super) const MARK: f32 = 5.0;
+pub const VALUE: f32 = 64.0;
+const SLIDER: f32 = 56.0;
+/// The width of a mark that says who sets a value.
+const MARKED: f32 = 20.0;
 
 pub(crate) const BRIGHT: Color32 = Color32::from_gray(235);
 pub(crate) const DIM: Color32 = Color32::from_gray(140);

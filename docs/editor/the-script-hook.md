@@ -35,16 +35,14 @@ copy, its first edit making your own).
 | `collapse` | `SIDE on/off` | make a dock (left, right, bottom) a strip, or open it |
 | `dock-size` | `SIDE SHARE` | a dock's share of the window |
 | `split` | `SHARE` | the upper right tabs' share of the right dock |
-| `swap` |  | the view and the graph change places (the toolbar's arrows) |
+| `swap` |  | the view and the text change places (the toolbar's arrows) |
 | `scale` | `N` | the interface scale (0.5 to 3) |
 | `text-scale` | `N` | the text scale beside it (0.5 to 3) |
 | `picker` | `tree/list` | programs shown as a tree of their kinds, or listed |
 | `picker-sort` | `name/changed/nodes up/down` | the listed programs ordered by name, last change or number of nodes |
-| `hints` | `on/off` | the hint line along the canvas and the view shown, or not |
+| `hints` | `on/off` | the hint line along the panes and the pickers shown, or not |
 | `source` | `TEXT` | the shown program's source as that text says (`\n` ends a line), typed, not saved |
 | `source-keep` | `file/mine` | its source's file changed on disk under unsaved text: take the file's, or keep the text typed (saving then writes it over the file's) |
-| `form` | `text/graph` | the shown program in the graph pane as its source or its canvas (the switch above the pane) |
-| `open-as-text` | `on/off` | programs opened shown as their text in the graph pane, or as their canvas |
 | `preferences` | `on/off` | the preferences window |
 | `heard` |  | take the notice of a start away |
 | `chain-add` | `NAME` | the component NAME at the end of the chain of post effects run behind the programs (the editor's setting) |
@@ -56,26 +54,18 @@ copy, its first edit making your own).
 | `pick` | `ITEM or -` | select one item (`-`: none); `ITEM of PROGRAM` shows that program |
 | `pick-also` | `ITEM` | select another beside what is selected |
 | `delete` |  | remove what is selected |
-| `move` | `ITEM X Y` | put an item's top left corner at a place of the canvas |
-| `fold` | `ITEM on/off` | fold an item's knobs (an input's fields) away, or open them |
-| `tidy` |  | lay every node out anew |
-| `add-at` | `COMPONENT X Y` | a node of a component at a place, as one dragged from the library |
 | `section` | `KEY on/off` | open or fold a group of the status or the library |
 | `filter` | `WORDS` | the words the library's entries must have |
 | `log-kind` | `KIND on/off` | show the log's lines of a kind, or not |
 | `copy-log` |  | copy the log's lines shown |
 | `clear-builds` |  | remove every build kept on disk |
-| `zoom` | `N [ITEM]` | show an item, or the graph, in the canvas's middle at a zoom |
-| `look` | `X Y ZOOM` | show a point of the canvas |
-| `fit` |  | the whole graph, until the next |
 | `ask` | `WHAT [filter WORDS]` | open a picker (component, input, unit, api, world, ...) |
 | `choose` | `KEY` | pick an entry of the open picker by its key (`-`: none stated) |
-| `menu` | `WHERE` | open a menu: background X Y, node, input, output, edge, out A.out, in B.in |
+| `menu` | `WHERE` | open a menu: add, node, input, output, edge, out A.out, in B.in |
 | `dismiss` |  | close the open picker or menu |
 | `palette` | `[COMMAND ...]` | the palette: every command with what it does and its key; the words of one asked for in turn |
-| `connect` | `A.out B.in` | bind as a wire dropped on an input does (what is there gives way) |
+| `connect` | `A.out B.in` | bind an output to an input, what is bound there giving way |
 | `rewire` | `A.out B.in C.out D.in` | take an edge to other ends likewise |
-| `drag` | `WHAT X Y or -` | hold a wire at a place of the canvas (`-`: let it go, nothing done) |
 | `copy` |  | copy what is selected |
 | `paste` |  | paste the source lines copied last into the program's source |
 | `duplicate` |  | another of what is selected |

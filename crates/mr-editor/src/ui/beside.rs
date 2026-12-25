@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use egui::{CollapsingHeader, Color32, Id, Label, Pos2, Rect, Response, RichText, ScrollArea, Sense, Shape, Stroke, TextEdit, Ui, UiBuilder, ViewportId, Vec2};
 use mr_core::structure::{EdgeSpec, End, NodeSpec};
 
-use super::{RED, canvas::type_colour, inspector, keys, knobs, lines};
+use super::{type_colour, hint::{self, Under}, inspector, keys::{self, At, On}, knobs, lines};
 use crate::{
     boundary::{self, Change},
     choose::Choice,
@@ -17,10 +17,11 @@ use crate::{
     describe::{self, NodeAbout, PortAbout},
     doc::{EdgeId, Edit, Item, Made},
     editor::{Editor, Open},
-    explain::{self, Key, Pointed, look},
+    cost::{self, Heat, NodeCost},
+    explain::{self, BUILDING, Key, OBSERVED, OPEN, Pointed, READERS, READS, ROUNDS, UNCHANGED, WARNING, look},
     gesture,
-    scene::{self, BUILDING, Cost, Form, Heat, OBSERVED, OPEN, ROUNDS, UNCHANGED, WARNING, number},
     ui::tip::Tip,
+    values::number,
 };
 
 /// Between the code and what stands beside it, where a line leads from one to the other.
@@ -53,14 +54,14 @@ struct Seen<'a> {
     editor: &'a Editor,
     open: &'a Open,
     ran: Vec<(String, usize)>,
-    costs: Vec<(String, Cost)>,
+    costs: Vec<(String, NodeCost)>,
     /// The size of the entries' words.
     size: f32,
 }
 
 /// The switch of the measuring of each node's time.
 pub(super) fn cost_switch(ui: &mut Ui, timed: bool) -> Option<Command> {
-    let about = format!("each node's share of the frame's measured time, with its milliseconds, averaged over the last {} frames; while on, the run measures the time of each function (the option time functions)", scene::WINDOW);
+    let about = format!("each node's share of the frame's measured time, with its milliseconds, averaged over the last {} frames; while on, the run measures the time of each function (the option time functions)", cost::WINDOW);
     ui.selectable_label(timed, "🔥 cost").tip(about).clicked().then(|| boundary::timed(!timed))
 }
 
@@ -87,17 +88,19 @@ impl Seen<'_> {
     fn pick(&self, ui: &mut Ui, text: RichText, choice: Choice, by_hand: Option<&str>, did: &mut Did) {
         match by_hand {
             Some(why) => _ = ui.add(Label::new(text).extend()).tip(why),
-            None if self.link(ui, text, "choose another").clicked() => did.commands.push(Command::Ask(Ask::pick(choice, None))),
+            None if self.link(ui, text, "choose another").clicked() => did.commands.push(Command::Ask(Ask::pick(choice))),
             None => {}
         }
     }
 
     /// A click goes to the line that makes `item`, and selects it.
-    fn goes(&self, ui: &mut Ui, text: RichText, item: Item, did: &mut Did) {
-        if self.link(ui, text, "go to the line that makes it").clicked() {
+    fn goes(&self, ui: &mut Ui, text: RichText, item: Item, did: &mut Did) -> Response {
+        let r = self.link(ui, text, "go to the line that makes it");
+        if r.clicked() {
             did.go = self.open.doc.line_of(&Made::Item(item.clone()));
             did.commands.push(Command::Pick { items: vec![item], add: false });
         }
+        r
     }
 
     /// The node or input node an end is at.
@@ -112,34 +115,36 @@ impl Seen<'_> {
     fn faults(&self, made: &Made) -> Vec<String> {
         let named = |at: &str, name: &str| describe::places(self.open.doc.graph(), at).contains(&describe::Place::Unit(name.into()));
         match made {
-            Made::Item(item) => explain::reasons(self.open, item),
+            Made::Item(item) => explain::reasons(&self.editor.library, self.open, item),
             Made::Unit(name) => self.open.session.reasons().iter().filter(|r| named(&r.at, name)).map(|r| r.to_string()).collect(),
         }
     }
 
-    /// What the last frames say of `id`: being built, how often it ran, what it cost.
-    fn ran(&self, id: &str) -> Vec<String> {
+    /// What the last frames say of `id`, each with its mark: what it cost, being built, how often
+    /// it ran.
+    fn ran(&self, id: &str) -> Vec<(Key, String)> {
         let g = self.open.doc.graph();
         let here = |f: &String| describe::places(g, f).iter().any(|p| matches!(p, describe::Place::Item(Item::Node(n), _) if n == id));
-        let building = self.open.session.building().iter().any(here).then(|| BUILDING.to_string());
+        let building = self.open.session.building().iter().any(here).then(|| (Key::Building, BUILDING.to_string()));
         let ran = self.ran.iter().find(|r| r.0 == id).and_then(|r| match r.1 {
-            0 => Some(UNCHANGED.to_string()),
+            0 => Some((Key::Unchanged, UNCHANGED.to_string())),
             1 => None,
-            k => Some(format!("{ROUNDS} ×{k}")),
+            k => Some((Key::Rounds, format!("{ROUNDS} ×{k}"))),
         });
-        let cost = self.costs.iter().find(|c| c.0 == id).map(|c| c.1.said());
+        let cost = self.costs.iter().find(|c| c.0 == id).map(|c| (Key::Cost, c.1.said()));
         cost.into_iter().chain(building).chain(ran).collect()
     }
 
-    /// The items `made` reads, and those reading it, each once.
+    /// The items `made` reads, and those reading it, each once; through a group, what its members
+    /// are given.
     fn joined(&self, made: &Item) -> [Vec<Item>; 2] {
         let g = self.open.doc.graph();
         let (Item::Node(id) | Item::Input(id) | Item::Output(id)) = made else { return Default::default() };
         let output = matches!(made, Item::Output(_));
-        let reads = g.edges.iter().filter(|e| !output && e.to.node == *id).map(|e| self.at(&e.from));
-        let shown = g.outputs.iter().filter(|o| output && o.0 == *id).map(|o| self.at(&o.1));
-        let readers = g.edges.iter().filter(|e| !output && e.from.node == *id).map(|e| Item::Node(e.to.node.clone()));
-        let outputs = g.outputs.iter().filter(|o| !output && o.1.node == *id).map(|o| Item::Output(o.0.clone()));
+        let reads = g.edges.iter().filter(|e| !output && e.to.node == *id).flat_map(|e| g.sources(&e.from)).map(|from| self.at(&from));
+        let shown = g.outputs.iter().filter(|o| output && o.0 == *id).flat_map(|o| g.sources(&o.1)).map(|from| self.at(&from));
+        let readers = g.edges.iter().filter(|e| !output && g.sources(&e.from).iter().any(|from| from.node == *id)).map(|e| Item::Node(e.to.node.clone()));
+        let outputs = g.outputs.iter().filter(|o| !output && g.sources(&o.1).iter().any(|from| from.node == *id)).map(|o| Item::Output(o.0.clone()));
         let once = |all: Vec<Item>| all.into_iter().fold(vec![], |mut out, i| {
             if !out.contains(&i) {
                 out.push(i);
@@ -149,14 +154,18 @@ impl Seen<'_> {
         [once(reads.chain(shown).collect()), once(readers.chain(outputs).collect())]
     }
 
-    /// An edge from the side of the end not at `other`: a click goes there; observed or not at a
-    /// click; its menu.
-    fn edge(&self, ui: &mut Ui, e: &EdgeSpec, other: &End, did: &mut Did) {
+    /// An edge from the side of the end not at `others` (several where it reads a group): a click
+    /// goes there; observed or not at a click; its menu.
+    fn edge(&self, ui: &mut Ui, e: &EdgeSpec, others: &[End], did: &mut Did) {
         let (g, id) = (self.open.doc.graph(), EdgeId::of(e));
         let item = Item::Edge(id.clone());
-        let faults = explain::reasons(self.open, &item);
+        let faults = explain::reasons(&self.editor.library, self.open, &item);
         let colour = if faults.is_empty() { knobs::BRIGHT } else { look(Key::Wrong).words };
-        self.goes(ui, self.words(format!("{other}{}", inspector::mark(e))).color(colour), self.at(other), did);
+        for other in others {
+            if self.goes(ui, self.words(format!("{other}{}", inspector::mark(e))).color(colour), self.at(other), did).hovered() {
+                super::explain::point(ui, Some(Pointed::Item(item.clone())));
+            }
+        }
         match (&e.observe, gesture::handed_out(&self.editor.library, g, &e.from)) {
             (Some(name), _) => {
                 if self.link(ui, self.words(format!("{OBSERVED} {name}")), "observed under this name; a click ends it").clicked() {
@@ -171,7 +180,7 @@ impl Seen<'_> {
             (None, Err(no)) => _ = self.weak(ui, format!("not {OBSERVED}")).tip(no),
         }
         if self.link(ui, self.words("…"), "the edge: its timing, fusion, knobs, gates, the name it is observed under").clicked() {
-            did.commands.push(Command::Ask(Ask::menu(Of::Item(item), None)));
+            did.commands.push(Command::Ask(Ask::menu(Of::Item(item))));
         }
         faults.iter().for_each(|f| _ = ui.add(Label::new(self.words(f).color(look(Key::Wrong).words)).wrap()));
     }
@@ -181,15 +190,24 @@ impl Seen<'_> {
         let g = self.open.doc.graph();
         let here = |e: &End| e.node == id && e.port == p.name;
         ui.horizontal_wrapped(|ui| {
-            self.weak(ui, if input { "⬅" } else { "➡" });
+            self.weak(ui, if input { READS } else { READERS });
             let ty = p.ty.as_deref();
-            ui.add(Label::new(self.words(&p.name).color(type_colour(ty))).extend()).tip(ty.unwrap_or("type not known"));
+            let end = End { node: id.into(), port: p.name.clone() };
+            let r = self.link(ui, self.words(&p.name).color(type_colour(ty)), ty.unwrap_or("type not known"));
+            if r.hovered() {
+                hint::mark(ui, On::Lines, Under::at(&[At::Port], end.to_string()));
+                super::explain::point(ui, Some(Pointed::Port(end.clone(), input)));
+            }
+            if keys::PORT.clicked(&r) {
+                did.commands.push(Command::Ask(Ask::menu(Of::Port { end, output: !input })));
+            }
             let mut bound = false;
-            for e in g.edges.iter().filter(|e| here(if input { &e.to } else { &e.from })) {
-                self.edge(ui, e, if input { &e.from } else { &e.to }, did);
+            let gives = |from: &End| g.sources(from).iter().any(here);
+            for e in g.edges.iter().filter(|e| if input { here(&e.to) } else { gives(&e.from) }) {
+                self.edge(ui, e, &if input { g.sources(&e.from) } else { vec![e.to.clone()] }, did);
                 bound = true;
             }
-            for (name, _) in g.outputs.iter().filter(|o| !input && here(&o.1)) {
+            for (name, _) in g.outputs.iter().filter(|o| !input && gives(&o.1)) {
                 self.goes(ui, self.words(format!("output {name}")), Item::Output(name.clone()), did);
                 bound = true;
             }
@@ -298,7 +316,7 @@ impl Beside {
                 high = child.min_rect().height().max(row);
                 if full {
                     let all = Rect::from_min_size(place.min, Vec2::new(place.width(), high)).expand2(Vec2::new(4.0, 0.0));
-                    ui.painter().set(under, Shape::rect_filled(all, 3.0, Color32::from_gray(40)));
+                    ui.painter().set(under, Shape::rect_filled(all, 3.0, look(Key::Picked).fill));
                 }
                 self.tall.insert(key, high);
             }
@@ -310,15 +328,20 @@ impl Beside {
     }
 
     fn seen<'a>(&mut self, editor: &'a Editor, open: &'a Open, ui: &Ui) -> Seen<'a> {
-        let (ran, costs) = scene::run(&editor.shown_of(open, Form::Full), &mut self.heat);
+        let (ran, costs) = cost::run(open, &mut self.heat);
         Seen { editor, open, ran, costs, size: egui::TextStyle::Monospace.resolve(ui.style()).size * 0.95 }
     }
 
     /// A picker or menu asked for opens where the pointer is.
     fn ask_here(&mut self, ui: &Ui, did: &Did) {
         if did.commands.iter().any(|c| matches!(c, Command::Ask(_))) {
-            self.asked = ui.input(|i| i.pointer.interact_pos()).map(|p| (ui.ctx().viewport_id(), p));
+            self.asked_here(ui);
         }
+    }
+
+    /// What is asked for now opens where the pointer is.
+    pub fn asked_here(&mut self, ui: &Ui) {
+        self.asked = ui.input(|i| i.pointer.interact_pos()).map(|p| (ui.ctx().viewport_id(), p));
     }
 
     /// One thing the source makes: a row, `full` with all of it under that; `placed`: its place
@@ -336,7 +359,7 @@ impl Beside {
                 seen.weak(ui, format!("{file}:{}", place.line)).tip(place.to_string());
             }
             if !faults.is_empty() {
-                ui.add(Label::new(seen.words(WARNING).color(RED))).tip(faults.join("\n"));
+                ui.add(Label::new(seen.words(WARNING).color(look(Key::Fault).words))).tip(faults.join("\n"));
             }
             match made {
                 Made::Item(item) => self.name(seen, item, ui, did),
@@ -347,7 +370,7 @@ impl Beside {
                 Made::Item(Item::Node(n)) => {
                     let Some(n) = node(n) else { return };
                     let about = seen.editor.library.node(g, n);
-                    let colour = if about.component.is_some() { knobs::BRIGHT } else { look(Key::NodeWrong).words };
+                    let colour = if about.component.is_some() { knobs::BRIGHT } else { look(Key::Unknown).words };
                     seen.pick(ui, seen.words(format!("{} {OPEN}", n.component)).color(colour), Choice::Component { id: n.id.clone() }, by_hand, did);
                 }
                 Made::Item(Item::Input(name)) => {
@@ -367,16 +390,16 @@ impl Beside {
                 }
             }
             if let Some(why) = by_hand {
-                seen.weak(ui, "by hand").tip(why);
+                ui.add(Label::new(seen.words("by hand").color(look(Key::ByHand).words)).extend()).tip(why);
             }
             if let Made::Item(Item::Node(id) | Item::Input(id) | Item::Output(id)) = made {
-                seen.ran(id).into_iter().for_each(|w| _ = ui.add(Label::new(seen.words(w).color(super::ORANGE)).extend()));
+                seen.ran(id).into_iter().for_each(|(mark, w)| _ = ui.add(Label::new(seen.words(w).color(look(mark).words)).extend()));
             }
             if full {
                 return;
             }
             let Made::Item(item) = made else { return };
-            for (mark, joined) in ["⬅", "➡"].iter().zip(seen.joined(item)) {
+            for (mark, joined) in [READS, READERS].iter().zip(seen.joined(item)) {
                 if !joined.is_empty() {
                     seen.weak(ui, *mark);
                 }
@@ -395,6 +418,9 @@ impl Beside {
         }
         if let Made::Item(item) = made && ui.rect_contains_pointer(head.response.rect) {
             super::explain::point(ui, Some(Pointed::Item(item.clone())));
+            if let Item::Node(name) | Item::Input(name) | Item::Output(name) = item {
+                hint::mark(ui, On::Lines, Under::at(&[At::Name], name));
+            }
         }
     }
 
@@ -416,11 +442,13 @@ impl Beside {
             return;
         }
         let r = seen.link(ui, seen.words(name).strong(), "all of it; the other button: what can be done with it");
-        let pick = Command::Pick { items: vec![item.clone()], add: false };
-        if r.clicked() {
-            did.commands.push(pick);
+        let pick = |add| Command::Pick { items: vec![item.clone()], add };
+        if keys::PICK_ALSO.clicked(&r) {
+            did.commands.push(pick(true));
+        } else if keys::PICK.clicked(&r) {
+            did.commands.push(pick(false));
         } else if keys::MENU.clicked_at_all(&r) {
-            did.commands.extend([pick, Command::Ask(Ask::menu(Of::Item(item.clone()), None))]);
+            did.commands.extend([pick(false), Command::Ask(Ask::menu(Of::Item(item.clone())))]);
         }
     }
 
@@ -451,10 +479,10 @@ impl Beside {
                 let Some(i) = g.inputs.iter().find(|i| i.name == *name) else { return };
                 let (rows, rest) = inspector::input(seen.editor, open, i, faults);
                 inspector::said(ui, &rest);
-                for e in g.edges.iter().filter(|e| e.from.node == *name) {
+                for e in g.edges.iter().filter(|e| g.sources(&e.from).iter().any(|from| from.node == *name)) {
                     ui.horizontal_wrapped(|ui| {
-                        seen.weak(ui, "➡");
-                        seen.edge(ui, e, &e.to, did);
+                        seen.weak(ui, READERS);
+                        seen.edge(ui, e, std::slice::from_ref(&e.to), did);
                     });
                 }
                 did.commands.extend(lines::all(ui, id, &rows));
@@ -464,8 +492,10 @@ impl Beside {
                 inspector::said(ui, &boundary::place(&mut rows, faults));
                 if let Some((_, from)) = g.outputs.iter().find(|o| o.0 == *name) {
                     ui.horizontal(|ui| {
-                        seen.weak(ui, "⬅");
-                        seen.goes(ui, seen.words(from.to_string()), seen.at(from), did);
+                        seen.weak(ui, READS);
+                        for from in g.sources(from) {
+                            seen.goes(ui, seen.words(from.to_string()), seen.at(&from), did);
+                        }
                     });
                 }
                 did.commands.extend(lines::all(ui, id, &rows));

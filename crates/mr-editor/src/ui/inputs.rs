@@ -1,9 +1,9 @@
 //! Every input node of the shown program in one list: a heading per input (its name, type and
 //! what feeds it), its lines under it as the inspector draws them, a filter on top. A change is
-//! the same command the inspector and the canvas give.
+//! the same command the inspector and what stands beside its line give.
 use egui::{RichText, ScrollArea, TextEdit, Ui};
 
-use super::{canvas::type_colour, inspector, lines, settings::has};
+use super::{type_colour, inspector, lines, settings::has};
 use crate::{boundary, doc::Item, editor::Editor};
 
 #[derive(Default)]
@@ -24,7 +24,7 @@ impl Inputs {
         ScrollArea::vertical().id_salt(("inputs", open.id)).auto_shrink(false).show(ui, |ui| {
             let mut any = false;
             for i in &open.doc.graph().inputs {
-                let why = inspector::reasons(open, &Item::Input(i.name.clone()));
+                let why = inspector::reasons(&editor.library, open, &Item::Input(i.name.clone()));
                 let (lines, rest) = inspector::input(editor, open, i, why);
                 let feeds = boundary::summary(&lines);
                 let heading = format!("{} {} {feeds}", i.name, i.ty);

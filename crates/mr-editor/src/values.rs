@@ -11,6 +11,11 @@ pub const OVER: [u8; 3] = [255; 3];
 pub const BELOW: [u8; 3] = [0; 3];
 pub const NOT_FINITE: [u8; 3] = [255, 0, 255];
 
+/// A number as it is written wherever values are listed.
+pub fn number(v: f64) -> String {
+    format!("{v}")
+}
+
 /// How a value is shown.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Look {

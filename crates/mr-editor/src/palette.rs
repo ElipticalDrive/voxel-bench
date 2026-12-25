@@ -23,7 +23,7 @@ pub const AS_IT_IS: &str = "⏎";
 
 /// The palette opened, nothing chosen yet.
 pub fn open() -> Command {
-    Command::Ask(Ask::pick(Choice::Palette { line: String::new(), args: 0 }, None))
+    Command::Ask(Ask::pick(Choice::Palette { line: String::new(), args: 0 }))
 }
 
 /// An argument of a command as its table states it: its word, the words it may be instead
@@ -176,17 +176,15 @@ fn choices(o: &Offer, line: &str, arg: &Arg) -> Vec<(String, String)> {
         }
         "WHAT" if line.split_whitespace().next() == Some("ask") => forms(o, line, crate::command::ASKS),
         "WHERE" if line.split_whitespace().next() == Some("menu") => forms(o, line, crate::command::MENUS),
-        "WHAT" if line.split_whitespace().next() == Some("drag") => forms(o, line, crate::command::DRAGS),
         _ => vec![],
     };
     out.extend((!arg.word.contains('/') && arg.words.iter().any(|w| w == "-")).then(taken_out));
     out
 }
 
-/// The knobs of a node's component.
 /// The forms of a table of first words over the loaded program: a word taking nothing, else each
-/// choice of its one argument after it; a word whose arguments are offered no choices (a place,
-/// a new name, two ports) is left to be typed.
+/// choice of its one argument after it; a word whose arguments are offered no choices (a new
+/// name, two ports) is left to be typed.
 fn forms(o: &Offer, line: &str, table: &[(&str, &str, &str)]) -> Vec<(String, String)> {
     let one = |(first, spec, doc): &(&str, &str, &str)| -> Vec<(String, String)> {
         match spec.split_whitespace().collect::<Vec<_>>()[..] {
@@ -201,6 +199,7 @@ fn forms(o: &Offer, line: &str, table: &[(&str, &str, &str)]) -> Vec<(String, St
     table.iter().flat_map(one).collect()
 }
 
+/// The knobs of a node's component.
 fn knobs(o: &Offer, node: Option<&mr_core::structure::NodeSpec>) -> Vec<mr_core::KnobDecl> {
     let about = node.and_then(|n| o.library.component(&n.component));
     about.map_or(vec![], |a| a.knobs.clone())
@@ -213,7 +212,7 @@ pub fn pick(line: &str, at: usize, key: &str) -> Result<Vec<Command>, String> {
     let (name, spec, _) = command(&line).ok_or_else(|| format!("no such command: `{key}`"))?;
     let next = if line == *name { 0 } else { at + 1 };
     if !whole && next < args(spec).len() {
-        return Ok(vec![Command::Ask(Ask::pick(Choice::Palette { line, args: next }, None))]);
+        return Ok(vec![Command::Ask(Ask::pick(Choice::Palette { line, args: next }))]);
     }
     match Step::parse(&line)? {
         Step::Command(c) => Ok(vec![c]),

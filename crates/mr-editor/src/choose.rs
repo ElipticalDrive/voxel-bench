@@ -17,21 +17,20 @@ use crate::{
     doc::{Content, EdgeId, Edit, Item},
     editor::same_file,
     gesture::{self, Loose},
-    sketch::{Kind, Sketch},
 };
 
 /// A choice to be made.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Choice {
-    /// The component of a new node at a place of the canvas, bound to a wire's end.
-    Node { at: [f32; 2], wire: Option<Loose> },
+    /// The component of a new node, bound to an end.
+    Node { bound: Option<Loose> },
     /// Another component of a node.
     Component { id: String },
     /// The type of a new input node; of one there.
-    Input { at: [f32; 2] },
+    Input,
     InputType { name: String },
     /// What a new output node shows; one there.
-    Output { at: [f32; 2] },
+    Output,
     OutputFrom { name: String },
     Unit { id: String },
     Api { id: String },
@@ -74,8 +73,6 @@ pub struct Entry {
     /// Whether the end of its text says most (a path's does): where the text is cut, its
     /// beginning gives way.
     pub tail: bool,
-    /// A program's graph drawn small, each box's tint (an input's or output's type).
-    pub sketch: Option<(Sketch, Vec<Option<String>>)>,
     /// A program's facts: each facet with a value it has.
     pub facts: Vec<(String, String)>,
     /// A program's leading comment; a world's doc and settings.
@@ -154,25 +151,19 @@ pub fn sorted(groups: &[Group], sort: Sort) -> Vec<Group> {
         .collect()
 }
 
-/// What hovering a program shows: its whole description, its facts by facet, its graph drawn
-/// larger with its boxes' names.
+/// What hovering an entry shows: its whole description, its facts by facet, a world's picture.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Card {
     pub description: String,
     /// Each facet with its values, in the order the file's facts give them.
     pub facets: Vec<(String, Vec<String>)>,
-    pub sketch: Option<(Sketch, Vec<Option<String>>)>,
     pub picture: Option<crate::describe::Picture>,
 }
-
-/// A card's sketch placed: its rectangle (left, top, right, bottom), each box's rectangle and
-/// name, the wires.
-type CardSketch = ([f32; 4], Vec<([f32; 4], String)>, Vec<[[f32; 2]; 2]>);
 
 impl Card {
     /// The card of `e`, if it is a program read or a world.
     pub fn of(e: &Entry) -> Option<Card> {
-        if e.sketch.is_none() && e.picture.is_none() && e.description.is_empty() {
+        if e.facts.is_empty() && e.picture.is_none() && e.description.is_empty() {
             return None;
         }
         let mut facets: Vec<(String, Vec<String>)> = vec![];
@@ -182,19 +173,9 @@ impl Card {
                 None => facets.push((facet.clone(), vec![value.clone()])),
             }
         }
-        Some(Card { description: e.description.clone(), facets, sketch: e.sketch.clone(), picture: e.picture.clone() })
+        Some(Card { description: e.description.clone(), facets, picture: e.picture.clone() })
     }
 
-    /// Its sketch placed at `[left, top]`, `width` wide, as tall as its shape asks up to
-    /// `high`.
-    pub fn placed(&self, left: [f32; 2], width: f32, high: f32) -> Option<CardSketch> {
-        let (sketch, _) = self.sketch.as_ref()?;
-        let tall = (width * sketch.size[1] / sketch.size[0].max(1.0)).clamp(high / 3.0, high);
-        let rect = [left[0], left[1], left[0] + width, left[1] + tall];
-        let (boxes, wires) = sketch.placed(rect);
-        let named = boxes.into_iter().zip(&sketch.boxes).map(|(r, b)| (r, b.name.clone())).collect();
-        Some((rect, named, wires))
-    }
 }
 
 /// The entry of world `w` feeding `inputs`: its doc, its picture, the inputs it feeds as facts,
@@ -253,14 +234,13 @@ pub struct Offer<'a> {
 /// What was read of each program, or why it does not read.
 pub type Heads = HashMap<PathBuf, Result<Head, String>>;
 
-/// What a program says of itself: its leading comment and its graph, laid out small.
+/// What a program says of itself: its leading comment and its graph.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Head {
     /// When the file last changed, if the system says.
     pub changed: Option<std::time::SystemTime>,
     pub description: String,
     pub graph: BuiltStructure,
-    pub sketch: Sketch,
 }
 
 /// What picking an entry makes.
@@ -296,7 +276,7 @@ pub(crate) fn stamp(path: &Path) -> Option<Stamp> {
 pub fn head(path: &Path) -> Result<Head, String> {
     let read = Content::read(path);
     let changed = std::fs::metadata(path).and_then(|m| m.modified()).ok();
-    read.map(|c| Head { changed, description: c.description(), sketch: Sketch::of(&c.graph), graph: c.graph })
+    read.map(|c| Head { changed, description: c.description(), graph: c.graph })
 }
 
 /// What a program is made of, as the library knows its parts: the node types of its nodes, their
@@ -338,24 +318,18 @@ fn file(path: &Path, heads: &Heads, library: &Described) -> Entry {
         Some(Ok(head)) => (Some(head.graph.nodes.len()), head.changed),
         _ => (None, None),
     };
-    let (doc, no, sketch, facts, description) = match heads.get(path) {
+    let (doc, no, facts, description) = match heads.get(path) {
         Some(Ok(head)) => {
             let said = facts(library, &head.graph);
             let doc = [head.description.as_str(), said.as_str()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>();
-            // Tinted as the canvas tints them: an input or output by its type.
-            let tints = head.sketch.boxes.iter().map(|b| match &b.kind {
-                Kind::Node => None,
-                Kind::Input(ty) => Some(ty.clone()),
-                Kind::Output(end) => library.carried(&head.graph, end, true),
-            });
             let facets = facets_of(library, &head.graph).into_iter().flat_map(|(what, names)| names.into_iter().map(move |n| (what.to_string(), n)));
-            (doc.join("\n"), None, Some((head.sketch.clone(), tints.collect())), facets.collect(), head.description.clone())
+            (doc.join("\n"), None, facets.collect(), head.description.clone())
         }
-        Some(Err(e)) => (String::new(), Some(e.clone()), None, vec![], String::new()),
-        None => (String::new(), None, None, vec![], String::new()),
+        Some(Err(e)) => (String::new(), Some(e.clone()), vec![], String::new()),
+        None => (String::new(), None, vec![], String::new()),
     };
     let text = path.to_string_lossy().into_owned();
-    Entry { key: text.clone(), text, doc, no, tail: true, sketch, facts, description, kinds, nodes, changed, ..Entry::default() }
+    Entry { key: text.clone(), text, doc, no, tail: true, facts, description, kinds, nodes, changed, ..Entry::default() }
 }
 
 /// The ranks programs are classed by, the most telling first: how the image comes about
@@ -617,9 +591,9 @@ pub fn groups(o: &Offer, choice: &Choice) -> Vec<Group> {
     let plain = |key: &str, text: String, doc: String| Entry { key: key.into(), text, doc, ..Entry::default() };
     let all = match choice {
         Choice::Palette { line, args } => crate::palette::groups(o, line, *args),
-        Choice::Node { wire, .. } => {
+        Choice::Node { bound } => {
             let no = |about: &About| {
-                let (list, end, output, what) = match wire.as_ref()? {
+                let (list, end, output, what) = match bound.as_ref()? {
                     Loose::From(end) => (&about.inputs, end, true, "takes"),
                     Loose::Into(end) => (&about.outputs, end, false, "gives"),
                 };
@@ -640,7 +614,7 @@ pub fn groups(o: &Offer, choice: &Choice) -> Vec<Group> {
             };
             components(o.library, now, &no)
         }
-        Choice::Input { .. } | Choice::InputType { .. } => {
+        Choice::Input | Choice::InputType { .. } => {
             let now = match choice {
                 Choice::InputType { name } => o.graph.inputs.iter().find(|i| i.name == *name).map(|i| i.ty.as_str()),
                 _ => None,
@@ -651,7 +625,7 @@ pub fn groups(o: &Offer, choice: &Choice) -> Vec<Group> {
             };
             one("stored types", "what an input node may carry", o.library.stored_types().into_iter().map(entry).collect())
         }
-        Choice::Output { .. } => outputs(o, None),
+        Choice::Output => outputs(o, None),
         Choice::OutputFrom { name } => outputs(o, o.graph.outputs.iter().find(|p| p.0 == *name).map(|p| &p.1)),
         Choice::Unit { id } => {
             let Some(n) = node(o.graph, id) else { return vec![] };
@@ -865,43 +839,40 @@ pub fn pick(o: &Offer, choice: &Choice, key: &str) -> Result<Picked, String> {
     let name = (key != NONE).then(|| key.to_string());
     let edit = |e| Command::Edit(Which::Shown, e);
     let around = |c| Command::Around(Which::Shown, c);
-    let placed = |item: Item, at: [f32; 2], e| vec![edit(e), Command::Move { item: item.clone(), to: at }, Command::Pick { items: vec![item], add: false }];
+    let added = |item: Item, e| vec![edit(e), Command::Pick { items: vec![item], add: false }];
     let end = || {
         let (node, port) = key.split_once('.').unwrap_or((key, mr_core::structure::INPUT_PORT));
         End { node: node.into(), port: port.into() }
     };
     let commands = match choice {
-        Choice::Node { at, wire } => {
+        Choice::Node { bound } => {
             let id = gesture::new_id(o.graph, key);
             let about = o.library.component(key);
             let mut edits = vec![Edit::AddNode { id: id.clone(), component: key.into() }];
-            let mut at = *at;
             let ty = |end: &End, output| o.library.carried(o.graph, end, output);
             let new = |p: &PortAbout| End { node: id.clone(), port: p.name.clone() };
-            match wire {
+            match bound {
                 Some(Loose::From(from)) => {
                     let p = about.and_then(|a| port(&a.inputs, ty(from, true).as_ref()));
                     edits.extend(p.map(|p| Edit::Bind(EdgeId { from: from.clone(), to: new(p) })));
-                    at[1] -= crate::scene::HEAD;
                 }
                 Some(Loose::Into(to)) => {
                     let p = about.and_then(|a| port(&a.outputs, ty(to, false).as_ref()));
                     edits.extend(p.map(|p| gesture::connect(o.graph, EdgeId { from: new(p), to: to.clone() })));
-                    at = [at[0] - 150.0, at[1] - crate::scene::HEAD];
                 }
                 None => {}
             }
-            placed(Item::Node(id), at, Edit::Several(edits))
+            added(Item::Node(id), Edit::Several(edits))
         }
         Choice::Component { id } => vec![edit(Edit::SetComponent { id: id.clone(), component: key.into() })],
-        Choice::Input { at } => {
+        Choice::Input => {
             let name = gesture::new_input(o.graph, key);
-            placed(Item::Input(name.clone()), *at, Edit::AddInput { name, ty: key.into() })
+            added(Item::Input(name.clone()), Edit::AddInput { name, ty: key.into() })
         }
         Choice::InputType { name } => vec![edit(Edit::SetInputType { name: name.clone(), ty: key.into() })],
-        Choice::Output { at } => {
+        Choice::Output => {
             let name = gesture::new_output(o.graph, &end());
-            placed(Item::Output(name.clone()), *at, Edit::AddOutput { name, from: end() })
+            added(Item::Output(name.clone()), Edit::AddOutput { name, from: end() })
         }
         Choice::OutputFrom { name } => vec![edit(Edit::SetOutputFrom { name: name.clone(), from: end() })],
         Choice::Unit { id } => vec![edit(Edit::SetUnit { id: id.clone(), unit: name })],

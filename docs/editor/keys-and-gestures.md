@@ -7,26 +7,21 @@ column, and so do the toolbar's tips.
 Every tip of the editor follows one rule: shown after a short rest of the pointer, it is laid
 out beside what it describes, never over it: a row of a menu or picker has its tip beside the
 whole menu (right of it, else left), over none of its rows; anything else has it below its
-own rectangle, else above. The canvas draws no tip: what its node, port, wire or fold would
-say, and a component dragged from the library, is said by the hint line.
+own rectangle, else above.
 
-Along the canvas's bottom edge, the hint line names what the pointer is over (a node with its
-component and description, a port with its type and notes, a wire with its type, what the
-program says of it and why it is wrong, the background) and lists the canvas's
-gestures of this table made there; holding Shift, Alt or Ctrl lists those made with it (and
-the window's), and the line says which modifiers make more there. While a wire is dragged it
-names the port or the background under the pointer and what letting go there does, or why a
-port does not fit. Along a tile of the view's bottom edge, under the pointer or with the
+Along a pane's bottom edge, the hint line names what the pointer is over (beside the lines a node's,
+input's or output's name, a port) and lists the gestures of this table made there; holding Shift,
+Alt or Ctrl lists those made with it (and the window's), and the line says which modifiers make
+more there. Along a tile of the view's bottom edge, under the pointer or with the
 keyboard, it lists the view's gestures, its keys only while the tile has the keyboard. A tab
 resting under the pointer says what its pane is and the table's gestures of a tab. Over a value's
-row (on the canvas or in a pane), the line along that pane names the row and lists the table's
+row, the line along its pane names the row and lists the table's
 gestures of values: those of its mark over the mark, Enter and Esc while a value is typed. Over
 an entry of a picker the line along the picker lists the picker's gestures; over a name in the
-status, the log or the cost, or a component of the library, the line along the pane lists the
+status, the log or the cost, the line along the pane lists the
 lists' gestures made there. The gap beside a dock lists its gestures as it rests. An
-empty graph says in the canvas's middle how to begin: the background's
-menu (add a node, add an input node), a component dragged from the library, 📂 Open, the
-palette's `tour`. The
+empty program says over its text how to begin: `+ add` (a node, an input node) or typing its line,
+📂 Open, the palette's `tour`. The
 Knobs, Inputs and Log panes with nothing to list say what they would list and how it gets there.
 
 **Everywhere**
@@ -55,23 +50,16 @@ Knobs, Inputs and Log panes with nothing to list say what they would list and ho
 | left click | a dock's strip: opens the dock | `collapse` |
 | left drag | the gap beside a dock: its size | `dock-size` |
 
-**The program's canvas**
+**Beside a program's lines**
 
 | Key or gesture | Does | Runs |
 |---|---|---|
-| left click | select a node or wire; on the background, none | `pick` |
-| Shift+left click | select it too, or not any more | `pick-also` |
-| Shift+left drag | on the background: select what a rectangle holds |  |
-| left drag, middle drag, right drag | on the background: move the view | `look` |
-| wheel, pinch | zoom about the pointer | `zoom` |
-| left double click | on the background: the whole graph | `fit` |
-| left drag | a node: move it and what is selected with it | `move` |
-| left double click | a node: rename it | `rename-node` |
-| left drag | from a port or a wire's end: bind, rebind; dropped on nothing, unbind or a new node |  |
-| Escape | let go of the wire dragged |  |
-| right click | what can be done with a node, wire, port or the background | `menu` |
+| left click | a name: select it, all of it shown under its row | `pick` |
+| Shift+left click | a name: select it too, or not any more | `pick-also` |
+| right click | a name: what can be done with it | `menu` |
+| left click | a port's name: what can be done with the port | `menu` |
 | Delete | remove what is selected | `delete` |
-| Ctrl+C | copy what is selected | `copy` |
+| Ctrl+C | copy the source lines of what is selected | `copy` |
 | Ctrl+V | paste what was copied | `paste` |
 | Ctrl+D | another of what is selected | `duplicate` |
 
@@ -124,9 +112,8 @@ Knobs, Inputs and Log panes with nothing to list say what they would list and ho
 | Enter, left click | pick the entry | `choose` |
 | Escape | close it |  |
 
-**The status, the library, the log**
+**The status, the log, the cost**
 
 | Key or gesture | Does | Runs |
 |---|---|---|
-| left click | a node's or edge's name, a line of the log naming one: select it on the canvas | `pick` |
-| left drag | a component of the library: onto the canvas, a node of it there | `add-at` |
+| left click | a node's or edge's name, a line of the log naming one: select it | `pick` |

@@ -1,40 +1,38 @@
-# A program built from nothing: nodes by the picker, bound by the wire they are made from.
+# A program built from nothing: nodes by the picker, bound to what they are made for.
 new
 wait 5
-ask input 0 0
+ask input
 choose camera data
 rename-input data view
 input-field view w 320
 input-field view h 200
-ask node 250 0 from view
+ask node from view
 choose pinhole_camera
-ask input 0 250
+ask input
 choose world changes
 rename-input changes world
-ask node 250 250 from world
+ask node from world
 choose dense_grid
-ask node 500 250 from grid.volume
+ask node from grid.volume
 choose dda
-ask node 750 100 from dda.query
+ask node from dda.query
 choose primary
 connect cam.camera prim.camera
 connect view prim.view
-ask node 1000 100 from prim.hits
+ask node from prim.hits
 choose face_shade
 connect view shade.view
-ask input 750 350
+ask input
 choose materials
 connect material shade.materials
-ask input 750 450
+ask input
 choose lights
 connect lights shade.sky
-ask output 1300 100
+ask output
 choose shade.colour
 save
 wait compiled
 wait 1 s
-tidy
-fit
 wait 10
 shot target/editor/g-built.png
 quit

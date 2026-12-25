@@ -1933,7 +1933,6 @@ dependencies = [
  "egui_plot",
  "mr-core",
  "mr-parts",
- "mr-seeded",
  "mr-testing",
  "png",
  "proc-macro2",

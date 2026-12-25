@@ -70,7 +70,6 @@ fn a_step_done_by_hand_lets_the_tour_go_on() {
     assert_eq!(at(&e), 2);
     make(&mut e, &["tour back"]);
     assert_eq!(at(&e), 1);
-    make(&mut e, &["move node c 40 40"]);
     make(&mut e, &["bind v c.view"]);
     assert_eq!(at(&e), 3, "once the graph changes, the steps done are gone past again");
 }

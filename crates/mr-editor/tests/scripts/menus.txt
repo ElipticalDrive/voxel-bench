@@ -1,4 +1,4 @@
-# The menus of an edge with a gate, of a node, of a port, of the background.
+# The menus of an edge with a gate, of a node, of a port.
 open spine walk.place=gpu prim.place=gpu shade.place=gpu
 wait compiled
 add-gate prim.hits shade.hits

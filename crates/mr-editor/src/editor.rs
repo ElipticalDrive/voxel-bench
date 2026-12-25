@@ -12,12 +12,12 @@ use crate::{
     boundary::{self, Around, Change, Outside},
     catalogue::Scores,
     choose::{self, Choice, Offer},
-    command::{Ask, Asked, Camera, Command, Queue, Which},
+    command::{Ask, Asked, Command, Queue, Which},
     describe::Described,
-    doc::{Document, Edit, EdgeId, Item, Layout},
+    doc::{Document, Edit, EdgeId, Item},
     files::{Files, Then, Way},
     docks::Docks,
-    gesture::{self, Drag},
+    gesture,
     kept::{self, Disk, Names},
     prefs::{Scales, Was},
     said::{Kind, Said},
@@ -42,10 +42,6 @@ pub struct Open {
     pub around: Around,
     /// What is selected of it.
     pub selected: Vec<Item>,
-    /// What of it its canvas shows.
-    pub camera: Camera,
-    /// Shown as its text in the graph pane, not as its canvas.
-    pub as_text: bool,
     /// The features switched off in what runs.
     switched: Switched,
     asks: Asks,
@@ -143,7 +139,7 @@ impl Open {
 pub enum Running {
     /// It runs the text shown.
     AsShown,
-    /// It runs the text shown, the knobs set on the canvas written into it live: what runs has
+    /// It runs the text shown, the knobs set beside its lines written into it live: what runs has
     /// them, the file not yet.
     Live,
     /// The text shown is not saved: what runs was built from the file, or before.
@@ -153,7 +149,7 @@ pub enum Running {
     /// Saved, it does not build (so many reasons): the program built before runs.
     Broken(usize),
     /// Saved, it does not build (so many reasons), and never did since it was opened: nothing
-    /// runs, the canvas is empty.
+    /// runs, nothing is made of it.
     Unbuilt(usize),
     /// Saved, its build not begun yet.
     Waiting,
@@ -255,10 +251,8 @@ pub struct Editor {
     pub scales: Scales,
     /// Whether the preferences are shown.
     pub preferences: bool,
-    /// The hint line along the canvas and the view shown.
+    /// The hint line along the panes and the pickers shown.
     pub hints: bool,
-    /// Programs opened shown as their text in the graph pane.
-    pub open_as_text: bool,
     /// The chain of post effects run after the programs: the editor's own setting, no program's.
     pub chain: crate::chain::Setting,
     /// What the editor has to say, until it is read: at its start, and of an own copy made.
@@ -289,8 +283,6 @@ pub struct Editor {
     /// The picker or menu open, counted.
     pub asked: Option<(u64, Ask)>,
     asks: u64,
-    /// The wire dragged.
-    pub drag: Option<Drag>,
     /// What was copied last, as source lines, and whether the window's clipboard is to have it.
     copied: String,
     pub to_clipboard: Option<String>,
@@ -360,7 +352,6 @@ impl Default for Editor {
             scales: Scales::default(),
             preferences: false,
             hints: true,
-            open_as_text: false,
             chain: crate::chain::Setting::default(),
             notice: None,
             log: vec![],
@@ -379,7 +370,6 @@ impl Default for Editor {
             asking: None,
             asked: None,
             asks: 0,
-            drag: None,
             copied: String::new(),
             to_clipboard: None,
             leave: false,
@@ -666,7 +656,7 @@ impl Editor {
 
     /// The Cost pane shown has the frames of the shown program measured (the option
     /// `time_functions`); hidden again, or another program shown, what it turned on is turned off
-    /// again: measuring the 🔥 heat map turned on itself stays.
+    /// again: measuring each node's time turned on itself stays.
     fn measure_for_cost(&mut self) {
         let wanted = Pane::named("cost").is_some_and(|p| self.docks.visible(p));
         let shown = self.shown().map(|o| (o.id, o.around.options.time_functions));
@@ -859,7 +849,7 @@ impl Editor {
                 Command::Redo if !shown.is_some_and(|o| o.doc.can_redo()) => "nothing to redo",
                 Command::Delete | Command::Copy | Command::Duplicate if shown.is_none_or(|o| o.selected.is_empty()) => "nothing is selected",
                 Command::Paste { .. } if self.copied.is_empty() => "nothing was copied",
-                Command::Save | Command::Close(_) | Command::Discard(_) | Command::Restart(_) | Command::Look(_) | Command::Tidy
+                Command::Save | Command::Close(_) | Command::Discard(_) | Command::Restart(_)
                     if shown.is_none() =>
                 {
                     "no program is shown"
@@ -873,24 +863,6 @@ impl Editor {
     }
 
     /// What the boundary of `open` is drawn from.
-    /// What the canvas of `open` is of, drawn in `form`: its program, the reasons it does not
-    /// compile, what its running program reports.
-    pub(crate) fn shown_of<'a>(&'a self, open: &'a Open, form: crate::scene::Form) -> crate::scene::Shown<'a> {
-        let session = &open.session;
-        crate::scene::Shown {
-            graph: open.doc.graph(),
-            layout: &open.doc.layout,
-            library: &self.library,
-            reasons: session.reasons(),
-            failure: session.failure(),
-            // Of a program that does not compile none came out: what runs is another.
-            status: session.status().filter(|_| session.reasons().is_empty()),
-            building: session.building(),
-            form,
-            outside: self.outside(open),
-        }
-    }
-
     pub fn outside<'a>(&'a self, open: &'a Open) -> Outside<'a> {
         let s = &open.session;
         let of = Outside { pose: self.pose.as_ref(), size: s.size(), held: self.held, written: s.written(), asked: Some(&open.asks.asked), laid: Some(s.laid()), ..Outside::of(&open.around) };
@@ -973,7 +945,7 @@ impl Editor {
             Some(source) => Session::hosted(&doc.name(), source, &around, &drive, self.leaving.clone()),
             None => Session::laid_over(&doc.name(), doc.shipped(), doc.graph(), &switched.laid, &around, &drive, self.leaving.clone()),
         };
-        Open { id, followed: doc.version(), doc, session, around, switched, asks, selected: vec![], camera: Camera::Fit, as_text: self.open_as_text }
+        Open { id, followed: doc.version(), doc, session, around, switched, asks, selected: vec![] }
     }
 
     /// Whether the user's own copy of the shipped program `id` is being made.
@@ -1013,11 +985,10 @@ impl Editor {
     /// the shipped program going on.
     fn copied_own(&mut self, id: u64, shipped: &str, path: &Path, read: Result<Document, String>) -> Result<(), String> {
         let waiting = self.copying.take().map_or(vec![], |c| c.1);
-        let mut doc = read?;
+        let doc = read?;
         self.remember(path);
         let at = self.find(&Which::Id(id))?;
         let around = self.graphs[at].around.clone();
-        doc.layout = self.graphs[at].doc.layout.clone();
         if doc.did_not_build() {
             self.add(doc, around);
             return Err(format!("{}: your own copy of {shipped} does not build here: the edit is not made", path.display()));
@@ -1025,7 +996,7 @@ impl Editor {
         let open = self.start(id, doc, around);
         let was = std::mem::replace(&mut self.graphs[at], open);
         let open = &mut self.graphs[at];
-        (open.selected, open.camera, open.as_text) = (was.selected.clone(), was.camera.clone(), was.as_text);
+        open.selected = was.selected.clone();
         self.shown = Some(id);
         let said = format!("{shipped} is a shipped program: it is edited as your own copy, {}, open in its place", path.display());
         let name = self.graphs[at].name(&self.graphs);
@@ -1044,7 +1015,6 @@ impl Editor {
         if was.copy {
             doc = doc.into_copy();
         }
-        doc.layout = was.layout.clone();
         self.add(doc, was.around.clone());
         Ok(self.opened)
     }
@@ -1144,7 +1114,7 @@ impl Editor {
             Command::Select(which) => {
                 let at = self.find(&which)?;
                 self.shown = Some(self.graphs[at].id);
-                (self.asked, self.drag) = (None, None);
+                self.asked = None;
             }
             Command::Restart(which) => {
                 let drive = Drive { pose: self.pose.as_ref(), paused: self.paused, held: self.held, cap: self.cap, want: self.want, launch: self.launch, chain: &self.chain };
@@ -1212,13 +1182,8 @@ impl Editor {
             Command::PickerList(list) => self.picker_list = list,
             Command::PickerSort(sort) => self.picker_sort = sort,
             Command::Hints(on) => self.hints = on,
-            Command::OpenAsText(on) => self.open_as_text = on,
             Command::Chain(change) => crate::chain::apply(&mut self.chain, &change, &mr_parts::library())?,
             Command::Code(which, typing) => self.get(&which)?.doc.type_code(&typing)?,
-            Command::AsText(which, on) => {
-                let at = self.find(&which)?;
-                self.graphs[at].as_text = on;
-            }
             Command::TextScale(s) => self.scales.text = Scales::one(s)?,
             Command::Preferences(on) => self.preferences = on,
             Command::Heard => self.notice = None,
@@ -1246,19 +1211,6 @@ impl Editor {
                 open.doc.edit(&Edit::Several(edges.iter().chain(&others).map(Item::removed).collect()))?;
                 open.selected.clear();
             }
-            Command::Move { item, to } => {
-                let open = self.get(&Which::Shown)?;
-                if !item.is_in(open.doc.graph()) || matches!(item, Item::Edge(_)) {
-                    return Err(format!("the canvas has no box {item:?}"));
-                }
-                open.doc.layout.place(item, to);
-            }
-            Command::Fold { item, on } => self.get(&Which::Shown)?.doc.layout.fold(item, on),
-            Command::Tidy => {
-                let layout = &mut self.get(&Which::Shown)?.doc.layout;
-                *layout = Layout { folds: std::mem::take(&mut layout.folds), ..Layout::default() };
-            }
-            Command::Look(camera) => self.get(&Which::Shown)?.camera = camera,
             Command::Ask(ask) => {
                 self.asks += 1;
                 self.asked = Some((self.asks, ask));
@@ -1277,7 +1229,6 @@ impl Editor {
                 open.doc.edit(&edit)?;
                 open.rewired(&edit);
             }
-            Command::Drag(drag) => self.drag = drag,
             Command::Copy => {
                 let open = self.get(&Which::Shown)?;
                 // The lines of its source that made what is selected.
@@ -1324,13 +1275,6 @@ impl Editor {
             Command::ClearBuilds => {
                 self.cleared.stale();
                 self.cleared.ask(None, &self.leaving, || kept::clear(&mr_parts::library()));
-            }
-            Command::AddAt { component, at } => {
-                self.get(&Which::Shown)?;
-                let picked = choose::pick(&self.offer(""), &Choice::Node { at, wire: None }, &component)?;
-                for c in picked.commands {
-                    self.make(c)?;
-                }
             }
             Command::Cap(fps) => self.cap = rate(fps)?,
             Command::Want(fps) => self.want = rate(fps)?,

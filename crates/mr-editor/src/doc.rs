@@ -206,55 +206,13 @@ impl Item {
     }
 }
 
-/// How a structure's canvas is arranged, beside what its file holds (no edit, not undone).
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Layout {
-    /// The places of the nodes moved by hand (top left corners).
-    pub moved: Vec<(Item, [f32; 2])>,
-    /// The nodes whose rows were folded away or opened.
-    pub folds: Vec<(Item, bool)>,
-}
-
-impl Layout {
-    pub fn place(&mut self, item: Item, at: [f32; 2]) {
-        self.moved.retain(|m| m.0 != item);
-        self.moved.push((item, at));
-    }
-
-    pub fn fold(&mut self, item: Item, on: bool) {
-        self.folds.retain(|f| f.0 != item);
-        self.folds.push((item, on));
-    }
-
-    /// Whether the rows of `item` are folded away: those of an input or output node at first.
-    pub fn is_folded(&self, item: &Item) -> bool {
-        let said = self.folds.iter().find(|f| f.0 == *item);
-        said.map_or(matches!(item, Item::Input(_) | Item::Output(_)), |f| f.1)
-    }
-
-    /// `to` is arranged as `from` is, which keeps its place (the renaming may be undone).
-    fn renamed(&mut self, from: &Item, to: &Item) {
-        if let Some((_, at)) = self.moved.iter().find(|m| m.0 == *from) {
-            self.place(to.clone(), *at);
-        }
-        if let Some((_, on)) = self.folds.iter().find(|f| f.0 == *from) {
-            self.fold(to.clone(), *on);
-        }
-    }
-}
-
 /// A row of a table of words (its word, what it is) as one label: `word: line`, the line's full
 /// stop trimmed.
 pub fn row_label(word: &str, line: &str) -> String {
     format!("{word}: {}", line.trim_end_matches('.'))
 }
 
-/// The word of an edge's fusion mark: `fuse` (true) or `apart`.
-pub(crate) fn fusion_word(fuse: bool) -> &'static str {
-    FUSIONS.iter().find(|f| f.0 == Some(fuse)).expect("a fusion mark has its row").1
-}
-
-/// The words of how an edge came out compiled, shown as badges: the one home of the words.
+/// The words of how an edge came out compiled: the one home of the words.
 pub struct Outcome {
     pub fused: &'static str,
     pub stored: &'static str,
@@ -362,7 +320,7 @@ pub enum Edit {
     AddGate { edge: EdgeId },
     RemoveGate { edge: EdgeId, gate: usize },
     SetGateKnob { edge: EdgeId, gate: usize, knob: String, value: Option<f64> },
-    /// The program's own statement observing an edge, of one the canvas adds ([`Edit::Insert`]):
+    /// The program's own statement observing an edge, of one the editor adds ([`Edit::Insert`]):
     /// what the editor observes is its own ([`crate::boundary::Change::Observe`]).
     Observe { edge: EdgeId, name: Option<String> },
 
@@ -379,7 +337,7 @@ pub enum Edit {
     /// The edges from it and the outputs of it follow.
     RenameInput { name: String, to: String },
     SetInputType { name: String, ty: String },
-    /// The program's own value of a field, of an input the canvas adds ([`Edit::Insert`]): what
+    /// The program's own value of a field, of an input the editor adds ([`Edit::Insert`]): what
     /// the editor sets is its own ([`crate::boundary::Change::Field`]).
     SetField { name: String, field: String, value: Option<f64> },
 
@@ -692,7 +650,6 @@ pub struct Document {
     pub path: Option<PathBuf>,
     /// The file it was read from as a copy (never its file, never written).
     pub from: Option<PathBuf>,
-    pub layout: Layout,
     content: Content,
     undo: Vec<Step>,
     redo: Vec<Step>,
@@ -709,7 +666,7 @@ pub struct Document {
     settings: Settings,
     /// Of a program: its source's text.
     code: Option<Code>,
-    /// Of a program run by its host: the canvas edited its structure since it was built.
+    /// Of a program run by its host: its structure was edited since it was built.
     shaped: bool,
     /// What the editor sets beyond the boundary ([`Document::beyond`]), and the structure shown:
     /// its own with that over it.
@@ -806,12 +763,12 @@ pub struct Code {
     /// where a place it recorded is in the text now.
     pub(crate) built: String,
     moved: Vec<Splice>,
-    /// What the canvas added to the text since it was built, and where its call is now (the
+    /// What an edit added to the text since it was built, and where its call is now (the
     /// method's name): they are edited as those the structure recorded are.
     added: Vec<(Made, usize)>,
     /// The text what runs is the same as, its knobs set live and written into it.
     pub(crate) live: Option<String>,
-    /// What the last edit on the canvas could not write into the text, at which line.
+    /// What the last edit of the structure could not write into the text, at which line.
     pub said: Option<String>,
 }
 
@@ -903,14 +860,14 @@ fn flat(c: &mut Content, edit: &Edit) -> Result<Vec<Edit>, (String, String)> {
     Ok(parts)
 }
 
-/// Whether the canvas's edits make all of `g`: no groups, no split naming how it divides, and
+/// Whether the edits of a structure make all of `g`: no groups, no split naming how it divides, and
 /// units of devices alone.
 fn plain(g: &BuiltStructure) -> bool {
     let unit = |u: &UnitSpec| u.cores.is_none() && u.driver.is_none() && u.members.is_empty() && u.machine == mr_core::Machine::This;
     g.groups.is_empty() && g.nodes.iter().all(|n| n.by.is_none()) && g.topology.units.iter().all(unit)
 }
 
-/// The canvas's edits that make `g` ([`plain`]) beside what is there, in an order each finds
+/// The edits that make `g` ([`plain`]) beside what is there, in an order each finds
 /// what it names made.
 fn made_by(g: &BuiltStructure) -> Vec<Edit> {
     let mut all = vec![];
@@ -1009,7 +966,7 @@ impl Document {
         self.code.as_ref()
     }
 
-    /// Changes its source's text, a step of its history as a canvas edit is; refused where it
+    /// Changes its source's text, a step of its history as an edit of its structure is; refused where it
     /// is a shipped program's (it asks for the user's own copy, [`Document::asks_own`]) or there
     /// is no change of the file to choose by.
     pub fn type_code(&mut self, typing: &Typing) -> Result<(), String> {
@@ -1208,7 +1165,7 @@ impl Document {
     /// The structure its source builds now, built from the source's text `text`, its program
     /// shown: its structure from now on, saved as it is; a step of the history before gives back
     /// its source's text alone.
-    /// Where the canvas edited the structure since it was built and the build gives another,
+    /// Where the structure was edited since it was built and the build gives another,
     /// that is said (once): the build's is shown whatever was.
     pub fn rebuilt(&mut self, graph: BuiltStructure, text: &str) -> Option<String> {
         let edited = std::mem::take(&mut self.shaped);
@@ -1222,7 +1179,7 @@ impl Document {
             (code.live, code.added) = (None, vec![]);
         }
         self.version += 1;
-        other.then(|| "the source builds another structure than the canvas showed: the one it builds is shown".into())
+        other.then(|| "the source builds another structure than the edits made: the one it builds is shown".into())
     }
 
     /// Read from a file as a copy: of no file, saving it as that file refused.
@@ -1327,9 +1284,6 @@ impl Document {
             self.redo.clear();
             self.version += 1;
             self.shaped |= self.hosted.is_some();
-        }
-        if let Some((from, to)) = edit.renames() {
-            self.layout.renamed(&from, &to);
         }
         Ok(())
     }

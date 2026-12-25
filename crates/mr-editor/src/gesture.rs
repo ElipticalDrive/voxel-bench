@@ -1,6 +1,5 @@
-//! What the gestures of the canvas change, as edits: wires connected and moved, a component
-//! changed, items copied and pasted; whether a wire fits a port. Each is one edit, so one step
-//! to undo.
+//! What a gesture or a command naming ends and items changes, as edits: edges connected and
+//! moved, a component changed, items copied and pasted. Each is one edit, so one step to undo.
 use mr_core::{BuiltStructure, structure::{EdgeSpec, End}};
 
 use crate::{
@@ -10,39 +9,13 @@ use crate::{
     doc::{EdgeId, Edit, Item, Timing},
 };
 
-/// The end a wire not yet connected hangs on.
+/// What a new node is to be bound to.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Loose {
-    /// An output, for an input to be found.
+    /// An output, one of its inputs reads.
     From(End),
-    /// An input, for an output to be found.
+    /// An input, one of its outputs feeds.
     Into(End),
-}
-
-/// What a drag of a wire holds.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Held {
-    New(Loose),
-    /// An end of an edge (`target`: that at the input).
-    Edge { edge: EdgeId, target: bool },
-    /// The end of what an output node shows, at its source.
-    Shown { output: String },
-}
-
-/// A wire being dragged, to a point of the canvas.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Drag {
-    pub held: Held,
-    pub to: [f32; 2],
-}
-
-/// Where a wire may be dropped.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Target {
-    Out(End),
-    In(End),
-    /// An output node's input.
-    Shown(String),
 }
 
 /// `base`, or with the first number from 2 that makes it none of `taken`.
@@ -119,7 +92,7 @@ fn edge<'a>(graph: &'a BuiltStructure, id: &EdgeId) -> Option<&'a EdgeSpec> {
 }
 
 /// `from` bound to `to`. An input already bound takes it instead (the edge's marks kept),
-/// except a wire that closes a cycle: an iterated edge stands beside the first, so it is bound
+/// except an edge that closes a cycle: an iterated edge stands beside the first, so it is bound
 /// beside it.
 pub fn connect(graph: &BuiltStructure, id: EdgeId) -> Edit {
     let first = graph.edges.iter().find(|e| e.to == id.to && Timing::of(e) != Timing::Iterated);
@@ -140,63 +113,12 @@ pub fn rewire(graph: &BuiltStructure, id: &EdgeId, to: EdgeId) -> Edit {
     }
 }
 
-/// Whether what is held may be dropped at `target`, else why not. Where a type is not known
-/// the compile decides.
-pub fn fits(library: &Described, graph: &BuiltStructure, held: &Held, target: &Target) -> Result<(), String> {
-    const OUTPUT: &str = "a wire goes from an output to an input: this is an output";
-    const INPUT: &str = "a wire goes from an output to an input: this is an input";
-    let bound = match held {
-        Held::New(loose) => loose.clone(),
-        Held::Edge { edge, target: true } => Loose::From(edge.from.clone()),
-        Held::Edge { edge, target: false } => Loose::Into(edge.to.clone()),
-        Held::Shown { .. } => {
-            return match target {
-                Target::Out(from) => handed_out(library, graph, from),
-                _ => Err(INPUT.into()),
-            };
-        }
-    };
-    let types = |from: &End, to: &End| match (library.carried(graph, from, true), library.carried(graph, to, false)) {
-        (Some(a), Some(b)) if a != b => Err(format!("carries {a}, takes {b}")),
-        _ => Ok(()),
-    };
-    match (bound, target) {
-        (Loose::From(from), Target::In(to)) => types(&from, to),
-        (Loose::Into(to), Target::Out(from)) => types(from, &to),
-        (Loose::From(_), Target::Shown(_)) if matches!(held, Held::Edge { .. }) => Err("the edge's end goes to a node's input; an output node takes a wire dragged from an output".into()),
-        (Loose::From(from), Target::Shown(_)) => handed_out(library, graph, &from),
-        (Loose::From(_), Target::Out(_)) => Err(OUTPUT.into()),
-        (Loose::Into(_), _) => Err(INPUT.into()),
-    }
-}
-
 /// Whether an output node can show `from`, else why not.
 pub fn handed_out(library: &Described, graph: &BuiltStructure, from: &End) -> Result<(), String> {
     match library.stored(graph, from) {
         true => Ok(()),
         false => Err(format!("carries {}, open functions with no stored form to hand out", library.carried(graph, from, true).unwrap_or_default())),
     }
-}
-
-/// What dropping it there makes (`None`: nothing is changed).
-pub fn dropped(graph: &BuiltStructure, held: &Held, target: &Target) -> Option<Edit> {
-    let id = |from: &End, to: &End| EdgeId { from: from.clone(), to: to.clone() };
-    let edit = match (held, target) {
-        (Held::New(Loose::From(from)), Target::In(to)) => connect(graph, id(from, to)),
-        (Held::New(Loose::Into(to)), Target::Out(from)) => connect(graph, id(from, to)),
-        (Held::New(Loose::From(from)), Target::Shown(name)) => Edit::SetOutputFrom { name: name.clone(), from: from.clone() },
-        (Held::Edge { edge, target: true }, Target::In(to)) => rewire(graph, edge, id(&edge.from, to)),
-        (Held::Edge { edge, target: false }, Target::Out(from)) => rewire(graph, edge, id(from, &edge.to)),
-        (Held::Shown { output }, Target::Out(from)) => Edit::SetOutputFrom { name: output.clone(), from: from.clone() },
-        _ => return None,
-    };
-    let same = match &edit {
-        Edit::Rebind { edge, to } => edge == to,
-        Edit::Bind(id) => edge(graph, id).is_some(),
-        Edit::SetOutputFrom { name, from } => graph.outputs.iter().any(|o| o.0 == *name && o.1 == *from),
-        _ => false,
-    };
-    (!same).then_some(edit)
 }
 
 /// Node `id` of another component, and what it does not keep: the knobs the new one does not

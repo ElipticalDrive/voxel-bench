@@ -357,7 +357,6 @@ fn a_source_is_the_document_typed_saved_drafted_and_its_lines_are_its_nodes() {
 
     // Typed, not saved: a draft, what runs is the file's; the editor killed, it is there again.
     // Shown as its text: the pane says what runs.
-    app.editor.push(Command::AsText(Which::Shown, true));
     assert!(frame(&mut app, &ctx).iter().any(|t| t == "runs as shown"));
     let lit = first.replacen(".field(\"lighting\", 1)", ".field(\"lighting\", 0)", 1);
     app.editor.push(Command::Code(Which::Shown, Typing::Text(lit.clone())));
@@ -367,7 +366,6 @@ fn a_source_is_the_document_typed_saved_drafted_and_its_lines_are_its_nodes() {
     killed(app, &dir);
     let mut app = App::kept(&[], None, dir.clone(), Launch::TestThread);
     settle(&mut app, &ctx, "opened again", |a| a.editor.graphs.len() == 1);
-    app.editor.push(Command::AsText(Which::Shown, true));
     let open = of(&app, &file);
     assert_eq!((open.doc.code().unwrap().text.as_str(), open.doc.dirty()), (lit.as_str(), true));
     assert_eq!(fs::read_to_string(&file).unwrap(), first);
@@ -442,7 +440,7 @@ fn a_source_is_the_document_typed_saved_drafted_and_its_lines_are_its_nodes() {
     assert_eq!(own.doc.graph().nodes.len(), mr_testing::structure("spine").nodes.len());
 }
 
-/// The first edit of a shipped program, on its canvas or typed, makes the user's own copy: its
+/// The first edit of a shipped program, by a command or typed, makes the user's own copy: its
 /// source in a new file where their programs are, no file there written over, opened in its
 /// place with how it was fed and shown, and the edit made there, unsaved, said once. A second
 /// edit is of that copy. An edit that cannot be made of the program makes none.
@@ -522,7 +520,7 @@ fn a_source_that_does_not_build_opens_all_the_same() {
     let mut app = App::kept(&[file.display().to_string()], None, dir.clone(), Launch::TestThread);
     settle(&mut app, &ctx, "opened", |a| a.editor.graphs.len() == 1);
 
-    // Its text, its reasons at their lines and in the log; the canvas empty, nothing runs.
+    // Its text, its reasons at their lines and in the log; no node, nothing runs.
     let open = of(&app, &file);
     assert_eq!((open.doc.code().unwrap().text.as_str(), open.doc.dirty()), (broken.as_str(), false));
     assert_eq!(open.doc.graph(), &BuiltStructure::default());
@@ -531,7 +529,6 @@ fn a_source_that_does_not_build_opens_all_the_same() {
     let said = open.doc.diagnosed(open.session.reasons());
     assert!(said.iter().any(|d| d.0 == made), "{said:?} not at line {made}");
     assert!(app.editor.log.iter().any(|l| l.text.starts_with("does not build: ")));
-    app.editor.push(Command::AsText(Which::Shown, true));
     let shown = frame(&mut app, &ctx);
     assert!(shown.iter().any(|t| t.starts_with(&format!("line {made}: "))), "{shown:?}");
     assert!(shown.iter().any(|t| t.ends_with("nothing runs until it builds")), "{shown:?}");
@@ -550,7 +547,7 @@ fn a_source_that_does_not_build_opens_all_the_same() {
     assert_eq!((open.doc.code().unwrap().text.as_str(), open.doc.dirty()), (good.as_str(), true));
     assert!(open.doc.graph().nodes.is_empty());
 
-    // Saved, it builds: its program runs, the canvas its structure.
+    // Saved, it builds: its program runs, its structure the document's.
     app.editor.push(Command::Save);
     settle(&mut app, &ctx, "built", |a| of(a, &file).running() == Some(Running::AsShown));
     let open = of(&app, &file);
@@ -565,7 +562,7 @@ fn shown_knob(app: &App, file: &Path, node: &str, name: &str) -> Option<f64> {
 }
 
 #[test]
-fn a_canvas_edit_is_an_edit_of_the_source() {
+fn an_edit_of_the_structure_is_an_edit_of_the_source() {
     let ctx = egui::Context::default();
     let file = scratch("edited");
     let first = fs::read_to_string(&file).unwrap();
@@ -588,7 +585,6 @@ fn a_canvas_edit_is_an_edit_of_the_source() {
     let added = first.replacen(raster, &format!("{raster}.knob(\"tmax\", 500)"), 1);
     assert_eq!((text(&app), shown_knob(&app, &file, "raster", "tmax")), (added, Some(500.0)), "{:?}", app.editor.refused);
     assert_eq!(of(&app, &file).running(), Some(Running::Live));
-    app.editor.push(Command::AsText(Which::Shown, true));
     assert!(frame(&mut app, &ctx).iter().any(|t| t == "runs as shown, the knobs set live; not saved"));
     // Its literal replaced; a mode by its name.
     edit(&mut app, set("raster", "tmax", 250.5));
@@ -745,7 +741,7 @@ fn a_canvas_edit_is_an_edit_of_the_source() {
     assert_eq!(text(&app), added);
     undone(&mut app, &removed);
 
-    // Typing and canvas edits on one history, undone and made again in the order made.
+    // Typing and edits by commands on one history, undone and made again in the order made.
     let typed = removed.replacen(".field(\"w\", 320)", ".field(\"w\", 321)", 1);
     app.editor.push(Command::Code(Which::Shown, Typing::Text(typed.clone())));
     edit(&mut app, set("raster", "tmax", 9.0));
@@ -764,9 +760,8 @@ fn a_canvas_edit_is_an_edit_of_the_source() {
     }
 
     // The same by the window's keys: a letter typed in the source pane, then Ctrl+Z there twice
-    // undoes the typing and the canvas edit before it, the document's steps, not the text
+    // undoes the typing and the edit by a command before it, the document's steps, not the text
     // field's own; Ctrl+Shift+Z makes both again.
-    app.editor.push(Command::AsText(Which::Shown, true));
     let time = ctx.input(|i| i.time) + 1.0;
     let (texts, clipped, shapes) = (vec![], vec![], vec![]);
     let mods = egui::Modifiers::NONE;
@@ -842,22 +837,6 @@ fn a_sources_program_shows_the_chain_or_says_it_does_not() {
     }
 }
 
-/// The top and height of line `line` of the source shown in `h`.
-fn band(h: &Hand, line: u32) -> egui::Rangef {
-    let text = &h.app.editor.shown().unwrap().doc.code().unwrap().text;
-    let code = h.texts.iter().find(|t| t.0 == *text).expect("the source is shown").1;
-    let high = code.height() / text.lines().count() as f32;
-    let top = code.top() + (line - 1) as f32 * high;
-    egui::Rangef::new(top, top + high)
-}
-
-/// Where `words` stand beside the source, first at or below `line`.
-fn beside(h: &Hand, line: u32, words: &str) -> egui::Rect {
-    let mut there: Vec<egui::Rect> = h.clipped.iter().filter(|t| t.0 == words && t.2.contains(t.1.left_center()) && t.1.center().y > band(h, line).min).map(|t| t.1).collect();
-    there.sort_by(|a, b| a.top().total_cmp(&b.top()));
-    *there.first().unwrap_or_else(|| panic!("no `{words}` beside line {line}: {:?}", h.clipped.iter().map(|t| &t.0).collect::<Vec<_>>()))
-}
-
 /// Beside each line that makes a node stand its component, swapped at a click, its knobs, its time
 /// and errors, what it reads and who reads it, each a way to the line of that; an edge is observed
 /// there. Nodes of one line are all listed; one made in a loop or in another file shows its place
@@ -870,7 +849,7 @@ fn beside_each_line_stands_what_it_makes() {
         let more = "        for name in [\"one\", \"two\"] {\n            s.add(PinholeCamera).named(name).read(\"view\", view);\n        }\n        extra::extra(s, view);\n";
         text.replacen("        s.output(", &format!("{more}        s.output("), 1)
     };
-    let mut h = Hand::changed("spine", change, "form text\ncollapse left on\ncollapse right on\ncollapse bottom on");
+    let mut h = Hand::changed("spine", change, "collapse left on\ncollapse right on\ncollapse bottom on");
     h.size = egui::vec2(2000.0, 900.0);
     h.settle();
     let text = h.app.editor.shown().unwrap().doc.code().unwrap().text.clone();
@@ -883,23 +862,23 @@ fn beside_each_line_stands_what_it_makes() {
     for n in &plain {
         let at = lines(&format!(".named(\"{}\")", n.id));
         for words in [n.id.clone(), format!("{} ⏷", n.component)] {
-            let stands = beside(&h, at, &words);
-            assert!(band(&h, at).contains(stands.center().y), "{words} at {stands:?}, not in {:?} of line {at}", band(&h, at));
+            let stands = h.beside(at, &words);
+            assert!(h.band(at).contains(stands.center().y), "{words} at {stands:?}, not in {:?} of line {at}", h.band(at));
         }
     }
     // Both of the loop's under each other from its line on, the third with its place.
     let made = lines("named(name)");
-    assert!(beside(&h, made, "one").bottom() <= beside(&h, made, "two").top() + 1.0);
+    assert!(h.beside(made, "one").bottom() <= h.beside(made, "two").top() + 1.0);
     assert!(h.texts.iter().any(|t| t.0.starts_with("extra-") && t.0.ends_with(".rs:6")), "{:?}", h.texts);
     let hand = h.app.editor.shown().unwrap().doc.by_hand(&Made::Item(Item::Node("two".into())));
     assert!(hand.unwrap().contains(&format!(":{made}: one call there makes several")));
-    h.click(beside(&h, made, "pinhole_camera ⏷").center());
+    h.click(h.beside(made, "pinhole_camera ⏷").center());
     assert!(h.asked().is_none(), "{:?}", h.asked());
 
     // A component swapped: its picker, opened there, writes it into its line.
     let walk = lines(".named(\"walk\")");
     let was = h.component("walk");
-    let at = beside(&h, walk, &format!("{was} ⏷")).center();
+    let at = h.beside(walk, &format!("{was} ⏷")).center();
     h.click(at);
     assert_eq!(h.asked(), Some(&Asked::Pick(Choice::Component { id: "walk".into() })));
     h.frames(2);
@@ -915,7 +894,7 @@ fn beside_each_line_stands_what_it_makes() {
 
     // What reads it: a click goes there, and that alone is selected, in full.
     let prim = lines(".named(\"prim\")");
-    h.click(beside(&h, walk, "prim").center());
+    h.click(h.beside(walk, "prim").center());
     h.frames(4);
     assert_eq!(h.selected(), [Item::Node("prim".into())]);
 
@@ -923,7 +902,7 @@ fn beside_each_line_stands_what_it_makes() {
     // no stored form says so.
     let edge = h.graph().edges.into_iter().find(|e| e.from.node == "prim" && e.to.node == "shade").unwrap();
     let after = |h: &Hand, words: &str| {
-        let to = beside(h, prim, &edge.to.to_string());
+        let to = h.beside(prim, &edge.to.to_string());
         let there = h.clipped.iter().find(|t| t.0 == words && (t.1.center().y - to.center().y).abs() < 6.0 && t.1.left() > to.right());
         there.unwrap_or_else(|| panic!("no {words} beside the edge at {to:?}: {:?}", h.clipped)).1.center()
     };
@@ -941,7 +920,7 @@ fn beside_each_line_stands_what_it_makes() {
     // A knob set in its row is written into the line.
     let knob = h.graph().nodes.iter().find(|n| n.id == "prim").map(|n| n.component.clone()).unwrap();
     assert!(h.app.editor.library.component(&knob).unwrap().knobs.iter().any(|k| k.name == "tmax"));
-    h.click(beside(&h, prim, "1000").center());
+    h.click(h.beside(prim, "1000").center());
     h.ctrl(egui::Key::A);
     h.write("77");
     h.key(egui::Key::Enter);
@@ -950,7 +929,7 @@ fn beside_each_line_stands_what_it_makes() {
     assert!(now.lines().nth(prim as usize - 1).unwrap().contains(".knob(\"tmax\", 77"), "{now}");
 
     // Named anew from its menu, in place.
-    h.menu(beside(&h, prim, "prim").center());
+    h.menu(h.beside(prim, "prim").center());
     assert_eq!(h.asked(), Some(&Asked::Menu(Of::Item(Item::Node("prim".into())))));
     h.press("rename");
     h.ctrl(egui::Key::A);
@@ -963,7 +942,7 @@ fn beside_each_line_stands_what_it_makes() {
     // Its time, once measured.
     h.press("🔥 cost");
     let t = Instant::now();
-    while !h.texts.iter().any(|t| t.0.contains(" ms") && t.0.ends_with('%') && band(&h, prim).contains(t.1.center().y)) {
+    while !h.texts.iter().any(|t| t.0.contains(" ms") && t.0.ends_with('%') && h.band(prim).contains(t.1.center().y)) {
         assert!(t.elapsed() < Duration::from_secs(120), "no time beside: {:?}", h.texts);
         h.frame(vec![]);
     }
@@ -973,7 +952,7 @@ fn beside_each_line_stands_what_it_makes() {
 /// the node, marked beside it, and goes with the line as text is typed over it.
 #[test]
 fn a_fault_stands_at_the_line_of_what_it_names() {
-    let mut h = Hand::changed("spine", |text| text.replacen("        store.changes(world);\n", "", 1), "form text\ncollapse left on");
+    let mut h = Hand::changed("spine", |text| text.replacen("        store.changes(world);\n", "", 1), "collapse left on");
     h.settle();
     let open = h.app.editor.shown().unwrap();
     let store = Made::Item(Item::Node("store".into()));
@@ -981,7 +960,7 @@ fn a_fault_stands_at_the_line_of_what_it_names() {
     assert_eq!(made, line(&open.doc.code().unwrap().text, ".named(\"store\")"));
     let said = open.doc.diagnosed(open.session.reasons());
     assert!(!said.is_empty() && said.iter().all(|d| d.0 == made), "{said:?} not at line {made}: {:?}", open.session.reasons());
-    assert!(band(&h, made).contains(beside(&h, made, "⚠").center().y));
+    assert!(h.band(made).contains(h.beside(made, "⚠").center().y));
     assert!(h.texts.iter().any(|t| t.0 == format!("line {made}: {}", said[0].1)), "{:?}", h.texts);
 
     let typed = format!("// More.\n{}", open.doc.code().unwrap().text);
@@ -989,5 +968,5 @@ fn a_fault_stands_at_the_line_of_what_it_names() {
     h.frames(3);
     let doc = &h.app.editor.shown().unwrap().doc;
     assert_eq!((doc.line_of(&store), doc.made_on(made + 1)), (Some(made + 1), vec![Item::Node("store".into())]));
-    assert!(band(&h, made + 1).contains(beside(&h, made + 1, "⚠").center().y));
+    assert!(h.band(made + 1).contains(h.beside(made + 1, "⚠").center().y));
 }

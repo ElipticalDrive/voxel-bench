@@ -1,25 +1,28 @@
-//! The lines of the boundary ([`Line`]), drawn alike on the canvas and in the inspector.
+//! The lines of the boundary ([`Line`]), drawn alike beside a program's lines, in the inspector and
+//! in the Inputs pane.
 use crate::ui::tip::Tip;
 use egui::{Color32, FontId, Id, Rect, RichText, Sense, Stroke, Ui, Vec2};
 
-use super::knobs;
+use super::knobs::{self, BODY, KNOB, MARK};
 use crate::{
     boundary::Line,
     command::{Ask, Command},
-    scene::{BODY, KNOB, MARK, ROW},
+    explain::{Key, OPEN, look},
 };
+
+/// The height of a line that is no value's.
+const ROW: f32 = 19.5;
 
 /// What drawing a line gave.
 #[derive(Default)]
-pub struct Did {
-    pub commands: Vec<Command>,
+struct Did {
+    commands: Vec<Command>,
     /// Why what is typed is no value.
-    pub bad: Option<String>,
+    bad: Option<String>,
 }
 
-/// The line in `rect`, `scale` times as large as elsewhere; `at`: where on the canvas a picker
-/// it opens is.
-pub fn at(ui: &mut Ui, rect: Rect, id: Id, line: &Line, scale: f32, at: Option<[f32; 2]>) -> Did {
+/// The line in `rect`, `scale` times as large as elsewhere.
+fn at(ui: &mut Ui, rect: Rect, id: Id, line: &Line, scale: f32) -> Did {
     let mut did = Did::default();
     let font = FontId::proportional(BODY * scale);
     let painter = ui.painter_at(rect.expand(1.0));
@@ -53,8 +56,8 @@ pub fn at(ui: &mut Ui, rect: Rect, id: Id, line: &Line, scale: f32, at: Option<[
             painter.galley(text, g, knobs::DIM);
         }
         Line::Pick { text: words, choice } => {
-            if button(ui, format!("{words} ⏷"), "") {
-                did.commands.push(Command::Ask(Ask::pick(choice.clone(), at)));
+            if button(ui, format!("{words} {OPEN}"), "") {
+                did.commands.push(Command::Ask(Ask::pick(choice.clone())));
             }
         }
         Line::Act { text: words, doc, does } => {
@@ -76,17 +79,15 @@ pub(crate) fn flow(ui: &mut Ui, id: Id, line: &Line) -> Vec<Command> {
         });
         return vec![];
     }
-    let height = if let Line::Row(_) = line { KNOB } else { ROW + 2.0 };
+    let height = if let Line::Row(_) = line { KNOB } else { ROW };
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height * scale), Sense::hover());
-    let did = at(ui, rect, id, line, scale, None);
+    let did = at(ui, rect, id, line, scale);
     let refused = if let Line::Row(row) = line { &row.refused[..] } else { &[] };
-    // Why the value is refused in red; why what is typed is no value, in red on black.
-    let mark = crate::explain::look(crate::explain::Key::RowRefused);
-    for (r, typed) in refused.iter().map(|r| (r, false)).chain(did.bad.iter().map(|r| (r, true))) {
-        let words = RichText::new(r).color(mark.words);
+    // Why the value is refused; why what is typed is no value.
+    for r in refused.iter().chain(&did.bad) {
         ui.horizontal(|ui| {
             ui.add_space(MARK);
-            ui.add(egui::Label::new(if typed { words.background_color(mark.fill) } else { words }).wrap());
+            ui.add(egui::Label::new(RichText::new(r).color(look(Key::RowRefused).words)).wrap());
         });
     }
     did.commands

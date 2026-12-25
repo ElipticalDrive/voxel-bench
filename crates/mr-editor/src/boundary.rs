@@ -3,7 +3,7 @@
 //! by type among what the library and the worlds declare.
 //!
 //! [`Around`] is what the program around a structure sets beside what its file holds, [`Change`] a
-//! change of it. [`input`], [`output`] and [`page`] are it as lines, drawn alike on the canvas
+//! change of it. [`input`], [`output`] and [`page`] are it as lines, drawn alike beside the source
 //! and in the inspector. [`Boundary`] gives a running program its inputs' values.
 use std::path::PathBuf;
 
@@ -558,7 +558,7 @@ fn change(c: Change) -> Command {
 }
 
 /// The run of the structure shown measures the time of each function its frames run, or no longer
-/// does (the option `time_functions`, back to its default): what the canvas's heat map shows.
+/// does (the option `time_functions`, back to its default): what stands beside each node's line.
 pub fn timed(on: bool) -> Command {
     change(Change::Option { name: "time_functions".into(), value: on.then_some(1.0) })
 }

@@ -3,13 +3,14 @@
 use egui::{Id, RichText, ScrollArea, Ui};
 use mr_core::{BuiltStructure, KnobDecl, structure::EdgeSpec};
 
-use super::{RED, canvas::type_colour, knobs, lines};
+use super::{RED, type_colour, knobs, lines};
 use crate::{
     boundary,
     command::{Command, Which},
     describe::PortAbout,
     doc::{EdgeId, Edit, Item, Timing},
     editor::{Editor, Open},
+    explain::{READERS, READS},
 };
 
 #[derive(Default)]
@@ -120,12 +121,12 @@ impl Inspector {
 
     fn node(&self, editor: &Editor, open: &Open, item: &Item, ui: &mut Ui, edits: &mut Vec<Edit>, commands: &mut Vec<Command>) {
         let g = open.doc.graph();
-        let why = reasons(open, item);
+        let why = reasons(&editor.library, open, item);
         let outgoing = |name: &str, port: Option<&str>| -> Vec<String> {
             let from = |e: &&EdgeSpec| e.from.node == name && port.is_none_or(|p| e.from.port == p);
-            let edges = g.edges.iter().filter(from).map(|e| format!("➡ {}{}", e.to, mark(e)));
+            let edges = g.edges.iter().filter(from).map(|e| format!("{READERS} {}{}", e.to, mark(e)));
             let outputs = g.outputs.iter().filter(|(_, e)| e.node == name && port.is_none_or(|p| e.port == p));
-            edges.chain(outputs.map(|(o, _)| format!("➡ output {o}"))).collect()
+            edges.chain(outputs.map(|(o, _)| format!("{READERS} output {o}"))).collect()
         };
         match item {
             Item::Input(name) => {
@@ -193,7 +194,7 @@ impl Inspector {
                 }
                 for p in &about.inputs {
                     let edges = g.edges.iter().filter(|e| e.to.node == *id && e.to.port == p.name);
-                    port(ui, p, &edges.map(|e| format!("⬅ {}{}", e.from, mark(e))).collect::<Vec<_>>());
+                    port(ui, p, &edges.map(|e| format!("{READS} {}{}", e.from, mark(e))).collect::<Vec<_>>());
                 }
                 head(ui, "outputs");
                 for p in &about.outputs {
@@ -214,7 +215,7 @@ impl Inspector {
     fn edge(&self, editor: &Editor, open: &Open, id: &EdgeId, ui: &mut Ui, edits: &mut Vec<Edit>) {
         let g = open.doc.graph();
         let Some(e) = g.edges.iter().find(|e| EdgeId::of(e) == *id) else { return };
-        let why = reasons(open, &Item::Edge(id.clone()));
+        let why = reasons(&editor.library, open, &Item::Edge(id.clone()));
         let ty = editor.library.edge_type(g, e);
         ui.heading(RichText::new(id.to_string()).strong());
         line(ui, "type", RichText::new(ty.as_deref().unwrap_or("not known")).color(type_colour(ty.as_deref())));

@@ -9,18 +9,17 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Every glyph or text the canvas draws as a mark, written once: a literal for `concat!` (the
-/// rows of [`explain::MARKS`]) and the constants of [`scene`] drawn from.
+/// Every glyph or text drawn as a mark beside a program's lines, written once: a literal for
+/// `concat!` (the rows of [`explain::MARKS`]) and the constants of [`explain`] drawn from.
 macro_rules! glyph {
     (warning) => { "⚠" };
-    (gates) => { "⛩" };
     (observed) => { "👁" };
     (open) => { "⏷" };
-    (closed) => { "⏵" };
     (rounds) => { "↻" };
     (building) => { "◔ building" };
     (unchanged) => { "◌ unchanged" };
-    (iterated) => { "↻ iterated" };
+    (reads) => { "⬅" };
+    (readers) => { "➡" };
 }
 
 pub mod boundary;
@@ -36,15 +35,11 @@ pub mod files;
 pub mod gesture;
 pub mod icon;
 pub mod kept;
-pub mod layout;
 pub mod prefs;
 pub mod report;
-pub mod routing;
 pub mod said;
-pub mod scene;
 pub mod script;
 pub mod session;
-pub mod sketch;
 pub mod splice;
 pub mod switched;
 pub mod ui;

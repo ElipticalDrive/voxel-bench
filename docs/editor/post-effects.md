@@ -15,8 +15,8 @@ where the effect has code there, else the default unit: behind a picture made on
 picture stays there. A program lacking the unit chosen is shown without the chain, the log naming
 the unit.
 
-The effects run in the program shown, as nodes behind its structure, though its canvas and its
-source never show them. Adding, moving or removing one, or its place, leaves the rest of the
+The effects run in the program shown, as nodes behind its structure, though its source
+and what stands beside it never show them. Adding, moving or removing one, or its place, leaves the rest of the
 program running with all it holds. A jump of the view or the world starts the histories of the
 effects over, and nothing else. The output refined is shown as the chain gives it, its value before
 beside it as `NAME bare`, computed only while it is shown. A source's own program that cannot be

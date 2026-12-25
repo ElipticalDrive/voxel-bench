@@ -1,12 +1,10 @@
 //! The window's UI: a toolbar, the view of the running programs, the shown program's text and
 //! state, the status, the library, the log. It reads the editor and pushes commands; it changes nothing itself.
-use crate::ui::tip::Tip;
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use egui::{Color32, Panel, RichText, TextEdit};
 
 mod beside;
-pub mod canvas;
 mod chain;
 mod dock;
 mod inspector;
@@ -35,12 +33,12 @@ pub(crate) mod tip;
 
 use crate::{
     command::{Command, Which},
-    docks::Place,
+    describe,
     editor::{Asking, Editor},
+    explain::{Key, look},
     said::{Kind, Said},
     session::State,
 };
-use panes::Pane;
 pub use table::laid_count;
 
 /// What the UI keeps of its own.
@@ -49,7 +47,6 @@ pub struct Ui {
     toolbar: toolbar::Toolbar,
     docks: dock::Docks,
     preferences: preferences::Preferences,
-    canvas: canvas::Canvas,
     inspector: inspector::Inspector,
     settings: settings::Settings,
     chain: chain::Chain,
@@ -77,6 +74,15 @@ pub(crate) const GREEN: Color32 = Color32::from_rgb(90, 190, 100);
 pub(crate) const BLUE: Color32 = Color32::from_rgb(90, 150, 240);
 pub(crate) const ORANGE: Color32 = Color32::from_rgb(240, 160, 60);
 pub(crate) const RED: Color32 = Color32::from_rgb(235, 90, 80);
+
+fn rgb([r, g, b]: [u8; 3]) -> Color32 {
+    Color32::from_rgb(r, g, b)
+}
+
+/// A type's colour (`None`: not known).
+pub(crate) fn type_colour(ty: Option<&str>) -> Color32 {
+    ty.map_or(look(Key::Typed).words, |t| rgb(describe::colour(t)))
+}
 
 /// A state's colour.
 pub fn colour(state: &State) -> Color32 {
@@ -181,13 +187,8 @@ impl Ui {
             }
         }
         tour::draw(editor, &ctx);
-        let alone = editor.alone();
-        if self.asks_in(&ctx, editor.docks.place(Pane::GRAPH) != Place::Window || alone == Some(Pane::GRAPH)) {
-            let drawn = match alone {
-                Some(p) => p == Pane::GRAPH,
-                None => editor.docks.visible(Pane::GRAPH),
-            };
-            self.asked(editor, ui, drawn);
+        if self.asks_in(&ctx) {
+            self.asked(editor, ui);
         }
         if let Some(text) = editor.to_clipboard.take() {
             ctx.copy_text(text);
@@ -200,48 +201,22 @@ impl Ui {
     }
 
     /// Whether the picker or menu open is drawn in the window of `ctx`: that whose source it was
-    /// asked for beside, else as `otherwise` says.
-    fn asks_in(&self, ctx: &egui::Context, otherwise: bool) -> bool {
-        self.texts.values().find_map(|t| t.beside.asked).map_or(otherwise, |a| a.0 == ctx.viewport_id())
+    /// asked for beside, else the main one.
+    fn asks_in(&self, ctx: &egui::Context) -> bool {
+        let at = self.texts.values().find_map(|t| t.beside.asked).map_or(egui::ViewportId::ROOT, |a| a.0);
+        at == ctx.viewport_id()
     }
 
-    /// The picker or menu open; `canvas`: the canvas is drawn.
-    fn asked(&mut self, editor: &mut Editor, ui: &egui::Ui, canvas: bool) {
+    /// The picker or menu open: where it was asked for beside a source, else under the toolbar.
+    fn asked(&mut self, editor: &mut Editor, ui: &egui::Ui) {
         let under_toolbar = ui.ctx().content_rect().left_top() + egui::vec2(8.0, 30.0);
-        // Asked for at a place of the canvas, it is not beside a source.
-        let placed = editor.asked.as_ref().is_some_and(|a| a.1.at.is_some());
-        let beside = self.texts.values_mut().find(|t| t.beside.asked.is_some() && !placed);
-        let at = beside.as_ref().and_then(|t| t.beside.asked).map(|a| a.1);
-        let pos = at.or(self.canvas.asked(editor).filter(|_| canvas)).unwrap_or(under_toolbar);
+        let pos = self.texts.values().find_map(|t| t.beside.asked).map_or(under_toolbar, |a| a.1);
         self.picker.draw(editor, ui, pos);
-        if let Some(item) = self.menu.draw(editor, ui, pos) {
-            match beside {
-                Some(t) => t.beside.rename(item),
-                None => self.canvas.rename_item(item),
-            }
-        }
-    }
-
-    /// The graph pane: the switch between the shown program's canvas and its text, and beside it
-    /// whether the text's notes say all the canvas shows; then the one chosen.
-    fn graph(&mut self, editor: &mut Editor, ui: &mut egui::Ui) {
-        let shown = editor.shown().map(|o| (o.id, o.as_text));
-        ui.horizontal(|ui| {
-            ui.add_space(6.0);
-            ui.add_enabled_ui(shown.is_some(), |ui| {
-                for (text, label, tip) in [(false, "✏ graph", "the canvas: boxes and wires"), (true, "📄 text", "the program's source, editable")] {
-                    let on = shown.is_some_and(|s| s.1 == text);
-                    if ui.selectable_label(on, label).tip(tip).clicked() && !on {
-                        editor.push(Command::AsText(Which::Shown, text));
-                    }
-                }
-            });
-        });
-        match shown {
-            Some((_, true)) => {
-                egui::Frame::new().inner_margin(egui::Margin::symmetric(6, 2)).show(ui, |ui| self.text(editor, ui));
-            }
-            _ => self.canvas.draw(editor, ui),
+        let shown = editor.shown().map(|o| o.id);
+        if let Some(item) = self.menu.draw(editor, ui, pos)
+            && let Some(id) = shown
+        {
+            self.texts.entry(id).or_default().beside.rename(item);
         }
     }
 

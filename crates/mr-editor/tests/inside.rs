@@ -507,9 +507,9 @@ fn fullscreen_shows_the_pane_pressed_in_last() {
     let tab = texts.iter().find(|t| t.0.contains("Keys")).unwrap_or_else(|| panic!("{texts:?}")).1;
     let inside = tab.center() + egui::vec2(0.0, 60.0);
     let click = |pressed| egui::Event::PointerButton { pos: inside, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
-    app.editor.push(Command::parse("show graph").unwrap());
+    app.editor.push(Command::parse("show text").unwrap());
     frame(&mut app, vec![]);
-    assert_eq!(app.editor.view.active.map(|p| p.name()), Some("graph"));
+    assert_eq!(app.editor.view.active.map(|p| p.name()), Some("text"));
     frame(&mut app, vec![egui::Event::PointerMoved(inside)]);
     frame(&mut app, vec![click(true)]);
     frame(&mut app, vec![click(false)]);
@@ -518,7 +518,7 @@ fn fullscreen_shows_the_pane_pressed_in_last() {
     frame(&mut app, vec![]);
     let texts = frame(&mut app, vec![]);
     let names: Vec<&str> = texts.iter().map(|t| t.0.as_str()).collect();
-    // Keys alone: no toolbar, no canvas; the keys' table.
+    // Keys alone: no toolbar, no source; the keys' table.
     assert!(!names.contains(&"📂 Open") && names.contains(&"F11"), "{names:?}");
     assert_eq!(app.editor.alone().map(|p| p.name()), Some("keys"));
 }
@@ -567,32 +567,6 @@ fn paused_an_edit_waits_until_it_runs_again() {
         frame(&mut app, vec![]);
         assert!(t.elapsed() < Duration::from_secs(600), "not followed");
     }
-}
-
-#[test]
-fn the_canvas_stays_where_it_is_when_the_program_lands() {
-    let ctx = egui::Context::default();
-    let mut app = App::new(&["spine".to_string()], None, Launch::TestThread);
-    // A narrow graph pane: a state said at length took more rows than a short one.
-    for c in ["dock graph left", "dock-size left 0.12"] {
-        app.editor.push(Command::parse(c).unwrap());
-    }
-    let t = Instant::now();
-    let mut time = 0.0;
-    let mut strip = |app: &mut App| {
-        assert!(t.elapsed() < Duration::from_secs(600));
-        time += 1.0 / 60.0;
-        std::thread::sleep(Duration::from_millis(1));
-        let texts = painted(app, &ctx, time, vec![]);
-        texts.iter().find(|x| x.0.starts_with("default unit")).map(|x| x.1.min.y)
-    };
-    let mut ys = vec![];
-    while app.editor.shown().is_none() || !app.editor.compiled() {
-        ys.extend(strip(&mut app));
-    }
-    (0..3).for_each(|_| ys.extend(strip(&mut app)));
-    assert!(ys.len() > 3);
-    assert!(ys.iter().all(|y| *y == ys[0]), "{ys:?}");
 }
 
 #[test]
@@ -701,22 +675,11 @@ fn a_long_log_is_laid_out_only_where_it_changed_or_is_seen() {
     assert!(texts.iter().any(|t| t.0.starts_with("line 3000,")), "{texts:?}");
 }
 
-/// Where a mark is seen: on a tile of the view (its frame and its label on its colour) and on the
-/// canvas's state row (its label, cut maybe, on its colour).
-#[derive(Debug, PartialEq)]
-struct Seen {
-    tile: bool,
-    canvas: bool,
-}
-
-fn seen(shapes: &[egui::Shape], m: &mr_editor::ui::Mark) -> Seen {
+/// Whether the mark `m` is seen on a tile of the view: its frame and its label on its colour.
+fn seen(shapes: &[egui::Shape], m: &mr_editor::ui::Mark) -> bool {
     let framed = shapes.iter().any(|s| matches!(s, egui::Shape::Rect(r) if r.stroke.width == 3.0 && r.stroke.color == m.colour));
     let filled = shapes.iter().any(|s| matches!(s, egui::Shape::Rect(r) if r.fill == m.colour));
-    let texts = || shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = s { Some(&t.galley) } else { None });
-    let labelled = texts().any(|g| g.text() == m.label);
-    let on_colour = |g: &egui::Galley| g.job.sections.first().is_some_and(|s| s.format.background == m.colour);
-    let cut = |g: &egui::Galley| !g.text().is_empty() && m.label.starts_with(g.text().trim_end_matches('…'));
-    Seen { tile: framed && filled && labelled, canvas: texts().any(|g| on_colour(g) && cut(g)) }
+    framed && filled && shapes.iter().any(|s| matches!(s, egui::Shape::Text(t) if t.galley.text() == m.label))
 }
 
 /// The size of the first picture among `shapes` (a mesh of a texture not the fonts').
@@ -730,7 +693,7 @@ fn pictured(ctx: &egui::Context, shapes: &[egui::Shape]) -> Option<[u32; 2]> {
 }
 
 #[test]
-fn a_paused_or_failed_run_is_marked_on_its_pictures_and_its_canvas() {
+fn a_paused_or_failed_run_is_marked_on_its_pictures() {
     use mr_editor::{session::State, ui::mark};
     for place in ["centre", "window"] {
         let ctx = egui::Context::default();
@@ -760,7 +723,7 @@ fn a_paused_or_failed_run_is_marked_on_its_pictures_and_its_canvas() {
         assert_eq!(mark(&state(&app), false), None);
         let drawn = frame(&mut app);
         let paused = mark(&state(&app), true).unwrap();
-        assert_eq!(seen(&drawn, &paused), Seen { tile: false, canvas: false }, "{place}");
+        assert!(!seen(&drawn, &paused), "{place}");
         let output = app.editor.shown().unwrap().session.outputs()[0].name.clone();
         let file = scratch().join(format!("marked-{place}.png"));
         let words = file.with_extension("words");
@@ -773,7 +736,7 @@ fn a_paused_or_failed_run_is_marked_on_its_pictures_and_its_canvas() {
             (fs::read(&words).unwrap(), drawn)
         };
         let (running, _) = saved(&mut app, &mut frame);
-        // Paused: marked on the tile and the canvas alike; the frame under way lands, then none.
+        // Paused: marked on the tile; the frame under way lands, then none.
         app.editor.push(Command::parse("pause").unwrap());
         while app.editor.live() {
             frame(&mut app);
@@ -782,11 +745,11 @@ fn a_paused_or_failed_run_is_marked_on_its_pictures_and_its_canvas() {
         std::thread::sleep(Duration::from_secs(4));
         frame(&mut app);
         assert_eq!(mark(&state(&app), true), Some(paused.clone()));
-        assert_eq!(seen(&frame(&mut app), &paused), Seen { tile: true, canvas: true }, "{place}");
+        assert!(seen(&frame(&mut app), &paused), "{place}");
         // A picture saved paused: the same bytes, the tile unmarked while the window's is taken.
         let (stopped, drawn) = saved(&mut app, &mut frame);
         assert_eq!(stopped, running, "{place}");
-        assert_eq!(seen(&drawn, &paused), Seen { tile: false, canvas: true }, "{place}");
+        assert!(!seen(&drawn, &paused), "{place}");
         std::thread::sleep(Duration::from_secs(4));
         frame(&mut app);
         // Failed (the march refuses a camera that is not level): its first line, paused or not.
@@ -801,7 +764,7 @@ fn a_paused_or_failed_run_is_marked_on_its_pictures_and_its_canvas() {
         assert_eq!(failed.label, format!("failed at {}: {}", why.at, why.reason.lines().next().unwrap()));
         assert_eq!(mark(&state(&app), true), Some(failed.clone()));
         frame(&mut app);
-        assert_eq!(seen(&frame(&mut app), &failed), Seen { tile: true, canvas: true }, "{place}");
+        assert!(seen(&frame(&mut app), &failed), "{place}");
         // Restarted level, it runs as shown and is marked no more.
         app.editor.pose = Some(level);
         app.editor.push(Command::parse("restart").unwrap());
@@ -810,8 +773,8 @@ fn a_paused_or_failed_run_is_marked_on_its_pictures_and_its_canvas() {
         }
         frame(&mut app);
         let drawn = frame(&mut app);
-        assert_eq!(seen(&drawn, &failed), Seen { tile: false, canvas: false }, "{place}");
-        assert_eq!(seen(&drawn, &paused), Seen { tile: false, canvas: false }, "{place}");
+        assert!(!seen(&drawn, &failed), "{place}");
+        assert!(!seen(&drawn, &paused), "{place}");
     }
 }
 
@@ -862,47 +825,3 @@ fn the_open_picker_shows_the_programs_as_a_tree_folded_by_the_arrows_or_listed()
     let texts = frame(&mut app, vec![]);
     assert!(has(&texts, "nodes ▼") && !has(&texts, "name ▲"), "{texts:?}");
 }
-
-/// An app drawn frame after frame by `ctx`, at most ten minutes in all (a loaded machine); the texts each paints.
-fn framer(ctx: &egui::Context) -> impl FnMut(&mut App) -> Vec<(String, egui::Rect)> + '_ {
-    let (t, mut time) = (Instant::now(), 0.0);
-    move |app: &mut App| {
-        assert!(t.elapsed() < Duration::from_secs(600));
-        time += 1.0 / 60.0;
-        std::thread::sleep(Duration::from_millis(1));
-        painted(app, ctx, time, vec![])
-    }
-}
-
-/// The shipped spine written where a test may save it, opened in `app` (with the preferences
-/// `before` set first).
-fn spine_opened(name: &str, before: &[&str]) -> (App, std::path::PathBuf) {
-    let path = scratch().join(name);
-    fs::write(&path, common::program_text("spine")).unwrap();
-    let mut app = App::new(&[], None, Launch::TestThread);
-    for c in before.iter().copied().chain([format!("open {}", path.display()).as_str()]) {
-        app.editor.push(Command::parse(c).unwrap_or_else(|e| panic!("{c}: {e}")));
-    }
-    (app, path)
-}
-
-#[test]
-fn with_the_preference_set_a_program_opens_as_text() {
-    let ctx = egui::Context::default();
-    let mut frame = framer(&ctx);
-    let (mut app, _) = spine_opened("opened-as-text.rs", &["open-as-text on"]);
-    while app.editor.shown().is_none() {
-        frame(&mut app);
-    }
-    frame(&mut app);
-    let texts = frame(&mut app);
-    let o = app.editor.shown().unwrap();
-    assert!(app.editor.open_as_text && o.as_text);
-    assert!(texts.iter().any(|t| t.0 == o.doc.text()), "{texts:?}");
-    // The switch works as ever.
-    app.editor.push(Command::parse("form graph").unwrap());
-    frame(&mut app);
-    let texts = frame(&mut app);
-    assert!(!app.editor.shown().unwrap().as_text && !texts.iter().any(|t| t.0 == app.editor.shown().unwrap().doc.text()));
-}
-

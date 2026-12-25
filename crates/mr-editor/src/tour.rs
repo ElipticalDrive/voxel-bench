@@ -10,11 +10,12 @@
 //! say Words shown, `{doc COMPONENT}` the first sentence of its documentation,
 //! say `{knob COMPONENT.KNOB}` a knob's, `{type COMPONENT.PORT}` the type a port carries with
 //! say its sentence, `{world WORLD}` the first sentence of a world's, `{menu KEY}` the label of
-//! say the background menu's entry (`node`, `input`, `output`).
+//! say the button over the text that adds (`add`) and of its menu's entries (`node`, `input`,
+//! say `output`).
 //! do a line of the script (several: done in turn)
 //! done node COMPONENT
 //! done input TYPE
-//! done wire FROM TO
+//! done edge FROM TO
 //! done output COMPONENT.PORT
 //! done world TYPE
 //! done knob COMPONENT.KNOB
@@ -22,7 +23,7 @@
 //! done picture
 //! ```
 //!
-//! `node`: a node of the component is there; `input`: an input node of the type; `wire`: an
+//! `node`: a node of the component is there; `input`: an input node of the type; `edge`: an
 //! edge joins the ends, each `COMPONENT.PORT` or a bare type (an input node's); `output`: an
 //! output node shows the port; `world`: a world feeds the input of the type; `knob`: a node of
 //! the component has the knob away from its default; `runs`: the program runs as the structure
@@ -39,7 +40,7 @@ use crate::{
 /// The tour shipped, started by `tour` alone.
 pub const SHIPPED: &str = include_str!("../../../tours/first.tour");
 
-/// An end of a wire as a condition names it.
+/// An end of an edge as a condition names it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Side {
     Port { component: String, port: String },
@@ -51,7 +52,7 @@ pub enum Side {
 pub enum Done {
     Node(String),
     Input(String),
-    Wire(Side, Side),
+    Edge(Side, Side),
     Output { component: String, port: String },
     World(String),
     Knob { component: String, knob: String },
@@ -107,7 +108,7 @@ impl Done {
         Ok(match words.as_slice() {
             ["node", c] => Done::Node(c.to_string()),
             ["input", t @ ..] if !t.is_empty() => Done::Input(t.join(" ")),
-            ["wire", a @ .., b] if !a.is_empty() => Done::Wire(side(&a.join(" "))?, side(b)?),
+            ["edge", a @ .., b] if !a.is_empty() => Done::Edge(side(&a.join(" "))?, side(b)?),
             ["output", p] => dotted(p).map(|(component, port)| Done::Output { component, port })?,
             ["world", t @ ..] if !t.is_empty() => Done::World(t.join(" ")),
             ["knob", k] => dotted(k).map(|(component, knob)| Done::Knob { component, knob })?,
@@ -128,7 +129,7 @@ impl Done {
         match self {
             Done::Node(c) => g.nodes.iter().any(|n| n.component == *c),
             Done::Input(t) => g.inputs.iter().any(|i| i.ty == *t),
-            Done::Wire(a, b) => g.edges.iter().any(|e| at(a, &e.from) && at(b, &e.to)),
+            Done::Edge(a, b) => g.edges.iter().any(|e| at(a, &e.from) && at(b, &e.to)),
             Done::Output { component, port } => g.outputs.iter().any(|(_, e)| e.port == *port && of(component, e)),
             Done::World(t) => g.inputs.iter().any(|i| i.ty == *t && open.around.world(library, i).is_some()),
             Done::Knob { component, knob } => g.nodes.iter().any(|n| {
@@ -158,7 +159,7 @@ impl Done {
         match self {
             Done::Node(c) => component(c),
             Done::Input(t) | Done::World(t) => ty(t),
-            Done::Wire(a, b) => [end(a, true), end(b, false)].concat(),
+            Done::Edge(a, b) => [end(a, true), end(b, false)].concat(),
             Done::Output { component, port: p } => port(component, p, true),
             Done::Knob { component: c, knob } => match library.component(c) {
                 Some(a) if a.knobs.iter().any(|k| k.name == knob) => vec![],

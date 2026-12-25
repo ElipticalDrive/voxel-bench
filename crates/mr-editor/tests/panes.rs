@@ -20,7 +20,7 @@ use mr_editor::{
     docks::{self, Place},
     said::Kind,
     ui::panes::Pane,
-    boundary, cost, scene,
+    boundary, cost,
     session::State,
 };
 use mr_editor::session::Launch;
@@ -201,18 +201,19 @@ fn the_log_is_filtered_and_copied() {
 }
 
 #[test]
-fn groups_are_remembered_and_a_component_is_added_where_it_is_dropped() {
+fn groups_are_remembered_and_a_component_added_is_selected() {
     let mut e = editor("spine", &["section status/builds off", "section library/type a b on", "filter some words"]);
     assert!(!e.section("status/builds", true) && e.section("library/type a b", false) && e.section("status/edges", true));
     assert_eq!(e.filter, "some words");
     assert_eq!(prefs::read_sections(&prefs::sections(&e.sections)).unwrap(), e.sections);
     assert!(prefs::read_sections("maybe x").is_err());
     let (component, n) = (e.library.components()[0].0, open(&e).doc.graph().nodes.len());
-    make(&mut e, &[&format!("add-at {component} 120 -40")]);
+    make(&mut e, &["ask node", &format!("choose {component}")]);
     let nodes = &open(&e).doc.graph().nodes;
     assert_eq!((nodes.len(), nodes[n].component.as_str()), (n + 1, component));
     assert_eq!(open(&e).selected, vec![Item::Node(nodes[n].id.clone())]);
-    assert!(refused(&mut e, "add-at nothing_there 0 0").contains("nothing_there"));
+    make(&mut e, &["ask node"]);
+    assert!(refused(&mut e, "choose nothing_there").contains("nothing_there"));
 }
 
 /// The texts `app` paints, every pane in view.
@@ -224,7 +225,7 @@ fn painted(app: &mut App, ctx: &egui::Context, time: f64, events: Vec<egui::Even
 fn a_name_clicked_in_the_status_is_selected() {
     let ctx = egui::Context::default();
     let mut app = App::new(&["spine".to_string()], None, Launch::TestThread);
-    let mut lines = vec!["dock status centre", "dock graph bottom", "show library", "show log"];
+    let mut lines = vec!["dock status centre", "dock text bottom", "show library", "show log"];
     lines.extend(["section status/frames off", "section status/counts off", "section status/builds off"]);
     app.logic(&ctx);
     lines.iter().for_each(|l| app.editor.push(Command::parse(l).unwrap()));
@@ -255,14 +256,14 @@ fn a_name_clicked_in_the_status_is_selected() {
     assert_eq!(app.editor.shown().unwrap().selected, vec![Item::Node(node)]);
 }
 
-/// What the last frame ran, as the canvas marks it on the boxes: each node the program places
+/// What the last frame ran, as it is marked beside the lines: each node the program places
 /// is listed with the most times one of its functions ran, as the status's functions give it;
 /// once nothing the spine reads changes, a frame runs some node not at all (listed with 0,
-/// drawn dimmed as unchanged).
+/// marked as unchanged).
 #[test]
-fn the_canvas_marks_what_the_last_frame_ran() {
+fn the_lines_are_marked_with_what_the_last_frame_ran() {
     let mut e = editor("spine", &[]);
-    let listed = |e: &Editor| open(e).session.status().map(|s| (scene::ran(open(e).doc.graph(), s), s.ran.clone()));
+    let listed = |e: &Editor| open(e).session.status().map(|s| (cost::ran(open(e).doc.graph(), s), s.ran.clone()));
     until_shown(&mut e, SIZE, "a frame ran", |e| listed(e).is_some_and(|(_, ran)| !ran.is_empty()));
     let (nodes, ran) = listed(&e).unwrap();
     let ids: BTreeSet<_> = open(&e).doc.graph().nodes.iter().map(|n| n.id.clone()).collect();
@@ -274,7 +275,7 @@ fn the_canvas_marks_what_the_last_frame_ran() {
     until_shown(&mut e, SIZE, "a node unchanged", |e| listed(e).is_some_and(|(nodes, _)| nodes.iter().any(|n| n.1 == 0)));
 }
 
-/// The heat map of the canvas from the times the run measured: per node (input, output), its
+/// The times beside the lines from those the run measured: per node (input, output), its
 /// functions' time summed (a node of several functions shows their sum), averaged over the frames
 /// kept (a status seen again is not another frame), its share of all; a node run on a device is
 /// not measured, neither shown as costing nothing nor shared in; with no times, nothing.
@@ -286,7 +287,7 @@ fn the_heat_map_shows_each_nodes_share_of_the_frames_measured_time() {
         s.times = [("h.f", ms(h)), ("l.f", ms(1)), ("d.f", None), ("m.a", ms(2)), ("m.b", ms(3))].map(|(f, t)| (f.to_string(), t)).to_vec();
         s
     };
-    let mut heat = scene::Heat::default();
+    let mut heat = cost::Heat::default();
     heat.feed(Some(&frame(30)));
     heat.feed(Some(&frame(30)));
     heat.feed(Some(&frame(50)));
@@ -301,7 +302,7 @@ fn the_heat_map_shows_each_nodes_share_of_the_frames_measured_time() {
     let shares: f32 = costs.iter().map(|c| c.1.share).sum();
     let took: Duration = costs.iter().map(|c| c.1.took).sum();
     assert!((shares - 1.0).abs() < 1e-5 && took == Duration::from_millis(46), "{costs:?}");
-    for _ in 0..scene::WINDOW {
+    for _ in 0..cost::WINDOW {
         heat.feed(Some(&frame(10)));
         heat.feed(Some(&frame(12)));
     }
@@ -323,7 +324,7 @@ fn the_heat_map_asks_the_run_for_times_only_while_on() {
     e.push(boundary::timed(true));
     until_shown(&mut e, SIZE, "times measured", |e| times(e).is_some_and(|t| !t.is_empty()));
     let status = open(&e).session.status().unwrap().clone();
-    let mut heat = scene::Heat::default();
+    let mut heat = cost::Heat::default();
     heat.feed(Some(&status));
     let costs = heat.costs();
     let measured: Duration = status.times.iter().filter_map(|t| t.1).sum();
@@ -369,7 +370,7 @@ fn the_cost_pane_accounts_for_the_whole_frame_while_shown() {
 }
 
 /// The Explain pane: nothing selected, the legend (every mark of the one table); a node
-/// selected, its component's documentation and its ports with their types and feeders; a wire,
+/// selected, its component's documentation and its ports with their types and feeders; an edge,
 /// its two ends and its type.
 #[test]
 fn the_explain_pane_gives_the_legend_or_the_selection_in_sentences() {
@@ -397,51 +398,31 @@ fn the_explain_pane_gives_the_legend_or_the_selection_in_sentences() {
     make(&mut e, &[&format!("pick edge {} {}", x.from, x.to)]);
     let lines = said(&e);
     let ty = e.library.edge_type(&g, x).unwrap();
-    assert_eq!(lines[0], format!("The wire from `{}` to `{}` carries `{ty}`.", x.from, x.to));
+    assert_eq!(lines[0], format!("The edge from `{}` to `{}` carries `{ty}`.", x.from, x.to));
     make(&mut e, &["pick -"]);
     assert_eq!(explain::of(&e), Explained::Legend);
 }
 
-/// The canvas draws a mark by its key and reads its look from the key's row: every key has its
-/// row, in the order of the keys, so a mark the canvas draws outside the table cannot exist.
+/// A mark is drawn by its key and reads its look from the key's row: every key has its
+/// row, in the order of the keys, so a mark drawn outside the table cannot exist.
 #[test]
-fn every_mark_the_canvas_draws_is_a_row_of_the_table() {
+fn every_mark_drawn_is_a_row_of_the_table() {
     use mr_editor::explain::{Key, MARKS};
     assert_eq!(MARKS.len(), Key::COUNT);
     for (i, m) in MARKS.iter().enumerate() {
         assert_eq!(m.key as usize, i, "{}: out of the keys' order", m.mark);
     }
-    // The veils over a node are the background thinned, as they were drawn before they had rows.
-    use mr_editor::explain::look;
-    let back = egui::Color32::from_gray(22);
-    assert_eq!(look(Key::Dropped).fill, back.gamma_multiply(0.5));
-    assert_eq!(look(Key::Unchanged).fill, back.gamma_multiply(0.3));
-    assert_eq!(look(Key::Lasso).fill, egui::Color32::from_white_alpha(12));
 }
 
 /// A glyph or text of a mark stands once (lib.rs's `glyph!`): no source that draws marks writes
-/// it as a literal, but for the few lines below, which draw a button of another meaning.
+/// it as a literal.
 #[test]
 fn no_glyph_of_a_mark_is_written_where_the_marks_are_drawn() {
-    // (file, text of the line) of a literal that merely shares a glyph with a mark.
-    let others = [("canvas.rs", "\"↻ restart\""), ("canvas.rs", "\"its device ⏵\"")];
-    let mut found = 0;
-    for file in ["canvas.rs", "beside.rs", "knobs.rs", "explain.rs", "hint.rs", "inspector.rs"] {
-        let text = std::fs::read_to_string(format!("{}/src/ui/{file}", env!("CARGO_MANIFEST_DIR"))).unwrap();
-        for line in text.lines().filter(|l| !l.trim_start().starts_with("//")) {
-            for g in mr_editor::scene::GLYPHS {
-                if line.contains(g) {
-                    assert!(others.iter().any(|(f, l)| *f == file && line.contains(l)), "{file} writes {g:?}: {line}");
-                    found += 1;
-                }
-            }
-        }
-    }
-    assert_eq!(found, others.len(), "an exception no longer needed");
-    for file in ["scene.rs", "explain.rs"] {
+    let drawn = ["ui/beside.rs", "ui/knobs.rs", "ui/explain.rs", "ui/hint.rs", "ui/inspector.rs", "ui/lines.rs", "ui/text.rs", "cost.rs", "explain.rs"];
+    for file in drawn {
         let text = std::fs::read_to_string(format!("{}/src/{file}", env!("CARGO_MANIFEST_DIR"))).unwrap();
-        for line in text.lines().filter(|l| !l.trim_start().starts_with("//") && !l.contains("pub const") && !l.contains("🔒")) {
-            for g in mr_editor::scene::GLYPHS {
+        for line in text.lines().filter(|l| !l.trim_start().starts_with("//") && !l.contains("pub const")) {
+            for g in mr_editor::explain::GLYPHS {
                 assert!(!line.contains(g), "{file} writes {g:?}: {line}");
             }
         }
@@ -568,7 +549,7 @@ fn a_value_taken_out_is_where_it_was_after_a_restart() {
     let mut app = App::kept(&[], None, dir.clone(), Launch::TestThread);
     app.logic(&ctx);
     assert_eq!((places(&app), app.editor.docks.text()), (was, text));
-    assert!(app.editor.docks.visible(Pane::GRAPH));
+    assert!(app.editor.docks.visible(Pane::TEXT));
     drop(app);
     let _ = fs::remove_dir_all(&dir);
 }

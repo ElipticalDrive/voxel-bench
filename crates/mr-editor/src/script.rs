@@ -36,9 +36,6 @@
 //! source // A renderer.\nuse mr_core::structure::{Build, Structure};
 //! source-keep file
 //! source-keep mine
-//! form text
-//! form graph
-//! open-as-text on
 //! chain-add a_component
 //! chain-knob 0 a_knob 0.5
 //! chain-place 0 a_unit
@@ -54,26 +51,18 @@
 //! pick -
 //! pick node n of some
 //! delete
-//! move node n 120 -40
-//! fold node n on
-//! tidy
-//! add-at some_component 120 -40
 //! section status/builds off
 //! filter some words
 //! log-kind compiled off
 //! copy-log
 //! clear-builds
-//! zoom 1.5
-//! zoom 2 node n
-//! look 300 120 1
-//! fit
-//! ask node 120 -40
-//! ask node 120 -40 from a.out filter some words
-//! ask node 120 -40 into b.in
+//! ask node
+//! ask node from a.out filter some words
+//! ask node into b.in
 //! ask component n
-//! ask input 0 0
+//! ask input
 //! ask input-type i
-//! ask output 300 0
+//! ask output
 //! ask output-from o
 //! ask unit n
 //! ask api n
@@ -86,7 +75,7 @@
 //! ask worlds
 //! ask goes o
 //! choose some_component
-//! menu background 0 0
+//! menu add
 //! menu node n
 //! menu input i
 //! menu output o
@@ -97,11 +86,6 @@
 //! palette dock text
 //! connect a.out b.in
 //! rewire a.out b.in a.out c.in
-//! drag from a.out 120 -40
-//! drag into b.in 120 -40
-//! drag edge a.out b.in into 120 -40
-//! drag output o 120 -40
-//! drag -
 //! copy
 //! paste
 //! duplicate
@@ -192,20 +176,17 @@
 //! flown (lengths, radians). `bind A.out B.in` adds an edge (a bare name is an input node);
 //! `rebind` takes the edge between the first two ends to the last two; a timing is `in-frame`,
 //! `late`, `async` or `iterated`; a fusion mark `rules` (none), `fuse` or `apart`; gates are
-//! counted from 0. `pick` selects one item of the canvas (`pick -` none), `pick-also` another
-//! beside it, `delete` removes what is selected. `move` puts a node's top left corner at a
-//! place of the canvas, `fold` folds its knobs (an input's fields) away, `tidy` lays every node
-//! out anew. `zoom` shows an item (or the graph) in the canvas's middle, `look X Y ZOOM` a
-//! point, `fit` the whole graph until the next. A node's knob is set by `knob`. `describe` and `insert` take the rest of the line, `\n` ending lines in it.
+//! counted from 0. `pick` selects one item (`pick -` none), `pick-also` another
+//! beside it, `delete` removes what is selected. A node's knob is set by `knob`. `describe` and `insert` take the rest of the line, `\n` ending lines in it.
 //!
-//! `pick ... of PROGRAM` shows that program, the item selected; `add-at` adds a node at a place, as
-//! a component dragged onto the canvas. `section KEY on|off` opens or folds a group of the status
+//! `pick ... of PROGRAM` shows that program, the item selected. `section KEY on|off` opens or folds a group of the status
 //! (`status/graph NAME`, `status/builds`) or the library (`library/type NAME`,
 //! `library/component NAME`, `library/edge types`); `filter` says the words the library's entries
 //! shown have, `log-kind` whether the log shows lines of a kind, `copy-log` copies the lines
 //! shown; `clear-builds` removes every build kept on disk.
 //!
-//! The panes are graph, view, inspector, keys, status, library, text and log; their places the groups of tabs
+//! The panes are text, view, inspector, knobs, chain, status, keys, library, log, cost, inputs and
+//! explain; their places the groups of tabs
 //! left, right, right-lower and bottom, the centre and a window. `show` brings a pane in front
 //! and opens its dock (`front`: its tab alone); `dock` takes it to a place (`tab`: among a group's
 //! tabs, before the one now N-th there), `collapse` makes a
@@ -213,14 +194,13 @@
 //! of the right dock; `swap` is the toolbar's ⇄. `heard` takes the notice of a start away.
 //!
 //! `ask` opens a picker (`filter` and the words typed in it last): of the component of a new
-//! node at a place, bound by a wire from an output or into an input; of another component of a
+//! node, bound from an output or into an input; of another component of a
 //! node; of a new input node's type or one's there; of what a new output node or one there
 //! shows; of a node's unit, API or devices; of a unit's devices, or the first of a new unit; of a
 //! program; of the one world; of where an output goes. `choose` picks one of its entries by its
 //! key (its name; `-`: none stated; `New`: an empty graph), `menu` opens a menu, `dismiss` closes
-//! either. `connect` binds as a wire dropped on an input does (what is bound there gives way);
-//! `rewire` takes an edge to other ends likewise; `drag` holds a wire at a place of the canvas (a
-//! new one, an edge's end, what an output node shows), `drag -` lets it go with nothing done.
+//! either. `connect` binds an output to an input, what is bound there giving way;
+//! `rewire` takes an edge to other ends likewise.
 //! `copy`, `paste` and `duplicate` are of what is selected; `insert` pastes source lines into the
 //! program's source.
 //!
@@ -274,16 +254,14 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("collapse", "SIDE on/off", "make a dock (left, right, bottom) a strip, or open it"),
     ("dock-size", "SIDE SHARE", "a dock's share of the window"),
     ("split", "SHARE", "the upper right tabs' share of the right dock"),
-    ("swap", "", "the view and the graph change places (the toolbar's arrows)"),
+    ("swap", "", "the view and the text change places (the toolbar's arrows)"),
     ("scale", "N", "the interface scale (0.5 to 3)"),
     ("text-scale", "N", "the text scale beside it (0.5 to 3)"),
     ("picker", "tree/list", "programs shown as a tree of their kinds, or listed"),
     ("picker-sort", "name/changed/nodes up/down", "the listed programs ordered by name, last change or number of nodes"),
-    ("hints", "on/off", "the hint line along the canvas and the view shown, or not"),
+    ("hints", "on/off", "the hint line along the panes and the pickers shown, or not"),
     ("source", "TEXT", "the shown program's source as that text says (`\\n` ends a line), typed, not saved"),
     ("source-keep", "file/mine", "its source's file changed on disk under unsaved text: take the file's, or keep the text typed (saving then writes it over the file's)"),
-    ("form", "text/graph", "the shown program in the graph pane as its source or its canvas (the switch above the pane)"),
-    ("open-as-text", "on/off", "programs opened shown as their text in the graph pane, or as their canvas"),
     ("preferences", "on/off", "the preferences window"),
     ("heard", "", "take the notice of a start away"),
     ("chain-add", "NAME", "the component NAME at the end of the chain of post effects run behind the programs (the editor's setting)"),
@@ -295,26 +273,18 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("pick", "ITEM or -", "select one item (`-`: none); `ITEM of PROGRAM` shows that program"),
     ("pick-also", "ITEM", "select another beside what is selected"),
     ("delete", "", "remove what is selected"),
-    ("move", "ITEM X Y", "put an item's top left corner at a place of the canvas"),
-    ("fold", "ITEM on/off", "fold an item's knobs (an input's fields) away, or open them"),
-    ("tidy", "", "lay every node out anew"),
-    ("add-at", "COMPONENT X Y", "a node of a component at a place, as one dragged from the library"),
     ("section", "KEY on/off", "open or fold a group of the status or the library"),
     ("filter", "WORDS", "the words the library's entries must have"),
     ("log-kind", "KIND on/off", "show the log's lines of a kind, or not"),
     ("copy-log", "", "copy the log's lines shown"),
     ("clear-builds", "", "remove every build kept on disk"),
-    ("zoom", "N [ITEM]", "show an item, or the graph, in the canvas's middle at a zoom"),
-    ("look", "X Y ZOOM", "show a point of the canvas"),
-    ("fit", "", "the whole graph, until the next"),
     ("ask", "WHAT [filter WORDS]", "open a picker (component, input, unit, api, world, ...)"),
     ("choose", "KEY", "pick an entry of the open picker by its key (`-`: none stated)"),
-    ("menu", "WHERE", "open a menu: background X Y, node, input, output, edge, out A.out, in B.in"),
+    ("menu", "WHERE", "open a menu: add, node, input, output, edge, out A.out, in B.in"),
     ("dismiss", "", "close the open picker or menu"),
     ("palette", "[COMMAND ...]", "the palette: every command with what it does and its key; the words of one asked for in turn"),
-    ("connect", "A.out B.in", "bind as a wire dropped on an input does (what is there gives way)"),
+    ("connect", "A.out B.in", "bind an output to an input, what is bound there giving way"),
     ("rewire", "A.out B.in C.out D.in", "take an edge to other ends likewise"),
-    ("drag", "WHAT X Y or -", "hold a wire at a place of the canvas (`-`: let it go, nothing done)"),
     ("copy", "", "copy what is selected"),
     ("paste", "", "paste the source lines copied last into the program's source"),
     ("duplicate", "", "another of what is selected"),

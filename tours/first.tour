@@ -1,88 +1,90 @@
-# A guided first graph: a camera and a world, one voxel storage, a walk, primary rays and
+# A guided first program: a camera and a world, one voxel storage, a walk, primary rays and
 # shading (spine), ending with a picture in the view. The words in braces are the library's own.
 
-say Add an input node of the type camera data: right-click the canvas's background, choose "{menu input}"
-say and pick its type, camera data.
-do ask input 0 0
+say Add an input node of the type camera data: press "{menu add}" over the program's text, choose
+say "{menu input}" and pick its type, camera data. Its line is written into the source, and what
+say the line makes stands beside it.
+do ask input
 do choose camera data
 done input camera data
 
-say Add a node of pinhole_camera: drag it from the library onto the canvas. {doc pinhole_camera}
-do add-at pinhole_camera 220 0
+say Add a node of pinhole_camera: "{menu add}", then "{menu node}". {doc pinhole_camera}
+do ask node
+do choose pinhole_camera
 done node pinhole_camera
 
-say Drag from the port of the camera data input to the camera's port "view". A wire dragged lights where
-say it fits; the camera's port "view" carries {type pinhole_camera.view}.
+say Bind the camera data to the camera's port "view": Ctrl+K opens the palette, where `connect`
+say asks for the two ends. The port "view" carries {type pinhole_camera.view}.
 do connect data cam.view
-done wire camera data pinhole_camera.view
+done edge camera data pinhole_camera.view
 
 say Add an input of the type world, the world: its geometry, materials and lighting, each read
 say where a node asks for it. Add it as you added the view.
-do ask input 0 200
+do ask input
 do choose world
 done input world
 
-say Drag a wire from that input's port and drop it on empty canvas: the picker lists the
-say components with a port it fits. Pick dense_grid. {doc dense_grid}
-do ask node 220 200 from world
+say Add a node of dense_grid, and bind the world to its port "changes" as you bound the camera.
+say {doc dense_grid}
+do ask node from world
 do choose dense_grid
-done wire world dense_grid.changes
+done edge world dense_grid.changes
 
-say Likewise from the storage's port "volume", pick dda. {doc dda}
-do ask node 440 200 from grid.volume
+say Click the storage's name beside its line: its ports stand under it. Click the port "volume",
+say choose a new node taking it and pick dda. {doc dda}
+do ask node from grid.volume
 do choose dda
-done wire dense_grid.volume dda.volume
+done edge dense_grid.volume dda.volume
 
 say Likewise from the camera's port "camera", pick primary. {doc primary}
-do ask node 660 0 from cam.camera
+do ask node from cam.camera
 do choose primary
-done wire pinhole_camera.camera primary.camera
+done edge pinhole_camera.camera primary.camera
 
-say Drag from the walk's port "query" to the primary rays' port "query": both carry
-say {type primary.query}, so the wire fits.
+say Connect the walk's port "query" to the primary rays' port "query": both carry
+say {type primary.query}.
 do connect dda.query prim.query
-done wire dda.query primary.query
+done edge dda.query primary.query
 
-say The primary rays need the view's size too: drag from the view input to their port "view".
+say The primary rays need the view's size too: connect the view input to their port "view".
 do connect data prim.view
-done wire camera data primary.view
+done edge camera data primary.view
 
-say From the primary rays' port "hits", drop a wire on empty canvas and pick face_shade.
+say From the primary rays' port "hits", choose a new node taking it and pick face_shade.
 say {doc face_shade}
-do ask node 880 0 from prim.hits
+do ask node from prim.hits
 do choose face_shade
-done wire primary.hits face_shade.hits
+done edge primary.hits face_shade.hits
 
-say The shading reads the world's materials and lighting: drag a wire from the world input to
-say the shading's port "materials", and another to its port "sky".
+say The shading reads the world's materials and lighting: connect the world input to the
+say shading's port "materials", and again to its port "sky".
 do connect world shade.materials
 do connect world shade.sky
-done wire world face_shade.materials
-done wire world face_shade.sky
+done edge world face_shade.materials
+done edge world face_shade.sky
 
-say And from the view input to the shading's port "view".
+say And the view input to the shading's port "view".
 do connect data shade.view
-done wire camera data face_shade.view
+done edge camera data face_shade.view
 
-say Choose the world that feeds the input: on the world's input node, click
-say "world: none chosen" and pick spheres. {world spheres}
+say Choose the world that feeds the input: click the world input's name beside its line, then
+say "world: none chosen" under it, and pick spheres. {world spheres}
 do world spheres
 done world world
 
-say Right-click the background, choose "{menu output}" and pick what it shows: the
-say shading's port "colour".
-do ask output 1100 0
+say "{menu add}", then "{menu output}", and pick what it shows: the shading's port "colour".
+do ask output
 do choose shade.colour
 done output face_shade.colour
 
 say Save the program (Ctrl+S): its source is built and run, the picture is in the view. Until
-say then the canvas shows what each edit wrote into the source; the build's structure is shown
-say from then on.
+say then what stands beside the lines is what each edit wrote into the source; the build's
+say structure is shown from then on.
 do save
 done runs
 done picture
 
-say Turn a knob and watch the picture: on the primary rays' node, set tmax ({knob primary.tmax})
-say to 20 and press Enter. The program follows at once.
+say Turn a knob and watch the picture: click the primary rays' name beside their line, set tmax
+say ({knob primary.tmax}) to 20 and press Enter. The program follows at once.
 do knob prim tmax 20
 done knob primary.tmax

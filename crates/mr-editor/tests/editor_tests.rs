@@ -15,7 +15,6 @@
 #[path = "palette.rs"] mod palette;
 #[path = "panes.rs"] mod panes;
 #[path = "pointer.rs"] mod pointer;
-#[path = "route.rs"] mod route;
 #[path = "shown_names.rs"] mod shown_names;
 #[path = "timing.rs"] mod timing;
 #[path = "tour.rs"] mod tour;

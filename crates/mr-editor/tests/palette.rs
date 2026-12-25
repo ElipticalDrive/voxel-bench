@@ -155,27 +155,26 @@ fn the_palette_offers_a_knobs_modes_the_open_programs_and_the_logs_kinds() {
     assert!(kinds[0].entries.iter().all(|x| !x.doc.is_empty()), "{kinds:?}");
 }
 
-/// `ask`, `menu` and `drag` offer each form of their tables (command::ASKS, MENUS, DRAGS) over
+/// `ask` and `menu` offer each form of their tables (command::ASKS, MENUS) over
 /// the loaded program, and each form offered is a command the editor takes.
 #[test]
 fn the_palette_offers_the_pickers_and_menus_of_the_loaded_program_each_a_command() {
-    use mr_editor::command::{ASKS, DRAGS, MENUS};
+    use mr_editor::command::{ASKS, MENUS};
     let mut app = App::new(&["faces raster.place=gpu shade.place=gpu".to_string()], None, Launch::TestThread);
     let e = &mut app.editor;
-    for (name, table, after) in [("ask", ASKS, ""), ("menu", MENUS, ""), ("drag", DRAGS, " 10 20")] {
+    for (name, table) in [("ask", ASKS), ("menu", MENUS)] {
         make(e, &[&format!("palette {name}")]);
         let offered: Vec<String> = keys(&listed(e, "")).into_iter().filter(|k| k != AS_IT_IS).collect();
         make(e, &["dismiss"]);
         for (first, spec, _) in table.iter() {
             let ours = offered.iter().filter(|k| k.split(' ').next() == Some(*first)).count();
-            assert!(ours > 0 || spec.contains(' ') || ["NEW", "X Y"].contains(spec), "`{name} {first} {spec}`: nothing offered");
+            assert!(ours > 0 || spec.contains(' ') || *spec == "NEW", "`{name} {first} {spec}`: nothing offered");
         }
         for k in &offered {
-            let line = format!("{name} {k}{after}");
+            let line = format!("{name} {k}");
             assert!(Command::parse(&line).is_ok(), "`{line}` offered, not taken: {:?}", Command::parse(&line).err());
         }
     }
     assert!(Command::parse("ask nothing").unwrap_err().contains("component"));
-    assert!(Command::parse("menu nothing").unwrap_err().contains("background"));
-    assert!(Command::parse("drag nothing 1 2").unwrap_err().contains("into"));
+    assert!(Command::parse("menu nothing").unwrap_err().contains("add"));
 }

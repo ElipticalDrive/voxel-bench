@@ -1,8 +1,8 @@
 ## Starting it
 
 `multirenderer` alone opens the editor as it was left. `multirenderer edit RENDERER...` opens the
-programs named, in place of the programs that were open; how each was arranged last time (its
-node positions, folds, what feeds its inputs, where its outputs go, how it is run)
+programs named, in place of the programs that were open; how each was fed and run last time (what feeds its
+inputs, where its outputs go, how it is run)
 is applied to it again. The command line's `run`, `show`, `time` and `fly` stand
 beside it.
 
@@ -14,4 +14,4 @@ when an editor ended without closing (a crash, a kill) are opened again with tho
 a notice at the top says so; the notice goes with its ✖. A proper end asks first, for each
 program with unsaved edits: Save, Discard or Cancel, and keeps no draft.
 
-With no program open, the canvas says so and 📂 Open lists what there is.
+With no program open, the Text pane says so and 📂 Open lists what there is.

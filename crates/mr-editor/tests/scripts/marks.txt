@@ -5,7 +5,6 @@ fusion prim.hits shade.hits apart
 observe prim.hits shade.hits seen
 add-gate prim.hits shade.hits
 timing view.value cam.view late
-fold input lighting on
 pick edge prim.hits shade.hits
 wait compiled
 wait 1 s

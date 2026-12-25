@@ -296,9 +296,9 @@ impl Docks {
         }
     }
 
-    /// The view in the centre, the graph where it was; or back.
+    /// The view in the centre, the text where it was; or back.
     pub fn swap(&mut self) {
-        let to = if self.centre == Some(Pane::VIEW) { Pane::GRAPH } else { Pane::VIEW };
+        let to = if self.centre == Some(Pane::VIEW) { Pane::TEXT } else { Pane::VIEW };
         self.put(to, Place::Centre);
     }
 
@@ -344,11 +344,13 @@ impl Docks {
     }
 
     /// Read from its text form. A pane no longer known is left out, one not said or said again
-    /// is where it starts or first was.
+    /// is where it starts or first was; where the centre's is no longer known, the pane that
+    /// starts there takes it.
     pub fn parse(text: &str) -> Result<Docks, String> {
         let mut d = Docks::empty();
         let mut fronts = vec![];
         let mut seen = HashSet::new();
+        let mut gone = false;
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
             let bad = || format!("`{line}` says no place of a pane");
             let group = |g: &str| Group::named(g).ok_or_else(bad);
@@ -356,7 +358,10 @@ impl Docks {
             let share = |v: &str| v.parse().ok().filter(|v: &f32| v.is_finite()).ok_or_else(bad);
             let words: Vec<&str> = line.split_whitespace().collect();
             match words.as_slice() {
-                ["centre", p] => d.centre = Pane::named(p).filter(|p| seen.insert(*p)),
+                ["centre", p] => {
+                    d.centre = Pane::named(p).filter(|p| seen.insert(*p));
+                    gone = d.centre.is_none();
+                }
                 ["tabs", g, panes @ ..] => {
                     let known = panes.iter().filter_map(|p| Pane::named(p)).filter(|p| seen.insert(*p));
                     d.tabs[group(g)? as usize].panes.extend(known);
@@ -378,6 +383,9 @@ impl Docks {
             t.front = t.panes.iter().position(|q| Some(*q) == p).unwrap_or(0);
         }
         Side::ALL.iter().for_each(|s| d.collapse(s.0, d.collapsed(s.0)));
+        if gone && let Some(p) = Pane::all().find(|p| p.about().home == Place::Centre) {
+            d.put(p, Place::Centre);
+        }
         Ok(d)
     }
 }

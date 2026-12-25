@@ -1,8 +1,8 @@
 //! The editor without a window: every edit on every shipped program made, on a program's source
 //! made and refused, undone and made again; a session through edits, knobs, failures and a restart; the
-//! script's text form; the UI drawn by a context of no surface, a tile flown by its keys; the
-//! canvas's layout, where reasons land, knobs typed on a node; programs built from nothing by the
-//! gestures' commands, pickers, components changed, copying, wires dragged by the pointer;
+//! script's text form; the UI drawn by a context of no surface, a tile flown by its keys; where
+//! reasons land, knobs typed beside a node's line; programs built from nothing by the menus'
+//! commands, pickers, components changed, copying;
 //! panes moved, by commands and by the pointer; what is kept, drafts, the table of keys.
 use mr_testing::{unfed, edge_between, structure, rays, shown};
 use std::{
@@ -16,20 +16,17 @@ use mr_editor::{command::Ask, editor::Editor};
 use mr_editor::session::Launch;
 use mr_editor::{
     App,
-    boundary::{Around, Outside},
+    boundary::Around,
     choose::{self, Choice, Offer},
     command::{Asked, Command, Which},
     describe::{self, Described},
-    gesture::{self, Drag, Held, Loose, Target},
-    doc::{Content, Document, EdgeId, Edit, Item, Layout, Timing, apply},
+    gesture::{self, Loose},
+    doc::{Content, Document, EdgeId, Edit, Item, Timing, apply},
     docks::{Docks, Group, Place, Side},
     editor::{Asking, Running},
-    layout,
     prefs::{self, Kept, Scales, Was},
-    scene::{self, Form, Node, Scene, Shown},
     script::{self, Script, Step},
     session::{Drive, Leaving, Session, State},
-    sketch::Kind,
     ui::{keys, panes::Pane},
 };
 use mr_parts::flown::Pose;
@@ -104,7 +101,7 @@ fn edits(g: &BuiltStructure) -> Vec<Vec<Edit>> {
     ]
 }
 
-/// Every edit on every shipped structure, applied as the canvas applies it: each changes it.
+/// Every edit on every shipped structure, applied as the editor applies it: each changes it.
 #[test]
 fn every_edit_changes_every_shipped_structure() {
     for name in shipped() {
@@ -706,214 +703,6 @@ fn the_ui_draws_and_flies_without_a_window() {
     assert_eq!(app.editor.pose.unwrap().eye, moved);
 }
 
-/// Whether two boxes are nearer than `gap`.
-fn near(a: &Node, b: &Node, gap: f32) -> bool {
-    (0..2).all(|i| a.at[i] < b.at[i] + b.size[i] + gap && b.at[i] < a.at[i] + a.size[i] + gap)
-}
-
-#[test]
-fn every_shipped_program_is_laid_out() {
-    let library = Described::new(&mr_parts::library());
-    let none = Layout::default();
-    for path in shipped() {
-        let g = Document::open(&path).unwrap().graph().clone();
-        let s = scene(&g, &none, &library, &[]);
-        let name = path.display();
-        assert_eq!((s.nodes.len(), s.lines.len()), (g.inputs.len() + g.nodes.len() + g.outputs.len(), g.edges.len() + g.outputs.len()), "{name}");
-        // The same again, whatever else was laid out.
-        let again = scene(&g, &none, &library, &[]);
-        assert!(s.nodes.iter().zip(&again.nodes).all(|(a, b)| a.at == b.at) && s.lines.iter().zip(&again.lines).all(|(a, b)| a.way == b.way), "{name}");
-        for (i, a) in s.nodes.iter().enumerate() {
-            for b in &s.nodes[i + 1..] {
-                assert!(!near(a, b, 1.0), "{name}: {} and {} overlap", a.title, b.title);
-            }
-            assert!(a.known && !a.faulty, "{name}: {}", a.title);
-        }
-        for l in &s.lines {
-            assert!(l.ty.is_some(), "{name}: {:?}", l.item);
-            if l.timing != Timing::InFrame {
-                continue;
-            }
-            assert!(l.start[0] < l.end[0], "{name}: {:?}", l.item);
-        }
-        through_no_box(&s, &name.to_string());
-        // Moved by hand, a node is where it was put, the others where they were.
-        let first = s.nodes[0].item.clone();
-        let mut moved = Layout::default();
-        moved.place(first.clone(), [-500.0, 70.0]);
-        let m = scene(&g, &moved, &library, &[]);
-        assert_eq!(m.nodes[0].at, [-500.0, 70.0]);
-        assert!(m.nodes.iter().zip(&s.nodes).skip(1).all(|(a, b)| a.at == b.at), "{name}");
-    }
-}
-
-/// Every wire of `s` from its start to its end, through no box but its ends and those moved
-/// over one of its ports.
-fn through_no_box(s: &Scene, name: &str) {
-    for l in &s.lines {
-        assert_eq!((l.way[0], l.way[l.way.len() - 1]), (l.start, l.end), "{name}: {:?}", l.item);
-        let inside = |r: &layout::Rect, p: [f32; 2]| (0..2).all(|i| r[0][i] < p[i] && p[i] < r[1][i]);
-        for n in s.nodes.iter().enumerate().filter(|(i, _)| *i != l.ends.0 && *i != l.ends.1).map(|(_, n)| n) {
-            let r = [n.at, [n.at[0] + n.size[0], n.at[1] + n.size[1]]];
-            if inside(&r, l.start) || inside(&r, l.end) {
-                continue;
-            }
-            let through = l.way.windows(2).any(|w| layout::through(&r, w[0], w[1]));
-            assert!(!through, "{name}: {:?} goes through {}: {:?}\n{:?}", l.item, n.title, l.way, s.nodes.iter().map(|n| (&n.title, n.at, n.size)).collect::<Vec<_>>());
-        }
-    }
-}
-
-#[test]
-fn wires_of_a_moved_node_are_routed_as_laid_out_ones() {
-    let library = Described::new(&mr_parts::library());
-    let none = Layout::default();
-    let ways = |s: &Scene| {
-        let boxes: Vec<layout::Rect> = s.nodes.iter().map(|n| [n.at, [n.at[0] + n.size[0], n.at[1] + n.size[1]]]).collect();
-        layout::route(&boxes, &s.lines.iter().map(|l| [l.start, l.end]).collect::<Vec<_>>())
-    };
-    for path in shipped() {
-        let g = Document::open(&path).unwrap().graph().clone();
-        let s = scene(&g, &none, &library, &[]);
-        let name = path.display().to_string();
-        assert!(s.lines.iter().map(|l| &l.way).eq(ways(&s).iter()), "{name}");
-        // Moved anywhere, onto other columns too: routed past the boxes where they are now,
-        // as if laid out there (while dragging and after alike).
-        let moves = (0..s.nodes.len()).flat_map(|n| [(n, [0.0, 37.0]), (n, [160.0, -23.0]), (n, [-110.0, 90.0])]);
-        for (n, by) in moves {
-            let node = &s.nodes[n];
-            let mut moved = Layout::default();
-            moved.place(node.item.clone(), [node.at[0] + by[0], node.at[1] + by[1]]);
-            let m = scene(&g, &moved, &library, &[]);
-            assert!(m.lines.iter().map(|l| &l.way).eq(ways(&m).iter()), "{name}");
-            through_no_box(&m, &name);
-        }
-    }
-}
-
-#[test]
-fn routed_wires_cross_no_more_than_laid_out_ones_did() {
-    // The bound follows from the layout alone (`layout::crossings_allowed`): the crossings of the
-    // wires going ahead as ordered, and for each wire going back one with every other wire that
-    // shares a column and a stretch of height (between its ports) with it.
-    let library = Described::new(&mr_parts::library());
-    let (mut total, mut was) = (0, 0);
-    for path in shipped() {
-        let g = Document::open(&path).unwrap().graph().clone();
-        let s = scene(&g, &Layout::default(), &library, &[]);
-        let name = path.file_stem().unwrap().to_string_lossy().to_string();
-        let ways: Vec<Vec<[f32; 2]>> = s.lines.iter().map(|l| l.way.clone()).collect();
-        let n = layout::crossings(&ways);
-        let boxed: Vec<layout::Boxed> = s.nodes.iter().map(|n| layout::Boxed { side: n.side(), size: n.size }).collect();
-        let wired: Vec<layout::Wire> = s
-            .lines
-            .iter()
-            .map(|l| layout::Wire { from: (l.ends.0, l.start[1] - s.nodes[l.ends.0].at[1]), to: (l.ends.1, l.end[1] - s.nodes[l.ends.1].at[1]), ahead: l.timing == Timing::InFrame })
-            .collect();
-        let laid = layout::lay(&boxed, &wired);
-        let allowed = layout::crossings_allowed(&laid, &wired);
-        assert!(n <= allowed, "{name}: {n} > {allowed}\n{ways:?}");
-        (total, was) = (total + n, was + allowed);
-        // A routing made worse on purpose, each wire going around its own vertical line past the
-        // middle of the program, is rejected wherever wires go back: the bound is not slack.
-        if wired.iter().any(|w| laid.column[w.to.0] <= laid.column[w.from.0]) {
-            let trunk = s.lines.iter().map(|l| l.start[0] + l.end[0]).sum::<f32>() / (2 * s.lines.len()) as f32;
-            let at = |i: usize| trunk + 7.0 * i as f32;
-            let worse: Vec<Vec<[f32; 2]>> = s.lines.iter().enumerate().map(|(i, l)| vec![l.start, [at(i), l.start[1]], [at(i), l.end[1]], l.end]).collect();
-            assert!(layout::crossings(&worse) > allowed, "{name}: a naive routing is not rejected");
-        }
-    }
-    println!("crossings {total}, allowed {was}");
-}
-
-#[test]
-fn every_form_is_laid_out_for_itself() {
-    let library = Described::new(&mr_parts::library());
-    let around = Around::default();
-    for path in shipped() {
-        let g = Document::open(&path).unwrap().graph().clone();
-        let name = path.display();
-        let mut layout = Layout::default();
-        let of = |layout: &Layout, form: Form, building: &[String]| {
-            Scene::of(&Shown { graph: &g, layout, library: &library, reasons: &[], failure: None, status: None, building, form, outside: Outside::of(&around) }, &mut measure)
-        };
-        let full = of(&layout, Form::Full, &[]);
-        // Input and output nodes are folded at first, saying in a line what they are set by.
-        for n in full.nodes.iter().filter(|n| !matches!(n.item, Item::Node(_))) {
-            assert!(n.folded && n.lines.is_empty() && !n.fold.as_ref().unwrap().2.is_empty() || n.fold.is_none(), "{name}: {}", n.title);
-        }
-        for form in [Form::Ports, Form::Header] {
-            let s = of(&layout, form, &[]);
-            for (i, a) in s.nodes.iter().enumerate() {
-                assert!(a.knobs.is_empty() && a.lines.is_empty() && a.fold.is_none(), "{name}: {}", a.title);
-                assert!(a.size[1] <= full.nodes[i].size[1] * form.scale(), "{name}: {}", a.title);
-                assert!(!s.nodes[i + 1..].iter().any(|b| near(a, b, 1.0)), "{name}: {}", a.title);
-                assert!(a.inputs.iter().chain(&a.outputs).all(|p| p.y < a.size[1]), "{name}: {}", a.title);
-            }
-            // A header alone is no taller than its header.
-            assert!(form != Form::Header || s.nodes.iter().all(|n| n.size[1] <= (scene::HEAD * form.scale()).ceil()));
-        }
-        // Exactly the nodes whose functions are built are marked, and nothing moves for it.
-        let first = g.nodes[0].id.clone();
-        let marked = of(&layout, Form::Full, &[format!("{first}.some")]);
-        assert_eq!(marked.nodes.iter().filter(|n| n.building).map(|n| n.title.clone()).collect::<Vec<_>>(), [first]);
-        assert!(marked.nodes.iter().zip(&full.nodes).all(|(a, b)| (a.at, a.size) == (b.at, b.size)));
-        // Opened, the rows are there.
-        let input = Item::Input(g.inputs[0].name.clone());
-        layout.fold(input.clone(), false);
-        assert!(of(&layout, Form::Full, &[]).nodes.iter().any(|n| n.item == input && !n.lines.is_empty()));
-    }
-}
-
-/// A cycle in the frame, a node of no component, an edge to nothing: still laid out.
-#[test]
-fn any_program_is_laid_out() {
-    let library = Described::new(&mr_parts::library());
-    let mut g = mr_testing::built(|s| {
-        let a = s.node("c").named("a");
-        s.node("c").named("b").read("i", a.out("o"));
-    });
-    let edge = |from: End, to: End| EdgeSpec { from, to, ..g.edges[0].clone() };
-    let more = [edge(end("b", "o"), end("a", "i")), edge(end("a", "o"), end("a", "j")), edge(end("z", "o"), end("a", "k"))];
-    g.edges.extend(more);
-    g.outputs.push(("p".into(), end("q", "r")));
-    let s = scene(&g, &Layout::default(), &library, &[]);
-    assert_eq!((s.nodes.len(), s.lines.len()), (3, 3));
-    assert!(!near(&s.nodes[0], &s.nodes[1], 1.0) && s.nodes.iter().take(2).all(|n| !n.known));
-    assert_eq!(s.nodes[0].inputs.iter().map(|p| p.about.name.as_str()).collect::<Vec<_>>(), ["i", "j", "k"]);
-    assert!(scene(&BuiltStructure::default(), &Layout::default(), &library, &[]).nodes.is_empty());
-}
-
-/// A node of four and one of six inputs (the first component of the library with as many, at
-/// least), each input fed by a node of its own in mixed order: laid out in every form with its
-/// ports inside its box and routed with no crossing, none being needed.
-#[test]
-fn a_node_of_many_inputs_fed_in_mixed_order_is_laid_out_without_crossings() {
-    let lib = mr_parts::library();
-    let library = Described::new(&lib);
-    for mixed in [&[2, 0, 3, 1][..], &[4, 1, 5, 0, 3, 2]] {
-        let made = lib.made();
-        let wide = made.parts.iter().find(|p| p.component.inputs.len() >= mixed.len()).expect("a component of as many inputs");
-        let g = mr_testing::built(|s| {
-            let node = s.node(wide.name).named("wide");
-            for (port, feeder) in wide.component.inputs.iter().zip(mixed) {
-                let f = s.node("c").named(&format!("f{feeder}"));
-                node.read(port.name, f.out("o"));
-            }
-        });
-        let around = chosen(&g);
-        for form in [Form::Full, Form::Ports, Form::Header] {
-            let shown = Shown { graph: &g, layout: &Layout::default(), library: &library, reasons: &[], failure: None, status: None, building: &[], form, outside: Outside::of(&around) };
-            let s = Scene::of(&shown, &mut measure);
-            let n = s.nodes.iter().find(|n| n.title == "wide").unwrap();
-            assert!(n.inputs.iter().chain(&n.outputs).all(|p| p.y < n.size[1]), "{} {form:?}: {:?} {:?}", wide.name, n.size, n.inputs.iter().map(|p| p.y).collect::<Vec<_>>());
-            let ways: Vec<Vec<[f32; 2]>> = s.lines.iter().map(|l| l.way.clone()).collect();
-            assert_eq!(ways.len(), mixed.len());
-            assert_eq!(layout::crossings(&ways), 0, "{} {form:?}: {mixed:?}\n{ways:?}", wide.name);
-        }
-    }
-}
-
 #[test]
 fn reasons_land_on_the_nodes_and_edges_at_fault() {
     // Its many programs find the devices open.
@@ -945,20 +734,16 @@ fn reasons_land_on_the_nodes_and_edges_at_fault() {
         for (edit, at) in broken {
             let broken = apply(&Content { header: String::new(), graph: g.clone() }, &edit).unwrap().graph;
             let Err(reasons) = Program::compile(&broken, &lib) else { panic!("{}: {edit:?} compiles", path.display()) };
-            let s = scene(&broken, &Layout::default(), &library, &reasons);
             // Types are named as they are read, their paths and auto traits left out.
             assert!(!reasons.iter().any(|r| r.reason.contains("mismatched types") && (r.reason.contains("core::") || r.reason.contains("alloc::"))), "{reasons:?}");
-            assert_eq!(s.nowhere, Vec::<String>::new(), "{}: {edit:?}", path.display());
-            let node = s.nodes.iter().any(|n| n.item == at && n.faulty);
-            let edge = s.lines.iter().any(|l| l.item == at && !l.reasons.is_empty());
-            assert!(node || edge, "{}: {edit:?}: {reasons:?}", path.display());
-            // Every reason is written somewhere, whole.
+            // Each has its place, and one is at the fault.
+            let on = |r: &mr_core::Invalid| describe::places(&broken, &r.at);
             for r in &reasons {
-                let said = |t: &String| t.ends_with(&r.reason);
-                let on_nodes = s.nodes.iter().flat_map(|n| n.reasons.iter().map(|s| &s.text).chain(n.knobs.iter().flat_map(|k| &k.refused)));
-                assert!(on_nodes.chain(s.lines.iter().flat_map(|l| &l.reasons)).any(said), "{r}");
+                assert!(!on(r).is_empty(), "{}: {edit:?}: nowhere: {r}", path.display());
                 seen += 1;
             }
+            let here = reasons.iter().flat_map(on).any(|p| matches!(&p, describe::Place::Item(i, _) if *i == at));
+            assert!(here, "{}: {edit:?}: {reasons:?}", path.display());
         }
     }
     assert!(seen > 100, "{seen}");
@@ -1002,10 +787,10 @@ fn click(at: egui::Pos2, pressed: bool) -> egui::Event {
 }
 
 #[test]
-fn a_knob_typed_on_a_node_is_set_live_and_a_refused_one_shown() {
+fn a_knob_typed_beside_its_line_is_set_live_and_a_refused_one_shown() {
     let ctx = egui::Context::default();
     let (prim, ..) = spine_ids();
-    let steps = script::parse(&format!("{}zoom 1.5 node {prim}\nwait compiled", world_lines("spine"))).unwrap();
+    let steps = script::parse(&format!("{}front status\npick node {prim}\nwait compiled", world_lines("spine"))).unwrap();
     let mut app = App::new(&[source("spine")], Some(Script::new(steps)), Launch::TestThread);
     let t = Instant::now();
     let mut frame = frames(&ctx);
@@ -1054,7 +839,7 @@ fn a_knob_typed_on_a_node_is_set_live_and_a_refused_one_shown() {
         assert!(t.elapsed() < Duration::from_secs(900)); // a guard against never ending, not a statement of speed
     }
     assert_eq!(app.editor.shown().unwrap().session.counts().0, programs);
-    // One the program refuses: red on its node, the reason under its row, the program as typed.
+    // One the program refuses: the reason beside its line, the program as typed.
     app.editor.push(Command::parse(&format!("knob {prim} some_knob 3")).unwrap());
     let texts = loop {
         app.logic(&ctx);
@@ -1069,7 +854,7 @@ fn a_knob_typed_on_a_node_is_set_live_and_a_refused_one_shown() {
 }
 
 #[test]
-fn the_canvas_selects_moves_and_removes() {
+fn what_is_selected_is_renamed_and_removed() {
     let mut app = App::new(&[source("spine")], None, Launch::TestThread);
     let run = |app: &mut App, lines: &[String]| -> Vec<String> {
         lines.iter().for_each(|l| app.editor.push(Command::parse(l).unwrap()));
@@ -1079,17 +864,13 @@ fn the_canvas_selects_moves_and_removes() {
     let (id, _, wire, _) = spine_ids();
     let walk = mr_testing::walk(&structure("spine")).id.clone();
     assert!(run(&mut app, &lines(&[&format!("pick node {id}"), &format!("pick-also edge {wire}"), &format!("pick-also node {walk}"), &format!("pick-also node {walk}")])).is_empty());
-    let prim = Item::Node(id.clone());
     let open = |app: &App| app.editor.shown().unwrap().selected.clone();
     assert_eq!(open(&app).len(), 2);
-    // Moved and folded, renamed with its arrangement, tidied.
-    assert!(run(&mut app, &lines(&[&format!("move node {id} 10 -20"), &format!("fold node {id} on"), &format!("rename-node {id} first")])).is_empty());
+    // Renamed, it stays selected.
+    assert!(run(&mut app, &lines(&[&format!("rename-node {id} first")])).is_empty());
     let first = Item::Node("first".into());
     assert!(open(&app).contains(&first));
-    let layout = |app: &App| app.editor.shown().unwrap().doc.layout.clone();
-    assert!(layout(&app).moved.contains(&(first.clone(), [10.0, -20.0])) && layout(&app).is_folded(&first));
-    assert!(run(&mut app, &lines(&["tidy", "undo"])).is_empty());
-    assert!(layout(&app).moved.is_empty() && layout(&app).is_folded(&prim));
+    assert!(run(&mut app, &lines(&["undo"])).is_empty());
     // Removed as one edit.
     let text = app.editor.shown().unwrap().doc.text();
     assert!(run(&mut app, &lines(&[&format!("pick node {id}"), &format!("pick-also edge {wire}"), "delete"])).is_empty());
@@ -1099,7 +880,7 @@ fn the_canvas_selects_moves_and_removes() {
     assert!(run(&mut app, &lines(&["undo"])).is_empty());
     assert_eq!(app.editor.shown().unwrap().doc.text(), text);
     // Refused: what the program has not.
-    assert_eq!(run(&mut app, &lines(&["pick node nothing", "move node nothing 1 1", "delete"])).len(), 3);
+    assert_eq!(run(&mut app, &lines(&["pick node nothing", "remove-node nothing", "delete"])).len(), 3);
 }
 
 /// Makes the commands of `line`; every change it makes is undone by one step and made again.
@@ -1131,7 +912,7 @@ fn sorted(g: &BuiltStructure) -> BuiltStructure {
     g
 }
 
-/// Builds `g` from an empty graph by the commands of the canvas's gestures.
+/// Builds `g` from an empty graph by the commands of the menus.
 fn built(g: &BuiltStructure) -> BuiltStructure {
     let mut app = App::new(&[], None, Launch::TestThread);
     let s = &mut |app: &mut App, line: String| step(app, &line);
@@ -1146,7 +927,7 @@ fn built(g: &BuiltStructure) -> BuiltStructure {
         }
     }
     for i in &g.inputs {
-        s(&mut app, "ask input 0 0".into());
+        s(&mut app, "ask input".into());
         s(&mut app, format!("choose {}", i.ty));
         let made = now(&app).inputs.last().unwrap().name.clone();
         s(&mut app, format!("rename-input {made} {}", i.name));
@@ -1154,7 +935,7 @@ fn built(g: &BuiltStructure) -> BuiltStructure {
             s(&mut app, format!("input-field {} {f} {v}", i.name));
         }
     }
-    // A node is made by a wire of its own dropped beside what is there, where there is one.
+    // A node is made bound to what is there, where one of its edges is from there.
     let mut waiting: Vec<_> = g.nodes.iter().collect();
     while !waiting.is_empty() {
         let has = |e: &End| now(&app).nodes.iter().any(|n| n.id == e.node) || now(&app).inputs.iter().any(|i| i.name == e.node);
@@ -1163,8 +944,8 @@ fn built(g: &BuiltStructure) -> BuiltStructure {
         let n = waiting.remove(at);
         let edge = g.edges.iter().find(|e| e.to.node == n.id && Timing::of(e) == Timing::InFrame && has(&e.from));
         match edge {
-            Some(e) => s(&mut app, format!("ask node 300 40 from {}", e.from)),
-            None => s(&mut app, "ask node 300 40".into()),
+            Some(e) => s(&mut app, format!("ask node from {}", e.from)),
+            None => s(&mut app, "ask node".into()),
         }
         s(&mut app, format!("choose {}", n.component));
         let made = now(&app).nodes.last().unwrap().id.clone();
@@ -1203,7 +984,7 @@ fn built(g: &BuiltStructure) -> BuiltStructure {
         }
     }
     for (name, from) in &g.outputs {
-        s(&mut app, "ask output 900 40".into());
+        s(&mut app, "ask output".into());
         s(&mut app, format!("choose {from}"));
         let made = now(&app).outputs.last().unwrap().0.clone();
         s(&mut app, format!("rename-output {made} {name}"));
@@ -1245,10 +1026,10 @@ fn the_picker_filters_and_lists_what_fits_first() {
     let offer = Offer { library: &library, graph: &g, recent: &[], around: &Around::default(), asked: None, typed: "", heads: &Default::default(), open: &[] };
     let entries = |choice: &Choice| choose::groups(&offer, choice).into_iter().flat_map(|g| g.entries).collect::<Vec<_>>();
     // Every component once, under its node type.
-    let all = entries(&Choice::Node { at: [0.0; 2], wire: None });
+    let all = entries(&Choice::Node { bound: None });
     assert_eq!(all.len(), library.components().len());
     assert!(all.iter().all(|e| e.no.is_none()));
-    for g in choose::groups(&offer, &Choice::Node { at: [0.0; 2], wire: None }) {
+    for g in choose::groups(&offer, &Choice::Node { bound: None }) {
         for e in &g.entries {
             assert_eq!(library.component(&e.key).unwrap().node_type.map_or("no node type declared", |t| t.0), g.name);
             assert!(!library.component(&e.key).unwrap().reference || !e.marks.is_empty());
@@ -1257,12 +1038,12 @@ fn the_picker_filters_and_lists_what_fits_first() {
     // From every output and into every input of the program: those with a port of its type, then
     // the others with why.
     let ends = g.edges.iter().flat_map(|e| [Loose::From(e.from.clone()), Loose::Into(e.to.clone())]);
-    for wire in ends {
-        let (ty, output) = match &wire {
+    for end in ends {
+        let (ty, output) = match &end {
             Loose::From(e) => (library.carried(&g, e, true), true),
             Loose::Into(e) => (library.carried(&g, e, false), false),
         };
-        let list = entries(&Choice::Node { at: [0.0; 2], wire: Some(wire) });
+        let list = entries(&Choice::Node { bound: Some(end) });
         assert_eq!(list.len(), all.len());
         let first = list.iter().position(|e| e.no.is_some()).unwrap();
         assert!(first > 0 && list[first..].iter().all(|e| e.no.is_some()));
@@ -1273,7 +1054,7 @@ fn the_picker_filters_and_lists_what_fits_first() {
         }
     }
     // Words, each anywhere, in any case.
-    let groups = choose::groups(&offer, &Choice::Node { at: [0.0; 2], wire: None });
+    let groups = choose::groups(&offer, &Choice::Node { bound: None });
     let count = |f: &str| choose::filtered(&groups, f).iter().map(|g| g.entries.len()).sum::<usize>();
     assert_eq!((count(""), count("no such words in any")), (all.len(), 0));
     for e in &mr_testing::drawn::drawn("the_picker_filters_and_lists_what_fits_first", &all, FILTERED) {
@@ -1374,8 +1155,7 @@ fn a_component_changed_keeps_what_both_have() {
 }
 
 #[test]
-fn wires_give_way_and_stand_beside() {
-    let library = Described::new(&mr_parts::library());
+fn edges_give_way_and_stand_beside() {
     let g = structure("discover");
     let iterated = g.edges.iter().find(|e| e.iterated).unwrap();
     let first = g.edges.iter().find(|e| e.to == iterated.to && !e.iterated).unwrap();
@@ -1388,20 +1168,6 @@ fn wires_give_way_and_stand_beside() {
     // An edge moved to a bound input takes its place.
     let moved = gesture::rewire(&g, &id(iterated), EdgeId { from: iterated.from.clone(), to: g.edges[0].to.clone() });
     assert!(apply(&Content { header: String::new(), graph: g.clone() }, &moved).is_ok());
-    // Fits by type, in the right direction; refused with both types.
-    for e in &g.edges {
-        let held = Held::New(Loose::From(e.from.clone()));
-        assert_eq!(gesture::fits(&library, &g, &held, &Target::In(e.to.clone())), Ok(()));
-        assert!(gesture::fits(&library, &g, &held, &Target::Out(e.from.clone())).is_err());
-        for f in &g.edges {
-            let (a, b) = (library.carried(&g, &e.from, true).unwrap(), library.carried(&g, &f.to, false).unwrap());
-            let fits = gesture::fits(&library, &g, &held, &Target::In(f.to.clone()));
-            assert_eq!(fits, if a == b { Ok(()) } else { Err(format!("carries {a}, takes {b}")) });
-        }
-        // Dropped where it is, nothing is changed.
-        let held = Held::Edge { edge: id(e), target: true };
-        assert_eq!(gesture::dropped(&g, &held, &Target::In(e.to.clone())), None);
-    }
 }
 
 #[test]
@@ -1420,71 +1186,6 @@ fn copied_nodes_are_their_source_lines() {
     lines.sort_unstable();
     let want: Vec<&str> = lines.iter().map(|&l| source.lines().nth(l - 1).unwrap()).collect();
     assert_eq!(e.to_clipboard.take().unwrap(), want.join("\n"));
-}
-
-#[test]
-fn wires_are_dragged_by_the_pointer() {
-    let ctx = egui::Context::default();
-    let steps = script::parse("collapse right on\nwait 3").unwrap();
-    let mut app = App::new(&[source("spine")], Some(Script::new(steps)), Launch::TestThread);
-    let start = Instant::now();
-    let mut time = 0.0;
-    let mut frame = |app: &mut App, events| {
-        time += 1.0 / 60.0;
-        painted(app, &ctx, time, events)
-    };
-    frame(&mut app, vec![]);
-    let text = |app: &App| app.editor.shown().unwrap().doc.text();
-    let was = text(&app);
-    let g = app.editor.shown().unwrap().doc.graph().clone();
-    let edge = g.edges.iter().find(|e| g.nodes.iter().any(|n| n.id == e.to.node)).unwrap().clone();
-    // The input's dot is left of its name, in the box of its node.
-    let dot = |texts: Vec<(String, egui::Rect)>| {
-        let node = texts.iter().find(|t| t.0 == edge.to.node).unwrap().1;
-        let far = |r: &egui::Rect| r.center().distance(node.center());
-        let ports = texts.iter().filter(|t| t.0 == edge.to.port && t.1.min.y > node.min.y);
-        let name = ports.map(|t| t.1).min_by(|a, b| far(a).total_cmp(&far(b))).unwrap();
-        egui::pos2(name.min.x - 9.0, name.center().y)
-    };
-    let empty = egui::pos2(850.0, 140.0);
-    app.editor.push(Command::parse(&format!("zoom 1 node {}", edge.to.node)).unwrap());
-    let mut drag = |app: &mut App, to: egui::Pos2| {
-        // What the compile says of the last edit is drawn: nothing moves meanwhile.
-        for k in 0.. {
-            frame(app, vec![]);
-            std::thread::sleep(Duration::from_millis(1));
-            assert!(start.elapsed() < Duration::from_secs(600));
-            if k > 20 && app.editor.compiled() {
-                break;
-            }
-        }
-        let from = dot(frame(app, vec![]));
-        frame(app, vec![egui::Event::PointerMoved(from)]);
-        frame(app, vec![click(from, true)]);
-        for k in 1..=5 {
-            frame(app, vec![egui::Event::PointerMoved(from.lerp(to, k as f32 / 5.0))]);
-        }
-        let held = app.editor.drag.clone();
-        let seen = frame(app, vec![]);
-        frame(app, vec![click(to, false)]);
-        frame(app, vec![]);
-        frame(app, vec![]);
-        (held, seen)
-    };
-    // A bound input's wire, dropped on nothing: unbound.
-    let (held, seen) = drag(&mut app, empty);
-    assert!(matches!(&held, Some(Drag { held: Held::Edge { edge: e, target: true }, .. }) if *e == id(&edge)), "{held:?}");
-    assert!(seen.iter().any(|t| t.0 == "unbind"), "{seen:?}");
-    assert!(!app.editor.shown().unwrap().doc.graph().edges.iter().any(|e| id(e) == id(&edge)));
-    assert!(app.editor.drag.is_none());
-    // Not bound any more: a new wire, dropped on nothing: the picker of what gives it.
-    let (held, _) = drag(&mut app, empty);
-    assert!(matches!(&held, Some(Drag { held: Held::New(Loose::Into(e)), .. }) if *e == edge.to), "{held:?}");
-    assert!(matches!(&app.editor.asked, Some((_, a)) if matches!(&a.asked, Asked::Pick(Choice::Node { wire: Some(_), .. }))));
-    app.editor.push(Command::Dismiss);
-    app.editor.push(Command::Undo);
-    app.editor.frame();
-    assert_eq!(text(&app), was);
 }
 
 /// Every pane, as often as `d` has it.
@@ -1508,7 +1209,7 @@ fn sound(d: &Docks) {
 #[test]
 fn every_pane_goes_everywhere_and_is_in_one_place() {
     sound(&Docks::default());
-    assert_eq!(Docks::default().centre, Some(Pane::GRAPH));
+    assert_eq!(Docks::default().centre, Some(Pane::TEXT));
     let mut d = Docks::default();
     for p in Pane::all() {
         for to in Place::ALL {
@@ -1534,7 +1235,7 @@ fn every_pane_goes_everywhere_and_is_in_one_place() {
     // The program and the view change places, and back.
     let mut d = Docks::default();
     d.swap();
-    assert_eq!((d.centre, d.place(Pane::GRAPH)), (Some(Pane::VIEW), Place::Group(Group::Right)));
+    assert_eq!((d.centre, d.place(Pane::TEXT)), (Some(Pane::VIEW), Place::Group(Group::Right)));
     d.swap();
     assert_eq!(d, Docks::default());
     // A window's pane goes back to the group it was in; the tab in front stays in front.
@@ -1556,7 +1257,7 @@ fn every_pane_goes_everywhere_and_is_in_one_place() {
     sound(&d);
     assert_eq!(Docks::parse(&d.text()).unwrap(), d);
     // Read: what is not known left out, what is said twice or not at all where it is or starts.
-    let d = Docks::parse("tabs left text gone text\nfront left text\ncentre view\nwindow view left\ncollapsed bottom\n").unwrap();
+    let d = Docks::parse("tabs left keys gone keys\nfront left keys\ncentre view\nwindow view left\ncollapsed bottom\n").unwrap();
     sound(&d);
     assert_eq!((d.centre, d.tabs(Group::Left).panes.len(), d.collapsed(Side::Bottom)), (Some(Pane::VIEW), 2, true));
     assert!(["nonsense", "tabs nowhere text", "size left wide", "size left NaN"].iter().all(|t| Docks::parse(t).is_err()));
@@ -1599,12 +1300,10 @@ fn what_is_kept_survives_and_what_does_not_read_is_ignored() {
     let spine = "spine".to_string();
     let mut app = App::kept(std::slice::from_ref(&spine), None, dir.clone(), Launch::TestThread);
     run(&mut app, &ctx, &["scale 1.5", "text-scale 1.2", "dock view centre", "dock keys window", "dock-size left 0.4", "collapse left on"]);
-    let prim = spine_ids().0;
-    run(&mut app, &ctx, &[format!("move node {prim} 10.5 -20").as_str(), format!("fold node {prim} on").as_str(), "cap 60", "want 30", "speed 7", "fly 1 2 3 0.5 0.1"]);
+    run(&mut app, &ctx, &["cap 60", "want 30", "speed 7", "fly 1 2 3 0.5 0.1"]);
     app.editor.push(Command::Open { path: "reference".to_string(), beside: false });
     run(&mut app, &ctx, &["select spine (copy)"]);
-    let (docks, pose, layout) = (app.editor.docks.clone(), app.editor.pose, app.editor.shown().unwrap().doc.layout.clone());
-    assert_eq!(layout.moved.len() + layout.folds.len(), 2);
+    let (docks, pose) = (app.editor.docks.clone(), app.editor.pose);
     app.editor.push(Command::Quit);
     app.logic(&ctx);
     assert!(app.editor.leave);
@@ -1616,16 +1315,16 @@ fn what_is_kept_survives_and_what_does_not_read_is_ignored() {
     assert_eq!((e.scales, &e.docks, e.pose), (Scales { interface: 1.5, text: 1.2 }, &docks, pose));
     assert_eq!((e.cap, e.want, e.speed), (Some(60.0), Some(30.0), 7.0));
     assert_eq!(e.graphs.iter().map(|o| o.doc.name()).collect::<Vec<_>>(), ["spine (copy)", "reference (copy)"]);
-    assert_eq!((e.shown().unwrap().doc.name().as_str(), &e.shown().unwrap().doc.layout), ("spine (copy)", &layout));
+    assert_eq!(e.shown().unwrap().doc.name(), "spine (copy)");
     assert_eq!(e.recent.len(), 2);
     assert!(e.notice.is_none() && !e.graphs.iter().any(|o| o.doc.dirty()));
     drop(app);
-    // Programs named are those opened, arranged as they were.
+    // Programs named are those opened.
     let app = back(&[spine]);
-    assert_eq!((app.editor.graphs.len(), &app.editor.graphs[0].doc.layout), (1, &layout));
+    assert_eq!(app.editor.graphs.len(), 1);
     drop(app);
     // Files that do not read: a line each, all else as at a first start.
-    for (file, text) in [("scales", &b"interface big"[..]), ("docks", b"tabs nowhere"), ("session", b"graph a\nat nothing"), ("recent", &[0xff, 0xfe][..])] {
+    for (file, text) in [("scales", &b"interface big"[..]), ("docks", b"tabs nowhere"), ("session", b"graph a\nnonsense"), ("recent", &[0xff, 0xfe][..])] {
         fs::write(dir.join(file), text).unwrap();
     }
     fs::create_dir_all(dir.join("drafts/old")).unwrap();
@@ -1654,17 +1353,33 @@ fn what_is_kept_survives_and_what_does_not_read_is_ignored() {
         copy: true,
         settings: Settings::parse(["n=c", "n.place=gpu", "i.w=2.5"]).unwrap(),
         shown: true,
-        layout: Layout { moved: vec![(Item::Input("i".into()), [0.1, -3e9])], folds: vec![(Item::Output("o".into()), true), (Item::Input("j".into()), false)] },
         around: around.clone(),
         text: Some("# A.\n\ntext\nnode n = c\n".into()),
     };
     assert_eq!(Was::parse_draft(&was.draft()).as_ref(), Ok(&was));
-    let kept = Kept { graphs: vec![Was { text: None, ..was }], pose: Some(Pose { eye: [0.1, 1e30, -5.0], yaw: 1.0 / 3.0, pitch: 0.0 }), speed: Some(2.5), cap: None, want: Some(1.0), list: true, sort: mr_editor::choose::Sort { by: mr_editor::choose::By::Nodes, down: true }, hints_off: true, as_text: true, chain: mr_editor::chain::Setting { effects: vec![mr_editor::chain::Effect::new("some", &[("k", 0.5), ("j", -2.0)]), mr_editor::chain::Effect::new("other", &[])], refines: Some("lit".into()) } };
+    let kept = Kept { graphs: vec![Was { text: None, ..was }], pose: Some(Pose { eye: [0.1, 1e30, -5.0], yaw: 1.0 / 3.0, pitch: 0.0 }), speed: Some(2.5), cap: None, want: Some(1.0), list: true, sort: mr_editor::choose::Sort { by: mr_editor::choose::By::Nodes, down: true }, hints_off: true, chain: mr_editor::chain::Setting { effects: vec![mr_editor::chain::Effect::new("some", &[("k", 0.5), ("j", -2.0)]), mr_editor::chain::Effect::new("other", &[])], refines: Some("lit".into()) } };
     assert_eq!(Kept::parse(&kept.text()).as_ref(), Ok(&kept));
     // The directory is where the variable says.
     let only = |name: &'static str| move |v: &str| (v == name).then(|| "/there".into());
     assert_eq!(prefs::dir_of(only(prefs::CONFIG)), Some("/there".into()));
     fs::remove_dir_all(dir).unwrap();
+}
+
+/// What was kept while a program was drawn as a graph reads without a word: where its boxes were,
+/// that programs open as text, the pane of the drawing, in the centre or in a dock.
+#[test]
+fn what_was_kept_of_the_graph_drawn_is_read() {
+    let kept = |more: &str| Kept::parse(&format!("graph spine\ncopy\n{more}shown\n"));
+    assert_eq!(kept("at node prim 10.5 -20\nfolded node prim\nopened input view\n"), kept(""));
+    assert_eq!(kept("").unwrap().graphs.len(), 1);
+    assert_eq!(Kept::parse("speed 7\nopen-as-text on\n"), Kept::parse("speed 7\n"));
+    // As they started then: the drawing in the centre, the text a tab.
+    let d = Docks::parse("centre graph\ntabs right view text\nfront right view\n").unwrap();
+    sound(&d);
+    assert_eq!((d.centre, d.place(Pane::VIEW)), (Some(Pane::TEXT), Place::Group(Group::Right)));
+    let d = Docks::parse("centre view\ntabs left graph text\nfront left graph\nwindow graph left\n").unwrap();
+    sound(&d);
+    assert_eq!((d.centre, d.place(Pane::TEXT)), (Some(Pane::VIEW), Place::Group(Group::Left)));
 }
 
 #[test]
@@ -1684,7 +1399,7 @@ fn drafts_are_offered_after_an_improper_end_alone() {
     let mut app = start(&[file.to_string_lossy().into_owned()]);
     assert_eq!(drafts(), 0);
     let prim = spine_ids().0;
-    run(&mut app, &ctx, &[format!("knob {prim} tmax 3").as_str(), "new", "add-node only some_component", "move node only 5 6"]);
+    run(&mut app, &ctx, &[format!("knob {prim} tmax 3").as_str(), "new", "add-node only some_component"]);
     // A program's source is its text.
     let texts = |app: &App| app.editor.graphs.iter().map(|o| o.doc.code().map_or(o.doc.text(), |c| c.text.clone())).collect::<Vec<_>>();
     let edited = texts(&app);
@@ -1806,16 +1521,18 @@ fn tabs_are_dragged_and_every_gesture_is_listed() {
 #[test]
 fn a_click_on_a_mark_switches_who_sets_a_field() {
     let ctx = egui::Context::default();
-    let steps = script::parse("wait compiled\nfold input view off\nzoom 1.5 input view").unwrap();
+    let steps = script::parse("front status\nwait compiled\npick input view").unwrap();
     let mut app = App::new(&[source("spine")], Some(Script::new(steps)), Launch::TestThread);
     let mut frame = frames(&ctx);
     let marks = |texts: &[(String, egui::Rect)], mark: &str| texts.iter().filter(|t| t.0 == mark).map(|t| t.1.center()).collect::<Vec<_>>();
+    let began = Instant::now();
     let flown = loop {
         let texts = frame(&mut app, vec![]);
         let flown = marks(&texts, "✈");
         if flown.len() == 6 && app.editor.compiled() && !app.editor.shown().unwrap().session.outputs().is_empty() {
             break flown;
         }
+        assert!(began.elapsed() < Duration::from_secs(300), "{texts:?}");
     };
     let mut clicked = |app: &mut App, at: egui::Pos2| {
         for e in [egui::Event::PointerMoved(at), click(at, true), click(at, false)] {
@@ -1823,7 +1540,7 @@ fn a_click_on_a_mark_switches_who_sets_a_field() {
         }
         (0..3).map(|_| frame(app, vec![])).last().unwrap()
     };
-    // The third, z's: the first may lie under the canvas's own buttons, the node being tall.
+    // The third, z's.
     let z = app.editor.pose.unwrap().eye[2];
     let texts = clicked(&mut app, flown[2]);
     assert_eq!((marks(&texts, "✈").len(), marks(&texts, "⛶").len()), (5, 2));
@@ -1974,10 +1691,10 @@ fn a_node_placed_as_a_rust_value_is_edited_as_one() {
     assert_eq!(after(s.remove(prim, &[own, hits, camera, query])), gone);
 }
 
-/// A program placing nodes as Rust values, edited on the canvas (a node added, its component
-/// changed, bound, an edge marked late, one unbound), builds the structure the canvas showed.
+/// A program placing nodes as Rust values, edited by commands (a node added, its component
+/// changed, bound, an edge marked late, one unbound), builds the structure shown.
 #[test]
-fn a_program_of_typed_nodes_edited_builds_what_the_canvas_showed() {
+fn a_program_of_typed_nodes_edited_builds_what_was_shown() {
     let dir = config("typed");
     fs::create_dir_all(&dir).unwrap();
     let file = dir.join("typed.rs");
@@ -2022,7 +1739,7 @@ fn a_program_of_typed_nodes_edited_builds_what_the_canvas_showed() {
 /// In a program placing nodes as Rust values, a node's component changed to one of another node
 /// type, by its command, keeps the calls of the inputs and outputs both types have, by name and
 /// edge type, and takes out the rest, each said in the log: the source made builds the structure
-/// the canvas shows. One that would not build is refused with the reason, the source as it was.
+/// the document shows. One that would not build is refused with the reason, the source as it was.
 /// Undone, the text is the one before.
 #[test]
 fn a_component_of_another_node_type_leaves_a_source_that_builds() {
@@ -2300,7 +2017,7 @@ fn the_scores_recorded_are_read_from_another_directory() {
 }
 
 #[test]
-fn a_component_the_library_refuses_says_why_in_the_chooser_and_on_its_box() {
+fn a_component_the_library_refuses_says_why_in_the_chooser_and_at_its_node() {
     // A copy of the spine's walk whose metadata fits no form.
     let g = structure("spine");
     let walk = mr_testing::walk(&g).clone();
@@ -2314,51 +2031,13 @@ fn a_component_the_library_refuses_says_why_in_the_chooser_and_on_its_box() {
     let entries: Vec<_> = choose::components(&described, None, &|_| None).into_iter().flat_map(|g| g.entries).collect();
     assert_eq!(entries.iter().find(|e| e.key == "misfit").unwrap().no.as_ref(), Some(&why));
     assert!(entries.iter().find(|e| e.key == walk.component).unwrap().no.is_none());
-    // A node of it: the reason on its box, which is faulty.
-    let mut g = g.clone();
-    g.nodes.iter_mut().find(|n| n.id == walk.id).unwrap().component = "misfit".into();
-    let s = scene(&g, &Layout::default(), &described, &[]);
-    let node = s.nodes.iter().find(|n| n.item == Item::Node(walk.id.clone())).unwrap();
-    assert!(node.faulty && node.reasons.iter().any(|r| r.text.contains("metadata does not fit")), "{:?}", node.reasons);
-    assert!(s.nodes.iter().filter(|n| n.item != node.item).all(|n| n.reasons.is_empty()));
-}
-
-#[test]
-fn a_scene_is_made_again_only_when_what_it_is_made_of_changed() {
-    let g = structure("spine");
-    let library = Described::new(&mr_parts::library());
-    let around = Around::default();
-    let mut layout = Layout::default();
-    let mut kept = scene::Kept::default();
-    // A measure slowed on purpose: it is called only when a scene is made.
-    let measured = std::cell::Cell::new(0);
-    let frames = |kept: &mut scene::Kept, layout: &Layout, form: Form, done: bool, n: usize| {
-        for _ in 0..n {
-            let shown = Shown { graph: &g, layout, library: &library, reasons: &[], failure: None, status: None, building: &[], form, outside: Outside::of(&around) };
-            let mut slow = |t: &str, s: f32, w: f32| {
-                measured.set(measured.get() + 1);
-                std::thread::sleep(Duration::from_micros(20));
-                measure(t, s, w)
-            };
-            let scene = kept.scene(&shown, 1, || (Scene::of(&shown, &mut slow), done));
-            assert_eq!(scene.nodes.len(), g.nodes.len() + g.inputs.len() + g.outputs.len());
-        }
-    };
-    frames(&mut kept, &layout, Form::Full, true, 30);
-    assert_eq!(kept.made, 1);
-    let once = measured.get();
-    assert!(once > 0);
-    frames(&mut kept, &layout, Form::Full, true, 30);
-    assert_eq!((kept.made, measured.get()), (1, once));
-    // Each change of what it is made of makes it again, once.
-    layout.place(Item::Node(g.nodes[0].id.clone()), [40.0, 50.0]);
-    frames(&mut kept, &layout, Form::Full, true, 30);
-    assert_eq!(kept.made, 2);
-    frames(&mut kept, &layout, Form::Header, true, 30);
-    assert_eq!(kept.made, 3);
-    // One not final (its wires still being routed) is made every time.
-    frames(&mut kept, &layout, Form::Full, false, 5);
-    assert_eq!(kept.made, 8);
+    // A node of it: the reason is at the node, and at no other.
+    let mut e = Editor::launched(Launch::TestThread);
+    e.library = described;
+    common::make(&mut e, &["new", "add-node odd misfit", &format!("add-node plain {}", walk.component)]);
+    let at = |id: &str| mr_editor::explain::reasons(&e.library, e.shown().unwrap(), &Item::Node(id.into()));
+    assert!(at("odd").contains(&why), "{:?}", at("odd"));
+    assert!(!at("plain").contains(&why));
 }
 
 #[test]
@@ -2506,7 +2185,7 @@ fn the_chooser_lists_its_files_at_once_and_what_each_says_as_it_is_read() {
     let (held, bad) = (pipe("chooser-held", "held.rs"), pipe("chooser-bad", "bad.rs"));
     let mut e = Editor::launched(Launch::TestThread);
     e.recent = vec![held.clone(), bad.clone()];
-    let ask = Ask { asked: Asked::Pick(Choice::File { beside: false }), at: None, filter: String::new() };
+    let ask = Ask { asked: Asked::Pick(Choice::File { beside: false }), filter: String::new() };
     e.push(Command::Ask(ask));
     let entry = |e: &Editor, path: &PathBuf| {
         let groups = choose::groups(&e.offer(""), &Choice::File { beside: false });
@@ -2672,48 +2351,6 @@ fn open_picker(library: &Described, g: &BuiltStructure) -> (choose::Heads, Vec<c
 }
 
 #[test]
-fn the_open_picker_draws_each_program_small_a_box_per_node_inside_its_place() {
-    let library = Described::new(&mr_parts::library());
-    let g = structure("spine");
-    let (heads, groups) = open_picker(&library, &g);
-    let files: Vec<&choose::Entry> = groups.iter().flat_map(|g| &g.entries).filter(|e| e.key != "New").collect();
-    assert_eq!(files.len(), shipped().len());
-    for e in files {
-        let head = heads[std::path::Path::new(e.key.strip_prefix(choose::COPY).unwrap())].as_ref().unwrap();
-        let (sketch, tints) = e.sketch.as_ref().unwrap();
-        let graph = &head.graph;
-        // A box per node, input and output, laid out once with the file read.
-        assert_eq!(sketch.boxes.len(), graph.nodes.len() + graph.inputs.len() + graph.outputs.len(), "{}", e.key);
-        assert_eq!(*sketch, head.sketch);
-        assert_eq!(tints.len(), sketch.boxes.len());
-        // Inputs tinted by their type, nodes not at all.
-        for (b, t) in sketch.boxes.iter().zip(tints) {
-            match &b.kind {
-                Kind::Node => assert_eq!(*t, None),
-                Kind::Input(ty) => assert_eq!(t.as_ref(), Some(ty)),
-                Kind::Output(_) => {}
-            }
-        }
-        // As few wires as the program has edges and outputs (those of ends it lacks left out).
-        assert!(sketch.wires.len() <= graph.edges.len() + graph.outputs.len() && !sketch.wires.is_empty(), "{}", e.key);
-        for within in [[10.0, 20.0, 82.0, 50.0], [0.0, 0.0, 30.0, 300.0]] {
-            let (boxes, wires) = sketch.placed(within);
-            let inside = |p: [f32; 2]| (within[0] - 0.01..=within[2] + 0.01).contains(&p[0]) && (within[1] - 0.01..=within[3] + 0.01).contains(&p[1]);
-            for b in &boxes {
-                assert!(inside([b[0], b[1]]) && inside([b[2], b[3]]) && b[0] < b[2] && b[1] < b[3], "{} {b:?} {within:?}", e.key);
-            }
-            assert!(wires.iter().flatten().all(|p| inside(*p)), "{}", e.key);
-            // Boxes do not overlap.
-            for (k, a) in boxes.iter().enumerate() {
-                for b in &boxes[k + 1..] {
-                    assert!(a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1], "{} {a:?} {b:?}", e.key);
-                }
-            }
-        }
-    }
-}
-
-#[test]
 fn the_open_pickers_chips_are_the_facts_values_counted_and_filter() {
     let library = Described::new(&mr_parts::library());
     let g = structure("spine");
@@ -2760,16 +2397,13 @@ fn the_open_pickers_chips_are_the_facts_values_counted_and_filter() {
 }
 
 #[test]
-fn hovering_a_program_shows_a_card_of_its_description_facts_and_a_larger_sketch() {
+fn hovering_a_program_shows_a_card_of_its_description_and_facts() {
     let library = Described::new(&mr_parts::library());
     let g = structure("spine");
     let (heads, groups) = open_picker(&library, &g);
     let mut described = 0;
     for e in groups.iter().flat_map(|g| &g.entries) {
-        let Some(card) = choose::Card::of(e) else {
-            assert!(e.sketch.is_none(), "{}", e.key);
-            continue;
-        };
+        let Some(card) = choose::Card::of(e) else { continue };
         let head = heads[std::path::Path::new(e.key.strip_prefix(choose::COPY).unwrap())].as_ref().unwrap();
         // The whole description, every fact by facet.
         assert_eq!(card.description, head.description);
@@ -2778,19 +2412,6 @@ fn hovering_a_program_shows_a_card_of_its_description_facts_and_a_larger_sketch(
         assert_eq!(facts, e.facts, "{}", e.key);
         let wanted: Vec<(String, Vec<String>)> = choose::facets_of(&library, &head.graph).into_iter().map(|(f, vs)| (f.to_string(), vs)).collect();
         assert_eq!(card.facets, wanted, "{}", e.key);
-        // A sketch with a box per node, input and output, each named, inside its rectangle,
-        // larger than the row's.
-        let (rect, boxes, wires) = card.placed([500.0, 40.0], 380.0, 240.0).unwrap();
-        let graph = &head.graph;
-        assert_eq!(boxes.len(), graph.nodes.len() + graph.inputs.len() + graph.outputs.len(), "{}", e.key);
-        let names: Vec<&String> = graph.nodes.iter().map(|n| &n.id).chain(graph.inputs.iter().map(|i| &i.name)).chain(graph.outputs.iter().map(|o| &o.0)).collect();
-        assert_eq!(boxes.iter().map(|b| &b.1).collect::<Vec<_>>(), names);
-        assert!(rect[2] - rect[0] == 380.0 && rect[3] - rect[1] >= 80.0 && rect[3] - rect[1] <= 240.0, "{rect:?}");
-        let inside = |p: [f32; 2]| (rect[0] - 0.01..=rect[2] + 0.01).contains(&p[0]) && (rect[1] - 0.01..=rect[3] + 0.01).contains(&p[1]);
-        for (b, _) in &boxes {
-            assert!(inside([b[0], b[1]]) && inside([b[2], b[3]]) && b[0] < b[2] && b[1] < b[3], "{} {b:?}", e.key);
-        }
-        assert!(wires.iter().flatten().all(|p| inside(*p)), "{}", e.key);
     }
     assert!(described > 0, "some shipped program has a leading comment");
 }
@@ -2808,7 +2429,7 @@ fn the_open_picker_keeps_what_it_read_and_reads_again_only_a_changed_file() {
     e.recent = vec![kept.clone(), changed.clone()];
     let open = |e: &mut Editor| {
         let start = std::time::Instant::now();
-        let ask = Ask { asked: Asked::Pick(Choice::File { beside: false }), at: None, filter: String::new() };
+        let ask = Ask { asked: Asked::Pick(Choice::File { beside: false }), filter: String::new() };
         e.push(Command::Ask(ask));
         assert!(e.settle().is_empty());
         let took = start.elapsed();
@@ -2990,7 +2611,7 @@ fn the_inputs_pane_lists_the_inputs_and_sets_a_field_as_the_inspector_does() {
     let ctx = egui::Context::default();
     // A world the program lacks nothing of, and a window as tall as every line needs, however many
     // features a view may be asked for.
-    let steps = script::parse("world forest\nfold input view on\ndock inputs centre\nwait compiled").unwrap();
+    let steps = script::parse("world forest\ndock inputs centre\nwait compiled").unwrap();
     let mut app = App::new(&[source("spine")], Some(Script::new(steps)), Launch::TestThread);
     let mut frame = frames_of(egui::vec2(1200.0, 2000.0), &ctx);
     let find = |texts: &[(String, egui::Rect)], text: &str| texts.iter().find(|t| t.0 == text).map(|t| t.1);
@@ -3074,7 +2695,7 @@ fn the_open_pickers_list_is_ordered_by_name_change_or_nodes_up_or_down() {
     }
     let mut e = Editor::launched(Launch::TestThread);
     e.recent = paths.clone();
-    e.push(Command::Ask(Ask { asked: Asked::Pick(Choice::File { beside: false }), at: None, filter: String::new() }));
+    e.push(Command::Ask(Ask { asked: Asked::Pick(Choice::File { beside: false }), filter: String::new() }));
     assert!(e.settle().is_empty());
     let Some((_, Ask { asked: Asked::Pick(choice), .. })) = e.asked.clone() else { panic!("no picker") };
     let groups = e.groups("", &choice);
@@ -3232,10 +2853,10 @@ fn the_chain_is_the_editors_setting_changed_by_commands() {
 }
 
 /// A group ([`mr_core::groups`]) is kept by every edit and across copying: what gives a member
-/// renamed or taken out, the group follows; on the canvas what reads it is
-/// joined to what gives each of its members; the report names the part joining them.
+/// renamed or taken out, the group follows; beside the lines what reads it reads
+/// what gives each of its members; the report names the part joining them.
 #[test]
-fn a_group_stands_in_the_structure_the_canvas_and_the_report() {
+fn a_group_stands_in_the_structure_and_the_report() {
     let g = mr_testing::built(|s| {
         let a = s.input("world materials").named("a");
         let b = s.input("world lighting").named("b");
@@ -3261,12 +2882,6 @@ fn a_group_stands_in_the_structure_the_canvas_and_the_report() {
     assert!(twice.contains(r#"r2.read("sky", g2);"#), "{twice}");
 
     let library = Described::new(&mr_parts::library());
-    let s = scene(&g, &Layout::default(), &library, &[]);
-    let from = |l: &scene::Line| s.nodes[l.ends.0].title.clone();
-    let lines = |item: &Item| s.lines.iter().filter(|l| l.item == *item).map(from).collect::<Vec<_>>();
-    let edges: Vec<Item> = g.edges.iter().map(|e| Item::Edge(EdgeId::of(e))).collect();
-    assert_eq!((lines(&edges[0]), lines(&edges[1])), (vec!["a".into(), "b".into()], vec!["a".to_string()]));
-    assert_eq!(lines(&Item::Output("whole".into())), ["a", "b"]);
     assert_eq!(library.edge_type(&g, &g.edges[0]).as_deref(), Some("world"));
     assert_eq!(library.edge_type(&g, &g.edges[1]).as_deref(), Some("world materials"));
 
@@ -3293,10 +2908,10 @@ fn a_group_stands_in_the_structure_the_canvas_and_the_report() {
     assert_eq!((joins.rows.len(), row), (1, vec!["join of g", "world", "materials from a.value, lighting from b.value", "whole"]));
 }
 
-/// A unit added on the canvas is written before the nodes that are then put on it: the saved
+/// A unit added by a command is written before the nodes that are then put on it: the saved
 /// source builds what was shown.
 #[test]
-fn a_unit_added_on_the_canvas_is_written_before_what_uses_it() {
+fn a_unit_added_is_written_before_what_uses_it() {
     let dir = config("unit-first");
     fs::create_dir_all(&dir).unwrap();
     let file = dir.join("unit.rs");

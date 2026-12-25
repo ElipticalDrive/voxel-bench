@@ -169,7 +169,7 @@ fn told(status: &Status, graph: &BuiltStructure, library: &Described, out: &mut 
         waits,
         ran,
         batches,
-        // Shown on the canvas's boxes (the heat map) and in the Cost pane, not in the report.
+        // Shown beside each node's line and in the Cost pane, not in the report.
         times: _,
         parts: _,
         shot: _,

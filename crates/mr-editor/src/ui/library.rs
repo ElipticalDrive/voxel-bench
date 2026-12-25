@@ -1,19 +1,16 @@
 //! The library browsed: components by node type, edge types, APIs, worlds.
 use crate::ui::tip::Tip;
-use egui::{CollapsingHeader, RichText, ScrollArea, Sense, TextEdit, Ui};
+use egui::{CollapsingHeader, RichText, ScrollArea, TextEdit, Ui};
 
-use super::{RED, canvas::type_colour, keys};
+use super::{RED, type_colour};
 use crate::{
     catalogue::{self, APIS, COMPONENTS, TYPES},
     choose::{Entry, Group},
     command::Command,
     describe::PortAbout,
     editor::Editor,
-    scene::number,
+    values::number,
 };
-
-/// A component dragged.
-pub(crate) struct Dragged(pub String);
 
 #[derive(Default)]
 pub struct Library {
@@ -177,13 +174,6 @@ fn entry(editor: &Editor, ui: &mut Ui, of: &str, e: &Entry, pushed: &mut Vec<Com
         _ => world(editor, ui, &e.key),
     });
     if of == COMPONENTS {
-        let r = r.interact(Sense::click_and_drag());
-        if keys::ADD.started(&r) {
-            r.dnd_set_drag_payload(Dragged(e.key.clone()));
-        }
-        if r.hovered() {
-            super::hint::mark(ui, keys::On::Lists, super::hint::Under::at(&[keys::At::Component], e.text.clone()));
-        }
         r.tip(&e.doc);
     }
 }

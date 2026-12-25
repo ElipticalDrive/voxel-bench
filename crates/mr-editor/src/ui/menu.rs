@@ -1,4 +1,4 @@
-//! The menus of the canvas: of its background, a node, an edge, a port.
+//! The menus: of what can be added to a program, of an item, of a port.
 use crate::ui::tip::Tip;
 use egui::{Id, Popup, PopupCloseBehavior, Pos2, RichText, TextEdit, Ui};
 use mr_core::{BuiltStructure, structure::{EdgeSpec, End}};
@@ -10,7 +10,7 @@ use crate::{
     describe::Described,
     doc::{EdgeId, Edit, FUSIONS, Item, Timing, row_label},
     editor::Editor,
-    gesture,
+    gesture::{self, Loose},
 };
 
 const WIDTH: f32 = 330.0;
@@ -27,7 +27,7 @@ pub(crate) struct Menu {
 #[derive(Default)]
 pub struct Given {
     pub commands: Vec<Command>,
-    /// A node to be renamed where it is drawn.
+    /// An item to be named anew where it stands.
     pub rename: Option<Item>,
     close: bool,
 }
@@ -46,9 +46,9 @@ impl Given {
     }
 
     /// An entry that opens a picker where the menu is.
-    fn pick(&mut self, ui: &mut Ui, text: &str, choice: Choice, at: Option<[f32; 2]>) {
+    fn pick(&mut self, ui: &mut Ui, text: &str, choice: Choice) {
         if ui.button(format!("{text} ⏵")).clicked() {
-            self.commands.push(Command::Ask(Ask::pick(choice, at)));
+            self.commands.push(Command::Ask(Ask::pick(choice)));
         }
     }
 }
@@ -56,7 +56,7 @@ impl Given {
 impl Menu {
     /// Draws the open menu, if one is, at `pos`.
     pub fn draw(&mut self, editor: &mut Editor, ui: &Ui, pos: Pos2) -> Option<Item> {
-        let (count, Ask { asked: Asked::Menu(of), at, .. }) = editor.asked.clone()? else { return None };
+        let (count, Ask { asked: Asked::Menu(of), .. }) = editor.asked.clone()? else { return None };
         let open = editor.shown()?;
         if self.of != count {
             let name = match &of {
@@ -75,13 +75,13 @@ impl Menu {
                 ui.style_mut().visuals.button_frame = false;
                 ui.set_max_width(WIDTH);
                 ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| match &of {
-                    Of::Background(place) => background(ui, *place, &mut given),
+                    Of::Add => add(ui, &mut given),
                     Of::Item(Item::Edge(id)) => {
                         if let Some(e) = graph.edges.iter().find(|e| EdgeId::of(e) == *id) {
                             self.edge(ui, &editor.library, graph, e, &mut given);
                         }
                     }
-                    Of::Item(item) => node(ui, graph, item, at, &mut given),
+                    Of::Item(item) => node(ui, graph, item, &mut given),
                     Of::Port { end, output } => port(ui, &editor.library, graph, end, *output, &mut given),
                 });
             });
@@ -184,39 +184,41 @@ fn shown(ui: &mut Ui, library: &Described, graph: &BuiltStructure, from: &End, s
     }
 }
 
-/// The background menu's entries that begin a program.
-/// The background menu's entries, by the key a tour names them with (`{menu KEY}`).
-pub(crate) const ENTRIES: [(&str, &str); 3] = [("node", ADD_NODE), ("input", ADD_INPUT), ("output", ADD_OUTPUT)];
+/// The button that opens the menu of what can be added.
+pub(crate) const ADD: &str = "+ add";
+
+/// It and that menu's entries, by the key a tour names them with (`{menu KEY}`).
+pub(crate) const ENTRIES: [(&str, &str); 4] = [("add", ADD), ("node", ADD_NODE), ("input", ADD_INPUT), ("output", ADD_OUTPUT)];
 
 pub(crate) const ADD_NODE: &str = "add a node";
 pub(crate) const ADD_INPUT: &str = "add an input node";
 const ADD_OUTPUT: &str = "add an output node";
 
-fn background(ui: &mut Ui, at: [f32; 2], given: &mut Given) {
-    given.pick(ui, ADD_NODE, Choice::Node { at, wire: None }, Some(at));
-    given.pick(ui, ADD_INPUT, Choice::Input { at }, Some(at));
-    given.pick(ui, ADD_OUTPUT, Choice::Output { at }, Some(at));
+fn add(ui: &mut Ui, given: &mut Given) {
+    given.pick(ui, ADD_NODE, Choice::Node { bound: None });
+    given.pick(ui, ADD_INPUT, Choice::Input);
+    given.pick(ui, ADD_OUTPUT, Choice::Output);
     ui.separator();
     given.entry(ui, "paste", [Command::Paste { text: None }]);
 }
 
-fn node(ui: &mut Ui, graph: &BuiltStructure, item: &Item, at: Option<[f32; 2]>, given: &mut Given) {
+fn node(ui: &mut Ui, graph: &BuiltStructure, item: &Item, given: &mut Given) {
     match item {
         Item::Node(id) => {
             let Some(n) = graph.nodes.iter().find(|n| n.id == *id) else { return };
             let id = || id.clone();
-            given.pick(ui, &format!("component: {}", n.component), Choice::Component { id: id() }, at);
-            given.pick(ui, &format!("unit: {}", n.unit.as_deref().unwrap_or("the default one")), Choice::Unit { id: id() }, at);
-            given.pick(ui, &format!("API: {}", n.api.as_deref().unwrap_or("not stated")), Choice::Api { id: id() }, at);
+            given.pick(ui, &format!("component: {}", n.component), Choice::Component { id: id() });
+            given.pick(ui, &format!("unit: {}", n.unit.as_deref().unwrap_or("the default one")), Choice::Unit { id: id() });
+            given.pick(ui, &format!("API: {}", n.api.as_deref().unwrap_or("not stated")), Choice::Api { id: id() });
             let unit = n.unit.as_ref().and_then(|k| graph.topology.unit(k));
             // Where there is no choice, what is stated stays to be taken out.
             if unit.is_some_and(|u| u.devices.len() > 1) || !n.on.is_empty() {
                 let on = if n.on.is_empty() { "not stated".into() } else { n.on.join(",") };
-                given.pick(ui, &format!("devices: {on}"), Choice::Devices { id: id() }, at);
+                given.pick(ui, &format!("devices: {on}"), Choice::Devices { id: id() });
             }
         }
-        Item::Input(name) => given.pick(ui, "type", Choice::InputType { name: name.clone() }, at),
-        Item::Output(name) => given.pick(ui, "shows", Choice::OutputFrom { name: name.clone() }, at),
+        Item::Input(name) => given.pick(ui, "type", Choice::InputType { name: name.clone() }),
+        Item::Output(name) => given.pick(ui, "shows", Choice::OutputFrom { name: name.clone() }),
         Item::Edge(_) => return,
     }
     ui.separator();
@@ -239,6 +241,11 @@ fn port(ui: &mut Ui, library: &Described, graph: &BuiltStructure, end: &End, out
         given.entry(ui, "output", [Command::Edit(Which::Shown, add)]);
         shown(ui, library, graph, end, Command::SeePort(end.clone()), given);
     }
+    let (new, bound) = match output {
+        true => ("a new node taking it", Loose::From(end.clone())),
+        false => ("a new node giving it", Loose::Into(end.clone())),
+    };
+    given.pick(ui, new, Choice::Node { bound: Some(bound) });
     let here: Vec<EdgeId> = graph.edges.iter().filter(|e| if output { e.from == *end } else { e.to == *end }).map(EdgeId::of).collect();
     if here.is_empty() {
         ui.weak("not bound");

@@ -38,9 +38,9 @@ Windows it exits at once, missing DLLs); its `update` does the same. Run this ch
 On Windows, `target\release\multirenderer.exe` runs as built too: the build puts Rust's std DLL
 beside it.
 
-The program opens on a canvas with its renderer running; the View shows what it gives. Click a
-tile of the View and fly with W A S D and the mouse (Esc gives the keyboard back). The first
-edit of a shipped program makes your own copy of it, a `.rs` file where the editor was started.
+The program opens as its source, what each line makes beside it, its renderer running; the View
+shows what it gives. Click a tile of the View and fly with W A S D and the mouse (Esc gives the
+keyboard back). The first edit of a shipped program makes your own copy of it, a `.rs` file where the editor was started.
 The [tour of the editor](docs/overview/editor-tour.md) goes on from there; the Keys pane lists every
 key and gesture.
 

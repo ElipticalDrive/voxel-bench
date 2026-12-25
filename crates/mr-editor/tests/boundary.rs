@@ -20,7 +20,7 @@ use mr_editor::{
     command::{Ask, Asked, Command},
     doc::Item,
     editor::{Editor, Open},
-    scene,
+    explain,
     session::{Launch, State},
 };
 use mr_parts::image::Image;
@@ -260,7 +260,7 @@ fn each_inputs_world_line_picks_the_one_world_for_every_input() {
     }
     let these = |w: [&str; 2]| ["sky", "world"].into_iter().zip(w).map(|(i, w)| (i.to_string(), w.to_string())).collect::<Vec<_>>();
     // Picked on `sky`'s line: both take it (its settings held on the first, `world`).
-    e.push(Command::Ask(Ask::pick(Choice::Worlds, None)));
+    e.push(Command::Ask(Ask::pick(Choice::Worlds)));
     e.push(Command::Choose(other.into()));
     assert!(e.frame().is_empty() && e.asked.is_none());
     assert_eq!(open(&e).around.world.as_deref(), Some(other));
@@ -312,7 +312,7 @@ fn one_world_feeds_its_inputs() {
     }
     // The picker of its worlds.
     let Some(Line::Pick { choice, .. }) = first.first() else { panic!("{first:?}") };
-    e.push(Command::Ask(Ask::pick(choice.clone(), None)));
+    e.push(Command::Ask(Ask::pick(choice.clone())));
     e.push(Command::Choose(world.name.into()));
     assert!(e.frame().is_empty() && e.asked.is_none());
     let mut all = mr_testing::worlds_chosen(&structure("spine"));
@@ -365,16 +365,9 @@ fn inputs_nothing_feeds_or_reads_say_so() {
     e.push(Command::parse("input-field view nothing 3").unwrap());
     let refused = e.settle();
     assert!(refused.len() == 1 && refused[0].contains("has no field `nothing`"), "{refused:?}");
-    let o = open(&e);
-    let mut opened = o.doc.layout.clone();
-    opened.fold(Item::Input("view".into()), false);
-    let shown = scene::Shown { graph: o.doc.graph(), layout: &opened, library: &e.library, reasons: o.session.reasons(), failure: None, status: None, building: &[], form: scene::Form::Full, outside: e.outside(o) };
-    let s = scene::Scene::of(&shown, &mut |t, size, _| [t.len() as f32 * size * 0.5, size * 1.25]);
-    let node = |name: &str| s.nodes.iter().find(|n| n.item == Item::Input(name.into())).unwrap();
-    assert!(node("nobodys").dropped && !node("view").dropped);
-    let all: Vec<Line> = node("view").lines.iter().map(|l| l.0.clone()).collect();
-    assert_eq!(row(&all, "fov").value, 70.0);
-    assert!(row(&all, "fov").refused.is_empty());
+    let fov = placed(&e, "fov");
+    assert_eq!(fov.value, 70.0);
+    assert!(fov.refused.is_empty());
 }
 
 #[test]
@@ -418,12 +411,9 @@ fn features_are_rows_of_outputs() {
 /// program not compiling at the row they name.
 fn placed(e: &Editor, feature: &str) -> Row {
     let o = open(e);
-    let mut opened = o.doc.layout.clone();
-    opened.fold(Item::Input("view".into()), false);
-    let shown = scene::Shown { graph: o.doc.graph(), layout: &opened, library: &e.library, reasons: o.session.reasons(), failure: None, status: None, building: &[], form: scene::Form::Full, outside: e.outside(o) };
-    let s = scene::Scene::of(&shown, &mut |t, size, _| [t.len() as f32 * size * 0.5, size * 1.25]);
-    let node = s.nodes.iter().find(|n| n.item == Item::Input("view".into())).unwrap();
-    row(&node.lines.iter().map(|l| l.0.clone()).collect::<Vec<_>>(), feature)
+    let mut rows = lines(e, "view");
+    boundary::place(&mut rows, explain::reasons(&e.library, o, &Item::Input("view".into())));
+    row(&rows, feature)
 }
 
 /// A world chosen that uses what the program lacks: refused at the view's own rows, each the

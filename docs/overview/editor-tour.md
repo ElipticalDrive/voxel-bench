@@ -20,22 +20,21 @@ what to see. The [editor's reference](../editor/README.md) describes every pane 
 
 ## 1. Open the renderer
 
-Press Ctrl+W and pick `forest`. A double click on the canvas's background fits the graph.
+Press Ctrl+W and pick `forest`.
 
-![The source on the left, its graph in the middle, the forest on the right](pictures/editor-opened.webp)
-
-There is a box for each node the program names. `📄 text` above the canvas shows the source and
-`✏ graph` the canvas again: [two views of one program](../editor/editing.md).
+The source stands on the left and the forest on the right. Beside each line stands
+[what it makes](../editor/beside-the-lines.md): a node with its component, its knobs, what it reads
+and who reads it. A click on a name opens all of it.
 
 ## 2. Fly
 
 Click the picture. W A S D, Space and Shift move, dragging looks around, Esc gives the keyboard
-back. When you stop, the boxes are marked `unchanged`: [nothing runs](features.md) until something
+back. When you stop, the nodes are marked `unchanged`: [nothing runs](features.md) until something
 changes.
 
 ## 3. Swap the walk
 
-On the node `walk`, click the component's name, `dda`, pick `esvo_walk`, and save with Ctrl+S. One
+Beside the line of `walk`, click the component's name, `dda`, pick `esvo_walk`, and save with Ctrl+S. One
 word of the source changes. The old program runs on until the new one is built, and the picture
 stays the same.
 
@@ -47,26 +46,25 @@ save. The colours change, and the shadows are now read from maps. `occlusion` is
 
 ## 5. Move nodes to the GPU
 
-Right-click `walk`, choose its unit, and pick `card`. Do the same for `prim` and `tone`, then
-save. The three boxes carry a `card` chip.
+Right-click the name `walk`, choose its unit, and pick `card`. Do the same for `prim` and `tone`, then
+save. The three rows say `unit card`.
 
 Leave the nodes that cast rays for the light on the CPU, and `shade` with them: on the GPU they can
 hang it with some walks and stores.
 
 ## 6. Ask for a feature
 
-Open the rows of the output node `image` with `⏵` and tick `occlusion`. Corners and crevices darken.
-The rows offer what the wired nodes [support](features.md).
+Click the name `image` and tick `occlusion` among its rows. Corners and crevices darken.
+The rows offer what the nodes it is made by [support](features.md).
 
 ![The output's features in the Inspector, occlusion ticked, and the forest with dark crevices](pictures/editor-feature.webp)
 
 ## 7. Make a mistake
 
-Drag the end of the wire at `prim`'s input `camera` away, drop it on the background, and save.
-`prim` turns red, with the reason under its name, and the last program that worked keeps running.
+Click the name `prim`, then its port `camera`, choose `unbind cam.camera`, and save. The line of
+`prim` turns red, saying that it needs its input `camera`, and the last program that worked keeps
+running.
 Ctrl+Z and Ctrl+S put it right.
-
-![The node prim in red, saying that it needs its input camera](pictures/editor-mistake.webp)
 
 ## 8. Turn a knob
 
@@ -76,7 +74,7 @@ See [knobs](../editor/knobs.md).
 
 ## 9. Look inside an edge
 
-Right-click the wire from `prim` to `shade` and choose `show in the view`. In the menu at the new
+Click the name `prim`, and at its port `hits` the `👁` after `shade.hits`. In the menu at the new
 tile's upper right corner, pick the field `t`: the distance each ray travelled, as colours. Any
 value that can be stored can be [looked at](../editor/the-view.md) so.
 
@@ -88,7 +86,7 @@ Press Ctrl+K, type `show cost`, and fly a little. The Cost pane lists each funct
 milliseconds. What runs on the GPU is marked `not measured` here, and what could not be assigned
 stands as `unaccounted`.
 
-![The Cost pane listing functions by their time, the costliest node coloured on the canvas](pictures/editor-cost.webp)
+![The Cost pane listing functions by their time, the costliest first](pictures/editor-cost.webp)
 
 ## 11. Add an effect after the picture
 

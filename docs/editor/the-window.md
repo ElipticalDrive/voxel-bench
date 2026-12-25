@@ -6,7 +6,7 @@ place: the centre, a group of tabs, or a window of its own.
 
 | Pane | Starts in | Shows |
 |---|---|---|
-| Graph | the centre | the shown program's canvas or, by the switch above it, its text |
+| Text | the centre | the shown program's source, beside each line what it makes, and why it does not build |
 | View | the right dock, upper | what the open programs give, flown through |
 | Inspector | the right dock, lower | what is selected, in full |
 | Knobs | the right dock, lower | every knob of the shown program, by node, with a filter |
@@ -14,10 +14,9 @@ place: the centre, a group of tabs, or a window of its own.
 | Status | the right dock, lower | how every open program runs: speed, placement, builds |
 | Keys | the right dock, lower | every key and mouse gesture |
 | Library | the left dock | what there is: components, edge types, APIs, worlds |
-| Text | the left dock | the shown program's source, and why it does not build |
 | Log | the bottom dock | what happened, with its time and program |
 | Cost | the right dock, lower | what the shown program's frame costs, row by row: functions, the rest, unaccounted |
-| Explain | the right dock, lower | what the pointer is over, else what is selected, in sentences; with neither, what each mark of the canvas means |
+| Explain | the right dock, lower | what the pointer is over, else what is selected, in sentences; with neither, what each mark beside a program's lines means |
 | Inputs | the right dock, lower | every input node of the shown program, its fields, world and settings, with a filter |
 
 A value the View shows can be taken out into [a pane of its own](the-view.md), beside these.
@@ -36,7 +35,7 @@ strip shows its dock until the pointer leaves; a click on the strip keeps it ope
 gap beside a dock sizes it (between 5 % and 85 % of the window); the gap between the two right
 groups sizes the upper one.
 
-**Swapping.** ⇄ in the toolbar puts the View in the centre and the graph where the View was,
+**Swapping.** ⇄ in the toolbar puts the View in the centre and the text where the View was,
 or back. F11 shows the active pane fullscreen on the display the window is on (the toolbar and the docks
 are hidden; a pane in a window of its own leaves it meanwhile): the pane last pressed in,
 brought forward by its tab or shown by its button, else the centre's, wherever it is; F11 or
@@ -54,7 +53,7 @@ Escape leaves. A command that cannot be made now is dim and says why: nothing to
 nothing selected, nothing copied, no program shown, or a step only a script takes (`wait`,
 `window`, `shot`).
 
-**The tour.** The command `tour` (in the palette; the empty graph's hint names it) opens a
+**The tour.** The command `tour` (in the palette; the empty program's hint names it) opens a
 new program (`new`: its source written, its build empty, not built until it is saved; unless the
 one shown is empty) and a window at the bottom left that builds a first
 program step by step, up to a picture in the view: each step says what to do and where, in the
@@ -75,12 +74,10 @@ before (it stays until the program changes), `leave` closes it. The tour is a fi
   of your own is built with cargo and run to be listed, as opening it does: its leading comment, then what it
   is made of (node types, components, input types, devices and APIs it states; with no comment,
   that first); the words typed narrow the list over the path, the comment and what it is made
-  of, and Enter opens the first left; a click keys a file, a double click opens it. Beside each file its graph is drawn small, without text:
-  its boxes and wires laid out as the canvas lays them, inputs and outputs tinted by their type
-  (laid out once, when the file is read; what was read is kept across openings of the picker,
-  and a file is read again only when its modification time or size changed). Listed (not as a tree), a header over the list, `order by name | changed | nodes`, orders it: a click orders by that, ascending; again, descending (`picker-sort`; kept with the session as the choice of tree or list is; files not read go last; the tree keeps its own order). Hovering a file shows its card beside the list, in
-  the window: the file's whole leading comment, what it
-  is made of by facet, and its graph drawn larger, each box with its name where it fits. Once
+  of, and Enter opens the first left; a click keys a file, a double click opens it. What was read is kept across openings of the picker,
+  and a file is read again only when its modification time or size changed. Listed (not as a tree), a header over the list, `order by name | changed | nodes`, orders it: a click orders by that, ascending; again, descending (`picker-sort`; kept with the session as the choice of tree or list is; files not read go last; the tree keeps its own order). Hovering a file shows its card beside the list, in
+  the window: the file's whole leading comment and what it
+  is made of by facet. Once
   the arrows move, the card is of the file they are at, until the pointer moves again. Above the list, chips: every value of what the files
   listed are made of, by facet (node types, components, inputs, devices, APIs: nothing named by
   hand), each with how many files left have it, dimmed at none. The telling facets come first,
@@ -118,12 +115,11 @@ before (it stays until the program changes), `leave` closes it. The tour is a fi
   again applies each program as it then stands. ↻ restarts the shown program's renderer (F5);
   `cap fps` and `want fps` take a frame cap and the rate wanted (a number above 0, empty for none; typed
   as a number under [Knobs](knobs.md) is, a refused value red).
-- ⇄ swaps the View and the graph; ⚙ opens the
+- ⇄ swaps the View and the text; ⚙ opens the
   [preferences](preferences-and-what-is-kept.md); a notice and the reason a command was refused
   are written at the end.
 
-**A program's state** is the dot on its tab, the line under the canvas's top edge (one row, cut
-where it is longer, whole on hover: the canvas does not move when it changes), in the Status
+**A program's state** is the dot on its tab, the line over its text, in the Status
 and in the View's tiles. It is one of:
 
 | State | Colour | Says |

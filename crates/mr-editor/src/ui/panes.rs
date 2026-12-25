@@ -30,14 +30,14 @@ pub struct About {
 
 pub(crate) static PANES: &[About] = &[
     About {
-        pane: Pane::GRAPH,
-        icon: "✏",
-        title: "Graph",
-        doc: "the shown program's canvas or, by the switch above it, its text",
+        pane: Pane::TEXT,
+        icon: "📄",
+        title: "Text",
+        doc: "the shown program's source, beside each line what it makes, and why it does not build",
         home: Place::Centre,
-        bare: true,
+        bare: false,
         window: [1200.0, 800.0],
-        draw: |u, e, ui, _| u.graph(e, ui),
+        draw: |u, e, ui, _| u.text(e, ui),
     },
     About {
         pane: Pane::VIEW,
@@ -110,16 +110,6 @@ pub(crate) static PANES: &[About] = &[
         draw: |u, e, ui, _| u.library.draw(e, ui),
     },
     About {
-        pane: Pane::Of("text"),
-        icon: "📄",
-        title: "Text",
-        doc: "the shown program's source, and why it does not build",
-        home: Place::Group(Group::Left),
-        bare: false,
-        window: [640.0, 760.0],
-        draw: |u, e, ui, _| u.text(e, ui),
-    },
-    About {
         pane: Pane::Of("log"),
         icon: "📜",
         title: "Log",
@@ -131,7 +121,7 @@ pub(crate) static PANES: &[About] = &[
     },
     About { pane: Pane::Of("cost"), icon: "🔥", title: "Cost", doc: "what the shown program's frame costs, row by row: functions, the rest, unaccounted", home: Place::Group(Group::RightLower), bare: false, window: [640.0, 760.0], draw: |_, e, ui, _| super::cost::pane(e, ui) },
     About { pane: Pane::Of("inputs"), icon: "📥", title: "Inputs", doc: "every input node of the shown program, its fields, world and settings, with a filter", home: Place::Group(Group::RightLower), bare: false, window: [520.0, 760.0], draw: |u, e, ui, _| u.inputs.draw(e, ui) },
-    About { pane: Pane::Of("explain"), icon: "💡", title: "Explain", doc: "what the pointer is over, else what is selected, in sentences; with neither, what each mark of the canvas means", home: Place::Group(Group::RightLower), bare: false, window: [560.0, 760.0], draw: |_, e, ui, _| super::explain::pane(e, ui) },
+    About { pane: Pane::Of("explain"), icon: "💡", title: "Explain", doc: "what the pointer is over, else what is selected, in sentences; with neither, what each mark beside a program's lines means", home: Place::Group(Group::RightLower), bare: false, window: [560.0, 760.0], draw: |_, e, ui, _| super::explain::pane(e, ui) },
 ];
 
 /// What every value taken out of the View is as a pane; which it is, the editor says
@@ -148,7 +138,7 @@ static TAKEN: About = About {
 };
 
 impl Pane {
-    pub const GRAPH: Pane = Pane::Of("graph");
+    pub const TEXT: Pane = Pane::Of("text");
     pub const VIEW: Pane = Pane::Of("view");
 
     /// Those of the table.

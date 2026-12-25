@@ -14,7 +14,7 @@ use crate::{
 pub enum On {
     Window,
     Panes,
-    Canvas,
+    Lines,
     View,
     Rows,
     Picker,
@@ -25,7 +25,7 @@ impl On {
     const ALL: [(On, &'static str); 7] = [
         (On::Window, "everywhere"),
         (On::Panes, "panes"),
-        (On::Canvas, "the program's canvas"),
+        (On::Lines, "beside a program's lines"),
         (On::View, "a tile of the view"),
         (On::Rows, "values and names typed"),
         (On::Picker, "a picker"),
@@ -33,16 +33,12 @@ impl On {
     ];
 }
 
-/// Where within its place a gesture is made: on the canvas, what the pointer is over. A
-/// gesture of none is made anywhere in its place.
+/// Where within its place a gesture is made. A gesture of none is made anywhere in its place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum At {
-    Node,
+    /// Beside a line, the name of what the line makes; a port's name.
+    Name,
     Port,
-    Wire,
-    Background,
-    /// While a wire is dragged.
-    Dragged,
     /// While it has the keyboard.
     Keyboard,
     /// A pane's tab, a dock's strip, the gap beside a dock.
@@ -53,9 +49,8 @@ pub enum At {
     Row,
     Mark,
     Typing,
-    /// In a list, a name naming a node or edge; a component of the library.
+    /// In a list, a name naming a node or edge.
     Named,
-    Component,
 }
 
 /// One way to make a gesture.
@@ -64,10 +59,8 @@ pub enum By {
     Key(Modifiers, Key),
     Modifier(Modifiers),
     Click(Modifiers, PointerButton),
-    DoubleClick(PointerButton),
     Drag(Modifiers, PointerButton),
     Wheel,
-    Pinch,
     /// The pointer rests there.
     Rest,
     /// What the system calls copying, pasting.
@@ -122,21 +115,14 @@ gestures! {
     OPEN_DOCK: Panes (Strip) [By::Click(NONE, LEFT)] "a dock's strip: opens the dock" => "collapse";
     SIZE_DOCK: Panes (Gap) [By::Drag(NONE, LEFT)] "the gap beside a dock: its size" => "dock-size";
 
-    PICK: Canvas (Node, Wire, Background) [By::Click(NONE, LEFT)] "select a node or wire; on the background, none" => "pick";
-    PICK_ALSO: Canvas (Node, Wire) [By::Click(SHIFT, LEFT)] "select it too, or not any more" => "pick-also";
-    PICK_ALL: Canvas (Background) [By::Drag(SHIFT, LEFT)] "on the background: select what a rectangle holds";
-    PAN: Canvas (Background) [By::Drag(NONE, LEFT), By::Drag(NONE, MIDDLE), By::Drag(NONE, RIGHT)] "on the background: move the view" => "look";
-    ZOOM: Canvas [By::Wheel, By::Pinch] "zoom about the pointer" => "zoom";
-    FIT: Canvas (Background) [By::DoubleClick(LEFT)] "on the background: the whole graph" => "fit";
-    MOVE_NODE: Canvas (Node) [By::Drag(NONE, LEFT)] "a node: move it and what is selected with it" => "move";
-    RENAME: Canvas (Node) [By::DoubleClick(LEFT)] "a node: rename it" => "rename-node";
-    WIRE: Canvas (Port) [By::Drag(NONE, LEFT)] "from a port or a wire's end: bind, rebind; dropped on nothing, unbind or a new node";
-    DROP_WIRE: Canvas (Dragged) [By::Key(NONE, Key::Escape)] "let go of the wire dragged";
-    MENU: Canvas (Node, Wire, Port, Background) [By::Click(NONE, RIGHT)] "what can be done with a node, wire, port or the background" => "menu";
-    DELETE: Canvas [By::Key(NONE, Key::Delete)] "remove what is selected" => "delete";
-    COPY: Canvas [By::Copy] "copy what is selected" => "copy";
-    PASTE: Canvas [By::Paste] "paste what was copied" => "paste";
-    DUPLICATE: Canvas [By::Key(COMMAND, Key::D)] "another of what is selected" => "duplicate";
+    PICK: Lines (Name) [By::Click(NONE, LEFT)] "a name: select it, all of it shown under its row" => "pick";
+    PICK_ALSO: Lines (Name) [By::Click(SHIFT, LEFT)] "a name: select it too, or not any more" => "pick-also";
+    MENU: Lines (Name) [By::Click(NONE, RIGHT)] "a name: what can be done with it" => "menu";
+    PORT: Lines (Port) [By::Click(NONE, LEFT)] "a port's name: what can be done with the port" => "menu";
+    DELETE: Lines [By::Key(NONE, Key::Delete)] "remove what is selected" => "delete";
+    COPY: Lines [By::Copy] "copy the source lines of what is selected" => "copy";
+    PASTE: Lines [By::Paste] "paste what was copied" => "paste";
+    DUPLICATE: Lines [By::Key(COMMAND, Key::D)] "another of what is selected" => "duplicate";
 
     FLY: View [By::Click(NONE, LEFT)] "gives the tile the keyboard, for the keys below";
     LOOK: View [By::Drag(NONE, LEFT), By::Drag(NONE, RIGHT), By::Drag(NONE, MIDDLE)] "look around";
@@ -179,8 +165,7 @@ gestures! {
     CHOOSE: Picker [By::Key(NONE, Key::Enter), By::Click(NONE, LEFT)] "pick the entry" => "choose";
     CLOSE: Picker [By::Key(NONE, Key::Escape)] "close it";
 
-    GO_TO: Lists (Named) [By::Click(NONE, LEFT)] "a node's or edge's name, a line of the log naming one: select it on the canvas" => "pick";
-    ADD: Lists (Component) [By::Drag(NONE, LEFT)] "a component of the library: onto the canvas, a node of it there" => "add-at";
+    GO_TO: Lists (Named) [By::Click(NONE, LEFT)] "a node's or edge's name, a line of the log naming one: select it" => "pick";
 }
 
 impl By {
@@ -199,10 +184,8 @@ impl By {
             By::Key(m, k) => format!("{}{}", with(m), k.name()),
             By::Modifier(m) => with(m).trim_end_matches('+').into(),
             By::Click(m, b) => format!("{}{} click", with(m), button(b)),
-            By::DoubleClick(b) => format!("{} double click", button(b)),
             By::Drag(m, b) => format!("{}{} drag", with(m), button(b)),
             By::Wheel => "wheel".into(),
-            By::Pinch => "pinch".into(),
             By::Rest => "rest".into(),
             By::Copy => "Ctrl+C".into(),
             By::Paste => "Ctrl+V".into(),
@@ -225,12 +208,11 @@ impl By {
 /// The modifiers in the order [`By::held`] gives them, by name.
 const HELD: [&str; 3] = ["Shift", "Alt", "Ctrl"];
 
-/// The gestures of `on` made where `now` holds (a gesture of no place: anywhere there, but
-/// while a wire is dragged), each with its ways made with what `mods` holds, in words ("left
+/// The gestures of `on` made where `now` holds (a gesture of no place: anywhere there), each with its ways made with what `mods` holds, in words ("left
 /// click: select it"); then the modifiers that would make others there.
 pub(crate) fn here(on: On, now: &[At], mods: Modifiers) -> (Vec<String>, Vec<&'static str>) {
     let held = |b: &By| b.held() == [mods.shift, mods.alt, mods.ctrl || mods.command];
-    let place = |g: &&Gesture| g.at.is_empty() && !now.contains(&At::Dragged) || g.at.iter().any(|a| now.contains(a));
+    let place = |g: &&Gesture| g.at.is_empty() || g.at.iter().any(|a| now.contains(a));
     // What is held with a modifier makes the window's gestures too.
     let any = mods.shift || mods.alt || mods.ctrl || mods.command;
     let all = ALL.iter().filter(|g| place(g) && g.on == on || any && g.on == On::Window);
@@ -287,12 +269,11 @@ impl Gesture {
         self.by.iter().any(down) as i32 as f64
     }
 
-    /// Its click or double click on `r`.
+    /// Its click on `r`.
     pub fn clicked(&self, r: &Response) -> bool {
         let shift = r.ctx.input(|i| i.modifiers.shift);
         self.by.iter().any(|b| match b {
             By::Click(m, b) => r.clicked_by(*b) && m.shift == shift,
-            By::DoubleClick(b) => r.double_clicked_by(*b),
             _ => false,
         })
     }
@@ -320,11 +301,6 @@ impl Gesture {
     /// The wheel's turn.
     pub(crate) fn turned(&self, i: &InputState) -> f32 {
         if self.by.contains(&By::Wheel) { i.smooth_scroll_delta.y } else { 0.0 }
-    }
-
-    /// The factor pinched by.
-    pub(crate) fn pinched(&self, i: &InputState) -> f32 {
-        if self.by.contains(&By::Pinch) { i.zoom_delta() } else { 1.0 }
     }
 
     /// The text of a copy or paste among `events` (a copy's is empty).
@@ -374,7 +350,7 @@ pub(crate) fn shortcuts(editor: &mut Editor, ctx: &Context, flying: bool) {
         editor.push(Command::Restart(Which::Shown));
     }
     if !flying && WORLDS.taken(ctx) && editor.shown().is_some() {
-        editor.push(Command::Ask(crate::command::Ask::pick(crate::choose::Choice::Worlds, None)));
+        editor.push(Command::Ask(crate::command::Ask::pick(crate::choose::Choice::Worlds)));
     }
     if !flying && PALETTE.taken(ctx) { editor.push(crate::palette::open()); }
     if PAUSE.taken(ctx) {
@@ -396,7 +372,7 @@ pub(crate) fn shortcuts(editor: &mut Editor, ctx: &Context, flying: bool) {
         if !flying && selected && DELETE.taken(ctx) {
             editor.push(Command::Delete);
         }
-        if !flying && editor.docks.visible(Pane::GRAPH) {
+        if !flying && editor.docks.visible(Pane::TEXT) {
             // The window gives copying and pasting as what they are, not as keys.
             let events = ctx.input(|i| i.events.clone());
             if selected && COPY.given(&events).is_some() {

@@ -7,11 +7,12 @@ use egui::{
 };
 use egui_extras::syntax_highlighting::{self, CodeTheme};
 
-use super::{RED, beside::{self, Beside, Did}, keys};
+use super::{RED, beside::{self, Beside, Did}, hint, keys, menu};
 use crate::{
-    command::{Command, Which},
+    command::{Ask, Command, Of, Which},
     doc::Typing,
     editor::{Editor, Running},
+    explain::{Key, look},
 };
 
 /// The share of the pane the code has, beside it what its lines make.
@@ -48,7 +49,7 @@ impl Text {
     /// its file written is built and swapped in; typed in where it is shipped, it is the user's
     /// own copy from then on. Its build's diagnostics stand at
     /// their lines; the lines that made what is selected are marked, and the caret in a line
-    /// that made nodes selects them on the canvas: by the places the structure recorded alone.
+    /// that made nodes selects them: by the places the structure recorded alone.
     fn source(&mut self, editor: &mut Editor, id: u64, ui: &mut egui::Ui) {
         let Some(open) = editor.graphs.iter().find(|o| o.id == id) else { return };
         let Some(code) = open.doc.code() else { return };
@@ -67,7 +68,12 @@ impl Text {
         let selected = open.doc.lines_of(&open.selected);
         let stem = open.doc.from.as_ref().and_then(|f| f.file_stem()).map_or("program".into(), |s| s.to_string_lossy().into_owned());
         let dirty = open.doc.dirty();
+        let empty = diagnosed.is_empty() && reasons.is_empty() && crate::tour::empty(open.doc.graph());
         ui.horizontal_wrapped(|ui| {
+            if ui.button(menu::ADD).tip("a node, an input or an output, written into the source; what was copied").clicked() {
+                editor.push(Command::Ask(Ask::menu(Of::Add)));
+                self.beside.asked_here(ui);
+            }
             beside::cost_switch(ui, timed).into_iter().for_each(|c| editor.push(c));
             if shipped {
                 ui.label(RichText::new("a shipped program's source: typing here makes your own copy").italics());
@@ -110,6 +116,9 @@ impl Text {
                 self.go = Some(*line);
             }
         }
+        if empty {
+            hint::begin(ui);
+        }
         if let Some(open) = editor.graphs.iter().find(|o| o.id == id) {
             let did = self.beside.elsewhere(editor, open, ui);
             self.done(did, editor);
@@ -132,7 +141,7 @@ impl Text {
             job.wrap.max_width = f32::INFINITY;
             ui.fonts_mut(|f| f.layout_job(job))
         };
-        // Its text's history is the document's: a canvas edit and typing undone in the order made.
+        // Its text's history is the document's: an edit made beside a line and typing undone in the order made.
         if ui.memory(|m| m.has_focus(field)) {
             if keys::REDO.taken(ui.ctx()) {
                 editor.push(Command::Redo);
@@ -173,13 +182,13 @@ impl Text {
                 }
                 let said: Vec<&str> = diagnosed.iter().filter(|d| d.0 == line).map(|d| d.1.as_str()).collect();
                 if !said.is_empty() {
-                    behind.push(egui::Shape::rect_filled(wide, 0.0, RED.gamma_multiply(0.18)));
+                    behind.push(egui::Shape::rect_filled(wide, 0.0, look(Key::LineWrong).fill));
                 }
                 if went == Some(line) {
                     ui.scroll_to_rect(wide, Some(egui::Align::Center));
                 }
                 if selected.contains(&line) {
-                    behind.push(egui::Shape::rect_filled(wide, 0.0, super::ORANGE.gamma_multiply(0.16)));
+                    behind.push(egui::Shape::rect_filled(wide, 0.0, look(Key::LinePicked).fill));
                     if scroll {
                         ui.scroll_to_rect(wide, Some(egui::Align::Center));
                     }
@@ -187,7 +196,7 @@ impl Text {
                 let last = row.ends_with_newline || std::ptr::eq(row, out.galley.rows.last().expect("a row"));
                 if last && !said.is_empty() {
                     let at = rect.right_top() + egui::vec2(24.0, 0.0);
-                    right = right.max(painter.text(at, Align2::LEFT_TOP, said.join("  ·  "), font.clone(), RED).right() + 8.0);
+                    right = right.max(painter.text(at, Align2::LEFT_TOP, said.join("  ·  "), font.clone(), look(Key::LineWrong).words).right() + 8.0);
                 }
                 line += u32::from(row.ends_with_newline);
             }

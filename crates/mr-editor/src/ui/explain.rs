@@ -1,21 +1,12 @@
-//! The Explain pane: what the pointer is over (as the hint line learns it), else what is selected
-//! on the shown program's canvas, in sentences; with neither, the legend of every mark the canvas
-//! draws, each drawn small beside its meaning.
-use egui::{ScrollArea, Sense, Ui, Vec2};
+//! The Explain pane: what the pointer is over, else what is selected of the shown program, in
+//! sentences; with neither, the legend of every mark drawn beside a program's lines, each drawn
+//! beside its meaning.
+use egui::{RichText, ScrollArea, Ui};
 
-use super::{canvas, hint::Under};
 use crate::{
     editor::Editor,
     explain::{self, Explained, MARKS, Pointed},
 };
-
-impl Under {
-    /// What the Explain pane says over it.
-    pub fn of(mut self, pointed: Pointed) -> Under {
-        self.of = Some(pointed);
-        self
-    }
-}
 
 /// Where what the pointer is over is kept for the pane, with the pass it was learnt in.
 fn pointed_id() -> egui::Id {
@@ -47,11 +38,10 @@ pub fn pane(editor: &mut Editor, ui: &mut Ui) {
             }
         }
         Explained::Legend => {
-            ui.weak("Nothing is pointed at or selected: what the canvas's marks mean. Point at something or select it to have it explained.");
+            ui.weak("Nothing is pointed at or selected: what the marks beside a program's lines mean. Point at something or select it to have it explained.");
             for m in MARKS.iter() {
                 ui.horizontal(|ui| {
-                    let (r, _) = ui.allocate_exact_size(Vec2::new(64.0, 18.0), Sense::hover());
-                    canvas::sample(ui, r, m);
+                    ui.label(RichText::new(m.sample).color(m.look.words).background_color(m.look.fill));
                     ui.label(format!("{}: {}", m.mark, m.means));
                 });
             }

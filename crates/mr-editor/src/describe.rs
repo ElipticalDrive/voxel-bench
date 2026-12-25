@@ -16,7 +16,7 @@ use mr_parts::{Dimensions, Viewpoint};
 
 use crate::{
     boundary::By,
-    doc::{EdgeId, Item, Timing},
+    doc::{EdgeId, Item},
 };
 
 /// The declared default of knob `knob` of `component`; `None`: it declares none of that name.
@@ -658,10 +658,6 @@ pub fn places(graph: &BuiltStructure, at: &str) -> Vec<Place> {
     out
 }
 
-/// Whether a port's edges bind it: any but an iterated one, which brings later rounds' values.
-pub fn bound(graph: &BuiltStructure, node: &str, port: &str) -> bool {
-    graph.edges.iter().any(|e| e.to.node == node && e.to.port == port && Timing::of(e) != Timing::Iterated)
-}
 
 /// The hash's start: one that spreads the hues of types met together.
 const SEED: u64 = 73_848;

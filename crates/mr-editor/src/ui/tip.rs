@@ -1,8 +1,7 @@
 //! Every tip of the editor, by one rule: after the hover delay, a tip is laid out beside what it
 //! describes, never over it. A widget in a menu or other pop-up has its tip beside the whole
 //! menu (the side with room), so no row of it is covered; any other widget has it below or above
-//! its own rectangle. What the canvas's items say goes to the hint line instead ([`super::hint`]):
-//! no tip is drawn over the canvas.
+//! its own rectangle.
 use egui::{Order, PopupAnchor, RectAlign, Response, Tooltip, Ui, WidgetText};
 
 /// Beside a menu: right of it, else left.

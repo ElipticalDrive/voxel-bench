@@ -70,13 +70,8 @@ pub fn window(editor: &mut Editor, ctx: &Context) {
             }
             ui.end_row();
             let mut hints = editor.hints;
-            if ui.checkbox(&mut hints, "hint line").tip("along the canvas and the view: what the pointer is over and what can be done there").changed() {
+            if ui.checkbox(&mut hints, "hint line").tip("along the panes and the pickers: what the pointer is over and what can be done there").changed() {
                 editor.push(Command::Hints(hints));
-            }
-            ui.end_row();
-            let mut as_text = editor.open_as_text;
-            if ui.checkbox(&mut as_text, "open programs as text").tip("the graph pane starts in the text form; the switch above it works as ever").changed() {
-                editor.push(Command::OpenAsText(as_text));
             }
             ui.end_row();
             type Rate = fn(Option<f64>) -> Command;

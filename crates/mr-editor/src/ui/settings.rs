@@ -1,6 +1,6 @@
 //! Every knob of the shown program in one list: a heading per node (its name and component),
 //! per edge and per gate that has knobs, the rows under it as the inspector draws them, a filter
-//! on top. A change is the same edit the inspector and the canvas make.
+//! on top. A change is the same edit the inspector and what stands beside its line make.
 use egui::{RichText, ScrollArea, TextEdit, Ui};
 use mr_core::KnobDecl;
 
@@ -81,7 +81,7 @@ impl Settings {
                     ui.label(RichText::new(&k.title).strong());
                     ui.weak(&k.what);
                 });
-                let why = reasons(open, &k.item);
+                let why = reasons(&editor.library, open, &k.item);
                 let id = ui.id().with(("settings", shown, &heading));
                 if let Some((knob, value)) = rows(ui, id, &k.declared, k.set, &why, &keep) {
                     edits.push((k.edit)(knob, value));

@@ -72,7 +72,7 @@ fn worlds(editor: &mut Editor, ui: &mut egui::Ui) {
     let title = if names.is_empty() { "none chosen".into() } else { names.join(", ") };
     let tip = format!("the world: pick one to feed every input of the shown program it can ({})", keyed("world"));
     if ui.add_enabled(!all.is_empty(), egui::Button::new(format!("🌍 {title}"))).tip(tip).clicked() {
-        editor.push(Command::Ask(Ask::pick(Choice::Worlds, None)));
+        editor.push(Command::Ask(Ask::pick(Choice::Worlds)));
     }
 }
 
@@ -104,10 +104,10 @@ impl Toolbar {
         ui.add_space(2.0);
         ui.horizontal_wrapped(|ui| {
             if ui.button("📂 Open").tip("a program: a new one, a source file, a recent one or a shipped renderer").clicked() {
-                editor.push(Command::Ask(Ask::pick(Choice::File { beside: false }, None)));
+                editor.push(Command::Ask(Ask::pick(Choice::File { beside: false })));
             }
             if ui.button("📄 Copy").tip("open a program as a copy: of no file, saving asks where and never writes the file read").clicked() {
-                editor.push(Command::Ask(Ask::pick(Choice::Copy, None)));
+                editor.push(Command::Ask(Ask::pick(Choice::Copy)));
             }
             if ui.add_enabled(path.is_some(), egui::Button::new("💾 Save")).tip(keyed("save")).clicked() {
                 editor.push(Command::Save);
@@ -142,7 +142,7 @@ impl Toolbar {
                 editor.push(Command::Want(fps));
             }
             ui.separator();
-            if swap(ui).tip("the view in the centre and the graph where it was, or back").clicked() {
+            if swap(ui).tip("the view in the centre and the text where it was, or back").clicked() {
                 editor.push(Command::Swap);
             }
             if ui.button("⚙").tip("preferences: the scales, the fly speed, the frame cap and rate").clicked() {
@@ -190,7 +190,7 @@ impl Toolbar {
             }
         }
         if ui.button("+").tip("open another beside").clicked() {
-            editor.push(Command::Ask(Ask::pick(Choice::File { beside: true }, None)));
+            editor.push(Command::Ask(Ask::pick(Choice::File { beside: true })));
         }
     }
 

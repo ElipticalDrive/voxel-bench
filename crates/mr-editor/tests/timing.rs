@@ -4,9 +4,7 @@
 use std::time::{Duration, Instant};
 
 use egui::vec2;
-use mr_editor::{App, command::Command, describe::Described, doc::{Document, Layout, Timing}, layout};
-use mr_editor::session::Launch;
-use mr_editor::layout::route;
+use mr_editor::{App, command::Command, doc::Timing, session::Launch};
 
 use crate::common;
 use common::*;
@@ -77,53 +75,4 @@ fn closing_does_not_wait_for_a_renderer() {
     leaving.wait();
     assert!(closed < Duration::from_millis(100), "{closed:?}");
     assert!(t.elapsed() > closed, "no frame was under way");
-}
-
-#[test]
-fn routing_a_shipped_program_is_fast_enough_for_every_frame_of_a_drag() {
-    // Every frame while dragging: well inside one.
-    const BOUND: Duration = Duration::from_millis(4);
-    let library = Described::new(&mr_parts::library());
-    let mut slowest = Duration::ZERO;
-    for path in shipped() {
-        let g = Document::open(&path).unwrap().graph().clone();
-        let s = scene(&g, &Layout::default(), &library, &[]);
-        let ways: Vec<Vec<[f32; 2]>> = s.lines.iter().map(|l| l.way.clone()).collect();
-        let boxes: Vec<layout::Rect> = s.nodes.iter().map(|n| [n.at, [n.at[0] + n.size[0], n.at[1] + n.size[1]]]).collect();
-        let wires: Vec<[[f32; 2]; 2]> = s.lines.iter().map(|l| [l.start, l.end]).collect();
-        // The quickest of the runs: what the routing costs, not how busy the machine is, so
-        // it is tried on where the first ones are over the bound.
-        let mut quickest = Duration::MAX;
-        for n in 0..400 {
-            if n >= 20 && quickest < BOUND {
-                break;
-            }
-            let at = Instant::now();
-            assert_eq!(layout::route(&boxes, &wires), ways);
-            quickest = quickest.min(at.elapsed());
-        }
-        slowest = slowest.max(quickest);
-    }
-    println!("slowest route {slowest:?}");
-    assert!(slowest < BOUND, "{slowest:?}");
-}
-
-#[test]
-fn routing_is_fast() {
-    let (boxes, wires) = strewn(7, 40, 60);
-    // The quickest of several runs: a machine busy with other work slows any one run many
-    // times over (a single run of 80 ms alone took over 500 ms beside four full checks), and
-    // the quickest is the one least disturbed.
-    let mut took = Duration::MAX;
-    for _ in 0..8 {
-        let at = Instant::now();
-        let ways = route(&boxes, &wires);
-        took = took.min(at.elapsed());
-        assert_eq!(ways.len(), 60);
-        if took.as_millis() < 500 {
-            break;
-        }
-    }
-    println!("40 boxes, 60 wires: {took:?}");
-    assert!(took.as_millis() < 500, "the quickest of 8 runs: {took:?}");
 }

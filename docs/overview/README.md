@@ -54,13 +54,12 @@ it is made of is a *component*, a Rust type such as `Dda`, called `dda` outside 
 
 ![A small forest of cubes on a square of ground, seen from above a corner](pictures/forest.webp)
 
-The [editor](editor-tour.md) draws the same program as a graph, a box per node and a wire per
-value read. The drawing is made from the program, and an edit in it is an edit of the source.
+The [editor](editor-tour.md) shows and edits this source while the renderer runs. Beside each line
+stands what it makes: the component, which a click swaps, its knobs, its time, what it reads and
+who reads it.
 
-![The editor with spine open: its seven boxes joined by wires, and beside them the forest it renders](pictures/spine-in-the-editor.webp)
-
-The words on the wires say what the compiler made of them. `fused` and `compiled in` mean that two
-nodes became one piece of code; `stored` means that the value is written to memory. So a
+The editor also says what the compiler made of each value read. `fused` and `compiled in` mean that
+two nodes became one piece of code; `stored` means that the value is written to memory. So a
 renderer may be described in small parts without running as small parts.
 
 ## What it is for

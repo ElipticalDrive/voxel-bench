@@ -6,23 +6,16 @@ use std::{fs, path::PathBuf, time::Instant};
 use egui::{Color32, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, Rect, Vec2, pos2, vec2};
 use mr_editor::{
     App,
-    command::{Asked, Camera, Command},
-    doc::Item,
+    command::{Asked, Command},
+    doc::{Item, Made},
     script::{self, Script},
     said::Said,
     session::{Drive, Launch, Session, State},
 };
 use std::time::Duration;
 
-use mr_core::{BuiltStructure, Invalid};
-use mr_editor::layout::{self, MARGIN};
-use mr_seeded as seeded;
-use mr_editor::{
-    boundary::{Around, Outside},
-    describe::Described,
-    doc::Layout,
-    scene::{Form, Scene, Shown},
-};
+use mr_core::BuiltStructure;
+use mr_editor::boundary::Around;
 
 pub const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 pub const LEFT: PointerButton = PointerButton::Primary;
@@ -71,35 +64,18 @@ impl Painted {
         }
     }
 
-    /// What of `look` the draw list `shapes` does not show, each part named: a line's colour (a
-    /// stroke of it), the width of the line (a stroke of that width, at `zoom`, in the line's
-    /// colour where it states one), the words' colour (a text), the fill and the header's colour
-    /// (a shape filled with them). Whatever the look leaves unstated is not asked for. Only the
-    /// shapes meeting `on`, the rectangle of the marked thing, count.
-    pub fn lacks(shapes: &[Painted], look: &mr_editor::explain::Look, zoom: f32, on: Rect) -> Vec<String> {
+    /// What of `look` the draw list `shapes` does not show, each part named: the words' colour (a
+    /// text), the fill (a shape filled with it). Whatever the look leaves unstated is not asked
+    /// for. Only the shapes meeting `on`, the rectangle of the marked thing, count.
+    pub fn lacks(shapes: &[Painted], look: &mr_editor::explain::Look, on: Rect) -> Vec<String> {
         let shapes: Vec<&Painted> = shapes.iter().filter(|p| p.bounds.intersects(on)).collect();
         let clear = Color32::TRANSPARENT;
         let mut lacking = vec![];
-        let wide = |s: &(Color32, f32)| (s.1 - look.width * zoom).abs() < 0.02 * zoom.max(1.0);
-        if look.line != clear && !shapes.iter().any(|p| p.stroke.is_some_and(|s| s.0 == look.line && (look.width == 0.0 || wide(&s)))) {
-            lacking.push(format!("a stroke {:?} of width {}", look.line, look.width * zoom));
-        }
-        if look.dots > 0.0 {
-            let across = 2.0 * look.dots * look.width * zoom;
-            let dotted = |p: &&Painted| p.fill.is_some() && p.stroke.is_none() && (p.bounds.width() - across).abs() < 0.02 * zoom.max(1.0);
-            if !shapes.iter().any(dotted) {
-                lacking.push(format!("dots filled, {across} across"));
-            }
-        } else if look.line == clear && look.width > 0.0 && !shapes.iter().any(|p| p.stroke.is_some_and(|s| wide(&s))) {
-            lacking.push(format!("a stroke of width {}", look.width * zoom));
-        }
         if look.words != clear && !shapes.iter().any(|p| p.text.as_ref().is_some_and(|t| t.1.contains(&look.words))) {
             lacking.push(format!("words {:?}", look.words));
         }
-        for (what, c) in [("a fill", look.fill), ("a header", look.head)] {
-            if c != clear && !shapes.iter().any(|p| p.fill == Some(c)) {
-                lacking.push(format!("{what} {c:?}"));
-            }
+        if look.fill != clear && !shapes.iter().any(|p| p.fill == Some(look.fill)) {
+            lacking.push(format!("a fill {:?}", look.fill));
         }
         lacking
     }
@@ -185,9 +161,9 @@ impl Hand {
         out.drop_without_applying_deltas();
     }
 
-    /// `n` frames, then more until every program is made and nothing is built: a node's box
-    /// changes size when a program lands, so a place read before it is not where the pointer
-    /// finds the box after.
+    /// `n` frames, then more until every program is made and nothing is built: what stands
+    /// beside the lines changes when a program lands, so a place read before it is not where the
+    /// pointer finds the thing after.
     pub fn frames(&mut self, n: usize) {
         (0..n).for_each(|_| self.frame(vec![]));
         let mut waited = false;
@@ -226,53 +202,49 @@ impl Hand {
         self.texts.iter().rfind(|t| t.0 == text).unwrap_or_else(|| panic!("no `{text}` in {:?}", self.texts.iter().map(|t| &t.0).collect::<Vec<_>>())).1.center()
     }
 
-    /// The port `name` of `node`, its dot: left of its name.
-    pub fn input(&self, node: &str, name: &str) -> Pos2 {
-        let r = self.near(node, name);
-        pos2(r.min.x - 8.0, r.center().y)
+    /// The top and height of line `line` of the source shown.
+    pub fn band(&self, line: u32) -> egui::Rangef {
+        let text = &self.app.editor.shown().unwrap().doc.code().unwrap().text;
+        let code = self.texts.iter().find(|t| t.0 == *text).expect("the source is shown").1;
+        let high = code.height() / text.lines().count() as f32;
+        let top = code.top() + (line - 1) as f32 * high;
+        egui::Rangef::new(top, top + high)
     }
 
-    /// An output's dot: right of its name.
-    pub fn output(&self, node: &str, name: &str) -> Pos2 {
-        let r = self.near(node, name);
-        pos2(r.max.x + 8.0, r.center().y)
+    /// Where `words` stand beside the source, first at or below `line`.
+    pub fn beside(&self, line: u32, words: &str) -> Rect {
+        let from = self.band(line).min;
+        let there = self.clipped.iter().filter(|t| t.0 == words && t.2.contains(t.1.left_center()) && t.1.center().y > from);
+        there.map(|t| t.1).min_by(|a, b| a.top().total_cmp(&b.top())).unwrap_or_else(|| panic!("no `{words}` beside line {line}: {:?}", self.clipped.iter().map(|t| &t.0).collect::<Vec<_>>()))
     }
 
-    /// The text `name` below the title `node` nearest to it.
-    pub fn near(&self, node: &str, name: &str) -> Rect {
-        let n = self.find(node);
-        let below = self.texts.iter().filter(|t| t.0 == name && t.1.min.y > n.max.y && (t.1.min.x - n.min.x).abs() < 160.0);
-        below.map(|t| t.1).min_by(|a, b| a.center().distance(n.center()).total_cmp(&b.center().distance(n.center()))).unwrap_or_else(|| panic!("no {name} under {node}"))
+    /// The name of `item` (a node, an input, an output) beside the line that makes it.
+    pub fn named(&self, item: &Item) -> Rect {
+        let (Item::Node(name) | Item::Input(name) | Item::Output(name)) = item else { panic!("{item:?} has no name") };
+        let line = self.app.editor.shown().unwrap().doc.line_of(&Made::Item(item.clone())).unwrap_or_else(|| panic!("no line makes {item:?}"));
+        let from = self.band(line).min;
+        // The row's first words, or after a mark: left of any other row's readers of that name.
+        let there = self.clipped.iter().filter(|t| t.0 == *name && t.2.contains(t.1.left_center()) && t.1.center().y > from);
+        there.map(|t| t.1).min_by(|a, b| a.left().total_cmp(&b.left())).unwrap_or_else(|| panic!("no name of {item:?} beside line {line}"))
     }
 
-    /// The box of the node titled `node` (the smallest stroked shape around its title), with
-    /// what is drawn on its edges: chips over its top, rings on its ports, a halo.
-    pub fn node_box(&self, node: &str) -> Rect {
-        let title = self.find(node);
-        let around = self.shapes.iter().filter(|p| p.stroke.is_some() && p.text.is_none() && p.bounds.contains_rect(title));
-        around.map(|p| p.bounds).min_by(|a, b| a.area().total_cmp(&b.area())).unwrap_or_else(|| panic!("no box around {node}")).expand(14.0)
+    /// The name of `node` beside its line.
+    pub fn node(&self, node: &str) -> Pos2 {
+        self.named(&Item::Node(node.into())).center()
     }
 
-    /// The input port `name` of `node`: its dot and its name.
-    pub fn port_box(&self, node: &str, name: &str) -> Rect {
-        Rect::from_two_pos(self.input(node, name), self.near(node, name).max).expand(10.0)
+    /// `words` in what is shown under the row of `node`, the one selected.
+    pub fn under(&self, node: &str, words: &str) -> Rect {
+        let row = self.named(&Item::Node(node.into()));
+        let below = self.clipped.iter().filter(|t| t.0 == words && t.1.top() >= row.bottom() - 2.0 && t.1.left() >= row.left() && t.2.contains(t.1.left_center()));
+        below.map(|t| t.1).min_by(|a, b| a.top().total_cmp(&b.top())).unwrap_or_else(|| panic!("no `{words}` under {node}: {:?}", self.texts.iter().map(|t| &t.0).collect::<Vec<_>>()))
     }
 
-    /// The wire from the output `from` (node, port) to the input `to`, dot to dot.
-    pub fn wire_box(&self, from: (&str, &str), to: (&str, &str)) -> Rect {
-        Rect::from_two_pos(self.output(from.0, from.1), self.input(to.0, to.1)).expand(8.0)
-    }
-
-    /// The row of the knob `name` of `node`: across the node's box, from the top of its name to
-    /// a line under it, where what is said of its value is written.
-    pub fn row_box(&self, node: &str, name: &str) -> Rect {
-        let (named, b) = (self.near(node, name), self.node_box(node));
-        Rect::from_min_max(pos2(b.min.x, named.min.y), pos2(b.max.x, named.max.y + named.height()))
-    }
-
-    /// The whole frame: a mark of the window, not of one thing drawn.
-    pub fn window(&self) -> Rect {
-        Rect::from_min_size(Pos2::ZERO, self.size)
+    /// The row of `item` beside its line, as far as the window goes to the right, a mark before its
+    /// name with it.
+    pub fn row_box(&self, item: &Item) -> Rect {
+        let name = self.named(item);
+        Rect::from_min_max(name.min - vec2(30.0, 0.0), pos2(self.size.x, name.max.y))
     }
 
     pub fn button(&mut self, pos: Pos2, button: PointerButton, pressed: bool) {
@@ -381,17 +353,6 @@ impl Hand {
         self.graph().edges.iter().find(|e| e.from.node == from).unwrap().clone()
     }
 
-    pub fn camera(&self) -> Camera {
-        self.app.editor.shown().unwrap().camera.clone()
-    }
-
-    pub fn zoom(&self) -> f32 {
-        match self.camera() {
-            Camera::At { zoom, .. } | Camera::On { zoom, .. } => zoom,
-            Camera::Fit => panic!("fitted"),
-        }
-    }
-
     pub fn selected(&self) -> Vec<Item> {
         self.app.editor.shown().unwrap().selected.clone()
     }
@@ -402,7 +363,7 @@ impl Hand {
 }
 
 /// The source of the shipped program `name` in a file every test shares (written where it
-/// differs): a document edited on the canvas as it is, no copy made first; its host is built once for all. A test that saves takes a file of its own ([`own_source`]).
+/// differs): a document edited as it is, no copy made first; its host is built once for all. A test that saves takes a file of its own ([`own_source`]).
 pub fn source(name: &str) -> String {
     shared(&format!("{name}-"), program_text(name))
 }
@@ -435,18 +396,18 @@ pub fn own_source_of(g: &BuiltStructure) -> String {
     file.to_string_lossy().into_owned()
 }
 
-/// A program's source building `g`, written by the canvas's own edits into a new program's
+/// A program's source building `g`, written by the editor's own edits into a new program's
 /// (no host built for it), in a file every test shares.
 pub fn source_of(g: &BuiltStructure) -> String {
     shared("made-", &made_text(g))
 }
 
-/// The text of a program building `g`, made by the canvas's edits ([`source_of`]).
+/// The text of a program building `g`, made by the editor's edits ([`source_of`]).
 pub fn made_text(g: &BuiltStructure) -> String {
     made(g).text()
 }
 
-/// A new program's source (no host built for it) into which the canvas's own edits put `g`, in
+/// A new program's source (no host built for it) into which the editor's own edits put `g`, in
 /// a file of its own.
 pub fn made(g: &BuiltStructure) -> mr_editor::doc::Document {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -501,60 +462,11 @@ pub fn shipped() -> Vec<PathBuf> {
 }
 
 
-/// /// The size text takes, as a measure needs no fonts for.
-pub fn measure(text: &str, size: f32, width: f32) -> [f32; 2] {
-    let wide = text.chars().count() as f32 * size * 0.55;
-    [wide.min(width), (wide / width).ceil().max(1.0) * size * 1.25]
-}
-
-
-pub fn scene(g: &BuiltStructure, layout: &Layout, library: &Described, reasons: &[Invalid]) -> Scene {
-    Scene::of(&Shown { graph: g, layout, library, reasons, failure: None, status: None, building: &[], form: Form::Full, outside: Outside::of(&chosen(g)) }, &mut measure)
-}
-
-
 /// What the program around `g` says: the tests' world feeds its inputs.
 pub fn chosen(g: &BuiltStructure) -> Around {
     Around { world: mr_testing::worlds_chosen(g).first().map(|c| c.1.clone()), ..Around::default() }
 }
 
-
-/// A wire from a box's right edge to a box's left edge, `a` and `b` of the way down.
-pub fn wire(boxes: &[layout::Rect], from: usize, a: f32, to: usize, b: f32) -> [[f32; 2]; 2] {
-    let (f, t) = (boxes[from], boxes[to]);
-    [[f[1][0], f[0][1] + (f[1][1] - f[0][1]) * a], [t[0][0], t[0][1] + (t[1][1] - t[0][1]) * b]]
-}
-
-pub fn rect(x: f32, y: f32, w: f32, h: f32) -> layout::Rect {
-    [[x, y], [x + w, y + h]]
-}
-
-/// Boxes strewn anywhere, apart by at least two margins, and wires between them any way round.
-pub fn strewn(seed: u64, count: usize, wires: usize) -> (Vec<layout::Rect>, Vec<[[f32; 2]; 2]>) {
-    scattered(seed, count, wires, true)
-}
-
-/// The same, the boxes apart or anywhere (over each other too).
-pub fn scattered(seed: u64, count: usize, wires: usize, keep_apart: bool) -> (Vec<layout::Rect>, Vec<[[f32; 2]; 2]>) {
-    let mut s = seed;
-    seeded::next(&mut s);
-    let mut next = |n: f32| seeded::next(&mut s) as f32 / (1u64 << 31) as f32 * n;
-    let mut boxes: Vec<layout::Rect> = vec![];
-    while boxes.len() < count {
-        // More than 40 take more room, as much per box.
-        let room = (count as f32 / 40.0).max(1.0).sqrt();
-        let r = rect(next(900.0 * room), next(700.0 * room), 60.0 + next(140.0), 30.0 + next(120.0));
-        let apart = |o: &layout::Rect| (0..2).any(|i| r[1][i] + 2.0 * MARGIN + 1.0 < o[0][i] || o[1][i] + 2.0 * MARGIN + 1.0 < r[0][i]);
-        if !keep_apart || boxes.iter().all(apart) {
-            boxes.push(r);
-        }
-    }
-    let ends = (0..wires).map(|_| {
-        let (f, t) = (next(count as f32) as usize, next(count as f32) as usize);
-        wire(&boxes, f, 0.1 + next(0.8), t, 0.1 + next(0.8))
-    });
-    (boxes.clone(), ends.collect())
-}
 
 /// The editor's lines choosing the tests' world for the inputs of program `g`.
 pub fn world_lines(g: &mr_core::BuiltStructure) -> Vec<String> {
