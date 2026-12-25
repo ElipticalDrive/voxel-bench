@@ -200,21 +200,31 @@ pub fn dropped(graph: &BuiltStructure, held: &Held, target: &Target) -> Option<E
 }
 
 /// Node `id` of another component, and what it does not keep: the knobs the new one does not
-/// declare, the edges at ports it has not. An output node at such a port stays, and says so.
+/// declare, the edges at ports it has not by that name and edge type. They go first, so that a
+/// source takes the component with nothing left that it lacks. An output node at such a port
+/// stays, and says so.
 pub fn change_component(library: &Described, graph: &BuiltStructure, id: &str, component: &str) -> (Edit, Vec<String>) {
-    let mut edits = vec![Edit::SetComponent { id: id.into(), component: component.into() }];
+    let mut edits = vec![];
     let mut said = vec![];
     if let (Some(about), Some(node)) = (library.component(component), graph.nodes.iter().find(|n| n.id == id)) {
+        let was = library.component(&node.component);
+        let ty = |list: &[crate::describe::PortAbout], port: &str| list.iter().find(|p| p.name == port).map(|p| p.ty.clone());
+        let same = |of: fn(&crate::describe::About) -> &[crate::describe::PortAbout], e: &End| {
+            let is = ty(of(about), &e.port);
+            // Of a port not described, the name alone tells.
+            let known = was.and_then(|w| ty(of(w), &e.port)).flatten();
+            e.node != id || is.is_some_and(|is| known.is_none() || is.is_none() || is == known)
+        };
+        for e in graph.edges.iter().filter(|e| !same(|a| &a.inputs, &e.to) || !same(|a| &a.outputs, &e.from)) {
+            edits.push(Edit::Unbind(EdgeId::of(e)));
+            said.push(format!("{id}: the edge `{}` was not kept: `{component}` has no port of that name and edge type", EdgeId::of(e)));
+        }
         for (knob, value) in node.knobs.iter().filter(|k| !about.knobs.iter().any(|d| d.name == k.0)) {
             edits.push(Edit::SetKnob { id: id.into(), knob: knob.clone(), value: None });
             said.push(format!("{id}: its knob `{knob}={value}` was not kept: `{component}` declares none of that name"));
         }
-        let has = |list: &[crate::describe::PortAbout], e: &End| e.node != id || list.iter().any(|p| p.name == e.port);
-        for e in graph.edges.iter().filter(|e| !has(&about.inputs, &e.to) || !has(&about.outputs, &e.from)) {
-            edits.push(Edit::Unbind(EdgeId::of(e)));
-            said.push(format!("{id}: the edge `{}` was not kept: `{component}` has no port of that name", EdgeId::of(e)));
-        }
     }
+    edits.push(Edit::SetComponent { id: id.into(), component: component.into() });
     (Edit::Several(edits), said)
 }
 

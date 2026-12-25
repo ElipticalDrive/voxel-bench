@@ -264,8 +264,6 @@ pub struct Head {
 /// What picking an entry makes.
 pub struct Picked {
     pub commands: Vec<Command>,
-    /// What it does not keep.
-    pub said: Vec<String>,
 }
 
 /// The key of taking a value out, of opening an empty graph.
@@ -870,7 +868,6 @@ pub fn pick(o: &Offer, choice: &Choice, key: &str) -> Result<Picked, String> {
         let (node, port) = key.split_once('.').unwrap_or((key, mr_core::structure::INPUT_PORT));
         End { node: node.into(), port: port.into() }
     };
-    let mut said = vec![];
     let commands = match choice {
         Choice::Node { at, wire } => {
             let id = gesture::new_id(o.graph, key);
@@ -894,11 +891,7 @@ pub fn pick(o: &Offer, choice: &Choice, key: &str) -> Result<Picked, String> {
             }
             placed(Item::Node(id), at, Edit::Several(edits))
         }
-        Choice::Component { id } => {
-            let (e, not_kept) = gesture::change_component(o.library, o.graph, id, key);
-            said = not_kept;
-            vec![edit(e)]
-        }
+        Choice::Component { id } => vec![edit(Edit::SetComponent { id: id.clone(), component: key.into() })],
         Choice::Input { at } => {
             let name = gesture::new_input(o.graph, key);
             placed(Item::Input(name.clone()), *at, Edit::AddInput { name, ty: key.into() })
@@ -934,5 +927,5 @@ pub fn pick(o: &Offer, choice: &Choice, key: &str) -> Result<Picked, String> {
         }
         Choice::Palette { line, args } => crate::palette::pick(line, *args, key)?,
     };
-    Ok(Picked { commands, said })
+    Ok(Picked { commands })
 }

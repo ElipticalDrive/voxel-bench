@@ -14,7 +14,7 @@
 use std::ops::Range;
 
 use proc_macro2::{LineColumn, Span};
-use mr_core::source::Call as Api;
+use mr_core::{NodeType, source::Call as Api};
 use syn::{Expr, Lit, Pat, Stmt as SynStmt, UnOp, spanned::Spanned, visit::Visit};
 
 /// Text put in place of a range of a text (bytes), all else kept.
@@ -36,6 +36,16 @@ impl Splice {
             _ if at < self.at.start => Some(at),
             _ if at >= self.at.end => Some(at - self.at.len() + self.with.len()),
             _ => None,
+        }
+    }
+
+    /// Where the byte `at` of the text after is in the text before; in what it put there, where
+    /// what it replaced began.
+    pub fn before(&self, at: usize) -> usize {
+        match at {
+            _ if at < self.at.start => at,
+            _ if at >= self.at.start + self.with.len() => at - self.with.len() + self.at.len(),
+            _ => self.at.start,
         }
     }
 
@@ -128,6 +138,8 @@ pub struct Source<'t> {
     stmts: Vec<Stmt>,
     /// Each plain name used as an expression.
     names: Vec<(String, Range<usize>)>,
+    /// Each field read of a value: the value, and the field's name.
+    fields: Vec<(Range<usize>, String)>,
     /// The bodies of its functions.
     bodies: Vec<Range<usize>>,
     /// The names of its functions, constants and statics.
@@ -159,6 +171,16 @@ fn part(component: &str) -> Option<String> {
     found.map(|(_, value)| format!("mr_parts::parts::{value}"))
 }
 
+/// The methods every node has, whatever its type: any other of a node placed as a Rust value is
+/// an input of its type.
+const OF_ANY_NODE: [&str; 7] = ["named", "knob", "within", "api", "on", "read", "out"];
+
+/// The node type `component` of the library states, and its name.
+fn node_type(component: &str) -> Option<(&'static str, NodeType)> {
+    let library = mr_parts::library();
+    mr_core::meta::type_of(&library, &library.component(component)?)
+}
+
 /// Whether the method `m` of an object made gives it back.
 fn gives_back(m: &str) -> bool {
     !GIVE_ANOTHER.contains(&m)
@@ -172,7 +194,7 @@ impl<'t> Source<'t> {
     pub fn read(text: &'t str) -> Result<Source<'t>, String> {
         let file = syn::parse_file(text).map_err(|e| format!("line {}: it does not read as Rust: {e}", e.span().start().line))?;
         let lines = std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).collect();
-        let mut s = Source { text, lines, calls: vec![], stmts: vec![], names: vec![], bodies: vec![], items: vec![], structures: vec![] };
+        let mut s = Source { text, lines, calls: vec![], stmts: vec![], names: vec![], fields: vec![], bodies: vec![], items: vec![], structures: vec![] };
         let mut walk = Walk { s: &mut s, looped: 0 };
         walk.visit_file(&file);
         Ok(s)
@@ -231,14 +253,62 @@ impl<'t> Source<'t> {
         self.call(made).map(|c| c.method == "add")
     }
 
+    /// The component of the library the call at `made` placed as a Rust value, if it did.
+    fn placed(&self, made: usize) -> Result<Option<&'static str>, Refused> {
+        let value = self.call(made)?.args.first().filter(|_| self.typed_node(made).is_ok_and(|t| t));
+        let value = value.and_then(|a| self.text[a.at.clone()].rsplit("::").next()).map(str::trim);
+        Ok(mr_parts::PLACED.iter().find(|(_, v)| Some(*v) == value).map(|(n, _)| *n))
+    }
+
     /// Whether the node made at `made` was placed as a Rust value whose node type names `port`
     /// among the ports `of` gives: a method of it (an input) or a field (an output).
     fn names(&self, made: usize, port: &str, of: fn(&mr_core::structure::Typed) -> &[&'static str]) -> Result<bool, Refused> {
-        let value = self.call(made)?.args.first().filter(|_| self.typed_node(made).is_ok_and(|t| t));
-        let value = value.and_then(|a| self.text[a.at.clone()].rsplit("::").next()).map(str::trim);
-        let component = mr_parts::PLACED.iter().find(|(_, v)| Some(*v) == value).map(|(n, _)| *n);
-        let typed = component.and_then(|c| mr_parts::typed(&mr_parts::library(), c));
+        let typed = self.placed(made)?.and_then(|c| mr_parts::typed(&mr_parts::library(), c));
         Ok(typed.is_some_and(|t| of(&t).contains(&port)))
+    }
+
+    /// Refuses, at the line in question, a node placed as a Rust value by the call at `made`
+    /// becoming one of component `to`, where what the source does with it would then not build:
+    /// it gives an input, or reads an output, that `to`'s node type does not have by that name
+    /// and edge type, or hands the node itself on.
+    fn fits(&self, made: usize, to: &str) -> Result<(), Refused> {
+        let (was, is) = (self.placed(made)?.and_then(node_type), node_type(to));
+        if was.as_ref().zip(is.as_ref()).is_some_and(|(a, b)| a.0 == b.0) {
+            return Ok(());
+        }
+        let (was, is) = (was.map(|t| t.1).unwrap_or_default(), is.map(|t| t.1).unwrap_or_default());
+        let has = |t: &NodeType, output: bool, port: &str| {
+            let mut ports = if output { t.outputs.iter().chain(&[]) } else { t.inputs.iter().chain(&t.optional) };
+            ports.find(|p| p.0 == port).map(|p| p.1.ty)
+        };
+        let (name, stmt) = self.statement(made)?;
+        // The node, by the call placing it and by its name after: each with what is called on it.
+        let body = self.bodies.iter().filter(|b| b.contains(&stmt.at.start)).min_by_key(|b| b.len()).cloned().unwrap_or(0..self.text.len());
+        let named = self.names.iter().filter(|(n, at)| Some(n.as_str()) == name && body.contains(&at.start) && at.start >= stmt.at.end);
+        for start in std::iter::once(&self.call(made)?.at).chain(named.map(|n| &n.1)) {
+            let mut at = start;
+            while let Some(c) = self.calls.iter().find(|c| c.receiver == *at && gives_back(&c.method)) {
+                let (input, takes) = (c.method.as_str(), has(&is, false, &c.method));
+                if !OF_ANY_NODE.contains(&input) && (takes.is_none() || takes != has(&was, false, input)) {
+                    return Err((self.line(c.name), format!("its input `{input}` is given there, and `{to}` has none of that name and edge type: edited in the source")));
+                }
+                at = &c.at;
+            }
+            if let Some((_, output)) = self.fields.iter().find(|f| f.0 == *at) {
+                let gives = has(&is, true, output);
+                // Any output is handed to these, whatever its type.
+                let any = |c: &Call| ["output", "read", "member"].contains(&c.method.as_str()) && c.args.iter().any(|a| a.at.start == at.start);
+                if gives.is_none() || gives != has(&was, true, output) && !self.calls.iter().any(any) {
+                    return Err((self.line(at.end), format!("its output `{output}` is read there, and `{to}` gives none of that name and edge type: edited in the source")));
+                }
+                continue;
+            }
+            let ends = |s: &Stmt| if s.at == stmt.at && name.is_some() { true } else { !self.text[s.at.clone()].starts_with("let") && self.text[s.at.clone()].ends_with(';') };
+            if !self.calls.iter().any(|c| c.receiver == *at) && !self.stmt_of(at).is_some_and(ends) {
+                return Err((self.line(at.start), "the node itself is handed on there, as one of its node type: edited in the source".into()));
+            }
+        }
+        Ok(())
     }
 
     /// The statement whose expression is `expr`.
@@ -368,12 +438,13 @@ impl<'t> Source<'t> {
     }
 
     /// The splice making what the call at `made` states by its one argument, a literal (a node's
-    /// component, an input's type), `to`; of a node placed as a Rust value, the component's.
+    /// component, an input's type), `to`; of a node placed as a Rust value, the component's,
+    /// refused where the source would not build with it.
     pub fn argument(&self, made: usize, to: &str) -> Result<Vec<Splice>, Refused> {
         let call = self.call(made)?;
         match &call.args[..] {
             [arg] if self.typed_node(made)? && !call.looped => match part(to) {
-                Some(part) => Ok(vec![Splice { at: arg.at.clone(), with: part }]),
+                Some(part) => self.fits(made, to).map(|()| vec![Splice { at: arg.at.clone(), with: part }]),
                 None => Err((self.line(made), format!("`{to}` states no node type of its own to be placed as a Rust value: edited in the source"))),
             },
             [arg] if arg.literal == Some(Literal::Str) && !call.looped => Ok(vec![Splice { at: arg.at.clone(), with: format!("{to:?}") }]),
@@ -753,6 +824,14 @@ impl<'ast> Visit<'ast> for Walk<'_, '_> {
         };
         self.s.calls.push(call);
         syn::visit::visit_expr_method_call(self, m);
+    }
+
+    fn visit_expr_field(&mut self, f: &'ast syn::ExprField) {
+        if let syn::Member::Named(name) = &f.member {
+            let base = self.s.range(f.base.span());
+            self.s.fields.push((base, name.to_string()));
+        }
+        syn::visit::visit_expr_field(self, f);
     }
 
     fn visit_expr_path(&mut self, p: &'ast syn::ExprPath) {

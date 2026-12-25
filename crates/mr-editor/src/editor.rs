@@ -804,8 +804,6 @@ impl Editor {
         for c in picked.commands {
             self.make(c)?;
         }
-        let name = self.shown().map_or(String::new(), |o| o.name(&self.graphs));
-        picked.said.into_iter().for_each(|s| self.say(&name, s));
         Ok(())
     }
 
@@ -1063,6 +1061,12 @@ impl Editor {
     fn make_here(&mut self, c: Command) -> Result<(), String> {
         match c {
             Command::Edit(which, edit) => {
+                let (edit, not_kept) = match edit {
+                    Edit::SetComponent { id, component } => {
+                        gesture::change_component(&self.library, self.graphs[self.find(&which)?].doc.graph(), &id, &component)
+                    }
+                    edit => (edit, vec![]),
+                };
                 let open = self.get(&which)?;
                 open.doc.edit(&edit)?;
                 if let Some((from, to)) = edit.renames() {
@@ -1075,6 +1079,8 @@ impl Editor {
                 }
                 let open = self.get(&which)?;
                 open.rewired(&edit);
+                let name = self.graphs[self.find(&which)?].name(&self.graphs);
+                not_kept.into_iter().for_each(|s| self.say(&name, s));
                 self.steer();
             }
             Command::Undo => {

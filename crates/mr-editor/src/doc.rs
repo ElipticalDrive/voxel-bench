@@ -821,6 +821,13 @@ impl Code {
         self.text = text;
     }
 
+    /// The line of `was`, what it was before splices made since, that its line `line` is.
+    fn line_in(&self, was: &Code, line: u32) -> u32 {
+        let start = self.text.split_inclusive('\n').take(line.saturating_sub(1) as usize).map(str::len).sum();
+        let at = self.moved[was.moved.len()..].iter().rev().fold(start, |at, s| s.before(at));
+        was.text[..at].matches('\n').count() as u32 + 1
+    }
+
     /// Where `place`, recorded by the structure built from it, is in its text now, if its
     /// file is `file`; `None`: its text changed there since.
     fn here(&self, place: Place, file: &Path) -> Option<usize> {
@@ -1316,7 +1323,9 @@ impl Document {
         use mr_core::source::Places;
         let (g, name) = (&self.content.graph, file.display().to_string());
         let source = Text::read(&code.text).map_err(|e| format!("{name}: {e}"))?;
-        let at = |(line, why): splice::Refused| format!("{name}:{line}: {why}");
+        // The line as the text stood before this edit, some of which may be made in `code`.
+        let shown = |line| self.code.as_ref().map_or(line, |was| code.line_in(was, line));
+        let at = |(line, why): splice::Refused| format!("{name}:{}: {why}", shown(line));
         let all = || g.nodes.iter().map(|n| &n.places).chain(g.inputs.iter().map(|i| &i.places)).chain(g.edges.iter().map(|e| &e.places));
         let moved = |p: Place| code.here(p, file).ok_or(format!("{name}:{}: the text changed there since it was built: save it to build it", p.line));
         let added = |m: &Made| code.added.iter().find(|a| a.0 == *m).map(|a| a.1);

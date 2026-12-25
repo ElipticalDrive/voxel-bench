@@ -1226,8 +1226,12 @@ fn a_component_changed_keeps_what_both_have() {
                 let kept: Vec<_> = n.knobs.iter().filter(|k| to.knobs.iter().any(|d| d.name == k.0)).cloned().collect();
                 let node = now.nodes.iter().find(|m| m.id == n.id).unwrap();
                 assert_eq!((node.component.as_str(), &node.knobs, &node.unit), (other, &kept, &n.unit));
-                let has = |list: &[describe::PortAbout], e: &End| e.node != n.id || list.iter().any(|p| p.name == e.port);
-                let edges: Vec<_> = g.edges.iter().filter(|e| has(&to.inputs, &e.to) && has(&to.outputs, &e.from)).cloned().collect();
+                // By name and edge type.
+                let has = |was: &[describe::PortAbout], is: &[describe::PortAbout], e: &End| {
+                    let ty = |list: &[describe::PortAbout]| list.iter().find(|p| p.name == e.port).map(|p| p.ty.clone());
+                    e.node != n.id || ty(is).is_some_and(|is| Some(is) == ty(was))
+                };
+                let edges: Vec<_> = g.edges.iter().filter(|e| has(&about.inputs, &to.inputs, &e.to) && has(&about.outputs, &to.outputs, &e.from)).cloned().collect();
                 assert_eq!((&now.edges, &now.outputs, &now.inputs), (&edges, &g.outputs, &g.inputs));
                 // Each thing not kept is said, and nothing else.
                 assert_eq!(said.len(), n.knobs.len() - kept.len() + g.edges.len() - edges.len());
@@ -1843,7 +1847,18 @@ fn a_node_placed_as_a_rust_value_is_edited_as_one() {
     let text = made(&text, left.unbind(at(&text, "query(", 0)).unwrap()).0;
     assert_eq!(text, change("        prim.camera(cam.out(\"lens\")).query(cam.out(\"walk\"));\n", ""));
     // Its component changed to another that is a value; to none, refused at its line.
-    assert_eq!(after(s.argument(prim, "face_shade")), change("add(Primary)", "add(mr_parts::parts::FaceShade)"));
+    assert_eq!(after(s.argument(prim, "pixel_rays")), change("add(Primary)", "add(mr_parts::parts::PixelRays)"));
+    // To one of another node type: refused where it reads or gives what that has not, or is
+    // handed on itself; done where all it does the other has too.
+    assert_eq!(s.argument(prim, "face_shade").map_err(|r| (r.0, r.1.contains("`hits`"))), Err((7, true)));
+    assert_eq!(s.argument(shade, "primary").map_err(|r| (r.0, r.1.contains("`hits`"))), Err((7, true)));
+    let few = |rest: &str| format!("fn f(s: &Structure) {{\n    let view = s.input(\"sight\");\n    let a = s.add(Primary).view(view);\n    {rest}\n}}\n");
+    let to = |text: &str| Source::read(text).unwrap().argument(at(text, "add(", 0), "face_shade");
+    let plain = few("a.knob(\"tmax\", 5);");
+    assert_eq!(made(&plain, to(&plain).unwrap()).0, plain.replacen("add(Primary)", "add(mr_parts::parts::FaceShade)", 1));
+    for handed in ["other(a);", "let b = a;", "a.view(view)", "let b = a.view(view);"] {
+        assert_eq!(to(&few(handed)).unwrap_err().0, 4, "{handed}");
+    }
     assert_eq!(s.argument(prim, "tint_maker").unwrap_err().0, 5);
     // A knob on the node, not on what it reads.
     assert_eq!(after(s.set(prim, None, Api::Knob, Some("tmax"), Some(&Value::Number(5.0)))), change(".view(view);", ".view(view).knob(\"tmax\", 5);"));
@@ -1897,6 +1912,70 @@ fn a_program_of_typed_nodes_edited_builds_what_the_canvas_showed() {
     fs::write(&file, &text).unwrap();
     let built = Document::open(&file).unwrap();
     assert_eq!(of(built.graph()), shown, "{text}");
+}
+
+/// In a program placing nodes as Rust values, a node's component changed to one of another node
+/// type, by its command, keeps the calls of the inputs and outputs both types have, by name and
+/// edge type, and takes out the rest, each said in the log: the source made builds the structure
+/// the canvas shows. One that would not build is refused with the reason, the source as it was.
+/// Undone, the text is the one before.
+#[test]
+fn a_component_of_another_node_type_leaves_a_source_that_builds() {
+    let dir = config("other-type");
+    fs::create_dir_all(&dir).unwrap();
+    let text = common::program_text("spine");
+    let image = "        s.output(shade.colour).named(\"image\");\n";
+    let more = [
+        "        let dim = s.add(mr_parts::parts::Vignette).named(\"dim\").knob(\"strength\", 0.5);",
+        "        let last = s.add(mr_parts::parts::Vignette).named(\"last\")",
+        "            .colour(dim.colour)",
+        "            .view(view);",
+        "        dim.view(view).colour(shade.colour.late());",
+        "        s.output(dim.colour).named(\"image\");",
+        "        s.output(last.colour).named(\"last\");",
+        "        s.output(prim.hits).named(\"hits\");",
+    ];
+    assert!(text.contains(image) && text.contains("s.add(Dda)"));
+    let text = text.replacen(image, &(more.join("\n") + "\n"), 1);
+    let file = dir.join("other.rs");
+    fs::write(&file, &text).unwrap();
+    let mut app = App::new(&[file.display().to_string()], None, Launch::TestThread);
+    app.editor.settle();
+    let shown = |app: &App| app.editor.shown().unwrap().doc.graph().clone();
+    let texts = |app: &App| app.editor.shown().unwrap().doc.text();
+    assert_eq!(texts(&app), text);
+    let line = |what: &str| text.lines().position(|l| l.contains(what)).unwrap() + 1;
+
+    // Shown by an output: nothing carries `hits`, and an output is not taken out unasked.
+    let before = shown(&app);
+    app.editor.push(Command::parse("component prim face_shade").unwrap());
+    let refused = app.editor.frame().join("\n");
+    assert!(refused.contains(&format!("other.rs:{}: ", line("s.output(prim.hits)"))) && refused.contains("`hits`"), "{refused}");
+    assert_eq!((texts(&app), shown(&app)), (text.clone(), before));
+
+    // An output of the same name and another edge type: what reads it as the one it was is taken
+    // out of its chain, what takes any stays. An input gone: its statement.
+    step(&mut app, "component dim dither");
+    step(&mut app, "component walk height_march");
+    let now = texts(&app);
+    let made = text
+        .replacen("s.add(mr_parts::parts::Vignette).named(\"dim\").knob(\"strength\", 0.5)", "s.add(mr_parts::parts::Dither).named(\"dim\")", 1)
+        .replacen("\n            .colour(dim.colour)", "", 1)
+        .replacen("s.add(Dda)", "s.add(mr_parts::parts::HeightMarch)", 1)
+        .replacen("        walk.volume(store.volume);\n", "", 1);
+    assert_eq!(now, made);
+    for gone in ["`dim.colour -> last.colour`", "`strength=0.5`", "`store.volume -> walk.volume`"] {
+        assert!(app.editor.log.iter().any(|l| l.text.contains(gone) && l.text.contains("was not kept")), "{gone}");
+    }
+    fs::write(&file, &now).unwrap();
+    let built = Document::open(&file).unwrap_or_else(|why| panic!("{why}\n{now}"));
+    let of = |g: &BuiltStructure| {
+        let g = sorted(g);
+        let nodes: Vec<_> = g.nodes.iter().map(|n| (n.id.clone(), n.component.clone(), n.knobs.clone())).collect();
+        let edges: Vec<_> = g.edges.iter().map(|e| (id(e).to_string(), e.late)).collect();
+        (nodes, edges, g.outputs)
+    };
+    assert_eq!(of(built.graph()), of(&shown(&app)), "{now}");
 }
 
 /// A shipped renderer, a Rust program, is listed by its name and opens, by its name and by its
