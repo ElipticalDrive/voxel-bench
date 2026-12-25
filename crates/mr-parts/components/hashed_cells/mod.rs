@@ -14,7 +14,7 @@ use crate::random;
 use crate::edges::{
     voxel_volume::{
         self, VoxelVolume,
-        kept::{self, Layout, Update},
+        kept::{self, Extent, Layout, Update},
     },
     the_world::geometry,
 };
@@ -23,9 +23,12 @@ use mr_core::Component;
 #[derive(Clone, Default)]
 pub struct Cells {
     map: HashMap<[i32; 3], u16>,
-    /// The bounds of `map`'s cells; may be loose after cells are emptied.
+    /// The bounds of `map`'s cells after a batch, max exclusive (none: zero). In the GPU's
+    /// table they only widen, until it next grows.
     min: [i32; 3],
     max: [i32; 3],
+    /// Those bounds as the changes keep them.
+    extent: Extent,
     /// The table holding `map`'s cells (none yet: empty): per slot its state (0 free, 2
     /// holding a cell) and its cell and material, as [`WGSL`] binds them.
     state: Vec<u32>,
@@ -143,12 +146,12 @@ impl Cells {
         self.touched = touched;
     }
 
-    /// The cells a table holds, with its bounds, in a table of room for `more` cells besides.
-    fn of_table(head: &[u32], state: &[u32], words: &[u32], more: usize) -> Cells {
-        let head: Vec<i32> = head.iter().map(|&w| w as i32).collect();
+    /// The cells a table holds, with their bounds, in a table of room for `more` cells besides.
+    fn of_table(state: &[u32], words: &[u32], more: usize) -> Cells {
         let map: HashMap<_, _> = held(state, words).into_iter().collect();
-        let (min, max) = ([head[0], head[1], head[2]], [head[3], head[4], head[5]]);
-        let mut c = Cells { map, min, max, ..Cells::default() };
+        let extent = Extent::of(map.keys().copied());
+        let (min, max) = extent.span();
+        let mut c = Cells { map, min, max, extent, ..Cells::default() };
         c.rebuild(room_for(c.map.len() + more));
         c
     }
@@ -243,15 +246,11 @@ impl Layout for Cells {
     type By = geometry::Value;
     fn apply(&mut self, cell: [i32; 3], material: u16) {
         let old = self.map.get(&cell).copied().unwrap_or(0);
-        if material != 0 {
-            if self.map.is_empty() {
-                (self.min, self.max) = (cell, cell.map(|v| v + 1));
-            }
-            self.min = [0, 1, 2].map(|a| self.min[a].min(cell[a]));
-            self.max = [0, 1, 2].map(|a| self.max[a].max(cell[a] + 1));
-        }
         if old == material {
             return;
+        }
+        if (old == 0) != (material == 0) {
+            self.extent.count(cell, material != 0);
         }
         geometry::Cells::set(&mut self.map, cell, material);
         if room_for(self.map.len()) > self.room() {
@@ -264,6 +263,7 @@ impl Layout for Cells {
         }
     }
     fn settle(&mut self, _: &Self::By) {
+        (self.min, self.max) = self.extent.span();
         let fresh = room_for(self.map.len());
         if 4 * fresh <= self.room() {
             self.rebuild(fresh);
@@ -285,7 +285,7 @@ impl Layout for Cells {
             return false;
         }
         // The cells as the GPU has them, in a table with room for those that found none.
-        *self = Cells::of_table(&head, &read(1), &read(2), head[7] as usize);
+        *self = Cells::of_table(&read(1), &read(2), head[7] as usize);
         true
     }
     fn grow_reads() -> Vec<usize> {
@@ -293,7 +293,7 @@ impl Layout for Cells {
     }
     const TAKES_WORDS: bool = true;
     fn of_words(words: Vec<Vec<u32>>) -> Cells {
-        Cells::of_table(&words[0], &words[1], &words[2], 0)
+        Cells::of_table(&words[1], &words[2], 0)
     }
 }
 
@@ -331,6 +331,20 @@ mod tests {
             t.insert(c, m);
         }
         t
+    }
+
+    /// Grown from words a device left (one cell emptied in its slot, the bounds still holding it,
+    /// a cell that found no room): the cells left, their bounds alone, and room for the other.
+    #[test]
+    fn it_grows_around_the_cells_left() {
+        let mut words = afresh(&[([3; 3], 5), ([900; 3], 1)], 64).words();
+        let gone = (0..64).find(|s| words[2][4 * s] == 900).unwrap();
+        words[2][4 * gone + 3] = 0;
+        words[0] = [3, 3, 3, 901, 901, 901, 2, 1].to_vec();
+        let mut grown = Cells::default();
+        assert!(Layout::grow(&mut grown, &mut |k| words[k].clone()));
+        assert_eq!((grown.bounds(), grown.map.len()), (([3; 3], [4; 3]), 1));
+        assert_eq!((grown.material([3; 3]), grown.material([900; 3])), (5, 0));
     }
 
     /// After random batches of cells set, changed and cleared, in boxes across zero that widen

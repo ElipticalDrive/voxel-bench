@@ -12,11 +12,12 @@
 //! schedule ran in every frame (`Program::calls`), the storage's update over an empty list of
 //! changes included. With the feature `skip_unchanged` not requested by the view the steady
 //! frame runs the inputs and the storage again; with writing whole (`Options::write_changed` off) the edit's
-//! frame uploads more; the images are the same either way.
+//! frame uploads more; the images are the same either way. What is kept is of the cells now held:
+//! a storage lets go of those that left.
 use mr_testing::unopened;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, hash::{DefaultHasher, Hash, Hasher}, sync::{Arc, Mutex}};
 
-use mr_core::{Builds, Component, Domain, FnDecl, BuiltStructure, InputElement, Library, Need, Options, Port, Program, Read, Write, check};
+use mr_core::{Builds, Component, Domain, DynNode, FnDecl, BuiltStructure, InputElement, Io, Library, Need, Options, Port, Program, Read, Write, check};
 use mr_parts::image::Image;
 
 const SCREEN: [u32; 2] = [160, 100];
@@ -439,6 +440,16 @@ fn a_state_made_of_a_value_given_whole_is_not_made_again_while_it_stands() {
     assert!(shown > 0, "no component makes its state of a value given whole");
 }
 
+/// `lib` with `c` in the place of its component `name`. A generator belongs outside a structure:
+/// its functions stand in one as a technique's.
+fn with(lib: &Library, name: &str, c: Component) -> Library {
+    let meta = if c.meta.contains(&("is", "generator")) { &[("is", "technique")] } else { c.meta };
+    let c = Component { meta, ..c };
+    let mut lib = lib.clone();
+    lib.components_mut().iter_mut().find(|(n, _)| *n == name).unwrap().1 = mr_core::component_maker(move || c.clone());
+    lib
+}
+
 /// The functions of `c` folding changes into its state: pure, reading changes and the state it
 /// writes, and giving no changes.
 fn folds(c: &Component) -> Vec<usize> {
@@ -456,10 +467,12 @@ fn folds(c: &Component) -> Vec<usize> {
 /// Per frame, every output's name and words, and the functions run.
 type Given = Vec<(Vec<(String, Vec<u32>)>, Vec<String>)>;
 
-/// What `g` gives over the whole world, three empty changes, an edit of a few cells and an empty
-/// change, its other inputs still, skipping what need not run or not. `None` where a device it
-/// needs cannot be opened.
-fn over_changes(lib: &Library, g: &BuiltStructure, skips: bool) -> Option<Given> {
+/// An input of changes: its name, its element and the words of the whole world.
+type Changing = (String, InputElement, Vec<u32>);
+
+/// `g` as a program over 16 x 16, skipping what need not run or not, its other inputs given their
+/// first values, and its inputs of changes. `None` where a device it needs cannot be opened.
+fn changing(lib: &Library, g: &BuiltStructure, skips: bool) -> Option<(Program, Vec<Changing>)> {
     // Nothing built: no build swapped in between frames.
     let options = Options { fuse: false, ..Options::default() };
     let mut p = mr_testing::made(&asking(g, lib, skips), lib, options)?;
@@ -477,6 +490,14 @@ fn over_changes(lib: &Library, g: &BuiltStructure, skips: bool) -> Option<Given>
         }
     }
     assert!(!changing.is_empty(), "no input of changes: {inputs:?}");
+    Some((p, changing))
+}
+
+/// What `g` gives over the whole world, three empty changes, an edit of a few cells and an empty
+/// change, its other inputs still, skipping what need not run or not. `None` where a device it
+/// needs cannot be opened.
+fn over_changes(lib: &Library, g: &BuiltStructure, skips: bool) -> Option<Given> {
+    let (mut p, changing) = changing(lib, g, skips)?;
     let edit = |world: &[u32]| {
         let cells = world.as_chunks::<4>().0.iter().map(|c| ([c[0] as i32, c[1] as i32, c[2] as i32], c[3])).collect();
         few(&cells).iter().flat_map(|(c, &m)| [c[0] as u32, c[1] as u32, c[2] as u32, m]).collect()
@@ -516,12 +537,7 @@ fn a_function_folding_changes_gives_the_same_not_run_over_an_empty_one() {
         if found.is_empty() {
             continue;
         }
-        // A generator belongs outside a structure: its functions stand in one as a technique's.
-        let mut lib = lib.clone();
-        if c.meta.contains(&("is", "generator")) {
-            let c = Component { meta: &[("is", "technique")], ..c.clone() };
-            lib.components_mut().iter_mut().find(|(n, _)| n == name).unwrap().1 = mr_core::component_maker(move || c.clone());
-        }
+        let lib = with(&lib, name, c.clone());
         let g = still_structure(&lib, name, true).unwrap_or_else(|why| panic!("{name}: {why}"));
         let (Some(skipping), Some(all)) = (over_changes(&lib, &g, true), over_changes(&lib, &g, false)) else {
             eprintln!("SKIPPED {name}: a device it needs cannot be opened");
@@ -558,4 +574,109 @@ fn a_function_counting_its_runs_planted_as_pure_is_found() {
     let g = still_structure(&lib, "hole_tiles", true).unwrap();
     let [skipping, all] = [true, false].map(|skip| over_changes(&lib, &g, skip).expect("on the host"));
     assert!(differs(&skipping, &all).is_some(), "the same blocks, not run: {:?}", skipping[2].1);
+}
+
+/// A node that says after each of its calls how many words its bindings hold.
+struct Weighed {
+    inner: Box<dyn DynNode>,
+    words: Arc<Mutex<usize>>,
+}
+
+impl DynNode for Weighed {
+    fn call(&mut self, function: usize, io: &mut Io) {
+        self.inner.call(function, io);
+        *self.words.lock().unwrap() = self.inner.words().iter().map(Vec::len).sum();
+    }
+    fn words_version(&self) -> u64 {
+        self.inner.words_version()
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        self.inner.words()
+    }
+}
+
+/// The words the node of `c`, component `name`, holds after each of `values` of the world's
+/// changes. `None` where a device it needs cannot be opened.
+fn weighed(lib: &Library, name: &str, c: &Component, values: &[World]) -> Option<Vec<usize>> {
+    let words = Arc::new(Mutex::new(0));
+    let (new, said) = (c.new.clone(), words.clone());
+    let new = mr_core::node_maker(move |k| Box::new(Weighed { inner: new(k), words: said.clone() }));
+    let lib = with(lib, name, Component { new, ..c.clone() });
+    let g = still_structure(&lib, name, true).unwrap_or_else(|why| panic!("{name}: {why}"));
+    let (mut p, changing) = changing(&lib, &g, true)?;
+    let after = values.iter().map(|value| {
+        let changes: Vec<u32> = value.iter().flat_map(|(c, &m)| [c[0] as u32, c[1] as u32, c[2] as u32, m]).collect();
+        for (input, element, _) in &changing {
+            p.set_input(input, element, changes.clone()).unwrap();
+        }
+        p.next_values().unwrap_or_else(|e| panic!("{name}: {e}"));
+        *words.lock().unwrap()
+    });
+    Some(after.collect())
+}
+
+/// How many times what a node made afresh from the cells now held holds a kept one may.
+const LOOSE: usize = 4;
+
+/// Every component keeping state of the world's geometry holds what the cells now held ask for,
+/// not what every cell it ever held did: over a window of the world moving on, one cell of it
+/// staying, each value the cells arriving and those departing, and at last jumping far away, its words stay within a
+/// factor of those of a node given only the cells now held. Those giving no words are named.
+#[test]
+fn a_storage_lets_go_of_the_cells_that_left() {
+    let _keep = mr_core::Keep::new();
+    const SIDE: i32 = 8;
+    const STEP: i32 = 7;
+    // As if at random: a regular world shares its parts at one place of a storage's cubes and
+    // not at another, and what it takes would say where it lies.
+    let material = |c: [i32; 3]| {
+        let mut hasher = DefaultHasher::new();
+        c.hash(&mut hasher);
+        1 + (hasher.finish() % 4) as u32
+    };
+    let window = |at: i32| -> World {
+        let cells = (0..SIDE * SIDE * SIDE).map(|k| [k % SIDE, k / SIDE % SIDE, k / SIDE / SIDE].map(|v| at + v));
+        cells.map(|c| (c, material(c))).collect()
+    };
+    let mut windows: Vec<World> = (-8..8).map(|k| window(k * STEP)).collect();
+    windows.push(window(1000));
+    let mut values = vec![windows[0].clone()];
+    values.extend(windows.windows(2).map(|w| {
+        let gone = w[0].keys().filter(|c| !w[1].contains_key(*c)).map(|&c| (c, 0));
+        let come = w[1].iter().filter(|c| !w[0].contains_key(c.0)).map(|(&c, &m)| (c, m));
+        gone.chain(come).collect()
+    }));
+    let lib = mr_parts::library();
+    let (mut shown, mut wordless, mut wrong) = (0, vec![], vec![]);
+    for (name, make) in lib.components() {
+        let c = make();
+        let of_changes = |p: &Port| stood(p).changes.is_some();
+        let keeps = |f: &FnDecl| f.writes_state() && (0..c.inputs.len()).any(|i| f.reads_input(i) && of_changes(&c.inputs[i]));
+        if !c.functions.iter().any(keeps) {
+            continue;
+        }
+        let Some(kept) = weighed(&lib, name, &c, &values) else {
+            eprintln!("SKIPPED {name}: a device it needs cannot be opened");
+            continue;
+        };
+        let fresh = |cells| weighed(&lib, name, &c, std::slice::from_ref(cells)).expect("opened before")[0];
+        if kept.iter().all(|&words| words == 0) {
+            wordless.push(*name);
+            continue;
+        }
+        let mut most = 0.0f64;
+        for (k, (&words, cells)) in kept.iter().zip(&windows).enumerate() {
+            let afresh = fresh(cells);
+            most = most.max(words as f64 / afresh as f64);
+            if words > LOOSE * afresh {
+                wrong.push(format!("{name}, value {k}: {words} words, afresh {afresh}"));
+                break;
+            }
+        }
+        eprintln!("{name}: at most {most:.2} times the words");
+        shown += 1;
+    }
+    eprintln!("{shown} components compared; giving no words: {wordless:?}");
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert!(shown > 0, "no component's words were compared");
 }

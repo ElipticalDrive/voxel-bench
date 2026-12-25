@@ -15,8 +15,8 @@ use mr_core::{Component, Cursor, CursorValue};
 
 #[derive(Clone, Default)]
 pub struct Bricks {
-    /// A box holding every non-empty cell: lowest cell and cells a side (none: zero). It grows
-    /// to hold a batch's changes and shrinks to the cells' bounds after it.
+    /// The bounds of the non-empty cells: lowest cell and cells a side (none: zero). Within a
+    /// batch, first those of the cells it leaves and the ones it brings.
     min: [i32; 3],
     size: [i32; 3],
     /// The bricks the box touches: the lowest (a cell's coordinates divided by 4, rounded
@@ -57,16 +57,6 @@ impl CursorValue for At {
 }
 
 impl Bricks {
-    /// Grows the box to hold the cells from `lo` to `hi` (both included) beside what it holds.
-    fn reach(&mut self, lo: [i32; 3], hi: [i32; 3]) {
-        let (mut min, mut end) = (lo, hi.map(|v| v + 1));
-        if self.size != [0; 3] {
-            min = [0, 1, 2].map(|a| min[a].min(self.min[a]));
-            end = [0, 1, 2].map(|a| end[a].max(self.min[a] + self.size[a]));
-        }
-        self.relay(min, [0, 1, 2].map(|a| end[a] - min[a]));
-    }
-
     /// The box set to `min` and `size` (holding every non-empty cell); the top level laid
     /// anew, entry by entry, only where the bricks it touches change. The pool stays as it is.
     fn relay(&mut self, min: [i32; 3], size: [i32; 3]) {
@@ -92,9 +82,6 @@ impl Bricks {
     /// One change applied: its cell's word in the pool, and the brick's top entry where the
     /// brick becomes empty or non-empty (its place freed or taken).
     fn apply(&mut self, cell: [i32; 3], m: u16) {
-        if m != 0 {
-            self.reach(cell, cell);
-        }
         let Some(b) = self.brick_index(cell.map(|v| v >> 2)) else { return };
         let e = self.top[b];
         let old = self.cell(e, cell);
@@ -260,8 +247,10 @@ fn $self.volume.empty_at(lo: vec3<i32>, hi: vec3<i32>, at: ptr<function, $self.v
 
 impl Layout for Bricks {
     type By = geometry::Value;
+    /// The box just holding `lo` to `hi` and the cells held.
     fn reach(&mut self, lo: [i32; 3], hi: [i32; 3]) {
-        self.reach(lo, hi);
+        let (min, size) = self.extent.reaching(lo, hi);
+        self.relay(min, size);
     }
     fn apply(&mut self, cell: [i32; 3], material: u16) {
         self.apply(cell, material);
@@ -305,6 +294,17 @@ mod tests {
         let mut node = kept::Kept::<Bricks>::default();
         node.update(&Arc::new(sorted));
         node.volume()
+    }
+
+    /// Its cells cleared, made to hold a cell far away: a top level of that cell's brick alone,
+    /// not one over both places.
+    #[test]
+    fn a_far_move_lays_no_box_over_both_places() {
+        let mut b = Bricks::default();
+        kept::updated(&mut b, &Arc::new(vec![geometry::Change { cell: [0; 3], material: 1 }]));
+        b.apply([0; 3], 0);
+        Layout::reach(&mut b, [400; 3], [400; 3]);
+        assert_eq!(b.top.len(), 1);
     }
 
     /// After random batches of changes (cells set, changed, cleared, bricks emptied and

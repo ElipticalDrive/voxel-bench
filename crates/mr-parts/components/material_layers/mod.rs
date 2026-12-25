@@ -14,7 +14,7 @@ use crate::random;
 use crate::edges::{
     voxel_volume::{
         self, VoxelVolume,
-        kept::{self, Layout, Update},
+        kept::{self, Extent, Layout, Update},
     },
     the_world::geometry,
 };
@@ -24,30 +24,27 @@ use mr_core::Component;
 pub struct Layers {
     /// Per material in use, lowest first, the cells holding it.
     layers: Vec<(u16, HashSet<[i32; 3]>)>,
-    /// A box holding every non-empty cell, loose after cells are emptied (none: zero).
+    /// The bounds of the non-empty cells after a batch, max exclusive (none: zero).
     min: [i32; 3],
     max: [i32; 3],
+    /// Those bounds as the changes keep them.
+    extent: Extent,
 }
 
 impl Layout for Layers {
     type By = geometry::Value;
     fn apply(&mut self, cell: [i32; 3], material: u16) {
-        if let Some(i) = self.layers.iter_mut().position(|(_, cells)| cells.remove(&cell))
+        let old = self.layers.iter_mut().position(|(_, cells)| cells.remove(&cell));
+        if old.is_some() != (material != 0) {
+            self.extent.count(cell, material != 0);
+        }
+        if let Some(i) = old
             && self.layers[i].1.is_empty()
         {
             self.layers.remove(i);
         }
         if material == 0 {
-            if self.layers.is_empty() {
-                (self.min, self.max) = ([0; 3], [0; 3]);
-            }
             return;
-        }
-        if self.layers.is_empty() {
-            (self.min, self.max) = (cell, cell.map(|v| v + 1));
-        } else {
-            self.min = [0, 1, 2].map(|a| self.min[a].min(cell[a]));
-            self.max = [0, 1, 2].map(|a| self.max[a].max(cell[a] + 1));
         }
         let i = match self.layers.binary_search_by_key(&material, |l| l.0) {
             Ok(i) => i,
@@ -57,6 +54,9 @@ impl Layout for Layers {
             }
         };
         self.layers[i].1.insert(cell);
+    }
+    fn settle(&mut self, _: &Self::By) {
+        (self.min, self.max) = self.extent.span();
     }
     fn words(&self) -> Vec<Vec<u32>> {
         let (mut layers, mut slots) = (vec![], vec![]);
@@ -164,6 +164,7 @@ mod tests {
             used.sort_unstable();
             used.dedup();
             assert_eq!(l.layers.iter().map(|x| x.0).collect::<Vec<_>>(), used);
+            l.settle(&Default::default());
             let (lo, hi) = l.bounds();
             for _ in 0..3000 {
                 let cell = [0; 3].map(|_: i32| next(30) as i32 - 15);

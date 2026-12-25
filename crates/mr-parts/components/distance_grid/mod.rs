@@ -224,14 +224,10 @@ fn $self.volume.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool {
 ";
 impl Layout for Grid {
     type By = geometry::Value;
-    /// The box widened to hold `lo` to `hi` beside what it holds.
+    /// The box just holding `lo` to `hi` and the cells held.
     fn reach(&mut self, lo: [i32; 3], hi: [i32; 3]) {
-        let (mut min, mut end) = (lo, hi.map(|v| v + 1));
-        if self.size != [0; 3] {
-            min = [0, 1, 2].map(|a| min[a].min(self.min[a]));
-            end = [0, 1, 2].map(|a| end[a].max(self.min[a] + self.size[a]));
-        }
-        self.relay(min, [0, 1, 2].map(|a| end[a] - min[a]));
+        let (min, size) = self.extent.reaching(lo, hi);
+        self.relay(min, size);
     }
     /// The change by the waves; an empty cell outside the box changes nothing there.
     fn apply(&mut self, cell: [i32; 3], material: u16) {
@@ -336,6 +332,19 @@ mod tests {
                 assert!(g.words() == rebuilt(&g.cells), "round {round}, batch {batch}");
             }
         }
+    }
+
+    /// A batch clearing the only cell and setting one 64 cells away along each axis writes a few
+    /// cells, not those of the box around both places (65 cells a side).
+    #[test]
+    fn a_far_move_lays_no_box_over_both_places() {
+        let mut kept = kept::Kept::<Grid>::default();
+        update(&mut kept, vec![Change { cell: [0; 3], material: 1 }]);
+        let before = kept.volume().touched;
+        update(&mut kept, vec![Change { cell: [64; 3], material: 2 }, Change { cell: [0; 3], material: 0 }]);
+        let g = kept.volume();
+        assert!(g.touched - before <= 4, "{} cells written", g.touched - before);
+        assert!(g.words() == rebuilt(&g.cells));
     }
 
     /// In a box of 65 cells a side holding a cell every 8 along each axis (no empty cell farther

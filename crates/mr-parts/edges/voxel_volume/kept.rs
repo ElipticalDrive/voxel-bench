@@ -15,12 +15,16 @@ pub trait Changes: Any + Send + Sync {
     fn each(&self) -> impl Iterator<Item = ([i32; 3], u16)> + '_;
 }
 
-/// A storage's layout: the volume it answers and how a batch of changes keeps it.
+/// A storage's layout: the volume it answers and how a batch of changes keeps it. It lets go of
+/// the cells that left: after a batch bringing cells outside its box, its memory and its bounds
+/// ([`VoxelVolume::bounds`]) are those of the cells now held, up to a constant factor (a pool may
+/// keep the room of its fullest moment).
 pub trait Layout: VoxelVolume + Clone + Default + Send + Sync + 'static {
     /// The changes it is kept by (the value at its input).
     type By: Changes;
-    /// Before a batch with a non-empty change: grows to hold every cell from `lo` to `hi`
-    /// (both included), the non-empty changes' extremes, at once rather than per new extreme.
+    /// Before a batch's non-empty changes, its clearings applied: made to hold every cell from
+    /// `lo` to `hi` (both included), those changes' extremes, beside the cells still held, at
+    /// once rather than per new extreme.
     fn reach(&mut self, lo: [i32; 3], hi: [i32; 3]) {
         let _ = (lo, hi);
     }
@@ -96,6 +100,17 @@ impl Extent {
     pub fn bounds(&self) -> ([i32; 3], [i32; 3]) {
         self.ends().map_or(([0; 3], [0; 3]), |(lo, hi)| (lo, [0, 1, 2].map(|a| hi[a] - lo[a] + 1)))
     }
+    /// The box as a volume says it ([`VoxelVolume::bounds`]; none: zeros).
+    pub fn span(&self) -> ([i32; 3], [i32; 3]) {
+        self.ends().map_or(([0; 3], [0; 3]), |(lo, hi)| (lo, hi.map(|v| v + 1)))
+    }
+    /// The lowest cell and the cells a side of the box just holding the cells and those from
+    /// `lo` to `hi` (both included).
+    pub fn reaching(&self, lo: [i32; 3], hi: [i32; 3]) -> ([i32; 3], [i32; 3]) {
+        let (l, h) = self.ends().unwrap_or((lo, hi));
+        let min = [0, 1, 2].map(|a| l[a].min(lo[a]));
+        (min, [0, 1, 2].map(|a| h[a].max(hi[a]) - min[a] + 1))
+    }
 }
 
 /// A storage's node: its layout, shared with the values it gives, and a count of the updates
@@ -118,19 +133,24 @@ impl<T: Layout> Kept<T> {
         self.1 += 1;
         Arc::make_mut(&mut self.0)
     }
-    /// A batch of changes applied: grown once to hold its non-empty cells, each change
-    /// applied in turn, then settled. Nothing changes for an empty batch.
+    /// A batch of changes applied: its clearings (in any order the same, no cell being changed
+    /// twice), then, grown once to hold its non-empty cells beside those left, the rest, then
+    /// settled. So it is never laid over both where cells were and where they go. Nothing
+    /// changes for an empty batch.
     pub fn update(&mut self, changes: &T::By) {
         if changes.each().next().is_none() {
             return;
         }
         let layout = self.layout();
+        for (cell, _) in changes.each().filter(|c| c.1 == 0) {
+            layout.apply(cell, 0);
+        }
         let solid = changes.each().filter(|c| c.1 != 0).map(|c| (c.0, c.0));
         let extremes = solid.reduce(|a, b| ([0, 1, 2].map(|i| a.0[i].min(b.0[i])), [0, 1, 2].map(|i| a.1[i].max(b.1[i]))));
         if let Some((lo, hi)) = extremes {
             layout.reach(lo, hi);
         }
-        for (cell, material) in changes.each() {
+        for (cell, material) in changes.each().filter(|c| c.1 != 0) {
             layout.apply(cell, material);
         }
         layout.settle(changes);
@@ -244,4 +264,69 @@ pub(crate) fn updated<T: Layout>(layout: &mut T, changes: &T::By) {
     let volume = node.volume();
     drop(node);
     *layout = Arc::unwrap_or_clone(volume);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use crate::edges::voxel_volume;
+    use mr_core::{Component, DynNode, Io, known};
+
+    /// One node called through every node made of its component, so kept from call to call.
+    struct Shared(Arc<Mutex<Option<Box<dyn DynNode>>>>);
+
+    impl DynNode for Shared {
+        fn call(&mut self, function: usize, io: &mut Io) {
+            self.0.lock().unwrap().as_mut().expect("made").call(function, io);
+        }
+    }
+
+    /// Every component of the library giving a volume of the world's changes alone says bounds of
+    /// the cells now held, not of every cell it ever held: over a window of 8 cells a side moving
+    /// on by 7 along each axis, one cell of it staying, and at last jumping far away, they hold
+    /// the window and at most four times its cells.
+    #[test]
+    fn a_volume_lets_go_of_the_cells_that_left() {
+        const SIDE: i32 = 8;
+        let window = |at: i32| (0..SIDE * SIDE * SIDE).map(move |k| [k % SIDE, k / SIDE % SIDE, k / SIDE / SIDE].map(|v| at + v));
+        let mut places: Vec<i32> = (-8..8).map(|k| 7 * k).collect();
+        places.push(1000);
+        let (mut shown, mut wrong) = (0, vec![]);
+        for (name, make) in crate::library().components() {
+            let c = make();
+            let [input] = &c.inputs[..] else { continue };
+            let input = input.standing().unwrap_or_else(|| input.clone());
+            let Some(volume) = c.outputs.iter().position(|o| o.typed() == voxel_volume::port("volume").typed()) else { continue };
+            let (Some(stored), true) = (input.stored, input.changes.is_some()) else { continue };
+            let (node, make) = (Arc::new(Mutex::new(None)), c.new.clone());
+            let new = mr_core::node_maker(move |knobs| {
+                node.lock().unwrap().get_or_insert_with(|| make(knobs));
+                Box::new(Shared(node.clone()))
+            });
+            let c = Component { new, ..c };
+            let mut before: Option<i32> = None;
+            for &at in &places {
+                let inside = |place: i32, cell: [i32; 3]| cell.iter().all(|v| (place..place + SIDE).contains(v));
+                let gone = before.iter().flat_map(|&b| window(b)).filter(|&cell| !inside(at, cell)).map(|cell| (cell, 0));
+                let come = window(at).filter(|&cell| before.is_none_or(|b| !inside(b, cell))).map(|cell| (cell, 1));
+                let words: Vec<u32> = gone.chain(come).flat_map(|([x, y, z], m)| [x as u32, y as u32, z as u32, m]).collect();
+                let changes = (stored.download)(&words, None, stored.held);
+                let given = known::call(&c, &[Some(&changes)]).unwrap_or_else(|e| panic!("{name}: {e}"));
+                let said = given[volume].as_ref().and_then(|v| v.downcast_ref::<voxel_volume::Value>()).expect("a volume");
+                let (lo, hi) = said.bounds();
+                assert!((0..3).all(|a| lo[a] <= at && hi[a] >= at + SIDE), "{name} at {at}: {lo:?} to {hi:?}");
+                let cells: i64 = (0..3).map(|a| (hi[a] - lo[a]) as i64).product();
+                if cells > 4 * (SIDE as i64).pow(3) {
+                    wrong.push(format!("{name} at {at}: {lo:?} to {hi:?}"));
+                    break;
+                }
+                before = Some(at);
+            }
+            shown += 1;
+        }
+        println!("{shown} components");
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        assert!(shown > 0, "no component gives a volume of changes");
+    }
 }

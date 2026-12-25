@@ -18,7 +18,9 @@ pub(crate) mod agree;
 pub trait VoxelVolume {
     /// A box holding every non-empty cell, perhaps larger (a tighter box only saves work):
     /// `(min, max)`, max exclusive. Empty when
-    /// any `max <= min`.
+    /// any `max <= min`. After a batch of changes bringing cells outside it, the box and the
+    /// memory laid over it are those of the cells now held, up to a constant factor, not of
+    /// every cell ever held (a storage updating in place on a device: once it next grows).
     fn bounds(&self) -> ([i32; 3], [i32; 3]);
     /// The material of `cell`.
     fn material(&self, cell: [i32; 3]) -> u16;

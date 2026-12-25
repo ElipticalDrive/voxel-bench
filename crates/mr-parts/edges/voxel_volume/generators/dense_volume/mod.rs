@@ -1,4 +1,5 @@
-//! A storage: one material per cell in a dense box that grows to hold every change, and per
+//! A storage: one material per cell in a dense box laid anew around the non-empty cells when a
+//! change falls outside it, and per
 //! brick (an aligned cube, its side the knob `brick`) the number of its non-empty cells, by
 //! which it offers its type's `empty` (is this whole box empty?) and states the side it
 //! answers best at (`empty_side`).
@@ -66,18 +67,20 @@ impl Grid {
         let s = self.shift;
         self.bmin = min.map(|v| v >> s);
         self.bsize = [0, 1, 2].map(|a| ((min[a] + size[a] - 1) >> s) - self.bmin[a] + 1);
-        self.bricks = vec![0; (self.bsize[0] * self.bsize[1] * self.bsize[2]) as usize];
-        for z in 0..size[2] {
-            for y in 0..size[1] {
-                for x in 0..size[0] {
-                    let cell = [min[0] + x, min[1] + y, min[2] + z];
-                    if self.cells[self.index(cell).unwrap()] != 0 {
-                        let b = self.brick(cell);
-                        self.bricks[b] += 1;
-                    }
-                }
-            }
+        let mut bricks = vec![0; (self.bsize[0] * self.bsize[1] * self.bsize[2]) as usize];
+        for (cell, _) in self.solid() {
+            bricks[self.brick(cell)] += 1;
         }
+        self.bricks = bricks;
+    }
+
+    /// Every non-empty cell and its material.
+    fn solid(&self) -> impl Iterator<Item = ([i32; 3], u16)> + '_ {
+        let (min, size) = (self.min, self.size);
+        self.cells.iter().enumerate().filter(|(_, m)| **m != 0).map(move |(i, &m)| {
+            let i = i as i32;
+            ([min[0] + i % size[0], min[1] + i / size[0] % size[1], min[2] + i / (size[0] * size[1])], m)
+        })
     }
 
     /// The index of the brick holding `c`, a cell inside the box.
@@ -91,27 +94,22 @@ impl Grid {
         (0..3).all(|a| l[a] >= 0 && l[a] < self.size[a]).then(|| ((l[2] * self.size[1] + l[1]) * self.size[0] + l[0]) as usize)
     }
 
-    /// Grows the box to hold `c`, copying what is there.
-    fn reach(&mut self, c: [i32; 3]) {
-        if self.index(c).is_some() {
+    /// Where a cell from `lo` to `hi` (both included) is outside the box: the box laid anew,
+    /// just holding those and the non-empty cells, which are copied.
+    fn reach(&mut self, lo: [i32; 3], hi: [i32; 3]) {
+        if self.index(lo).is_some() && self.index(hi).is_some() {
             return;
         }
-        let (min, max) = if self.cells.is_empty() {
-            (c, [c[0] + 1, c[1] + 1, c[2] + 1])
-        } else {
-            let max = [self.min[0] + self.size[0], self.min[1] + self.size[1], self.min[2] + self.size[2]];
-            ([0, 1, 2].map(|a| self.min[a].min(c[a])), [0, 1, 2].map(|a| max[a].max(c[a] + 1)))
-        };
+        let (mut min, mut max) = (lo, hi.map(|v| v + 1));
+        for (c, _) in self.solid() {
+            min = [0, 1, 2].map(|a| min[a].min(c[a]));
+            max = [0, 1, 2].map(|a| max[a].max(c[a] + 1));
+        }
         let mut grown = Grid { min, size: [0, 1, 2].map(|a| max[a] - min[a]), ..Grid::empty(1 << self.shift) };
         grown.cells = vec![0; (grown.size[0] * grown.size[1] * grown.size[2]) as usize];
-        for z in 0..self.size[2] {
-            for y in 0..self.size[1] {
-                for x in 0..self.size[0] {
-                    let cell = [self.min[0] + x, self.min[1] + y, self.min[2] + z];
-                    let to = grown.index(cell).unwrap();
-                    grown.cells[to] = self.cells[self.index(cell).unwrap()];
-                }
-            }
+        for (cell, material) in self.solid() {
+            let to = grown.index(cell).unwrap();
+            grown.cells[to] = material;
         }
         grown.count_bricks();
         *self = grown;
@@ -220,13 +218,9 @@ fn $self.volume.empty_side() -> i32 {
 impl Layout for Grid {
     type By = geometry::Value;
     fn reach(&mut self, lo: [i32; 3], hi: [i32; 3]) {
-        self.reach(lo);
-        self.reach(hi);
+        self.reach(lo, hi);
     }
     fn apply(&mut self, cell: [i32; 3], material: u16) {
-        if material != 0 {
-            self.reach(cell);
-        }
         if let Some(i) = self.index(cell) {
             let old = std::mem::replace(&mut self.cells[i], material);
             if (old == 0) != (material == 0) {
@@ -247,10 +241,9 @@ impl Layout for Grid {
         if (0..3).any(|a| need[a] >= need[a + 3]) {
             return false;
         }
-        // The cells as the GPU has them, in a grid grown to hold what the update needed.
+        // The cells as the GPU has them, those left in a grid holding what the update needed.
         *self = Grid::of_words(&read(0), read(1));
-        self.reach([need[0], need[1], need[2]]);
-        self.reach([need[3] - 1, need[4] - 1, need[5] - 1]);
+        self.reach([need[0], need[1], need[2]], [need[3] - 1, need[4] - 1, need[5] - 1]);
         true
     }
     fn grow_reads() -> Vec<usize> {
@@ -268,7 +261,7 @@ impl Layout for Grid {
 /// once for it and for this type's generator [`component`].
 pub fn technique() -> Component {
     let kept = kept::component::<Grid>(
-        "A dense box of cells, grown to hold every non-empty change.",
+        "A dense box of cells, laid anew around the non-empty ones when a change falls outside it.",
         crate::edges::the_world::port("changes").reads("geometry").asynchronous(),
         voxel_volume::port("volume").offers("empty").offers("empty_side"),
         Update::PerChange,
@@ -295,4 +288,28 @@ pub type Is<'s> = crate::nodes::changes_volume::ChangesVolume<'s>;
 /// trusted because it is that technique: its own check against its reference vouches for it.
 pub fn component() -> Component {
     Component { meta: &[("is", "generator")], ..technique() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Grown from words a device left, a box of 16 cells a side with one cell not cleared, for an
+    /// update needing cells elsewhere: the box just holds that cell and those, its materials and
+    /// its bricks' counts those of the cells held.
+    #[test]
+    fn it_grows_around_the_cells_left() {
+        let mut old = Grid::empty(4);
+        old.reach([0; 3], [15; 3]);
+        old.apply([15; 3], 7);
+        let mut words = old.words();
+        words[2] = [18, 18, 18, 20, 21, 22].to_vec();
+        let mut grown = Grid::empty(4);
+        assert!(Layout::grow(&mut grown, &mut |k| words[k].clone()));
+        assert_eq!(grown.bounds(), ([15; 3], [20, 21, 22]));
+        assert_eq!((grown.cells.len(), grown.material([15; 3])), (5 * 6 * 7, 7));
+        assert_eq!(grown.solid().count(), 1);
+        assert_eq!(grown.bricks.iter().sum::<u32>(), 1);
+        assert!(grown.empty([16; 3], [22; 3]) && !grown.empty([12; 3], [16; 3]));
+    }
 }

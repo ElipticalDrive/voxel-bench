@@ -13,7 +13,7 @@ use crate::random;
 use crate::edges::{
     voxel_volume::{
         self, VoxelVolume,
-        kept::{self, Layout, Update},
+        kept::{self, Extent, Layout, Update},
     },
     the_world::geometry,
 };
@@ -33,9 +33,11 @@ struct Chunk {
 #[derive(Clone, Default)]
 pub struct Chunks {
     map: HashMap<[i32; 3], Chunk>,
-    /// A box holding every non-empty cell, loose after cells are emptied (none: zero).
+    /// The bounds of the non-empty cells after a batch, max exclusive (none: zero).
     min: [i32; 3],
     max: [i32; 3],
+    /// Those bounds as the changes keep them.
+    extent: Extent,
 }
 
 /// Where the last lookup went: the chunk and `known` = 1 + its entry (1 + its place in the
@@ -71,25 +73,23 @@ impl Layout for Chunks {
             let Some(chunk) = self.map.get_mut(&k) else { return };
             let old = std::mem::replace(&mut chunk.cells[local(cell)], 0);
             if old != 0 {
+                self.extent.count(cell, false);
                 chunk.solid -= 1;
                 if chunk.solid == 0 {
                     self.map.remove(&k);
                 }
             }
-            if self.map.is_empty() {
-                (self.min, self.max) = ([0; 3], [0; 3]);
-            }
             return;
-        }
-        if self.map.is_empty() {
-            (self.min, self.max) = (cell, cell.map(|v| v + 1));
-        } else {
-            self.min = [0, 1, 2].map(|a| self.min[a].min(cell[a]));
-            self.max = [0, 1, 2].map(|a| self.max[a].max(cell[a] + 1));
         }
         let chunk = self.map.entry(k).or_insert_with(|| Chunk { cells: vec![0; CELLS], solid: 0 });
         let old = std::mem::replace(&mut chunk.cells[local(cell)], material);
-        chunk.solid += u32::from(old == 0);
+        if old == 0 {
+            chunk.solid += 1;
+            self.extent.count(cell, true);
+        }
+    }
+    fn settle(&mut self, _: &Self::By) {
+        (self.min, self.max) = self.extent.span();
     }
     fn words(&self) -> Vec<Vec<u32>> {
         let mut keys: Vec<_> = self.map.keys().copied().collect();
@@ -268,6 +268,7 @@ mod tests {
                 c.apply(cell, material);
                 if material == 0 { want.remove(&cell) } else { want.insert(cell, material) };
             }
+            c.settle(&Default::default());
             let (lo, hi) = c.bounds();
             let mut at = Cursor::default();
             for _ in 0..3000 {

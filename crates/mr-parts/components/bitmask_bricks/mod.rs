@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use crate::edges::{
     voxel_volume::{
         self, VoxelVolume,
-        kept::{self, Layout, Update},
+        kept::{self, Extent, Layout, Update},
     },
     the_world::geometry,
 };
@@ -57,9 +57,11 @@ impl Brick {
 #[derive(Clone, Default)]
 pub struct Bricks {
     map: HashMap<[i32; 3], Brick>,
-    /// A box holding every non-empty cell, loose after cells are emptied (none: zero).
+    /// The bounds of the non-empty cells after a batch, max exclusive (none: zero).
     min: [i32; 3],
     max: [i32; 3],
+    /// Those bounds as the changes keep them.
+    extent: Extent,
 }
 
 impl Layout for Bricks {
@@ -71,31 +73,27 @@ impl Layout for Bricks {
             let Some(b) = self.map.get_mut(&k) else { return };
             let (r, set) = b.rank(l);
             if set {
+                self.extent.count(cell, false);
                 b.materials.remove(r);
                 b.mask[l >> 5] &= !(1 << (l & 31));
                 if b.materials.is_empty() {
                     self.map.remove(&k);
                 }
             }
-            if self.map.is_empty() {
-                (self.min, self.max) = ([0; 3], [0; 3]);
-            }
             return;
-        }
-        if self.map.is_empty() {
-            (self.min, self.max) = (cell, cell.map(|v| v + 1));
-        } else {
-            self.min = [0, 1, 2].map(|a| self.min[a].min(cell[a]));
-            self.max = [0, 1, 2].map(|a| self.max[a].max(cell[a] + 1));
         }
         let b = self.map.entry(k).or_default();
         let (r, set) = b.rank(l);
         if set {
             b.materials[r] = material;
         } else {
+            self.extent.count(cell, true);
             b.materials.insert(r, material);
             b.mask[l >> 5] |= 1 << (l & 31);
         }
+    }
+    fn settle(&mut self, _: &Self::By) {
+        (self.min, self.max) = self.extent.span();
     }
     fn words(&self) -> Vec<Vec<u32>> {
         let (bmin, bsize) = if self.map.is_empty() {
@@ -244,6 +242,7 @@ mod tests {
                 b.apply(cell, material);
                 if material == 0 { want.remove(&cell) } else { want.insert(cell, material) };
             }
+            b.settle(&Default::default());
             let (lo, hi) = b.bounds();
             for _ in 0..3000 {
                 let cell = [0; 3].map(|_: i32| next(50) as i32 - 25);
