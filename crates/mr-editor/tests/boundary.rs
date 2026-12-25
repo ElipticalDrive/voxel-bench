@@ -585,6 +585,7 @@ fn a_tiles_picture_is_made_on_the_windows_device() {
     }
     until(&mut h, "shared memory", &|h| given(h)[0].shared.is_some() || given(h)[0].instead.is_some());
     if let Some(why) = &given(&h)[0].instead {
+        assert!(!why.contains("on the host"), "made on the GPU: {why}");
         return eprintln!("SKIPPED: not shared here: {why}");
     }
     until(&mut h, "its picture", &|h| there(h).is_some());
@@ -613,7 +614,6 @@ fn a_tiles_picture_is_made_on_the_windows_device() {
     assert!(given(&h)[0].words.is_empty());
     assert_eq!(open(&h.app.editor).session.counts(), frames, "no frame was asked for");
     h.at(egui::pos2(0.0, 0.0));
-    until(&mut h, "the picture there again", &|h| there(h).is_some());
 
     // By a field of it: words, and of the picture none again.
     make(&mut h.app.editor, &["run", &format!("show-as {name} by x")]);

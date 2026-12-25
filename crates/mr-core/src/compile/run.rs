@@ -160,10 +160,12 @@ impl Program {
         })
     }
 
-    /// Where slot `slot`'s value lives, if on a back end holding words and not on the host.
+    /// Where slot `slot`'s value lives, if on a back end holding words and not on the host: where
+    /// its writer made it, also once it was read back to the host as well.
     pub(super) fn where_it_lives(&self, slot: usize) -> Option<Lives> {
         let s = &self.slots[slot];
-        if s.native.is_some() {
+        let made_on = |e: usize| self.plan.writer.get(&slot).is_some_and(|w| self.exec[w.0].contains(&e));
+        if s.native.is_some() && !s.held.first().is_some_and(|h| made_on(h.0)) {
             return None;
         }
         let stored = self.plan.ports[slot].stored.expect("checked: an output is stored");

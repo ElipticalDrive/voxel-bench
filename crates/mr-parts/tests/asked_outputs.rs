@@ -17,7 +17,8 @@
 //! The hits left out as well (`Program::want_outputs`), their bytes are not downloaded either.
 //! Asked for in memory shared between processes (`Format::Shared`), the shaded output is not
 //! downloaded either; the memory given, opened as another program opens it, holds its words, and
-//! those of the frame before while that is held.
+//! those of the frame before while that is held. Read back in a frame before and not made again,
+//! it is given in either way all the same.
 //!
 //! An output not asked for is not computed: asked for the hits alone, the program is compiled
 //! anew without the calls the shaded output alone reads, once, and gives the hits of the program
@@ -195,6 +196,26 @@ fn an_output_asked_for_shared_is_not_read_back() {
             assert_eq!(opened(&held).unwrap().words(), was, "{s:?}: the one before, still held, as it was");
         }
         before = Some((given, shown.words.to_vec()));
+    }
+}
+
+/// Read back once and not made again since, a value still lives on its device: asked for there, or
+/// in shared memory, after its words, it is given so though nothing runs anew.
+#[test]
+fn an_output_read_back_before_is_given_where_it_lives_though_nothing_changed() {
+    let Some(mut p) = program(&outputs(false), false) else { return };
+    for format in [Format::Here, Format::Shared] {
+        p.program().give_as(&[]).unwrap();
+        let words = output(&outputs_of(&mut p, None).0, SHOWN).words.to_vec();
+        p.program().give_as(&[(SHOWN, format)]).unwrap();
+        let given = output(&outputs_of(&mut p, None).0, SHOWN).clone();
+        assert!(!given.instead.as_ref().is_some_and(|why| why.contains("on the host")), "{format:?}: {:?}", given.instead);
+        let held = match (&given.lives, &given.shared) {
+            (Some(lives), _) => p.program().read_lives(lives).unwrap(),
+            (_, Some(shared)) => opened(shared).unwrap().words().to_vec(),
+            _ => return eprintln!("SKIPPED: not shared here: {:?}", given.instead),
+        };
+        assert!(given.words.is_empty() && held == words, "{format:?}: what was read before");
     }
 }
 
