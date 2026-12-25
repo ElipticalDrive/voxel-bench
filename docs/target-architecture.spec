@@ -155,6 +155,7 @@ enum Hardware = Rasteriser | RayQueries
 
 O1  o  is     all c: Component | c = (state(c), functions(c), inputs(c), outputs(c), knobs(c))   -- a reusable unit
 O1z o:12-23 must all c: Component | "c states the default value of each of its knobs; it may be any value, not necessarily off"
+O1c o:12-24 must "a knob stated without a default has the global default, 0, and a warning says so"
 O1y o:12-23 never some x | builtin(x) and "x could be tuned"   -- it is a knob or is derived, in components too; a component's own layout may keep fixed numbers, each named with why
 O1w o:12-23 must all k: Knob | "k working in steps states the step's size in its own natural unit (1: whole numbers); the system takes a value to the nearest step in one place, before any code reads it, compiled or set live alike; nothing is refused for lying between steps; a value outside its range is accepted"
 O1x o:12-23 must all k: Knob | "the nature of k is logarithmic" => "k is logarithmic"   -- its range walked evenly in ratio; its value the plain number
@@ -817,6 +818,7 @@ fn wanted : Any -> Any                     -- the speed, timing and consistency 
 # The scale
 Q1  o  never  some x: Result | pass_fail(x)
 Q1a o  must   all x: Result | idealness(x, y) in Percent and "x is valid"   -- everything in the range is valid; admits deliberate artifacts
+Q1b o:12-24 is "a technique lossy by design is held to no standard: its score measures the algorithm, whose correct implementation is verified before; passing is the judgement of whoever weighs the score against what the renderer is to achieve"
 Q2  o  must   "an objective number of quality" and "it guards against quality regressions"   -- quality is subjective all the same
 Q2a p  is     "that number" = idealness(x, y)
 Q3  o:11-30 is all s: Score | s = (equal_fraction(s), distances(s))
@@ -1003,6 +1005,7 @@ fn left_out : Any -> {Feature}
 F1  o  may    all f: Feature | not universal(f)
               -- Hdr: a headroom above none, requested like any feature [G9n]
 F1a o:12-09 is "post effects are no feature of a renderer: library components the program runs after its structure [G7c], kept supported as such"
+F1b o:12-24 is "a feature is a property of what the renderer is meant to give, or a technique that directly alters it; no thing in the code, where only its implementation in the nodes supporting it exists"
 F2  o  must   all f: FeatureSet | keeps_supported(f)
               -- with animated non-voxel instances integrated with the world, lighting integrated with meshes,
               -- transparent meshes and voxels among them

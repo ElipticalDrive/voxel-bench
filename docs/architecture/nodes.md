@@ -3,7 +3,8 @@
 - A node owns state and exposes callable functions. It has no loop of its own and no executive
   control: it never decides when it runs.
 - A node states the default value of each of its knobs: any value, not necessarily off
-  (owner, 2026-12-23).
+  (owner, 2026-12-23). One stated without a default has the global one, 0, and a warning says
+  so (owner, 2026-12-24).
 - Whatever could be tuned is a knob or is derived, never a number fixed in code, in
   components too; the fixed numbers of a component's own layout may stay, each named with why.
   A knob whose nature is logarithmic is logarithmic (owner, 2026-12-23): its range is walked

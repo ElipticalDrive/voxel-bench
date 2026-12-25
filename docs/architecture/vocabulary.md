@@ -33,7 +33,7 @@ every piece, approved as set). In older lines, *part* reads as node, *kernel* as
 | **Caller** | Whatever calls the renderer, and is in charge (see [The program](program.md)). |
 | **View** | The caller's statement of what it wants: camera, image, the colour leaving the renderer, and the features requested. |
 | **World** | The data rendered, held in world parts (voxels, meshes, lights, materials, textures). |
-| **Feature** | An optional capability (lighting, textures, media, transparency, ...). *Supported*: a node or structure can give it. *Requested*: asked by the view, a build knob (see [Features](features.md)). |
+| **Feature** | An optional property of what the renderer is meant to give (lighting, textures, media, transparency, ...), no thing in the code: a node implements it. *Supported*: a node or structure can give it. *Requested*: asked by the view, a build knob (see [Features](features.md)). |
 | **Technique** | A way of rendering or of doing part of it. Often several nodes in a structure; never a unit the system knows. |
 
 **Where it runs**
