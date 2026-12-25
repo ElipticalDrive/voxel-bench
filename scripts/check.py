@@ -10,7 +10,8 @@ expected time (the median of its last passing runs); before one not run yet, tha
 exists yet.
 
   scripts/check.py [spec|build|clippy|test [FILE...]|release|windows|all]...
-  (a FILE named `units`: every library's and binary's own unit tests, which no tests/ file runs)
+  (a FILE named `units`: every library's and binary's own unit tests and the documentation
+  examples of the libraries that are only dylibs, which no tests/ file runs)
   scripts/check.py one NAME...
   scripts/check.py component NAME [--no-record]
   scripts/check.py changed [BASE] [--no-record] [--else ARG...] | changed --self-check
@@ -81,6 +82,7 @@ or without a count another share has (a killed or red share), and a directory wi
 import collections
 import concurrent.futures
 import contextlib
+import json
 import os
 import pathlib
 import re
@@ -566,6 +568,53 @@ def gpu_room(name, longest=600):
         print(f"{name} waited {waited:.0f} s for room on the GPU", flush=True)
 
 
+def dylib_examples(flags):
+    """Runs the documentation examples of every library that is only a dylib, which `cargo test
+    --doc` passes over saying nothing: `rustdoc --test` against the tests' build, each
+    dependency by the file cargo says it built. Returns [(status, log)], one per library."""
+    s, t = cargo(["test", *flags, "--no-run", "--message-format=json"], logs / "test-artifacts.log")
+    if s != 0:
+        return [(s, t)]
+    built, places, out_dirs = {}, set(), {}
+    for l in t.splitlines():
+        if l.startswith('{"reason":"build-script-executed"'):
+            a = json.loads(l)
+            out_dirs[a["package_id"]] = a["out_dir"]
+        if l.startswith('{"reason":"compiler-artifact"'):
+            a = json.loads(l)
+            places |= {str(pathlib.Path(f).parent) for f in a["filenames"]}
+            if not a["profile"]["test"] and "custom-build" not in a["target"]["kind"] and "bin" not in a["target"]["kind"]:
+                built[a["package_id"]] = (a["target"]["name"].replace("-", "_"), a["filenames"][0])
+    say = lambda *a: subprocess.run(a, cwd=ROOT, capture_output=True, text=True, check=True).stdout
+    meta = json.loads(say("cargo", "metadata", "--format-version", "1"))
+    needs = {n["id"]: [d["pkg"] for d in n["deps"]] for n in meta["resolve"]["nodes"]}
+    libs = ROOT / "target" / "verify"
+    var = {"win32": "PATH", "darwin": "DYLD_FALLBACK_LIBRARY_PATH"}.get(sys.platform, "LD_LIBRARY_PATH")
+    held = [str(libs), str(libs / "deps"), say("rustc", "--print", "target-libdir").strip(), os.environ.get(var, "")]
+    env = {**os.environ, var: os.pathsep.join(filter(None, held))}
+    def run(p, target):
+        name = target["name"].replace("-", "_")
+        externs = [a for d in {p["id"], *needs[p["id"]]} if d in built for a in ("--extern", "=".join(built[d]))]
+        command = ["rustdoc", "--test", target["src_path"], "--edition", target["edition"], "--crate-name", name,
+                   "-C", "prefer-dynamic", *(f"-Ldependency={d}" for d in sorted(places)), *externs]
+        log = logs / f"test-examples-{name}.log"
+        # What cargo tells the library's own code as it compiles.
+        told = {"CARGO_MANIFEST_DIR": str(pathlib.Path(p["manifest_path"]).parent), "OUT_DIR": out_dirs.get(p["id"], "")}
+        with open(log, "w") as f:
+            try:
+                s = subprocess.run(command, cwd=ROOT, env={**env, **told}, stdout=f, stderr=subprocess.STDOUT, timeout=HANG).returncode
+            except subprocess.TimeoutExpired:
+                s = 1
+        t = log.read_text(errors="replace")
+        if s != 0 and "test result: FAILED" not in t:
+            t += f"\ntest result: FAILED. 0 passed; 1 failed; 0 ignored (the examples of {name} died)\n"
+        return s, t
+    found = [(p, target) for p in meta["packages"] if p["id"] in meta["workspace_members"]
+             for target in p["targets"] if target["crate_types"] == ["dylib"]]
+    with concurrent.futures.ThreadPoolExecutor(JOBS) as pool:
+        return list(pool.map(lambda f: run(*f), found))
+
+
 def run_tests(files):
     """Runs the tests' modules (every `tests/*.rs` of the workspace, or just `files`), each in
     processes of its own, and, for all, the libraries' and documentation's tests, concurrently;
@@ -635,6 +684,8 @@ def run_tests(files):
     for alone, more in ALONE.items():
         if alone in wanted and tests[alone] and PART[0] == 0:
             done.append(one((0, alone, args(alone, tests[alone], more))))
+    if (not files or "units" in files) and PART[0] == 0:
+        done += dylib_examples(flags)
     text = "\n".join(d[1] for d in done)
     (logs / "test.log").write_text(text)
     # The plain dylib must be the one left in `target/verify`: the tests' build, with the

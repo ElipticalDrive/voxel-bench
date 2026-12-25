@@ -90,6 +90,7 @@
 //!     type Is<'s> = walk::Walk<'s>;
 //! }
 //!
+//! # fn main() {
 //! let s = Structure::default();
 //! let whole = s.input("some whole").named("whole").holding::<Whole>();
 //! let eye = s.node("some_eye").named("eye");
@@ -98,6 +99,7 @@
 //! s.output(walk.hits);
 //! let g = s.built().unwrap();
 //! assert_eq!(g.edges.iter().map(|e| (e.to.port.as_str(), e.late)).collect::<Vec<_>>(), [("rays", false), ("eye", false), ("more", true)]);
+//! # }
 //! ```
 //!
 //! **A conversion of the program's own** is a struct placed the same way: its node type is
