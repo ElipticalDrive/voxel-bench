@@ -741,12 +741,17 @@ pub fn port(name: &'static str) -> Port {
     Port { name, ..variant(0) }.generators(&["random_triangles"])
 }
 
-/// Writes `plain` to output `output` of `io` holding the parts set in `held`: with the
-/// coordinates, triangle `k`'s from `coordinates(k, triangle)` (none: all zero).
-pub fn give(io: &mut Io, output: usize, held: u32, plain: Vec<Triangle>, coordinates: impl Fn(usize, &Triangle) -> Option<[[f32; 2]; 3]>) {
+/// The mesh of `plain` holding the parts set in `held`: with the coordinates, triangle `k`'s from
+/// `coordinates(k, triangle)` (none: all zero).
+pub(crate) fn holding(held: u32, plain: Vec<Triangle>, coordinates: impl Fn(usize, &Triangle) -> Option<[[f32; 2]; 3]>) -> Value {
     let of = |(k, t)| Held::new(held).with::<Coordinates>(|| coordinates(k, t).unwrap_or(Coordinates::NONE)).keep_in(Full::NONE);
     let parts = if held == 0 { vec![] } else { plain.iter().enumerate().map(of).collect() };
-    io.put(output, Value { triangles: Arc::new(plain), held, parts: Arc::new(parts) });
+    Value { triangles: Arc::new(plain), held, parts: Arc::new(parts) }
+}
+
+/// Writes the mesh [`holding`] makes to output `output` of `io`.
+pub fn give(io: &mut Io, output: usize, held: u32, plain: Vec<Triangle>, coordinates: impl Fn(usize, &Triangle) -> Option<[[f32; 2]; 3]>) {
+    io.put(output, holding(held, plain, coordinates));
 }
 
 /// The triangles on input `i` of `io` as declared, holding no part (a reader not reading a part

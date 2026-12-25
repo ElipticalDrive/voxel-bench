@@ -6,7 +6,7 @@
 //! Which case a frame gives follows from the generator's seed and the frame alone ([`which`]):
 //! the seeds of a check follow one another through the list, so a list no longer than what a
 //! check draws ([`mr_core::check::Sampling`]) is met whole, whatever feeds beside it.
-use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Knobs, Out, Port, Read, Write, check::Sampling};
+use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Knobs, Out, Port, Read, Region, Write, check::Sampling};
 
 /// Cases in the order given, each with why it is there.
 pub(crate) type Cases<V> = Vec<(&'static str, V)>;
@@ -17,6 +17,13 @@ pub(crate) type Cases<V> = Vec<(&'static str, V)>;
 pub(crate) fn which(seed: u32, frame: u32, n: usize) -> usize {
     let before = u64::from(seed.wrapping_sub(1)) * Sampling::default().frames as u64;
     ((before + u64::from(frame)) % n as u64) as usize
+}
+
+/// The cases of `all` whose values lie in `region` (its number given): a case added is in every
+/// region it lies in.
+pub(crate) fn inside<V: Clone + Send + Sync + 'static>(mut all: Cases<V>, region: &Region) -> Cases<V> {
+    all.retain(|(_, v)| region.contains(&(Box::new(v.clone()) as mr_core::Value)));
+    all
 }
 
 /// The knob `seed` of a generator of picked cases.
