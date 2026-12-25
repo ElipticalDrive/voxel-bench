@@ -233,6 +233,25 @@ fn a_member_whose_reader_does_not_run_is_kept_nowhere() {
     assert_eq!(kept, [false, true], "a kept nowhere, b kept");
 }
 
+/// A node giving a type of members is not run again while nothing it reads changed, nor is its
+/// reader: the port of members itself holds no value in any run, so none is waited for there. What
+/// the reader gives is given in every run.
+#[test]
+fn a_node_giving_a_member_is_not_run_again_unchanged() {
+    static HELD: AtomicU32 = AtomicU32::new(0);
+    let mut lib = lib();
+    lib.components_mut().push(("still", crate::component_maker(|| give(&HELD))));
+    let structure = built(|s| {
+        let (g, r) = (s.node("still").named("g"), s.node("read_b").named("r"));
+        r.read("p", g.out("out"));
+        s.output(r.out("out")).named("shown");
+    });
+    let mut p = Program::compile(&structure, &lib).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut run = || (p.next_values().unwrap()[0].words.to_vec(), p.ran());
+    assert_eq!(run(), (vec![105], vec!["g.f".to_string(), "r.f".to_string()]));
+    assert_eq!(run(), (vec![105], vec![]), "given again, not worked out again");
+}
+
 /// The members the `give` node of [`carrying`] was made to give (as [`GIVEN`]).
 static OBSERVED: AtomicU32 = AtomicU32::new(0);
 
