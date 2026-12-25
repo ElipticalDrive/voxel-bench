@@ -40,10 +40,14 @@ crate::wire::wired! {
     }
 }
 
-/// The share of elements (`per` words each) of `a` equal to `b`'s, over the longer.
+/// The share of elements (`per` words each) of `a` equal to `b`'s, over the longer; all
+/// of them where both are empty.
 fn equal_share(a: &[u32], b: &[u32], per: usize) -> f64 {
     let (x, y) = (a.chunks(per), b.chunks(per));
-    let total = x.len().max(y.len()).max(1);
+    let total = x.len().max(y.len());
+    if total == 0 {
+        return 1.0;
+    }
     x.zip(y).filter(|(p, q)| p == q).count() as f64 / total as f64
 }
 
@@ -284,5 +288,19 @@ impl Program {
     /// check was made, or not yet).
     pub fn swap_checks(&self) -> &[SwapCheck] {
         &self.checks
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::equal_share;
+
+    /// Two outputs of nothing are equal; one of nothing shares nothing with one of something.
+    #[test]
+    fn two_empty_outputs_are_equal() {
+        assert_eq!(equal_share(&[], &[], 2), 1.0);
+        assert_eq!(equal_share(&[], &[1, 2], 2), 0.0);
+        assert_eq!(equal_share(&[1, 2, 3, 4], &[1, 2, 3, 5], 2), 0.5);
+        assert_eq!(equal_share(&[1, 2], &[1, 2, 3, 4], 2), 0.5);
     }
 }
