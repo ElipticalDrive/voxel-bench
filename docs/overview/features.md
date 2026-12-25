@@ -1,14 +1,15 @@
 # Features, and an unchanged frame
 
 Lighting, textures, transparency, fog and the like are *features*. A renderer supports those its
-nodes can carry through to the output, and the view asks for the ones wanted. Nothing is switched on
-inside a technique.
+nodes can carry through to the output, and the view asks for the ones wanted. Where the view says
+nothing of a feature, it is asked for if the world shown uses it. Nothing is switched on inside a
+technique.
 
 ## Asked for or not
 
 The world `textured` has pictures on its cubes, and the world `glass_shell` a cube of glass around
-another. The program is the same on both sides of each row; the view asks for the feature on the
-left and does not on the right.
+another. The program is the same on both sides of each row; the feature is asked for on the left,
+because the world uses it, and the view says no to it on the right.
 
 | Asked for | Not asked for |
 |---|---|
@@ -23,13 +24,32 @@ target/release/multirenderer run spine-transparency --world=glass_shell \
 ```
 
 `view.textures=0` and `view.transparency=0` give the right side. The world's pictures are then not
-handed to the renderer at all.
+handed to the renderer at all. Either way the first line says what the world uses, and the next what
+of it is left out:
+
+```console
+$ target/release/multirenderer run textured --world=textured view.textures=0 image=none
+textured: world `textured` uses lighting, textures
+textured: left out: textures, which `view` says it does without
+[...]
+```
+
+A renderer that cannot give what the world uses is refused, never quietly run without it. `spine`
+knows no transparency and no textures:
+
+```console
+$ target/release/multirenderer run spine --world=glass_shell image=none
+spine: world `glass_shell` uses lighting, textures, transparency
+[...]
+  asked for as the world uses it; to go without: view.textures=0 view.transparency=0
+failed: spine
+```
 
 What a renderer supports is worked out from its nodes. `target/release/multirenderer show spine
 --world=forest` says it for `spine`:
 
 ```text
-// output node image features: supported footprint, lighting; left out footprint; does not apply none; not supported bounces, extent, fractional_coordinates, media, mip_levels, occlusion, textures, transparency
+// output node image features: supported footprint, lighting; left out footprint; does not apply coloured_shadows; not supported bounces, extent, fractional_coordinates, media, mip_levels, occlusion, textures, transparency
 ```
 
 `footprint` is supported and was not asked for, so it is named as left out. Asking for one that is
@@ -40,7 +60,7 @@ not supported is [refused](refusals.md).
 A function runs again only when something it reads has changed. `time` says what the last frame ran:
 
 ```console
-$ target/release/multirenderer time spine 64x40 5 --world=test_world
+$ target/release/multirenderer time spine 64x40 5 --world=forest
 [...]
   0 device waits per frame; the last frame ran: 
 ```
@@ -49,7 +69,7 @@ Nothing: the camera stood still, and so did the world. When 24 cells of the worl
 frame, only what depends on them runs; the camera does not:
 
 ```console
-$ target/release/multirenderer time spine 64x40 5 --world=test_world world.edits=24
+$ target/release/multirenderer time spine 64x40 5 --world=forest world.edits=24
 [...]
   0 device waits per frame; the last frame ran: world.geometry.give store.update shade.colour
 ```

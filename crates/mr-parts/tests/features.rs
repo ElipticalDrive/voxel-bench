@@ -133,7 +133,7 @@ fn the_spine_lit_and_unlit_are_alike_on_cpu_and_gpu() {
 fn show_lists_each_outputs_features() {
     let bin = mr_testing::binary().expect("the binary `multirenderer` beside the test");
     let show = |field: Option<&str>| {
-        let out = Command::new(&bin).args(["show", "spine"]).args(field).arg(format!("--world={}", mr_testing::tests_world())).env_remove("LD_LIBRARY_PATH").output().unwrap();
+        let out = Command::new(&bin).args(["show", "spine", "view.media=0"]).args(field).arg(format!("--world={}", mr_testing::tests_world())).env_remove("LD_LIBRARY_PATH").output().unwrap();
         let said = String::from_utf8_lossy(&out.stdout).into_owned();
         assert!(out.status.success(), "{said}{}", String::from_utf8_lossy(&out.stderr));
         said

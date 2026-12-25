@@ -352,7 +352,7 @@ fn given(name: &str, words: &[&str]) -> Result<BuiltStructure, String> {
 
 #[test]
 fn the_spine_placed_on_the_gpu_by_settings_is_the_spine_with_those_nodes_in_a_gpu_unit() {
-    let spine = mr_testing::structure("spine");
+    let spine = mr_testing::unasked("spine");
     for placed in [&["walk", "prim", "shade"][..], &["cam", "store", "walk", "prim", "shade"]] {
         let words: Vec<String> = placed.iter().map(|n| format!("{n}.place=gpu")).collect();
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
@@ -377,7 +377,7 @@ fn a_setting_chooses_a_component_of_the_node_s_type_a_knob_and_a_field() {
     assert_eq!((node("shade"), node("walk")), ("sky_shade".to_string(), "brute_walk".to_string()));
     assert!(g.inputs[0].fields.contains(&("w".to_string(), 32.0)), "{:?}", g.inputs[0].fields);
     // The structure is the same: what each node runs is all that changed.
-    let spine = mr_testing::structure("spine");
+    let spine = mr_testing::unasked("spine");
     assert_eq!((g.edges.len(), g.nodes.len()), (spine.edges.len(), spine.nodes.len()));
     // An output's connection is no setting.
     assert_eq!(given("spine", &["image=none"]).unwrap(), spine);

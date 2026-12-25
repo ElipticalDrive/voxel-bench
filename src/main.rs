@@ -11,7 +11,7 @@ use mr_core::{
     structure::Settings, worker,
 };
 use mr_parts::{
-    Fed, Feeder,
+    Asked, Fed, Feeder,
     sink::{self, Sink},
 };
 
@@ -362,9 +362,17 @@ fn shipped(name: &str) -> Result<mr_parts::Written, String> {
     })
 }
 
-/// The structure of the shipped renderer named `name`, given the settings given.
+/// The structure of the shipped renderer named `name`, given the settings given, as compiled
+/// ([`asked`]).
 fn structure(name: &str) -> Result<BuiltStructure, String> {
-    shipped(name)?.built_with(&settings()?)
+    let made = shipped(name)?.assembled_with(&settings()?)?;
+    Ok(asked(&made.structure, &made.library)?.structure)
+}
+
+/// `structure`, of `library`, its views asking for what the worlds fed to it use where they say
+/// nothing ([`Feeder::asked`]): what is compiled, and what its inputs are fed by.
+fn asked(structure: &BuiltStructure, library: &Library) -> Result<Asked, String> {
+    Ok(feeder(&mr_parts::inputs_asking(structure))?.asked(structure, library))
 }
 
 /// The structure of the renderer named `name` compiled with the options and knobs given, with the
@@ -374,15 +382,21 @@ fn compile(name: &str) -> Result<(BuiltStructure, Program), Unmade> {
 }
 
 /// [`compile`], with each function and part of a frame timed when `timed`; `name` may be
-/// `NAME SETTING...`, its settings after those given.
+/// `NAME SETTING...`, its settings after those given. What its worlds use and what is left out of
+/// it is said; refused for what they use, how to go without it too.
 fn compile_timed(name: &str, timed: bool) -> Result<(BuiltStructure, Program), Unmade> {
     let mut words = name.split_whitespace();
     let mut given = settings()?;
     let at = words.next().unwrap_or_default();
     given.0.extend(Settings::parse(words)?.0);
     let made = shipped(at)?.assembled_with(&given)?;
-    let program = compile_in(name, &made.structure, &made.library, timed)?;
-    Ok((made.structure, program))
+    let asked = asked(&made.structure, &made.library)?;
+    asked.said().iter().for_each(|l| eprintln!("{name}: {l}"));
+    let program = compile_in(name, &asked.structure, &made.library, timed).map_err(|u| {
+        let without = asked.without(&u.invalid).map_or(String::new(), |w| format!("\n  {w}"));
+        Unmade::new(u.text + &without, u.invalid)
+    })?;
+    Ok((asked.structure, program))
 }
 
 /// `structure`, named `path`, compiled with `library`, each function and part of a frame timed when

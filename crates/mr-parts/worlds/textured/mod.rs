@@ -104,5 +104,5 @@ pub fn world() -> crate::World {
 
 impl crate::edges::the_world::Own for Shape {
     const GEOMETRY: crate::NewFeed = geometry::feed::<Edited<Shape>>;
-    const PICTURES: crate::NewFeed = pictures::feed::<Shape>;
+    const PICTURES: Option<crate::NewFeed> = Some(pictures::feed::<Shape>);
 }

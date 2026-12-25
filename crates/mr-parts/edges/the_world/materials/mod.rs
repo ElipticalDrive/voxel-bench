@@ -60,7 +60,8 @@ pub trait Coloured {
 /// ([`feed`]), their pictures and the light they let through ([`transmission::feed`]).
 pub fn member<W: super::Own>(path: &str) -> Option<crate::NewFeed> {
     let colours = |p: &str| crate::feed::leaf(p, feed::<W>);
-    crate::feed::member(path, PARTS, &[colours, |p| crate::feed::leaf(p, W::PICTURES), |p| crate::feed::leaf(p, transmission::feed::<W>)])
+    let pictures = |p: &str| crate::feed::leaf(p, W::PICTURES.unwrap_or(patterned::feed::<W>));
+    crate::feed::member(path, PARTS, &[colours, pictures, |p| crate::feed::leaf(p, transmission::feed::<W>)])
 }
 
 /// The colours of a [`Coloured`] world's materials, each value.

@@ -89,7 +89,7 @@ pub fn world() -> crate::World {
 impl crate::edges::the_world::Own for Shape {
     const SMALL: &'static [(&'static str, f64)] = &[("size", 1.0)];
     const GEOMETRY: crate::NewFeed = geometry::feed::<Edited<Shape>>;
-    const PICTURES: crate::NewFeed = pictures::feed::<Shape>;
+    const PICTURES: Option<crate::NewFeed> = Some(pictures::feed::<Shape>);
     /// Material 1 opaque, material 2 letting 7/8 through.
     const TRANSMISSION: &'static [f32] = &[0.0, 0.875];
 }

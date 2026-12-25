@@ -11,11 +11,7 @@ impl Build for Renderer {
     /// Builds it in `s`.
     fn build(&self, s: &Structure) {
         let gpu = s.unit(&["gpu"]).named("gpu");
-        let view = s.input("camera data")
-            .named("view")
-            .field("w", 320)
-            .field("h", 200)
-            .field("lighting", 1);
+        let view = s.input("camera data").named("view").field("w", 320).field("h", 200);
         let world = s.input("world").named("world");
         let cam = s.add(PinholeCamera).named("cam");
         let cells = s.add(HardwareCellQuery).named("cells");

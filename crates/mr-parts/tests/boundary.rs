@@ -457,7 +457,7 @@ fn an_output_goes_to_every_sink_named() {
     let bin = mr_testing::binary().expect("the binary multirenderer beside the test");
     let run = |to: &[String]| {
         let mut c = Command::new(&bin);
-        c.args(["run", "spine", "64x40"]).arg(dir.join("bin")).args(to).arg(format!("--world={}", mr_testing::tests_world())).env_remove("LD_LIBRARY_PATH");
+        c.args(["run", "spine", "64x40", "view.media=0"]).arg(dir.join("bin")).args(to).arg(format!("--world={}", mr_testing::tests_world())).env_remove("LD_LIBRARY_PATH");
         c.output().unwrap()
     };
     let (words, image) = (dir.join("a.words"), dir.join("a.ppm"));
@@ -532,7 +532,7 @@ fn the_same_structure_runs_headless_to_a_file_and_to_a_window() {
     let out = |connection: &str, display: bool| {
         let mut c = Command::new(&bin);
         // Its own libraries, found beside it, not those cargo points this test at.
-        c.args(["run", path, "64x40"]).arg(dir.join("bin")).arg(connection).arg(format!("--world={}", mr_testing::tests_world())).env("MR_FLY_SECONDS", "1.5").env_remove("LD_LIBRARY_PATH");
+        c.args(["run", path, "64x40", "view.media=0"]).arg(dir.join("bin")).arg(connection).arg(format!("--world={}", mr_testing::tests_world())).env("MR_FLY_SECONDS", "1.5").env_remove("LD_LIBRARY_PATH");
         if !display {
             c.env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY");
         }

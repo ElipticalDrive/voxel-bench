@@ -25,7 +25,7 @@ fn help_prints_the_usage() {
 fn run_to_a_file_ends() {
     let out = std::env::temp_dir().join(format!("mr-cli-run-{}.ppm", std::process::id()));
     let mut child = Command::new(env!("CARGO_BIN_EXE_multirenderer"))
-        .args(["run", "columns", "320x200"])
+        .args(["run", "columns", "320x200", "view.media=0"])
         .arg(world())
         .arg(format!("image=file:{}", out.display()))
         .current_dir(env!("CARGO_MANIFEST_DIR"))
@@ -50,13 +50,19 @@ fn run_to_a_file_ends() {
     assert!(status.success() && wrote, "{status:?}, wrote: {wrote}");
 }
 
+/// The program run with `args`; a command running a renderer also with the tests' world, its view
+/// going without what that renderer lacks of what the world uses.
 fn multirenderer(args: &[&str]) -> (bool, String, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_multirenderer"))
-        .args(args)
-        .args(["run", "show", "fly", "time"].contains(&args[0]).then(world))
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .output()
-        .unwrap();
+    let runs = ["run", "show", "fly", "time"].contains(&args[0]);
+    let name = args.get(1).filter(|n| runs && mr_parts::program(n).is_some());
+    let lacking = name.map_or(vec![], |n| mr_testing::asking(&mr_testing::unasked(n), &mr_testing::world_uses()).1);
+    let more: Vec<String> = runs.then(world).into_iter().chain(lacking.iter().map(|f| format!("view.{f}=0"))).collect();
+    bare(&args.iter().copied().chain(more.iter().map(String::as_str)).collect::<Vec<_>>())
+}
+
+/// The program run with `args` alone.
+fn bare(args: &[&str]) -> (bool, String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_multirenderer")).args(args).current_dir(env!("CARGO_MANIFEST_DIR")).output().unwrap();
     (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
@@ -187,4 +193,19 @@ fn a_feature_no_view_requests_is_said() {
     let (ok, _, why) = multirenderer(&["run", "spine-sunlit", "32x20", &image]);
     let _ = std::fs::remove_file(&out);
     assert!(ok && why.contains("`extent`") && why.contains("`view`"), "{why}");
+}
+
+/// A renderer lacking what its world uses is refused naming it and how to go without; told so, it
+/// runs and says what is left out.
+#[test]
+fn what_a_world_uses_is_asked_for_and_said() {
+    let lacking = mr_testing::asking(&mr_testing::unasked("spine"), &mr_testing::world_uses()).1;
+    let off: Vec<String> = lacking.iter().map(|f| format!("view.{f}=0")).collect();
+    assert!(!off.is_empty(), "the tests' world uses nothing the renderer lacks");
+    let (ok, _, why) = bare(&["show", "spine", &world()]);
+    assert!(!ok && off.iter().all(|o| why.contains(o)) && lacking.iter().all(|f| why.contains(&format!("requests `{f}`"))), "{why}");
+    let world = world();
+    let given: Vec<&str> = ["show", "spine", &world].into_iter().chain(off.iter().map(String::as_str)).collect();
+    let (ok, _, why) = bare(&given);
+    assert!(ok && lacking.iter().all(|f| why.contains(&format!("left out: {f}"))), "{why}");
 }

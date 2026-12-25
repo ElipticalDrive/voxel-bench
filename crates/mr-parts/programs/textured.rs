@@ -14,7 +14,6 @@ impl Build for Renderer {
             .named("view")
             .field("w", 320)
             .field("h", 200)
-            .field("lighting", 1)
             .field("textures", 1);
         let world = s.input("world").named("world");
         let cam = s.add(PinholeCamera).named("cam");

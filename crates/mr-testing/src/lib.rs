@@ -5,6 +5,8 @@ pub mod exact;
 pub mod holders;
 pub mod recorded;
 
+use std::collections::BTreeSet;
+
 use mr_core::compile::{Output, Shared};
 use mr_core::structure::{EdgeSpec, End, GateSpec, GroupSpec, INPUT_PORT, Input, InputSpec, Node, NodeSpec, PLACE, Settings, Structure, Unit};
 use mr_core::{Backend, Buf, Failure, BuiltStructure, InputValue, Invalid, Library, Options, Program, compile::StoredOutput};
@@ -209,12 +211,44 @@ pub fn edge_mut<'g>(g: &'g mut BuiltStructure, from: &str, to: &str) -> &'g mut 
 }
 
 /// The structure of the shipped renderer `name`; said `NAME SETTING...` (as the editor's `open`
-/// takes it), given those settings ([`Settings`]).
+/// takes it), given those settings ([`Settings`]), its views asking for what the tests' world uses
+/// and it supports where they say nothing ([`asking`]).
 pub fn structure(name: &str) -> BuiltStructure {
+    asking(&unasked(name), &world_uses()).0
+}
+
+/// [`structure`] as its program and the settings say it, nothing asked for beyond.
+pub fn unasked(name: &str) -> BuiltStructure {
     let mut words = name.split_whitespace();
     let at = words.next().unwrap_or_else(|| panic!("no renderer named in `{name}`"));
     let settings = Settings::parse(words).unwrap_or_else(|e| panic!("{name}: {e}"));
     program(at).built_with(&settings).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+/// The features the tests' world uses, at its default settings.
+pub fn world_uses() -> BTreeSet<&'static str> {
+    let world = mr_parts::worlds().into_iter().find(|w| w.0 == tests_world());
+    world.expect("listed").1.features(&[])
+}
+
+/// `g` with every feature its views say nothing of said: asked for (1) where `uses` holds it and
+/// every output it concerns supports it, else not (0); and the features `uses` holds that some
+/// output lacks. (Whoever runs a program asks for all its world uses and is refused where one is
+/// lacking, [`Feeder::asked`]: a test of many structures under one world leaves those out.)
+pub fn asking(g: &BuiltStructure, uses: &BTreeSet<&'static str>) -> (BuiltStructure, Vec<&'static str>) {
+    let lib = mr_parts::library();
+    let (_, outputs) = mr_core::features::apply(g, &lib).unwrap_or_else(|e| panic!("{}", mr_core::compile::said(&e)));
+    let lacks = |f: &str| outputs.iter().any(|o| o.unsupported.contains(&f)) || !outputs.iter().any(|o| o.supported.contains(&f));
+    let mut made = g.clone();
+    for i in &mut made.inputs {
+        let parts = mr_core::input::stored_type(&lib, &i.ty).ok().and_then(|p| p.parts);
+        for &f in parts.map_or(&[][..], |p| p.stated) {
+            if !i.fields.iter().any(|g| g.0 == f) {
+                i.fields.push((f.into(), f64::from(u8::from(uses.contains(f) && !lacks(f)))));
+            }
+        }
+    }
+    (made, uses.iter().copied().filter(|f| lacks(f)).collect())
 }
 
 /// The world the tests feed: a small one of a floor, pillars, a ball and an overhang, at its

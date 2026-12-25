@@ -73,8 +73,9 @@ const GENERATORS: &[&str] = &[
 pub trait Own: materials::Coloured + lighting::sky::Lighting + Sized + 'static {
     /// Its geometry value by value: [`geometry::feed`] of its shape, mostly.
     const GEOMETRY: crate::NewFeed;
-    /// Its pictures: by default each material's made from its colour.
-    const PICTURES: crate::NewFeed = materials::patterned::feed::<Self>;
+    /// Its pictures: by default none of its own, each material's made from its colour
+    /// ([`materials::patterned`]), given where a view asks for them and used by no feature.
+    const PICTURES: Option<crate::NewFeed> = None;
     /// The share of light materials 1, 2, ... let through ([`materials::transmission`]): by
     /// default none, every material opaque.
     const TRANSMISSION: &'static [f32] = &[];
@@ -100,7 +101,8 @@ pub fn feed<W: Own>(path: &str) -> Option<crate::NewFeed> {
 /// The world stating `W` of its own, the settings `settings` and the doc `doc`: its settings
 /// followed by its sun's size ([`lighting::lights::day::size_knob`]), its value of this type.
 pub fn world<W: Own>(doc: &'static str, settings: &'static [mr_core::KnobDecl]) -> crate::World {
-    crate::World { doc, settings: lighting::lights::day::with_day(settings), port, feed: feed::<W>, small: W::SMALL }
+    let repeats: &[&str] = if W::PICTURES.is_none() { &["materials.pictures"] } else { &[] };
+    crate::World { doc, settings: lighting::lights::day::with_day(settings), port, feed: feed::<W>, repeats, small: W::SMALL }
 }
 
 /// What its members' values use: the sky lighting, lights of a size their extent, pictures

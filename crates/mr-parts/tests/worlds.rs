@@ -7,10 +7,12 @@
 //! edge carries to a device is tests/joints.rs').
 //! Transparency, which the general program lacks, runs through the program shading through
 //! surfaces letting light through, on every world using it, with textures and without.
-use std::collections::BTreeSet;
-
+//!
+//! A view asks for what the worlds fed use where it says nothing ([`Feeder::asked`]): a program
+//! lacking one is refused, naming it, until its view says it does without.
 use mr_core::{Builds, BuiltStructure, Options, Program};
 use mr_parts::{Feeder, World};
+use mr_testing::{asking, set_field};
 
 /// The general program every world is shown by.
 const PROGRAM: &str = "spine";
@@ -77,21 +79,6 @@ fn every_world_feeds_the_same_values_twice_and_something_first() {
     }
 }
 
-/// `g` requesting at its views each feature it supports that `uses` holds and none other it
-/// supports; and the features `uses` holds that it does not support, left out.
-fn requesting(g: &BuiltStructure, uses: &BTreeSet<&'static str>) -> (BuiltStructure, Vec<&'static str>) {
-    let lib = mr_parts::library();
-    let (_, outputs) = mr_core::features::apply(g, &lib).unwrap_or_else(|e| panic!("{}", mr_core::compile::said(&e)));
-    let supported: BTreeSet<&str> = outputs.iter().flat_map(|o| o.supported.iter().copied()).collect();
-    let mut made = g.clone();
-    for view in outputs.iter().flat_map(|o| &o.views) {
-        for f in &supported {
-            mr_testing::set_field(&mut made, view, f, Some(f64::from(u8::from(uses.contains(f)))));
-        }
-    }
-    (made, uses.iter().copied().filter(|f| !supported.contains(f)).collect())
-}
-
 /// The words of the first output of each of [`FRAMES`] frames of `g` fed world `name` at
 /// `settings`, every output holding something; else why not.
 fn shown(name: &str, settings: &[(&str, f64)], g: &BuiltStructure) -> Result<Vec<Vec<u32>>, String> {
@@ -124,9 +111,9 @@ fn runs(name: &str, settings: &[(&str, f64)], g: &BuiltStructure) -> Option<Stri
 
 #[test]
 fn every_world_runs_through_the_general_program() {
-    let (g, all) = (mr_testing::structure(PROGRAM), mr_parts::worlds());
+    let (g, all) = (mr_testing::unasked(PROGRAM), mr_parts::worlds());
     let failed = mr_core::check::each_at_once(&all, |(name, world)| {
-        let (g, left) = requesting(&g, &world.features(world.small));
+        let (g, left) = asking(&g, &world.features(world.small));
         if !left.is_empty() {
             println!("{name}: {} left out, {PROGRAM} lacks it", left.join(", "));
         }
@@ -145,7 +132,7 @@ const THROUGH: &str = "spine-transparency";
 #[test]
 fn every_world_using_transparency_runs_through_the_program_showing_it() {
     let _keep = mr_core::Keep::new();
-    let g = mr_testing::structure(THROUGH);
+    let g = mr_testing::unasked(THROUGH);
     let using: Vec<_> = mr_parts::worlds().into_iter().filter(|w| w.1.features(w.1.small).contains("transparency")).collect();
     assert!(!using.is_empty(), "no world uses transparency");
     let mut failed = vec![];
@@ -153,6 +140,8 @@ fn every_world_using_transparency_runs_through_the_program_showing_it() {
         let mut edited = vec![("edits", 3.0), ("seed", 5.0)];
         edited.retain(|e| w.settings.iter().any(|s| s.name == e.0));
         for settings in [w.small, &edited] {
+            let (g, left) = asking(&g, &w.features(settings));
+            assert!(left.is_empty(), "{world}: {THROUGH} lacks {left:?}");
             failed.extend(runs(world, settings, &g));
         }
     }
@@ -165,9 +154,93 @@ fn every_world_using_transparency_runs_through_the_program_showing_it() {
 #[test]
 fn a_pane_without_textures_shows_what_is_behind_it() {
     let _keep = mr_core::Keep::new();
-    let g = mr_testing::structure(THROUGH);
+    let g = mr_testing::unasked(THROUGH);
     for (world, w) in mr_parts::worlds().into_iter().filter(|w| w.1.features(w.1.small).contains("transparency")) {
-        let uses = |names: &[&'static str]| shown(world, w.small, &requesting(&g, &names.iter().copied().collect()).0).unwrap_or_else(|e| panic!("{e}"));
+        let uses = |names: &[&'static str]| shown(world, w.small, &asking(&g, &names.iter().copied().collect()).0).unwrap_or_else(|e| panic!("{e}"));
         assert!(uses(&["lighting", "transparency"]) != uses(&["lighting"]), "{world}: opaque without textures");
     }
+}
+
+/// Every refusal of `g`, in words, a device that cannot be opened here aside.
+fn refusals(g: &BuiltStructure) -> String {
+    let mut why = Program::refused(g, &mr_parts::library(), Options::default());
+    why.retain(|e| !mr_testing::unopened(std::slice::from_ref(e)));
+    mr_core::compile::said(&why)
+}
+
+/// What the views of `g` ask for fed world `world` at its default settings.
+fn asked(g: &BuiltStructure, world: &str) -> mr_parts::Asked {
+    Feeder::of_world(&mr_parts::inputs_asking(g), world).unwrap().asked(g, &mr_parts::library())
+}
+
+/// Every world fed to the general program, whose view says nothing of features: refused naming
+/// each the world uses that the program lacks, and only then; with each said 0 it is taken, and
+/// what was left out is named. What the view says is never changed.
+#[test]
+fn what_a_world_uses_is_asked_for_until_the_view_says_no() {
+    let g = mr_testing::unasked(PROGRAM);
+    let view = mr_testing::input_of(&g, "camera data").to_string();
+    let mut lacking = std::collections::BTreeSet::new();
+    for (world, w) in mr_parts::worlds() {
+        let uses = w.features(&[]);
+        let left = asking(&g, &uses).1;
+        let (made, said) = (asked(&g, world), refusals(&asked(&g, world).structure));
+        assert_eq!(said.is_empty(), left.is_empty(), "{world}: {left:?}, {said}");
+        let mut off = g.clone();
+        for f in &left {
+            assert!(said.contains(&format!("requests `{f}`")), "{world}: {f}: {said}");
+            set_field(&mut off, &view, f, Some(0.0));
+        }
+        let requested: Vec<&str> = made.requested.iter().map(|r| r.1).collect();
+        assert!(requested.len() == uses.len() && uses.iter().all(|f| requested.contains(f)), "{world}: {requested:?} of {uses:?}");
+        let off = asked(&off, world);
+        let out: Vec<&str> = off.left_out.iter().map(|l| l.1).collect();
+        assert!(refusals(&off.structure).is_empty() && out.len() == left.len() && left.iter().all(|f| out.contains(f)), "{world}: {out:?} of {left:?}");
+        assert!(left.iter().all(|f| off.said().iter().any(|l| l.contains("left out") && l.contains(f))), "{:?}", off.said());
+        lacking.extend(left);
+    }
+    assert!(lacking.contains("transparency"), "{lacking:?}");
+}
+
+/// A feature a view asks for or not stays as said, whatever the world uses.
+#[test]
+fn what_a_view_says_of_a_feature_is_never_changed() {
+    let mut g = mr_testing::unasked(PROGRAM);
+    let view = mr_testing::input_of(&g, "camera data").to_string();
+    set_field(&mut g, &view, "lighting", Some(0.0));
+    set_field(&mut g, &view, "textures", Some(1.0));
+    let made = asked(&g, mr_testing::tests_world());
+    let of = |f: &str| made.structure.inputs.iter().find(|i| i.name == view).unwrap().fields.iter().filter(|g| g.0 == f).map(|g| g.1).collect::<Vec<_>>();
+    assert_eq!((of("lighting"), of("textures"), of("transparency")), (vec![0.0], vec![1.0], vec![0.0]));
+    assert_eq!(made.left_out, [(view, "lighting")]);
+}
+
+/// A world whose pictures only repeat its materials' colours uses no textures, one stating its
+/// own does.
+#[test]
+fn pictures_made_of_the_colours_use_no_textures() {
+    for (name, uses) in [(mr_testing::tests_world(), false), (mr_testing::pictured_by_side(), true)] {
+        let world = mr_parts::worlds().into_iter().find(|w| w.0 == name).unwrap().1;
+        assert_eq!(world.features(&[]).contains("textures"), uses, "{name}");
+    }
+}
+
+/// A world input read only for what a feature brings is found though no view asks for the feature
+/// yet: it is what says that the view is to ask.
+#[test]
+fn a_world_read_for_a_feature_alone_is_asked() {
+    let mut g = mr_testing::unasked(PROGRAM);
+    let (view, world) = (mr_testing::input_of(&g, "camera data").to_string(), mr_testing::world(&g).to_string());
+    // The sky's light from a world input of its own.
+    let mut light = g.inputs.iter().find(|i| i.name == world).unwrap().clone();
+    light.name = "light".into();
+    g.inputs.push(light);
+    for e in g.edges.iter_mut().filter(|e| e.from.node == world && e.to.port == "sky") {
+        e.from.node = "light".into();
+    }
+    let read = |inputs: &[(String, String)]| inputs.iter().any(|i| i.0.split('.').next() == Some("light"));
+    assert!(!read(&mr_parts::inputs_of(&g)), "read though its feature is not asked for");
+    assert!(read(&mr_parts::inputs_asking(&g)));
+    let made = asked(&g, mr_testing::tests_world());
+    assert!(made.requested.contains(&(view, "lighting")), "{:?}", made.requested);
 }

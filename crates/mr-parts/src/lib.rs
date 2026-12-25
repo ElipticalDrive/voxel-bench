@@ -200,6 +200,9 @@ pub struct World {
     /// Its value as its members' values: the feed of the member at path `PART.PART` (as
     /// [`mr_core::members`] names a member of a member), `None` where it holds none.
     pub feed: feed::Member,
+    /// The paths of its members that only repeat another by a rule (pictures made from the
+    /// materials' colours): given where they are asked for, they use no feature.
+    pub repeats: &'static [&'static str],
     /// Its settings for a test running it whole at a small size (name, value; the others at
     /// their defaults): stated by the world, empty where its defaults are small already.
     pub small: &'static [(&'static str, f64)],
@@ -230,20 +233,27 @@ impl World {
 
     /// The features its value uses at the settings `set` (name, value; the others at their
     /// defaults, a name it has not ignored), derived from what its first value holds: each
-    /// member's, by the type's own say ([`uses`]). The view's request defaults to them.
+    /// member's, by the type's own say ([`uses`]), but for one only repeating another
+    /// ([`World::repeats`](field@World::repeats)). The view's request defaults to them
+    /// ([`Feeder::asked`]).
     pub fn features(&self, set: &[(&str, f64)]) -> std::collections::BTreeSet<&'static str> {
         let mut values = self.defaults();
         for (name, value) in set {
             self.settings.iter().position(|s| s.name == *name).into_iter().for_each(|i| values[i] = self.settings[i].rounded(*value));
         }
+        self.features_at(&values)
+    }
+
+    /// [`World::features`] at the values `values` of its settings, in their order.
+    pub(crate) fn features_at(&self, values: &[f64]) -> std::collections::BTreeSet<&'static str> {
         let all = uses();
         let mut out = std::collections::BTreeSet::new();
-        for (_, port, new) in self.members() {
+        for (_, port, new) in self.members().into_iter().filter(|m| !self.repeats.contains(&m.0.as_str())) {
             let says: Vec<&Uses> = all.iter().filter(|u| u.ty == port.ty).collect();
             if says.is_empty() {
                 continue;
             }
-            let words = new(&values)();
+            let words = new(values)();
             says.iter().for_each(|u| out.extend((u.features)(&words)));
         }
         out
@@ -273,6 +283,25 @@ pub type Feed = Box<dyn FnMut() -> Vec<u32> + Send>;
 pub fn inputs_of(structure: &mr_core::BuiltStructure) -> Vec<(String, String)> {
     let traced = mr_core::members::as_compiled(structure, &library()).ok();
     traced.as_ref().map_or(structure, |t| &t.structure).inputs.iter().map(|i| (i.name.clone(), i.ty.clone())).collect()
+}
+
+/// [`inputs_of`] with every feature an output supports and its views say nothing of asked for: the
+/// inputs a world feeds before it is known what to ask for ([`Feeder::asked`]), one read only for
+/// a feature among them. Where the parts are not traced so, those of `structure` itself.
+pub fn inputs_asking(structure: &mr_core::BuiltStructure) -> Vec<(String, String)> {
+    let (lib, mut all) = (library(), structure.clone());
+    let Ok((_, outputs)) = mr_core::features::apply(structure, &lib) else { return inputs_of(structure) };
+    let supported = |f: &str| outputs.iter().any(|o| o.supported.contains(&f));
+    for i in &mut all.inputs {
+        let parts = mr_core::input::stored_type(&lib, &i.ty).ok().and_then(|p| p.parts);
+        for &f in parts.map_or(&[][..], |p| p.stated) {
+            if supported(f) && !i.fields.iter().any(|g| g.0 == f) {
+                i.fields.push((f.into(), 1.0));
+            }
+        }
+    }
+    let traced = mr_core::members::as_compiled(&all, &lib).is_ok();
+    inputs_of(if traced { &all } else { structure })
 }
 
 /// What input node `name` of `structure`, as written, holds (its type and the parts of it its
@@ -384,7 +413,7 @@ pub mod side;
 pub mod sink;
 pub(crate) mod sphere;
 
-pub use feed::{Fed, Feeder};
+pub use feed::{Asked, Fed, Feeder};
 
 /// A way a stored type says which features a value of it uses, given in its stored form (a
 /// list of media holding one: media); edge types offer them (`uses()` in their `mod.rs`),

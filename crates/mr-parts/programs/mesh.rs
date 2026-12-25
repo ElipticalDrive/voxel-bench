@@ -10,11 +10,7 @@ pub struct Renderer;
 impl Build for Renderer {
     /// Builds it in `s`.
     fn build(&self, s: &Structure) {
-        let view = s.input("camera data")
-            .named("view")
-            .field("w", 320)
-            .field("h", 200)
-            .field("lighting", 1);
+        let view = s.input("camera data").named("view").field("w", 320).field("h", 200);
         let mesh = s.input("triangles")
             .named("mesh")
             .field("ax", 6)

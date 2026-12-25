@@ -16,8 +16,7 @@ impl Build for Renderer {
             .field("w", 320)
             .field("h", 200)
             .field("ty", 20)
-            .field("shift", -0.8)
-            .field("lighting", 1);
+            .field("shift", -0.8);
         let world = s.input("world").named("world");
         let cam = s.add(PinholeCamera).named("cam");
         let surface = s.add(TopSurface).named("surface");
