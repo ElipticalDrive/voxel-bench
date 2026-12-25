@@ -1,18 +1,56 @@
 //! Builds: what one costs, fused code built in the background and swapped in.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::{DynNode, Group, backend::{Backend, Bind, Built, Plan}, model::{Bound, Domain}};
 use super::{Program, each_once, engines::Engine, failure::{Invalid, invalid, panic_text}, swap_checks::{Checking, Shown}};
 
-/// A program dropped while its fused form is being built waits for the build: a build left
-/// running past the program can still be using a device when the process ends and the
-/// device's driver is torn down under it.
+/// The programs alive in this process, and the threads building fused forms of programs dropped.
+struct Living {
+    programs: usize,
+    left: Vec<std::thread::JoinHandle<Apart>>,
+}
+
+static LIVING: Mutex<Living> = Mutex::new(Living { programs: 0, left: vec![] });
+
+fn living() -> MutexGuard<'static, Living> {
+    LIVING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Held by a program while it is there. A program dropped while its fused form is being built does
+/// not wait for the build where another is alive, as where one takes over from it; the last one
+/// dropped waits for every build so left: one running past the programs can still be using a device
+/// when the process ends and the device's driver is torn down under it.
+pub(super) struct Alive;
+
+impl Alive {
+    pub(super) fn new() -> Alive {
+        living().programs += 1;
+        Alive
+    }
+}
+
+impl Drop for Alive {
+    fn drop(&mut self) {
+        let left = {
+            let mut l = living();
+            l.programs -= 1;
+            if l.programs == 0 { std::mem::take(&mut l.left) } else { vec![] }
+        };
+        // Waited for outside the lock.
+        for build in left {
+            let _ = build.join();
+        }
+    }
+}
+
 impl Drop for Program {
     fn drop(&mut self) {
         if let Some(p) = self.fused_build.take() {
-            let _ = p.thread.join();
+            let mut l = living();
+            l.left.retain(|build| !build.is_finished());
+            l.left.push(p.thread);
         }
     }
 }

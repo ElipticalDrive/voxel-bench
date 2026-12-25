@@ -1583,6 +1583,64 @@ fn a_state_writer_runs_again_once_another_function_wrote_its_state() {
     }
 }
 
+/// A program replaced while its fused form is being built is let go at once: who observes an edge
+/// waits for no build of the program before.
+#[test]
+fn who_drops_a_program_does_not_wait_for_its_build() {
+    static HELD: (std::sync::Mutex<bool>, std::sync::Condvar) = (std::sync::Mutex::new(true), std::sync::Condvar::new());
+    struct Slow;
+    impl Backend for Slow {
+        fn call(&self, node: &mut dyn DynNode, f: usize, io: &mut Io) {
+            node.call(f, io);
+        }
+        fn build(&self, _: &Plan, _: usize, _: usize) -> Result<(crate::Built, Vec<crate::Bind>), Invalid> {
+            drop(HELD.1.wait_while(HELD.0.lock().unwrap(), |held| *held).unwrap());
+            Err(Invalid::new("planted", "builds nothing"))
+        }
+    }
+    struct Copies;
+    impl DynNode for Copies {
+        fn call(&mut self, _: usize, io: &mut Io) {
+            let all = io.input::<Set>(1).clone();
+            io.put(0, all);
+        }
+    }
+    let mut lib = knobbed();
+    let api = &mut lib.apis_mut()[0].1;
+    (api.facts.fuses, api.open) = (true, crate::opener(|_| Ok(Box::new(Slow))));
+    let over = |c: Component, reads: Vec<Read>| {
+        let f = FnDecl { domain: crate::Domain::Grid(WIDE), reads, ..c.functions[0].clone() };
+        Component { functions: vec![f], ..c }
+    };
+    let writes = over(sevens(Out::One), vec![]);
+    let copies = Component { inputs: vec![num("size"), set_port("in")], new: crate::node_maker(|_| Box::new(Copies)), ..writes.clone() };
+    let copies = over(copies, vec![Read::Input { input: 1, how: Access::AtOwn }]);
+    lib.components_mut().push(("writes", crate::component_maker(move || writes.clone())));
+    lib.components_mut().push(("copies", crate::component_maker(move || copies.clone())));
+    let structure = built(|s| {
+        let size = s.node("knobbed").named("size").knob("k", 4.0);
+        let [w, c] = ["writes", "copies"].map(|n| s.node(n).named(n));
+        w.read("size", size.out("out"));
+        c.read("size", size.out("out"));
+        c.read("in", w.out("out"));
+        s.output(c.out("out")).named("o");
+    });
+    let mut p = Program::compile(&structure, &lib).unwrap_or_else(|e| panic!("{e:?}"));
+    let building = p.building();
+    let (tell, told) = std::sync::mpsc::channel();
+    let observes = std::thread::spawn(move || {
+        let observed = p.observe(0, Some("seen"));
+        let _ = tell.send(observed);
+        p.next_values().map(|o| o.len()).map_err(|e| e.to_string())
+    });
+    let observed = told.recv_timeout(std::time::Duration::from_secs(20));
+    *HELD.0.lock().unwrap() = false;
+    HELD.1.notify_all();
+    assert_eq!(observes.join().unwrap(), Ok(2));
+    assert_eq!(building, ["copies.f"]);
+    assert_eq!(observed, Ok(Ok(())), "it waited for the build");
+}
+
 /// What the caller asked for stays asked for as an edge is observed and as it is observed no
 /// longer: the outputs named are the ones given, each in the format asked for.
 #[test]

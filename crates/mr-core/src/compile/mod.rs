@@ -419,6 +419,9 @@ pub struct Program {
     joins: Vec<crate::groups::Join>,
     /// The fused form being built in the background, while the dynamic form runs.
     fused_build: Option<FusedBuild>,
+    /// That it is there, for the builds left by those that are not.
+    #[expect(dead_code, reason = "held for its drop")]
+    alive: builds::Alive,
     /// Why the fused form could not be built (the dynamic form runs on).
     build_failures: Vec<Invalid>,
     /// Built code being compared with the dynamic form it replaces.
