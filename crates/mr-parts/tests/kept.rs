@@ -15,7 +15,7 @@
 //! frame uploads more; the images are the same either way. What is kept is of the cells now held:
 //! a storage lets go of those that left.
 use mr_testing::unopened;
-use std::{collections::BTreeMap, hash::{DefaultHasher, Hash, Hasher}, sync::{Arc, Mutex}};
+use std::{collections::BTreeMap, hash::{DefaultHasher, Hash, Hasher}, sync::{Arc, Mutex, atomic::{AtomicUsize, Ordering}}};
 
 use mr_core::{Builds, Component, Domain, DynNode, FnDecl, BuiltStructure, InputElement, Io, Library, Need, Options, Port, Program, Read, Write, check};
 use mr_parts::image::Image;
@@ -576,55 +576,128 @@ fn a_function_counting_its_runs_planted_as_pure_is_found() {
     assert!(differs(&skipping, &all).is_some(), "the same blocks, not run: {:?}", skipping[2].1);
 }
 
-/// A node that says after each of its calls how many words its bindings hold.
+/// The bytes this process's threads freed, each its own. What a node holds is what dropping it
+/// frees, whatever it holds it in: counted where memory is given back, so no component says it.
+/// The libraries are Rust dylibs, whose allocator is the standard library's own; it frees by the
+/// C library's `free`, and that of an executable stands before the C library's.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+mod freed {
+    use std::{cell::Cell, ffi::c_void};
+
+    thread_local! {
+        // Constant and without a destructor: reading it allocates nothing.
+        static BYTES: Cell<usize> = const { Cell::new(0) };
+    }
+
+    unsafe extern "C" {
+        fn __libc_free(p: *mut c_void);
+        fn malloc_usable_size(p: *mut c_void) -> usize;
+    }
+
+    /// The C library's `free`, counting what it gives back.
+    ///
+    /// # Safety
+    /// As the C library's.
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn free(p: *mut c_void) {
+        // SAFETY: `p` is what the caller may free: null or allocated by the C library, whose
+        // other functions are its own here.
+        unsafe {
+            BYTES.set(BYTES.get().wrapping_add(malloc_usable_size(p)));
+            __libc_free(p);
+        }
+    }
+
+    /// The bytes dropping `v` frees on this thread.
+    pub fn by_dropping<T>(v: T) -> usize {
+        let before = BYTES.get();
+        drop(v);
+        BYTES.get().wrapping_sub(before)
+    }
+}
+
+/// Elsewhere no memory is counted.
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+mod freed {
+    pub fn by_dropping<T>(_: T) -> usize {
+        0
+    }
+}
+
+/// What a [`Weighed`] node says of itself: the words of its bindings after its last call, and,
+/// once its program let go of it, the node.
+#[derive(Default)]
+struct Scale {
+    words: usize,
+    node: Option<Box<dyn DynNode>>,
+}
+
+/// A node that says after each of its calls how many words its bindings hold, and leaves its
+/// node to be weighed where its program drops it.
 struct Weighed {
-    inner: Box<dyn DynNode>,
-    words: Arc<Mutex<usize>>,
+    inner: Option<Box<dyn DynNode>>,
+    scale: Arc<Mutex<Scale>>,
+}
+
+impl Weighed {
+    fn inner(&self) -> &dyn DynNode {
+        &**self.inner.as_ref().expect("held until dropped")
+    }
 }
 
 impl DynNode for Weighed {
     fn call(&mut self, function: usize, io: &mut Io) {
-        self.inner.call(function, io);
-        *self.words.lock().unwrap() = self.inner.words().iter().map(Vec::len).sum();
+        self.inner.as_mut().expect("held until dropped").call(function, io);
+        self.scale.lock().unwrap().words = self.inner().words().iter().map(Vec::len).sum();
     }
     fn words_version(&self) -> u64 {
-        self.inner.words_version()
+        self.inner().words_version()
     }
     fn words(&self) -> Vec<Vec<u32>> {
-        self.inner.words()
+        self.inner().words()
     }
 }
 
-/// The words the node of `c`, component `name`, holds after each of `values` of the world's
-/// changes. `None` where a device it needs cannot be opened.
-fn weighed(lib: &Library, name: &str, c: &Component, values: &[World]) -> Option<Vec<usize>> {
-    let words = Arc::new(Mutex::new(0));
-    let (new, said) = (c.new.clone(), words.clone());
-    let new = mr_core::node_maker(move |k| Box::new(Weighed { inner: new(k), words: said.clone() }));
+impl Drop for Weighed {
+    fn drop(&mut self) {
+        // Not where a call failed: the test fails by that.
+        if let Ok(mut scale) = self.scale.lock() {
+            scale.node = self.inner.take();
+        }
+    }
+}
+
+/// What the node of `c`, component `name`, holds over `values` of the world's changes: the words
+/// of its bindings after each, and its bytes after the last, what its program held with it
+/// dropped before it. `None` where a device it needs cannot be opened.
+fn weighed(lib: &Library, name: &str, c: &Component, values: &[World]) -> Option<(Vec<usize>, usize)> {
+    let scale = Arc::new(Mutex::new(Scale::default()));
+    let (new, said) = (c.new.clone(), scale.clone());
+    let new = mr_core::node_maker(move |k| Box::new(Weighed { inner: Some(new(k)), scale: said.clone() }));
     let lib = with(lib, name, Component { new, ..c.clone() });
     let g = still_structure(&lib, name, true).unwrap_or_else(|why| panic!("{name}: {why}"));
     let (mut p, changing) = changing(&lib, &g, true)?;
-    let after = values.iter().map(|value| {
+    let words = values.iter().map(|value| {
         let changes: Vec<u32> = value.iter().flat_map(|(c, &m)| [c[0] as u32, c[1] as u32, c[2] as u32, m]).collect();
         for (input, element, _) in &changing {
             p.set_input(input, element, changes.clone()).unwrap();
         }
         p.next_values().unwrap_or_else(|e| panic!("{name}: {e}"));
-        *words.lock().unwrap()
+        scale.lock().unwrap().words
     });
-    Some(after.collect())
+    let words = words.collect();
+    drop(p);
+    let node = scale.lock().unwrap().node.take().unwrap_or_else(|| panic!("{name}: its node outlives its program"));
+    Some((words, freed::by_dropping(node)))
 }
 
-/// How many times what a node made afresh from the cells now held holds a kept one may.
+/// How many times what a node made afresh from the cells now held holds a kept one may, in words
+/// of its bindings as in bytes of its own.
 const LOOSE: usize = 4;
 
-/// Every component keeping state of the world's geometry holds what the cells now held ask for,
-/// not what every cell it ever held did: over a window of the world moving on, one cell of it
-/// staying, each value the cells arriving and those departing, and at last jumping far away, its words stay within a
-/// factor of those of a node given only the cells now held. Those giving no words are named.
-#[test]
-fn a_storage_lets_go_of_the_cells_that_left() {
-    let _keep = mr_core::Keep::new();
+/// The cells of a window of the world moving on, one cell of it staying, and at last jumping far
+/// away, and the changes between: each value the cells arriving and those departing.
+fn moving_on() -> (Vec<World>, Vec<World>) {
     const SIDE: i32 = 8;
     const STEP: i32 = 7;
     // As if at random: a regular world shares its parts at one place of a storage's cubes and
@@ -646,37 +719,107 @@ fn a_storage_lets_go_of_the_cells_that_left() {
         let come = w[1].iter().filter(|c| !w[0].contains_key(c.0)).map(|(&c, &m)| (c, m));
         gone.chain(come).collect()
     }));
-    let lib = mr_parts::library();
-    let (mut shown, mut wordless, mut wrong) = (0, vec![], vec![]);
-    for (name, make) in lib.components() {
-        let c = make();
-        let of_changes = |p: &Port| stood(p).changes.is_some();
-        let keeps = |f: &FnDecl| f.writes_state() && (0..c.inputs.len()).any(|i| f.reads_input(i) && of_changes(&c.inputs[i]));
-        if !c.functions.iter().any(keeps) {
-            continue;
-        }
-        let Some(kept) = weighed(&lib, name, &c, &values) else {
-            eprintln!("SKIPPED {name}: a device it needs cannot be opened");
-            continue;
-        };
-        let fresh = |cells| weighed(&lib, name, &c, std::slice::from_ref(cells)).expect("opened before")[0];
-        if kept.iter().all(|&words| words == 0) {
-            wordless.push(*name);
-            continue;
-        }
-        let mut most = 0.0f64;
-        for (k, (&words, cells)) in kept.iter().zip(&windows).enumerate() {
-            let afresh = fresh(cells);
-            most = most.max(words as f64 / afresh as f64);
-            if words > LOOSE * afresh {
-                wrong.push(format!("{name}, value {k}: {words} words, afresh {afresh}"));
-                break;
-            }
-        }
-        eprintln!("{name}: at most {most:.2} times the words");
-        shown += 1;
+    (windows, values)
+}
+
+/// Whether component `c`, `name`, keeps state changes reach: a function of it writes its state,
+/// and it reads changes itself or, through open functions, what does ([`still_structure`]).
+fn keeps_changes(lib: &Library, name: &str, c: &Component) -> bool {
+    let reads = |c: &Component| c.inputs.iter().any(|i| stood(i).changes.is_some());
+    c.functions.iter().any(FnDecl::writes_state) && {
+        let g = still_structure(lib, name, true).unwrap_or_else(|why| panic!("{name}: {why}"));
+        g.nodes.iter().any(|n| reads(&lib.component(&n.component).expect("a component of the library")))
     }
-    eprintln!("{shown} components compared; giving no words: {wordless:?}");
+}
+
+/// What component `c`, `name`, holds over the moving window ([`moving_on`]) that departed cells
+/// alone ask for: each value after which its words, and each end of the walk (before the jump
+/// and after it) where its bytes, are over [`LOOSE`] times those of a node given only the cells
+/// now held. With the most times it held of each. `None` where a device it needs cannot be opened.
+fn departed_held(lib: &Library, name: &str, c: &Component) -> Option<(Vec<String>, [f64; 2])> {
+    let (windows, values) = moving_on();
+    let (mut wrong, mut most) = (vec![], [0.0f64; 2]);
+    let mut hold = |k: usize, unit: usize, kept: usize, afresh: usize| {
+        most[unit] = most[unit].max(kept as f64 / afresh.max(1) as f64);
+        if kept > LOOSE * afresh {
+            wrong.push(format!("{name}, value {k}: {kept} {}, afresh {afresh}", ["words", "bytes"][unit]));
+        }
+    };
+    let (words, jumped) = weighed(lib, name, c, &values)?;
+    let (_, walked) = weighed(lib, name, c, &values[..values.len() - 1])?;
+    for (k, (&words, cells)) in words.iter().zip(&windows).enumerate() {
+        let (afresh, bytes) = weighed(lib, name, c, std::slice::from_ref(cells))?;
+        hold(k, 0, words, afresh[0]);
+        match windows.len() - k {
+            1 => hold(k, 1, jumped, bytes),
+            2 => hold(k, 1, walked, bytes),
+            _ => {}
+        }
+    }
+    Some((wrong, most))
+}
+
+/// Every component keeping state changes reach ([`keeps_changes`]) holds what the cells now held
+/// ask for, not what every cell it ever held did ([`departed_held`]).
+#[test]
+fn a_storage_lets_go_of_the_cells_that_left() {
+    // The components side by side: each is weighed on the thread its programs run on.
+    const THREADS: usize = 8;
+    let _keep = mr_core::Keep::new();
+    let lib = mr_parts::library();
+    let judged = |(name, make): &(&'static str, mr_core::MakeComponent)| {
+        let c = make();
+        if !keeps_changes(&lib, name, &c) {
+            return None;
+        }
+        let Some((held, [words, bytes])) = departed_held(&lib, name, &c) else {
+            eprintln!("SKIPPED {name}: a device it needs cannot be opened");
+            return None;
+        };
+        eprintln!("{name}: at most {words:.2} times the words, {bytes:.2} times the bytes");
+        Some(held)
+    };
+    let next = AtomicUsize::new(0);
+    let held: Vec<Vec<String>> = std::thread::scope(|s| {
+        let work = || {
+            let _keep = mr_core::Keep::new();
+            std::iter::from_fn(|| lib.components().get(next.fetch_add(1, Ordering::Relaxed))).filter_map(judged).collect::<Vec<_>>()
+        };
+        let threads: Vec<_> = (0..THREADS).map(|_| s.spawn(work)).collect();
+        threads.into_iter().flat_map(|t| t.join().expect("the components of a thread")).collect()
+    });
+    eprintln!("{} components compared", held.len());
+    let wrong = held.concat();
     assert!(wrong.is_empty(), "{wrong:#?}");
-    assert!(shown > 0, "no component's words were compared");
+    assert!(!held.is_empty(), "no component keeps state of changes");
+}
+
+/// A node that lets go of nothing: each call it holds the room of one window's cells more.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+struct Hoards {
+    inner: Box<dyn DynNode>,
+    ever: Vec<Vec<[u32; 4]>>,
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+impl DynNode for Hoards {
+    fn call(&mut self, function: usize, io: &mut Io) {
+        self.ever.push(vec![[0; 4]; 512]);
+        self.inner.call(function, io);
+    }
+}
+
+/// A component giving no words, planted to hold more with every change, is found by its bytes.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn a_node_holding_more_with_every_change_is_found() {
+    let _keep = mr_core::Keep::new();
+    let lib = mr_parts::library();
+    let c = lib.component("box_list").unwrap();
+    assert!(keeps_changes(&lib, "box_list", &c));
+    let of = c.new.clone();
+    let new = mr_core::node_maker(move |k| Box::new(Hoards { inner: of(k), ever: vec![] }));
+    let (wrong, [words, bytes]) = departed_held(&lib, "box_list", &Component { new, ..c }).expect("on the host");
+    assert_eq!(words, 0.0, "it gives no words");
+    assert_eq!(wrong.len(), 2, "after the walk and after the jump, {bytes} times the bytes: {wrong:#?}");
 }
