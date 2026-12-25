@@ -103,18 +103,24 @@ fn a_view_asking_the_extent_is_refused_for_a_structure_holding_a_hard_reader() {
     // The spine, each light's share found by one ray.
     let mut hard = structure("spine-sunlit");
     mr_testing::node_mut(&mut hard, "share").component = "one_ray".into();
-    let structures = [
-        ("one ray towards each light", hard),
-        ("a sunlit medium", structure("spine-sunlit-medium")),
-    ];
-    for (holding, g) in structures {
+    // A medium's shares found so, those of the surfaces behind it by rays across the lights.
+    let mut medium = structure("spine-sunlit-medium");
+    medium.nodes.push(mr_testing::node_of("beams", "one_ray"));
+    let read: Vec<_> = medium.edges.iter().filter(|e| e.to.node == "share").cloned().collect();
+    medium.edges.extend(read.into_iter().map(|mut e| {
+        e.to.node = "beams".into();
+        e
+    }));
+    edge_mut(&mut medium, "share.share", "seen.share").from = end("beams.share");
+    let structures = [("one ray towards each light", "image, view", hard), ("a medium by one ray towards each light", "seen.share", medium)];
+    for (holding, asked, g) in structures {
         let g = asking(&g, true);
         let Some(made) = mr_testing::compiled(&g, &lib, Options::default()) else { continue };
         let Err(errors) = made else { panic!("{holding}: a view asking the extent compiled") };
         let refusal = errors
             .iter()
-            .find(|e| e.at == "image, view" && e.reason.contains("`extent`"))
-            .unwrap_or_else(|| panic!("{holding}: no refusal of the output for the extent: {errors:?}"));
+            .find(|e| e.at == asked && e.reason.contains("`extent`"))
+            .unwrap_or_else(|| panic!("{holding}: no refusal at `{asked}` for the extent: {errors:?}"));
         assert!(refusal.reason.contains(" -> "), "{holding}: no edge named: {}", refusal.reason);
         eprintln!("{holding}: {}", refusal.reason);
     }

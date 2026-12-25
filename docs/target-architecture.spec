@@ -337,13 +337,13 @@ G20a p must   "a share technique not supporting coloured shadows is refused wher
 G20b o:12-24 must "ambient occlusion is a share of its own, how open the sky is at a point, from 0 to 1, with its own node type and reference; it is no part of the light arriving from other surfaces"
 G8q o:12-23 must "the world is the only distributor of lights; a node may stand as a filter taking the lights and giving a new, pruned version of them, or the list of the ids of the lights taken into account"
 G8l o:12-08 is  "the lighting part holds a list of lights; a sun is a direction light with an angular size in it; sunlight is no concept within the structure"
-G8m o:12-13 is  "a light's size is one feature (extent), stated by the view beside lighting, read only by the lights input of a shading casting rays across a light; without it every light is seen at its centre by one reduction; a view asking it is refused for a structure holding a reader that sees lights only at their centre, a medium included" -- [G8l]
+G8m o:12-13 is  "a light's size is one feature (extent), stated by the view beside lighting, read only by the lights input of a shading casting rays across a light; without it every light is seen at its centre by one reduction; a view asking it is refused for a structure holding a reader that sees lights only at their centre" -- [G8l]
 G8n o:12-23 is  "bounced light and ambient occlusion are features of the one shading by the world's lights, as a light's size is, with no shading type of their own; where both are asked only the bounces are rendered"
 G8r o:12-23 must "the picture, the reference too, always follows the threshold of faint lights, with no toggle for it; the view requests the threshold, a tunable number on a logarithmic knob"
 G8s p is  "the threshold's unit is stops below the view's white"
 G8t p is  "a light counts at a point where its strength there reaches the threshold; leaving out lights that nowhere reach it changes nothing in the picture"
 G8o o:12-23 is  "the medium type is one meaning, what a medium between the eye and a surface does to the light; the light it scatters in (the sky's, the lights') are features that may be left out"
-G8p p  is  "the sky's light is scattered evenly and unshadowed (closed form), a light's by a shadow ray from each part of the ray (a march)"
+G8p p  is  "the sky's light is scattered evenly and unshadowed (closed form), a light's by the share of it seen from each part of the ray (a march), taken from another node as a shading takes it [G8v]"
 
 # Colour
 G9m o:12-07 must "colour leaves the renderer in one form, stated by the colour type: linear signed fixed point, 1.0 being the full white of SDR"

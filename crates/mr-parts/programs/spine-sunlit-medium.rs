@@ -1,6 +1,6 @@
-//! The spine shaded under the world's lights, their shares by shadow rays, seen through the world's
-//! media lit by its lights: light shafts by sunlit_medium, its shadow rays cast through the same
-//! walk.
+//! The spine shaded under the world's lights, seen through the world's media lit by its lights: light
+//! shafts by sunlit_medium. The share of each light a hit or a point of a medium sees is found by one
+//! node, by shadow rays through the same walk.
 use mr_core::structure::{Build, Structure};
 use mr_parts::parts::{Dda, DenseGrid, LightRays, LitShade, PinholeCamera, Primary, SunlitMedium};
 
@@ -45,6 +45,7 @@ impl Build for Renderer {
         seen.media(world);
         seen.camera(cam.camera);
         seen.query(walk.query);
+        seen.share(share.share);
         s.output(seen.colour).named("image");
     }
 }

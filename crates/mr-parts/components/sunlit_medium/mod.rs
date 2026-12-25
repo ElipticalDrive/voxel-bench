@@ -11,10 +11,11 @@
 //! light's S is its in-scattered share: the span cut in `steps` equal parts, part i (from the
 //! eye) from t_i = a + S i / steps on, its share e_i q_i of 1 - exp(-tau(a, S)), e_i =
 //! exp(-tau(a, S (i / steps))) and q_i = `sky::seen_through::share`(tau(t_i, S / steps)), what
-//! the part takes away, without cancellation; S the sum (`crate::mean::Exact`) over the parts
-//! seen: those whose middle, the ray at a + S ((i + 1/2) / steps) (`sky::sun::at`), sends one
-//! shadow ray towards the light meeting nothing before it. The shares telescope: where every
-//! part is seen S is 1 - exp(-tau(a, S)) up to rounding, the medium's closed form with the
+//! the part takes away, without cancellation; S the sum (`crate::mean::Exact`) over the parts,
+//! each times the share of the light seen from its middle, the ray at a + S ((i + 1/2) / steps)
+//! (`sky::sun::at`): asked of the node giving the shares (one number, or per colour with the feature
+//! `coloured_shadows`), so any technique for shadows goes with it. The parts' shares telescope:
+//! where every part sees the whole light S is 1 - exp(-tau(a, S)) up to rounding, the medium's closed form with the
 //! light scattered in.
 //! Density 0 through the same arithmetic (exp(0) = 1, q = 0): the colour given bit for bit.
 //! Rounding: each share within a few steps of its value whatever the density (no difference of
@@ -31,6 +32,7 @@ mod tests;
 use crate::edges::{
     field,
     camera::Camera,
+    light_share::{Coloured, Shares},
     ray_query::{Plain, RayQuery},
     the_world::lighting::lights::{self, Light},
     the_world::lighting::media::{self, Medium},
@@ -47,23 +49,22 @@ use mr_core::{Members, Component, DynNode, Io, Ray};
 #[cfg(test)]
 const BOUND: fn(f64) -> u32 = |depth| if depth < 1.0 { 3 } else if depth < 4.0 { 4 } else { (1.5 * depth).ceil() as u32 };
 
-/// The colour `c` seen along `ray` through every medium of `ms` in turn, each part of the ray
-/// seeing a light by a shadow ray of its own.
-fn seen<Q: RayQuery<Plain> + ?Sized>(c: Rgb, ray: &Ray, ms: &[Medium], steps: u32, ls: &[Light], faintest: f32, query: &Q) -> Rgb {
-    medium::seen(c, ray, ms, steps, ls, faintest, query, |_, light, _, p| medium::sees(query, light, p))
-}
-
 /// The same per pixel, in WGSL.
 const WGSL: &str = concat!(
     media::depth_wgsl!(),
-    sky::sun::shadow_wgsl!("query"),
     "
 $with media
 ",
-    lights::sum_wgsl!("lights", ", me: Medium, r: Ray, a: f32, span: f32", ", me, r, a, span"),
+    lights::sum_wgsl!("lights", ", px: vec2<u32>, me: Medium, r: Ray, a: f32, span: f32", ", px, me, r, a, span"),
     "
-// The shares of the parts of the span whose middle sees the light.
-fn $self.share(which: u32, li: Light, p: vec3<f32>, me: Medium, r: Ray, a: f32, span: f32) -> vec3<f32> {
+$holds share.colour
+fn $self.seen(px: vec2<u32>, p: vec3<f32>, which: u32) -> vec3<f32> { return $share.share(p, which, px).yzw; }
+$else
+fn $self.seen(px: vec2<u32>, p: vec3<f32>, which: u32) -> vec3<f32> { return vec3<f32>($share.share(p, which, px)); }
+$end
+
+// The shares of the parts of the span, each times the share of the light its middle sees.
+fn $self.share(which: u32, li: Light, p: vec3<f32>, px: vec2<u32>, me: Medium, r: Ray, a: f32, span: f32) -> vec3<f32> {
     let count = clamp(u32($knob.steps), 1u, 32u);
     let n = f32(count);
     var sr: array<i32, 21>;
@@ -71,10 +72,11 @@ fn $self.share(which: u32, li: Light, p: vec3<f32>, me: Medium, r: Ray, a: f32, 
     var sb: array<i32, 21>;
     for (var i = 0u; i < count; i++) {
         let q = r.origin + r.dir * (a + span * ((f32(i) + 0.5) / n));
-        if ($self.shadow(q, li, light_toward(li, q)) == 1.0) {
+        let seen = $self.seen(px, q, which);
+        if (any(seen != vec3<f32>(0.0))) {
             let part = $self.media_depth(me, r, a + span * (f32(i) / n), span / n);
             let taken = vec3<f32>(lights_share(part.x), lights_share(part.y), lights_share(part.z));
-            let e = exp(-$self.media_depth(me, r, a, span * (f32(i) / n))) * taken;
+            let e = exp(-$self.media_depth(me, r, a, span * (f32(i) / n))) * taken * seen;
             $self.exact_add(&sr, e.x, 1);
             $self.exact_add(&sg, e.y, 1);
             $self.exact_add(&sb, e.z, 1);
@@ -105,7 +107,7 @@ $with media
         let span = b - a;
         let kept = o * exp(-$self.media_depth(me, r, a, span));
         let scattering = vec3<f32>(me.scattering_r, me.scattering_g, me.scattering_b);
-        o = $self.light_sum(r.origin + r.dir * (a + span * 0.5), kept, scattering, me, r, a, span);
+        o = $self.light_sum(r.origin + r.dir * (a + span * 0.5), kept, scattering, px, me, r, a, span);
     }
 $end
     return Rgb(o.x, o.y, o.z);
@@ -123,23 +125,32 @@ pub struct Node {
 
 /// `shafts` per pixel, for scalar code built together: the colour given seen along the
 /// camera's ray through the world's media where the node is made with them, else as it is;
-/// generic over the camera and the query, either compiled in where the build gives it as its
-/// provider's own value.
+/// generic over the camera, the query and the shares, each compiled in where the build gives it as
+/// its provider's own value. The shares are given only with media.
 #[allow(clippy::too_many_arguments)]
 #[inline]
-pub fn shafts<C: Camera + ?Sized, Q: RayQuery<Plain> + ?Sized, F: Members>(
-    node: &Node, px: [u32; 2], extent: [u32; 2], c: &Rgb, ls: &lights::Value, cam: &C, query: &Q, _: F,
+pub fn shafts<C: Camera + ?Sized, Q: RayQuery<Plain> + ?Sized, L: Shares + ?Sized, F: Members>(
+    node: &Node, px: [u32; 2], extent: [u32; 2], c: &Rgb, ls: &lights::Value, cam: &C, query: &Q, share: Option<&L>, f: F,
     ms: Option<&media::Value>,
 ) -> Rgb {
-    ms.map_or(*c, |ms| seen(*c, &cam.ray(px, extent), ms, node.steps, ls, node.faintest, query))
+    ms.map_or(*c, |ms| seen(node, px, *c, &cam.ray(px, extent), ms, ls, query, share, f.holds::<Coloured>()))
 }
-crate::featured::featured!(shafts<C: Camera, Q: RayQuery<Plain>>(node: &Node, px: [u32; 2], extent: [u32; 2], c: &Rgb,
-    ls: &lights::Value, cam: &C, query: &Q) -> Rgb; [media: medium::Mediated => ref ms: &media::Value]);
+crate::featured::featured!(shafts<C: Camera, Q: RayQuery<Plain>, L: Shares>(node: &Node, px: [u32; 2], extent: [u32; 2], c: &Rgb,
+    ls: &lights::Value, cam: &C, query: &Q, share: Option<&L>) -> Rgb; [media: medium::Mediated => ref ms: &media::Value, coloured_shadows: Coloured]);
+
+/// The colour `c` of pixel `px` seen along `ray` through every medium of `ms` in turn, each part of
+/// the ray seeing of a light the share `share` says, each colour's own where `coloured`.
+#[allow(clippy::too_many_arguments)]
+fn seen<Q: RayQuery<Plain> + ?Sized, L: Shares + ?Sized>(
+    node: &Node, px: [u32; 2], c: Rgb, ray: &Ray, ms: &[Medium], ls: &[Light], query: &Q, share: Option<&L>, coloured: bool,
+) -> Rgb {
+    medium::seen(c, ray, ms, node.steps, ls, node.faintest, query, |which, _, p| medium::share(share, coloured, px, which, p))
+}
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let (steps, faintest) = (self.steps, self.faintest);
-        medium::run(io, self.features, |c, ray, i| seen(c, ray, i.media, steps, i.lights, faintest, i.query));
+        let coloured = self.features.holds::<Coloured>();
+        medium::run_lit(io, self.features, |c, ray, i| seen(self, i.px, c, ray, i.media, i.lights, i.query, i.share, coloured));
     }
 }
 
@@ -148,22 +159,24 @@ pub type Is<'s> = crate::nodes::medium::Medium<'s>;
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
-        inputs: medium::ports(sky::seen_through::port("sky")),
+        inputs: medium::ports_lit(sky::seen_through::port("sky")),
         outputs: vec![field::port::<Rgb>("colour").carries("colour")],
         knobs: crate::edges::the_world::lighting::sky::knobs::SUNLIT_MEDIUM.to_vec(),
         functions: vec![medium::function("shafts", vec!["scalar", "wgsl"])],
-        code: vec![("wgsl", WGSL), ("scalar", crate::featured::featured_code!("shafts"; [media]))],
+        code: vec![("wgsl", WGSL), ("scalar", crate::featured::featured_code!("shafts"; [media, coloured_shadows]))],
         meta: &[("is", "technique"), ("medium", "seen_through")],
         // Rounding: by the optical depth, in the light's own steps 3 below 1, 4 below 4, beyond
         // 3/2 tau (scalar, `BOUND`), fewer in the colour's, which below 1 are those of 1; on
         // a GPU a few more (its exp and division not correctly rounded), and under a point light's
-        // inverse-square term the point's other rounding there: 47 steps seen on NVIDIA, 41 on
-        // llvmpipe. On the CPU 14 (at the fewest steps; 13 at the default): the inverse-square term
-        // magnifying the f32 rounding of the march's point, and the depth's own rounding (within 5
-        // steps of its integral) moving exp(-tau) by tau times that.
-        loss: mr_core::Loss::Rounding(&[("cpu", 14), ("gpu", 47)]),
+        // inverse-square term the point's other rounding there: 38 steps seen on NVIDIA, 65 at the
+        // fewest steps. On the CPU 15, 21 at the fewest: the inverse-square term magnifying the f32
+        // rounding of the march's point, and the depth's own rounding (within 5 steps of its
+        // integral) moving exp(-tau) by tau times that. Apart from these, a pixel here and there at
+        // the most steps, one part of whose ray, its middle rounded otherwise than the reference's,
+        // sees a light past an edge the other's does not.
+        loss: mr_core::Loss::Rounding(&[("cpu", 21), ("gpu", 65)]),
         ..Component::new(
-            "The colour given seen through the world's media, each over the span of the camera's ray its box holds: times exp(-optical depth), plus each light's strength times the medium's scattering share times the shares of 1 - exp(-optical depth) of the span's parts whose middle sees the light; up to what the query meets, a far distance on a miss.",
+            "The colour given seen through the world's media, each over the span of the camera's ray its box holds: times exp(-optical depth), plus each light's strength times the medium's scattering share times the shares of 1 - exp(-optical depth) of the span's parts, each times the share of the light seen from its middle, as the node giving the shares says; up to what the query meets, a far distance on a miss.",
             mr_core::node_maker(|k| {
                 Box::new(Node { steps: medium::steps(k), faintest: lights::faintest(k), features: mr_core::made_with::<holds::Features>(k) })
             }),

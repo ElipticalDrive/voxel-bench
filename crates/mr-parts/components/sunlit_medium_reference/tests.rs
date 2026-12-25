@@ -1,16 +1,7 @@
 use super::*;
-use crate::edges::ray_query::{self, Hit, Plain};
+use crate::edges::ray_query;
 use crate::edges::the_world::lighting::sky::{sun, Lights};
 use crate::nodes::medium::FAR;
-
-/// Meets nothing.
-struct Open;
-
-impl RayQuery<Plain> for Open {
-    fn cast(&self, _: &Ray, _: f32) -> Option<Hit<Plain>> {
-        None
-    }
-}
 
 const LIGHTS: Lights = Lights { sky: [0.1, 0.2, 0.3], sides: [0.5, 0.25, 1.0, 0.125, 0.75, 0.375] };
 
@@ -35,15 +26,26 @@ fn in_the_open_the_closed_form() {
         // Every other one thinning with height (halving 4 above y 1): the shares telescope alike.
         let m = Medium { halving: [0.0, 4.0][i % 2], base: 1.0, ..Medium::everywhere(density) };
         let all = 1.0 - (-m.depth_exact(&ray, 0.0, length)[0]).exp();
-        let s = scattered(&ray, 0.0, length, &m, steps, &sun, &Open)[0];
+        let s = scattered(&ray, 0.0, length, &m, steps, |_| [1.0; 3])[0];
         assert!((s - all).abs() < 1.0e-12, "{density} {steps}: {s} {all}");
         let surface = if material == 0 { Rgb(LIGHTS.sky) } else { sun::shade([0.5, 0.25, 1.0], [0.0, 1.0, 0.0], h.t, &ray, &LIGHTS, &ls, 0.0, |_, _, _, _| [1.0; 3]) };
-        let c = through(surface, &ray, length, &Medium::everywhere(0.0), steps, &ls, 0.0, &Open);
+        let c = through(surface, &ray, length, &Medium::everywhere(0.0), steps, &ls, 0.0, &|_, _| [1.0; 3]);
         assert_eq!(c.map(f32::to_bits), surface.map(f32::to_bits));
-        let got = through(surface, &ray, length, &m, steps, &ls, 0.0, &Open);
+        let got = through(surface, &ray, length, &m, steps, &ls, 0.0, &|_, _| [1.0; 3]);
         for k in 0..3 {
             let want = f64::from(c[k]) * (1.0 - all) + f64::from(sun.strength[k]) * all;
             assert!((f64::from(got[k]) - want).abs() < 2.0e-7, "{density} {steps}");
         }
+    }
+}
+
+/// Made without coloured shadows the node asks a share of one number, and gives the answers of that.
+#[test]
+fn without_coloured_shadows_a_share_is_one_number() {
+    let c = component();
+    let new = c.new.clone();
+    let c = Component { new: mr_core::node_maker(move |k| new(&mr_core::Knobs { without: vec!["coloured_shadows"], ..k.clone() })), ..c };
+    for k in known::grey() {
+        mr_core::known::run(&c, &k).unwrap_or_else(|e| panic!("{e}"));
     }
 }

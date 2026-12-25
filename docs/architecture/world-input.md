@@ -49,7 +49,7 @@
   the lights input of a shading that casts rays across a light (owner, 2026-12-13). Without
   it every light is seen at its centre, one ray along the one reduction of a light to a
   point. A view asking it is refused for a structure holding any reader that sees lights only at
-  their centre, a medium included.
+  their centre.
   Bounced light and ambient occlusion are features of the one shading by the world's lights,
   as a light's size is, with no shading type of their own; where both are asked, only the
   bounces are rendered (owner, 2026-12-23).
@@ -90,4 +90,5 @@
   The medium type is one meaning, what a medium between the eye and a surface does to the
   light; the light it scatters in, the sky's and the lights', are features that may be left
   out (owner, 2026-12-23). **◇** The sky's light is scattered evenly and unshadowed (in closed
-  form), a light's by a shadow ray from each part of the ray (a march).
+  form), a light's by the share of it seen from each part of the ray (a march), taken from another
+  node as a shading takes it, so any shadow technique reaches a medium.

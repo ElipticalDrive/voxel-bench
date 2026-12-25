@@ -5,8 +5,7 @@
 //! the light seen from there, where n . d is above 0 (d the direction toward the light: the
 //! functions of `lights`); each step an f32 one, the terms summed exactly and rounded once by
 //! `crate::mean::Exact`, so in any order and with no compiler fusing a product into the sum
-//! ([`lit`], [`shade`]); the same in WGSL ([`shade_wgsl!`]), and a
-//! light's share seen by one shadow ray in WGSL ([`shadow_wgsl!`]). The hit point: the ray at
+//! ([`lit`], [`shade`]); the same in WGSL ([`shade_wgsl!`]). The hit point: the ray at
 //! the hit's `t` ([`at`]), plus the orientation times [`OFFSET`] ([`point`]). And the places on
 //! a light's extent its rays are cast towards, drawn per pixel ([`place`]).
 use mr_core::{Ray, Vec3};
@@ -122,22 +121,6 @@ fn $self.share(which: u32, li: Light, p: vec3<f32>, px: vec2<u32>, n: vec3<f32>)
     };
 }
 pub(crate) use shade_wgsl;
-
-/// A light's share seen from `origin` by one shadow ray along `d` of the query on the node's
-/// port named `$query`, in WGSL: 1 where it meets nothing up to the light's reach, else 0;
-/// `fn $self.shadow(origin: vec3<f32>, l: Light, d: vec3<f32>) -> f32`.
-macro_rules! shadow_wgsl {
-    ($query:literal) => {
-        concat!(
-            "fn $self.shadow(origin: vec3<f32>, l: Light, d: vec3<f32>) -> f32 {
-    let q = $", $query, ".cast(Ray(origin, d), light_reach(l, origin));
-    return select(0.0, 1.0, q.material == 0u);
-}
-"
-        )
-    };
-}
-pub(crate) use shadow_wgsl;
 
 /// Half the side of the square of whole numbers a place is drawn from.
 pub(crate) const HALF: i32 = 2048;

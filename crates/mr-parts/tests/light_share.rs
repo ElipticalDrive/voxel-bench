@@ -2,11 +2,12 @@
 //! in, natively and in a shader; only where coloured shadows are requested is a share more than
 //! one number, and a technique not giving the colours' is refused there; what the provider's type
 //! takes and the provider does not read is not made, nor what a shading reads with a feature left
-//! out. So of how open the sky is and of the light arriving from other surfaces, asked of nodes of
+//! out. A medium asks the shares of the points of the rays through it as a shading does of its hits.
+//! So of how open the sky is and of the light arriving from other surfaces, asked of nodes of
 //! their own too: a technique for one of the three goes with those standing for the others, unchanged.
 use mr_core::structure::BuiltStructure;
 use mr_core::{Builds, Component, Library, Options};
-use mr_testing::{built, frame_stored, on_gpu, unopened};
+use mr_testing::{built, edge_mut, end, frame_stored, link, on_gpu, unopened};
 
 const SCREEN: [u32; 2] = [64, 40];
 const COLOURED: (&str, i32) = ("coloured_shadows", 1);
@@ -230,4 +231,58 @@ fn a_technique_goes_with_what_stands_for_the_rest_of_the_light() {
         assert!(plain.1.iter().all(|f| f != "arriving.arriving" && f != "openness.openness"), "{:?}", plain.1);
         assert!(open.1.iter().all(|f| f != "arriving.arriving"), "{:?}", open.1);
     }
+}
+
+/// A technique for shadows reaches the points inside a medium too, no medium knowing which: the
+/// shafts by shadow maps, cast for the surfaces the frame shows alone, are near those by a ray
+/// per part, against how far those of lights seen whole (by the same rays among no cells) lie from
+/// them.
+#[test]
+fn a_shadow_technique_reaches_the_points_of_a_medium() {
+    let mut lib = mr_parts::library();
+    let made = lib.component("stated_cells").expect("in the library");
+    lib.components_mut().push(("no_cells", mr_core::component_maker(move || Component { meta: &[], ..made.clone() })));
+    let shipped = mr_testing::structure("spine-sunlit-medium view.media=1");
+    let picture = |technique: &str, cells: bool| {
+        let mut g = shipped.clone();
+        // The medium's shares by a node of their own, the surfaces' by the shipped one in each.
+        g.nodes.push(mr_testing::node_of("beams", technique));
+        let read: Vec<_> = g.edges.iter().filter(|e| e.to.node == "share").cloned().collect();
+        g.edges.extend(read.into_iter().map(|mut e| {
+            e.to.node = "beams".into();
+            e
+        }));
+        edge_mut(&mut g, "share.share", "seen.share").from = end("beams.share");
+        if !cells {
+            let mut none = mr_testing::node_of("none", "no_cells");
+            none.knobs = vec![("a_material".into(), 0.0), ("b_material".into(), 0.0)];
+            g.nodes.extend([none, mr_testing::node_of("empty", "dense_grid"), mr_testing::node_of("past", "dda")]);
+            g.edges.extend([link("none.changes", "empty.changes"), link("empty.volume", "past.volume")]);
+            edge_mut(&mut g, "walk.query", "beams.query").from = end("past.query");
+        }
+        let options = Options { fuse: false, swap_checks: 0, ..Options::default() };
+        let mut p = mr_testing::compile_feeding(&g, &lib, options).map(mr_testing::fed).unwrap_or_else(|e| panic!("{technique}: {e:?}"));
+        frame_stored(&mut p, SCREEN).unwrap();
+        let words = mr_testing::words::<Vec<(String, Vec<u32>)>>(frame_stored(&mut p, SCREEN).unwrap()).swap_remove(0).1;
+        words.into_iter().map(|w| f64::from(f32::from_bits(w))).collect::<Vec<_>>()
+    };
+    let [rays, maps, whole] = [("light_rays", true), ("shadow_map", true), ("light_rays", false)].map(|(t, cells)| picture(t, cells));
+    let off = |a: &[f64]| a.iter().zip(&rays).map(|(a, b)| (a - b).abs()).sum::<f64>() / rays.len() as f64;
+    println!("off the shafts by rays: by maps {}, lights seen whole {}", off(&maps), off(&whole));
+    assert!(off(&whole) > 0.0 && off(&maps) * 10.0 < off(&whole), "by maps {}, seen whole {}", off(&maps), off(&whole));
+}
+
+/// A medium told no shares is refused where media are asked, not lit as if nothing cast a shadow;
+/// where they are not it needs none.
+#[test]
+fn a_medium_told_no_shares_is_refused() {
+    let lib = mr_parts::library();
+    let made = |media: i32| {
+        let mut g = mr_testing::structure(&format!("spine-sunlit-medium view.media={media}"));
+        g.edges.retain(|e| e.to != end("seen.share"));
+        mr_testing::compile_feeding(&g, &lib, Options { fuse: false, ..Options::default() })
+    };
+    assert!(made(0).is_ok(), "{:?}", made(0).err());
+    let e: Vec<String> = made(1).err().expect("refused").iter().map(ToString::to_string).collect();
+    assert!(e.iter().any(|e| e.contains("media")), "{e:?}");
 }

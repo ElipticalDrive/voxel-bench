@@ -53,7 +53,7 @@ fn one_ray<Q: RayQuery<Plain>>(h: &Hit<Full>, ray: &Ray, sun: &Light, query: &Q)
 /// filling all of space, in `steps` parts, up to the hit's t (`FAR` on a miss).
 fn shade<Q: RayQuery<Plain>>(h: &Hit<Full>, ray: &Ray, density: f32, steps: u32, sun: &Light, query: &Q) -> Rgb {
     let length = if h.material == 0 { FAR } else { h.t };
-    let sees = |_, light: &Light, _, p| medium::sees(query, light, p);
+    let sees = |_, _, p| medium::sees(query, sun, p);
     medium::through(one_ray(h, ray, sun, query), ray, length, &Medium::everywhere(density), steps, &[*sun], 0.0, &sees)
 }
 

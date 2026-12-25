@@ -33,7 +33,7 @@ pub(crate) const SUNLIT_MEDIUM: [KnobDecl; 1] = [
     KnobDecl {
         name: "steps",
         default: 8.0,
-        doc: "how many equal parts of the ray send a shadow ray towards the sun, 1 to 32 (whole)",
+        doc: "how many equal parts of the ray ask how much of each light is seen from their middle, 1 to 32 (whole)",
         range: Some((1.0, 32.0)),
         step: 1.0,
         spacing: mr_core::Spacing::Logarithmic,
