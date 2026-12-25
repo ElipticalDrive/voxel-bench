@@ -1,5 +1,7 @@
 # Target architecture
 
+For what the project is, with pictures, begin with the [overview](../overview/README.md).
+
 **Accepted by the project owner, 2026-11-29; amended with the owner's answers and reorganised
 2026-11-30.** This is what the bench is meant to be. The code is being rebuilt to it from an
 empty skeleton; the earlier tree, with its own documents, is kept under the git tag `old-tree`.

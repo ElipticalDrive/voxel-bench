@@ -1,9 +1,10 @@
 # MultiRenderer
 
-A research project and a toolkit for building and testing ultra-high-performance renderers of
-voxel worlds: the range of rendering techniques, and how fast each of them renders. A renderer
-is a structure of nodes joined by edges, built by a Rust program; any valid path from the inputs
-to the image is a pipeline.
+**New here? Begin with the [overview](docs/overview/README.md):** what a renderer is in this project,
+with pictures, and how techniques are written, combined and checked.
+
+MultiRenderer is a research project and a toolkit for building and testing ultra-high-performance
+renderers of voxel worlds.
 
 **State:** the foundation is being rebuilt from an empty skeleton to
 [docs/architecture/](docs/architecture/README.md). The previous tree (its renderers,
@@ -16,15 +17,12 @@ GUI, tools and documents) is kept under the git tag `old-tree`.
   edge type (`edges/<name>/`), found by its `build.rs`; adding one is adding its directory. The
   shipped renderers are Rust programs, one file each (`programs/<name>.rs`), known by that name.
 - `crates/mr-editor`: the editor (`multirenderer` alone, or `multirenderer edit [RENDERER...]`):
-  programs shown as graphs, built on a canvas or typed as Rust source,
-  every edit and knob live, several programs run side by side
-  and flown, any value looked into, with the boundary, status, library and log in panes.
-  Described in [docs/editor/](docs/editor/README.md).
+  its [tour](docs/overview/editor-tour.md) and its [reference](docs/editor/README.md).
 - `crates/mr-yardsticks`: one pipeline written by hand, the yardstick for speed.
-- `src/`: the command line: `multirenderer parts` lists the library; `run`, `show`, `compare`,
+- `src/`: the command line: `multirenderer parts` lists the library; `run`, `show`,
   `time` and `fly` take a shipped renderer's name (`spine`; `fly` opens a window to fly in, its speeds and limits
   options: `--speed`, `--fast`, `--look`, `--mouse`, `--pitch-limit`; the compile options are
-  given as `--option=NAME=VALUE`, e.g. `--option=fuse=off`, listed with `multirenderer` alone); `builds` lists the
+  given as `--option=NAME=VALUE`, e.g. `--option=fuse=off`, listed with `multirenderer --help`); `builds` lists the
   builds kept on disk, `builds clear` removes them (`MR_BUILDS_LIMIT` sets their size limit,
   4 GB by default).
 
@@ -62,10 +60,9 @@ beside it.
 
 The program opens on a canvas with its renderer running; the View shows what it gives. Click a
 tile of the View and fly with W A S D and the mouse (Esc gives the keyboard back). A shipped
-program is read only: press `open as my own copy` in the Text pane and give a file name. In your
-copy, click a knob's value on a node, type a number and press Enter; drag from an output port to
-an input port to rewire, or right-click the background to add a node; Ctrl+S saves, Ctrl+Z
-undoes. The Keys pane lists every key and gesture.
+program is read only: press `open as my own copy` in the Text pane and give a file name to edit it.
+The [tour of the editor](docs/overview/editor-tour.md) goes on from there; the Keys pane lists every
+key and gesture.
 
 ## Checking
 
