@@ -10,11 +10,12 @@
 //! contained as in any renderer. The connection is a real local one (TCP on the loopback),
 //! carrying [`wire`](crate::wire) messages.
 //!
-//! A restart ([`Isolated::restart`]) ends the process, whatever its state, starts the command
-//! anew and sets the knobs set since the start: the caller's side keeps them, as each answer
-//! tells them before any run is made, so a process dying in a run takes none with it. What
-//! the program is compiled from is the caller's too ([`Worker::start`]'s `source`), handed to
-//! each process started, so a restart compiles from the same.
+//! A restart ([`Isolated::restart`]) ends the process at once, whatever its state (it may never
+//! answer; work it has not answered fails), starts the command anew and sets the knobs set since
+//! the start: the caller's side keeps them, as each answer tells them before any run is made, so
+//! a process dying in a run takes none with it. What the program is compiled from is the
+//! caller's too ([`Worker::start`]'s `source`), handed to each process started, so a restart
+//! compiles from the same.
 //!
 //! A worker whose program is a structure built by Rust ([`serve_built`]) reports that
 //! structure, with the places of its calls ([`Worker::structure`]).
@@ -30,7 +31,7 @@ pub use report::{Declared, DeclaredPort};
 use std::{
     io,
     net::{Ipv4Addr, TcpListener, TcpStream},
-    process::{Child, Command},
+    process::{Child, Command, ExitStatus},
     sync::{
         Arc, Mutex,
         mpsc::{Sender, channel},
@@ -63,6 +64,7 @@ const PROCESS: &str = "the worker process";
 /// A program in a worker process.
 pub struct Worker {
     name: String,
+    process: Arc<Mutex<Process>>,
     from: Arc<Mutex<Origin>>,
     jobs: Option<Sender<Job>>,
     thread: Option<JoinHandle<()>>,
@@ -82,11 +84,22 @@ struct Origin {
     wanted: Option<Vec<String>>,
 }
 
-/// The worker process and the connection to it, or why there is none.
-type Link = Result<(Child, TcpStream), Failure>;
+/// The worker process, kept where a restart and a drop end it while the thread speaking to it
+/// waits for an answer that may never come.
+#[derive(Default)]
+struct Process {
+    /// The process, until that thread takes it to see how it ended.
+    child: Option<Child>,
+    /// How many times it was called off ([`Worker::call_off`]): one is started only for the count
+    /// it was asked for at.
+    called_off: u64,
+}
+
+/// The connection to the worker process, or why there is none.
+type Link = Result<TcpStream, Failure>;
 
 /// Work for the thread speaking to the worker.
-type Job = Box<dyn FnOnce(&mut Link, &mut Origin) + Send>;
+type Job = Box<dyn FnOnce(&mut Link, &mut Origin, &Mutex<Process>) + Send>;
 
 fn failure(reason: String) -> Failure {
     Failure {
@@ -95,32 +108,47 @@ fn failure(reason: String) -> Failure {
     }
 }
 
-/// Starts `command` with [`ADDRESS`] set, waits for it to connect and hands it `source` and
-/// the `structure` to compile, if one; how it ended if it ends first.
-fn connect(command: &mut Command, source: &str, structure: &Option<BuiltStructure>) -> Link {
+/// Starts the command of `from` with [`ADDRESS`] set as `process`, unless called off since
+/// `count`, waits for it to connect and hands it the source and the structure to compile, if
+/// one; how it ended if it ends first.
+fn connect(from: &mut Origin, process: &Mutex<Process>, count: u64) -> Link {
     let refused = |e: io::Error| failure(format!("cannot be started: {e}"));
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(refused)?;
     listener.set_nonblocking(true).map_err(refused)?;
     let address = listener.local_addr().map_err(refused)?;
-    let mut child = command.env(ADDRESS, address.to_string()).spawn().map_err(refused)?;
+    {
+        // Under the lock, so that what calls it off finds it, or it is not started.
+        let mut p = lock(process);
+        if p.called_off != count {
+            return Err(failure("called off before it was started".into()));
+        }
+        p.child = Some(from.command.env(ADDRESS, address.to_string()).spawn().map_err(refused)?);
+    }
     loop {
         match listener.accept() {
             Ok((mut stream, _)) => {
                 let ready = stream
                     .set_nonblocking(false)
                     .and_then(|_| stream.set_nodelay(true))
-                    .and_then(|_| handed(source, structure).send(&mut stream));
+                    .and_then(|_| handed(&from.source, &from.structure).send(&mut stream));
                 return match ready {
-                    Ok(()) => Ok((child, stream)),
-                    Err(e) => Err(ended(child, format!("{e}"))),
+                    Ok(()) => Ok(stream),
+                    Err(e) => Err(ended(process, format!("{e}"))),
                 };
             }
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => match child.try_wait() {
-                Ok(Some(status)) => return Err(failure(format!("ended before connecting ({status})"))),
-                Ok(None) => std::thread::sleep(Duration::from_millis(1)),
-                Err(e) => return Err(ended(child, format!("{e}"))),
-            },
-            Err(e) => return Err(ended(child, format!("{e}"))),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                let status = lock(process).child.as_mut().map(Child::try_wait);
+                match status {
+                    Some(Ok(Some(status))) => {
+                        lock(process).child = None;
+                        return Err(failure(format!("ended before connecting ({status})")));
+                    }
+                    Some(Ok(None)) => std::thread::sleep(Duration::from_millis(1)),
+                    Some(Err(e)) => return Err(ended(process, format!("{e}"))),
+                    None => unreachable!("only this thread takes it"),
+                }
+            }
+            Err(e) => return Err(ended(process, format!("{e}"))),
         }
     }
 }
@@ -136,22 +164,23 @@ fn handed(source: &str, structure: &Option<BuiltStructure>) -> Out {
 }
 
 /// The failure of a worker whose connection broke (`why`): it is ended, and how it ended said.
-fn ended(mut child: Child, why: String) -> Failure {
-    let _ = child.kill();
-    match child.wait() {
-        Ok(status) => failure(format!("ended ({status})")),
-        Err(e) => failure(format!("lost ({why}; {e})")),
+fn ended(process: &Mutex<Process>, why: String) -> Failure {
+    match kill(process) {
+        Some(Ok(status)) => failure(format!("ended ({status})")),
+        Some(Err(e)) => failure(format!("lost ({why}; {e})")),
+        None => failure(format!("lost ({why})")),
     }
 }
 
 /// Does `talk` on the connection; a broken connection ends the worker and fails the link.
-fn exchange<T>(link: &mut Link, talk: impl FnOnce(&mut TcpStream) -> io::Result<T>) -> Result<T, Failure> {
-    let (_, stream) = link.as_mut().map_err(|f| f.clone())?;
+fn exchange<T>(
+    link: &mut Link,
+    process: &Mutex<Process>,
+    talk: impl FnOnce(&mut TcpStream) -> io::Result<T>,
+) -> Result<T, Failure> {
+    let stream = link.as_mut().map_err(|f| f.clone())?;
     talk(stream).map_err(|e| {
-        let Ok((child, _)) = std::mem::replace(link, Err(failure(String::new()))) else {
-            unreachable!("the link was checked")
-        };
-        let f = ended(child, format!("{e}"));
+        let f = ended(process, format!("{e}"));
         *link = Err(f.clone());
         f
     })
@@ -160,8 +189,14 @@ fn exchange<T>(link: &mut Link, talk: impl FnOnce(&mut TcpStream) -> io::Result<
 /// One shot asked of the worker. It answers twice: first the knobs its program has set, once it
 /// set those asked (kept in `from`; nothing from a renderer that failed), and which of `inputs`
 /// (those asked) it took (likewise), then the shot.
-fn ask(link: &mut Link, asked: Out, from: &mut Origin, inputs: Vec<InputValue>) -> Result<Shot, Failure> {
-    let set = exchange(link, |stream| {
+fn ask(
+    link: &mut Link,
+    process: &Mutex<Process>,
+    asked: Out,
+    from: &mut Origin,
+    inputs: Vec<InputValue>,
+) -> Result<Shot, Failure> {
+    let set = exchange(link, process, |stream| {
         asked.send(stream)?;
         let mut m = In::receive(stream)?;
         match m.u32()? {
@@ -175,16 +210,16 @@ fn ask(link: &mut Link, asked: Out, from: &mut Origin, inputs: Vec<InputValue>) 
         let set: Vec<InputSet> = taken.map(|((name, element, words), _)| InputSet { name, words: Some((element, words.into())), fields: vec![], later: None }).collect();
         keep_inputs(&mut from.inputs, &set);
     }
-    let mut m = exchange(link, In::receive)?;
+    let mut m = exchange(link, process, In::receive)?;
     answered(&mut m).map_err(|e| failure(format!("answered wrongly: {e}")))?
 }
 
-/// Ends the worker process, if there is one: whatever it was doing is dropped with it.
-fn kill(link: &mut Link) {
-    if let Ok((child, _)) = link {
-        let _ = child.kill();
-        let _ = child.wait();
-    }
+/// Ends the worker process, if there is one, whatever it is doing; how it ended.
+fn kill(process: &Mutex<Process>) -> Option<io::Result<ExitStatus>> {
+    // Waited for with the lock let go: nothing else waits for its end.
+    let mut child = lock(process).child.take()?;
+    let _ = child.kill();
+    Some(child.wait())
 }
 
 impl Worker {
@@ -207,6 +242,7 @@ impl Worker {
     fn started(name: &str, command: Command, source: &str, structure: Option<BuiltStructure>) -> Worker {
         let mut worker = Worker {
             name: name.to_string(),
+            process: Arc::default(),
             from: Arc::new(Mutex::new(Origin {
                 command,
                 source: source.to_string(),
@@ -219,7 +255,7 @@ impl Worker {
             thread: None,
         };
         worker.spawn();
-        worker.hand(Box::new(|link, from| *link = connect(&mut from.command, &from.source, &from.structure)));
+        worker.hand(Box::new(|link, from, process| *link = connect(from, process, 0)));
         worker
     }
 
@@ -234,27 +270,38 @@ impl Worker {
     /// A new thread to speak to a worker process, none started yet.
     fn spawn(&mut self) {
         let (jobs, inbox) = channel::<Job>();
-        let from = self.from.clone();
+        let (from, process) = (self.from.clone(), self.process.clone());
         self.thread = std::thread::Builder::new()
             .name(format!("{} (worker)", self.name))
             .spawn(move || {
                 let mut link = Err(failure("not started".into()));
                 for job in inbox {
-                    job(&mut link, &mut lock(&from));
+                    job(&mut link, &mut lock(&from), &process);
                 }
-                // Not wanted any more.
-                kill(&mut link);
             })
             .ok();
         self.jobs = self.thread.is_some().then_some(jobs);
     }
 
-    /// Lets the thread answer the work handed to it and end the process, and waits for it.
+    /// Ends the process, whatever it is doing, from outside the thread speaking to it, which may
+    /// be waiting for its answer: that and all work handed before fail with its end. The count
+    /// a process started from now on is asked for at.
+    fn call_off(&self) -> u64 {
+        let mut p = lock(&self.process);
+        p.called_off += 1;
+        if let Some(child) = &mut p.child {
+            let _ = child.kill();
+        }
+        p.called_off
+    }
+
+    /// Lets the thread answer the work handed to it, waits for it and ends the process.
     fn end(&mut self) {
         self.jobs = None;
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
+        kill(&self.process);
     }
 }
 
@@ -266,39 +313,41 @@ impl Isolated for Worker {
     fn shoot_with(&self, knobs: Vec<Knob>, inputs: Vec<InputValue>, values: bool) -> Reply<Shot> {
         let (tell, answer) = channel();
         let asked = asking(&knobs, &inputs, values);
-        self.hand(Box::new(move |link, from| {
-            let _ = tell.send(ask(link, asked, from, inputs));
+        self.hand(Box::new(move |link, from, process| {
+            let _ = tell.send(ask(link, process, asked, from, inputs));
         }));
         Reply { answer }
     }
 
     fn status(&self) -> Reply<Status> {
         let (tell, answer) = channel();
-        self.hand(Box::new(move |link, _| {
-            let _ = tell.send(Worker::status_of(link));
+        self.hand(Box::new(move |link, _, process| {
+            let _ = tell.send(Worker::status_of(link, process));
         }));
         Reply { answer }
     }
 
     fn want_outputs(&self, names: Option<Vec<String>>) -> Reply<()> {
         let (tell, answer) = channel();
-        self.hand(Box::new(move |link, from| {
+        self.hand(Box::new(move |link, from, process| {
             from.wanted = names;
-            let _ = tell.send(wanting(link, &from.wanted));
+            let _ = tell.send(wanting(link, process, &from.wanted));
         }));
         Reply { answer }
     }
 
-    /// In a new process, and on a new thread if the one speaking to it died.
+    /// In a new process, and on a new thread if the one speaking to it died. The process running
+    /// is ended at once: it may never answer.
     fn restart(&mut self) -> Reply<Restarted> {
+        let count = self.call_off();
         if self.thread.as_ref().is_none_or(|t| t.is_finished()) {
             self.end();
             self.spawn();
         }
         let (tell, answer) = channel();
-        self.hand(Box::new(move |link, from| {
-            kill(link);
-            *link = connect(&mut from.command, &from.source, &from.structure);
+        self.hand(Box::new(move |link, from, process| {
+            kill(process);
+            *link = connect(from, process, count);
             let inputs = from.inputs.iter().filter_map(|i| {
                 let (element, words) = i.words.as_ref()?;
                 Some((i.name.clone(), element.clone(), words.to_vec()))
@@ -306,12 +355,12 @@ impl Isolated for Worker {
             let inputs = inputs.collect::<Vec<_>>();
             let asked = asking(&from.knobs, &inputs, false);
             // The outputs of a shot asking for no values say whether the knobs failed the program.
-            let restarted = ask(link, asked, from, inputs).and_then(|shot| shot.outputs.map(|_| shot.refused));
+            let restarted = ask(link, process, asked, from, inputs).and_then(|shot| shot.outputs.map(|_| shot.refused));
             let wanted = from.wanted.clone();
-            let restarted = restarted.and_then(|r| wanting(link, &wanted).map(|()| r));
+            let restarted = restarted.and_then(|r| wanting(link, process, &wanted).map(|()| r));
             // Its program is made anew: the inputs filling its state are named by its status.
             let restarted = restarted.and_then(|refused| {
-                let restarted = Self::status_of(link)?.state_inputs;
+                let restarted = Self::status_of(link, process)?.state_inputs;
                 Ok(Restarted { refused, restarted })
             });
             let _ = tell.send(restarted);
@@ -338,14 +387,14 @@ impl Worker {
     /// process did.
     pub fn structure(&self) -> Reply<Result<Reported, String>> {
         let (tell, answer) = channel();
-        self.hand(Box::new(move |link, _| {
-            let _ = tell.send(Worker::structure_of(link));
+        self.hand(Box::new(move |link, _, process| {
+            let _ = tell.send(Worker::structure_of(link, process));
         }));
         Reply { answer }
     }
 
-    fn structure_of(link: &mut Link) -> Result<Result<Reported, String>, Failure> {
-        let mut m = exchange(link, |stream| {
+    fn structure_of(link: &mut Link, process: &Mutex<Process>) -> Result<Result<Reported, String>, Failure> {
+        let mut m = exchange(link, process, |stream| {
             Out::new().u32(STRUCTURE).send(stream)?;
             In::receive(stream)
         })?;
@@ -355,8 +404,8 @@ impl Worker {
 
     /// The status asked of the worker process, which answers with its program's (or, with none,
     /// why: see [`Isolated::status`]).
-    fn status_of(link: &mut Link) -> Result<Status, Failure> {
-        let mut m = exchange(link, |stream| {
+    fn status_of(link: &mut Link, process: &Mutex<Process>) -> Result<Status, Failure> {
+        let mut m = exchange(link, process, |stream| {
             Out::new().u32(STATUS).send(stream)?;
             In::receive(stream)
         })?;
@@ -365,8 +414,8 @@ impl Worker {
 }
 
 /// Asks the worker process for the outputs `names` ([`Isolated::want_outputs`]).
-fn wanting(link: &mut Link, names: &Option<Vec<String>>) -> Result<(), Failure> {
-    let mut m = exchange(link, |stream| {
+fn wanting(link: &mut Link, process: &Mutex<Process>, names: &Option<Vec<String>>) -> Result<(), Failure> {
+    let mut m = exchange(link, process, |stream| {
         option(Out::new().u32(WANT), names, |m, n| strings_out(m, n)).send(stream)?;
         In::receive(stream)
     })?;
@@ -374,8 +423,9 @@ fn wanting(link: &mut Link, names: &Option<Vec<String>>) -> Result<(), Failure> 
 }
 
 impl Drop for Worker {
-    /// Ends the worker once the work handed to it is answered.
+    /// Ends the worker process at once, whatever it is doing: work not answered yet fails.
     fn drop(&mut self) {
+        self.call_off();
         self.end();
     }
 }

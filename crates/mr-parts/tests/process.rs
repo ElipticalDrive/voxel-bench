@@ -5,15 +5,17 @@
 //! the caller and the workers beside it go on, and the structure started anew runs. A failed
 //! worker restarted (a process anew) gives the frames of a program compiled anew from the same
 //! source with the knobs and inputs set since its start, those of a frame it died in too; a restart that
-//! cannot compile shows why and may be tried again. The workers are this test binary run again
+//! cannot compile shows why and may be tried again. A worker that never answers is restarted and
+//! dropped like any other. The workers are this test binary run again
 //! (`CHILD` says what to serve). Names no component: a crash is injected by wrapping a node's
 //! component found from the structure.
-use mr_parts::planted::Through;
+use mr_parts::planted::{Through, within};
 use mr_testing::{compiled, structure, outputs_at, sized};
 use std::{
     env, fs,
     path::PathBuf,
     process::{Command, Stdio},
+    time::Duration,
 };
 
 use mr_core::{
@@ -232,7 +234,8 @@ fn a_dying_worker_leaves_the_rest_going_on() {
 }
 
 /// The directory whose files make a `triggered` worker fail: `panic` and `kill` (its node
-/// `prim` then crashes when called), `invalid` (its structure then does not compile).
+/// `prim` then crashes when called), `hang` (it then never returns, having made `hanging`),
+/// `invalid` (its structure then does not compile).
 const TRIGGERS: &str = "MR_PROCESS_TRIGGERS";
 
 fn trigger(name: &str) -> bool {
@@ -242,6 +245,12 @@ fn trigger(name: &str) -> bool {
 /// Crashes when triggered: called before each call of the node `prim` of a `triggered` worker.
 fn crash_if_triggered(_: usize) {
     assert!(!trigger("panic"), "injected crash");
+    if trigger("hang") {
+        // Never returns, as far as the test waits; ended at last, so a failing test leaves nothing.
+        fs::write(PathBuf::from(env::var_os(TRIGGERS).unwrap()).join("hanging"), "").unwrap();
+        std::thread::sleep(Duration::from_secs(600));
+        std::process::exit(4);
+    }
     if trigger("kill") {
         undumpable();
         if cfg!(unix) {
@@ -370,6 +379,62 @@ fn a_restarted_worker_starts_over_with_its_knobs() {
     assert_eq!(frames(&w), both, "after a restart that could not compile");
     assert_eq!(frames(&beside), alone_next(name, 2));
     assert_eq!(alone, alone_next(name, 0));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A worker whose component never returns: restarted, it gives the frames of a program made anew,
+/// what was asked of it before failed; dropped, whether it hangs or is only starting, it ends.
+#[test]
+fn a_hanging_worker_is_restarted_and_dropped() {
+    let name = "spine";
+    if compiled(&structure(name), &mr_parts::library(), Options::default()).is_none() {
+        return;
+    }
+    let dir = env::temp_dir().join(format!("mr-hanging-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut command = Command::new(env::current_exe().unwrap());
+    command
+        .args(["--exact", mr_testing::test_name(module_path!(), "child").as_str(), "--nocapture", "--test-threads=1"])
+        .env(CHILD, format!("{name} triggered"))
+        .env(TRIGGERS, &dir)
+        .stdout(Stdio::null());
+    let at = dir.clone();
+    let test = move || {
+        let shot = |w: &Worker| w.shoot_with(vec![], sized(&structure(name), SCREEN), true);
+        let hang = |w: &Worker| {
+            fs::write(at.join("hang"), "").unwrap();
+            let asked = [shot(w), shot(w)];
+            while !at.join("hanging").exists() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            fs::remove_file(at.join("hang")).unwrap();
+            fs::remove_file(at.join("hanging")).unwrap();
+            asked
+        };
+        let ended = |asked: [mr_core::renderer::Reply<Shot>; 2]| {
+            for reply in asked {
+                let f = reply.wait().expect_err("a hanging worker answered");
+                assert_eq!(f.at, "the worker process");
+                assert!(f.reason.starts_with("ended ("), "{f}");
+            }
+        };
+        let mut w = Worker::start("hanging", command, name);
+        let first = shot(&w).wait().unwrap().outputs.unwrap();
+        let asked = hang(&w);
+        assert_eq!(w.restart().wait().map(|r| r.refused), Ok(vec![]));
+        ended(asked);
+        assert_eq!(shot(&w).wait().unwrap().outputs.unwrap(), first);
+        let asked = hang(&w);
+        drop(w);
+        ended(asked);
+        // Restarted and dropped at once, whatever its thread has come to.
+        let mut w = start(name);
+        let restarted = [w.restart(), w.restart()];
+        assert_eq!(shot(&w).wait().unwrap().outputs.unwrap(), first);
+        drop(restarted);
+        drop(w);
+    };
+    within(Duration::from_secs(60), || {}, test);
     fs::remove_dir_all(&dir).unwrap();
 }
 

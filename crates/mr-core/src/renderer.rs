@@ -319,7 +319,8 @@ pub trait Isolated {
     /// stored form.
     fn shoot_with(&self, knobs: Vec<Knob>, inputs: Vec<InputValue>, ask: bool) -> Reply<Shot>;
 
-    /// Starts the renderer anew, after the work handed to it before, whether it failed or not:
+    /// Starts the renderer anew, after the work handed to it before (a worker process is ended at
+    /// once, that work failing where it has not answered it), whether it failed or not:
     /// its program (and a thread or process that died) is dropped, the program is made again
     /// from the same as at the start, and the knobs and inputs set since then
     /// ([`Program::knobs_set`], [`Program::inputs_set`]) are set again. The reply is the knobs
