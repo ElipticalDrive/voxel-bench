@@ -123,12 +123,24 @@ pub fn type_of(lib: &Library, c: &Component) -> Option<(&'static str, NodeType)>
     made.type_at(c).map(|t| made.types[t].clone())
 }
 
-/// Whether `c` does without its node type's input `port`: it has no such input, and a component of
-/// its type has it as an optional one. An edge into it is left out where a structure is compiled
-/// ([`taken`]); one into an input no component of the type has stays, and is refused.
+/// Whether `c` does without its node type's input `port`: it has no such input, a component of its
+/// type has it as an optional one, and no reference of the type takes it outside a feature. An edge
+/// into it is left out where a structure is compiled ([`taken`]). One into an input a reference
+/// takes with no feature stays and is refused: what the type is then asked for `c` cannot give. So
+/// does one into an input no component of the type has.
 pub fn does_without(lib: &Library, c: &Component, port: &str) -> bool {
-    let optional = |p: &Part| p.component.inputs.iter().any(|i| i.name == port && i.need == Need::Optional);
-    !c.inputs.iter().any(|i| i.name == port) && lib.made().parts.iter().any(|p| same_type(&p.component, c) && optional(p))
+    if c.inputs.iter().any(|i| i.name == port) {
+        return false;
+    }
+    let made = lib.made();
+    let contract = |(p, i): (&Part, &Port)| p.meaning == Some(Meaning::Reference) && i.exists_with().is_empty();
+    taking(&made, c, port).any(|t| t.1.need == Need::Optional) && !taking(&made, c, port).any(contract)
+}
+
+/// The components of `c`'s node type having an input `port`, each with that input.
+pub(crate) fn taking<'a>(made: &'a Made, c: &'a Component, port: &'a str) -> impl Iterator<Item = (&'a Part, &'a Port)> {
+    let of_type = made.parts.iter().filter(|p| same_type(&p.component, c));
+    of_type.filter_map(move |p| p.component.inputs.iter().find(|i| i.name == port).map(|i| (p, i)))
 }
 
 /// `structure` without the edges into inputs its nodes' components do without ([`does_without`]),

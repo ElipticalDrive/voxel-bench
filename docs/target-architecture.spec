@@ -842,6 +842,7 @@ Q8  o:12-24 is all n: Node | node_type(n) = ("inputs(n), each named and of an ed
               -- as a function's signature; never its functions' facts, which say how and not what
 Q8b p  must   all c: Component | "c uses the port names of node_type(c)"          -- so a component stands in another's place with nothing rewired
 Q8a o:12-23 must "an optional input adds something used where it is connected and never makes another node type; it need not belong to a feature"
+Q8c p  must   "an edge into an optional input its component lacks is left out where no reference of the type takes that input outside a feature; else it is refused, naming the components that take it"
 Q9  o:11-30 must all t: NodeType | some r: Reference | r = reference(t)          -- trivial ones too
 Q9a o:11-30 is all t: NodeType | reference(t) = "the type's contract, stated symbolically and functionally"
 Q9b o:11-30 must all c: Component | "node_type(c) differs from every existing one" => "c comes with reference(node_type(c))"

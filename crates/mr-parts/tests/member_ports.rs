@@ -15,7 +15,7 @@ use std::sync::Arc;
 use mr_core::check::{Sampling, Score, check};
 use mr_core::known::{self, Expect, Frame, Known, given};
 use mr_core::{
-    Access, Builds, Category, Component, Domain, DynNode, EdgeOf, Extent, FnDecl, BuiltStructure, Io, KnobDecl, Library, MetaField, NodeType, Options,
+    Access, Builds, Category, Component, Domain, DynNode, EdgeOf, Extent, Feature, FnDecl, BuiltStructure, Io, KnobDecl, Library, MetaField, NodeType, Options,
     Out, Parts, Port, Read, Stored, TypePart, Value, Write,
 };
 use mr_parts::planted::{self, nested};
@@ -408,22 +408,27 @@ fn seeded<const MEMBER: bool>() -> Component {
     }
 }
 
-/// Each item of its first input plus one; `HINTED`, plus two unless its optional second input is
-/// bound and holds another value than the first.
-struct Hinted<const HINTED: bool>;
+/// Each item of its first input plus one, taking no `hint` (`None`); taking it, plus two where it
+/// is bound to a value beginning as the first input's does, plus one and what `Some` says more
+/// where it is not connected.
+struct Hinted(Option<u32>);
 
-impl<const HINTED: bool> DynNode for Hinted<HINTED> {
+impl DynNode for Hinted {
     fn call(&mut self, _: usize, io: &mut Io) {
         let v = io.input::<Listed>(0).0.clone();
-        let told = !HINTED || io.value(1).is_some() && io.input::<Vec<u32>>(1)[0] != v[0];
-        io.put(0, Listed(v.iter().map(|x| x + if told { 1 } else { 2 }).collect()));
+        let more = match self.0 {
+            Some(unbound) if io.value(1).is_none() => unbound,
+            Some(_) => u32::from(io.input::<Vec<u32>>(1)[0] == v[0]),
+            None => 0,
+        };
+        io.put(0, Listed(v.iter().map(|x| x + 1 + more).collect()));
     }
 }
 
-fn hinted<const HINTED: bool>() -> Component {
+fn hinted(is: &'static [(&'static str, &'static str)], hint: Option<u32>) -> Component {
     let read = |input| Read::Input { input, how: Access::AtAny };
     let mut inputs = vec![listed("in").generators(&["seeded_member"])];
-    if HINTED {
+    if hint.is_some() {
         inputs.push(list("hint").generators(&["seeded_words"]).optional());
     }
     let f = FnDecl {
@@ -433,17 +438,17 @@ fn hinted<const HINTED: bool>() -> Component {
         ..FnDecl::new("hinted", Domain::Once)
     };
     Component {
-        meta: if HINTED { &[("is", "technique")] } else { &[("is", "reference")] },
-        known: mr_core::known_maker(if HINTED { mr_core::known::none } else { answers }),
-        ..component(inputs, vec![listed("out")], f, |_| Box::new(Hinted::<HINTED>), "")
+        meta: is,
+        known: mr_core::known_maker(if is == REFERENCE { answers } else { mr_core::known::none }),
+        ..component(inputs, vec![listed("out")], f, move |_| Box::new(Hinted(hint)), "")
     }
 }
 
-/// An optional input the reference lacks, of no feature, makes no other node type: the node is
-/// compared with the reference, and fed that input alone, with a value other than the paired
-/// one's (every item is wrong where it is not).
-#[test]
-fn an_optional_input_the_reference_lacks_is_fed_to_the_checked_node_alone() {
+const REFERENCE: &[(&str, &str)] = &[("is", "reference")];
+const TECHNIQUE: &[(&str, &str)] = &[("is", "technique")];
+
+/// The planted library with the generators [`Hinted`] is fed by.
+fn hinted_library() -> Library {
     let mut lib = duo_library();
     lib.components_mut().retain(|(name, _)| !name.starts_with("up_"));
     let words = || planted_type::<Seeded<false>>(vec![], vec![("out", EdgeOf::of::<Vec<u32>>())], &[MetaField::IS_SOURCE]);
@@ -451,8 +456,19 @@ fn an_optional_input_the_reference_lacks_is_fed_to_the_checked_node_alone() {
     lib.components_mut().extend([
         ("seeded_member", mr_core::component_of::<Duo>(seeded::<true>)),
         ("seeded_words", mr_core::component_of::<Seeded<false>>(seeded::<false>)),
-        ("hinted_reference", mr_core::component_of::<Up>(hinted::<false>)),
-        ("hinted", mr_core::component_of::<Up>(hinted::<true>)),
+    ]);
+    lib
+}
+
+/// An optional input the reference lacks, of no feature, makes no other node type: the node is
+/// compared with the reference, and fed that input alone, with a value other than the paired
+/// one's (every item is wrong where it is not).
+#[test]
+fn an_optional_input_the_reference_lacks_is_fed_to_the_checked_node_alone() {
+    let mut lib = hinted_library();
+    lib.components_mut().extend([
+        ("hinted_reference", mr_core::component_of::<Up>(|| hinted(REFERENCE, None))),
+        ("hinted", mr_core::component_of::<Up>(|| hinted(TECHNIQUE, Some(0)))),
     ]);
     let made = lib.made();
     let ty = |name| made.type_name(made.parts.iter().find(|p| p.name == name).expect("planted"));
@@ -463,6 +479,40 @@ fn an_optional_input_the_reference_lacks_is_fed_to_the_checked_node_alone() {
         let ideal = s.outcome.as_ref().unwrap_or_else(|e| panic!("{s}: {e}"));
         assert!(ideal.total > 0 && ideal.equal == ideal.total, "{s}");
     }
+}
+
+/// An edge into an optional input is left out before a component lacking it only where no reference
+/// of the type takes that input outside a feature: where one does, what the type is asked for is not
+/// what the component gives, and the edge is refused, naming the input and who takes it.
+#[test]
+fn an_edge_into_an_input_a_reference_takes_is_refused_at_a_component_lacking_it() {
+    let library = |taker, feature: Option<Feature>| {
+        let mut lib = hinted_library();
+        lib.components_mut().extend([
+            ("member_source", mr_core::component_maker(|| Component { meta: &[], ..seeded::<true>() })),
+            ("words_source", mr_core::component_maker(|| Component { meta: &[], ..seeded::<false>() })),
+            ("lacks_hint", mr_core::component_of::<Up>(|| hinted(TECHNIQUE, None))),
+            ("takes_hint", mr_core::component_of::<Up>(move || {
+                let mut c = hinted(taker, Some(0));
+                c.inputs[1].only_with.extend(feature);
+                c
+            })),
+        ]);
+        lib
+    };
+    let structure = built(|s| {
+        let (member, words) = (s.node("member_source").named("member"), s.node("words_source").named("words"));
+        let up = s.node("lacks_hint").named("up");
+        up.read("in", member.out("out"));
+        up.read("hint", words.out("out"));
+        s.output(up.out("out")).named("out");
+    });
+    let said = |lib: &Library| mr_core::Program::compile(&structure, lib).map(|_| ()).map_err(|e| format!("{e:?}"));
+    let why = said(&library(REFERENCE, None)).expect_err("a reference takes `hint`");
+    assert!(why.contains("no input `hint`") && why.contains("`takes_hint`"), "{why}");
+    const PLANTED: Feature = Feature { name: "planted_feature", doc: "", concerns: &[] };
+    assert_eq!(said(&library(REFERENCE, Some(PLANTED))), Ok(()), "taken with a feature alone");
+    assert_eq!(said(&library(TECHNIQUE, None)), Ok(()), "taken by a technique alone");
 }
 
 /// Its input `a` less its input `b`, item by item; `a` the input of index `FIRST`.
