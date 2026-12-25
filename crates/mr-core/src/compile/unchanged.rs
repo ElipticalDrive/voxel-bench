@@ -9,7 +9,8 @@
 //! state count when it reads its state (a function states what it reads, its state included: one
 //! that writes its state without reading it sets it from its other reads alone, and the checker
 //! shows one that does not). A function is not run when it is pure, its mark equals the one it
-//! had when it last ran and every output it writes holds the last run's value still; nor when it
+//! had when it last ran, every output it writes holds the last run's value still and the state it
+//! writes, if it does, is as it left it (no other function of the node wrote it since); nor when it
 //! runs once per item of an input holding none and writes nothing but its state. So a function
 //! reading its state, and what reads that, runs in every run it changes.
 //!
@@ -76,6 +77,8 @@ struct Counts {
     marks: HashMap<(usize, usize), Vec<u64>>,
     /// Per function folding changes, its mark without them as its last run left it.
     others: HashMap<(usize, usize), Vec<u64>>,
+    /// Per function writing its node's state, that state's count as it left it.
+    left: HashMap<(usize, usize), u64>,
     /// The slots given the last run's values again this run, their writer not run.
     kept_slots: Vec<usize>,
 }
@@ -150,11 +153,13 @@ impl Program {
             .iter()
             .all(|&s| self.last[s].native.is_some() || !self.last[s].held.is_empty());
         let folds = self.folds_changes(n, f);
+        let writes_state = self.plan.nodes[n].decl.functions[f].writes_state();
         // The changes last: whether a value is empty may cost making its stored form.
         let counts = self.unchanged.kept.as_ref().expect("counted");
         let same = counts.marks.get(&(n, f)) == Some(&mark)
             || folds && counts.others.get(&(n, f)) == Some(&self.mark(n, f, 0, false)) && self.no_changes(n, f);
-        if free && kept && same {
+        let as_left = !writes_state || counts.left.get(&(n, f)) == Some(&self.state_count(n));
+        if free && kept && same && as_left {
             for s in written {
                 self.slots[s] = std::mem::take(&mut self.last[s]);
                 self.counts().kept_slots.push(s);
@@ -165,8 +170,10 @@ impl Program {
         for s in written {
             *self.counts().slot.entry(s).or_default() += 1;
         }
-        if self.plan.nodes[n].decl.functions[f].writes_state() {
+        if writes_state {
             *self.counts().state.entry(n).or_default() += 1;
+            let left = self.state_count(n);
+            self.counts().left.insert((n, f), left);
         }
         if folds {
             // After its own write is counted: only another's differs from it.

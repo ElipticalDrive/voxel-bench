@@ -1542,6 +1542,47 @@ fn a_whole_grid_is_written_by_a_once_a_run_function_in_a_native_api() {
     assert_eq!(far, "`f` states a grid's extent from input 1, which does not exist");
 }
 
+/// Two functions of one node writing its state, the second over what the first left: each run gives
+/// what every function run gives, though nothing they read changed.
+#[test]
+fn a_state_writer_runs_again_once_another_function_wrote_its_state() {
+    struct Sets(u32);
+    impl DynNode for Sets {
+        fn call(&mut self, f: usize, io: &mut Io) {
+            match f {
+                0 => self.0 = *io.input::<u32>(0),
+                1 => self.0 += *io.input::<u32>(1),
+                _ => io.put(0, self.0),
+            }
+        }
+    }
+    let of = |name, reads: Vec<Read>, writes: Vec<Write>| FnDecl { reads, writes, apis: vec!["native"], ..FnDecl::new(name, crate::Domain::Once) };
+    let read = |input| Read::Input { input, how: Access::AtAny };
+    let sets = Component {
+        inputs: vec![Port::of::<u32>("x"), Port::of::<u32>("y")],
+        outputs: vec![num("out")],
+        functions: vec![
+            of("reset", vec![read(0)], vec![Write::State]),
+            of("add", vec![read(1), Read::State], vec![Write::State]),
+            of("show", vec![Read::State], vec![Write::Output { port: 0, how: Out::One }]),
+        ],
+        ..Component::new("", crate::node_maker(|_| Box::new(Sets(0))))
+    };
+    let mut lib = knobbed();
+    lib.components_mut().push(("sets", crate::component_maker(move || sets.clone())));
+    let structure = built(|s| {
+        let n = s.node("sets").named("n");
+        n.read("x", s.node("knobbed").named("a").knob("k", 3.0).out("out"));
+        n.read("y", s.node("knobbed").named("b").knob("k", 4.0).out("out"));
+        s.output(n.out("out")).named("o");
+    });
+    for g in [running_all(&structure), structure] {
+        let mut p = Program::compile(&g, &lib).unwrap();
+        let given: Vec<u32> = (0..3).map(|_| p.next_values().unwrap()[0].words[0]).collect();
+        assert_eq!(given, [4 + 5; 3]);
+    }
+}
+
 /// What the caller asked for stays asked for as an edge is observed and as it is observed no
 /// longer: the outputs named are the ones given, each in the format asked for.
 #[test]
