@@ -39,16 +39,17 @@ impl Text {
 }
 
 impl Text {
-    /// A program's source, as its document holds it: editable where its host runs it (Save
-    /// writes it, and its file written is built and swapped in), read only where it is shipped
-    /// (written to a file of the user's, that is opened). Its build's diagnostics stand at
+    /// A program's source, as its document holds it: where its host runs it, Save writes it, and
+    /// its file written is built and swapped in; typed in where it is shipped, it is the user's
+    /// own copy from then on. Its build's diagnostics stand at
     /// their lines; the lines that made what is selected are marked, and the caret in a line
     /// that made nodes selects them on the canvas: by the places the structure recorded alone.
     fn source(&mut self, editor: &mut Editor, id: u64, ui: &mut egui::Ui) {
         let Some(open) = editor.graphs.iter().find(|o| o.id == id) else { return };
         let Some(code) = open.doc.code() else { return };
-        // Follows the document where its text changed but by what was typed here.
-        if code.text != self.code_from {
+        // Follows the document where its text changed but by what was typed here (which waits
+        // while an own copy to take it is made).
+        if code.text != self.code_from && !editor.copying(id) {
             self.code.clone_from(&code.text);
             self.code_from.clone_from(&code.text);
         }
@@ -60,7 +61,7 @@ impl Text {
         let dirty = open.doc.dirty();
         ui.horizontal_wrapped(|ui| {
             if shipped {
-                ui.label(RichText::new("a shipped program's source: read only").italics());
+                ui.label(RichText::new("a shipped program's source: typing here makes your own copy").italics());
                 let tip = "writes this source to a file you name and opens that, yours to edit";
                 if ui.button("open as my own copy").tip(tip).clicked() {
                     ui.data_mut(|d| d.insert_temp(super::toolbar::SAVE_AS.into(), format!("{stem}.rs")));
@@ -117,7 +118,7 @@ impl Text {
             ui.fonts_mut(|f| f.layout_job(job))
         };
         // Its text's history is the document's: a canvas edit and typing undone in the order made.
-        if !shipped && ui.memory(|m| m.has_focus(field)) {
+        if ui.memory(|m| m.has_focus(field)) {
             if keys::REDO.taken(ui.ctx()) {
                 editor.push(Command::Redo);
             } else if keys::UNDO.taken(ui.ctx()) {
@@ -128,12 +129,7 @@ impl Text {
         ScrollArea::both().auto_shrink(false).id_salt(("source", id)).show(ui, |ui| {
             let rows = (ui.available_height() / ui.text_style_height(&egui::TextStyle::Monospace)) as usize;
             let under = ui.painter().add(egui::Shape::Noop);
-            let mut shown = self.code.as_str();
-            let out = match shipped {
-                true => TextEdit::multiline(&mut shown),
-                false => TextEdit::multiline(&mut self.code),
-            };
-            let out = out.id(field).code_editor().desired_width(f32::INFINITY).desired_rows(rows.max(8)).layouter(&mut layouter).show(ui);
+            let out = TextEdit::multiline(&mut self.code).id(field).code_editor().desired_width(f32::INFINITY).desired_rows(rows.max(8)).layouter(&mut layouter).show(ui);
             if out.response.has_focus() {
                 caret = out.cursor_range.map(|r| line_of(&self.code, r.primary.index.0));
             }
@@ -166,7 +162,7 @@ impl Text {
             painter.set(under, behind);
             ui.expand_to_include_x(right);
         });
-        if self.code != self.code_from && !shipped {
+        if self.code != self.code_from {
             editor.push(Command::Code(Which::Id(id), Typing::Text(self.code.clone())));
             self.code_from.clone_from(&self.code);
         }

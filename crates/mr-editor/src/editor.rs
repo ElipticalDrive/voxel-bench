@@ -237,7 +237,7 @@ pub struct Editor {
     pub open_as_text: bool,
     /// The chain of post effects run after the programs: the editor's own setting, no program's.
     pub chain: crate::chain::Setting,
-    /// What the editor has to say at its start.
+    /// What the editor has to say, until it is read: at its start, and of an own copy made.
     pub notice: Option<String>,
     pub log: Vec<Line>,
     /// How many lines were ever said: what the log shows changed when this did.
@@ -278,6 +278,8 @@ pub struct Editor {
     pub(crate) leaving: Leaving,
     /// The files being read and written.
     pub files: Files,
+    /// The shipped program whose own copy is being made, and the commands to make of it.
+    copying: Option<(u64, Vec<Command>)>,
     /// What was read of the programs the picker lists ([`Editor::read_heads`]), kept across
     /// openings; the picker opened the files were last looked at for, those looked at.
     pub heads: choose::Heads,
@@ -360,6 +362,7 @@ impl Default for Editor {
             started: Instant::now(),
             cost_measures: None,
             files: Files::new(leaving.clone()),
+            copying: None,
             heads: Default::default(),
             tour: None,
             heads_of: 0,
@@ -907,9 +910,26 @@ impl Editor {
         }
     }
 
-    fn add(&mut self, mut doc: Document, around: Around) {
+    fn add(&mut self, doc: Document, around: Around) {
         self.opened += 1;
-        let id = self.opened;
+        let open = self.start(self.opened, doc, around);
+        self.graphs.push(open);
+        self.shown = Some(self.opened);
+        self.say_reasons(self.graphs.len() - 1);
+    }
+
+    /// Says why the program at `at`, just opened, does not build, if it does not: a source that
+    /// does not build is open all the same.
+    fn say_reasons(&mut self, at: usize) {
+        let name = self.graphs[at].name(&self.graphs);
+        let reasons: Vec<Said> = self.graphs[at].session.reasons().iter().map(|r| Said::new(Kind::Reason, r.at.clone(), format!("does not build: {r}"))).collect();
+        for said in reasons {
+            self.note(&name, said);
+        }
+    }
+
+    /// The program `doc` of the number `id`, its session started.
+    fn start(&mut self, id: u64, mut doc: Document, around: Around) -> Open {
         let source = doc.take_source();
         let lib = source.as_ref().map_or_else(mr_parts::library, |s| mr_parts::host::library(&s.reported));
         if let Some(s) = &source {
@@ -933,14 +953,65 @@ impl Editor {
             },
         };
         session.lay(&switched.laid);
-        // A source that does not build is open all the same, its reasons said.
-        let reasons: Vec<Said> = session.reasons().iter().map(|r| Said::new(Kind::Reason, r.at.clone(), format!("does not build: {r}"))).collect();
-        self.graphs.push(Open { id, followed: doc.version(), doc, session, around, switched, selected: vec![], camera: Camera::Fit, as_text: self.open_as_text });
-        self.shown = Some(id);
-        let name = self.graphs[self.graphs.len() - 1].name(&self.graphs);
-        for said in reasons {
-            self.note(&name, said);
+        Open { id, followed: doc.version(), doc, session, around, switched, selected: vec![], camera: Camera::Fit, as_text: self.open_as_text }
+    }
+
+    /// Whether the user's own copy of the shipped program `id` is being made.
+    pub(crate) fn copying(&self, id: u64) -> bool {
+        self.copying.as_ref().is_some_and(|c| c.0 == id)
+    }
+
+    /// Makes the user's own copy of the shipped program `id`, for `first`, the first edit of it:
+    /// its source in a new file where their programs are (the first free name; no file there is
+    /// written over), built and opened on a thread; then in the shipped one's place, fed and shown
+    /// as it was, `first` made of it.
+    fn own_copy(&mut self, id: u64, first: Command) -> Result<(), String> {
+        let doc = &self.graphs[self.find(&Which::Id(id))?].doc;
+        let shipped = doc.shipped().ok_or("it is no shipped program")?;
+        let (text, settings) = (doc.text(), doc.settings().clone());
+        let mut names = (1..).map(|n| self.programs.join(if n == 1 { format!("{shipped}.rs") } else { format!("{shipped}{n}.rs") }));
+        let (path, mut file) = loop {
+            let path = names.next().expect("unbounded");
+            match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(file) => break (path, file),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(format!("{}: your own copy of {shipped} cannot be written: {e}", path.display())),
+            }
+        };
+        std::io::Write::write_all(&mut file, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
+        self.copying = Some((id, vec![first]));
+        let work = path.clone();
+        self.files.put(&path, Way::Read, move || {
+            let read = Document::open_with(&work, &settings);
+            Box::new(move |e: &mut Editor| e.copied_own(id, shipped, &work, read)) as Then
+        });
+        Ok(())
+    }
+
+    /// The own copy of the shipped program `shipped`, open as `id`, was read from `path`: it takes
+    /// its place, and the edits waiting for it are made. One that does not build is opened beside,
+    /// the shipped program going on.
+    fn copied_own(&mut self, id: u64, shipped: &str, path: &Path, read: Result<Document, String>) -> Result<(), String> {
+        let waiting = self.copying.take().map_or(vec![], |c| c.1);
+        let mut doc = read?;
+        self.remember(path);
+        let at = self.find(&Which::Id(id))?;
+        let around = self.graphs[at].around.clone();
+        doc.layout = self.graphs[at].doc.layout.clone();
+        if doc.did_not_build() {
+            self.add(doc, around);
+            return Err(format!("{}: your own copy of {shipped} does not build here: the edit is not made", path.display()));
         }
+        let open = self.start(id, doc, around);
+        let was = std::mem::replace(&mut self.graphs[at], open);
+        let open = &mut self.graphs[at];
+        (open.selected, open.camera, open.as_text) = (was.selected.clone(), was.camera.clone(), was.as_text);
+        self.shown = Some(id);
+        let said = format!("{shipped} is a shipped program: it is edited as your own copy, {}, open in its place", path.display());
+        let name = self.graphs[at].name(&self.graphs);
+        self.note(&name, Said::new(Kind::File, "", said.clone()));
+        self.notice.get_or_insert(said);
+        waiting.into_iter().try_for_each(|c| self.make(c))
     }
 
     /// Opens a program as it was; its number.
@@ -973,8 +1044,23 @@ impl Editor {
         self.recent.truncate(RECENT);
     }
 
-    /// Makes one command, or says why it cannot be.
+    /// Makes one command, or says why it cannot be. An edit of a shipped program is made in the
+    /// user's own copy of it ([`Editor::own_copy`]); what follows waits with it.
     fn make(&mut self, c: Command) -> Result<(), String> {
+        if let Some((_, waiting)) = &mut self.copying {
+            waiting.push(c);
+            return Ok(());
+        }
+        let again = c.clone();
+        let made = self.make_here(c);
+        match self.graphs.iter_mut().find_map(|o| o.doc.asks_own().then_some(o.id)) {
+            Some(id) => self.own_copy(id, again),
+            None => made,
+        }
+    }
+
+    /// [`Editor::make`], of the programs as they are open.
+    fn make_here(&mut self, c: Command) -> Result<(), String> {
         match c {
             Command::Edit(which, edit) => {
                 let open = self.get(&which)?;
@@ -1125,11 +1211,12 @@ impl Editor {
             Command::Delete => {
                 let open = self.get(&Which::Shown)?;
                 // The edges first: a node's go with it.
-                let (edges, others): (Vec<_>, Vec<_>) = std::mem::take(&mut open.selected).into_iter().partition(|s| matches!(s, Item::Edge(_)));
+                let (edges, others): (Vec<_>, Vec<_>) = open.selected.iter().cloned().partition(|s| matches!(s, Item::Edge(_)));
                 if edges.is_empty() && others.is_empty() {
                     return Err("nothing is selected".into());
                 }
                 open.doc.edit(&Edit::Several(edges.iter().chain(&others).map(Item::removed).collect()))?;
+                open.selected.clear();
             }
             Command::Move { item, to } => {
                 let open = self.get(&Which::Shown)?;

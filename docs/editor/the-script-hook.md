@@ -9,7 +9,7 @@ the error output, and the script goes on. In arguments, `-` takes a value out (i
 none); `ITEM` is `node ID`, `input NAME`, `output NAME` or `edge A.out B.in`; `A.out` is a node's
 port (a bare name is an input node); a node's or a unit's devices are comma-separated.
 A `PATH` read is a `.rs` source's path or a shipped renderer's name (a shipped one is opened as a
-copy, read only).
+copy, its first edit making your own).
 
 | Command | Arguments | Does |
 |---|---|---|

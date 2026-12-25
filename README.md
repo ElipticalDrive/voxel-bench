@@ -39,8 +39,8 @@ On Windows, `target\release\multirenderer.exe` runs as built too: the build puts
 beside it.
 
 The program opens on a canvas with its renderer running; the View shows what it gives. Click a
-tile of the View and fly with W A S D and the mouse (Esc gives the keyboard back). A shipped
-program is read only: press `open as my own copy` in the Text pane and give a file name to edit it.
+tile of the View and fly with W A S D and the mouse (Esc gives the keyboard back). The first
+edit of a shipped program makes your own copy of it, a `.rs` file where the editor was started.
 The [tour of the editor](docs/overview/editor-tour.md) goes on from there; the Keys pane lists every
 key and gesture.
 

@@ -11,7 +11,8 @@
 //! from the source ([`Document::rebuilt`]). Such a
 //! document is its source's text ([`Code`]): saved, drafted and copied as that text, opened
 //! where it does not build (its structure empty until it does); a shipped program's source is
-//! shown, never edited: an edit of it is refused ([`READ_ONLY`]), the user's own copy is.
+//! shown, never written: an edit of it asks for the user's own copy
+//! ([`Document::asks_own`]), which the editor makes and edits in its place.
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -704,6 +705,8 @@ pub struct Document {
     /// its own with that over it.
     beyond: crate::boundary::Around,
     shown: BuiltStructure,
+    /// Of a shipped program: an edit was asked of it since this was last taken.
+    asks_own: bool,
 }
 
 /// What of `g` a program states, its parts in an order of their own: two programs building the
@@ -734,8 +737,8 @@ impl Build for Renderer {
 }
 ";
 
-/// Why a shipped program's document takes no edit, and what the user does instead.
-pub const READ_ONLY: &str = "a shipped program's source is read only: open it as your own copy to edit it";
+/// What an edit of a shipped program's document says: the editor makes it in the user's own copy.
+const OF_OWN: &str = "a shipped program is edited as the user's own copy of it";
 
 /// What an edit added to a program's source: what it made, the splice adding it, and where its
 /// call is in that splice's text.
@@ -929,8 +932,8 @@ fn made_at(g: &BuiltStructure, edit: &Edit) -> Option<mr_core::source::Place> {
 }
 
 impl Document {
-    /// Read from a file. A shipped program is read as a copy, read only (its source written to
-    /// a file of the user's, that is opened); a program's source run by its host is its file,
+    /// Read from a file. A shipped program is read as a copy, edited as the user's own (its source
+    /// in a file of theirs, that is opened); a program's source run by its host is its file,
     /// its text saved ([`Code`]).
     pub fn open(path: impl Into<PathBuf>) -> Result<Document, String> {
         Document::open_with(path, &Settings::default())
@@ -972,15 +975,17 @@ impl Document {
     }
 
     /// Changes its source's text, a step of its history as a canvas edit is; refused where it
-    /// is a shipped program's or there is no change of the file to choose by.
+    /// is a shipped program's (it asks for the user's own copy, [`Document::asks_own`]) or there
+    /// is no change of the file to choose by.
     pub fn type_code(&mut self, typing: &Typing) -> Result<(), String> {
         let before = Step { content: self.content.clone(), code: self.code.clone(), build: self.builds };
         let Some(code) = self.code.as_mut() else { return Err("it has no source".into()) };
-        if code.shipped {
-            return Err(READ_ONLY.into());
-        }
         match typing {
             Typing::Text(text) if *text == code.text => return Ok(()),
+            Typing::Text(_) if code.shipped => {
+                self.asks_own = true;
+                return Err(OF_OWN.into());
+            }
             Typing::Text(text) => code.retext(text.clone()),
             Typing::File | Typing::Mine => {
                 let file = code.changed.take().ok_or("its file did not change under the text typed")?;
@@ -1083,6 +1088,18 @@ impl Document {
     pub fn shipped(&self) -> Option<&'static str> {
         self.code.as_ref().filter(|c| c.shipped)?;
         mr_parts::program_at(self.from.as_ref()?).ok().flatten().map(|p| p.name)
+    }
+
+    /// Whether an edit was asked of it, a shipped program, since this was last asked: one to be
+    /// made in the user's own copy of it.
+    pub(crate) fn asks_own(&mut self) -> bool {
+        std::mem::take(&mut self.asks_own)
+    }
+
+    /// Whether it is of a source that did not build as it was opened (before its session takes
+    /// how it runs).
+    pub(crate) fn did_not_build(&self) -> bool {
+        self.source.as_ref().is_some_and(|s| s.host.is_none())
     }
 
     /// The file of the source it is the program of, run by its host.
@@ -1192,15 +1209,19 @@ impl Document {
     }
 
     /// Makes `edit`; refused, nothing is changed. Of a program run by its host, it is made in
-    /// its source's text ([`Document::edit_source`]); of a shipped program, refused: it is
-    /// edited as the user's own copy of its source.
+    /// its source's text ([`Document::edit_source`]); of a shipped program, one that can be made
+    /// asks for the user's own copy, where it is made ([`Document::asks_own`]).
     pub fn edit(&mut self, edit: &Edit) -> Result<(), String> {
-        if self.code.as_ref().is_some_and(|c| c.shipped) {
-            return Err(READ_ONLY.into());
-        }
         // Applied to the structure shown at once, and spliced into its source: refused by
         // either, neither changes.
         let to = apply(&self.content, edit)?;
+        if self.code.as_ref().is_some_and(|c| c.shipped) {
+            if to == self.content && !matches!(edit, Edit::Paste(_)) {
+                return Ok(());
+            }
+            self.asks_own = true;
+            return Err(OF_OWN.into());
+        }
         let code = match self.hosted.clone() {
             Some(file) => Some(self.edit_source(&file, edit)?),
             None if matches!(edit, Edit::Paste(_)) => return Err("source lines are pasted into a program's source; this has none".into()),

@@ -599,7 +599,7 @@ fn files(o: &Offer, copies: bool) -> Vec<Group> {
         e if copies => Entry { key: format!("{COPY}{}", e.key), ..e },
         e => e,
     };
-    let doc = "the renderers shipped, Rust programs, each opened as a copy of the structure it builds, read only: its own copy is written to a `.rs` file";
+    let doc = "the renderers shipped, Rust programs, each opened as a copy of the structure it builds: the first edit makes your own, a `.rs` file";
     out.push(Group { name: "shipped".into(), doc: doc.into(), entries: rest.iter().map(entry).collect() });
     out
 }

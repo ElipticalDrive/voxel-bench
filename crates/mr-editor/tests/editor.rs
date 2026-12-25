@@ -1298,7 +1298,7 @@ fn wires_give_way_and_stand_beside() {
 #[test]
 fn copied_nodes_are_their_source_lines() {
     // Of a shipped program, what is copied is the lines of its source that made what is
-    // selected; it takes no paste.
+    // selected.
     let mut e = Editor::launched(Launch::TestThread);
     make(&mut e, &["open spine"]);
     let g = e.shown().unwrap().doc.graph().clone();
@@ -1311,8 +1311,6 @@ fn copied_nodes_are_their_source_lines() {
     lines.sort_unstable();
     let want: Vec<&str> = lines.iter().map(|&l| source.lines().nth(l - 1).unwrap()).collect();
     assert_eq!(e.to_clipboard.take().unwrap(), want.join("\n"));
-    e.push(Command::parse("paste").unwrap());
-    assert!(e.settle().concat().contains(mr_editor::doc::READ_ONLY));
 }
 
 #[test]
@@ -1942,17 +1940,14 @@ fn a_rust_program_opens_as_the_structure_it_builds() {
     assert_eq!(opened.graph(), &structure("spine"), "a source not built in opens through its host");
 }
 
-/// A shipped renderer opened is there again the next time, still a copy of it, read only: an
-/// edit on its canvas is refused, offering its own copy (a program's source, written to a `.rs`
-/// file of the user's: the hosted tests), never program text.
+/// A shipped renderer opened is there again the next time, still a copy of it, and is saved as
+/// no file but a program's source (what an edit of it makes: the hosted tests).
 #[test]
-fn a_shipped_renderer_opened_is_kept_and_edited_as_the_users_own_copy_alone() {
+fn a_shipped_renderer_opened_is_kept_as_a_copy() {
     let ctx = egui::Context::default();
     let dir = config("shipped-kept");
-    let node = structure("spine").nodes[0].id.clone();
     let mut app = App::kept(&["spine".into(), "columns".into()], None, dir.clone(), Launch::TestThread);
-    run(&mut app, &ctx, &["select spine (copy)", &format!("rename-node {node} renamed")]);
-    assert_eq!(app.editor.refused.as_deref(), Some(mr_editor::doc::READ_ONLY));
+    run(&mut app, &ctx, &["select spine (copy)"]);
     assert_eq!(app.editor.shown().unwrap().doc.graph(), &structure("spine"));
     killed(app, &dir);
     let mut app = App::kept(&[], None, dir.clone(), Launch::TestThread);

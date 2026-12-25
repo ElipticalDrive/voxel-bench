@@ -14,8 +14,8 @@ that differs from its default is bright, one at its default dim; right-click on 
 it is changed.
 
 **What a live change does.** A node's knob is set on the running program: the node is remade and
-code holding its values rebuilt (the node shows `◔ building` meanwhile), and the value is written into the program's source, not saved (a
-shipped program takes none: open your own copy). The remade node's state starts over, as at the first frame: the program says which
+code holding its values rebuilt (the node shows `◔ building` meanwhile), and the value is written into the program's source, not saved (of a
+shipped program, your own copy's, made then: [Editing](editing.md)). The remade node's state starts over, as at the first frame: the program says which
 input nodes it reads, and the worlds feeding them give what is held now (the whole world, every
 change since the first frame in it) in the same frame, also while paused. Nothing is compiled anew when a node's knobs are all that changed. An input
 node's fields and a view's features are its knobs, the editor's (see the boundary): set live

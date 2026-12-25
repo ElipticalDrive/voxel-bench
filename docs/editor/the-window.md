@@ -103,8 +103,8 @@ before (it stays until the program changes), `leave` closes it. The tour is a fi
   before. 📄 Copy: the same files, each opened as a copy: a program of no file (its tab says
   `(copy)`, its tip the file read); 💾 Save is off for it, Ctrl+S and Save as ask for a place,
   and the file read is refused there: a copy never writes it. A shipped renderer is only ever
-  opened as a copy; Save as onto a `.rs` file (the Text pane's `open as my own copy`) writes its source there and
-  opens that file as the user's own program. A program's source not built in is opened as its
+  opened as a copy; its first edit makes the user's own program of it ([Editing](editing.md)), as Save
+  as onto a `.rs` file (the Text pane's `open as my own copy`) does under the name given. A program's source not built in is opened as its
   file: 💾 Save writes its text. Its picker is the same window. The list takes the window's
   room; a path too long even so loses its beginning (`…` in its place), not its end. 💾 Save
   writes the program's source into its file; Save as asks for a path (relative to where the editor

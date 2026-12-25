@@ -6,8 +6,8 @@
 //! reason. A structural edit of its document is refused, naming the line that made the node.
 //! The document is the source's text: typed, saved (which builds it), drafted, copied, its
 //! file's changes on disk under the text typed held apart; a source that does not build opens
-//! all the same, nothing running until it builds; a shipped program's is read only, an edit of
-//! it refused, offering its own copy.
+//! all the same, nothing running until it builds; the first edit of a shipped program is made in
+//! the user's own copy of it.
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -354,29 +354,14 @@ fn a_source_is_the_document_typed_saved_drafted_and_its_lines_are_its_nodes() {
     settle(&mut app, &ctx, "the file's taken", |a| !of(a, &file).doc.dirty());
     assert_eq!(of(&app, &file).doc.code().unwrap().text, theirs);
 
-    // A shipped program's source is read only; written to a file of the user's, that is opened,
-    // its own.
+    // A shipped program's source, written to a file of the user's, that is opened, is their own;
+    // never saved as any file but a program's.
     app.editor.push(Command::Open { path: "spine".into(), beside: false });
     settle(&mut app, &ctx, "spine", |a| a.editor.graphs.len() == 2);
     let shipped = app.editor.shown().unwrap().doc.code().expect("its source").clone();
     assert!(shipped.shipped);
     assert_eq!(shipped.text, mr_parts::program("spine").unwrap().text);
     app.editor.refused = None;
-    app.editor.push(Command::Code(Which::Shown, Typing::Text("// mine".into())));
-    settle(&mut app, &ctx, "refused", |a| a.editor.refused.is_some());
-    assert!(app.editor.refused.as_ref().unwrap().contains("read only"), "{:?}", app.editor.refused);
-    // An edit on its canvas is refused, offering its own copy: never program text, nor saved as any
-    // file but a program's.
-    let offered = |app: &mut App| frame(app, &ctx).iter().filter(|t| *t == "open as my own copy").count();
-    app.editor.refused = None;
-    let before = (offered(&mut app), app.editor.shown().unwrap().doc.graph().clone());
-    let id = before.1.nodes[0].id.clone();
-    app.editor.push(Command::Edit(Which::Shown, Edit::RenameNode { id, to: "mine".into() }));
-    settle(&mut app, &ctx, "refused", |a| a.editor.refused.is_some());
-    assert_eq!(app.editor.refused.as_deref(), Some(mr_editor::doc::READ_ONLY));
-    let doc = &app.editor.shown().unwrap().doc;
-    assert_eq!((doc.graph(), doc.dirty(), doc.can_undo()), (&before.1, false, false));
-    assert_eq!(offered(&mut app), before.0 + 1);
     app.editor.push(Command::SaveAs(file.with_file_name("spine-mine.txt").display().to_string()));
     settle(&mut app, &ctx, "refused", |a| a.editor.refused.as_ref().is_some_and(|r| r.contains(".rs")));
     assert!(!file.with_file_name("spine-mine.txt").exists());
@@ -388,6 +373,73 @@ fn a_source_is_the_document_typed_saved_drafted_and_its_lines_are_its_nodes() {
     let own = of(&app, &copy);
     assert_eq!((own.doc.code().map(|c| c.shipped), own.doc.hosted().is_some()), (Some(false), true));
     assert_eq!(own.doc.graph().nodes.len(), mr_testing::structure("spine").nodes.len());
+}
+
+/// The first edit of a shipped program, on its canvas or typed, makes the user's own copy: its
+/// source in a new file where their programs are, no file there written over, opened in its
+/// place with how it was fed and shown, and the edit made there, unsaved, said once. A second
+/// edit is of that copy. An edit that cannot be made of the program makes none.
+#[test]
+fn the_first_edit_of_a_shipped_program_makes_the_users_own_copy() {
+    let ctx = egui::Context::default();
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("hosted-first-edit");
+    let _ = fs::remove_dir_all(&dir);
+    let mut app = App::kept(&["spine".into()], None, dir.clone(), Launch::TestThread);
+    let programs = app.editor.programs.clone();
+    settle(&mut app, &ctx, "opened", |a| a.editor.graphs.len() == 1);
+    // A file of the user's of that name, which stays theirs.
+    fs::write(programs.join("spine.rs"), "// Not to be written.\n").unwrap();
+    let files = || fs::read_dir(&programs).unwrap().count();
+    let text = mr_parts::program("spine").unwrap().text;
+    let id = app.editor.shown().unwrap().id;
+    let parse = |line: &str| Command::parse(line).unwrap();
+
+    app.editor.push(parse("rename-node nobody mine"));
+    settle(&mut app, &ctx, "refused", |a| a.editor.refused.is_some());
+    assert!(app.editor.refused.as_ref().unwrap().contains("nobody"), "{:?}", app.editor.refused);
+    assert_eq!((files(), app.editor.shown().unwrap().doc.shipped()), (1, Some("spine")));
+
+    let node = app.editor.shown().unwrap().doc.graph().nodes[0].id.clone();
+    for line in ["world canyons", "goes image nowhere"] {
+        app.editor.push(parse(line));
+    }
+    let around = {
+        frame(&mut app, &ctx);
+        app.editor.shown().unwrap().around.clone()
+    };
+    // Two at once: the second waits, and is of the same copy.
+    app.editor.push(parse(&format!("rename-node {node} mine")));
+    app.editor.push(parse("rename-output image picture"));
+    let own = programs.join("spine2.rs");
+    settle(&mut app, &ctx, "both made", |a| a.editor.shown().unwrap().doc.graph().outputs.iter().any(|o| o.0 == "picture"));
+    let open = app.editor.shown().unwrap();
+    assert_eq!((open.id, app.editor.graphs.len(), files()), (id, 1, 2));
+    assert_eq!(open.doc.path.as_deref(), Some(own.as_path()));
+    assert!(open.doc.graph().nodes.iter().any(|n| n.id == "mine") && open.doc.dirty());
+    assert_eq!(open.around.world, around.world);
+    assert_eq!(app.editor.refused, None);
+    let code = open.doc.code().unwrap();
+    assert!(code.text.contains(".named(\"mine\")") && code.text.contains(".named(\"picture\")"), "{}", code.text);
+    assert_eq!(fs::read_to_string(&own).unwrap(), text, "the edits are unsaved");
+    assert_eq!(fs::read_to_string(programs.join("spine.rs")).unwrap(), "// Not to be written.\n");
+    let said = |app: &App| app.editor.log.iter().filter(|l| l.text.contains("your own copy")).count();
+    assert_eq!(said(&app), 1);
+    // Undone, the copy is the program as it was shipped.
+    app.editor.push(Command::Undo);
+    app.editor.push(Command::Undo);
+    settle(&mut app, &ctx, "undone", |a| !a.editor.shown().unwrap().doc.dirty());
+
+    // Typed: the same.
+    app.editor.push(Command::Open { path: "spine".into(), beside: true });
+    settle(&mut app, &ctx, "another", |a| a.editor.graphs.len() == 2);
+    let id = app.editor.shown().unwrap().id;
+    let typed = format!("{text}// Mine.\n");
+    app.editor.push(Command::Code(Which::Id(id), Typing::Text(format!("{text}// M"))));
+    app.editor.push(Command::Code(Which::Id(id), Typing::Text(typed.clone())));
+    settle(&mut app, &ctx, "typed", |a| a.editor.shown().unwrap().doc.code().unwrap().text == typed);
+    let open = app.editor.shown().unwrap();
+    assert_eq!((open.id, open.doc.path.clone(), files()), (id, Some(programs.join("spine3.rs")), 3));
+    assert_eq!((said(&app), app.editor.refused.clone()), (2, None));
 }
 
 #[test]

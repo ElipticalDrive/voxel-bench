@@ -394,8 +394,7 @@ impl Hand {
 }
 
 /// The source of the shipped program `name` in a file every test shares (written where it
-/// differs): a document edited on the canvas, as a shipped program's (read only) is not; its
-/// host is built once for all. A test that saves takes a file of its own ([`own_source`]).
+/// differs): a document edited on the canvas as it is, no copy made first; its host is built once for all. A test that saves takes a file of its own ([`own_source`]).
 pub fn source(name: &str) -> String {
     shared(&format!("{name}-"), program_text(name))
 }

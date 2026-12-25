@@ -50,4 +50,4 @@ it can also stop observing.
 tile: the editor's (`observe A.out B.in NAME`, kept with the program's session, never in the
 program's source), its program compiled anew by its worker of its own structure, no build. On an
 output port it uses an output node or an edge of the port that there is, and where there is neither adds an output node, which is written into
-the program's source (refused for a shipped program).
+the program's source.

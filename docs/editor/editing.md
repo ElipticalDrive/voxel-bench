@@ -1,7 +1,12 @@
 ## Editing
 
-Every structural change is an edit of the program's source, made in a source of your own (a
-shipped program is read only). All edits of a program are on one undo stack (Ctrl+Z, Ctrl+Shift+Z or
+Every structural change is an edit of the program's source, made in a source of your own. The
+first edit of a shipped program, of any kind, makes that source: your own copy, a new `.rs` file
+named after the program in the directory the editor was started in (no file there is written
+over), built and opened in the shipped program's place, fed, laid out and shown as it was; the edit
+is then made in it, not saved, and the log and a notice at the top say so once. An edit that cannot
+be made of the program is refused and makes no copy; where the copy does not build here, it is
+opened beside, the shipped program goes on, and the edit is not made. All edits of a program are on one undo stack (Ctrl+Z, Ctrl+Shift+Z or
 Ctrl+Y). Any edit other than a knob compiles the program anew on the renderer's thread (the window
 does not stall); the new program replaces the old one when it gave its first frame.
 
@@ -63,11 +68,10 @@ selected. Its file changed on disk under unsaved text is said in the pane and th
 neither is written over: Save is refused until `take the file's` (the text typed dropped) or
 `keep mine` (saving then writes it over the file's) is chosen; with nothing typed, the file's is
 taken as it is. Save as writes the source to another `.rs` file, which is opened as its own
-document. A shipped program's source is shown read only, with one action, `open as my own
-copy`: it asks for a file name, writes the source there and opens that file, the user's own
-program to edit (a copy of a shipped program elsewhere is its own, not the shipped one). An
-edit of a shipped program on the canvas is refused, and the refusal offers `open as my own
-copy`; it is never saved as any file but a `.rs` file.
+document. A shipped program's source is typed in as any other, the first key making your own copy
+as above. `open as my own copy` makes it under a name of your choosing: it asks for the file,
+writes the source there and opens it (a copy of a shipped program elsewhere is its own, not the
+shipped one); it is never saved as any file but a `.rs` file.
 Commands: `source TEXT`, `source-keep file`, `source-keep mine`, `save`, `save-as PATH`.
 
 **On the canvas** (the full list of keys and gestures is under [Keys and
@@ -109,8 +113,7 @@ gestures](keys-and-gestures.md)):
   what is selected (of a shipped program too) to the clipboard. Ctrl+V pastes source lines from
   the clipboard (from here or another editor) at the end of the function building the
   structure, on its structure: a name bound or given there already is made free with a number;
-  a line using a name bound neither in what is pasted nor there is refused at its line. A
-  shipped program takes no paste. Ctrl+D duplicates; Delete removes the selection with its
+  a line using a name bound neither in what is pasted nor there is refused at its line. Ctrl+D duplicates; Delete removes the selection with its
   edges. These keys are the window's while a text is
   not being typed; a tile that has the keyboard keeps its own keys.
 - *The Text pane.* The program's source (above).
