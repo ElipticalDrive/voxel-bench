@@ -52,6 +52,9 @@ pub struct Shot {
     /// The input nodes whose readers a knob set here remade, or whose state a switch made here
     /// started over ([`Program::restarted`]): the caller gives each its first value again.
     pub restarted: Vec<String>,
+    /// A feature was switched, by a knob set here or as the run began ([`Program::switched`]):
+    /// what keeps histories of the outputs starts them over with these.
+    pub switched: bool,
 }
 
 /// What a restart gives ([`Isolated::restart`]): the knobs and inputs set again but refused,
@@ -371,6 +374,7 @@ pub fn shoot(program: &mut Program, knobs: Vec<Knob>, inputs: Vec<InputValue>, a
         refused,
         waits: program.waits(),
         restarted: program.restarted(),
+        switched: program.switched(),
     }
 }
 

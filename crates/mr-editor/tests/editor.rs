@@ -412,6 +412,36 @@ fn setting_the_camera_restarts_the_chains_histories() {
     assert_eq!(s.counts().1, n + 1, "paused, frames still come");
 }
 
+/// A feature switched restarts the chain's histories in the frame it takes effect: the pictures
+/// shown from then on are the present ones, nothing of the lighting switched off left in them.
+#[test]
+fn switching_a_feature_restarts_the_chains_histories() {
+    let lib = mr_parts::library();
+    let mut g = structure("spine");
+    let view = g.inputs.iter_mut().find(|i| i.name == "view").unwrap();
+    view.fields.push((format!("{}lighting", mr_core::compile::SWITCHABLE), 1.0));
+    let ty = mr_editor::chain::offered(&mr_editor::chain::carriers(&lib), &g, &lib).first().unwrap().1.clone();
+    let effect = with_a_history(&lib, &ty);
+    let chain = mr_editor::chain::Setting { effects: vec![mr_editor::chain::Effect::new(effect, &[])], refines: None };
+    let drive = Drive { chain: &chain, held: true, launch: Launch::TestThread, ..Drive::default() };
+    let mut s = Session::start("chained", &g, &chosen(&g), &drive, Leaving::default());
+    s.shown_at([64, 40]);
+    let shown = &g.outputs[0].0;
+    let value = |s: &Session, name: &str| s.outputs().iter().find(|o| o.name == name).map(|o| o.words.clone());
+    let bare = format!("{shown} bare");
+    until(&mut s, &drive, "the chain's output", |s| value(s, &bare).is_some());
+    another(&mut s, &drive);
+    for lighting in [0, 1] {
+        let before = value(&s, &bare).unwrap();
+        let mut g = g.clone();
+        let view = g.inputs.iter_mut().find(|i| i.name == "view").unwrap();
+        view.fields.iter_mut().filter(|f| f.0 == "lighting").for_each(|f| f.1 = f64::from(lighting));
+        s.follow(&g, &drive);
+        until(&mut s, &drive, "the lighting switched", |s| value(s, &bare).is_some_and(|b| b != before));
+        assert!(value(&s, shown) == value(&s, &bare), "{effect}: lighting {lighting}, the last picture is left in the history");
+    }
+}
+
 #[test]
 fn a_failure_is_kept_until_restart() {
     let g = structure("columns");

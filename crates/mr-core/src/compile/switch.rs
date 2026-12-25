@@ -19,9 +19,10 @@
 //!
 //! The program switched to takes over what runs by the rule a program compiled anew has
 //! ([`Program::observe`]): every node both hold keeps its object and its state; a node only the
-//! new one has starts as compiled; one only the old one has is dropped with it. What is made, however far back and over late edges
-//! too, of something now made otherwise starts over, state and late values, and the input nodes
-//! filling such state are named ([`Program::restarted`]). Input values
+//! new one has starts as compiled; one only the old one has is dropped with it. What is made,
+//! however far back and over late edges too, of something now made otherwise starts over, state
+//! and late values, and the input nodes filling such state are named ([`Program::restarted`]);
+//! what keeps histories of the outputs outside is told too ([`Program::switched`]). Input values
 //! set are kept, also for input nodes the new one lacks, and given again where a later switch
 //! brings them back. A producer of asynchronous edges is taken over with its state as a program
 //! compiled anew takes it over, by the same function ([`Beside::takes_over`]): compiled beside the
@@ -335,6 +336,13 @@ impl Program {
         })
     }
 
+    /// Whether a feature was switched since this was last asked: what runs on its outputs, a
+    /// program of its own, starts its histories over with it, as this one did its own. Asking
+    /// takes it.
+    pub fn switched(&mut self) -> bool {
+        std::mem::take(&mut self.caller.switched)
+    }
+
     /// Whether input node `name` is one only other combinations of the switchable set have.
     pub(super) fn switched_away(&self, name: &str) -> bool {
         let Some(s) = &self.switch else { return false };
@@ -415,6 +423,7 @@ impl Program {
         s.prepare_around(&new);
         s.trim();
         new.switch = Some(s);
+        new.caller.switched = true;
         *self = new;
         Ok(())
     }

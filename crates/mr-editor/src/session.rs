@@ -272,12 +272,13 @@ fn shot(
     restarted: &mut Vec<String>,
 ) -> Result<Given, Failure> {
     let k = Instant::now();
-    let mut knobs_refused = vec![];
+    let (mut knobs_refused, mut switched) = (vec![], false);
     for knob in knobs {
         let node = knob.0.clone();
         let shot = renderer.shoot(vec![knob], false).wait()?;
         knobs_refused.extend(shot.refused.into_iter().map(|why| (node.clone(), why)));
         restarted.extend(shot.restarted);
+        switched |= shot.switched;
     }
     if let Some(b) = boundary.filter(|_| !restarted.is_empty()) {
         let refed = b.refed(restarted);
@@ -288,6 +289,7 @@ fn shot(
     let inputs = values.driven.into_iter().chain(values.worlds).collect();
     let mut shot = renderer.shoot_with(vec![], inputs, true).wait()?;
     *restarted = std::mem::take(&mut shot.restarted);
+    shot.switched |= switched;
     Ok(Given { shot, knobs_refused, seconds: t.elapsed().as_secs_f64(), knobs_took: t - k })
 }
 
@@ -394,9 +396,9 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &BuiltStructure, lib: 
                     parts.push(("set changed knobs", g.knobs_took));
                 }
                 shared.lock().pace.given();
-                if let Some(Ok(Given { shot: Shot { outputs: Ok(outputs), .. }, .. })) = &mut given {
+                if let Some(Ok(Given { shot: Shot { outputs: Ok(outputs), switched, .. }, .. })) = &mut given {
                     let refined = Instant::now();
-                    if let Some(c) = chain.as_mut().filter(|_| jumped) {
+                    if let Some(c) = chain.as_mut().filter(|_| jumped || *switched) {
                         c.restart();
                     }
                     let why = refine(&mut chain, &effects, graph, outputs, &whole).err();

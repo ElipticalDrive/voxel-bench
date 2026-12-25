@@ -112,7 +112,7 @@ impl Chain {
     }
 
     /// Drops every effect's history: the next frame runs as the first (the view or the world
-    /// jumped).
+    /// jumped, or a feature was switched).
     pub fn restart(&mut self) {
         self.run = None;
     }
