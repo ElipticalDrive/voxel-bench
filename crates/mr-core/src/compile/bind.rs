@@ -215,13 +215,11 @@ fn late_slots(m: &mut Making, stored: &[((usize, usize), LateOf)]) -> HashMap<us
 }
 
 /// Gives each node what its inputs' providers offer of their types' optional functions; its
-/// object, made from its knobs once the program is checked, chooses its code by them; a reader requiring a
-/// function its provider lacks gets the type's adapter where the API it runs in compiles one in,
-/// or is refused without one. Returns the
-/// nodes refused so.
-/// An input among `unoffered` is given none, as if its provider offered none.
-pub(super) fn offers(m: &mut Making, ports: &[Port], unoffered: &[crate::structure::End], errors: &mut Vec<Invalid>) -> HashSet<usize> {
-    let mut refused = HashSet::new();
+/// object, made from its knobs once the program is checked, chooses its code by them. Whether a
+/// function required and not offered is given by the type's adapter is asked where the code runs
+/// ([`super::place::place`]). An input among `unoffered` is given none, as if its provider
+/// offered none.
+pub(super) fn offers(m: &mut Making, ports: &[Port], unoffered: &[crate::structure::End]) {
     for n in 0..m.nodes.len() {
         let mut offered = vec![];
         for (i, inp) in m.nodes[n].decl.inputs.iter().enumerate() {
@@ -233,33 +231,11 @@ pub(super) fn offers(m: &mut Making, ports: &[Port], unoffered: &[crate::structu
             // never has its `$if INPUT.NAME` lines chosen, so it needs no stripping by hand.
             let used = |name: &&&str| inp.uses.iter().any(|(u, _)| u == *name);
             offered.extend(given.iter().filter(used).map(|&name| (i, name)));
-            for &(name, how) in &inp.uses {
-                // An adapter counts in an API that compiles it in (one whose code is text); the
-                // first engine of the node's lacking one is named.
-                let f = inp.type_fn_named(name);
-                let applies = |e: &usize| {
-                    let engine = &m.engines[*e];
-                    !engine.facts.native && f.is_some_and(|f| f.adapter.iter().any(|(a, _)| *a == engine.api))
-                };
-                let lacking = m.exec[n].iter().find(|e| !applies(e));
-                if let (crate::Use::Requires, false, Some(&e)) = (how, given.contains(&name), lacking) {
-                    let id = &m.nodes[n].id;
-                    refused.insert(n);
-                    errors.push(invalid(
-                        id,
-                        format!(
-                            "requires `{name}` of {id}.{}, which its provider does not offer and its type has no adapter for in {}",
-                            inp.name, m.engines[e].api
-                        ),
-                    ));
-                }
-            }
         }
         if !offered.is_empty() {
             m.nodes[n].knobs.offered = offered;
         }
     }
-    refused
 }
 
 /// The output nodes of `structure`: name, and the slot each gives. The node of one refused for

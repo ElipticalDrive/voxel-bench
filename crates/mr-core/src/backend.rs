@@ -565,6 +565,16 @@ impl Plan {
             .how_written(port)
             .expect("the writer writes it")
     }
+    /// The optional functions input `input` of node `n` requires ([`crate::Use::Requires`]) and
+    /// what is bound to it does not offer: its type's adapter gives them
+    /// ([`crate::TypeFn::adapter`]). None of an input nothing is bound to.
+    pub fn adapted(&self, n: usize, input: usize) -> Vec<&crate::TypeFn> {
+        let node = &self.nodes[n];
+        let port = &node.decl.inputs[input];
+        let lacks = |name: &str| node.bound[input].is_some() && !node.knobs.offered.contains(&(input, name));
+        let required = port.uses.iter().filter(|(name, how)| *how == crate::Use::Requires && lacks(name));
+        required.filter_map(|(name, _)| port.type_fn_named(name)).collect()
+    }
     /// The output's slot a late slot carries, through late slots carrying late ones and copies
     /// ([`Plan::copies`]); any other slot itself.
     pub(crate) fn late_source(&self, mut slot: usize) -> usize {

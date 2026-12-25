@@ -496,7 +496,7 @@ impl Program {
                 unsure.insert(n);
             }
         }
-        let lacking = offers(&mut m, &ports, &structure.unoffered, &mut errors);
+        offers(&mut m, &ports, &structure.unoffered);
         let mut outputs = outputs(&m, structure, &mut unsure, &mut errors);
         let observed = observed(&m, structure, &edges, &crossed_root, &arriving, &mut outputs, &mut unsure, &mut errors);
         let Edges { mut iterated, ends, .. } = edges;
@@ -588,7 +588,7 @@ impl Program {
         // The marks asked of the fused form as it stands before any build: whether an edge fuses
         // needs both its ends known and placed (not the order, which decides of open functions
         // alone), so nothing is said of one at a node refused.
-        let refused: HashSet<usize> = unsure.iter().copied().chain(lacking).chain(misplaced).collect();
+        let refused: HashSet<usize> = unsure.iter().copied().chain(misplaced).collect();
         let (inline, why) = fusions(&plan, &engines, &exec, &marks, on, (&full, &kept), (&refused, &places));
         let known = |&(_, (n, i)): &(_, (usize, usize))| {
             let writer = plan.nodes[n].bound[i].and_then(|s| plan.writer.get(&s));

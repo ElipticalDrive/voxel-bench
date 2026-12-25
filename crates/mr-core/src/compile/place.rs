@@ -1,6 +1,6 @@
 //! Placement checked: code for the engine each function runs on, values able to cross.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::{DynNode, backend::Plan, model::{Access, Domain, Out, Read, Write}};
 use super::{
@@ -29,7 +29,8 @@ pub(super) fn words_refused(wanted: Vec<(usize, Invalid)>, objects: &mut [Object
 }
 
 /// Checks that every function has code for the engine it runs on, that the engine offers what
-/// it does, and that every value read on another engine can cross; returns the open functions
+/// it does, that every optional function required is offered or given by an adapter there, and
+/// that every value read on another engine can cross; returns the open functions
 /// whose callable value a native caller reads, with that caller's engine, and the engines
 /// shadows are called on, and what it refuses, each with its node. Where only a node's object can
 /// say whether it takes words, placement goes on as if it did, the refusal kept for
@@ -72,7 +73,47 @@ pub(super) fn place(
         }
     }
     given_along(plan, &mut p.shadow_engines);
+    p.errors.extend(unadapted(plan, engines, exec, &seen));
     ((p.native_open, p.shadow_engines, p.words), p.errors)
+}
+
+/// Refuses each input requiring an optional function its provider lacks where its type states no
+/// adapter in an API the code calling it runs in, the first such API named: open functions run
+/// where their callers run, whatever unit their own node is in (`placed`: each function placed,
+/// with its engine); of an input no function placed calls, the APIs of its node's own unit.
+fn unadapted(plan: &Plan, engines: &[Engine], exec: &[Vec<usize>], placed: &HashSet<(usize, usize, usize)>) -> Vec<(usize, Invalid)> {
+    let mut refused = vec![];
+    for (n, node) in plan.nodes.iter().enumerate() {
+        for (i, inp) in node.decl.inputs.iter().enumerate() {
+            let required = plan.adapted(n, i);
+            if required.is_empty() {
+                continue;
+            }
+            let calls = |f: usize| node.decl.functions[f].reads.contains(&Read::Input { input: i, how: Access::Calls });
+            let mut on: BTreeSet<usize> = placed.iter().filter(|x| x.0 == n && calls(x.1)).map(|x| x.2).collect();
+            if on.is_empty() {
+                on.extend(&exec[n]);
+            }
+            for f in required {
+                // An adapter counts in an API that compiles it in (one whose code is text).
+                let lacks = |e: &&usize| {
+                    let engine = &engines[**e];
+                    engine.facts.native || !f.adapter.iter().any(|(a, _)| *a == engine.api)
+                };
+                if let Some(&e) = on.iter().find(lacks) {
+                    let (name, id) = (f.name, &node.id);
+                    refused.push((n, invalid(
+                        id,
+                        format!(
+                            "requires `{name}` of {id}.{}, which its provider does not offer and its type has no adapter for in {}",
+                            inp.name, engines[e].api
+                        ),
+                    )));
+                }
+            }
+        }
+    }
+    refused
 }
 
 /// [`place`] under way.

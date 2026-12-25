@@ -50,6 +50,11 @@ trait Table {
         let _ = (lo, hi);
         false
     }
+    /// Optional: `true` only if every value from `k` on is 0; the default cannot say.
+    fn rest(&self, k: u32) -> bool {
+        let _ = k;
+        false
+    }
 }
 
 type TableValue = Arc<dyn Table + Send + Sync>;
@@ -75,9 +80,19 @@ fn $self.PORT.zero(lo: u32, hi: u32) -> bool {
 }
 ";
 
-/// The planted type's optional functions, stated by the type.
-fn type_fns() -> [TypeFn; 2] {
-    static FNS: OnceLock<[TypeFn; 2]> = OnceLock::new();
+const REST_ADAPTED: &str = "
+fn $self.PORT.rest(k: u32) -> bool {
+    for (var j = k; j < 16u; j++) {
+        if ($self.PORT.get(j) != 0u) { return false; }
+    }
+    return true;
+}
+";
+
+/// The planted type's optional functions, stated by the type: `rest` has an adapter in the text
+/// API alone, `top` none.
+fn type_fns() -> [TypeFn; 3] {
+    static FNS: OnceLock<[TypeFn; 3]> = OnceLock::new();
     *FNS.get_or_init(|| {
         let (_, text) = apis();
         let leak = |v: Vec<(&'static str, &'static str)>| -> &'static [(&'static str, &'static str)] { Vec::leak(v) };
@@ -88,14 +103,14 @@ fn type_fns() -> [TypeFn; 2] {
                 adapter: leak(vec![(text, ZERO_ADAPTED)]),
             },
             TypeFn { name: "top", ..Default::default() },
+            TypeFn { name: "rest", adapter: leak(vec![(text, REST_ADAPTED)]), ..Default::default() },
         ]
     })
 }
 
 /// A port carrying a table.
 fn table(name: &'static str) -> Port {
-    let [zero, top] = type_fns();
-    Port::of::<TableValue>(name).type_fn(zero).type_fn(top)
+    type_fns().into_iter().fold(Port::of::<TableValue>(name), Port::type_fn)
 }
 
 /// A list of words: one `u32` per element.
@@ -282,6 +297,52 @@ fn topper() -> Component {
     )
 }
 
+/// Per index `k`: the table's value at `k + 1`.
+struct Reads;
+
+impl DynNode for Reads {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let t: TableValue = io.input::<TableValue>(1).clone();
+        io.put(0, io.places().map(|px| t.get(px[0] + 1)).collect::<Vec<u32>>());
+    }
+}
+
+/// A reader using no optional function.
+fn reads() -> Component {
+    component(
+        vec![list("size"), table("table")],
+        vec![list("out")],
+        grid_decl("reads"),
+        |_| Box::new(Reads),
+        "fn $self.reads(px: vec2<u32>, extent: vec2<u32>) -> u32 { return $table.get(px.x + 1u); }\n",
+    )
+}
+
+/// The table whose value at `k` is 1 if `rest(k)` of the table inside, else 0.
+struct Rests(TableValue);
+
+impl Table for Rests {
+    fn get(&self, k: u32) -> u32 {
+        self.0.rest(k) as u32
+    }
+}
+
+struct RestsNode;
+
+impl DynNode for RestsNode {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let t: TableValue = io.input::<TableValue>(0).clone();
+        io.put::<TableValue>(0, Arc::new(Rests(t)));
+    }
+}
+
+/// Open functions requiring `rest` of the table they read.
+fn rests() -> Component {
+    let f = FnDecl { reads: vec![Read::Input { input: 0, how: Access::Calls }], ..provider_decl() };
+    let wgsl = "fn $self.table.get(k: u32) -> u32 { return select(0u, 1u, $of.rest(k)); }\n";
+    component(vec![table("of").requires("rest")], vec![table("table")], f, |_| Box::new(RestsNode), wgsl)
+}
+
 /// The library with the planted parts, its text API recording shaders.
 fn library(seen: &Arc<Seen>) -> Library {
     let lib = mr_parts::library();
@@ -297,6 +358,8 @@ fn library(seen: &Arc<Seen>) -> Library {
         ("seeker", mr_core::component_maker(seeker)),
         ("zeros", mr_core::component_maker(zeros)),
         ("topper", mr_core::component_maker(topper)),
+        ("reads", mr_core::component_maker(reads)),
+        ("rests", mr_core::component_maker(rests)),
     ]);
     lib
 }
@@ -422,6 +485,40 @@ fn a_required_function_without_adapter_is_refused() {
         };
         let e = mr_core::Program::compile(&built(text), &lib).err().expect("refused");
         assert!(e.iter().any(|e| e.reason.contains("requires `top`") && e.reason.contains("no adapter")), "{e:?}");
+    }
+}
+
+/// Open functions run where their caller runs: requiring a function their provider lacks, they are
+/// given its adapter, or refused for want of one, by the API of the caller, whatever unit their
+/// own node is in.
+#[test]
+fn open_functions_are_given_an_adapter_where_their_caller_runs() {
+    let seen = Arc::new(Seen::default());
+    let lib = library(&seen);
+    if !gpu_opens(&lib) {
+        return;
+    }
+    let made = |open_there: bool, reader_there: bool| {
+        built(|s| {
+            let gpu = s.unit(&["gpu"]);
+            let n = s.node("size").named("n");
+            let t = s.node("plain_table").named("t");
+            let r = placed(s.node("rests").named("r"), open_there.then_some(gpu));
+            r.read("of", t.out("table"));
+            let x = placed(s.node("reads").named("x"), reader_there.then_some(gpu));
+            x.read("size", n.out("size"));
+            x.read("table", r.out("table"));
+            s.output(x.out("out")).named("out");
+        })
+    };
+    let want: Vec<u32> = (0..N).map(|k| DATA[k as usize + 1..].iter().all(|&v| v == 0) as u32).collect();
+    for open_there in [true, false] {
+        let e = mr_core::Program::compile(&made(open_there, false), &lib).err();
+        let e = e.unwrap_or_else(|| panic!("called on the CPU, its node on the GPU: {open_there}: not refused"));
+        let said = format!("requires `rest` of r.of, which its provider does not offer and its type has no adapter for in {}", apis().0);
+        assert_eq!(e.iter().filter(|e| e.reason.contains(&said)).count(), 1, "{e:?}");
+        let mut p = mr_core::Program::compile(&made(open_there, true), &lib).unwrap_or_else(|e| panic!("called on the GPU, its node there: {open_there}: {e:?}"));
+        assert_eq!(stored_words(&mut p)["out"], want, "called on the GPU, its node there: {open_there}");
     }
 }
 
