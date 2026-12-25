@@ -180,6 +180,9 @@ impl Inspector {
                             None => line(ui, "node type", "none declared"),
                         }
                         c.meta.iter().for_each(|(field, value)| line(ui, field, *value));
+                        if c.unchecked {
+                            line(ui, "correctness", "unchecked");
+                        }
                     }
                     None => said(ui, &[format!("the library has no component `{}`", n.component)]),
                 }

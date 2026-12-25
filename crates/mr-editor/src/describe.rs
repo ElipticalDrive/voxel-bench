@@ -8,7 +8,7 @@ use mr_core::of_system::{OF_SYSTEM, SystemFeature};
 use mr_core::{
     Component, Feature, BuiltStructure, KnobDecl, Library, Meaning, MetaField, Need, Number, Port, Stored, TypeFn, ApiDecl, ApiFacts, Cache, EdgeOf, NodeType,
     compile::Output,
-    structure::{EdgeSpec, End, InputSpec, NodeSpec},
+    structure::{CONVERSION_FORM, EdgeSpec, End, InputSpec, NodeSpec},
     input, meta,
 };
 
@@ -56,6 +56,8 @@ pub struct About {
     pub meta: &'static [(&'static str, &'static str)],
     /// Whether it is a reference of its type.
     pub reference: bool,
+    /// Whether it is stated unchecked: what it is within its node type says nothing to the checks.
+    pub unchecked: bool,
     /// The APIs it has code in.
     pub apis: Vec<&'static str>,
     /// Why the library refuses its description, if it does ([`meta::refusal`]).
@@ -335,6 +337,11 @@ fn api(name: &'static str, decl: &ApiDecl) -> ApiAbout {
     ApiAbout { name, facts, slots: (decl.reaches)().iter().map(|r| (r.device, r.host)).collect() }
 }
 
+/// Whether `meta` fits `form` and carries no meaning to the checks under it.
+fn unchecked(form: &'static [MetaField], meta: &[(&'static str, &'static str)]) -> bool {
+    meta::fit(&NodeType { form, ..NodeType::default() }, meta) == Ok(None)
+}
+
 /// The component `c` of `lib`, named `name`, described; the types its ports carry named by
 /// `names` (those not there added).
 fn about(lib: &Library, names: &mut HashMap<TypeId, String>, name: &str, c: Component) -> About {
@@ -347,6 +354,7 @@ fn about(lib: &Library, names: &mut HashMap<TypeId, String>, name: &str, c: Comp
         node_type: meta::type_of(lib, &c).map(|(n, t)| (n, t.doc)),
         meta: c.meta,
         reference: meta::meaning(lib, &c) == Some(Meaning::Reference),
+        unchecked: meta::type_of(lib, &c).is_some_and(|(_, t)| unchecked(t.form, c.meta)),
         refused: meta::refusal(lib, name, &c),
         knobs: c.knobs,
         apis,
@@ -394,7 +402,13 @@ impl Described {
     pub fn own(&mut self, lib: &Library, declared: &[mr_core::worker::Declared]) {
         for d in declared {
             if let Some(c) = lib.component(d.name) {
-                let about = about(lib, &mut self.names, d.name, c);
+                let mut about = about(lib, &mut self.names, d.name, c);
+                // Of a type the program defines too, which no library here holds: its own holds
+                // the component to it, and its form is that of every such type.
+                if let (None, Some(ty)) = (about.node_type, d.node_type) {
+                    let (node_type, refused) = (Some((ty, "A node type the program defines.")), None);
+                    about = About { node_type, refused, unchecked: unchecked(CONVERSION_FORM, d.meta), ..about };
+                }
                 self.own.insert(d.name, about);
             }
         }

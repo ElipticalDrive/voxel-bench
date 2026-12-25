@@ -23,6 +23,10 @@ use mr_testing::{outputs_at, sized};
 mod small;
 #[path = "sources/own_sky.rs"]
 mod own_sky;
+#[path = "sources/own_conversion.rs"]
+mod own_conversion;
+#[path = "sources/own_painting.rs"]
+mod own_painting;
 
 use own_sky::own;
 
@@ -219,4 +223,66 @@ fn a_pipeline_with_a_source_of_the_program_s_own_runs_in_its_host_as_here() {
         assert_eq!(words(&there, name), words(&ours, name), "{name}");
     }
     posterized_by_its_code(&there);
+}
+
+/// Two values of one conversion the program defines are two components of one node type, each
+/// giving what its own value computes, here and in the program's host, whose checks take them as
+/// unchecked.
+#[test]
+fn a_conversion_placed_twice_gives_what_each_value_computes_here_and_in_its_host() {
+    let here = mr_parts::assembled(|s| own_conversion::Renderer.build(s)).unwrap();
+    assert_eq!(here.own, ["brighten", "brighten2"]);
+    assert_eq!(here.library.types().len(), mr_parts::library().types().len() + 1);
+    assert_eq!(mr_core::check::unchecked(&here.library), here.own);
+    let mut program = Program::compile_with(&here.structure, &here.library, Options::default()).unwrap_or_else(|e| panic!("{e:?}"));
+    let ours = outputs_at(&mut program, SIZE).unwrap();
+    let host = mr_parts::host::build(&source("own_conversion.rs")).unwrap_or_else(|d| panic!("{d:?}"));
+    let worker = mr_parts::host::start(&host, &Options::default());
+    let reported = worker.structure().wait().unwrap().unwrap();
+    assert_eq!(reported.structure, here.structure);
+    let types: Vec<_> = reported.own.iter().map(|d| (d.name, d.node_type)).collect();
+    assert_eq!(types, [("brighten", Some("Brightened")), ("brighten2", Some("Brightened"))]);
+    let shot = worker.shoot_with(vec![], sized(&here.structure, SIZE), true).wait().unwrap();
+    let there = shot.outputs.unwrap();
+    let image: Vec<f32> = words(&ours, "image").iter().map(|w| f32::from_bits(*w)).collect();
+    let [w, h] = SIZE.map(|n| n as usize);
+    for (name, by) in [("dim", 0.5), ("bright", 2.0)] {
+        let factor = |k: usize| by + (1.0 - by) * ((k / 3 / w) as f32 / h as f32);
+        // Saturated at full white, as every value written to an output of colours is.
+        let want: Vec<u32> = image.iter().enumerate().map(|(k, c)| (c * factor(k)).min(1.0).to_bits()).collect();
+        assert!(words(&ours, name) == want, "{name} here");
+        assert!(words(&there, name) == want, "{name} in its host");
+    }
+    assert_ne!(words(&ours, "dim"), words(&ours, "bright"));
+    let checked = mr_parts::host::check(&source("own_conversion.rs")).unwrap_or_else(|d| panic!("{d:?}"));
+    assert_eq!((checked.failures.len(), &checked), (0, &mr_parts::host::checks(&here, &Sampling::default())));
+}
+
+/// A conversion's ports are its type's: two handed each other's value do not compile, each said
+/// on its line.
+#[test]
+fn a_conversion_s_ports_swapped_do_not_compile() {
+    let text = std::fs::read_to_string(source("own_conversion.rs")).unwrap();
+    let (right, swapped) = ("dim = s.add(Brighten { by: 0.5 }).colour(shade.colour).view(view)", "dim = s.add(Brighten { by: 0.5 }).colour(view).view(shade.colour)");
+    assert!(text.contains(right));
+    let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join("swapped_conversion.rs");
+    std::fs::write(&file, text.replace(right, swapped)).unwrap();
+    let said = mr_parts::host::build(&file).unwrap_err();
+    let line = text.lines().position(|l| l.contains(right)).unwrap() + 1;
+    let errors: Vec<(usize, &str)> = said.iter().filter(|d| d.error && d.line > 0).map(|d| (d.line, d.message.as_str())).collect();
+    assert_eq!(errors.len(), 2, "{said:?}");
+    assert!(errors.iter().all(|e| e.0 == line), "{errors:?}");
+    assert!(errors.iter().any(|e| e.1.contains("an input taking `View` is given")), "{errors:?}");
+}
+
+/// A conversion takes a member of a whole as the library's components do, and a component of the
+/// library reads what it gives at its own index.
+#[test]
+fn a_conversion_stands_between_the_library_s_components() {
+    let a = mr_parts::assembled(|s| own_painting::Renderer.build(s)).unwrap();
+    let mut program = Program::compile_with(&a.structure, &a.library, Options::default()).unwrap_or_else(|e| panic!("{e:?}"));
+    let outputs = outputs_at(&mut program, SIZE).unwrap();
+    assert!(words(&outputs, "painted").iter().all(|w| *w == 0.5f32.to_bits()));
+    assert_eq!(words(&outputs, "shown").len(), words(&outputs, "painted").len());
+    assert_ne!(words(&outputs, "shown"), words(&outputs, "painted"));
 }

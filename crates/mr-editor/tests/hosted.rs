@@ -34,11 +34,16 @@ const SIZE: [u32; 2] = [48, 30];
 /// A copy of the test source with a component of its own, named `name`, in a directory of its
 /// own.
 fn scratch(name: &str) -> PathBuf {
+    scratch_of("own", name)
+}
+
+/// [`scratch`], of the test source `source`.
+fn scratch_of(source: &str, name: &str) -> PathBuf {
     // One place for every run, so its host is the one built before.
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("hosted");
     fs::create_dir_all(&dir).unwrap();
     let file = dir.join(format!("{name}.rs"));
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mr-parts/tests/sources/own.rs");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../mr-parts/tests/sources/{source}.rs"));
     fs::copy(source, &file).unwrap();
     file
 }
@@ -612,4 +617,28 @@ fn a_canvas_edit_is_an_edit_of_the_source() {
         hand.hold(egui::Key::Z, 1);
         assert_eq!(text(&hand.app), *want);
     }
+}
+
+/// A node of a conversion the program defines is shown unchecked, of the type the program
+/// defines, refused by nothing; a node the library's checks compare is not.
+#[test]
+fn a_conversion_of_the_program_is_shown_unchecked() {
+    let ctx = egui::Context::default();
+    let file = scratch_of("own_conversion", "converted");
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("hosted-converted");
+    let _ = fs::remove_dir_all(&dir);
+    let mut app = App::kept(&[file.display().to_string()], None, dir, Launch::TestThread);
+    settle(&mut app, &ctx, "running", |a| a.editor.shown().is_some_and(|o| o.running() == Some(Running::AsShown)));
+    let mut shown = |node: &str| {
+        app.editor.push(Command::Pick { items: vec![Item::Node(node.into())], add: false });
+        frame(&mut app, &ctx);
+        frame(&mut app, &ctx)
+    };
+    for node in ["brighten", "brighten2"] {
+        let texts = shown(node);
+        assert!(texts.iter().any(|t| t == "unchecked") && texts.iter().any(|t| t == "Brightened"), "{texts:?}");
+        assert!(!texts.iter().any(|t| t.contains("states no node type")), "{texts:?}");
+    }
+    let texts = shown("shade");
+    assert!(!texts.iter().any(|t| t == "unchecked") && texts.iter().any(|t| t == "technique"), "{texts:?}");
 }

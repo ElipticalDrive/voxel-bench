@@ -2,7 +2,7 @@
 //! calls the structure records ([`Structure`]); the parent module's documentation shows them.
 use std::marker::PhantomData;
 
-use super::{Gate, Group, How, Input, Mark, Node, Output, Place, Setting, Structure, says_how};
+use super::{Definition, Gate, Group, How, Input, Mark, Node, Output, Place, Setting, Structure, says_how};
 use crate::source::Call;
 
 /// A type whose value, read as it stands, gives one of type `T`: each type its own, and a type
@@ -152,14 +152,23 @@ pub trait Part {
     const NAME: &'static str;
     /// A node of it: its node type's.
     type Is<'s>: Placed<'s>;
+    /// The component this value is, where the program defines it
+    /// ([`Conversion`](super::Conversion)); none: the library's of that name.
+    fn defines(self) -> Option<Definition>
+    where
+        Self: Sized,
+    {
+        None
+    }
 }
 
 impl Structure {
     /// A node: an instance of `part`, with its node type's inputs as methods and outputs as
-    /// fields.
+    /// fields. One the program defines is defined by it: each value a component of its own.
     #[track_caller]
-    pub fn add<P: Part>(&self, _part: P) -> P::Is<'_> {
-        P::Is::over(self.node(P::NAME))
+    pub fn add<P: Part>(&self, part: P) -> P::Is<'_> {
+        let name = part.defines().map_or(P::NAME, |own| self.define(P::NAME, own));
+        P::Is::over(self.node(name))
     }
 }
 

@@ -100,6 +100,43 @@
 //! assert_eq!(g.edges.iter().map(|e| (e.to.port.as_str(), e.late)).collect::<Vec<_>>(), [("rays", false), ("eye", false), ("more", true)]);
 //! ```
 //!
+//! **A conversion of the program's own** is a struct placed the same way: its node type is
+//! declared by [`conversion!`](crate::conversion), what it does is its [`Conversion`]. Each value
+//! placed is a component of its own, its fields its settings. No reference judges it, so it is
+//! unchecked.
+//!
+//! ```
+//! use mr_core::structure::{Conversion, Structure};
+//!
+//! mr_core::conversion! {
+//!     Scaled: "Scales a number.";
+//!     takes { number: f64 }
+//!     gives { scaled: f64 }
+//! }
+//!
+//! #[derive(Clone)]
+//! struct Scale {
+//!     by: f64,
+//! }
+//!
+//! impl Conversion for Scale {
+//!     const NAME: &'static str = "scale";
+//!     const DOC: &'static str = "The number times `by`.";
+//!     type Is<'s> = Scaled<'s>;
+//!     fn run(&mut self, takes: Takes) -> Gives {
+//!         Gives { scaled: takes.number * self.by }
+//!     }
+//! }
+//!
+//! let s = Structure::default();
+//! let number = s.input("f64").named("number").holding::<f64>();
+//! let twice = s.add(Scale { by: 2.0 }).number(number);
+//! s.output(s.add(Scale { by: 3.0 }).number(twice.scaled).scaled);
+//! let a = s.assembled(mr_core::Library::new(vec![], vec![], vec![])).unwrap();
+//! assert_eq!(a.own, ["scale", "scale2"]);
+//! assert_eq!(a.library.types().len(), 1);
+//! ```
+//!
 //! **Names.** An object has the name it is given. One given none is named, once the structure
 //! is asked for ([`Structure::built`]), after what it is: a node after its component, an input node after
 //! its type (its words joined by `_`), a group likewise, a unit after its devices (joined by `_`), a work group `work_group`, an output
@@ -112,16 +149,18 @@
 use std::{cell::RefCell, collections::BTreeSet};
 
 use crate::{
-    Component, KnobDecl, Library, MakeComponent, UnitSpec, asynchronous,
+    Component, KnobDecl, Library, MakeNodeType, UnitSpec, asynchronous,
     model::knob_value,
     source::{Call, Place, Places},
 };
 
 mod built;
+mod conversion;
 mod settings;
 mod typed;
 mod written;
 pub use built::{BuiltStructure, EdgeSpec, End, GateSpec, GroupSpec, INPUT_PORT, InputSpec, NodeSpec, Through};
+pub use conversion::{CONVERSION_FORM, Conversion, Converted, GivesOf, TakesOf};
 pub use settings::{PLACE, Said, Settings};
 pub use typed::{Given, Holds, Marked, Part, Placed, Read, Reads};
 pub use written::written;
@@ -242,6 +281,13 @@ enum Mark {
     Async,
 }
 
+/// A component a program defines, for the library it is compiled with, and its node type where
+/// the program defines that too.
+pub struct Definition {
+    make: Box<dyn Fn(&Library) -> Component>,
+    ty: Option<(&'static str, MakeNodeType)>,
+}
+
 #[derive(Default)]
 struct Made {
     units: Vec<MadeUnit>,
@@ -254,8 +300,8 @@ struct Made {
     groups: Vec<MadeGroup>,
     edges: Vec<MadeEdge>,
     outputs: Vec<MadeOutput>,
-    /// The components the program defines, by name ([`Structure::own_node`]).
-    own: Vec<(&'static str, MakeComponent)>,
+    /// The components the program defines, by name ([`Structure::own_node`], [`Part::defines`]).
+    own: Vec<(&'static str, Definition)>,
     /// What was asked that no structure is, in words.
     wrong: Vec<String>,
 }
@@ -286,8 +332,8 @@ pub struct Structure {
 pub struct Assembled {
     /// The structure it built.
     pub structure: BuiltStructure,
-    /// The library it is compiled with: the one given, the components the program defines
-    /// added.
+    /// The library it is compiled with: the one given, the components the program defines and
+    /// their node types added.
     pub library: Library,
     /// Those components by name, in the order they were defined.
     pub own: Vec<String>,
@@ -427,25 +473,54 @@ impl Structure {
             if made.own.iter().any(|(n, _)| *n == name) {
                 made.wrong.push(format!("component `{name}`, the program's own, is defined twice: more nodes of it are placed by its name"));
             } else {
-                made.own.push((name, crate::component_maker(make)));
+                made.own.push((name, Definition { make: Box::new(move |_| make()), ty: None }));
             }
         }
         self.node(name)
     }
 
+    /// The name of the component `made` the program defines: `name`, or where one it defined has
+    /// that, followed by a number, the first free from 2.
+    fn define(&self, name: &'static str, made: Definition) -> &'static str {
+        let own = &mut self.made.borrow_mut().own;
+        let numbered = (2..).map(|n| crate::wire::kept(&format!("{name}{n}")));
+        let free = std::iter::once(name).chain(numbered).find(|n| !own.iter().any(|(o, _)| o == n)).expect("endless");
+        own.push((free, made));
+        free
+    }
+
     /// The structure ready to compile: its structure ([`Structure::built_in`]) in `lib` with the
-    /// components the program defines added ([`Structure::own_node`]); `lib` as it is where it
-    /// defines none. Refused where one has the name of a component of `lib`.
+    /// components the program defines added ([`Structure::own_node`], [`Conversion`]) and their
+    /// node types, one `lib` has by its identity being that one; `lib` as it is where it defines
+    /// none. Refused where a component or another type has the name of one of `lib`.
     pub fn assembled(&self, mut lib: Library) -> Result<Assembled, String> {
-        let own = self.made.borrow().own.clone();
-        if let Some((name, _)) = own.iter().find(|(n, _)| lib.components().iter().any(|(m, _)| m == n)) {
+        let made = self.made.borrow();
+        if let Some((name, _)) = made.own.iter().find(|(n, _)| lib.listed(n).is_some()) {
             return Err(format!("component `{name}`, the program's own, has the name of one of the library's"));
         }
-        if !own.is_empty() {
-            lib.components_mut().extend(own.iter().cloned());
+        if !made.own.is_empty() {
+            let mut types: Vec<_> = lib.made().types.iter().map(|(n, t)| (*n, t.is)).collect();
+            let known = types.len();
+            let mut added = vec![];
+            for (name, make) in made.own.iter().filter_map(|(_, d)| d.ty) {
+                let is = make().is;
+                if types.iter().any(|t| t.1 == is) {
+                    continue;
+                }
+                if let Some(at) = types.iter().position(|t| t.0 == name) {
+                    let whose = if at < known { "one of the library's" } else { "another of its own" };
+                    return Err(format!("node type `{name}`, the program's own, has the name of {whose}"));
+                }
+                types.push((name, is));
+                added.push((name, make));
+            }
+            let own = made.own.iter().map(|(n, d)| (*n, (d.make)(&lib)));
+            let own: Vec<_> = own.map(|(n, c)| (n, crate::component_maker(move || c.clone()))).collect();
+            lib.components_mut().extend(own);
+            lib.types_mut().extend(added);
         }
         let structure = self.built_in(&lib)?;
-        Ok(Assembled { structure, library: lib, own: own.iter().map(|(n, _)| n.to_string()).collect() })
+        Ok(Assembled { structure, library: lib, own: made.own.iter().map(|(n, _)| n.to_string()).collect() })
     }
 
     /// A group: a value of the type of members named `ty`, its members given by
@@ -524,7 +599,7 @@ impl Structure {
             g.inputs.push(InputSpec { name: name.clone(), ty: i.ty.clone(), fields, knobs: vec![], places: i.places.clone() });
         }
         for (n, name) in made.nodes.iter().zip(&nodes) {
-            let own = lib.and_then(|_| made.own.iter().find(|(c, _)| *c == n.component)).map(|(_, make)| make());
+            let own = lib.and_then(|l| Some((made.own.iter().find(|(c, _)| *c == n.component)?.1.make)(l)));
             let decls = own.or_else(|| lib.and_then(|l| l.component(&n.component))).map_or(vec![], |c| c.knobs);
             g.nodes.push(NodeSpec {
                 id: name.clone(),
