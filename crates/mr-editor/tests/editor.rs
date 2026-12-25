@@ -3003,3 +3003,22 @@ fn a_group_stands_in_the_structure_the_canvas_and_the_report() {
     let row: Vec<&str> = joins.rows[0].iter().map(|c| c.text.as_str()).collect();
     assert_eq!((joins.rows.len(), row), (1, vec!["join of g", "world", "materials from a.value, lighting from b.value", "whole"]));
 }
+
+/// A unit added on the canvas is written before the nodes that are then put on it: the saved
+/// source builds what was shown.
+#[test]
+fn a_unit_added_on_the_canvas_is_written_before_what_uses_it() {
+    let dir = config("unit-first");
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("unit.rs");
+    fs::copy(format!("{ROOT}/crates/mr-parts/programs/heights.rs"), &file).unwrap();
+    let mut doc = Document::open(&file).unwrap();
+    for e in [Edit::AddUnit { name: "kk".into(), devices: vec!["gpu".into()] }, Edit::SetUnit { id: "shade".into(), unit: Some("kk".into()) }] {
+        doc.edit(&e).unwrap_or_else(|why| panic!("{e:?}: {why}"));
+    }
+    let text = doc.text();
+    fs::write(&file, &text).unwrap();
+    let built = Document::open(&file).unwrap();
+    let unit = |g: &BuiltStructure| g.nodes.iter().find(|n| n.id == "shade").and_then(|n| n.unit.clone());
+    assert_eq!(unit(built.graph()).as_deref(), Some("kk"), "{text}");
+}

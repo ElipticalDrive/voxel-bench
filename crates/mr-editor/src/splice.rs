@@ -405,10 +405,11 @@ impl<'t> Source<'t> {
         self.add(&format!("let {} = s.input({ty:?}).named({name:?}){fields};", ident(name)))
     }
 
-    /// The splices adding a unit of `devices` named `name`, bound to a name of its own.
+    /// The splices adding a unit of `devices` named `name`, bound to a name of its own, before
+    /// every statement of the function: whatever is put on it comes after.
     pub fn add_unit(&self, devices: &[String], name: &str) -> Result<Vec<Splice>, Refused> {
         let devices = devices.iter().map(|d| format!("{d:?}")).collect::<Vec<_>>().join(", ");
-        self.add(&format!("let {} = s.unit(&[{devices}]).named({name:?});", ident(name)))
+        self.put(&format!("let {} = s.unit(&[{devices}]).named({name:?});", ident(name)), |_| false, true).map(|s| vec![s])
     }
 
     /// The splices adding an output named `name` of what the call at `from` made (a node's
@@ -513,6 +514,11 @@ impl<'t> Source<'t> {
     /// question: where they do not read as Rust statements, or use a plain name (not a type's or
     /// a constant's) that neither they nor that function bind.
     pub fn paste(&self, lines: &str, taken: impl Fn(&str) -> bool) -> Result<Splice, Refused> {
+        self.put(lines, taken, false)
+    }
+
+    /// [`Source::paste`], or (`first`) before the function's first statement, not after its last.
+    fn put(&self, lines: &str, taken: impl Fn(&str) -> bool, first: bool) -> Result<Splice, Refused> {
         let Some((structure, body)) = self.structures.first().cloned() else {
             return Err((1, "no function of the program takes a structure (`s: &Structure`): pasted in the source".into()));
         };
@@ -575,6 +581,14 @@ impl<'t> Source<'t> {
         };
         let common = inner.lines().filter(|l| !l.trim().is_empty()).map(|l| l.len() - l.trim_start().len()).min().unwrap_or(0);
         let put: String = inner.lines().map(|l| if l.trim().is_empty() { "\n".into() } else { format!("{indent}{}\n", &l[common..]) }).collect();
+        let head = self.stmts.iter().filter(|s| within(&s.at)).map(|s| s.at.start).min();
+        if let Some(head) = head.filter(|_| first) {
+            let from = self.text[..head].rfind('\n').map_or(0, |i| i + 1);
+            return Ok(match self.text[from..head].trim().is_empty() {
+                true => Splice { at: from..from, with: put },
+                false => Splice { at: head..head, with: format!("\n{put}{indent}") },
+            });
+        }
         Ok(match self.text[start..close].trim().is_empty() {
             true => Splice { at: start..start, with: put },
             false => Splice { at: close..close, with: format!("\n{put}{brace}") },
@@ -876,8 +890,10 @@ mod tests {
         assert_eq!(text, last("let cam2 = s.node(\"tint_maker\").named(\"cam\");"));
         let text = after(s.add_input("world", "my world", &[("w".into(), 2.0), ("t".into(), 0.5)]).unwrap());
         assert_eq!(text, last("let my_world = s.input(\"world\").named(\"my world\").field(\"w\", 2).field(\"t\", 0.5);"));
+        // A unit before every statement: what is put on it comes after.
         let text = after(s.add_unit(&["gpu".into()], "gpu").unwrap());
-        assert_eq!(text, last("let gpu = s.unit(&[\"gpu\"]).named(\"gpu\");"));
+        let head = PROGRAM.find("        let view = ").unwrap();
+        assert_eq!(text, format!("{}        let gpu = s.unit(&[\"gpu\"]).named(\"gpu\");\n{}", &PROGRAM[..head], &PROGRAM[head..]));
         let text = after(s.add_output(nodes[0], Some("lens"), "lens").unwrap());
         assert_eq!(text, last("s.output(cam.out(\"lens\")).named(\"lens\");"));
 
