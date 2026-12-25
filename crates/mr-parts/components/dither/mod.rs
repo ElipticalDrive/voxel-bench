@@ -12,7 +12,7 @@ use crate::edges::{
     field,
 };
 use crate::image::Rgb;
-use mr_core::{Component, DynNode, Io};
+use mr_core::Component;
 
 /// The 4x4 Bayer matrix's entry at pixel `px`, from the bits of x ^ y and y.
 #[inline]
@@ -55,11 +55,7 @@ pub fn dithered(_: &Node, px: [u32; 2], _: [u32; 2], c: &Rgb) -> Rgb8 {
     level(px, c)
 }
 
-impl DynNode for Node {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        field::map::run(io, |px, c: &Rgb| level(px, c));
-    }
-}
+crate::called::called!(Node, field::map::run, dithered);
 
 pub type Is<'s> = crate::nodes::quantised::Quantised<'s>;
 

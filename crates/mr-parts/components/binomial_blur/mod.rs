@@ -6,7 +6,7 @@
 //! exactly and 1 the blur. One function per pixel reading the window (`Access::AtAny`).
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
-use mr_core::{Component, DynNode, Io};
+use mr_core::Component;
 
 /// The weights of the window's nine pixels, row by row from the top left.
 const WEIGHTS: [i32; 9] = [1, 2, 1, 2, 4, 2, 1, 2, 1];
@@ -62,11 +62,7 @@ pub fn blurred(node: &Node, px: [u32; 2], size: [u32; 2], colours: &field::Value
     blur(&colours.values, px, size, node.s)
 }
 
-impl DynNode for Node {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        field::window::run(io, |px, colours, size| blur(colours, px, size, self.s));
-    }
-}
+crate::called::called!(Node, field::window::run, blurred);
 
 pub type Is<'s> = crate::nodes::tone::Tone<'s>;
 

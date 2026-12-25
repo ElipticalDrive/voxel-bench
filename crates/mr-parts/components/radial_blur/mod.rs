@@ -10,7 +10,7 @@
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
 use field::radial::Radial;
-use mr_core::{Component, DynNode, Io};
+use mr_core::Component;
 
 /// The blurred colour of pixel `px` of `colours`, a frame `size` large, with the knobs `r`.
 #[inline]
@@ -67,11 +67,7 @@ pub fn blurred(node: &Node, px: [u32; 2], size: [u32; 2], colours: &field::Value
     blur(&colours.values, px, size, &node.knobs)
 }
 
-impl DynNode for Node {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        field::window::run(io, |px, colours, size| blur(colours, px, size, &self.knobs));
-    }
-}
+crate::called::called!(Node, field::window::run, blurred);
 
 pub type Is<'s> = crate::nodes::tone::Tone<'s>;
 

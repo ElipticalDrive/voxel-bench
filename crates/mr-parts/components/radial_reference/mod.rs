@@ -8,20 +8,15 @@ mod known;
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
 use field::radial::Radial;
-use mr_core::{Component, DynNode, Io};
+use mr_core::Component;
 
 struct Node {
     knobs: Radial,
 }
 
-impl DynNode for Node {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        let r = &self.knobs;
-        field::window::run(io, |[x, y], colours, [w, h]| {
-            field::radial::reference(colours, [w.into(), h.into()], x.into(), y.into(), r)
-        });
-    }
-}
+crate::called::called!(Node, field::window::run, |node, [x, y], [w, h], colours| {
+    field::radial::reference(&colours.values, [w.into(), h.into()], x.into(), y.into(), &node.knobs)
+});
 
 pub type Is<'s> = crate::nodes::tone::Tone<'s>;
 

@@ -9,7 +9,7 @@ use crate::edges::{
     field,
 };
 use crate::image::Rgb;
-use mr_core::{Component, DynNode, Io};
+use mr_core::Component;
 
 /// One channel through the curve whose white is `w2` squared.
 #[inline]
@@ -44,11 +44,7 @@ impl Node {
     }
 }
 
-impl DynNode for Node {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        field::map::run(io, |px, c: &Rgb| Self::toned(self, px, px, c));
-    }
-}
+crate::called::called!(Node, field::map::run, Node::toned);
 
 pub type Is<'s> = crate::nodes::tone::Tone<'s>;
 

@@ -7,29 +7,25 @@ mod known;
 
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
-use mr_core::{Component, DynNode, Io};
+use mr_core::Component;
 
 struct Node {
     s: f32,
 }
 
-impl DynNode for Node {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        let s = self.s;
-        field::window::run(io, |[x, y], colours, [w, h]| {
-            let r = field::window::rows(colours, [w.into(), h.into()], x.into(), y.into());
-            let c = r[1][1];
-            if s == 0.0 {
-                return c;
-            }
-            Rgb([0, 1, 2].map(|k| {
-                let row = |j: usize| f64::from(r[j][0][k]) + 2.0 * f64::from(r[j][1][k]) + f64::from(r[j][2][k]);
-                let b = ((row(0) + 2.0 * row(1) + row(2)) / 16.0) as f32;
-                (1.0 - s) * c[k] + s * b
-            }))
-        });
+crate::called::called!(Node, field::window::run, |node, [x, y], [w, h], colours| {
+    let s = node.s;
+    let r = field::window::rows(&colours.values, [w.into(), h.into()], x.into(), y.into());
+    let c = r[1][1];
+    if s == 0.0 {
+        return c;
     }
-}
+    Rgb([0, 1, 2].map(|k| {
+        let row = |j: usize| f64::from(r[j][0][k]) + 2.0 * f64::from(r[j][1][k]) + f64::from(r[j][2][k]);
+        let b = ((row(0) + 2.0 * row(1) + row(2)) / 16.0) as f32;
+        (1.0 - s) * c[k] + s * b
+    }))
+});
 
 pub type Is<'s> = crate::nodes::tone::Tone<'s>;
 

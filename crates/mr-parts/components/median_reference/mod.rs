@@ -5,24 +5,19 @@ mod known;
 
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
-use mr_core::{Component, DynNode, Io};
+use mr_core::Component;
 
 struct Node {
     on: bool,
 }
 
-impl DynNode for Node {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        let on = self.on;
-        field::window::run(io, |[x, y], colours, [w, h]| {
-            if !on {
-                return field::clamped_at(colours, [x, y], [0, 0], [w, h]);
-            }
-            let sorted = field::window::sorted(colours, [w.into(), h.into()], x.into(), y.into());
-            Rgb(sorted.map(|v| v[4]))
-        });
+crate::called::called!(Node, field::window::run, |node, [x, y], [w, h], colours| {
+    if !node.on {
+        return field::clamped_at(&colours.values, [x, y], [0, 0], [w, h]);
     }
-}
+    let sorted = field::window::sorted(&colours.values, [w.into(), h.into()], x.into(), y.into());
+    Rgb(sorted.map(|v| v[4]))
+});
 
 pub type Is<'s> = crate::nodes::tone::Tone<'s>;
 

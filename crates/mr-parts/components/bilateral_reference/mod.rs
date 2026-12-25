@@ -9,7 +9,7 @@ mod known;
 
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
-use mr_core::{Component, DynNode, Io};
+use mr_core::Component;
 
 struct Node {
     r: i64,
@@ -19,33 +19,29 @@ struct Node {
 /// The range weights by the number of falloffs in the levels' difference; 0 past the table.
 const HALVING: [i32; 5] = [16, 8, 4, 2, 1];
 
-impl DynNode for Node {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        let (r, f) = (self.r, self.f);
-        field::window::run(io, |[x, y], colours, [w, h]| {
-            let near = field::window::square(colours, [w.into(), h.into()], x.into(), y.into(), r);
-            let side = 2 * r + 1;
-            let here = near[near.len() / 2];
-            if r == 0 {
-                return here;
-            }
-            let tent = |t: i64| r + 1 - t.abs();
-            let weights: Vec<i32> = near
-                .iter()
-                .enumerate()
-                .map(|(t, &c)| {
-                    let (dx, dy) = (t as i64 % side - r, t as i64 / side - r);
-                    let apart = field::level(c).abs_diff(field::level(here)) / f;
-                    (tent(dx) * tent(dy)) as i32 * HALVING.get(apart as usize).copied().unwrap_or(0)
-                })
-                .collect();
-            Rgb([0, 1, 2].map(|k| {
-                let v: Vec<(f32, i32)> = near.iter().zip(&weights).map(|(c, &w)| (c[k], w)).collect();
-                field::mean::rounded(&v)
-            }))
-        });
+crate::called::called!(Node, field::window::run, |node, [x, y], [w, h], colours| {
+    let (r, f) = (node.r, node.f);
+    let near = field::window::square(&colours.values, [w.into(), h.into()], x.into(), y.into(), r);
+    let side = 2 * r + 1;
+    let here = near[near.len() / 2];
+    if r == 0 {
+        return here;
     }
-}
+    let tent = |t: i64| r + 1 - t.abs();
+    let weights: Vec<i32> = near
+        .iter()
+        .enumerate()
+        .map(|(t, &c)| {
+            let (dx, dy) = (t as i64 % side - r, t as i64 / side - r);
+            let apart = field::level(c).abs_diff(field::level(here)) / f;
+            (tent(dx) * tent(dy)) as i32 * HALVING.get(apart as usize).copied().unwrap_or(0)
+        })
+        .collect();
+    Rgb([0, 1, 2].map(|k| {
+        let v: Vec<(f32, i32)> = near.iter().zip(&weights).map(|(c, &w)| (c[k], w)).collect();
+        field::mean::rounded(&v)
+    }))
+});
 
 pub type Is<'s> = crate::nodes::tone::Tone<'s>;
 

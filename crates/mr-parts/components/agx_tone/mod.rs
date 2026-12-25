@@ -11,7 +11,7 @@
 //! power are the GPU's approximations.
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
-use mr_core::{Component, DynNode, Io};
+use mr_core::Component;
 
 /// The least and the most stops the encoding keeps.
 const STOPS: [f32; 2] = [-12.47393, 4.026069];
@@ -95,11 +95,7 @@ impl Node {
     }
 }
 
-impl DynNode for Node {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        field::map::run(io, |px, c: &Rgb| Self::toned(self, px, px, c));
-    }
-}
+crate::called::called!(Node, field::map::run, Node::toned);
 
 pub type Is<'s> = crate::nodes::tone::Tone<'s>;
 

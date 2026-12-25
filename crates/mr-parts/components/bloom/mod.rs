@@ -10,7 +10,7 @@
 //! pixel past the field's end is black.
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
-use mr_core::{Component, DynNode, Io};
+use mr_core::Component;
 
 const KERNEL: [f32; 5] = [1.0, 4.0, 6.0, 4.0, 1.0];
 
@@ -61,11 +61,7 @@ pub fn bloomed(node: &Node, px: [u32; 2], size: [u32; 2], colours: &field::Value
     glow(&colours.values, px, size, node.t)
 }
 
-impl DynNode for Node {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        field::window::run(io, |px, colours, size| glow(colours, px, size, self.t));
-    }
-}
+crate::called::called!(Node, field::window::run, bloomed);
 
 pub type Is<'s> = crate::nodes::tone::Tone<'s>;
 

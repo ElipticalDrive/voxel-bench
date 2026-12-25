@@ -77,7 +77,7 @@ pub fn graded(node: &Node, _: [u32; 2], _: [u32; 2], c: &Rgb) -> Rgb {
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        field::map::run(io, |_, c: &Rgb| grade(&self.matrix, c));
+        field::map::run(self, io, graded);
     }
     fn words_version(&self) -> u64 {
         self.matrix.iter().flatten().fold(0xcbf2_9ce4_8422_2325, |h, &v| (h ^ v as u32 as u64).wrapping_mul(0x100_0000_01b3))

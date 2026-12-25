@@ -12,9 +12,14 @@
 //! function of every node of it that is not among the unfused ones (the same text is checked
 //! once) is type checked in the same way, an open function inside the build of its caller. A
 //! failure names the component and the function whose build holds it (`node.function`).
+//!
+//! And from the components' texts: the dynamic form a component writes names the element functions
+//! its scalar code names, so it calls them and does not state again what they work out.
+use crate::naming;
 use mr_core::Domain;
 use mr_core::check::{check_program, fused_check_plan};
 use std::collections::HashSet;
+use std::fs;
 
 #[test]
 fn every_scalar_function_takes_its_arguments_in_input_order() {
@@ -82,4 +87,64 @@ fn every_scalar_function_takes_its_arguments_in_input_order() {
     assert!(!units.is_empty());
     let report: Vec<String> = failed.iter().map(|(n, why)| format!("{n}:\n{why}")).collect();
     assert!(failed.is_empty(), "{} functions do not check:\n{}", failed.len(), report.join("\n"));
+}
+
+/// The element functions the component's code `text` names as its scalar code, where it states
+/// them itself (`concat!(module_path!(), "::{NAME, ...}")`), each by its last name.
+fn elements_named(text: &str) -> Option<Vec<String>> {
+    // Comments out, strings kept whole: a list of names holds spaces.
+    let code = text.lines().filter(|l| !l.trim_start().starts_with("//"));
+    let dense: String = code.flat_map(str::split_whitespace).collect();
+    let (_, entry) = dense.split_once("(\"scalar\",concat!(module_path!(),\"::{")?;
+    let (names, _) = entry.split_once('}')?;
+    Some(names.split(',').filter_map(|n| n.rsplit("::").next()).map(str::to_string).collect())
+}
+
+/// The dynamic forms `text` writes: each `impl DynNode`, to the brace closing it at the line's
+/// start, and each `called!`, to the `);` ending its last line.
+fn dynamic_forms(text: &str) -> String {
+    let (mut out, mut ends) = (String::new(), None);
+    for line in text.lines() {
+        let begins = match line {
+            l if l.starts_with("impl") && l.contains("DynNode for ") => Some("}"),
+            l if l.starts_with("crate::called::called!(") => Some(");"),
+            _ => None,
+        };
+        ends = ends.or(begins);
+        if let Some(end) = ends {
+            out.extend([line, "\n"]);
+            if line == end || end == ");" && line.ends_with(end) && !line.starts_with(' ') {
+                ends = None;
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn a_dynamic_form_calls_the_element_functions_its_component_names() {
+    let mut files = vec![];
+    ["components", "edges"].iter().for_each(|kind| naming::files(&naming::root().join(naming::PARTS).join(kind), false, &mut files));
+    let (mut held, mut elsewhere, mut apart) = (0, vec![], vec![]);
+    for file in files.iter().filter(|f| f.ends_with("mod.rs")) {
+        let text = fs::read_to_string(file).unwrap();
+        if !text.contains("pub fn component()") || !text.contains("\"scalar\",") {
+            continue;
+        }
+        let name = file.parent().and_then(|d| d.file_name()).unwrap_or_default().to_string_lossy();
+        let (Some(elements), forms) = (elements_named(&text), dynamic_forms(&naming::code_of(&text))) else {
+            elsewhere.push(format!("{name}: its scalar code is named by shared code"));
+            continue;
+        };
+        if forms.is_empty() {
+            elsewhere.push(format!("{name}: its dynamic form is shared code's"));
+            continue;
+        }
+        held += 1;
+        let said: HashSet<&str> = forms.split(|c: char| !c.is_alphanumeric() && c != '_').collect();
+        apart.extend(elements.iter().filter(|e| !said.contains(e.as_str())).map(|e| format!("{name}: `{e}`")));
+    }
+    println!("{held} components held to their element functions; not held:\n{}", elsewhere.join("\n"));
+    assert!(held > 0);
+    assert!(apart.is_empty(), "element functions their component's dynamic form does not call:\n{}", apart.join("\n"));
 }

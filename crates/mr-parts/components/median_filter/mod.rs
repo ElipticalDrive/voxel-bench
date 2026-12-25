@@ -7,7 +7,7 @@
 //! reading the window (`Access::AtAny`).
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
-use mr_core::{Component, DynNode, Io};
+use mr_core::Component;
 
 /// The exchanges of the network, in order: after them the fifth of the nine is their median.
 const EXCHANGES: [(usize, usize); 19] = [
@@ -66,11 +66,7 @@ pub fn median_of(node: &Node, px: [u32; 2], size: [u32; 2], colours: &field::Val
     median(&colours.values, px, size, node)
 }
 
-impl DynNode for Node {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        field::window::run(io, |px, colours, size| median(colours, px, size, self));
-    }
-}
+crate::called::called!(Node, field::window::run, median_of);
 
 pub type Is<'s> = crate::nodes::tone::Tone<'s>;
 

@@ -9,30 +9,25 @@ mod known;
 
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
-use mr_core::{Component, DynNode, Io};
+use mr_core::Component;
 
 struct Node {
     s: f64,
     direction: u32,
 }
 
-impl DynNode for Node {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        let ahead = field::window::DIRECTIONS[self.direction as usize].map(i64::from);
-        let s = self.s;
-        field::window::run(io, |[x, y], colours, [w, h]| {
-            let at = |sign: i64| {
-                let (x, y) = (i64::from(x) + sign * ahead[0], i64::from(y) + sign * ahead[1]);
-                let i = (y.clamp(0, i64::from(h) - 1) * i64::from(w) + x.clamp(0, i64::from(w) - 1)) as usize;
-                field::any(colours, i)
-            };
-            let (a, b) = (at(1), at(-1));
-            Rgb([0, 1, 2].map(|k| {
-                crate::mean::rounded_sum(&[0.5, s * f64::from(a[k]), -(s * f64::from(b[k]))])
-            }))
-        });
-    }
-}
+crate::called::called!(Node, field::window::run, |node, [x, y], [w, h], colours| {
+    let ahead = field::window::DIRECTIONS[node.direction as usize].map(i64::from);
+    let at = |sign: i64| {
+        let (x, y) = (i64::from(x) + sign * ahead[0], i64::from(y) + sign * ahead[1]);
+        let i = (y.clamp(0, i64::from(h) - 1) * i64::from(w) + x.clamp(0, i64::from(w) - 1)) as usize;
+        field::any(&colours.values, i)
+    };
+    let (a, b, s) = (at(1), at(-1), node.s);
+    Rgb([0, 1, 2].map(|k| {
+        crate::mean::rounded_sum(&[0.5, s * f64::from(a[k]), -(s * f64::from(b[k]))])
+    }))
+});
 
 pub type Is<'s> = crate::nodes::tone::Tone<'s>;
 

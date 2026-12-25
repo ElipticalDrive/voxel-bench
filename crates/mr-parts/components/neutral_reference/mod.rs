@@ -11,7 +11,7 @@ mod known;
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
 use crate::real::Real;
-use mr_core::{Component, DynNode, FnDecl, Io};
+use mr_core::{Component, FnDecl};
 
 struct Node {
     exposure: f64,
@@ -41,11 +41,9 @@ impl Node {
     }
 }
 
-impl DynNode for Node {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        field::map::run_with_truth(io, |_, c: &Rgb| (self.colour::<f32>(c), self.colour::<f64>(c)));
-    }
-}
+crate::called::called!(Node, field::map::run_with_truth, |node, _, _, c: &Rgb| {
+    (node.colour::<f32>(c), node.colour::<f64>(c))
+});
 
 pub type Is<'s> = crate::nodes::tone::Tone<'s>;
 

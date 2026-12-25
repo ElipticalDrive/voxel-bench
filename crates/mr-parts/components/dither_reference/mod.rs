@@ -9,21 +9,17 @@ use crate::edges::{
     field,
 };
 use crate::image::Rgb;
-use mr_core::{Component, DynNode, FnDecl, Io};
+use mr_core::{Component, FnDecl};
 
 const BAYER: [[u32; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
 
 struct Node;
 
-impl DynNode for Node {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        field::map::run(io, |[x, y], c: &Rgb| {
-            let m = BAYER[y as usize % 4][x as usize % 4] as f64;
-            let level = |c: f32| ((c as f64).clamp(0.0, 1.0) * 255.0 + (m + 0.5) / 16.0).floor().min(255.0) as u8;
-            Rgb8::of(c.map(level))
-        });
-    }
-}
+crate::called::called!(Node, field::map::run, |_, [x, y], _, c: &Rgb| {
+    let m = BAYER[y as usize % 4][x as usize % 4] as f64;
+    let level = |c: f32| ((c as f64).clamp(0.0, 1.0) * 255.0 + (m + 0.5) / 16.0).floor().min(255.0) as u8;
+    Rgb8::of(c.map(level))
+});
 
 pub type Is<'s> = crate::nodes::quantised::Quantised<'s>;
 

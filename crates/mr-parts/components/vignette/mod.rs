@@ -11,7 +11,7 @@ use crate::edges::{
     field,
 };
 use crate::image::Rgb;
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
+use mr_core::Component;
 
 /// The scale of pixel `px` of a frame `size` large at strength `s`.
 #[inline]
@@ -49,15 +49,7 @@ pub fn vignetted(node: &Node, px: [u32; 2], size: [u32; 2], c: &Rgb) -> Rgb {
     Rgb(c.map(|c| c * k))
 }
 
-/// `vignetted`'s scalar code entry and its dynamic form, made by the system.
-const VIGNETTED: (&str, mr_core::derive::Runner) = crate::apis::scalar::scalar!(vignetted);
-
-impl DynNode for Node {
-    /// Called only through a node wrapping it: its dynamic form is made by the system.
-    fn call(&mut self, _: usize, io: &mut Io) {
-        (VIGNETTED.1)(self, io);
-    }
-}
+crate::called::called!(Node, field::map::run, vignetted);
 
 pub type Is<'s> = crate::nodes::tone::Tone<'s>;
 
@@ -66,14 +58,8 @@ pub fn component() -> Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("colour").carries("colour")],
         knobs: crate::edges::field::knobs::CORNERS.to_vec(),
-        functions: vec![FnDecl {
-            reads: vec![Read::Input { input: 0, how: Access::AtOwn }],
-            writes: vec![Write::Output { port: 0, how: Out::One }],
-            apis: vec!["scalar", "wgsl"],
-            dynamic: Some(VIGNETTED.1),
-            ..FnDecl::new("vignetted", Domain::Grid(Extent { input: 1, shape: &camera_data::PIXELS }))
-        }],
-        code: vec![("wgsl", WGSL), ("scalar", VIGNETTED.0)],
+        functions: vec![field::map::function("vignetted", &camera_data::PIXELS)],
+        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{vignetted}"))],
         meta: &[("is", "technique"), ("effect", "vignetting")],
         ..Component::new(
             "A vignette: each pixel's colour scaled by max(0, 1 - strength · d²), d² 1 at the corners.",

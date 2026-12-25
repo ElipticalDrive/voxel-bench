@@ -6,7 +6,7 @@
 //! at any index (`Access::AtAny`).
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
-use mr_core::{Component, DynNode, Io};
+use mr_core::Component;
 
 /// The largest block side; the knob is clamped to 1 ..= this.
 pub(crate) const MOST: u32 = 64;
@@ -44,11 +44,7 @@ pub fn pixelated(node: &Node, px: [u32; 2], size: [u32; 2], colours: &field::Val
     mosaic(&colours.values, px, size, node.n)
 }
 
-impl DynNode for Node {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        field::window::run(io, |px, colours, size| mosaic(colours, px, size, self.n));
-    }
-}
+crate::called::called!(Node, field::window::run, pixelated);
 
 pub type Is<'s> = crate::nodes::tone::Tone<'s>;
 

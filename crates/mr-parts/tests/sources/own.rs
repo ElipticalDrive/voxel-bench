@@ -38,8 +38,7 @@ struct Node {
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let count = self.count;
-        field::map::run(io, |_, c: &Rgb| Rgb(c.map(|c| level(c, count))));
+        field::map::run(self, io, |node, _, _, c: &Rgb| Rgb(c.map(|c| level(c, node.count))));
     }
 }
 

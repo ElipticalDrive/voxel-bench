@@ -28,11 +28,13 @@ pub(crate) fn also_whole(map: FnDecl, input: usize) -> FnDecl {
     FnDecl { reads, ..map }
 }
 
-/// A map's run: output 0 the field of `f` of each pixel and its value of the field at input 0,
-/// over the cells the node is given.
-pub fn run<A: Any, B: Any + Send + Sync>(io: &mut Io, mut f: impl FnMut([u32; 2], &A) -> B) {
-    let (w, input): (_, &Value<A>) = (io.extent[0], io.input(0));
-    let out = Field::from_fn(io, |px| f(px, &input.values[(px[1] * w + px[0]) as usize]));
+/// A map's run: output 0 the field of `f`, its element function, of each pixel of the grid and its
+/// value of the field at input 0, over the cells the node is given.
+pub fn run<N, A: Any, B: Any + Send + Sync>(
+    node: &N, io: &mut Io, f: impl Fn(&N, [u32; 2], [u32; 2], &A) -> B,
+) {
+    let (size, input): (_, &Value<A>) = (io.extent, io.input(0));
+    let out = Field::from_fn(io, |px| f(node, px, size, &input.values[(px[1] * size[0] + px[0]) as usize]));
     io.put::<Value<B>>(0, Arc::new(out));
 }
 
@@ -46,9 +48,11 @@ pub(crate) fn with_truth(map: FnDecl) -> FnDecl {
 
 /// A map's run giving a truth beside its output ([`with_truth`]): outputs 0 and 1 the fields of
 /// the two values `f` gives of each pixel and its value of the field at input 0.
-pub(crate) fn run_with_truth<A: Any, B: Any + Send + Sync>(io: &mut Io, mut f: impl FnMut([u32; 2], &A) -> (B, B)) {
-    let (w, input): (_, &Value<A>) = (io.extent[0], io.input(0));
-    let (contract, truth) = Field::two_from_fn(io, |px| f(px, &input.values[(px[1] * w + px[0]) as usize]));
+pub(crate) fn run_with_truth<N, A: Any, B: Any + Send + Sync>(
+    node: &N, io: &mut Io, f: impl Fn(&N, [u32; 2], [u32; 2], &A) -> (B, B),
+) {
+    let (size, input): (_, &Value<A>) = (io.extent, io.input(0));
+    let (contract, truth) = Field::two_from_fn(io, |px| f(node, px, size, &input.values[(px[1] * size[0] + px[0]) as usize]));
     io.put::<Value<B>>(0, Arc::new(contract));
     io.put::<Value<B>>(1, Arc::new(truth));
 }
@@ -112,3 +116,41 @@ macro_rules! quotient_wgsl {
     };
 }
 pub(crate) use quotient_wgsl;
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Field, Value, port};
+    use super::{function, run};
+    use crate::image::Rgb;
+    use mr_core::{Component, Shape};
+    use std::sync::Arc;
+
+    struct Node;
+
+    /// The grid's width and height, and its own index as one number.
+    fn sized(_: &Node, [x, y]: [u32; 2], [w, h]: [u32; 2], c: &Rgb) -> Rgb {
+        Rgb([w as f32, h as f32, (y * w + x) as f32 - c[0]])
+    }
+
+    crate::called::called!(Node, run, sized);
+
+    /// The grid the first element of the input states, in its first two numbers.
+    static STATED: Shape = Shape::new(|words| [f32::from_bits(words[0]) as u32, f32::from_bits(words[1]) as u32]);
+
+    /// Over a grid 5 wide and 3 high every call is given the grid's size, not its own index, and
+    /// the value at its own index.
+    #[test]
+    fn the_element_function_is_given_the_grid() {
+        let c = Component {
+            inputs: vec![port::<Rgb>("colour"), port::<Rgb>("size")],
+            outputs: vec![port::<Rgb>("colour")],
+            functions: vec![function("sized", &STATED)],
+            ..Component::new("Gives the size of its grid.", mr_core::node_maker(|_| Box::new(Node)))
+        };
+        let field = |values| Box::new(Arc::new(Field { values }) as Value<Rgb>) as mr_core::Value;
+        let inputs = [field((0..15).map(|i| Rgb([i as f32, 0.0, 0.0])).collect()), field(vec![Rgb([5.0, 3.0, 0.0])])];
+        let out = mr_core::known::call(&c, &inputs.each_ref().map(Some)).expect("it runs");
+        let out: &Value<Rgb> = out[0].as_ref().and_then(|v| v.downcast_ref()).expect("its field");
+        assert_eq!(out.values, vec![Rgb([5.0, 3.0, 0.0]); 15]);
+    }
+}

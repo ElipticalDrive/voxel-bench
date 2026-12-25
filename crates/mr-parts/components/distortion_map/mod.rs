@@ -11,7 +11,7 @@
 //! it to some pixels (those showing water) would be a mask input, not built.
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
-use mr_core::{Component, DynNode, Io};
+use mr_core::Component;
 
 /// The largest offset; `strength` is clamped to 0 ..= this.
 pub(crate) const MOST: u32 = 32;
@@ -74,12 +74,7 @@ pub fn distorted(node: &Node, px: [u32; 2], size: [u32; 2], colours: &field::Val
     distort(&colours.values, px, size, node)
 }
 
-impl DynNode for Node {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        let ripple = &*self;
-        field::window::run(io, |px, colours, size| distort(colours, px, size, ripple));
-    }
-}
+crate::called::called!(Node, field::window::run, distorted);
 
 pub type Is<'s> = crate::nodes::tone::Tone<'s>;
 

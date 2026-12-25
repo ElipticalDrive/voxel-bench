@@ -11,7 +11,7 @@ use crate::edges::{
 };
 use crate::image::Rgb;
 use crate::real::Real;
-use mr_core::{Component, DynNode, FnDecl, Io};
+use mr_core::{Component, FnDecl};
 
 struct Node;
 
@@ -23,11 +23,9 @@ fn channel<R: Real>(c: f32) -> f32 {
     (numerator / denominator).max(R::of(0.0)).min(R::of(1.0)).f32()
 }
 
-impl DynNode for Node {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        field::map::run_with_truth(io, |_, c: &Rgb| (Rgb(c.map(channel::<f32>)), Rgb(c.map(channel::<f64>))));
-    }
-}
+crate::called::called!(Node, field::map::run_with_truth, |_, _, _, c: &Rgb| {
+    (Rgb(c.map(channel::<f32>)), Rgb(c.map(channel::<f64>)))
+});
 
 pub type Is<'s> = crate::nodes::tone::Tone<'s>;
 

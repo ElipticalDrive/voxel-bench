@@ -8,12 +8,10 @@
 //!
 //! What the component cannot state: that `last` must be its own output of the frame before (any
 //! colours of the same view may be wired there); that is the structure's edge, not the component's.
-use std::sync::Arc;
-
 use crate::blend::blend;
 use crate::edges::{
     camera_data,
-    field::{self, Field},
+    field,
 };
 use crate::image::Rgb;
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
@@ -41,15 +39,9 @@ pub fn blended(node: &Node, _: [u32; 2], _: [u32; 2], c: &Rgb, last: &Rgb) -> Rg
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let colours: &field::Value<Rgb> = io.input(0);
-        let last: &field::Value<Rgb> = io.input(1);
-        let w = io.extent[0];
-        let out = Field::from_fn(io, |[x, y]| {
-            let at = (y * w + x) as usize;
-            let (c, l) = (&colours.values[at], &last.values[at]);
-            Rgb([0, 1, 2].map(|i| blend(c[i], l[i], self.w)))
-        });
-        io.put::<field::Value<Rgb>>(0, Arc::new(out));
+        let last = field::Value::<Rgb>::clone(io.input(1));
+        let of = |[w, _]: [u32; 2], [x, y]: [u32; 2]| &last.values[(y * w + x) as usize];
+        field::map::run(self, io, |node, px, size, c| blended(node, px, size, c, of(size, px)));
     }
 }
 

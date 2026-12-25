@@ -18,7 +18,7 @@ use crate::double::{self, Double};
 use crate::edges::field::space::{self, Space};
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Read, Write};
+use mr_core::{Access, Component, Domain, Extent, FnDecl, KnobDecl, Out, Read, Write};
 
 /// The history of terms `last` clipped into the box `mu +- gamma sigma` of the 9 colours,
 /// towards `mu`, if outside it: `k` the largest `|v| / (gamma sigma)` over the coordinates
@@ -128,11 +128,7 @@ pub fn blended(node: &Node, px: [u32; 2], size: [u32; 2], colours: &field::Value
     clipped(&colours.values, px, size, last, node.w, node.gamma, node.space)
 }
 
-impl DynNode for Node {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        field::history::run(io, |px, c, size, last| clipped(c, px, size, last, self.w, self.gamma, self.space));
-    }
-}
+crate::called::called!(Node, field::history::run, blended);
 
 pub type Is<'s> = crate::nodes::colour_history::ColourHistory<'s>;
 

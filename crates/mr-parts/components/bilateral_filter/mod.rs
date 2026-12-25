@@ -10,7 +10,7 @@
 //! the largest radius, 4. `radius` 0 gives the input back exactly.
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
-use mr_core::{Component, DynNode, Io};
+use mr_core::Component;
 
 /// The largest radius; the knob is clamped to 0 ..= this.
 pub(crate) const MOST: u32 = 4;
@@ -86,12 +86,7 @@ pub fn filtered(node: &Node, px: [u32; 2], size: [u32; 2], colours: &field::Valu
     filter(&colours.values, px, size, node.radius, node.falloff)
 }
 
-impl DynNode for Node {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        let (r, f) = (self.radius, self.falloff);
-        field::window::run(io, |px, colours, size| filter(colours, px, size, r, f));
-    }
-}
+crate::called::called!(Node, field::window::run, filtered);
 
 pub type Is<'s> = crate::nodes::tone::Tone<'s>;
 

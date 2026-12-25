@@ -6,7 +6,7 @@
 //! back exactly. One function per pixel reading the colours at any index (`Access::AtAny`).
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
-use mr_core::{Component, DynNode, Io};
+use mr_core::Component;
 
 /// The largest offset; the knob is clamped to 0 ..= this.
 pub(crate) const MOST: u32 = 16;
@@ -43,11 +43,7 @@ pub fn shifted(node: &Node, px: [u32; 2], size: [u32; 2], colours: &field::Value
     fringe(&colours.values, px, size, node.n)
 }
 
-impl DynNode for Node {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        field::window::run(io, |px, colours, size| fringe(colours, px, size, self.n));
-    }
-}
+crate::called::called!(Node, field::window::run, shifted);
 
 pub type Is<'s> = crate::nodes::tone::Tone<'s>;
 

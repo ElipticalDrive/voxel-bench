@@ -70,8 +70,8 @@ impl Node {
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let frame = io.input::<View>(1).frame;
-        field::map::run(io, |px, c: &Rgb| Rgb(grain(px, c, self, frame)));
+        let view = *io.input::<View>(1);
+        field::map::run(self, io, |node, px, size, c| Self::grained(node, px, size, c, &view));
     }
 }
 

@@ -9,7 +9,7 @@
 //! products (fused into one step or not) part it from its reference, by rounding steps.
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
-use mr_core::{Component, DynNode, Io};
+use mr_core::Component;
 
 /// The outlined colour of pixel `px` of `colours`, a frame `size` large, at `strength`.
 #[inline]
@@ -52,11 +52,7 @@ pub fn outlined(node: &Node, px: [u32; 2], size: [u32; 2], colours: &field::Valu
     outline(&colours.values, px, size, node.strength)
 }
 
-impl DynNode for Node {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        field::window::run(io, |px, colours, size| outline(colours, px, size, self.strength));
-    }
-}
+crate::called::called!(Node, field::window::run, outlined);
 
 pub type Is<'s> = crate::nodes::tone::Tone<'s>;
 

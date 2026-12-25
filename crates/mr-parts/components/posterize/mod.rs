@@ -11,7 +11,7 @@
 //! outside the accepted inputs.
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
-use mr_core::{Component, DynNode, Io};
+use mr_core::Component;
 
 /// The most levels; this many gives the input back.
 pub(crate) const MOST: u32 = 256;
@@ -83,11 +83,7 @@ impl Node {
     }
 }
 
-impl DynNode for Node {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        field::map::run(io, |px, c: &Rgb| Self::posterized(self, px, px, c));
-    }
-}
+crate::called::called!(Node, field::map::run, Node::posterized);
 
 pub type Is<'s> = crate::nodes::tone::Tone<'s>;
 

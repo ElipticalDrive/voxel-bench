@@ -40,7 +40,7 @@ use crate::edges::{
     field::{self, mean::Exact},
 };
 use crate::image::Rgb;
-use mr_core::{Component, DynNode, Io};
+use mr_core::Component;
 
 /// The largest reach.
 const MOST: u32 = 8;
@@ -257,11 +257,7 @@ pub fn smoothed(node: &Node, px: [u32; 2], size: [u32; 2], colours: &field::Valu
     smooth(&colours.values, px, size, node)
 }
 
-impl DynNode for Node {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        field::window::run(io, |px, colours, size| smooth(colours, px, size, self));
-    }
-}
+crate::called::called!(Node, field::window::run, smoothed);
 
 pub type Is<'s> = crate::nodes::tone::Tone<'s>;
 

@@ -9,7 +9,7 @@
 //! function per pixel reading two colours (`Access::AtAny`).
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
-use mr_core::{Component, DynNode, Io};
+use mr_core::Component;
 
 /// The embossed colour of pixel `px` of `colours`, a frame `size` large, by `strength` in 256ths
 /// and `direction` in eighth turns.
@@ -71,13 +71,7 @@ pub fn embossed(node: &Node, px: [u32; 2], size: [u32; 2], colours: &field::Valu
     emboss(&colours.values, px, size, node.strength, node.direction)
 }
 
-impl DynNode for Node {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        field::window::run(io, |px, colours, size| {
-            emboss(colours, px, size, self.strength, self.direction)
-        });
-    }
-}
+crate::called::called!(Node, field::window::run, embossed);
 
 pub type Is<'s> = crate::nodes::tone::Tone<'s>;
 

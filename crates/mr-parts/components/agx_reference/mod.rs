@@ -7,7 +7,7 @@ mod known;
 
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
-use mr_core::{Component, DynNode, FnDecl, Io};
+use mr_core::{Component, FnDecl};
 
 struct Node;
 
@@ -39,11 +39,7 @@ fn agx(c: Rgb) -> mr_core::Vec3 {
     by(&OUTSET, s).map(|v| v.max(0.0).powf(2.2) as f32)
 }
 
-impl DynNode for Node {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        field::map::run(io, |_, c: &Rgb| Rgb(agx(*c)));
-    }
-}
+crate::called::called!(Node, field::map::run, |_, _, _, c: &Rgb| Rgb(agx(*c)));
 
 pub type Is<'s> = crate::nodes::tone::Tone<'s>;
 

@@ -338,6 +338,7 @@ pub fn images(outputs: &[mr_core::compile::Output], extent: Option<[u32; 2]>) ->
 
 pub(crate) mod bands;
 pub mod box_tree;
+pub(crate) mod called;
 pub mod kd_tree;
 pub mod chain;
 pub mod cone;

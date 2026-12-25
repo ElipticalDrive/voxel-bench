@@ -39,14 +39,6 @@ pub struct Node {
     coloured: bool,
 }
 
-fn sample<S: Shares + ?Sized>(node: &Node, px: [u32; 2], extent: [u32; 2], share: &S, coloured: bool) -> Sample {
-    let i = 4 * (px[1] * extent[0] + px[0]);
-    let r = |k: u32| hash(hash(node.seed) ^ (i + k));
-    let (p, which) = ([0, 1, 2].map(|a| exact(r(a), node.range)), (r(3) % node.lights) as usize);
-    let [one] = share.share(p, which, px);
-    Sample { one, colours: if coloured { share.share(p, which, px) } else { [0.0; 3] } }
-}
-
 /// The probe asking the colours' shares too (`COLOURED`), or the one number alone.
 pub struct Asks<const COLOURED: bool>;
 
@@ -55,14 +47,19 @@ impl<const COLOURED: bool> Asks<COLOURED> {
     /// build gives it as its provider's own value).
     #[inline]
     pub fn samples<S: Shares + ?Sized>(node: &Node, px: [u32; 2], extent: [u32; 2], share: &S) -> Sample {
-        sample(node, px, extent, share, COLOURED)
+        let i = 4 * (px[1] * extent[0] + px[0]);
+        let r = |k: u32| hash(hash(node.seed) ^ (i + k));
+        let (p, which) = ([0, 1, 2].map(|a| exact(r(a), node.range)), (r(3) % node.lights) as usize);
+        let [one] = share.share(p, which, px);
+        Sample { one, colours: if COLOURED { share.share(p, which, px) } else { [0.0; 3] } }
     }
 }
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let (share, extent) = (io.input::<light_share::Value>(0).clone(), io.extent);
-        let out = Field::from_fn(io, |px| sample(self, px, extent, &*share, self.coloured));
+        let samples = if self.coloured { Asks::<true>::samples } else { Asks::<false>::samples };
+        let out = Field::from_fn(io, |px| samples(self, px, extent, &*share));
         io.put::<field::Value<Sample>>(0, Arc::new(out));
     }
 }

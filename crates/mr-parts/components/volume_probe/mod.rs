@@ -223,22 +223,18 @@ pub fn walks<C: Choices, T: VoxelVolume + ?Sized>(
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
         let v: &voxel_volume::Value = io.input(0);
-        let extent = io.extent;
-        let Node { seed, range, choices } = *self;
-        let at = |px: [u32; 2]| px[1] * extent[0] + px[0];
+        let (size, choices) = (io.extent, self.choices);
         match f {
             0 => {
-                let out = Field::from_fn(io, |px| sample(&**v, at(px), seed, range));
+                let out = Field::from_fn(io, |px| samples(choices, self, px, size, &**v));
                 io.put::<field::Value<Sample>>(0, Arc::new(out));
             }
             1 => {
-                let empty = |px| empty_box(choices, &**v, at(px), seed, range);
-                let out = Field::from_fn(io, empty);
+                let out = Field::from_fn(io, |px| empties(choices, self, px, size, &**v));
                 io.put::<field::Value<BoxSample>>(1, Arc::new(out));
             }
             _ => {
-                let walks = |px| walk(choices, &**v, at(px), seed, range);
-                let out = Field::from_fn(io, walks);
+                let out = Field::from_fn(io, |px| walks(choices, self, px, size, &**v));
                 io.put::<field::Value<WalkSample>>(2, Arc::new(out));
             }
         }
