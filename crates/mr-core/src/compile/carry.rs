@@ -4,7 +4,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::{Program, Slot, failure::Failure, over_gates::OverGate};
+use crate::asynchronous::{Gift, Tap};
+use super::{Program, Slot, arrived::FarOpen, failure::Failure, over_gates::OverGate};
 
 /// The state words of several nodes ([`Program::closure_of`]) as their layout (per entry its
 /// count of bindings and each one's length) and all their words after each other.
@@ -169,27 +170,62 @@ impl Program {
     /// the slot holds its type's empty value and they are not called natively.
     pub(super) fn carry_arrived(&mut self) {
         for k in 0..self.arriving.len() {
-            let (root, shadows) = (self.arriving[k].root, self.arriving[k].shadows.clone());
-            let arrived = self.arriving[k].tap.take();
-            let states = arrived.as_deref().map(decode_states);
-            if states.is_none() {
-                self.empty_now.insert(root);
-                // An observation of a type with no empty value holds no value then.
-                let native = self.plan.empty.get(&root).map(|&z| self.empty_value(z));
-                self.slots[root] = Slot { native, ..Slot::default() };
-            }
-            let (carried, empties) = (self.arriving[k].carried.clone(), self.arriving[k].empties.clone());
-            if let Some(states) = &states {
-                let after = shadows.len() + carried.len() + empties.len();
-                for (i, &s) in shadows.iter().enumerate() {
-                    self.give_knobs(s, knobs_of(&states[after + i][0]));
+            let arrived = match &self.arriving[k].tap {
+                // Given as the far machine's run ends, within the run (`Program::cross_far`).
+                Tap::Run(..) => continue,
+                Tap::Input(name) => {
+                    let name = name.clone();
+                    self.giver(&name).ok().and_then(|g| g.value.clone()).filter(|w| !w.is_empty())
                 }
+                tap => tap.take(),
+            };
+            self.give_arrived(k, arrived.as_deref());
+        }
+    }
+
+    /// Runs function `f` of the far run `far_open[k]` on engine `e`: given first the state words
+    /// of the nodes the open functions entering it are made over, as they stand now; as it ends,
+    /// the nodes made again for those leaving it take the words it was given.
+    pub(super) fn cross_far(&mut self, k: usize, f: usize, e: usize) {
+        let FarOpen { node, gifts, arriving } = self.far_open[k].clone();
+        let words = gifts.iter().map(|(_, gift)| match gift {
+            Gift::Open(ids, values, empties) => self.closure_state(ids, values, empties),
+            Gift::Stored(_) => unreachable!("open functions entering"),
+        });
+        let words: Vec<Vec<u32>> = words.collect();
+        fn run(p: &mut Program, node: usize) -> &mut crate::far::Running {
+            p.dynamic[node].as_any_mut().downcast_mut().expect("a far run")
+        }
+        run(self, node).give_open(words);
+        self.run_on(node, f, e, None);
+        let left = run(self, node).left_open().to_vec();
+        for (words, k) in left.iter().zip(arriving) {
+            self.give_arrived(k, Some(words));
+        }
+    }
+
+    /// Gives the nodes made again for the arriving open functions `arriving[k]` the state words
+    /// `arrived`; none: their slot holds its type's empty value.
+    fn give_arrived(&mut self, k: usize, arrived: Option<&[u32]>) {
+        let (root, shadows) = (self.arriving[k].root, self.arriving[k].shadows.clone());
+        let states = arrived.map(decode_states);
+        if states.is_none() {
+            self.empty_now.insert(root);
+            // An observation of a type with no empty value holds no value then.
+            let native = self.plan.empty.get(&root).map(|&z| self.empty_value(z));
+            self.slots[root] = Slot { native, ..Slot::default() };
+        }
+        let (carried, empties) = (self.arriving[k].carried.clone(), self.arriving[k].empties.clone());
+        if let Some(states) = &states {
+            let after = shadows.len() + carried.len() + empties.len();
+            for (i, &s) in shadows.iter().enumerate() {
+                self.give_knobs(s, knobs_of(&states[after + i][0]));
             }
-            self.give_states(&shadows, states.as_deref());
-            if let Some(states) = &states {
-                self.give_carried(&carried, states, shadows.len());
-                self.take_empties(&empties, states, shadows.len() + carried.len());
-            }
+        }
+        self.give_states(&shadows, states.as_deref());
+        if let Some(states) = &states {
+            self.give_carried(&carried, states, shadows.len());
+            self.take_empties(&empties, states, shadows.len() + carried.len());
         }
     }
 

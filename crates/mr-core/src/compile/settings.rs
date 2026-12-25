@@ -247,7 +247,7 @@ impl Program {
     }
 
     /// The node object of input node `name`.
-    fn giver(&mut self, name: &str) -> Result<&mut crate::input::Giver, String> {
+    pub(super) fn giver(&mut self, name: &str) -> Result<&mut crate::input::Giver, String> {
         let n = self.plan.nodes.iter().position(|p| p.id == name);
         n.and_then(|n| self.dynamic[n].as_any_mut().downcast_mut::<crate::input::Giver>())
             .ok_or(format!("no input node `{name}`"))

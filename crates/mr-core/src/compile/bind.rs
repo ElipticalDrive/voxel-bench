@@ -242,7 +242,10 @@ pub(super) fn offers(m: &mut Making, ports: &[Port], unoffered: &[crate::structu
 /// having no stored form is `unsure`: placing it would say so again.
 pub(super) fn outputs(m: &Making, structure: &BuiltStructure, unsure: &mut HashSet<usize>, errors: &mut Vec<Invalid>) -> Vec<(String, usize)> {
     let mut outputs = vec![];
-    for (name, e) in structure.outputs.iter().filter(|(_, e)| !m.unmade.contains(&e.node)) {
+    // Open functions leaving a far machine's part of a program are no values of its outputs:
+    // the state they are made over is handed on (`Program::hands`).
+    let handed = |name: &String| structure.opened.iter().any(|o| o.name == *name && o.over.is_some());
+    for (name, e) in structure.outputs.iter().filter(|(n, e)| !m.unmade.contains(&e.node) && !handed(n)) {
         let (n, p) = match find(&m.nodes, e, true) {
             Ok(at) => at,
             Err(err) => {

@@ -2,7 +2,7 @@
 //! makes them again.
 use std::collections::HashMap;
 
-use crate::{Domain, Port, structure::{EdgeSpec, End}};
+use crate::{Domain, Port, structure::{BuiltStructure, EdgeSpec, End}, wire};
 use super::whole::Whole;
 
 /// What a source hands on for one output read asynchronously: the stored form of one of its
@@ -22,7 +22,7 @@ pub(crate) enum Gift {
 /// stored value its open functions read, which value (numbered over all the nodes, each value
 /// once: [`values`]); and the outputs of it called through a late or asynchronous edge, which
 /// hold their type's empty value where that edge has none ([`empties`]).
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Called {
     pub(crate) id: String,
     /// The structure's node it is (made again or not).
@@ -69,7 +69,7 @@ pub(crate) fn values(called: &[Called]) -> Vec<(String, usize)> {
 }
 
 /// What open functions handed between programs are made over.
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct HandedClosure {
     /// Their node, then every node they call, at any depth ([`closure`]).
     pub(crate) nodes: Vec<Called>,
@@ -79,9 +79,65 @@ pub(crate) struct HandedClosure {
 
 impl HandedClosure {
     /// What a source hands on for them.
-    pub(super) fn gift(&self) -> Gift {
+    pub(crate) fn gift(&self) -> Gift {
         Gift::Open(self.nodes.iter().map(|n| n.id.clone()).collect(), values(&self.nodes), empties(&self.nodes))
     }
+
+    /// Itself, the nodes it is made over named as `id` names them where its source holds them.
+    pub(crate) fn named(mut self, id: impl Fn(&str) -> String) -> HandedClosure {
+        self.nodes.iter_mut().for_each(|n| n.id = id(&n.id));
+        self
+    }
+
+    /// Itself in a message to another machine, field by field.
+    pub(crate) fn put(&self, m: wire::Out) -> wire::Out {
+        let pairs = |m: wire::Out, l: &[(usize, usize)]| l.iter().fold(m.u64(l.len() as u64), |m, p| m.u64(p.0 as u64).u64(p.1 as u64));
+        let bits = |m: wire::Out, l: &[(&'static str, u32)]| l.iter().fold(m.u64(l.len() as u64), |m, p| m.str(p.0).u32(p.1));
+        self.nodes.iter().fold(m.u64(self.output as u64).u64(self.nodes.len() as u64), |m, c| {
+            let m = m.str(&c.id).str(&c.origin).str(&c.component);
+            let m = c.knobs.iter().fold(m.u64(c.knobs.len() as u64), |m, k| m.str(&k.0).f64(k.1));
+            let m = c.without.iter().fold(m.u64(c.without.len() as u64), |m, f| m.str(f));
+            let m = c.calls.iter().fold(m.u64(c.calls.len() as u64), |m, x| m.u64(x.0 as u64).u64(x.1 as u64).u64(x.2 as u64));
+            let m = pairs(m, &c.reads);
+            let m = c.empties.iter().fold(m.u64(c.empties.len() as u64), |m, o| m.u64(*o as u64));
+            let m = bits(bits(m, &c.held.inputs), &c.held.outputs);
+            c.held.knobs.iter().fold(m.u64(c.held.knobs.len() as u64), |m, k| m.str(k.0).f64(k.1))
+        })
+    }
+
+    /// What [`HandedClosure::put`] wrote.
+    pub(crate) fn take(m: &mut wire::In) -> std::io::Result<HandedClosure> {
+        fn list<T>(m: &mut wire::In, one: impl Fn(&mut wire::In) -> std::io::Result<T>) -> std::io::Result<Vec<T>> {
+            (0..m.u64()?).map(|_| one(m)).collect()
+        }
+        let n = |m: &mut wire::In| m.u64().map(|v| v as usize);
+        let output = n(m)?;
+        let nodes = list(m, |m| {
+            Ok(Called {
+                id: m.str()?,
+                origin: m.str()?,
+                component: m.str()?,
+                knobs: list(m, |m| Ok((m.str()?, m.f64()?)))?,
+                without: list(m, wire::In::name)?,
+                calls: list(m, |m| Ok((n(m)?, n(m)?, n(m)?)))?,
+                reads: list(m, |m| Ok((n(m)?, n(m)?)))?,
+                empties: list(m, n)?,
+                held: crate::parts::Held {
+                    inputs: list(m, |m| Ok((m.name()?, m.u32()?)))?,
+                    outputs: list(m, |m| Ok((m.name()?, m.u32()?)))?,
+                    knobs: list(m, |m| Ok((m.name()?, m.f64()?)))?,
+                },
+            })
+        })?;
+        Ok(HandedClosure { nodes, output })
+    }
+}
+
+/// What the open functions output `end` of `structure` gives are made over ([`closure`]), no gate
+/// of it stood on its edges yet and nothing arriving: of open functions between machines
+/// ([`crate::far`]), which call through plain edges alone.
+pub(crate) fn handed(structure: &BuiltStructure, lib: &crate::Library, inputs: &[crate::input::Input], end: &End) -> Result<HandedClosure, String> {
+    closure_of(&Whole::new(structure, lib, &[], inputs), &|_| false, end)
 }
 
 /// The node of the structure whose output `end` hands on, across any gates, and that output's

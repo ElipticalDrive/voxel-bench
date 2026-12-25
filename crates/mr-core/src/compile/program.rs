@@ -15,7 +15,7 @@ use crate::{
 use super::{
     Call, CallerSet, Counted, Node, NodeState, Program, Slot, Source, each_once,
     asked::Asked,
-    arrived::{Arriving, arrived_shadows},
+    arrived::{Arriving, arrived_shadows, far_after, far_open},
     bind::{Edges, Slots, bind_edges, observed, offers, outputs, slots},
     builds::{BuildWhen, Form, build_now, to_build, unfit},
     edges::{EdgeHow, EdgeShown, bound, check_marks, edge_report},
@@ -46,7 +46,7 @@ struct MadeAgain {
 fn made_again(m: &mut Making, given: Given, late: &mut Late, errors: &mut Vec<Invalid>) -> MadeAgain {
     let mut shadow = HashMap::new();
     // Refused only where the library lacks a component the split found in it: never beside another.
-    let arriving = arrived_shadows(m, given.arrivals, &mut shadow).unwrap_or_else(|e| {
+    let arriving = arrived_shadows(m, given, &mut shadow).unwrap_or_else(|e| {
         errors.extend(e);
         vec![]
     });
@@ -483,6 +483,11 @@ impl Program {
         let mut edges = bind_edges(&mut m, structure, arrivals, &mut errors);
         let MadeAgain { arriving, over_gates, shadow } = made_again(&mut m, given, &mut edges.late, &mut errors);
         let OverGates { all: over_gates, own: crossed_own, root: crossed_root, lost } = over_gates;
+        let far_open = far_open(&m, given, &arriving);
+        // The open functions leaving a far machine's part of a program: their state is handed on.
+        let handed = |o: &crate::structure::Opened| structure.outputs.iter().any(|(n, _)| *n == o.name);
+        let hands: Vec<(String, asynchronous::Gift)> =
+            structure.opened.iter().filter(|o| handed(o)).filter_map(|o| Some((o.name.clone(), o.over.as_ref()?.gift()))).collect();
         let Slots { late, copies, ports, writer } = slots(&mut m, &edges.late.stored, &edges.iterated);
         // The nodes of which it is not known what they do or where they run, refused already: an
         // input bound to what is refused, or left without what it needs, or no engine.
@@ -551,7 +556,7 @@ impl Program {
             .collect();
         let (first, refused) = pieces_first(&plan, structure);
         errors.extend(refused);
-        let after = [given_after(&plan, &over_gates), first].concat();
+        let after = [given_after(&plan, &over_gates), far_after(&plan, &far_open, &arriving), first].concat();
         let ((full, blocks), refused) = order(&plan, &iterated, &after, &unsure);
         errors.extend(refused);
         let (mut rounds, refused) = rounds_of(&plan, &iterated, blocks, &outputs);
@@ -674,6 +679,8 @@ impl Program {
                 empty_now: HashSet::new(),
                 own_fn: arriving.iter().flat_map(|a| a.own.iter().copied()).chain(crossed_own).chain(feature_own).collect(),
                 over_gates,
+                far_open,
+                hands,
                 given: HashMap::new(),
                 given_knobs: HashMap::new(),
                 kept_nodes: HashSet::new(),

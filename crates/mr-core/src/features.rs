@@ -432,7 +432,7 @@ pub(crate) fn gathered(structure: &BuiltStructure, lib: &Library) -> (Applied, V
         .iter()
         .zip(&comps)
         .filter_map(|(n, c)| c.is_none().then_some(&n.id))
-        .chain(structure.inputs.iter().filter(|i| twice(&i.name) || crate::input::stored_type(lib, &i.ty).is_err()).map(|i| &i.name))
+        .chain(structure.inputs.iter().filter(|i| twice(&i.name) || !crate::input::typed(structure, lib, i)).map(|i| &i.name))
         .collect();
     let untyped = structure.edges.iter().filter(|e| unknown.contains(&e.from.node) || unknown.contains(&e.to.node));
     let mut refused: Vec<End> = untyped.map(|e| e.to.clone()).collect();

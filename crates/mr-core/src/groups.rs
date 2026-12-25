@@ -210,7 +210,7 @@ fn refused(structure: &BuiltStructure, lib: &Library) -> Refused {
     let mut inputs = vec![];
     // Refused where it is made a node: one of no known component, an input node read of no known type.
     let itself = |id: &String| match (structure.nodes.iter().find(|n| n.id == *id), structure.inputs.iter().find(|i| i.name == *id)) {
-        (_, Some(i)) => crate::input::is_read(structure, id) && crate::input::stored_type(lib, &i.ty).is_err(),
+        (_, Some(i)) => crate::input::is_read(structure, id) && !crate::input::typed(structure, lib, i),
         (Some(n), _) => lib.component(&n.component).is_none(),
         _ => false,
     };

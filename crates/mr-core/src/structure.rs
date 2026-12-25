@@ -161,7 +161,7 @@ mod conversion;
 mod settings;
 mod typed;
 mod written;
-pub use built::{BuiltStructure, EdgeSpec, End, GateSpec, GroupSpec, INPUT_PORT, InputSpec, NodeSpec, Through};
+pub use built::{BuiltStructure, EdgeSpec, End, GateSpec, GroupSpec, INPUT_PORT, InputSpec, NodeSpec, Opened, Through};
 pub use conversion::{CONVERSION_FORM, Conversion, Converted, GivesOf, TakesOf};
 pub use settings::{PLACE, Said, Settings};
 pub use typed::{Given, Holds, Marked, Part, Placed, Read, Reads};

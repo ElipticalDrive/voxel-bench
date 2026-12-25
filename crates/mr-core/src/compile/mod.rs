@@ -328,6 +328,11 @@ pub struct Program {
     features: Vec<crate::features::Supported>,
     /// Open functions carried across gates (`crossed_shadows`).
     over_gates: Vec<OverGate>,
+    /// Open functions entering and leaving the far runs among its nodes ([`crate::far`]).
+    far_open: Vec<arrived::FarOpen>,
+    /// Of a far machine's part of a program: per output by which open functions leave it, what
+    /// is handed on for them, given with the outputs' values ([`Program::next_values`]).
+    hands: Vec<(String, asynchronous::Gift)>,
     /// Per node made again for open functions that crossed (a gate, or from another program),
     /// the state words it was last given.
     given: HashMap<usize, Vec<Vec<u32>>>,

@@ -49,6 +49,15 @@
 //! otherwise starts over, across the machines too, and the input nodes filling such state are
 //! named here ([`Program::restarted`]). Where it cannot, the taking over is refused, in its words.
 //!
+//! Open functions cross between machines, either way and from one far machine to another: they
+//! run where their caller runs, so no call crosses. What crosses, once a run, is the state they
+//! run over: the state words of their node and of every node they call, then the stored words of
+//! each value they read (the sequence an asynchronous edge hands between programs,
+//! [`Program::closure_words`]), given as any value entering or leaving; the caller's side makes
+//! those nodes again, their open functions only, over the words that came. The components made
+//! again on a far machine are code it runs: they stand in what it states it runs ([`identity`]),
+//! with their code. The cost is the state's size, sent where it is another than before.
+//!
 //! A knob of a node there is set as any other ([`Program::set_knob`]), at once: the far side sets
 //! it on its program, between two of its runs, or refuses it, in its words.
 //!
@@ -66,14 +75,16 @@
 //! the program (a value made there, read elsewhere, what is made of it read there again in the
 //! same run: an edge on the way marked late or asynchronous makes it one); a group of values
 //! made there and elsewhere read whole there; a late value entering whose reader starts it as
-//! another input, where that one does not enter too. Open functions do not cross. Coarser than
+//! another input, where that one does not enter too; open functions between machines over an
+//! edge that is late, asynchronous, iterated or gated, or calling through such an edge, or
+//! calling those of a node of another machine than theirs. Coarser than
 //! on one machine, a machine's nodes being one node here: where a switch makes a node there
 //! otherwise, everything made here of any value of that machine starts over, not of that node's
 //! alone; and an input entering a machine is named to be given again for all that is made of it.
 mod run;
 
 pub use run::cut;
-pub(crate) use run::{Run, Running, There, again, machine_of, run_with, there};
+pub(crate) use run::{Run, Running, There, again, machine_of, made_over, run_with, there};
 
 use run::Told;
 use std::{
@@ -264,6 +275,7 @@ fn cut_lines(cut: &BuiltStructure) -> Vec<String> {
         held,
         asked,
         given,
+        opened,
         stated,
         gated,
         refused,
@@ -320,6 +332,11 @@ fn cut_lines(cut: &BuiltStructure) -> Vec<String> {
     }
     lines.extend(outputs.iter().map(|(name, end)| format!("output {name} shows {end}")));
     lines.extend(asked.iter().map(|(name, parts)| format!("output {name} asks the parts {}", parts.join(" "))));
+    for crate::structure::Opened { name, components, over } in opened {
+        // What they are made over is told by the caller, never in a cut as made.
+        let told = if over.is_some() { ", as told" } else { "" };
+        lines.push(format!("open functions at {name}, made again of the components {}{told}", components.join(" ")));
+    }
     // Set by the compiler, the system or the checks, never in a cut as made: written all the same.
     let set = [
         (!without.is_empty()).then(|| format!("without {without:?}")),
@@ -342,7 +359,18 @@ pub fn underived(structure: &BuiltStructure, lib: &Library) -> Vec<crate::Invali
     let mut refused = vec![];
     for machine in structure.topology.far_machines() {
         let Ok(cut) = cut(structure, lib, machine) else { continue };
-        for n in cut.nodes.iter().filter(|n| lib.component(&n.component).is_some() && lib.code().runs(&n.component).is_none()) {
+        let unknown = |c: &String| lib.component(c).is_some() && lib.code().runs(c).is_none();
+        for (o, c) in cut.opened.iter().flat_map(|o| o.components.iter().map(move |c| (o, c))).filter(|(_, c)| unknown(c)) {
+            refused.push(crate::Invalid::new(
+                &o.name,
+                format!(
+                    "its open functions are made again on machine `{machine}` of `{c}`, whose code the build did not \
+                     derive (a component made in this process): a component runs on a far machine only where its \
+                     code is known"
+                ),
+            ));
+        }
+        for n in cut.nodes.iter().filter(|n| unknown(&n.component)) {
             refused.push(crate::Invalid::new(
                 &n.id,
                 format!(
@@ -357,9 +385,11 @@ pub fn underived(structure: &BuiltStructure, lib: &Library) -> Vec<crate::Invali
     refused
 }
 
-/// The components the nodes of `cut` are of, by name, sorted.
+/// The components the nodes of `cut` are of, and those of the nodes made again there for open
+/// functions entering, by name, sorted.
 fn used_components(cut: &BuiltStructure) -> Vec<&str> {
-    let mut used: Vec<&str> = cut.nodes.iter().map(|n| n.component.as_str()).collect();
+    let again = cut.opened.iter().flat_map(|o| &o.components);
+    let mut used: Vec<&str> = cut.nodes.iter().map(|n| &n.component).chain(again).map(String::as_str).collect();
     used.sort_unstable();
     used.dedup();
     used

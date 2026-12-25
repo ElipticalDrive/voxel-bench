@@ -83,6 +83,18 @@ impl Program {
     /// value that is there, and so does an output another part makes (outputs made apart,
     /// [`crate::asynchronous`]): the last value it finished (the empty value before the first).
     pub fn next_values(&mut self) -> Result<Vec<Output>, Failure> {
+        let mut values = self.next_stated()?;
+        // Open functions leaving a far machine's part of a program: the state they are made over.
+        for (name, gift) in self.hands.clone() {
+            let asynchronous::Gift::Open(ids, read, empties) = gift else { continue };
+            let words = self.closure_words(&ids, &read, &empties)?.into();
+            values.push(Output { name, ty: String::new(), parts: vec![], words, extent: None, lives: None, shared: None, instead: None });
+        }
+        Ok(values)
+    }
+
+    /// [`Program::next_values`] of the outputs the structure states.
+    fn next_stated(&mut self) -> Result<Vec<Output>, Failure> {
         self.next_as(|p, name, slot| {
             let (mut lives, mut shared, mut instead) = (None, None, None);
             match p.format(&name) {
@@ -454,7 +466,10 @@ impl Program {
                     None => {
                         // What it gave last is let go first: a node keeping it may patch it in place.
                         written(&p.plan.nodes[n], f).into_iter().for_each(|s| p.last[s].native = None);
-                        p.run_on(n, f, e, None);
+                        match p.far_open.iter().position(|o| o.node == n) {
+                            Some(k) => p.cross_far(k, f, e),
+                            None => p.run_on(n, f, e, None),
+                        }
                     }
                 }));
             } else {

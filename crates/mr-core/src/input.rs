@@ -292,6 +292,10 @@ pub(crate) fn set_field(sets: &mut Vec<InputSet>, name: &str, field: &str, value
 /// `words`, a value of `given` set at input node `name`, as the node's `port` holding `held`
 /// takes it: without the parts besides those its readers read ([`narrowed`]); or why it is none.
 pub(crate) fn taken(port: &Port, held: &InputElement, name: &str, given: &InputElement, words: &Arc<[u32]>) -> Result<Arc<[u32]>, String> {
+    // Open functions entering from another machine: the state words they are made over.
+    if port.stored.is_none() {
+        return Ok(words.clone());
+    }
     if held.within(given) {
         return Ok(narrowed(port, given, words)?.into());
     }
@@ -321,9 +325,42 @@ pub(crate) struct Input {
     given: Option<Vec<u32>>,
     /// Its knobs with their values ([`knobs`]).
     knobs: Vec<(crate::InputKnob, f64)>,
+    /// Of a far machine's part of a program ([`crate::far`]), where open functions enter by it:
+    /// what they are made over. Its value is their state words, and the program makes those
+    /// nodes again.
+    opened: Option<crate::asynchronous::HandedClosure>,
+}
+
+/// The port of input node `name` of `structure` as open functions enter by it: its reader's, the
+/// type's own facts alone.
+fn opened_port(structure: &BuiltStructure, lib: &Library, name: &str) -> Result<Port, String> {
+    let reader = structure.edges.iter().find(|e| e.from.node == name).and_then(|e| {
+        let c = crate::parts::component(lib, structure, structure.nodes.iter().find(|n| n.id == e.to.node)?)?;
+        c.inputs.into_iter().find(|p| p.name == e.to.port)
+    });
+    let p = reader.ok_or("open functions enter by it, and no input of a known component reads them")?;
+    Ok(Port {
+        name: INPUT_PORT,
+        need: Need::Always,
+        asynchronous: false,
+        starts_as: None,
+        within: vec![],
+        offers: vec![],
+        uses: vec![],
+        only_with: vec![],
+        carries: vec![],
+        reads: vec![],
+        gives: vec![],
+        ..p
+    })
 }
 
 impl Input {
+    /// What the open functions entering by it are made over, where such do.
+    pub(crate) fn opened(&self) -> Option<&crate::asynchronous::HandedClosure> {
+        self.opened.as_ref()
+    }
+
     /// Its type's port, holding the parts its readers read ([`crate::parts`]).
     pub(crate) fn port(&self) -> &Port {
         &self.port
@@ -354,6 +391,13 @@ fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
     Invalid::new(at, reason)
 }
 
+/// Whether input node `spec` of `structure` is of a type it can stand as a node of: a stored type
+/// of the library, or open functions entering a far machine's part of a program, told what they
+/// are made over ([`crate::far`]).
+pub(crate) fn typed(structure: &BuiltStructure, lib: &Library, spec: &crate::structure::InputSpec) -> bool {
+    structure.opened.iter().any(|o| o.name == spec.name && o.over.is_some()) || stored_type(lib, &spec.ty).is_ok()
+}
+
 /// Whether an edge or an output of `structure` reads input node `name`.
 pub(crate) fn is_read(structure: &BuiltStructure, name: &str) -> bool {
     structure.edges.iter().any(|e| e.from.node == name) || structure.outputs.iter().any(|(_, e)| e.node == name)
@@ -381,7 +425,12 @@ pub(crate) fn expand(structure: &BuiltStructure, lib: &Library) -> ((BuiltStruct
         if !is_read(structure, &spec.name) {
             continue;
         }
-        let port = match stored_type(lib, &spec.ty) {
+        let opened = structure.opened.iter().find(|o| o.name == spec.name).and_then(|o| o.over.clone());
+        let port = match &opened {
+            Some(_) => opened_port(structure, lib, &spec.name),
+            None => stored_type(lib, &spec.ty),
+        };
+        let port = match port {
             Ok(port) => port,
             Err(e) => {
                 errors.push(invalid(&spec.name, e));
@@ -389,6 +438,15 @@ pub(crate) fn expand(structure: &BuiltStructure, lib: &Library) -> ((BuiltStruct
                 continue;
             }
         };
+        let node = |g: &mut BuiltStructure| {
+            g.nodes.push(NodeSpec { id: spec.name.clone(), component: format!("input : {}", spec.ty), knobs: vec![], unit: None, api: None, on: vec![], by: None, places: spec.places.clone() });
+        };
+        if opened.is_some() {
+            node(&mut g);
+            let element = InputElement::of(&spec.ty, &[]);
+            inputs.push(Input { node: spec.name.clone(), element, port, given: None, knobs: vec![], opened });
+            continue;
+        }
         let held = structure.held(&spec.name).output(INPUT_PORT);
         let element = InputElement::given(&spec.ty, &port, held);
         let port = port.holding(held);
@@ -401,8 +459,8 @@ pub(crate) fn expand(structure: &BuiltStructure, lib: &Library) -> ((BuiltStruct
                 None
             }
         };
-        g.nodes.push(NodeSpec { id: spec.name.clone(), component: format!("input : {}", spec.ty), knobs: vec![], unit: None, api: None, on: vec![], by: None, places: spec.places.clone() });
-        inputs.push(Input { node: spec.name.clone(), element, port, given, knobs });
+        node(&mut g);
+        inputs.push(Input { node: spec.name.clone(), element, port, given, knobs, opened: None });
     }
     g.refused.extend(structure.edges.iter().filter(|e| none.contains(&&e.from.node)).map(|e| e.to.clone()));
     g.outputs.retain(|(_, e)| !none.contains(&&e.node));
@@ -414,6 +472,19 @@ impl Input {
     /// Its declaration: its type out, one function once a run writing it whole, with no code
     /// of its own, so run by any native API.
     pub(crate) fn component(&self, lib: &Library) -> Component {
+        if self.opened.is_some() {
+            // The open functions are those of the nodes the program makes again; its own stands
+            // for them and is never called.
+            return Component {
+                outputs: vec![self.port.clone().handed_on()],
+                functions: vec![FnDecl {
+                    writes: vec![Write::Output { port: 0, how: Out::Callable }],
+                    apis: lib.apis().iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect(),
+                    ..FnDecl::new("arrived", Domain::Open)
+                }],
+                ..Component::new("Hands on the open functions another machine gave.", crate::node_maker(made_by_the_system))
+            };
+        }
         Component {
             outputs: vec![self.port.clone().handed_on()],
             functions: vec![FnDecl {
@@ -452,6 +523,11 @@ impl Giver {
     /// why they are not one; whether they differ from the value it held, compared only if
     /// `compared`.
     pub(crate) fn set(&mut self, words: Arc<[u32]>, compared: bool) -> Result<bool, String> {
+        // The state words of open functions: no elements of a stored form.
+        if self.port.stored.is_none() {
+            self.value = Some(words);
+            return Ok(true);
+        }
         whole(&self.port, &words)?;
         let words = match self.knobs.iter().all(|(k, v)| *v == k.knob.default) {
             true => words,

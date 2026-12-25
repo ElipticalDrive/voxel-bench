@@ -451,6 +451,31 @@ pub(crate) fn expand(
     });
     errors.extend(wrong);
     let read = read_here(structure, &far);
+    // Open functions between machines: what crosses is the state of the nodes they are made
+    // over, once a run, and the other side makes those nodes again. Why those of `e` do not.
+    let marked = |e: &EdgeSpec| !plain(e) || !e.gates.is_empty() || forced(e);
+    let open_refused = |e: &EdgeSpec| -> Option<String> {
+        if marked(e) {
+            return Some(
+                "open functions between machines over an edge that is late, asynchronous, iterated or gated: not \
+                 built; their state crosses once a run, over an edge with no mark"
+                    .into(),
+            );
+        }
+        let (nodes, through) = crate::far::made_over(structure, lib, &e.from)?;
+        if let Some(d) = through.iter().map(|&j| &structure.edges[j]).find(|d| marked(d)) {
+            return Some(format!(
+                "open functions between machines that call through an edge that is late, asynchronous, iterated or \
+                 gated ({} -> {}): not built",
+                d.from, d.to
+            ));
+        }
+        let other = nodes.iter().find(|n| far(n) != far(&e.from.node))?;
+        Some(format!(
+            "open functions between machines that call those of a node of another machine than theirs (`{other}`): \
+             not built; put the nodes they are made over on one machine"
+        ))
+    };
     let mut mixed: Vec<usize> = vec![];
     for (of, e) in structure.edges.iter().enumerate() {
         let (from_far, to_far) = (far(&e.from.node), far(&e.to.node));
@@ -525,6 +550,8 @@ pub(crate) fn expand(
             false => String::new(),
         };
         let other = into.filter(|p| crossing && p.ty != port.ty);
+        // Of open functions between machines, what they are made over.
+        let mut over = None;
         let refused = if let Some(p) = other {
             let why = crate::split::whole_or_piece(&port, p).unwrap_or_default();
             Some(format!("mismatched types: {} carries {}, {} takes {}{why}", e.from, port.category_name(), e.to, p.category_name()))
@@ -532,13 +559,20 @@ pub(crate) fn expand(
             Some(format!("mismatched types: {} does not take an asynchronous edge", e.to))
         } else if e.fuse == Some(true) {
             Some(format!("a gated edge is never fused: its gates stand on it in the compiled program{between}"))
-        } else if (how != Some(Out::Callable) || crossing) && port.stored.is_none() {
+        } else if how != Some(Out::Callable) && port.stored.is_none() {
             Some(format!(
                 "mismatched types: a gate on an edge carrying {}, which has no stored form to send: a gate sends what crosses as bytes, and a value is bytes only in its type's stored form{between}",
                 port.category_name()
             ))
         } else if crossing && how == Some(Out::Callable) {
-            Some(format!("open functions do not cross to another machine: what they run over would have to{between}"))
+            let made = open_refused(e).map_or_else(|| crate::asynchronous::handed(structure, lib, inputs, &e.from), Err);
+            match made {
+                Ok(made) => {
+                    over = Some(made);
+                    None
+                }
+                Err(why) => Some(format!("{why}{between}")),
+            }
         } else {
             settings.as_ref().err().cloned()
         };
@@ -578,7 +612,7 @@ pub(crate) fn expand(
         // once, in order.
         let caller = last.asynchronous;
         let mut from = match from_far {
-            Some(m) => run_of(&mut runs, m).leaves(&e.from, &port, how),
+            Some(m) => run_of(&mut runs, m).leaves(&e.from, &port, how, over.clone()),
             None => e.from.clone(),
         };
         let same = out.edges.iter().filter(|g| g.shown == shown).count();
@@ -626,7 +660,10 @@ pub(crate) fn expand(
         last.from = from;
         if let Some(m) = to_far {
             let reader = into.expect("checked: known");
-            last.to = run_of(&mut runs, m).enters(origins[of], &e.to, &port, (reader, e.late), &structure.held(&e.to.node).knobs);
+            // Made on another far machine, their state is held here by the nodes made again.
+            let over = over.map(|c| if from_far.is_some() { c.named(crate::compile::arrived_id) } else { c });
+            let knobs = &structure.held(&e.to.node).knobs;
+            last.to = run_of(&mut runs, m).enters(origins[of], &e.to, &port, (reader, e.late), knobs, over);
         }
         // Entering with others as one value, it is there already.
         let one = out.structure.edges.iter().position(|d| to_far.is_some() && d.to == last.to);
@@ -668,7 +705,7 @@ pub(crate) fn expand(
             errors.push(invalid(end, format!("mismatched types: output `{name}` carries {}, which has no stored form", port.category_name())));
             continue;
         }
-        let end = run_of(&mut runs, m).leaves(end, &port, how);
+        let end = run_of(&mut runs, m).leaves(end, &port, how, None);
         out.structure.outputs.push((name.clone(), end));
     }
     // The far machines' nodes run there, one node here for each machine.

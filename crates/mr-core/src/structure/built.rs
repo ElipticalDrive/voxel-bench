@@ -244,6 +244,9 @@ pub struct BuiltStructure {
     /// outputs are all of one run, as the rest asks for them, and what a view requests of them was
     /// judged with their readers there ([`crate::features`]).
     pub given: Option<Vec<(String, Vec<String>)>>,
+    /// Of a far machine's part of a program: the open functions entering and leaving it
+    /// ([`Opened`]); set by the system.
+    pub opened: Vec<Opened>,
     /// Per generator's output feeding an input node of a structure compiled with its generators
     /// ([`crate::feed::Generated::joined`]), the fields that input node was given (the parts of its
     /// type it states held, as the input node would); set by the system.
@@ -263,6 +266,19 @@ pub struct BuiltStructure {
     /// ([`Call::Output`](crate::source::Call), and `Named` where it was given one), and which
     /// unit is the default one (`DefaultUnit`).
     pub places: Places,
+}
+
+/// Open functions entering or leaving a far machine's part of a program ([`crate::far`]): what
+/// crosses is the state of the nodes they are made over, which their callers' side makes again.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Opened {
+    /// The input node they arrive at, or the output they leave by.
+    pub name: String,
+    /// Of those entering: the components of the nodes they are made over, made again in this
+    /// part, each once, sorted.
+    pub components: Vec<String>,
+    /// What they are made over, as the rest of the program has it compiled; none until it tells.
+    pub(crate) over: Option<crate::asynchronous::HandedClosure>,
 }
 
 /// A gate of an edge, as the node standing for it on the edge is said in messages.

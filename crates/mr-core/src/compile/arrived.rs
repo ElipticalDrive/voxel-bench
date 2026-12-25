@@ -2,11 +2,11 @@
 
 use std::collections::HashMap;
 
-use crate::{Component, Knobs, asynchronous::{self, Arrival, Called, HandedClosure}};
+use crate::{Component, Domain, Knobs, asynchronous::{self, Called, Gift, HandedClosure, Tap}, backend::Plan};
 use super::{
     Call,
     failure::{Invalid, invalid},
-    nodes::{Making, Object, default_knobs, open_functions},
+    nodes::{Given, Making, Object, default_knobs, open_functions},
     system::{carried_node, empty_for},
 };
 
@@ -39,6 +39,70 @@ pub(super) struct Arriving {
     pub(super) own: Vec<(Call, usize)>,
 }
 
+/// The open functions a far machine's run takes and gives ([`crate::far`]), as the program
+/// holds them: before it runs it is given the state those entering are made over, and as it ends
+/// the nodes made again for those leaving take the state it was given.
+#[derive(Clone)]
+pub(super) struct FarOpen {
+    /// The run's node.
+    pub(super) node: usize,
+    /// Per open function entering it, its input and what is handed on for it.
+    pub(super) gifts: Vec<(usize, Gift)>,
+    /// Those leaving it, in the order it holds their words: each one's place among
+    /// `Program::arriving`.
+    pub(super) arriving: Vec<usize>,
+}
+
+/// The open functions the far runs among `m`'s nodes take and give, `arriving` those made again.
+pub(super) fn far_open(m: &Making, given: Given, arriving: &[Arriving]) -> Vec<FarOpen> {
+    let mut out = vec![];
+    for run in given.gates.iter().filter_map(|g| g.far()) {
+        let id = run.node();
+        let Some(node) = m.nodes.iter().position(|x| x.id == id) else { continue };
+        let left = arriving.iter().enumerate().filter_map(|(k, a)| match &a.tap {
+            Tap::Run(n, at) if *n == id => Some((*at, k)),
+            _ => None,
+        });
+        let mut left: Vec<(usize, usize)> = left.collect();
+        left.sort_unstable();
+        let gifts = run.gifts();
+        if !gifts.is_empty() || !left.is_empty() {
+            out.push(FarOpen { node, gifts, arriving: left.into_iter().map(|l| l.1).collect() });
+        }
+    }
+    out
+}
+
+/// What must run before what for the open functions of far runs: a run after the state those
+/// entering it are made over is written, and the values they read; the nodes made again for
+/// those leaving it after it. Each pair: the later call, the earlier.
+pub(super) fn far_after(plan: &Plan, far: &[FarOpen], arriving: &[Arriving]) -> Vec<(Call, Call)> {
+    let mut after: Vec<(Call, Call)> = vec![];
+    let at = |id: &str| plan.nodes.iter().position(|n| n.id == id);
+    for o in far {
+        let run = (o.node, 0);
+        for (input, gift) in &o.gifts {
+            let Gift::Open(ids, values, _) = gift else { continue };
+            after.extend(plan.nodes[o.node].bound[*input].and_then(|s| plan.writer.get(&s)).map(|&w| (run, w)));
+            for m in ids.iter().filter_map(|id| at(id)) {
+                let fns = &plan.nodes[m].decl.functions;
+                let writes = (0..fns.len()).filter(|&f| fns[f].domain != Domain::Open && fns[f].writes_state());
+                after.extend(writes.map(|f| (run, (m, f))));
+            }
+            for (id, i) in values {
+                let slot = at(id).and_then(|m| plan.nodes[m].bound[*i]).filter(|s| !plan.late.contains_key(s));
+                after.extend(slot.and_then(|s| plan.writer.get(&s)).map(|&w| (run, w)));
+            }
+        }
+        for a in o.arriving.iter().map(|&k| &arriving[k]) {
+            for &s in a.shadows.iter().chain(&a.carried) {
+                after.extend((0..plan.nodes[s].decl.functions.len()).map(|f| ((s, f), run)));
+            }
+        }
+    }
+    after
+}
+
 /// For each output of an arriving node carrying open functions: the nodes they are made over
 /// in the program they come from, made again here as shadows of themselves (`shadow`, as in
 /// `Plan::shadow`: the same component and knobs, open functions only, each calling the next as
@@ -46,17 +110,28 @@ pub(super) struct Arriving {
 /// (`Program::carry_arrived`); every input bound to the output bound to the first one's
 /// instead, with the empty value of the type for a run in which none arrived (`Plan::empty`).
 /// A stored value they read arrives beside their words and is given by a node of its own
-/// (`Carried`).
+/// (`Carried`). Alike those entering a far machine's part of a program by an input node, their
+/// words that node's value, and those a far machine's run gives, their words taken as it ends.
 pub(super) fn arrived_shadows(
     m: &mut Making,
-    arrivals: &[Arrival],
+    given: Given,
     shadow: &mut HashMap<usize, usize>,
 ) -> Result<Vec<Arriving>, Vec<Invalid>> {
     let mut errors = vec![];
     let mut arriving = vec![];
-    for a in arrivals {
-        let Some(n) = m.nodes.iter().position(|x| x.id == a.node) else { continue };
-        for (port, HandedClosure { nodes: called, output }, tap) in a.opened() {
+    // Per node open functions arrive at: its id, the observation it is, whether its type was
+    // checked to have an empty value, and the open functions.
+    type Source = (String, Option<String>, bool, Vec<(usize, HandedClosure, Tap)>);
+    let mut sources: Vec<Source> =
+        given.arrivals.iter().map(|a| (a.node.clone(), a.observed.clone(), true, a.opened())).collect();
+    let entering = given.inputs.iter().filter(|i| !given.arrivals.iter().any(|a| a.node == i.node));
+    sources.extend(entering.filter_map(|i| {
+        Some((i.node.clone(), None, false, vec![(0, i.opened()?.clone(), Tap::Input(i.node.clone()))]))
+    }));
+    sources.extend(given.gates.iter().filter_map(|g| g.far()).map(|run| (run.node(), None, false, run.opened())));
+    for (node, observed, checked, opened) in sources {
+        let Some(n) = m.nodes.iter().position(|x| x.id == node) else { continue };
+        for (port, HandedClosure { nodes: called, output }, tap) in opened {
             let again = called_again(m, &called, &mut errors);
             if !errors.is_empty() {
                 continue;
@@ -70,14 +145,14 @@ pub(super) fn arrived_shadows(
             let out = m.nodes[n].decl.outputs[port].clone();
             // Checked when the structure was split for an asynchronous edge; an observation of a
             // type with no empty value holds none in a run in which nothing arrived.
-            assert!(out.empty.is_some() || a.observed.is_some(), "checked when the structure was split");
+            assert!(out.empty.is_some() || observed.is_some() || !checked, "checked when the structure was split");
             empty_for(m, root, &out, n);
             // Open functions they call that may hold the empty value of their type there.
             let empties = asynchronous::empties(&called).into_iter().map(|(id, o)| (first + at(&id), o));
             let empties = empties_again(m, empties.collect(), n);
             let shadows = (first..first + called.len()).collect();
             let origins = called.iter().map(|c| c.origin.clone()).collect();
-            arriving.push(Arriving { observed: a.observed.clone(), tap, root, shadows, origins, carried, empties, own });
+            arriving.push(Arriving { observed: observed.clone(), tap, root, shadows, origins, carried, empties, own });
         }
     }
     if errors.is_empty() { Ok(arriving) } else { Err(errors) }

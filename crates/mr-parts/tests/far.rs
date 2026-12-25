@@ -293,6 +293,77 @@ impl DynNode for Plus {
     }
 }
 
+/// A planted type of open functions (a function of a number), its empty value giving 0.
+type Opened = Arc<dyn Fn(u32) -> u32 + Send + Sync>;
+
+fn opened(name: &'static str) -> Port {
+    Port::of::<Opened>(name).empty(mr_core::Empty { native: || Box::new(Arc::new(|_: u32| 0u32) as Opened), code: &[], offers: &[] })
+}
+
+/// The count of its runs as its state, in words; its open functions add it.
+struct Opens(u32);
+
+impl DynNode for Opens {
+    fn call(&mut self, f: usize, io: &mut Io) {
+        if f == 0 {
+            self.0 += 1;
+            return;
+        }
+        let count = self.0;
+        io.put::<Opened>(0, Arc::new(move |x: u32| x + count));
+    }
+    fn words_version(&self) -> u64 {
+        self.0 as u64
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        vec![vec![self.0]]
+    }
+    fn takes_words(&self) -> bool {
+        true
+    }
+    fn take_words(&mut self, words: Vec<Vec<u32>>) {
+        self.0 = words[0][0];
+    }
+}
+
+/// No input; output `out` of open functions adding the count of its runs.
+fn opens_node() -> Component {
+    Component {
+        outputs: vec![opened("out")],
+        functions: vec![
+            FnDecl { reads: vec![Read::State], writes: vec![Write::State], apis: vec!["scalar"], pure: false, ..FnDecl::new("tick", Domain::Once) },
+            FnDecl { reads: vec![Read::State], writes: vec![Write::Output { port: 0, how: Out::Callable }], apis: vec!["scalar"], ..FnDecl::new("f", Domain::Open) },
+        ],
+        ..Component::new("Counts its runs; its open functions add the count.", mr_core::node_maker(|_| Box::new(Opens(0))))
+    }
+}
+
+/// Gives what the open functions it takes give for 7.
+struct Asks;
+
+impl DynNode for Asks {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let v = io.input::<Opened>(0)(7);
+        io.put_value(0, Box::new(Arc::new(vec![v]) as Numbers));
+    }
+}
+
+/// Input `in` taking open functions, output `out` what they give for 7.
+fn asks_node() -> Component {
+    Component {
+        inputs: vec![opened("in")],
+        outputs: vec![numbers("out")],
+        functions: vec![FnDecl {
+            reads: vec![Read::Input { input: 0, how: Access::Calls }],
+            writes: vec![Write::Output { port: 0, how: Out::One }],
+            apis: vec!["scalar"],
+            pure: false,
+            ..FnDecl::new("run", Domain::Once)
+        }],
+        ..Component::new("Asks the open functions it takes.", mr_core::node_maker(|_| Box::new(Asks)))
+    }
+}
+
 fn library() -> Library {
     let mut lib = bare::library();
     let f = |reads, pure| FnDecl { reads, writes: vec![Write::Output { port: 0, how: Out::One }], pure, apis: vec!["scalar"], ..FnDecl::new("f", Domain::Once) };
@@ -422,9 +493,11 @@ fn library() -> Library {
         ("loose", mr_core::component_maker(move || loose.clone())),
         ("tight", mr_core::component_maker(move || tight.clone())),
         ("far_view", mr_core::component_maker(far_view)),
+        ("opens", mr_core::component_maker(opens_node)),
+        ("asks", mr_core::component_maker(asks_node)),
         ("rays_kept", mr_core::component_maker(rays_kept)),
     ]);
-    let planted = ["passing", "summed", "dueted", "duet", "half_a", "half_b", "since", "seen", "dull", "glinting", "framed", "piecewise", "shining", "paired", "narrow", "wide", "counter", "still", "plus", "loose", "tight", "far_view", "rays_kept", bare::ABOVE, bare::HALVED];
+    let planted = ["passing", "summed", "dueted", "duet", "half_a", "half_b", "since", "seen", "dull", "glinting", "framed", "piecewise", "shining", "paired", "narrow", "wide", "counter", "still", "plus", "loose", "tight", "far_view", "rays_kept", "opens", "asks", bare::ABOVE, bare::HALVED];
     derived(lib, &planted)
 }
 
@@ -736,6 +809,21 @@ fn crossing(case: &str, far: bool) -> mr_core::structure::Assembled {
             s.output(there.out("colour")).named("o");
         }
         // Back in the run it was made in.
+        // Open functions made here called there, made there called here, made on one far machine
+        // called on another; and over a late edge.
+        "opens_here" | "opens_there" | "opens_across" | "opens_late" => {
+            let (opens, asks) = (s.node("opens").named("opens"), s.node("asks").named("asks"));
+            let (opens, asks) = match case {
+                "opens_there" => (opens.within(a), asks),
+                "opens_across" => (opens.within(a), asks.within(unit("b"))),
+                _ => (opens, asks.within(a)),
+            };
+            let edge = asks.read("in", opens.out("out"));
+            if case == "opens_late" {
+                edge.late();
+            }
+            s.output(asks.out("out")).named("o");
+        }
         "again" | "again_late" => {
             let there = plus("there").within(a);
             there.read("numbers", counted());
@@ -960,6 +1048,22 @@ fn what_is_not_built_of_values_entering_a_far_machine_is_refused_by_name() {
     let said = refused("started_there");
     assert!(said.starts_with("there.before: over a late edge it starts as `there.now`"), "{said}");
     assert!(said.contains("machine `far-started_there-a`") && said.contains("not built"), "{said}");
+}
+
+/// Open functions run where their caller runs: the state they are made over crosses, once a run,
+/// and the caller's side makes their nodes again. Either way and between two far machines the
+/// caller gets what it gets on one machine.
+#[test]
+fn open_functions_cross_between_machines_as_the_state_they_are_made_over() {
+    for (case, machines) in [("opens_here", &["a"][..]), ("opens_there", &["a"]), ("opens_across", &["a", "b"])] {
+        let given = alike(case, machines, 3, |_, _| {});
+        for (run, given) in (1..).zip(given) {
+            assert_eq!(given, [("o".to_string(), vec![7 + run])], "{case}");
+        }
+    }
+    let said = refused("opens_late");
+    assert!(said.starts_with("opens.out -> asks.in: open functions between machines over an edge that is late"), "{said}");
+    assert!(said.contains("not built") && said.contains("to machine `far-opens_late-a`"), "{said}");
 }
 
 /// The features and the knobs of its code a view requests here are requested of a node there as of

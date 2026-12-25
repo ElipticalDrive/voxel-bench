@@ -10,10 +10,11 @@ use std::{
 
 use crate::{
     Access, Component, Domain, DynNode, FnDecl, InputElement, Invalid, Io, Knob, Library, Need, Port, Read,
+    asynchronous::{Gift, HandedClosure, Tap},
     model::{Out, Write},
     of_system::Requests,
     scheduler::waiting,
-    structure::{BuiltStructure, EdgeSpec, End, INPUT_PORT, InputSpec},
+    structure::{BuiltStructure, EdgeSpec, End, INPUT_PORT, InputSpec, Opened},
     wire,
 };
 use super::{Session, identity};
@@ -46,6 +47,39 @@ fn on(structure: &BuiltStructure, machine: &str, node: &str) -> bool {
 /// Whether what `end` reads is made by nodes of `machine` alone (a group's, every member's).
 fn made_on(structure: &BuiltStructure, machine: &str, end: &End) -> bool {
     structure.sources(end).iter().all(|s| on(structure, machine, &s.node))
+}
+
+/// Where output `from` of `structure` carries open functions: the nodes they are made over (its
+/// node, then every node they call, at any depth, each once) and the edges they call through, by
+/// index.
+pub(crate) fn made_over(structure: &BuiltStructure, lib: &Library, from: &End) -> Option<(Vec<String>, Vec<usize>)> {
+    let component = |id: &str| crate::parts::component(lib, structure, structure.nodes.iter().find(|n| n.id == id)?);
+    let c = component(&from.node)?;
+    let o = c.outputs.iter().position(|p| p.name == from.port)?;
+    if !c.functions.iter().any(|f| f.writes.contains(&Write::Output { port: o, how: Out::Callable })) {
+        return None;
+    }
+    let (mut nodes, mut edges) = (vec![from.node.clone()], vec![]);
+    let mut k = 0;
+    while k < nodes.len() {
+        let c = component(&nodes[k]);
+        for f in c.iter().flat_map(|c| &c.functions).filter(|f| f.domain == Domain::Open) {
+            for r in &f.reads {
+                let Read::Input { input, how: Access::Calls } = *r else { continue };
+                let name = c.as_ref().expect("its function").inputs[input].name;
+                for (j, e) in structure.edges.iter().enumerate() {
+                    if e.to.node == nodes[k] && e.to.port == name && !edges.contains(&j) {
+                        edges.push(j);
+                        if !nodes.contains(&e.from.node) {
+                            nodes.push(e.from.node.clone());
+                        }
+                    }
+                }
+            }
+        }
+        k += 1;
+    }
+    Some((nodes, edges))
 }
 
 /// An edge entering a far machine's nodes, and the input node its value is there.
@@ -109,7 +143,9 @@ fn leaving(structure: &BuiltStructure, machine: &str) -> Vec<End> {
 /// node for each value entering them, named by the output it is, of its type and nothing more
 /// stated; and an output for each value leaving them, named by the output it shows. The
 /// program's input nodes all stand there by name and type, so that what a view requests of the
-/// system ([`crate::of_system`]) is requested there too. Refused where it has none of its units.
+/// system ([`crate::of_system`]) is requested there too. Of open functions entering, the
+/// components of the nodes they are made over are named ([`Opened`]): made again there, they are
+/// code that machine runs. Refused where it has none of its units.
 pub fn cut(structure: &BuiltStructure, lib: &Library, machine: &str) -> Result<BuiltStructure, String> {
     let structure = &*crate::groups::direct(structure);
     let mut topology = structure.topology.clone();
@@ -127,11 +163,19 @@ pub fn cut(structure: &BuiltStructure, lib: &Library, machine: &str) -> Result<B
     // The generic parts made for the types bound to them: what one gives is of a known type.
     let news = entering.iter().any(|x| !inputs.iter().any(|i| i.name == x.name));
     let made = news.then(|| crate::split::typed(structure, lib).0);
+    let mut opened: Vec<Opened> = vec![];
     for x in &entering {
         if inputs.iter().any(|i| i.name == x.name) {
             continue;
         }
         let e = &structure.edges[x.edge];
+        if let Some((nodes, _)) = made_over(structure, lib, &e.from) {
+            let of = |id: &String| structure.nodes.iter().find(|n| n.id == *id).map(|n| n.component.clone());
+            let mut components: Vec<String> = nodes.iter().filter_map(of).collect();
+            components.sort_unstable();
+            components.dedup();
+            opened.push(Opened { name: x.name.clone(), components, over: None });
+        }
         let port = made.as_ref().and_then(|(g, lib)| crate::groups::output(g, lib, &e.from).ok());
         // One of no known type is refused with the structure.
         let ty = port.map_or(String::new(), |p| p.category_name());
@@ -163,6 +207,7 @@ pub fn cut(structure: &BuiltStructure, lib: &Library, machine: &str) -> Result<B
         edges: edges.collect(),
         outputs: leaving(structure, machine).into_iter().map(|end| (end.to_string(), end)).collect(),
         places: structure.places.clone(),
+        opened,
         ..BuiltStructure::default()
     })
 }
@@ -179,6 +224,9 @@ pub(crate) struct Told {
     /// of an input node state it: the features requested ([`crate::Parts::stated`]) and the knobs
     /// they are made by ([`crate::InputKnob::recompiles`]).
     stated: Vec<(String, Vec<(String, f64)>)>,
+    /// Per input node and per output of open functions, by name, what they are made over where
+    /// they are made, as this program has those nodes compiled: the other side makes them again.
+    opened: Vec<(String, HandedClosure)>,
 }
 
 /// `parts` held by the member `path` (itself where empty) of `whole` join `list`.
@@ -206,9 +254,10 @@ impl Told {
                 parts.iter().fold(m.str(name).u64(parts.len() as u64), |m, p| m.str(p))
             })
         });
-        self.stated.iter().fold(m.u64(self.stated.len() as u64), |m, (name, fields)| {
+        let m = self.stated.iter().fold(m.u64(self.stated.len() as u64), |m, (name, fields)| {
             fields.iter().fold(m.str(name).u64(fields.len() as u64), |m, (f, v)| m.str(f).f64(*v))
-        })
+        });
+        self.opened.iter().fold(m.u64(self.opened.len() as u64), |m, (name, over)| over.put(m.str(name)))
     }
 
     pub(super) fn take(m: &mut wire::In) -> std::io::Result<Told> {
@@ -219,7 +268,8 @@ impl Told {
         let fields = |m: &mut wire::In| (0..m.u64()?).map(|_| Ok((m.str()?, m.f64()?))).collect::<std::io::Result<Vec<_>>>();
         let (asked, given) = (list(m)?, list(m)?);
         let stated = (0..m.u64()?).map(|_| Ok((m.str()?, fields(m)?))).collect::<std::io::Result<_>>()?;
-        Ok(Told { asked, given, stated })
+        let opened = (0..m.u64()?).map(|_| Ok((m.str()?, HandedClosure::take(m)?))).collect::<std::io::Result<_>>()?;
+        Ok(Told { asked, given, stated, opened })
     }
 
     /// `cut` as its caller has it run: giving the outputs it reads, each holding what it holds
@@ -232,6 +282,12 @@ impl Told {
         cut.edges.retain(|e| fed(&e.from.node) || !inputs.iter().any(|i| i.name == e.from.node));
         for (name, fields) in self.stated {
             cut.inputs.iter_mut().filter(|i| i.name == name).for_each(|i| i.fields.extend(fields.iter().cloned()));
+        }
+        for (name, over) in self.opened {
+            match cut.opened.iter_mut().find(|o| o.name == name) {
+                Some(o) => o.over = Some(over),
+                None => cut.opened.push(Opened { name, components: vec![], over: Some(over) }),
+            }
         }
         cut.asked = self.asked;
         cut.given = Some(self.given);
@@ -277,6 +333,8 @@ struct Entering {
     /// The input its reader states it starts as ([`Port::starts_as`](field@Port::starts_as)),
     /// where it enters over a late edge.
     starts_as: Option<End>,
+    /// Of open functions: what is handed on for them, the state of the nodes they are made over.
+    open: Option<Gift>,
 }
 
 /// A value leaving a far run: its port here (named as the output there), and how it is written.
@@ -286,6 +344,8 @@ struct Leaving {
     /// The output there.
     end: End,
     how: Out,
+    /// Of open functions: what they are made over there, made again here.
+    open: Option<HandedClosure>,
 }
 
 /// A far machine's nodes as the compiler sees them here: one node of the system's own. Its ports
@@ -386,7 +446,8 @@ impl Run {
 
     /// Its input for the value of `port` read at `to` by the edge made of edge `given` of the
     /// structure as given, `reader` the port reading it there, `late` the edge's mark and
-    /// `knobs` those its reader is made by ([`crate::parts::Held::knobs`]).
+    /// `knobs` those its reader is made by ([`crate::parts::Held::knobs`]); of open functions,
+    /// `over` what they are made over, by the nodes holding their state here.
     pub(crate) fn enters(
         &mut self,
         given: usize,
@@ -394,6 +455,7 @@ impl Run {
         port: &Port,
         (reader, late): (&Port, bool),
         knobs: &[(&'static str, f64)],
+        over: Option<HandedClosure>,
     ) -> End {
         let x = self.entering.iter().find(|x| x.edge == given).expect("an edge entering it");
         let path = member(&to.port, &x.port).unwrap_or_default();
@@ -412,15 +474,18 @@ impl Run {
             }
             let starts_as = reader.starts_as.filter(|_| late).map(|s| End { node: to.node.clone(), port: s.into() });
             let element = InputElement::given(&port.holding(0).category_name(), port, port.held);
-            self.inputs.push(Entering { port: port_named(port, to), name, element, ends: vec![], starts_as });
+            let open = over.as_ref().map(HandedClosure::gift);
+            self.told.opened.extend(over.clone().map(|over| (name.clone(), over)));
+            self.inputs.push(Entering { port: port_named(port, to), name, element, ends: vec![], starts_as, open });
             self.inputs.len() - 1
         });
         self.inputs[k].ends.push(to.clone());
         End { node: self.node(), port: self.inputs[k].port.name.into() }
     }
 
-    /// Its output for output `from` of one of its nodes, whose port is `port`, written `how`.
-    pub(crate) fn leaves(&mut self, from: &End, port: &Port, how: Option<Out>) -> End {
+    /// Its output for output `from` of one of its nodes, whose port is `port`, written `how`; of
+    /// open functions, `over` what they are made over there.
+    pub(crate) fn leaves(&mut self, from: &End, port: &Port, how: Option<Out>, over: Option<HandedClosure>) -> End {
         let made = port_named(port, from);
         let name = made.name;
         if !self.outputs.iter().any(|o| o.port.name == name) {
@@ -429,8 +494,12 @@ impl Run {
             let (whole, path) = of.expect("an output read here");
             // The whole is asked to hold the member, and in it what the member holds.
             hold(&mut self.told.asked, &whole.to_string(), path, crate::parts::given(port));
-            let how = how.filter(|o| o.emits()).unwrap_or(Out::One);
-            self.outputs.push(Leaving { port: made, end: from.clone(), how });
+            let how = match over {
+                Some(_) => Out::Callable,
+                None => how.filter(|o| o.emits()).unwrap_or(Out::One),
+            };
+            self.told.opened.extend(over.clone().map(|over| (whole.to_string(), over)));
+            self.outputs.push(Leaving { port: made, end: from.clone(), how, open: over });
         }
         End { node: self.node(), port: name.into() }
     }
@@ -455,27 +524,54 @@ impl Run {
     }
 
     /// Its declaration: one function once a run, reading every value entering and writing every
-    /// one leaving, with no code of its own, so run by any native API.
+    /// one leaving, with no code of its own, so run by any native API. Open functions entering
+    /// are read by no function: the program gives it the state they are made over as it runs;
+    /// those leaving are the open functions of the nodes the program makes again here
+    /// ([`Run::opened`]), its own standing for them and never called.
     pub(crate) fn component(&self, lib: &Library) -> Component {
+        let apis: Vec<&'static str> = lib.apis().iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect();
+        let stored = (0..self.inputs.len()).filter(|&k| self.inputs[k].open.is_none());
+        let writes = |open: bool| -> Vec<Write> {
+            let outputs = self.outputs.iter().enumerate().filter(|(_, o)| o.open.is_some() == open);
+            outputs.map(|(port, o)| Write::Output { port, how: o.how }).collect()
+        };
+        let mut functions = vec![FnDecl {
+            reads: stored.map(|input| Read::Input { input, how: Access::AtAny }).collect(),
+            writes: writes(false),
+            apis: apis.clone(),
+            pure: false,
+            ..FnDecl::new("run", Domain::Once)
+        }];
+        if self.outputs.iter().any(|o| o.open.is_some()) {
+            functions.push(FnDecl { writes: writes(true), apis, ..FnDecl::new("arrived", Domain::Open) });
+        }
         Component {
             inputs: self.inputs.iter().map(|i| i.port.clone()).collect(),
             outputs: self.outputs.iter().map(|o| o.port.clone().handed_on()).collect(),
-            functions: vec![FnDecl {
-                reads: (0..self.inputs.len()).map(|input| Read::Input { input, how: Access::AtAny }).collect(),
-                writes: self.outputs.iter().enumerate().map(|(port, o)| Write::Output { port, how: o.how }).collect(),
-                apis: lib.apis().iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect(),
-                pure: false,
-                ..FnDecl::new("run", Domain::Once)
-            }],
+            functions,
             ..Component::new("Runs a far machine's nodes, once a run.", crate::node_maker(made_by_the_system))
         }
+    }
+
+    /// Per open function entering it: its input, and what the program hands on for it as the
+    /// run begins ([`Running::give_open`], in this order).
+    pub(crate) fn gifts(&self) -> Vec<(usize, Gift)> {
+        self.inputs.iter().enumerate().filter_map(|(k, i)| Some((k, i.open.clone()?))).collect()
+    }
+
+    /// Per output carrying open functions: its index, what they are made over there, and where
+    /// their state words are found as the run ends ([`Running::left_open`]).
+    pub(crate) fn opened(&self) -> Vec<(usize, HandedClosure, Tap)> {
+        let open = self.outputs.iter().enumerate().filter_map(|(k, o)| Some((k, o.open.clone()?)));
+        open.enumerate().map(|(at, (k, over))| (k, over, Tap::Run(self.node(), at))).collect()
     }
 
     /// Its node, the far machine connected to and told what the values hold.
     pub(crate) fn running(&self, requests: &Arc<Requests>) -> Result<Box<dyn DynNode>, String> {
         // One held already is told what these hold as this program takes over, or runs first.
         let session = Session::of(&self.machine, &self.identity, &self.told)?;
-        Ok(Box::new(Running { run: self.clone(), session, requests: requests.clone(), extents: vec![] }))
+        let (run, requests) = (self.clone(), requests.clone());
+        Ok(Box::new(Running { run, session, requests, extents: vec![], entering: vec![], left: vec![] }))
     }
 }
 
@@ -486,6 +582,11 @@ pub(crate) struct Running {
     requests: Arc<Requests>,
     /// Per output, the grid its last value was written over there.
     extents: Vec<Option<[u32; 2]>>,
+    /// Per open function entering, the state words it is made over, as the program gave them.
+    entering: Vec<Vec<u32>>,
+    /// Per open function leaving, the state words it is made over there, as the last shot gave
+    /// them.
+    left: Vec<Vec<u32>>,
 }
 
 impl Running {
@@ -512,6 +613,18 @@ impl Running {
         self.session.tell(&self.run.told, &otherwise)
     }
 
+    /// Before it runs: the state words the open functions entering are made over
+    /// ([`Run::gifts`]).
+    pub(crate) fn give_open(&mut self, words: Vec<Vec<u32>>) {
+        self.entering = words;
+    }
+
+    /// After it ran: the state words the open functions leaving are made over there
+    /// ([`Run::opened`]).
+    pub(crate) fn left_open(&self) -> &[Vec<u32>] {
+        &self.left
+    }
+
     /// Its inputs (by index) filling state there that started over since this was last asked.
     pub(crate) fn restarted(&self) -> Vec<usize> {
         let names = self.session.restarted();
@@ -521,9 +634,12 @@ impl Running {
 
 impl DynNode for Running {
     fn call(&mut self, _: usize, io: &mut Io) {
+        let mut entering = self.entering.iter();
         let given = self.run.inputs.iter().enumerate().map(|(k, i)| {
-            let upload = i.port.stored.expect("checked: stored").upload;
-            let words = io.value(k).map(upload).unwrap_or_default();
+            let words = match i.open {
+                Some(_) => entering.next().cloned().unwrap_or_default(),
+                None => io.value(k).map(i.port.stored.expect("checked: stored").upload).unwrap_or_default(),
+            };
             ((i.name.clone(), i.element.clone(), words), i.port.changes.is_some())
         });
         let given = given.collect();
@@ -535,11 +651,17 @@ impl DynNode for Running {
         let knobs = self.run.views.iter().flat_map(asks).collect();
         let shown = waiting(|| self.session.run(&self.run.told, given, knobs)).unwrap_or_else(|e| panic!("{e}"));
         self.extents.clear();
+        self.left.clear();
         for (k, o) in self.run.outputs.iter().enumerate() {
             let name = o.port.name;
             let Some(value) = shown.iter().find(|v| v.name == name) else {
                 panic!("machine `{}` gives no output `{name}`", self.run.machine)
             };
+            if o.open.is_some() {
+                self.left.push(value.words.to_vec());
+                self.extents.push(None);
+                continue;
+            }
             let parts = crate::parts::given(&o.port);
             if value.parts != parts {
                 let said = |p: &[String]| if p.is_empty() { "no part".into() } else { p.join(", ") };

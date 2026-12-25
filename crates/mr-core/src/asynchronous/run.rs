@@ -475,7 +475,7 @@ impl Arrival {
             .iter()
             .enumerate()
             .filter_map(|(i, c)| {
-                let tap = Tap { shared: self.shared.clone(), key: (self.node.clone(), self.reader.clone()), at: i };
+                let tap = Tap::Queue(Waiting { shared: self.shared.clone(), key: (self.node.clone(), self.reader.clone()), at: i });
                 Some((i, c.clone()?, tap))
             })
             .collect()
@@ -570,19 +570,31 @@ pub(super) struct Given {
     pub(super) readers: Vec<Reader>,
 }
 
-/// Where a reading program takes the state words of open functions that arrived: the value
-/// its part took this run, at one output.
-pub(crate) struct Tap {
+/// Where a reading program takes the state words of open functions that arrived.
+pub(crate) enum Tap {
+    /// The value its part took this run of a producer's line, at one output.
+    Queue(Waiting),
+    /// What its input node of this name was given last: they are made over nodes of another
+    /// machine's part of the program, their words given as any value entering ([`crate::far`]).
+    Input(String),
+    /// What the run of a far machine, the node of this id, gave as it ended, within the run: the
+    /// open function of this number among those it gives.
+    Run(String, usize),
+}
+
+/// Where a value waits on a producer's line: the queue of one reader, and the output.
+pub(crate) struct Waiting {
     shared: Arc<Shared>,
     key: (String, Reader),
     at: usize,
 }
 
 impl Tap {
-    /// The words that arrived this run, if any did (taken: once a run).
+    /// Of a producer's line: the words that arrived this run, if any did (taken: once a run).
     pub(crate) fn take(&self) -> Option<Arc<[u32]>> {
-        let mut line = self.shared.lock();
-        let queue = line.queues.get_mut(&self.key).expect("made with the arriving node");
-        queue.held.as_mut().map(|held| std::mem::take(&mut held[self.at].0))
+        let Tap::Queue(Waiting { shared, key, at }) = self else { return None };
+        let mut line = shared.lock();
+        let queue = line.queues.get_mut(key).expect("made with the arriving node");
+        queue.held.as_mut().map(|held| std::mem::take(&mut held[*at].0))
     }
 }
