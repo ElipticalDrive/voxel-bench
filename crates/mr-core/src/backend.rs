@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use crate::{
     Component, DynNode, Group, Io, Knobs, Port,
+    compile::Shared,
     model::{Combine, Out},
 };
 
@@ -352,6 +353,9 @@ pub enum Join<'a> {
     },
 }
 
+/// Why a back end that shares no memory between processes refuses to.
+const NOT_SHARED: &str = "its API shares no memory between processes";
+
 /// A back end: one API opened on one device. Methods on words are used only for an API that
 /// is not native, [`Backend::call`] only for one that is.
 pub trait Backend: Send + Sync {
@@ -476,6 +480,24 @@ pub trait Backend: Send + Sync {
     fn read(&self, bufs: &[(&Buf, usize)], into: &mut [Vec<u32>], limit: Option<Duration>) {
         let _ = (bufs, into, limit);
         unreachable!("only a back end of an API that is not native holds words")
+    }
+    /// The first `words` words of `buf`, after the work writing them, copied on its device into
+    /// memory that other processes of the machine open, there when this returns, waited for as
+    /// [`Backend::read`] waits: its buffer, which keeps the memory, and the text naming it to
+    /// [`Backend::open_shared`]. `into`, when given, is such a buffer this gave before, read by
+    /// nobody any more: taken again where the words fit, the text then the same. Or why it cannot,
+    /// as by default: the value is then read back as words, the reason said.
+    fn share(&self, buf: &Buf, words: usize, into: Option<Buf>, limit: Option<Duration>) -> Result<(Buf, String), String> {
+        let _ = (buf, words, into, limit);
+        Err(NOT_SHARED.into())
+    }
+    /// A buffer holding what `shared` names, given by [`Backend::share`] of this API in any
+    /// process of the machine on the same device; it holds `shared` as long as it is there. Read,
+    /// never written. Or why it cannot be opened (made on another device, its maker ended, the
+    /// system denies it), as by default.
+    fn open_shared(&self, shared: &Shared) -> Result<Buf, String> {
+        let _ = shared;
+        Err(NOT_SHARED.into())
     }
     /// Whether it joins a value's rounds on its device ([`Backend::join`]); otherwise they are
     /// joined through the host, as by default.

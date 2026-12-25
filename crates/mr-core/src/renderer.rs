@@ -26,11 +26,12 @@ use std::{
 
 use crate::{
     compile::{
-        BuildCost, EdgeShown, Failure, Invalid, Output, Program, SwapCheck, panic_text,
+        BuildCost, EdgeShown, Failure, Format, Invalid, Output, Program, SwapCheck, panic_text,
     },
     features::Supported,
     input::{InputElement, InputSet},
     structure::BuiltStructure,
+    wire::{In, Out, Wire},
 };
 
 /// A knob to set: node, knob, value.
@@ -351,6 +352,12 @@ pub trait Isolated {
     /// as it starts); a name of no output of its program is left out. Kept across a restart.
     fn want_outputs(&self, names: Option<Vec<String>>) -> Reply<()>;
 
+    /// Names the format each output is given in from now on ([`Program::give_as`]; one not
+    /// named as its words, as it starts); a name of no output of its program is left out. Kept
+    /// across a restart. An output that cannot be given so comes as its words with the reason
+    /// ([`Output::instead`]); from a worker process none is given where it lives.
+    fn give_as(&self, formats: Vec<(String, Format)>) -> Reply<()>;
+
     /// Hands it `structure`, to take over from the one it runs ([`Program::take_structure`]): a
     /// later shot says when it did, or why it did not ([`Shot::took`]). A restart makes it again of
     /// the last one that took over, and hands it the one still waited for again. The reply is why it
@@ -363,10 +370,31 @@ pub trait Isolated {
     fn start_over(&self, nodes: Vec<String>) -> Reply<Result<(), String>>;
 }
 
-/// Names `names` on `program` ([`Isolated::want_outputs`]): those of none of its outputs left out.
-pub(crate) fn want(program: &mut Program, names: &Option<Vec<String>>) {
-    let names: Option<Vec<&str>> = names.as_ref().map(|n| n.iter().map(String::as_str).filter(|n| program.names_output(n)).collect());
-    program.want_outputs(names.as_deref()).expect("only its outputs are named");
+/// What is asked of a renderer's outputs, kept apart from its program.
+#[derive(Clone, Default)]
+pub(crate) struct Asked {
+    /// Those given ([`Isolated::want_outputs`]).
+    pub names: Option<Vec<String>>,
+    /// The format each is given in ([`Isolated::give_as`]).
+    pub formats: Vec<(String, Format)>,
+}
+
+impl Wire for Asked {
+    fn put(&self, m: Out) -> Out {
+        self.formats.put(self.names.put(m))
+    }
+
+    fn take(m: &mut In) -> std::io::Result<Asked> {
+        Ok(Asked { names: Wire::take(m)?, formats: Wire::take(m)? })
+    }
+}
+
+/// Asks `asked` of `program`'s outputs, what names none of them left out.
+pub(crate) fn want(program: &mut Program, asked: &Asked) {
+    let known = |n: &str| program.names_output(n);
+    let names: Option<Vec<&str>> = asked.names.as_ref().map(|n| n.iter().map(String::as_str).filter(|n| known(n)).collect());
+    let formats: Vec<(&str, Format)> = asked.formats.iter().map(|(n, f)| (n.as_str(), *f)).filter(|f| known(f.0)).collect();
+    program.want_outputs(names.as_deref()).and_then(|()| program.give_as(&formats)).expect("only its outputs are named");
 }
 
 /// The shot `shoot` asks for, taken on `program` (by work handed to a renderer, as by
@@ -439,8 +467,8 @@ pub struct Renderer {
     knobs: Arc<Mutex<Vec<Knob>>>,
     /// The inputs set on the program, kept apart from it.
     inputs: Arc<Mutex<Vec<InputSet>>>,
-    /// The outputs asked for, kept apart from it.
-    wanted: Arc<Mutex<Option<Vec<String>>>>,
+    /// What is asked of its outputs, kept apart from it.
+    wanted: Arc<Mutex<Asked>>,
     /// The structure handed and not taken over yet, kept apart from it.
     handed: Arc<Mutex<Option<BuiltStructure>>>,
     jobs: Option<Sender<Job>>,
@@ -542,6 +570,16 @@ impl Renderer {
         &self.name
     }
 
+    /// Changes what is asked of its outputs, and asks it.
+    pub(crate) fn asked(&self, change: impl FnOnce(&mut Asked)) -> Reply<()> {
+        let asked = {
+            let mut wanted = lock(&self.wanted);
+            change(&mut wanted);
+            wanted.clone()
+        };
+        self.ask(move |p| want(p, &asked))
+    }
+
     /// The knobs set on its program, as of the last work done: what a restart sets again.
     pub(crate) fn knobs_set(&self) -> Vec<Knob> {
         lock(&self.knobs).clone()
@@ -619,7 +657,7 @@ fn remake(
     reasons: &Mutex<Vec<Invalid>>,
     record: &Mutex<Vec<Knob>>,
     inputs: &Mutex<Vec<InputSet>>,
-    (wanted, handed): (&Mutex<Option<Vec<String>>>, &Mutex<Option<BuiltStructure>>),
+    (wanted, handed): (&Mutex<Asked>, &Mutex<Option<BuiltStructure>>),
 ) -> Result<Restarted, Failure> {
     discard(program, ended());
     *program = made(make, reasons);
@@ -671,8 +709,11 @@ impl Isolated for Renderer {
     }
 
     fn want_outputs(&self, names: Option<Vec<String>>) -> Reply<()> {
-        lock(&self.wanted).clone_from(&names);
-        self.ask(move |p| want(p, &names))
+        self.asked(|a| a.names = names)
+    }
+
+    fn give_as(&self, formats: Vec<(String, Format)>) -> Reply<()> {
+        self.asked(|a| a.formats = formats)
     }
 
     fn take_structure(&self, structure: &BuiltStructure) -> Reply<Result<(), String>> {

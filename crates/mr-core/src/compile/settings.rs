@@ -95,20 +95,8 @@ impl Program {
         Ok(())
     }
 
-    /// Names the outputs the runs from now on hand out where they live
-    /// ([`crate::compile::Output::lives`]), for a reader sharing the device they live on: not
-    /// read back to the host. The rest of those given are handed out as words, as a program
-    /// starts (none named). An output whose value lives on the host is handed out as its words
-    /// all the same. A name of no output is refused, the outputs handed out as before.
-    pub fn take_where_it_lives(&mut self, names: &[&str]) -> Result<(), String> {
-        self.known_outputs(names)?;
-        self.caller.lives = names.iter().map(|n| n.to_string()).collect();
-        self.not_read();
-        Ok(())
-    }
-
     /// Refuses the first of `names` naming no output.
-    fn known_outputs(&self, names: &[&str]) -> Result<(), String> {
+    pub(super) fn known_outputs(&self, names: &[&str]) -> Result<(), String> {
         match names.iter().find(|n| !self.names_output(n)) {
             Some(n) => Err(format!("no output `{n}`")),
             None => Ok(()),
@@ -122,17 +110,12 @@ impl Program {
     }
 
     /// Sets the slots a batch writing one does not read back at its end: those of outputs not
-    /// handed out as words, unless an output handed out as words has the same slot.
+    /// given as words, unless an output given as words has the same slot.
     pub(super) fn not_read(&mut self) {
-        let words = |name: &str| self.wants(name) && self.computes(name) && !self.caller.lives.contains(name);
+        let words = |name: &str| self.wants(name) && self.computes(name) && self.format(name) == super::Format::Words;
         let kept: HashSet<usize> =
             self.outputs.iter().filter(|o| words(&o.0)).map(|o| o.1).collect();
         self.unwanted = self.outputs.iter().map(|o| o.1).filter(|s| !kept.contains(s)).collect();
-    }
-
-    /// Whether output `name` is handed out where it lives ([`Program::take_where_it_lives`]).
-    pub(super) fn lives(&self, name: &str) -> bool {
-        self.caller.lives.contains(name)
     }
 
     /// Whether the runs give output `name` ([`Program::want_outputs`]).

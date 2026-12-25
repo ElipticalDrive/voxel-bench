@@ -30,11 +30,12 @@ mod report;
 pub use report::{Declared, DeclaredPort};
 
 use std::{
+    any::Any,
     io,
     net::{Ipv4Addr, TcpListener, TcpStream},
     process::{Child, Command, ExitStatus},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, Weak,
         mpsc::{Sender, channel},
     },
     thread::JoinHandle,
@@ -42,15 +43,15 @@ use std::{
 };
 
 use crate::{
-    compile::{BuildWhen, EdgeHow, Failure, Given, Output, Program},
+    compile::{BuildWhen, EdgeHow, Failure, Format, Given, Output, Program, Shared},
     input::{InputElement, InputSet},
     structure::{Assembled, BuiltStructure},
-    renderer::{self, InputValue, Isolated, Knob, Renderer, Reply, Restarted, Shot, Status, Unmade, keep, keep_inputs, lock},
+    renderer::{self, Asked, InputValue, Isolated, Knob, Renderer, Reply, Restarted, Shot, Status, Unmade, keep, keep_inputs, lock},
     wire::{In, Out, Wire},
 };
 
-/// The kinds of request, the first field of each: a shot, the status, the outputs asked for,
-/// the structure built, a structure to take over, nodes to start over.
+/// The kinds of request, the first field of each: a shot, the status, what is asked of the
+/// outputs, the structure built, a structure to take over, nodes to start over.
 const SHOT: u32 = 0;
 const STATUS: u32 = 1;
 const WANT: u32 = 2;
@@ -89,8 +90,11 @@ struct Origin {
     knobs: Vec<Knob>,
     /// The inputs its program took, as last set.
     inputs: Vec<InputSet>,
-    /// The outputs asked for ([`Isolated::want_outputs`]).
-    wanted: Option<Vec<String>>,
+    /// What is asked of its outputs ([`Isolated::want_outputs`], [`Isolated::give_as`]).
+    wanted: Asked,
+    /// The shared memory its process gave ([`Shared::id`]), with what tells whether anything here
+    /// still holds it: each shot asked says which, and the process writes into no other of them.
+    given: Vec<(u64, Weak<dyn Any + Send + Sync>)>,
 }
 
 /// The worker process, kept where a restart and a drop end it while the thread speaking to it
@@ -195,16 +199,21 @@ fn exchange<T>(
     })
 }
 
-/// One shot asked of the worker. It answers twice: first the knobs its program has set, once it
+/// One shot asked of the worker ([`asking`]). It answers twice: first the knobs its program has set, once it
 /// set those asked (kept in `from`; nothing from a renderer that failed), and which of `inputs`
 /// (those asked) it took (likewise), then the shot.
 fn ask(
     link: &mut Link,
     process: &Mutex<Process>,
-    asked: Out,
     from: &mut Origin,
+    knobs: &[Knob],
     inputs: Vec<InputValue>,
+    values: bool,
 ) -> Result<Shot, Failure> {
+    // Said now, after the shot before was answered: what that one gave is among it.
+    from.given.retain(|(_, holders)| holders.strong_count() > 0);
+    let held: Vec<u64> = from.given.iter().map(|g| g.0).collect();
+    let asked = asking(knobs, &inputs, values, &held);
     let set = exchange(link, process, |stream| {
         asked.send(stream)?;
         let mut m = In::receive(stream)?;
@@ -227,6 +236,8 @@ fn ask(
             from.structure = handed.or(from.structure.take());
         }
     }
+    let shared = shot.outputs.iter().flatten().filter_map(|o| o.shared.as_ref());
+    from.given.extend(shared.map(|s| (s.id, s.holders())));
     Ok(shot)
 }
 
@@ -265,7 +276,8 @@ impl Worker {
                 structure,
                 handed: None,
                 knobs: vec![],
-                wanted: None,
+                wanted: Asked::default(),
+                given: vec![],
                 inputs: vec![],
             })),
             jobs: None,
@@ -329,9 +341,8 @@ impl Isolated for Worker {
 
     fn shoot_with(&self, knobs: Vec<Knob>, inputs: Vec<InputValue>, values: bool) -> Reply<Shot> {
         let (tell, answer) = channel();
-        let asked = asking(&knobs, &inputs, values);
         self.hand(Box::new(move |link, from, process| {
-            let _ = tell.send(ask(link, process, asked, from, inputs));
+            let _ = tell.send(ask(link, process, from, &knobs, inputs, values));
         }));
         Reply { answer }
     }
@@ -345,12 +356,11 @@ impl Isolated for Worker {
     }
 
     fn want_outputs(&self, names: Option<Vec<String>>) -> Reply<()> {
-        let (tell, answer) = channel();
-        self.hand(Box::new(move |link, from, process| {
-            from.wanted = names;
-            let _ = tell.send(wanting(link, process, &from.wanted));
-        }));
-        Reply { answer }
+        self.asked(|a| a.names = names)
+    }
+
+    fn give_as(&self, formats: Vec<(String, Format)>) -> Reply<()> {
+        self.asked(|a| a.formats = formats)
     }
 
     fn take_structure(&self, structure: &BuiltStructure) -> Reply<Result<(), String>> {
@@ -384,6 +394,8 @@ impl Isolated for Worker {
         let (tell, answer) = channel();
         self.hand(Box::new(move |link, from, process| {
             kill(process);
+            // The memory it gave is its own: the process started now numbers its anew.
+            from.given.clear();
             *link = connect(from, process, count);
             if let Some(structure) = &from.handed {
                 // A connection lost here is what the next answer says.
@@ -395,9 +407,9 @@ impl Isolated for Worker {
                 Some((i.name.clone(), element.clone(), words.to_vec()))
             });
             let inputs = inputs.collect::<Vec<_>>();
-            let asked = asking(&from.knobs, &inputs, false);
+            let knobs = from.knobs.clone();
             // The outputs of a shot asking for no values say whether the knobs failed the program.
-            let restarted = ask(link, process, asked, from, inputs).and_then(|shot| shot.outputs.map(|_| shot.refused));
+            let restarted = ask(link, process, from, &knobs, inputs, false).and_then(|shot| shot.outputs.map(|_| shot.refused));
             let wanted = from.wanted.clone();
             let restarted = restarted.and_then(|r| wanting(link, process, &wanted).map(|()| r));
             // Its program is made anew: the inputs filling its state are named by its status.
@@ -444,6 +456,16 @@ impl Worker {
         results(&mut m, reported, |m| m.str()).map_err(|e| failure(format!("answered wrongly: {e}")))
     }
 
+    /// Changes what is asked of its program's outputs, and asks it of the process.
+    fn asked(&self, change: impl FnOnce(&mut Asked) + Send + 'static) -> Reply<()> {
+        let (tell, answer) = channel();
+        self.hand(Box::new(move |link, from, process| {
+            change(&mut from.wanted);
+            let _ = tell.send(wanting(link, process, &from.wanted));
+        }));
+        Reply { answer }
+    }
+
     /// The status asked of the worker process, which answers with its program's (or, with none,
     /// why: see [`Isolated::status`]).
     fn status_of(link: &mut Link, process: &Mutex<Process>) -> Result<Status, Failure> {
@@ -473,10 +495,10 @@ fn telling(done: &Result<Result<(), String>, Failure>) -> Out {
     }
 }
 
-/// Asks the worker process for the outputs `names` ([`Isolated::want_outputs`]).
-fn wanting(link: &mut Link, process: &Mutex<Process>, names: &Option<Vec<String>>) -> Result<(), Failure> {
+/// Asks `wanted` of the outputs of the worker process's program.
+fn wanting(link: &mut Link, process: &Mutex<Process>, wanted: &Asked) -> Result<(), Failure> {
     let mut m = exchange(link, process, |stream| {
-        option(Out::new().u32(WANT), names, |m, n| strings_out(m, n)).send(stream)?;
+        wanted.put(Out::new().u32(WANT)).send(stream)?;
         In::receive(stream)
     })?;
     Wire::take(&mut m).map_err(|e| failure(format!("answered wrongly: {e}")))?
@@ -504,18 +526,20 @@ pub(crate) fn knobs_in(m: &mut In) -> io::Result<Vec<Knob>> {
         .collect()
 }
 
-pub(crate) fn asking(knobs: &[Knob], inputs: &[InputValue], values: bool) -> Out {
+/// A shot asked: the knobs and inputs to set, whether for values, and the shared memory given
+/// before that the asker still holds, by number ([`Shared::id`]).
+pub(crate) fn asking(knobs: &[Knob], inputs: &[InputValue], values: bool, held: &[u64]) -> Out {
     let mut m = knobs_out(Out::new().u32(SHOT), knobs).u64(inputs.len() as u64);
     for (name, element, words) in inputs {
         m = strings_out(m.str(name).str(&element.ty), &element.parts).words(words);
     }
-    m.u32(values as u32)
+    count(m.u32(values as u32), held, |m, id| m.u64(*id))
 }
 
-fn asked(m: &mut In) -> io::Result<(Vec<Knob>, Vec<InputValue>, bool)> {
+fn asked(m: &mut In) -> io::Result<(Vec<Knob>, Vec<InputValue>, bool, Vec<u64>)> {
     let knobs = knobs_in(m)?;
     let inputs = (0..m.u64()?).map(|_| Ok((m.str()?, InputElement { ty: m.str()?, parts: strings_in(m)? }, m.words()?))).collect::<io::Result<_>>()?;
-    Ok((knobs, inputs, m.u32()? != 0))
+    Ok((knobs, inputs, m.u32()? != 0, list(m, In::u64)?))
 }
 
 fn answering(shot: &Result<Shot, Failure>) -> Out {
@@ -542,6 +566,7 @@ fn answering(shot: &Result<Shot, Failure>) -> Out {
                     Some([w, h]) => m.u32(1).u32(w).u32(h),
                     None => m.u32(0),
                 };
+                m = o.instead.put(o.shared.put(m));
             }
             m
         }
@@ -566,7 +591,7 @@ pub(crate) fn answered(m: &mut In) -> io::Result<Result<Shot, Failure>> {
                     0 => None,
                     _ => Some([m.u32()?, m.u32()?]),
                 };
-                Ok(Output { name, ty, parts, words: words.into(), extent, lives: None })
+                Ok(Output { name, ty, parts, words: words.into(), extent, lives: None, shared: Wire::take(m)?, instead: Wire::take(m)? })
             })
             .collect::<io::Result<_>>()?),
     };
@@ -747,22 +772,47 @@ fn serving(
     let mut m = In::receive(&mut stream).map_err(cannot)?;
     let source = m.str().map_err(cannot)?;
     let structure = optional(&mut m, report::built_in).map_err(cannot)?;
-    answer(stream, &built, source, move |source| make(source, structure.as_ref()), |_, _, _| None);
+    answer(stream, Asker::OtherProcess, &built, source, move |source| make(source, structure.as_ref()), |_, _, _| None);
     Ok(())
+}
+
+/// Where whoever asks over a connection is: what reaches it of an output.
+#[derive(Clone, Copy)]
+pub(crate) enum Asker {
+    /// In another process of this machine.
+    OtherProcess,
+    /// On another machine.
+    OtherMachine,
+}
+
+impl Asker {
+    /// Why no output reaches it as `format`, where none does.
+    fn refused(self, format: Format) -> Option<&'static str> {
+        match (self, format) {
+            (_, Format::Words) | (Asker::OtherProcess, Format::Shared) => None,
+            (Asker::OtherProcess, Format::Here) => Some("it lives in another process, whose buffers are not reached from here: memory shared between them is"),
+            (Asker::OtherMachine, _) => Some("it is on another machine, whose memory is not reached from here"),
+        }
+    }
 }
 
 /// Answers what is asked over `stream`, the program made with `make` from `source`, until the
 /// connection closes or a message is not understood: a worker's whole service, whoever opened
-/// the connection (the parent, or a caller from another machine, [`crate::far`]); a request of
-/// another kind is answered by `more`, none where it is not understood.
+/// the connection (the parent, or a caller from another machine, [`crate::far`]), who is `asker`; a
+/// request of another kind is answered by `more`, none where it is not understood.
 pub(crate) fn answer(
     mut stream: TcpStream,
+    asker: Asker,
     built: &Built,
     source: String,
     mut make: impl FnMut(&str) -> Result<Program, Unmade> + Send + 'static,
     mut more: impl FnMut(u32, &mut In, &Renderer) -> Option<Out>,
 ) {
     let renderer = Renderer::start("worker", move || make(&source));
+    // The formats asked for that do not reach the asker, by output, and why; and the shared
+    // memory given, held until the asker says it holds it no more.
+    let mut refused: Vec<(String, &str)> = vec![];
+    let mut shared: Vec<Shared> = vec![];
     // A message that is not understood ends it: the caller is not what it expects.
     while let Ok(mut m) = In::receive(&mut stream) {
         match m.u32() {
@@ -776,10 +826,12 @@ pub(crate) fn answer(
                 Err(_) => break,
             },
             Ok(WANT) => {
-                let Ok(names) = optional(&mut m, strings_in) else {
+                let Ok(mut wanted) = Asked::take(&mut m) else {
                     break;
                 };
-                let wanted = renderer.want_outputs(names).wait();
+                refused = wanted.formats.iter().filter_map(|(n, f)| Some((n.clone(), asker.refused(*f)?))).collect();
+                wanted.formats.retain(|(_, f)| asker.refused(*f).is_none());
+                let wanted = renderer.asked(|a| *a = wanted).wait();
                 if wanted.put(Out::new()).send(&mut stream).is_err() {
                     break;
                 }
@@ -821,9 +873,10 @@ pub(crate) fn answer(
             },
             Err(_) => break,
         }
-        let Ok((knobs, inputs, values)) = asked(&mut m) else {
+        let Ok((knobs, inputs, values, held)) = asked(&mut m) else {
             break;
         };
+        shared.retain(|s| held.contains(&s.id));
         // The knobs and inputs first, and told before the run: the process may die in it.
         let knobbed = renderer.ask(move |p| renderer::set(p, &knobs, inputs)).wait();
         let set = match &knobbed {
@@ -836,10 +889,31 @@ pub(crate) fn answer(
         let shot = knobbed.and_then(|knobbed| {
             let mut shot = renderer.shoot(vec![], values).wait()?;
             shot.refused = knobbed.0;
+            for o in shot.outputs.iter_mut().flatten() {
+                if let Some((_, why)) = refused.iter().find(|r| r.0 == o.name) {
+                    o.instead = Some(why.to_string());
+                }
+                shared.extend(o.shared.clone().filter(|s| shared.iter().all(|h| h.id != s.id)));
+            }
             Ok(shot)
         });
         if answering(&shot).send(&mut stream).is_err() {
             break;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Another process is given words and memory shared with it, another machine words alone; each
+    /// other format is refused, saying why.
+    #[test]
+    fn what_reaches_who_asks_is_given_and_the_rest_refused() {
+        let reaches = |a: Asker| [Format::Words, Format::Here, Format::Shared].map(|f| a.refused(f).is_none());
+        assert_eq!(reaches(Asker::OtherProcess), [true, false, true]);
+        assert_eq!(reaches(Asker::OtherMachine), [true, false, false]);
+        assert!(Asker::OtherMachine.refused(Format::Shared).unwrap().contains("another machine"));
     }
 }

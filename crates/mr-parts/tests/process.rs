@@ -20,7 +20,7 @@ use std::{
 
 use mr_core::{
     Builds, Component, DynNode, MakeComponent, InputElement, Invalid, Io, Isolated, Knob, Options, Program, Renderer, Shot, Status,
-    Unmade, Worker, worker,
+    Unmade, Worker, compile::Format, worker,
 };
 
 const SCREEN: [u32; 2] = [64, 48];
@@ -175,6 +175,35 @@ fn a_worker_gives_what_a_thread_gives() {
         }
     }
     println!("in workers, each shot as on a thread: {:?}", expected.iter().map(|e| e.0).collect::<Vec<_>>());
+}
+
+/// An output asked for in a format it cannot be given in comes as its words, the reason with it,
+/// from a thread and a worker alike, and so again after a restart; asked for as words, with none.
+#[test]
+fn an_output_not_given_as_asked_comes_as_words_with_the_reason() {
+    let name = "spine";
+    let mut renderers: [Box<dyn Isolated>; 2] = [Box::new(Renderer::start(name, move || make(name, None))), Box::new(start(name))];
+    let shown = |r: &dyn Isolated| {
+        let shot = r.shoot_with(vec![], sized(&structure("spine"), SCREEN), true).wait().unwrap();
+        let [o] = &shot.outputs.unwrap()[..] else { panic!("one output") };
+        o.clone()
+    };
+    let output = shown(&*renderers[0]).name;
+    for (r, here) in renderers.iter_mut().zip(["on the host", "another process"]) {
+        for (format, why) in [(Format::Shared, "on the host"), (Format::Here, here)] {
+            r.give_as(vec![(output.clone(), format), ("none".into(), format)]).wait().unwrap();
+            for restarted in [false, true] {
+                if restarted {
+                    r.restart().wait().unwrap();
+                }
+                let o = shown(&**r);
+                assert!(!o.words.is_empty() && o.shared.is_none() && o.lives.is_none(), "{format:?}: its words");
+                assert!(o.instead.as_ref().is_some_and(|i| i.contains(why)), "{format:?}, restarted {restarted}: {:?}", o.instead);
+            }
+        }
+        r.give_as(vec![]).wait().unwrap();
+        assert_eq!(shown(&**r).instead, None, "asked for as words");
+    }
 }
 
 #[test]

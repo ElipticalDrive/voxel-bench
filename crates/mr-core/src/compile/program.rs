@@ -686,6 +686,7 @@ impl Program {
                 read: HashMap::new(),
                 outputs_read: 0,
                 words_copied: 0,
+                shares: HashMap::new(),
                 unwanted: HashSet::new(),
                 host_reads: form.host_reads,
                 outputs,

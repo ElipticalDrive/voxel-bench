@@ -107,6 +107,7 @@ mod program;
 mod rounds;
 mod run;
 mod settings;
+mod share;
 mod shown;
 mod swap_checks;
 mod switch;
@@ -144,6 +145,7 @@ pub use failure::{Failure, Invalid, REQUIRE_GPU, not_opened, refuse, said, unfin
 pub use keep::Keep;
 pub use options::{Builds, Merge, OptionDecl, Options};
 pub use run::{Lives, Output, StoredOutput};
+pub use share::{Format, Shared};
 pub use swap_checks::SwapCheck;
 pub use switch::{Combination, Member, SWITCHABLE, Switching};
 pub use unchanged::SKIP_UNCHANGED;
@@ -231,8 +233,9 @@ struct CallerSet {
     switched: bool,
     /// The outputs a run gives, by name: all when none are named ([`Program::want_outputs`]).
     wanted: Option<HashSet<String>>,
-    /// The outputs a run hands out where they live, by name ([`Program::take_where_it_lives`]).
-    lives: HashSet<String>,
+    /// The format each output is given in, by name: any not here as its words
+    /// ([`Program::give_as`]).
+    formats: HashMap<String, Format>,
     /// The structure to take over ([`Program::take_structure`]), while it is compiled.
     handed: Option<handed::Handed>,
     /// Whether one took over, or why not, not yet asked ([`Program::took_structure`]).
@@ -353,6 +356,9 @@ pub struct Program {
     /// How many words this run copied into the values it read back for its outputs and
     /// producers.
     words_copied: usize,
+    /// Per output given in memory other processes open, by name, what was made for it, the last
+    /// given last ([`Program::share`]).
+    shares: HashMap<String, Vec<share::Kept>>,
     /// The slots of outputs not given that no given output reads: a batch writing one does not
     /// read it back at its end; asked for later, it is read then.
     unwanted: HashSet<usize>,

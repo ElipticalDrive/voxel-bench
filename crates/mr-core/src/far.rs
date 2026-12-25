@@ -572,7 +572,7 @@ fn changed(renderer: &Renderer, change: impl FnOnce(&mut Program) -> Result<(), 
 /// One shot asked of a far side, `knobs` and `values` set first: its shot, or its failure, a
 /// knob or a value it refuses one.
 fn shoot(stream: &mut TcpStream, knobs: &[Knob], values: &[InputValue]) -> io::Result<Result<Shot, Failure>> {
-    worker::asking(knobs, values, true).send(stream)?;
+    worker::asking(knobs, values, true, &[]).send(stream)?;
     // What it set first, then the shot.
     let mut set = In::receive(stream)?;
     if set.u32()? != 0 {
@@ -668,7 +668,7 @@ fn caller(
         }
         _ => None,
     };
-    worker::answer(stream, &worker::Built::default(), machine, made, more);
+    worker::answer(stream, worker::Asker::OtherMachine, &worker::Built::default(), machine, made, more);
 }
 
 /// The key a caller's first message shows: its length read, and the rest only where it ends

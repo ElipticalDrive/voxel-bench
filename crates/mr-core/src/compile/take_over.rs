@@ -378,7 +378,7 @@ impl Program {
         filling.into_iter().for_each(|i| self.restart(i));
         let known = |n: &String| self.outputs.iter().any(|o| o.0 == *n);
         self.caller.wanted.iter_mut().for_each(|w| w.retain(known));
-        self.caller.lives.retain(known);
+        self.caller.formats.retain(|n, _| known(n));
         for set in std::mem::take(&mut self.caller.inputs) {
             let was = map.held.iter().find(|(n, _)| *n == set.name).map(|(_, e)| e);
             let now = self.input_element(&set.name).ok();
@@ -453,7 +453,7 @@ impl Program {
     /// none any more: a late edge's is made empty for a run, those waiting on an asynchronous
     /// edge are dropped, and an input node whose value was set whole has the one the structure's
     /// text gives until it is set again ([`Program::input_element`] tells what it now holds).
-    /// The outputs asked for stay so ([`Program::want_outputs`], [`Program::take_where_it_lives`]):
+    /// The outputs asked for stay so ([`Program::want_outputs`], [`Program::give_as`]):
     /// where some are named, what is observed is given once `name` is among them.
     /// Refused, nothing changed, where the structure has no such edge, the observation cannot be
     /// (as in the structure's text), a node to be made anew takes its state from no words, or

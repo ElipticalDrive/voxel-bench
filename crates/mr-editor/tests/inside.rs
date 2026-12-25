@@ -36,7 +36,7 @@ fn stored(words: usize, fields: &'static [Field]) -> Stored {
 }
 
 fn output(words: Vec<u32>, extent: Option<[u32; 2]>) -> Output {
-    Output { name: "o".into(), ty: "planted".into(), parts: vec![], words: words.into(), extent, lives: None }
+    Output { name: "o".into(), ty: "planted".into(), parts: vec![], words: words.into(), extent, lives: None, shared: None, instead: None }
 }
 
 /// Shows `v` every way there is; the ways that do.
@@ -108,7 +108,7 @@ fn every_value_of_the_shipped_programs_is_shown() {
     // is shown as its members, each listed with the stored types).
     for (name, port) in input::stored_types(&lib).into_iter().filter(|t| !t.1.has_members()) {
         for (words, extent) in [(vec![], None), (vec![], Some([0, 0])), (input::empty(&port), Some([3, 0])), (vec![7], Some([1, 1]))] {
-            assert!(ways(&library, &Output { name: name.clone(), ty: name.clone(), parts: vec![], words: words.into(), extent, lives: None }).contains(&Look::Table), "{name}");
+            assert!(ways(&library, &Output { name: name.clone(), ty: name.clone(), parts: vec![], words: words.into(), extent, lives: None, shared: None, instead: None }).contains(&Look::Table), "{name}");
         }
     }
     let (mut seen, mut fields) = (0, 0);

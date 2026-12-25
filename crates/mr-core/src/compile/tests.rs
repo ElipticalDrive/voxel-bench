@@ -1522,7 +1522,7 @@ fn a_whole_grid_is_written_by_a_once_a_run_function_in_a_native_api() {
 }
 
 /// What the caller asked for stays asked for as an edge is observed and as it is observed no
-/// longer: the outputs named are the ones given, those handed out where they live still are.
+/// longer: the outputs named are the ones given, each in the format asked for.
 #[test]
 fn an_edge_observed_the_outputs_asked_for_stay_asked_for() {
     let structure = built(|s| {
@@ -1535,11 +1535,11 @@ fn an_edge_observed_the_outputs_asked_for_stay_asked_for() {
     let edge = structure.edges.iter().position(|e| e.from.node == "a").expect("the edge from `a`");
     let given = |p: &mut Program| p.next_values().unwrap().into_iter().map(|o| o.name).collect::<Vec<_>>();
     p.want_outputs(Some(&["o.b"])).unwrap();
-    p.take_where_it_lives(&["o.b"]).unwrap();
+    p.give_as(&[("o.b", Format::Here)]).unwrap();
     assert_eq!(given(&mut p), ["o.b"]);
     for name in [Some("seen"), None] {
         p.observe(edge, name).unwrap();
-        assert!(p.lives("o.b") && !p.lives("o.a"), "observed as {name:?}");
+        assert_eq!((p.format("o.b"), p.format("o.a")), (Format::Here, Format::Words), "observed as {name:?}");
         assert_eq!(given(&mut p), ["o.b"], "observed as {name:?}");
     }
     // An observation is given where it is asked for, as every output is.

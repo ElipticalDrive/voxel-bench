@@ -9,7 +9,7 @@
 //! An output asked for where it lives is not read back: heights on the GPU with its primary hits
 //! (written by the GPU unit) and its view (an input, on the host) given beside the shaded
 //! output. Two programs run the same frames, one handing every output out as words, one asked
-//! for the shaded output and the view where they live (`Program::take_where_it_lives`):
+//! for the shaded output and the view where they live (`Program::give_as`, `Format::Here`):
 //! the second downloads the shaded output's bytes fewer (`Program::downloaded`), names its
 //! buffer instead (`Output::lives`), which holds the words the first got in the same frame
 //! (`Program::read_lives`, after the counts); the view, living on the host, comes as
@@ -22,7 +22,7 @@
 //! frame until the new one takes over (`Program::asking`).
 use std::time::Instant;
 
-use mr_core::compile::Output;
+use mr_core::compile::{Format, Output};
 use mr_core::{Builds, BuiltStructure, Options, Program};
 use mr_testing::{Framed, structure, show, unopened};
 
@@ -136,8 +136,8 @@ fn an_output_not_asked_for_is_not_read_back_from_the_device() {
 fn an_output_asked_for_where_it_lives_is_not_read_back() {
     let g = outputs(true);
     let (Some(mut words), Some(mut lives)) = (program(&g, false), program(&g, false)) else { return };
-    assert!(lives.program().take_where_it_lives(&[SHOWN, "none"]).unwrap_err().contains("none"));
-    lives.program().take_where_it_lives(&[SHOWN, VIEW]).unwrap();
+    assert!(lives.program().give_as(&[(SHOWN, Format::Here), ("none", Format::Here)]).unwrap_err().contains("none"));
+    lives.program().give_as(&[(SHOWN, Format::Here), (VIEW, Format::Here)]).unwrap();
     for s in [None, Some(-0.6), None, Some(-0.4)] {
         let (a, _, a_bytes) = outputs_of(&mut words, s);
         let (b, _, b_bytes) = outputs_of(&mut lives, s);
@@ -150,6 +150,7 @@ fn an_output_asked_for_where_it_lives_is_not_read_back() {
         assert_eq!(output(&b, SECOND), output(&a, SECOND), "{s:?}: the hits as words, alike");
         let view = output(&b, VIEW);
         assert!(view.lives.is_none() && !view.words.is_empty(), "{s:?}: on the host: words");
+        assert!(view.instead.as_ref().is_some_and(|why| why.contains("on the host")), "{s:?}: why, said: {:?}", view.instead);
         assert_eq!(view.words, output(&a, VIEW).words, "{s:?}: the view's words");
         let held = lives.program().read_lives(&place).unwrap();
         assert_eq!(held, &shown.words[..], "{s:?}: its buffer holds the words of the other run");

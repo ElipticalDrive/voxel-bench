@@ -5,7 +5,7 @@
 use std::{collections::HashMap, sync::Arc};
 
 use crate::{Backend, Cells, DynNode, Io, Value, asynchronous, model::{Access, Combine, Domain, Out, Read, Write}, scheduler::{self, Placed}};
-use super::{Program, Slot, bind::written, failure::Failure, native::{give_adapted, io_of}};
+use super::{Program, Slot, bind::written, failure::Failure, native::{give_adapted, io_of}, share::{Format, Shared}};
 
 /// One output of a run: the output node's name, its type ([`crate::Port::category_name`]), its
 /// value in its stored form and, when its writer wrote it over a grid, that grid's width and
@@ -24,9 +24,14 @@ pub struct Output {
     pub words: Arc<[u32]>,
     /// The width and height of the grid it was written over, if it was.
     pub extent: Option<[u32; 2]>,
-    /// Where it lives, when it is handed out there ([`Program::take_where_it_lives`]) and lives
-    /// on a device: then not read back, and its `words` are empty.
+    /// Where it lives, when it is asked for there ([`Format::Here`]) and lives on a device: then
+    /// not read back, and its `words` are empty.
     pub lives: Option<Lives>,
+    /// The memory holding it for other processes, when it is asked for so ([`Format::Shared`])
+    /// and its device gives it: then not read back, and its `words` are empty.
+    pub shared: Option<Shared>,
+    /// Why it is given as its words, where it is asked for otherwise ([`Program::give_as`]).
+    pub instead: Option<String>,
 }
 
 /// An output where it lives: the device's buffer holding it in its type's stored form (its
@@ -45,7 +50,7 @@ pub struct Lives {
     /// Its type's stored form.
     pub stored: crate::Stored,
     /// The engine of the program holding it.
-    engine: usize,
+    pub(super) engine: usize,
 }
 
 impl std::fmt::Debug for Lives {
@@ -63,6 +68,9 @@ impl PartialEq for Lives {
 
 impl Eq for Lives {}
 
+/// Why an output living on the host is given as its words.
+pub(super) const ON_HOST: &str = "its value is on the host, in no memory of a device";
+
 /// One output of a run as [`Program::next_stored`] gives it: its name, its words (shared as
 /// [`Output::words`] are) and its type's stored form.
 pub type StoredOutput = (String, Arc<[u32]>, crate::Stored);
@@ -76,18 +84,29 @@ impl Program {
     /// [`crate::asynchronous`]): the last value it finished (the empty value before the first).
     pub fn next_values(&mut self) -> Result<Vec<Output>, Failure> {
         self.next_as(|p, name, slot| {
-            let lives = if p.lives(&name) { p.where_it_lives(slot) } else { None };
-            let words = match lives {
-                Some(_) => Arc::from([]),
-                None => p.output_words(slot),
+            let (mut lives, mut shared, mut instead) = (None, None, None);
+            match p.format(&name) {
+                Format::Words => {}
+                Format::Here => match p.where_it_lives(slot) {
+                    Some(l) => lives = Some(l),
+                    None => instead = Some(ON_HOST.into()),
+                },
+                Format::Shared => match p.share(&name, slot) {
+                    Ok(s) => shared = Some(s),
+                    Err(why) => instead = Some(why),
+                },
+            }
+            let words = match lives.is_some() || shared.is_some() {
+                true => Arc::from([]),
+                false => p.output_words(slot),
             };
             let port = &p.plan.ports[slot];
-            Output { name, ty: port.category_name(), parts: crate::parts::given(port), words, extent: p.slots[slot].extent, lives }
+            Output { name, ty: port.category_name(), parts: crate::parts::given(port), words, extent: p.slots[slot].extent, lives, shared, instead }
         })
     }
 
     /// The next value of every output asked for ([`Program::next_values`]) as its words (also of
-    /// those asked for where they live) and its type's stored form (words of one element,
+    /// those asked for in another format) and its type's stored form (words of one element,
     /// measure).
     pub fn next_stored(&mut self) -> Result<Vec<StoredOutput>, Failure> {
         self.next_as(|p, name, slot| {
@@ -128,7 +147,7 @@ impl Program {
     }
 
     /// Where slot `slot`'s value lives, if on a back end holding words and not on the host.
-    fn where_it_lives(&self, slot: usize) -> Option<Lives> {
+    pub(super) fn where_it_lives(&self, slot: usize) -> Option<Lives> {
         let s = &self.slots[slot];
         if s.native.is_some() {
             return None;
