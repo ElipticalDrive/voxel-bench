@@ -262,7 +262,7 @@ fn next(shared: &Shared, first: bool, told: Option<Instant>) -> Next {
 }
 
 /// Sets `knobs`, then makes a frame of inputs `values`, the inputs whose readers a knob remade
-/// given their first values again by `boundary` (as at the first frame); what the frame took.
+/// given what is held now of them by `boundary`; what the frame took.
 /// `wants`: the outputs asked for from this frame on, where they changed, named once the knobs are
 /// set: what is compiled for them is of the features switched.
 /// `restarted`: the inputs the frame before left to give so (a switch that waited for its
@@ -361,7 +361,7 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &BuiltStructure, lib: 
     let mut asked_for = None::<Vec<String>>;
     // The chain of post effects as it runs, and why it did not, as last said.
     let (mut chain, mut refused) = (None::<Chain>, None::<String>);
-    // The inputs the next frame gives their first values again: it is made at once.
+    // The inputs the next frame gives what is held now of: it is made at once.
     let mut restarted = vec![];
     loop {
         let mut given = None;

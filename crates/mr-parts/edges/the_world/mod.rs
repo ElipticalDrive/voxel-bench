@@ -110,6 +110,11 @@ pub fn uses() -> Vec<crate::Uses> {
     vec![lighting::sky::uses(), lighting::lights::uses(), materials::pictures::uses(), materials::transmission::uses(), lighting::media::uses()]
 }
 
+/// What lies between two values of its changes to the cells ([`geometry::between`]).
+pub fn between() -> Vec<crate::Between> {
+    vec![geometry::between()]
+}
+
 /// Textures are shown as a sheet of the materials' faces ([`materials::sheet`]).
 pub fn observers() -> Vec<crate::Observer> {
     materials::observers()

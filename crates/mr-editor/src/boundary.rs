@@ -821,8 +821,9 @@ impl Boundary {
         Ok(Values { driven, worlds, whole })
     }
 
-    /// The worlds' first values again (the whole world) for the fed inputs of `inputs`, whose
-    /// readers' state started over ([`mr_core::Program::restarted`]); given even while held.
+    /// What is held now of the fed inputs of `inputs` whose values are changes (the whole world,
+    /// its edits so far included), their readers' state having started over
+    /// ([`mr_core::Program::restarted`]); given even while held.
     pub(crate) fn refed(&mut self, inputs: &[String]) -> Vec<InputValue> {
         self.feeder.refed(inputs)
     }

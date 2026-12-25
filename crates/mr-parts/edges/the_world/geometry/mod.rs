@@ -199,6 +199,22 @@ fn joined(values: &[&[u32]], into: &mut Vec<u32>) {
     }
 }
 
+/// What lies between the cells two values make of an empty world: each cell whose material
+/// differs, set to the later's, 0 where that has none.
+pub(crate) fn between() -> crate::Between {
+    crate::Between { ty: std::any::TypeId::of::<Value>(), changes: apart }
+}
+
+fn apart(from: &[u32], to: &[u32]) -> Vec<u32> {
+    let cells = |v: &[u32]| -> std::collections::HashMap<[u32; 3], u32> {
+        v.as_chunks::<4>().0.iter().map(|&[x, y, z, material]| ([x, y, z], material)).collect()
+    };
+    let (before, after) = (cells(from), cells(to));
+    let gone = from.as_chunks::<4>().0.iter().filter(|c| c[3] != 0 && !after.contains_key(&c[..3]));
+    let set = to.as_chunks::<4>().0.iter().filter(|c| before.get(&c[..3]).copied().unwrap_or(0) != c[3]);
+    gone.flat_map(|&[x, y, z, _]| [x, y, z, 0]).chain(set.flatten().copied()).collect()
+}
+
 /// A region of world changes: every cell changed lies within 2^20 cells of the origin along
 /// each axis (`-2^20 <= c < 2^20`), so the cells of a world made of such changes span less than
 /// 2^21 a side.

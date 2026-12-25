@@ -239,8 +239,8 @@ impl Program {
 
     /// The input nodes read (at any depth) by a node [`Program::set_knob`] remade, or whose state
     /// a switch started over, since this was last asked, each once: their readers' state started
-    /// over, as at the first run, so the program around gives each its first value again (of a
-    /// world's changes: the whole world), as it did at the first run. Asking takes them.
+    /// over, as at the first run, so the program around gives each what is held now: of a world's
+    /// changes, the whole world with every change since joined into it. Asking takes them.
     pub fn restarted(&mut self) -> Vec<String> {
         std::mem::take(&mut self.caller.restarted)
     }
@@ -378,8 +378,9 @@ impl Program {
     }
 
     /// The input nodes filling the state of every node holding state: those a program made anew
-    /// is given their first value of (of a world's changes: the whole world), as at the first
-    /// run; what [`Program::restarted`] names when every node is remade.
+    /// is given what is held now of (of a world's changes: the whole world with every change
+    /// since joined into it), as at the first run their first value; what
+    /// [`Program::restarted`] names when every node is remade.
     pub(crate) fn state_inputs(&self) -> Vec<String> {
         let mut all = self.inputs_read(&(0..self.plan.nodes.len()).collect::<Vec<_>>());
         for i in self.producers.iter().flat_map(|p| &p.state_inputs) {

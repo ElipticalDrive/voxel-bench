@@ -8,11 +8,11 @@
 //! the others; the type's module includes their modules, `pub mod generators { include!(...) }`, as
 //! written here); an edge type's `mod.rs` may have `pub fn observers() -> Vec<crate::Observer>` and
 //! `pub fn viewpoints() -> Vec<crate::Viewpoint>`, `pub fn dimensions() -> Vec<crate::Dimensions>`,
-//! `pub fn frame_numbers() -> Vec<crate::FrameNumber>`, `pub fn uses() -> Vec<crate::Uses>`; an
-//! API's has `pub fn api() -> mr_core::ApiDecl`; a world's `pub fn world() -> crate::World` (worlds
-//! are the program's, not the library's: not in `PARTS`). Beside the parts, every
-//! `programs/<name>.rs` is a renderer written as a Rust program: a module whose struct `Renderer`
-//! builds it (`mr_core::structure::Build`).
+//! `pub fn frame_numbers() -> Vec<crate::FrameNumber>`, `pub fn uses() -> Vec<crate::Uses>`,
+//! `pub fn between() -> Vec<crate::Between>`; an API's has `pub fn api() -> mr_core::ApiDecl`; a
+//! world's `pub fn world() -> crate::World` (worlds are the program's, not the library's: not in
+//! `PARTS`). Beside the parts, every `programs/<name>.rs` is a renderer written as a Rust program:
+//! a module whose struct `Renderer` builds it (`mr_core::structure::Build`).
 use std::{env, fmt::Write as _, fs, path::Path};
 
 // Shared with a host's build script (`src/host.rs`), whose part of it this one does not use.
@@ -29,6 +29,7 @@ fn main() {
     let (mut typed, mut placed) = (String::new(), String::new());
     let mut observers = String::new();
     let mut uses = String::new();
+    let mut between = String::new();
     let mut apis = String::new();
     let mut types = String::new();
     let mut viewpoints = String::new();
@@ -137,6 +138,9 @@ fn main() {
                     if fs::read_to_string(&path).unwrap_or_default().contains("pub fn uses()") {
                         writeln!(uses, "    all.extend(edges::{name}::uses());").unwrap();
                     }
+                    if fs::read_to_string(&path).unwrap_or_default().contains("pub fn between()") {
+                        writeln!(between, "    all.extend(edges::{name}::between());").unwrap();
+                    }
                     if fs::read_to_string(&path).unwrap_or_default().contains("pub fn observers()") {
                         writeln!(observers, "    all.extend(edges::{name}::observers());").unwrap();
                     }
@@ -176,6 +180,7 @@ fn main() {
     writeln!(code, "/// Every generator an edge type supplies (its `generators/`), by name.\n#[allow(clippy::vec_init_then_push)]\npub fn generators() -> Vec<(&'static str, mr_core::MakeComponent)> {{\n    let mut all = vec![];\n{generators}    all\n}}").unwrap();
     writeln!(code, "/// Every way an edge type offers to show its values as an image.\npub fn observers() -> Vec<Observer> {{\n    let mut all = vec![];\n{observers}    all\n}}").unwrap();
     writeln!(code, "/// Every way an edge type offers to say which features a value of it uses.\npub fn uses() -> Vec<Uses> {{\n    let mut all = vec![];\n{uses}    all\n}}").unwrap();
+    writeln!(code, "/// Every way an edge type offers to say what lies between two of its values.\npub fn between() -> Vec<Between> {{\n    let mut all = vec![];\n{between}    all\n}}").unwrap();
     writeln!(code, "/// Every way an edge type offers to give its values as a width and height.\npub fn dimensions() -> Vec<Dimensions> {{\n    let mut all = vec![];\n{dimensions}    all\n}}").unwrap();
     writeln!(code, "/// Every way an edge type offers to hold the frame's number.\npub fn frame_numbers() -> Vec<FrameNumber> {{\n    let mut all = vec![];\n{frame_numbers}    all\n}}").unwrap();
     writeln!(code, "/// Every world the program may feed input nodes with, by name.\n#[allow(clippy::vec_init_then_push)]\npub fn worlds() -> Vec<(&'static str, World)> {{\n    let mut all = vec![];\n{worlds}    all\n}}").unwrap();

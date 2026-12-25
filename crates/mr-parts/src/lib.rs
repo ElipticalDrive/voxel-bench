@@ -383,6 +383,17 @@ pub struct Uses {
     pub features: fn(words: &[u32]) -> Vec<&'static str>,
 }
 
+/// A way a stored type whose values are changes ([`mr_core::Port::changes`]) says what lies
+/// between two of its values, in their stored form: the changes making what `to` makes of
+/// nothing out of what `from` makes of nothing. An element alike in both is left out, and one
+/// `to` has not is taken away. Edge types offer them (`between()` in their `mod.rs`), found by type. Every
+/// such type a world feeds has one: the feeder says by it what is held now ([`Feeder`]).
+#[derive(Clone, Copy)]
+pub struct Between {
+    pub ty: std::any::TypeId,
+    pub changes: fn(from: &[u32], to: &[u32]) -> Vec<u32>,
+}
+
 /// A way to show values of one stored type as an image, given in their stored form with the
 /// extent of the grid they were written over; edge types offer them (`observers()` in their
 /// `mod.rs`), found by type. `None`: the words do not fill that grid.

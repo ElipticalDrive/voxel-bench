@@ -194,7 +194,7 @@ impl Viewer {
                 fresh |= v == shown;
                 match answer {
                     Ok(Restarted { refused, restarted }) => {
-                        // Its inputs whose readers' state started over are given whole again.
+                        // Its inputs whose readers' state started over are given what is held now.
                         view.feeder.restart_inputs(&restarted);
                         eprintln!("{}: restarted", view.renderer.name());
                         for r in &refused {

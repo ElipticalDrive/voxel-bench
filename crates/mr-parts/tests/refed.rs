@@ -19,14 +19,15 @@ fn frames(g: &BuiltStructure, change: impl FnOnce(&mut Program)) -> Result<[Vec<
     Ok([first, frame(&mut p)])
 }
 
-/// A renderer started anew ([`Isolated::restart`]) while its world is fed edits shows the whole
-/// world again, as at its first frame, when its feeder starts anew the inputs the restart's
-/// reply names (as `fly`'s window does): the restart replays the last value set, a list of
-/// edits, and the frame after gives the whole world in its place. The reply names the inputs
-/// filling a state that started over: among them those a knob remaking the storage names
-/// ([`Program::restarted`]: the world), each an input of the structure, each once.
+/// A renderer started anew ([`Isolated::restart`]) while its world is fed edits shows the world
+/// as it is held now, its edits included, when its feeder starts anew the inputs the restart's
+/// reply names (as `fly`'s window does): what one never restarted shows at the same frame. The
+/// restart replays the last value set, a list of edits, and the frame after gives what is held in
+/// its place. The reply names the inputs filling a state that started over: among them those a
+/// knob remaking the storage names ([`Program::restarted`]: the world), each an input of the
+/// structure, each once.
 #[test]
-fn a_renderer_started_anew_is_given_the_whole_world() {
+fn a_renderer_started_anew_is_given_the_world_held_now() {
     use mr_core::{Isolated, Renderer};
     let _keep = mr_core::Keep::new();
     let g = structure("spine");
@@ -38,8 +39,11 @@ fn a_renderer_started_anew_is_given_the_whole_world() {
     let inputs: Vec<(String, String)> = mr_parts::inputs_of(&g);
     let mut feeder = mr_testing::feeder(&inputs);
     feeder.set(mr_testing::world(&g), "edits", 20.0).unwrap();
-    let made = g.clone();
-    let mut r = Renderer::start("restarted", move || Program::compile(&made, &mr_parts::library()));
+    let start = |name: &str| {
+        let made = g.clone();
+        Renderer::start(name, move || Program::compile(&made, &mr_parts::library()))
+    };
+    let mut r = start("restarted");
     let driven = mr_parts::sized(&g, SCREEN).unwrap();
     let shoot = |r: &Renderer, feeder: &mut mr_parts::Feeder| {
         let values = driven.iter().cloned().chain(feeder.values()).collect();
@@ -67,7 +71,109 @@ fn a_renderer_started_anew_is_given_the_whole_world() {
     assert!(by_knob.iter().any(|i| mr_parts::feed::is(i, mr_testing::world(&g))), "{by_knob:?}");
     assert!(by_knob.iter().all(|i| named.contains(i)), "{by_knob:?} not all in {named:?}");
     feeder.restart_inputs(&restarted.restarted);
-    assert_eq!(shoot(&r, &mut feeder).matching(&first), 1.0, "the image after the restart");
+    let shown = shoot(&r, &mut feeder);
+    let (kept, mut beside) = (start("kept"), mr_testing::feeder(&inputs));
+    beside.set(mr_testing::world(&g), "edits", 20.0).unwrap();
+    let now = (0..5).map(|_| shoot(&kept, &mut beside)).last().unwrap();
+    assert_ne!(now.matching(&first), 1.0, "the edits change the image");
+    assert_eq!(shown.matching(&now), 1.0, "the image after the restart");
+}
+
+/// The tests' world, its changes planted: its first value, then one clearing a strip of its floor
+/// and setting a block above it, then none.
+fn edited_once() -> (&'static str, mr_parts::World) {
+    fn tests_world() -> mr_parts::World {
+        mr_parts::worlds().into_iter().find(|w| w.0 == mr_testing::tests_world()).unwrap().1
+    }
+    fn changes(values: &[f64]) -> mr_parts::Feed {
+        let whole = tests_world().members().into_iter().find(|m| m.1.changes.is_some()).unwrap().2;
+        let (mut whole, mut value) = (whole(values), 0);
+        Box::new(move || {
+            value += 1;
+            let strip = (0..32).flat_map(|x| (4..14).map(move |z| [x, 0, z, 0]));
+            let block = (12..20).flat_map(|x| (20..24).map(move |y| [x, y, 10, 5]));
+            match value {
+                1 => whole(),
+                2 => strip.chain(block).flatten().collect(),
+                _ => vec![],
+            }
+        })
+    }
+    fn feed(path: &str) -> Option<mr_parts::NewFeed> {
+        let of_changes = |m: &(String, mr_core::Port, _)| m.0 == path && m.1.changes.is_some();
+        match tests_world().members().iter().any(of_changes) {
+            true => Some(changes),
+            false => (tests_world().feed)(path),
+        }
+    }
+    ("edited_once", mr_parts::World { feed, ..tests_world() })
+}
+
+/// `g` with every node standing twice, its twin named `ID_twin`, reading the same inputs; each
+/// output is shown of the twin too, as `NAME_twin`.
+fn twinned(g: &BuiltStructure) -> BuiltStructure {
+    let mut out = g.clone();
+    let twin = |id: &str| if g.nodes.iter().any(|n| n.id == id) { format!("{id}_twin") } else { id.to_string() };
+    out.nodes.extend(g.nodes.iter().cloned().map(|mut n| {
+        n.id = twin(&n.id);
+        n
+    }));
+    out.edges.extend(g.edges.iter().cloned().map(|mut e| {
+        (e.from.node, e.to.node) = (twin(&e.from.node), twin(&e.to.node));
+        e
+    }));
+    out.outputs.extend(g.outputs.iter().cloned().map(|(name, mut end)| {
+        end.node = twin(&end.node);
+        (format!("{name}_twin"), end)
+    }));
+    out
+}
+
+/// Two storages of one world, a cell cleared and others set after its first value: a knob
+/// remaking one of them alone has it given the world held now, so it answers as the other does,
+/// and as before.
+#[test]
+fn a_storage_remade_answers_as_the_one_beside_it() {
+    let _keep = mr_core::Keep::new();
+    let (g, mut lib) = (structure("spine"), mr_parts::library());
+    let store = mr_testing::storage(&g);
+    let component = lib.component(&store.component).expect("the storage's component");
+    let knob = component.knobs.first().expect("a storage's knob");
+    let mut both = twinned(&g);
+    mr_testing::together(&mut both, &mut lib);
+    let p = Program::compile(&both, &lib).unwrap_or_else(|e| panic!("{e:?}"));
+    let feeder = mr_parts::Feeder::among(&[edited_once()], &p.inputs(), &[]).unwrap();
+    let mut p = mr_parts::Fed::of(p, feeder);
+    let mut shown = |change: &dyn Fn(&mut Program)| {
+        change(&mut p.program);
+        let images = mr_testing::frame(&mut p, SCREEN).unwrap_or_else(|e| panic!("{e}"));
+        let of = |name: &str| images.iter().find(|(n, _)| n == name).unwrap_or_else(|| panic!("no {name}")).1.rgb.clone();
+        [of("o.image"), of("o.image_twin")]
+    };
+    let [first, _] = shown(&|_| ());
+    let [edited, beside] = shown(&|_| ());
+    assert!(edited == beside && edited != first, "the edits change both images alike");
+    let [remade, beside] = shown(&|p| p.set_knob(&store.id, knob.name, mr_testing::other_values(knob)[0]).unwrap());
+    assert!(beside == edited, "the storage beside it");
+    assert!(remade == edited, "the storage remade");
+}
+
+/// A world's setting changed while its program runs shows the world of the new value alone, as a
+/// program given it from the first frame does: no cell of the world before is left.
+#[test]
+fn a_world_set_anew_leaves_none_of_the_one_before() {
+    let _keep = mr_core::Keep::new();
+    let g = structure("spine");
+    let made = || mr_testing::fed(Program::compile(&g, &mr_parts::library()).unwrap_or_else(|e| panic!("{e:?}")));
+    let smaller = |p: &mut mr_parts::Fed| p.feeder.set(mr_testing::world(&g), "size", 12.0).unwrap();
+    let image = |p: &mut mr_parts::Fed| mr_testing::frame(p, SCREEN).unwrap().into_iter().find(|(n, _)| n == "image").unwrap().1.rgb;
+    let (mut set, mut fresh) = (made(), made());
+    let before = image(&mut set);
+    smaller(&mut set);
+    smaller(&mut fresh);
+    let expected = image(&mut fresh);
+    assert!(before != expected, "the setting changes the image");
+    assert!(image(&mut set) == expected, "cells of the world before are left");
 }
 
 /// A knob changed live after the first frame gives what a program compiled with the value gives

@@ -1075,7 +1075,7 @@ E2  o  must   [G6a]                                           -- the editor owns
 E3  o  must   "knobs and API are on the node, devices on its kernel" and all x | "x can" => applies_live(x)
 E4  p  must   all k: Knob, n: Node | "k of n changed live" => remade(n) and "state(n) starts over, as at the first frame"
 E4a p  must   all k: Knob, x | "k changed live" and rebuilt(x) => holds_knob_values(x)   -- only code that holds knob values
-E4b p  must   all i: Input | "a state i fills started over" => "the core states i" and "the program around gives i its first value again"   -- by its first-frame path: the core cannot make a whole world from changes
+E4b p  must   all i: Input | "a state i fills started over" => "the core states i" and "the program around gives i what is held now, whole: its first value joined with every change since, what a change took away kept as taken away" and "a part not remade, which hears it too, ends equal to one that was"   -- the core cannot make a whole world from changes
 E5  o  must   views(Editor) = "how a pipeline is running, per pixel and per situation"
 E7  o:12-22 must "the editor edits a program's Rust source, with full Rust editing" and "existing libraries are used for it rather than reinvented"
 E8  o:12-22 must "the editor opens any Rust program at all that uses the library, with modules of its own, other libraries and any other code"

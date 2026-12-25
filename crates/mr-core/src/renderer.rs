@@ -50,7 +50,7 @@ pub struct Shot {
     /// The times the run waited for a device.
     pub waits: usize,
     /// The input nodes whose readers a knob set here remade, or whose state a switch made here
-    /// started over ([`Program::restarted`]): the caller gives each its first value again.
+    /// started over ([`Program::restarted`]): the caller gives each what is held now.
     pub restarted: Vec<String>,
     /// A feature was switched, by a knob set here or as the run began ([`Program::switched`]):
     /// what keeps histories of the outputs starts them over with these.
@@ -64,8 +64,8 @@ pub struct Restarted {
     /// The knobs and inputs refused this time, each with the reason.
     pub refused: Vec<String>,
     /// The input nodes filling the state of the program made anew
-    /// ([`Program::state_inputs`]): the caller gives each its first value again (of a world's
-    /// changes: the whole world), as at the first run.
+    /// ([`Program::state_inputs`]): the caller gives each what is held now (of a world's
+    /// changes: the whole world with every change since joined into it).
     pub restarted: Vec<String>,
 }
 
@@ -332,7 +332,7 @@ pub trait Isolated {
     /// is no running program: the failure later answers give too, until a restart succeeds. A
     /// failed restart keeps them all, so it may be tried again. An input's last value is set
     /// again as it was: a world's last edits, not the world; the caller gives the inputs the
-    /// reply names their first value again from the next run, as at the first.
+    /// reply names what is held now with the next run ([`Program::restarted`]).
     fn restart(&mut self) -> Reply<Restarted>;
 
     /// Everything the renderer reports ([`Status`]), in one call, as of the work handed to it
