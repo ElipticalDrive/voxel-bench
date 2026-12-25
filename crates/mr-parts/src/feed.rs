@@ -325,7 +325,8 @@ impl Feeder {
         Feeder::among(&crate::worlds(), inputs, chosen)
     }
 
-    /// [`Feeder::choosing`] among the worlds `all` (name, world) only.
+    /// [`Feeder::choosing`] among the worlds `all` (name, world) only; one taken that is refused
+    /// for what it declares ([`crate::refused_worlds`]) is refused here, saying so.
     pub fn among(all: &[(&'static str, World)], inputs: &[(String, String)], chosen: &[(String, String)]) -> Result<Feeder, String> {
         let lib = crate::library();
         // The worlds used, by their place in `all`.
@@ -369,12 +370,18 @@ impl Feeder {
             if feeds(w, k).is_none() {
                 continue;
             }
-            let world = used.iter().position(|&u| u == w).unwrap_or_else(|| {
-                used.push(w);
-                let (name, world) = &all[w];
-                worlds.push((*name, world.clone(), world.defaults()));
-                worlds.len() - 1
-            });
+            let world = match used.iter().position(|&u| u == w) {
+                Some(at) => at,
+                None => {
+                    if let Some(refused) = crate::refused_worlds(&all[w..=w]).pop() {
+                        return Err(refused);
+                    }
+                    used.push(w);
+                    let (name, world) = &all[w];
+                    worlds.push((*name, world.clone(), world.defaults()));
+                    worlds.len() - 1
+                }
+            };
             let (_, of, settings) = &worlds[world];
             let supplier = supplier(of, name, port, settings, vec![]).expect("it feeds the input");
             fed.push(Fed1::of(name, ty, port.clone(), supplier, Some(world)));

@@ -49,6 +49,19 @@ fn an_input_several_worlds_feed_is_refused_unless_one_is_chosen() {
     assert!(members.iter().all(|m| fed.world(m) == Some("a_planted")), "{members:?}");
 }
 
+/// A world declaring two settings of one name is refused where it is taken, by that name; beside
+/// the one chosen it is in nobody's way.
+#[test]
+fn a_world_with_two_settings_of_one_name_is_refused_where_it_is_taken() {
+    let (_, one) = the_tests_world();
+    let twice: Vec<mr_core::KnobDecl> = one.settings.iter().chain(&one.settings[..1]).copied().collect();
+    let all = [("doubled", World { settings: Box::leak(twice.into()), ..one }), the_tests_world()];
+    let taking = |world: &str| Feeder::among(&all, &inputs(), &[("world".to_string(), world.to_string())]).map(|_| ());
+    let refused = taking("doubled").expect_err("two settings of one name");
+    assert_eq!([refused], mr_parts::refused_worlds(&all)[..]);
+    assert_eq!(taking(mr_testing::tests_world()), Ok(()));
+}
+
 #[test]
 fn the_one_world_feeding_a_type_is_taken() {
     let fed = Feeder::among(&[the_tests_world()], &inputs(), &[]).unwrap();
