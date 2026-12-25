@@ -329,11 +329,24 @@ fn run_and_read(
                 .iter()
                 .all(|w| w.output().is_some_and(|(_, how)| how != Out::Callable))
     };
+    // Open functions are handed on with no call the plan shows wherever the system takes the
+    // state they are made over as words: past a gate, to another part of the program or another
+    // machine, to who holds a handle. Such a value is one no node of the plan is bound to (it
+    // leaves the program) or one a node of the system's own is bound to; its state is read.
+    let mut bound_to: HashMap<usize, Vec<usize>> = HashMap::new();
+    for (m, node) in plan.nodes.iter().enumerate() {
+        node.bound.iter().flatten().for_each(|&s| bound_to.entry(s).or_default().push(m));
+    }
+    let handed_on = |n: usize, f: usize| {
+        let node = &plan.nodes[n];
+        let open = node.decl.functions[f].writes.iter().filter_map(|w| w.output()).filter(|w| w.1 == Out::Callable);
+        open.map(|(port, _)| bound_to.get(&node.slots[port])).any(|to| to.is_none_or(|to| to.iter().any(|&m| plan.nodes[m].component.is_empty())))
+    };
     // Whether a function of node `n` that runs reads its state for something: one writing only
-    // what nothing reads, with no effect of its own, reads it for nothing.
+    // what nothing reads and nothing is handed on, with no effect of its own, reads it for nothing.
     let state_read = |n: usize, needed: &HashSet<usize>, dropped: &HashSet<Call>| {
         let node = &plan.nodes[n];
-        let idle = |f: usize| node.decl.functions[f].pure && written(node, f).iter().all(|s| !needed.contains(s));
+        let idle = |f: usize| node.decl.functions[f].pure && written(node, f).iter().all(|s| !needed.contains(s)) && !handed_on(n, f);
         (0..node.decl.functions.len()).any(|f| node.decl.functions[f].reads_state() && !dropped.contains(&(n, f)) && !idle(f))
     };
     let mut dropped = HashSet::new();
