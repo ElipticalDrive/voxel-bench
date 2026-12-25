@@ -1,15 +1,15 @@
 //! A storage: an octree of occupancy alone whose equal subtrees are stored once, the materials
 //! beside it (Dado et al. 2016): subtrees equal in shape are shared whatever their materials.
-//! The graph is `voxel_volume::dag`'s, a cell of it solid or empty, each node counting the solid
-//! cells below it. The materials are one array, a solid cell's at its rank: the solid cells
+//! The structure is `voxel_volume::dag`'s, a cell of it solid or empty, each node counting the
+//! solid cells below it. The materials are one array, a solid cell's at its rank: the solid cells
 //! before it depth first, counted on the way down to it. It offers `empty`.
 //! It accepts only changes within 2^29 cells of the origin (`geometry::NEAR_2_29`), so its
 //! spans stay below 2^30.
 //!
-//! It is kept by the changes alone: the graph as `voxel_volume::dag` keeps it, and in the array
+//! It is kept by the changes alone: the structure as `voxel_volume::dag` keeps it, and in the array
 //! a cell filled is inserted at its rank, one cleared removed, one recoloured written in place
 //! (the materials after an inserted or removed one move by one). The array is made afresh from
-//! the cells when the graph is.
+//! the cells when the structure is.
 
 use crate::edges::{
     voxel_volume::{
@@ -36,7 +36,7 @@ impl dag::Sharing for Occupied {
     }
 }
 
-/// Which cells are solid, and the solid cells' materials in the graph's order.
+/// Which cells are solid, and the solid cells' materials in the structure's order.
 #[derive(Clone, Default)]
 pub struct Ranked {
     dag: dag::Dag<Occupied>,
@@ -44,7 +44,8 @@ pub struct Ranked {
 }
 
 impl Ranked {
-    /// Where `cell`'s material is, if it is solid; none while the graph waits to be made afresh.
+    /// Where `cell`'s material is, if it is solid; none while the structure waits to be made
+    /// afresh.
     fn rank(&self, cell: [i32; 3]) -> Option<usize> {
         if self.dag.pending() { None } else { self.dag.rank(cell) }
     }
@@ -67,7 +68,7 @@ impl Layout for Ranked {
     fn apply(&mut self, cell: [i32; 3], material: u16) {
         let was = self.rank(cell);
         self.dag.apply(cell, material);
-        // From the change that makes the graph wait on, the array waits with it for `settle`.
+        // From the change that makes the structure wait on, the array waits with it for `settle`.
         match (was, self.rank(cell)) {
             (None, None) => {}
             (None, Some(i)) => self.materials.insert(i, material),
@@ -88,7 +89,7 @@ impl Layout for Ranked {
             }
         }
     }
-    /// The graph's words; the materials.
+    /// The structure's words; the materials.
     fn words(&self) -> Vec<Vec<u32>> {
         let mut words = self.dag.words();
         words.push(self.materials.iter().map(|&m| m as u32).collect());
@@ -149,7 +150,7 @@ mod tests {
         volume
     }
 
-    /// The first batch, of several cells, finds no graph to rank them in.
+    /// The first batch, of several cells, finds no structure to rank them in.
     #[test]
     fn a_first_batch_of_several_cells() {
         let first = [([5, 0, 2], 3), ([0, 0, 0], 1), ([1, 7, 0], 2), ([-3, 0, 4], 7)];
@@ -215,7 +216,7 @@ mod tests {
         ends(&component(), geometry::of_cells, of);
     }
 
-    /// Its graph is kept by the changes as made afresh (`dag::kept_as_made_afresh`), the ranks
+    /// Its structure is kept by the changes as made afresh (`dag::kept_as_made_afresh`), the ranks
     /// with it, made afresh in at most 15 of a round's 40 batches.
     #[test]
     fn kept_by_the_changes_as_made_afresh() {

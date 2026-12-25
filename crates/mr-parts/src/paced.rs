@@ -12,7 +12,8 @@ pub fn caps(given: Option<f64>) -> Vec<Option<f64>> {
     [None].into_iter().chain(fps.into_iter().map(Some)).collect()
 }
 
-/// A frame's size as a circumstance names it: `WxH`, or the graph's own.
+/// A frame's size as a circumstance names it: `WxH`, or the structure's own, in the words the
+/// speed records kept say it in.
 pub fn said(size: Option<[u32; 2]>) -> String {
     size.map_or("the graph's own size".into(), |[w, h]| format!("{w}x{h}"))
 }

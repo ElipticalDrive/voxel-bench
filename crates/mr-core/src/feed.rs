@@ -1,22 +1,22 @@
-//! Feeding a graph from outside. A generator ([`crate::Meaning::Generator`]) makes values for
-//! the input nodes of a graph; it is no node of the graph it feeds. A [`Generated`] is a graph
-//! whose sources are input nodes, with the generators feeding them, generators reading only
-//! generators: what is shown and counted is the graph; what is compiled and run is the two
-//! joined ([`Generated::joined`]), so a generator may run where the graph does, on any device.
+//! Feeding a structure from outside. A generator ([`crate::Meaning::Generator`]) makes values for
+//! the input nodes of a structure; it is no node of the structure it feeds. A [`Generated`] is a
+//! structure whose sources are input nodes, with the generators feeding them, generators reading
+//! only generators: what is shown and counted is the structure; what is compiled and run is the two
+//! joined ([`Generated::joined`]), so a generator may run where the structure does, on any device.
 
 use crate::structure::{EdgeSpec, End, BuiltStructure, GroupSpec, INPUT_PORT, InputSpec, NodeSpec};
 use crate::Library;
 
-/// A graph and the generators feeding its input nodes.
+/// A structure and the generators feeding its input nodes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Generated {
-    /// The graph: what feeds it from outside comes in by input nodes.
+    /// The structure: what feeds it from outside comes in by input nodes.
     pub structure: BuiltStructure,
-    /// The generators, each node at its place among the joined graph's nodes.
+    /// The generators, each node at its place among the joined structure's nodes.
     pub generators: Vec<(usize, NodeSpec)>,
-    /// The edges between generators, each at its place among the joined graph's edges.
+    /// The edges between generators, each at its place among the joined structure's edges.
     pub between: Vec<(usize, EdgeSpec)>,
-    /// Per input node the graph holds for a generator, the generator's output feeding it.
+    /// Per input node the structure holds for a generator, the generator's output feeding it.
     pub feeds: Vec<(String, End)>,
 }
 
@@ -26,13 +26,13 @@ impl Generated {
         Generated { structure, generators: vec![], between: vec![], feeds: vec![] }
     }
 
-    /// Whether node `id` is a generator feeding the graph.
+    /// Whether node `id` is a generator feeding the structure.
     fn is_generator(&self, id: &str) -> bool {
         self.generators.iter().any(|(_, n)| n.id == id)
     }
 
-    /// Adds node `n`: into the feed where it is a `generator`, else into the graph; either way
-    /// last among the joined graph's nodes.
+    /// Adds node `n`: into the feed where it is a `generator`, else into the structure; either way
+    /// last among the joined structure's nodes.
     pub fn node(&mut self, n: NodeSpec, generator: bool) {
         if generator {
             self.generators.push((self.structure.nodes.len() + self.generators.len(), n));
@@ -41,9 +41,9 @@ impl Generated {
         }
     }
 
-    /// Adds edge `e`, last among the joined graph's edges: between generators in the feed; from a
-    /// generator to a node of the graph from the input node the generator's output feeds
-    /// ([`Generated::input`]). A generator reads only generators: an edge from the graph to one
+    /// Adds edge `e`, last among the joined structure's edges: between generators in the feed; from
+    /// a generator to a node of the structure from the input node the generator's output feeds
+    /// ([`Generated::input`]). A generator reads only generators: an edge from the structure to one
     /// is a fault of the caller.
     pub fn edge(&mut self, lib: &Library, mut e: EdgeSpec) {
         match (self.is_generator(&e.from.node), self.is_generator(&e.to.node)) {
@@ -67,7 +67,7 @@ impl Generated {
         self.structure.groups.push(g);
     }
 
-    /// Adds graph output `name` showing `end`, a generator's output by the input node it feeds.
+    /// Adds structure output `name` showing `end`, a generator's output by the input node it feeds.
     pub fn output(&mut self, lib: &Library, name: String, end: End) {
         let end = if self.is_generator(&end.node) { self.input(lib, &end) } else { end };
         self.structure.outputs.push((name, end));
@@ -111,7 +111,7 @@ impl Generated {
         renamed(id)
     }
 
-    /// The graph and its generators as one, as compiled and run: each input node fed so gone,
+    /// The structure and its generators as one, as compiled and run: each input node fed so gone,
     /// what read it reading the generator's output.
     pub fn joined(&self) -> BuiltStructure {
         let mut g = self.structure.clone();

@@ -212,10 +212,10 @@ pub type Apply = fn(element: &mut [u32], at: usize, knobs: &[(&str, f64)]);
 
 /// A knob of an input node of a stored type, stated once by the type (given as
 /// a field is): no part of the value the node hands in. A knob that does not recompile is read only
-/// by the node's code outside the graph, never received by the graph's nodes: at a value other
-/// than its default the node hands on every value it is given as `apply` makes it, its value in
-/// the graph and those its caller sets alike; at its default, as given. A knob that
-/// recompiles ([`InputKnob::recompiles`]) changes no value: its value is known when the graph
+/// by the node's code outside the structure, never received by the structure's nodes: at a value
+/// other than its default the node hands on every value it is given as `apply` makes it, its value
+/// in the structure and those its caller sets alike; at its default, as given. A knob that
+/// recompiles ([`InputKnob::recompiles`]) changes no value: its value is known when the structure
 /// is compiled to every node its value reaches ([`crate::Knobs::recompiled`]).
 #[derive(Clone, Copy, Debug)]
 pub struct InputKnob {
@@ -238,13 +238,13 @@ pub struct InputKnob {
     /// node fed the value through the edges of its type, and a change of it is complete only
     /// once every node whose code asked it is compiled again ([`crate::Program::incomplete`]).
     pub recompiles: bool,
-    /// Its largest value: a value above it is refused when the graph is compiled, naming the
+    /// Its largest value: a value above it is refused when the structure is compiled, naming the
     /// knob, not taken as another (`f64::INFINITY`: no limit).
     pub most: f64,
 }
 
 impl InputKnob {
-    /// Its value in the checks (the guards' graphs and the known answers), wherever they leave
+    /// Its value in the checks (the guards' structures and the known answers), wherever they leave
     /// it unsaid: its largest where it has one, else its default. So a check's code is made
     /// with the least a knob trading range takes away.
     pub fn checked(&self) -> f64 {
@@ -260,7 +260,7 @@ impl PartialEq for InputKnob {
 }
 
 /// One number of a stored type's element, named for text (an input node's value given in the
-/// graph or by its caller): the word it is, and how the number is written there.
+/// structure or by its caller): the word it is, and how the number is written there.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Field {
     /// The number's name in text.

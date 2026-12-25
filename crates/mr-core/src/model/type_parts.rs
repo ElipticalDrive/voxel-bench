@@ -48,7 +48,7 @@ pub struct Parts {
     /// are taken from the port it replaces.
     pub variant: Variant,
     /// The parts (by name) its input nodes state by their knobs (`input NAME : TYPE PART=1`),
-    /// features requested where the value enters the graph, not given on demand: an edge holds
+    /// features requested where the value enters the structure, not given on demand: an edge holds
     /// those its input node states, carried forward through the nodes that pass the value on;
     /// a reader reading one only reads it where it is held ([`crate::parts`]).
     pub stated: &'static [&'static str],

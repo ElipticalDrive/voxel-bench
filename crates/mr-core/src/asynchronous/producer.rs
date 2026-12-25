@@ -52,7 +52,7 @@ impl Drop for Paused {
     }
 }
 
-/// A part of the graph run by the scheduler, producing values for asynchronous edges.
+/// A part of the structure run by the scheduler, producing values for asynchronous edges.
 pub(crate) struct Producer {
     /// The nodes of its part ([`Part::nodes`]).
     pub(super) nodes: Arc<BTreeSet<String>>,
@@ -62,7 +62,7 @@ pub(crate) struct Producer {
     /// The gates' links its program opened: closed when it is dropped, so a value
     /// crossing holds no drop.
     pub(super) links: Arc<crate::gate::Links>,
-    /// Its edges, as its program compiled them, each with its index in the graph split.
+    /// Its edges, as its program compiled them, each with its index in the structure split.
     pub(crate) edges: Vec<(usize, EdgeShown)>,
     /// Its input nodes: name and what each holds.
     pub(crate) inputs: Vec<(String, InputElement)>,
@@ -83,7 +83,7 @@ pub(crate) struct Producer {
 }
 
 /// What the program of a part of given nodes is compiled for, compiled anew where any of it
-/// differs: its graph's edges and what they observe, its outputs, what ports hold
+/// differs: its structure's edges and what they observe, its outputs, what ports hold
 /// ([`crate::parts`]), and per arriving node the line it takes from (another once the producer
 /// there started fresh).
 struct Compiled {
@@ -117,7 +117,7 @@ impl PartialEq for Compiled {
 /// A producer's part in a program compiled anew ([`Producer::remake`]), ready to take over from
 /// what runs.
 pub(super) struct Remade {
-    /// Its edges, each with its index in the graph split, and its sources, read by the parts
+    /// Its edges, each with its index in the structure split, and its sources, read by the parts
     /// that read them now.
     edges: Vec<(usize, EdgeShown)>,
     sources: Vec<Given>,
@@ -135,7 +135,7 @@ pub(super) struct Anew {
 }
 
 /// The lines a program's parts run on: those of a running program's producers and of the
-/// caller's part as their producer, for a program compiled anew from the same graph (other
+/// caller's part as their producer, for a program compiled anew from the same structure (other
 /// observations) to go on with them, and the scheduler of them all.
 pub(crate) struct Lines {
     pub(super) parts: Vec<(Arc<BTreeSet<String>>, Arc<Shared>)>,
@@ -433,7 +433,7 @@ pub(super) fn start(part: Part, lib: &Library, gates: &[Gate], inputs: &[crate::
     };
     if producer.fed.is_empty() {
         let shared = &producer.shared;
-        // The machine giving no thread: a failure of the start, no fault of the graph.
+        // The machine giving no thread: a failure of the start, no fault of the structure.
         shared.scheduler.staffed(&shared.task).map_err(|e| vec![invalid("a producer", e)])?;
         if on_arrival {
             arrivals.iter().for_each(|a| a.shared.read_by(shared));

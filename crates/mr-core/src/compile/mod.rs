@@ -1,10 +1,10 @@
-//! The compiler: checks a graph against what its parts declare, orders every node's functions
+//! The compiler: checks a structure against what its parts declare, orders every node's functions
 //! from the facts they state, places them on back ends (an API on one of its unit's devices),
 //! fuses what the general rules allow, and runs the rest with every output stored.
 //!
 //! The order is the general rule: a function runs after the writers of what it reads (the
 //! producers of its inputs; within a node, the functions writing the state it reads). A cycle
-//! of such dependencies that no iterated edge breaks makes the graph invalid.
+//! of such dependencies that no iterated edge breaks makes the structure invalid.
 //!
 //! Placement: a node's functions run on its back end. An open function runs where its caller
 //! does, compiled into it, so its provider needs code for the caller's API; its state reaches
@@ -23,13 +23,13 @@
 //! function) of which no function that runs reads one, and none is an output, observed or fed
 //! back by rounds, is neither built nor run, in every form and on every back end.
 //!
-//! Fusion (on unless [`Options::fuse`] is off; every valid graph runs either way): a function
+//! Fusion (on unless [`Options::fuse`] is off; every valid structure runs either way): a function
 //! over a grid reading an input at its own index computes it in place, calling the writer
 //! compiled in, when the writer is a pure function over the same grid (its extent stated by the
 //! same shape from the same value) writing that one value and reading nothing but at its own
 //! index or by calling, both run on the same one back end and the same unit's cores, and
 //! its API states it can (`ApiFacts::fuses`). A fused value is still stored for every other
-//! reader and output; a writer whose every read is fused is not run. The graph decides per
+//! reader and output; a writer whose every read is fused is not run. The structure decides per
 //! edge (`fuse`, `apart`, or the rule's choice), and [`Program::edges`] shows the outcome.
 //!
 //! Rounds: an edge marked `iterated` (carrying a set of emitted items) closes a cycle in the
@@ -58,7 +58,7 @@
 //! functions whose type states none, is a type mismatch on a late edge.
 //!
 //! Asynchronous edges: an edge marked `async` hands its input each value its producer (the
-//! part of the graph joined to its source by other edges, run as a program of its own by the
+//! part of the structure joined to its source by other edges, run as a program of its own by the
 //! scheduler) finished, in one run each, oldest first, and the empty value of its
 //! type in a run in which none arrived; the reader never waits for it. A producer takes
 //! asynchronous edges as the caller's part does, one value a run of its program. The input must
@@ -68,7 +68,7 @@
 //! inside it, which the rules above then fuse or store; [`EdgeShown::lockstep`] shows the outcome,
 //! or why the two stay apart (the `lockstep` module).
 //!
-//! Observed edges (`observe NAME` in the graph, or [`Program::observe`] on a running
+//! Observed edges (`observe NAME` in the structure, or [`Program::observe`] on a running
 //! program): the slot an observed edge's input reads (a late edge's own slot, an arriving
 //! value, the last gate's; an iterated edge's source, joined after the rounds) is an output of
 //! the program like an output node's, so it is stored even where its reader fuses it. An
@@ -242,7 +242,7 @@ struct Counted {
 
 /// What a program was compiled from.
 enum Source {
-    /// The graph as given: the program holding the run, compiled anew from it
+    /// The structure as given: the program holding the run, compiled anew from it
     /// ([`Program::observe`]).
     BuiltStructure(Box<BuiltStructure>),
     /// A part of one: a producer's program, compiled anew by the program holding the run.
@@ -250,14 +250,14 @@ enum Source {
 }
 
 impl Program {
-    /// The plan its code is built from: its nodes (the checked node of a check's graph is
+    /// The plan its code is built from: its nodes (the checked node of a check's structure is
     /// `c`), their functions and the slots between them.
     pub fn plan(&self) -> &Plan {
         &self.plan
     }
 }
 
-/// A graph ready to run: nodes made, functions ordered and placed, a slot for every output.
+/// A structure ready to run: nodes made, functions ordered and placed, a slot for every output.
 pub struct Program {
     plan: Plan,
     dynamic: Vec<Box<dyn DynNode>>,
@@ -378,10 +378,11 @@ pub struct Program {
     /// Per words the host puts on a device and engine, the buffer last written and the words sent
     /// into it, kept across runs: the next write sends only the words differing from them.
     host_words: HashMap<(HostWords, usize), (Buf, Vec<u32>)>,
-    /// Every edge of the graph, in its order, and how it came out.
+    /// Every edge of the structure, in its order, and how it came out.
     edges: Vec<EdgeShown>,
-    /// Per shown edge, the index of the edge of the graph given it comes from (each edge of the
-    /// graph is shown at most once: none where a feature its view does not request left it out).
+    /// Per shown edge, the index of the edge of the structure given it comes from (each edge of the
+    /// structure is shown at most once: none where a feature its view does not request left it
+    /// out).
     edge_of: Vec<usize>,
     /// Its joining parts ([`crate::groups`]).
     joins: Vec<crate::groups::Join>,
@@ -410,7 +411,7 @@ pub struct Program {
     inside: Option<usize>,
     /// Why a run failed; every later run gives it again.
     failed: Option<Failure>,
-    /// The parts of the graph producing values for asynchronous edges, each a
+    /// The parts of the structure producing values for asynchronous edges, each a
     /// task of the scheduler, at any depth: owned by the caller's program.
     producers: Vec<Producer>,
     /// The producers whose values this program's arriving nodes hand on.
@@ -428,7 +429,7 @@ pub struct Program {
     unchanged: unchanged::Unchanged,
     /// The features of the system its views request ([`crate::of_system`]), shared by its parts.
     requests: Arc<crate::of_system::Requests>,
-    /// The switchable set its graph states, and what is compiled for it ([`switch`]); none
+    /// The switchable set its structure states, and what is compiled for it ([`switch`]); none
     /// where it states none.
     switch: Option<Box<switch::Switches>>,
     /// The outputs it computes, by name: all where none are named ([`asked`]).

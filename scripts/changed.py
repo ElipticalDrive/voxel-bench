@@ -5,7 +5,7 @@ there is its registration: build.rs finds every such directory) and its score re
 `records/*/NAME.txt` (a record file holds its component's keys alone). A change whose every path
 is some components' own is gated by `component NAME` for each of them, when each is
 self-contained: its `mod.rs` exists, and no file outside its own paths says its name as a word
-(a graph, test, script or other part naming it depends on it, so a change to it can break what
+(a program, test, script or other part naming it depends on it, so a change to it can break what
 `component NAME` does not run; documentation, `docs/` and markdown, runs nothing and is not
 read). Anything else takes the fallback, with `references` (every score) where a path lies under
 `SCORED`, code every score hangs on. Beside the fallback too, `component N` runs for each

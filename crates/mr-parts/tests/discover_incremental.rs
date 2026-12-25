@@ -44,7 +44,7 @@ fn run(p: &mut Fed) -> Frame {
 }
 
 /// `g` with what its nodes `disc`, `holes` and `kept` give observed as outputs `children`,
-/// `seeds` and `kept` (each node's output wired to the node named after the arrow in the graph:
+/// `seeds` and `kept` (each node's output wired to the node named after the arrow in the structure:
 /// the discoverer's back to itself, the blocks' to the discoverer, the kept set's to the raster).
 fn observed(mut g: BuiltStructure) -> BuiltStructure {
     for (name, node, to) in [("children", "disc", "disc"), ("seeds", "holes", "disc"), ("kept", "kept", "raster")] {
@@ -107,8 +107,8 @@ fn rays_fall_to_a_small_share_and_the_picture_follows() {
     }
 }
 
-/// Graph `name` with its world input replaced by a planted one: a pole one cell thick (x 0..1, y
-/// 0..12, z 0..1) and a strip far below it (x -40..41, y -20, z 0) widening the volume's bounds
+/// Structure `name` with its world input replaced by a planted one: a pole one cell thick (x 0..1,
+/// y 0..12, z 0..1) and a strip far below it (x -40..41, y -20, z 0) widening the volume's bounds
 /// around the pole, seen from 60 cells away (eye x 2: the unshifted grid's corners pass beside
 /// the pole), `knobs` set.
 fn planted(name: &str, knobs: &[(&str, &str, f64)]) -> BuiltStructure {

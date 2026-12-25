@@ -4,7 +4,7 @@
 //! ([`Program::want_outputs`]), it is compiled anew for those, beside the running one and on its
 //! engines, and the calls writing only what no output asked for reads are not in it (the fusion
 //! rule drops them: [`super::fuse`]); what a late edge, a history or a round reads stays, as
-//! everything read does. Only the outputs the graph states narrow: what the caller's part gives
+//! everything read does. Only the outputs the structure states narrow: what the caller's part gives
 //! its producers is read by another part and always asked. A late edge whose reader was left out
 //! reads, asked for again, the value of the run before, the empty value where its source did not
 //! run then, as every late edge does. Asked for an output it does not compute, it is compiled

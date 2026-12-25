@@ -1,5 +1,5 @@
-//! The yardsticks make the spine graph's pixels: the CPU loop those of the spine run on the CPU,
-//! the shader those of the spine run all on the GPU, for two world sizes and two screens.
+//! The yardsticks make the spine structure's pixels: the CPU loop those of the spine run on the
+//! CPU, the shader those of the spine run all on the GPU, for two world sizes and two screens.
 use mr_testing::structure;
 
 use mr_core::Program;
@@ -8,7 +8,7 @@ use mr_yardsticks::{GpuSpine, Grid, Pose, Screen, cpu_frame};
 
 const TMAX: f32 = 1000.0;
 
-/// The graph's pixels on its second frame of `screen` (its camera data's size), with the test
+/// The structure's pixels on its second frame of `screen` (its camera data's size), with the test
 /// world of floor edge `size` fed to its world input.
 fn structure_image(name: &str, size: i32, screen: Screen) -> Vec<[u8; 3]> {
     let g = structure(name);

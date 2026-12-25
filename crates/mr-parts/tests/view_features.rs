@@ -188,7 +188,7 @@ fn library(sources: &recorded::Sources) -> Library {
     lib
 }
 
-// ---- Running graphs.
+// ---- Running structures.
 
 /// Where the nodes run and how the edges between them are marked.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -201,7 +201,7 @@ enum How {
 
 const HOWS: [How; 4] = [How::CpuApart, How::CpuFused, How::GpuApart, How::GpuFused];
 
-/// The graph `body` builds, as `how` says: on the GPU the readers of the frame (`ramp`,
+/// The structure `body` builds, as `how` says: on the GPU the readers of the frame (`ramp`,
 /// `glint`, `vglint`) in unit `gpu`.
 fn as_how(how: How, body: impl FnOnce(&Structure)) -> BuiltStructure {
     let mut g = built(body);

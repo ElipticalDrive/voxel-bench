@@ -1,7 +1,7 @@
 //! Known answers: tiny inputs written by hand, as values of a component's input edge types,
 //! with the outputs expected of it, derived by hand. A reference is trusted through them before
 //! anything is scored against it ([`crate::check`]); a new node type's reference arrives with
-//! its own. The node itself is run on them, alone, never a graph: made with its knobs'
+//! its own. The node itself is run on them, alone, never a structure: made with its knobs'
 //! defaults, each frame every function called once in the dynamic form (those writing state
 //! first, otherwise in declared order; a function over a grid over the whole grid its input
 //! states).
@@ -85,7 +85,7 @@ fn extent(c: &Component, f: usize, inputs: &[Option<&Value>]) -> [u32; 2] {
 }
 
 /// `c` with every port holding every part its type gives on demand ([`crate::Parts`]), and its
-/// default knobs saying so: known answers state whole values, as a graph's output shows them.
+/// default knobs saying so: known answers state whole values, as a structure's output shows them.
 ///
 /// A port of a type of members holds the members its node reads or gives, each holding every part in
 /// turn, to any depth ([`crate::members`]); a value given for such a port holding one member is
@@ -114,7 +114,7 @@ fn whole_made(c: &Component) -> (Component, Knobs) {
         decl = crate::parts::declared(c.clone(), &held);
     }
     // Each knob needing recompilation the inputs' types state, their members' among them,
-    // reaches the node at its value in the checks, as in a check's graph
+    // reaches the node at its value in the checks, as in a check's structure
     // ([`crate::InputKnob::checked`]).
     let knobs = Knobs::checked(&decl);
     for &(name, value) in &knobs.recompiling {

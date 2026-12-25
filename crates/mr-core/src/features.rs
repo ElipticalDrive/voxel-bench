@@ -1,4 +1,4 @@
-//! Features: what a graph's outputs support, traced from what its nodes declare, and the
+//! Features: what a structure's outputs support, traced from what its nodes declare, and the
 //! features each node is made with, as the view requests them.
 //!
 //! The library declares features ([`Feature`]); the core holds no list of them and names none.
@@ -10,31 +10,31 @@
 //! An output port supports a feature when it exists only with it, when a function writing it
 //! reads an input that declares it ([`Port::features`]: exists only with it, or reads a part
 //! given on demand only with it; an optional one only where it is bound: left unconnected, the
-//! graph does not use the feature) while no optional input of its node existing only with it is
+//! structure does not use the feature) while no optional input of its node existing only with it is
 //! left unbound ([`supported_by`]), or when it carries an input whose bound value supports it: as if the type of the value it gives held a flag per feature. An output node
-//! supports what the port it shows supports; two outputs of one graph may support different
+//! supports what the port it shows supports; two outputs of one structure may support different
 //! sets.
 //!
 //! Support is asked by the edge: an output is asked a feature only where the input reading it
 //! asks for it, and an input asks for the features requested of it that concern a kind of
 //! information its type carries ([`crate::Kind`]: the type's category declares the kinds its
-//! values carry, a feature the kinds it concerns). A graph's output is read by what shows or
+//! values carry, a feature the kinds it concerns). A structure's output is read by what shows or
 //! takes it, of the output's own type, asking as any input does; an output whose type carries no
 //! kind a requested feature concerns is asked nothing. An output asked a feature it does not
-//! support refuses the graph, naming the output and the edges into the reader where support is
+//! support refuses the structure, naming the output and the edges into the reader where support is
 //! lost (followed back through carried inputs that ask for it, whose writers lack it too). The
-//! refusal is gathered with the graph's others before any code is made, none hiding another.
+//! refusal is gathered with the structure's others before any code is made, none hiding another.
 //!
-//! Inside the graph the asking goes backwards along the edges: an input asks for what its node's
-//! output is asked for, but not for a feature the node brings to that kind of information itself
-//! (the output carries the kind and supports the feature by the node's own work: a node adding a
-//! feature to the values it reads does not ask it of them, so a chain of such nodes is valid in
-//! any order). So a node supporting a feature in what it gives still asks it of what it reads of
-//! another kind, one carrying two inputs on asks it of both, and an output nobody asks is asked
-//! nothing. Of a writer no view requesting the feature feeds, it is not asked. An output supports
-//! no feature that turning on would so refuse.
+//! Inside the structure the asking goes backwards along the edges: an input asks for what its
+//! node's output is asked for, but not for a feature the node brings to that kind of information
+//! itself (the output carries the kind and supports the feature by the node's own work: a node
+//! adding a feature to the values it reads does not ask it of them, so a chain of such nodes is
+//! valid in any order). So a node supporting a feature in what it gives still asks it of what it
+//! reads of another kind, one carrying two inputs on asks it of both, and an output nobody asks is
+//! asked nothing. Of a writer no view requesting the feature feeds, it is not asked. An output
+//! supports no feature that turning on would so refuse.
 //!
-//! Features are requested where the view enters the graph: a type states the parts its input
+//! Features are requested where the view enters the structure: a type states the parts its input
 //! node requests by its knobs ([`crate::Parts::stated`], `input view : T lighting=1`), and
 //! [`crate::parts::stated`] traces what each edge holds of them. A feature a node's ports exist
 //! only with is on for the node exactly where one of its inputs holds a stated part of that name;
@@ -42,7 +42,7 @@
 //! not written, and the functions writing only those are neither built nor called. Code of the
 //! functions that remain chooses at compile time (text code: `$with FEATURE`, see
 //! [`crate::chosen`]; a node object: [`crate::Knobs::with`]), never while running. No node is
-//! made twice for a feature: a feature wanted both ways in one graph is two view inputs, each
+//! made twice for a feature: a feature wanted both ways in one structure is two view inputs, each
 //! followed by nodes of its own.
 //!
 //! A feature of the set a view states switchable at run time is switched by its knob with no
@@ -73,7 +73,7 @@ crate::wire::wired! {
         /// The features the library declares that apply to it and nothing on its path gives.
         pub unsupported: Vec<&'static str>,
         /// The views feeding it: the input nodes on its path whose type states features, in the
-        /// graph's order. Their knobs are what requests the features.
+        /// structure's order. Their knobs are what requests the features.
         pub views: Vec<String>,
     }
 }
@@ -169,7 +169,7 @@ struct Unanswered<'g> {
     writer: PortAt,
 }
 
-/// What the edges of a graph are asked, over its nodes as made.
+/// What the edges of a structure are asked, over its nodes as made.
 struct Asking<'g, 'a> {
     structure: &'g BuiltStructure,
     comps: &'a [Option<Component>],
@@ -243,7 +243,7 @@ pub(crate) fn stated_by(lib: &Library, ty: &str) -> &'static [&'static str] {
 }
 
 /// The input nodes feeding `node` whose type states features (the views), each with those
-/// features, in the graph's order.
+/// features, in the structure's order.
 fn views<'g>(structure: &'g BuiltStructure, lib: &Library, node: &str) -> Vec<(&'g InputSpec, &'static [&'static str])> {
     let seen = feeding(structure, node);
     let fed = structure.inputs.iter().filter(|i| seen.contains(i.name.as_str()));
@@ -251,7 +251,7 @@ fn views<'g>(structure: &'g BuiltStructure, lib: &Library, node: &str) -> Vec<(&
 }
 
 /// The features the views feeding `node` request (their stated parts with knob 1), and the
-/// views' names, in the graph's order.
+/// views' names, in the structure's order.
 fn requested(structure: &BuiltStructure, lib: &Library, node: &str) -> (BTreeSet<&'static str>, Vec<String>) {
     let views = views(structure, lib, node);
     let asks = |i: &InputSpec, s: &str| i.fields.iter().rev().find(|f| f.0 == s).is_some_and(|f| f.1 == 1.0);
@@ -267,9 +267,9 @@ pub fn apply(structure: &BuiltStructure, lib: &Library) -> Result<(BuiltStructur
     apply_with_origins(structure, lib).map(|(g, s, _, _)| (g, s))
 }
 
-/// What [`apply_with_origins`] gives: the graph, what each output supports, per edge the edge
-/// (index) of the graph given it is kept of, and the refusals of support per output (see the
-/// module's text), for the compiler to give where no other refusal of the graph masks them.
+/// What [`apply_with_origins`] gives: the structure, what each output supports, per edge the edge
+/// (index) of the structure given it is kept of, and the refusals of support per output (see the
+/// module's text), for the compiler to give where no other refusal of the structure masks them.
 type Applied = (BuiltStructure, Vec<Supported>, Vec<usize>, Vec<Invalid>);
 
 /// [`apply`], with per edge kept its index in `structure`.
@@ -406,7 +406,7 @@ fn asked_of(library: &BTreeMap<&'static str, Feature>, port: &Port, f: &str) -> 
     port.category.is_some_and(|c| concerns.iter().any(|k| c.carries(k)))
 }
 
-/// The refusals of support: a graph's output asked a feature it does not support, asked by its
+/// The refusals of support: a structure's output asked a feature it does not support, asked by its
 /// reader, of the output's type, as any input asks (see the module's text), and an input asking
 /// one its writer does not support ([`Asking::unanswered`]); of one loss, the first alone.
 fn lacking(asking: &Asking, lib: &Library) -> Vec<Invalid> {

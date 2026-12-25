@@ -1,6 +1,6 @@
 //! The record of speed and its judgement (`mr_core::speed`), on a planted clock (no real
 //! timing): a pipeline whose technique is replaced under its own name by a planted slowed one
-//! is caught as slower than recorded, the message naming the graph, the measure, both values
+//! is caught as slower than recorded, the message naming the structure, the measure, both values
 //! and the noise; the unslowed one is the same; a difference inside the noise is not caught; a
 //! slowed build is caught likewise; two runs further apart than one run's own spread but not
 //! than the spread between runs are the same; fewer runs than the least are unsettled; an entry of an unknown measure survives a read and a
@@ -47,7 +47,7 @@ impl Clock for Planted {
     }
 }
 
-/// The graph's first node of a technique with code in a native API for every function (its
+/// The structure's first node of a technique with code in a native API for every function (its
 /// calls go through the node object), and the library with it replaced under its own name by
 /// one whose calls cost [`Ticks::cost`] each.
 fn planted() -> (&'static str, Planting) {
@@ -62,7 +62,7 @@ fn planted() -> (&'static str, Planting) {
             let native = |f: &mr_core::FnDecl| f.apis.iter().any(|a| lib.apis().iter().any(|(n, d)| n == a && d.facts.native));
             (mr_core::meta::meaning(&lib, &c) == Some(mr_core::Meaning::Compared) && c.functions.iter().all(native)).then_some(*name)
         })
-        .expect("a technique in the graph");
+        .expect("a technique in the structure");
     let ticks = Arc::new(Ticks::default());
     let mut lib = mr_parts::library();
     for (n, make) in lib.components_mut().iter_mut() {
@@ -156,7 +156,7 @@ fn run(record: &Record, lib: &Planting, cost: u64, r: Rest, circumstance: &str, 
     record.judge(frame_entry(frame_times(lib, cost, r).0, circumstance, machine), LEAST)
 }
 
-/// A slowed technique is caught, naming the graph, the measure, both values and the noise, and
+/// A slowed technique is caught, naming the structure, the measure, both values and the noise, and
 /// not recorded over the old; the unslowed one is the same; a slowing inside the noise is not
 /// caught; fewer runs than the least are unsettled; another machine's or circumstance's
 /// entries are not compared.

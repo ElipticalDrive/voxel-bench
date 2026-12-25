@@ -339,7 +339,7 @@ pub(crate) const RIPPLE: [KnobDecl; 3] = [
     KnobDecl {
         name: "phase",
         default: 0.0,
-        doc: "how many pixels the ripple is moved along, in steps of 1 (held to 2^20 either way, the offsets its whole arithmetic is sized for); fed by a graph, it animates the ripple",
+        doc: "how many pixels the ripple is moved along, in steps of 1 (held to 2^20 either way, the offsets its whole arithmetic is sized for); fed by a node, it animates the ripple",
         range: Some((-1048576.0, 1048576.0)),
         step: 1.0,
         ..KnobDecl::NONE

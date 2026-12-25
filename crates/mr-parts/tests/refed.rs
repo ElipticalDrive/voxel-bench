@@ -24,7 +24,7 @@ fn frames(g: &BuiltStructure, change: impl FnOnce(&mut Program)) -> Result<[Vec<
 /// reply names (as `fly`'s window does): the restart replays the last value set, a list of
 /// edits, and the frame after gives the whole world in its place. The reply names the inputs
 /// filling a state that started over: among them those a knob remaking the storage names
-/// ([`Program::restarted`]: the world), each an input of the graph, each once.
+/// ([`Program::restarted`]: the world), each an input of the structure, each once.
 #[test]
 fn a_renderer_started_anew_is_given_the_whole_world() {
     use mr_core::{Isolated, Renderer};
@@ -52,7 +52,7 @@ fn a_renderer_started_anew_is_given_the_whole_world() {
     let restarted = r.restart().wait().unwrap();
     assert_eq!(restarted.refused, Vec::<String>::new());
     let named = &restarted.restarted;
-    // Each an input of the graph or a member of one (an input of a type of members stands as
+    // Each an input of the structure or a member of one (an input of a type of members stands as
     // its members held).
     assert!(named.iter().all(|n| g.inputs.iter().any(|i| mr_parts::feed::is(n, &i.name))), "{named:?}");
     assert!(named.iter().enumerate().all(|(k, n)| !named[..k].contains(n)), "{named:?}");
@@ -71,10 +71,10 @@ fn a_renderer_started_anew_is_given_the_whole_world() {
 }
 
 /// A knob changed live after the first frame gives what a program compiled with the value gives
-/// at its second, or at its first (a node counting its frames counts anew, the world still): every knob of every component standing in graphs, set to each other value
+/// at its second, or at its first (a node counting its frames counts anew, the world still): every knob of every component standing in structures, set to each other value
 /// ([`mr_testing::other_values`]), at every placement its code offers, in the smallest shipped
-/// graph holding its type that runs it there ([`mr_testing::holders`]). Once per component,
-/// however many graphs hold it. A value a fresh program refuses is skipped, saying so.
+/// structure holding its type that runs it there ([`mr_testing::holders`]). Once per component,
+/// however many structures hold it. A value a fresh program refuses is skipped, saying so.
 #[test]
 fn a_knob_set_live_shows_as_compiled() {
     let _keep = mr_core::Keep::new();
@@ -96,7 +96,7 @@ fn a_knob_set_live_shows_as_compiled() {
                     }
                 };
                 let Some((file, g, at)) = held.iter().copied().find_map(there) else {
-                    eprintln!("SKIPPED {} on {}: no shipped graph runs it there", q.name, place.shown);
+                    eprintln!("SKIPPED {} on {}: no shipped structure runs it there", q.name, place.shown);
                     continue;
                 };
                 for (k, value) in q.component.knobs.iter().flat_map(|k| mr_testing::other_values(k).into_iter().map(move |v| (k, v))) {

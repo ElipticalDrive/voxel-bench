@@ -1,13 +1,13 @@
-//! Textures on blocks' faces, through the real graphs. So far the place on the face, a part of
+//! Textures on blocks' faces, through the real structures. So far the place on the face, a part of
 //! hits given by whoever casts the rays from the hit's orientation: one block seen straight on
 //! its -z and its +x side, on CPU and GPU, through primary rays and their reference; the place
 //! at the middle pixel is known, and across the face u grows to the right of the picture and v
-//! downwards, as the side is seen from outside. Names no part: the graphs do.
+//! downwards, as the side is seen from outside. Names no part: the structures do.
 //!
 //! Then the feature `textures` itself, on the world of textured blocks: shaded on CPU and GPU
 //! against the reference, known texels at chosen pixels; not requested by the view (or no
 //! pictures fed), nothing holds the place or builds the pictures. Hits made by corner discovery (no ray of its own per
-//! pixel cast) show the same texels. A graph whose hits come from a producer giving no place
+//! pixel cast) show the same texels. A structure whose hits come from a producer giving no place
 //! asks textures in vain, and every shipped output of hits gives the place.
 use mr_testing::unopened;
 
@@ -277,7 +277,7 @@ fn ways(eye: [f32; 3], at: [f32; 3], textures: bool, pictures: bool) -> Vec<Way>
     ways_by(eye, at, pictures, textures, shaded)
 }
 
-/// [`ways`], the CPU's and GPU's graph (`body(.., false)`) and the reference's
+/// [`ways`], the CPU's and GPU's structure (`body(.., false)`) and the reference's
 /// (`body(.., true)`) as `body` gives them.
 fn ways_by(
     eye: [f32; 3],
@@ -411,9 +411,9 @@ fn a_planted_map_is_read_through_each_face_s_mapping_on_every_way() {
 /// scalar build's element functions made with them, the hits' place fields.
 const TEXTURED: &[&str] = &["PictureWord", "texel", "textures::on", "Hit_orientation_place", "Place"];
 
-/// Not requested by the view or no pictures fed (the graph as before textures), the shading is the
-/// flat one on every way: the same image, the same sources built word for word, no edge holds the
-/// place, no built source names the pictures or the place.
+/// Not requested by the view or no pictures fed (the structure as before textures), the shading is
+/// the flat one on every way: the same image, the same sources built word for word, no edge holds
+/// the place, no built source names the pictures or the place.
 #[test]
 fn without_textures_nothing_holds_the_place_or_reads_pictures() {
     let (eye, at) = ([-3.0, 4.0, -5.0], [2.5, 0.5, 0.5]);
@@ -456,7 +456,7 @@ fn corner_discovery_shows_the_texel_at_the_place_hit() {
     }
 }
 
-/// The graph of corner rays rasterised, with pictures fed to its shading, and the library with
+/// The structure of corner rays rasterised, with pictures fed to its shading, and the library with
 /// `planted`: the shipped component making the shaded hits, but its hits giving no place; with
 /// `planted` in its place where `plant`.
 fn planted(plant: bool) -> (BuiltStructure, mr_core::Library) {
@@ -482,7 +482,7 @@ fn planted(plant: bool) -> (BuiltStructure, mr_core::Library) {
     (g, lib)
 }
 
-/// A graph whose shaded hits come from corner rays, rasterised by a planted raster giving no
+/// A structure whose shaded hits come from corner rays, rasterised by a planted raster giving no
 /// place, with pictures fed: textures are refused, the place being read of hits that do not
 /// give it; not requested, it compiles; with the shipped raster, it compiles.
 #[test]
@@ -532,7 +532,7 @@ fn every_output_of_hits_gives_the_place() {
     assert!(PLACELESS.iter().all(|&(_, why)| !why.is_empty()));
 }
 
-/// Every shipped graph with pictures fed to each node reading the place builds on every device
+/// Every shipped structure with pictures fed to each node reading the place builds on every device
 /// it names, its shaders waited for: whatever makes its hits gives the place, in each language.
 #[test]
 fn every_shipped_structure_builds_with_textures() {
@@ -545,7 +545,7 @@ fn every_shipped_structure_builds_with_textures() {
             let Some(c) = lib.component(&n.component) else { continue };
             let pictures = c.inputs.iter().find(|p| p.ty == mr_core::input::stored_type(&lib, "pictures").expect("pictures").ty);
             if let Some(p) = pictures.filter(|_| c.inputs.iter().any(|p| p.reads.iter().any(|r| r.0 == "place"))) {
-                // A graph feeding the port itself is built as it stands.
+                // A structure feeding the port itself is built as it stands.
                 let port = format!("{}.{}", n.id, p.name);
                 if !g.edges.iter().any(|e| e.to == mr_testing::end(&port)) {
                     more.push(link("fed_pictures", &port));
@@ -568,7 +568,7 @@ fn every_shipped_structure_builds_with_textures() {
             Err(e) => panic!("{name}: {e:?}"),
         }
     }
-    assert!(fed > 0, "no graph shades with textures");
+    assert!(fed > 0, "no structure shades with textures");
 }
 
 

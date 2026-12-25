@@ -2,7 +2,7 @@
 
 use std::process::Command;
 
-/// The option choosing the tests' world, which a command running a graph needs where several
+/// The option choosing the tests' world, which a command running a structure needs where several
 /// worlds could feed its inputs.
 fn world() -> String {
     format!("--world={}", mr_testing::tests_world())
@@ -121,7 +121,7 @@ fn a_knob_takes_the_name_of_a_mode() {
     assert!(!ok && said.contains("`bogus`") && modes.iter().all(|m| said.contains(&format!("{} = {}", m.name, m.value))), "{said}");
 }
 
-/// `show` prints the program building the graph, then each edge with what came of it, though a
+/// `show` prints the program building the structure, then each edge with what came of it, though a
 /// feature the view does not request leaves one out.
 #[test]
 fn show_prints_the_program_and_each_edge_with_what_came_of_it() {
@@ -157,7 +157,7 @@ fn a_renderer_is_given_by_its_name_alone() {
     }
 }
 
-/// Without `--world`, a graph whose inputs several worlds could feed is refused, naming the
+/// Without `--world`, a structure whose inputs several worlds could feed is refused, naming the
 /// input and the worlds; a world that is none is refused naming those there are.
 #[test]
 fn a_structure_several_worlds_could_feed_needs_one_chosen() {

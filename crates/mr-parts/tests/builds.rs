@@ -5,7 +5,7 @@
 //! another key) is never loaded but compiled again, and once a library the process runs is
 //! replaced on disk nothing is built against it; builds of other libraries are removed.
 //! Builds for the machine and builds for any machine of its architecture are kept apart, both
-//! giving the unfused graph's outputs; under a small size limit the least recently used
+//! giving the unfused structure's outputs; under a small size limit the least recently used
 //! builds are removed, never one the process loaded, over all APIs' caches as one (a second
 //! API planted here keeps builds too); each kept build is listed with what it is of and can
 //! be removed alone, an unknown key removing nothing and a loaded build refused; cleared, the
@@ -24,7 +24,7 @@ use mr_core::{
 };
 
 const SCREEN: [u32; 2] = [64, 48];
-/// The CPU graph whose fused build the cache is tested with, and one on the GPU.
+/// The CPU structure whose fused build the cache is tested with, and one on the GPU.
 const CPU: &str = "spine";
 const GPU: &str = "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu";
 /// Set in a child process: what it is to do.
@@ -168,8 +168,8 @@ fn cached(note: &str) -> PathBuf {
     PathBuf::from(&note[start..end])
 }
 
-/// In a child: compiles the CPU graph fused, waiting for its builds, prints each build's note
-/// and checks its frames against the graph unfused.
+/// In a child: compiles the CPU structure fused, waiting for its builds, prints each build's note
+/// and checks its frames against the structure unfused.
 fn child_builds(for_machine: bool) {
     let mut fused = compile(&structure(CPU), Options { for_machine, ..options(true, Builds::Wait) }).unwrap();
     for b in fused.builds() {
@@ -208,8 +208,8 @@ fn replace_by_copy(lib: &Path) {
 }
 
 /// In a child: builds once (so the toolchain is known and fits), replaces the library of parts
-/// on disk by a copy, then asks for a build not loaded yet (the graph with its built node
-/// renamed, so its source differs): refused, while the graph runs unfused.
+/// on disk by a copy, then asks for a build not loaded yet (the structure with its built node
+/// renamed, so its source differs): refused, while the structure runs unfused.
 fn child_replaced() {
     let first = compile(&structure(CPU), options(true, Builds::Wait)).unwrap();
     let node = first.builds()[0].function.split('.').next().unwrap().to_string();
@@ -266,7 +266,7 @@ fn a_stale_build_is_never_loaded() {
     // First: compiled, or found in the cache from an earlier run.
     let out = child("builds");
     let first = notes(&out);
-    assert!(!first.is_empty(), "the graph made no build: {out}");
+    assert!(!first.is_empty(), "the structure made no build: {out}");
     let lib = cached(first[0]);
     // Then: found in the cache, in a process of its own.
     let out = child("builds");
@@ -321,7 +321,7 @@ fn paths(out: &str) -> Vec<PathBuf> {
 }
 
 /// The option off: builds under other keys than those for the machine (`lib` one of them),
-/// cached like them, their outputs the unfused graph's too (checked in the child).
+/// cached like them, their outputs the unfused structure's too (checked in the child).
 fn builds_for_any_machine_are_kept_apart(lib: &Path) {
     let machine = paths(&child("builds"));
     let out = child("baseline");

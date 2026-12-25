@@ -3,7 +3,7 @@
 //! A view input states the set of its features that may be switched at run time by its knobs
 //! `switchable.FEATURE` (1: in the set; 0, or not given: not), one per feature its type states
 //! ([`crate::Parts::stated`]). The set empty, nothing here is made and nothing is paid for. A
-//! member the graph cannot be switched to (requested, or no longer requested, where its program
+//! member the structure cannot be switched to (requested, or no longer requested, where its program
 //! would be refused) is refused with its name and the reasons the request gives.
 //!
 //! A switch is the feature's own knob of the view (`lighting`, set as any knob is:
@@ -79,7 +79,7 @@ type Arrived = (Combination, u64, Result<Beside, Vec<Invalid>>);
 pub(crate) struct Switches {
     set: Vec<Member>,
     present: Combination,
-    /// The graph as given, for the present combination.
+    /// The structure as given, for the present combination.
     structure: BuiltStructure,
     options: Options,
     lib: Library,
@@ -318,7 +318,8 @@ impl Switches {
 
 impl Program {
     /// The switchable set (module doc): what runs, what is ready and what is being compiled, as
-    /// of the last switch, run or [`Program::finish_preparing`]; none where the graph states none.
+    /// of the last switch, run or [`Program::finish_preparing`]; none where the structure states
+    /// none.
     pub fn switching(&self) -> Option<Switching> {
         let s = self.switch.as_ref()?;
         Some(Switching {

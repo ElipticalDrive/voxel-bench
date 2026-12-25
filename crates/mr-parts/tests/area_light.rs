@@ -16,7 +16,7 @@ const STRENGTH: f32 = 2.0;
 /// The world's lights, as the input node of the world's member.
 const LIGHTS: &str = "cells.lighting.lights";
 
-/// The graph shading by `shade` with `rays` per light, on the GPU where `gpu`, its lights the
+/// The structure shading by `shade` with `rays` per light, on the GPU where `gpu`, its lights the
 /// world's lights set apart ([`LIGHTS`]); its view asks the lights' size (the feature `extent`),
 /// without which each light is seen at its centre.
 fn structure(shade: &str, gpu: bool) -> BuiltStructure {

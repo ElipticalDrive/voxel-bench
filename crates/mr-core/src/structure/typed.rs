@@ -17,7 +17,7 @@ pub trait Holds<T> {}
 impl<T> Holds<T> for T {}
 
 /// What an input taking a `T` may be handed: a value giving one, marked or not. A value of a
-/// node or an input placed by name states no type here: the graph's compiling checks it.
+/// node or an input placed by name states no type here: the structure's compiling checks it.
 #[diagnostic::on_unimplemented(
     message = "an input taking `{T}` is handed `{Self}`, no value of a structure",
     label = "not a value a node gives"
@@ -165,7 +165,7 @@ impl Structure {
 
 impl<'s> Input<'s> {
     /// Its value stated to be a `T`, so that it is handed only to inputs a `T` gives a value
-    /// to; that its type is that one the graph's compiling checks.
+    /// to; that its type is that one the structure's compiling checks.
     pub fn holding<T>(self) -> Given<'s, T> {
         Given { from: From::Input(self), ty: PhantomData }
     }

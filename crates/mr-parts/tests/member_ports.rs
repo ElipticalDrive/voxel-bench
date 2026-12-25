@@ -5,7 +5,7 @@
 //! `$t.inner.u.get`, over a grid. On the CPU and in a unit on the GPU, every value equals.
 //! And a node giving one stored member alone (`duo`, its member `a`) is known, asked for its
 //! state, compared with its reference, made its dynamic form by the system and drawn into
-//! sampled graphs as one giving a value of that member's type is.
+//! sampled structures as one giving a value of that member's type is.
 //! And a node reading two members, each in another member of the value (`tree`: `x.a` and
 //! `y.b`), is handed both, in its dynamic form, built and for its known answers.
 use mr_testing::{stored_words, unopened};
@@ -180,7 +180,7 @@ fn library() -> Library {
     lib
 }
 
-/// The planted graph, its provider and readers in unit `gpu` if `gpu`; `readers` of them.
+/// The planted structure, its provider and readers in unit `gpu` if `gpu`; `readers` of them.
 fn structure(gpu: bool, readers: &[&str]) -> BuiltStructure {
     built(|s| {
         let gpu = gpu.then(|| s.unit(&["gpu"]));
@@ -580,7 +580,7 @@ fn known_answers_hand_a_made_form_its_arguments_in_the_declared_order() {
 #[test]
 fn a_made_form_writes_an_output_standing_as_one_member() {
     assert_eq!(known::trust(&minus(duo("out").gives("a"))), Ok(1));
-    // A node of a graph, no generator, giving the values one makes.
+    // A node of a structure, no generator, giving the values one makes.
     let source = |out, off| Component { meta: &[], outputs: vec![out], ..up(&[("is", "generator")], off) };
     let mut lib = duo_library();
     lib.components_mut().extend([
@@ -600,7 +600,7 @@ fn a_made_form_writes_an_output_standing_as_one_member() {
     }
 }
 
-/// A sampled graph starts at a component giving one stored member, whether drawn or named,
+/// A sampled structure starts at a component giving one stored member, whether drawn or named,
 /// shows it, and runs.
 #[test]
 fn a_sampled_structure_shows_an_output_standing_as_one_member() {

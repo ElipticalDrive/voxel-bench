@@ -22,7 +22,7 @@ fn same_grid(plan: &Plan, a: (usize, usize), b: (usize, usize)) -> bool {
 pub(super) type Refusals = HashMap<(usize, usize), String>;
 
 /// The general fusion rule (module doc): every read (node, function, input) computed in place,
-/// and why each other read at its own index of a bound input is not. `marks` are the graph's
+/// and why each other read at its own index of a bound input is not. `marks` are the structure's
 /// `fuse` (true) and `apart` (false) per input bound; with `on` false nothing is fused. `full`:
 /// every function of a run, in order; `kept`: the slots read beside the functions' reads (the
 /// system's outputs, what is observed, what rounds feed back). `places`: where each node's calls

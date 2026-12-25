@@ -1,15 +1,15 @@
-//! A minimal window to fly graphs in: one output at a time shown live, scaled to the window, and
-//! a pose flown by keys and mouse.
+//! A minimal window to fly structures in: one output at a time shown live, scaled to the window,
+//! and a pose flown by keys and mouse.
 //!
-//! The pose is an eye and a point looked at, given to one input node per graph: the input named
+//! The pose is an eye and a point looked at, given to one input node per structure: the input named
 //! (after the size on the command line), or else the only input whose type an edge type offers
 //! to steer as a viewpoint ([`mr_parts::Viewpoint`], found by type). It is set as the input's
-//! fields' value before each frame ([`mr_core::Program::set_input`]); nothing else about the graph is
+//! fields' value before each frame ([`mr_core::Program::set_input`]); nothing else about the structure is
 //! known. The worlds this program feeds its input nodes of world changes with
 //! ([`mr_parts::Feeder`]) are given each frame: the whole world first, then its edits, and the
 //! whole world again after a restart. The frame's size is given the same way to each input whose type an edge type offers
 //! to give as a width and height ([`mr_parts::Dimensions`]): the size on the command line,
-//! then the window's size whenever it changes. Each graph runs in a renderer isolated by a worker process
+//! then the window's size whenever it changes. Each structure runs in a renderer isolated by a worker process
 //! ([`Isolated`]), all flown
 //! together, each asked for its next frame as soon as it gave the last; one failing is shown
 //! when its output is, the others going on. A failed one is asked nothing more until a key
@@ -41,7 +41,7 @@ use winit::{
 type Surface = softbuffer::Surface<Rc<Window>, Rc<Window>>;
 
 pub const KEYS: &str = "WASD move, Space/Q up and down, Shift faster, arrows or mouse drag look, \
-                        Tab next output, R restart the shown graph's renderer, C next frame cap, Esc quit";
+                        Tab next output, R restart the shown renderer, C next frame cap, Esc quit";
 
 /// What a failure shown says to do about it.
 const RESTART: &str = "(R restarts it)";
@@ -60,7 +60,7 @@ fn flown_input(structure: &BuiltStructure, lib: &Library, named: Option<&str>) -
     }
 }
 
-/// One graph flown: its renderer, the input posed and how, the frame asked for and the last
+/// One structure flown: its renderer, the input posed and how, the frame asked for and the last
 /// given.
 struct View {
     renderer: Box<dyn Isolated>,
@@ -68,7 +68,7 @@ struct View {
     steer: Viewpoint,
     /// The inputs given the frame's size.
     sizes: Vec<(String, Dimensions)>,
-    /// Each input node's value in the graph, the fields set each frame set over it.
+    /// Each input node's value in the structure, the fields set each frame set over it.
     given: Given,
     /// The worlds fed to its input nodes, each frame.
     feeder: Feeder,
@@ -118,8 +118,8 @@ struct Viewer {
     pose: Pose,
     /// How the pose is flown, as the options say.
     flight: Flight,
-    /// The frame's size given to every graph: the command line's, then the window's; `None`:
-    /// each graph's own.
+    /// The frame's size given to every structure: the command line's, then the window's; `None`:
+    /// each structure's own.
     size: Option<[u32; 2]>,
     /// Which output is shown, counted over every view's outputs (a view with none counts one).
     output: usize,
@@ -427,10 +427,10 @@ impl ApplicationHandler for Viewer {
     }
 }
 
-/// Opens a window flying each graph's renderer at frames of `size` (each graph's own when
+/// Opens a window flying each structure's renderer at frames of `size` (each structure's own when
 /// `None`) until the window is resized, then of the window's size, flying input `fly` or each
-/// graph's only steered input, showing of each graph the outputs `only` names for it (`None`:
-/// every output); returns when it is closed.
+/// structure's only steered input, showing of each structure the outputs `only` names for it
+/// (`None`: every output); returns when it is closed.
 pub fn fly(
     flown: Vec<(BuiltStructure, Box<dyn Isolated>, Feeder)>,
     size: Option<[u32; 2]>,
@@ -471,8 +471,8 @@ pub fn fly(
             pace,
         });
     }
-    let pose = pose.ok_or("no graph to fly")?;
-    // Made before the window opens: a graph that cannot be is said at once, and when none
+    let pose = pose.ok_or("no renderer to fly")?;
+    // Made before the window opens: a structure that cannot be is said at once, and when none
     // can be, there is nothing to fly.
     let made: Vec<_> = views.iter().map(|v| v.renderer.shoot(vec![], false)).collect();
     for (view, made) in views.iter_mut().zip(made) {
@@ -481,7 +481,7 @@ pub fn fly(
         }
     }
     if views.iter().all(|v| v.failed) {
-        return Err("no graph could be flown".into());
+        return Err("no renderer could be flown".into());
     }
     let event_loop = EventLoop::new().map_err(|e| format!("cannot open a window: {e}"))?;
     event_loop.set_control_flow(ControlFlow::Poll);

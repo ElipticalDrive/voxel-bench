@@ -1,5 +1,5 @@
 //! Hits of a view at every pixel, of which those at half of the pixels count as not cast. In a
-//! graph's reference the node casting half of the rays is replaced by its own type's reference,
+//! structure's reference the node casting half of the rays is replaced by its own type's reference,
 //! which casts at every pixel, and this type's reference keeps every hit: the two together give
 //! the hits cast at every pixel. What its components share: their declaration and run
 //! ([`filler`]), which pixels are cast, and the nearest of a pixel's cast neighbours.

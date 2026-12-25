@@ -11,7 +11,7 @@ cell, rounding steps of a float) by which checks score techniques against refere
 one, elements are compared for equality only.
 
 A stored form may name fields (`Stored::fields`): the numbers a one-element value is given by in
-text, as an input node's value in a graph (`input NAME : TYPE x=1`) or on the command line. An
+text, as an input node's value in a program (`s.input("TYPE").field("x", 1)`) or on the command line. An
 edge type may also offer `pub fn viewpoints() -> Vec<crate::Viewpoint>`: how a fly window steers
 its values as an eye and a point looked at.
 

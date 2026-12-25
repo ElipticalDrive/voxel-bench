@@ -1,7 +1,7 @@
 //! Parts of a type given on demand (`mr_core::Parts`), with planted types and parts (node
 //! objects and scalar code in `mr_parts::planted::parts`): `One`, a word and the part `twice`;
 //! `Two`, a word and the parts `a` and `b`; their providers count the extra work of each part.
-//! A graph nobody reads the part in holds and computes none of it: the edges name no part, the
+//! A structure nobody reads the part in holds and computes none of it: the edges name no part, the
 //! provider counts nothing, the built code (the scalar build's Rust, the WGSL) names only the
 //! narrow element, and a gate carries the narrow element's bytes. One reader reading it: held
 //! exactly on the edges leading there, through a passer, which narrows it again where its own
@@ -889,9 +889,9 @@ fn library(seen: &Arc<Seen>) -> Library {
 
 // ---- Sources recorded by wrapping every API's back end.
 
-// ---- Running graphs.
+// ---- Running structures.
 
-/// Where a graph's nodes run and how its edges between them are marked.
+/// Where a structure's nodes run and how its edges between them are marked.
 #[derive(Clone, Copy, Debug)]
 enum How {
     CpuApart,
@@ -1054,7 +1054,7 @@ fn nobody_reading_the_part_holds_or_computes_none_of_it() {
     eprintln!("GPU run: {gpu_seen}");
 }
 
-/// The graph of [`one_reader_reading_it_holds_it_exactly_on_the_edges_leading_there`].
+/// The structure of [`one_reader_reading_it_holds_it_exactly_on_the_edges_leading_there`].
 fn one_reader(s: &Structure, how: How) {
     let made = [("z", "size"), ("g", "give"), ("p", "pass"), ("s", "sum"), ("r", "plain")];
     let [z, g, p, sum, r] = nodes_of(s, made);

@@ -1,4 +1,4 @@
-//! The world, as the program around a graph feeds it: one value in three parts, each a member
+//! The world, as the program around a structure feeds it: one value in three parts, each a member
 //! held as a value of its own ([`mr_core::Parts::members`]) and given only where a node reads
 //! it: `geometry` (this frame's changes to the cells, [`geometry`]), `materials` (the colours
 //! of the materials, their pictures where textures are read, and the light they let through where
@@ -116,7 +116,7 @@ pub fn observers() -> Vec<crate::Observer> {
 }
 
 /// The generators this type supplies: components making its values for the checks of its
-/// readers (and for tests stating graphs), one directory each under `generators/`, found and
+/// readers (and for tests stating structures), one directory each under `generators/`, found and
 /// listed in the library by the build as the components are.
 pub mod generators {
     include!(concat!(env!("OUT_DIR"), "/generators/the_world.rs"));

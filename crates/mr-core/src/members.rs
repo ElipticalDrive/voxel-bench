@@ -7,8 +7,8 @@
 //! and without a stored form, and one port per member held, named `PORT.PART`, follows the
 //! declared ones; a function reading the port reads its members instead, and one writing it writes its
 //! members too (the port itself, which nothing reads, is left without a value).
-//! The graph alike ([`split`]): an edge of such a type is one edge per member its reader
-//! holds (observed as `NAME.PART` where the edge is observed as `NAME`), a graph output one
+//! The structure alike ([`split`]): an edge of such a type is one edge per member its reader
+//! holds (observed as `NAME.PART` where the edge is observed as `NAME`), a structure output one
 //! output per member held (`NAME.PART`), an input node one input node
 //! per member held (`NAME.PART`, of the member's type, given the fields `PART.FIELD` as `FIELD`
 //! and the plain fields its type has). So a node reading a part is given only
@@ -166,7 +166,7 @@ pub fn places(ports: usize, members: &[(usize, &'static str, usize)]) -> Vec<(us
     (0..ports).filter(|&p| !within(p)).map(|p| (p, stands(p).unwrap_or(p))).collect()
 }
 
-/// `structure` (after [`crate::parts::apply`]) with each edge, graph output and input node of a
+/// `structure` (after [`crate::parts::apply`]) with each edge, structure output and input node of a
 /// type of members standing as its members held (see the module's doc), and per edge of it the
 /// edge of `structure` it is made from.
 /// None where nothing is of a type of members (or was split a turn before).
@@ -309,9 +309,9 @@ fn mismatched(structure: &BuiltStructure, lib: &Library) -> Vec<(End, crate::Inv
 /// `structure` with what each node's ports hold traced ([`crate::parts::apply`]) and each value of
 /// a type of members standing as its members held ([`split`]), in turns: the members are
 /// traced as values of their own, and a member that is a type of members is split in the
-/// next turn, to any depth. Per edge of the graph given back, the edge of `structure` it is made
-/// from. A group ([`crate::groups`]), checked first, is a value of its type whose members are the
-/// outputs given it: split, its readers read those, and none is left.
+/// next turn, to any depth. Per edge of the structure given back, the edge of `structure` it is
+/// made from. A group ([`crate::groups`]), checked first, is a value of its type whose members are
+/// the outputs given it: split, its readers read those, and none is left.
 pub fn traced(structure: &BuiltStructure, lib: &Library) -> Result<(BuiltStructure, Vec<usize>), Vec<crate::Invalid>> {
     crate::compile::unrefused(gathered(structure, lib))
 }
@@ -323,13 +323,13 @@ pub fn as_compiled(structure: &BuiltStructure, lib: &Library) -> Result<AsCompil
     through(structure, lib, Through::Members)
 }
 
-/// A graph through a prefix of the compiler's stages ([`through`]) with the library its nodes
+/// A structure through a prefix of the compiler's stages ([`through`]) with the library its nodes
 /// are made of there (the generic parts made for their types among them): one value, the
-/// graph never read with another library, nor its stages run again (the nodes a split made
+/// structure never read with another library, nor its stages run again (the nodes a split made
 /// are in pieces already).
 #[derive(Clone)]
 pub struct AsCompiled {
-    /// The graph as the stages leave it.
+    /// The structure as the stages leave it.
     pub structure: BuiltStructure,
     /// The library its nodes are made of there.
     pub library: Library,

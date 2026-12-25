@@ -378,7 +378,7 @@ fn given(p: &mr_core::Program, edge: &str) -> Vec<FnGiven> {
     p.edges().iter().find(|e| e.edge == edge).unwrap_or_else(|| panic!("no edge {edge}")).functions.clone()
 }
 
-/// One reader over providers whose cursors differ in type and size (one graph), over a
+/// One reader over providers whose cursors differ in type and size (one structure), over a
 /// provider whose cursor restarts every time, and over one without a cursor: every result
 /// equals; on the CPU the lookups given a cursor resume (fewer descents than the restarting
 /// provider makes, which descends once per lookup) and a provider without a cursor is never

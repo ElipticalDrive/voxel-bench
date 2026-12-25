@@ -7,7 +7,7 @@
 //!
 //! The request is of the whole program, the caller's part and its producers alike: requested
 //! while any view requests it, and as it is where nothing is said ([`SystemFeature::default`])
-//! where the graph has no view. The parts share one [`Requests`], read as each run begins, so
+//! where the structure has no view. The parts share one [`Requests`], read as each run begins, so
 //! setting the knob ([`crate::Program::set_knob`]) compiles nothing and what runs goes on. A far
 //! machine's program is told with the shots asked of it ([`crate::far`]).
 use std::sync::{Mutex, MutexGuard, PoisonError, atomic::{AtomicBool, Ordering::SeqCst}};
@@ -43,7 +43,7 @@ pub(crate) struct Requests {
 }
 
 impl Default for Requests {
-    /// Those of a graph with no view.
+    /// Those of a structure with no view.
     fn default() -> Requests {
         Requests { views: Mutex::default(), asked: OF_SYSTEM.iter().map(|f| AtomicBool::new(f.default)).collect() }
     }

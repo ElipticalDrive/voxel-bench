@@ -127,9 +127,9 @@ crate::wire::wired! {
         pub invalid: Vec<Invalid>,
         /// The failure of the program or, with none made, of the renderer.
         pub failure: Option<Failure>,
-        /// Every edge of the graph and how it came out ([`Program::edges`]).
+        /// Every edge of the structure and how it came out ([`Program::edges`]).
         pub edges: Vec<EdgeShown>,
-        /// Per edge of `edges`, the edge of the graph it is made from ([`Program::made_from`]).
+        /// Per edge of `edges`, the edge of the structure it is made from ([`Program::made_from`]).
         pub made_from: Vec<String>,
         /// Every build made so far and what it cost ([`Program::builds`]).
         pub builds: Vec<BuildCost>,
@@ -181,7 +181,8 @@ crate::wire::wired! {
         pub handles: Vec<(String, Result<(), String>)>,
         /// Its joining parts ([`Program::joins`]).
         pub joins: Vec<crate::groups::Join>,
-        /// What is observed: the name, and the edge of the graph it is of ([`Program::observed`]).
+        /// What is observed: the name, and the edge of the structure it is of
+        /// ([`Program::observed`]).
         pub observed: Vec<(String, String)>,
         /// Bytes the relays of the program's gates have passed on ([`crate::gate::Traffic::relayed`]).
         pub relayed: u64,
@@ -232,8 +233,8 @@ impl Status {
         }
     }
 
-    /// How the edge made from `edge` of the graph, `A.x -> B.y`, came out; none where a feature
-    /// its view does not request left it out (an edge of the graph is made at most once).
+    /// How the edge made from `edge` of the structure, `A.x -> B.y`, came out; none where a feature
+    /// its view does not request left it out (an edge of the structure is made at most once).
     pub fn edge_shown(&self, edge: &str) -> Option<&EdgeShown> {
         self.edges.iter().zip(&self.made_from).find(|(_, of)| *of == edge).map(|(e, _)| e)
     }
@@ -458,7 +459,7 @@ fn ended() -> Failure {
 }
 
 impl Renderer {
-    /// Starts a thread named `name` and makes its program there with `make` (compiling a graph,
+    /// Starts a thread named `name` and makes its program there with `make` (compiling a structure,
     /// say). If `make` gives an error or crashes, every piece of work gives that as the
     /// renderer's failure, at "making the program" (with the reasons as [`Status::invalid`]
     /// where `make`'s error gives them: see [`Unmade`]). `make` is kept: a restart calls it

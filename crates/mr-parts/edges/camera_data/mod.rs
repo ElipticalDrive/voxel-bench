@@ -8,7 +8,7 @@
 //! The frame's number ([`FRAME`]: which frame this one is, counted from the first, 1) belongs to
 //! the view and is set with it from outside, once a frame ([`crate::frames`]); no node counts
 //! frames for it. It is a part given on demand: held only where a reader states it reads it
-//! ([`Port::reads`]), so the view of a graph none of whose nodes reads it does not change as
+//! ([`Port::reads`]), so the view of a structure none of whose nodes reads it does not change as
 //! the frames go by.
 //!
 //! The view also holds the features requested with it ([`Parts::stated`](field@Parts::stated)):
@@ -186,7 +186,7 @@ fn variant(held: u32) -> Port {
 
 /// The knobs of an input node of camera data (`input view : camera data level=1`): `level`
 /// lets a component accepting only level views be used on any view through it; `headroom` and
-/// `precision` state the form of the colour the graph gives out and need recompilation;
+/// `precision` state the form of the colour the structure gives out and need recompilation;
 /// `white` is the user's offset from the default white point, read by the program's mapping;
 /// `faintest_light`, needing recompilation, is how faint a light still counts.
 const KNOBS: &[InputKnob] = &[LEVEL, HEADROOM, PRECISION, WHITE, FAINTEST_LIGHT];
@@ -214,7 +214,7 @@ pub(crate) const PRECISION: InputKnob = InputKnob {
 };
 
 /// The white point's offset from its default, [`WHITE_POINT`](crate::display::WHITE_POINT), in cd/m2: it scales nothing in
-/// the graph; the program's mapping to a display reads it.
+/// the structure; the program's mapping to a display reads it.
 pub(crate) const WHITE: InputKnob = InputKnob {
     name: "white",
     default: 0.0,
@@ -309,7 +309,7 @@ pub fn dimensions() -> Vec<crate::Dimensions> {
 }
 
 /// The generators this type supplies: components making its values for the checks of its
-/// readers (and for tests stating graphs), one directory each under `generators/`, found and
+/// readers (and for tests stating structures), one directory each under `generators/`, found and
 /// listed in the library by the build as the components are.
 pub mod generators {
     include!(concat!(env!("OUT_DIR"), "/generators/camera_data.rs"));

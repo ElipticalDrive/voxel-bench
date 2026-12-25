@@ -2,19 +2,20 @@
 //! unlit (its view requesting lighting or not) differ, each the same on the CPU and
 //! the GPU; unlit, no built source holds the lit code or the
 //! lights, no edge or input node binds them, and the output says lighting left out;
-//! `multirenderer show` lists each output's supported and left-out features; every shipped graph
-//! supports per output what its views request. With planted parts
+//! `multirenderer show` lists each output's supported and left-out features; every shipped
+//! structure supports per output what its views request. With planted parts
 //! and the planted features `shine` and `gleam`, requested by a view each featured part reads
-//! (`mr_parts::planted::sight`): two outputs of one graph support different sets, traced through
-//! a carrying node, one of a type no feature concerns asked nothing (else refused); an input asks
-//! its writer for a feature its own node supports in another kind of information alone; left out,
-//! an input existing only with a feature is not bound (its input node dropped); a function writing only an output existing with a feature is called only with it on,
-//! and a reader needing that output of a node made without it is refused
-//! naming the edge; a function writing only an output nothing reads is neither built nor called,
-//! the feature on or off; an input and an output existing with two features together, natively and on
-//! the GPU, are bound and built only with both; open functions of a node made with a feature or
-//! without it cross every timing of an edge as themselves, and a node made again for its open
-//! functions is made with the features its view requests.
+//! (`mr_parts::planted::sight`): two outputs of one structure support different sets, traced
+//! through a carrying node, one of a type no feature concerns asked nothing (else refused); an
+//! input asks its writer for a feature its own node supports in another kind of information alone;
+//! left out, an input existing only with a feature is not bound (its input node dropped); a
+//! function writing only an output existing with a feature is called only with it on, and a reader
+//! needing that output of a node made without it is refused naming the edge; a function writing
+//! only an output nothing reads is neither built nor called, the feature on or off; an input and an
+//! output existing with two features together, natively and on the GPU, are bound and built only
+//! with both; open functions of a node made with a feature or without it cross every timing of an
+//! edge as themselves, and a node made again for its open functions is made with the features its
+//! view requests.
 use mr_testing::{gated, group_of, input_node, recorded, show, wired};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -190,7 +191,7 @@ fn each_output_says_its_own_features() {
     assert_eq!(p.features()[1].does_not_apply, all);
 }
 
-/// Every shipped graph supports, at each of its outputs, every feature its views
+/// Every shipped structure supports, at each of its outputs, every feature its views
 /// request (or states that the feature does not apply): support holds per output. Checked by the
 /// trace alone, without a device.
 #[test]
@@ -215,7 +216,7 @@ fn every_shipped_structure_supports_per_output_what_its_views_request() {
     assert!(refused.is_empty(), "{}", refused.join("\n"));
 }
 
-/// A lit graph showing the hits of its rays as a second output beside its picture compiles:
+/// A lit structure showing the hits of its rays as a second output beside its picture compiles:
 /// support is asked by the edge, and the hits' type carries no kind of information lighting
 /// concerns, so the program's reader of that output asks nothing of it.
 #[test]
@@ -231,7 +232,7 @@ fn a_lit_structure_shows_hits_as_a_second_output() {
 }
 
 /// An isolated renderer (a thread) of the spine lit and of it unlit, side by side, each gives
-/// what the same graph gives run here; unlit, the lights it is given are passed over.
+/// what the same structure gives run here; unlit, the lights it is given are passed over.
 #[test]
 fn isolated_renderers_lit_and_unlit_give_what_they_give_here() {
     let structures = [spine("spine", None), spine("spine", Some(0.0))];
@@ -487,7 +488,7 @@ fn two_by(shine: i32, blocking: &str) -> BuiltStructure {
     })
 }
 
-/// Two outputs of one graph support different sets, traced through the carrying node; one node
+/// Two outputs of one structure support different sets, traced through the carrying node; one node
 /// is made, with the feature its view requests, and both read it. Support is asked by the edge:
 /// `b`, of a type carrying the kind of information the feature concerns, not supporting it is
 /// refused, naming the edge where support is lost; of a type carrying no such kind it is asked
@@ -551,7 +552,7 @@ impl DynNode for Shaded {
 /// A node supporting a feature in what it gives asks it of what it reads of another kind too: the
 /// shading `s` brings `glint` to its words, and reads a share from `o`, which has none of it, from
 /// `c`, which has, or from both joined. Requested, a share without it is refused, once, naming the
-/// edge, also where the other one joined has it; not requested, the graph compiles and says it
+/// edge, also where the other one joined has it; not requested, the structure compiles and says it
 /// does not support it. The words `s` reads (`k`'s, fed by the view) it does not ask it of, as
 /// it brings it to them itself.
 #[test]
@@ -677,7 +678,7 @@ fn a_chain_of_nodes_each_bringing_its_own_feature_is_valid_in_any_order() {
     }
 }
 
-/// Every refusal of a graph is gathered before any code of it is made, none hiding another: an
+/// Every refusal of a structure is gathered before any code of it is made, none hiding another: an
 /// output lacking support beside a knob its node does not have, both named, by the gathering
 /// alone (which makes no code) as by compiling.
 #[test]
@@ -751,8 +752,8 @@ fn faulty_library() -> Library {
     lib
 }
 
-/// A fault of each check a graph passes before any code is made, in the order they are made, all in
-/// one graph: each says what it says alone, and what reads what is refused says nothing.
+/// A fault of each check a structure passes before any code is made, in the order they are made,
+/// all in one structure: each says what it says alone, and what reads what is refused says nothing.
 #[test]
 fn a_fault_of_each_check_is_refused_beside_every_other() {
     mr_testing::refused_beside_each_other(&faulty_library(), &[
@@ -1582,7 +1583,7 @@ fn dim() -> Component {
 
 /// A component whose code for an API lacks a feature its ports declare says so
 /// ([`Component::lacks`]), and placed there with the feature requested it is refused before any
-/// code is made, naming the feature, the function, the API and the node, beside the graph's
+/// code is made, naming the feature, the function, the API and the node, beside the structure's
 /// other refusals; without the feature, or natively, it runs.
 #[test]
 fn a_feature_the_code_of_an_api_lacks_is_refused_there() {

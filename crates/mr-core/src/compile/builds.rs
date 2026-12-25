@@ -41,7 +41,7 @@ crate::wire::wired! {
 /// When a build was made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BuildWhen {
-    /// While the graph was compiled, before its first run.
+    /// While the structure was compiled, before its first run.
     Compile,
     /// In the background, while the dynamic form ran.
     Background,

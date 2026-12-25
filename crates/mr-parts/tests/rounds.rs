@@ -1173,5 +1173,5 @@ fn every_edge_of_the_rounds_structures_observed() {
             observed += 1;
         }
     }
-    println!("{observed} edges of the rounds graphs observed, each = its source as an output node");
+    println!("{observed} edges of the rounds structures observed, each = its source as an output node");
 }

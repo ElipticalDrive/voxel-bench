@@ -1,9 +1,9 @@
-//! The scheduler: the parts a graph falls into at its asynchronous edges run when what they need
-//! is there, on the cores there are. Producers in chains, more of them than the machine has
+//! The scheduler: the parts a structure falls into at its asynchronous edges run when what they
+//! need is there, on the cores there are. Producers in chains, more of them than the machine has
 //! cores, run on no more threads than cores, and none on the caller's; every value arrives once,
 //! oldest first. A part that needs a value (made only of a gate) does not run while the producer
 //! it reads is held, however often the caller asks, and runs once a value. With the option
-//! `deterministic` every part runs on the caller's thread and two programs of a graph (two
+//! `deterministic` every part runs on the caller's thread and two programs of a structure (two
 //! producers feeding one reader, one of them fed by a third) run their parts in the same order
 //! and give the same values; nothing runs between two asks. Two producers reading each other
 //! asynchronously go on, neither waiting for the other, in both schedules. A producer that

@@ -18,7 +18,7 @@
 //! of a datum is read as an image's is; what its red, green and blue mean is the reader's.
 //!
 //! Textures exist only with the feature [`TEXTURES`]: a port reading them exists only with it,
-//! and an output whose graph feeds none does not use it.
+//! and an output whose structure feeds none does not use it.
 //!
 //! The stored form, one word per item (WGSL `PictureWord { w: u32 }`): the number of materials
 //! `M`; the table of mappings, per material and face five items: the texture's number plus one
@@ -363,7 +363,7 @@ pub(crate) fn uses() -> crate::Uses {
 }
 
 /// A port carrying a world's textures, whatever the features (a reader taking them only with
-/// [`TEXTURES`] states so on its own port, optional: left unconnected, the graph does not use
+/// [`TEXTURES`] states so on its own port, optional: left unconnected, the structure does not use
 /// textures); stored, one word per item; its WGSL readers given `ray_query_side`.
 pub fn port(name: &'static str) -> Port {
     Port::of::<Value>(name).category(Category::new(

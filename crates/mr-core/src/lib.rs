@@ -65,7 +65,7 @@ pub use worker::Worker;
 /// group components for people.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PartKind {
-    /// A kind of reusable unit; a node is an instance of one in a graph.
+    /// A kind of reusable unit; a node is an instance of one in a structure.
     Component,
     /// The contract of what an edge carries.
     EdgeType,

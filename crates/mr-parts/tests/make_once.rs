@@ -1,7 +1,7 @@
 //! A compile asks the library for each component's declaration, and the library makes it once
 //! and keeps it while it lists the same function under that name: a first compile makes at
 //! most one declaration per component its nodes name, or per component of the library where
-//! the graph has input nodes (their stored types are found among all components), a second
+//! the structure has input nodes (their stored types are found among all components), a second
 //! compile with the same library none, and a library changed or copied makes anew. Counted by
 //! [`mr_core::Library::components_made`].
 use mr_testing::structure;

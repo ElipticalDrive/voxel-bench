@@ -1,5 +1,5 @@
 //! A face set kept across frames: the faces this frame's hits meet (a hit's cell and the axis
-//! of its orientation, signed) joined with the set given on `last` (wired as the graphs keep a
+//! of its orientation, signed) joined with the set given on `last` (wired as the structures keep a
 //! value from the last frame: its output back to `last` by a late edge; no items in the first
 //! frame). A face is kept while the volume says it is exposed (its cell solid, the cell its
 //! normal points to empty), its material the volume's, and while it was met by a hit, or shown in
@@ -10,7 +10,7 @@
 //! pixels that first meet them. Each face once.
 //!
 //! What the component cannot state: that `last` must be its own output of the frame before; that
-//! is the graph's edge, not the component's.
+//! is the structure's edge, not the component's.
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 

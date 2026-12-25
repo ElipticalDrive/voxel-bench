@@ -300,7 +300,7 @@ impl Program {
         }
     }
 
-    /// The node as made of the graph that node `n` is made again for, at any depth, if it is.
+    /// The node as made of the structure that node `n` is made again for, at any depth, if it is.
     fn made_again_for(&self, n: usize) -> Option<&str> {
         let again = |m: usize| {
             let late = self.plan.shadow.get(&m).copied().filter(|&o| o != m);

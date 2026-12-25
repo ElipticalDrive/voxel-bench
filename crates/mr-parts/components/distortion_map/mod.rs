@@ -2,7 +2,7 @@
 //! plainest form. Each pixel reads the input at its own place moved by a whole-pixel offset
 //! taken from a ripple: across by the ripple of its row, down by the ripple of its column. The
 //! ripple is a triangle wave of `scale` pixels a period, `strength` pixels at its crests,
-//! moved along by `phase` pixels (a graph animates it by feeding that knob), made by integer
+//! moved along by `phase` pixels (a structure animates it by feeding that knob), made by integer
 //! arithmetic alone: `strength * (2 |2 t - scale| - scale) / scale` of `t`, the coordinate plus
 //! the phase modulo the scale, the quotient truncated. A read beyond the frame's edge is the
 //! edge's own and one past the colours' end black. No sums, so the scalar code, the WGSL and the

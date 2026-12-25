@@ -1,4 +1,4 @@
-//! A library whose back ends record the sources they build: to show what a graph builds, and
+//! A library whose back ends record the sources they build: to show what a structure builds, and
 //! what it does not.
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

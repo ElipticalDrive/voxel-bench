@@ -109,7 +109,7 @@ use crate::edges::the_world::lighting::media::Medium;
 
 impl crate::edges::the_world::Own for Look {
     const GEOMETRY: crate::NewFeed = changes;
-    /// A thin haze filling all of space, so a graph showing media shows some; and a ground fog
+    /// A thin haze filling all of space, so a structure showing media shows some; and a ground fog
     /// thinning with height (0.05 at height 1, halving over 2 going up), so it shows one of
     /// each shape the description composes.
     const MEDIA: &'static [Medium] =

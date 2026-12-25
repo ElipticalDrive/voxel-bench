@@ -1,6 +1,6 @@
 //! A light's size (the feature `extent`): soft shadows made without it are shadow rays bit for
 //! bit, on the CPU and on the GPU, on the tests' world: a comparison of two structures, which
-//! the world feeds alike (run on every world before, the others showed nothing more); a view asking it is refused for a graph whose
+//! the world feeds alike (run on every world before, the others showed nothing more); a view asking it is refused for a structure whose
 //! lit output a reader of lights without it gives, naming the output and the edges.
 use mr_core::{BuiltStructure, Options};
 use mr_core::structure::NodeSpec;
@@ -68,7 +68,7 @@ fn third_fed(g: &BuiltStructure) -> Vec<u32> {
 fn soft_shadows_made_without_the_extent_shade_as_the_structure_asking_none_bit_for_bit() {
     let _keep = mr_core::Keep::new();
     let soft = structure("spine-sunlit shade=soft_shadows view.extent=1");
-    assert!(asks_extent(&soft), "the soft graph asks the extent");
+    assert!(asks_extent(&soft), "the soft structure asks the extent");
     let without = asking(&soft, false);
     let hard = structure("spine-sunlit");
     let world = mr_testing::tests_world();

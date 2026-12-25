@@ -500,7 +500,7 @@ pub trait Backend: Send + Sync {
 /// A node as the compiler has placed it, for back ends building its code.
 #[derive(Clone)]
 pub struct PlanNode {
-    /// The node's name in the graph.
+    /// The node's name in the structure.
     pub id: String,
     /// The component it is an instance of.
     pub decl: Component,
@@ -515,10 +515,10 @@ pub struct PlanNode {
     pub split: bool,
 }
 
-/// The graph as compiled: nodes, the writer of every slot and every slot's port.
+/// The structure as compiled: nodes, the writer of every slot and every slot's port.
 #[derive(Clone)]
 pub struct Plan {
-    /// The nodes, in the order of the compiled graph.
+    /// The nodes, in the order of the compiled structure.
     pub nodes: Vec<PlanNode>,
     /// Per slot, the (node, function) writing it. A late slot's is its source's, which wrote
     /// it in the run before.

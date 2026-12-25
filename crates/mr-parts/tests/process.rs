@@ -1,13 +1,13 @@
-//! Renderers isolated by a process: a graph run in a worker process gives every frame and
-//! knob answer as the same graph in a renderer on a thread; a worker dying in every way it
+//! Renderers isolated by a process: a structure run in a worker process gives every frame and
+//! knob answer as the same structure in a renderer on a thread; a worker dying in every way it
 //! can (an abort, a segfault, an exit, killed from outside, a crash it contains, a program it
 //! cannot make, a command that never connects) is shown as its failure, and stays so, while
-//! the caller and the workers beside it go on, and the graph started anew runs. A failed
+//! the caller and the workers beside it go on, and the structure started anew runs. A failed
 //! worker restarted (a process anew) gives the frames of a program compiled anew from the same
 //! source with the knobs and inputs set since its start, those of a frame it died in too; a restart that
 //! cannot compile shows why and may be tried again. The workers are this test binary run again
 //! (`CHILD` says what to serve). Names no component: a crash is injected by wrapping a node's
-//! component found from the graph.
+//! component found from the structure.
 use mr_parts::planted::Through;
 use mr_testing::{compiled, structure, outputs_at, sized};
 use std::{
@@ -77,7 +77,7 @@ fn crashing(make: MakeComponent, crash: String) -> MakeComponent {
     })
 }
 
-/// The program a worker serves: graph `name`, its first node crashing as `crash` says if given.
+/// The program a worker serves: structure `name`, its first node crashing as `crash` says if given.
 fn make(name: &str, crash: Option<&str>) -> Result<Program, Vec<Invalid>> {
     let (mut g, mut lib) = (structure(name), mr_parts::library());
     let Some(crash) = crash else {
@@ -136,7 +136,7 @@ fn knobs() -> Vec<(String, String, f64)> {
     vec![("no_such_node".into(), "x".into(), 1.0)]
 }
 
-/// The graphs whose devices can be opened here, with their shots taken in a renderer on a
+/// The structures whose devices can be opened here, with their shots taken in a renderer on a
 /// thread.
 fn on_threads(names: &[&'static str]) -> Vec<(&'static str, Vec<Shot>)> {
     names
@@ -203,7 +203,7 @@ fn a_dying_worker_leaves_the_rest_going_on() {
     let in_node = shot.outputs.expect_err("a crash gave a frame");
     println!("contained: {in_node}");
     assert!(in_node.at.starts_with(&node) && in_node.reason.contains("injected crash"));
-    let not_made = invalid.shoot(vec![], false).wait().expect_err("an invalid graph was made");
+    let not_made = invalid.shoot(vec![], false).wait().expect_err("an invalid structure was made");
     println!("invalid: {not_made}");
     assert!(not_made.reason.contains("no_such_component"));
     let left = leaving.shoot(vec![], false).wait().expect_err("a worker that left answered");
@@ -226,13 +226,13 @@ fn a_dying_worker_leaves_the_rest_going_on() {
         assert_eq!(missing.shoot(vec![], false).wait(), Err(not_started.clone()));
         assert_eq!(shot.wait().unwrap().outputs, expected.outputs);
     }
-    // Started anew, the graph runs.
+    // Started anew, the structure runs.
     let anew = start(healthy_name);
     assert_eq!(anew.shoot_with(knobs(), sized(&structure("spine"), SCREEN), true).wait().unwrap().outputs, expected[0].outputs);
 }
 
 /// The directory whose files make a `triggered` worker fail: `panic` and `kill` (its node
-/// `prim` then crashes when called), `invalid` (its graph then does not compile).
+/// `prim` then crashes when called), `invalid` (its structure then does not compile).
 const TRIGGERS: &str = "MR_PROCESS_TRIGGERS";
 
 fn trigger(name: &str) -> bool {
@@ -260,7 +260,7 @@ fn triggered_component(make: MakeComponent) -> MakeComponent {
     })
 }
 
-/// The graph of the renderer named `name`, its node `prim` triggered, compiled unfused.
+/// The structure of the renderer named `name`, its node `prim` triggered, compiled unfused.
 fn triggered(name: &str) -> Result<Program, Unmade> {
     let (mut g, mut lib) = (structure(name), mr_parts::library());
     let rays = mr_testing::rays(&g).id.clone();
@@ -394,7 +394,7 @@ fn a_restarted_worker_has_its_inputs() {
     }
 }
 
-/// The frames graph `name` gives in its renderer after `before` lots of [`FRAMES`] frames.
+/// The frames structure `name` gives in its renderer after `before` lots of [`FRAMES`] frames.
 fn alone_next(name: &str, before: usize) -> Frames {
     let mut p = make(name, None).unwrap();
     for _ in 0..before * FRAMES {
@@ -443,13 +443,13 @@ fn a_worker_reports_what_a_thread_reports() {
         let shown = |e: &mr_core::structure::EdgeSpec| {
             thread.edges.iter().any(|s| s.edge.starts_with(&e.from.node) && s.edge.contains(&format!("-> {}", e.to)))
         };
-        assert!(g.edges.iter().all(shown), "{name}: every edge of the graph, named and shown: {:?}", thread.edges);
+        assert!(g.edges.iter().all(shown), "{name}: every edge of the structure, named and shown: {:?}", thread.edges);
         assert!(thread.edges.iter().all(|e| e.edge.contains("->")), "{name}: {:?}", thread.edges);
         assert!(!thread.ran.is_empty() && !thread.outputs.is_empty(), "{name}");
         listed_builds |= !thread.builds.is_empty();
         println!("{name}: {} edges, {} builds, {} functions run, equal in a thread and a worker", thread.edges.len(), thread.builds.len(), thread.ran.len());
     }
-    assert!(listed_builds, "no graph listed a build");
+    assert!(listed_builds, "no structure listed a build");
 }
 
 #[test]

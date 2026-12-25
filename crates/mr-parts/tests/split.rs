@@ -81,7 +81,7 @@ fn runs(p: Program) -> (Vec<Vec<u32>>, Vec<mr_core::RanOn>) {
     (words, p.ran_on())
 }
 
-/// Holds `g`, a graph whose `node` is on a work group of `n`, to the values of `whole`, on both
+/// Holds `g`, a structure whose `node` is on a work group of `n`, to the values of `whole`, on both
 /// schedules: each unit ran its share once a run, on its one core, and the join ran.
 fn same(name: &str, whole: &BuiltStructure, g: &BuiltStructure, node: &str, n: usize) {
     let lib = mr_parts::library();
@@ -513,7 +513,7 @@ fn what_is_not_split_is_refused_saying_why() {
     assert_eq!(empty.built().unwrap_err(), "a work group of no unit");
 }
 
-/// A work group a graph states of a unit that is not there: refused once, by the group, beside
+/// A work group a structure states of a unit that is not there: refused once, by the group, beside
 /// whatever else is wrong; what is placed on it is said nothing of.
 #[test]
 fn a_member_that_is_not_there_is_refused_beside_another() {
@@ -548,10 +548,10 @@ fn is_the_number(part: &str) -> bool {
     mr_parts::frame_numbers().iter().any(|f| f.part == part)
 }
 
-/// A graph split over a work group, as a program compiled of it has it, comes with the library
+/// A structure split over a work group, as a program compiled of it has it, comes with the library
 /// its stages made, and says what each input node holds of itself, its stages not run again
-/// (where a split made nodes they would refuse it): what the graph as written holds, the frame's
-/// number read behind the output among it; before, none.
+/// (where a split made nodes they would refuse it): what the structure as written holds, the
+/// frame's number read behind the output among it; before, none.
 #[test]
 fn a_split_structure_as_compiled_holds_its_inputs_as_written() {
     let lib = mr_parts::library();

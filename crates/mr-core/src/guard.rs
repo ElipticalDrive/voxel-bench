@@ -131,7 +131,7 @@ pub enum Verdict {
     /// Not checked: what it needs cannot be reached on this machine (a device that cannot be
     /// opened or lacks a capability the code declares): reported, not judged.
     Unchecked(String),
-    /// Refused (its metadata, its reference, every graph of it) or a run failed, why said: a
+    /// Refused (its metadata, its reference, every structure of it) or a run failed, why said: a
     /// failure.
     Failed(String),
     /// Recorded, and its component ran but no longer gives it: a failure until recorded anew.

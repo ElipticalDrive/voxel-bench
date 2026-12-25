@@ -1,6 +1,6 @@
 //! Primary rays begun near where something is known to be met: each pixel's ray starts `back`
 //! before the distance a hint holds for the pixel, passing over the empty space before it. The
-//! hint is hits of the same view, bound where a graph has some: over a late edge the node's own
+//! hint is hits of the same view, bound where a structure has some: over a late edge the node's own
 //! of the frame before (on the first frame, and after the grid changes size, all misses). Where
 //! no hint is bound, it holds a miss, nothing is met from there on, or the ray would start inside
 //! a thing or on its surface (met at once), the whole ray is cast: a hint that wrong costs time,

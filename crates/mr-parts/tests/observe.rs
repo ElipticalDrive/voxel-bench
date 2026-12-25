@@ -14,7 +14,7 @@
 //! them (the type's empty value in a frame in which none arrived), the frame unchanged. An
 //! open edge observed hands out a handle where its node runs in a
 //! native API (else says why): a probe of its type called on it outside the program agrees
-//! with the same probe bound to the edge in the graph. Observing on and off on a running
+//! with the same probe bound to the edge in the structure. Observing on and off on a running
 //! program keeps its frames (state, late values) going as before. Probes are found by their
 //! meaning to the checks and their type; no part is named.
 
@@ -326,7 +326,7 @@ fn an_open_edge_is_called_from_outside() {
                     continue;
                 }
                 // The probe bound to the edge's source, its other inputs to sources of their
-                // types in the graph, each of those edges observed too.
+                // types in the structure, each of those edges observed too.
                 let mut h = g.clone();
                 h.edges[k].observe = Some(SEEN.into());
                 h.nodes.push(mr_core::structure::NodeSpec {
@@ -367,7 +367,7 @@ fn an_open_edge_is_called_from_outside() {
                     println!("{name}, {edge}: no handle: {why}");
                     continue;
                 }
-                // Called alone, the probe's ports hold every part, as the graph's output shows them.
+                // Called alone, the probe's ports hold every part, as the structure's output shows them.
                 let whole = mr_core::known::whole(probe);
                 for i in 0..FRAMES {
                     let got = frame(&mut p);
@@ -572,7 +572,7 @@ fn open_functions_a_producer_reads_are_observed() {
     let k = g.edges.iter().position(|e| e.from.node == "world").expect("the world's edge");
     let v = g.edges.iter().position(|e| e.to.node == "walk" && open(&lib, &g, &e.from)).expect("the walk's open input");
     let ty = carried(&lib, &g, &g.edges[v].to).expect("its type");
-    // The reference: the volume of the plain graph's storage, probed once the world is in it.
+    // The reference: the volume of the plain structure's storage, probed once the world is in it.
     let mut plain_g = g.clone();
     plain_g.edges[v].observe = Some(SEEN.into());
     let (probe, args) = probe_for(&lib, &mut plain_g, ty).expect("a probe of the walk's input");

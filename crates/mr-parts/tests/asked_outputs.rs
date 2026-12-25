@@ -13,7 +13,7 @@
 //! the second downloads the shaded output's bytes fewer (`Program::downloaded`), names its
 //! buffer instead (`Output::lives`), which holds the words the first got in the same frame
 //! (`Program::read_lives`, after the counts); the view, living on the host, comes as
-//! its words all the same (the view, a graph output, holds the frame's number, so its words change each frame).
+//! its words all the same (the view, a structure output, holds the frame's number, so its words change each frame).
 //! The hits left out as well (`Program::want_outputs`), their bytes are not downloaded either.
 //!
 //! An output not asked for is not computed: asked for the hits alone, the program is compiled
@@ -26,12 +26,12 @@ use mr_core::compile::Output;
 use mr_core::{Builds, BuiltStructure, Options, Program};
 use mr_testing::{Framed, structure, show, unopened};
 
-/// The graph's shaded output and the two given beside it.
+/// The structure's shaded output and the two given beside it.
 const SHOWN: &str = "image";
 const SECOND: &str = "hits";
 const VIEW: &str = "seen";
 
-/// The shipped graph with `prim.hits` given as a second output, and the view as a third where
+/// The shipped structure with `prim.hits` given as a second output, and the view as a third where
 /// `view`.
 fn outputs(view: bool) -> BuiltStructure {
     let mut g = structure("heights walk.place=gpu prim.place=gpu shade.place=gpu");
@@ -42,7 +42,7 @@ fn outputs(view: bool) -> BuiltStructure {
     g
 }
 
-/// The graph compiled and fed with the tests' world, its built code compared with the dynamic
+/// The structure compiled and fed with the tests' world, its built code compared with the dynamic
 /// form only where `compared` (a comparison reads every value it compares); `None` where no
 /// device opens.
 fn program(g: &BuiltStructure, compared: bool) -> Option<mr_parts::Fed> {
@@ -53,7 +53,8 @@ fn program(g: &BuiltStructure, compared: bool) -> Option<mr_parts::Fed> {
     compiled(g, wait)
 }
 
-/// The graph compiled with `options` and fed with the tests' world; `None` where no device opens.
+/// The structure compiled with `options` and fed with the tests' world; `None` where no device
+/// opens.
 fn compiled(g: &BuiltStructure, options: Options) -> Option<mr_parts::Fed> {
     match Program::compile_with(g, &mr_parts::library(), options) {
         Ok(p) => Some(mr_testing::fed(p)),

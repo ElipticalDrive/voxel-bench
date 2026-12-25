@@ -1,8 +1,9 @@
 //! The colours of the frame before, moved to this frame's pixels: each pixel's hit is a point of
 //! the world, which the last frame's camera saw at some pixel; where that pixel hit the same cell
-//! its colour is taken, elsewhere this frame's own. The graphs wire it so: `last` from the colour
-//! history's output over a late edge, `last_hits` from the hits over a late edge, `last_camera` a
-//! second camera node fed the view by a late edge; the output goes to the colour history's input
+//! its colour is taken, elsewhere this frame's own. The structures wire it so: `last` from the
+//! colour history's output over a late edge, `last_hits` from the hits over a late edge,
+//! `last_camera` a second camera node fed the view by a late edge; the output goes to the colour
+//! history's input
 //! `last`, so every rejection technique after it works on reprojected colours.
 use crate::edges::{camera, camera_data, field, ray_query};
 use crate::image::Rgb;

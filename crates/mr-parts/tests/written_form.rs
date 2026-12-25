@@ -8,8 +8,8 @@ use mr_parts::planted;
 use mr_parts::planted::bare::{bright, found, half, library};
 use mr_testing::{built, placed};
 
-/// The graph at `headroom`, its outputs `half` and, if `both`, `bright` (an edge observed is not
-/// fused), its nodes on the GPU if `gpu`.
+/// The structure at `headroom`, its outputs `half` and, if `both`, `bright` (an edge observed is
+/// not fused), its nodes on the GPU if `gpu`.
 fn structure(headroom: u32, both: bool, gpu: bool) -> BuiltStructure {
     let f = found();
     built(|s| {
@@ -95,7 +95,7 @@ fn a_bare_colour_above_the_top_is_written_at_the_top_on_the_gpu() {
     }
 }
 
-/// The refusals of `lib` compiling the graph's dynamic way, as text.
+/// The refusals of `lib` compiling the structure's dynamic way, as text.
 fn refused(lib: &mr_core::Library) -> String {
     match Program::compile_with(&structure(0, true, false), lib, ways()[0].1) {
         Ok(_) => panic!("compiled"),

@@ -1,12 +1,12 @@
-//! How a graph is compiled.
+//! How a structure is compiled.
 
 use crate::{KnobDecl, Mode};
 
-/// When the code fusion asks for is built. Either way the outputs are those of the same graph;
+/// When the code fusion asks for is built. Either way the outputs are those of the same structure;
 /// only when the fused form starts running differs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Builds {
-    /// In the background: the graph runs at once in its dynamic form (fusion's reads stored),
+    /// In the background: the structure runs at once in its dynamic form (fusion's reads stored),
     /// and the fused form replaces it between two runs when every build is ready
     /// (`Program::building`, `Program::finish_builds`). A build that fails leaves the
     /// dynamic form running, the failure shown (`Program::build_failures`).
@@ -128,14 +128,14 @@ macro_rules! options {
 }
 
 options! {
-    /// How a graph is compiled.
+    /// How a structure is compiled.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub struct Options {
         /// Apply the fusion rules (on by default). Off, every function runs with its outputs
-        /// stored, whatever the graph's edges ask: the dynamic form fused builds are checked
+        /// stored, whatever the structure's edges ask: the dynamic form fused builds are checked
         /// against.
         fuse: bool = 1.0, words "fuse", says ["fused", "unfused"],
-            doc "apply the fusion rules; off, every function runs with its outputs stored, whatever the graph's edges ask";
+            doc "apply the fusion rules; off, every function runs with its outputs stored, whatever the structure's edges ask";
         /// When fused code is built ([`Builds`]).
         builds: Builds = 0.0, words "builds", says ["", ""],
             doc "when fused code is built: in the background (the dynamic form runs until it is ready), or before the first run";
@@ -147,7 +147,7 @@ options! {
             doc "on how many runs built code is run beside the dynamic form it replaces and their outputs compared; 0: none";
         /// Build for the machine the program runs on, with its own instruction set (on by
         /// default). Off, an API that chooses an instruction set builds for any machine of this
-        /// one's architecture. Every valid graph runs either way.
+        /// one's architecture. Every valid structure runs either way.
         for_machine: bool = 1.0, words "for this machine", says ["builds for this machine", "baseline builds"],
             doc "build for this machine, with its own instruction set; off, for any of its architecture";
         /// Make every gated plain edge asynchronous where its input takes asynchronous edges
@@ -172,9 +172,9 @@ options! {
         time_functions: bool = 0.0, words "time functions", says ["", "functions timed"],
             doc "measure the wall time of each function the last run ran in the process's own code; one on a device is said not measured";
         /// Run the producers of asynchronous edges on the caller's thread, after each run of its
-        /// part, each once at most, in the order of the graph's parts (off by default): the same
-        /// inputs give the same order of runs. Off, the scheduler runs each part when what it needs
-        /// is there, on every core, in no order.
+        /// part, each once at most, in the order of the structure's parts (off by default): the
+        /// same inputs give the same order of runs. Off, the scheduler runs each part when what it
+        /// needs is there, on every core, in no order.
         deterministic: bool = 0.0, words "deterministic", says ["", "deterministic schedule"],
             doc "run the producers of asynchronous edges after each run of the caller's part, once at most, in a fixed order; off, whenever what each needs is there";
         /// Which parts in lockstep are merged into one ([`Merge`]): none, those on one unit (the

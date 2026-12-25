@@ -1,15 +1,15 @@
-//! The program's chain of post effects: library components run after the graph, in the order
-//! the user chose, each with its knobs. The chain is the program's setting; no graph holds
-//! it. It is run as a program of its own, compiled from a graph made of the chain and of the
+//! The program's chain of post effects: library components run after the structure, in the order
+//! the user chose, each with its knobs. The chain is the program's setting; no structure holds
+//! it. It is run as a program of its own, compiled from a structure made of the chain and of the
 //! types it is given: every effect's input that its output carries (the colour it refines)
-//! takes the effect before's output, the first effect's that of the graph output the chain
+//! takes the effect before's output, the first effect's that of the structure output the chain
 //! refines: the one it names, or else the only output of that type (a reference's truth of its
 //! output is no value of the chain);
 //! an input of the type its output gives, other than that one, is its history, its own output of
 //! the frame before over a late edge (so the chain's program holds it, one per effect); every
-//! other input takes the value of its type among the graph's outputs and the views feeding the
-//! output it refines (traced by the graph's edges), and where none is of it the chain is refused,
-//! naming the type. Nothing depends on which effects these are.
+//! other input takes the value of its type among the structure's outputs and the views feeding the
+//! output it refines (traced by the structure's edges), and where none is of it the chain is
+//! refused, naming the type. Nothing depends on which effects these are.
 //!
 //! Resampling to the display's resolution comes last in every chain; the library holds no resampling component yet, so nothing stands there.
 use mr_core::compile::Output;
@@ -41,7 +41,8 @@ pub fn carried(c: &Component) -> Option<&Port> {
     }
 }
 
-/// A value the chain is given: an input node's name in the chain's graph, its element and words.
+/// A value the chain is given: an input node's name in the chain's structure, its element and
+/// words.
 type Given = (String, InputElement, Vec<u32>);
 
 /// A chain of post effects and the program running it, made at its first frame and kept between
@@ -50,7 +51,7 @@ type Given = (String, InputElement, Vec<u32>);
 pub struct Chain {
     lib: Library,
     effects: Vec<Effect>,
-    /// The graph output it refines, by name; `None`: the only one of the type it refines.
+    /// The structure output it refines, by name; `None`: the only one of the type it refines.
     output: Option<String>,
     /// The program running it, made for the types given and the place of the one refined.
     run: Option<((Vec<InputElement>, usize), Program)>,
@@ -94,13 +95,13 @@ impl Chain {
         Chain { lib, effects, output: None, run: None }
     }
 
-    /// The chain refining the graph output named `output`; `None`: the only one of the type its
+    /// The chain refining the structure output named `output`; `None`: the only one of the type its
     /// first effect refines.
     pub fn refining(self, output: Option<&str>) -> Chain {
         Chain { output: output.map(Into::into), run: None, ..self }
     }
 
-    /// The graph output it refines, by name, where it names one.
+    /// The structure output it refines, by name, where it names one.
     pub fn output(&self) -> Option<&str> {
         self.output.as_deref()
     }
@@ -138,7 +139,7 @@ impl Chain {
             .map(|i| i.category_name())
             .ok_or(format!("`{}` gives no one output carrying an input", first.component))?;
         if let Some(name) = &self.output {
-            let k = outputs.iter().position(|o| o.name == *name).ok_or(format!("the graph gives no output `{name}`"))?;
+            let k = outputs.iter().position(|o| o.name == *name).ok_or(format!("the structure gives no output `{name}`"))?;
             return match &outputs[k].ty {
                 t if *t == ty => Ok(k),
                 t => Err(format!("its output `{name}` is a `{t}`, not the `{ty}` `{}` refines", first.component)),
@@ -147,15 +148,15 @@ impl Chain {
         let at: Vec<usize> = (0..outputs.len()).filter(|&k| outputs[k].ty == ty).collect();
         match at[..] {
             [k] => Ok(k),
-            [] => Err(format!("no output of the graph is a `{ty}`, which `{}` refines", first.component)),
+            [] => Err(format!("no output of the structure is a `{ty}`, which `{}` refines", first.component)),
             _ => {
                 let names: Vec<String> = at.iter().map(|&k| format!("`{}`", outputs[k].name)).collect();
-                Err(format!("several outputs of the graph are a `{ty}` ({}): name the one it refines", names.join(", ")))
+                Err(format!("several outputs of the structure are a `{ty}` ({}): name the one it refines", names.join(", ")))
             }
         }
     }
 
-    /// The graph running the chain on values of the types `given` (in this order, the input
+    /// The structure running the chain on values of the types `given` (in this order, the input
     /// nodes [`given_name`]), the first effect refining the `first`th, its output [`OUTPUT`];
     /// refused when an effect is not in the library, carries no input to its output, or needs a
     /// type nothing given is of (named).

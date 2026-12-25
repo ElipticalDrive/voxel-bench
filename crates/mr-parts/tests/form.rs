@@ -1,13 +1,13 @@
-//! The form of the colour a graph gives out: the shading clips it at 2^headroom, the knob
-//! needing recompilation `headroom` of its view, and keeps what lies below zero. A shipped graph
-//! at headroom 0 gives nothing above 1.0, at headroom 2 nothing above 4.0 and the same wherever
-//! its light lies below 1; a change of the headroom leaves stale exactly the nodes asking it,
-//! every writer of colour among them.
+//! The form of the colour a structure gives out: the shading clips it at 2^headroom, the knob
+//! needing recompilation `headroom` of its view, and keeps what lies below zero. A shipped
+//! structure at headroom 0 gives nothing above 1.0, at headroom 2 nothing above 4.0 and the same
+//! wherever its light lies below 1; a change of the headroom leaves stale exactly the nodes asking
+//! it, every writer of colour among them.
 use mr_core::{BuiltStructure, Options, Program};
 
 const SIZE: [u32; 2] = [64, 40];
 
-/// The shipped graph `name` (`NAME SETTING...`) with its view's headroom set to `headroom`.
+/// The shipped structure `name` (`NAME SETTING...`) with its view's headroom set to `headroom`.
 fn at(name: &str, headroom: u32) -> BuiltStructure {
     let mut g = mr_testing::structure(name);
     let view = g.inputs.iter_mut().find(|i| i.name == "view").expect("a view");
@@ -68,9 +68,9 @@ fn a_sunlit_writer_gives_its_colour_clipped_at_its_headroom() {
     }
 }
 
-/// A component of the library rewriting the graph's output in place, whose own code asks
+/// A component of the library rewriting the structure's output in place, whose own code asks
 /// nothing of the form's knob `knob`: its output of a type stating a form, carrying an input of
-/// that type, its other inputs among the graph `g`'s, and no code of it naming the knob.
+/// that type, its other inputs among the structure `g`'s, and no code of it naming the knob.
 fn formless_rewriter(g: &BuiltStructure, knob: &str) -> &'static str {
     let lib = mr_parts::library();
     let made = lib.made();
@@ -95,7 +95,7 @@ fn formless_rewriter(g: &BuiltStructure, knob: &str) -> &'static str {
 
 /// Every writer of colour asks the headroom, its type's form reading it: the shading and a
 /// rewriter behind it (found by what it is), whose own code asks nothing of it, alike; the rest
-/// of the graph not.
+/// of the structure not.
 #[test]
 fn a_change_of_headroom_leaves_stale_exactly_the_nodes_asking_it() {
     let p = program("spine", 0).expect("the CPU");

@@ -1,8 +1,8 @@
 //! A part of a value may name the parts of the same value it is computed from
 //! (`TypePart::needs`); asking it asks them too, on every edge that holds it. Through a real
-//! graph (a camera, a triangle asked by the triangle query, primary rays) whose hits are a graph
-//! output asking some of their parts: for each part of the hits needing others (found by the
-//! hits' declared parts), asking it alone gives on CPU and GPU the same words as asking it with
+//! structure (a camera, a triangle asked by the triangle query, primary rays) whose hits are a
+//! structure output asking some of their parts: for each part of the hits needing others (found by
+//! the hits' declared parts), asking it alone gives on CPU and GPU the same words as asking it with
 //! what it needs, and the query's edge then holds what it needs; a part needing nothing asks
 //! nothing else of it.
 use mr_core::{Builds, BuiltStructure, Options, Program, TypePart};

@@ -15,15 +15,15 @@ use mr_parts::{
     sink::{self, Sink},
 };
 
-const USAGE: &str = "usage (GRAPH: a shipped renderer's name, as spine; edit opens a `.rs` source's path too):
+const USAGE: &str = "usage (RENDERER: a shipped renderer's name, as spine; edit opens a `.rs` source's path too):
   multirenderer --help                         this text
-  multirenderer | edit [GRAPH...]              the editor, the graphs given open in it: graphs built,
+  multirenderer | edit [RENDERER...]           the editor, the renderers given open in it: programs built,
                                                edited, run and flown (MR_EDITOR_SCRIPT=FILE plays a
                                                script of its commands, MR_EDITOR_SECONDS=N closes it)
   multirenderer parts                          list the library's parts, a component with its metadata;
                                                fails on a refused part or a component reading its
                                                state unsaid, names what that check cannot cover
-  multirenderer run GRAPH... [WxH] [OUT_DIR] [OUTPUT=SINK...]
+  multirenderer run RENDERER... [WxH] [OUT_DIR] [OUTPUT=SINK...]
                                                make one frame and hand each output node to its
                                                sink: OUTPUT=window (shown live in a window, flying
                                                the pose as fly does), OUTPUT=file:PATH (a .ppm path:
@@ -33,31 +33,31 @@ const USAGE: &str = "usage (GRAPH: a shipped renderer's name, as spine; edit ope
                                                when there is one (a window that stays until closed
                                                or Esc: the run ends then; image=none or image=file:
                                                PATH ends it at once), else to OUT_DIR/NAME.ppm, and
-                                               any other nowhere; each graph in a worker process of
+                                               any other nowhere; each in a worker process of
                                                its own, whose crash of any kind leaves the others
-                                               going on (several graphs: side by side, files in
-                                               OUT_DIR/GRAPH/; one failing leaves the others going
+                                               going on (several: side by side, files in
+                                               OUT_DIR/RENDERER/; one failing leaves the others going
                                                on)
-  multirenderer show GRAPH                     the Rust program building it, then how each edge
+  multirenderer show RENDERER                  the Rust program building it, then how each edge
                                                compiled (fused or not, why) and what each build cost
-  multirenderer program GRAPH... [DIR]         the Rust program building each graph, written anew
-                                               from the graph (mr_core::structure): to DIR/NAME.rs,
+  multirenderer program RENDERER... [DIR]      the Rust program building each, written anew
+                                               from its structure (mr_core::structure): to DIR/NAME.rs,
                                                else printed; crates/mr-parts/programs holds them
-  multirenderer fly GRAPH... [WxH] [INPUT]     a window showing the outputs live, flying the pose
+  multirenderer fly RENDERER... [WxH] [INPUT]  a window showing the outputs live, flying the pose
                                                of input node INPUT (default: the only input of a
-                                               type a viewpoint steers), each graph in a worker
-                                               process of its own (several graphs: all flown
+                                               type a viewpoint steers), each in a worker
+                                               process of its own (several: all flown
                                                together, Tab cycles through every output; R
                                                restarts the shown one: compiled anew, the knobs
                                                set again, as a failed one needs)
-  multirenderer time GRAPH [WxH] [FRAMES]      steady frame time (after 3 frames): median and best;
+  multirenderer time RENDERER [WxH] [FRAMES]   steady frame time (after 3 frames): median and best;
                                                what each build cost; with --want=FPS the run judged
                                                against that rate (one frame every period): speed,
                                                timing and consistency, per circumstance;
                                                --judge: frame time and each build's time and size
                                                judged against the record of speed (slower, same,
                                                faster beyond the recorded runs' spread, or no
-                                               record), like with like only (graph, knobs,
+                                               record), like with like only (program, knobs,
                                                sizes, devices, placement, machine, options);
                                                --record: judged, then recorded unless slower
                                                (records/perf/speed.txt, not committed; the
@@ -66,8 +66,9 @@ const USAGE: &str = "usage (GRAPH: a shipped renderer's name, as spine; edit ope
                                                range of the runs' medians; judged only once
                                                MR_SPEED_LEAST_RUNS alike runs are recorded
                                                (default 3), before that unsettled and recorded
-  multirenderer readback [GRAPH...] [WxH...]   what reading the outputs back costs (the Cost
-                                               pane's row, functions timed): per graph (default
+  multirenderer readback [RENDERER...] [WxH...]
+                                               what reading the outputs back costs (the Cost
+                                               pane's row, functions timed): per renderer (default
                                                spine, and spine with its walk, primary rays
                                                and shading on the GPU) and
                                                size (default 1920x1080 640x400), camera still
@@ -75,7 +76,7 @@ const USAGE: &str = "usage (GRAPH: a shipped renderer's name, as spine; edit ope
                                                and only the first: medians of that part and of
                                                the whole frame, bytes downloaded and outputs
                                                read per frame; --frames=N measured (default
-                                               30, after 10); a graph whose devices do not open
+                                               30, after 10); one whose devices do not open
                                                here is said SKIPPED
   multirenderer yardstick cpu|gpu|gpu-compute [WxH] [FRAMES]
                                                the same for the spine written by hand, as an image
@@ -133,7 +134,7 @@ const USAGE: &str = "usage (GRAPH: a shipped renderer's name, as spine; edit ope
                                                feeds; needed where several worlds could feed one
   WxH                                          the frame's size, given to each input node of a
                                                type that gives a width and height (default: the
-                                               graph's own)
+                                               renderer's own)
   outputs                                      run: each output node to its sink (see run);
                                                fly: every output shown by its type's observer, the
                                                others named as not shown
@@ -221,9 +222,9 @@ fn usage() -> String {
     USAGE.replace("@OPTIONS@", &option_help())
 }
 
-/// A renderer of the graph named `name`, isolated by a worker process: this program run again
+/// The renderer named `name`, isolated by a worker process: this program run again
 /// as `worker RENDERER` with the same options and knobs, whose crash of any kind (an abort or a
-/// segfault too) leaves this one running. Restarted, it compiles the same graph. A name that is
+/// segfault too) leaves this one running. Restarted, it compiles the same structure. A name that is
 /// no renderer's is that renderer's failure, like any other.
 fn isolated(name: &str) -> Result<Box<dyn Isolated>, String> {
     let me = std::env::current_exe().map_err(|e| format!("cannot find this program: {e}"))?;
@@ -358,12 +359,12 @@ fn shipped(name: &str) -> Result<mr_parts::Written, String> {
     })
 }
 
-/// The graph of the shipped renderer named `name`, given the settings given.
+/// The structure of the shipped renderer named `name`, given the settings given.
 fn structure(name: &str) -> Result<BuiltStructure, String> {
     shipped(name)?.built_with(&settings()?)
 }
 
-/// The graph of the renderer named `name` compiled with the options and knobs given, with the
+/// The structure of the renderer named `name` compiled with the options and knobs given, with the
 /// library its program assembles (the components it defines added, as its host compiles it).
 fn compile(name: &str) -> Result<(BuiltStructure, Program), Unmade> {
     compile_timed(name, options()?.time_functions)
@@ -439,8 +440,8 @@ fn how(h: &EdgeHow) -> String {
     }
 }
 
-/// The inputs of the graph named `path` given the frame's size `size` (none when `None`): each of
-/// a type an edge type gives as a width and height.
+/// The inputs of the renderer named `path` given the frame's size `size` (none when `None`): each
+/// of a type an edge type gives as a width and height.
 fn sized(path: &str, size: Option<[u32; 2]>) -> Vec<mr_core::InputValue> {
     let (Some([w, h]), Ok(structure)) = (size, structure(path)) else {
         return vec![];
@@ -448,7 +449,7 @@ fn sized(path: &str, size: Option<[u32; 2]>) -> Vec<mr_core::InputValue> {
     mr_parts::sized(&structure, [w, h]).unwrap_or_default()
 }
 
-/// Compiles the graph named `path`, gives its size inputs `size`, and feeds its world inputs.
+/// Compiles the renderer named `path`, gives its size inputs `size`, and feeds its world inputs.
 fn compile_sized(path: &str, size: Option<[u32; 2]>) -> Result<Fed, String> {
     sized_program(compile(path).map_err(|u| u.text)?.1, size)
 }
@@ -479,7 +480,7 @@ fn builds(program: &Program, lead: &str) {
     }
 }
 
-/// The graphs leading `args` (every argument before the first `WxH`) and the arguments after.
+/// The renderers leading `args` (every argument before the first `WxH`) and the arguments after.
 fn renderers(args: &[String]) -> (&[String], &[String]) {
     let n = args
         .iter()
@@ -488,7 +489,7 @@ fn renderers(args: &[String]) -> (&[String], &[String]) {
     args.split_at(n)
 }
 
-/// A name per graph for its outputs' directory: the file's stem, numbered where two share one.
+/// A name per renderer for its outputs' directory: the file's stem, numbered where two share one.
 fn stems(paths: &[String]) -> Vec<String> {
     let stem = |p: &String| {
         Path::new(p)
@@ -818,7 +819,7 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         // This program run as a worker process: serves the renderer of the shipped program whose
         // name it is handed (by the editor; by `run` and `fly`, the one named on its line too),
-        // or a graph handed with it (as the editor changed it), compiled with the library that
+        // or a structure handed with it (as the editor changed it), compiled with the library that
         // program assembles and the options given.
         Some("worker") if args.len() <= 2 && worker::asked_to_serve() => {
             let given = |name: &str, structure: &BuiltStructure| -> Result<Program, Unmade> {

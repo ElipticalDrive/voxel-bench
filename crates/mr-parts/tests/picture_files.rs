@@ -1,7 +1,7 @@
 //! Pictures from PNG files (the decoder's own forms are its unit tests). The world of textured blocks takes three pictures from files of its folder `pictures/`: this
 //! file states them and makes them again (`MR_MAKE_PICTURES=1`); else it checks the files are
-//! as stated. Their middles, seen straight on its block of material 3 through the real graphs,
-//! show the files' texels on CPU and GPU as on the reference. Names no part: the graphs do.
+//! as stated. Their middles, seen straight on its block of material 3 through the real structures,
+//! show the files' texels on CPU and GPU as on the reference. Names no part: the structures do.
 use std::path::PathBuf;
 
 use mr_core::BuiltStructure;
@@ -103,7 +103,7 @@ fn the_world_s_picture_files_are_as_stated_here() {
     }
 }
 
-// ---- The world's pictures through the graphs.
+// ---- The world's pictures through the structures.
 
 const SIDE: u32 = 33;
 const MIDDLE: u32 = SIDE / 2;

@@ -1,7 +1,7 @@
-//! A component in the place of another of its node type: the shipped graphs holding a type, the
-//! smallest first, and such a graph with any component of the type at that node, anywhere its
+//! A component in the place of another of its node type: the shipped structures holding a type, the
+//! smallest first, and such a structure with any component of the type at that node, anywhere its
 //! code runs. What is asked of every component once goes through here, so that a component adds
-//! its own graph and a graph none.
+//! its own structure and a structure none.
 use mr_core::check::Place;
 use mr_core::meta::{Made, Part};
 use mr_core::{Component, BuiltStructure, Meaning, UnitSpec};
@@ -33,12 +33,12 @@ pub fn placed(g: &BuiltStructure, at: usize, place: &Place) -> BuiltStructure {
     g
 }
 
-/// A graph (by name) and the node of it where components are swapped in.
+/// A structure (by name) and the node of it where components are swapped in.
 pub type Holder<'a> = (&'a str, &'a BuiltStructure, usize);
 
-/// Per node type `structures` hold, in the order met, its first node in each graph holding it, the
-/// graph of the fewest nodes first (of equal ones the first in `structures`' order): that one is
-/// the type's context.
+/// Per node type `structures` hold, in the order met, its first node in each structure holding it,
+/// the structure of the fewest nodes first (of equal ones the first in `structures`' order): that
+/// one is the type's context.
 pub fn holders<'a>(made: &Made, structures: &'a [(String, BuiltStructure)]) -> Vec<(&'static str, Vec<Holder<'a>>)> {
     let mut of: Vec<(&'static str, Vec<Holder<'a>>)> = vec![];
     for (file, g) in structures {
@@ -57,7 +57,7 @@ pub fn holders<'a>(made: &Made, structures: &'a [(String, BuiltStructure)]) -> V
     of
 }
 
-/// The components of node type `ty` that stand in graphs: a generator sharing a technique's
+/// The components of node type `ty` that stand in structures: a generator sharing a technique's
 /// declaration has its type, but stands outside them.
 pub fn standing<'a>(made: &'a Made, ty: &'a str) -> impl Iterator<Item = &'a Part> {
     made.of_type(ty).filter(|q| q.meaning != Some(Meaning::Generator))

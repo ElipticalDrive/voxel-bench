@@ -1,17 +1,17 @@
 //! The place on the face through shading on the GPU, for every producer of hits giving it there:
 //! each component with an output of hits giving the place and code for the GPU stands, in the
-//! GPU, where the shipped graph reading pictures with its shading on the GPU has its producer;
-//! its other inputs are that graph's inputs or its nodes' outputs of their types, else made by
+//! GPU, where the shipped structure reading pictures with its shading on the GPU has its producer;
+//! its other inputs are that structure's inputs or its nodes' outputs of their types, else made by
 //! components found by their ports' types (those with code for the reader's API on a device
 //! first, then references, then the fewest inputs; none making the type from a value of it),
 //! an output of a type one of its inputs has given back to that input in the next round, unused
 //! nodes left out. On the world whose pictures differ by side, each frame is compared with the one
-//! the same graph gives with every node on the CPU, both showing the hits the place is read from
-//! beside the picture: a pixel of the picture may differ only where the hits differ in the kinds
-//! and steps the producer's own records state on the two APIs together. A producer without code
-//! for the CPU runs there alone, compared with nothing. Names no
-//! component, graph or world: the library's meta, the shipped graphs and the worlds' feeds find
-//! them.
+//! the same structure gives with every node on the CPU, both showing the hits the place is read
+//! from beside the picture: a pixel of the picture may differ only where the hits differ in the
+//! kinds and steps the producer's own records state on the two APIs together. A producer without
+//! code for the CPU runs there alone, compared with nothing. Names no
+//! component, structure or world: the library's meta, the shipped structures and the worlds' feeds
+//! find them.
 use std::any::TypeId;
 
 use mr_core::compile::StoredOutput;
@@ -24,8 +24,8 @@ const FRAMES: usize = 2;
 const PICTURES: &str = "pictures";
 const DEPTH: usize = 3;
 
-/// The shipped graph reading pictures whose node reading the place runs on the GPU (the textured
-/// spine, its shading placed there), and that node's input of hits (node, port).
+/// The shipped structure reading pictures whose node reading the place runs on the GPU (the
+/// textured spine, its shading placed there), and that node's input of hits (node, port).
 fn base(lib: &Library) -> (BuiltStructure, (String, String)) {
     let shipped = shipped_and(&["textured walk.place=gpu prim.place=gpu shade.place=gpu"]);
     let reads = |g: &BuiltStructure| mr_testing::reads_part(lib, g, PICTURES);
@@ -37,10 +37,10 @@ fn base(lib: &Library) -> (BuiltStructure, (String, String)) {
         })?;
         Some((g.clone(), reader))
     });
-    found.expect("a shipped graph reading pictures with its shading on the GPU")
+    found.expect("a shipped structure reading pictures with its shading on the GPU")
 }
 
-/// The graph's inputs by the type they carry: (type, input name).
+/// The structure's inputs by the type they carry: (type, input name).
 fn inputs_by_type(lib: &Library, g: &BuiltStructure) -> Vec<(TypeId, String)> {
     g.inputs.iter().filter_map(|i| Some((mr_core::input::stored_type(lib, &i.ty).ok()?.ty, i.name.clone()))).collect()
 }
@@ -50,7 +50,7 @@ fn offers(lib: &Library, c: &Component, api: &str) -> bool {
     mr_core::check::placements(lib, c).iter().any(|p| p.api == api && p.unit.is_some())
 }
 
-/// A producer by name, with its graph or why none was made.
+/// A producer by name, with its structure or why none was made.
 type Made = (&'static str, Result<BuiltStructure, String>);
 
 struct Chain<'a> {
@@ -63,8 +63,9 @@ struct Chain<'a> {
 }
 
 impl Chain<'_> {
-    /// Where a value of type `ty` comes from: an input of the graph, else the output of a new node
-    /// of the first component (those with code for the reader's API on a device first, then references; no sampler) whose inputs can all be made.
+    /// Where a value of type `ty` comes from: an input of the structure, else the output of a new
+    /// node of the first component (those with code for the reader's API on a device first, then
+    /// references; no sampler) whose inputs can all be made.
     fn source(&mut self, ty: TypeId, depth: usize) -> Option<String> {
         if let Some((_, name)) = self.inputs.iter().find(|i| i.0 == ty) {
             return Some(name.clone());
@@ -116,14 +117,14 @@ fn again(c: &Component, id: &str) -> Vec<EdgeSpec> {
     c.inputs.iter().filter_map(back).collect()
 }
 
-/// What the graphs are made of: the output showing the hits the place is read from (named as the
-/// reader's port), the API on the device.
+/// What the structures are made of: the output showing the hits the place is read from (named as
+/// the reader's port), the API on the device.
 struct Base {
     shown: String,
     api: &'static str,
 }
 
-/// Every component producing hits that gives the place and has code for the GPU, with the graph
+/// Every component producing hits that gives the place and has code for the GPU, with the structure
 /// putting it where `base`'s producer stands, its hits shown beside the picture, or why none can
 /// be made.
 fn structures(lib: &Library) -> (Base, Vec<Made>) {
@@ -293,7 +294,7 @@ fn every_producer_of_the_place_on_the_gpu_gives_the_picture_it_gives_on_the_cpu(
                 continue;
             }
             // Refusing the world's inputs openly (outside the region it states) is not shown
-            // here, saying why; nor is a graph not compiled.
+            // here, saying why; nor is a structure not compiled.
             Err(Some(e)) if e.starts_with("not compiled") || (e.starts_with("producer") && e.contains("refused:")) => {
                 said.push(format!("{name}: not shown: {e}"));
                 continue;

@@ -1,8 +1,8 @@
-//! Graphs sampled from a library, for testing that every valid graph runs: components wired by
-//! the types of their ports alone, nothing known of any part beyond what it declares. From a
-//! seed the same graph comes every time.
+//! Structures sampled from a library, for testing that every valid structure runs: components wired
+//! by the types of their ports alone, nothing known of any part beyond what it declares. From a
+//! seed the same structure comes every time.
 //!
-//! A graph grows from one component with a stored output, upstream and downstream in turns:
+//! A structure grows from one component with a stored output, upstream and downstream in turns:
 //! each input a node needs (an optional one sometimes, one of each group of alternatives) is
 //! bound to an output of its type, an existing node's or a new node's, and a new node with an
 //! input taking an existing node's output is added reading it, until a size is reached (inputs
@@ -15,18 +15,18 @@
 //! emitted items is sometimes bound a second time by an `iterated` edge closing a cycle through
 //! its node within the run (an iterated edge closing none is refused as a type mismatch). A
 //! generator is never a node: one with nothing to read, giving a stored value, is an input node
-//! instead, fed values of its kind by the caller ([`Feeds`]); any other is not drawn. The graph shows
+//! instead, fed values of its kind by the caller ([`Feeds`]); any other is not drawn. The structure shows
 //! some of its stored outputs, unread ones first.
 //!
 //! Wired so, hardly two nodes run over one grid (each has an input node of its own stating it) or
-//! at one place, so hardly an edge is one the fusion rule fuses. The graph of an even seed is
+//! at one place, so hardly an edge is one the fusion rule fuses. The structure of an even seed is
 //! therefore *joined*: its nodes mostly share input nodes and the place of the node they are
 //! wired to, its edges are seldom late, and a node reading a value at its own index is mostly
-//! chosen where one can be, and wired to a writer over a grid. The graph of an odd seed is not.
+//! chosen where one can be, and wired to a writer over a grid. The structure of an odd seed is not.
 //!
 //! Of the components that could be taken, the one whose name hashes highest with a number drawn
 //! for the choice is, and what else is drawn is drawn whatever there is to take: a component
-//! more in the library changes the graphs it is drawn into and no other ([`draws`]). An input
+//! more in the library changes the structures it is drawn into and no other ([`draws`]). An input
 //! node is one of them, however many generators its type lists.
 
 use std::any::TypeId;
@@ -37,7 +37,7 @@ use crate::{
     structure::{EdgeSpec, End, BuiltStructure, INPUT_PORT, InputSpec},
 };
 
-/// At most this many nodes per graph unless [`sample_of`] is given another number.
+/// At most this many nodes per structure unless [`sample_of`] is given another number.
 pub const NODES: usize = 6;
 
 /// A small deterministic generator (splitmix64).
@@ -112,7 +112,7 @@ fn over_grid(lib: &Library, c: &Component, port: usize) -> bool {
     together(lib, c) && c.functions.iter().any(|f| matches!(f.domain, Domain::Grid(_)) && f.writes.contains(&write))
 }
 
-/// Whether node `from` leads to node `to` through the graph's edges (or is it).
+/// Whether node `from` leads to node `to` through the structure's edges (or is it).
 fn leads(g: &BuiltStructure, from: &str, to: &str) -> bool {
     reaches(g, from, to, |_| true)
 }
@@ -158,16 +158,16 @@ fn carried(port: &crate::Port) -> bool {
     port.stored.is_some() || port.has_members()
 }
 
-/// The graph of `seed` over the components of `lib`, of at most [`NODES`] nodes.
+/// The structure of `seed` over the components of `lib`, of at most [`NODES`] nodes.
 pub fn sample(lib: &Library, seed: u64) -> BuiltStructure {
     sample_of(lib, seed, NODES)
 }
 
-/// The graph of `seed` over the components of `lib`, of at most `nodes` nodes (at least 2).
+/// The structure of `seed` over the components of `lib`, of at most `nodes` nodes (at least 2).
 ///
-/// A graph some edge of which carries parts to a reader that its provider's port does not state it
-/// gives (the part rule refuses it as unfit) is drawn again, from the seed and the number of
-/// the attempt, up to [`REDRAWS`] times: the graph stays a function of the seed alone.
+/// A structure some edge of which carries parts to a reader that its provider's port does not state
+/// it gives (the part rule refuses it as unfit) is drawn again, from the seed and the number of
+/// the attempt, up to [`REDRAWS`] times: the structure stays a function of the seed alone.
 pub fn sample_of(lib: &Library, seed: u64, nodes: usize) -> BuiltStructure {
     let mut g = BuiltStructure::default();
     for drawn in draws(lib, seed, nodes) {
@@ -179,13 +179,13 @@ pub fn sample_of(lib: &Library, seed: u64, nodes: usize) -> BuiltStructure {
     g
 }
 
-/// The attempts at the graph of `seed`, in order, of which [`sample_of`] is the first not
+/// The attempts at the structure of `seed`, in order, of which [`sample_of`] is the first not
 /// refused: each the same over a library with a component more unless it holds that component.
 pub fn draws(lib: &Library, seed: u64, nodes: usize) -> impl Iterator<Item = BuiltStructure> + '_ {
     (0..=REDRAWS).map(move |attempt| draw(lib, seed, nodes, attempt, None))
 }
 
-/// The graph of `seed` grown from component `name` of `lib`, its first node, whatever else the
+/// The structure of `seed` grown from component `name` of `lib`, its first node, whatever else the
 /// library holds: as [`sample`] draws one otherwise, one giving no stored output drawn again
 /// too. `None` where no node is drawn of it (it is no component, or a generator) or every
 /// attempt was refused.
@@ -195,7 +195,7 @@ pub fn sample_from(lib: &Library, name: &str, seed: u64) -> Option<BuiltStructur
     (0..=REDRAWS).map(|attempt| draw(lib, seed, NODES, attempt, Some(first))).find(|g| !g.outputs.is_empty() && !parts_not_given(g, lib))
 }
 
-/// How many times a graph refused for parts not given is drawn again.
+/// How many times a structure refused for parts not given is drawn again.
 const REDRAWS: u64 = 32;
 
 /// Whether the part rule refuses `g` for a provider that does not give the parts its readers
@@ -205,7 +205,7 @@ fn parts_not_given(g: &BuiltStructure, lib: &Library) -> bool {
     errors.iter().any(|e| e.parts_not_given)
 }
 
-/// One attempt at the graph of `seed`, grown from the component of index `from` where given.
+/// One attempt at the structure of `seed`, grown from the component of index `from` where given.
 fn draw(lib: &Library, seed: u64, nodes: usize, attempt: u64, from: Option<usize>) -> BuiltStructure {
     let nodes = nodes.max(2);
     let parts = components(lib);
@@ -232,7 +232,7 @@ fn draw(lib: &Library, seed: u64, nodes: usize, attempt: u64, from: Option<usize
     // The type each input node carries, in their order.
     let mut input_types: Vec<TypeId> = vec![];
 
-    // A node of component `part`; in a joined graph mostly placed as node `beside`.
+    // A node of component `part`; in a joined structure mostly placed as node `beside`.
     let place_node = |g: &mut BuiltStructure, made: &mut Vec<Made>, pending: &mut Vec<Pending>, rng: &mut Rng, part: usize, beside: Option<usize>| -> usize {
         let (name, c) = &parts[part];
         let k = made.len();
@@ -313,7 +313,7 @@ fn draw(lib: &Library, seed: u64, nodes: usize, attempt: u64, from: Option<usize
             let needed = parts[made[k].part].1.inputs[i].need == Need::Always;
             let room = made.len() < size || (needed && existing.is_empty() && made.len() < 2 * size);
             let inside = regions(&parts[made[k].part].1, &made[k].modes, i);
-            // In a joined graph mostly an input node of the type there is already.
+            // In a joined structure mostly an input node of the type there is already.
             if given.is_none()
                 && joined
                 && inside.is_empty()
@@ -432,13 +432,13 @@ fn draw(lib: &Library, seed: u64, nodes: usize, attempt: u64, from: Option<usize
     g
 }
 
-/// Sizes (width, height) for a graph sampled from `seed` to run at, `steps` of them one after
+/// Sizes (width, height) for a structure sampled from `seed` to run at, `steps` of them one after
 /// the other, each side at most `most`: per step one of each of `inputs` inputs stating a size,
 /// mostly the same (the run's), sometimes one of its own. A step's is any other, the one
 /// before turned (as many elements in another shape), the one before with one side changed, or
 /// a side of none to two.
 pub fn sizes(seed: u64, steps: usize, inputs: usize, most: u32) -> Vec<Vec<[u32; 2]>> {
-    // Numbers of its own: the graph of the seed takes none of them.
+    // Numbers of its own: the structure of the seed takes none of them.
     let mut rng = Rng(!seed);
     let side = |rng: &mut Rng| 1 + rng.below(most as usize) as u32;
     let mut size = [side(&mut rng), side(&mut rng)];
@@ -459,7 +459,7 @@ pub fn sizes(seed: u64, steps: usize, inputs: usize, most: u32) -> Vec<Vec<[u32;
         .collect()
 }
 
-/// Values for the input nodes of a graph, run by run, as the generators of the library make
+/// Values for the input nodes of a structure, run by run, as the generators of the library make
 /// them: each input fed by the first generator its type lists
 /// ([`Port::generators`](field@crate::Port::generators)) giving it with nothing to read, seeded,
 /// run as a program of its own whose value holds exactly the parts the input holds

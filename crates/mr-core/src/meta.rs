@@ -124,7 +124,7 @@ pub fn type_of(lib: &Library, c: &Component) -> Option<(&'static str, NodeType)>
 }
 
 /// Whether `c` does without its node type's input `port`: it has no such input, and a component of
-/// its type has it as an optional one. An edge into it is left out where a graph is compiled
+/// its type has it as an optional one. An edge into it is left out where a structure is compiled
 /// ([`taken`]); one into an input no component of the type has stays, and is refused.
 pub fn does_without(lib: &Library, c: &Component, port: &str) -> bool {
     let optional = |p: &Part| p.component.inputs.iter().any(|i| i.name == port && i.need == Need::Optional);

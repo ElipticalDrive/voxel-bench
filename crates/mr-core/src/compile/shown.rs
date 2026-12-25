@@ -74,7 +74,7 @@ impl Program {
     }
 
     /// Its joining parts: one for each group whose members read together are made by several
-    /// nodes, in the order the graph states the groups ([`crate::groups`]). Within a run one
+    /// nodes, in the order the structure states the groups ([`crate::groups`]). Within a run one
     /// has nothing to wait for, so no function among [`Program::calls`].
     pub fn joins(&self) -> &[crate::groups::Join] {
         &self.joins

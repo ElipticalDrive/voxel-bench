@@ -301,7 +301,7 @@ fn library(seen: &Arc<Seen>) -> Library {
     lib
 }
 
-/// A graph of the planted parts over provider `table`, the readers in unit `gpu` with it if
+/// A structure of the planted parts over provider `table`, the readers in unit `gpu` with it if
 /// `gpu`, the reader requiring `zero` among them if `zeros`.
 fn planted_structure(table: &str, gpu: bool, zeros: bool) -> BuiltStructure {
     built(|s| {
@@ -406,7 +406,7 @@ fn the_reader_s_code_follows_what_its_input_offers() {
 }
 
 /// A reader requiring a function its provider lacks and its type has no adapter for is
-/// refused when the graph compiles, naming the function.
+/// refused when the structure compiles, naming the function.
 #[test]
 fn a_required_function_without_adapter_is_refused() {
     let seen = Arc::new(Seen::default());

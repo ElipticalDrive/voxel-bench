@@ -6,8 +6,8 @@
 //! each run on its own; two producers in lockstep but for their units stay apart, unless the
 //! option `merge` merges parts on units of one machine too: a chain over two units gives the same
 //! values with no part merged, those on one unit, and all of them, each node on its unit. The
-//! deterministic schedule gives the values the free one gives. A graph of the caller's part with
-//! its nodes on two units, and one driving a GPU from a unit of one core, give the values they
+//! deterministic schedule gives the values the free one gives. A structure of the caller's part
+//! with its nodes on two units, and one driving a GPU from a unit of one core, give the values they
 //! give on one. What no topology is, is refused, saying why; and a program is written with all
 //! of it. Units together owning more cores than the machine has are said so by the status.
 use std::collections::HashMap;

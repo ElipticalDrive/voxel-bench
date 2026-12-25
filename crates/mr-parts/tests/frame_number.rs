@@ -1,8 +1,8 @@
 //! The frame's number belongs to the view and is fed with it from outside, held only where a
-//! reader reads it. A graph with a reader of it (spine with one refining its output, each
+//! reader reads it. A structure with a reader of it (spine with one refining its output, each
 //! component that does and whose input reads the number, on each API its function offers) gives
 //! another image on frames 1 and 2 and the same image when the same number is fed again, on
-//! every API of a component the same words at one number; a graph with none (spine) holds the
+//! every API of a component the same words at one number; a structure with none (spine) holds the
 //! part on no edge and hands out the same words on a still view while the number advances.
 use std::sync::Arc;
 

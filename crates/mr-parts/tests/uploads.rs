@@ -22,7 +22,7 @@ fn words(changes: &World) -> Vec<u32> {
     changes.iter().flat_map(|(c, &m)| [c[0] as u32, c[1] as u32, c[2] as u32, m]).collect()
 }
 
-/// A program of the graph, its inputs given their first values but `world`, given as set
+/// A program of the structure, its inputs given their first values but `world`, given as set
 /// here; `None` where the GPU cannot be opened.
 struct Run {
     p: Program,
@@ -92,7 +92,7 @@ impl Run {
     }
 }
 
-/// The first world's geometry the graph's world source gives (all of it, as changes).
+/// The first world's geometry the structure's world source gives (all of it, as changes).
 fn first_world() -> World {
     let g = mr_testing::structure(RENDERER);
     let inputs = mr_parts::inputs_of(&g);

@@ -1,4 +1,4 @@
-//! Compiling: a graph and its library made into a program, step by step.
+//! Compiling: a structure and its library made into a program, step by step.
 
 use std::{collections::{HashMap, HashSet}, panic::{AssertUnwindSafe, catch_unwind}, sync::Arc};
 
@@ -63,8 +63,8 @@ fn made_again(m: &mut Making, given: Given, late: &mut Late, errors: &mut Vec<In
     MadeAgain { arriving, over_gates, shadow }
 }
 
-/// A generator ([`crate::Meaning::Generator`]) is no node of a graph: it feeds an input node from
-/// outside ([`crate::feed::Generated`]). Each node of one in `structure` refused.
+/// A generator ([`crate::Meaning::Generator`]) is no node of a structure: it feeds an input node
+/// from outside ([`crate::feed::Generated`]). Each node of one in `structure` refused.
 fn no_generator(structure: &BuiltStructure, lib: &Library) -> Result<(), Vec<Invalid>> {
     let made = lib.made();
     let refused: Vec<Invalid> = structure
@@ -72,17 +72,17 @@ fn no_generator(structure: &BuiltStructure, lib: &Library) -> Result<(), Vec<Inv
         .iter()
         .filter(|n| made.part(&n.component).is_some_and(|p| p.meaning == Some(crate::Meaning::Generator)))
         .map(|n| {
-            let why = format!("`{}` is a generator: it belongs outside the graph, feeding an input node", n.component);
+            let why = format!("`{}` is a generator: it belongs outside the structure, feeding an input node", n.component);
             Invalid::new(&n.id, why)
         })
         .collect();
     if refused.is_empty() { Ok(()) } else { Err(refused) }
 }
 
-/// What the compiler makes of a graph before its inputs are expanded ([`stages`]): the library
-/// with the generic parts made for the types bound to them; the graph with its features traced
+/// What the compiler makes of a structure before its inputs are expanded ([`stages`]): the library
+/// with the generic parts made for the types bound to them; the structure with its features traced
 /// ([`crate::features`]: what each output supports, per edge the edge given it is kept of); that
-/// graph with its members traced (per edge the edge of `featured` it is of); what the stages
+/// structure with its members traced (per edge the edge of `featured` it is of); what the stages
 /// refused, in their order, `lacking` of them refusals of support (given where no other masks them).
 pub(crate) struct Staged<'a> {
     pub(crate) lib: std::borrow::Cow<'a, Library>,
@@ -119,7 +119,7 @@ pub(crate) fn featured<'a>(structure: &'a BuiltStructure, lib: &'a Library) -> F
     Featured { lib: made_with, featured, features, origins, refused, lacking: count }
 }
 
-/// The stages a graph goes through before its inputs are expanded, in their order: the first
+/// The stages a structure goes through before its inputs are expanded, in their order: the first
 /// ([`featured`]), the knobs `knobs` set on the nodes as made, its members traced
 /// ([`crate::members`]); what each refuses gathered, those after it going on.
 pub(crate) fn stages<'a>(structure: &'a BuiltStructure, lib: &'a Library, knobs: &[Knob]) -> Staged<'a> {
@@ -231,13 +231,13 @@ impl Program {
         compiling(structure, || Program::gathered(structure, lib, options, None, outer, false)).err().unwrap_or_default()
     }
 
-    /// A graph fed from outside ([`crate::feed::Generated`]): it and the generators feeding its
+    /// A structure fed from outside ([`crate::feed::Generated`]): it and the generators feeding its
     /// input nodes compiled as one, so they may run together on any device.
     pub fn compile_fed(fed: &crate::feed::Generated, lib: &Library, options: Options) -> Result<Program, Vec<Invalid>> {
         Program::with_set(&fed.joined(), lib, options, None, Some(&fed.structure))
     }
 
-    /// [`Program::compile_with`]; given a running program of the same graph but for what is
+    /// [`Program::compile_with`]; given a running program of the same structure but for what is
     /// observed (`old`), the new one is compiled on its engines and takes over what runs:
     /// its node objects (their state), its slots (late values among them), its producers.
     pub(super) fn compile_from(
@@ -251,9 +251,9 @@ impl Program {
     }
 
     /// `structure` gathered and made ([`Program::gathered`]), with the switchable set it states
-    /// ([`super::switch`]): its refusals among the graph's, its members checked once the graph is
-    /// not refused, and the combinations one switch away compiled in the background. A set
-    /// carried from `old` is dropped: what was compiled for it is of the graph before.
+    /// ([`super::switch`]): its refusals among the structure's, its members checked once the
+    /// structure is not refused, and the combinations one switch away compiled in the background. A
+    /// set carried from `old` is dropped: what was compiled for it is of the structure before.
     fn with_set(
         structure: &BuiltStructure,
         lib: &Library,
@@ -275,7 +275,8 @@ impl Program {
         if set.is_empty() && refused.is_empty() {
             return made();
         }
-        // The graph's refusals and the set's together, before any code is made; then the members'.
+        // The structure's refusals and the set's together, before any code is made; then the
+        // members'.
         let mut errors = Program::refused_in(structure, lib, options, outer);
         errors.append(&mut refused);
         if errors.is_empty() {
@@ -313,7 +314,7 @@ impl Program {
         refused.add(outer.map(|g| no_generator(g, lib)).and_then(Result::err).into_iter().flatten());
         // Compiled anew, the program goes on with the running one's producers' lines.
         let (running, producers) = running.unwrap_or_else(|| {
-            // First: what a topology cannot be depends on nothing else of the graph.
+            // First: what a topology cannot be depends on nothing else of the structure.
             let topology = &structure.topology;
             let machine = crate::cores::Pool::machine();
             let mut driven = topology.driven(lib, machine.size());
@@ -328,7 +329,7 @@ impl Program {
             (Running { engines: vec![], lines, knobs: vec![], computes: None, traffic, requests }, &[])
         });
         let Running { engines, lines, knobs, computes, traffic, requests } = running;
-        // The generic parts made for the types bound to them; the graph as given is kept.
+        // The generic parts made for the types bound to them; the structure as given is kept.
         let given_structure = structure;
         // What it puts on each far machine it names, as that machine is asked.
         let far: Vec<(String, String)> = structure
@@ -362,13 +363,13 @@ impl Program {
         let caller = (lines.scheduler(), &requests, Some((computes.as_deref(), &given_on[..])));
         let callers = Program::checked(&split.callers, lib, options, given, &engines, &planned, caller);
         let make_callers = callers.map_err(|e| refused.add(e));
-        // Directly before any code is made: every refusal of the graph, or none.
+        // Directly before any code is made: every refusal of the structure, or none.
         refused.done()?;
         let Ok(make_callers) = make_callers else { unreachable!("not made only where something is refused") };
         if !make {
             return Ok(None);
         }
-        // What fails from here on is no validity fault of the graph: a build, what the
+        // What fails from here on is no validity fault of the structure: a build, what the
         // machine gives, what the running program can take over.
         let mut program = (make_callers.make)(&split.callers, lib, given)?;
         program.counted.traffic = traffic;
@@ -407,7 +408,7 @@ impl Program {
         for (k, e) in self.producers.iter().flat_map(|p| &p.edges) {
             shown[*k] = Some(e.clone());
         }
-        // What this graph's caller's part gives, none of what the old one's did; what waits goes on, on
+        // What this structure's caller's part gives, none of what the old one's did; what waits goes on, on
         // the line both are on.
         if let Some(gives) = gives {
             self.hold_gives(gives, &gated.structure, &mut shown);
@@ -416,7 +417,7 @@ impl Program {
         for ((e, shown), lockstep) in gated.structure.edges.iter().zip(&mut shown).zip(split_lockstep) {
             let (Some(shown), Some(lockstep)) = (shown, lockstep) else { continue };
             shown.lockstep = Some(lockstep.map(|()| {
-                let waiting = asynchronous::waiting(e).expect("checked when the graph was split");
+                let waiting = asynchronous::waiting(e).expect("checked when the structure was split");
                 std::mem::replace(&mut shown.how, EdgeHow::Asynchronous { waiting })
             }));
         }
@@ -442,8 +443,8 @@ impl Program {
     }
 
     /// Holds what the caller's part gives its readers, of `structure` (its gates expanded):
-    /// the outputs it gives are no outputs of the graph, and the edges from it (`shown`, per edge
-    /// of `structure`) replace what waits untaken.
+    /// the outputs it gives are no outputs of the structure, and the edges from it (`shown`, per
+    /// edge of `structure`) replace what waits untaken.
     fn hold_gives(&mut self, gives: asynchronous::Gives, structure: &BuiltStructure, shown: &mut [Option<EdgeShown>]) {
         let names: HashSet<&String> = gives.names().collect();
         let (given, outputs) = self.outputs.drain(..).partition(|(n, _)| names.contains(n));
@@ -456,7 +457,7 @@ impl Program {
         self.gives = Some((gives, given));
     }
 
-    /// A part of a graph (the caller's, a producer's), expanded and split, checked as
+    /// A part of a structure (the caller's, a producer's), expanded and split, checked as
     /// [`Program::compile_with`] compiles it, its arrivals, gates and input nodes given, its nodes
     /// `planned` ([`plan_nodes`]), run by `scheduler` (the caller's part: said so by the outputs
     /// it computes, all where it names none), what the views request of the system in `requests`, on the engines `reuse` where it runs on them, no
@@ -541,7 +542,8 @@ impl Program {
         let wanted = wanted.into_iter().filter(|(n, _)| !unsure.contains(n)).collect();
         errors.extend(words_refused(wanted, &mut objects, &plan.nodes, given));
         // What observes open functions reads their value, as the system's outputs are read.
-        // The outputs the graph states narrow to those asked for; what another part reads, never.
+        // The outputs the structure states narrow to those asked for; what another part reads,
+        // never.
         let computed = |o: &&(String, usize)| {
             computes.as_ref().is_none_or(|c| c.contains(&o.0)) || read_beside.contains(&o.0)
         };
@@ -604,7 +606,7 @@ impl Program {
         let make = move |structure: &BuiltStructure, lib: &Library, (arrivals, gates, inputs): Around| {
             let given = Given { arrivals, gates, inputs };
             // The node objects not made for a check; a gate's link that cannot be opened is a
-            // failure of the machine's network, no fault of the graph.
+            // failure of the machine's network, no fault of the structure.
             let mut made = vec![];
             let mut refused = vec![];
             for (object, node) in objects.into_iter().zip(&plan.nodes) {
@@ -626,8 +628,8 @@ impl Program {
             let (edges, form, pending, built, build_costs, fused_keys) = loop {
                 let (inline, why) = fusions(&plan, &engines, &exec, &marks, on, (&full, &kept), (&apart, &places));
                 let edges = edge_report(&plan, &engines, &exec, structure, &bound, &inline, &why);
-                // Checked already as the graph stands: refused here only where built code took a
-                // node apart.
+                // Checked already as the structure stands: refused here only where built code took
+                // a node apart.
                 check_marks(&bound, &edges, options.fuse)?;
                 // The dynamic form runs every function something reads, every output stored.
                 let read = fused_schedule(&plan, &HashSet::new(), &full, &kept);
@@ -747,10 +749,10 @@ impl Program {
 /// where none are named), and those of its outputs another part reads, always computed.
 pub(crate) type CallersAsked<'a> = (Option<&'a [String]>, &'a [String]);
 
-/// The arrivals, gates and input nodes of a part of a graph ([`Program::checked`]).
+/// The arrivals, gates and input nodes of a part of a structure ([`Program::checked`]).
 pub(crate) type Around<'a> = (&'a [Arrival], &'a [gate::Gate], &'a [crate::input::Input]);
 
-/// A part of a graph checked ([`Program::checked`]): the engines it runs on, opened, and what
+/// A part of a structure checked ([`Program::checked`]): the engines it runs on, opened, and what
 /// makes its objects, its code and its program, given the part again.
 pub(crate) struct Checked {
     pub(crate) engines: Vec<Engine>,

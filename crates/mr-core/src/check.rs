@@ -1,6 +1,6 @@
 //! Checks of components, each against the reference of its type, through the compiler like
-//! any graph (so code of every API is checked where it runs), their ports paired by name. The
-//! check builds one graph: chains of
+//! any structure (so code of every API is checked where it runs), their ports paired by name. The
+//! check builds one structure: chains of
 //! generators, those the inputs' types list (each where the compiler puts it or at the
 //! component's placement), make the inputs, which the component and
 //! the reference both read; each stored output of the two is compared
@@ -16,9 +16,9 @@
 //! mode of the same name set to it, each input sampled inside the regions it accepts in
 //! that mode ([`crate::Port::within`]) by providers stating they stay inside them; alike with
 //! and without each feature its ports exist only with ([`crate::features`]: without it, mode
-//! `without`, every output of the graph supporting it leaves it out). A part of an output its
+//! `without`, every output of the structure supporting it leaves it out). A part of an output its
 //! code tests is also withheld, one at a time (with the parts asking it), from each way run:
-//! what remains, of the node and of all the graph shows, is then to equal bit for bit what the
+//! what remains, of the node and of all the structure shows, is then to equal bit for bit what the
 //! same way gives with every part asked, a rule judging it ([`Ideal::withheld`]); no score of its
 //! own, so the work grows with the parts, not with the subsets of them. A node
 //! whose type lets it be iterated (an output of emitted items of an input's type it runs over
@@ -44,11 +44,11 @@ use crate::{
 };
 
 /// What a check samples: each seed is set on every node declaring a knob `seed`, and the
-/// graph runs `frames` frames (every value, sizes among them, given by providers); at most
+/// structure runs `frames` frames (every value, sizes among them, given by providers); at most
 /// `ways` ways of providing one type, and of feeding one provider's inputs, are tried.
 #[derive(Clone, Debug)]
 pub struct Sampling {
-    /// The seeds set on every node declaring a knob `seed`; the graph runs once per seed.
+    /// The seeds set on every node declaring a knob `seed`; the structure runs once per seed.
     pub seeds: Vec<u32>,
     /// The frames each run lasts.
     pub frames: usize,
@@ -153,13 +153,13 @@ pub struct Score {
 pub struct Unscored {
     /// The error's text.
     pub why: String,
-    /// Whether every graph tried (the graphs in order up to the first that compiles, then each
-    /// other way of feeding each input with the other inputs fed as in it; once per check) was
+    /// Whether every structure tried (the structures in order up to the first that compiles, then
+    /// each other way of feeding each input with the other inputs fed as in it; once per check) was
     /// refused only for what cannot be reached on this machine (a device that cannot be opened,
     /// or lacks a capability the code declares; [`crate::Invalid::unreachable`]) or as a way
     /// that does not fit ([`crate::Invalid::unfit`]), one at least for the first: not checked,
-    /// never a failure. Every graph refused as not fitting, any other refusal, of the
-    /// component, its reference or any graph tried, whether or not another way compiled (code
+    /// never a failure. Every structure refused as not fitting, any other refusal, of the
+    /// component, its reference or any structure tried, whether or not another way compiled (code
     /// a provider chooses is seen only in its way), and any failed run, is a failure. A fault
     /// arising only from particular providers of two different inputs together is seen only
     /// where that combination is among those tried.
@@ -203,7 +203,7 @@ pub struct Ideal {
     /// The devices with names of their own it ran on ([`Program::device_names`]).
     pub devices: Vec<String>,
     /// Where withholding a part of an output its code tests changed what remains (any output
-    /// the graph shows, of the node, its reference's first answer or a provider), against the
+    /// the structure shows, of the node, its reference's first answer or a provider), against the
     /// same way with every part asked: each such output and part once, with its first element differing.
     /// None is the rule; any is a failure ([`crate::guard::verdict`]).
     pub withheld: Vec<String>,
@@ -628,7 +628,7 @@ fn unpaired(name: &str, c: &Component, reference: &str, r: &Component) -> Result
 /// Why a feature `name` (`c`) declares ([`crate::Port::features`]) can never be on, where it
 /// cannot: a node is made with a feature only where an input of it, of a type stating that
 /// feature ([`crate::Parts::stated`](field@crate::Parts::stated)), reads it
-/// ([`crate::Port::reads`]); a feature no input so reads is off in every graph and its check
+/// ([`crate::Port::reads`]); a feature no input so reads is off in every structure and its check
 /// alike ([`left_out`]), so its path never runs and leaving it out scores as the defaults do.
 /// One rule over the declarations.
 pub fn never_on(name: &str, c: &Component) -> Result<(), String> {
@@ -1217,7 +1217,7 @@ pub(crate) fn unplaced(lib: &Library, c: &Component) -> String {
     format!("its code offers no placement: {}", why.join("; "))
 }
 
-/// A fragment of graph providing a value: its nodes and edges, and the node and port giving it.
+/// A fragment of structure providing a value: its nodes and edges, and the node and port giving it.
 type Way = (Generated, String, &'static str);
 
 /// Per type of the library's ports stating its split, once each and found by itself (by its
@@ -1429,8 +1429,8 @@ fn ways_of(lib: &Library, port: &crate::Port, inside: &[Region], made: &[Region]
     firsts
 }
 
-/// Whether component `name` is a generator: fed only by generators, feeding a graph from outside
-/// ([`Generated`]).
+/// Whether component `name` is a generator: fed only by generators, feeding a structure from
+/// outside ([`Generated`]).
 fn generator(lib: &Library, name: &str) -> bool {
     lib.made().part(name).is_some_and(|p| p.meaning == Some(Meaning::Generator))
 }
@@ -1507,12 +1507,12 @@ fn alike_inputs<'a>(port: &'a crate::Port, inputs: &'a [crate::Port]) -> impl It
     inputs.iter().filter(|i| i.typed() == port.typed()).map(|i| i.name)
 }
 
-/// The name of the graph output showing the truth the reference gives of output `port`.
+/// The name of the structure output showing the truth the reference gives of output `port`.
 fn truth_output(port: &str) -> String {
     format!("{port}~truth")
 }
 
-/// The name of the graph output showing what input `port` of the checked node was fed.
+/// The name of the structure output showing what input `port` of the checked node was fed.
 fn fed_output(port: &str) -> String {
     format!("{port}~fed")
 }
@@ -1531,13 +1531,13 @@ fn unasked(ours: &crate::Port, inputs: &[crate::Port], theirs: &crate::Port) -> 
     theirs.gives.iter().copied().filter(|q| !ours.gives.contains(q) && !carried(q)).collect()
 }
 
-/// The graph every check builds on: one whose values made inside it say their knobs needing
+/// The structure every check builds on: one whose values made inside it say their knobs needing
 /// recompilation at their values in the checks ([`BuiltStructure::checked`]).
 fn check_structure() -> BuiltStructure {
     BuiltStructure { checked: true, ..BuiltStructure::default() }
 }
 
-/// The graphs comparing `name` (node `c`) with `reference` (nodes `r`, `r1`, ..., one per
+/// The structures comparing `name` (node `c`) with `reference` (nodes `r`, `r1`, ..., one per
 /// rank) at `place` for one seed, in the order to try; outputs named `PORT` and
 /// `PORT~reference` (`PORT~reference~K` for rank `K`). With `whole` the node is placed there;
 /// without, only the probes of its open outputs are (so its open functions run there, compiled
@@ -1707,12 +1707,12 @@ struct Feed {
     own: Vec<bool>,
 }
 
-/// The graphs of a check in the order to try, made one at a time when asked (every combination
-/// of ways of feeding several inputs is too many to hold): per base graph, each combination of
+/// The structures of a check in the order to try, made one at a time when asked (every combination
+/// of ways of feeding several inputs is too many to hold): per base structure, each combination of
 /// its feeds' ways, the last feed's way changing fastest.
 struct Candidates {
     sets: Vec<(Generated, Vec<Feed>)>,
-    /// Per output of the checked node shown by graph outputs (its index), those outputs
+    /// Per output of the checked node shown by structure outputs (its index), those outputs
     /// (theirs and the reference's, directly or through a probe), each with the parts its
     /// type states, by name.
     shown: Vec<(usize, Shown)>,
@@ -1741,7 +1741,7 @@ impl Candidates {
         }
     }
 
-    /// `outputs` by the names the graph asked them under: the output of a port standing as one
+    /// `outputs` by the names the structure asked them under: the output of a port standing as one
     /// member, asked as `NAME`, is given as that member's, `NAME.PATH` ([`crate::members`]).
     fn as_asked(&self, mut outputs: Vec<crate::compile::StoredOutput>) -> Vec<crate::compile::StoredOutput> {
         let fed: Vec<String> = self.alike.iter().map(|(_, i)| fed_output(i)).collect();
@@ -1755,7 +1755,7 @@ impl Candidates {
         outputs
     }
 
-    /// Where the `k`-th graph is: its base graph and the way of each of its feeds.
+    /// Where the `k`-th structure is: its base structure and the way of each of its feeds.
     fn locate(&self, mut k: usize) -> (usize, Vec<usize>) {
         for (s, (_, feeds)) in self.sets.iter().enumerate() {
             let n: usize = feeds.iter().map(|f| f.ways.len()).product();
@@ -1770,19 +1770,19 @@ impl Candidates {
             }
             return (s, picks);
         }
-        panic!("no graph {k}")
+        panic!("no structure {k}")
     }
 
-    /// The index of the graph of base graph `s` with the ways `picks` ([`Candidates::locate`]
-    /// undone).
+    /// The index of the structure made of base `s` with the ways `picks`
+    /// ([`Candidates::locate`] undone).
     fn index(&self, s: usize, picks: &[usize]) -> usize {
         let before: usize = self.sets[..s].iter().map(|(_, feeds)| feeds.iter().map(|f| f.ways.len()).product::<usize>()).sum();
         before + self.sets[s].1.iter().zip(picks).fold(0, |k, (feed, &w)| k * feed.ways.len() + w)
     }
 
-    /// The graphs of the base graph of graph `k` differing from it in the way of one feed
-    /// alone: each other way of each feed once, the other feeds as in `k`; each as (feed, its
-    /// way, the graph's index).
+    /// The structures of the base of structure `k` differing from it in the way of one
+    /// feed alone: each other way of each feed once, the other feeds as in `k`; each as (feed, its
+    /// way, the structure's index).
     fn each_way(&self, k: usize) -> Vec<(usize, usize, usize)> {
         let (s, picks) = self.locate(k);
         let mut found = vec![];
@@ -1796,7 +1796,7 @@ impl Candidates {
         found
     }
 
-    /// The `k`-th graph, its outputs showing each output of the checked node listed in `leave`
+    /// The `k`-th structure, its outputs showing each output of the checked node listed in `leave`
     /// asking every part but those listed with it (none listed: every part).
     fn structure_leaving(&self, lib: &Library, k: usize, leave: &[(usize, Vec<&'static str>)]) -> Generated {
         let mut g = self.structure(lib, k);
@@ -1810,7 +1810,7 @@ impl Candidates {
     }
 
     /// [`Candidates::structure_leaving`] as compiled and run for checked node `c` (with `modes`):
-    /// its graph's inputs requested what `c` reads of them ([`left_out`]).
+    /// its structure's inputs requested what `c` reads of them ([`left_out`]).
     fn fed_leaving(&self, lib: &Library, c: &Component, modes: &[(&'static str, Mode)], k: usize, leave: &[(usize, Vec<&'static str>)]) -> Generated {
         let mut fed = self.structure_leaving(lib, k, leave);
         fed.structure = left_out(lib, c, modes, fed.structure);
@@ -1825,7 +1825,7 @@ impl Candidates {
         fed
     }
 
-    /// The `k`-th graph.
+    /// The `k`-th structure.
     fn structure(&self, lib: &Library, k: usize) -> Generated {
         let (s, picks) = self.locate(k);
         let (base, feeds) = &self.sets[s];
@@ -1848,7 +1848,7 @@ impl Candidates {
     }
 }
 
-/// The graphs probing the contract of source `name` (node `c`, with `modes`) by reference
+/// The structures probing the contract of source `name` (node `c`, with `modes`) by reference
 /// `reference` (node `r`) reading its outputs, at `place`, in the order to try; outputs are
 /// `r`'s. With `whole` the source is placed there, `r` with it (as a probe) or where the
 /// compiler puts it; without, only `r` is placed there (so open functions run there). A source
@@ -2315,25 +2315,25 @@ impl Refused {
 /// The choices a node's code tested, answered ([`Program::choices_of`]).
 type Choices = Vec<(crate::Choice, bool)>;
 
-/// Per output of the checked node (its index), the parts left out of what the graph outputs
+/// Per output of the checked node (its index), the parts left out of what the structure outputs
 /// showing it ask, by name.
 type Leave = Vec<(usize, Vec<&'static str>)>;
 
-/// The graph outputs showing one output of the checked node, each with the parts its type
+/// The structure outputs showing one output of the checked node, each with the parts its type
 /// states, by name.
 type Shown = Vec<(String, Vec<&'static str>)>;
 
 /// The candidates of a check for a seed, set up so, and how many place the node whole.
 type Making<'a> = dyn Fn(u32, &Setup) -> Result<(Candidates, usize), Unscored> + 'a;
 
-/// One way of running a check: its graph among the candidates of a seed, every part asked,
+/// One way of running a check: its structure among the candidates of a seed, every part asked,
 /// and the variant of the checked node's code it makes ([`Program::choices_of`]); for the
 /// first seed, its program.
 struct Run {
     k: usize,
     choices: Choices,
     program: Option<Program>,
-    /// The same graph with a part withheld, each run beside it and held to what remains
+    /// The same structure with a part withheld, each run beside it and held to what remains
     /// ([`Ideal::withheld`]); for the first seed, its program.
     withheld: Vec<(Leave, Option<Program>)>,
     /// The input of the checked node given none of its provider's optional functions, the
@@ -2357,18 +2357,18 @@ fn refused(refusals: &[(Refused, String)]) -> Unscored {
             said.push(why);
         }
     }
-    let why = if said.is_empty() { "no graph to try".to_string() } else { said.join(" | ") };
+    let why = if said.is_empty() { "no structure to try".to_string() } else { said.join(" | ") };
     Unscored { why, unreachable }
 }
 
 /// The ways a check runs, chosen for the first seed among `candidates`, in this order: the
-/// first graph that compiles; each other way of feeding each input once, the other inputs fed
+/// first structure that compiles; each other way of feeding each input once, the other inputs fed
 /// as in it (a sum of the inputs' ways, never a product): a case of its own ([`Provided`]) run
 /// wherever it compiles, the first way placed otherwise only where it gives a variant of the
 /// checked node's code no other gives (the choices its code tested, answered:
 /// [`Program::choices_of`]); and with each of those, each subset of the parts its code tests on
-/// each output shown held, the graph outputs showing it asking every other part as ever. A
-/// refusal for a fault in any graph compiled, such as in code one provider chooses, is a
+/// each output shown held, the structure outputs showing it asking every other part as ever. A
+/// refusal for a fault in any structure compiled, such as in code one provider chooses, is a
 /// failure whichever compiled; where none compiled, the refusals say why ([`refused`]). A fault
 /// arising only from a mix of two inputs' generators is found by adding the case to a type's
 /// reference generator.
@@ -2378,7 +2378,7 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
     // The last refusal's text, for the search below to read while `compile` holds the list.
     let last = std::cell::RefCell::new(String::new());
     let mut tried = std::collections::BTreeSet::new();
-    // The graphs compiled, for `MR_CHECK_WAYS`.
+    // The structures compiled, for `MR_CHECK_WAYS`.
     let compiled = std::cell::Cell::new(0usize);
     let mut compile = |k: usize, leave: &[(usize, Vec<&'static str>)]| -> Option<Program> {
         if !tried.insert((k, leave.to_vec())) {
@@ -2490,7 +2490,7 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
     }
     let mut leaves: Vec<Leave> = vec![];
     for (o, parts) in &tested {
-        // Its parts by the names the graph outputs showing it state.
+        // Its parts by the names the structure outputs showing it state.
         let named: Vec<&'static str> = candidates.shown.iter().filter(|(p, _)| p == o).flat_map(|(_, n)| n.iter().flat_map(|(_, q)| q)).copied().filter(|q| parts.iter().any(|p| p == q)).collect();
         let mut names: Vec<&'static str> = vec![];
         for q in named {
@@ -2511,8 +2511,8 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
             }
         }
     }
-    // What the check costs: the candidates walked to the first that compiles, every graph
-    // compiled, and the graphs run per seed (each way kept and each with a part withheld).
+    // What the check costs: the candidates walked to the first that compiles, every structure
+    // compiled, and the structures run per seed (each way kept and each with a part withheld).
     if std::env::var_os("MR_CHECK_WAYS").is_some() {
         let runs: usize = kept.iter().map(|w| 1 + w.withheld.len()).sum();
         eprintln!("check ways: built {built}, skipped {skipped}, found true, compiled {}, run {runs}", compiled.get());
@@ -2617,7 +2617,7 @@ fn joined(scored: Vec<(Vec<String>, Result<Ideal, Unscored>)>) -> Vec<(Vec<Strin
 }
 
 /// Run `way` of a check of `c` (chosen for the first seed, its program made for it) run for
-/// every seed and frame, the graphs of each seed by `candidates`.
+/// every seed and frame, the structures of each seed by `candidates`.
 #[allow(clippy::too_many_arguments)]
 fn run_way(c: &Component, contract: bool, mut way: Run, sampling: &Sampling, setup: &Setup, options: Options, lib: &Library, modes: &[(&'static str, Mode)], candidates: &Making) -> Result<Ideal, Unscored> {
     let mut kept = Ideal::default();
@@ -2640,7 +2640,7 @@ fn run_way(c: &Component, contract: bool, mut way: Run, sampling: &Sampling, set
             Some(p) => p,
             None => compiled(&fed)?,
         };
-        // The same graph with a part withheld, each beside it.
+        // The same structure with a part withheld, each beside it.
         let mut held = vec![];
         for (leave, program) in &mut way.withheld {
             let q = match program.take() {
@@ -2756,8 +2756,8 @@ fn withholding(c: &Component, leave: &Leave) -> String {
     leave.iter().map(|(o, parts)| format!("{} gives no {}", output(*o), parts.join(", "))).collect::<Vec<_>>().join("; ")
 }
 
-/// Why `ours` (an output's words, stored as `held`, of a graph withholding a part) is not what
-/// remains of `full` (the same output stored as `whole`, of the graph asking every part): its
+/// Why `ours` (an output's words, stored as `held`, of a structure withholding a part) is not what
+/// remains of `full` (the same output stored as `whole`, of the structure asking every part): its
 /// first element differing in a word they both hold, by the fields its form names (each at the
 /// word the full form holds it), or whole where the forms are one; none where it is.
 fn remains(ours: &[u32], held: &Stored, full: &[u32], whole: &Stored) -> Option<String> {
@@ -2779,15 +2779,15 @@ fn remains(ours: &[u32], held: &Stored, full: &[u32], whole: &Stored) -> Option<
     Some(format!("element {i}: {a:?} vs {b:?} of the full case"))
 }
 
-/// The graph of the checks of component `name` as its first check makes it (its first modes,
+/// The structure of the checks of component `name` as its first check makes it (its first modes,
 /// placement and policy, the first seed, the node whole, the node `c`), compiled unfused, with
 /// the generators feeding its input nodes: the program holds the plan its node is built from. An
-/// error says why the component has no such graph (the reasons a check leaves it unscored for).
+/// error says why the component has no such structure (the reasons a check leaves it unscored for).
 pub fn check_program(lib: &Library, name: &str) -> Result<crate::Program, String> {
     Ok(first_way(lib, name, false)?.0)
 }
 
-/// The plan of the same graph as [`check_program`] makes, compiled fused as a run makes it:
+/// The plan of the same structure as [`check_program`] makes, compiled fused as a run makes it:
 /// the plan its fused functions are built from (an open function of a node inside the build of
 /// its caller, whichever node that is). The builds the compile starts are waited for (a build
 /// that fails is not this function's failure: the sources of the plan are type checked by
@@ -2802,7 +2802,7 @@ pub fn fused_check_plan(lib: &Library, name: &str) -> Result<crate::backend::Pla
 }
 
 /// The first way of the check of `name` ([`check_program`]) compiled unfused, and where `fed`
-/// the graph it was made from.
+/// the structure it was made from.
 fn first_way(lib: &Library, name: &str, fed: bool) -> Result<(crate::Program, Option<Generated>), String> {
     let c = lib.component(name).ok_or_else(|| format!("no component `{name}`"))?;
     if let Some(why) = crate::meta::refusal(lib, name, &c) {

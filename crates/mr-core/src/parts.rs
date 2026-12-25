@@ -5,7 +5,7 @@
 //! one of the node's own features on; an output carrying an input whose type states parts
 //! ([`Port::carries`]: its own type, or another stating parts of the same names, as a field of
 //! hits carries the query it asks) passes the demand on it to that input, part by name, but for
-//! the parts it gives itself; a graph output or an observed edge asks every part of what it
+//! the parts it gives itself; a structure output or an observed edge asks every part of what it
 //! shows. A part asked asks the parts of the same value it needs ([`crate::TypePart::needs`]),
 //! on every edge that holds it. An output gives the parts it states it gives ([`Port::gives`](field@Port::gives))
 //! and those it carries, and its type gives those that follow from what every value holds
@@ -17,7 +17,7 @@
 //! output is asked what any of them reads, and its edges all hold that. Several values bound to
 //! one input (an iterated edge beside the first value) are asked alike, so the input has one
 //! element. Edges late, asynchronous, iterated or gated carry the demand as any other: it is
-//! traced over the graph's edges before anything is cut or stood on them.
+//! traced over the structure's edges before anything is cut or stood on them.
 //!
 //! Each port of such a type is then declared as the type holding the parts its value holds
 //! ([`Port::holding`]): its Rust type, stored form and declarations per API, so everything
@@ -28,7 +28,7 @@
 //!
 //! A type may also state parts its input nodes request by their knobs
 //! ([`Parts::stated`](field@Parts::stated): features requested with the value where it enters
-//! the graph, `input view : TYPE PART=1`). Those flow the other way, in the same sets and
+//! the structure, `input view : TYPE PART=1`). Those flow the other way, in the same sets and
 //! variants: an edge holds what its input node states, carried forward through every output
 //! carrying an input holding them, never what a reader reads; a reader reading one reads it
 //! only where it is held, and a feature a node's ports exist only with that names such a part
@@ -124,7 +124,7 @@ fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
 /// An input or an output: a node (input nodes, then groups, after the others) and the port's index.
 type At = (usize, usize);
 
-/// A graph's nodes and their ports (inputs, outputs), the input nodes and then the groups
+/// A structure's nodes and their ports (inputs, outputs), the input nodes and then the groups
 /// ([`crate::groups`]: each its one whole value) after the others; none
 /// of an unknown component or type.
 struct Table<'g> {
@@ -299,7 +299,7 @@ type Values = Vec<(&'static str, f64)>;
 
 impl Table<'_> {
     /// The knobs needing recompilation ([`crate::InputKnob::recompiles`]) of each input node,
-    /// and at its default of each value of such a type made by a node inside the graph,
+    /// and at its default of each value of such a type made by a node inside the structure,
     /// carried forward as [`Table::stated`] carries features: per node, each knob reaching its
     /// inputs once with its value; and the refusals of a node two values of one knob reach (a
     /// node is made one way).
@@ -322,8 +322,8 @@ impl Table<'_> {
                 out.insert((first + k, 0), said);
             }
         }
-        // A value made inside the graph says nothing of its type's knobs: each at its default,
-        // as an input node leaving it unsaid (in a check's graph at its value in the checks); a
+        // A value made inside the structure says nothing of its type's knobs: each at its default,
+        // as an input node leaving it unsaid (in a check's structure at its value in the checks); a
         // carrier hands on what reached it instead.
         let unsaid_at = |k: &crate::InputKnob| if self.structure.checked { k.checked() } else { k.default };
         for (n, ports) in self.ports.iter().enumerate().take(first) {
@@ -403,7 +403,7 @@ pub fn stated(structure: &BuiltStructure, lib: &Library) -> (HashMap<String, Hel
 }
 
 /// `structure` with what each node's ports hold
-/// ([`BuiltStructure::held`](field@BuiltStructure::held)) traced from its readers, its graph
+/// ([`BuiltStructure::held`](field@BuiltStructure::held)) traced from its readers, its structure
 /// outputs and its observed edges. Run after [`crate::features::apply`]: a part read only with a
 /// feature is read where the node is made with it.
 pub fn apply(structure: &BuiltStructure, lib: &Library) -> Result<BuiltStructure, Vec<Invalid>> {

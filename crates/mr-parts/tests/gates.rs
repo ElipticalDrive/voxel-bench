@@ -1,18 +1,18 @@
 //! Gates on edges. Every edge of the spine (on the CPU and all on the GPU) and faces gated in
-//! turn with no latency gives the plain graph's frames (marked late too: the late graph's
+//! turn with no latency gives the plain structure's frames (marked late too: the late structure's
 //! frames), or is refused as a type mismatch, saying why. On the first edge of spine that takes a
 //! gate (found by trying, none named): latency L makes every frame take at least L with the same
 //! frames, two gates add up, bandwidth B makes every frame take at least the bytes the relay
 //! passed over B (the relay's sockets are real: it passes bytes every frame). The world's
 //! asynchronous edge of spine-async gated: the first frame runs before any value arrives,
-//! which takes at least the latency, and each frame shows the plain graph's world after some
+//! which takes at least the latency, and each frame shows the plain structure's world after some
 //! number of its values, never fewer than before and never more than arrived, each value set
 //! once the one before is shown. With the option to make gated edges asynchronous, every in-frame
 //! edge gated is either made so (and streams) or reported with why not, the world's edge made
 //! so. The iterated edge of discover on the CPU and on the GPU gated: it stays
 //! iterated, frames equal the ungated ones (on the CPU the rounds' joined items too), and each
 //! frame takes at least each gate's latency once per round, a round's values crossing it, the
-//! empty one ending the rounds among them. A graph states gates and their knobs; a knob a gate lacks is refused.
+//! empty one ending the rounds among them. A structure states gates and their knobs; a knob a gate lacks is refused.
 //! Loss: the edge out of spine's node `prim` led through a planted pass-through whose
 //! output is shown in its stored form: at loss 0 the plain frames; at loss 1 without resending
 //! the reader gets zeros of the value's length and the frame runs; at loss 0.5 with a seed the
@@ -25,7 +25,7 @@
 //! gated (latency 0 and 5 ms): the state they run over crosses (the relay passes bytes), with
 //! the stored value they read where they read one (the triangles of spine-mesh), and the frames are
 //! the plain ones; late, the
-//! late graph's (or the same mismatch); at loss 1 the frame runs or fails contained. A problem
+//! late structure's (or the same mismatch); at loss 1 the frame runs or fails contained. A problem
 //! of a gated edge names the edge, quoting names as given. Values set on an input led through a
 //! gate to a planted node taking an asynchronous edge each arrive once, in order, however many
 //! are set between frames, none again once frames run on; as many as the edge lets wait at the
@@ -36,7 +36,7 @@
 //! once, in order, what is neither arrived nor replaced at most what may wait on each side of
 //! the gate. An edge observed in a producer (in its frame or asynchronous) is an output: the
 //! arrivals reported are the edges' as drawn, no name the system gave. A program dropped while
-//! a value crosses a gate of any latency is gone at once. Graphs are configured only by node
+//! a value crosses a gate of any latency is gone at once. Structures are configured only by node
 //! ids; no component is named.
 use mr_testing::{compiled, frame, frame_stored, structure};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -147,7 +147,7 @@ fn every_edge_gated_without_latency_gives_the_plain_frames() {
             assert_eq!(report.gates.len(), 1, "{name}, {edge}: {report}");
             assert!(report.to_string().contains("through gate"), "{report}");
             assert!(same(&frames(&mut p), &want), "{name}, {edge} gated: frames differ");
-            // From the previous frame, through the gate: the late graph's frames.
+            // From the previous frame, through the gate: the late structure's frames.
             let mut late = g.clone();
             late.edges[k].late = true;
             late.edges[k].fuse = None;
@@ -394,7 +394,7 @@ fn a_gate_on_an_iterated_edge_is_crossed_once_a_round() {
     let g = structure("discover");
     let k = g.edges.iter().position(|e| e.iterated).expect("an iterated edge");
     let (edge, node) = (shown(&g.edges[k]), g.edges[k].to.node.clone());
-    // The same graph, the calls of the node taking the rounds counted, the items fed back
+    // The same structure, the calls of the node taking the rounds counted, the items fed back
     // read after the rounds too.
     let mut with_items = g.clone();
     with_items.outputs.push(("fed".into(), g.edges[k].from.clone()));

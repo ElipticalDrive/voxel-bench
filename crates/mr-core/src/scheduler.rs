@@ -1,6 +1,6 @@
 //! The scheduler of a program: what runs when, and on which of its units' cores.
 //!
-//! What it runs are tasks ([`Work`]): the parts a graph falls into at its asynchronous edges
+//! What it runs are tasks ([`Work`]): the parts a structure falls into at its asynchronous edges
 //! ([`crate::asynchronous`]). A task is roused when something changed for it (a value came or
 //! was taken, the caller set something); it then does one step on a core of its unit, which
 //! looks whether what it needs is there, and is ready again for as long as its steps do
@@ -37,7 +37,7 @@
 //!
 //! Deterministic ([`crate::Options::deterministic`]), it has no threads: roused tasks only stand
 //! ready, and each time the caller asked they run on its thread, each once at most, in the order
-//! of the graph's parts ([`Scheduler::round`]). So the same inputs give the same order of runs.
+//! of the structure's parts ([`Scheduler::round`]). So the same inputs give the same order of runs.
 
 use std::{
     cell::RefCell,

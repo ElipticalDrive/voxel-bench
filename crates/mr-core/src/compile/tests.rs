@@ -378,7 +378,7 @@ impl DynNode for Held {
     }
 }
 
-/// The graph `program` builds.
+/// The structure `program` builds.
 fn built(program: impl FnOnce(&Structure)) -> BuiltStructure {
     let s = Structure::default();
     program(&s);

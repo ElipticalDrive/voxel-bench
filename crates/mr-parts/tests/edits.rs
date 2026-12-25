@@ -1,9 +1,9 @@
-//! Whole graphs fed world edits: the world source changes cells every frame after the first, and
-//! each graph that keeps a structure from the changes (a storage, faces, the top surface) gives
-//! each frame the same image wherever its nodes run, and, where a knob builds the structure
+//! Whole structures fed world edits: the world source changes cells every frame after the first,
+//! and each structure that keeps a structure from the changes (a storage, faces, the top surface)
+//! gives each frame the same image wherever its nodes run, and, where a knob builds the structure
 //! afresh every frame, the image it gives patching it. The structures themselves are checked
 //! against their types' references over sampled changes by the component checks
-//! (`tests/references.rs`); a graph is configured only by its nodes' knobs, as a user would.
+//! (`tests/references.rs`); a structure is configured only by its nodes' knobs, as a user would.
 use mr_testing::{structure, images, node_mut};
 
 use mr_parts::image::Image;
@@ -14,13 +14,13 @@ const FRAMES: usize = 4;
 const EDITS: f64 = 24.0;
 
 /// `FRAMES` frames of the image with `EDITS` edits a frame of the world fed to it, or `None`
-/// where the graph's devices cannot be opened.
+/// where the structure's devices cannot be opened.
 fn frames(g: &BuiltStructure) -> Option<Vec<Image>> {
     images(g, &[("world", "edits", EDITS)], SCREEN, FRAMES)
 }
 
-/// Asserts every frame of each of `others` (one graph, otherwise placed or set) equals `g`'s, all
-/// with the same edits, which `g`'s frames show.
+/// Asserts every frame of each of `others` (one structure, otherwise placed or set) equals `g`'s,
+/// all with the same edits, which `g`'s frames show.
 fn same(g: &BuiltStructure, others: &[(&str, BuiltStructure)]) {
     let want = frames(g).expect("on the CPU");
     assert!(want[1].matching(&want[FRAMES - 1]) < 0.99, "the edits left the image as it was");
@@ -32,7 +32,7 @@ fn same(g: &BuiltStructure, others: &[(&str, BuiltStructure)]) {
     }
 }
 
-/// `names`' graphs by name.
+/// `names`' structures by name.
 fn named<'a>(names: &[&'a str]) -> Vec<(&'a str, BuiltStructure)> {
     names.iter().map(|n| (*n, structure(n))).collect()
 }

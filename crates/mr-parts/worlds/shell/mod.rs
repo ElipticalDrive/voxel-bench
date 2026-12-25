@@ -1,5 +1,5 @@
 //! A world for stress tests: one huge hollow sphere of `radius` cells and `thickness` cells
-//! thick, centred on cell (8, 8, 8): the shipped graphs' camera is inside. Every ray hits far;
+//! thick, centred on cell (8, 8, 8): the shipped structures' camera is inside. Every ray hits far;
 //! nothing is near.
 //! Its world changes: first the whole world as changes from an empty one; after that, `edits`
 //! cells a value, a run along x or z set to materials 0-5 (dug or built), chosen by `seed` and

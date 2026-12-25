@@ -1,25 +1,25 @@
 //! Asynchronous edges: values arriving at times not known in advance, their reader never waiting.
 //!
-//! An edge marked `async` splits the graph into parts joined by the other edges, but for those from
-//! an input node: an input node joins no parts by being read, every part reading it holding it and
-//! reading the value the caller set (only what requires alignment with it, a group joining it, is
-//! one part with it). Its producer is the part joined to its source; that part is a program of its
-//! own, a task of the scheduler ([`crate::scheduler`]), which runs it again and again as long as
-//! what it needs is there, each run finishing one value of every asynchronous output it has. The
-//! rest (the part holding the graph's outputs where one does, and any part feeding no asynchronous
-//! edge of another part) is the caller's part, run each time the caller asks for its outputs' next
-//! values. Every part reading an asynchronous edge of another program, the caller's or a producer
-//! alike, holds where the source node was a node of the system's own with the same id and outputs
-//! ([`Arrival`]), whose one function hands on, once a run of that part's program, the value it took
-//! when the run started: the oldest the producer finished and the part had not taken, in its stored
-//! form, so each value in exactly one run of each reading part, oldest first; the empty value of
-//! its type in a run in which none had arrived. An edge whose source the reading program runs
-//! itself (the caller's part feeding itself, a producer feeding itself) is a late edge of that
-//! program: each value its source finishes reaches the input in the program's next run, the empty
-//! value in its first.
+//! An edge marked `async` splits the structure into parts joined by the other edges, but for those
+//! from an input node: an input node joins no parts by being read, every part reading it holding it
+//! and reading the value the caller set (only what requires alignment with it, a group joining it,
+//! is one part with it). Its producer is the part joined to its source; that part is a program of
+//! its own, a task of the scheduler ([`crate::scheduler`]), which runs it again and again as long
+//! as what it needs is there, each run finishing one value of every asynchronous output it has. The
+//! rest (the part holding the structure's outputs where one does, and any part feeding no
+//! asynchronous edge of another part) is the caller's part, run each time the caller asks for its
+//! outputs' next values. Every part reading an asynchronous edge of another program, the caller's
+//! or a producer alike, holds where the source node was a node of the system's own with the same id
+//! and outputs ([`Arrival`]), whose one function hands on, once a run of that part's program, the
+//! value it took when the run started: the oldest the producer finished and the part had not taken,
+//! in its stored form, so each value in exactly one run of each reading part, oldest first; the
+//! empty value of its type in a run in which none had arrived. An edge whose source the reading
+//! program runs itself (the caller's part feeding itself, a producer feeding itself) is a late edge
+//! of that program: each value its source finishes reaches the input in the program's next run, the
+//! empty value in its first.
 //!
 //! Outputs made by different parts are asynchronous to each other: where two or more parts that
-//! run something (not made only of input nodes) make the graph's outputs, each of them is a
+//! run something (not made only of input nodes) make the structure's outputs, each of them is a
 //! producer, its outputs reaching the caller's part as an asynchronous edge's values do, through
 //! a node standing for each output (`output NAME`); in a run in which none arrived the output
 //! holds the last value that did (the empty value before the first). The producer runs one value

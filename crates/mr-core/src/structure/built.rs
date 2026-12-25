@@ -1,12 +1,14 @@
-//! A graph: nodes (instances of components, with knob values) and edges binding an output to
-//! an input, plus the outputs of the whole system: the structure a program builds
-//! ([`crate::structure`]), as data. Said to a reader (`Display`) it is the program building it.
+//! What a program builds ([`crate::structure`]), as data: nodes (instances of components, with knob
+//! values) and edges binding an output to an input, plus the outputs of the whole system. It is a
+//! result, no way of describing a pipeline: a program describes one. Its fields are public for what
+//! reads it or changes a copy of it (the editor, the checks, the tests). Said to a reader
+//! (`Display`) it is the program building it.
 //!
 //! An input node ([`InputSpec`]) is the caller's way of talking to the renderer: a value of a
 //! stored type, named by its category ([`crate::Port::category_name`], one or more words), set by
 //! whoever runs the program ([`crate::Program::set_input`]) and holding from the next run
 //! until set again. Its one output, [`INPUT_PORT`], is bound by ordinary edges.
-//! Before it is set its value is what the graph gives: the type's empty value (its stored form
+//! Before it is set its value is what the structure gives: the type's empty value (its stored form
 //! read from no words), each field given set in its first
 //! element ([`crate::Field`]). An input node nothing reads is dropped. An output node
 //! ([`BuiltStructure::outputs`]) hands any stored value to the caller. Outputs made by parts joined
@@ -26,8 +28,8 @@
 //! is one choice. A node given several devices is split across them, each
 //! running a share of its calls.
 //!
-//! Fusion is an input to the compiler, given on the graph: an edge marked `fuse` must be fused
-//! (the graph is refused, with the reason, where the general rules do not allow it), one
+//! Fusion is an input to the compiler, given on the structure: an edge marked `fuse` must be fused
+//! (the structure is refused, with the reason, where the general rules do not allow it), one
 //! marked `apart` never is, and an unmarked edge is fused where the rules allow. The compiled
 //! program shows how every edge came out and why ([`crate::Program::edges`]).
 //!
@@ -60,9 +62,9 @@
 use crate::{KnobDecl, Topology, asynchronous, source::Places};
 
 #[derive(Clone, Debug, PartialEq)]
-/// A node as a graph states it.
+/// A node as a structure states it.
 pub struct NodeSpec {
-    /// The node's name in the graph.
+    /// The node's name in the structure.
     pub id: String,
     /// The component it is an instance of, by name.
     pub component: String,
@@ -79,7 +81,7 @@ pub struct NodeSpec {
 }
 
 impl NodeSpec {
-    /// A node of the system's own, standing for something of the graph in a compiled program (a
+    /// A node of the system's own, standing for something of the structure in a compiled program (a
     /// gate, or a value arriving): it names no component, as what it stands for declares it.
     pub(crate) fn system(id: String, places: Places) -> NodeSpec {
         NodeSpec { id, component: String::new(), knobs: vec![], unit: None, api: None, on: vec![], places }
@@ -102,7 +104,7 @@ impl std::fmt::Display for End {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-/// An edge as a graph states it.
+/// An edge as a structure states it.
 pub struct EdgeSpec {
     /// The output end.
     pub from: End,
@@ -208,7 +210,8 @@ pub struct GroupSpec {
 pub const INPUT_PORT: &str = "value";
 
 #[derive(Clone, Debug, Default, PartialEq)]
-/// The whole structure of a program: units, input nodes, nodes, groups, edges and outputs, by names.
+/// The whole structure a program built: units, input nodes, nodes, groups, edges and outputs, by
+/// names.
 pub struct BuiltStructure {
     /// The units it runs on.
     pub topology: Topology,
@@ -231,7 +234,7 @@ pub struct BuiltStructure {
     /// Per output, the parts of its type it asks, where not every one ([`crate::parts`]); set by
     /// the system.
     pub asked: Vec<(String, Vec<String>)>,
-    /// Per generator's output feeding an input node of a graph compiled with its generators
+    /// Per generator's output feeding an input node of a structure compiled with its generators
     /// ([`crate::feed::Generated::joined`]), the fields that input node was given (the parts of its
     /// type it states held, as the input node would); set by the system.
     pub stated: Vec<(End, Vec<(String, f64)>)>,
@@ -240,7 +243,7 @@ pub struct BuiltStructure {
     /// The inputs an edge into which is refused already, or comes from what is: the edge stays, and
     /// no check after says anything of it or of its input left unbound; set by the compiler.
     pub refused: Vec<End>,
-    /// A check's graph: a value made inside it says each knob needing recompilation of its type
+    /// A check's structure: a value made inside it says each knob needing recompilation of its type
     /// at [`crate::InputKnob::checked`], not at its default; set by the checks.
     pub checked: bool,
     /// The inputs given none of their providers' optional functions, as if their providers

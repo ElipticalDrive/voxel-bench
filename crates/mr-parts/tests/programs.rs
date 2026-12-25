@@ -1,10 +1,10 @@
 //! A renderer written as a Rust program (`mr_core::structure`): every shipped one builds, runs
-//! breaking no rule (its picture is given no score), and is as the converter writes the graph it
-//! builds, so what the converter writes builds an equal graph; so for a graph of made-up names holding everything a program can state; and what the
-//! builder names, takes and refuses of its own. Named settings given a program (a node's
-//! component and unit, a knob, an input's field) are applied to what it built: the spine placed
-//! on the GPU by them is the program placing it there, picture and graph; what names nothing
-//! there is refused by name, with what there is.
+//! breaking no rule (its picture is given no score), and is as the converter writes the structure
+//! it builds, so what the converter writes builds an equal structure; so for a structure of made-up
+//! names holding everything a program can state; and what the builder names, takes and refuses of
+//! its own. Named settings given a program (a node's component and unit, a knob, an input's field)
+//! are applied to what it built: the spine placed on the GPU by them is the program placing it
+//! there, picture and structure; what names nothing there is refused by name, with what there is.
 use mr_core::{
     Component, BuiltStructure, KnobDecl, Options, Topology, UnitSpec,
     structure::{EdgeSpec, Gate, Node, NodeSpec, Settings, Structure, written},
@@ -48,7 +48,7 @@ fn every_shipped_program_runs() {
     assert!(ran.iter().filter(|r| matches!(r, Ok(true))).count() >= 2, "hardly one ran");
 }
 
-/// The graph a program builds.
+/// The structure a program builds.
 fn built(program: fn(&Structure)) -> BuiltStructure {
     let s = Structure::default();
     program(&s);
@@ -72,7 +72,7 @@ fn every_shipped_program_builds_and_is_what_the_converter_writes_of_its_structur
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// A program placing nodes as Rust values of their node types builds the graph the same program
+/// A program placing nodes as Rust values of their node types builds the structure the same program
 /// builds by names, edges in the same order; each of its edges has a place of its own.
 #[test]
 fn a_program_of_typed_nodes_builds_the_structure_of_names() {
@@ -85,7 +85,7 @@ fn a_program_of_typed_nodes_builds_the_structure_of_names() {
     assert_eq!(places.len(), g.edges.len());
 }
 
-/// A program stating everything one can is written again, word for word, from the graph it
+/// A program stating everything one can is written again, word for word, from the structure it
 /// builds: nothing it states is lost on the way.
 #[test]
 fn everything_a_program_states_is_written_again() {
@@ -213,7 +213,7 @@ fn what_no_structure_is_is_refused() {
     s.output(s.node("a").out("out"));
     theirs.read("in", s.node("b").out("out"));
     assert!(other.built().unwrap_err().contains("another structure"));
-    // A graph no program builds is written as none, and says why where it is said.
+    // A structure no program builds is written as none, and says why where it is said.
     let whole = || BuiltStructure { nodes: vec![node_of("a", "b")], edges: vec![link("a.out", "a.in")], ..BuiltStructure::default() };
     type Change = fn(&mut BuiltStructure);
     let changes: [(Change, &str); 8] = [
@@ -303,7 +303,7 @@ fn what_a_program_makes_knows_the_line_that_made_it() {
     assert_eq!(here(g.places.said(Call::DefaultUnit, "")), at(default));
 }
 
-/// Where a graph was said is no part of what it is; what no program made says so.
+/// Where a structure was said is no part of what it is; what no program made says so.
 #[test]
 fn structures_equal_but_for_their_places_are_equal() {
     let one = mr_testing::built(|s| _ = s.node("some_part").knob("k", 1));
@@ -331,7 +331,7 @@ fn every_node_of_a_shipped_program_was_made_in_its_file() {
     }
 }
 
-/// The shipped program `name`'s graph given the settings `words`.
+/// The shipped program `name`'s structure given the settings `words`.
 fn given(name: &str, words: &[&str]) -> Result<BuiltStructure, String> {
     let settings = Settings::parse(words.iter().copied())?;
     mr_parts::program(name).unwrap().built_with(&settings)

@@ -1,8 +1,8 @@
-//! Whole graphs over a heightfield, each held to itself. The column march (one call
+//! Whole structures over a heightfield, each held to itself. The column march (one call
 //! per screen column, each pixel written once) is exact only for level cameras, the region it
 //! states for its exact mode (the component checks, `tests/references.rs`, hold it to its type's
-//! reference there); here its march and shading on the GPU against the same graph on the CPU, over
-//! views and both ways of treating tilted cameras, and what it refuses.
+//! reference there); here its march and shading on the GPU against the same structure on the CPU,
+//! over views and both ways of treating tilted cameras, and what it refuses.
 use mr_testing::{frame, structure, images, knobbed, unopened};
 
 use mr_parts::image::Image;
@@ -12,13 +12,13 @@ use mr_testing::built;
 
 const SCREEN: [u32; 2] = [160, 100];
 
-/// Two frames of the image (the world arrives on the first), or `None` where the graph's
+/// Two frames of the image (the world arrives on the first), or `None` where the structure's
 /// devices cannot be opened.
 fn frames(g: &BuiltStructure) -> Option<Vec<Image>> {
     images(g, &[], SCREEN, 2)
 }
 
-/// The share of pixels of `columns-gpu` equal to `columns`, the same graph with its march and
+/// The share of pixels of `columns-gpu` equal to `columns`, the same structure with its march and
 /// shading on the CPU, both given `knobs`, worst of both frames; `None` where `gpu` cannot be
 /// opened.
 fn share(knobs: &[(&str, &str, f64)]) -> Option<f64> {
@@ -92,7 +92,7 @@ fn chunks_of_the_gpu_march_change_nothing_in_the_image() {
 /// (skipped where `gpu` cannot be opened), unfused and fused (the fused code built before the
 /// first frame): refused openly, the frame failing with a failure naming the march and
 /// `refused: ` with the same reason on both APIs (apart from the column's number), never an
-/// image; the graph compiled anew with its level camera runs.
+/// image; the structure compiled anew with its level camera runs.
 #[test]
 fn tilted_camera_refused_when_exact() {
     let unfused = Options { fuse: false, ..Options::default() };

@@ -76,7 +76,7 @@ fn at_the_day(w: &mr_parts::World, lights: &mr_core::Port, words: Vec<u32>, said
     mr_core::input::prepared(lights, &mr_core::input::of_member(&knobs, "lighting.lights"), words)
 }
 
-/// The stored type of what graph `name` reads at `input` (a member of the world, as
+/// The stored type of what structure `name` reads at `input` (a member of the world, as
 /// `world.lighting.lights`).
 fn read_by(name: &str, input: &str) -> mr_core::Port {
     let inputs = mr_parts::inputs_of(&mr_testing::structure(name));
@@ -87,7 +87,7 @@ fn read_by(name: &str, input: &str) -> mr_core::Port {
 #[test]
 fn a_world_with_a_sky_feeds_the_generators_sunlight_at_its_knobs() {
     let _keep = mr_core::Keep::new();
-    // The types of the world's lighting as the graph lit by the world's sun reads them.
+    // The types of the world's lighting as the structure lit by the world's sun reads them.
     let ty = |input: &str| read_by("spine-sunlit-medium", input);
     let (lights, sky) = (ty("world.lighting.lights"), ty("world.lighting.sky").ty);
     let sun = lights.ty;
@@ -165,7 +165,7 @@ fn the_days_knobs_leave_the_worlds_own_direction_lights_unmoved() {
 
 /// Each world whose lights move by its feed (a light of its list differing from one value to the
 /// next, the sun apart: it moves by the day's knobs), at least one: the lit frame of a shipped
-/// graph changes from frame to frame with it, the world's geometry fixed.
+/// structure changes from frame to frame with it, the world's geometry fixed.
 #[test]
 fn a_world_feeding_a_light_that_moves_changes_the_lit_frame() {
     let _keep = mr_core::Keep::new();

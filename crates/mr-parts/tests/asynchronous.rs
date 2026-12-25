@@ -1,15 +1,15 @@
-//! Asynchronous edges (`async`), streaming from a source. Every edge of a graph marked
+//! Asynchronous edges (`async`), streaming from a source. Every edge of a structure marked
 //! asynchronous in turn: one into an input that does not declare it takes one is refused as a
 //! mismatch of types, one the system cannot run yet is refused saying so, one whose source is
-//! joined to the graph's outputs gives the frames of the same edge marked late, and the world
+//! joined to the structure's outputs gives the frames of the same edge marked late, and the world
 //! source's edge streams: its producer runs beside the caller's part, and each frame shows the
-//! world as the plain graph showed it after as many of the source's values as have arrived
+//! world as the plain structure showed it after as many of the source's values as have arrived
 //! (each value in one frame), an empty world before the first; on the CPU, the GPU and across.
 //! A slow producer never holds the frame up (frames end while its run is held); a change asked
 //! of a producer whose thread then dies is answered; a producer set faster than it runs
 //! delivers; a producer that crashes fails the program, naming
 //! its node; a knob of a producer's node is changed between its runs. A source joined to the
-//! graph's outputs is produced by the frame: each frame's input is the value the source made
+//! structure's outputs is produced by the frame: each frame's input is the value the source made
 //! in the frame before, the empty value in the first, as over the same edge marked late, a
 //! change of the frame's size too. Planted open functions whose type states no empty value are
 //! a type mismatch on an asynchronous edge; with one, each value arrives as the open functions
@@ -27,7 +27,7 @@
 //! the world source and its reader (taking what the reader takes, giving what the source gives),
 //! every pair of edges marked asynchronous is refused or streams, and the pair through the relay
 //! streams, the relay's producer reading the world's: each frame shows the world as the plain
-//! graph did after some number of the source's values, never fewer than before and never more
+//! structure did after some number of the source's values, never fewer than before and never more
 //! than have arrived, an empty world before the first. The world's producer crashing fails the
 //! program naming its node, through the relay's; its knob reaches it; the relay reading itself
 //! runs. A cycle of two planted producers `tick` and a tick feeding itself run without
@@ -35,11 +35,11 @@
 //! empty value in its first, each value once, oldest first; with no frame taking, the
 //! producer the frame reads finishes as many as may wait and stops, and so does the other.
 //! An input node read by a producer: the value the caller sets reaches every later run. The
-//! world input of spine-async streams to the storage. Elsewhere each reader of the graphs'
+//! world input of spine-async streams to the storage. Elsewhere each reader of the structures'
 //! world input that takes an asynchronous edge reads a planted node `world` in its place (the
 //! nodes this test builds itself keep the names it gave them: world, relay, q, k, b; the nodes
-//! of a loaded graph are found by the graph's shape) standing in for a loader of the test world
-//! (24 edits a value); its other readers read the input.
+//! of a loaded structure are found by the structure's shape) standing in for a loader of the test
+//! world (24 edits a value); its other readers read the input.
 //! A slow producer reading the frame's value never holds the frame: with one value let wait it
 //! sees them in order with gaps, each given value replaced (counted), taken or waiting; with
 //! any number every value once in order, none replaced; what it gives reaches the frame.
@@ -58,7 +58,7 @@
 //! every value waiting in one run, in order, the source finishing as many as may wait again
 //! (any other type: the oldest, room for one); an output of changes another part makes gives
 //! the empty value in a run in which none arrived (any other: the last again); long work asking
-//! whether a newer value waits stops once one does, work not asking finishes. Graphs are
+//! whether a newer value waits stops once one does, work not asking finishes. Structures are
 //! configured only by node ids; no component is named.
 use mr_testing::{compiled, frame, frame_stored};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -189,7 +189,7 @@ fn library() -> Library {
     lib
 }
 
-/// The graph with node `world`, the planted stream giving 24 edits a value, in place of its
+/// The structure with node `world`, the planted stream giving 24 edits a value, in place of its
 /// world input for each reader taking an asynchronous edge; the world input, renamed
 /// `world_fed`, stays for the other readers (fed as a program's inputs are).
 fn structure(name: &str) -> BuiltStructure {
@@ -240,7 +240,7 @@ fn arrived(p: &Program) -> u64 {
         .map_or(0, |a| a.1)
 }
 
-/// A graph as its file gives it, its world input (no planted stream) fed the test world with 24
+/// A structure as its file gives it, its world input (no planted stream) fed the test world with 24
 /// edits a frame.
 fn fed(g: &BuiltStructure, lib: &Library) -> Option<Result<mr_parts::Fed, Vec<mr_core::Invalid>>> {
     Some(compile(g, lib)?.map(|p| {
@@ -257,10 +257,10 @@ fn fed_image(p: &mut mr_parts::Fed) -> Image {
     mr_parts::images(&out, Some(SCREEN)).remove(0).1
 }
 
-/// Every edge of the graphs, their world an input the program feeds, marked asynchronous in
+/// Every edge of the structures, their world an input the program feeds, marked asynchronous in
 /// turn: refused, produced by the frame (as the edge marked late), or streaming. The world's
 /// edge streams with any number waiting: each value the caller set reaches the storage in a
-/// frame of its own, so each frame shows the world as the plain graph did after as many values
+/// frame of its own, so each frame shows the world as the plain structure did after as many values
 /// as have arrived, an empty world before the first, none replaced.
 #[test]
 fn an_asynchronous_edge_streams_from_its_producer() {
@@ -863,7 +863,7 @@ fn runs_stop_at_with(p: &Program, runs: impl Fn() -> u64, want: impl Fn() -> u64
     assert_eq!(runs(), want(), "{what}: runs went on");
 }
 
-/// The empty world's image and the plain graph's first `n` frames.
+/// The empty world's image and the plain structure's first `n` frames.
 fn plain_frames(n: usize) -> (Image, Vec<Image>) {
     let lib = library();
     let g = structure("spine");
@@ -1280,9 +1280,9 @@ fn a_knob_an_edge_does_not_have_is_refused() {
 /// spine-async: its world input streamed to the storage, any number of values waiting.
 /// The caller never waits: values set with no frame between all wait, none replaced. The
 /// world's geometry is changes: a frame takes every value waiting, joined, so the frames are
-/// the plain graph's (24 edits a frame, the reader kept in step) after as many values as
+/// the plain structure's (24 edits a frame, the reader kept in step) after as many values as
 /// arrived. With one value let wait, those set join the one waiting, none replaced: the
-/// slower reader sees the same world as the plain graph after as many values.
+/// slower reader sees the same world as the plain structure after as many values.
 #[test]
 fn an_input_node_streams_to_its_reader() {
     let lib = mr_parts::library();
@@ -1303,7 +1303,7 @@ fn an_input_node_streams_to_its_reader() {
     for f in 0..n {
         let got = fed_image(&mut p);
         assert_eq!(arrived(&p), (n + f + 1) as u64, "frame {f}");
-        assert!(got.rgb == plain[n + f].rgb, "frame {f}: not the plain graph's after {} values", n + f + 1);
+        assert!(got.rgb == plain[n + f].rgb, "frame {f}: not the plain structure's after {} values", n + f + 1);
     }
     assert!(p.replaced().is_empty());
     // One may wait: three set join the one waiting, none replaced; the frame takes them and the
@@ -1318,7 +1318,7 @@ fn an_input_node_streams_to_its_reader() {
         assert!(p.replaced().is_empty(), "{:?}", p.replaced());
         let got = fed_image(&mut p);
         assert_eq!(arrived(&p), seen as u64);
-        assert!(got.rgb == plain[seen - 1].rgb, "not the plain graph's after {seen} values");
+        assert!(got.rgb == plain[seen - 1].rgb, "not the plain structure's after {seen} values");
     }
 }
 
@@ -2222,7 +2222,7 @@ fn open_functions_called_natively_over_words_need_their_component_to_take_them()
 
 /// Open functions observed whose state arrived, called by their reader in the API holding words:
 /// a handle has a value where their component takes its words; where it takes none it says why,
-/// in the graph's text and observed while running, the reader going on as it did.
+/// in the structure's text and observed while running, the reader going on as it did.
 #[test]
 fn a_handle_over_a_state_whose_component_takes_no_words_says_why() {
     for (component, takes) in [("base", true), ("base_nw", false)] {
@@ -2663,8 +2663,8 @@ fn a_knob_reaches_the_open_functions_over_its_node_wherever_they_are_made_again(
     });
 }
 
-/// The nodes made again are the system's, over the state of a node of the graph: they take its
-/// knobs with it, and setting one of theirs is refused, naming the node of the graph.
+/// The nodes made again are the system's, over the state of a node of the structure: they take its
+/// knobs with it, and setting one of theirs is refused, naming the node of the structure.
 #[test]
 fn a_knob_of_a_node_made_again_is_refused_naming_the_node_as_written() {
     let slow = Arc::new(Slow::default());

@@ -1,4 +1,4 @@
-//! Folding ([`mr_parts::folding`]) leaves every output word as it was: three graphs on the GPU
+//! Folding ([`mr_parts::folding`]) leaves every output word as it was: three structures on the GPU
 //! give the same words folded and not, and what folding removed from their shaders is printed.
 //! A post effect at the knob value that makes it give its input (the sharpening's strength 0)
 //! behind the spine, whose branch on that value folding decides; the spine lit by shadow rays,

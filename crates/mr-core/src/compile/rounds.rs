@@ -9,7 +9,7 @@ use super::{Program, failure::{Invalid, invalid}, order::Block};
 /// it carries.
 pub(super) struct Iterated {
     pub(super) at: String,
-    /// The output it carries, as the graph names it.
+    /// The output it carries, as the structure names it.
     pub(super) from: String,
     pub(super) input: (usize, usize),
     pub(super) slot: usize,

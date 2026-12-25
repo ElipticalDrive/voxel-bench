@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
-# What the crates' tests share: the shipped graphs read, a program's frames at a size. A
+# What the crates' tests share: the shipped structures read, a program's frames at a size. A
 # dev-dependency only, so each test binary links what it uses and none warns of the rest.
 
 [lints]

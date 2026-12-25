@@ -1,10 +1,10 @@
-//! A hit's orientation, a part of hits given on demand, through the real graphs: a camera, a
+//! A hit's orientation, a part of hits given on demand, through the real structures: a camera, a
 //! mesh asked by the triangle query, primary rays and face shading (which reads the orientation
 //! only with lighting). Unlit, nothing holds or computes it: no edge holds it, the built code
 //! (the scalar build's Rust, the WGSL) names only the narrow hit. Lit, it is held exactly on the edges leading to the shading that reads
 //! it, and a gate carries three words a pixel more. A sloped triangle's hits give its real unit
 //! normal, turned towards the eye, on every API (the node object, WGSL, the reference); voxel
-//! hits give the axis of the face entered. Names no part: the graphs do.
+//! hits give the axis of the face entered. Names no part: the structures do.
 use mr_testing::{recorded, unopened};
 
 use mr_core::{Builds, BuiltStructure, Options, Program};
@@ -16,9 +16,9 @@ const SIZE: [u32; 2] = [16, 12];
 const PIXELS: u64 = (SIZE[0] * SIZE[1]) as u64;
 
 
-// ---- The graphs.
+// ---- The structures.
 
-/// Where the graph's nodes run and how the hits reach the shading.
+/// Where the structure's nodes run and how the hits reach the shading.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum How {
     CpuApart,
@@ -78,7 +78,7 @@ fn view_at<'s>(s: &'s Structure, name: &str) -> Input<'s> {
     POSE.iter().fold(view, |view, &(field, v)| view.field(field, v))
 }
 
-/// The graph `body` adds to the scene, as `how` says: on the GPU its unit `gpu` for the rays
+/// The structure `body` adds to the scene, as `how` says: on the GPU its unit `gpu` for the rays
 /// and the shading (the triangle query's open function compiled into the rays with its state);
 /// `lit`: the view requests lighting.
 fn scened(how: How, lit: bool, body: impl for<'s> FnOnce(&'s Structure, Scene<'s>)) -> BuiltStructure {
@@ -387,7 +387,7 @@ fn edge_on(gpu: bool) -> BuiltStructure {
 #[test]
 fn a_block_entered_at_an_edge_gives_the_face_of_least_normal() {
     for gpu in [false, true] {
-        // Not fed a world: the graph's fields are the block and the view.
+        // Not fed a world: the structure's fields are the block and the view.
         let options = Options { builds: Builds::Wait, ..Options::default() };
         let Some(mut prog) = mr_testing::made(&edge_on(gpu), &mr_parts::library(), options) else {
             eprintln!("gpu {gpu}: no device, skipped");

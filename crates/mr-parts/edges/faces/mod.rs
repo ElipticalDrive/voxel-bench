@@ -158,7 +158,7 @@ pub fn answers(mut want: Vec<Face>) -> mr_core::known::Expect {
 }
 
 /// The generators this type supplies: components making its values for the checks of its
-/// readers (and for tests stating graphs), one directory each under `generators/`, found and
+/// readers (and for tests stating structures), one directory each under `generators/`, found and
 /// listed in the library by the build as the components are.
 pub mod generators {
     include!(concat!(env!("OUT_DIR"), "/generators/faces.rs"));

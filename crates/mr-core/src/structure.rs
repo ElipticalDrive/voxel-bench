@@ -40,7 +40,7 @@
 //! after it, so cycles are closed by reading.
 //!
 //! Every call creating or changing an object records where in the program's source it is
-//! ([`crate::source`]): the graph's objects say it.
+//! ([`crate::source`]): the structure's objects say it.
 //!
 //! **Components of its own.** A program may define a component itself, a declaration as a
 //! library component gives one ([`crate::Component`]), and place it ([`Structure::own_node`]):
@@ -101,7 +101,7 @@
 //! ```
 //!
 //! **Names.** An object has the name it is given. One given none is named, once the structure
-//! is asked for as a graph, after what it is: a node after its component, an input node after
+//! is asked for ([`Structure::built`]), after what it is: a node after its component, an input node after
 //! its type (its words joined by `_`), a group likewise, a unit after its devices (joined by `_`), a work group `work_group`, an output
 //! after the port it shows (an input node's or a whole group's: that one). Where that name is taken a number
 //! follows it, the first free from 2; objects named so are named in the order they were created,
@@ -284,7 +284,7 @@ pub struct Structure {
 
 /// A structure made ready to compile ([`Structure::assembled`]).
 pub struct Assembled {
-    /// The structure as a graph.
+    /// The structure it built.
     pub structure: BuiltStructure,
     /// The library it is compiled with: the one given, the components the program defines
     /// added.
@@ -433,7 +433,7 @@ impl Structure {
         self.node(name)
     }
 
-    /// The structure ready to compile: its graph ([`Structure::built_in`]) in `lib` with the
+    /// The structure ready to compile: its structure ([`Structure::built_in`]) in `lib` with the
     /// components the program defines added ([`Structure::own_node`]); `lib` as it is where it
     /// defines none. Refused where one has the name of a component of `lib`.
     pub fn assembled(&self, mut lib: Library) -> Result<Assembled, String> {
@@ -474,7 +474,7 @@ impl Structure {
         }
     }
 
-    /// The structure as a graph, every value a number.
+    /// The structure built, every value a number.
     pub fn built(&self) -> Result<BuiltStructure, String> {
         self.built_with(None)
     }

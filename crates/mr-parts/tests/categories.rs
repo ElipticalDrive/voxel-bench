@@ -70,7 +70,7 @@ fn every_port_type_declares_one_category_of_its_own() {
     assert!(clashes.is_empty(), "{}", clashes.join("\n"));
 }
 
-/// Every type a port of the library carries (so every type of a shipped graph) says what it is
+/// Every type a port of the library carries (so every type of a shipped structure) says what it is
 /// in one sentence; a container's reads "A NAME of ELEMENT: ..." in its element's own words.
 #[test]
 fn every_port_type_says_what_it_is_in_a_sentence() {

@@ -1,4 +1,4 @@
-//! Feeding a program's input nodes from outside, frame by frame, as the program around a graph
+//! Feeding a program's input nodes from outside, frame by frame, as the program around a structure
 //! does: a [`World`]'s one value is split per member the program holds (an input of a type of
 //! members stands as its members, `INPUT.PART.PART`), each member given that world's values of
 //! it (its changes: the whole world first, then its edits; how it looks). Members are found by

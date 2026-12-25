@@ -1,5 +1,5 @@
-//! Flying graphs: a pose, the input nodes it steers (found by type, [`Viewpoint`]) and the
-//! values a graph's input nodes are given with fields set over them.
+//! Flying structures: a pose, the input nodes it steers (found by type, [`Viewpoint`]) and the
+//! values a structure's input nodes are given with fields set over them.
 use mr_core::{BuiltStructure, InputElement, InputValue, Library, Port, input};
 
 use crate::{Look, Viewpoint};
@@ -128,7 +128,7 @@ impl Flight {
     }
 }
 
-/// Each input node's type and value in its graph, for fields to be set over.
+/// Each input node's type and value in its structure, for fields to be set over.
 pub struct Given {
     values: Vec<(String, InputElement, Port, Vec<u32>)>,
 }
@@ -175,7 +175,7 @@ impl Given {
         set.filter(|(_, f)| !f.is_empty()).collect()
     }
 
-    /// The words of each input `fields` names, its value in the graph with those fields set
+    /// The words of each input `fields` names, its value in the structure with those fields set
     /// (fields of one input gathered).
     pub fn words(&self, fields: Vec<(String, Vec<(String, f64)>)>) -> Result<Vec<InputValue>, String> {
         let mut gathered: Vec<(String, Vec<(String, f64)>)> = vec![];

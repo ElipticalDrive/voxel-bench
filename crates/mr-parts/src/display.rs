@@ -1,8 +1,8 @@
-//! The program's one mapping to a display: what the graph gives out, in the common form of the
+//! The program's one mapping to a display: what the structure gives out, in the common form of the
 //! colour (linear light, 1.0 the full white of SDR), turned into the codes a display takes. It
 //! applies the display's curve, clips to the headroom the display states and rounds to its codes;
-//! it only converts (a tone curve is a post effect, before it). Not a node of any graph: the
-//! program runs it after the graph, on whatever it shows or saves.
+//! it only converts (a tone curve is a post effect, before it). Not a node of any structure: the
+//! program runs it after the structure, on whatever it shows or saves.
 
 /// The default white point, in cd/m2: BT.2408's reference white. The view states the user's
 /// offset from it; the mapping reads their sum.

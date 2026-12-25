@@ -1,5 +1,5 @@
-//! The node fed its own hits of the frame before over a late edge, in a shipped graph whose
-//! world and view stand still: the first frame, its hint all misses, is the graph's without a
+//! The node fed its own hits of the frame before over a late edge, in a shipped structure whose
+//! world and view stand still: the first frame, its hint all misses, is the structure's without a
 //! hint bit for bit; each frame after meets the same but for the rounding of its distances,
 //! some of which it moves (the hint is read).
 use mr_core::{BuiltStructure, Options, structure::EdgeSpec};

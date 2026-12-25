@@ -1,5 +1,5 @@
 //! The ray's direction, a part of hits given on demand by whoever casts the rays, through real
-//! graphs: a camera, a triangle asked by the triangle query, primary rays and face shading.
+//! structures: a camera, a triangle asked by the triangle query, primary rays and face shading.
 //! Without a reader no edge holds the direction and no built source names it; with one (the
 //! reference shading asked for mip levels, which reads it with that feature alone) the hits out
 //! of the rays hold it, and no other edge: the rays give it themselves, their query does not.

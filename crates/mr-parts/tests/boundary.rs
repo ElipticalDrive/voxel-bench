@@ -1,5 +1,5 @@
 //! The boundary: input nodes set by the caller, output nodes handed to it. Names no part: a
-//! planted pass-through component is made for each stored type of the library; the graphs
+//! planted pass-through component is made for each stored type of the library; the structures
 //! with a pose are the shipped ones and their input found by what the program says of it.
 use mr_testing::{frame, structure};
 use mr_parts::image::Image;
@@ -13,7 +13,7 @@ use mr_core::{Access, Builds, Component, Domain, DynNode, FnDecl, BuiltStructure
 use mr_testing::built;
 
 const SCREEN: [u32; 2] = [4, 3];
-/// What a worker started by this test serves: a graph's text.
+/// What a worker started by this test serves: a structure's text.
 const CHILD: &str = "MR_BOUNDARY_CHILD";
 
 /// Every stored type of the library, by name.
@@ -83,7 +83,7 @@ fn output(p: &mut Program) -> std::sync::Arc<[u32]> {
 }
 
 /// An input node `i` of type `ty`, its `fields` given, read by the planted node `pass_{k}`,
-/// whose output is the graph's.
+/// whose output is the structure's.
 fn passed(ty: &str, k: usize, fields: &[(&str, i32)]) -> BuiltStructure {
     built(|s| {
         let mut i = s.input(ty).named("i");
@@ -96,7 +96,7 @@ fn passed(ty: &str, k: usize, fields: &[(&str, i32)]) -> BuiltStructure {
     })
 }
 
-/// An input of each stored type, read by a planted node whose output is the graph's: unset it
+/// An input of each stored type, read by a planted node whose output is the structure's: unset it
 /// is the type's empty value; set by the caller, the next frame's output is it and holds; set
 /// again, the next frame changes. The output (of any stored type) is handed over as its stored
 /// words, shown as an image only where an observer of its type exists. A type with fields
@@ -184,7 +184,7 @@ fn unread_mismatched_and_shown_inputs() {
         })
     };
     let mut p = Program::compile(&shown(a), &lib).unwrap();
-    // A graph output asks every part its type states, so the value holds them all.
+    // A structure output asks every part its type states, so the value holds them all.
     let port = types()[0].1.holding(u32::MAX);
     let words = value(&port, 1);
     let element = InputElement::of(a, &port.parts.map_or(vec![], |p| p.names(u32::MAX)));
@@ -197,7 +197,7 @@ fn unread_mismatched_and_shown_inputs() {
 }
 
 /// The input of `g` (it has one) and the words of its value with its type's first field set
-/// to `v`, as the graph would give it.
+/// to `v`, as the structure would give it.
 fn moved(g: &BuiltStructure, lib: &Library, v: f64) -> InputValue {
     let i = g.inputs.iter().find(|i| i.name == "view").expect("an input `view`");
     let port = input::stored_type(lib, &i.ty).unwrap();
@@ -206,7 +206,7 @@ fn moved(g: &BuiltStructure, lib: &Library, v: f64) -> InputValue {
 }
 
 /// The spine's pose given through its input by the caller equals the same pose given in the
-/// graph, frame by frame; setting it builds nothing (fused code built before the first
+/// structure, frame by frame; setting it builds nothing (fused code built before the first
 /// frame) and the next frame moves.
 #[test]
 fn a_pose_set_by_the_caller_equals_one_given_in_the_structure() {
@@ -280,7 +280,7 @@ fn an_input_set_in_a_worker_equals_one_set_on_a_thread() {
     assert_eq!(refused.refused.len(), 1);
 }
 
-/// Two cameras' data of different output sizes feed two outputs in one graph: each output is a
+/// Two cameras' data of different output sizes feed two outputs in one structure: each output is a
 /// grid of its own camera's size and the same pixels as the spine at that size.
 #[test]
 fn two_cameras_of_two_sizes_feed_two_outputs() {
@@ -352,7 +352,7 @@ fn kept(name: &str) -> (u32, u32, Vec<[u8; 3]>) {
 }
 
 /// The world given through spine's input by the program (the test world, 24 edits a
-/// frame after the first) equals the world the graph's own world node made before the world
+/// frame after the first) equals the world the structure's own world node made before the world
 /// became an input: four frames at 64x40, pixel for pixel the frames kept from then
 /// (`tests/fixtures/world/`); the edits change the image.
 #[test]

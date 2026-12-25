@@ -218,7 +218,7 @@ pub fn identity(cut: &BuiltStructure, lib: &Library) -> String {
 /// `cut` as [`identity`] writes it: a line per unit, node, group, edge and output, each with
 /// everything it states but where its program said it (a source's path is where its checkout
 /// lies), so the first line two cuts differ in names the part that differs. Every field is
-/// named here, so one added to a graph is written or left out on purpose.
+/// named here, so one added to a structure is written or left out on purpose.
 fn cut_lines(cut: &BuiltStructure) -> Vec<String> {
     let BuiltStructure {
         topology,
@@ -357,10 +357,10 @@ pub(crate) fn output_name(structure: &BuiltStructure, k: usize) -> String {
     if same == 0 { shown } else { format!("{shown} ({})", same + 1) }
 }
 
-/// Per edge of `traced` (a graph with its members traced, [`crate::members`]; `split_of`, per
+/// Per edge of `traced` (a structure with its members traced, [`crate::members`]; `split_of`, per
 /// edge, the edge of `featured` it is made from), the name of the output a far side gives for
 /// it where it leaves the far side's nodes, and the member it is: by one rule for both ends, the
-/// name of the edge it is made from ([`output_name`] in `featured`, as the far side's graph has
+/// name of the edge it is made from ([`output_name`] in `featured`, as the far side's structure has
 /// it), and where it is the member `PART` of a type of members (its reader's port `PORT.PART`
 /// where that edge's is `PORT`), `NAME.PART`, as the far side's output of that type stands as its
 /// members held. A member's: (that name, (the whole's name, the member)).

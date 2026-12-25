@@ -6,7 +6,7 @@
 //! With planted parts and the planted view's three features: 1 + k programs compiled for k = 3,
 //! never 2^k, each run giving what its combination compiled alone gives; a switch to a
 //! combination not ready waits, the present one running, and is made once it is; what is kept
-//! stays within the cap; a member the graph cannot be switched to, a feature the type does not
+//! stays within the cap; a member the structure cannot be switched to, a feature the type does not
 //! state and a value other than 0 or 1 are refused by name; no set prepares nothing. A switch
 //! takes over a running asynchronous producer with its state, as a program compiled anew does,
 //! and the values of a type of changes waiting for the caller's part, switched: every one arrives
@@ -435,7 +435,7 @@ fn value(p: &mut Program) -> u32 {
     p.next_values().unwrap()[0].words[0]
 }
 
-/// What the graph of combination `on` compiled alone gives.
+/// What the structure of combination `on` compiled alone gives.
 fn alone(lib: &Library, on: &[bool]) -> u32 {
     value(&mut compiled(&planted_structure(3, on, &[]), lib).unwrap())
 }

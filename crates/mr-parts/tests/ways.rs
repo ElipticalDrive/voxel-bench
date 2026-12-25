@@ -1,5 +1,5 @@
 //! The tools' sizes are settings: the checker's `ways` (how many ways of providing one type it
-//! tries) of its sampling, the sampler's size of graph. One way compares fewer
+//! tries) of its sampling, the sampler's size of structure. One way compares fewer
 //! elements of a component with several providers of an input than the default, none more.
 use mr_core::check::{Sampling, check};
 use mr_core::{Library, Meaning, MetaField, NodeType, component_maker, component_of, guard, meta};
@@ -79,8 +79,8 @@ fn a_part_added_feeds_no_check_until_a_type_lists_it() {
     assert!(before.iter().all(|(k, n)| listed[k] > *n), "{listed:?} {before:?}");
 }
 
-/// The sampler's size of graph is a setting: the largest graph of many seeds grows with it, and
-/// the default is the one `sample` makes.
+/// The sampler's size of structure is a setting: the largest structure of many seeds grows with it,
+/// and the default is the one `sample` makes.
 #[test]
 fn the_sampler_makes_structures_of_the_size_given() {
     use mr_core::sample::{NODES, sample, sample_of};

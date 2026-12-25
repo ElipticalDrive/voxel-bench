@@ -1,11 +1,11 @@
 //! An octree whose equal subtrees are stored once (a directed acyclic graph), kept by the
-//! changes alone (HashDAG, Careil et al. 2020), as the storages of such graphs share it. The
+//! changes alone (HashDAG, Careil et al. 2020), as the storages of such structures share it. The
 //! root is a cube of 2^L cells a side from its lowest cell (its origin) holding the bounds. A
 //! node is eight words, its children in order of digit (z, y, x bits): of a node of level >= 2,
 //! an entry `((node + 1) << S::BITS) | m` (0: an empty cube), m the turn ([`Sharing::turned`])
 //! taking the child's stored contents to the actual ones; of level 1, what is shared of the
 //! cell's material ([`Sharing::leaf`]: all of it, or less for a storage keeping the rest beside
-//! the graph, by the cells' ranks: [`Dag::rank`]). Of the turns of a content the least is
+//! the structure, by the cells' ranks: [`Dag::rank`]). Of the turns of a content the least is
 //! stored, once however many cubes of its level have it in some turn; the root is stored as it
 //! is.
 //!
@@ -26,7 +26,7 @@ use super::{
 
 /// How the contents of a node may be turned into others stored as one.
 pub trait Sharing: Clone + Default + Send + Sync + 'static {
-    /// The changes the graph is kept by (its storage's input).
+    /// The changes the structure is kept by (its storage's input).
     type By: Changes + Default;
     /// Bits of an entry below its node plus one: the turn (`1 << BITS` turns).
     const BITS: u32;
@@ -154,7 +154,7 @@ impl<S: Sharing> Dag<S> {
         self.afresh
     }
 
-    /// The solid cells before `cell` in the graph's order (depth first, by digit), where it is
+    /// The solid cells before `cell` in the structure's order (depth first, by digit), where it is
     /// solid; for a counted sharing, the nodes not [`Dag::pending`]. A root grown keeps the
     /// order: the cells it held stay within one child.
     pub fn rank(&self, cell: [i32; 3]) -> Option<usize> {

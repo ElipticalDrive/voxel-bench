@@ -8,7 +8,7 @@ use mr_testing::{structure, images, knobbed};
 const SCREEN: [u32; 2] = [160, 100];
 
 /// `count` frames of discovery on the CPU and the GPU, at each of `sizes` of seed tiles, each
-/// equal those on the CPU without a round after the first; the graphs given `knobs`, the world
+/// equal those on the CPU without a round after the first; the structures given `knobs`, the world
 /// fed `world`.
 fn assert_equal(sizes: &[f64], knobs: &[(&str, &str, f64)], world: &[(&str, &str, f64)], count: usize) {
     let frames = |name: &str, size: f64| images(&knobbed(&structure(name), &[knobs, &[("seed", "size", size)]].concat()), world, SCREEN, count);

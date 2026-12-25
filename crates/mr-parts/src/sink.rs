@@ -1,6 +1,6 @@
-//! Where each output node's value goes: connections the program outside the graph makes, the
-//! graph unchanged. `NAME=window` shows output `NAME` in a window, `NAME=file:PATH` writes it to
-//! a file (a `.ppm` path: the image an observer makes of it; any other: its stored words, each
+//! Where each output node's value goes: connections the program outside the structure makes, the
+//! structure unchanged. `NAME=window` shows output `NAME` in a window, `NAME=file:PATH` writes it
+//! to a file (a `.ppm` path: the image an observer makes of it; any other: its stored words, each
 //! a little-endian u32), `NAME=none` drops it. Unconnected: an output an observer shows goes
 //! to the first display when one exists, else to `NAME.ppm` in the directory given; any other
 //! goes nowhere.
@@ -52,7 +52,7 @@ pub fn connections(args: &[String]) -> Result<Vec<(String, Sink)>, String> {
         .collect()
 }
 
-/// The sink of each output node (name, stored type) of a graph: the one `given`, else the
+/// The sink of each output node (name, stored type) of a structure: the one `given`, else the
 /// default (`display`: whether one exists; `dir`: where default files go, and relative paths
 /// given when `inside`). A sink given for no output node, a window for a type no observer shows
 /// or with no display: refused.

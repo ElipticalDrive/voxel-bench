@@ -1,12 +1,12 @@
-//! Renderers side by side, each isolated by a thread of its own: several graphs run at once,
-//! every frame equal to the same graph run alone; one failing (a crash in a node, a crash in
-//! the work handed to it, a graph that cannot be compiled, a crash while making it) is shown
+//! Renderers side by side, each isolated by a thread of its own: several structures run at once,
+//! every frame equal to the same structure run alone; one failing (a crash in a node, a crash in
+//! the work handed to it, a structure that cannot be compiled, a crash while making it) is shown
 //! as that renderer's failure, while the others go on. A failed renderer stays failed until
 //! restarted: then its frames are those of a program compiled anew with the knobs set since
 //! its start (and the inputs: a frame with none set anew is the same), whether a node, the work handed to it or setting a knob again crashed it or its
 //! thread died; a restart that cannot compile shows why and may be tried again, a knob it
 //! refuses is kept for the next, and a healthy renderer restarted starts over. Names no
-//! component: a crash is injected by wrapping a node's component found from the graph.
+//! component: a crash is injected by wrapping a node's component found from the structure.
 use mr_testing::{compiled, structure, outputs_at, sized};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -30,7 +30,7 @@ fn compile(g: &BuiltStructure, lib: &Library, options: Options) -> Option<Result
 /// One frame's outputs.
 type Frame = Vec<mr_core::compile::Output>;
 
-/// The graphs whose devices can be opened, with their frames run alone, one after another.
+/// The structures whose devices can be opened, with their frames run alone, one after another.
 fn alone() -> Vec<(&'static str, Vec<Frame>)> {
     NAMES
         .iter()
@@ -42,7 +42,7 @@ fn alone() -> Vec<(&'static str, Vec<Frame>)> {
         .collect()
 }
 
-/// A renderer running graph `name` as compiled with the default options.
+/// A renderer running structure `name` as compiled with the default options.
 fn start(name: &'static str) -> Renderer {
     Renderer::start(name, move || {
         compile(&structure(name), &mr_parts::library(), Options::default()).unwrap()
@@ -90,7 +90,7 @@ fn one_failing_leaves_the_others_going_on() {
     let alone = alone();
     let healthy: Vec<Renderer> = alone.iter().map(|(name, _)| start(name)).collect();
 
-    // A crash in a node: the first node of the first graph.
+    // A crash in a node: the first node of the first structure.
     let mut g = structure(NAMES[0]);
     let mut lib = mr_parts::library();
     let make = lib.listed(&g.nodes[0].component).unwrap().1.clone();
@@ -104,7 +104,7 @@ fn one_failing_leaves_the_others_going_on() {
     let in_node = Renderer::start("crash in a node", move || compile(&g, &lib, unfused).unwrap());
     // A crash in the work handed to the renderer, outside its program.
     let in_work = start(NAMES[0]);
-    // A graph that cannot be compiled, and a crash while making the program.
+    // A structure that cannot be compiled, and a crash while making the program.
     let invalid = Renderer::start("invalid", || {
         let g = mr_testing::built(|s| {
             let a = s.node("no_such_component").named("a");
@@ -120,8 +120,8 @@ fn one_failing_leaves_the_others_going_on() {
     let work_failed = in_work.ask(|_| panic!("injected crash")).wait().expect_err("a crash gave an answer");
     println!("crash in the work: {work_failed}");
     assert!(work_failed.at.contains("thread") && work_failed.reason.contains("injected crash"));
-    let invalid_failed = invalid.ask(|_| ()).wait().expect_err("an invalid graph ran");
-    println!("invalid graph: {invalid_failed}");
+    let invalid_failed = invalid.ask(|_| ()).wait().expect_err("an invalid structure ran");
+    println!("invalid structure: {invalid_failed}");
     assert!(invalid_failed.reason.contains("no_such_component"));
     let making_failed = making.ask(|_| ()).wait().expect_err("a crashed renderer ran");
     println!("crash while making: {making_failed}");
@@ -155,7 +155,7 @@ struct Steer {
 const SOUND: u8 = 0;
 const INVALID: u8 = 1;
 const PANICS: u8 = 2;
-/// The graph with its node `cam` renamed, so a knob of that node is refused.
+/// The structure with its node `cam` renamed, so a knob of that node is refused.
 const RENAMED: u8 = 3;
 
 /// Component `make`, its nodes failing when told to.
@@ -387,7 +387,7 @@ fn a_renderer_reports_its_pipeline_and_why_it_has_none() {
     assert!(!status.ran.is_empty() && !status.outputs.is_empty());
     println!("{name}: {:?}", status.edges.iter().map(|e| (&e.edge, &e.how)).collect::<Vec<_>>());
 
-    // A graph that cannot be compiled: the reasons, each with its place, and the failure text.
+    // A structure that cannot be compiled: the reasons, each with its place, and the failure text.
     let mut g = structure(name);
     g.nodes[0].component = "no_such_component".into();
     let reasons = Program::compile(&g, &mr_parts::library()).err().expect("invalid");

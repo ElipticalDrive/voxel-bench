@@ -38,7 +38,7 @@ pub const PROGRAMS: &[&str] = &["crates/mr-parts/programs"];
 pub const SOURCES: &[&str] = &["crates/mr-parts/tests/sources"];
 
 /// Whether `file` (its path in the tree) is test code, read as a program is: tests state
-/// graphs, as programs do, so they say the names of the parts in them as strings.
+/// structures, as programs do, so they say the names of the parts in them as strings.
 fn states_structures(file: &Path) -> bool {
     let at: Vec<&str> = file.iter().filter_map(|c| c.to_str()).collect();
     matches!(at[..], ["crates", _, "tests", ..] | ["crates", "mr-testing", ..] | [.., "linked.rs"])
@@ -232,7 +232,7 @@ pub fn violations_typed(root: &Path, only: Option<(&str, &str)>, types: &[(&str,
                 "nodes" => source || types.iter().any(|(c, t)| t == name && (generator == Some(c) || file.starts_with(root.join(PARTS).join("components").join(c)))),
                 _ => false,
             };
-            // A component's Rust value is its name too, said by what states graphs alone.
+            // A component's Rust value is its name too, said by what states structures alone.
             let says = source || states_structures(file.strip_prefix(root).unwrap());
             let value = *kind == "components" && !says && names_value(&code, name);
             if !file.starts_with(dir) && !user && (names(&code, name) || value) {

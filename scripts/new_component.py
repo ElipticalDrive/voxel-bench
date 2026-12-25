@@ -13,7 +13,7 @@ fact:` a fact of the component (`component()`, cases, regions), `// NEW(NAME) te
 test. Of a reference, what makes it one stays behind: its known answers and the fact `reference`
 (the copy is a technique). Then prints what must be written; the parts each port of the node type gives or reads in
 the type's other techniques (a technique giving fewer than the others cannot stand in their
-place in a graph whose readers read them), by the test `the_parts_of_its_type` of
+place in a structure whose readers read them), by the test `the_parts_of_its_type` of
 tests/component.rs (a build of that test where it is not built yet); how the unit test's helper
 is imported; and the checks it will meet (`scripts/check.py component NAME`). Nothing outside
 the new directory is written; records are made by the check (stage d). `--dry-run`: prints the
@@ -153,5 +153,5 @@ Checks it will meet, cheapest first, each said with its seconds:
  reads; (c) its WGSL: directive lines, builtin names at module scope, the grammar; (d) `one`:
  known answers, its check against the reference, the guard, its records written, a new key
  below 100 % said loudly unless its doc says `lossy`; (f) it in the place of a node of its
- type in a shipped graph, at every placement; (g) a few sampled graphs grown from it. Then commit; the batch's gate is the
+ type in a shipped structure, at every placement; (g) a few sampled structures grown from it. Then commit; the batch's gate is the
  whole `scripts/check.py clippy test`.""")

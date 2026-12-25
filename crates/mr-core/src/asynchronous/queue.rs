@@ -32,7 +32,7 @@ pub(crate) fn waiting(e: &EdgeSpec) -> Result<Option<u64>, String> {
     }
 }
 
-/// A part of a split graph: the caller's, or the producer of that index.
+/// A part of a split structure: the caller's, or the producer of that index.
 pub(crate) type PartId = Option<usize>;
 
 /// A part reading a source, as its queue is kept under: the caller's, or the producer of these

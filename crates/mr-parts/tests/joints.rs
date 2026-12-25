@@ -1,11 +1,11 @@
-//! The joints a pipeline is made of: each edge type an edge into a node of the shipped graphs
+//! The joints a pipeline is made of: each edge type an edge into a node of the shipped structures
 //! carries, once per way it can travel: into a device and out of one, from one engine of a
-//! device to another each way, late, and asynchronous. Each is one graph held to itself with
+//! device to another each way, late, and asynchronous. Each is one structure held to itself with
 //! that edge travelling plainly, never to another pipeline: across engines and in time bit for
 //! bit (late and asynchronous once the inputs stand still: the value arrived is the plain one),
 //! across devices within the rounding its components state for them. An edge type a new part
-//! brings adds its own ways; a new graph adds none unless it carries a type no other does. A way
-//! no graph can take is said with why. A crossing planted to lose its value is caught.
+//! brings adds its own ways; a new structure adds none unless it carries a type no other does. A
+//! way no structure can take is said with why. A crossing planted to lose its value is caught.
 use std::collections::BTreeMap;
 
 use mr_core::{Builds, Component, BuiltStructure, Library, Options, Port, Program, UnitSpec, Value, check::Compared, component_maker};
@@ -13,7 +13,7 @@ use mr_testing::{compiled, frame_stored, rounding_bound, shipped};
 
 const SIZE: [u32; 2] = [64, 40];
 
-/// Frames a graph runs, its inputs standing still: a late or asynchronous edge's reader has the
+/// Frames a structure runs, its inputs standing still: a late or asynchronous edge's reader has the
 /// value the plain edge gives by the last of them.
 const FRAMES: usize = 6;
 
@@ -118,8 +118,8 @@ fn differs(g: &BuiltStructure, k: usize, way: Way, lib: &Library, engines: [&str
     Ok((!said.is_empty()).then(|| said.join("; ")))
 }
 
-/// The edges into nodes of `structures` by the type their readers take, as (graph, edge), those of
-/// the smallest graph first.
+/// The edges into nodes of `structures` by the type their readers take, as (structure, edge), those
+/// of the smallest structure first.
 fn carrying(lib: &Library, structures: &[(String, BuiltStructure)]) -> BTreeMap<&'static str, Vec<(usize, usize)>> {
     let mut by: BTreeMap<&'static str, Vec<(usize, usize)>> = BTreeMap::new();
     let mut order: Vec<usize> = (0..structures.len()).collect();
@@ -218,8 +218,8 @@ fn losing(mut lib: Library, ty: &str) -> Library {
 }
 
 /// A value of a type sent as no words is seen by the comparison of the joint it crosses: the
-/// shipped graphs' first edge into a device, planted so, differs from it travelling plainly, and
-/// as the library has it, does not.
+/// shipped structures' first edge into a device, planted so, differs from it travelling plainly,
+/// and as the library has it, does not.
 #[test]
 fn a_crossing_losing_its_value_is_caught() {
     let (sound, api, _) = mr_testing::twice();

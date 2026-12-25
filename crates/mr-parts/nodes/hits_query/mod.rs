@@ -4,7 +4,7 @@
 //! a point in one gives ([`met`]).
 //!
 //! What the type cannot state: that `camera` must be the one that cast `hits`, on a frame of the
-//! size `view` says (any hits and any camera may be wired there); that is the graph's edges'.
+//! size `view` says (any hits and any camera may be wired there); that is the structure's edges'.
 use std::marker::PhantomData;
 use std::ops::Deref;
 

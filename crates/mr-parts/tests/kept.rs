@@ -24,14 +24,14 @@ const SCREEN: [u32; 2] = [160, 100];
 /// A world as cells and their materials (no entry: empty).
 type World = BTreeMap<[i32; 3], u32>;
 
-/// A program of a graph, its inputs given their first values but `world`, set per frame.
+/// A program of a structure, its inputs given their first values but `world`, set per frame.
 struct Run {
     p: Program,
     element: InputElement,
 }
 
 impl Run {
-    /// `None` where a device of the graph cannot be opened.
+    /// `None` where a device of the structure cannot be opened.
     fn new(structure: &str) -> Option<Run> {
         Run::with(structure, Options::default(), true)
     }
@@ -79,7 +79,7 @@ fn asking(g: &BuiltStructure, lib: &Library, skips: bool) -> BuiltStructure {
 /// The feature's name.
 const SKIP: &str = mr_core::compile::SKIP_UNCHANGED.name;
 
-/// The first world's geometry the graph's world source gives (all of it, as changes).
+/// The first world's geometry the structure's world source gives (all of it, as changes).
 fn first_world(structure: &str) -> World {
     let g = mr_testing::structure(structure);
     let inputs = mr_parts::inputs_of(&g);
@@ -140,7 +140,7 @@ fn a_structure_is_kept_while_nothing_changes_and_patched_by_what_changed() {
         assert_eq!(again.matching(&expected), 1.0, "{structure}: the kept image differs from a program made anew");
         shown += 1;
     }
-    assert!(shown > 0, "no graph ran");
+    assert!(shown > 0, "no structure ran");
 }
 
 /// The steady frame's and the edit's frame's image, functions run and bytes uploaded.
@@ -179,9 +179,9 @@ fn the_feature_off_and_writing_whole_give_the_same_images_and_counts_its_differe
         more += (bytes_whole > bytes) as usize;
         shown += 1;
     }
-    assert!(shown > 0, "no graph ran");
-    // A graph whose world crosses to a device writes more whole (none does on the CPU only).
-    assert!(more > 0 || shown == 1, "writing whole uploaded no more on any graph");
+    assert!(shown > 0, "no structure ran");
+    // A structure whose world crosses to a device writes more whole (none does on the CPU only).
+    assert!(more > 0 || shown == 1, "writing whole uploaded no more on any structure");
 }
 
 /// The feature set while the program runs, off, on and off again, over steady frames and edits:
@@ -227,7 +227,7 @@ fn the_feature_switched_while_running_changes_no_frame() {
         }
         shown += 1;
     }
-    assert!(shown > 0, "no graph ran");
+    assert!(shown > 0, "no structure ran");
 }
 
 /// A node reading its view for the features it requests alone is made with them and not run
@@ -353,7 +353,7 @@ fn fed_still(lib: &Library, g: &mut BuiltStructure, id: &str, name: &str, given:
     Ok(())
 }
 
-/// The graph of node `c` of component `name` fed by what stands still, and with `changing` by
+/// The structure of node `c` of component `name` fed by what stands still, and with `changing` by
 /// changes ([`fed_still`]), each output shown, an open one through the probe of its type, on the
 /// device its code is for.
 fn still_structure(lib: &Library, name: &str, changing: bool) -> Result<BuiltStructure, String> {
@@ -389,7 +389,7 @@ const NEED_THEIR_STATE: &[(&str, &str)] = &[];
 
 /// Every component of the library making its state of a value given whole makes it once: with
 /// the same inputs in three runs, the first makes it and the third does not, unless it is
-/// listed with the reason it needs the state it replaces. One graph per component.
+/// listed with the reason it needs the state it replaces. One structure per component.
 #[test]
 fn a_state_made_of_a_value_given_whole_is_not_made_again_while_it_stands() {
     let _keep = mr_core::Keep::new();
@@ -503,7 +503,7 @@ fn differs(skipping: &Given, all: &Given) -> Option<usize> {
 
 /// Every pure function of the library folding changes into its state gives over empty changes
 /// what it gave before them, so none that counts its runs or learns from its own last output
-/// states itself pure: skipped in the frames of no change and run in the others, its graph
+/// states itself pure: skipped in the frames of no change and run in the others, its structure
 /// gives what it gives with every function run in every frame.
 #[test]
 fn a_function_folding_changes_gives_the_same_not_run_over_an_empty_one() {
@@ -516,7 +516,7 @@ fn a_function_folding_changes_gives_the_same_not_run_over_an_empty_one() {
         if found.is_empty() {
             continue;
         }
-        // A generator belongs outside a graph: its functions stand in one as a technique's.
+        // A generator belongs outside a structure: its functions stand in one as a technique's.
         let mut lib = lib.clone();
         if c.meta.contains(&("is", "generator")) {
             let c = Component { meta: &[("is", "technique")], ..c.clone() };
@@ -545,7 +545,7 @@ fn a_function_folding_changes_gives_the_same_not_run_over_an_empty_one() {
 }
 
 /// A technique asking its blocks in turn, by a count of its runs, planted as pure: it stands
-/// still over empty changes, and its graph gives other blocks than running it does.
+/// still over empty changes, and its structure gives other blocks than running it does.
 #[test]
 fn a_function_counting_its_runs_planted_as_pure_is_found() {
     let _keep = mr_core::Keep::new();

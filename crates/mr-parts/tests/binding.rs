@@ -11,7 +11,7 @@
 //!   included, says one (a frame's size is a value at an input node; grids are sized by values).
 //!
 //! A renderer written as a Rust program (`programs/`) names components by
-//! strings (`naming::PROGRAMS`), and so does test code, which states graphs.
+//! strings (`naming::PROGRAMS`), and so does test code, which states structures.
 //!
 //! "Names" means, in code (comments and text for people left out, `naming::code_of`): the
 //! string `"name"`, or `name` joined to a path by `::`.

@@ -643,7 +643,7 @@ fn fed_whole(g: &mut BuiltStructure, lib: &Library, into: &str, c: &Component) {
     }
 }
 
-/// A graph of the one unit `k`, on the device `device`.
+/// A structure of the one unit `k`, on the device `device`.
 fn on_device(device: &str) -> BuiltStructure {
     BuiltStructure { topology: Topology { units: vec![UnitSpec::on("k", &[device])], default: None }, ..BuiltStructure::default() }
 }
@@ -1284,7 +1284,7 @@ fn places(lib: &Library, native: bool) -> Vec<Place> {
 /// An output to read open functions of, by index, and the API they are called in.
 type CalledIn = (usize, &'static str);
 
-/// A graph being written: each input bound to a node of its type made for it.
+/// A structure being written: each input bound to a node of its type made for it.
 struct Wiring<'a> {
     lib: &'a Library,
     parts: &'a [Part],
@@ -1428,7 +1428,7 @@ fn opens(c: &Component, port: usize, api: &str) -> bool {
     c.functions.iter().any(|f| f.domain == Domain::Open && f.writes_output(port) && f.apis.contains(&api))
 }
 
-/// The graph of a node (`n0`) of component `name`, `knobs` set, each node on the first of
+/// The structure of a node (`n0`) of component `name`, `knobs` set, each node on the first of
 /// `places` it has code for: its stored outputs shown, each open one through a component reading
 /// it (a probe where there is one) at the first place it has code for; `sharing` values, each
 /// stored output also through a component reading it at its own index, where there is one.
@@ -1487,9 +1487,10 @@ fn shown(
     (!shown.is_empty()).then_some(w.structure)
 }
 
-/// The graphs a component is run in at `places`, each with what is set in it: its knobs at their
-/// defaults, each mode of one (a fault only two knobs' modes together show is not seen: none is
-/// known, and pairs grow with the square of the modes), and each feature its outputs support off; and the settings no graph could be made for.
+/// The structures a component is run in at `places`, each with what is set in it: its knobs at
+/// their defaults, each mode of one (a fault only two knobs' modes together show is not seen: none
+/// is known, and pairs grow with the square of the modes), and each feature its outputs support
+/// off; and the settings no structure could be made for.
 fn settings(
     lib: &Library,
     parts: &[Part],
@@ -1569,7 +1570,7 @@ fn unfused() -> mr_core::Options {
 }
 
 /// A function that does not declare that it writes its node's state changes none: every
-/// component of the library with native code, in every graph of [`settings`] (its functions
+/// component of the library with native code, in every structure of [`settings`] (its functions
 /// without native code, and what reads them, on a device), over three frames on made inputs. A
 /// call of such a function leaves the node's words as they were; made twice instead of once it
 /// leaves every frame of the component's outputs, stored or read through another component, as
@@ -1578,7 +1579,7 @@ fn unfused() -> mr_core::Options {
 /// a cache set once). Not seen: what neither words nor the outputs of three frames show.
 #[test]
 fn a_function_changes_no_state_it_does_not_declare() {
-    // The graphs answering on a device find it open.
+    // The structures answering on a device find it open.
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
     let parts = mr_core::meta::meanings(&lib);
@@ -1616,18 +1617,18 @@ fn a_function_changes_no_state_it_does_not_declare() {
             failed.push(format!("{name}: `{}` was not called", f.name));
         }
     }
-    println!("{structures} graphs run, {} declarations of the watched library made", with.components_made());
+    println!("{structures} structures run, {} declarations of the watched library made", with.components_made());
     assert!(structures > 0);
     assert!(with.components_made() <= 2 * parts.len(), "declarations made anew per component watched");
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
 /// Code built together changes no state its functions do not declare: every component of the
-/// library, in every graph of [`settings`] sharing values so that reads are fused, its built code
-/// run again in its unfused form after every frame, on the same nodes ([`mr_core::SwapCheck`]):
-/// the outputs of both are equal, and every frame is as it is where nothing runs again. Not seen:
-/// a function built nowhere; built code beside which nothing can run (said); state a call again
-/// does not change.
+/// library, in every structure of [`settings`] sharing values so that reads are fused, its built
+/// code run again in its unfused form after every frame, on the same nodes
+/// ([`mr_core::SwapCheck`]): the outputs of both are equal, and every frame is as it is where
+/// nothing runs again. Not seen: a function built nowhere; built code beside which nothing can run
+/// (said); state a call again does not change.
 #[test]
 fn built_code_changes_no_state_its_functions_do_not_declare() {
     let lib = mr_parts::library();
@@ -1648,7 +1649,7 @@ fn built_code_changes_no_state_its_functions_do_not_declare() {
             let named = |at: &str| {
                 let (id, rest) = at.split_once('.').expect("node.name");
                 let id = id.split(' ').next().expect("a name");
-                let node = structure.nodes.iter().find(|n| n.id == id).expect("a node of the graph");
+                let node = structure.nodes.iter().find(|n| n.id == id).expect("a node of the structure");
                 format!("{}.{rest}", node.component)
             };
             for e in p.edges().iter().filter(|e| e.how == mr_core::EdgeHow::Fused) {
@@ -1785,8 +1786,8 @@ impl Backend for Reading {
 
 /// Code on a device changes no state its functions do not declare: every component of the
 /// library with code in an API that is not native, at each place such an API reaches, in every
-/// graph of [`settings`], apart and (sharing values) fused, over three frames. The state bound to
-/// a function's code (of its node, of the nodes whose functions are compiled into it) is all it
+/// structure of [`settings`], apart and (sharing values) fused, over three frames. The state bound
+/// to a function's code (of its node, of the nodes whose functions are compiled into it) is all it
 /// could change besides its outputs: read back before and after it runs, what is not declared is
 /// as it was.
 #[test]
@@ -1825,7 +1826,7 @@ fn code_on_a_device_changes_no_state_its_functions_do_not_declare() {
             }
         }
     }
-    println!("{structures} graphs run");
+    println!("{structures} structures run");
     assert!(failed.is_empty(), "{failed:#?}");
 }
 

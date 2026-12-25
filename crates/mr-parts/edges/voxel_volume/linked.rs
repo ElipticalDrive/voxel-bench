@@ -84,7 +84,7 @@ fn pass(ty: Port, counts: Arc<Counts>) -> Component {
     }
 }
 
-/// The spine's graph cut to its hits (camera, storage, walk, rays), output `hits`; the ids of
+/// The spine's structure cut to its hits (camera, storage, walk, rays), output `hits`; the ids of
 /// its storage and walk.
 struct Spine {
     g: BuiltStructure,
@@ -96,7 +96,7 @@ struct Spine {
 type Store = (&'static str, &'static str, Port);
 /// A walk: its name, its input's name and its output's.
 type Walk = (&'static str, &'static str, &'static str);
-/// A part as a graph names it: its name, its input's name and its output's.
+/// A part as a structure names it: its name, its input's name and its output's.
 type Named<'a> = (&'a str, &'a str, &'a str);
 
 /// The spine's hits by its shape (camera, storage, walk, rays found as the tests find them).
@@ -126,7 +126,7 @@ fn spine() -> Spine {
 }
 
 impl Spine {
-    /// The type of node `id`'s port an edge of the graph reaches: its input if `to`, else its
+    /// The type of node `id`'s port an edge of the structure reaches: its input if `to`, else its
     /// output.
     fn ty(&self, lib: &Library, id: &str, to: bool) -> TypeId {
         let node = self.g.nodes.iter().find(|n| n.id == id).unwrap();

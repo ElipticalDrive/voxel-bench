@@ -1,8 +1,8 @@
 //! Failure is defined: every kind of failure, injected, is shown and leaves the program (or
-//! its caller) running. A crash injected into any node of a graph, on the CPU and on the GPU,
+//! its caller) running. A crash injected into any node of a structure, on the CPU and on the GPU,
 //! fails that frame naming the node (a panic reads `panicked: ...`, a native refusal by
 //! `mr_core::refuse` reads `refused: ...` and prints nothing); the program lives on, giving
-//! the same failure for every later frame, and the graph compiled again runs. Code that does not build is refused at
+//! the same failure for every later frame, and the structure compiled again runs. Code that does not build is refused at
 //! compilation, or, built in the background for the fused form, shown while the dynamic form
 //! runs on. Through a wrapped API: a fused build that fails or panics, a crash in the
 //! compiler, a buffer beyond the device's limits, work beyond its limits at run time, a knob
@@ -243,7 +243,7 @@ fn break_code(code: &str) -> String {
 
 /// Each node's code for each API, broken in turn ([`break_code`]): refused at compilation where the
 /// dynamic form builds it, else the fused form's build fails and is shown while the dynamic
-/// form runs on, its frames those of the unbroken graph.
+/// form runs on, its frames those of the unbroken structure.
 #[test]
 fn code_that_does_not_build_is_shown_and_the_program_runs_on() {
     let (mut refused, mut ran_on) = (0, 0);
@@ -458,7 +458,7 @@ fn with_api_wrapped(a: usize, inject: &Arc<Inject>) -> mr_core::Library {
     lib
 }
 
-/// Each API of the library wrapped in turn, in each graph: every kind of failure it can
+/// Each API of the library wrapped in turn, in each structure: every kind of failure it can
 /// inject is shown, and the program (or the caller of the compiler) lives on.
 #[test]
 fn injected_failures_leave_the_program_running() {
@@ -534,7 +534,7 @@ fn injected_failures_leave_the_program_running() {
             }
 
             // The device's limits exceeded while a frame runs: that frame fails, the program
-            // stays failed, the graph compiled again runs.
+            // stays failed, the structure compiled again runs.
             for m in [Mode::BeyondSize, Mode::BeyondDispatch] {
                 let mut p = compile(&g, &lib).unwrap();
                 p.finish_builds();
@@ -565,7 +565,7 @@ fn injected_failures_leave_the_program_running() {
 
 /// A device that does not finish (a read of the wrapped API says so: no such work is made)
 /// fails the frame, naming exactly the functions run on it since it was last read; the program
-/// stays failed and the graph compiled again runs.
+/// stays failed and the structure compiled again runs.
 #[test]
 fn a_device_that_does_not_finish_fails_the_frame_naming_what_was_submitted() {
     let _keep = mr_core::Keep::new();
@@ -700,7 +700,7 @@ fn a_value_of_another_type_than_its_output_is_refused_naming_the_output() {
 /// first frame, built in the background, rebuilt for a knob change (the wrapped API saying
 /// its code holds knob values). Each built function is checked, equal when the build is
 /// honest; a build that differs is shown as different and the program runs on; with no
-/// checks asked, none is made. Each API of the library wrapped in turn, in each graph. The
+/// checks asked, none is made. Each API of the library wrapped in turn, in each structure. The
 /// knob changed first is one of a node whose code a function with fused reads computes in
 /// place (its own, or a writer fused into it); the one changed next one of a node outside it (in the spine
 /// the storage, its state starting over empty): the check is again made against the build
@@ -718,7 +718,7 @@ fn built_code_is_compared_where_it_replaces_the_dynamic_form() {
         for a in 0..mr_parts::library().apis().len() {
             let lib = with_api_wrapped(a, &inj);
             let api = lib.apis()[a].0;
-            // The first knob of a node of the graph among `held` (or outside it): the node, the
+            // The first knob of a node of the structure among `held` (or outside it): the node, the
             // knob, a value other than its default.
             let first_knob = |held: &HashSet<String>, inside: bool| {
                 g.nodes.iter().filter(|n| held.contains(&n.id) == inside).find_map(|n| {
@@ -853,7 +853,7 @@ fn a_value_of_another_element_than_its_input_holds_is_refused_naming_the_input()
     // A type of members is held as its members, each listed among the stored types.
     let types: Vec<_> = types.into_iter().filter(|t| !t.1.has_members()).collect();
     for (name, port) in &types {
-        // A graph output asks every part its type states but those its input node states (a
+        // A structure output asks every part its type states but those its input node states (a
         // request by its knobs, no part of the value given).
         let g = built(|s| {
             let i = s.input(name).named("i");
@@ -884,7 +884,8 @@ fn a_value_of_another_element_than_its_input_holds_is_refused_naming_the_input()
         assert!(p.program.next_stored().unwrap()[0].1 == before, "{name}: refused, it runs on as it was");
     }
     assert!(others > 0 && fewer > 0);
-    // Fed by a world of another type: the first input of a graph a world feeds and one it does not.
+    // Fed by a world of another type: the first input of a structure a world feeds and one it does
+    // not.
     let g = structure(GRAPH_NAMES[0]);
     let Some(mut p) = compile(&g, &mr_parts::library()) else { return };
     let inputs = p.inputs();

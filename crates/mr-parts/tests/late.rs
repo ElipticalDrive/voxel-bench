@@ -1,9 +1,9 @@
-//! Edges from the previous frame (`late`). Any one edge of a graph, marked late, makes the graph
-//! show each frame what it showed the frame before where the edge's source depends on the world
-//! input (fed changed cells every frame, nothing else changing), and the same frame where it
+//! Edges from the previous frame (`late`). Any one edge of a structure, marked late, makes the
+//! structure show each frame what it showed the frame before where the edge's source depends on the
+//! world input (fed changed cells every frame, nothing else changing), and the same frame where it
 //! does not or the parts it hands its reader do not change (an input node's edge, whose value
 //! is the same every frame; the world's materials): on the CPU, the GPU and
-//! across them, fused or not, CPU and GPU forms of a graph alike. An edge carrying open
+//! across them, fused or not, CPU and GPU forms of a structure alike. An edge carrying open
 //! functions carries them over its node's state as the run before ended (a volume, a walk:
 //! the world's edits seen a frame late). The first frame takes the empty value of the type (no
 //! items, a grid of empty elements; open functions: every ray misses, so one colour), a grid
@@ -11,8 +11,8 @@
 //! the GPU, fused and not); a value with no grid extent of its own (a set of items, open
 //! functions, an input value) is carried across a change of size. A camera states no
 //! empty value, so it is refused as a type mismatch. A cycle is
-//! invalid unless a timing breaks it: the iterated edge of a graph replaced by a plain edge is
-//! refused, by a late one runs. Graphs are configured only by knobs on node ids; no component
+//! invalid unless a timing breaks it: the iterated edge of a structure replaced by a plain edge is
+//! refused, by a late one runs. Structures are configured only by knobs on node ids; no component
 //! is named.
 use mr_testing::{compiled, frame, frame_stored, structure, unopened};
 
@@ -114,7 +114,7 @@ fn changes(g: &BuiltStructure, k: usize) -> Option<bool> {
 
 #[test]
 fn a_late_edge_carries_the_previous_frame() {
-    // Per (graph family, edge, fuse), the frames of its first graph: the others equal them.
+    // Per (structure family, edge, fuse), the frames of its first structure: the others equal them.
     let mut families: std::collections::HashMap<(String, String, bool), Vec<Image>> = Default::default();
     for name in NAMES {
         let g = structure(name);
@@ -166,7 +166,7 @@ fn a_late_edge_carries_the_previous_frame() {
                         for i in 0..FRAMES {
                             let (a, b) = (&got[i], &first[i]);
                             let equal = if a.rgb.is_empty() && b.rgb.is_empty() { 1.0 } else { a.matching(b) };
-                            assert!(equal == 1.0, "{name} (fuse {fuse}), {edge} late, frame {i}: {:.4} % as its family's first graph", 100.0 * equal);
+                            assert!(equal == 1.0, "{name} (fuse {fuse}), {edge} late, frame {i}: {:.4} % as its family's first structure", 100.0 * equal);
                         }
                     }
                     None => {
@@ -244,8 +244,8 @@ fn late_edges_from_one_output_each_carry_its_value() {
 
 /// A value carried late into a writer compiled into its reader (the spine with a planted
 /// effect, halving each colour, shown and a second behind it, reading it fused): frame by frame, as the size changes (to no pixels and
-/// back), what the graph shows unfused, on the CPU and on the GPU (skipped where `gpu` cannot be
-/// opened); the first frame and each first one of another size show the empty value.
+/// back), what the structure shows unfused, on the CPU and on the GPU (skipped where `gpu` cannot
+/// be opened); the first frame and each first one of another size show the empty value.
 #[test]
 fn a_late_value_read_by_a_writer_compiled_into_its_reader() {
     let lib = mr_parts::planted::bare::library();
@@ -495,9 +495,9 @@ type Frame = Vec<(String, Vec<u32>)>;
 /// Values with no grid extent of their own are carried across a change of the frame's size: a
 /// late set of items, late open functions and a late input value hold in each frame what they
 /// held at the end of the frame before (the first frame: the empty value), also in the first
-/// frame of another size, in which the graph's grids change extent. Planted nodes, natively, on
-/// the spine graphs (their image's grids changing size), compared with the same graph with no
-/// edge late; the input is the one whose value holds the frame's size.
+/// frame of another size, in which the structure's grids change extent. Planted nodes, natively, on
+/// the spine structures (their image's grids changing size), compared with the same structure with
+/// no edge late; the input is the one whose value holds the frame's size.
 #[test]
 fn values_with_no_grid_extent_are_carried_across_a_change_of_size() {
     let _keep = mr_core::Keep::new();

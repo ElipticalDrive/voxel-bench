@@ -1,4 +1,4 @@
-//! The planted plane and mark reader (`mr_parts::edges::ray_query::planted`) in graphs: a hit
+//! The planted plane and mark reader (`mr_parts::edges::ray_query::planted`) in structures: a hit
 //! holds both parts, either or none, on the CPU and the GPU, apart and fused. Here rather than
 //! in the module's unit tests, which may not reach mr-testing (`tests/one_library.rs`); linked
 //! against the library as other crates link it (`tests/linked.rs`).
@@ -17,7 +17,7 @@ fn library() -> Library {
     lib
 }
 
-/// Where the graph's nodes run and how the hits reach the shading. (Code the scalar API
+/// Where the structure's nodes run and how the hits reach the shading. (Code the scalar API
 /// builds takes the library's own types, not this test binary's: no fused scalar case.)
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum How {

@@ -1,6 +1,6 @@
-//! The program's chain of post effects, run after a graph on its outputs: a tone curve run by the
-//! chain is the curve worked on the host, before and after its knob changes; each post effect fed
-//! by the spine runs by a chain after it, and each so is its reference run so; a type
+//! The program's chain of post effects, run after a structure on its outputs: a tone curve run by
+//! the chain is the curve worked on the host, before and after its knob changes; each post effect
+//! fed by the spine runs by a chain after it, and each so is its reference run so; a type
 //! nothing given is of is refused by name; a restart drops the history an effect holds; and of
 //! two outputs of one type, each fed by its own view, the chain refines the one it names, given
 //! the view feeding it, and says which it could refine where it names none.
@@ -268,7 +268,7 @@ fn twice(g: &BuiltStructure) -> BuiltStructure {
 /// view's frame number (and nothing else but its history), run on [`twice`] the spine, the
 /// second copy's colours halved and its view at another frame, gives on each output named what
 /// the chain gives on that output and its view alone, and the two differ. Named none, it says
-/// the outputs it could refine; named one the graph lacks or of another type, it says so.
+/// the outputs it could refine; named one the structure lacks or of another type, it says so.
 #[test]
 fn of_two_outputs_of_one_type_the_named_one_is_refined_with_its_own_view() {
     let g = structure("spine");

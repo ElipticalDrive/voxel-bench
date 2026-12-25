@@ -1,4 +1,4 @@
-//! The edges of the graph bound: ports by name, inputs to slots, who writes a slot.
+//! The edges of the structure bound: ports by name, inputs to slots, who writes a slot.
 
 use std::collections::{HashMap, HashSet};
 
@@ -12,7 +12,7 @@ use super::{
     rounds::Iterated,
 };
 
-/// The edges of a graph, bound.
+/// The edges of a structure, bound.
 #[derive(Default)]
 pub(super) struct Edges {
     /// Those marked `iterated`, bound apart from the rest.
@@ -20,12 +20,12 @@ pub(super) struct Edges {
     /// Those marked `late`, their inputs bound to [`LATE`] until their own slots and nodes are
     /// made.
     pub(super) late: Late,
-    /// Per edge of the graph, the input it binds (node, input), once bound.
+    /// Per edge of the structure, the input it binds (node, input), once bound.
     pub(super) ends: Vec<Option<(usize, usize)>>,
     /// The inputs (node, input) of edges refused, or from what is: what they are bound to is
     /// refused already, so nothing more is said of it, unbound or not.
     refused: HashSet<(usize, usize)>,
-    /// The nodes an input of which is not bound as the graph says or as they need: what they do
+    /// The nodes an input of which is not bound as the structure says or as they need: what they do
     /// is not known.
     pub(super) unsure: HashSet<usize>,
 }

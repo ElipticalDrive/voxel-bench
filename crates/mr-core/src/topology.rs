@@ -63,7 +63,7 @@ impl std::fmt::Display for Machine {
 /// A unit as a program states it (see the module's documentation).
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct UnitSpec {
-    /// Its name in the graph.
+    /// Its name in the structure.
     pub name: String,
     /// The machine it is part of.
     pub machine: Machine,

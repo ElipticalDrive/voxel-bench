@@ -1,7 +1,7 @@
 //! The spine (camera and world, one voxel storage, a walk, primary rays, shading) and the world's
-//! faces scattered into the screen, each held to itself: what the compiler does to a graph
+//! faces scattered into the screen, each held to itself: what the compiler does to a structure
 //! (placements on devices, nodes split across devices, APIs chosen, one-unit units, live knobs,
-//! fusion) leaves its picture what the same graph gives unfused on the host ([`plain`]), word
+//! fusion) leaves its picture what the same structure gives unfused on the host ([`plain`]), word
 //! for word, their components being exact. Components themselves are checked against their
 //! types' references by the component checks (`tests/references.rs`), and each edge type for
 //! each way it can travel by `tests/joints.rs`.
@@ -13,7 +13,7 @@ use mr_core::{Builds, BuiltStructure, Library, MakeComponent, Options, Program, 
 
 const SCREEN: [u32; 2] = [160, 100];
 
-/// The spine's nodes and edges as the graph's shape gives them: the node its output shows
+/// The spine's nodes and edges as the structure's shape gives them: the node its output shows
 /// (shading), the one feeding it (the rays), the feeder of the rays that is itself fed by a
 /// node (the walk), the feeder of the rays that nothing feeds (the camera).
 struct Spine {
@@ -26,7 +26,7 @@ struct Spine {
     hits_in: String,
     /// The camera's edge into the rays, at the rays' end.
     camera_in: String,
-    /// The graph's output, at the shading's end.
+    /// The structure's output, at the shading's end.
     colour: String,
 }
 
@@ -158,7 +158,7 @@ fn scattered_faces_are_the_same_fused_or_not() {
 /// each of its nodes is right on its device and each edge crossing between devices is right.
 /// Each component on each device its code offers is held to its type's reference by the
 /// component checks (`tests/references.rs`, at every placement; `tests/swaps.rs`, in the place
-/// of its type in the shipped graphs at every placement its code offers), each edge type
+/// of its type in the shipped structures at every placement its code offers), each edge type
 /// crossing between devices (or engines) each way by `tests/joints.rs`; here a fixed number is
 /// drawn per run ([`DRAWN`], from [`seed`]: `MR_DRAW_SEED` draws them again), so the work never
 /// grows with the product of nodes, components and places.
@@ -170,10 +170,10 @@ fn most_varied(made: &mr_core::meta::Made, g: &BuiltStructure) -> usize {
     (0..g.nodes.len()).rev().max_by_key(|&i| alternatives(made, &g.nodes[i].component).len()).expect("a node")
 }
 
-/// The components that may stand in the place of component `c`, which a node of a shipped graph
+/// The components that may stand in the place of component `c`, which a node of a shipped structure
 /// is, and give its answer: those of its node type stating its subtype
 /// ([`mr_core::meta::subtype`]; another subtype, such as a camera of another projection, gives
-/// another answer by design), but for a generator, which is no node of a graph. `c` among them.
+/// another answer by design), but for a generator, which is no node of a structure. `c` among them.
 fn alternatives(made: &mr_core::meta::Made, c: &str) -> Vec<&'static str> {
     let p = made.part(c).unwrap_or_else(|| panic!("`{c}` in the library"));
     let ty = p.ty.unwrap_or_else(|| panic!("`{c}` has a node type"));
@@ -206,8 +206,9 @@ fn alternatives_are_of_the_slot_s_subtype() {
     assert!(!alt.contains(&"planted_other"), "{alt:?}");
 }
 
-/// Each graph of `tried` (what it is, the graph) compiled with `lib` and, where valid, held to
-/// itself ([`assert_matches_in`]), at once on all cores; an invalid one may only be refused for reasons
+/// Each structure of `tried` (what it is, the structure) compiled with `lib` and, where valid, held
+/// to itself ([`assert_matches_in`]), at once on all cores; an invalid one may only be refused for
+/// reasons
 /// `allowed` admits, or for a device not reached here. Whether each was valid.
 fn valid_matching(lib: &Library, tried: &[(String, BuiltStructure)], allowed: fn(&str) -> bool) -> Vec<bool> {
     mr_core::check::each_at_once(tried, |(what, g)| match Program::compile(g, lib).map(mr_testing::fed) {
@@ -243,7 +244,7 @@ fn placed(g: &BuiltStructure) -> String {
     format!("{at:?}")
 }
 
-/// The spine and the faces graph with a unit `gpu` on the device `gpu`; `None` (said as
+/// The spine and the faces structure with a unit `gpu` on the device `gpu`; `None` (said as
 /// skipped) where that device cannot be opened.
 fn with_gpu_unit() -> Option<Vec<(&'static str, BuiltStructure)>> {
     if !opens(&structure("spine walk.place=gpu prim.place=gpu shade.place=gpu"), &mr_parts::library()) {
@@ -261,8 +262,8 @@ fn with_gpu_unit() -> Option<Vec<(&'static str, BuiltStructure)>> {
     )
 }
 
-/// [`DRAWN`] placements of each of the spine and the faces graph drawn from [`seed`]: its node of
-/// the most alternatives ([`most_varied`]) given one of them, each node in the default unit or
+/// [`DRAWN`] placements of each of the spine and the faces structure drawn from [`seed`]: its node
+/// of the most alternatives ([`most_varied`]) given one of them, each node in the default unit or
 /// the unit on `gpu`. Each valid one gives what it gives on the host; an invalid one may only lack code or a
 /// stored form. Skipped where `gpu` cannot be opened.
 #[test]
@@ -294,7 +295,7 @@ fn drawn_placements_give_what_the_host_does() {
 /// Nodes split across both devices of a unit of two (each device running a share of the cells),
 /// every other node on one of them: each node split alone, the rest on either device, once; and
 /// [`DRAWN`] more drawn from [`seed`] (the storage of its own subtype, each node split or on
-/// either device). Each valid graph gives what it gives on the host; an invalid one may only be split
+/// either device). Each valid structure gives what it gives on the host; an invalid one may only be split
 /// where its work is not per pixel, lack code or a stored form, or ask for what is not run yet;
 /// at least four are valid. Skipped where `gpu` cannot be opened.
 #[test]
@@ -485,7 +486,7 @@ fn a_unit_on_one_device_drives_itself() {
     assert_matches(&g, "all in one unit on the GPU");
 }
 
-/// A view set while the program runs gives what the graph compiled with it gives on the host,
+/// A view set while the program runs gives what the structure compiled with it gives on the host,
 /// and a knob its code holds may change; an unknown knob or node is refused.
 #[test]
 fn knobs_change_live() {
@@ -535,7 +536,7 @@ fn fusion_off_and_on_agree() {
     let lib = mr_parts::library();
     let s = Spine::of(&structure("spine"));
     let all_gpu = all_on_the_gpu();
-    // Per graph: whether prim.hits fuses, and how many functions the fused form does not run
+    // Per structure: whether prim.hits fuses, and how many functions the fused form does not run
     // (on the CPU the camera's, the store's and the walk's open functions are compiled into the
     // rays too).
     let cases = [
@@ -659,7 +660,7 @@ fn fusion_off_and_on_agree() {
     }
 }
 
-/// The graph decides fusion per edge: `apart` keeps an edge stored where the rule would fuse
+/// The structure decides fusion per edge: `apart` keeps an edge stored where the rule would fuse
 /// it, `fuse` is refused with the rule's reason where it cannot be, and on an edge carrying an
 /// open function; fusion off ignores the marks. Every edge's outcome is shown.
 #[test]

@@ -1,5 +1,5 @@
-//! The world is one input node of a graph, its parts given where a node reads them: in a
-//! shipped graph, a part no node reads (lighting where the view requests none, pictures
+//! The world is one input node of a structure, its parts given where a node reads them: in a
+//! shipped structure, a part no node reads (lighting where the view requests none, pictures
 //! without textures) is no input of the program, so it is neither fed, stored nor bound.
 use mr_core::{BuiltStructure, Program};
 use mr_testing::{structure, set_field};

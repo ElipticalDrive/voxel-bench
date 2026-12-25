@@ -1,13 +1,13 @@
 //! Post-processing: the frame blended with the last frame's result, each channel to
-//! `last + w (c - last)` with `w` the knob `weight` (the new frame's share): wired as the graphs
-//! keep a value from the last frame, its output back to its input `last` by a late edge. Where
-//! there is no last frame (the first frame, or after the view's size changed) the late edge
+//! `last + w (c - last)` with `w` the knob `weight` (the new frame's share): wired as the
+//! structures keep a value from the last frame, its output back to its input `last` by a late edge.
+//! Where there is no last frame (the first frame, or after the view's size changed) the late edge
 //! gives a grid of black, so the frame starts at `w` times its colour and brightens frame by
 //! frame. Colours are blended as they are, negative ones too, each channel by the family's
 //! exact blend rounded once ([`crate::blend::blend`]).
 //!
 //! What the component cannot state: that `last` must be its own output of the frame before (any
-//! colours of the same view may be wired there); that is the graph's edge, not the component's.
+//! colours of the same view may be wired there); that is the structure's edge, not the component's.
 use std::sync::Arc;
 
 use crate::blend::blend;

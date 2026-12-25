@@ -1,6 +1,6 @@
-//! The structure a worker's program built, as the worker reports it: a graph as a
+//! The structure a worker's program built, as the worker reports it: its data as a
 //! [`Structure`](crate::Structure) builds it, with the places of its calls. An internal report
-//! between the two ends of a connection, no form for writing graphs. The components the program
+//! between the two ends of a connection, no form for writing pipelines. The components the program
 //! defines come with it as their declarations ([`Declared`]), their code staying there.
 use std::io;
 
@@ -19,7 +19,7 @@ pub(super) fn built_out(m: Out, structure: &BuiltStructure) -> Result<Out, Strin
     let BuiltStructure { topology, inputs, nodes, groups, edges, outputs, without, held, asked, stated, gated, refused, checked, unoffered, places } = structure;
     let set = [!without.is_empty(), !held.is_empty(), !asked.is_empty(), !stated.is_empty(), !gated.is_empty(), !refused.is_empty(), *checked, !unoffered.is_empty()];
     if set.contains(&true) || inputs.iter().any(|i| !i.knobs.is_empty()) {
-        return Err("the graph holds what only the system sets".into());
+        return Err("the structure holds what only the system sets".into());
     }
     let m = count(m, &topology.units, |m, u| {
         let UnitSpec { name, machine: _, devices, cores, driver, members, places } = u;
@@ -48,7 +48,7 @@ pub(super) fn built_out(m: Out, structure: &BuiltStructure) -> Result<Out, Strin
     Ok(places_out(m, places))
 }
 
-/// A graph reported ([`built_out`]).
+/// A structure reported ([`built_out`]).
 pub(super) fn built_in(m: &mut In) -> io::Result<BuiltStructure> {
     let mut g = BuiltStructure::default();
     g.topology.units = list(m, |m| {

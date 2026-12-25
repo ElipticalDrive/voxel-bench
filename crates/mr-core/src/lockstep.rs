@@ -17,22 +17,23 @@
 //! machines meet only through gates, which stay apart. A writing part that makes outputs stays
 //! apart too: the caller takes them at its own pace.
 //!
-//! [`apart`] is the whole rule, read from the graph and from what its nodes state of themselves
-//! before anything is compiled. The graph is split again with the edges it lets go made ordinary
-//! ([`crate::asynchronous`]), so whatever holds within a part (order, placement, the rules of
-//! fusion, observing) holds across them, by the same code, and a chain of any length is one part.
+//! [`apart`] is the whole rule, read from the structure and from what its nodes state of themselves
+//! before anything is compiled. The structure is split again with the edges it lets go made
+//! ordinary ([`crate::asynchronous`]), so whatever holds within a part (order, placement, the rules
+//! of fusion, observing) holds across them, by the same code, and a chain of any length is one
+//! part.
 use std::collections::HashSet;
 
 use crate::{Component, Merge, asynchronous::{AsyncEdge, PartId}, structure::BuiltStructure};
 
-/// A graph as split, for [`apart`].
+/// A structure as split, for [`apart`].
 pub(crate) struct Parts<'a> {
     pub(crate) structure: &'a BuiltStructure,
-    /// Per node of the graph, its part.
+    /// Per node of the structure, its part.
     pub(crate) of: &'a [PartId],
     /// Every asynchronous edge between two parts.
     pub(crate) edges: &'a [AsyncEdge],
-    /// What a node of the graph declares.
+    /// What a node of the structure declares.
     pub(crate) component: &'a dyn Fn(usize) -> Option<Component>,
     pub(crate) is_gate: &'a dyn Fn(usize) -> bool,
     pub(crate) is_input: &'a dyn Fn(usize) -> bool,

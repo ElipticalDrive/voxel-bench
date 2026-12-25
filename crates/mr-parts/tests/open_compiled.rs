@@ -1,4 +1,4 @@
-//! Open functions compiled into native callers: in every graph of the library whose dynamic
+//! Open functions compiled into native callers: in every structure of the library whose dynamic
 //! form calls open functions through their values (per pixel, per step, per item), the built
 //! form calls none so, every caller built with its providers in place, whatever its domain,
 //! and both give the same images. And every native component offering or calling open
@@ -49,7 +49,7 @@ fn native_callers_make_no_indirect_call_of_open_functions_compiled_in() {
         assert_eq!(left, 0, "{name}: calls through dynamic forms in the built form");
         assert!(dynamic == compiled, "{name}: the built form gives the dynamic form's image");
     }
-    assert!(seen > 0, "some graph calls open functions natively");
+    assert!(seen > 0, "some structure calls open functions natively");
 }
 
 /// The names each choice of `code` (`MODULE::{a, b}` between `$` lines, a name maybe a path

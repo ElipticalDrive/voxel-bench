@@ -1,5 +1,5 @@
-//! A graph split into its parts at its asynchronous edges, and the parts of one started, or taken
-//! over from a running program's.
+//! A structure split into its parts at its asynchronous edges, and the parts of one started, or
+//! taken over from a running program's.
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     sync::Arc,
@@ -22,11 +22,11 @@ use super::{
     whole::Whole,
 };
 
-/// A producer's part of the graph, before it is started.
+/// A producer's part of the structure, before it is started.
 pub(super) struct Part {
-    /// Its graph: the sources of the producers it reads replaced by arriving nodes.
+    /// Its structure: the sources of the producers it reads replaced by arriving nodes.
     pub(super) structure: BuiltStructure,
-    /// Per edge of it, its index in the graph split.
+    /// Per edge of it, its index in the structure split.
     pub(super) edges: Vec<usize>,
     pub(super) arrivals: Vec<Arrival>,
     pub(super) sources: Vec<Given>,
@@ -38,13 +38,13 @@ pub(super) struct Part {
     /// and those compiled anew: its line is of them, the queues it reads are kept under them
     /// ([`Reader`]).
     pub(super) nodes: Arc<BTreeSet<String>>,
-    /// It checked in the gathering of the graph's refusals ([`Split::check_parts`]).
+    /// It checked in the gathering of the structure's refusals ([`Split::check_parts`]).
     pub(super) checked: Option<Checked>,
 }
 
 /// An asynchronous edge not refused.
 pub(crate) struct AsyncEdge {
-    /// Its index in the graph.
+    /// Its index in the structure.
     edge: usize,
     /// Its source node, by index.
     pub(crate) from: usize,
@@ -90,7 +90,7 @@ impl Source {
 }
 
 /// The name under which the program of `part` keeps output `port` of its node `node`, read
-/// asynchronously; in the caller's no name of the graph's outputs, which are words.
+/// asynchronously; in the caller's no name of the structure's outputs, which are words.
 fn output_name(part: PartId, node: &str, port: &str) -> String {
     match part {
         Some(_) => format!("{node}.{port}"),
@@ -101,18 +101,18 @@ fn output_name(part: PartId, node: &str, port: &str) -> String {
 /// Nodes that are one part's; by the name of the joining part joining what they make, if one does.
 pub(crate) type Together = (Option<String>, Vec<String>);
 
-/// A graph split at its asynchronous edges.
+/// A structure split at its asynchronous edges.
 pub(crate) struct Split {
-    /// The graph of the caller's part: the sources of the producers it reads replaced by
+    /// The structure of the caller's part: the sources of the producers it reads replaced by
     /// arriving nodes.
     pub(crate) callers: BuiltStructure,
-    /// Per edge of it, its index in the graph split.
+    /// Per edge of it, its index in the structure split.
     pub(crate) edges: Vec<usize>,
     pub(crate) arrivals: Vec<Arrival>,
     /// What the caller's part gives the producers reading it, if any does.
     pub(crate) gives: Option<Gives>,
-    /// Per edge of the graph split, where it is asynchronous between two parts: collapsed, its two
-    /// parts run as one, or why not ([`lockstep::apart`]).
+    /// Per edge of the structure split, where it is asynchronous between two parts: collapsed, its
+    /// two parts run as one, or why not ([`lockstep::apart`]).
     pub(crate) lockstep: Vec<Option<Result<(), String>>>,
     parts: Vec<Part>,
     /// Every queue of the lines, on its line: made where it is not yet there.
@@ -123,7 +123,7 @@ pub(super) fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
     Invalid::new(at, reason)
 }
 
-/// Splits `structure` at its asynchronous edges (see the module's documentation); a graph with
+/// Splits `structure` at its asynchronous edges (see the module's documentation); a structure with
 /// none is the caller's part whole. The nodes of each set of `together`
 /// ([`crate::gate::Expanded::together`]) are one part's. And what is refused, the checks after it
 /// going on: an asynchronous edge refused crosses to no part, its input marked in every one
@@ -166,7 +166,7 @@ pub(crate) fn split(
         }
     }
     // An edge whose source's program reads it is a late edge of that program, its value kept
-    // across a change of size; it stays in the program's graph.
+    // across a change of size; it stays in the program's structure.
     edges.retain(|e| part_of[e.from] != part_of[e.to]);
     let held_by = holders(&whole, &roots, &part_of);
     // An input node a part reads asynchronously and holds, reading it by an ordinary edge too:
@@ -193,7 +193,7 @@ pub(crate) fn split(
         lockstep[e.edge] = Some(lockstep::apart(&judged, e).map_or(Ok(()), Err));
     }
     // Whether parts are in lockstep needs every asynchronous edge known: with one refused, the
-    // parts are checked apart. Any other refusal is found again in the graph collapsed.
+    // parts are checked apart. Any other refusal is found again in the structure collapsed.
     let known = !structure.edges.iter().any(|e| e.asynchronous && refused_inputs.contains(&e.to));
     if known && lockstep.contains(&Some(Ok(()))) {
         return collapsed(structure, lib, gates, inputs, (lines, together), merge, &lockstep);
@@ -217,7 +217,7 @@ pub(crate) fn split(
         true
     });
     let sources = sources(structure, &part_of, producers.len(), edges);
-    // A part's graph before anything is in it.
+    // A part's structure before anything is in it.
     let empty = || BuiltStructure {
         topology: structure.topology.clone(),
         without: structure.without.clone(),
@@ -525,7 +525,7 @@ fn collapsed(
 }
 
 impl Split {
-    /// The graph of `part` and what arrives there.
+    /// The structure of `part` and what arrives there.
     fn part(&mut self, part: PartId) -> (&mut BuiltStructure, &mut Vec<Arrival>) {
         match part {
             Some(k) => {
@@ -575,7 +575,7 @@ impl Split {
         }
     }
 
-    /// The edges of the graph split, each in the part of its source, an asynchronous one in the
+    /// The edges of the structure split, each in the part of its source, an asynchronous one in the
     /// part reading it, as an ordinary one from an input node; but for the observations of those
     /// `unobserved`.
     fn add_edges(&mut self, whole: &Whole, part_of: &[PartId], unobserved: &HashSet<usize>, arrives: &dyn Fn(usize) -> bool, errors: &mut Vec<Invalid>) {
@@ -697,7 +697,7 @@ impl Split {
     /// values waiting that are made of something else than the edges now carry are dropped.
     /// The producers wait until what is returned is dropped. Each is compiled anew and made ready
     /// first: nothing changed where one of them cannot be, or failed until then; then all take
-    /// over, the queues not there yet made. Where observing changes how the graph falls into
+    /// over, the queues not there yet made. Where observing changes how the structure falls into
     /// parts (an observed edge of a type of members holds every member, each its own edge
     /// joining its source to the reader), a part no producer ran is started, and a producer
     /// whose part is gone stops.

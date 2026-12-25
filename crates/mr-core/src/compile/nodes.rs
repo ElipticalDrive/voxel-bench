@@ -1,4 +1,4 @@
-//! The nodes of a program being compiled: made from the graph's, and added by the system.
+//! The nodes of a program being compiled: made from the structure's, and added by the system.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -17,7 +17,7 @@ use super::{
     failure::{Invalid, invalid},
 };
 
-/// The nodes of a graph the system stands for, by id: what arrives from another program, gates
+/// The nodes of a structure the system stands for, by id: what arrives from another program, gates
 /// and input nodes.
 #[derive(Clone, Copy)]
 pub(super) struct Given<'a> {
@@ -110,7 +110,7 @@ pub(super) struct Making<'a> {
     /// The functions of nodes made without a feature, each with its index among the
     /// component's own (by which the node object is called).
     pub(super) feature_own: Vec<(Call, usize)>,
-    /// The nodes of the graph (by id) refused, of which nothing says what they are made of.
+    /// The nodes of the structure (by id) refused, of which nothing says what they are made of.
     pub(super) unmade: HashSet<String>,
 }
 
@@ -171,8 +171,8 @@ struct Units<'a> {
     host: Vec<Vec<usize>>,
 }
 
-/// Why units of `structure` are not on the devices they state: once for the whole graph, whatever
-/// parts it runs as.
+/// Why units of `structure` are not on the devices they state: once for the whole structure,
+/// whatever parts it runs as.
 pub(super) fn units_refused(structure: &BuiltStructure, lib: &Library) -> Vec<Invalid> {
     units(structure, &Devices::of(lib)).1
 }
@@ -216,7 +216,7 @@ fn units<'a>(structure: &'a BuiltStructure, devices: &Devices) -> (Units<'a>, Ve
     (Units { by_name, host }, errors)
 }
 
-/// What a node of a graph is made of, nothing made: its
+/// What a node of a structure is made of, nothing made: its
 /// declaration without the features traced off for it, the index of each function left among
 /// its component's own, the devices and APIs (indices) it runs on (none where that is refused:
 /// what it is bound to is checked all the same), and its knobs.

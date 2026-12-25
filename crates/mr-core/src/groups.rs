@@ -90,7 +90,7 @@ impl BuiltStructure {
     }
 
     /// The outputs of nodes and input nodes whose values reach what reads `end`: `end` itself,
-    /// or, from a group, those its members (and theirs) are given; for what follows a graph's
+    /// or, from a group, those its members (and theirs) are given; for what follows a structure's
     /// edges back, a group being no node.
     pub fn sources(&self, end: &End) -> Vec<End> {
         let (mut out, mut seen, mut todo) = (vec![], vec![], vec![self.stands_for(end).into_owned()]);
@@ -191,7 +191,7 @@ fn lacks(ty: &str, member: &str, has: &[&str]) -> String {
     format!("`{ty}` has no member `{member}` (it has: {})", has.join(", "))
 }
 
-/// What is refused of what a graph says of groups.
+/// What is refused of what a structure says of groups.
 #[derive(Default)]
 struct Refused {
     errors: Vec<Invalid>,
@@ -334,7 +334,7 @@ struct Whole {
     within: Option<(usize, usize)>,
 }
 
-/// The whole reads of each group of a graph.
+/// The whole reads of each group of a structure.
 struct Reads<'g> {
     structure: &'g BuiltStructure,
     per: Vec<Vec<Whole>>,
@@ -390,7 +390,7 @@ impl Reads<'_> {
     }
 }
 
-/// The name of the joining part of group `group`: no name of a graph's, which are words.
+/// The name of the joining part of group `group`: no name of a structure's, which are words.
 fn name(group: &str) -> String {
     format!("join of {group}")
 }

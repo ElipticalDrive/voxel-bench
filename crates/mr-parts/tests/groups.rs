@@ -214,7 +214,7 @@ fn library() -> Library {
     lib
 }
 
-/// The graph `program` builds, which the program the converter writes of it would build (its
+/// The structure `program` builds, which the program the converter writes of it would build (its
 /// statements in `says`).
 fn both(program: fn(&Structure), says: &[&str]) -> BuiltStructure {
     let structure = built(program);
@@ -279,7 +279,7 @@ fn a_group_made_by_two_parts_is_joined_once_and_a_member_read_alone_is_not_the_j
     assert_eq!(shown, want);
     assert!(p.edges()[0].to_string().contains("; joined by the join of g"), "{}", p.edges()[0]);
     assert_eq!(p.made_from()[..2], ["g.value -> r.p", "g.value -> r.p"]);
-    // Within a frame it has nothing to wait for: only the graph's nodes run.
+    // Within a frame it has nothing to wait for: only the structure's nodes run.
     let mut calls = p.calls();
     calls.sort();
     assert_eq!(calls, ["a.f", "b.f", "one.f", "part.f", "q.f", "r.f"]);
@@ -651,7 +651,7 @@ fn what_is_no_group_is_refused() {
     }
 }
 
-/// Faults of groups and of values of members, all in one graph: each says what it says alone.
+/// Faults of groups and of values of members, all in one structure: each says what it says alone.
 #[test]
 fn a_fault_of_a_group_is_refused_beside_every_other() {
     // A group `name` given `members` (the ends of its own nodes `a`, a `u`, and `b`, a `v`, or of

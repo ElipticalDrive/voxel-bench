@@ -33,7 +33,7 @@ fn the_shell_is_hollow_and_closed() {
     }
     let area = 4.0 * std::f64::consts::PI * f64::from(r * r);
     assert!((cells.len() as f64 / area - 1.0).abs() < 0.5, "{} cells for an area of {area}", cells.len());
-    // The shipped graphs' camera (eye and target) is inside.
+    // The shipped structures' camera (eye and target) is inside.
     for p in [[-10, 20, -10], [16, 4, 16]] {
         let d: i32 = p.iter().map(|a| (a - CENTRE).pow(2)).sum();
         assert!(d < (r - s.thickness).pow(2));

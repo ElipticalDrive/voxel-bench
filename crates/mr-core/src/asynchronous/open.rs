@@ -25,7 +25,7 @@ pub(crate) enum Gift {
 #[derive(Clone)]
 pub(crate) struct Called {
     pub(crate) id: String,
-    /// The graph's node it is (made again or not).
+    /// The structure's node it is (made again or not).
     pub(crate) origin: String,
     pub(crate) component: String,
     pub(crate) knobs: Vec<(String, f64)>,
@@ -84,7 +84,8 @@ impl HandedClosure {
     }
 }
 
-/// The node of the graph whose output `end` hands on, across any gates, and that output's index.
+/// The node of the structure whose output `end` hands on, across any gates, and that output's
+/// index.
 fn source_of<'a>(whole: &Whole<'a>, mut end: &'a End) -> Result<(usize, usize), String> {
     let structure = whole.structure;
     while let Some(g) = whole.gates.iter().find(|g| g.node == end.node) {

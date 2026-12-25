@@ -10,7 +10,7 @@
 //! The same kinds of readers fed through a pure writer of one value over the same grid (the
 //! node objects and their scalar code planted in the library, `mr_parts::planted`), the edge
 //! marked `fuse`: compiled fused and built by the scalar API, every output they write equal to
-//! the graph's with the edges marked `apart`, a planted mismatch caught, a swap check passing.
+//! the structure's with the edges marked `apart`, a planted mismatch caught, a swap check passing.
 //! The grid reader and its writer also in wgsl on the GPU: fused, equal to apart and the CPU.
 //! A reader refusing a value it reads (`mr_core::refuse`) fails the frame alike fused into the
 //! build and apart: naming it, `refused: REASON`, the program staying failed.
@@ -1150,7 +1150,7 @@ fn a_once_function_reading_at_its_own_index_mismatches_its_facts() {
 
 /// A function taking its arguments in another order than its inputs is named by the type check
 /// of every scalar function's build (unfused, none made): the planted `tally_swapped` is, its
-/// sibling `tally` and the others of the graph are not.
+/// sibling `tally` and the others of the structure are not.
 #[test]
 fn a_scalar_function_with_swapped_arguments_is_named() {
     let lib = library();
@@ -1170,8 +1170,8 @@ fn a_scalar_function_with_swapped_arguments_is_named() {
 }
 
 /// An open function taking its arguments in another order than its inputs is named by the type
-/// check of the fused graph's builds, inside the build of its caller (`a.ask`): the same graph
-/// with the ordinary `relay` checks, and the swapped one does not.
+/// check of the fused structure's builds, inside the build of its caller (`a.ask`): the same
+/// structure with the ordinary `relay` checks, and the swapped one does not.
 #[test]
 fn an_open_function_with_swapped_arguments_is_named_inside_its_caller() {
     let lib = library();

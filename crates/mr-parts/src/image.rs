@@ -13,7 +13,7 @@ pub(crate) const COLOUR: mr_core::Kind =
 /// A linear colour: red, green and blue in linear light, in the form colour leaves the renderer:
 /// linear and signed, 1.0 the full white of SDR, below zero a colour outside the primaries (kept),
 /// clipped above at 2^headroom by the shading and lighting that make it; the precision,
-/// bits after the point, is a floor its numbers exceed (no rounding in the graph). Held as the core's three numbers (`x`, `y`, `z` for red, green, blue), read as them by deref.
+/// bits after the point, is a floor its numbers exceed (no rounding in the structure). Held as the core's three numbers (`x`, `y`, `z` for red, green, blue), read as them by deref.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[repr(transparent)]
 pub struct Rgb(pub mr_core::Vec3);
@@ -98,7 +98,7 @@ impl mr_core::Element for Rgb {
 }
 
 /// The largest headroom, in bits, code is compiled for : 16 times full white. A
-/// view stating more is refused when its graph is compiled (the knob's largest value).
+/// view stating more is refused when its structure is compiled (the knob's largest value).
 pub const HIGHEST: u32 = 4;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

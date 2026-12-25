@@ -1,4 +1,4 @@
-//! The caller asking for the next values of its outputs: one run of a part of the graph, the
+//! The caller asking for the next values of its outputs: one run of a part of the structure, the
 //! schedule's functions in order, and what it gives. The scheduler runs a producer's part by
 //! asking its program the same way ([`crate::scheduler`]); no part is run otherwise.
 

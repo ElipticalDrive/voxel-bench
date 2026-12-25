@@ -223,7 +223,7 @@ fn calls_made_once_a_frame_into_state_are_read_per_item_whichever_way_it_runs() 
     assert!(ran >= 2, "ran {ran} of 4 ways");
 }
 
-/// A graph where `b`, built, calls the table `t` and the table `r` made of it, in either order,
+/// A structure where `b`, built, calls the table `t` and the table `r` made of it, in either order,
 /// while `a`, stating no element function, calls `r` at run time, so `r` is made there from `t`'s
 /// value.
 fn relayed(swapped: bool) -> BuiltStructure {

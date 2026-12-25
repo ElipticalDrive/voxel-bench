@@ -2,14 +2,14 @@
 #[cfg(doc)]
 use super::*;
 
-/// A knob of a component: a number set in the graph, with its default. Its `Default` is
+/// A knob of a component: a number set in the structure, with its default. Its `Default` is
 /// [`KnobDecl::NONE`]: a declaration states its name and what differs (`..Default::default()`,
 /// in a constant `..KnobDecl::NONE`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct KnobDecl {
-    /// The knob's name in the graph.
+    /// The knob's name in the structure.
     pub name: &'static str,
-    /// The value it has when the graph does not set it.
+    /// The value it has when the structure does not set it.
     pub default: f64,
     /// What it does and what its values mean.
     pub doc: &'static str,
@@ -143,9 +143,9 @@ pub struct Knobs {
     /// Each knob's name and value, in the component's declared order.
     pub values: Vec<(&'static str, f64)>,
     /// What else it is made with: per input (index), the optional functions of its type the
-    /// node bound to it offers ([`Port::offers`]), known once the graph is bound.
+    /// node bound to it offers ([`Port::offers`]), known once the structure is bound.
     pub offered: Vec<(usize, &'static str)>,
-    /// The features (by name) it is made without, as traced from the graph's outputs
+    /// The features (by name) it is made without, as traced from the structure's outputs
     /// ([`crate::features`]); every other is with it. A node object chooses its code by them
     /// when it is made, never while running.
     pub without: Vec<&'static str>,
@@ -154,7 +154,7 @@ pub struct Knobs {
     /// every read their code states passes each such input as not given.
     pub left_out: Vec<(&'static str, usize)>,
     /// The parts of their types ([`Parts`]) its inputs' values hold (per input index) and its
-    /// outputs' values hold (per output index), as traced from the graph ([`crate::parts`]).
+    /// outputs' values hold (per output index), as traced from the structure ([`crate::parts`]).
     /// A node object chooses its code by them when it is made, never while running.
     pub held_in: Vec<(usize, &'static str)>,
     /// The parts held by the value on each output (output index, part's name).
@@ -205,7 +205,7 @@ impl Tested {
 }
 
 impl Knobs {
-    /// What a node of `c` is made with outside a graph: its own knobs at their defaults, and
+    /// What a node of `c` is made with outside a structure: its own knobs at their defaults, and
     /// each knob needing recompilation its inputs' types state at its value in the checks
     /// ([`crate::InputKnob::checked`]).
     pub fn checked(c: &crate::Component) -> Knobs {
@@ -294,7 +294,7 @@ impl Knobs {
     }
     /// Why the node's code may not run as `decl`: it asked for a feature none of `decl`'s ports
     /// declares ([`Port::only_with`](crate::Port::only_with)), which [`Knobs::with`] would answer
-    /// yes whatever the graph asks. A feature is declared by the ports that exist only with it;
+    /// yes whatever the structure asks. A feature is declared by the ports that exist only with it;
     /// the model has no other declaration, so a feature that only changes code is put on one.
     pub fn undeclared(&self, decl: &crate::Component) -> Option<String> {
         let list = self.tested.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
@@ -304,7 +304,7 @@ impl Knobs {
             _ => None,
         })?;
         Some(format!(
-            "its code asks for feature `{asked}`, which none of its ports declares, so it would be on whatever the graph asks: \
+            "its code asks for feature `{asked}`, which none of its ports declares, so it would be on whatever the structure asks: \
              a port that exists only with it states it (`only_with`)"
         ))
     }

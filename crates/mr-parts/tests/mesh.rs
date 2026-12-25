@@ -2,7 +2,7 @@
 //! input node asked by a triangle query, the two queries joined, nearest wins) on the GPU as on
 //! the CPU; a mesh in front of, behind
 //! and inside the voxels resolved by the nearest hit, pixel by pixel; a mesh moved through its
-//! input between frames moving in the image. These name no part: the graphs do. Two crowded
+//! input between frames moving in the image. These name no part: the structures do. Two crowded
 //! meshes' queries joined: where the CPU and the GPU differ, the triangles are met, exactly, at
 //! one distance.
 
@@ -16,7 +16,7 @@ const SCREEN: [u32; 2] = [160, 100];
 /// The material of the test's meshes, which the world (materials 1 to 5) never has.
 const MESH: u32 = 7;
 
-/// Graph `name`, its primary hits also given as output `hits`; `gpu`: its walk, join, rays and
+/// Structure `name`, its primary hits also given as output `hits`; `gpu`: its walk, join, rays and
 /// shading in a unit on the GPU (the triangle query's open function compiled into them with
 /// its state).
 fn structure(name: &str, gpu: bool) -> BuiltStructure {
@@ -75,7 +75,7 @@ fn frame(p: &mut Fed, mesh: Option<&[u32]>) -> (Image, Vec<[u32; 8]>) {
     (image, mr_testing::hits8(&hits.words, (SCREEN[0] * SCREEN[1]) as usize))
 }
 
-/// Two frames of graph `name` (the world arrives on the first) with `mesh` and the view's
+/// Two frames of structure `name` (the world arrives on the first) with `mesh` and the view's
 /// fields `view`; `None` where its devices cannot be opened.
 fn frames(name: &str, gpu: bool, mesh: &[u32], view: &[(&str, f64)]) -> Option<Vec<(Image, Vec<[u32; 8]>)>> {
     let mut p = program(&structure(name, gpu))?;
@@ -87,8 +87,8 @@ fn frames(name: &str, gpu: bool, mesh: &[u32], view: &[(&str, f64)]) -> Option<V
 
 const LOW: &[(&str, f64)] = &[("x", 30.0), ("y", 2.5), ("z", -6.0), ("ty", 6.0)];
 
-/// The mesh graph's image on the GPU (the walk, the join, the rays and the shading there) is the
-/// one it gives on the CPU, for the voxels alone and boxes in front of and behind the ball, two
+/// The mesh structure's image on the GPU (the walk, the join, the rays and the shading there) is
+/// the one it gives on the CPU, for the voxels alone and boxes in front of and behind the ball, two
 /// views.
 #[test]
 fn the_mesh_structure_gives_the_same_image_on_cpu_and_gpu() {
@@ -105,7 +105,7 @@ fn the_mesh_structure_gives_the_same_image_on_cpu_and_gpu() {
     }
 }
 
-/// The graph's own mesh (one triangle given in its text) shows: its image differs from the
+/// The structure's own mesh (one triangle given in its text) shows: its image differs from the
 /// voxels alone.
 #[test]
 fn the_structures_own_triangle_shows() {

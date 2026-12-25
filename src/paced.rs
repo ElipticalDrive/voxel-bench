@@ -34,7 +34,7 @@ pub fn stretch() -> Result<Option<f64>, String> {
 /// wanted. Gives each frame's time (seconds) and the circumstance's name.
 pub fn time(renderer: &str, size: Option<[u32; 2]>, frames: usize, frame: impl FnMut() -> Result<(), String>) -> Result<(Vec<f64>, String), String> {
     let (cap, want) = rates()?;
-    let circumstance = Circumstance { renderer: renderer.into(), size: said(size), name: "the view in the graph".into() };
+    let circumstance = Circumstance { renderer: renderer.into(), size: said(size), name: "the view the program states".into() };
     let mut pacer = Pacer::new(cap.or(want), want, circumstance.clone())?;
     let times = speed::timed(&mut pacer, &mut Wall::new(), 3, frames.max(1), frame)?;
     let mut ms: Vec<f64> = times.iter().map(|t| t * 1e3).collect();

@@ -1,4 +1,4 @@
-//! What the crates' tests share: the shipped renderers' graphs, a program's frames at a size.
+//! What the crates' tests share: the shipped renderers' structures, a program's frames at a size.
 
 pub mod drawn;
 pub mod exact;
@@ -16,7 +16,7 @@ fn program(name: &str) -> mr_parts::Written {
     mr_parts::program(name.strip_suffix(".rs").unwrap_or(name)).unwrap_or_else(|| panic!("no shipped renderer is named {name}"))
 }
 
-/// The graphs of the shipped renderers, by name, in its order.
+/// The structures of the shipped renderers, by name, in its order.
 pub fn shipped() -> Vec<(String, BuiltStructure)> {
     mr_parts::programs().iter().map(|p| (p.name.to_string(), structure(p.name))).collect()
 }
@@ -45,8 +45,8 @@ pub fn reads_part(lib: &Library, g: &BuiltStructure, part: &str) -> bool {
     })
 }
 
-/// The graph `program` builds, as a renderer's program does ([`Structure`]): how a test states
-/// its graph.
+/// The structure `program` builds, as a renderer's program does ([`Structure`]): how a test states
+/// its structure.
 pub fn built(program: impl FnOnce(&Structure)) -> BuiltStructure {
     let s = Structure::default();
     program(&s);
@@ -77,30 +77,31 @@ pub fn on_gpu(g: &mut BuiltStructure, which: impl Fn(&mr_core::structure::NodeSp
     settings.apply(g, &mr_parts::library(), &[]).unwrap_or_else(|e| panic!("{e}"));
 }
 
-/// The node `id` of `component` as a graph holds one, no knob set, in the default unit.
+/// The node `id` of `component` as a structure holds one, no knob set, in the default unit.
 pub fn node_of(id: &str, component: &str) -> NodeSpec {
     NodeSpec { id: id.into(), component: component.into(), knobs: vec![], unit: None, api: None, on: vec![], places: Default::default() }
 }
 
-/// The edge `from -> to` ([`end`]) as a graph holds one, unmarked.
+/// The edge `from -> to` ([`end`]) as a structure holds one, unmarked.
 pub fn link(from: &str, to: &str) -> EdgeSpec {
     let (from, to) = (end(from), end(to));
     let (fuse, iterated, late, asynchronous) = Default::default();
     EdgeSpec { from, to, fuse, iterated, late, asynchronous, knobs: vec![], gates: vec![], observe: None, places: Default::default() }
 }
 
-/// The input node `name` of type `ty` as a graph holds one, given `fields`.
+/// The input node `name` of type `ty` as a structure holds one, given `fields`.
 pub fn input_node(name: &str, ty: &str, fields: &[(&str, f64)]) -> InputSpec {
     InputSpec { name: name.into(), ty: ty.into(), fields: values(fields), knobs: vec![], places: Default::default() }
 }
 
-/// The group `name` of type `ty` as a graph holds one, given `members` by name, each an [`end`].
+/// The group `name` of type `ty` as a structure holds one, given `members` by name, each an
+/// [`end`].
 pub fn group_of(name: &str, ty: &str, members: &[(&str, &str)]) -> GroupSpec {
     let members = members.iter().map(|(m, from)| (m.to_string(), end(from))).collect();
     GroupSpec { name: name.into(), ty: ty.into(), members, places: Default::default() }
 }
 
-/// A gate as a graph holds one, its `knobs` set.
+/// A gate as a structure holds one, its `knobs` set.
 pub fn gated(knobs: &[(&str, f64)]) -> GateSpec {
     GateSpec { knobs: values(knobs), ..Default::default() }
 }
@@ -109,7 +110,7 @@ fn values(set: &[(&str, f64)]) -> Vec<(String, f64)> {
     set.iter().map(|(n, v)| (n.to_string(), *v)).collect()
 }
 
-/// A graph stated as its data, so also one no program can state: `nodes` ([`node_of`]) and
+/// A structure stated as its data, so also one no program can state: `nodes` ([`node_of`]) and
 /// `edges` ([`link`]), then `more` done to it.
 pub fn wired(nodes: &[(&str, &str)], edges: &[(&str, &str)], more: impl FnOnce(&mut BuiltStructure)) -> BuiltStructure {
     let nodes = nodes.iter().map(|(id, component)| node_of(id, component)).collect();
@@ -165,7 +166,7 @@ pub fn without(g: &BuiltStructure, lib: &Library, feature: &str) -> BuiltStructu
     out
 }
 
-/// The end `at` of a graph: `node.port`, or an input node or a group by its name alone.
+/// The end `at` of a structure: `node.port`, or an input node or a group by its name alone.
 pub fn end(at: &str) -> End {
     let (node, port) = at.split_once('.').unwrap_or((at, INPUT_PORT));
     End { node: node.into(), port: port.into() }
@@ -183,7 +184,7 @@ pub fn edge_mut<'g>(g: &'g mut BuiltStructure, from: &str, to: &str) -> &'g mut 
     found.unwrap_or_else(|| panic!("no edge {from} -> {to}"))
 }
 
-/// The graph of the shipped renderer `name`; said `NAME SETTING...` (as the editor's `open`
+/// The structure of the shipped renderer `name`; said `NAME SETTING...` (as the editor's `open`
 /// takes it), given those settings ([`Settings`]).
 pub fn structure(name: &str) -> BuiltStructure {
     let mut words = name.split_whitespace();
@@ -272,7 +273,7 @@ pub fn frame_stored(p: &mut impl Framed, s: [u32; 2]) -> Result<Vec<StoredOutput
     p.stored()
 }
 
-/// The frame size `s` given to the camera data of graph `g`, and the whole world to its world
+/// The frame size `s` given to the camera data of structure `g`, and the whole world to its world
 /// inputs at their default settings, as a program compiled anew is given first.
 pub fn sized(g: &BuiltStructure, s: [u32; 2]) -> Vec<InputValue> {
     // An input of a type of members is fed as the members its readers read, as compiled.
@@ -281,8 +282,8 @@ pub fn sized(g: &BuiltStructure, s: [u32; 2]) -> Vec<InputValue> {
     all
 }
 
-/// Whether every reason a graph failed to compile is a device that cannot be opened here: the
-/// graph is not wrong, the machine lacks what it asks.
+/// Whether every reason a structure failed to compile is a device that cannot be opened here: the
+/// structure is not wrong, the machine lacks what it asks.
 pub fn unopened(e: &[Invalid]) -> bool {
     mr_core::compile::unreachable(e)
 }
@@ -296,7 +297,7 @@ pub fn compiled(g: &BuiltStructure, lib: &Library, options: Options) -> Option<R
 }
 
 /// `g` compiled with `lib` and `options`; `None` where its devices cannot be opened here, a
-/// panic with the reasons and the graph where it is refused.
+/// panic with the reasons and the structure where it is refused.
 pub fn made(g: &BuiltStructure, lib: &Library, options: Options) -> Option<Program> {
     compiled(g, lib, options).map(|m| m.unwrap_or_else(|e| panic!("{}\n{g}", mr_core::compile::said(&e))))
 }
@@ -320,7 +321,7 @@ pub fn sorted_words(p: &mut Program) -> Vec<(String, Vec<u32>)> {
     out
 }
 
-/// The nodes whose outputs feed `node`, in the order of the graph's edges, each once.
+/// The nodes whose outputs feed `node`, in the order of the structure's edges, each once.
 pub fn feeders<'a>(g: &'a BuiltStructure, node: &str) -> Vec<&'a mr_core::structure::NodeSpec> {
     let mut found: Vec<&mr_core::structure::NodeSpec> = Vec::new();
     for e in g.edges.iter().filter(|e| e.to.node == node) {
@@ -333,13 +334,13 @@ pub fn feeders<'a>(g: &'a BuiltStructure, node: &str) -> Vec<&'a mr_core::struct
     found
 }
 
-/// The node the graph's one output shows.
+/// The node the structure's one output shows.
 pub fn shown(g: &BuiltStructure) -> &mr_core::structure::NodeSpec {
     assert_eq!(g.outputs.len(), 1, "one output");
     g.nodes.iter().find(|n| n.id == g.outputs[0].1.node).expect("a node shown")
 }
 
-/// The rays of a spine-shaped graph: going down from the node the output shows by each node's
+/// The rays of a spine-shaped structure: going down from the node the output shows by each node's
 /// first feeder, the first node fed by two nodes (the camera and the walk).
 pub fn rays(g: &BuiltStructure) -> &mr_core::structure::NodeSpec {
     let mut at = shown(g);
@@ -353,7 +354,7 @@ pub fn rays(g: &BuiltStructure) -> &mr_core::structure::NodeSpec {
     }
 }
 
-/// The walk of a spine-shaped graph: the rays' feeder that is itself fed by a node.
+/// The walk of a spine-shaped structure: the rays' feeder that is itself fed by a node.
 pub fn walk(g: &BuiltStructure) -> &mr_core::structure::NodeSpec {
     feeders(g, &rays(g).id)
         .into_iter()
@@ -361,7 +362,7 @@ pub fn walk(g: &BuiltStructure) -> &mr_core::structure::NodeSpec {
         .expect("a walk feeding the rays")
 }
 
-/// The unfed feeder (the camera) of a spine-shaped graph: the rays' feeder that nothing feeds.
+/// The unfed feeder (the camera) of a spine-shaped structure: the rays' feeder that nothing feeds.
 pub fn unfed(g: &BuiltStructure) -> &mr_core::structure::NodeSpec {
     feeders(g, &rays(g).id)
         .into_iter()
@@ -378,12 +379,12 @@ pub fn other_values(k: &mr_core::KnobDecl) -> Vec<f64> {
     }
 }
 
-/// The storage of a spine-shaped graph: the feeder of the walk.
+/// The storage of a spine-shaped structure: the feeder of the walk.
 pub fn storage(g: &BuiltStructure) -> &mr_core::structure::NodeSpec {
     feeders(g, &walk(g).id).into_iter().next().expect("a storage feeding the walk")
 }
 
-/// Of the storages that may stand for the one of a spine-shaped graph (techniques of its node
+/// Of the storages that may stand for the one of a spine-shaped structure (techniques of its node
 /// type whose open functions run in every API of `apis`), the first offering its optional function
 /// `function` and the first not: what a test of the choice the compiler makes needs, however
 /// many there are.
@@ -409,7 +410,7 @@ pub fn input_of<'a>(g: &'a BuiltStructure, ty: &str) -> &'a str {
     &input.name
 }
 
-/// The world input of a graph: the input of the world's type.
+/// The world input of a structure: the input of the world's type.
 pub fn world(g: &BuiltStructure) -> &str {
     input_of(g, "world")
 }
@@ -422,7 +423,7 @@ pub fn edge_between<'a>(g: &'a BuiltStructure, from: &str, to: &str) -> &'a mr_c
     edge
 }
 
-/// The `count` hits in `words`, a graph output's (which holds every part its type states), as
+/// The `count` hits in `words`, a structure output's (which holds every part its type states), as
 /// eight words each: t, the cell, the orientation and the material; the words of parts stated
 /// after the orientation (a planted one) dropped.
 pub fn hits8(words: &[u32], count: usize) -> Vec<[u32; 8]> {
@@ -774,8 +775,8 @@ pub fn twice() -> (Library, &'static str, &'static str) {
     (lib, from, to)
 }
 
-/// Faults, each a graph (of names no other has) with how every refusal of it begins, are
-/// refused alone as they say, and all in one graph as each is alone: none hides another or says
+/// Faults, each a structure (of names no other has) with how every refusal of it begins, are
+/// refused alone as they say, and all in one structure as each is alone: none hides another or says
 /// more beside it. No code of any is made.
 pub fn refused_beside_each_other(lib: &Library, faults: &[(BuiltStructure, &[&str])]) {
     let said = |g: &BuiltStructure| -> Vec<String> {
@@ -840,9 +841,9 @@ pub fn formless(lib: &Library) -> (&'static str, &'static str, Library, Library)
     ("planted_formless", "planted_unformed", with(ty, component(&[])), with(stated, component(&[("is", "unchecked")])))
 }
 
-/// The graph `g` with a node `post` of `component` of `lib` behind its first output: its carried
-/// input from that output, each other input from the graph's input of its type; its output the
-/// graph's, under the same name.
+/// The structure `g` with a node `post` of `component` of `lib` behind its first output: its
+/// carried input from that output, each other input from the structure's input of its type; its
+/// output the structure's, under the same name.
 pub fn behind_the_output(lib: &Library, g: &BuiltStructure, component: &str) -> BuiltStructure {
     let c = lib.component(component).unwrap();
     let out = &c.outputs[0];
@@ -881,16 +882,16 @@ pub fn rounding_bound(lib: &Library, g: &BuiltStructure) -> u64 {
 }
 
 /// The tests' world chosen for every input of `g` it feeds: (input, world), as the program
-/// around a graph says which world feeds an input.
+/// around a structure says which world feeds an input.
 pub fn worlds_chosen(g: &BuiltStructure) -> Vec<(String, String)> {
     let fed = feeder(&mr_parts::inputs_of(g));
     g.inputs.iter().filter(|i| fed.feeds(&i.name)).map(|i| (i.name.clone(), tests_world().to_string())).collect()
 }
 
-/// `structure`, written with the generators feeding it among its nodes, as the graph and the
+/// `structure`, written with the generators feeding it among its nodes, as the structure and the
 /// generators feeding its input nodes from outside: each node of a generator
-/// ([`mr_core::Meaning::Generator`]) goes into the feed, an edge from one to the graph comes in by
-/// an input node. Compiled by [`Program::compile_fed`] it runs as written.
+/// ([`mr_core::Meaning::Generator`]) goes into the feed, an edge from one to the structure comes in
+/// by an input node. Compiled by [`Program::compile_fed`] it runs as written.
 pub fn feeding(lib: &Library, structure: &BuiltStructure) -> mr_core::feed::Generated {
     let made = lib.made();
     let generator = |n: &mr_core::structure::NodeSpec| made.part(&n.component).is_some_and(|p| p.meaning == Some(mr_core::Meaning::Generator));

@@ -267,7 +267,7 @@ fn api() -> ApiDecl {
     }
 }
 
-/// The graph the test runs.
+/// The structure the test runs.
 fn built() -> BuiltStructure {
     let s = Structure::default();
     program(&s);

@@ -1,9 +1,9 @@
-//! The graph being split, and what is read of its nodes.
+//! The structure being split, and what is read of its nodes.
 use std::collections::HashMap;
 
 use crate::{Component, Library, gate::Gate, structure::{End, BuiltStructure, NodeSpec}, input::Input};
 
-/// A graph being split, its gates and input nodes nodes of it.
+/// A structure being split, its gates and input nodes nodes of it.
 pub(super) struct Whole<'a> {
     pub(super) structure: &'a BuiltStructure,
     lib: &'a Library,

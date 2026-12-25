@@ -1,5 +1,5 @@
-//! `readback`: what reading a frame's outputs back costs, per graph and frame size, with the
-//! camera still and moving, every output asked for and only the shown one (the graph's first).
+//! `readback`: what reading a frame's outputs back costs, per renderer and frame size, with the
+//! camera still and moving, every output asked for and only the shown one (the structure's first).
 //! Times are the Cost pane's: a shot taken as a renderer takes it
 //! ([`mr_core::renderer::shoot`], functions timed), its part "read the outputs back" and the
 //! whole shot ([`Program::parts`], [`Program::shot_time`]); counted beside them are the bytes
@@ -10,7 +10,7 @@ use std::time::Duration;
 use mr_core::{Program, compile::unreachable, renderer::shoot};
 use mr_parts::flown::{Given, Pose, steered};
 
-/// The graphs and sizes measured when none are given.
+/// The renderers and sizes measured when none are given.
 const RENDERERS: &[&str] = &["spine", "spine walk.place=gpu prim.place=gpu shade.place=gpu"];
 const SIZES: &[[u32; 2]] = &[[1920, 1080], [640, 400]];
 /// The part of a shot the Cost pane calls reading the outputs back.
@@ -21,9 +21,9 @@ const FRAMES: usize = 30;
 /// Turned per frame (radians) while the camera moves.
 const TURN: f64 = 0.01;
 
-/// Runs the command: `args` are graphs and sizes (`WxH`) in any order.
+/// Runs the command: `args` are renderers and sizes (`WxH`) in any order.
 pub fn run(args: &[String]) -> Result<(), String> {
-    // A setting is no graph: it is given every graph ([`super::compile_timed`]).
+    // A setting is no renderer: it is given every one ([`super::compile_timed`]).
     let args = args.iter().filter(|a| !a.contains('='));
     let (sizes, renderers): (Vec<&String>, Vec<&String>) = args.partition(|a| is_size(a));
     let sizes: Vec<[u32; 2]> = match sizes.is_empty() {
@@ -42,7 +42,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         .map_or(Ok(FRAMES), |n| n.parse().map_err(|_| format!("bad `--frames={n}`")))?
         .max(1);
     println!(
-        "graph size camera asked: read back median, whole frame median, bytes downloaded, \
+        "renderer size camera asked: read back median, whole frame median, bytes downloaded, \
          outputs read, words copied (per frame, {frames} frames after {WARM})"
     );
     for path in &renderers {
@@ -59,7 +59,7 @@ fn is_size(a: &str) -> bool {
     a.split_once('x').is_some_and(|(w, h)| number(w) && number(h))
 }
 
-/// Prints the four cases of the graph named `path` at `size`; says why it is skipped where its
+/// Prints the four cases of the renderer named `path` at `size`; says why it is skipped where its
 /// devices do not open here.
 fn measure(path: &str, size: [u32; 2], frames: usize) -> Result<(), String> {
     let (structure, program) = match super::compile_timed(path, true) {

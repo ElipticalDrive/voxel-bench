@@ -1,4 +1,4 @@
-//! A graph written as the Rust program building it.
+//! A structure written as the Rust program building it.
 use std::{collections::BTreeSet, fmt::Write};
 
 use super::{RENDERER, named_well};
@@ -58,7 +58,7 @@ fn list(devices: &[String]) -> String {
 }
 
 /// The Rust program building `structure`, headed by `description` (what it is): a module whose struct [`RENDERER`] builds it in the
-/// [`Structure`](super::Structure) given ([`Build`](super::Build)). Refused where no program could build it: a graph
+/// [`Structure`](super::Structure) given ([`Build`](super::Build)). Refused where no program could build it: a structure
 /// holding what only the system sets, a name that is none, an edge marked twice, or edges, nodes
 /// and outputs naming what is not there.
 pub fn written(structure: &BuiltStructure, description: &str) -> Result<String, String> {

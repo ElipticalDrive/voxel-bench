@@ -513,7 +513,7 @@ fn name(word: &str, of: &Port) -> &'static str {
     crate::wire::kept(&format!("{word} of {}", of.ty_name))
 }
 
-/// A graph and the library its nodes are made from.
+/// A structure and the library its nodes are made from.
 type Made<'g, 'l> = (Cow<'g, BuiltStructure>, Cow<'l, Library>);
 
 /// Whether node `n` is a generic part no type is known for: refused where it is given its type
@@ -723,7 +723,7 @@ enum In<'a> {
     Group(&'a str),
 }
 
-/// Where the values of a graph ([`typed`]) are in pieces.
+/// Where the values of a structure ([`typed`]) are in pieces.
 struct Pieces<'a> {
     structure: &'a BuiltStructure,
     lib: &'a Library,

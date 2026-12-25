@@ -5,8 +5,8 @@
 //! A place is that of the call as Rust gives it (`#[track_caller]`): a function of the program
 //! creating objects has its own lines shown, one that is `#[track_caller]` its caller's.
 //!
-//! Places are said of a graph and are no part of what it is: two graphs differing in nothing
-//! else are equal, so nothing made from a graph depends on them.
+//! Places are said of a structure and are no part of what it is: two structures differing in
+//! nothing else are equal, so nothing made from a structure depends on them.
 
 use std::{cmp::Ordering, fmt, panic::Location};
 

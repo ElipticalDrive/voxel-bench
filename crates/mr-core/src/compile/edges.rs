@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use crate::{asynchronous, backend::Plan, structure::{EdgeSpec, BuiltStructure}, model::{Access, Read}};
 use super::{Program, Source, engines::Engine, failure::{Invalid, invalid}, fuse::Refusals};
 
-/// How an edge of the graph came out of compilation.
+/// How an edge of the structure came out of compilation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EdgeHow {
     /// Its reader computes the value in place, calling the writer compiled in.
@@ -31,7 +31,7 @@ pub enum EdgeHow {
 }
 
 crate::wire::wired! {
-    /// An edge of the graph (`from -> to`, as written) and how it came out.
+    /// An edge of the structure (`from -> to`, as written) and how it came out.
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub struct EdgeShown {
         /// The edge, `A.x -> B.y`.
@@ -164,7 +164,7 @@ impl std::fmt::Display for EdgeHow {
     }
 }
 
-/// An edge of a graph and the input (node, input) it binds.
+/// An edge of a structure and the input (node, input) it binds.
 pub(super) type BoundEdge<'g> = (&'g EdgeSpec, (usize, usize));
 
 /// The edges of `structure` bound, by the input each binds (`ends`).
@@ -217,7 +217,7 @@ pub(super) fn edge_report(
             } else if e.late {
                 EdgeHow::Late
             } else if e.asynchronous {
-                let waiting = asynchronous::waiting(e).expect("checked when the graph was split");
+                let waiting = asynchronous::waiting(e).expect("checked when the structure was split");
                 EdgeHow::Asynchronous { waiting }
             } else if let Some(reason) = why.get(&(n, input)).filter(|_| !calls) {
                 EdgeHow::Stored(reason.clone())
@@ -268,20 +268,21 @@ pub(super) fn edge_report(
 }
 
 impl Program {
-    /// Every edge of the graph, in the graph's order, and how it came out: fused, stored (and
-    /// why), or an open function compiled in or called.
+    /// Every edge of the structure, in the structure's order, and how it came out: fused, stored
+    /// (and why), or an open function compiled in or called.
     pub fn edges(&self) -> &[EdgeShown] {
         &self.edges
     }
 
-    /// The edge shown that is made from edge `i` of the graph compiled, none where a feature
-    /// its view does not request left it out (an edge of the graph is made at most once; an edge
-    /// of a type of members once per member held, the first of them given: [`crate::members`]).
+    /// The edge shown that is made from edge `i` of the structure compiled, none where a feature
+    /// its view does not request left it out (an edge of the structure is made at most once; an
+    /// edge of a type of members once per member held, the first of them given:
+    /// [`crate::members`]).
     pub fn edge_shown(&self, i: usize) -> Option<&EdgeShown> {
         self.edges.iter().zip(&self.edge_of).find(|(_, o)| **o == i).map(|(e, _)| e)
     }
 
-    /// Per edge shown ([`Program::edges`]), the edge of the graph compiled it is made from,
+    /// Per edge shown ([`Program::edges`]), the edge of the structure compiled it is made from,
     /// `A.x -> B.y`.
     pub fn made_from(&self) -> Vec<String> {
         let Source::BuiltStructure(structure) = &self.source else { return vec![] };
@@ -290,7 +291,7 @@ impl Program {
     }
 
     /// What it observes: per edge made observed, the name it is observed under and the edge of
-    /// the graph compiled it is made from, `A.x -> B.y`.
+    /// the structure compiled it is made from, `A.x -> B.y`.
     pub fn observed(&self) -> Vec<(String, String)> {
         self.edges.iter().zip(self.made_from()).filter_map(|(e, of)| Some((e.observed.clone()?, of))).collect()
     }

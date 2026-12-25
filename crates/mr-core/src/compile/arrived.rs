@@ -26,7 +26,7 @@ pub(super) struct Arriving {
     pub(super) root: usize,
     /// The nodes made again, in the order their words arrive.
     pub(super) shadows: Vec<usize>,
-    /// Per one of them, the graph's node it is made again for.
+    /// Per one of them, the structure's node it is made again for.
     pub(super) origins: Vec<String>,
     /// The nodes giving the stored values their open functions read (`Carried`), in the
     /// order their words arrive after the nodes'.
@@ -68,9 +68,9 @@ pub(super) fn arrived_shadows(
             let root = m.nodes[first].slots[output];
             m.rebind(m.nodes[n].slots[port], Some(root));
             let out = m.nodes[n].decl.outputs[port].clone();
-            // Checked when the graph was split for an asynchronous edge; an observation of a
+            // Checked when the structure was split for an asynchronous edge; an observation of a
             // type with no empty value holds none in a run in which nothing arrived.
-            assert!(out.empty.is_some() || a.observed.is_some(), "checked when the graph was split");
+            assert!(out.empty.is_some() || a.observed.is_some(), "checked when the structure was split");
             empty_for(m, root, &out, n);
             // Open functions they call that may hold the empty value of their type there.
             let empties = asynchronous::empties(&called).into_iter().map(|(id, o)| (first + at(&id), o));

@@ -19,10 +19,10 @@
 //! A worker whose program is a structure built by Rust ([`serve_built`]) reports that
 //! structure, with the places of its calls ([`Worker::structure`]).
 //!
-//! A worker may be handed a graph to compile in place of what its source names
+//! A worker may be handed a structure to compile in place of what its source names
 //! ([`Worker::start_built`]), with the library its process holds: the program's structure as its
-//! caller changed it, run where its components are ([`serve_given`]). The graph crosses in the form
-//! a structure is reported in.
+//! caller changed it, run where its components are ([`serve_given`]). The structure crosses in the
+//! form a structure is reported in.
 mod report;
 
 pub use report::{Declared, DeclaredPort};
@@ -72,7 +72,7 @@ pub struct Worker {
 struct Origin {
     command: Command,
     source: String,
-    /// The graph it compiles in place of what `source` names, if one is handed.
+    /// The structure it compiles in place of what `source` names, if one is handed.
     structure: Option<BuiltStructure>,
     /// The knobs its program has set, as it last told.
     knobs: Vec<Knob>,
@@ -96,7 +96,7 @@ fn failure(reason: String) -> Failure {
 }
 
 /// Starts `command` with [`ADDRESS`] set, waits for it to connect and hands it `source` and
-/// the graph `structure` to compile, if one; how it ended if it ends first.
+/// the `structure` to compile, if one; how it ended if it ends first.
 fn connect(command: &mut Command, source: &str, structure: &Option<BuiltStructure>) -> Link {
     let refused = |e: io::Error| failure(format!("cannot be started: {e}"));
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(refused)?;
@@ -125,8 +125,8 @@ fn connect(command: &mut Command, source: &str, structure: &Option<BuiltStructur
     }
 }
 
-/// What a worker is handed when it connects: `source`, and the graph `structure` if one (checked
-/// to be reported when the worker was started, [`Worker::start_built`]).
+/// What a worker is handed when it connects: `source`, and the `structure` if one
+/// (checked to be reported when the worker was started, [`Worker::start_built`]).
 fn handed(source: &str, structure: &Option<BuiltStructure>) -> Out {
     let m = Out::new().str(source);
     match structure {
@@ -198,7 +198,7 @@ impl Worker {
 
     /// Starts `command` as the worker named `name`, compiling `structure` in place of what
     /// `source` names, with the library the program of `source` holds ([`serve_given`],
-    /// [`serve_built`]); why not, when the graph holds what only the system sets.
+    /// [`serve_built`]); why not, when the structure holds what only the system sets.
     pub fn start_built(name: &str, command: Command, source: &str, structure: &BuiltStructure) -> Result<Worker, String> {
         report::built_out(Out::new(), structure)?;
         Ok(Worker::started(name, command, source, Some(structure.clone())))
@@ -323,7 +323,7 @@ impl Isolated for Worker {
 /// The structure a worker's program built, as the worker reports it ([`Worker::structure`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reported {
-    /// The structure as a graph, with the places of its calls.
+    /// The structure built, with the places of its calls.
     pub structure: BuiltStructure,
     /// The components its program defines ([`crate::Structure::own_node`]), added to the
     /// library it was compiled with, as their declarations ([`Declared::added`] adds them to
@@ -568,14 +568,14 @@ pub fn asked_to_serve() -> bool {
 /// Serves as a worker: connects to [`ADDRESS`], makes the program with `make` from the source
 /// it is handed (in a [`Renderer`], so a crash there is the renderer's failure, answered) and
 /// answers what is asked until the connection closes. An error only if it cannot connect. A
-/// graph handed ([`Worker::start_built`]) is refused: it compiles by its source only.
+/// structure handed ([`Worker::start_built`]) is refused: it compiles by its source only.
 pub fn serve<E: Into<Unmade>>(
     make: impl FnMut(&str) -> Result<Program, E> + Send + 'static,
 ) -> Result<(), String> {
     serve_given(make, |_, _| Err(Unmade::new("this worker compiles by its source only", vec![])))
 }
 
-/// [`serve`], a graph handed ([`Worker::start_built`]) compiled by `compile`, given the source
+/// [`serve`], a structure handed ([`Worker::start_built`]) compiled by `compile`, given the source
 /// handed with it.
 pub fn serve_given<E: Into<Unmade>, F: Into<Unmade>>(
     mut make: impl FnMut(&str) -> Result<Program, E> + Send + 'static,
@@ -590,7 +590,7 @@ pub fn serve_given<E: Into<Unmade>, F: Into<Unmade>>(
 /// [`serve`], the program a structure `build` builds (a structure made
 /// ready to compile, [`crate::Structure::assembled`]), compiled by `compile`; asked, it reports
 /// that structure with its places and the components it defines ([`Worker::structure`]), or why
-/// it was not built. A graph handed ([`Worker::start_built`]) is compiled by `compile` in
+/// it was not built. A structure handed ([`Worker::start_built`]) is compiled by `compile` in
 /// place of the structure's, with the library the building assembled (the components the
 /// program defines among them); the structure reported is the one built.
 pub fn serve_built<E: Into<Unmade>>(

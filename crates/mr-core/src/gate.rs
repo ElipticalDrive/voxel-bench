@@ -375,21 +375,21 @@ fn held_parts(port: &Port) -> Vec<String> {
     port.parts.as_ref().map_or(vec![], |p| p.names(port.held()).into_iter().map(String::from).collect())
 }
 
-/// A graph with each gate stood on its edge as a node ([`BuiltStructure::gated`] says which), and
-/// how to say what became of it.
+/// A structure with each gate stood on its edge as a node ([`BuiltStructure::gated`] says which),
+/// and how to say what became of it.
 pub(crate) struct Expanded {
     pub(crate) structure: BuiltStructure,
     pub(crate) gates: Vec<Gate>,
-    /// Per edge of the graph given, the edge into its input here (an index); `Err`: the far
+    /// Per edge of the structure given, the edge into its input here (an index); `Err`: the far
     /// machine running it, both its ends there.
     last: Vec<Result<usize, String>>,
     /// The gated ones.
     edges: Vec<Gated>,
-    /// Per edge of the graph given, as written.
+    /// Per edge of the structure given, as written.
     given: Vec<String>,
 }
 
-/// A gated edge: its index in the graph given, as written, its gates as shown, whether it was
+/// A gated edge: its index in the structure given, as written, its gates as shown, whether it was
 /// forced asynchronous.
 struct Gated {
     of: usize,
@@ -473,7 +473,7 @@ pub(crate) fn expand(
             out.structure.edges.push(EdgeSpec { gates: vec![], ..e.clone() });
             continue;
         }
-        // An edge whose ends are not known is refused when the graph compiles.
+        // An edge whose ends are not known is refused when the structure compiles.
         let ends = (component(&e.from), component(&e.to));
         let (false, (Some(fc), Some(tc))) = (e.gates.is_empty() && far.is_none(), ends) else {
             out.last.push(Ok(out.structure.edges.len()));
@@ -685,7 +685,7 @@ impl Expanded {
         sets
     }
 
-    /// The report of the edges of the graph given, from that of the edges they became (`shown`,
+    /// The report of the edges of the structure given, from that of the edges they became (`shown`,
     /// by index): a gated edge as one, how its last part came out (its own timing), with its
     /// gates.
     pub(crate) fn show(&self, mut shown: Vec<Option<EdgeShown>>) -> Vec<EdgeShown> {

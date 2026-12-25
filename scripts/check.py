@@ -43,8 +43,8 @@ tests included; a lint elsewhere is said, not failed); (a) its own unit tests
 and metadata rules asked of its directory alone (tests/component.rs: the naming rule, the
 library's refusals, undeclared state reads); (c) its WGSL linted (directive lines, builtin
 names at module scope, WGSL's grammar); (d) `one NAME`; (f) it stands in the place of its
-type's context in the shipped graphs or, where that cannot show it, of the smallest other that
-can, at every placement its code offers (swaps.rs for the one name); (g) sampled graphs grown
+type's context in the shipped structures or, where that cannot show it, of the smallest other that
+can, at every placement its code offers (swaps.rs for the one name); (g) sampled structures grown
 from it (sampled.rs for the one name, a few). The scores (d) made are its record, written by (d)
 once all of it passed (`--no-record`: not; a worse one too, the record's diff showing it), each key below 100 %
 of a component whose declaration states no loss (`Component::loss`; the test says
@@ -648,7 +648,7 @@ def run_tests(files):
 def lead(t):
     """The component and key a failure's text names first, as `COMPONENT: KEY;` ('' if none):
     a score's key (`NAME vs REFERENCE (placement)`, as references, the guard and fuzz say it),
-    a swap's node (`FILE: node `ID` as `NAME``, the component second) or a sampled graph's
+    a swap's node (`FILE: node `ID` as `NAME``, the component second) or a sampled structure's
     seed (`seed N: ...`, the key alone)."""
     found = []
     if m := re.search(r"\b(\w+) vs \w+ \([^)\n]*\)", t):
@@ -933,22 +933,22 @@ def component(name, record, gate=False):
     if record:
         after = recorded(path)
         print(f"(d) {name}: {len(after.keys() - before.keys())} keys recorded anew, {len(after)} in {path.relative_to(ROOT)}")
-    begin("(f) shipped graphs")
+    begin("(f) shipped structures")
     s, t = cargo(["test", "-q", *flags, *exact("swaps", "one_component_stands_in_its_place"), "--ignored",
                   "--nocapture"], logs / "test-component-swaps.log", env)
     if m := re.search(r"^one component: .*$", t, re.M):
         print(f"(f) {name}: {m[0].removeprefix('one component: ')}")
     if s:
         panicked(t)
-    stage(tests(f"(f) {name}: in the shipped graphs of its type", s, t))
-    begin("(g) sampled graphs")
+    stage(tests(f"(f) {name}: in the shipped structures of its type", s, t))
+    begin("(g) sampled structures")
     s, t = cargo(["test", "-q", *flags, *exact("sampled", "sampled_structures_drawing_one_component"), "--ignored",
                   "--nocapture"], logs / "test-component-sampled.log", env)
     if m := re.search(r"^one component: .*$", t, re.M):
         print(f"(g) {name}: {m[0].removeprefix('one component: ')}")
     if s:
         panicked(t)
-    stage(tests(f"(g) {name}: in sampled graphs", s, t))
+    stage(tests(f"(g) {name}: in sampled structures", s, t))
     print(f"component {name}: ok (stages: {', '.join(stages)}{'' if record else '; scores not recorded'})")
     if unstated := [l.removeprefix("unstated loss: ") for l in said.splitlines() if l.startswith("unstated loss: ")]:
         print(f"!!! {name}: {len(unstated)} NEW KEYS BELOW 100 % and its declaration states no loss (`loss`):")
