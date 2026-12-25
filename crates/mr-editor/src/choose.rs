@@ -56,7 +56,7 @@ pub enum Choice {
 impl Choice {
     /// Whether an entry is put in or taken out, the picker staying open.
     pub(crate) fn several(&self) -> bool {
-        matches!(self, Choice::Devices { .. } | Choice::UnitDevices { .. })
+        matches!(self, Choice::Devices { .. } | Choice::UnitDevices { .. } | Choice::Goes { .. })
     }
 }
 
@@ -725,11 +725,11 @@ pub fn groups(o: &Offer, choice: &Choice) -> Vec<Group> {
             let ty = o.library.carried(o.graph, end, true);
             let shown = ty.as_ref().is_some_and(|ty| o.library.shows(ty));
             let now = o.around.goes(output);
-            let entry = |to: Sink, doc: &str| Entry { now: to == now, ..plain(&boundary::sink(&to), boundary::sink(&to), doc.into()) };
+            let entry = |to: Sink, doc: &str| Entry { now: now.contains(&to), ..plain(&boundary::sink(&to), boundary::sink(&to), doc.into()) };
             let view = entry(Sink::Window, "a tile of the view");
             let typed = o.typed.trim().trim_start_matches("file ").trim();
             let mut paths: Vec<PathBuf> = vec![];
-            for p in [now.clone(), Sink::File(typed.into()), Sink::File(boundary::file_of(output, shown))] {
+            for p in now.iter().cloned().chain([Sink::File(typed.into()), Sink::File(boundary::file_of(output, shown))]) {
                 match p {
                     Sink::File(p) if p != Path::new("") && !paths.contains(&p) => paths.push(p),
                     _ => {}
@@ -926,7 +926,12 @@ pub fn pick(o: &Offer, choice: &Choice, key: &str) -> Result<Picked, String> {
         Choice::File { beside } => vec![Command::Open { path: key.into(), beside: *beside }],
         Choice::Copy => vec![Command::OpenCopy(key.into())],
         Choice::Worlds => vec![around(Change::World(key.into()))],
-        Choice::Goes { output } => vec![around(Change::Goes { output: output.clone(), to: boundary::parse_sink(key)? })],
+        // Put in beside where it goes, or taken out.
+        Choice::Goes { output } => {
+            let to = boundary::parse_sink(key)?;
+            let on = !o.around.goes(output).contains(&to);
+            vec![around(Change::Also { output: output.clone(), to, on })]
+        }
         Choice::Palette { line, args } => crate::palette::pick(line, *args, key)?,
     };
     Ok(Picked { commands, said })

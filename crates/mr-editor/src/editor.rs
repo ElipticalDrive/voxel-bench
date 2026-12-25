@@ -426,7 +426,7 @@ impl Editor {
     fn take_out(&mut self) {
         let mut all = vec![];
         for o in &self.graphs {
-            for (output, place) in o.around.panes.iter().filter(|p| o.gives(&p.0) && o.around.goes(&p.0) == Sink::Window) {
+            for (output, place) in o.around.panes.iter().filter(|p| o.gives(&p.0) && o.around.viewed(&p.0)) {
                 let is = |t: &(u64, String)| t.0 == o.id && t.1 == *output;
                 let n = self.taken.iter().position(is).unwrap_or_else(|| {
                     self.taken.push((o.id, output.clone()));
@@ -524,7 +524,7 @@ impl Editor {
         }
         let is = |t: &(u64, Option<String>), name: &str| t.0 == open.id && t.1.as_deref().map_or(open.around.apart(name).is_none(), |n| n == name);
         let drawn = |name: &str| self.view.drawn.as_ref().is_none_or(|d| d.iter().any(|t| is(t, name)));
-        let viewed = |name: &&String| open.around.goes(name) == Sink::Window && drawn(name);
+        let viewed = |name: &&String| open.around.viewed(name) && drawn(name);
         // An observed edge is given under the names it says, beside the program's outputs.
         let observed = open.session.observed().iter().map(|o| &o.0);
         let mut names: Vec<String> = open.doc.graph().outputs.iter().map(|o| &o.0).chain(observed).filter(viewed).cloned().collect();
@@ -1054,10 +1054,8 @@ impl Editor {
                 // Written on a thread; said once written, refused as a command is if it is not.
                 let open = &self.graphs[self.find(&which)?];
                 let (id, one) = (open.id, open.session.write_one(&open.around, &output)?);
-                let path = match &one.to {
-                    Sink::File(p) => p.clone(),
-                    _ => PathBuf::new(),
-                };
+                // One job for all of them, of the first file's name.
+                let path = one.to.iter().find_map(|s| if let Sink::File(p) = s { Some(p.clone()) } else { None }).unwrap_or_default();
                 self.files.put(&path, Way::Write, move || {
                     let done = one.write();
                     Box::new(move |e: &mut Editor| {
@@ -1287,8 +1285,8 @@ impl Editor {
         let names = open.session.observed().iter().filter(|o| Some(&o.1) == edge.as_ref()).map(|o| o.0.clone());
         let names: Vec<String> = std::iter::once(name).chain(names).collect();
         for name in &names {
-            if open.around.goes(name) != Sink::Window {
-                open.around.sinks.retain(|s| s.0 != *name);
+            if !open.around.viewed(name) {
+                open.around.take(&Change::Also { output: name.clone(), to: Sink::Window, on: true });
             }
         }
         let id = open.id;

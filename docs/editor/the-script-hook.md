@@ -123,7 +123,9 @@ copy, read only).
 | `world` | `WORLD` | the one world: it feeds every input of the program it can feed |
 | `setting` | `WORLD NAME VALUE or -` | set one of a world's settings |
 | `view-pane` | `OUTPUT PLACE or -` | a value taken out of the view into a pane of its own there, its dock opened (`-`: back among the view's tiles) |
-| `goes` | `OUTPUT WHERE` | where an output goes: view, nowhere or file PATH |
+| `goes` | `OUTPUT WHERE` | where an output goes, there alone: view, nowhere or file PATH |
+| `goes-also` | `OUTPUT WHERE` | a place an output goes to beside where it goes |
+| `goes-not` | `OUTPUT WHERE` | a place an output goes to no longer, the others kept (the last: nowhere) |
 | `show-as` | `OUTPUT HOW or -` | image, by FIELD, table or `-` (as its type is): how a value is shown |
 | `max` | `OUTPUT FIELD VALUE` | a ramp's largest value (`-`: the 99th percentile of each frame) |
 | `show-edge` | `A.out B.in` | observe an edge and show it in the view |

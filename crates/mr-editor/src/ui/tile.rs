@@ -329,7 +329,7 @@ pub fn menu(ui: &mut egui::Ui, tile: Rect, open: &Open, shows: &Shows) -> (Vec<C
             None => gone(ui, "take out into a pane of its own", around(Change::Pane { output: name(), place: Some(Place::Group(Group::RightLower)) })),
             Some(_) => gone(ui, BACK_IN, around(Change::Pane { output: name(), place: None })),
         }
-        let away = || around(Change::Goes { output: name(), to: Sink::Nowhere });
+        let away = || around(Change::Also { output: name(), to: Sink::Window, on: false });
         let edge = open.session.observed().iter().find(|o| o.0 == output.name).map(|o| &o.1);
         match edge.and_then(|of| open.doc.graph().edges.iter().find(|e| EdgeId::of(e).to_string() == *of)) {
             None => gone(ui, "remove the tile", away()),

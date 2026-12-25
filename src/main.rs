@@ -28,7 +28,8 @@ const USAGE: &str = "usage (RENDERER: a shipped renderer's name, as spine; edit 
                                                sink: OUTPUT=window (shown live in a window, flying
                                                the pose as fly does), OUTPUT=file:PATH (a .ppm path:
                                                the output's image; any other: its stored words,
-                                               little-endian u32), OUTPUT=none; unconnected, an
+                                               little-endian u32), OUTPUT=none; named several
+                                               times, it goes to every sink; unconnected, an
                                                output shown as an image goes to the first display
                                                when there is one (a window that stays until closed
                                                or Esc: the run ends then; image=none or image=file:
@@ -760,16 +761,18 @@ fn run(args: &[String]) -> Result<(), String> {
             let out = Path::new(rest.get(1).map_or("runs", String::as_str));
             let given = connections(paths)?;
             let display = sink::display();
-            // Each output handed to its sink; the names of those connected to a window.
+            // Each output handed to its sinks; the names of those connected to a window.
             let deliver = |dir: &Path, outputs: &[Output], inside: bool| -> Result<Vec<String>, String> {
                 let named: Vec<(String, String)> = outputs.iter().map(|o| (o.name.clone(), o.ty.clone())).collect();
                 let mut windowed = vec![];
-                for (o, (name, to)) in outputs.iter().zip(sink::connect(&named, &given, display, dir, inside)?) {
+                let to = sink::connect(&named, &given, display, dir, inside)?;
+                let each = outputs.iter().zip(&to).flat_map(|(o, (name, sinks))| sinks.iter().map(move |to| (o, name, to)));
+                for (o, name, to) in each {
                     match to {
-                        Sink::Window => windowed.push(name),
+                        Sink::Window => windowed.push(name.clone()),
                         Sink::Nowhere if !mr_parts::shown(&o.ty) => eprintln!("output `{name}` goes nowhere: no observer of {}; {name}=file:PATH writes its words", o.ty),
                         _ => {
-                            if let Some(path) = sink::deliver(o, &to, s)? {
+                            if let Some(path) = sink::deliver(o, to, s)? {
                                 println!("{}", path.display());
                             }
                         }

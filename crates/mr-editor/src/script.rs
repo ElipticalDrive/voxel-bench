@@ -167,6 +167,8 @@
 //! point -
 //! goes o file target/some.ppm
 //! goes o nowhere
+//! goes-also o view
+//! goes-not o view
 //! write o on
 //! write-one o
 //! option fuse 0
@@ -224,7 +226,7 @@
 //! `lock` makes a field of an input node the value typed (the one it has, or the one given), kept
 //! in the program, `drive` what drives it again (the pose flown, the size of the view);
 //! `world` says the one world, feeding every input it can, `setting` sets one of a world's settings. `goes` says
-//! where an output goes, `write` whether its file is written every frame, `write-one` writes the
+//! where an output goes, `goes-also` and `goes-not` add a place to those and take one out, `write` whether its files are written every frame, `write-one` writes the
 //! frame shown. `show-as` says how an output or observed edge is shown in the view (`-`: as its
 //! type is), `max` the largest value of a field's ramp (`-`: the 99th percentile of each frame's
 //! finite values), `view-pane` takes it out of the view into a pane of its own at a place, or
@@ -358,7 +360,9 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("drive", "INPUT FIELD", "what drives a field again (the pose flown, the size of the view)"),
     ("world", "WORLD", "the one world: it feeds every input of the program it can feed"),
     ("setting", "WORLD NAME VALUE or -", "set one of a world's settings"),
-    ("goes", "OUTPUT WHERE", "where an output goes: view, nowhere or file PATH"),
+    ("goes", "OUTPUT WHERE", "where an output goes, there alone: view, nowhere or file PATH"),
+    ("goes-also", "OUTPUT WHERE", "a place an output goes to beside where it goes"),
+    ("goes-not", "OUTPUT WHERE", "a place an output goes to no longer, the others kept (the last: nowhere)"),
     ("show-as", "OUTPUT HOW or -", "image, by FIELD, table or `-` (as its type is): how a value is shown"),
     ("max", "OUTPUT FIELD VALUE", "a ramp's largest value (`-`: the 99th percentile of each frame)"),
     ("view-pane", "OUTPUT PLACE or -", "a value taken out of the view into a pane of its own there, its dock opened (`-`: back among the view's tiles)"),

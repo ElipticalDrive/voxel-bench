@@ -70,7 +70,7 @@ pub struct Around {
     pub world: Option<String>,
     /// The worlds' settings: world, setting, value.
     pub settings: Vec<(String, String, f64)>,
-    /// Where outputs go, where that is said.
+    /// Where outputs go, where that is said: an output is in it once per place it goes to.
     pub sinks: Vec<(String, Sink)>,
     /// How values are shown in the view, where that is chosen: output, how.
     pub looks: Vec<(String, Look)>,
@@ -98,7 +98,10 @@ pub enum Change {
     World(String),
     /// `None`: its default.
     Setting { world: String, setting: String, value: Option<f64> },
+    /// An output goes there and nowhere else.
     Goes { output: String, to: Sink },
+    /// An output goes there beside where it goes, or no longer (the last place taken out: nowhere).
+    Also { output: String, to: Sink, on: bool },
     /// How an output or observed edge is shown (`None`: as its type is by itself).
     Look { output: String, look: Option<Look> },
     /// The largest value of a field's ramp (`None`: found from each frame).
@@ -118,6 +121,11 @@ pub fn sink(to: &Sink) -> String {
         Sink::File(p) => format!("file {}", p.display()),
         Sink::Nowhere => "nowhere".into(),
     }
+}
+
+/// Where an output goes, every place, in the editor's words.
+pub fn sinks(to: &[Sink]) -> String {
+    to.iter().map(sink).collect::<Vec<_>>().join(" and ")
 }
 
 /// The first word of each place an output goes in a script with what it is.
@@ -152,7 +160,13 @@ impl Change {
             ["observe", a, b, n] => Change::Observe { edge: command::edge(a, b)?, name: command::name(n) },
             ["world", world] => Change::World(s(world)),
             ["setting", world, setting, v] => Change::Setting { world: s(world), setting: s(setting), value: number(v)? },
-            ["goes", output, _, ..] => Change::Goes { output: o(output), to: parse_sink(rest.split_once(char::is_whitespace).map_or("", |r| r.1))? },
+            [how @ ("goes" | "goes-also" | "goes-not"), output, _, ..] => {
+                let (output, to) = (o(output), parse_sink(rest.split_once(char::is_whitespace).map_or("", |r| r.1))?);
+                match *how {
+                    "goes" => Change::Goes { output, to },
+                    also => Change::Also { output, to, on: also == "goes-also" },
+                }
+            }
             ["show-as", output, "-"] => Change::Look { output: o(output), look: None },
             ["show-as", output, w @ ..] => Change::Look { output: o(output), look: Some(Look::parse(w)?) },
             ["max", output, field, v] => Change::Max { output: o(output), field: s(field), max: number(v)? },
@@ -205,7 +219,7 @@ impl Change {
                     _ => Ok(()),
                 }
             }
-            Change::Goes { output: name, .. } | Change::Look { output: name, .. } | Change::Pane { output: name, .. } => value(name),
+            Change::Goes { output: name, .. } | Change::Also { output: name, .. } | Change::Look { output: name, .. } | Change::Pane { output: name, .. } => value(name),
             Change::Max { output: name, max, .. } => match max {
                 Some(m) if !(m.is_finite() && *m > 0.0) => Err(format!("a ramp goes from 0 to a number above it: {m}")),
                 _ => value(name),
@@ -254,6 +268,21 @@ impl Around {
                 self.sinks.retain(|s| s.0 != output);
                 self.sinks.push((output, to));
             }
+            Change::Also { output, to, on } => {
+                // Nowhere is beside no other place.
+                let mut all = self.goes(&output);
+                all.retain(|s| *s != to && *s != Sink::Nowhere);
+                if on && to == Sink::Nowhere {
+                    all.clear();
+                } else if on {
+                    all.push(to);
+                }
+                if all.is_empty() {
+                    all.push(Sink::Nowhere);
+                }
+                self.sinks.retain(|s| s.0 != output);
+                self.sinks.extend(all.into_iter().map(|s| (output.clone(), s)));
+            }
             Change::Look { output, look } => {
                 self.looks.retain(|l| l.0 != output);
                 self.looks.extend(look.map(|l| (output, l)));
@@ -289,7 +318,10 @@ impl Around {
         out.extend(self.observed.iter().map(|(e, n)| format!("observe {} {} {}", e.from, e.to, n.as_deref().unwrap_or("-"))));
         out.extend(self.world.iter().map(|w| format!("world {w}")));
         out.extend(self.settings.iter().map(|(w, s, v)| format!("setting {w} {s} {v}")));
-        out.extend(self.sinks.iter().map(|(o, to)| format!("goes {} {}", command::word(o), sink(to))));
+        out.extend(self.sinks.iter().enumerate().map(|(i, (o, to))| {
+            let how = if self.sinks[..i].iter().any(|s| s.0 == *o) { "goes-also" } else { "goes" };
+            format!("{how} {} {}", command::word(o), sink(to))
+        }));
         out.extend(self.looks.iter().map(|(o, l)| format!("show-as {} {l}", command::word(o))));
         out.extend(self.maxima.iter().map(|(o, f, m)| format!("max {} {f} {m}", command::word(o))));
         out.extend(self.panes.iter().map(|(o, p)| format!("view-pane {} {}", command::word(o), p.name())));
@@ -385,9 +417,15 @@ impl Around {
         chosen.copied().or_else(|| (feeding.len() == 1).then(|| feeding[0]))
     }
 
-    /// Where `output` goes: to the view, where nothing is said.
-    pub fn goes(&self, output: &str) -> Sink {
-        self.sinks.iter().find(|s| s.0 == output).map_or(Sink::Window, |s| s.1.clone())
+    /// Every place `output` goes to: the view, where nothing is said.
+    pub fn goes(&self, output: &str) -> Vec<Sink> {
+        let said: Vec<Sink> = self.sinks.iter().filter(|s| s.0 == output).map(|s| s.1.clone()).collect();
+        if said.is_empty() { vec![Sink::Window] } else { said }
+    }
+
+    /// Whether `output` goes to the view.
+    pub fn viewed(&self, output: &str) -> bool {
+        self.goes(output).contains(&Sink::Window)
     }
 
     /// How `output` is shown, where that is chosen.
@@ -405,9 +443,9 @@ impl Around {
         self.maxima.iter().find(|m| m.0 == output && m.1 == field).map(|m| m.2)
     }
 
-    /// The file `output` goes to.
-    pub fn file(&self, output: &str) -> Option<&Sink> {
-        self.sinks.iter().find(|s| s.0 == output && matches!(s.1, Sink::File(_))).map(|s| &s.1)
+    /// The files `output` goes to.
+    pub fn files(&self, output: &str) -> Vec<Sink> {
+        self.goes(output).into_iter().filter(|s| matches!(s, Sink::File(_))).collect()
     }
 }
 
@@ -596,10 +634,10 @@ pub fn output(graph: &BuiltStructure, library: &Described, o: &Outside, name: &s
         return vec![];
     }
     let to = o.around.goes(name);
-    let mut out = vec![Line::Pick { text: format!("to {}", sink(&to)), choice: Choice::Goes { output: name.into() } }];
-    if let Sink::File(_) = to {
+    let mut out = vec![Line::Pick { text: format!("to {}", sinks(&to)), choice: Choice::Goes { output: name.into() } }];
+    if !o.around.files(name).is_empty() {
         let on = o.around.write.iter().any(|w| w == name);
-        out.push(Line::Row(Row::tick(Sets::Write(name.into()), "write", on, false, "the file is written every frame")));
+        out.push(Line::Row(Row::tick(Sets::Write(name.into()), "write", on, false, "each file it goes to is written every frame")));
         let does = Command::WriteOne(Which::Shown, name.into());
         out.push(Line::Act { text: "write one".into(), doc: "writes the frame shown".into(), does });
         let wrote = o.written.iter().find(|w| w.0 == name);

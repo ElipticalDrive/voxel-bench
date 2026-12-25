@@ -547,7 +547,7 @@ fn outputs_go_where_they_are_told() {
     let groups = choose::filtered(&choose::groups(&e.offer(&filter), &choice), &filter);
     assert_eq!(groups.iter().flat_map(|g| &g.entries).map(|e| e.key.as_str()).collect::<Vec<_>>(), [typed.as_str()]);
     make(&mut e, &[&format!("choose {typed}"), &format!("goes hits file {}", words.display())]);
-    assert!(says(&lines(&e, "image"), &format!("to {typed}")) && says(&lines(&e, "image"), "nothing written yet"));
+    assert!(says(&lines(&e, "image"), &format!("to view and {typed}")) && says(&lines(&e, "image"), "nothing written yet"));
     settled(&mut e, SIZE);
     assert!(!ppm.exists());
     // Once.
@@ -587,7 +587,55 @@ fn outputs_go_where_they_are_told() {
     assert_eq!(e.log.iter().filter(|l| l.text.starts_with("output hits: not written")).count(), 1);
     // An output renamed goes where it went.
     make(&mut e, &["rename-output image picture"]);
-    assert!(says(&lines(&e, "picture"), &format!("to {typed}")));
+    assert!(says(&lines(&e, "picture"), &format!("to view and {typed}")));
+}
+
+/// One output goes to several places: shown and written to two files, each said and kept in the
+/// form its program is kept in; one taken out, the others stay, and shown again where it was not
+/// its file stays. The last taken out, it goes nowhere.
+#[test]
+fn an_output_goes_to_several_places() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("several-places");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let (ppm, words) = (dir.join("image.ppm"), dir.join("image words"));
+    let mut e = editor(&structure("spine"));
+    settled(&mut e, SIZE);
+    make(&mut e, &[&format!("goes-also image file {}", ppm.display()), &format!("goes-also image file {}", words.display())]);
+    let all = format!("to view and file {} and file {}", ppm.display(), words.display());
+    assert!(says(&lines(&e, "image"), &all), "{:?}", lines(&e, "image"));
+    settled(&mut e, SIZE);
+    make(&mut e, &["write-one image"]);
+    assert!(ppm.exists());
+    assert_eq!(mr_parts::sink::words_of(&fs::read(&words).unwrap()), *open(&e).session.outputs()[0].words);
+    let wrote = format!("wrote {}; wrote {}", ppm.display(), words.display());
+    assert!(says(&lines(&e, "image"), &wrote), "{:?}", lines(&e, "image"));
+    for f in [&ppm, &words] {
+        fs::remove_file(f).unwrap();
+    }
+    make(&mut e, &["write image on"]);
+    until(&mut e, SIZE, "both files", |_| ppm.exists() && words.exists());
+    make(&mut e, &["write image off"]);
+    // Kept, and read back.
+    let mut again = Around::default();
+    for line in open(&e).around.lines() {
+        let Command::Around(_, c) = Command::parse(&line).unwrap() else { panic!("{line}") };
+        again.take(&c);
+    }
+    assert_eq!(again, open(&e).around);
+    // By the picker: what it goes to is marked, and picked is taken out or put in.
+    make(&mut e, &["ask goes image", "choose view"]);
+    let files = format!("to file {} and file {}", ppm.display(), words.display());
+    assert!(says(&lines(&e, "image"), &files), "{:?}", lines(&e, "image"));
+    let from = open(&e).doc.graph().outputs[0].1.to_string();
+    make(&mut e, &["dismiss", &format!("show-port {from}")]);
+    assert!(says(&lines(&e, "image"), &format!("{files} and view")), "{:?}", lines(&e, "image"));
+    make(&mut e, &[&format!("goes-not image file {}", ppm.display()), &format!("goes-not image file {}", words.display())]);
+    assert!(says(&lines(&e, "image"), "to view"));
+    make(&mut e, &["goes-not image view"]);
+    assert!(says(&lines(&e, "image"), "to nowhere"));
+    make(&mut e, &["goes-also image view"]);
+    assert!(says(&lines(&e, "image"), "to view"));
 }
 
 /// What a thread and a worker process report alike (what a build or a compile took, and from where, is as it happened;

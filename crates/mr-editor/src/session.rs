@@ -428,8 +428,9 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &BuiltStructure, lib: 
         let wrote = Instant::now();
         if let (Some((around, size)), Some(Ok(Given { shot: Shot { outputs: Ok(outputs), .. }, .. }))) = (&frame, &given) {
             for output in outputs.iter().filter(|o| around.write.contains(&o.name)) {
-                if let Some(to) = around.file(&output.name) {
-                    written.push((output.name.clone(), write(output, to, *size)));
+                let to = around.files(&output.name);
+                if !to.is_empty() {
+                    written.push((output.name.clone(), write(output, &to, *size)));
                 }
             }
         }
@@ -501,17 +502,24 @@ pub(crate) fn swapped(c: &SwapCheck) -> String {
     }
 }
 
-/// Writes `output` to the file `to`; what is said of it.
-pub fn write(output: &Output, to: &Sink, size: Option<[u32; 2]>) -> Result<String, String> {
-    let path = sink::deliver(output, to, size)?.ok_or("it goes to no file")?;
-    Ok(format!("wrote {}", path.display()))
+/// Writes `output` to every file of `to`; what is said of it, or, once all were tried, why one
+/// or more were not written.
+fn write(output: &Output, to: &[Sink], size: Option<[u32; 2]>) -> Result<String, String> {
+    let (mut wrote, mut failed) = (vec![], vec![]);
+    for to in to {
+        match sink::deliver(output, to, size).and_then(|path| path.ok_or("it goes to no file".into())) {
+            Ok(path) => wrote.push(format!("wrote {}", path.display())),
+            Err(why) => failed.push(why),
+        }
+    }
+    if failed.is_empty() { Ok(wrote.join("; ")) } else { Err(failed.into_iter().chain(wrote).collect::<Vec<_>>().join("; ")) }
 }
 
-/// An output of the last frame, to be written once to a file where it goes.
+/// An output of the last frame, to be written once to every file it goes to.
 pub(crate) struct WriteOne {
     given: Arc<Vec<Output>>,
     at: usize,
-    pub to: Sink,
+    pub to: Vec<Sink>,
     size: Option<[u32; 2]>,
 }
 
@@ -1256,9 +1264,12 @@ impl Session {
         }
     }
 
-    /// Writes `output` of the frame shown to the file it goes to; what is said of it.
+    /// Writes `output` of the frame shown to the files it goes to; what is said of it.
     pub(crate) fn write_one(&self, around: &Around, output: &str) -> Result<WriteOne, String> {
-        let to = around.file(output).ok_or(format!("output `{output}` goes to no file"))?.clone();
+        let to = around.files(output);
+        if to.is_empty() {
+            return Err(format!("output `{output}` goes to no file"));
+        }
         let given = self.given();
         let at = given.iter().position(|o| o.name == output).ok_or(format!("no frame gave output `{output}` yet"))?;
         Ok(WriteOne { given, at, to, size: self.size })

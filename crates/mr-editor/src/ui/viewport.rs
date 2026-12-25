@@ -141,7 +141,7 @@ impl Ui {
             let name = o.name(&editor.graphs);
             let outputs = o.session.outputs();
             let here = |name: &str| taken.map_or(o.around.apart(name).is_none(), |t| t.1 == name);
-            let viewed = |name: &str| o.around.goes(name) == Sink::Window && here(name);
+            let viewed = |name: &str| o.around.viewed(name) && here(name);
             let shown: Vec<_> = outputs.iter().filter(|v| viewed(&v.name)).collect();
             let handles = o.session.status().map_or(&[][..], |s| &s.handles);
             let open: Vec<_> = handles.iter().filter(|h| viewed(&h.0)).collect();

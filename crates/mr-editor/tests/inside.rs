@@ -270,13 +270,13 @@ fn every_edge_of_the_spine_is_seen() {
         let n = e.shown().unwrap().session.counts().1;
         until_shown(&mut e, SIZE, &line, |e| e.shown().unwrap().session.counts().1 > n + 1);
         assert_eq!(named(&e, "image").unwrap().words, image, "{line}: the frame is another");
-        assert_eq!(e.shown().unwrap().around.goes(&name), mr_parts::sink::Sink::Window);
+        assert_eq!(e.shown().unwrap().around.goes(&name), [mr_parts::sink::Sink::Window]);
         seen += 1;
         // Taken out of the view it is put back by the same command, and no edit.
         make(&mut e, &format!("goes {name} nowhere"));
         let version = e.shown().unwrap().doc.version();
         assert!(make(&mut e, &line).is_empty());
-        assert_eq!((e.shown().unwrap().around.goes(&name), e.shown().unwrap().doc.version()), (mr_parts::sink::Sink::Window, version));
+        assert_eq!((e.shown().unwrap().around.goes(&name), e.shown().unwrap().doc.version()), (vec![mr_parts::sink::Sink::Window], version));
         // Observed no longer (the editor's: no edit to undo), the program is as it was.
         assert!(make(&mut e, &format!("observe {} {} -", edge.from, edge.to)).is_empty());
         assert_eq!(*e.shown().unwrap().doc.graph(), g);

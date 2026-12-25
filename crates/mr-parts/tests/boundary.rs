@@ -448,6 +448,28 @@ fn a_structure_without_the_look_cannot_shade() {
     assert!(shown.contains("needs input `materials`, which is not connected") && shown.contains("needs input `sky`, which is not connected"), "{shown}");
 }
 
+/// One output named with several sinks goes to every one, by the program run: here a words file
+/// and an image file. Nowhere beside another sink is refused, naming the output.
+#[test]
+fn an_output_goes_to_every_sink_named() {
+    let dir = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/boundary-several"));
+    let _ = std::fs::remove_dir_all(&dir);
+    let bin = mr_testing::binary().expect("the binary multirenderer beside the test");
+    let run = |to: &[String]| {
+        let mut c = Command::new(&bin);
+        c.args(["run", "spine", "64x40"]).arg(dir.join("bin")).args(to).arg(format!("--world={}", mr_testing::tests_world())).env_remove("LD_LIBRARY_PATH");
+        c.output().unwrap()
+    };
+    let (words, image) = (dir.join("a.words"), dir.join("a.ppm"));
+    let to = |p: &std::path::Path| format!("image=file:{}", p.display());
+    let ran = run(&[to(&words), to(&image)]);
+    assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+    assert!(words.exists() && image.exists(), "words {}, image {}", words.exists(), image.exists());
+    let ran = run(&[to(&words), "image=none".into()]);
+    let said = String::from_utf8_lossy(&ran.stderr);
+    assert!(!ran.status.success() && said.contains("`image`"), "{said}");
+}
+
 /// The same renderer, unchanged, run with its output connected to nothing, to a words file,
 /// to an image file and (where a display exists) to a window: by the program here through
 /// `sink`, and by `multirenderer run` with `OUTPUT=SINK` arguments (the renderer in a worker
@@ -475,10 +497,10 @@ fn the_same_structure_runs_headless_to_a_file_and_to_a_window() {
     // Through `sink`: nothing, a words file, an image file.
     for (given, display) in [(Sink::Nowhere, true), (Sink::File(words_file.clone()), true), (Sink::File(image_file.clone()), false)] {
         let to = sink::connect(&named, &[(headless.name.clone(), given.clone())], display, &dir, false).unwrap();
-        assert_eq!(to[0].1, given);
+        assert_eq!(to[0].1, vec![given.clone()]);
         let o = run().remove(0);
         assert_eq!(o.words, headless.words, "{given:?}");
-        assert_eq!(sink::deliver(&o, &to[0].1, None).unwrap(), match &given { Sink::File(p) => Some(p.clone()), _ => None });
+        assert_eq!(sink::deliver(&o, &to[0].1[0], None).unwrap(), match &given { Sink::File(p) => Some(p.clone()), _ => None });
     }
     assert_eq!(sink::words_of(&std::fs::read(&words_file).unwrap()), *headless.words, "the words file");
     let image = mr_parts::show(&headless, None).unwrap();
@@ -487,7 +509,12 @@ fn the_same_structure_runs_headless_to_a_file_and_to_a_window() {
     assert!(std::fs::read(&image_file).unwrap() == ppm, "the image file");
     // Defaults: the first display when there is one, else a file; a window refused without one.
     let default = |display| sink::connect(&named, &[], display, &dir, false).unwrap()[0].1.clone();
-    assert_eq!((default(true), default(false)), (Sink::Window, Sink::File(dir.join(format!("{}.ppm", headless.name)))));
+    assert_eq!((default(true), default(false)), (vec![Sink::Window], vec![Sink::File(dir.join(format!("{}.ppm", headless.name)))]));
+    // Several, each once, in the order named; nowhere stands alone.
+    let several = |to: &[Sink]| sink::connect(&named, &to.iter().map(|s| (headless.name.clone(), s.clone())).collect::<Vec<_>>(), true, &dir, false);
+    let file = Sink::File(words_file.clone());
+    assert_eq!(several(&[Sink::Window, file.clone(), Sink::Window]).unwrap()[0].1, [Sink::Window, file.clone()]);
+    assert!(several(&[file, Sink::Nowhere]).is_err());
     assert!(sink::connect(&named, &[(headless.name.clone(), Sink::Window)], false, &dir, false).is_err());
     assert!(sink::connect(&named, &[("nobody".into(), Sink::Nowhere)], true, &dir, false).is_err());
     // The window's renderer on a thread gives the same words.

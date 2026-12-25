@@ -1,7 +1,8 @@
 //! Where each output node's value goes: connections the program outside the structure makes, the
 //! structure unchanged. `NAME=window` shows output `NAME` in a window, `NAME=file:PATH` writes it
 //! to a file (a `.ppm` path: the image an observer makes of it; any other: its stored words, each
-//! a little-endian u32), `NAME=none` drops it. Unconnected: an output an observer shows goes
+//! a little-endian u32), `NAME=none` drops it. Named several times, the output goes to every sink
+//! named. Unconnected: an output an observer shows goes
 //! to the first display when one exists, else to `NAME.ppm` in the directory given; any other
 //! goes nowhere.
 use std::{
@@ -52,11 +53,11 @@ pub fn connections(args: &[String]) -> Result<Vec<(String, Sink)>, String> {
         .collect()
 }
 
-/// The sink of each output node (name, stored type) of a structure: the one `given`, else the
-/// default (`display`: whether one exists; `dir`: where default files go, and relative paths
+/// The sinks of each output node (name, stored type) of a structure: every one `given`, each
+/// once, in that order, else the default (`display`: whether one exists; `dir`: where default files go, and relative paths
 /// given when `inside`). A sink given for no output node, a window for a type no observer shows
-/// or with no display: refused.
-pub fn connect(outputs: &[(String, String)], given: &[(String, Sink)], display: bool, dir: &Path, inside: bool) -> Result<Vec<(String, Sink)>, String> {
+/// or with no display, nowhere beside another sink: refused.
+pub fn connect(outputs: &[(String, String)], given: &[(String, Sink)], display: bool, dir: &Path, inside: bool) -> Result<Vec<(String, Vec<Sink>)>, String> {
     if let Some((name, _)) = given.iter().find(|(n, _)| !outputs.iter().any(|(o, _)| o == n)) {
         return Err(format!("no output node `{name}` to connect"));
     }
@@ -64,16 +65,29 @@ pub fn connect(outputs: &[(String, String)], given: &[(String, Sink)], display: 
         .iter()
         .map(|(name, ty)| {
             let shown = crate::shown(ty);
-            let sink = match given.iter().rev().find(|(n, _)| n == name).map(|(_, s)| s.clone()) {
-                Some(Sink::Window) if !shown => return Err(format!("output `{name}`: no window shows {ty} (no observer of it); file:PATH or none")),
-                Some(Sink::Window) if !display => return Err(format!("output `{name}`: no display to open a window on")),
-                Some(Sink::File(p)) if inside && p.is_relative() => Sink::File(dir.join(p)),
-                Some(s) => s,
-                None if shown && display => Sink::Window,
-                None if shown => Sink::File(dir.join(format!("{name}.ppm"))),
-                None => Sink::Nowhere,
-            };
-            Ok((name.clone(), sink))
+            let mut sinks = vec![];
+            for (_, sink) in given.iter().filter(|(n, _)| n == name) {
+                let sink = match sink {
+                    Sink::Window if !shown => return Err(format!("output `{name}`: no window shows {ty} (no observer of it); file:PATH or none")),
+                    Sink::Window if !display => return Err(format!("output `{name}`: no display to open a window on")),
+                    Sink::File(p) if inside && p.is_relative() => Sink::File(dir.join(p)),
+                    s => s.clone(),
+                };
+                if !sinks.contains(&sink) {
+                    sinks.push(sink);
+                }
+            }
+            if sinks.len() > 1 && sinks.contains(&Sink::Nowhere) {
+                return Err(format!("output `{name}`: named to go nowhere and somewhere: none stands alone"));
+            }
+            if sinks.is_empty() {
+                sinks.push(match (shown, display) {
+                    (true, true) => Sink::Window,
+                    (true, false) => Sink::File(dir.join(format!("{name}.ppm"))),
+                    (false, _) => Sink::Nowhere,
+                });
+            }
+            Ok((name.clone(), sinks))
         })
         .collect()
 }
