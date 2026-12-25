@@ -24,9 +24,9 @@ fn levels_of_packed_textures_are_each_its_own() {
     let l = made(&t);
     assert_eq!(l.textures[0], vec![Picture { size: [1, 1], texels: vec![[1.0; 3]] }]);
     assert_eq!(l.textures[1], vec![Picture { size: [1, 1], texels: vec![[0.25; 3]] }]);
-    assert_eq!(l.texel(&t, 1, 1, [0.9, 0.0], |_| 0.5), t.texel(1, 1, [0.9, 0.0]));
-    assert_eq!(l.texel(&t, 1, 1, [0.9, 0.0], |_| 2.0), Some([0.25; 3]));
-    assert_eq!(l.texel(&t, 1, 2, [0.9, 0.0], |_| 2.0), None);
+    assert_eq!(l.texel(t.whole(), 1, 1, [0.9, 0.0], |_| 0.5), t.texel(1, 1, [0.9, 0.0]));
+    assert_eq!(l.texel(t.whole(), 1, 1, [0.9, 0.0], |_| 2.0), Some([0.25; 3]));
+    assert_eq!(l.texel(t.whole(), 1, 2, [0.9, 0.0], |_| 2.0), None);
 }
 
 /// A level is read through the face's mapping as the texture is: mirrored, the left of the face
@@ -37,8 +37,20 @@ fn a_level_of_a_mirrored_picture_is_mirrored() {
     let mut t = Textures::packed(&[p], &[[Some(0), None, None, None, None, None]]);
     t.faces[0][0] = Some(Face::of(0, [[1.0, 0.0], [0.0, 0.0], [0.0, 1.0], [1.0, 1.0]]));
     let l = made(&t);
-    let at = |u, foot| l.texel(&t, 1, 0, [u, 0.5], |_| foot);
+    let at = |u, foot| l.texel(t.whole(), 1, 0, [u, 0.5], |_| foot);
     assert_eq!((at(0.1, 0.5), at(0.1, 2.0), at(0.9, 2.0)), (Some([3.0; 3]), Some([2.5; 3]), Some([0.5; 3])));
+}
+
+/// With fractional coordinates a level repeats and shows a part as the texture does.
+#[test]
+fn a_level_of_coordinates_past_the_edge_repeats() {
+    let p = Picture { size: [4, 2], texels: (0..8).map(|i| [(i % 4) as f32; 3]).collect() };
+    let mut t = Textures::packed(&[p], &[[Some(0), None, None, None, None, None]]);
+    t.faces[0][0] = Some(Face::of(0, [[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]]));
+    let l = made(&t);
+    let at = |u, fractional| l.texel(Shown::of(&t, fractional), 1, 0, [u, 0.4], |_| 2.0).map(|c| c[0]);
+    assert_eq!([0.1, 0.4, 0.6, 0.9].map(|u| at(u, true)), [Some(0.5), Some(2.5), Some(0.5), Some(2.5)]);
+    assert_eq!([0.1, 0.4, 0.6, 0.9].map(|u| at(u, false)), [Some(0.5), Some(0.5), Some(2.5), Some(2.5)]);
 }
 
 /// A ray spreading 0.1 per unit of distance (a field of view of 90 degrees over 20 pixels):

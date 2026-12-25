@@ -29,7 +29,7 @@ What a renderer supports is worked out from its nodes. `target/release/multirend
 --world=forest` says it for `spine`:
 
 ```text
-// output node image features: supported footprint, lighting; left out footprint; does not apply none; not supported bounces, extent, media, mip_levels, occlusion, textures, transparency
+// output node image features: supported footprint, lighting; left out footprint; does not apply none; not supported bounces, extent, fractional_coordinates, media, mip_levels, occlusion, textures, transparency
 ```
 
 `footprint` is supported and was not asked for, so it is named as left out. Asking for one that is

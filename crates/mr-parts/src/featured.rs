@@ -52,6 +52,15 @@ pub const TEXTURES: Feature = Feature {
     concerns: &[COLOUR, LIGHT_ARRIVING],
 };
 
+/// Fractional coordinates: a face shows its texture at the coordinates its corners state, a part of
+/// the picture where they cover a part, repeated where they pass its edge. Without it a face shows
+/// its texture once, whole (`edges::the_world::materials::pictures`).
+pub(crate) const FRACTIONAL_COORDINATES: Feature = Feature {
+    name: "fractional_coordinates",
+    doc: "with textures, a face showing its texture at the coordinates its corners state, a part of the picture or the picture repeated; without it: the picture once, whole",
+    concerns: &[COLOUR, LIGHT_ARRIVING],
+};
+
 /// Transparency: a material letting through a share of the light, a number of its own that a
 /// texture may refine (`edges::the_world::materials::transmission`); what lies behind is seen
 /// through it, and a light behind shines through it. Without it every surface is opaque.
@@ -139,7 +148,9 @@ pub(crate) const COLOURED_SHADOWS: Feature = Feature {
 
 /// The features a view can request ([`crate::edges::camera_data`]), in the order its parts
 /// hold them: a feature requested by the view is declared above and listed here, nowhere else.
-pub(crate) const VIEWED: &[Feature] = &[LIGHTING, EXTENT, TEXTURES, MIP_LEVELS, FOOTPRINT, TRANSPARENCY, MEDIA, BOUNCES, OCCLUSION, COLOURED_SHADOWS];
+pub(crate) const VIEWED: &[Feature] = &[
+    LIGHTING, EXTENT, TEXTURES, FRACTIONAL_COORDINATES, MIP_LEVELS, FOOTPRINT, TRANSPARENCY, MEDIA, BOUNCES, OCCLUSION, COLOURED_SHADOWS,
+];
 
 /// A feature as a part of a type holding it: of a node's set of features
 /// ([`mr_core::ElementPart`]), or of a type stating it ([`mr_core::Parts::stated`](field@mr_core::Parts::stated)).
@@ -203,7 +214,7 @@ pub(crate) use featured;
 /// A group `group CTOR { NAME: TYPE => ARG: T, .. }` is its features in turn, each argument
 /// taken as stated, and passes the component's generic one value in their place, `CTOR(ARG, ..)`
 /// (each `None` where the node is made without its feature: the input it reads is then not
-/// given): a statement shared by components gives them a group, so a feature added to it
+/// given; of a feature stated without an argument, `NAME: TYPE`, whether it is on): a statement shared by components gives them a group, so a feature added to it
 /// changes none of them.
 macro_rules! featured_set {
     (@level [group $c:path { $($g:tt)* } $(, $($rest:tt)*)?] [$($fargs:tt)*] [$($v:tt)*] [$($rf:tt)*]
@@ -214,6 +225,12 @@ macro_rules! featured_set {
     (@group [$n:ident: $x:ty => $fa:ident: $ft:ty $(, $($more:tt)*)?] [$($ga:tt)*] [$c:path] [$($rest:tt)*]
         [$($fargs:tt)*] [$($v:tt)*] [$($rf:tt)*] [$($nm:tt)*] [$($cont:tt)*] $sig:tt) => {
         $crate::featured::featured_set!(@group [$($($more)*)?] [$($ga)* $fa,] [$c] [$($rest)*] [$($fargs)*, $fa: $ft]
+            [$($v)*] [$($rf)*] [$($nm)* ($n, $x)] [$($cont)*] $sig);
+    };
+    (@group [$n:ident: $x:ty $(, $($more:tt)*)?] [$($ga:tt)*] [$c:path] [$($rest:tt)*]
+        [$($fargs:tt)*] [$($v:tt)*] [$($rf:tt)*] [$($nm:tt)*] [$($cont:tt)*] $sig:tt) => {
+        $crate::featured::featured_set!(@group [$($($more)*)?]
+            [$($ga)* mr_core::Members::holds::<$x>(&<F as mr_core::Set>::NONE),] [$c] [$($rest)*] [$($fargs)*]
             [$($v)*] [$($rf)*] [$($nm)* ($n, $x)] [$($cont)*] $sig);
     };
     (@group [] [$($ga:tt)*] [$c:path] [$($rest:tt)*] [$($fargs:tt)*] [$($v:tt)*] [$($rf:tt)*] [$($nm:tt)*]

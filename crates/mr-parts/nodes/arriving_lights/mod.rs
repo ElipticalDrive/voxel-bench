@@ -12,7 +12,7 @@ use crate::edges::{
     camera_data,
     light_share::{self, COLOUR},
     ray_query::{self, Asked},
-    the_world::{self, lighting::{lights, sky::{self, Lights}}, materials::{self, Seen, pictures::{self, Textured}}},
+    the_world::{self, lighting::{lights, sky::{self, Lights}}, materials::{self, Kept, pictures}},
 };
 use crate::featured::COLOURED_SHADOWS;
 use mr_core::{Access, Domain, FnDecl, Io, Members, MetaField, Out, Port, Read, Write};
@@ -80,24 +80,16 @@ pub struct Around<Q, L, F> {
     pub query: Q,
     pub share: L,
     pub features: F,
-    pub pictures: Option<pictures::Value>,
-}
-
-impl<Q, L, F> Around<Q, L, F> {
-    /// The pictures as its features chose; read at a point, along a ray no camera made.
-    #[inline]
-    pub fn seen(&self) -> Seen<'_> {
-        Seen::of(self.pictures.as_ref(), None)
-    }
+    pub pictures: Kept,
 }
 
 /// The run of the function `arriving` of a node made with the features `f`: what `arriving` (its
 /// element function) makes of the inputs [`ports`], handed over as its dynamic form.
 pub fn run<F: Members, S: Arriving + Send + Sync + 'static>(
     io: &mut Io, f: F,
-    arriving: impl Fn(&materials::Value, &Lights, &lights::Value, Asked, light_share::Value, Option<&pictures::Value>) -> S,
+    arriving: impl Fn(&materials::Value, &Lights, &lights::Value, Asked, light_share::Value, Kept) -> S,
 ) {
-    let pictures = f.holds::<Textured>().then(|| io.input_if::<pictures::Value>(PICTURES)).flatten();
+    let pictures = Kept::read(io, &f, PICTURES);
     let share = io.input::<light_share::Value>(SHARE).clone();
     let made = arriving(io.input(1), io.input(2), io.input(3), ray_query::input(io, QUERY), share, pictures);
     arriving_light::put(io, 0, made);

@@ -33,7 +33,7 @@ pub struct Node;
 /// Its shares, for scalar code built together and its node's own `call` alike.
 #[inline]
 pub fn share<Q: Finds>(_: &Node, lights: &lights::Value, query: Q) -> Hard<Q> {
-    Hard(Around::of(lights, query, Nil, None, None, 1))
+    Hard(Around::of(lights, query, Nil, Default::default(), None, 1))
 }
 
 impl DynNode for Node {

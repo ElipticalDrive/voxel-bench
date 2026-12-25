@@ -20,7 +20,7 @@ use crate::edges::{
     camera_data,
     field::{self, Field},
     ray_query::{self, Full, Held, Hit, Plain, RayQuery, laid, panes::{Panes, Passes, on}},
-    the_world::{self, lighting::{lights::{self, Light}, sky::{self, Lights}}, materials::{self, Seen, pictures::Textures, transmission::{self, Transparent}}},
+    the_world::{self, lighting::{lights::{self, Light}, sky::{self, Lights}}, materials::{self, Seen, pictures::Shown, transmission::{self, Transparent}}},
 };
 use crate::image::Rgb;
 pub use crate::edges::{arriving_light::Bounced, sky_openness::Occluded};
@@ -119,7 +119,7 @@ pub(crate) fn shadow<I: ray_query::Set, Q: RayQuery<I> + ?Sized>(query: &Q, orig
 /// off).
 #[inline]
 pub fn panes<'a, Q: ?Sized>(
-    query: &'a Q, list: Option<&'a transmission::Value>, pics: Option<&'a Textures>, layers: u32,
+    query: &'a Q, list: Option<&'a transmission::Value>, pics: Option<Shown<'a>>, layers: u32,
 ) -> Option<Panes<'a, Q, impl Passes>> {
     let share = |list: &'a transmission::Value| move |h: &Hit<Full>| transmission::share(list, pics, h.material, || on(h));
     list.map(|list| Panes::new(query, layers, share(list)))

@@ -13,7 +13,7 @@ use crate::edges::{
     arriving_light::Arriving,
     light_share::{self, Coloured, Shares},
     ray_query::{self, Finds, Plain, RayQuery},
-    the_world::{lighting::{lights, sky::{knobs, sun, Lights}}, materials::{self, pictures::{self, Textured}}},
+    the_world::{lighting::{lights, sky::{knobs, sun, Lights}}, materials::{self, Kept}},
 };
 use crate::nodes::arriving_lights::{self, Around};
 use crate::random::hash;
@@ -87,7 +87,7 @@ impl<Q: Finds, L: Shares, F: Members> Arriving for Bounce<Q, L, F> {
         // Along a bounce ray no camera made: read at a point.
         let place = ray_query::place(&ray, b.t, b.cell, m);
         let spot = Spot { material: b.material, side: ray_query::side(m), place, ..Spot::default() };
-        let (c, from, coloured) = (a.seen().surface(spot, &a.list), sun::point(at, m), a.features.holds::<Coloured>());
+        let (c, from, coloured) = (a.pictures.seen().surface(spot, &a.list), sun::point(at, m), a.features.holds::<Coloured>());
         sun::lit(c, m, &a.sky, 1.0, &a.lights, from, self.faintest, |which, _, _| light_share::per_colour(&a.share, coloured, from, which, px)).0
     }
 }
@@ -97,13 +97,13 @@ impl<Q: Finds, L: Shares, F: Members> Arriving for Bounce<Q, L, F> {
 #[allow(clippy::too_many_arguments)]
 #[inline]
 pub fn arriving<Q: Finds, L: Shares, F: Members>(
-    node: &Node, list: &materials::Value, sky: &Lights, lights: &lights::Value, query: Q, share: L, features: F, pictures: Option<&pictures::Value>,
+    node: &Node, list: &materials::Value, sky: &Lights, lights: &lights::Value, query: Q, share: L, features: F, pictures: Kept,
 ) -> Bounce<Q, L, F> {
-    let around = Around { list: list.clone(), sky: *sky, lights: lights.clone(), query, share, features, pictures: pictures.cloned() };
+    let around = Around { list: list.clone(), sky: *sky, lights: lights.clone(), query, share, features, pictures };
     Bounce { around, seed: node.seed, frame: node.frame, faintest: node.faintest }
 }
-crate::featured::featured!(arriving<Q: Finds, L: Shares>(node: &Node, list: &materials::Value, sky: &Lights, lights: &lights::Value, query: Q, share: L) -> Bounce<Q, L, F>;
-    [textures: Textured => ref pictures: &pictures::Value, coloured_shadows: Coloured]; open);
+materials::kept_featured!(arriving<Q: Finds, L: Shares>(node: &Node, list: &materials::Value, sky: &Lights, lights: &lights::Value, query: Q, share: L) -> Bounce<Q, L, F>;
+    []; [coloured_shadows: Coloured]);
 
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
@@ -122,7 +122,7 @@ pub fn component() -> Component {
         outputs: vec![arriving_lights::arriving()],
         knobs: knobs::BOUNCES.to_vec(),
         functions: arriving_lights::functions(vec!["scalar"]),
-        code: vec![("scalar", crate::featured::featured_code!("arriving, advance"; [textures, coloured_shadows]))],
+        code: vec![("scalar", materials::kept_code!("arriving, advance"; []; [coloured_shadows]))],
         meta: &[("is", "technique")],
         ..Component::new(
             "The shaded colour of what a bounce ray drawn per pixel and frame meets, the sky where it meets nothing.",

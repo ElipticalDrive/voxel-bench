@@ -10,7 +10,8 @@
 //! level the ray's footprint chooses ([`level`]): the number of the texture's texels the ray
 //! covers across, at the hit, `f` ([`footprint`], from the hit's part `footprint`, as its camera
 //! stated it); level `floor(log2 f)` (0 where `f` is 1 or less, as for a ray of zero width),
-//! kept to the texture's last level. Level 0 is read as without levels.
+//! kept to the texture's last level. Level 0 is read as without levels. A picture counts as spanning
+//! its face once, also where its corners' coordinates (fractional) cover more or less of it.
 //!
 //! Levels exist only with the feature [`MIP_LEVELS`] (read only where textures are): a port
 //! reading them exists only with it, and is optional (unconnected: the nearest texel, as
@@ -24,7 +25,7 @@ use std::sync::Arc;
 
 use mr_core::{ApiType, Category, ElementPart, Field, Number, Port, Stored, TypePart, Vec3};
 
-use super::pictures::{Picture, Rect, Textures};
+use super::pictures::{Picture, Rect, Shown, Textures};
 use crate::cone::Cone;
 
 #[cfg(test)]
@@ -144,14 +145,14 @@ pub fn level(f: f64, count: usize) -> usize {
 impl Levels {
     /// The texel of `material` on `side` at `place` seen with the footprint `footprint` (a
     /// function of the texture's larger side, [`footprint`]): the nearest texel of the level it
-    /// chooses ([`level`]), level 0 as [`Textures::texel`] reads it; `None` where the material
+    /// chooses ([`level`]), level 0 as [`Shown::texel`] reads it; `None` where the material
     /// has no texture there.
-    pub(crate) fn texel(&self, textures: &Textures, material: u16, side: usize, place: [f32; 2], footprint: impl FnOnce(u32) -> f64) -> Option<Vec3> {
-        let (f, r) = textures.mapped(material, side)?;
+    pub(crate) fn texel(&self, shown: Shown, material: u16, side: usize, place: [f32; 2], footprint: impl FnOnce(u32) -> f64) -> Option<Vec3> {
+        let (f, r) = shown.textures().mapped(material, side)?;
         let levels = self.textures.get(f.id() as usize).map_or(&[][..], Vec::as_slice);
         match level(footprint(r.size[0].max(r.size[1])), levels.len()) {
-            0 => textures.texel(material, side, place),
-            l => nearest(&levels[l - 1], f.coordinates(place)),
+            0 => shown.texel(material, side, place),
+            l => nearest(&levels[l - 1], shown.coordinates(f, side, place)),
         }
     }
 

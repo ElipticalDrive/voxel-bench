@@ -9,7 +9,7 @@
 //! textures.
 use mr_core::{ApiType, Category, Element, ElementPart, Field, Number, Port, TypePart};
 
-use super::pictures::{TRANSMISSION, Textures};
+use super::pictures::{Shown, TRANSMISSION};
 use crate::featured::TRANSPARENCY;
 use crate::list;
 
@@ -51,7 +51,7 @@ pub type Value = list::Value<Transmission>;
 /// the texel of [`TRANSMISSION`] at the place on the side `at` gives (asked only with textures)
 /// where the material maps that texture there; the number and the texel each kept within 0 to 1.
 #[inline]
-pub fn share(list: &[Transmission], pics: Option<&Textures>, material: u16, at: impl FnOnce() -> (usize, [f32; 2])) -> [f32; 3] {
+pub fn share(list: &[Transmission], pics: Option<Shown>, material: u16, at: impl FnOnce() -> (usize, [f32; 2])) -> [f32; 3] {
     let number = (material as usize).checked_sub(1).and_then(|k| list.get(k)).map_or(0.0, |t| t.share.clamp(0.0, 1.0));
     let texel = pics.filter(|_| number > 0.0).and_then(|p| {
         let (side, place) = at();
@@ -86,7 +86,7 @@ pub fn feed<W: super::super::Own>(_: &[f64]) -> crate::Feed {
 
 #[cfg(test)]
 mod tests {
-    use super::super::pictures::Picture;
+    use super::super::pictures::{Picture, Textures};
     use super::*;
 
     /// The number alone without textures and where no texture is mapped, times the texel where
@@ -100,11 +100,11 @@ mod tests {
         let pics = Textures::packed_with(&[texel], &[], &[(TRANSMISSION, &faces)]);
         let of = |pics, material, side| share(&list, pics, material, || (side, [0.5; 2]));
         assert_eq!(of(None, 1, 0), [0.5; 3]);
-        assert_eq!(of(Some(&pics), 1, 1), [0.5; 3]);
-        assert_eq!(of(Some(&pics), 1, 0), [0.25, 0.125, 0.5]);
-        assert_eq!(of(Some(&pics), 2, 0), [0.0; 3]);
-        assert_eq!(of(Some(&pics), 3, 0), [0.5, 0.25, 1.0]);
-        assert_eq!(of(Some(&pics), 4, 0), [0.0; 3]);
+        assert_eq!(of(Some(pics.whole()), 1, 1), [0.5; 3]);
+        assert_eq!(of(Some(pics.whole()), 1, 0), [0.25, 0.125, 0.5]);
+        assert_eq!(of(Some(pics.whole()), 2, 0), [0.0; 3]);
+        assert_eq!(of(Some(pics.whole()), 3, 0), [0.5, 0.25, 1.0]);
+        assert_eq!(of(Some(pics.whole()), 4, 0), [0.0; 3]);
     }
 
     #[test]

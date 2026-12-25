@@ -79,7 +79,7 @@ impl<Q: Finds> Shares for Mapped<Q> {
 /// its provider's own value) and its node's own `call` alike.
 #[inline]
 pub fn share<Q: Finds>(node: &Node, lights: &lights::Value, query: Q) -> Mapped<Q> {
-    Mapped { maps: node.maps.clone(), knobs: node.knobs, around: Around::of(lights, query, Nil, None, None, 1) }
+    Mapped { maps: node.maps.clone(), knobs: node.knobs, around: Around::of(lights, query, Nil, Default::default(), None, 1) }
 }
 
 impl DynNode for Node {

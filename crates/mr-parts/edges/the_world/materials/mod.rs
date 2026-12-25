@@ -6,8 +6,10 @@ pub(crate) mod patterned;
 pub mod levels;
 pub mod pictures;
 mod seen;
-pub use seen::Seen;
-pub(crate) use seen::{level_texel_wgsl, pictures_port, seen_code, seen_holdings, seen_ports, seen_reads, seen_wgsl};
+pub use seen::{Kept, Seen};
+pub(crate) use seen::{
+    Features, kept_code, kept_featured, level_texel_wgsl, pictures_port, seen_code, seen_holdings, seen_ports, seen_reads, seen_wgsl, unread_wgsl,
+};
 pub(crate) mod sheet;
 pub mod transmission;
 

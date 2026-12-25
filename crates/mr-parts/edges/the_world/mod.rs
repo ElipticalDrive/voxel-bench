@@ -104,7 +104,7 @@ pub fn world<W: Own>(doc: &'static str, settings: &'static [mr_core::KnobDecl]) 
 }
 
 /// What its members' values use: the sky lighting, lights of a size their extent, pictures
-/// textures (and transparency where one refines the light let through), a material letting light
+/// textures (fractional coordinates where a face's corners do not cover its picture once, and transparency where one refines the light let through), a material letting light
 /// through transparency, media media.
 pub fn uses() -> Vec<crate::Uses> {
     vec![lighting::sky::uses(), lighting::lights::uses(), materials::pictures::uses(), materials::transmission::uses(), lighting::media::uses()]

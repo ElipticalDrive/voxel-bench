@@ -402,8 +402,24 @@ fn a_planted_map_is_read_through_each_face_s_mapping_on_every_way() {
 /// left, bottom right.
 const QUARTERS: [[f32; 3]; 4] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 1.0, 0.0]];
 
-/// Planted textures: one picture of 2 by 2, [`QUARTERS`], at column 1 of row 1 of a map of 3 by 3,
-/// the others white; its corners on the faces: material 1 turned by a quarter (the face's top left
+/// The stored form of one picture of 2 by 2, [`QUARTERS`], at column 1 of row 1 of a map of 3 by 3,
+/// the others white, its corners on the faces of materials 1 and 2 and on each side of material 3
+/// the mappings `one`, `two` and `three`.
+fn quartered(one: &[u32], two: &[u32], three: [&[u32]; 6]) -> mr_parts::Feed {
+    let mut words = vec![3];
+    words.extend(one.repeat(6));
+    words.extend(two.repeat(6));
+    words.extend(three.into_iter().flatten());
+    words.extend([1, 1, 1, 2, 2, 3, 3]);
+    for (x, y) in (0..3).flat_map(|y| (0..3).map(move |x| (x, y))) {
+        let c = if x > 0 && y > 0 { QUARTERS[2 * (y - 1) + x - 1] } else { [1.0; 3] };
+        words.extend(c.map(f32::to_bits));
+    }
+    words.push(0);
+    Box::new(move || words.clone())
+}
+
+/// Planted textures ([`quartered`]), the picture's corners on the faces: material 1 turned by a quarter (the face's top left
 /// shows the picture's top right), material 2 mirrored, material 3 from 0.2 to 0.4 on -z, the
 /// same turned by half on +x, and from 0 to 2 on -x.
 fn laid_textures(_: &[f64]) -> mr_parts::Feed {
@@ -413,17 +429,7 @@ fn laid_textures(_: &[f64]) -> mr_parts::Feed {
     let half = mapping(0, 6, [[0.4, 0.4], [0.2, 0.4], [0.2, 0.2], [0.4, 0.2]]);
     let twice = mapping(0, 0, [[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]]);
     let plain = mapping(0, 0, SQUARE);
-    let mut words = vec![3];
-    words.extend(quarter.repeat(6));
-    words.extend(mirrored.repeat(6));
-    words.extend([&half, &twice, &plain, &plain, &plain, &part].into_iter().flatten());
-    words.extend([1, 1, 1, 2, 2, 3, 3]);
-    for (x, y) in (0..3).flat_map(|y| (0..3).map(move |x| (x, y))) {
-        let c = if x > 0 && y > 0 { QUARTERS[2 * (y - 1) + x - 1] } else { [1.0; 3] };
-        words.extend(c.map(f32::to_bits));
-    }
-    words.push(0);
-    Box::new(move || words.clone())
+    quartered(&quarter, &mirrored, [&half, &twice, &plain, &plain, &plain, &part])
 }
 
 /// Each face looked at straight on at its place [0.75, 0.25] shows the texel its corners bring
@@ -454,6 +460,85 @@ fn a_face_shows_its_whole_picture_as_its_corners_lie_on_every_way() {
             let got = img[(MIDDLE * SIDE + MIDDLE) as usize];
             if !close(got, want) {
                 wrong.push(format!("{how}, {name}: {got:?}, expected {want:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Planted textures ([`quartered`]) whose corners on material 3 are, on -z from 0.2 to 0.4, on -x
+/// from 0 to 2, on +x and +z a trapezoid, its bottom right at the middle of the picture's bottom.
+fn stated_textures(_: &[f64]) -> mr_parts::Feed {
+    let part = mapping(0, 0, [[0.2, 0.2], [0.4, 0.2], [0.4, 0.4], [0.2, 0.4]]);
+    let twice = mapping(0, 0, [[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]]);
+    let trapezoid = mapping(0, 0, [[0.0, 0.0], [1.0, 0.0], [0.5, 1.0], [0.0, 1.0]]);
+    let plain = mapping(0, 0, SQUARE);
+    quartered(&plain, &plain, [&trapezoid, &twice, &plain, &plain, &trapezoid, &part])
+}
+
+/// The coordinates its mesh gives a trapezoid of [`stated_textures`] at a place `[u, v]`: of the
+/// two triangles of the face, cut from its top left to its bottom right or (`otherwise`) from its
+/// top right to its bottom left, the corners' coordinates by the place's weights in the one it
+/// lies in.
+fn of_the_mesh([u, v]: [f32; 2], otherwise: bool) -> [f32; 2] {
+    let [a, b, c, d] = [[0.0, 0.0], [1.0, 0.0], [0.5, 1.0], [0.0, 1.0f32]];
+    let weighted = |p: [([f32; 2], f32); 3]| [0, 1].map(|i| p.iter().map(|(c, w)| c[i] * w).sum::<f32>());
+    match (otherwise, if otherwise { u + v < 1.0 } else { u > v }) {
+        (false, true) => weighted([(a, 1.0 - u), (b, u - v), (c, v)]),
+        (false, false) => weighted([(a, 1.0 - v), (d, v - u), (c, u)]),
+        (true, true) => weighted([(a, 1.0 - u - v), (b, u), (d, v)]),
+        (true, false) => weighted([(c, u + v - 1.0), (b, 1.0 - v), (d, 1.0 - u)]),
+    }
+}
+
+/// With `fractional_coordinates` requested a face shows its picture at the coordinates its corners
+/// state, on every way (reference, CPU, GPU): from 0.2 to 0.4 that part alone, from 0 to 2 the
+/// picture four times, a trapezoid what a mesh of the face's two triangles shows, on a side cut
+/// along either diagonal, where one stretched evenly over the square would show another texel;
+/// not requested, the picture once, whole. The shader built without the feature reads no corner.
+#[test]
+fn a_face_shows_its_picture_at_the_coordinates_stated_where_requested() {
+    let _keep = mr_core::Keep::new();
+    let mut all = mr_parts::worlds();
+    all.retain(|w| w.0 == world());
+    all[0].1.feed = |path| with_pictures(stated_textures, path);
+    // Per side its light, and the eye and the point looked at for a place on it.
+    type Looked = fn([f32; 2]) -> ([f32; 3], [f32; 3]);
+    let sides: [(&str, f32, Looked); 4] = [
+        ("from 0.2 to 0.4", 0.6, |[u, v]| ([5.0 - u, 1.0 - v, -5.0], [5.0 - u, 1.0 - v, 0.5])),
+        ("from 0 to 2", 0.7, |[u, v]| ([3.5, 1.0 - v, u], [4.5, 1.0 - v, u])),
+        ("a trapezoid on +x", 0.8, |[u, v]| ([8.0, 1.0 - v, 1.0 - u], [4.5, 1.0 - v, 1.0 - u])),
+        ("a trapezoid on +z", 0.9, |[u, v]| ([4.0 + u, 1.0 - v, 5.0], [4.0 + u, 1.0 - v, 0.5])),
+    ];
+    let quarter = |[u, v]: [f32; 2]| usize::from(u > 0.5) + 2 * usize::from(v > 0.5);
+    // Per side the place looked at and the quarter of the picture there with the feature.
+    let mut views = vec![(0, [0.75, 0.25], 0), (0, [0.25, 0.75], 0), (0, [0.75, 0.75], 0)];
+    views.extend([[0.1, 0.1], [0.6, 0.1], [0.1, 0.6], [0.6, 0.6]].map(|p| (1, p, 0)));
+    views.extend([[0.8, 0.7], [0.7, 0.8], [0.3, 0.6]].map(|p| (2, p, quarter(of_the_mesh(p, false)))));
+    views.extend([[0.8, 0.7], [0.9, 0.2], [0.3, 0.6]].map(|p| (3, p, quarter(of_the_mesh(p, true)))));
+    // The two cuts tell apart, and from the square stretched evenly ([0.8 - 0.8 0.7 / 2, 0.7]).
+    assert_eq!((quarter(of_the_mesh([0.8, 0.7], false)), quarter([0.52, 0.7])), (2, 3));
+    assert!(of_the_mesh([0.8, 0.7], true)[0] > 0.54);
+    let mut wrong = vec![];
+    for (side, place, stated) in views {
+        let (how, light, looked) = &sides[side];
+        let (eye, at) = looked(place);
+        for (fractional, quarter) in [(true, stated), (false, quarter(place))] {
+            let want = QUARTERS[quarter].map(|t| t * light);
+            for (name, reference, gpu) in [("reference", true, false), ("cpu", false, false), ("gpu", false, true)] {
+                let mut g = world_scene(eye, at, |scene| shaded(scene, reference), gpu, true, true);
+                set_field(&mut g, "view", "fractional_coordinates", fractional.then_some(1.0));
+                let Some((img, _, built)) = image_among(&g, &all) else {
+                    eprintln!("{name}: no device, skipped");
+                    continue;
+                };
+                let got = img[(MIDDLE * SIDE + MIDDLE) as usize];
+                if !close(got, want) {
+                    wrong.push(format!("{how} at {place:?}, fractional {fractional}, {name}: {got:?}, expected {want:?}"));
+                }
+                if gpu {
+                    assert_eq!(built.iter().any(|b| b.contains("stated_corner")), fractional, "{how}: the shader's read of the corners");
+                }
             }
         }
     }

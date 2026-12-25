@@ -20,7 +20,7 @@ use crate::edges::{
     ray_query::{self, Finds, Full, Hit, laid, panes::{Panes, Passes, on}},
     the_world::{
         lighting::lights::{self, Light},
-        materials::{self, pictures, transmission::{self, Transparent}},
+        materials::{self, Kept, pictures, transmission::{self, Transparent}},
     },
 };
 use crate::featured::{COLOURED_SHADOWS, TRANSPARENCY};
@@ -91,7 +91,7 @@ pub struct Around<Q, F> {
     lights: lights::Value,
     pub query: Q,
     pub features: F,
-    pictures: Option<pictures::Value>,
+    pictures: Kept,
     transmission: Option<transmission::Value>,
     layers: u32,
 }
@@ -101,9 +101,9 @@ impl<Q: Finds, F: Members> Around<Q, F> {
     /// given with it.
     #[inline]
     pub fn of(
-        lights: &lights::Value, query: Q, features: F, pictures: Option<&pictures::Value>, transmission: Option<&transmission::Value>, layers: u32,
+        lights: &lights::Value, query: Q, features: F, pictures: Kept, transmission: Option<&transmission::Value>, layers: u32,
     ) -> Around<Q, F> {
-        Around { lights: lights.clone(), query, features, pictures: pictures.cloned(), transmission: transmission.cloned(), layers }
+        Around { lights: lights.clone(), query, features, pictures, transmission: transmission.cloned(), layers }
     }
 
     /// Light `which` of the world's list; past it, none.
@@ -118,7 +118,7 @@ impl<Q: Finds, F: Members> Around<Q, F> {
         if !self.features.holds::<Transparent>() {
             return None;
         }
-        let (list, pics) = (self.transmission.as_ref()?, self.pictures.as_deref());
+        let (list, pics) = (self.transmission.as_ref()?, self.pictures.seen().textures());
         let share = move |h: &Hit<Full>| transmission::share(list, pics, h.material, || on(h));
         Some(Panes::new(&self.query, self.layers, share))
     }
@@ -127,10 +127,10 @@ impl<Q: Finds, F: Members> Around<Q, F> {
 /// The run of a node made with the features `f`: what `share` (its element function) makes of the
 /// inputs [`ports_through`], handed over as its dynamic form.
 pub fn run<F: Members, S: light_share::Shares + Send + Sync + 'static>(
-    io: &mut Io, f: F, share: impl Fn(&lights::Value, ray_query::Asked, Option<&pictures::Value>, Option<&transmission::Value>) -> S,
+    io: &mut Io, f: F, share: impl Fn(&lights::Value, ray_query::Asked, Kept, Option<&transmission::Value>) -> S,
 ) {
     let query = ray_query::input(io, QUERY);
-    let pictures = f.holds::<pictures::Textured>().then(|| io.input_if::<pictures::Value>(PICTURES)).flatten();
+    let pictures = Kept::read(io, &f, PICTURES);
     let transmission = f.holds::<Transparent>().then(|| io.input_if::<transmission::Value>(TRANSMISSION)).flatten();
     let made = share(io.input(LIGHTS), query, pictures, transmission);
     light_share::put(io, 0, made);

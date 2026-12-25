@@ -17,7 +17,7 @@ use crate::edges::{
     ray_query::{Exiting, Finds, Plain, panes::{layers, layers_knob}},
     the_world::{
         lighting::{lights::{self, Extended}, sky},
-        materials::{pictures::{self, Textured}, transmission::{self, Transparent}},
+        materials::{self, Kept, transmission::{self, Transparent}},
     },
 };
 use crate::nodes::light_shares::{self, Around, panes};
@@ -36,10 +36,9 @@ fn $self.share.share(p: vec3<f32>, which: u32, px: vec2<u32>) -> $type.share {
     if (which >= $count.lights) { return $type.share(0.0); }
     let l = $any.lights(which);
     let s = $self.seen(px, p, l, light_toward(l, p));
-$with textures
-    // A texture refines what a surface lets through: here nothing.
-$end
-$with coloured_shadows
+",
+    materials::unread_wgsl!("A texture refines what a surface lets through: here nothing."),
+    "$with coloured_shadows
     // Every surface stops every colour alike.
     return $type.share(s);
 $else
@@ -74,13 +73,12 @@ impl<Q: Finds, F: Members> Shares for Cast<Q, F> {
 /// its provider's own value) and its node's own `call` alike.
 #[inline]
 pub fn share<Q: Finds, F: Members>(
-    node: &Node, lights: &lights::Value, query: Q, f: F, pictures: Option<&pictures::Value>, transmission: Option<&transmission::Value>,
+    node: &Node, lights: &lights::Value, query: Q, f: F, pictures: Kept, transmission: Option<&transmission::Value>,
 ) -> Cast<Q, F> {
     Cast(Around::of(lights, query, f, pictures, transmission, node.layers), node.rays)
 }
-crate::featured::featured!(share<Q: Finds>(node: &Node, lights: &lights::Value, query: Q) -> Cast<Q, F>;
-    [extent: Extended, textures: Textured => ref pictures: &pictures::Value,
-    transparency: Transparent => ref transmission: &transmission::Value, coloured_shadows: Coloured]; open);
+materials::kept_featured!(share<Q: Finds>(node: &Node, lights: &lights::Value, query: Q) -> Cast<Q, F>;
+    [extent: Extended]; [transparency: Transparent => ref transmission: &transmission::Value, coloured_shadows: Coloured]);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
@@ -98,7 +96,7 @@ pub fn component() -> Component {
         functions: vec![light_shares::function_through(vec!["scalar", "wgsl"])],
         code: vec![
             ("wgsl", WGSL),
-            ("scalar", crate::featured::featured_code!("share"; [extent, textures, transparency, coloured_shadows])),
+            ("scalar", materials::kept_code!("share"; [extent]; [transparency, coloured_shadows])),
         ],
         meta: &[("is", "technique")],
         // Of a ray through surfaces the product in f32 of what each lets through, met behind one

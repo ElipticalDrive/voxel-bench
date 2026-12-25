@@ -115,7 +115,7 @@ pub(crate) fn function(apis: Vec<&'static str>) -> FnDecl {
 /// (transparency off).
 #[inline]
 pub fn panes<'a, Q: ?Sized>(
-    query: &'a Q, list: Option<&'a transmission::Value>, pics: Option<&'a pictures::Textures>, layers: u32,
+    query: &'a Q, list: Option<&'a transmission::Value>, pics: Option<pictures::Shown<'a>>, layers: u32,
 ) -> Option<Panes<'a, Q, impl Passes>> {
     let share = |list: &'a transmission::Value| move |h: &Hit<Full>| transmission::share(list, pics, h.material, || on(h));
     list.map(|list| Panes::new(query, layers, share(list)))

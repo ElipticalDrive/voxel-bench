@@ -9,15 +9,16 @@ mod known;
 
 use crate::edges::{
     faces, ray_query,
-    the_world::{self, materials::pictures},
+    the_world::materials::{self, pictures::{self, Shown}},
     triangles::{self, Triangle},
 };
 use crate::side::side;
 use mr_core::{Ray, Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
-/// `held`: the parts its triangles hold.
+/// `held`: the parts its triangles hold; `fractional`: made with fractional coordinates.
 struct Node {
     held: u32,
+    fractional: bool,
 }
 
 impl DynNode for Node {
@@ -32,14 +33,17 @@ impl DynNode for Node {
         // The pictures where given (an optional input) and the coordinates are held.
         let given = (self.held != 0).then(|| io.value(1)).flatten();
         let pics: pictures::Value = given.and_then(|v| v.downcast_ref::<pictures::Value>()).cloned().unwrap_or_default();
+        let shown = Shown::of(&pics, self.fractional);
         let coordinates = |k: usize, t: &Triangle| {
             let f = &set[k / 2];
             let n = f.normal.map(f32::from);
-            let (m, r) = pics.mapped(f.material, side(n))?;
-            Some(t.corners.map(|p| {
-                let at = m.coordinates(ray_query::place(&Ray { origin: p, dir: [0.0; 3] }, 0.0, f.cell, n));
-                [0, 1].map(|i| (f64::from(r.at[i]) + f64::from(at[i]) * f64::from(r.size[i])) as f32)
-            }))
+            let corner = |p| {
+                let place = ray_query::place(&Ray { origin: p, dir: [0.0; 3] }, 0.0, f.cell, n);
+                let (at, r) = shown.corner(f.material, side(n), place)?;
+                Some([0, 1].map(|i| (f64::from(r.at[i]) + f64::from(at[i]) * f64::from(r.size[i])) as f32))
+            };
+            let [a, b, c] = t.corners.map(corner);
+            Some([a?, b?, c?])
         };
         triangles::give(io, 0, self.held, out, coordinates);
     }
@@ -51,7 +55,7 @@ pub fn component() -> Component {
     crate::featured::by_view(Component {
         inputs: vec![
             faces::port("faces"),
-            the_world::port("pictures").reads("materials.pictures").only_with(crate::featured::TEXTURES).optional(),
+            materials::pictures_port(),
             crate::edges::camera_data::port("view"),
         ],
         outputs: vec![triangles::port("triangles").gives(triangles::COORDINATES)],
@@ -67,7 +71,10 @@ pub fn component() -> Component {
         known: mr_core::known_maker(known::answers),
         ..Component::new(
             "Reference: two triangles to each face, the winding tried and turned by the cross product.",
-            mr_core::node_maker(|k| Box::new(Node { held: triangles::held_out(k, 0) })),
+            mr_core::node_maker(|k| {
+                let fractional = k.with(pictures::FRACTIONAL_COORDINATES.name);
+                Box::new(Node { held: triangles::held_out(k, 0), fractional })
+            }),
         )
     })
 }

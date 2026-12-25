@@ -82,8 +82,8 @@ fn a_texture_used_as_data_is_read_by_its_name_through_its_own_mapping_and_kept_i
     let share = Picture { size: [2, 1], texels: vec![[0.25; 3], [0.5; 3]] };
     let t = Textures::packed_with(&[image, share], &[[Some(0); 6]], &[("share", &[[Some(1), None, None, None, None, None]])]);
     assert_eq!(t.texel(1, 0, [0.9, 0.5]), Some([0.7; 3]), "the image is read as without data");
-    assert_eq!((t.datum("share", 1, 0, [0.1, 0.5]), t.datum("share", 1, 0, [0.9, 0.5])), (Some([0.25; 3]), Some([0.5; 3])));
-    assert_eq!((t.datum("share", 1, 1, [0.5; 2]), t.datum("other", 1, 0, [0.5; 2]), t.datum("share", 2, 0, [0.5; 2])), (None, None, None));
+    assert_eq!((t.whole().datum("share", 1, 0, [0.1, 0.5]), t.whole().datum("share", 1, 0, [0.9, 0.5])), (Some([0.25; 3]), Some([0.5; 3])));
+    assert_eq!((t.whole().datum("share", 1, 1, [0.5; 2]), t.whole().datum("other", 1, 0, [0.5; 2]), t.whole().datum("share", 2, 0, [0.5; 2])), (None, None, None));
     assert_eq!(Textures::of(&t.words()), t);
     // Without data the stored form ends with no datum, and reads back the same.
     let plain = Textures::packed(&[Picture { size: [1, 1], texels: vec![[0.1; 3]] }], &[[Some(0); 6]]);
@@ -132,4 +132,47 @@ fn a_turned_mapping_reads_its_picture_turned_and_is_kept_in_the_stored_form() {
     assert_eq!((f.across([2, 3]), t.texel(1, 1, [0.5; 2])), ([3, 2], None));
     assert_eq!(super::super::sheet::cell(&t), [4, 4]);
     assert_eq!(Textures::of(&t.words()), t);
+}
+
+/// Corners stated as the unit square, however it lies, show the picture as without the feature at
+/// every place, to the bit, on every side; corners elsewhere are met at their own coordinates, a
+/// place between two on an edge between theirs, and past the picture's edge it repeats.
+#[test]
+fn fractional_coordinates_go_between_the_corners_and_repeat_past_the_edge() {
+    let at = |k: u32| (0..=64).map(move |i| (i * k % 65) as f32 / 64.0 * 0.999_999);
+    let places: Vec<[f32; 2]> = at(1).zip(at(7)).chain(SQUARE.map(|[u, v]| (u, v))).map(|(u, v)| [u, v]).collect();
+    let part = Face::of(0, [[0.2, 0.25], [0.45, 0.2], [0.4, 0.4], [0.25, 0.5]]);
+    let twice = Face::of(0, SQUARE.map(|c| c.map(|x| 2.0 * x - 0.5)));
+    let t = Textures::default();
+    let on = Shown::of(&t, true);
+    for side in 0..6 {
+        for turn in 0..8 {
+            let f = Face::of(0, SQUARE.map(|p| turned(turn, p)));
+            assert!(f.is_whole());
+            for &p in &places {
+                assert_eq!(on.coordinates(&f, side, p), f.coordinates(p), "side {side}, way {turn}, {p:?}");
+            }
+        }
+        let near = |a: [f32; 2], b: [f32; 2]| assert!(a.iter().zip(&b).all(|(a, b)| (a - b).abs() < 1e-6), "side {side}: {a:?}, {b:?}");
+        for k in 0..4 {
+            near(on.coordinates(&part, side, SQUARE[k]), part.corners[k]);
+            let half = |c: [[f32; 2]; 4]| [0, 1].map(|i| (c[k][i] + c[(k + 1) % 4][i]) / 2.0);
+            near(on.coordinates(&part, side, half(SQUARE)), half(part.corners));
+        }
+        near(on.coordinates(&twice, side, [0.125, 0.875]), [0.75, 0.25]);
+        assert!(!part.is_whole() && !twice.is_whole());
+    }
+}
+
+/// A world whose faces show their pictures whole uses textures alone; one with a face of other
+/// corners fractional coordinates too.
+#[test]
+fn corners_not_covering_the_picture_once_use_fractional_coordinates() {
+    let p = Picture { size: [1, 1], texels: vec![[0.7; 3]] };
+    let mut t = Textures::packed(&[p], &[[Some(0); 6]]);
+    let used = |t: &Textures| (uses().features)(&t.words());
+    t.faces[0][1] = Some(Face::of(0, SQUARE.map(|p| turned(3, p))));
+    assert_eq!(used(&t), [TEXTURES.name]);
+    t.faces[0][2] = Some(Face::of(0, SQUARE.map(|p| p.map(|x| 2.0 * x))));
+    assert_eq!(used(&t), [TEXTURES.name, FRACTIONAL_COORDINATES.name]);
 }

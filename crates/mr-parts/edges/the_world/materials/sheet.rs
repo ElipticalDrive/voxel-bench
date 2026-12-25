@@ -3,7 +3,7 @@
 //! line of [`GAP`] one pixel wide. Every cell has the size of the widest and of the highest
 //! texture mapped, each as it lies on its face (at least 4 by 4, so that the mark of none
 //! shows), each face's texture enlarged to it through its mapping, turned and mirrored as the
-//! face shows it, the type's nearest texel at the middle of each pixel ([`Textures::texel`]). A face of none is marked by [`NONE`]: the observer sees the textures
+//! face shows it, the type's nearest texel at the middle of each pixel ([`Textures::texel`]), whole whatever its corners' coordinates. A face of none is marked by [`NONE`]: the observer sees the textures
 //! alone, not the materials' flat colours.
 //! No materials: one row of sides of none (material 1, past the end, has none).
 use crate::image::Rgb;

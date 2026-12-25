@@ -10,10 +10,17 @@
 //! right and bottom left, as it is seen from outside. A material chooses its mapping freely;
 //! faces and materials may share a texture.
 //!
-//! A face shows its texture once, whole: its corners' coordinates count as the nearest of the
-//! eight ways the unit square lies on itself, four turns and their mirrorings ([`Face::of`]), so
-//! coordinates are how a picture is turned and mirrored. That way is found once, when a mapping
-//! is made, and kept beside the coordinates; a read only swaps and flips the place.
+//! Without the feature [`FRACTIONAL_COORDINATES`] a face shows its texture once, whole: its
+//! corners' coordinates count as the nearest of the eight ways the unit square lies on itself,
+//! four turns and their mirrorings ([`Face::of`]), so coordinates are how a picture is turned
+//! and mirrored. That way is found once, when a mapping is made, and kept beside the
+//! coordinates; a read only swaps and flips the place.
+//!
+//! With the feature a place of a face has the coordinates between those its corners state, the
+//! face taken as the two triangles a mesh made of blocks has for it (`triangles::rectangle`), so
+//! the two show the same: over each triangle they go evenly ([`Face::between`]). A picture repeats
+//! past its edges: a coordinate below 0 or above 1 counts as its part past the whole number below
+//! it. A mapping is read by one value saying whether the feature is on ([`Shown`]).
 //!
 //! The texel at the place `[u, v]` of a face (u across, v down, each from 0 to 1) is, at the
 //! coordinates it takes there, the nearest one of the texture's rectangle: column `u` times the
@@ -25,7 +32,7 @@
 //! Textures are data as well as images: besides the mapping of the faces' images, a world may
 //! name further mappings into the same map, each a property of its materials described by a
 //! texture (a [`Data`]: its name and, per material and face, a mapping as above). A reader asks
-//! for one by its name ([`Textures::datum`]); the type knows no property, only names. The texel
+//! for one by its name ([`Shown::datum`]); the type knows no property, only names. The texel
 //! of a datum is read as an image's is; what its red, green and blue mean is the reader's.
 //!
 //! Textures exist only with the feature [`TEXTURES`]: a port reading them exists only with it,
@@ -50,9 +57,10 @@ use super::Material;
 #[path = "pictures_tests.rs"]
 mod tests;
 
+pub(crate) use crate::featured::FRACTIONAL_COORDINATES;
 pub use crate::featured::TEXTURES;
 
-/// The name of the texture used as data ([`Textures::datum`]) that refines the share of light
+/// The name of the texture used as data ([`Shown::datum`]) that refines the share of light
 /// a material lets through on a face, by the rule of [`super::transmission`]: red, green and blue
 /// each a factor of that colour's share, 0 to 1; a face it maps no texture on is not refined.
 pub const TRANSMISSION: &str = "transmission";
@@ -63,6 +71,16 @@ pub struct Textured;
 
 impl ElementPart for Textured {
     const PART: TypePart = crate::featured::part(TEXTURES);
+    type Value = ();
+    const NONE: () = ();
+}
+
+/// [`FRACTIONAL_COORDINATES`] as a member of the set of features a node is made with
+/// (`crate::featured`).
+pub struct Fractional;
+
+impl ElementPart for Fractional {
+    const PART: TypePart = crate::featured::part(FRACTIONAL_COORDINATES);
     type Value = ();
     const NONE: () = ();
 }
@@ -96,6 +114,18 @@ pub struct Face {
     corners: [[f32; 2]; 4],
     /// The way the whole picture lies on the face ([`turned`]), found from the corners.
     turn: u32,
+}
+
+/// The sides (bit `s` side `s`: -x, -y and +z) whose two triangles meet along the line from the
+/// face's top right to its bottom left; of the others it goes from the top left to the bottom
+/// right (`triangles::rectangle` cuts each side along one diagonal of its axes).
+const OTHERWISE: usize = 0b01_1010;
+
+/// The coordinate `x` of a picture repeating past its edges, 0 and 1: as it is between them, else
+/// its part past the whole number below it.
+#[inline]
+fn repeated(x: f32) -> f32 {
+    if (0.0..=1.0).contains(&x) { x } else { x - x.floor() }
 }
 
 /// The place `[u, v]` taken by `turn`, one of the eight ways the unit square lies on itself:
@@ -134,7 +164,30 @@ impl Face {
         self.id
     }
 
-    /// The coordinates in the texture at `place` of the face.
+    /// Whether its corners cover the picture once, whole: shown the same with and without
+    /// [`FRACTIONAL_COORDINATES`].
+    fn is_whole(&self) -> bool {
+        self.corners == SQUARE.map(|p| turned(self.turn, p))
+    }
+
+    /// The coordinates between those of its corners at the place `[u, v]` of the face, on `side`:
+    /// the triangle of the two the place lies in ([`OTHERWISE`]) has one edge across the face and
+    /// one down it, whose steps `u` and `v` count. In `f32`, exactly the place where the corners are
+    /// the unit square's; the same in WGSL: `$self.coordinates` ([`texel_wgsl`]).
+    #[inline]
+    fn between(&self, side: usize, [u, v]: [f32; 2]) -> [f32; 2] {
+        let [a, b, c, d] = self.corners;
+        let otherwise = OTHERWISE >> side & 1 != 0;
+        let top = if otherwise { u + v <= 1.0 } else { u >= v };
+        [0, 1].map(|i| {
+            let along = if top { b[i] - a[i] } else { c[i] - d[i] };
+            let down = if top != otherwise { c[i] - b[i] } else { d[i] - a[i] };
+            let from = if otherwise && !top { b[i] + d[i] - c[i] } else { a[i] };
+            from + u * along + v * down
+        })
+    }
+
+    /// The coordinates in the texture at `place` of the face, its picture shown whole.
     #[inline]
     pub fn coordinates(&self, place: [f32; 2]) -> [f32; 2] {
         turned(self.turn, place)
@@ -157,6 +210,71 @@ pub struct Textures {
     pub faces: Vec<[Option<Face>; 6]>,
     /// The mappings of textures used as data, each named ([`Data`]).
     pub data: Vec<Data>,
+}
+
+/// A world's textures as a node shows them: with [`FRACTIONAL_COORDINATES`] or without. The one
+/// read of a mapping, whoever reads it.
+#[derive(Clone, Copy, Debug)]
+pub struct Shown<'a> {
+    textures: &'a Textures,
+    fractional: bool,
+}
+
+impl<'a> Shown<'a> {
+    /// `textures`, their faces' coordinates as stated where `fractional`, else each picture whole.
+    #[inline]
+    pub(crate) fn of(textures: &'a Textures, fractional: bool) -> Shown<'a> {
+        Shown { textures, fractional }
+    }
+
+    /// The textures themselves.
+    #[inline]
+    pub(crate) fn textures(&self) -> &'a Textures {
+        self.textures
+    }
+
+    /// The coordinates in its texture, each 0 to 1, that `f` has at `place` on `side`.
+    #[inline]
+    pub(crate) fn coordinates(&self, f: &Face, side: usize, place: [f32; 2]) -> [f32; 2] {
+        if self.fractional { f.between(side, place).map(repeated) } else { f.coordinates(place) }
+    }
+
+    /// The coordinates of the corner at `place` (one of [`SQUARE`]) of `side` of `material`, as
+    /// stated (not repeated: they may lie past the picture's edge) or of the picture whole, and its
+    /// texture's rectangle: what a mesh made of blocks holds; `None` where it has no texture.
+    pub(crate) fn corner(&self, material: u16, side: usize, place: [f32; 2]) -> Option<([f32; 2], Rect)> {
+        let (f, r) = self.textures.mapped(material, side)?;
+        let k = SQUARE.iter().position(|c| *c == place).expect("a corner of the face");
+        Some((if self.fractional { f.corners[k] } else { f.coordinates(place) }, r))
+    }
+
+    /// The texel mapping `f` shows at `place` on `side`.
+    #[inline]
+    fn through(&self, f: &Face, side: usize, place: [f32; 2]) -> Option<Vec3> {
+        let Rect { at, size: [w, h] } = *self.textures.rects.get(f.id as usize)?;
+        if w == 0 || h == 0 {
+            return None;
+        }
+        let [u, v] = self.coordinates(f, side, place);
+        let x = at[0].saturating_add(((u * w as f32) as u32).min(w - 1));
+        let y = at[1].saturating_add(((v * h as f32) as u32).min(h - 1));
+        read(&self.textures.map, [x, y])
+    }
+
+    /// The texel of `material` on `side` (0 to 5) at `place`, the nearest one of its texture;
+    /// `None` where it has no texture there. The same in WGSL: `$self.texel` ([`texel_wgsl`]).
+    #[inline]
+    pub(crate) fn texel(&self, material: u16, side: usize, place: [f32; 2]) -> Option<Vec3> {
+        self.through(mapping(&self.textures.faces, material, side)?, side, place)
+    }
+
+    /// The texel of the datum named `name` of `material` on `side` at `place`, read as
+    /// [`Shown::texel`] reads an image's; `None` where the world names no such datum or it
+    /// maps no texture there.
+    pub(crate) fn datum(&self, name: &str, material: u16, side: usize, place: [f32; 2]) -> Option<Vec3> {
+        let d = self.textures.data.iter().find(|d| d.key == key(name))?;
+        self.through(mapping(&d.faces, material, side)?, side, place)
+    }
 }
 
 /// A texture of the map used as data: the name a reader asks for, as its [`key`], and per
@@ -264,30 +382,15 @@ impl Textures {
         Some((f, *self.rects.get(f.id as usize)?))
     }
 
-    /// The texel mapping `f` shows at `place`.
-    fn through(&self, f: &Face, place: [f32; 2]) -> Option<Vec3> {
-        let Rect { at, size: [w, h] } = *self.rects.get(f.id as usize)?;
-        if w == 0 || h == 0 {
-            return None;
-        }
-        let [u, v] = f.coordinates(place);
-        let x = at[0].saturating_add(((u * w as f32) as u32).min(w - 1));
-        let y = at[1].saturating_add(((v * h as f32) as u32).min(h - 1));
-        read(&self.map, [x, y])
+    /// Its textures each shown whole: as without [`FRACTIONAL_COORDINATES`].
+    pub(crate) fn whole(&self) -> Shown<'_> {
+        Shown::of(self, false)
     }
 
-    /// The texel of `material` on `side` (0 to 5) at `place`, the nearest one of its texture;
-    /// `None` where it has no texture there. The same in WGSL: `$self.texel` ([`texel_wgsl`]).
+    /// The texel of `material` on `side` (0 to 5) at `place`, each picture shown whole
+    /// ([`Shown::texel`]).
     pub(crate) fn texel(&self, material: u16, side: usize, place: [f32; 2]) -> Option<Vec3> {
-        self.through(mapping(&self.faces, material, side)?, place)
-    }
-
-    /// The texel of the datum named `name` of `material` on `side` at `place`, read as
-    /// [`Textures::texel`] reads an image's; `None` where the world names no such datum or it
-    /// maps no texture there.
-    pub(crate) fn datum(&self, name: &str, material: u16, side: usize, place: [f32; 2]) -> Option<Vec3> {
-        let d = self.data.iter().find(|d| d.key == key(name))?;
-        self.through(mapping(&d.faces, material, side)?, place)
+        self.whole().texel(material, side, place)
     }
 
     /// Its stored form (see the module).
@@ -338,7 +441,7 @@ impl Textures {
 /// without textures) its flat colour by the list `list` ([`super::colour`]). The shaders' one
 /// statement of it; in WGSL `$self.texel` ([`texel_wgsl`]).
 #[inline]
-pub(crate) fn surface(list: &[Material], pics: Option<&Textures>, material: u16, at: impl FnOnce() -> (usize, [f32; 2])) -> Vec3 {
+pub(crate) fn surface(list: &[Material], pics: Option<Shown>, material: u16, at: impl FnOnce() -> (usize, [f32; 2])) -> Vec3 {
     let flat = || super::colour(list, material);
     match pics {
         Some(p) => {
@@ -410,14 +513,15 @@ macro_rules! picture_file {
 }
 pub(crate) use picture_file;
 
-/// The same as [`Textures::texel`] in WGSL, for `concat!` into a shader's WGSL (inside `$with
+/// The same as [`Shown::texel`] in WGSL, for `concat!` into a shader's WGSL (inside `$with
 /// textures`), its textures on the port `pictures`: `$self.texel(m, side, place, c)` the texel
 /// of material `m` on `side` at `place` through its mapping, or `c` where it has no texture there;
 /// `$self.map_texel(x, y, c)` the texel `[x, y]` of the map, `c` outside it (the one read of the
 /// map, which the mapping ends in); `$self.mapping(m, side)` the item its mapping begins at (0:
 /// none), `$self.rect(id)` the rectangle of the texture of number plus one `id` (column, row,
-/// width, height; past the last, all 0) and `$self.coordinates(f, place)` the coordinates the
-/// mapping at item `f` has at `place`.
+/// width, height; past the last, all 0) and `$self.coordinates(f, side, place)` the coordinates
+/// the mapping at item `f` has at `place` on `side` ([`Shown::coordinates`]: with the feature
+/// `fractional_coordinates` those between its corners' own, `$self.stated_corner`).
 macro_rules! texel_wgsl {
     () => {
         "fn $self.texel(m: u32, side: u32, place: vec2<f32>, c: vec3<f32>) -> vec3<f32> {
@@ -425,7 +529,7 @@ macro_rules! texel_wgsl {
     if (f == 0u) { return c; }
     let r = $self.rect($any.pictures(f).w);
     if (r.z == 0u || r.w == 0u) { return c; }
-    let p = $self.coordinates(f, place);
+    let p = $self.coordinates(f, side, place);
     let x = r.x + min(u32(p.x * f32(r.z)), r.z - 1u);
     let y = r.y + min(u32(p.y * f32(r.w)), r.w - 1u);
     return $self.map_texel(x, y, c);
@@ -442,10 +546,30 @@ fn $self.rect(id: u32) -> vec4<u32> {
     let r = rects + 1u + 4u * (id - 1u);
     return vec4<u32>($any.pictures(r).w, $any.pictures(r + 1u).w, $any.pictures(r + 2u).w, $any.pictures(r + 3u).w);
 }
-fn $self.coordinates(f: u32, place: vec2<f32>) -> vec2<f32> {
+$with fractional_coordinates
+fn $self.stated_corner(f: u32, k: u32) -> vec2<f32> {
+    let i = f + 2u + 2u * k;
+    return vec2<f32>(bitcast<f32>($any.pictures(i).w), bitcast<f32>($any.pictures(i + 1u).w));
+}
+$end
+fn $self.coordinates(f: u32, side: u32, place: vec2<f32>) -> vec2<f32> {
+$with fractional_coordinates
+    let a = $self.stated_corner(f, 0u);
+    let b = $self.stated_corner(f, 1u);
+    let c = $self.stated_corner(f, 2u);
+    let d = $self.stated_corner(f, 3u);
+    let otherwise = ((26u >> side) & 1u) != 0u;
+    let top = select(place.x >= place.y, place.x + place.y <= 1.0, otherwise);
+    let along = select(c - d, b - a, top);
+    let down = select(d - a, c - b, top != otherwise);
+    let from_ = select(a, b + d - c, otherwise && !top);
+    let p = from_ + place.x * along + place.y * down;
+    return select(p - floor(p), p, (p >= vec2<f32>(0.0)) & (p <= vec2<f32>(1.0)));
+$else
     let turn = $any.pictures(f + 1u).w;
     let p = select(place, place.yx, (turn & 1u) != 0u);
     return select(p, vec2<f32>(1.0) - p, vec2<bool>((turn & 2u) != 0u, (turn & 4u) != 0u));
+$end
 }
 fn $self.map_texel(x: u32, y: u32, c: vec3<f32>) -> vec3<f32> {
     let rects = 1u + 60u * $any.pictures(0u).w;
@@ -465,7 +589,8 @@ const TYPES: &[ApiType] = &[ApiType { api: "wgsl", name: "PictureWord", decls: "
 /// The one word of an item (what it means is stated by its place in the list).
 const FIELDS: &[Field] = &[Field { name: "w", word: 0, number: Number::U32 }];
 
-/// Textures use textures where a face is mapped, and transparency where a face is mapped a
+/// Textures use textures where a face is mapped, fractional coordinates where a face's corners do
+/// not cover its picture once, whole, and transparency where a face is mapped a
 /// texture refining the light let through ([`TRANSMISSION`]).
 pub(crate) fn uses() -> crate::Uses {
     let features = |words: &[u32]| -> Vec<&'static str> {
@@ -473,7 +598,9 @@ pub(crate) fn uses() -> crate::Uses {
         let mapped = |faces: &[[Option<Face>; 6]]| faces.iter().flatten().any(Option::is_some);
         let through = t.data.iter().any(|d| d.key == key(TRANSMISSION) && mapped(&d.faces));
         let pictured = mapped(&t.faces).then_some(TEXTURES.name);
-        pictured.into_iter().chain(through.then_some(crate::featured::TRANSPARENCY.name)).collect()
+        let mut faces = t.faces.iter().chain(t.data.iter().flat_map(|d| &d.faces)).flatten().flatten();
+        let fractional = faces.any(|f| !f.is_whole()).then_some(FRACTIONAL_COORDINATES.name);
+        pictured.into_iter().chain(fractional).chain(through.then_some(crate::featured::TRANSPARENCY.name)).collect()
     };
     crate::Uses { ty: port("").ty, features }
 }

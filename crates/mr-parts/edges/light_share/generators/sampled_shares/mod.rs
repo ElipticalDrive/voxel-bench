@@ -16,7 +16,7 @@ use crate::edges::{
     ray_query::{Exiting, Finds, Plain, panes::{layers, layers_knob}},
     the_world::{
         lighting::{lights::{self, Extended}, sky::knobs},
-        materials::{pictures::{self, Textured}, transmission::{self, Transparent}},
+        materials::{self, Kept, transmission::{self, Transparent}},
     },
 };
 use crate::nodes::light_shares::{self, Around, exact};
@@ -50,13 +50,12 @@ impl<Q: Finds, F: Members> Shares for Sampled<Q, F> {
 /// its provider's own value) and its node's own `call` alike.
 #[inline]
 pub fn share<Q: Finds, F: Members>(
-    node: &Node, lights: &lights::Value, query: Q, f: F, pictures: Option<&pictures::Value>, transmission: Option<&transmission::Value>,
+    node: &Node, lights: &lights::Value, query: Q, f: F, pictures: Kept, transmission: Option<&transmission::Value>,
 ) -> Sampled<Q, F> {
     Sampled(Around::of(lights, query, f, pictures, transmission, node.layers), node.rays)
 }
-crate::featured::featured!(share<Q: Finds>(node: &Node, lights: &lights::Value, query: Q) -> Sampled<Q, F>;
-    [extent: Extended, textures: Textured => ref pictures: &pictures::Value,
-    transparency: Transparent => ref transmission: &transmission::Value, coloured_shadows: Coloured]; open);
+materials::kept_featured!(share<Q: Finds>(node: &Node, lights: &lights::Value, query: Q) -> Sampled<Q, F>;
+    [extent: Extended]; [transparency: Transparent => ref transmission: &transmission::Value, coloured_shadows: Coloured]);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
@@ -71,7 +70,7 @@ pub fn reference() -> Component {
         outputs: vec![light_share::port("share").gives(light_share::COLOUR)],
         knobs: knobs::SOFT_SHADOWS.into_iter().chain([layers_knob()]).collect(),
         functions: vec![light_shares::function_through(vec!["scalar"])],
-        code: vec![("scalar", crate::featured::featured_code!("share"; [extent, textures, transparency, coloured_shadows]))],
+        code: vec![("scalar", materials::kept_code!("share"; [extent]; [transparency, coloured_shadows]))],
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(

@@ -4,13 +4,13 @@
 //! -y, +z, -z: its orientation's largest component, of equal ones the first; none: up), each product an f32 one. The factors are powers of two and their sums, so the
 //! products are exact. With pictures: where the material has a picture on the side hit, the
 //! texel at the place in place of its colour (column u times the width, row v times the height,
-//! cut, kept inside); no pictures (the cases before): the colours.
+//! cut, kept inside), with every feature on at the coordinates its corners state; no pictures (the cases before): the colours.
 use std::sync::Arc;
 
 use crate::edges::{
     field::{self, Field},
     the_world::lighting::sky::Lights,
-    the_world::materials::{self, Material, levels, pictures::{self, Picture, Textures}},
+    the_world::materials::{self, Material, levels, pictures::{self, Face, Picture, SQUARE, Textures}},
     ray_query::{Hit, Full, Place},
 };
 use mr_core::known::{Expect, Frame, Known, given};
@@ -145,6 +145,52 @@ pub fn answers() -> Vec<Known> {
                 TWO,
                 // The middle: column 1 of row 1.
                 D,
+            ],
+        ),
+        // The same picture with corners from 0 to 2 on +y (material 1), four times; from 0.5 to 1
+        // on -z (material 2), its bottom right alone; a trapezoid on -y (material 2, cut from its top
+        // right to its bottom left), its bottom right corner at the middle of the picture's bottom.
+        pictured(
+            "pictures: at the coordinates the corners state, repeated past the edge",
+            View { w: 6, h: 1, ..View::EMPTY },
+            vec![
+                placed(1, [0, 1, 0], [0.125, 0.125]),
+                placed(1, [0, 1, 0], [0.625, 0.125]),
+                placed(1, [0, 1, 0], [0.875, 0.625]),
+                placed(2, [0, 0, -1], [0.125, 0.25]),
+                placed(2, [0, -1, 0], [0.75, 0.75]),
+                placed(2, [0, -1, 0], [0.25, 0.625]),
+            ],
+            &[ONE, TWO],
+            Textures {
+                faces: vec![
+                    [None, None, Some(Face::of(0, SQUARE.map(|c| c.map(|x| 2.0 * x)))), None, None, None],
+                    [
+                        None,
+                        None,
+                        None,
+                        Some(Face::of(0, [[0.0, 0.0], [1.0, 0.0], [0.5, 1.0], [0.0, 1.0]])),
+                        None,
+                        Some(Face::of(0, SQUARE.map(|c| c.map(|x| 0.5 + x / 2.0)))),
+                    ],
+                ],
+                ..Textures::packed(&[Picture { size: [2, 2], texels: vec![*A, *B, *C, *D] }], &[])
+            },
+            vec![
+                // (0.25, 0.25): column 0 of row 0.
+                A,
+                // (1.25, 0.25), the second across: the same.
+                A,
+                // (1.75, 1.25): (0.75, 0.25), column 1 of row 0.
+                B,
+                // (0.5625, 0.625): column 1 of row 1, light 0.375.
+                times(D, 0.375),
+                // Of the corners (0.5, 1), (1, 0) and (0, 1) the weights 0.5, 0.25 and 0.25: (0.5,
+                // 0.75), column 1 of row 1, light 0.125.
+                times(D, 0.125),
+                // Of (0, 0), (1, 0) and (0, 1) the weights 0.125, 0.25 and 0.625: the place itself,
+                // column 0 of row 1.
+                times(C, 0.125),
             ],
         ),
     ]

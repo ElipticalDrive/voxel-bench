@@ -11,7 +11,7 @@ mod known;
 use crate::edges::{
     field,
     the_world::lighting::sky,
-    the_world::materials::{self, levels::Mipped, pictures::Textured},
+    the_world::materials,
     ray_query::{Hit, Orientation},
 };
 use mr_core::{Members, Component, DynNode, Has, Io, Nil};
@@ -19,7 +19,7 @@ use crate::image::Rgb;
 use crate::nodes::shading;
 
 /// The features it supports, every one held.
-type Features = Has<sky::Lit, Has<Textured, Has<Mipped, Nil>>>;
+type Features = Has<sky::Lit, materials::Features<Nil>>;
 
 /// The colour of a hit, made with the features `F`: lit, the sky on a miss and the colour times
 /// the light on the face's side; unlit, black and the colour as it is. With levels, the texel of
