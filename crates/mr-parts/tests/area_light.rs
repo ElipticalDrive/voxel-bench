@@ -1,13 +1,15 @@
 //! An area light in the list of lights: every technique of soft light (declaring `extent`, and
-//! not lossy by design)
-//! casts its rays across the light's square (`lights::Shape`) as the reference judging it
-//! does, on the world of textured blocks (blocks at x = 0, 2, 4) under one area light built here
-//! (no world ships one): each technique within the rounding it states of the reference on CPU
-//! and GPU, and the light's extent showing (the same light as a point at its centre differs).
+//! not lossy by design), found in the library, casts its rays across the light's square
+//! (`lights::Shape`) as the reference judging it does, on the world of textured blocks (blocks at
+//! x = 0, 2, 4) under one area light built here (no world ships one). One giving colours stands as
+//! the shading itself; one giving something a shading reads (a light's share) stands beside each
+//! shading reading it, against the same structure with its reference. Each is within the rounding
+//! stated ([`Soft`]) on CPU and GPU, and the light's extent shows (the same light as a point at
+//! its centre differs).
 use mr_core::{Builds, BuiltStructure, Options, Program};
 use mr_parts::Fed;
 use mr_testing::unopened;
-use mr_testing::{built, placed, spine};
+use mr_testing::{built, placed, shared, spine};
 
 const SIDE: u32 = 48;
 /// The light's strength in each colour.
@@ -16,10 +18,14 @@ const STRENGTH: f32 = 2.0;
 /// The world's lights, as the input node of the world's member.
 const LIGHTS: &str = "cells.lighting.lights";
 
-/// The structure shading by `shade` with `rays` per light, on the GPU where `gpu`, its lights the
-/// world's lights set apart ([`LIGHTS`]); its view asks the lights' size (the feature `extent`),
-/// without which each light is seen at its centre.
-fn structure(shade: &str, gpu: bool) -> BuiltStructure {
+/// The shading of a structure and, where that reads it from another node, what gives it its light.
+type Pair = (&'static str, Option<&'static str>);
+
+/// The structure shading by `shade`, given each light's share by `share` where there is one, the
+/// one of them casting rays towards the lights with 16 per light, on the GPU where `gpu`, its
+/// lights the world's lights set apart ([`LIGHTS`]); its view asks the lights' size (the feature
+/// `extent`), without which each light is seen at its centre.
+fn structure((shade, share): Pair, gpu: bool) -> BuiltStructure {
     built(|s| {
         let gpu = gpu.then(|| s.unit(&["gpu"]));
         let view = s.input("camera data").named("view").field("w", f64::from(SIDE)).field("h", f64::from(SIDE));
@@ -30,11 +36,18 @@ fn structure(shade: &str, gpu: bool) -> BuiltStructure {
         let store = s.node("dense_grid").named("store");
         let walk = placed(s.node("dda").named("walk"), gpu);
         let prim = placed(s.node("primary").named("prim"), gpu);
-        let shade = placed(s.node(shade).named("shade"), gpu).knob("rays", 16);
+        let shade = placed(s.node(shade).named("shade"), gpu);
         spine(s, view, cells, [cam, store, walk, prim, shade]);
         shade.read("lights", cells);
         shade.read("camera", cam.out("camera"));
-        shade.read("query", walk.out("query"));
+        let casts = match share {
+            Some(share) => shared(s, share, gpu, view, cells, [cam, walk, prim, shade]),
+            None => {
+                shade.read("query", walk.out("query"));
+                shade
+            }
+        };
+        casts.knob("rays", 16);
     })
 }
 
@@ -75,55 +88,98 @@ fn steps(a: &[[f32; 3]], b: &[[f32; 3]]) -> u64 {
 /// Rounding steps stated per API.
 type Bounds = &'static [(&'static str, u64)];
 
-/// The techniques of soft light (the shadings, giving `colour`, that declare the feature `extent`), each with the rounding steps it states per API (but those
-/// lossy by design, which state none) and the reference judging it.
-fn soft() -> Vec<(&'static str, Bounds, &'static str)> {
-    let lib = mr_parts::library();
-    let extent = |c: &mr_core::Component| c.inputs.iter().flat_map(|p| p.features()).any(|f| f.name == "extent");
-    let judge = |n: &str, c: &mr_core::Component| mr_core::check::policy(&lib, c, None).unwrap_or_else(|| panic!("{n}: no reference")).reference;
-    let made = lib.made();
-    let techniques = made.parts.iter().filter(|p| p.meaning == Some(mr_core::Meaning::Compared) && extent(&p.component));
-    let techniques = techniques.filter(|p| p.component.outputs.iter().any(|o| o.name == "colour"));
-    techniques
-        .filter_map(|p| match p.component.loss {
-            mr_core::Loss::Rounding(bounds) => Some((p.name, bounds, judge(p.name, &p.component))),
-            mr_core::Loss::Design => None,
-            _ => panic!("{}: no rounding stated", p.name),
-        })
-        .collect()
+/// The rounding steps `bounds` states for `api`; none stated, none allowed.
+fn stated(bounds: Bounds, api: &str) -> u64 {
+    bounds.iter().find(|b| b.0 == api).map_or(0, |b| b.1)
 }
 
-/// Each technique of soft light within the rounding steps it states of the reference on CPU and
-/// GPU (where the device opens); the area differing from a point light at its centre.
+/// The most rounding steps a colour is off where a light's share in it is off by `k`. A step is
+/// at most 2^-23 of a number and at least 2^-24 of it. So the share is off by at most 2k parts in
+/// 2^24; the two products it goes through (with n . toward, with the light on the material) round
+/// on both sides, 2 parts more each; the terms, none below 0, are summed exactly, which adds
+/// none: 2k + 4 parts, as many steps at most, and one more as the sum is rounded. Equal shares
+/// give equal colours.
+fn carried(k: u64) -> u64 {
+    if k == 0 { 0 } else { 2 * k + 5 }
+}
+
+/// A technique of soft light in a structure, and what it is held to: per API the structure on the
+/// CPU it is compared with and the rounding steps allowed.
+struct Soft {
+    stands: Pair,
+    held: [(&'static str, Pair, u64); 2],
+}
+
+/// The techniques of soft light: those declaring the feature `extent`, but those lossy by design.
+/// One giving `colour` is held to its reference by what it states. One giving what shadings read is
+/// held, in each such shading, on the CPU to the same shading given the reference's, so by what its
+/// own steps make of a colour ([`carried`]) alone. On the GPU the shading rounds too, and what it
+/// states is said against its own reference: there the pair is held to the pair of references, by
+/// the sum of both.
+fn soft() -> Vec<Soft> {
+    let lib = mr_parts::library();
+    let made = lib.made();
+    let judged = |p: &mr_core::meta::Part| match p.component.loss {
+        mr_core::Loss::Rounding(bounds) => {
+            let policy = mr_core::check::policy(&lib, &p.component, None);
+            Some((p.name, bounds, policy.unwrap_or_else(|| panic!("{}: no reference", p.name)).reference))
+        }
+        mr_core::Loss::Design => None,
+        _ => panic!("{}: no rounding stated", p.name),
+    };
+    let compared = || made.parts.iter().filter(|p| p.meaning == Some(mr_core::Meaning::Compared));
+    let colours = |c: &mr_core::Component| c.outputs.iter().any(|o| o.name == "colour");
+    let extent = |c: &mr_core::Component| c.inputs.iter().flat_map(|p| p.features()).any(|f| f.name == "extent");
+    let mut all = vec![];
+    for p in compared().filter(|p| extent(&p.component)) {
+        let Some((name, bounds, reference)) = judged(p) else { continue };
+        if colours(&p.component) {
+            let held = ["cpu", "gpu"].map(|api| (api, (reference, None), stated(bounds, api)));
+            all.push(Soft { stands: (name, None), held });
+            continue;
+        }
+        let reads = |c: &mr_core::Component| c.inputs.iter().any(|i| p.component.outputs.iter().any(|o| o.ty == i.ty));
+        let shadings: Vec<_> = compared().filter(|s| colours(&s.component) && reads(&s.component)).filter_map(judged).collect();
+        assert!(!shadings.is_empty(), "{name}: no shading reads what it gives");
+        all.extend(shadings.into_iter().map(|(shade, own, truth)| Soft {
+            stands: (shade, Some(name)),
+            held: [
+                ("cpu", (shade, Some(reference)), carried(stated(bounds, "cpu"))),
+                ("gpu", (truth, Some(reference)), stated(own, "gpu") + carried(stated(bounds, "gpu"))),
+            ],
+        }));
+    }
+    all
+}
+
+/// Each technique of soft light within the rounding steps allowed of what it is held to on CPU
+/// and GPU (where the device opens); the area differing from a point light at its centre.
 #[test]
 fn an_area_light_is_shaded_across_its_square_as_the_reference() {
     let _keep = mr_core::Keep::new();
     let techniques = soft();
     assert!(!techniques.is_empty(), "no technique of soft light");
     let differ = |a: &[[f32; 3]], b: &[[f32; 3]]| a.iter().zip(b).filter(|(a, b)| a != b).count();
-    let mut references: Vec<&str> = techniques.iter().map(|t| t.2).collect();
-    references.sort_unstable();
-    references.dedup();
-    let truths = references.into_iter().map(|reference| {
-        let [truth, point] = [2, 0].map(|kind| image(&structure(reference, false), kind).expect("the reference runs on the CPU"));
+    let truths: std::collections::BTreeSet<Pair> = techniques.iter().flat_map(|t| t.held.map(|h| h.1)).collect();
+    let truths = truths.into_iter().map(|pair| {
+        let [truth, point] = [2, 0].map(|kind| image(&structure(pair, false), kind).expect("the reference runs on the CPU"));
         let extent = differ(&truth, &point);
         let sky = truth.iter().filter(|c| **c == truth[0]).count();
-        eprintln!("{reference}: area against point: {extent} of {} pixels differ ({sky} as the corner)", truth.len());
-        assert!(extent > 0, "{reference}: the area shades as a point at its centre");
-        (reference, truth)
+        eprintln!("{pair:?}: area against point: {extent} of {} pixels differ ({sky} as the corner)", truth.len());
+        assert!(extent > 0, "{pair:?}: the area shades as a point at its centre");
+        (pair, truth)
     });
-    let truths: std::collections::BTreeMap<&str, Vec<[f32; 3]>> = truths.collect();
-    for (name, bounds, reference) in techniques {
-        let truth = &truths[reference];
-        for (api, gpu) in [("cpu", false), ("gpu", true)] {
-            let Some(got) = image(&structure(name, gpu), 2) else {
-                eprintln!("{name} {api}: no device, skipped");
+    let truths: std::collections::BTreeMap<Pair, Vec<[f32; 3]>> = truths.collect();
+    for Soft { stands, held } in techniques {
+        for (api, against, bound) in held {
+            let Some(got) = image(&structure(stands, api == "gpu"), 2) else {
+                eprintln!("{stands:?} {api}: no device, skipped");
                 continue;
             };
-            let bound = bounds.iter().find(|b| b.0 == api).map_or(0, |b| b.1);
+            let truth = &truths[&against];
             let (n, s) = (differ(&got, truth), steps(&got, truth));
-            eprintln!("{name} {api}: {n} pixels differ, {s} steps (stated {bound})");
-            assert!(s <= bound, "{name} {api} differs from {reference} by {s} steps, {bound} stated");
+            eprintln!("{stands:?} {api}: {n} pixels differ, {s} steps (allowed {bound})");
+            assert!(s <= bound, "{stands:?} {api} differs from {against:?} by {s} steps, {bound} allowed");
         }
     }
 }

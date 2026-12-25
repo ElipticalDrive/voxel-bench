@@ -14,7 +14,7 @@
 //! swaps are its own, a new structure adds none unless it shows what no other does. (A technique
 //! against its reference on sampled inputs at every placement: references.rs; every shipped
 //! structure run as a whole: programs.rs.) Names no component and no node: they are found by their
-//! types and meanings.
+//! types and meanings, but in the test of an edge left out, whose structure is its own.
 use std::path::{Path, PathBuf};
 
 use mr_core::check::{Compared, Place};
@@ -287,36 +287,54 @@ fn every_component_of_a_nodes_type_stands_in_its_place() {
     assert!(t.compared > 0 && t.exact > 0, "{t:?}");
 }
 
-/// A component lacking an optional input that a shipped structure binds stands there with that edge
-/// left out, giving what it gives in the structure without it; an edge into an input no component
-/// of its type has is refused, naming it.
+/// A component lacking an optional input that a structure binds for another component of its type
+/// stands there with that edge left out, giving what it gives in the structure without it; an edge
+/// into an input no component of its type has is refused, naming it. The structure is this test's
+/// own: a node of a planted component, a library's one with an optional input more, no reference
+/// having it.
 #[test]
 fn a_component_without_an_optional_input_stands_there_without_its_edge() {
     let _keep = mr_core::Keep::new();
-    let lib = mr_parts::library();
-    let made = lib.made();
-    // A shipped structure binding an input that another component of its node's type does without:
-    // the structure with that component there, the node and the edge. Its inputs request no feature
-    // (they state their size alone), as that component may support fewer.
-    let found = |g: &BuiltStructure, k: usize| {
-        let to = &g.edges[k].to;
-        let at = g.nodes.iter().position(|n| n.id == to.node)?;
-        let ty = made.type_name(made.part(&g.nodes[at].component)?)?;
-        let q = standing(&made, ty).find(|q| mr_core::meta::does_without(&lib, &q.component, &to.port))?;
-        let mut g = swapped(&unplaced(g, at), at, (q.name, &q.component), None);
-        g.inputs.iter_mut().for_each(|i| i.fields.retain(|(f, _)| ["w", "h"].contains(&f.as_str())));
-        Some((g, at, k))
+    let mut lib = mr_parts::library();
+    let plain = lib.component("primary").expect("in the library");
+    let made = plain.clone();
+    let more = move || {
+        let mut c = made.clone();
+        let view = c.inputs.iter().find(|i| i.name == "view").expect("a view").clone();
+        c.inputs.push(mr_core::Port { name: "planted_view", ..view }.optional());
+        c
     };
-    let (g, at, k) = mr_testing::shipped().iter().find_map(|(_, g)| (0..g.edges.len()).find_map(|k| found(g, k))).expect("such an input");
+    lib.components_mut().push(("planted_more", mr_core::component_maker(more)));
+    let bound = mr_testing::built(|s| {
+        let view = s.input("camera data").named("view");
+        let cam = s.node("pinhole_camera").named("cam");
+        cam.read("view", view);
+        let store = s.node("dense_grid").named("store");
+        store.read("changes", s.input("world").named("world"));
+        let walk = s.node("dda").named("walk");
+        walk.read("volume", store.out("volume"));
+        let hits = s.node("planted_more").named("hits");
+        hits.read("camera", cam.out("camera"));
+        hits.read("query", walk.out("query"));
+        hits.read("view", view);
+        hits.read("planted_view", view);
+        s.output(hits.out("hits")).named("hits");
+    });
+    let k = bound.edges.iter().position(|e| e.to.port == "planted_view").expect("the edge");
+    // The component having the input takes the edge.
+    assert_eq!(mr_core::meta::taken(&bound, &lib).0.edges, bound.edges);
+    frames(&bound, &lib, "hits").unwrap_or_else(|e| panic!("{}", said(&e)));
+    let at = bound.nodes.iter().position(|n| n.id == "hits").expect("the node");
+    let g = swapped(&bound, at, ("primary", &plain), None);
     let mut without = g.clone();
     without.edges.remove(k);
     let (left, of) = mr_core::meta::taken(&g, &lib);
     assert!(left.edges == without.edges && !of.contains(&k), "{left}");
-    let words = |g: &BuiltStructure| frames(g, &lib, &g.nodes[at].id).unwrap_or_else(|e| panic!("{}", said(&e))).1.into_iter().flatten().map(|(n, w, _)| (n, w)).collect::<Vec<_>>();
-    assert!(words(&g) == words(&without), "`{}` without its edge {k}", g.nodes[at].component);
+    let words = |g: &BuiltStructure| frames(g, &lib, "hits").unwrap_or_else(|e| panic!("{}", said(&e))).1.into_iter().flatten().map(|(n, w, _)| (n, w)).collect::<Vec<_>>();
+    assert!(words(&g) == words(&without), "`primary` without its edge {k}");
     let mut misspelt = g.clone();
     misspelt.edges[k].to.port = "planted_port".into();
-    let why = said(&frames(&misspelt, &lib, &g.nodes[at].id).expect_err("no input of that name"));
+    let why = said(&frames(&misspelt, &lib, "hits").expect_err("no input of that name"));
     assert!(why.contains("no input `planted_port`"), "{why}");
 }
 
