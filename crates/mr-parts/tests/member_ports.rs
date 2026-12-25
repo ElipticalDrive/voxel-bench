@@ -10,12 +10,16 @@
 //! `y.b`), is handed both, in its dynamic form, built and for its known answers.
 use mr_testing::{stored_words, unopened};
 use std::any::{Any, TypeId};
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU32, Ordering},
+};
 
 use mr_core::check::{Sampling, Score, check};
+use mr_core::structure::Settings;
 use mr_core::known::{self, Expect, Frame, Known, given};
 use mr_core::{
-    Access, Builds, Category, Component, Domain, DynNode, EdgeOf, Extent, Feature, FnDecl, BuiltStructure, Io, KnobDecl, Library, MetaField, NodeType, Options,
+    Access, Builds, Category, Component, Domain, DynNode, EdgeOf, Extent, FnDecl, BuiltStructure, Io, KnobDecl, Library, MetaField, NodeType, Options,
     Out, Parts, Port, Read, Stored, TypePart, Value, Write,
 };
 use mr_parts::planted::{self, nested};
@@ -513,38 +517,56 @@ fn a_node_wrong_only_where_an_optional_input_is_not_connected_is_found() {
     }
 }
 
-/// An edge into an optional input is left out before a component lacking it only where no reference
-/// of the type takes that input outside a feature: where one does, what the type is asked for is not
-/// what the component gives, and the edge is refused, naming the input and who takes it.
+/// The words of [`Seeded`] at its default seed, counting its runs.
+struct Counted(Arc<AtomicU32>);
+
+impl DynNode for Counted {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        io.put(0, vec![1u32; 9]);
+    }
+}
+
+/// An edge into an optional input is never refused, though the type's reference takes that input:
+/// while a component lacking it stands there, put there by a setting, the edge is unread and its
+/// writer, read by nobody else, does not run; the structure and its text hold it, so that the
+/// component having the input, set again, reads it as before.
 #[test]
-fn an_edge_into_an_input_a_reference_takes_is_refused_at_a_component_lacking_it() {
-    let library = |taker, feature: Option<Feature>| {
-        let mut lib = hinted_library();
-        lib.components_mut().extend([
-            ("member_source", mr_core::component_maker(|| Component { meta: &[], ..seeded::<true>() })),
-            ("words_source", mr_core::component_maker(|| Component { meta: &[], ..seeded::<false>() })),
-            ("lacks_hint", mr_core::component_of::<Up>(|| hinted(TECHNIQUE, None))),
-            ("takes_hint", mr_core::component_of::<Up>(move || {
-                let mut c = hinted(taker, Some(0));
-                c.inputs[1].only_with.extend(feature);
-                c
-            })),
-        ]);
-        lib
-    };
-    let structure = built(|s| {
+fn an_edge_into_an_optional_input_waits_unread_for_a_component_having_it() {
+    let runs = Arc::new(AtomicU32::new(0));
+    let mut lib = hinted_library();
+    let counted = runs.clone();
+    lib.components_mut().extend([
+        ("member_source", mr_core::component_maker(|| Component { meta: &[], ..seeded::<true>() })),
+        ("words_source", mr_core::component_maker(move || {
+            let runs = counted.clone();
+            Component { meta: &[], new: Arc::new(move |_| Box::new(Counted(runs.clone()))), ..seeded::<false>() }
+        })),
+        ("lacks_hint", mr_core::component_of::<Up>(|| hinted(TECHNIQUE, None))),
+        ("takes_hint", mr_core::component_of::<Up>(|| hinted(REFERENCE, Some(0)))),
+    ]);
+    let first = built(|s| {
         let (member, words) = (s.node("member_source").named("member"), s.node("words_source").named("words"));
-        let up = s.node("lacks_hint").named("up");
+        let up = s.node("takes_hint").named("up");
         up.read("in", member.out("out"));
         up.read("hint", words.out("out"));
         s.output(up.out("out")).named("out");
     });
-    let said = |lib: &Library| mr_core::Program::compile(&structure, lib).map(|_| ()).map_err(|e| format!("{e:?}"));
-    let why = said(&library(REFERENCE, None)).expect_err("a reference takes `hint`");
-    assert!(why.contains("no input `hint`") && why.contains("`takes_hint`"), "{why}");
-    const PLANTED: Feature = Feature { name: "planted_feature", doc: "", concerns: &[] };
-    assert_eq!(said(&library(REFERENCE, Some(PLANTED))), Ok(()), "taken with a feature alone");
-    assert_eq!(said(&library(TECHNIQUE, None)), Ok(()), "taken by a technique alone");
+    let mut g = first.clone();
+    // One more where the hint is not given, two where it is.
+    for (component, each) in [("takes_hint", 3), ("lacks_hint", 2), ("takes_hint", 3)] {
+        let set = Settings::parse([format!("up={component}").as_str()]).unwrap();
+        set.apply(&mut g, &lib, &[]).unwrap();
+        assert_eq!(g.edges, first.edges, "{component}");
+        assert_eq!(g.to_string(), first.to_string().replace("takes_hint", component));
+        let before = runs.load(Ordering::Relaxed);
+        let mut p = mr_core::Program::compile(&g, &lib).unwrap_or_else(|e| panic!("{component}: {e:?}"));
+        let out = stored_words(&mut p);
+        assert_eq!(out.values().collect::<Vec<_>>(), [&vec![each; 9]], "{component}: {out:?}");
+        assert_eq!(runs.load(Ordering::Relaxed) > before, component == "takes_hint", "{component}");
+        assert_eq!(p.edges().iter().any(|e| e.edge.contains("up.hint")), component == "takes_hint", "{component}");
+    }
+    assert_eq!(g, first);
 }
 
 /// Its input `a` less its input `b`, item by item; `a` the input of index `FIRST`.

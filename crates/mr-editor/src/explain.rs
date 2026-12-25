@@ -392,8 +392,8 @@ pub fn item(editor: &Editor, open: &Open, item: &Item) -> Vec<String> {
             let doc = ty.as_deref().and_then(|t| lib.edge_types.iter().find(|x| x.name == t)?.doc.clone());
             out.extend(doc.map(|d| format!("  {}: {d}", type_of(ty.as_deref()))));
             out.push(format!("It is {}.", timing(Timing::of(spec))));
-            if !mr_core::meta::taken(g, open.session.library()).1.contains(&k) {
-                out.push(format!("It is left out: `{}` is an optional input the component there does without.", e.to));
+            if lib.stands_unread(g, spec) {
+                out.push(format!("It stands unread: `{}` is {}.", e.to, crate::describe::UNREAD));
             }
             let name = e.to_string();
             if let Some(how) = open.session.status().and_then(|s| s.edge_shown(&name)) {

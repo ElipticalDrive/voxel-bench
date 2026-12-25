@@ -8,10 +8,13 @@
   part of it: they say how and not what (owner, 2026-11-30). **◇** Every component of the type
   uses the type's names, so any of them stands in another's place with nothing rewired. An
   optional input adds something used where it is connected and never makes another node
-  type; it need not belong to a feature. **◇** Where a component lacks an optional input the
-  structure connects, the edge is left out only if no reference of the type takes that input
-  outside a feature; else it is refused, naming the components that take it, since the
-  component would answer another question than the one asked.
+  type; it need not belong to a feature. Where a component lacks an optional input the
+  structure connects, the input is not given to it, which is never a refusal, whatever the
+  references of the type take. The structure still holds the edge, and so do its source and
+  what is saved: another component of the type that has the input, put in its place, reads it
+  again with nothing rewired. Meanwhile the edge costs nothing (a node only it reads does not
+  run), and the compiled structure and the editor say that it stands unread, as information and
+  not as a fault (owner, 2026-12-24).
 - Every node type gets a reference, trivial ones too: it states the type's contract,
   symbolically and functionally (owner, 2026-11-30). A component whose type differs from
   every existing one comes with that type's reference node. A new node type is made only

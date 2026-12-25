@@ -87,8 +87,7 @@ fn bind_edge(
             )));
         }
     }
-    let to = find(&m.nodes, &edge.to, false).map_err(|e| said_taking(m, structure, &edge.to, e));
-    let (from, to) = (find(&m.nodes, &edge.from, true), to);
+    let (from, to) = (find(&m.nodes, &edge.from, true), find(&m.nodes, &edge.to, false));
     if structure.refused.contains(&edge.to) || [&edge.from, &edge.to].iter().any(|e| m.unmade.contains(&e.node)) {
         edges.refused.extend(to);
         return None;
@@ -353,19 +352,6 @@ fn find(nodes: &[Node], e: &End, outputs: bool) -> Result<(usize, usize), Invali
         )
     })?;
     Ok((n, p))
-}
-
-/// `refused`, that the node of `to` has no such input, saying too which components of its node type
-/// have one, if any does: the component lacks what its type may be asked for.
-fn said_taking(m: &Making, structure: &BuiltStructure, to: &End, mut refused: Invalid) -> Invalid {
-    let Some(node) = structure.nodes.iter().find(|n| n.id == to.node) else { return refused };
-    let Some(c) = m.lib.component(&node.component) else { return refused };
-    let made = m.lib.made();
-    let taking: Vec<String> = crate::meta::taking(&made, &c, &to.port).map(|(p, _)| format!("`{}`", p.name)).collect();
-    if !taking.is_empty() {
-        refused.reason += &format!("; of its node type, `{}` does without it and these take it: {}", node.component, taking.join(", "));
-    }
-    refused
 }
 
 /// Why `n` lacks inputs it needs: each one it always needs, and each group of alternatives

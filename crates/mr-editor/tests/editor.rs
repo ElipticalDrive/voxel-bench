@@ -23,7 +23,7 @@ use mr_editor::{
     gesture::{self, Drag, Held, Loose, Target},
     doc::{Content, Document, EdgeId, Edit, Item, Layout, Timing, apply},
     docks::{Docks, Group, Place, Side},
-    editor::Asking,
+    editor::{Asking, Running},
     layout,
     prefs::{self, Kept, Scales, Was},
     scene::{self, Form, Node, Scene, Shown},
@@ -1231,7 +1231,9 @@ fn a_component_changed_keeps_what_both_have() {
                     let ty = |list: &[describe::PortAbout]| list.iter().find(|p| p.name == e.port).map(|p| p.ty.clone());
                     e.node != n.id || ty(is).is_some_and(|is| Some(is) == ty(was))
                 };
-                let edges: Vec<_> = g.edges.iter().filter(|e| has(&about.inputs, &to.inputs, &e.to) && has(&about.outputs, &to.outputs, &e.from)).cloned().collect();
+                // Into an optional input of its type the new one does without, it stands unread.
+                let unread = |e: &End| e.node == n.id && ty(to) == ty(&about) && library.unread(other, &e.port).is_some();
+                let edges: Vec<_> = g.edges.iter().filter(|e| (has(&about.inputs, &to.inputs, &e.to) || unread(&e.to)) && has(&about.outputs, &to.outputs, &e.from)).cloned().collect();
                 assert_eq!((&now.edges, &now.outputs, &now.inputs), (&edges, &g.outputs, &g.inputs));
                 // Each thing not kept is said, and nothing else.
                 assert_eq!(said.len(), n.knobs.len() - kept.len() + g.edges.len() - edges.len());
@@ -1976,6 +1978,67 @@ fn a_component_of_another_node_type_leaves_a_source_that_builds() {
         (nodes, edges, g.outputs)
     };
     assert_eq!(of(built.graph()), of(&shown(&app)), "{now}");
+}
+
+/// A component without an optional input its program connects, put there live by its command, leaves
+/// the edge in the structure and the source, whose text changes in the component's name alone, and
+/// builds; the edge is said to stand unread, as no fault, and what only it reads does not run. The
+/// component put back reads it again, its source the first byte for byte.
+#[test]
+fn an_edge_waits_unread_for_a_component_having_its_input() {
+    let dir = config("unread");
+    fs::create_dir_all(&dir).unwrap();
+    let text = common::program_text("spine");
+    let prim = "        let prim = s.add(Primary).named(\"prim\");\n";
+    assert!(text.contains(prim));
+    let far = [
+        "        let far = s.add(Primary).named(\"far\");",
+        "        far.camera(cam.camera).query(walk.query).view(view);",
+        "        let prim = s.add(mr_parts::parts::LastDistanceRays).named(\"prim\");",
+        "        prim.hint(far.hits);",
+    ];
+    let text = text.replacen(prim, &(far.join("\n") + "\n"), 1);
+    let file = dir.join("unread.rs");
+    fs::write(&file, &text).unwrap();
+    let mut app = App::new(&[file.display().to_string()], None, Launch::TestThread);
+    app.editor.settle();
+    let edge = EdgeId { from: end("far", "hits"), to: end("prim", "hint") };
+    let first = app.editor.shown().unwrap().doc.graph().clone();
+    let look = |app: &App| {
+        let open = app.editor.shown().unwrap();
+        assert!(open.session.reasons().is_empty(), "{:?}", open.session.reasons());
+        assert_eq!(open.doc.graph().edges, first.edges);
+        let status = open.session.status().expect("it runs");
+        let said = mr_editor::explain::item(&app.editor, open, &Item::Edge(edge.clone())).join("\n");
+        (open.doc.text(), status.edge_shown(&edge.to_string()).is_some(), said.contains("stands unread"))
+    };
+    let runs = |e: &Editor| {
+        let open = e.shown().unwrap();
+        assert!(!matches!(open.running(), Some(Running::Broken(_) | Running::Unbuilt(_))), "{:?}", open.session.reasons());
+        open.running() == Some(Running::AsShown) && open.session.status().is_some()
+    };
+    let run = |app: &mut App| until_shown(&mut app.editor, [64, 40], "it runs", runs);
+    run(&mut app);
+    assert_eq!(look(&app), (text.clone(), true, false));
+
+    step(&mut app, "component prim primary");
+    step(&mut app, "save");
+    run(&mut app);
+    let (now, read, unread) = look(&app);
+    assert_eq!(now, text.replacen("s.add(mr_parts::parts::LastDistanceRays)", "s.add(mr_parts::parts::Primary)", 1));
+    assert_eq!((read, unread), (false, true));
+    assert!(!app.editor.log.iter().any(|l| l.text.contains("was not kept")));
+    let open = app.editor.shown().unwrap();
+    let node = open.doc.graph().nodes.iter().find(|n| n.id == "prim").unwrap();
+    let about = app.editor.library.node(open.doc.graph(), node);
+    assert!(about.inputs.iter().any(|p| p.name == "hint" && p.declared), "no fault of the port");
+    assert_eq!(fs::read_to_string(&file).unwrap(), now);
+
+    step(&mut app, "component prim last_distance_rays");
+    step(&mut app, "save");
+    run(&mut app);
+    assert_eq!(look(&app), (text.clone(), true, false));
+    assert_eq!(fs::read_to_string(&file).unwrap(), text);
 }
 
 /// A shipped renderer, a Rust program, is listed by its name and opens, by its name and by its

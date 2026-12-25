@@ -37,7 +37,7 @@ pub struct PortAbout {
     pub asynchronous: bool,
     /// Whether its type, or the one member it stands as, has a stored form (a value an output node can hand out).
     pub stored: bool,
-    /// Whether its component declares it.
+    /// Whether its component declares it, or does without it ([`Described::unread`]).
     pub declared: bool,
     /// What else its declaration says, a line each.
     pub notes: Vec<String>,
@@ -242,6 +242,9 @@ fn devices(lib: &Library) -> Vec<Device> {
     }
     out
 }
+
+/// What is said of an input an edge stands unread at.
+pub const UNREAD: &str = "an optional input the component there does without: the edge stands unread, and a component having the input reads it";
 
 /// A port of a component; `name`: its type's.
 fn port(p: &Port, name: String) -> PortAbout {
@@ -524,6 +527,24 @@ impl Described {
         self.components.get(name).or_else(|| self.own.get(name))
     }
 
+    /// The input `port` that component `name` does without: it has none, and another component of
+    /// its node type has it as an optional one ([`meta::does_without`], over the descriptions, a
+    /// program's own components among them). An edge into it stays, unread while `name` is there.
+    pub fn unread(&self, name: &str, port: &str) -> Option<&PortAbout> {
+        let c = self.component(name)?;
+        let ty = c.node_type?.0;
+        if c.inputs.iter().any(|p| p.name == port) {
+            return None;
+        }
+        let of_type = self.components.values().chain(self.own.values()).filter(|o| o.node_type.is_some_and(|t| t.0 == ty));
+        of_type.flat_map(|o| &o.inputs).find(|p| p.name == port && p.need == Need::Optional)
+    }
+
+    /// Whether the edge `e` stands unread: into an optional input the component there does without.
+    pub fn stands_unread(&self, graph: &BuiltStructure, e: &EdgeSpec) -> bool {
+        graph.nodes.iter().find(|n| n.id == e.to.node).is_some_and(|n| self.unread(&n.component, &e.to.port).is_some())
+    }
+
     /// The type an edge's end carries, as its node or input node declares it.
     pub fn carried(&self, graph: &BuiltStructure, end: &End, output: bool) -> Option<String> {
         if let Some(n) = graph.nodes.iter().find(|n| n.id == end.node) {
@@ -554,6 +575,11 @@ impl Described {
                 list.push(PortAbout { name: end.port.clone(), ty, ty_doc: None, need: Need::Optional, asynchronous: false, stored: true, declared: false, notes: vec!["no such port is declared".into()] });
             }
         };
+        for e in graph.edges.iter().filter(|e| e.to.node == node.id) {
+            if let Some(p) = self.unread(&node.component, &e.to.port).filter(|p| !inputs.iter().any(|i| i.name == p.name)) {
+                inputs.push(PortAbout { notes: vec![UNREAD.into()], ..p.clone() });
+            }
+        }
         for e in &graph.edges {
             named(&mut inputs, &e.to, self.carried(graph, &e.from, true));
             named(&mut outputs, &e.from, self.carried(graph, &e.to, false));

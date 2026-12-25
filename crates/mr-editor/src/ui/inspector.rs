@@ -244,6 +244,7 @@ impl Inspector {
         let status = open.session.status().filter(|_| compiles);
         match status.and_then(|s| s.edge_shown(&id.to_string())) {
             Some(how) => came_out(ui, how),
+            None if editor.library.stands_unread(g, e) => _ = ui.weak(crate::describe::UNREAD),
             None => _ = ui.weak(if compiles { "nothing yet" } else { "the program does not compile" }),
         }
     }
