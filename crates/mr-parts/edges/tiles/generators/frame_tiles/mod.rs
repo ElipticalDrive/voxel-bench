@@ -31,6 +31,7 @@ fn answers() -> Vec<Known> {
     let tile = |x0, y0, x1, y1| Tile { x0, y0, x1, y1 };
     let case = |name, w, h, tiles: Vec<Tile>| Known {
         name,
+        at: vec![],
         frames: vec![Frame { inputs: vec![given(View { w, h, ..View::EMPTY })], expect: vec![Some(Expect::stored(Arc::new(tiles) as tiles::Value))] }],
     };
     vec![

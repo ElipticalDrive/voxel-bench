@@ -11,7 +11,7 @@ fn hit(t: f32, x: i32, n: [f32; 3], material: u16) -> Hit<Full> {
 
 fn case(name: &'static str, w: u32, h: u32, hits: Vec<Hit<Full>>, filled: Vec<Hit<Full>>) -> Known {
     let (input, want) = (given(laid::of(&hits)), Expect::stored(laid::of(&filled)));
-    Known { name, frames: vec![Frame { inputs: vec![input, given(View { w, h, ..View::EMPTY })], expect: vec![Some(want)] }] }
+    Known { name, at: vec![], frames: vec![Frame { inputs: vec![input, given(View { w, h, ..View::EMPTY })], expect: vec![Some(want)] }] }
 }
 
 pub fn answers() -> Vec<Known> {

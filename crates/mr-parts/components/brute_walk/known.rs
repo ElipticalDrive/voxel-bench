@@ -16,10 +16,20 @@ fn ray(origin: [f32; 3], dir: [f32; 3]) -> Ray {
 
 fn case(name: &'static str, volume: Given, asked: Vec<(Ray, f32, Option<Hit<Full>>)>) -> Known {
     let volume: voxel_volume::Value = Arc::new(volume);
-    Known { name, frames: vec![Frame { inputs: vec![given(volume)], expect: vec![Some(ray_query::answers(asked))] }] }
+    Known { name, at: vec![], frames: vec![Frame { inputs: vec![given(volume)], expect: vec![Some(ray_query::answers(asked))] }] }
 }
 
 pub fn answers() -> Vec<Known> {
+    // The modes of its corner cases, as every walk reference decides them.
+    let modes = ray_query::worked::answers(|cells| {
+        let volume: voxel_volume::Value = Arc::new(Given { bounds: ([-1; 3], [4; 3]), cells: cells.to_vec() });
+        given(volume)
+    });
+    own().into_iter().chain(modes).collect()
+}
+
+/// The answers at the default of every case.
+fn own() -> Vec<Known> {
     vec![
         // Cells A [0,0,0] (material 1) and B [0,0,3] (material 2) on the z axis at x, y 0..1.
         case(
@@ -50,17 +60,4 @@ pub fn answers() -> Vec<Known> {
             ],
         ),
     ]
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_mode_of_every_case_gives_the_answers_worked_by_hand() {
-        ray_query::worked::check(super::super::component(), |cells| {
-            let volume: voxel_volume::Value = Arc::new(Given { bounds: ([-1; 3], [4; 3]), cells: cells.to_vec() });
-            given(volume)
-        });
-    }
 }

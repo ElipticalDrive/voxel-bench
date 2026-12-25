@@ -61,7 +61,7 @@ fn case(name: &'static str, slabs: usize, asked: Vec<Asked>) -> Known {
         };
         asked.iter().filter_map(wrong).collect()
     });
-    Known { name, frames: vec![Frame { inputs, expect: vec![Some(expect)] }] }
+    Known { name, at: vec![], frames: vec![Frame { inputs, expect: vec![Some(expect)] }] }
 }
 
 /// The answers of a node made with every feature.

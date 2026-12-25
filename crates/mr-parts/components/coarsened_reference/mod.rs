@@ -79,11 +79,3 @@ pub fn component() -> Component {
         )
     }
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn at_no_levels_it_is_its_input() {
-        super::known::input_at_no_levels(super::component());
-    }
-}

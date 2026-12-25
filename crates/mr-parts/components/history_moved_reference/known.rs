@@ -58,7 +58,7 @@ fn case(name: &'static str, eye: f32, hits: Vec<Hit<Plain>>, then: Vec<Hit<Plain
         given(camera(0.0)),
         given(view),
     ];
-    Known { name, frames: vec![Frame { inputs, expect: vec![Some(Expect::stored(field(16, &moved)))] }] }
+    Known { name, at: vec![], frames: vec![Frame { inputs, expect: vec![Some(Expect::stored(field(16, &moved)))] }] }
 }
 
 pub fn answers() -> Vec<Known> {

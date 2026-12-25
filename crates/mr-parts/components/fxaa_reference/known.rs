@@ -52,5 +52,5 @@ fn peak() -> Known {
     let grid = View { w: 3, h: 3, ..View::EMPTY };
     let expect = vec![Some(Expect::asked(middle))];
     let frame = Frame { inputs: vec![given(input), given(grid)], expect };
-    Known { name: "a peak whose measures tie", frames: vec![frame] }
+    Known { name: "a peak whose measures tie", at: vec![], frames: vec![frame] }
 }

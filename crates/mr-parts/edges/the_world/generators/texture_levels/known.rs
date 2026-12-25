@@ -15,7 +15,7 @@ fn case(name: &'static str, pictures: Vec<Picture>, want: Vec<Vec<Picture>>) -> 
     let faces: Vec<[Option<u32>; 6]> = (0..pictures.len() as u32).map(|p| [Some(p), None, None, None, None, None]).collect();
     let pics: pictures::Value = Arc::new(Textures::packed(&pictures, &faces));
     let want: levels::Value = Arc::new(Levels { textures: want });
-    Known { name, frames: vec![Frame { inputs: vec![given(pics)], expect: vec![Some(Expect::stored(want))] }] }
+    Known { name, at: vec![], frames: vec![Frame { inputs: vec![given(pics)], expect: vec![Some(Expect::stored(want))] }] }
 }
 
 pub fn answers() -> Vec<Known> {

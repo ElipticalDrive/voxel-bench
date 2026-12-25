@@ -48,5 +48,5 @@ pub fn answers() -> Vec<Known> {
         None,
     ];
     let expect = vec![Some(Expect::stored(Arc::new(want) as field::Value<Rgb>))];
-    vec![Known { name: "under a slab, beside it, the sky", frames: vec![Frame { inputs, expect }] }]
+    vec![Known { name: "under a slab, beside it, the sky", at: vec![], frames: vec![Frame { inputs, expect }] }]
 }

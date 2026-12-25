@@ -17,7 +17,7 @@ fn case(name: &'static str, w: u32, h: u32, colours: Vec<impl Into<Rgb>>, last: 
     let last: field::Value<Rgb> = Arc::new(Field { values: last });
     let want: field::Value<Rgb> = Arc::new(Field { values: blended });
     let view = View { w, h, ..View::EMPTY };
-    Known { name, frames: vec![Frame { inputs: vec![given(colours), given(last), given(view)], expect: vec![Some(Expect::stored(want))] }] }
+    Known { name, at: vec![], frames: vec![Frame { inputs: vec![given(colours), given(last), given(view)], expect: vec![Some(Expect::stored(want))] }] }
 }
 
 pub fn answers() -> Vec<Known> {

@@ -19,9 +19,9 @@ pub fn answers() -> Vec<Known> {
     vec![
         // Three distinct cells (one cleared): all kept. Next frame the same cell again, once:
         // a frame's set is judged alone, so kept.
-        Known { name: "distinct cells", frames: vec![frame(vec![([0, 0, 0], 1), ([1, 0, 0], 0), ([0, 1, 0], 7)], vec![0, 0, 0]), frame(vec![([0, 0, 0], 2)], vec![0])] },
+        Known { name: "distinct cells", at: vec![], frames: vec![frame(vec![([0, 0, 0], 1), ([1, 0, 0], 0), ([0, 1, 0], 7)], vec![0, 0, 0]), frame(vec![([0, 0, 0], 2)], vec![0])] },
         // The first cell set twice (third item) and the second cleared twice (fourth): the
         // later item of each pair breaches, its first appearance does not.
-        Known { name: "repeated cells", frames: vec![frame(vec![([0, 0, 0], 1), ([5, -2, 3], 0), ([0, 0, 0], 2), ([5, -2, 3], 0)], vec![0, 0, 1, 1])] },
+        Known { name: "repeated cells", at: vec![], frames: vec![frame(vec![([0, 0, 0], 1), ([5, -2, 3], 0), ([0, 0, 0], 2), ([5, -2, 3], 0)], vec![0, 0, 1, 1])] },
     ]
 }

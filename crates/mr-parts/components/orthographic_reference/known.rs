@@ -23,6 +23,7 @@ pub fn answers() -> Vec<Known> {
         // the target.
         Known {
             name: "one pixel starts at the eye",
+            at: vec![],
             frames: vec![frame(([1.0, 2.0, 3.0], [1.0, 2.0, 7.0]), [1, 1], 0.0, vec![([0, 0], ray([1.0, 2.0, 3.0], [0.0, 0.0, 1.0]))])],
         },
         // Two pixels side by side (aspect 2), looking along +z from the origin: centres at
@@ -30,6 +31,7 @@ pub fn answers() -> Vec<Known> {
         // one from (-16, 0, 0), both along +z.
         Known {
             name: "pixels across the view, parallel",
+            at: vec![],
             frames: vec![frame(([0.0; 3], [0.0, 0.0, 5.0]), [2, 1], 0.0, vec![([0, 0], ray([16.0, 0.0, 0.0], [0.0, 0.0, 1.0])), ([1, 0], ray([-16.0, 0.0, 0.0], [0.0, 0.0, 1.0]))])],
         },
         // Two pixels one above the other, looking along -x from (0, 1, 0): right is forward x up
@@ -38,6 +40,7 @@ pub fn answers() -> Vec<Known> {
         // 16: (0, 25, 0) and (0, 9, 0).
         Known {
             name: "rows and the lens shift",
+            at: vec![],
             frames: vec![
                 frame(([0.0, 1.0, 0.0], [-3.0, 1.0, 0.0]), [1, 2], 0.0, vec![([0, 0], ray([0.0, 9.0, 0.0], [-1.0, 0.0, 0.0])), ([0, 1], ray([0.0, -7.0, 0.0], [-1.0, 0.0, 0.0]))]),
                 frame(([0.0, 1.0, 0.0], [-3.0, 1.0, 0.0]), [1, 2], 1.0, vec![([0, 0], ray([0.0, 25.0, 0.0], [-1.0, 0.0, 0.0])), ([0, 1], ray([0.0, 9.0, 0.0], [-1.0, 0.0, 0.0]))]),
@@ -48,6 +51,7 @@ pub fn answers() -> Vec<Known> {
         // (half 2), at v = +-1 + 2: from (0, 4, 0) and (0, 2, 0).
         Known {
             name: "the height the camera data gives",
+            at: vec![],
             frames: vec![
                 high(([0.0, 1.0, 0.0], [-3.0, 1.0, 0.0]), [1, 2], (0.0, 8.0), vec![([0, 0], ray([0.0, 3.0, 0.0], [-1.0, 0.0, 0.0])), ([0, 1], ray([0.0, -1.0, 0.0], [-1.0, 0.0, 0.0]))]),
                 high(([0.0, 1.0, 0.0], [-3.0, 1.0, 0.0]), [1, 2], (1.0, 4.0), vec![([0, 0], ray([0.0, 4.0, 0.0], [-1.0, 0.0, 0.0])), ([0, 1], ray([0.0, 2.0, 0.0], [-1.0, 0.0, 0.0]))]),

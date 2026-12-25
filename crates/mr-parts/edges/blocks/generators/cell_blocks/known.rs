@@ -18,6 +18,7 @@ pub fn answers() -> Vec<Known> {
     vec![
         Known {
             name: "cells added, one removed, one replaced",
+            at: vec![],
             frames: vec![
                 // Two cells side by side and one apart: all three.
                 frame(vec![([0, 0, 0], 1), ([1, 0, 0], 1), ([4, 2, 7], 3)], vec![([0, 0, 0], 1), ([1, 0, 0], 1), ([4, 2, 7], 3)]),
@@ -27,6 +28,7 @@ pub fn answers() -> Vec<Known> {
         },
         Known {
             name: "negative cells, a world emptied",
+            at: vec![],
             frames: vec![
                 frame(vec![([-1, -2, -3], 5)], vec![([-1, -2, -3], 5)]),
                 frame(vec![([-1, -2, -3], 0)], vec![]),

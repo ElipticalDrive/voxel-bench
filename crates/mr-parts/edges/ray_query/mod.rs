@@ -1898,15 +1898,12 @@ pub(crate) fn hits_what_the_references_stepping_hits(walks: [Caster; 2]) {
 }
 
 /// The walk references' modes of their cases, worked by hand.
-#[cfg(test)]
-pub mod worked {
+pub(crate) mod worked {
     use super::*;
-    use mr_core::known::{Frame, Known, run};
+    use mr_core::known::{Frame, Known};
 
     /// The cells of a world (at most one run of cells over any (x, z)) and the rays asked of it.
     type World = (Vec<Cell>, Vec<Asked>);
-
-    pub use super::Cell;
 
     /// A ray, its `tmax` and the hit expected.
     type Asked = (Ray, f32, Option<Hit<Full>>);
@@ -2010,28 +2007,26 @@ pub mod worked {
         }
     }
 
-    /// Runs walk reference `c` with every mode of every case it decides set, where rays meet
-    /// cells in either way, on the worlds above, each given by `given`; a mode without answers
-    /// fails.
-    pub fn check(c: mr_core::Component, given: fn(&[Cell]) -> Option<mr_core::Value>) {
-        let set = |c: &mut mr_core::Component, knob: &str, value: f64| {
-            let k = c.knobs.iter().position(|k| k.name == knob).expect("a knob per case");
-            c.knobs[k].default = value;
-        };
-        for d in &c.cases.decides {
-            let k = c.knobs.iter().position(|k| k.name == d.knob).expect("a knob per case");
-            for m in c.knobs[k].modes {
-                for way in Contact::MODES.iter().filter(|w| d.knob != "contact" || w.value == m.value) {
-                    let mut c = c.clone();
-                    set(&mut c, "contact", way.value);
-                    set(&mut c, d.knob, m.value);
-                    for (cells, asked) in decided(d.knob, m.name, way.name) {
-                        let frames = vec![Frame { inputs: vec![given(&cells)], expect: vec![Some(answers(asked))] }];
-                        run(&c, &Known { name: m.name, frames }).unwrap_or_else(|e| panic!("{} {} ({}), {cells:?}: {e}", d.knob, m.name, way.name));
+    /// The known answers of a walk reference in every mode of every case it decides
+    /// ([`Rules::cases`]), where rays meet cells in either way: one for each world above, given by
+    /// `given`.
+    pub fn answers(given: fn(&[Cell]) -> Option<mr_core::Value>) -> Vec<Known> {
+        let mut all = vec![];
+        for way in Contact::MODES {
+            for (case, modes) in [("contact", std::slice::from_ref(way)), ("crossing", CROSSING_MODES), ("tie", TIE_MODES)] {
+                for m in modes {
+                    let mut at = vec![("contact", way.name)];
+                    if case != "contact" {
+                        at.push((case, m.name));
                     }
+                    all.extend(decided(case, m.name, way.name).into_iter().map(|(cells, asked)| {
+                        let frames = vec![Frame { inputs: vec![given(&cells)], expect: vec![Some(super::answers(asked))] }];
+                        Known { name: "a mode worked by hand", at: at.clone(), frames }
+                    }));
                 }
             }
         }
+        all
     }
 }
 

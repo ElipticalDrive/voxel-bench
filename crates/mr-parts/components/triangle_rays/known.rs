@@ -24,7 +24,7 @@ fn case(name: &'static str, screen: View, rays: Vec<Ray>, set: Vec<Triangle>, hi
     let set: triangles::Value = set.into();
     let want: Vec<Hit<Full>> = hits;
     let want = crate::edges::ray_query::laid::of(&want);
-    Known { name, frames: vec![Frame { inputs: vec![given(set), given(cam), given(screen)], expect: vec![Some(Expect::stored(want))] }] }
+    Known { name, at: vec![], frames: vec![Frame { inputs: vec![given(set), given(cam), given(screen)], expect: vec![Some(Expect::stored(want))] }] }
 }
 
 /// The right triangle (0,0), (4,0), (0,4) in the plane z: n = (4,0,0) x (0,4,0) = (0,0,16).
@@ -43,6 +43,12 @@ fn up(x: f32, y: f32) -> Ray {
 fn hit(t: f32, cell: [i32; 3], material: u16, id: u32) -> Hit<Full> {
     let w = [cell[0] as f32 / 4.0, cell[1] as f32 / 4.0];
     Hit::new(t, cell, material).orientation(|| [-0.0, -0.0, -1.0]).with::<ray_query::Weights>(|| (w, id).into())
+}
+
+/// One pixel's ray up through `at`, met with `set` where the case is in the mode `set_to`.
+fn one(name: &'static str, set_to: (&'static str, &'static str), at: (f32, f32), set: Vec<Triangle>, want: Hit<Full>) -> Known {
+    let view = View { w: 1, h: 1, ..View::EMPTY };
+    Known { at: vec![set_to], ..case(name, view, vec![up(at.0, at.1)], set, vec![want]) }
 }
 
 pub fn answers() -> Vec<Known> {
@@ -68,31 +74,23 @@ pub fn answers() -> Vec<Known> {
             vec![flat(7.0, 4), flat(3.0, 2), flat(3.0, 3)],
             vec![hit(3.0, [1, 1, 3], 2, 2), Hit::MISS, Hit::MISS],
         ),
+        // Up through (2, 0), on the edge y = 0 of T: T's where edges are its own, no triangle's
+        // where not.
+        one("a point on an edge", ("edge", "closed"), (2.0, 0.0), vec![flat(5.0, 2)], hit(5.0, [2, 0, 5], 2, 1)),
+        one("a point on an edge", ("edge", "open"), (2.0, 0.0), vec![flat(5.0, 2)], Hit::MISS),
+        // Up through (1, 1), inside two triangles in one place, materials 2 and 3 as listed.
+        one("two in one place", ("tie", "first"), (1.0, 1.0), vec![flat(5.0, 2), flat(5.0, 3)], hit(5.0, [1, 1, 5], 2, 1)),
+        one("two in one place", ("tie", "last"), (1.0, 1.0), vec![flat(5.0, 2), flat(5.0, 3)], hit(5.0, [1, 1, 5], 3, 2)),
+        // Along +x in the plane z = 5 of T, through T: n . d = 0, met nowhere.
+        Known {
+            at: vec![("plane", "miss")],
+            ..case(
+                "a ray in the plane",
+                View { w: 1, h: 1, ..View::EMPTY },
+                vec![Ray { origin: [-1.0, 1.0, 5.0], dir: [1.0, 0.0, 0.0] }],
+                vec![flat(5.0, 2)],
+                vec![Hit::MISS],
+            )
+        },
     ]
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use mr_core::known::run;
-
-    /// Each mode of `edge` and `tie`, by hand on T: up through (2, 0), on the edge y = 0, T's
-    /// where edges are its own (closed) and no triangle's where not (open); of two triangles
-    /// in one place, materials 2 and 3 as listed, the first or the last.
-    #[test]
-    fn every_mode_of_every_case_gives_the_answers_worked_by_hand() {
-        let one = |name, at: (f32, f32), set: Vec<Triangle>, want| case(name, View { w: 1, h: 1, ..View::EMPTY }, vec![up(at.0, at.1)], set, vec![want]);
-        let edge = |want| one("edge", (2.0, 0.0), vec![flat(5.0, 2)], want);
-        let tie = |want| one("tie", (1.0, 1.0), vec![flat(5.0, 2), flat(5.0, 3)], want);
-        for (knob, value, known) in [
-            ("edge", 0.0, edge(hit(5.0, [2, 0, 5], 2, 1))),
-            ("edge", 1.0, edge(Hit::MISS)),
-            ("tie", 0.0, tie(hit(5.0, [1, 1, 5], 2, 1))),
-            ("tie", 1.0, tie(hit(5.0, [1, 1, 5], 3, 2))),
-        ] {
-            let mut c = super::super::component();
-            c.knobs.iter_mut().find(|k| k.name == knob).expect("a knob per case").default = value;
-            run(&c, &known).unwrap_or_else(|e| panic!("{knob} {value}: {e}"));
-        }
-    }
 }

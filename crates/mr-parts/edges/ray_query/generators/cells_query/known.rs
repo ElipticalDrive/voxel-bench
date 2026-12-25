@@ -21,11 +21,22 @@ fn frame(changes: Vec<([i32; 3], u16)>, asked: Vec<(Ray, f32, Option<Hit<Full>>)
 }
 
 pub fn answers() -> Vec<Known> {
+    // The modes of its corner cases, as every walk reference decides them.
+    let modes = ray_query::worked::answers(|cells| {
+        let changes: geometry::Value = Arc::new(cells.iter().map(|&(cell, material)| Change { cell, material }).collect());
+        given(changes)
+    });
+    own().into_iter().chain(modes).collect()
+}
+
+/// The answers at the default of every case.
+fn own() -> Vec<Known> {
     // The ray from z = -2 along +z at x, y = 0.5.
     let along_z = ray([0.5, 0.5, -2.0], [0.0, 0.0, 1.0]);
     vec![
         Known {
             name: "edits applied: a cell removed, a material changed, nothing changed",
+            at: vec![],
             frames: vec![
                 // A [0,0,0] (1) and B [0,0,3] (2): A's face z = 0 at t = 2 comes first.
                 frame(vec![([0, 0, 0], 1), ([0, 0, 3], 2)], vec![(along_z, 100.0, Some(ray_query::axis_hit(2.0, [0, 0, 0], [0, 0, -1], 1)))]),
@@ -39,6 +50,7 @@ pub fn answers() -> Vec<Known> {
         },
         Known {
             name: "the nearer along x either way; a miss",
+            at: vec![],
             // C [2,0,0] (3) and D [4,0,0] (1) on the x axis at y, z 0..1.
             frames: vec![frame(
                 vec![([2, 0, 0], 3), ([4, 0, 0], 1)],
@@ -53,17 +65,4 @@ pub fn answers() -> Vec<Known> {
             )],
         },
     ]
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_mode_of_every_case_gives_the_answers_worked_by_hand() {
-        ray_query::worked::check(super::super::component(), |cells| {
-            let changes: geometry::Value = Arc::new(cells.iter().map(|&(cell, material)| Change { cell, material }).collect());
-            given(changes)
-        });
-    }
 }

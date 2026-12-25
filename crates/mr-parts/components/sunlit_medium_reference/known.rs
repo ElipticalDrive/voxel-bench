@@ -85,5 +85,5 @@ fn case(name: &'static str, picked: &'static [usize], ms: &[Medium], want: Vec<[
         given(query),
         given(Arc::new(ms.to_vec()) as media::Value),
     ];
-    Known { name, frames: vec![Frame { inputs, expect: vec![Some(expect)] }] }
+    Known { name, at: vec![], frames: vec![Frame { inputs, expect: vec![Some(expect)] }] }
 }

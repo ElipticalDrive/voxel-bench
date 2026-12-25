@@ -55,6 +55,7 @@ pub fn answers() -> Vec<Known> {
     vec![
         Known {
             name: "where it is and shifted, then mirrored",
+            at: vec![],
             frames: vec![
                 frame(vec![same, shifted], vec![first(T)], vec![first(T), first(moved)]),
                 frame(vec![mirrored], vec![first(T)], vec![first([[0.0, 0.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])]),
@@ -62,6 +63,7 @@ pub fn answers() -> Vec<Known> {
         },
         Known {
             name: "listed copy by copy; no instances, no triangles",
+            at: vec![],
             frames: vec![
                 frame(vec![same, up], vec![first(T), second(moved)], vec![
                     first(T),
@@ -74,6 +76,7 @@ pub fn answers() -> Vec<Known> {
         },
         Known {
             name: "rounded to f32 once, last",
+            at: vec![],
             frames: vec![
                 frame(vec![instance([third, 0.0, 0.0], [0.0; 3])], vec![first(T)], vec![first([[0.0, 0.0, 0.0], [third, 0.0, 0.0], [0.0, 1.0, 0.0]])]),
                 frame(vec![cancelling], vec![first(far)], vec![first(near)]),

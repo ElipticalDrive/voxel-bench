@@ -23,6 +23,7 @@ pub fn answers() -> Vec<Known> {
     vec![
         Known {
             name: "a gap filled, the top's material; the top removed",
+            at: vec![],
             frames: vec![
                 // At (0, 0) cells y = 0 (1) and y = 2 (3), y = 1 empty; at (1, 0) y = 0 (2).
                 frame(
@@ -38,6 +39,7 @@ pub fn answers() -> Vec<Known> {
         },
         Known {
             name: "one cell off the origin",
+            at: vec![],
             // Only [3,5,-2] (4): the column (3, -2) is y 5..=5 of 4; nothing at (0, 0).
             frames: vec![frame(vec![([3, 5, -2], 4)], vec![([3, -2], column(5, 5, 4)), ([0, 0], None)], vec![([3, 5, -2], 4), ([3, 4, -2], 0)])],
         },

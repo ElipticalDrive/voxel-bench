@@ -16,7 +16,7 @@ fn case(
     let out: Vec<Rgb> = out.into_iter().map(Into::into).collect();
     let colours: field::Value<Rgb> = Arc::new(Field { values: colours });
     let want: field::Value<Rgb> = Arc::new(Field { values: out });
-    Known { name, frames: vec![Frame { inputs: vec![given(colours), given(View { w, h, ..View::EMPTY })], expect: vec![Some(Expect::stored(want))] }] }
+    Known { name, at: vec![], frames: vec![Frame { inputs: vec![given(colours), given(View { w, h, ..View::EMPTY })], expect: vec![Some(Expect::stored(want))] }] }
 }
 
 pub fn answers() -> Vec<Known> {

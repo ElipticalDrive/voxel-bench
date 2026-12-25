@@ -18,5 +18,5 @@ pub fn answers() -> Vec<Known> {
     let filled = [n, n, f, f, n, n, f, f, n, n, f, f];
     let (input, want) = (given(laid::of(&hits)), Expect::stored(laid::of(&filled)));
     let view = given(View { w: 4, h: 3, ..View::EMPTY });
-    vec![Known { name: "a vertical depth edge", frames: vec![Frame { inputs: vec![input, view], expect: vec![Some(want)] }] }]
+    vec![Known { name: "a vertical depth edge", at: vec![], frames: vec![Frame { inputs: vec![input, view], expect: vec![Some(want)] }] }]
 }

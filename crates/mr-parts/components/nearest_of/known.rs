@@ -35,6 +35,7 @@ pub fn answers() -> Vec<Known> {
     vec![
         Known {
             name: "the nearer; the first of equal ones",
+            at: vec![],
             frames: vec![
                 // 3 before 5, either way round.
                 case(at(3.0, 1), at(5.0, 2), 100.0, at(3.0, 1)),
@@ -45,6 +46,7 @@ pub fn answers() -> Vec<Known> {
         },
         Known {
             name: "a miss gives the other; tmax",
+            at: vec![],
             frames: vec![
                 // One misses: the other; both: none.
                 case(None, at(5.0, 2), 100.0, at(5.0, 2)),
@@ -54,48 +56,30 @@ pub fn answers() -> Vec<Known> {
                 case(at(5.0, 1), at(3.0, 2), 4.0, at(3.0, 2)),
             ],
         },
+        joined("first", 1),
+        joined("second", 2),
     ]
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use mr_core::known::run;
-
-    /// What every mode of every case decides, worked by hand: of hits at the same t the one named
-    /// by the mode (material 1 the first's, 2 the second's) is kept; where t differs, or one query
-    /// misses (or lies past `tmax`), the mode decides nothing.
-    fn decided(case: &str, mode: &str) -> Vec<Frame> {
-        let kept = match (case, mode) {
-            ("join", "first") => 1,
-            ("join", "second") => 2,
-            _ => panic!("no answers for {case} {mode}"),
-        };
-        vec![
+/// What mode `mode` of the case `join` decides: of hits at the same t the one it names (`kept`:
+/// material 1 the first's, 2 the second's) is kept; where t differs, or one query misses (or
+/// lies past `tmax`), the mode decides nothing.
+fn joined(mode: &'static str, kept: u16) -> Known {
+    Known {
+        name: "of equal t the one the mode names",
+        at: vec![("join", mode)],
+        frames: vec![
             // 4 = 4, also at t = 0 and at tmax itself: the mode's.
-            self::case(at(4.0, 1), at(4.0, 2), 100.0, at(4.0, kept)),
-            self::case(at(0.0, 1), at(0.0, 2), 100.0, at(0.0, kept)),
-            self::case(at(4.0, 1), at(4.0, 2), 4.0, at(4.0, kept)),
+            case(at(4.0, 1), at(4.0, 2), 100.0, at(4.0, kept)),
+            case(at(0.0, 1), at(0.0, 2), 100.0, at(0.0, kept)),
+            case(at(4.0, 1), at(4.0, 2), 4.0, at(4.0, kept)),
             // Apart by one: the nearer, either way round.
-            self::case(at(3.0, 1), at(4.0, 2), 100.0, at(3.0, 1)),
-            self::case(at(4.0, 1), at(3.0, 2), 100.0, at(3.0, 2)),
+            case(at(3.0, 1), at(4.0, 2), 100.0, at(3.0, 1)),
+            case(at(4.0, 1), at(3.0, 2), 100.0, at(3.0, 2)),
             // Only one hit, or neither (both past tmax): the mode has nothing to decide.
-            self::case(at(4.0, 1), None, 100.0, at(4.0, 1)),
-            self::case(None, at(4.0, 2), 100.0, at(4.0, 2)),
-            self::case(at(4.0, 1), at(4.0, 2), 3.5, None),
-        ]
-    }
-
-    #[test]
-    fn every_mode_of_every_case_gives_the_answers_worked_by_hand() {
-        let c = super::super::component();
-        for d in &c.cases.decides {
-            let k = c.knobs.iter().position(|k| k.name == d.knob).expect("a knob per case");
-            for m in c.knobs[k].modes {
-                let mut set = c.clone();
-                set.knobs[k].default = m.value;
-                run(&set, &Known { name: m.name, frames: decided(d.knob, m.name) }).unwrap_or_else(|e| panic!("{} {e}", d.knob));
-            }
-        }
+            case(at(4.0, 1), None, 100.0, at(4.0, 1)),
+            case(None, at(4.0, 2), 100.0, at(4.0, 2)),
+            case(at(4.0, 1), at(4.0, 2), 3.5, None),
+        ],
     }
 }

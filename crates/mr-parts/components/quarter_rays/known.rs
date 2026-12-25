@@ -62,6 +62,7 @@ pub fn answers() -> Vec<Known> {
     vec![
         Known {
             name: "the whole frame, round by round",
+            at: vec![],
             frames: vec![
                 // [0,3) x [0,2): middle x = 2, y = 1: four quarters, nothing cast.
                 frame(vec![t(0, 0, 3, 2)], vec![t(0, 0, 2, 1), t(0, 1, 2, 2), t(2, 0, 3, 1), t(2, 1, 3, 2)], [M; 6]),
@@ -81,6 +82,7 @@ pub fn answers() -> Vec<Known> {
         },
         Known {
             name: "tiles cut to the frame",
+            at: vec![],
             frames: vec![
                 // [1,5) x [1,5) cut to [1,3) x [1,2): middle x = 2, y = 2: two halves.
                 // [3,4) x [0,1) lies right of the frame: dropped. (1,0) cast: UP.

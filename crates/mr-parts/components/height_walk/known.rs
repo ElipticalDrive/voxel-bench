@@ -17,10 +17,21 @@ fn ray(origin: [f32; 3], dir: [f32; 3]) -> Ray {
 
 fn case(name: &'static str, h: Given, asked: Vec<(Ray, f32, Option<Hit<Full>>)>) -> Known {
     let h: heightfield::Value = Arc::new(h);
-    Known { name, frames: vec![Frame { inputs: vec![given(h)], expect: vec![Some(ray_query::answers(asked))] }] }
+    Known { name, at: vec![], frames: vec![Frame { inputs: vec![given(h)], expect: vec![Some(ray_query::answers(asked))] }] }
 }
 
 pub fn answers() -> Vec<Known> {
+    // The modes of its corner cases, as every walk reference decides them.
+    let modes = ray_query::worked::answers(|cells| {
+        let column = |&([x, y, z], material): &([i32; 3], u16)| ([x, z], Column { bottom: y, top: y, material });
+        let h: heightfield::Value = Arc::new(Given { bounds: ([-1; 2], [4; 2]), columns: cells.iter().map(column).collect() });
+        given(h)
+    });
+    own().into_iter().chain(modes).collect()
+}
+
+/// The answers at the default of every case.
+fn own() -> Vec<Known> {
     let down = [0.0, -1.0, 0.0];
     vec![
         // P at (0, 0): y 0..=2, material 3. Q at (2, 0): y 0..=0, material 1.
@@ -54,18 +65,4 @@ pub fn answers() -> Vec<Known> {
             ],
         ),
     ]
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_mode_of_every_case_gives_the_answers_worked_by_hand() {
-        ray_query::worked::check(super::super::component(), |cells| {
-            let column = |&([x, y, z], material): &([i32; 3], u16)| ([x, z], Column { bottom: y, top: y, material });
-            let h: heightfield::Value = Arc::new(Given { bounds: ([-1; 2], [4; 2]), columns: cells.iter().map(column).collect() });
-            given(h)
-        });
-    }
 }

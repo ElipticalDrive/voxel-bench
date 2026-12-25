@@ -29,6 +29,7 @@ pub fn answers() -> Vec<Known> {
     vec![
         Known {
             name: "one cell seen from outside and from a plane of its faces",
+            at: vec![],
             frames: vec![
                 frame(sides([0, 0, 0], 1), [5.5, 0.5, 0.5], vec![face([0, 0, 0], [1, 0, 0], 1)]),
                 frame(sides([0, 0, 0], 1), [1.0, 0.5, 5.0], vec![face([0, 0, 0], [1, 0, 0], 1), face([0, 0, 0], [0, 0, 1], 1)]),
@@ -36,6 +37,7 @@ pub fn answers() -> Vec<Known> {
         },
         Known {
             name: "two cells on one row seen from the side and above",
+            at: vec![],
             frames: vec![frame(
                 [sides([0, 0, 0], 1), sides([3, 0, 0], 2)].concat(),
                 [-1.0, 2.0, 0.5],

@@ -119,6 +119,7 @@ fn answers() -> Vec<mr_core::known::Known> {
     };
     vec![Known {
         name: "faces met joined with last, hidden ones dropped, materials the volume's",
+        at: vec![],
         frames: vec![
             // A's top met twice, B's +x once (its material from the volume, 2), a miss: two faces.
             frame(
@@ -136,6 +137,7 @@ fn answers() -> Vec<mr_core::known::Known> {
         ],
     }, Known {
         name: "a hit with no orientation meets nothing, the largest component signed, materials the volume's",
+        at: vec![],
         frames: vec![
             // A hit at B holding no orientation: nothing. A hit at A oriented mostly along -z:
             // A's -z. Last's top of B with material 7: kept with the volume's 2.

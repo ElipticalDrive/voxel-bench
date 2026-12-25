@@ -73,11 +73,13 @@ pub fn answers() -> Vec<Known> {
     vec![
         Known {
             name: "corners on one face accept the tile",
+            at: vec![],
             // Step 0.1: every ray in cell (0, 0): the corners agree, every pixel on its face.
             frames: vec![frame(0.1, ahead, vec![t(0, 0, 3, 3)], vec![], [on(0, 0); 9])],
         },
         Known {
             name: "corners on two cells split, tiles of two pixels a side cast",
+            at: vec![],
             frames: vec![
                 // Step 0.5: x and y 0.25, 0.75, 1.25: corner (2, 0) in cell (1, 0), the others
                 // not alike: split at 2 (the middle rounded up), nothing written.
@@ -94,6 +96,7 @@ pub fn answers() -> Vec<Known> {
         },
         Known {
             name: "corners all missing accept a tile up to sky pixels a side",
+            at: vec![],
             frames: vec![
                 // Rays along -z miss: the 3 x 3 tile (sky 4) accepted empty.
                 frame(0.1, [0.0, 0.0, -1.0], vec![t(0, 0, 3, 3)], vec![], [M; 9]),

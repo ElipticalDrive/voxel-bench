@@ -19,12 +19,14 @@ pub fn answers() -> Vec<Known> {
         // One pixel: longitude and latitude 0, the forward direction from the eye.
         Known {
             name: "one pixel looks at the target",
+            at: vec![],
             frames: vec![frame(([1.0, 2.0, 3.0], [1.0, 2.0, 7.0]), [1, 1], vec![([0, 0], ray([1.0, 2.0, 3.0], [0.0, 0.0, 1.0]))])],
         },
         // Two pixels side by side looking along +z: longitudes -90 and 90 degrees, latitude 0:
         // -right = +x and right = -x.
         Known {
             name: "a quarter turn to each side",
+            at: vec![],
             frames: vec![frame(([0.0; 3], [0.0, 0.0, 5.0]), [2, 1], vec![([0, 0], ray([0.0; 3], [1.0, 0.0, 0.0])), ([1, 0], ray([0.0; 3], [-1.0, 0.0, 0.0]))])],
         },
         // Two pixels one above the other: latitudes 45 and -45 degrees, longitude 0:
@@ -33,6 +35,7 @@ pub fn answers() -> Vec<Known> {
         // = (s, 0, s), s forward + s right = (-s, 0, s), -s forward + s right = (-s, 0, -s).
         Known {
             name: "up, down and behind",
+            at: vec![],
             frames: vec![
                 frame(([0.0; 3], [0.0, 0.0, 5.0]), [1, 2], vec![([0, 0], ray([0.0; 3], [0.0, s, s])), ([0, 1], ray([0.0; 3], [0.0, -s, s]))]),
                 frame(([0.0; 3], [0.0, 0.0, 5.0]), [4, 1], vec![([0, 0], ray([0.0; 3], [s, 0.0, -s])), ([1, 0], ray([0.0; 3], [s, 0.0, s])), ([2, 0], ray([0.0; 3], [-s, 0.0, s])), ([3, 0], ray([0.0; 3], [-s, 0.0, -s]))]),

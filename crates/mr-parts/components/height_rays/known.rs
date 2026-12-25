@@ -21,7 +21,7 @@ fn case(name: &'static str, screen: View, rays: Vec<Ray>, h: Given, hits: Vec<Hi
     let h: heightfield::Value = Arc::new(h);
     let want: Vec<Hit<Full>> = hits;
     let want = crate::edges::ray_query::laid::of(&want);
-    Known { name, frames: vec![Frame { inputs: vec![given(cam), given(h), given(screen)], expect: vec![Some(Expect::stored(want))] }] }
+    Known { name, at: vec![], frames: vec![Frame { inputs: vec![given(cam), given(h), given(screen)], expect: vec![Some(Expect::stored(want))] }] }
 }
 
 pub fn answers() -> Vec<Known> {

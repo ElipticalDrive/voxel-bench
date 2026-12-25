@@ -82,10 +82,12 @@ pub fn answers() -> Vec<Known> {
     vec![
         Known {
             name: "an empty volume: nothing split, nothing cast",
+            at: vec![],
             frames: vec![frame(whole(), volume(0, 0), vec![t(0, 0, 3, 2), t(1, 1, 2, 2)], vec![], [M; 6])],
         },
         Known {
             name: "the whole frame in sight, round by round",
+            at: vec![],
             frames: vec![
                 // [0,2) x [0,1): middle x = 1, y = 1 (rounded up) leaves the lower halves empty:
                 // two pixels. (2,1) a single pixel: cast, index 5, a miss.
@@ -96,6 +98,7 @@ pub fn answers() -> Vec<Known> {
         },
         Known {
             name: "tiles cut to what the camera sees of the volume",
+            at: vec![],
             frames: vec![
                 // Seen [1,3) x [0,1): the frame cut to it is [1,3) x [0,1), middle x = 2: two
                 // pixels; (0,1) lies outside it: dropped.

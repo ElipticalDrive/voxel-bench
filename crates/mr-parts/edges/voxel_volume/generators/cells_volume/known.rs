@@ -17,6 +17,7 @@ pub fn answers() -> Vec<Known> {
     vec![
         Known {
             name: "cells set, then one emptied and one changed",
+            at: vec![],
             frames: vec![
                 // Set [0,0,0] to 1 and [2,1,0] to 4; [1,0,0] and [5,5,5] never set.
                 frame(vec![([0, 0, 0], 1), ([2, 1, 0], 4)], vec![([0, 0, 0], 1), ([2, 1, 0], 4), ([1, 0, 0], 0), ([5, 5, 5], 0)]),
@@ -26,6 +27,7 @@ pub fn answers() -> Vec<Known> {
         },
         Known {
             name: "negative coordinates",
+            at: vec![],
             // Only [-3,0,-1] set, to 5; its neighbours and the origin empty.
             frames: vec![frame(vec![([-3, 0, -1], 5)], vec![([-3, 0, -1], 5), ([0, 0, 0], 0), ([-3, 1, -1], 0)])],
         },

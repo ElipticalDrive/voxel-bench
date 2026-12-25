@@ -17,13 +17,9 @@
 //! last colour of (1, 1/2, 0), YCoCg (1/2, 1/2, 0), is 4 sigma off on Co and on the mean
 //! elsewhere: quartered, Co 1/8, the colour (5/8, 1/2, 3/8), blended with the middle's grey of
 //! 1/2 to (5/8 - 1/32, 1/2, 3/8 + 1/32) = (19/32, 1/2, 13/32). Every one is exact in f32.
-//!
-//! The node is made with its knobs' defaults ([`mr_core::known`]): [`answers`] are those of the
-//! default space; the test below runs each space's on a node made in it.
 use std::sync::Arc;
 
 use crate::edges::camera_data::View;
-use crate::edges::field::space::Space;
 use crate::edges::field::{self, Field};
 use crate::image::Rgb;
 use mr_core::known::{Expect, Frame, Known, given};
@@ -47,52 +43,30 @@ fn in_frame(name: &'static str, colours: [[f32; 3]; 9], last: [f32; 3], middle: 
         let got = v.values.get(4).map(|c| c.0);
         if got == Some(middle) { vec![] } else { vec![format!("the middle pixel is {got:?}, not {middle:?}")] }
     });
-    Known { name, frames: vec![Frame { inputs, expect: vec![Some(expect)] }] }
+    Known { name, at: vec![], frames: vec![Frame { inputs, expect: vec![Some(expect)] }] }
 }
 
-/// The answers of the default space.
+/// The answers in either space.
 pub fn answers() -> Vec<Known> {
-    answers_in(Space::Rgb)
+    rgb().into_iter().chain(ycocg()).collect()
 }
 
-/// The answers in `space`.
-fn answers_in(space: Space) -> Vec<Known> {
-    match space {
-        Space::Rgb => rgb(),
-        Space::YCoCg => {
-            let co = [0.25, -0.25, 0.0625, 0.0625, 0.0, -0.0625, -0.0625, 0.0, 0.0].map(|co| [0.5 + co, 0.5, 0.5 - co]);
-            vec![
-                in_frame("off where sigma is 0: on the mean", SPREAD.map(|c| [c; 3]), [1.0, 0.0, 0.0], [0.5; 3]),
-                in_frame("four sigma off: quartered towards the mean", co, [1.0, 0.5, 0.0], [0.59375, 0.5, 0.40625]),
-            ]
-        }
-    }
+/// The answers in YCoCg.
+fn ycocg() -> Vec<Known> {
+    let co = [0.25, -0.25, 0.0625, 0.0625, 0.0, -0.0625, -0.0625, 0.0, 0.0].map(|co| [0.5 + co, 0.5, 0.5 - co]);
+    [
+        in_frame("off where sigma is 0: on the mean", SPREAD.map(|c| [c; 3]), [1.0, 0.0, 0.0], [0.5; 3]),
+        in_frame("four sigma off: quartered towards the mean", co, [1.0, 0.5, 0.0], [0.59375, 0.5, 0.40625]),
+    ]
+    .map(|known| Known { at: vec![("space", "ycocg")], ..known })
+    .into()
 }
 
+/// The answers in the default space, RGB.
 fn rgb() -> Vec<Known> {
     vec![
         case("two sigma off: halved towards the mean", [1.0, 0.5, 0.5], [0.6875, 0.5, 0.5]),
         case("inside the box: kept", [0.625, 0.5, 0.5], [0.59375, 0.5, 0.5]),
         case("off where sigma is 0: on the mean", [0.5, 1.0, 0.5], [0.5, 0.5, 0.5]),
     ]
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Space, answers_in};
-    use mr_core::known::run;
-
-    /// Every mode of the knob `space` gives its answers, on a node made in it.
-    #[test]
-    fn every_space_gives_its_answers() {
-        let c = super::super::component();
-        let k = c.knobs.iter().position(|k| k.name == "space").expect("a knob `space`");
-        for m in c.knobs[k].modes {
-            let mut set = c.clone();
-            set.knobs[k].default = m.value;
-            for known in answers_in(Space::of(m.value)) {
-                run(&set, &known).unwrap_or_else(|e| panic!("space {}: {e}", m.name));
-            }
-        }
-    }
 }

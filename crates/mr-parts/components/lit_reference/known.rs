@@ -69,7 +69,7 @@ fn case(name: &'static str, hits: Vec<Hit<Full>>, slabs: Vec<Hit<Full>>, suns: &
         given(ray_query::laid::of(&hits)), given(View { w, h: 1, ..View::EMPTY }), given(list), given(SKY), given(Arc::new(suns.to_vec()) as lights::Value),
         given(cam), given(share), given(query), given(pics), None, given(numbers),
     ];
-    Known { name, frames: vec![Frame { inputs, expect: vec![Some(Expect::stored(want))] }] }
+    Known { name, at: vec![], frames: vec![Frame { inputs, expect: vec![Some(Expect::stored(want))] }] }
 }
 
 /// A slab of material `m` from `z` to `z + 1`, its face looking to -z.

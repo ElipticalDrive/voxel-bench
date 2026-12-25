@@ -235,7 +235,7 @@ mod tests {
             .map(|(volume, asked)| {
                 let volume: voxel_volume::Value = Arc::new(volume);
                 let frame = Frame { inputs: vec![known::given(volume)], expect: vec![Some(ray_query::answers(asked))] };
-                Known { name: "rays at a cell's edge", frames: vec![frame] }
+                Known { name: "rays at a cell's edge", at: vec![], frames: vec![frame] }
             })
             .collect();
         let wrong: Vec<String> = walks

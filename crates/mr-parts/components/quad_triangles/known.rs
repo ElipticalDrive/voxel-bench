@@ -21,7 +21,7 @@ fn triangle(corners: [[f32; 3]; 3], material: u16) -> Triangle<Full> {
 fn known(name: &'static str, quads: Vec<Quad>, want: Vec<Triangle<Full>>) -> Known {
     let expect = Expect::stored(triangles::Value::of(&want));
     let quads: quads::Value = Arc::new(quads);
-    Known { name, frames: vec![Frame { inputs: vec![given(quads)], expect: vec![Some(expect)] }] }
+    Known { name, at: vec![], frames: vec![Frame { inputs: vec![given(quads)], expect: vec![Some(expect)] }] }
 }
 
 pub fn answers() -> Vec<Known> {

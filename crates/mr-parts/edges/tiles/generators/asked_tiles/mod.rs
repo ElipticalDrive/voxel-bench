@@ -209,6 +209,7 @@ mod known {
         let moved = View { eye: [1.0, 0.0, 0.0], ..VIEW };
         vec![Known {
             name: "holes asked, sky remembered, a move and a change ask again",
+            at: vec![],
             frames: vec![
                 // Nothing drawn, a first view: both blocks.
                 frame(|_, _| false, &[], VIEW, vec![A, B]),
@@ -229,6 +230,7 @@ mod known {
             ],
         }, Known {
             name: "a view of another size starts again",
+            at: vec![],
             frames: vec![
                 frame(|_, _| false, &[], VIEW, vec![A, B]),
                 // 8 x 8 pixels: one block, asked (the view changed; the hits given, of the

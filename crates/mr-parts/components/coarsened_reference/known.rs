@@ -38,10 +38,12 @@ pub fn answers() -> Vec<Known> {
     let near = [0.5, 0.5, -0.5];
     // From here the cells of the cube of 4 lie 4.5 to 7.8 away, those of x in -1 and 4 at 5.4.
     let far = [2.0, 2.0, -4.0];
+    let itself = cube(5).map(|c| (c, checkers().iter().find(|(at, _)| *at == c).map_or(0, |x| x.1))).collect();
     let filled = cube(4).map(|c| (c, 5)).chain([([4, 0, 0], 0), ([-1, 0, 0], 0)]).collect();
     vec![
         Known {
             name: "one cell seen from near answers itself, then another",
+            at: vec![],
             frames: vec![
                 frame(near, one, vec![([0, 0, 0], 5)], vec![([0, 0, 0], 5), ([1, 0, 0], 0)]),
                 frame(near, ([1, 0, 0], [2, 1, 1]), vec![([1, 0, 0], 6)], vec![([0, 0, 0], 0), ([1, 0, 0], 6)]),
@@ -49,10 +51,12 @@ pub fn answers() -> Vec<Known> {
         },
         Known {
             name: "one cell seen from far fills its cube of 4",
+            at: vec![],
             frames: vec![frame(far, one, vec![([0, 0, 0], 5)], filled)],
         },
         Known {
             name: "a checkerboard across the levels' boundaries, the first filled cell in (z, y, x) order",
+            at: vec![],
             frames: vec![frame(
                 [0.5, 0.5, -1.0],
                 ([0; 3], [4; 3]),
@@ -69,15 +73,11 @@ pub fn answers() -> Vec<Known> {
                 ],
             )],
         },
+        // The coarsest level 0: every cell its own, its input given back however far it is seen.
+        Known {
+            name: "no levels: its input",
+            at: vec![("levels", "0")],
+            frames: vec![frame([2.0, 2.0, -40.0], ([0; 3], [4; 3]), checkers(), itself)],
+        },
     ]
-}
-
-/// At `levels` 0 the reference gives its input back, however far it is seen.
-#[cfg(test)]
-pub fn input_at_no_levels(mut c: mr_core::Component) {
-    c.knobs.iter_mut().find(|k| k.name == "levels").expect("the knob").default = 0.0;
-    let asked = cube(5).map(|c| (c, checkers().iter().find(|(at, _)| *at == c).map_or(0, |x| x.1))).collect();
-    let far = frame([2.0, 2.0, -40.0], ([0; 3], [4; 3]), checkers(), asked);
-    let known = Known { name: "no levels", frames: vec![far] };
-    mr_core::known::run(&c, &known).unwrap();
 }

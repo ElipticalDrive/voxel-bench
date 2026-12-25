@@ -2098,7 +2098,7 @@ fn $self.give(px: vec2<u32>, extent: vec2<u32>) -> f32 {
                 inputs: vec![given(r.map(Reading).to_vec())],
                 expect: vec![Some(Expect::stored(l.map(Level).to_vec()))],
             };
-            let three = |name, r, l| Known { name, frames: vec![frame(r, l)] };
+            let three = |name, r, l| Known { name, at: vec![], frames: vec![frame(r, l)] };
             vec![three("quarters", [4, 6, 1], [1.0, 1.5, 0.25]), three("others", [2, 8, 3], [0.5, 2.0, 0.75])]
         };
         Component {

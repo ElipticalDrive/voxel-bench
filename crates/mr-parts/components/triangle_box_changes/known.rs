@@ -45,6 +45,7 @@ pub fn answers() -> Vec<Known> {
     vec![
         Known {
             name: "a flat triangle on a cell side, gone, back and unchanged",
+            at: vec![],
             frames: vec![
                 frame(vec![flat()], covered(1)),
                 frame(vec![], covered(0)),
@@ -54,6 +55,7 @@ pub fn answers() -> Vec<Known> {
         },
         Known {
             name: "overlapping triangles, the first listed counts",
+            at: vec![],
             frames: vec![
                 frame(vec![one, two], vec![([0, 0, 0], 1), ([1, 0, 0], 2)]),
                 frame(vec![two, one], vec![([0, 0, 0], 2)]),
@@ -62,6 +64,7 @@ pub fn answers() -> Vec<Known> {
         },
         Known {
             name: "a slanted side, and no area",
+            at: vec![],
             frames: vec![frame(vec![slanted, thin], vec![([0, 0, 0], 3), ([1, 0, 0], 3), ([0, 1, 0], 3)])],
         },
     ]

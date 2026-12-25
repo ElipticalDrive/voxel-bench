@@ -124,7 +124,7 @@ fn total(meta: &'static [(&'static str, &'static str)], new: fn(&mr_core::Knobs)
     c.is = is::<Total>();
     c.known = mr_core::known_maker(|| {
         let frame = |v: Vec<u32>, s: u32| Frame { inputs: vec![given(v)], expect: vec![Some(Expect::stored(Total(vec![s])))] };
-        vec![Known { name: "three", frames: vec![frame(vec![1, 2, 3], 6)] }, Known { name: "one", frames: vec![frame(vec![7], 7)] }]
+        vec![Known { name: "three", at: vec![], frames: vec![frame(vec![1, 2, 3], 6)] }, Known { name: "one", at: vec![], frames: vec![frame(vec![7], 7)] }]
     });
     c
 }
@@ -365,8 +365,19 @@ fn tie(c: &mut Component) {
 fn pick_answers() -> Vec<Known> {
     let frame = |v: Vec<u32>, at: Vec<u32>| Frame { inputs: vec![given(v)], expect: vec![Some(Expect::stored(at))] };
     vec![
-        Known { name: "largest third", frames: vec![frame(vec![1, 5, 9, 2], vec![2])] },
-        Known { name: "tie: the first", frames: vec![frame(vec![9, 5, 9, 2], vec![0])] },
+        Known { name: "largest third", at: vec![], frames: vec![frame(vec![1, 5, 9, 2], vec![2])] },
+        Known { name: "tie: the first", at: vec![], frames: vec![frame(vec![9, 5, 9, 2], vec![0])] },
+        Known { name: "tie: the last", at: vec![("tie", "last")], frames: vec![frame(vec![9, 5, 9, 2], vec![2])] },
+    ]
+}
+
+/// The answers of a pick deciding what an empty list gives: index 0, or nothing.
+fn empty_answers() -> Vec<Known> {
+    let frame = |v: Vec<u32>, at: Vec<u32>| Frame { inputs: vec![given(v)], expect: vec![Some(Expect::stored(at))] };
+    vec![
+        Known { name: "largest third", at: vec![], frames: vec![frame(vec![1, 5, 9, 2], vec![2])] },
+        Known { name: "empty: 0", at: vec![("empty", "zero")], frames: vec![frame(vec![], vec![0])] },
+        Known { name: "empty: nothing", at: vec![("empty", "nothing")], frames: vec![frame(vec![], vec![])] },
     ]
 }
 
@@ -398,7 +409,7 @@ fn pick_ref_empty() -> Component {
     c.is = is::<Pick>();
     c.knobs.push(KnobDecl { name: "empty", doc: "an empty list gives 0 index 0, 1 nothing", modes: &[Mode { value: 0.0, name: "zero" }, Mode { value: 1.0, name: "nothing" }], ..Default::default() });
     c.cases.decides.push(Case { knob: "empty", ..Default::default() });
-    c.known = mr_core::known_maker(pick_answers);
+    c.known = mr_core::known_maker(empty_answers);
     c
 }
 
@@ -477,8 +488,9 @@ fn land_ref() -> Component {
     c.known = mr_core::known_maker(|| {
         let frame = |v: Vec<u32>, at: Vec<u32>| Frame { inputs: vec![given(v)], expect: vec![Some(Expect::stored(Near(at)))] };
         vec![
-            Known { name: "two indices", frames: vec![frame(vec![1, 10, 2], vec![0, 1, 3, 0, 0, 0, 0, 0])] },
-            Known { name: "tie: the first", frames: vec![frame(vec![3, 3, 11], vec![0, 0, 0, 1, 0, 0, 0, 0])] },
+            Known { name: "two indices", at: vec![], frames: vec![frame(vec![1, 10, 2], vec![0, 1, 3, 0, 0, 0, 0, 0])] },
+            Known { name: "tie: the first", at: vec![], frames: vec![frame(vec![3, 3, 11], vec![0, 0, 0, 1, 0, 0, 0, 0])] },
+            Known { name: "tie: the last", at: vec![("tie", "last")], frames: vec![frame(vec![3, 3, 11], vec![0, 0, 0, 2, 0, 0, 0, 0])] },
         ]
     });
     c
@@ -673,6 +685,101 @@ fn a_type_with_two_references_checks_each_technique_against_the_one_deciding_its
     }
     let s = scores(&lib, "pick_nothing");
     assert!(!s.is_empty() && s.iter().all(|s| s.reference == "pick_ref_empty" && s.cases == vec![("empty", "nothing")] && fraction(s) == 1.0));
+}
+
+/// Gives of a list its first value plus the knob `add`, then of a longer one the knob `end` as
+/// well; the knob `only` has one mode and changes nothing.
+struct Moded(u32, u32);
+
+impl DynNode for Moded {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let v: &Vec<u32> = io.input(0);
+        let out = if v.len() > 1 { vec![v[0] + self.0, self.1] } else { vec![v[0] + self.0] };
+        io.put(0, out);
+    }
+}
+
+/// An answer of [`Moded`]: its settings, what it is given and what it gives.
+type Answer = (&'static [(&'static str, &'static str)], &'static [u32], &'static [u32]);
+
+/// What `known::trust_reference` says of a planted reference deciding `add` (three modes), `end`
+/// (two) and `only` (one), its answers `answers`.
+fn trusted_by(answers: &'static [Answer]) -> Result<usize, String> {
+    const ADD: &[Mode] = &[Mode { value: 0.0, name: "none" }, Mode { value: 1.0, name: "one" }, Mode { value: 2.0, name: "two" }];
+    const END: &[Mode] = &[Mode { value: 0.0, name: "zero" }, Mode { value: 1.0, name: "one" }];
+    let new = |k: &mr_core::Knobs| -> Box<dyn DynNode> { Box::new(Moded(k.get("add") as u32, k.get("end") as u32)) };
+    let mut c = component("Planted reference of three cases.", vec![list("v")], vec![list("out")], vec![once("give", 1, vec![ONE])], new, REFERENCE);
+    for (name, modes) in [("add", ADD), ("end", END), ("only", &ADD[..1])] {
+        c.knobs.push(KnobDecl { name, doc: "a corner case", modes, ..Default::default() });
+        c.cases.decides.push(Case { knob: name, ..Default::default() });
+    }
+    c.known = mr_core::known_maker(move || {
+        let known = |&(at, v, out): &Answer| Known {
+            name: "planted",
+            at: at.to_vec(),
+            frames: vec![Frame { inputs: vec![given(v.to_vec())], expect: vec![Some(Expect::stored(out.to_vec()))] }],
+        };
+        answers.iter().map(known).collect()
+    });
+    mr_core::known::trust_reference(&c)
+}
+
+/// Every mode of every case has an answer telling it from another mode, each answer covering the
+/// modes it is at, the defaults among them: six modes by four answers, none for a pair of modes.
+/// Without one, or with one whose question does not meet the case, the mode is refused by name.
+#[test]
+fn a_reference_with_a_mode_no_answer_covers_is_untrusted() {
+    assert_eq!(trusted_by(&[(&[("only", "none")], &[5, 5], &[5, 0]), (&[("add", "one")], &[5], &[6]), (&[("add", "two")], &[5], &[7]), (&[("end", "one")], &[5, 5], &[5, 1])]), Ok(4));
+    let refused: [(&'static [Answer], [&str; 2]); 5] = [
+        // No answer at `add` two.
+        (&[(&[("only", "none")], &[5, 5], &[5, 0]), (&[("add", "one")], &[5], &[6]), (&[("end", "one")], &[5, 5], &[5, 1])], ["`add`", "`two`"]),
+        // The default itself: none at `add` none.
+        (&[(&[("only", "none"), ("add", "one")], &[5, 5], &[6, 0]), (&[("add", "two"), ("end", "one")], &[5, 5], &[7, 1])], ["`add`", "`none`"]),
+        // An answer at `end` one, of a list too short for it to decide anything.
+        (&[(&[("only", "none")], &[5, 5], &[5, 0]), (&[("add", "one")], &[5], &[6]), (&[("add", "two")], &[5], &[7]), (&[("end", "one")], &[5], &[5])], ["`end`", "`one`"]),
+        // The same of a default: every list too short to meet `end` zero.
+        (&[(&[("only", "none")], &[5], &[5]), (&[("add", "one")], &[5], &[6]), (&[("add", "two")], &[5], &[7]), (&[("end", "one")], &[5, 5], &[5, 1])], ["`end`", "`zero`"]),
+        // A case of one mode, stated by no answer.
+        (&[(&[], &[5, 5], &[5, 0]), (&[("add", "one")], &[5], &[6]), (&[("add", "two")], &[5], &[7]), (&[("end", "one")], &[5, 5], &[5, 1])], ["`only`", "`none`"]),
+    ];
+    for (answers, [case, mode]) in refused {
+        let why = trusted_by(answers).expect_err("a mode not covered");
+        println!("{why}");
+        assert!(why.contains(&format!("case {case}, mode {mode}")), "{case} {mode}: {why}");
+    }
+}
+
+/// An answer stating a knob, or a mode, the component does not declare is refused, saying so.
+#[test]
+fn an_answer_at_an_undeclared_setting_is_refused() {
+    let refused: [(&'static [Answer], &str); 2] = [
+        (&[(&[("ad", "one")], &[5], &[6])], "declares no knob `ad`"),
+        (&[(&[("add", "three")], &[5], &[8])], "knob `add` has no such mode, only `none`, `one`, `two`"),
+    ];
+    for (answers, said) in refused {
+        let why = trusted_by(answers).expect_err("an undeclared setting");
+        assert!(why.contains(said), "{why}");
+    }
+}
+
+/// Nothing is scored against a reference with a mode uncovered: the score names the reference,
+/// the case and the mode, for a technique keeping another mode too.
+#[test]
+fn a_technique_of_a_reference_with_a_mode_uncovered_is_not_scored() {
+    let mut lib = library();
+    lib.components_mut().iter_mut().find(|(n, _)| *n == "pick_ref").unwrap().1 = mr_core::component_maker(|| Component {
+        known: mr_core::known_maker(|| pick_answers().into_iter().filter(|k| k.at.is_empty()).collect()),
+        ..pick_ref()
+    });
+    for name in ["pick_first", "pick_last"] {
+        let s = scores(&lib, name);
+        assert!(!s.is_empty());
+        for s in &s {
+            let why = &s.outcome.as_ref().expect_err("untrusted").why;
+            assert!(s.reference == "pick_ref" && why.contains("untrusted") && why.contains("case `tie`, mode `last`"), "{s}");
+            assert!(s.to_string().contains("pick_ref"), "{s}");
+        }
+    }
 }
 
 #[test]
@@ -933,7 +1040,7 @@ fn contract_of<const K: u8>() -> Component {
     c.known = mr_core::known_maker(|| {
         let frame = |v: Vec<u32>, n: u32| Frame { inputs: vec![given(v)], expect: vec![Some(Expect::stored(Breaches::<K>(vec![n])))] };
         let flaw = if K == 0 { 200 } else { 0 };
-        vec![Known { name: "kept", frames: vec![frame(vec![1, 2, 3], 0)] }, Known { name: "one flaw", frames: vec![frame(vec![1, flaw, 3], 1)] }]
+        vec![Known { name: "kept", at: vec![], frames: vec![frame(vec![1, 2, 3], 0)] }, Known { name: "one flaw", at: vec![], frames: vec![frame(vec![1, flaw, 3], 1)] }]
     });
     c
 }

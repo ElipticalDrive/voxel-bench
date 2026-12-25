@@ -66,7 +66,7 @@ fn case(name: &'static str, hits: Vec<Hit<Full>>, slabs: Vec<Hit<Full>>, lights:
         given(hits), given(View { w, h: 1, ..View::EMPTY }), given(list), given(LIGHTS), given(Arc::new(lights) as lights::Value),
         given(cam), given(query), given(pics), None, given(numbers),
     ];
-    Known { name, frames: vec![Frame { inputs, expect: vec![Some(Expect::stored(want))] }] }
+    Known { name, at: vec![], frames: vec![Frame { inputs, expect: vec![Some(Expect::stored(want))] }] }
 }
 
 /// The answers of a node made with bounces, or without.

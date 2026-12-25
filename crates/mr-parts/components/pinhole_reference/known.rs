@@ -27,6 +27,7 @@ pub fn answers() -> Vec<Known> {
         // from the eye.
         Known {
             name: "one pixel looks at the target",
+            at: vec![],
             frames: vec![frame(([1.0, 2.0, 3.0], [1.0, 2.0, 7.0]), one, vec![([0, 0], ray([1.0, 2.0, 3.0], [0.0, 0.0, 1.0]))])],
         },
         // Two pixels side by side (aspect 2), looking along +z: centres at u = ∓1/2 · 2 · (1/√3)
@@ -34,6 +35,7 @@ pub fn answers() -> Vec<Known> {
         // (±1/2, 0, √3/2), the left pixel's to +x.
         Known {
             name: "pixels across the image",
+            at: vec![],
             frames: vec![frame(
                 ([0.0; 3], [0.0, 0.0, 5.0]),
                 wide,
@@ -43,6 +45,7 @@ pub fn answers() -> Vec<Known> {
         // The camera follows the pose of each frame: looking along -x, then down at 45° to +z.
         Known {
             name: "a new pose each frame",
+            at: vec![],
             frames: vec![
                 frame(([0.0; 3], [-5.0, 0.0, 0.0]), one, vec![([0, 0], ray([0.0; 3], [-1.0, 0.0, 0.0]))]),
                 frame(([0.0, 3.0, 0.0], [0.0, 0.0, 3.0]), one, vec![([0, 0], ray([0.0, 3.0, 0.0], [0.0, -s, s]))]),
@@ -53,6 +56,7 @@ pub fn answers() -> Vec<Known> {
         // (-x), directions (±1, 0, 1) / √2.
         Known {
             name: "the field of view the camera data gives",
+            at: vec![],
             frames: vec![lens(([0.0; 3], [0.0, 0.0, 5.0]), wide, (90.0, 0.0), vec![([0, 0], ray([0.0; 3], [s, 0.0, s])), ([1, 0], ray([0.0; 3], [-s, 0.0, s]))])],
         },
         // A lens shift of 1 at 90 degrees: the one pixel's centre moved up by one half-height
@@ -61,6 +65,7 @@ pub fn answers() -> Vec<Known> {
         // (0, -1, 2√3) / √13.
         Known {
             name: "the lens shift the camera data gives",
+            at: vec![],
             frames: vec![
                 lens(([0.0; 3], [0.0, 0.0, 5.0]), one, (90.0, 1.0), vec![([0, 0], ray([0.0; 3], [0.0, s, s]))]),
                 lens(([0.0; 3], [0.0, 0.0, 5.0]), one, (60.0, -0.5), vec![([0, 0], ray([0.0; 3], [0.0, -1.0 / 13f32.sqrt(), 12f32.sqrt() / 13f32.sqrt()]))]),

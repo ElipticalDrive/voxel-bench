@@ -1,10 +1,11 @@
 //! Known answers: tiny inputs written by hand, as values of a component's input edge types,
 //! with the outputs expected of it, derived by hand. A reference is trusted through them before
 //! anything is scored against it ([`crate::check`]); a new node type's reference arrives with
-//! its own. The node itself is run on them, alone, never a structure: made with its knobs'
-//! defaults, each frame every function called once in the dynamic form (those writing state
-//! first, otherwise in declared order; a function over a grid over the whole grid its input
-//! states).
+//! its own. The node itself is run on them, alone, never a structure: made with its knobs at the
+//! settings the answer states ([`Known::at`], the others at their defaults), each frame every
+//! function called once in the dynamic form (those writing state first, otherwise in declared
+//! order; a function over a grid over the whole grid its input states). A reference deciding
+//! corner cases gives answers that tell each mode of each ([`trust_reference`]).
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -14,6 +15,10 @@ use crate::{Component, Io, Knobs, Value};
 pub struct Known {
     /// What the case exercises, for reports.
     pub name: &'static str,
+    /// The settings it holds at: knobs of the component by their names, each with the mode it is
+    /// in by its name (a case's free mode among them, [`crate::Case::any`]), or of a knob without
+    /// modes the number; a knob not named is at its default.
+    pub at: Vec<(&'static str, &'static str)>,
     /// The frames, run in this order on one node (state carries from frame to frame).
     pub frames: Vec<Frame>,
 }
@@ -160,9 +165,41 @@ pub fn whole(c: &Component) -> Component {
     whole_made(c).0
 }
 
-/// Runs one case on a node of `c`: what differed from the expected outputs, or that the
-/// node failed, else nothing.
+/// What a report calls `known`: its name and the settings it states.
+fn named(known: &Known) -> String {
+    let at: Vec<String> = known.at.iter().map(|(knob, word)| format!("{knob} {word}")).collect();
+    if at.is_empty() { known.name.into() } else { format!("{} (at {})", known.name, at.join(", ")) }
+}
+
+/// `c` with its knobs' defaults at the settings `known` states ([`Known::at`]); refused where it
+/// names a knob or a mode `c` does not declare.
+fn set(c: &Component, known: &Known) -> Result<Component, String> {
+    let mut c = c.clone();
+    for &(knob, word) in &known.at {
+        let refused = |why: String| format!("{}: stated at `{knob}` `{word}`: {why}", known.name);
+        let free = c.cases.decides.iter().find(|d| d.knob == knob).and_then(|d| d.any);
+        let Some(k) = c.knobs.iter_mut().find(|k| k.name == knob) else {
+            return Err(refused(format!("the component declares no knob `{knob}`")));
+        };
+        let modes: Vec<crate::Mode> = k.modes.iter().copied().chain(free).collect();
+        let value = match modes.iter().find(|m| m.name == word) {
+            Some(m) => Ok(m.value),
+            None if modes.is_empty() => word.parse().map_err(|_| format!("`{word}` is not a number, and knob `{knob}` has no modes")),
+            None => Err(format!("knob `{knob}` has no such mode, only {}", modes.iter().map(|m| format!("`{}`", m.name)).collect::<Vec<_>>().join(", "))),
+        };
+        k.default = k.rounded(value.map_err(refused)?);
+    }
+    Ok(c)
+}
+
+/// Runs one case on a node of `c` at the settings it states: what differed from the expected
+/// outputs, or that the node failed, else nothing.
 pub fn run(c: &Component, known: &Known) -> Result<(), String> {
+    run_as_set(&set(c, known)?, known)
+}
+
+/// [`run`] on `c` with its knobs' defaults as they are, whatever `known` states.
+fn run_as_set(c: &Component, known: &Known) -> Result<(), String> {
     let declared = (c.inputs.len(), c.outputs.len());
     // A frame may leave out the outputs giving another's truth ([`crate::Port::truth_of`](field@crate::Port::truth_of)):
     // its expectations are then of the others, in their order.
@@ -170,9 +207,9 @@ pub fn run(c: &Component, known: &Known) -> Result<(), String> {
     let (c, knobs) = &whole_made(c);
     let mut order: Vec<usize> = (0..c.functions.len()).collect();
     order.sort_by_key(|&f| !c.functions[f].writes_state());
-    let mut node = catch_unwind(AssertUnwindSafe(|| (c.new)(knobs))).map_err(|p| format!("making the node panicked: {}", said(&p)))?;
+    let mut node = catch_unwind(AssertUnwindSafe(|| (c.new)(knobs))).map_err(|p| format!("{}: making the node panicked: {}", named(known), said(&p)))?;
     for (k, frame) in known.frames.iter().enumerate() {
-        let at = |what: String| format!("{}, frame {k}: {what}", known.name);
+        let at = |what: String| format!("{}, frame {k}: {what}", named(known));
         let ports: Vec<usize> = if frame.expect.len() == contract.len() { contract.clone() } else { (0..declared.1).collect() };
         if frame.inputs.len() != declared.0 || frame.expect.len() != ports.len() {
             return Err(at(format!("{} inputs and {} outputs given, the node has {} and {}", frame.inputs.len(), frame.expect.len(), declared.0, declared.1)));
@@ -401,6 +438,11 @@ pub fn undeclared_state_reads(lib: &crate::Library, c: &Component, reads: &[Vec<
 /// Runs every known answer of `c`: how many passed, or why it is not trusted (it has none, or
 /// one failed).
 pub fn trust(c: &Component) -> Result<usize, String> {
+    passed(c).map(|all| all.len())
+}
+
+/// The known answers of `c`, every one passed; or why it is not trusted ([`trust`]).
+fn passed(c: &Component) -> Result<Vec<Known>, String> {
     let all = catch_unwind(AssertUnwindSafe(|| (c.known)())).map_err(|p| format!("giving its known answers panicked: {}", said(&p)))?;
     if all.is_empty() {
         return Err("no known answers".into());
@@ -408,7 +450,7 @@ pub fn trust(c: &Component) -> Result<usize, String> {
     for k in &all {
         run(c, k).map_err(|e| format!("known answer failed: {e}"))?;
     }
-    Ok(all.len())
+    Ok(all)
 }
 
 /// The fewest known answers a reference is trusted with: one answer can be planted in another's
@@ -416,13 +458,59 @@ pub fn trust(c: &Component) -> Result<usize, String> {
 pub const FEWEST: usize = 2;
 
 /// [`trust`] for a reference, which something is scored against: it needs [`FEWEST`] known
-/// answers at least. The one rule, for the check of every component as for the library's tests.
+/// answers at least, and one covering each mode of each corner case it decides
+/// ([`crate::Cases::decides`]), else techniques stating that mode would be held to something
+/// unproved. The one rule, for the check of every component as for the library's tests.
 pub fn trust_reference(c: &Component) -> Result<usize, String> {
-    let n = trust(c)?;
+    let all = passed(c)?;
+    let n = all.len();
     if n < FEWEST {
         return Err(format!("{n} known answer(s): a reference needs {FEWEST} at least, so that one planted in another's place is caught"));
     }
+    for case in &c.cases.decides {
+        let Some(k) = c.knobs.iter().position(|k| k.name == case.knob) else {
+            return Err(format!("it decides case `{}`, which is no knob of it", case.knob));
+        };
+        let free = case.any.map(|a| a.value);
+        let modes: Vec<crate::Mode> = c.knobs[k].modes.iter().copied().filter(|m| Some(m.value) != free).collect();
+        for mode in &modes {
+            if !covered(c, &all, k, *mode, &modes)? {
+                let (case, mode) = (case.knob, mode.name);
+                return Err(match modes.len() {
+                    1 => format!("case `{case}`, mode `{mode}`: no known answer states it (its only mode, so no answer can be shown to differ in another)"),
+                    _ => format!("case `{case}`, mode `{mode}`: no known answer at it differs from what another mode of the case gives"),
+                });
+            }
+        }
+    }
     Ok(n)
+}
+
+/// Whether one of the answers `all` of `c` (each passed) covers `mode` of the corner case that is
+/// its knob `k`: it holds at that mode, stated or the default, and its questions meet the case,
+/// shown by running it in each other of `modes` until one fails it; one passing in every mode
+/// asks nothing the case decides. Of a case with one mode nothing can be shown so: an answer
+/// covers it by stating it.
+///
+/// A run per other mode of the case and answer, never of modes of several cases together.
+fn covered(c: &Component, all: &[Known], k: usize, mode: crate::Mode, modes: &[crate::Mode]) -> Result<bool, String> {
+    for known in all {
+        let mut own = set(c, known)?;
+        if own.knobs[k].default != mode.value {
+            continue;
+        }
+        let met = match modes.len() {
+            1 => known.at.iter().any(|(knob, _)| *knob == c.knobs[k].name),
+            _ => modes.iter().filter(|o| o.value != mode.value).any(|other| {
+                own.knobs[k].default = other.value;
+                run_as_set(&own, known).is_err()
+            }),
+        };
+        if met {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn said(p: &Box<dyn Any + Send>) -> String {

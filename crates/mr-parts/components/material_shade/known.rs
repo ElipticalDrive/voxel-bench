@@ -42,6 +42,7 @@ fn pictured(name: &'static str, screen: View, hits: Vec<Hit<Full>>, colours: &[R
     let want: field::Value<Rgb> = Arc::new(Field { values: colours_out });
     Known {
         name,
+        at: vec![],
         frames: vec![Frame {
             inputs: vec![
                 given(hits),

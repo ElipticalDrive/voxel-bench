@@ -26,10 +26,21 @@ fn frame(set: Vec<Block>, asked: Vec<(Ray, f32, Option<Hit<Full>>)>) -> Frame {
 }
 
 pub fn answers() -> Vec<Known> {
+    // The modes of its corner cases, as every walk reference decides them.
+    let modes = ray_query::worked::answers(|cells| {
+        let set: blocks::Value = Arc::new(cells.iter().map(|&(cell, material)| block(cell, [1; 3], material)).collect());
+        given(set)
+    });
+    own().into_iter().chain(modes).collect()
+}
+
+/// The answers at the default of every case.
+fn own() -> Vec<Known> {
     let hit = ray_query::axis_hit;
     vec![
         Known {
             name: "entered through the near side; from inside at 0; beside or too short a miss",
+            at: vec![],
             // B1 cells [0,0,2] .. [1,0,3]: x 0..2, y 0..1, z 2..4 (material 1).
             frames: vec![frame(
                 vec![block([0, 0, 2], [2, 1, 2], 1)],
@@ -51,6 +62,7 @@ pub fn answers() -> Vec<Known> {
         },
         Known {
             name: "along the plane between two cells of one block the cell holding it",
+            at: vec![],
             // B2 cells [0,0,0] and [1,0,0] (material 2).
             frames: vec![frame(
                 vec![block([0, 0, 0], [2, 1, 1], 2)],
@@ -61,6 +73,7 @@ pub fn answers() -> Vec<Known> {
         },
         Known {
             name: "two blocks met at once: the lesser cell, whatever their order; a block removed",
+            at: vec![],
             // A cell [0,0,0] (material 1), B cell [1,0,0] (material 3), B listed first. The
             // ray from (0.5, 0.5, -1) along (0.5, 0, 1) is at (1, 0.5, 0) at t = 1: A's
             // slabs x -1..1 and z 1..2 overlap at t = 1 alone, entered across z (its x slab
@@ -80,17 +93,4 @@ pub fn answers() -> Vec<Known> {
             ],
         },
     ]
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_mode_of_every_case_gives_the_answers_worked_by_hand() {
-        ray_query::worked::check(super::super::component(), |cells| {
-            let set: blocks::Value = Arc::new(cells.iter().map(|&(cell, material)| block(cell, [1; 3], material)).collect());
-            given(set)
-        });
-    }
 }

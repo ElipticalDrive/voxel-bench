@@ -50,6 +50,7 @@ pub fn answers() -> Vec<Known> {
     vec![
         Known {
             name: "a pinhole over a wall: met from either side, both ends included, inside, past",
+            at: vec![],
             frames: vec![wall(
                 false,
                 vec![
@@ -79,6 +80,7 @@ pub fn answers() -> Vec<Known> {
         },
         Known {
             name: "a ray in front of the wall leaving the frame",
+            at: vec![],
             frames: vec![wall(
                 true,
                 vec![
@@ -93,6 +95,7 @@ pub fn answers() -> Vec<Known> {
             // One pixel, its ray (3, 0, 4) of length 5 from the origin, met at t = 1: its slab
             // holds q with 25 <= 3 x + 4 z <= 50 (t from 1 to 2, in the ray's own length).
             name: "depth is measured along the pixel's own ray, in its length",
+            at: vec![],
             frames: vec![frame(
                 &[Hit::new(1.0, [3, 0, 4], 7)],
                 Arc::new(Rays(vec![ray([0.0; 3], [3.0, 0.0, 4.0])])),

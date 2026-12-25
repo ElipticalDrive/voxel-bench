@@ -22,6 +22,7 @@ pub fn answers() -> Vec<Known> {
     vec![
         Known {
             name: "a lone cell, a neighbour, a removal",
+            at: vec![],
             frames: vec![
                 frame(vec![([5, 5, 5], 2)], vec![([5, 5, 5], 2)]),
                 // [6,5,5] beside it: each still has five empty sides.
@@ -31,6 +32,7 @@ pub fn answers() -> Vec<Known> {
         },
         Known {
             name: "a cell with all six neighbours solid is left out",
+            at: vec![],
             frames: vec![
                 frame(cube.into_iter().collect(), shell.clone()),
                 // The middle one emptied: it is now a hole, and the six cells around it have an

@@ -72,7 +72,7 @@ pub fn case<A: Any + Send + Sync, B: Any + Send + Sync, G: Any + Send + Sync>(
 ) -> Known {
     let input: Value<A> = Arc::new(Field { values: input.into_iter().map(Into::into).collect() });
     let want: Value<B> = Arc::new(Field { values: want.into_iter().map(Into::into).collect() });
-    Known { name, frames: vec![Frame { inputs: vec![given(input), given(grid)], expect: vec![Some(Expect::stored(want))] }] }
+    Known { name, at: vec![], frames: vec![Frame { inputs: vec![given(input), given(grid)], expect: vec![Some(Expect::stored(want))] }] }
 }
 
 /// The WGSL of a colour map channel by channel: `fn $self.NAME(px, screen, c: Rgb) -> Rgb` of

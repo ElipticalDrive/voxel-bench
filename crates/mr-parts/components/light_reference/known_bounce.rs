@@ -58,7 +58,7 @@ fn case(name: &'static str, hits: Vec<Hit<Full>>, colours_out: Vec<impl Into<Rgb
         ],
         expect: vec![Some(Expect::stored(want.clone()))],
     };
-    Known { name, frames: vec![frame(), frame(), frame()] }
+    Known { name, at: vec![], frames: vec![frame(), frame(), frame()] }
 }
 
 pub fn answers() -> Vec<Known> {

@@ -287,8 +287,8 @@ fn answers() -> Vec<Known> {
         expect: vec![Some(Expect::stored(Listed(w.to_vec())))],
     };
     vec![
-        Known { name: "two", frames: vec![frame(&[1, 5], &[2, 6])] },
-        Known { name: "one", frames: vec![frame(&[7], &[8])] },
+        Known { name: "two", at: vec![], frames: vec![frame(&[1, 5], &[2, 6])] },
+        Known { name: "one", at: vec![], frames: vec![frame(&[7], &[8])] },
     ]
 }
 
@@ -487,6 +487,7 @@ fn apart<const FIRST: usize>(is: &'static [(&'static str, &'static str)]) -> Com
     let known = || {
         let answer = |name, a: &[u32], b: &[u32], out: &[u32]| Known {
             name,
+            at: vec![],
             frames: vec![Frame {
                 inputs: vec![given(Listed(a.to_vec())), given(Listed(b.to_vec()))],
                 expect: vec![Some(Expect::stored(Listed(out.to_vec())))],
@@ -542,7 +543,7 @@ fn minus(out: Port) -> Component {
             inputs: vec![given(Listed(vec![5, 9])), given(Listed(vec![1, 2]))],
             expect: vec![Some(Expect::stored(Listed(vec![4, 7])))],
         };
-        vec![Known { name: "two", frames: vec![frame] }]
+        vec![Known { name: "two", at: vec![], frames: vec![frame] }]
     };
     Component {
         known: mr_core::known_maker(known),
@@ -695,7 +696,7 @@ fn read_tree() -> Component {
             inputs: vec![given(vec![2u32, 1]), given(vec![5u32, 6]), lists],
             expect: vec![Some(Expect::stored(vec![40_205u32, 10_906]))],
         };
-        vec![Known { name: "two", frames: vec![frame] }]
+        vec![Known { name: "two", at: vec![], frames: vec![frame] }]
     };
     let new = |k: &mr_core::Knobs| {
         let leaf = |member, part| k.member_in(k.member_in(2, member).expect("held"), part).expect("held");
