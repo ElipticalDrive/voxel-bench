@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use crate::{input::{InputElement, InputSet}, renderer::Knob};
 use super::{
-    Program, Slot, each_once,
+    Program, Slot, Source, each_once,
     builds::{BuildWhen, Made, build_timed},
     engines::Engine,
     failure::{Failure, Invalid, panic_text},
@@ -20,6 +20,13 @@ impl Program {
     /// modes the knob declares.
     pub fn knob_value(&self, node: &str, knob: &str, word: &str) -> Result<f64, String> {
         self.settable(node)?;
+        // One on a far machine is of a component the library here has too.
+        if let Source::BuiltStructure(s) = &self.source
+            && crate::far::run_with(s, node).is_some()
+            && let Some(c) = s.nodes.iter().find(|n| n.id == node).and_then(|n| self.lib.component(&n.component))
+        {
+            return crate::model::knob_value(&c.knobs, knob, word);
+        }
         let n = self.plan.nodes.iter().find(|p| p.id == node).ok_or(format!("no node `{node}`"))?;
         crate::model::knob_value(&n.decl.knobs, knob, word)
     }
@@ -42,6 +49,8 @@ impl Program {
     ///
     /// A knob of a view requesting a feature of the system ([`crate::of_system`]) remakes and
     /// compiles nothing either: every part does as asked from its next run on.
+    ///
+    /// One of a node on a far machine is set there, by the same rules ([`crate::far`]).
     pub fn set_knob(&mut self, node: &str, knob: &str, value: f64) -> Result<(), String> {
         if let Some(asked) = self.requests.set(node, knob, value) {
             asked?;
@@ -282,11 +291,19 @@ impl Program {
         for p in self.producers.iter().filter(|p| !p.has(node)) {
             p.try_knob(node, knob, value)?;
         }
-        if let Some(p) = self.producers.iter().position(|p| p.has(node)) {
+        // The part running a far machine's node is the one its run is of.
+        let run = match &self.source {
+            Source::BuiltStructure(s) => crate::far::run_with(s, node),
+            Source::Part => None,
+        };
+        if let Some(p) = self.producers.iter().position(|p| p.has(run.as_deref().unwrap_or(node))) {
             self.try_knob(node, knob, value)?;
             let restarted = self.producers[p].set_knob(node, knob, value)?;
             restarted.into_iter().for_each(|i| self.restart(i));
             return Ok(());
+        }
+        if let Some(run) = (0..self.plan.nodes.len()).filter_map(|n| self.far_run(n)).find(|r| r.has(node)) {
+            return run.set_knob(node, knob, value);
         }
         self.knob_contained(node, knob, |p| p.set_knob_unguarded(node, knob, value))
     }

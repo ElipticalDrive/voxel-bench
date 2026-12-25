@@ -27,6 +27,17 @@ pub(crate) fn machine_of<'g>(structure: &'g BuiltStructure, node: &str) -> &'g c
     }
 }
 
+/// The id of the node here running machine `machine`'s nodes: no name of a structure's, which are
+/// words.
+fn node_of(machine: &str) -> String {
+    format!("far run of {machine}")
+}
+
+/// The id of the node here running node `node` of `structure`, where it is on a far machine.
+pub(crate) fn run_with(structure: &BuiltStructure, node: &str) -> Option<String> {
+    machine_of(structure, node).far().map(node_of)
+}
+
 /// Whether node `node` of `structure` is one of machine `machine`.
 fn on(structure: &BuiltStructure, machine: &str, node: &str) -> bool {
     machine_of(structure, node).far() == Some(machine)
@@ -347,9 +358,9 @@ impl Run {
         &self.machine
     }
 
-    /// The id of its node: no name of a structure's, which are words.
+    /// The id of its node.
     pub(crate) fn node(&self) -> String {
-        format!("far run of {}", self.machine)
+        node_of(&self.machine)
     }
 
     /// Whether it asks of its machine what `other` does, its nodes there made alike.
@@ -482,6 +493,16 @@ impl Running {
     pub(crate) fn made_otherwise(&self, other: &Running) -> bool {
         let was = |id: &String| other.run.nodes.iter().find(|n| n.0 == *id);
         self.run.nodes.iter().any(|(id, without)| was(id).is_some_and(|w| w.1 != *without))
+    }
+
+    /// Whether node `node` runs there.
+    pub(crate) fn has(&self, node: &str) -> bool {
+        self.run.nodes.iter().any(|n| n.0 == node)
+    }
+
+    /// Sets a knob of a node there ([`Session::set_knob`]).
+    pub(crate) fn set_knob(&self, node: &str, knob: &str, value: f64) -> Result<(), String> {
+        self.session.set_knob(node, knob, value)
     }
 
     /// Has the far side go on as this run asks of it, `otherwise` its inputs (by index) whose

@@ -49,6 +49,9 @@
 //! otherwise starts over, across the machines too, and the input nodes filling such state are
 //! named here ([`Program::restarted`]). Where it cannot, the taking over is refused, in its words.
 //!
+//! A knob of a node there is set as any other ([`Program::set_knob`]), at once: the far side sets
+//! it on its program, between two of its runs, or refuses it, in its words.
+//!
 //! The far side dying, or the connection dropping, is the failure of that machine's run,
 //! named with the machine and its address, as a worker's death is; the caller waits for nothing
 //! beyond the read that finds it, and no time limit is built in.
@@ -70,7 +73,7 @@
 mod run;
 
 pub use run::cut;
-pub(crate) use run::{Run, Running, There, again, machine_of, there};
+pub(crate) use run::{Run, Running, There, again, machine_of, run_with, there};
 
 use run::Told;
 use std::{
@@ -471,6 +474,13 @@ impl Session {
         self.state().tell(&self.at(), told, otherwise)
     }
 
+    /// Sets knob `knob` of node `node` there to `value`, answered at once: no run is made for it.
+    /// Refused in the far side's words.
+    fn set_knob(&self, node: &str, knob: &str, value: f64) -> Result<(), String> {
+        let change = Out::new().u32(worker::KNOB).str(node).str(knob).f64(value);
+        self.state().change(&self.at(), change)
+    }
+
     /// The input nodes there filling state that started over since this was last asked
     /// ([`Program::restarted`]). Asking takes them.
     fn restarted(&self) -> Vec<String> {
@@ -651,6 +661,10 @@ fn caller(
             let mut structure = untold.clone();
             told.tell(&mut structure);
             Some(changed(renderer, move |p| p.told_anew(&structure, otherwise)))
+        }
+        worker::KNOB => {
+            let (node, knob, value) = (m.str().ok()?, m.str().ok()?, m.f64().ok()?);
+            Some(changed(renderer, move |p| p.set_knob(&node, &knob, value)))
         }
         _ => None,
     };

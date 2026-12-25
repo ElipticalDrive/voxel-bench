@@ -57,8 +57,10 @@ const WANT: u32 = 2;
 const STRUCTURE: u32 = 3;
 const TAKE: u32 = 4;
 const START_OVER: u32 = 5;
-/// What a far machine alone is asked besides ([`crate::far`]): to run as told anew.
+/// What a far machine alone is asked besides ([`crate::far`]): to run as told anew, and to set
+/// a knob.
 pub(crate) const TOLD: u32 = 6;
+pub(crate) const KNOB: u32 = 7;
 
 /// The environment variable telling a worker process where to connect.
 pub(crate) const ADDRESS: &str = "MR_WORKER";

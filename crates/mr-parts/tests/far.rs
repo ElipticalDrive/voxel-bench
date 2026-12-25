@@ -356,6 +356,7 @@ fn library() -> Library {
         functions: vec![f(vec![Read::Input { input: 0, how: Access::AtAny }, Read::Input { input: 1, how: Access::AtAny }], true)],
         ..plus.clone()
     };
+    let passing = Component { inputs: vec![numbers("numbers").asynchronous()], ..plus.clone() };
     let half_a = Component {
         outputs: vec![Port { name: "half", ..duo_variant(1) }],
         new: mr_core::node_maker(|_| Box::new(Half::<0>(0))),
@@ -400,6 +401,7 @@ fn library() -> Library {
     };
     lib.components_mut().extend([
         ("dueted", mr_core::component_maker(move || dueted.clone())),
+        ("passing", mr_core::component_maker(move || passing.clone())),
         ("summed", mr_core::component_maker(move || summed.clone())),
         ("duet", mr_core::component_maker(move || duet.clone())),
         ("half_a", mr_core::component_maker(move || half_a.clone())),
@@ -422,7 +424,7 @@ fn library() -> Library {
         ("far_view", mr_core::component_maker(far_view)),
         ("rays_kept", mr_core::component_maker(rays_kept)),
     ]);
-    let planted = ["summed", "dueted", "duet", "half_a", "half_b", "since", "seen", "dull", "glinting", "framed", "piecewise", "shining", "paired", "narrow", "wide", "counter", "still", "plus", "loose", "tight", "far_view", "rays_kept", bare::ABOVE, bare::HALVED];
+    let planted = ["passing", "summed", "dueted", "duet", "half_a", "half_b", "since", "seen", "dull", "glinting", "framed", "piecewise", "shining", "paired", "narrow", "wide", "counter", "still", "plus", "loose", "tight", "far_view", "rays_kept", bare::ABOVE, bare::HALVED];
     derived(lib, &planted)
 }
 
@@ -684,6 +686,23 @@ fn crossing(case: &str, far: bool) -> mr_core::structure::Assembled {
                 _ => _ = s.output(kept.out("more")).named("o"),
             }
         }
+        // Sums there of an input's words, through a node there or here.
+        "knob" | "knob_through" => {
+            let seen = s.node("seen").named("seen");
+            let seen = if case == "knob" { seen.within(a) } else { seen };
+            seen.read("camera", s.input("camera data").named("cam").field("x", 2.0));
+            let kept = s.node("summed").named("kept").within(a);
+            kept.read("numbers", seen.out("more"));
+            beside(kept.out("more"));
+        }
+        // What is made there read at its own pace.
+        "knob_paced" => {
+            let more = s.node("passing").named("more");
+            let kept = s.node("summed").named("kept").within(a);
+            kept.read("numbers", counted());
+            more.read("numbers", kept.out("more")).asynchronous();
+            s.output(more.out("more")).named("o");
+        }
         // A feature the reader here brings, which the node there, fed by the same view, has not.
         "brought" => {
             let v = s.input("Vec<Sight<0>>").named("v").field("glint", 1).field("precision", 12);
@@ -727,8 +746,8 @@ fn crossing(case: &str, far: bool) -> mr_core::structure::Assembled {
 
 /// [`crossing`] `case` with its nodes on `machines` (`a`, `b`), each served by a process of its
 /// own, gives in each of `runs` runs what it gives with all of them here: every output's words,
-/// per run, `set` done to both before each; and names every input
-/// to be given again that that names.
+/// per run, `set` done to both before each; and names every
+/// input to be given again that that names.
 fn alike(case: &str, machines: &[&str], runs: u32, set: impl Fn(u32, &mut Program)) -> Vec<Vec<(String, Vec<u32>)>> {
     let mut one = compile(&crossing(case, false)).unwrap();
     let sides: Vec<FarSide> = machines.iter().map(|m| {
@@ -962,6 +981,51 @@ fn a_switch_starts_over_what_is_made_of_it_across_the_machines() {
     assert_eq!(given[1][0].1[0], 1004, "the sum of the second run alone");
     assert_eq!(given[1][0].1[3], 2, "the counter beside it counts on");
     assert_eq!(alike("summed_here", &["a"], 3, shone)[1][0].1[0], 1004);
+}
+
+/// A knob of a node there is set as one of a node here, shown by the next run, the node's state
+/// made anew and the others' kept, the inputs filling it named; one it has not, or of no node, is
+/// refused as here, the program going on.
+#[test]
+fn a_knob_of_a_far_node_is_set_there_and_a_wrong_one_refused_by_the_far_side() {
+    for case in ["knob", "knob_through"] {
+        let given = alike(case, &["a"], 4, |run, p| match run {
+            2 => p.set_knob("kept", "scale", 3.0).unwrap(),
+            3 => {
+                let said = p.set_knob("kept", "size", 3.0).expect_err("no such knob");
+                assert!(said.contains("`kept` has no knob `size`"), "{said}");
+                assert!(p.set_knob("nothing", "size", 3.0).is_err());
+                assert_eq!(p.knob_value("kept", "scale", "5"), Ok(5.0));
+                assert!(p.knob_value("kept", "scale", "wide").is_err());
+            }
+            _ => {}
+        });
+        let first = |run: usize| given[run][0].1[0];
+        assert_eq!(first(1), first(0).wrapping_mul(3), "{case}: started over, at the new scale");
+        let last = &given[3][0].1;
+        assert_eq!(last[last.len() - 3], 4, "{case}: the counter beside it counts on");
+    }
+}
+
+/// So is one of a node read at its own pace.
+#[test]
+fn a_knob_of_a_far_node_read_at_its_own_pace_is_set_there() {
+    let side = start_built("far-knob_paced-a", "k", "crossing knob_paced");
+    far::reach("far-knob_paced-a", side.1, key("k"));
+    let mut p = compile(&crossing("knob_paced", true)).unwrap();
+    let start = std::time::Instant::now();
+    let until = |p: &mut Program, seen: &dyn Fn(&[u32]) -> bool| loop {
+        assert!(start.elapsed() < std::time::Duration::from_secs(30), "never shown");
+        let v = values(p).unwrap();
+        if v.first().is_some_and(|_| seen(&v)) {
+            break;
+        }
+    };
+    until(&mut p, &|_| true);
+    p.set_knob("kept", "scale", 0.0).unwrap();
+    until(&mut p, &|v| v == [1000, 1000, 1000]);
+    let said = p.set_knob("kept", "size", 3.0).expect_err("no such knob");
+    assert!(said.contains("machine `far-knob_paced-a` at ") && said.contains("`kept` has no knob `size`"), "{said}");
 }
 
 /// Support is asked of an output by the input reading it: a node there that has not a feature its
