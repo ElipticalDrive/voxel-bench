@@ -94,6 +94,7 @@ mod engines;
 mod extents;
 mod failure;
 mod fuse;
+mod handed;
 mod keep;
 mod late;
 mod native;
@@ -229,6 +230,13 @@ struct CallerSet {
     wanted: Option<HashSet<String>>,
     /// The outputs a run hands out where they live, by name ([`Program::take_where_it_lives`]).
     lives: HashSet<String>,
+    /// The structure to take over ([`Program::take_structure`]), while it is compiled.
+    handed: Option<handed::Handed>,
+    /// Whether one took over, or why not, not yet asked ([`Program::took_structure`]).
+    took: Option<Result<(), String>>,
+    /// One that took over, not yet kept by the renderer making it again at a restart
+    /// ([`Program::makes_again`]).
+    taken: Option<Box<BuiltStructure>>,
 }
 
 /// What a program counted: a program taking over from it goes on counting there

@@ -100,7 +100,9 @@ impl Program {
     /// gives the producers reading it theirs, and gives each output asked for as `of` says it
     /// (its name and slot). Where the schedule is deterministic, its producers run after it.
     fn next_as<T>(&mut self, mut of: impl FnMut(&mut Program, String, usize) -> T) -> Result<Vec<T>, Failure> {
-        // A program computing the outputs asked for taking over where it is ready.
+        // The structure handed taking over where it is ready, then a program computing the
+        // outputs asked for.
+        self.follow_handed();
         self.follow_asked(false);
         if self.switch.is_some() {
             // A switch waiting for its program, made between two runs; one refused is said

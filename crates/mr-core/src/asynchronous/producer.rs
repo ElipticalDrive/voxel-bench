@@ -9,7 +9,7 @@ use crate::{
     Library, Port,
     compile::{Checked, EdgeShown, Engine, Invalid, Mapping, Program, panic_text},
     gate::Gate,
-    structure::{EdgeSpec, End, BuiltStructure},
+    structure::{EdgeSpec, End, BuiltStructure, NodeSpec},
     input::{InputElement, InputSet},
     scheduler::{Scheduler, Work},
 };
@@ -84,22 +84,28 @@ pub(crate) struct Producer {
 
 /// What the program of a part of given nodes is compiled for, compiled anew where any of it
 /// differs: its structure's edges and what they observe, its outputs, what ports hold
-/// ([`crate::parts`]), and per arriving node the line it takes from (another once the producer
-/// there started fresh).
+/// ([`crate::parts`]), per arriving node the line it takes from (another once the producer
+/// there started fresh), its nodes as stated (their knobs as set) and per input node the values of
+/// its knobs.
 struct Compiled {
     edges: Vec<EdgeSpec>,
     outputs: Vec<(String, End)>,
     held: Vec<(String, crate::parts::Held)>,
     arriving: Vec<(String, Arc<Shared>)>,
+    nodes: Vec<NodeSpec>,
+    knobs: Vec<Vec<f64>>,
 }
 
 impl Compiled {
-    fn of(structure: &BuiltStructure, arrivals: &[Arrival]) -> Compiled {
+    fn of(structure: &BuiltStructure, arrivals: &[Arrival], inputs: &[crate::input::Input]) -> Compiled {
+        let own = inputs.iter().filter(|i| structure.nodes.iter().any(|n| n.id == i.node));
         Compiled {
             edges: structure.edges.clone(),
             outputs: structure.outputs.clone(),
             held: structure.held.clone(),
             arriving: arrivals.iter().map(|a| (a.node.clone(), a.shared.clone())).collect(),
+            nodes: structure.nodes.clone(),
+            knobs: own.map(|i| i.knob_values()).collect(),
         }
     }
 }
@@ -109,6 +115,8 @@ impl PartialEq for Compiled {
         self.edges == other.edges
             && self.outputs == other.outputs
             && self.held == other.held
+            && self.nodes == other.nodes
+            && self.knobs == other.knobs
             && self.arriving.len() == other.arriving.len()
             && self.arriving.iter().zip(&other.arriving).all(|((a, s), (b, t))| a == b && Arc::ptr_eq(s, t))
     }
@@ -200,8 +208,20 @@ impl Producer {
 
     /// Changes a knob of one of its nodes, between two of its runs; the input nodes whose
     /// readers' state started over ([`Program::restarted`]).
-    pub(crate) fn set_knob(&self, node: &str, knob: &str, value: f64) -> Result<Vec<String>, String> {
-        self.change(node, |p| p.set_knob(node, knob, value).map(|()| p.restarted()))
+    pub(crate) fn set_knob(&mut self, node: &str, knob: &str, value: f64) -> Result<Vec<String>, String> {
+        let restarted = self.change(node, |p| p.set_knob(node, knob, value).map(|()| p.restarted()))?;
+        // As the structure states it with the knobs set ([`crate::compile`]'s stages).
+        if let Some(n) = self.compiled.nodes.iter_mut().find(|n| n.id == node) {
+            n.knobs.retain(|(k, _)| k != knob);
+            n.knobs.push((knob.into(), value));
+        }
+        Ok(restarted)
+    }
+
+    /// Starts one of its nodes over ([`Program::start_over`]), between two of its runs; the input
+    /// nodes whose readers' state did.
+    pub(crate) fn start_over(&self, node: &str) -> Result<Vec<String>, String> {
+        self.change(node, |p| p.start_over(node).map(|()| p.restarted()))
     }
 
     /// Refuses a knob of another program's node with a value its code calling open functions
@@ -316,7 +336,7 @@ impl Producer {
     /// ([`Producer::take_over`]). `changed`: the sources whose values hold other parts than before.
     pub(super) fn remake(&self, part: Part, lib: &Library, gates: &[Gate], inputs: &[crate::input::Input], changed: HashSet<String>) -> Result<Remade, Vec<Invalid>> {
         let Part { structure, edges, arrivals, sources, checked, .. } = part;
-        let seen = Compiled::of(&structure, &arrivals);
+        let seen = Compiled::of(&structure, &arrivals, inputs);
         // A part made only of input nodes runs nothing.
         if seen == self.compiled || !self.fed.is_empty() {
             let edges = edges.into_iter().zip(self.edges.iter().map(|(_, e)| e.clone())).collect();
@@ -432,7 +452,7 @@ pub(super) fn start(part: Part, lib: &Library, gates: &[Gate], inputs: &[crate::
         fed,
         sources: sources.clone(),
         inside,
-        compiled: Compiled::of(&structure, &arrivals),
+        compiled: Compiled::of(&structure, &arrivals, inputs),
         engines,
         shared,
     };

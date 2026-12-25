@@ -333,6 +333,11 @@ impl Input {
         &self.element
     }
 
+    /// Its knobs' values, in their order.
+    pub(crate) fn knob_values(&self) -> Vec<f64> {
+        self.knobs.iter().map(|k| k.1).collect()
+    }
+
     /// Its value as the text gives it (`None`: the type's empty value).
     pub(crate) fn given(&self) -> Option<&Vec<u32>> {
         self.given.as_ref()

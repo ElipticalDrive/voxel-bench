@@ -30,6 +30,7 @@ use crate::{
     },
     features::Supported,
     input::{InputElement, InputSet},
+    structure::BuiltStructure,
 };
 
 /// A knob to set: node, knob, value.
@@ -50,11 +51,15 @@ pub struct Shot {
     /// The times the run waited for a device.
     pub waits: usize,
     /// The input nodes whose readers a knob set here remade, or whose state a switch made here
-    /// started over ([`Program::restarted`]): the caller gives each what is held now.
+    /// started over ([`Program::restarted`]), as a structure taken over does: the caller gives each
+    /// what is held now.
     pub restarted: Vec<String>,
     /// A feature was switched, by a knob set here or as the run began ([`Program::switched`]):
     /// what keeps histories of the outputs starts them over with these.
     pub switched: bool,
+    /// Whether the structure last handed ([`Isolated::take_structure`]) took over before this
+    /// shot, or why it did not, told once; none while it is compiled, or none was handed.
+    pub took: Option<Result<(), String>>,
 }
 
 /// What a restart gives ([`Isolated::restart`]): the knobs and inputs set again but refused,
@@ -345,13 +350,22 @@ pub trait Isolated {
     /// Names the outputs it gives from now on ([`Program::want_outputs`]; `None`: all,
     /// as it starts); a name of no output of its program is left out. Kept across a restart.
     fn want_outputs(&self, names: Option<Vec<String>>) -> Reply<()>;
+
+    /// Hands it `structure`, to take over from the one it runs ([`Program::take_structure`]): a
+    /// later shot says when it did, or why it did not ([`Shot::took`]). A restart makes it again of
+    /// the last one that took over, and hands it the one still waited for again. The reply is why it
+    /// cannot be handed at all, naming what of it would be lost.
+    fn take_structure(&self, structure: &BuiltStructure) -> Reply<Result<(), String>>;
+
+    /// Starts each of `nodes` over ([`Program::start_over`]), in order; the reply is why the first
+    /// refused was, those before it started over. The next shot names the input nodes filling
+    /// their state ([`Shot::restarted`]).
+    fn start_over(&self, nodes: Vec<String>) -> Reply<Result<(), String>>;
 }
 
 /// Names `names` on `program` ([`Isolated::want_outputs`]): those of none of its outputs left out.
 pub(crate) fn want(program: &mut Program, names: &Option<Vec<String>>) {
-    let outputs = program.outputs();
-    let known = |n: &&str| outputs.iter().any(|o| o.0 == *n);
-    let names: Option<Vec<&str>> = names.as_ref().map(|n| n.iter().map(String::as_str).filter(known).collect());
+    let names: Option<Vec<&str>> = names.as_ref().map(|n| n.iter().map(String::as_str).filter(|n| program.names_output(n)).collect());
     program.want_outputs(names.as_deref()).expect("only its outputs are named");
 }
 
@@ -375,6 +389,7 @@ pub fn shoot(program: &mut Program, knobs: Vec<Knob>, inputs: Vec<InputValue>, a
         waits: program.waits(),
         restarted: program.restarted(),
         switched: program.switched(),
+        took: program.took_structure(),
     }
 }
 
@@ -426,6 +441,8 @@ pub struct Renderer {
     inputs: Arc<Mutex<Vec<InputSet>>>,
     /// The outputs asked for, kept apart from it.
     wanted: Arc<Mutex<Option<Vec<String>>>>,
+    /// The structure handed and not taken over yet, kept apart from it.
+    handed: Arc<Mutex<Option<BuiltStructure>>>,
     jobs: Option<Sender<Job>>,
     thread: Option<JoinHandle<()>>,
 }
@@ -480,6 +497,7 @@ impl Renderer {
             knobs: Arc::default(),
             inputs: Arc::default(),
             wanted: Arc::default(),
+            handed: Arc::default(),
             jobs: None,
             thread: None,
         };
@@ -538,6 +556,7 @@ impl Renderer {
     ) -> Reply<T> {
         let (tell, answer) = channel();
         let (record, inputs) = (self.knobs.clone(), self.inputs.clone());
+        let (make, handed) = (self.make.clone(), self.handed.clone());
         let job: Job = Box::new(move |program| {
             let out = match program {
                 Err(f) => Err(f.clone()),
@@ -549,6 +568,12 @@ impl Renderer {
             if let Ok(p) = program {
                 keep(&mut lock(&record), p.knobs_set());
                 keep_inputs(&mut lock(&inputs), p.inputs_set());
+                if let Some((structure, lib, options)) = p.makes_again() {
+                    *lock(&make) = Box::new(move || Program::compile_with(&structure, &lib, options).map_err(Into::into));
+                }
+                if !p.awaits_structure() {
+                    *lock(&handed) = None;
+                }
             }
             if let Err(f) = &out
                 && program.is_ok()
@@ -594,11 +619,14 @@ fn remake(
     reasons: &Mutex<Vec<Invalid>>,
     record: &Mutex<Vec<Knob>>,
     inputs: &Mutex<Vec<InputSet>>,
-    wanted: &Mutex<Option<Vec<String>>>,
+    (wanted, handed): (&Mutex<Option<Vec<String>>>, &Mutex<Option<BuiltStructure>>),
 ) -> Result<Restarted, Failure> {
     discard(program, ended());
     *program = made(make, reasons);
     let p = program.as_mut().map_err(|f| f.clone())?;
+    if let Some(structure) = &*lock(handed) {
+        p.take_structure(structure);
+    }
     want(p, &lock(wanted));
     let knobs = lock(record).clone();
     let mut refused: Vec<String> = knobs
@@ -647,13 +675,26 @@ impl Isolated for Renderer {
         self.ask(move |p| want(p, &names))
     }
 
+    fn take_structure(&self, structure: &BuiltStructure) -> Reply<Result<(), String>> {
+        let (structure, handed) = (structure.clone(), self.handed.clone());
+        self.ask(move |p| {
+            p.take_structure(&structure);
+            *lock(&handed) = Some(structure);
+            Ok(())
+        })
+    }
+
+    fn start_over(&self, nodes: Vec<String>) -> Reply<Result<(), String>> {
+        self.ask(move |p| nodes.iter().try_for_each(|n| p.start_over(n)))
+    }
+
     /// On the renderer's thread, or on a new one if that died.
     fn restart(&mut self) -> Reply<Restarted> {
         let (tell, answer) = channel();
         let (make, record, inputs) = (self.make.clone(), self.knobs.clone(), self.inputs.clone());
-        let (reasons, wanted) = (self.reasons.clone(), self.wanted.clone());
+        let (reasons, wanted) = (self.reasons.clone(), (self.wanted.clone(), self.handed.clone()));
         let job: Job = Box::new(move |program| {
-            let _ = tell.send(remake(program, &make, &reasons, &record, &inputs, &wanted));
+            let _ = tell.send(remake(program, &make, &reasons, &record, &inputs, (&wanted.0, &wanted.1)));
         });
         let alive = self.thread.as_ref().is_some_and(|t| !t.is_finished());
         let unsent = match &self.jobs {

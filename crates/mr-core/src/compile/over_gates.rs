@@ -228,8 +228,8 @@ impl Walker<'_, '_> {
     fn take(&self, c: &mut GateClosure, n: usize) -> usize {
         let node = &self.m.nodes[n];
         let own = open_functions(&node.decl).into_iter().map(|f| self.own_index(n, f)).collect();
-        let (id, decl, knobs) = (node.id.clone(), node.decl.clone(), node.knobs.clone());
-        c.again.push(Again { id, decl, knobs, own, calls: vec![], reads: vec![] });
+        let (id, component, decl, knobs) = (node.id.clone(), node.component.clone(), node.decl.clone(), node.knobs.clone());
+        c.again.push(Again { id, component, decl, knobs, own, calls: vec![], reads: vec![] });
         c.nodes.push(n);
         c.nodes.len() - 1
     }

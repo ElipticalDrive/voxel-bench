@@ -159,7 +159,7 @@ impl Program {
     }
 
     /// The outputs asked for ([`Program::want_outputs`]), in order: all where none are named.
-    fn asked(&self) -> Asked {
+    pub(super) fn asked(&self) -> Asked {
         let mut names: Vec<String> = self.caller.wanted.as_ref()?.iter().cloned().collect();
         names.sort();
         Some(names)
@@ -170,7 +170,8 @@ impl Program {
     /// unless this one computes them and they have not been asked for long enough yet.
     /// Nothing for a producer's program.
     pub(super) fn follow_asked(&mut self, changed: bool) {
-        if matches!(self.source, Source::Part) {
+        // A structure handed is compiled for the outputs asked for.
+        if matches!(self.source, Source::Part) || self.awaits_structure() {
             return;
         }
         let cap = self.options.kept_paths as usize;

@@ -99,7 +99,7 @@ fn called_again(m: &Making, called: &[Called], errors: &mut Vec<Invalid>) -> Vec
             }
         }
         let own = open_functions(&decl).into_iter().map(|f| all[f]).collect();
-        again.push(Again { id: c.id.clone(), decl, knobs, own, calls: c.calls.clone(), reads: c.reads.clone() });
+        again.push(Again { id: c.id.clone(), component: c.component.clone(), decl, knobs, own, calls: c.calls.clone(), reads: c.reads.clone() });
     }
     again
 }
@@ -108,6 +108,8 @@ fn called_again(m: &Making, called: &[Called], errors: &mut Vec<Invalid>) -> Vec
 pub(super) struct Again {
     /// The id of the node it is made again for.
     pub(super) id: String,
+    /// Its component's name.
+    pub(super) component: String,
     /// Its declaration, all its functions.
     pub(super) decl: Component,
     pub(super) knobs: Knobs,
@@ -136,7 +138,7 @@ pub(super) fn remake(
     for a in &again {
         let mut decl = a.decl.clone();
         decl.functions = open_functions(&decl).into_iter().map(|f| decl.functions[f].clone()).collect();
-        let s = m.add(id(&a.id), decl, a.knobs.clone(), Object::Component, m.exec[beside].clone());
+        let s = m.add((id(&a.id), &a.component), decl, a.knobs.clone(), Object::Component, m.exec[beside].clone());
         own.extend(a.own.iter().enumerate().map(|(g, &t)| ((s, g), t)));
     }
     for (i, a) in again.iter().enumerate() {

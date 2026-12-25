@@ -13,13 +13,25 @@ use crate::{
 };
 
 /// `structure` reported, or why it cannot be: it holds what only the system sets, which no
-/// structure builds.
+/// structure builds, each named, as it would be lost.
 pub(super) fn built_out(m: Out, structure: &BuiltStructure) -> Result<Out, String> {
     // Every field named: one added is either reported below or the system's.
     let BuiltStructure { topology, inputs, nodes, groups, edges, outputs, without, held, asked, given, stated, gated, refused, checked, unoffered, places } = structure;
-    let set = [!without.is_empty(), !held.is_empty(), !asked.is_empty(), given.is_some(), !stated.is_empty(), !gated.is_empty(), !refused.is_empty(), *checked, !unoffered.is_empty()];
-    if set.contains(&true) || inputs.iter().any(|i| !i.knobs.is_empty()) {
-        return Err("the structure holds what only the system sets".into());
+    let set = [
+        (!without.is_empty(), "the features its nodes are made without"),
+        (!held.is_empty(), "the parts its values hold"),
+        (!asked.is_empty(), "the parts asked of its outputs"),
+        (given.is_some(), "the parts its inputs are given"),
+        (!stated.is_empty(), "what its generators state"),
+        (!gated.is_empty(), "what its gates stand on"),
+        (!refused.is_empty(), "the inputs refused of it"),
+        (*checked, "that it is made for a check"),
+        (!unoffered.is_empty(), "the functions its inputs are not offered"),
+        (inputs.iter().any(|i| !i.knobs.is_empty()), "the knobs its input nodes are handed as members"),
+    ];
+    let lost: Vec<&str> = set.iter().filter(|s| s.0).map(|s| s.1).collect();
+    if !lost.is_empty() {
+        return Err(format!("the structure holds what only the system sets, which would be lost: {}", lost.join(", ")));
     }
     let m = count(m, &topology.units, |m, u| {
         let UnitSpec { name, machine, devices, cores, driver, members, places } = u;

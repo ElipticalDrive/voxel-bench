@@ -109,7 +109,8 @@ fn requests(structure: &BuiltStructure, input: &str, feature: &str) -> bool {
 fn with(structure: &BuiltStructure, set: &[Member], c: &[bool]) -> BuiltStructure {
     let mut g = structure.clone();
     for (m, &on) in set.iter().zip(c) {
-        let spec = g.inputs.iter_mut().find(|i| i.name == m.input).expect("a member's input");
+        // Another structure handed may have no such input node.
+        let Some(spec) = g.inputs.iter_mut().find(|i| i.name == m.input) else { continue };
         spec.fields.retain(|f| f.0 != m.feature);
         spec.fields.push((m.feature.clone(), f64::from(u8::from(on))));
     }
@@ -336,7 +337,12 @@ impl Program {
         })
     }
 
-    /// Whether a feature was switched since this was last asked: what runs on its outputs, a
+    /// `structure`, handed to take over, requesting the members of the set as last switched.
+    pub(super) fn as_switched(&self, structure: &BuiltStructure) -> BuiltStructure {
+        self.switch.as_ref().map_or_else(|| structure.clone(), |s| with(structure, &s.set, &s.heading()))
+    }
+
+    /// Whether a feature was switched, or a structure taken over made something otherwise, since this was last asked: what runs on its outputs, a
     /// program of its own, starts its histories over with it, as this one did its own. Asking
     /// takes it.
     pub fn switched(&mut self) -> bool {

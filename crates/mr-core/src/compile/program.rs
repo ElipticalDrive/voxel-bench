@@ -312,6 +312,7 @@ impl Program {
     ) -> Result<Option<Beside>, Vec<Invalid>> {
         let mut refused = Refusals::default();
         refused.add(outer.map(|g| no_generator(g, lib)).and_then(Result::err).into_iter().flatten());
+        let (asked_of_system, wrong) = Requests::of(structure, lib);
         // Compiled anew, the program goes on with the running one's producers' lines.
         let (running, producers) = running.unwrap_or_else(|| {
             // First: what a topology cannot be depends on nothing else of the structure.
@@ -319,15 +320,14 @@ impl Program {
             let machine = crate::cores::Pool::machine();
             let mut driven = topology.driven(lib, machine.size());
             refused.add(std::mem::take(&mut driven.refused));
-            refused.add(units_refused(structure, lib));
             let units = topology.units.iter().map(|u| &u.name);
             let scheduler = Scheduler::new(driven, units, options.deterministic).sharing(machine.group());
             let lines = Lines::of(&[], None, Arc::new(scheduler));
-            let (requests, wrong) = Requests::of(structure, lib);
-            refused.add(wrong);
-            let (traffic, requests) = (Arc::default(), Arc::new(requests));
+            let (traffic, requests) = (Arc::default(), Arc::new(asked_of_system));
             (Running { engines: vec![], lines, knobs: vec![], computes: None, traffic, requests }, &[])
         });
+        refused.add(units_refused(structure, lib));
+        refused.add(wrong);
         let Running { engines, lines, knobs, computes, traffic, requests } = running;
         // The generic parts made for the types bound to them; the structure as given is kept.
         let given_structure = structure;
@@ -389,6 +389,7 @@ impl Program {
             Some((old, map)) => {
                 let (paused, restarted) = split.remake(&mut old.producers, lib, &gated.gates, inputs)?;
                 self.take_over(old, map);
+                self.given_as_said(old, inputs);
                 restarted.into_iter().for_each(|i| self.restart(i));
                 split.prune();
                 drop(paused);

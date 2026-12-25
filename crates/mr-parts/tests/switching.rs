@@ -1418,3 +1418,340 @@ fn a_feature_of_the_system_stays_as_set_over_a_switch() {
     p.set_knob("v", SKIP, 1.0).unwrap();
     assert_eq!(steady(&mut p).0, 0);
 }
+
+// ---- Another structure handed to a running program.
+
+/// `from` into a history over its own output, node `id` ([`Trailing`]): the sum so far.
+fn trailing(g: &mut BuiltStructure, id: &str, from: &str) {
+    g.nodes.push(mr_testing::node_of(id, "trails"));
+    let mut late = mr_testing::link(&format!("{id}.out"), &format!("{id}.last"));
+    late.late = true;
+    g.edges.extend([mr_testing::link(from, &format!("{id}.x")), late]);
+}
+
+/// Hands `p` `g`, which takes over at once.
+fn hand(p: &mut Program, g: &BuiltStructure) -> Result<(), String> {
+    p.take_structure(g);
+    p.took_structure().expect("builds are waited for")
+}
+
+/// The first word of each output of the next run, by name.
+fn shown(p: &mut Program) -> Vec<(String, u32)> {
+    p.next_values().unwrap().into_iter().map(|o| (o.name.clone(), o.words[0])).collect()
+}
+
+/// The sum of the words of nodes `a` and `b`, shown as `all`: what makes them is of one part.
+fn joined(g: &mut BuiltStructure, a: &str, b: &str) {
+    g.nodes.push(mr_testing::node_of("all", "trails"));
+    g.edges.extend([mr_testing::link(a, "all.x"), mr_testing::link(b, "all.last")]);
+    mr_testing::show(g, "all", "all.out");
+}
+
+/// `one` summed over the runs, shown as `out`.
+fn summed() -> BuiltStructure {
+    let mut g = mr_testing::wired(&[("one", "one")], &[], |g| mr_testing::show(g, "out", "sum.out"));
+    trailing(&mut g, "sum", "one.out");
+    g
+}
+
+/// [`summed`], its sum refined by a node of its own history, which takes the output's name; the
+/// sum itself shown as `bare`.
+fn refined() -> BuiltStructure {
+    let mut g = summed();
+    trailing(&mut g, "after", "sum.out");
+    g.outputs = vec![("out".into(), mr_testing::end("after.out")), ("bare".into(), mr_testing::end("sum.out"))];
+    g
+}
+
+/// A node added behind a running history, taking its output's name, and taken away again: the
+/// history's next value is that of an undisturbed run each time, where a program made anew of the
+/// structure begins at the first.
+#[test]
+fn a_structure_handed_goes_on_with_the_histories_running() {
+    let lib = planted_library();
+    let of = |named: &[(&str, u32)]| named.iter().map(|(n, v)| (n.to_string(), *v)).collect::<Vec<_>>();
+    for builds in [Builds::Wait, Builds::Background] {
+        let mut p = Program::compile_with(&summed(), &lib, Options { builds, ..options() }).unwrap_or_else(|e| panic!("{e:?}"));
+        let mut run = 0;
+        let mut taken = |p: &mut Program, g: &BuiltStructure| {
+            p.take_structure(g);
+            loop {
+                let now = shown(p);
+                run += 1;
+                match p.took_structure() {
+                    Some(took) => return (took.map(|()| now).unwrap(), run),
+                    // It runs on as it was until the other is ready.
+                    None => assert_eq!(now.iter().map(|o| &o.0[..]).collect::<Vec<_>>(), if g.nodes.len() == 3 { vec!["out"] } else { vec!["out", "bare"] }),
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        let (now, k) = taken(&mut p, &refined());
+        assert_eq!(now, of(&[("out", k), ("bare", k)]), "{builds:?}: the first run of the node added");
+        assert_eq!(p.restarted(), Vec::<String>::new());
+        assert!(!p.switched(), "nothing was made otherwise");
+        let (now, k) = taken(&mut p, &summed());
+        assert_eq!(now, of(&[("out", k)]), "{builds:?}: the node taken away");
+    }
+    assert_eq!(shown(&mut compiled(&refined(), &lib).unwrap()), of(&[("out", 1), ("bare", 1)]));
+}
+
+/// Only the outputs asked for of the structure handed are computed and given, one it alone has
+/// among them, asked for once it is handed.
+#[test]
+fn the_outputs_asked_for_are_those_of_the_structure_handed() {
+    let lib = planted_library();
+    let mut p = Program::compile_with(&summed(), &lib, Options { builds: Builds::Background, ..options() }).unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(p.want_outputs(Some(&["bare"])).is_err());
+    p.want_outputs(Some(&["out"])).unwrap();
+    shown(&mut p);
+    p.take_structure(&refined());
+    p.want_outputs(Some(&["bare"])).unwrap();
+    let mut runs = 1;
+    loop {
+        let now = shown(&mut p);
+        runs += 1;
+        if let Some(bare) = now.iter().find(|o| o.0 == "bare") {
+            assert_eq!((bare.1, now.len()), (runs, 1));
+            break;
+        }
+        assert!(runs < 100_000);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(p.took_structure(), Some(Ok(())));
+}
+
+/// What the structure handed makes otherwise starts over, with all made of it, and nothing else:
+/// a node of another component, an edge from elsewhere, a knob said otherwise (its node's state
+/// alone). State made of what stays goes on; the input filling state that begins is named.
+#[test]
+fn a_structure_handed_starts_over_what_it_makes_otherwise() {
+    let lib = planted_library();
+    let mut g = summed();
+    g.nodes.push(mr_testing::node_of("hundred", "hundred"));
+    trailing(&mut g, "beside", "hundred.out");
+    trailing(&mut g, "behind", "sum.out");
+    mr_testing::show(&mut g, "beside", "beside.out");
+    mr_testing::show(&mut g, "behind", "behind.out");
+    joined(&mut g, "beside.out", "behind.out");
+    let values = |p: &mut Program| shown(p).into_iter().filter(|o| o.0 != "all").map(|o| o.1).collect::<Vec<_>>();
+    let mut p = compiled(&g, &lib).unwrap();
+    assert_eq!([values(&mut p), values(&mut p)], [[1, 100, 1], [2, 200, 3]]);
+    // Another component under the name.
+    mr_testing::node_mut(&mut g, "one").component = "ten".into();
+    hand(&mut p, &g).unwrap();
+    assert!(p.switched());
+    assert_eq!([values(&mut p), values(&mut p)], [[10, 300, 10], [20, 400, 30]]);
+    // Another edge into a node: what is before it goes on.
+    mr_testing::edge_mut(&mut g, "sum.out", "behind.x").from = mr_testing::end("one.out");
+    hand(&mut p, &g).unwrap();
+    assert!(p.switched());
+    assert_eq!([values(&mut p), values(&mut p)], [[30, 500, 10], [40, 600, 20]]);
+    // The same again.
+    hand(&mut p, &g).unwrap();
+    assert!(!p.switched());
+    assert_eq!(values(&mut p), [50, 700, 30]);
+
+    // State filled by an input: the node there goes on, one added begins and is given it anew.
+    let nodes = [("one", "one"), ("adds", "adds"), ("pairs", "pairs")];
+    let mut g = mr_testing::wired(&nodes, &[("k", "adds.c"), ("adds.out", "pairs.z"), ("one.out", "pairs.x")], |g| {
+        g.inputs.push(mr_testing::input_node("k", "Steps", &[]));
+        mr_testing::show(g, "out", "pairs.out");
+    });
+    let values = |p: &mut Program| p.next_values().unwrap()[0].words.to_vec();
+    let give = |p: &mut Program, n: usize| p.set_input("k", &mr_core::InputElement::of("Steps", &[]), vec![1; n]).unwrap();
+    let mut p = compiled(&g, &lib).unwrap();
+    give(&mut p, 3);
+    assert_eq!(values(&mut p), [3, 1]);
+    g.nodes.push(mr_testing::node_of("more", "adds_beside"));
+    g.edges.extend([mr_testing::link("k", "more.c"), mr_testing::link("one.out", "more.x")]);
+    mr_testing::edge_mut(&mut g, "one.out", "pairs.x").from = mr_testing::end("more.out");
+    hand(&mut p, &g).unwrap();
+    assert_eq!(p.restarted(), ["k"]);
+    give(&mut p, 2);
+    assert_eq!(values(&mut p), [5, 2]);
+}
+
+/// A producer's part goes on with its state where the structure handed leaves its nodes as they
+/// were, and with another component there it is that one's values that arrive.
+#[test]
+fn a_structure_handed_reaches_a_producers_part() {
+    let lib = planted_library();
+    let mut g = built(|s| {
+        let n = s.node("tallies_later").named("read").knob("tag", 2);
+        n.read("x", s.node("counting").named("made").out("out")).asynchronous();
+        s.output(n.out("out")).named("out");
+    });
+    let mut p = compiled(&g, &lib).unwrap();
+    let until = |p: &mut Program, name: &str, enough: &dyn Fn(u32) -> bool| {
+        for _ in 0..100_000 {
+            let out = p.next_values().unwrap();
+            // Empty in a run in which none arrived.
+            if let Some(&v) = out.iter().find(|o| o.name == name).and_then(|o| o.words.first()) && enough(v) {
+                return v;
+            }
+        }
+        panic!("`{name}`: no such value came")
+    };
+    let counted = until(&mut p, "out", &|v| v >= 5);
+    trailing(&mut g, "after", "read.out");
+    mr_testing::show(&mut g, "after", "after.out");
+    hand(&mut p, &g).unwrap();
+    let next = until(&mut p, "out", &|_| true);
+    assert!(next > counted, "{next}: the producer began anew, at {counted} before");
+    mr_testing::node_mut(&mut g, "made").component = "thousand".into();
+    hand(&mut p, &g).unwrap();
+    assert_eq!(until(&mut p, "out", &|v| v == 1000), 1000);
+}
+
+/// What is set stays set over the structure handed: a knob, a feature switched, an input's value;
+/// an input nothing was set at holds what the structure says now.
+#[test]
+fn what_is_set_stays_set_over_a_structure_handed() {
+    let lib = planted_library();
+    let mut g = planted_structure(2, &[true, false], &["shine"]);
+    let mut p = compiled(&g, &lib).unwrap();
+    p.finish_preparing().unwrap();
+    assert_eq!(value(&mut p), 11);
+    p.set_knob("v", "shine", 0.0).unwrap();
+    assert_eq!(value(&mut p), 1);
+    // The structure still says `shine` is on, and `gleam` is now switchable too.
+    set_field(&mut g, "v", "switchable.gleam", Some(1.0));
+    hand(&mut p, &g).unwrap();
+    assert_eq!(value(&mut p), 1);
+    p.finish_preparing().unwrap();
+    p.set_knob("v", "gleam", 1.0).unwrap();
+    assert_eq!((p.switching().unwrap().waiting, value(&mut p)), (None, 101));
+
+    let lib = mr_parts::library();
+    let (mut g, options) = (mr_testing::structure("spine"), options());
+    let mut cam = Program::compile_with(&g, &lib, options).unwrap_or_else(|e| panic!("{e:?}"));
+    let size = |p: &mut Program| p.next_values().unwrap()[0].extent.unwrap();
+    assert_eq!(size(&mut cam), [320, 200]);
+    set_field(&mut g, "view", "w", Some(48.0));
+    hand(&mut cam, &g).unwrap();
+    assert_eq!(size(&mut cam), [48, 200], "as the structure says now");
+    cam.set_input_field("view", "h", 20.0).unwrap();
+    cam.set_knob("prim", "tmax", 0.5).unwrap();
+    let before = cam.next_values().unwrap();
+    set_field(&mut g, "view", "h", Some(30.0));
+    set_field(&mut g, "view", "w", Some(40.0));
+    hand(&mut cam, &g).unwrap();
+    assert_eq!(size(&mut cam), [40, 20], "the height as set");
+    set_field(&mut g, "view", "w", Some(48.0));
+    hand(&mut cam, &g).unwrap();
+    assert!(cam.next_values().unwrap() == before, "the knob as set");
+}
+
+/// What cannot take over is refused by [`Program::took_structure`], and the program runs on as it
+/// was: a structure refused itself, one of other units.
+#[test]
+fn a_structure_that_cannot_take_over_leaves_the_program_running() {
+    let lib = planted_library();
+    let mut p = compiled(&summed(), &lib).unwrap();
+    assert_eq!(value(&mut p), 1);
+    let mut g = summed();
+    mr_testing::node_mut(&mut g, "one").component = "nothing".into();
+    let e = hand(&mut p, &g).unwrap_err();
+    assert!(e.contains("no component `nothing`"), "{e}");
+    let mut g = summed();
+    g.topology.units.push(mr_core::UnitSpec { name: "other".into(), ..Default::default() });
+    let e = hand(&mut p, &g).unwrap_err();
+    assert!(e.contains("other units"), "{e}");
+    let mut g = refined();
+    set_switchable_of_nothing(&mut g);
+    let e = hand(&mut p, &g).unwrap_err();
+    assert!(e.contains("states no feature `nothing`"), "{e}");
+    assert_eq!(shown(&mut p), [("out".to_string(), 2)]);
+    hand(&mut p, &refined()).unwrap();
+    assert_eq!(value(&mut p), 3);
+}
+
+/// A view stating as switchable what its type does not.
+fn set_switchable_of_nothing(g: &mut BuiltStructure) {
+    g.inputs.push(mr_testing::input_node("v", "Vec<Sight<0>>", &[("switchable.nothing", 1.0)]));
+}
+
+/// One history started over begins as at the first run, and another, made of it, goes on; a
+/// state of its own begins too, its input named; an input node and no node are refused.
+#[test]
+fn a_node_started_over_leaves_the_others_alone() {
+    let lib = planted_library();
+    let mut g = refined();
+    g.inputs.push(mr_testing::input_node("k", "Steps", &[]));
+    for id in ["adds", "more"] {
+        g.nodes.push(mr_testing::node_of(id, "adds_beside"));
+        g.edges.extend([mr_testing::link("k", &format!("{id}.c")), mr_testing::link("one.out", &format!("{id}.x"))]);
+        mr_testing::show(&mut g, id, &format!("{id}.out"));
+    }
+    let mut p = compiled(&g, &lib).unwrap();
+    let given = |p: &mut Program, n: usize| {
+        p.set_input("k", &mr_core::InputElement::of("Steps", &[]), vec![1; n]).unwrap();
+        shown(p).into_iter().map(|o| o.1).collect::<Vec<_>>()
+    };
+    assert_eq!([given(&mut p, 3), given(&mut p, 0)], [[1, 1, 3, 3], [3, 2, 3, 3]]);
+    p.start_over("sum").unwrap();
+    assert_eq!(given(&mut p, 0), [4, 1, 3, 3], "`sum` from 1, what is made of it on from 3");
+    p.start_over("after").unwrap();
+    assert_eq!(given(&mut p, 0), [2, 2, 3, 3]);
+    assert_eq!(p.restarted(), Vec::<String>::new());
+    p.start_over("adds").unwrap();
+    assert_eq!(p.restarted(), ["k"]);
+    assert_eq!(given(&mut p, 1), [5, 3, 1, 4]);
+    for (node, why) in [("k", "the system's own"), ("nobody", "no node")] {
+        let e = p.start_over(node).unwrap_err();
+        assert!(e.contains(why), "{e}");
+    }
+}
+
+/// A history of the spine's picture is put behind it while it runs, on a device it did not run on
+/// before where one opens: the world is not given again. Started over, its next frame is the
+/// picture as it is.
+#[test]
+fn a_history_of_the_picture_is_put_behind_a_running_spine() {
+    let lib = mr_parts::library();
+    for gpu in [false, true] {
+        let mut g = spine(1.0, false);
+        if gpu {
+            // The unit is there, nothing on it.
+            mr_testing::on_gpu(&mut g, |n| n.id == "shade");
+            mr_testing::node_mut(&mut g, "shade").unit = None;
+        }
+        let mut p = fed(&g, &lib);
+        let mut plain = fed(&g, &lib);
+        for _ in 0..2 {
+            assert!(p.frame().unwrap() == plain.frame().unwrap());
+        }
+        let from = g.outputs[0].1.to_string();
+        let mut history = mr_testing::node_of("history", "temporal_accumulate");
+        history.knobs.push(("weight".into(), 0.25));
+        history.unit = gpu.then(|| g.topology.units[0].name.clone());
+        g.nodes.push(history);
+        let mut last = mr_testing::link("history.colour", "history.last");
+        last.late = true;
+        g.edges.extend([mr_testing::link(&from, "history.colour"), mr_testing::link("view", "history.view"), last]);
+        g.outputs = vec![("image".into(), mr_testing::end("history.colour")), ("bare".into(), mr_testing::end(&from))];
+        p.program.take_structure(&g);
+        match p.program.took_structure().unwrap() {
+            Err(e) if gpu && Program::compile_with(&g, &lib, options()).is_err_and(|e| mr_testing::unopened(&e)) => {
+                eprintln!("SKIPPED: {e}");
+                continue;
+            }
+            took => took.unwrap(),
+        }
+        assert_eq!(p.program.restarted(), Vec::<String>::new(), "the world is given again");
+        for (k, over) in [false, false, true, false].into_iter().enumerate() {
+            if over {
+                p.program.start_over("history").unwrap();
+                assert_eq!(p.program.restarted(), Vec::<String>::new());
+            }
+            // Another picture each frame, so a history kept shows in it.
+            for q in [&mut p.program, &mut plain.program] {
+                q.set_knob("prim", "tmax", [30.0, 4.0][k % 2]).unwrap();
+            }
+            let (out, bare) = (p.frame().unwrap(), plain.frame().unwrap());
+            assert!(out[1].words == bare[0].words, "gpu {gpu}, frame {k}: the spine did not go on");
+            assert_eq!(out[0].words == bare[0].words, k == 0 || over, "gpu {gpu}, frame {k}: the history");
+        }
+    }
+}

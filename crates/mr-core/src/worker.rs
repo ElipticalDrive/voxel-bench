@@ -23,7 +23,8 @@
 //! A worker may be handed a structure to compile in place of what its source names
 //! ([`Worker::start_built`]), with the library its process holds: the program's structure as its
 //! caller changed it, run where its components are ([`serve_given`]). The structure crosses in the
-//! form a structure is reported in.
+//! form a structure is reported in; so does one handed to a running worker
+//! ([`Isolated::take_structure`]).
 mod report;
 
 pub use report::{Declared, DeclaredPort};
@@ -49,11 +50,13 @@ use crate::{
 };
 
 /// The kinds of request, the first field of each: a shot, the status, the outputs asked for,
-/// the structure built.
+/// the structure built, a structure to take over, nodes to start over.
 const SHOT: u32 = 0;
 const STATUS: u32 = 1;
 const WANT: u32 = 2;
 const STRUCTURE: u32 = 3;
+const TAKE: u32 = 4;
+const START_OVER: u32 = 5;
 
 /// The environment variable telling a worker process where to connect.
 pub(crate) const ADDRESS: &str = "MR_WORKER";
@@ -76,6 +79,8 @@ struct Origin {
     source: String,
     /// The structure it compiles in place of what `source` names, if one is handed.
     structure: Option<BuiltStructure>,
+    /// The structure handed since and not taken over yet, as its shots tell.
+    handed: Option<BuiltStructure>,
     /// The knobs its program has set, as it last told.
     knobs: Vec<Knob>,
     /// The inputs its program took, as last set.
@@ -211,7 +216,14 @@ fn ask(
         keep_inputs(&mut from.inputs, &set);
     }
     let mut m = exchange(link, process, In::receive)?;
-    answered(&mut m).map_err(|e| failure(format!("answered wrongly: {e}")))?
+    let shot = answered(&mut m).map_err(|e| failure(format!("answered wrongly: {e}")))??;
+    if let Some(took) = &shot.took {
+        let handed = from.handed.take();
+        if took.is_ok() {
+            from.structure = handed.or(from.structure.take());
+        }
+    }
+    Ok(shot)
 }
 
 /// Ends the worker process, if there is one, whatever it is doing; how it ended.
@@ -247,6 +259,7 @@ impl Worker {
                 command,
                 source: source.to_string(),
                 structure,
+                handed: None,
                 knobs: vec![],
                 wanted: None,
                 inputs: vec![],
@@ -336,6 +349,26 @@ impl Isolated for Worker {
         Reply { answer }
     }
 
+    fn take_structure(&self, structure: &BuiltStructure) -> Reply<Result<(), String>> {
+        let (tell, answer) = channel();
+        let (asked, structure) = (report::built_out(Out::new().u32(TAKE), structure), structure.clone());
+        self.hand(Box::new(move |link, from, process| {
+            let _ = tell.send(match asked {
+                Ok(asked) => told(link, process, asked).inspect(|_| from.handed = Some(structure)),
+                Err(e) => Ok(Err(e)),
+            });
+        }));
+        Reply { answer }
+    }
+
+    fn start_over(&self, nodes: Vec<String>) -> Reply<Result<(), String>> {
+        let (tell, answer) = channel();
+        self.hand(Box::new(move |link, _, process| {
+            let _ = tell.send(told(link, process, strings_out(Out::new().u32(START_OVER), &nodes)));
+        }));
+        Reply { answer }
+    }
+
     /// In a new process, and on a new thread if the one speaking to it died. The process running
     /// is ended at once: it may never answer.
     fn restart(&mut self) -> Reply<Restarted> {
@@ -348,6 +381,11 @@ impl Isolated for Worker {
         self.hand(Box::new(move |link, from, process| {
             kill(process);
             *link = connect(from, process, count);
+            if let Some(structure) = &from.handed {
+                // A connection lost here is what the next answer says.
+                let asked = report::built_out(Out::new().u32(TAKE), structure).expect("handed before");
+                let _ = told(link, process, asked);
+            }
             let inputs = from.inputs.iter().filter_map(|i| {
                 let (element, words) = i.words.as_ref()?;
                 Some((i.name.clone(), element.clone(), words.to_vec()))
@@ -413,6 +451,24 @@ impl Worker {
     }
 }
 
+/// What the worker process answers `asked`, done or why it was refused.
+fn told(link: &mut Link, process: &Mutex<Process>, asked: Out) -> Result<Result<(), String>, Failure> {
+    let mut m = exchange(link, process, |stream| {
+        asked.send(stream)?;
+        In::receive(stream)
+    })?;
+    results(&mut m, |m| results(m, |_| Ok(()), |m| m.str()), Failure::take).map_err(|e| failure(format!("answered wrongly: {e}")))?
+}
+
+/// The answer [`told`] reads.
+fn telling(done: &Result<Result<(), String>, Failure>) -> Out {
+    match done {
+        Ok(Ok(())) => Out::new().u32(1).u32(1),
+        Ok(Err(e)) => Out::new().u32(1).u32(0).str(e),
+        Err(f) => f.put(Out::new().u32(0)),
+    }
+}
+
 /// Asks the worker process for the outputs `names` ([`Isolated::want_outputs`]).
 fn wanting(link: &mut Link, process: &Mutex<Process>, names: &Option<Vec<String>>) -> Result<(), Failure> {
     let mut m = exchange(link, process, |stream| {
@@ -468,6 +524,10 @@ fn answering(shot: &Result<Shot, Failure>) -> Out {
         m = m.str(r);
     }
     m = count(m.u64(shot.waits as u64), &shot.restarted, |m, r| m.str(r)).u32(u32::from(shot.switched));
+    m = option(m, &shot.took, |m, took| match took {
+        Ok(()) => m.u32(1),
+        Err(e) => m.u32(0).str(e),
+    });
     match &shot.outputs {
         Err(f) => f.put(m.u32(0)),
         Ok(outputs) => {
@@ -492,6 +552,7 @@ pub(crate) fn answered(m: &mut In) -> io::Result<Result<Shot, Failure>> {
     let waits = m.u64()? as usize;
     let restarted = list(m, In::str)?;
     let switched = m.u32()? != 0;
+    let took = optional(m, |m| results(m, |_| Ok(()), |m| m.str()))?;
     let outputs = match m.u32()? {
         0 => Err(Failure::take(m)?),
         _ => Ok((0..m.u64()?)
@@ -511,6 +572,7 @@ pub(crate) fn answered(m: &mut In) -> io::Result<Result<Shot, Failure>> {
         waits,
         restarted,
         switched,
+        took,
     }))
 }
 
@@ -620,7 +682,8 @@ pub fn asked_to_serve() -> bool {
 /// Serves as a worker: connects to [`ADDRESS`], makes the program with `make` from the source
 /// it is handed (in a [`Renderer`], so a crash there is the renderer's failure, answered) and
 /// answers what is asked until the connection closes. An error only if it cannot connect. A
-/// structure handed ([`Worker::start_built`]) is refused: it compiles by its source only.
+/// structure handed ([`Worker::start_built`], a restart after another took over:
+/// [`Isolated::take_structure`]) is refused: it compiles by its source only.
 pub fn serve<E: Into<Unmade>>(
     make: impl FnMut(&str) -> Result<Program, E> + Send + 'static,
 ) -> Result<(), String> {
@@ -712,6 +775,19 @@ pub(crate) fn answer(
                 };
                 let wanted = renderer.want_outputs(names).wait();
                 if wanted.put(Out::new()).send(&mut stream).is_err() {
+                    break;
+                }
+                continue;
+            }
+            Ok(kind @ (TAKE | START_OVER)) => {
+                let done = if kind == TAKE {
+                    let Ok(structure) = report::built_in(&mut m) else { break };
+                    renderer.take_structure(&structure).wait()
+                } else {
+                    let Ok(nodes) = strings_in(&mut m) else { break };
+                    renderer.start_over(nodes).wait()
+                };
+                if telling(&done).send(&mut stream).is_err() {
                     break;
                 }
                 continue;

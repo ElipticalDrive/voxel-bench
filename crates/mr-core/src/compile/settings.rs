@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use crate::{input::{InputElement, InputSet}, renderer::Knob};
 use super::{
-    Program, each_once,
+    Program, Slot, each_once,
     builds::{BuildWhen, Made, build_timed},
     engines::Engine,
     failure::{Failure, Invalid, panic_text},
@@ -100,10 +100,16 @@ impl Program {
 
     /// Refuses the first of `names` naming no output.
     fn known_outputs(&self, names: &[&str]) -> Result<(), String> {
-        match names.iter().find(|n| !self.outputs.iter().any(|o| o.0 == **n)) {
+        match names.iter().find(|n| !self.names_output(n)) {
             Some(n) => Err(format!("no output `{n}`")),
             None => Ok(()),
         }
+    }
+
+    /// Whether `name` names one of its outputs, or of the structure to take over from it
+    /// ([`Program::take_structure`]).
+    pub(crate) fn names_output(&self, name: &str) -> bool {
+        self.outputs.iter().any(|o| o.0 == name) || self.awaits_output(name)
     }
 
     /// Sets the slots a batch writing one does not read back at its end: those of outputs not
@@ -238,7 +244,7 @@ impl Program {
     }
 
     /// The input nodes read (at any depth) by a node [`Program::set_knob`] remade, or whose state
-    /// a switch started over, since this was last asked, each once: their readers' state started
+    /// started over (a switch, a structure taken over, [`Program::start_over`]), since this was last asked, each once: their readers' state started
     /// over, as at the first run, so the program around gives each what is held now: of a world's
     /// changes, the whole world with every change since joined into it. Asking takes them.
     pub fn restarted(&mut self) -> Vec<String> {
@@ -302,7 +308,7 @@ impl Program {
     }
 
     /// The node as made of the structure that node `n` is made again for, at any depth, if it is.
-    fn made_again_for(&self, n: usize) -> Option<&str> {
+    pub(super) fn made_again_for(&self, n: usize) -> Option<&str> {
         let again = |m: usize| {
             let late = self.plan.shadow.get(&m).copied().filter(|&o| o != m);
             let crossed = || self.over_gates.iter().find_map(|c| Some(c.closure[c.shadows.iter().position(|&s| s == m)?]));
@@ -372,9 +378,65 @@ impl Program {
         let read = self.inputs_read(&now);
         self.make_anew(self.with_knob(now, knob, value)).map_err(refused)?;
         read.into_iter().for_each(|i| self.restart(i));
+        self.state_from_object(n);
+        Ok(())
+    }
+
+    /// Starts node `node` over, live: its state as at the first run (the input nodes filling it
+    /// named by [`Program::restarted`]) and what late edges carry of its outputs empty, each a
+    /// grid's of the size it has where it is read, as a switch starts over what it makes otherwise
+    /// ([`super::switch`]); nothing is compiled. A history the node reads of its own output starts
+    /// again, and no other does: what other nodes made of it before stays. Refused where there is
+    /// no such node, where it is the system's own (an input node, a gate) or made again for
+    /// another, and by a failed program.
+    pub fn start_over(&mut self, node: &str) -> Result<(), String> {
+        if let Some(f) = &self.failed {
+            return Err(f.to_string());
+        }
+        self.settable(node)?;
+        if let Some(p) = self.producers.iter().position(|p| p.has(node) && self.plan.nodes.iter().all(|n| n.id != node)) {
+            let restarted = self.producers[p].start_over(node)?;
+            restarted.into_iter().for_each(|i| self.restart(i));
+            return Ok(());
+        }
+        let n = self.plan.nodes.iter().position(|p| p.id == node).ok_or(format!("no node `{node}`"))?;
+        if self.plan.nodes[n].component.is_empty() {
+            return Err(format!("`{node}` is the system's own: it holds no state to start over"));
+        }
+        self.contained(|p| {
+            let all = p.given_next(n);
+            for &m in &all {
+                p.object_anew(m);
+                p.state_from_object(m);
+            }
+            p.empty_values(&all);
+            p.inputs_read(&all).into_iter().for_each(|i| p.restart(i));
+            p.unchanged.run_anew();
+        })
+        .map_err(|f| f.to_string())
+    }
+
+    /// Empties what late edges carry of the outputs of `nodes`, which start over: what the next
+    /// run reads of them is what the first would ([`Program::carry_late`], [`Program::carry_open`]).
+    pub(super) fn empty_values(&mut self, nodes: &[usize]) {
+        let outputs: HashSet<usize> = nodes.iter().flat_map(|&n| self.plan.nodes[n].slots.iter().copied()).collect();
+        for s in (0..self.slots.len()).filter(|&s| outputs.contains(&self.plan.late_source(s))) {
+            self.slots[s] = Slot::default();
+        }
+        self.empty_now.extend(outputs.into_iter().filter(|&s| self.plan.ports[s].stored.is_none()));
+    }
+
+    /// Makes the object of node `m` anew from its knobs, its state as at the first run.
+    fn object_anew(&mut self, m: usize) {
+        let p = &self.plan.nodes[m];
+        self.dynamic[m] = (p.decl.new)(&p.knobs);
+        self.mates.remove(&m);
+    }
+
+    /// The state of node `n` is what its object, just made, holds: every copy is made of it again.
+    fn state_from_object(&mut self, n: usize) {
         self.states[n].copies.clear();
         self.states[n].stale = false;
-        Ok(())
     }
 
     /// The input nodes filling the state of every node holding state: those a program made anew
@@ -557,11 +619,7 @@ impl Program {
     /// with them first: if any fails, nothing is changed.
     fn make_anew(&mut self, nodes: KnobsOf) -> Result<(), Invalid> {
         self.rebuild(&nodes)?;
-        for (m, _) in nodes {
-            let p = &self.plan.nodes[m];
-            self.dynamic[m] = (p.decl.new)(&p.knobs);
-            self.mates.remove(&m);
-        }
+        nodes.into_iter().for_each(|(m, _)| self.object_anew(m));
         Ok(())
     }
 

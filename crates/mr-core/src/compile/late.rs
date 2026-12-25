@@ -246,8 +246,8 @@ impl Late {
             }
             let mut decl = original.decl.clone();
             decl.functions = open_functions(&decl).into_iter().map(|f| decl.functions[f].clone()).collect();
-            let (id, knobs) = (late_id(&original.id), original.knobs.clone());
-            let s = m.add(id, decl, knobs, Object::Component, m.exec[o].clone());
+            let (id, component, knobs) = (late_id(&original.id), original.component.clone(), original.knobs.clone());
+            let s = m.add((id, &component), decl, knobs, Object::Component, m.exec[o].clone());
             self.of.insert(o, s);
         }
         if !errors.is_empty() {

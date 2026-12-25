@@ -70,6 +70,12 @@ impl Requests {
         self.views.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// From each part's next run on, what `other` requests.
+    pub(crate) fn follow(&self, other: Requests) {
+        *self.views() = std::mem::take(&mut *other.views());
+        self.join();
+    }
+
     /// Requested is what any view requests.
     fn join(&self) {
         let views = self.views();

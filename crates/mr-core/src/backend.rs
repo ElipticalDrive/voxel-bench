@@ -502,6 +502,9 @@ pub trait Backend: Send + Sync {
 pub struct PlanNode {
     /// The node's name in the structure.
     pub id: String,
+    /// The component it is an instance of, by its name in the library (of a node made again, its
+    /// original's); empty for a node of the system's own.
+    pub component: String,
     /// The component it is an instance of.
     pub decl: Component,
     /// The knob values it was compiled with.

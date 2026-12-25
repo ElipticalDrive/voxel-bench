@@ -119,7 +119,11 @@ fn child() {
     if crash.as_deref() == Some("triggered") {
         worker::serve(triggered).unwrap();
     } else {
-        worker::serve(move |_| make(&name, crash.as_deref())).unwrap();
+        let given = |_: &str, g: &mr_core::BuiltStructure| {
+            let waiting = Options { builds: Builds::Wait, ..Options::default() };
+            compiled(g, &mr_parts::library(), waiting).unwrap()
+        };
+        worker::serve_given(move |_| make(&name, crash.as_deref()), given).unwrap();
     }
 }
 
@@ -540,4 +544,88 @@ fn a_worker_reports_the_failure_of_its_program_as_a_thread_does() {
     assert!(failure.reason.contains("injected crash"), "{failure}");
     assert!(!thread.edges.is_empty(), "the failed program still shows its edges");
     println!("failed, the same status in a thread and a worker: {failure}");
+}
+
+/// [`MEDIUM`]'s structure, a history of its picture put behind it as its output, its picture
+/// itself shown as `bare`.
+fn with_history() -> mr_core::BuiltStructure {
+    let mut g = structure(MEDIUM);
+    let (name, from) = g.outputs[0].clone();
+    let view = mr_testing::input_of(&g, "camera data").to_string();
+    let mut history = mr_testing::node_of("history", "temporal_accumulate");
+    history.knobs.push(("weight".into(), 0.25));
+    g.nodes.push(history);
+    let mut last = mr_testing::link("history.colour", "history.last");
+    last.late = true;
+    g.edges.extend([mr_testing::link(&from.to_string(), "history.colour"), mr_testing::link(&view, "history.view"), last]);
+    g.outputs[0] = (name, mr_testing::end("history.colour"));
+    g.outputs.push(("bare".into(), from));
+    g
+}
+
+/// A structure handed to a running renderer takes over from what it runs, in a worker as on a
+/// thread, and a node of it is started over; what cannot be is refused, the renderer going on.
+/// Restarted, it is made again of the structure that took over last.
+#[test]
+fn a_running_renderer_takes_another_structure() {
+    let r = || compiled(&structure(MEDIUM), &mr_parts::library(), Options::default());
+    if r().is_none() {
+        return;
+    }
+    let thread = Renderer::start("thread", || make(MEDIUM, Some("wait")));
+    let worker = start(&format!("{MEDIUM} wait"));
+    let [mut thread, mut worker]: [Box<dyn Isolated>; 2] = [Box::new(thread), Box::new(worker)];
+    let given = sized(&structure(MEDIUM), SCREEN);
+    let view = mr_testing::input_of(&structure(MEDIUM), "camera data").to_string();
+    let run = |r: &dyn Isolated, tmax: f64| -> Shot {
+        r.shoot_with(vec![("prim".into(), "tmax".into(), tmax)], vec![], true).wait().unwrap()
+    };
+    let mut all = vec![];
+    for r in [&mut thread, &mut worker] {
+        r.shoot_with(vec![], given.clone(), true).wait().unwrap();
+        let mut shots = vec![];
+        r.take_structure(&with_history()).wait().unwrap().unwrap();
+        let first = run(&**r, 30.0);
+        assert_eq!(first.took, Some(Ok(())));
+        assert!(!first.restarted.contains(&view), "{:?}", first.restarted);
+        shots.push(first);
+        // Another picture: the history shows in it; started over, it does not.
+        shots.push(run(&**r, 4.0));
+        r.start_over(vec!["history".into()]).wait().unwrap().unwrap();
+        shots.push(run(&**r, 30.0));
+        let outputs = |s: &Shot| s.outputs.clone().unwrap();
+        let bare = |s: &Shot| outputs(s)[0].words == outputs(s)[1].words;
+        assert_eq!(shots.iter().map(bare).collect::<Vec<_>>(), [true, false, true]);
+        assert!(r.start_over(vec!["nobody".into()]).wait().unwrap().unwrap_err().contains("no node"));
+        // One that does not compile is told by the next shot, one that cannot cross at once.
+        let mut wrong = with_history();
+        wrong.nodes[0].component = "no_such_component".into();
+        r.take_structure(&wrong).wait().unwrap().unwrap();
+        let refused = run(&**r, 4.0);
+        assert!(refused.took.as_ref().unwrap().as_ref().unwrap_err().contains("no_such_component"), "{:?}", refused.took);
+        assert!(!bare(&refused), "the history went on");
+        shots.push(refused);
+        let restarted = r.restart().wait().unwrap();
+        assert_eq!(restarted.refused, Vec::<String>::new());
+        shots.push(r.shoot_with(vec![], given.clone(), true).wait().unwrap());
+        assert_eq!(outputs(&shots[4]).len(), 2, "made of the structure handed");
+        assert!(bare(&shots[4]), "restarted, its first frame");
+        all.push(shots.into_iter().map(|s| (s.outputs, s.took, s.restarted)).collect::<Vec<_>>());
+    }
+    assert!(all[0] == all[1], "the worker gives other than the thread");
+    let mut checked = with_history();
+    checked.checked = true;
+    let why = worker.take_structure(&checked).wait().unwrap().unwrap_err();
+    assert!(why.contains("would be lost: that it is made for a check"), "{why}");
+}
+
+/// Every shipped renderer's structure crosses to a worker as it is, none losing anything.
+#[test]
+fn every_shipped_structure_can_be_handed_to_a_worker() {
+    let shipped = mr_testing::shipped();
+    let lost: Vec<String> = shipped
+        .iter()
+        .filter_map(|(name, g)| Some(format!("{name}: {}", Worker::start_built(name, Command::new("no-such-program"), "", g).err()?)))
+        .collect();
+    assert_eq!(lost, Vec::<String>::new(), "of {}", shipped.len());
 }

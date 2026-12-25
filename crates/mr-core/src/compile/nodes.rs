@@ -115,11 +115,12 @@ pub(super) struct Making<'a> {
 }
 
 impl Making<'_> {
-    /// Adds a node, its inputs not bound yet; returns it.
-    pub(super) fn add(&mut self, id: String, decl: Component, knobs: Knobs, object: Object, engines: Vec<usize>) -> usize {
+    /// Adds node `id`, of the component named `component` (empty: the system's own), its inputs not
+    /// bound yet; returns it.
+    pub(super) fn add(&mut self, (id, component): (String, &str), decl: Component, knobs: Knobs, object: Object, engines: Vec<usize>) -> usize {
         let slots = (self.slot_count..self.slot_count + decl.outputs.len()).collect();
         self.slot_count += decl.outputs.len();
-        self.nodes.push(Node { id, bound: vec![None; decl.inputs.len()], decl, knobs, slots, split: engines.len() > 1 });
+        self.nodes.push(Node { id, component: component.into(), bound: vec![None; decl.inputs.len()], decl, knobs, slots, split: engines.len() > 1 });
         self.objects.push(object);
         self.exec.push(engines);
         self.nodes.len() - 1
@@ -424,8 +425,10 @@ fn knobs_of(lib: &Library, structure: &BuiltStructure, spec: &NodeSpec, decl: &C
 
 /// Adds node `spec`, declared as `decl` with `knobs`, on `engines`; its object is made later.
 fn add_node(m: &mut Making, given: Given, spec: &NodeSpec, decl: Component, knobs: Knobs, engines: Vec<usize>) {
-    let object = SystemNode::of(given, &spec.id).map_or(Object::Component, Object::System);
-    m.add(spec.id.clone(), decl, knobs, object, engines);
+    let system = SystemNode::of(given, &spec.id);
+    let component = if system.is_some() { "" } else { &spec.component };
+    let object = system.map_or(Object::Component, Object::System);
+    m.add((spec.id.clone(), component), decl, knobs, object, engines);
 }
 
 /// Whether the band `f` states fits its other facts and the APIs it has code for: at least one
