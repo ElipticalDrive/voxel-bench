@@ -607,8 +607,7 @@ const OPTION: Kind = Kind {
                 (passing(|_| {}), Thing::new("deaf", deaf))
             },
         }),
-        // The rule wants milliseconds; `device_wait` is stated in seconds.
-        rule("I6b", Core, Untrue),
+        rule("I6b", Core, Test("failure::a_time_limit_set_live_is_given_to_the_node_s_calls_alone")),
     ],
 };
 
