@@ -232,8 +232,7 @@ pub(crate) fn split(structure: &BuiltStructure, lib: &Library) -> Option<(BuiltS
                 for (_, part) in held(&p, structure.held(&e.node).output(&e.port)) {
                     g.outputs.push((name(n, part).into(), from(e, part)));
                     if let Some(parts) = asked {
-                        let sub = parts.iter().filter_map(|a| a.strip_prefix(part)?.strip_prefix('.')).map(String::from).collect();
-                        g.asked.push((name(n, part).into(), sub));
+                        g.asked.push((name(n, part).into(), of_part(parts, part)));
                     }
                 }
             }
@@ -246,6 +245,7 @@ pub(crate) fn split(structure: &BuiltStructure, lib: &Library) -> Option<(BuiltS
                 any = true;
                 // Its knobs, those its parts state and those handed to it, go to the members
                 // they act on.
+                let given = structure.given.iter().flatten().find(|(n, _)| *n == spec.name).map(|(_, parts)| parts);
                 let knobs: Vec<_> = spec.knobs.iter().copied().chain(crate::input::knobs(&p, &spec.fields)).collect();
                 for (k, part) in held(&p, structure.held(&spec.name).output(INPUT_PORT)) {
                     let m = p.member(k);
@@ -264,6 +264,10 @@ pub(crate) fn split(structure: &BuiltStructure, lib: &Library) -> Option<(BuiltS
                     let made = InputSpec { name: name(&spec.name, part).into(), ty: m.category_name(), fields, knobs, places: spec.places.clone() };
                     // Made a turn before already, where a group's readers read it too.
                     if !structure.inputs.iter().any(|i| i.name == made.name) {
+                        // What it is given holding, of the member what it holds of that.
+                        if let (Some(parts), Some(all)) = (given, &mut g.given) {
+                            all.push((made.name.clone(), of_part(parts, part)));
+                        }
                         g.inputs.push(made);
                     }
                 }
@@ -276,6 +280,11 @@ pub(crate) fn split(structure: &BuiltStructure, lib: &Library) -> Option<(BuiltS
         }
     }
     any.then_some((g, of))
+}
+
+/// Of `parts` of a value of a type of members, those of its member `part`: `PART.SUB` as `SUB`.
+fn of_part(parts: &[String], part: &str) -> Vec<String> {
+    parts.iter().filter_map(|p| p.strip_prefix(part)?.strip_prefix('.')).map(String::from).collect()
 }
 
 /// The name of the type of input node or group `node`.

@@ -38,7 +38,7 @@
 //! different sets of them (it is made one way, never copied for it).
 use std::collections::HashMap;
 
-use crate::structure::{End, BuiltStructure, NodeSpec};
+use crate::structure::{End, BuiltStructure, INPUT_PORT, NodeSpec};
 use crate::{Component, Invalid, Knobs, Library, Parts, Port};
 
 /// What one node's ports hold: per input and per output (by name), the bits of the parts held
@@ -466,6 +466,13 @@ pub(crate) fn gathered(structure: &BuiltStructure, lib: &Library) -> (BuiltStruc
     // What must be given (read, beside what is only shown), traced alike.
     let mut need_in = reads.clone();
     let mut need_out: HashMap<(usize, usize), u32> = HashMap::new();
+    // A value the rest of a program gives holds what it holds there, whoever reads it here.
+    for (name, parts) in structure.given.iter().flatten() {
+        let Some(o) = output_at(&End { node: name.clone(), port: INPUT_PORT.into() }) else { continue };
+        let bits = out_port(o).parts.as_ref().map_or(0, |p| p.bits(parts.iter().map(String::as_str))) & !stated(out_port(o));
+        *asked_out.entry(o).or_default() |= bits;
+        *need_out.entry(o).or_default() |= bits;
+    }
     // To a fixed point (cycles included).
     loop {
         let before = (asked_in.clone(), asked_out.clone(), need_in.clone(), need_out.clone());

@@ -416,7 +416,7 @@ pub(super) fn start(part: Part, lib: &Library, gates: &[Gate], inputs: &[crate::
     };
     // Made only of gates (and the nodes standing for what they read): an asynchronous node,
     // run only on a value arriving, roused when one joins what it reads.
-    let on_arrival = !arrivals.is_empty() && structure.nodes.iter().all(|n| arriving.contains(&n.id) || gates.iter().any(|g| g.node == n.id));
+    let on_arrival = !arrivals.is_empty() && structure.nodes.iter().all(|n| arriving.contains(&n.id) || gates.iter().any(|g| g.node == n.id && g.far().is_none()));
     let links = Arc::new(crate::gate::Links::default());
     let program = contained_compiler(|| {
         crate::gate::opening_into(&links, || make(&structure, lib, (&arrivals, gates, inputs)))

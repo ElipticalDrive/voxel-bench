@@ -37,11 +37,16 @@ impl<'a> Whole<'a> {
         self.gates.iter().any(|g| g.node == self.structure.nodes[n].id)
     }
 
+    /// Whether node `n` is a gate standing on an edge, not a far machine's run.
+    pub(super) fn is_on_edge(&self, n: usize) -> bool {
+        self.gates.iter().any(|g| g.node == self.structure.nodes[n].id && g.far().is_none())
+    }
+
     /// Whether an ordinary edge from `a` to `b` makes them one part's. An input node joins no
     /// parts by being read: whoever reads it, at whatever time, reads the value the caller set
     /// (the gates of its edge are that edge, so its part).
     pub(super) fn joins(&self, a: usize, b: usize) -> bool {
-        !self.is_input(a) || self.is_gate(b)
+        !self.is_input(a) || self.is_on_edge(b)
     }
 
     /// What `node` declares; none of an unknown component, refused by the program it falls in.

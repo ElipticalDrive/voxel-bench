@@ -1,7 +1,10 @@
 //! A unit on a far machine: the same program's worker process serving it over loopback (this
 //! test binary run again, its address taken by the system), the edge from its node to the
-//! reader here a gate with a real far end. The values it gives are the one-machine program's,
-//! exactly; a type with no stored form between machines is refused before anything runs, naming
+//! reader here a gate with a real far end, and one from a node here to a node there. The values it
+//! gives are the one-machine program's, exactly, whichever way they cross (late, through a gate,
+//! from the program's own input, from one far machine to another, shown by an output, with parts,
+//! as members, as a group); what would have the far machine run twice in a run is refused, said
+//! so; a type with no stored form between machines is refused before anything runs, naming
 //! the edge and both machines; a wrong key is refused; the far process killed is reported, named.
 //! A type with parts crosses holding what its readers here read: the far side gives exactly that.
 //! A switch and an edit here leave the far side's nodes running, their state kept; an edit of
@@ -142,6 +145,15 @@ fn apis() -> (&'static str, &'static str) {
 /// Two members: `a` numbers, `b` those numbers doubled.
 struct Duo;
 
+/// The value of a duo's member `K`.
+struct Member<const K: usize>(Vec<u32>);
+
+fn member<const K: usize>(category: Category) -> Port {
+    let up = |v: &mr_core::Value| v.downcast_ref::<Member<K>>().expect("a member").0.clone();
+    let down = |w: &[u32], _: Option<mr_core::Value>, _: u32| Box::new(Member::<K>(w.to_vec())) as mr_core::Value;
+    Port::of::<Member<K>>("").stored(Stored::new(1, up, down)).category(category)
+}
+
 const DUO: &[TypePart] = &[
     TypePart { name: "a", doc: "numbers", needs: &[] },
     TypePart { name: "b", doc: "the numbers doubled", needs: &[] },
@@ -149,8 +161,8 @@ const DUO: &[TypePart] = &[
 
 fn duo_variant(held: u32) -> Port {
     match held {
-        1 => numbers("").category(Category::new("duo a", "numbers")),
-        2 => numbers("").category(Category::new("duo b", "the numbers doubled")),
+        1 => member::<0>(Category::new("duo a", "numbers")),
+        2 => member::<1>(Category::new("duo b", "the numbers doubled")),
         _ => Port::of::<Duo>("").category(Category::new("duo", "two members")),
     }
 }
@@ -168,10 +180,10 @@ impl DynNode for Dueted {
         self.0 += 1;
         let a = vec![self.0, 2 * self.0, 7];
         if let Some(b) = self.2 {
-            io.put_value(b, Box::new(Arc::new(a.iter().map(|n| 2 * n).collect::<Vec<u32>>()) as Numbers));
+            io.put_value(b, Box::new(Member::<1>(a.iter().map(|n| 2 * n).collect())));
         }
         if let Some(at) = self.1 {
-            io.put_value(at, Box::new(Arc::new(a) as Numbers));
+            io.put_value(at, Box::new(Member::<0>(a)));
         }
     }
 }
@@ -181,9 +193,41 @@ struct Duet(Option<usize>, Option<usize>);
 
 impl DynNode for Duet {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let member = |at: Option<usize>| io.value(at.expect("held")).expect("given").downcast_ref::<Numbers>().expect("numbers").clone();
-        let (a, b) = (member(self.0), member(self.1));
+        let given = |at: Option<usize>| io.value(at.expect("held")).expect("given");
+        let a = given(self.0).downcast_ref::<Member<0>>().expect("its a").0.clone();
+        let b = given(self.1).downcast_ref::<Member<1>>().expect("its b").0.clone();
         io.put_value(0, Box::new(Arc::new(a.iter().zip(b.iter()).map(|(a, b)| a + b + 1000).collect::<Vec<u32>>()) as Numbers));
+    }
+}
+
+/// Gives member `K` of a duo: the run's number, twice it, seven, each times `K + 1`.
+struct Half<const K: usize>(u32);
+
+impl<const K: usize> DynNode for Half<K> {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        self.0 += 1;
+        let times = K as u32 + 1;
+        io.put_value(0, Box::new(Member::<K>(vec![times * self.0, times * 2 * self.0, times * 7])));
+    }
+}
+
+/// The numbers `now`, then those before, which start as them.
+struct Since;
+
+impl DynNode for Since {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let given = |k: usize| io.value(k).expect("connected").downcast_ref::<Numbers>().expect("numbers").to_vec();
+        io.put_value(0, Box::new(Arc::new([given(0), given(1)].concat()) as Numbers));
+    }
+}
+
+/// The words of what it reads.
+struct Seen(Stored);
+
+impl DynNode for Seen {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let words = (self.0.upload)(io.value(0).expect("connected"));
+        io.put_value(0, Box::new(Arc::new(words) as Numbers));
     }
 }
 
@@ -248,6 +292,30 @@ fn library() -> Library {
         functions: vec![f(vec![Read::Input { input: 0, how: Access::AtAny }, Read::Input { input: 1, how: Access::AtAny }], true)],
         ..plus.clone()
     };
+    let half_a = Component {
+        outputs: vec![Port { name: "half", ..duo_variant(1) }],
+        new: mr_core::node_maker(|_| Box::new(Half::<0>(0))),
+        ..counter.clone()
+    };
+    let half_b = Component {
+        outputs: vec![Port { name: "half", ..duo_variant(2) }],
+        new: mr_core::node_maker(|_| Box::new(Half::<1>(0))),
+        ..counter.clone()
+    };
+    let since = Component {
+        inputs: vec![numbers("now"), numbers("before").starts_as("now")],
+        functions: vec![f(vec![Read::Input { input: 0, how: Access::AtAny }, Read::Input { input: 1, how: Access::AtAny }], true)],
+        new: mr_core::node_maker(|_| Box::new(Since)),
+        ..plus.clone()
+    };
+    // The words of the camera data it reads.
+    let camera = mr_core::input::stored_type(&lib, "camera data").expect("camera data");
+    let stored = camera.stored.expect("a stored form");
+    let seen = Component {
+        inputs: vec![Port { name: "camera", ..camera }],
+        new: mr_core::node_maker(move |_| Box::new(Seen(stored))),
+        ..plus.clone()
+    };
     let dueted = Component {
         outputs: vec![duo("duo").gives("a").gives("b")],
         ..Component::new("A duo, other each run.", mr_core::node_maker(|k| Box::new(Dueted(0, k.member_out(0, "a"), k.member_out(0, "b")))))
@@ -262,6 +330,10 @@ fn library() -> Library {
     lib.components_mut().extend([
         ("dueted", mr_core::component_maker(move || dueted.clone())),
         ("duet", mr_core::component_maker(move || duet.clone())),
+        ("half_a", mr_core::component_maker(move || half_a.clone())),
+        ("half_b", mr_core::component_maker(move || half_b.clone())),
+        ("since", mr_core::component_maker(move || since.clone())),
+        ("seen", mr_core::component_maker(move || seen.clone())),
         ("framed", mr_core::component_maker(move || framed.clone())),
         ("piecewise", mr_core::component_maker(move || piecewise.clone())),
         ("shining", mr_core::component_maker(move || shining.clone())),
@@ -276,7 +348,7 @@ fn library() -> Library {
         ("far_view", mr_core::component_maker(far_view)),
         ("rays_kept", mr_core::component_maker(rays_kept)),
     ]);
-    let planted = ["dueted", "duet", "framed", "piecewise", "shining", "paired", "narrow", "wide", "counter", "still", "plus", "loose", "tight", "far_view", "rays_kept"];
+    let planted = ["dueted", "duet", "half_a", "half_b", "since", "seen", "framed", "piecewise", "shining", "paired", "narrow", "wide", "counter", "still", "plus", "loose", "tight", "far_view", "rays_kept"];
     derived(lib, &planted)
 }
 
@@ -405,6 +477,144 @@ fn grouped(machine: Option<&str>) -> mr_core::structure::Assembled {
     s.assembled(library()).unwrap_or_else(|e| panic!("{e}"))
 }
 
+/// A program by name, some of its nodes on machines `far-CASE-a` and `far-CASE-b` where `far`,
+/// else all on units here.
+fn crossing(case: &str, far: bool) -> mr_core::structure::Assembled {
+    let s = Structure::default();
+    let unit = |name: &str| {
+        let u = s.unit(&["cpu"]).named(name);
+        if far { u.on_machine(&format!("far-{case}-{name}")) } else { u }
+    };
+    let a = unit("a");
+    let counted = || s.node("counter").named("counted").out("numbers");
+    let plus = |name: &str| s.node("plus").named(name);
+    // What `there` gives, read here.
+    let read_here = |out: mr_core::structure::Output| {
+        let more = plus("more");
+        more.read("numbers", out);
+        s.output(more.out("more")).named("o");
+    };
+    match case {
+        "value" | "late" | "gated" => {
+            let there = plus("there").within(a);
+            let edge = there.read("numbers", counted());
+            match case {
+                "late" => _ = edge.late(),
+                "gated" => _ = edge.gate(mr_core::structure::Gate::default().knob("latency", 1.0)),
+                _ => {}
+            }
+            read_here(there.out("more"));
+        }
+        // One output read there twice, once late: two values in one run.
+        "both" => {
+            let counted = counted();
+            for (name, late) in [("now", false), ("before", true)] {
+                let there = plus(name).within(a);
+                let edge = there.read("numbers", counted.clone());
+                if late {
+                    edge.late();
+                }
+                s.output(there.out("more")).named(name);
+            }
+        }
+        "input" => {
+            let there = s.node("seen").named("there").within(a);
+            there.read("camera", s.input("camera data").named("cam").field("x", 2.0));
+            read_here(there.out("more"));
+        }
+        "parts" => {
+            let there = s.node("wide").named("there").within(a);
+            there.read("pairs", s.node("paired").named("counted").out("pairs"));
+            read_here(there.out("more"));
+        }
+        "members" => {
+            let there = s.node("duet").named("there").within(a);
+            there.read("duo", s.node("dueted").named("counted").out("duo"));
+            read_here(there.out("more"));
+        }
+        // A group read whole there: of values made here, or one of them made there too.
+        "group" | "mixed" => {
+            let (one, other) = (s.node("half_a").named("one"), s.node("half_b").named("other"));
+            let one = if case == "mixed" { one.within(a) } else { one };
+            let both = s.group("duo").named("both").member("a", one.out("half")).member("b", other.out("half"));
+            let there = s.node("duet").named("there").within(a);
+            there.read("duo", both);
+            read_here(there.out("more"));
+        }
+        // A late value that starts as another input: one entering too, or one made there.
+        "started" | "started_there" => {
+            let now = s.node("counter").named("now");
+            let now = if case == "started_there" { now.within(a) } else { now };
+            let there = s.node("since").named("there").within(a);
+            there.read("now", now.out("numbers"));
+            there.read("before", counted()).late();
+            read_here(there.out("more"));
+        }
+        // One machine's value read by two nodes of another, each an output of the program.
+        "between" => {
+            let counted = s.node("counter").named("counted").within(a).out("numbers");
+            let b = unit("b");
+            for name in ["left", "right"] {
+                let there = plus(name).within(b);
+                there.read("numbers", counted.clone());
+                s.output(there.out("more")).named(name);
+            }
+        }
+        "output" => {
+            let counted = s.node("counter").named("counted").within(a).out("numbers");
+            s.output(counted.clone()).named("counts");
+            read_here(counted);
+        }
+        "loose" => {
+            let there = s.node("tight").named("there").within(a);
+            there.read("loose", s.node("loose").named("counted").out("loose"));
+            read_here(there.out("more"));
+        }
+        // Back in the run it was made in.
+        "again" | "again_late" => {
+            let there = plus("there").within(a);
+            there.read("numbers", counted());
+            let here = plus("here");
+            here.read("numbers", there.out("more"));
+            let back = plus("back").within(a);
+            let edge = back.read("numbers", here.out("more"));
+            if case == "again_late" {
+                edge.late();
+            }
+            read_here(back.out("more"));
+        }
+        _ => panic!("no program `{case}`"),
+    }
+    s.assembled(library()).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// [`crossing`] `case` with its nodes on `machines` (`a`, `b`), each served by a process of its
+/// own, gives in each of `runs` runs what it gives with all of them here: every output's words,
+/// per run, `set` done to both before each.
+fn alike(case: &str, machines: &[&str], runs: u32, set: impl Fn(u32, &mut Program)) -> Vec<Vec<(String, Vec<u32>)>> {
+    let mut one = compile(&crossing(case, false)).unwrap();
+    let sides: Vec<FarSide> = machines.iter().map(|m| {
+        let machine = format!("far-{case}-{m}");
+        let side = start_built(&machine, "k", &format!("crossing {case}"));
+        far::reach(&machine, side.1, key("k"));
+        side
+    }).collect();
+    let mut two = compile(&crossing(case, true)).unwrap_or_else(|e| panic!("{case}: {e}"));
+    let next = |p: &mut Program| -> Vec<(String, Vec<u32>)> {
+        let given = p.next_stored().unwrap_or_else(|f| panic!("{case}: {f}"));
+        given.into_iter().map(|(name, words, _)| (name, words.to_vec())).collect()
+    };
+    let all = (1..=runs).map(|run| {
+        [&mut one, &mut two].into_iter().for_each(|p| set(run, p));
+        let (a, b) = (next(&mut one), next(&mut two));
+        assert_eq!(a, b, "{case}, run {run}");
+        a
+    });
+    let all = all.collect();
+    drop(sides);
+    all
+}
+
 fn compile(a: &mr_core::structure::Assembled) -> Result<Program, String> {
     Program::compile_with(&a.structure, &a.library, Options::default()).map_err(|e| format!("{e:?}"))
 }
@@ -418,6 +628,7 @@ fn child() {
     let older = env::var(OLDER).ok();
     let build = move || {
         let mut built = match built.split_once(' ').filter(|_| !built.starts_with("rays")) {
+            Some(("crossing", case)) => crossing(case, true),
             Some((source, reader)) => program(Some(&machine), source, reader),
             None if built == "grouped" => grouped(Some(&machine)),
             None if built.starts_with("rays") => {
@@ -509,6 +720,85 @@ fn a_node_on_a_far_machine_gives_what_it_gives_here_and_its_death_is_reported() 
 }
 
 #[test]
+fn a_far_node_reads_a_value_made_here() {
+    let given = alike("value", &["a"], 3, |_, _| {});
+    for (run, given) in (1..).zip(given) {
+        assert_eq!(given, [("o".to_string(), vec![2000 + run, 2000 + 2 * run, 2007])]);
+    }
+}
+
+#[test]
+fn a_far_node_reads_a_late_value_and_one_through_a_gate() {
+    let given = alike("late", &["a"], 3, |_, _| {});
+    assert!(given[0][0].1.is_empty(), "no value before the first run");
+    assert_eq!(given[2][0].1, [2002, 2004, 2007], "the run before's");
+    alike("gated", &["a"], 2, |_, _| {});
+    let given = alike("both", &["a"], 3, |_, _| {});
+    assert_eq!(given[2].iter().map(|g| &g.1[..]).collect::<Vec<_>>(), [&[1003, 1006, 1007][..], &[1002, 1004, 1007]]);
+}
+
+/// The program's own input node read there, set between runs: each run's value is the one set.
+#[test]
+fn a_far_node_reads_the_programs_own_input_as_it_is_set() {
+    let given = alike("input", &["a"], 3, |run, p| {
+        if run != 2 {
+            p.set_input_field("cam", "x", f64::from(run)).unwrap();
+        }
+    });
+    let x: Vec<u32> = given.iter().map(|g| g[0].1[0] - 1000).collect();
+    assert_eq!(x, [1.0f32.to_bits(), 1.0f32.to_bits(), 3.0f32.to_bits()]);
+}
+
+#[test]
+fn a_value_with_parts_and_one_of_members_enter_a_far_machine_as_held() {
+    assert_eq!(alike("parts", &["a"], 2, |_, _| {})[1][0].1, [2002, 2004, 2007, 1004, 1008, 1014]);
+    assert_eq!(alike("members", &["a"], 2, |_, _| {})[1][0].1, [2006, 2012, 2021]);
+}
+
+#[test]
+fn a_value_of_one_far_machine_is_read_on_another_and_an_output_shows_a_far_node() {
+    let given = alike("between", &["a", "b"], 3, |_, _| {});
+    assert_eq!(given[2].iter().map(|g| &g.1[..]).collect::<Vec<_>>(), [&[1003, 1006, 1007][..]; 2]);
+    let given = alike("output", &["a"], 2, |_, _| {});
+    assert_eq!(given[1].iter().map(|g| &g.1[..]).collect::<Vec<_>>(), [&[2, 4, 7][..], &[1002, 1004, 1007]]);
+}
+
+#[test]
+fn a_group_and_a_late_value_starting_as_another_enter_a_far_machine() {
+    assert_eq!(alike("group", &["a"], 2, |_, _| {})[1][0].1, [2006, 2012, 2021]);
+    let given = alike("started", &["a"], 2, |_, _| {});
+    assert_eq!(given[0][0].1, [1001, 1002, 1007, 1001, 1002, 1007], "it starts as this run's");
+}
+
+/// What `case` is refused for, nothing connected.
+fn refused(case: &str) -> String {
+    let a = crossing(case, true);
+    let said: Vec<String> = Program::refused(&a.structure, &a.library, Options::default()).iter().map(|e| e.to_string()).collect();
+    let [said] = &said[..] else { panic!("{case}: one refusal: {said:?}") };
+    said.clone()
+}
+
+#[test]
+fn what_is_not_built_of_values_entering_a_far_machine_is_refused_by_name() {
+    let said = refused("mixed");
+    assert!(said.contains("a group of values made on machine `far-mixed-a` and of others, read whole there: not built"), "{said}");
+    let said = refused("started_there");
+    assert!(said.starts_with("there.before: over a late edge it starts as `there.now`"), "{said}");
+    assert!(said.contains("machine `far-started_there-a`") && said.contains("not built"), "{said}");
+}
+
+/// A value going there, back here and there again in one run is a gap, said so before anything
+/// connects; across a run it is none.
+#[test]
+fn a_far_machine_running_twice_in_a_run_is_refused_and_by_a_late_edge_it_runs_once() {
+    let said = refused("again");
+    assert!(said.starts_with("here.more -> back.numbers: machine `far-again-a` would have to run twice in one run"), "{said}");
+    assert!(said.contains("not built; mark an edge late or asynchronous"), "{said}");
+    let given = alike("again_late", &["a"], 3, |_, _| {});
+    assert_eq!(given[2][0].1, [4002, 4004, 4007]);
+}
+
+#[test]
 fn a_type_with_parts_crosses_holding_what_is_read_here() {
     for reader in ["narrow", "wide"] {
         let machine = format!("far-{reader}");
@@ -533,6 +823,9 @@ fn a_wrong_key_is_refused() {
 
 #[test]
 fn a_type_with_no_stored_form_between_machines_is_refused_before_anything_runs() {
+    let said = refused("loose");
+    assert!(said.starts_with("counted.loose -> there.loose") && said.contains("no stored form"), "{said}");
+    assert!(said.contains("from this machine to machine `far-loose-a`"), "{said}");
     // No far side is started, nor reached: refused before anything connects.
     let a = program(Some("far-loose"), "loose", "tight");
     let said: Vec<String> = Program::refused(&a.structure, &a.library, Options::default()).iter().map(|e| e.to_string()).collect();
@@ -686,15 +979,18 @@ fn changes_library() -> Library {
 }
 
 /// `stepper` on a unit of machine `machine` (`None`: this one), read here asynchronously by
-/// `passed`, four values let wait.
-fn changes_program(machine: Option<&str>) -> mr_core::structure::Assembled {
+/// `passed`, four values let wait; `entering`, `stepper` here and `passed` there.
+fn changes_program(machine: Option<&str>, entering: bool) -> mr_core::structure::Assembled {
     let s = Structure::default();
     let mut there = s.unit(&["cpu"]).named("there");
     if let Some(m) = machine {
         there = there.on_machine(m);
     }
-    let stepper = s.node("stepper").named("stepper").within(there);
-    let passed = s.node("passed").named("passed");
+    let (mut stepper, mut passed) = (s.node("stepper").named("stepper"), s.node("passed").named("passed"));
+    match entering {
+        true => passed = passed.within(there),
+        false => stepper = stepper.within(there),
+    }
     passed.read("steps", stepper.out("steps")).asynchronous().knob("waiting", 4.0);
     s.output(passed.out("passed")).named("o");
     s.assembled(changes_library()).unwrap_or_else(|e| panic!("{e}"))
@@ -706,29 +1002,41 @@ fn changes_program(machine: Option<&str>) -> mr_core::structure::Assembled {
 fn changes_child() {
     let Ok(machine) = env::var(CHANGES_CHILD) else { return };
     let key = Key::from_env(KEY).unwrap();
-    far::serve(None, key, move || Ok(changes_program(Some(&machine))), compile).unwrap();
+    far::serve(None, key, move || Ok(changes_program(Some(&machine), env::var(BUILT).is_ok())), compile).unwrap();
+}
+
+/// The program of [`changes_program`], its far side served by a process of its own.
+fn changes_served(machine: &str, entering: bool) -> (Program, FarSide) {
+    let mut command = Command::new(env::current_exe().unwrap());
+    command.args(["--exact", mr_testing::test_name(module_path!(), "changes_child").as_str(), "--nocapture", "--test-threads=1"]);
+    command.env(CHANGES_CHILD, machine).env(KEY, "k").stdout(Stdio::piped());
+    if entering {
+        command.env(BUILT, "entering");
+    }
+    let side = listening(command.spawn().unwrap());
+    far::reach(machine, side.1, key("k"));
+    (compile(&changes_program(Some(machine), entering)).unwrap(), side)
 }
 
 #[test]
 fn a_type_of_changes_crosses_to_a_slower_reader_every_value_once_in_order() {
-    let mut command = Command::new(env::current_exe().unwrap());
-    command.args(["--exact", mr_testing::test_name(module_path!(), "changes_child").as_str(), "--nocapture", "--test-threads=1"]);
-    command.env(CHANGES_CHILD, "far-changes").env(KEY, "k").stdout(Stdio::piped());
-    let side = listening(command.spawn().unwrap());
-    far::reach("far-changes", side.1, key("k"));
-    let mut p = compile(&changes_program(Some("far-changes"))).unwrap();
-    // A reader slower than the far side: each run takes what waits, every value once, in order.
-    let (mut all, mut most) = (vec![], 0);
-    let start = std::time::Instant::now();
-    while all.len() < 12 {
-        assert!(start.elapsed() < std::time::Duration::from_secs(30), "values stopped arriving: {all:?}");
-        let took = values(&mut p).unwrap();
-        most = most.max(took.len());
-        all.extend(took);
-        std::thread::sleep(std::time::Duration::from_millis(20));
+    // Out of a far machine, and into one.
+    for (machine, entering) in [("far-changes", false), ("far-changes-in", true)] {
+        let (mut p, side) = changes_served(machine, entering);
+        // A reader slower than its source: each run takes what waits, every value once, in order.
+        let (mut all, mut most) = (vec![], 0);
+        let start = std::time::Instant::now();
+        while all.len() < 12 {
+            assert!(start.elapsed() < std::time::Duration::from_secs(30), "values stopped arriving: {all:?}");
+            let took = values(&mut p).unwrap();
+            most = most.max(took.len());
+            all.extend(took);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(all.iter().copied().eq(1..=all.len() as u32), "{machine}: {all:?}");
+        assert!(most > 1, "{machine}: no run took more than one: {all:?}");
+        drop(side);
     }
-    assert!(all.iter().copied().eq(1..=all.len() as u32), "{all:?}");
-    assert!(most > 1, "no run took more than one: {all:?}");
 }
 
 #[test]

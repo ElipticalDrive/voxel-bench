@@ -87,7 +87,7 @@ pub(super) fn crossed_shadows(
     late: &mut Late,
     arrived_own: &HashMap<Call, usize>,
 ) -> (OverGates, Vec<Invalid>) {
-    let is = |id: &str| matches!(SystemNode::of(given, id), Some(SystemNode::Gate(g)) if given.gates[g].open);
+    let is = |id: &str| matches!(SystemNode::of(given, id), Some(SystemNode::Gate(g)) if given.gates[g].open());
     let pending = (0..m.nodes.len()).filter(|&n| is(&m.nodes[n].id)).collect();
     let mut walker = Walker { m, late, arrived_own, pending, done: OverGates::default() };
     let mut errors = vec![];

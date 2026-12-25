@@ -93,8 +93,8 @@ pub struct Typed {
 /// component's name, by that name where it gives none or its type names no output read of it.
 pub fn written(structure: &BuiltStructure, description: &str, typed: impl Fn(&str) -> Option<Typed>) -> Result<String, String> {
     // Every field named: one added is either written below or the system's.
-    let BuiltStructure { topology, inputs, nodes, groups, edges, outputs, without, held, asked, stated, gated, refused, checked, unoffered, places: _ } = structure;
-    let set = [!without.is_empty(), !held.is_empty(), !asked.is_empty(), !stated.is_empty(), !gated.is_empty(), !refused.is_empty(), *checked, !unoffered.is_empty()];
+    let BuiltStructure { topology, inputs, nodes, groups, edges, outputs, without, held, asked, given, stated, gated, refused, checked, unoffered, places: _ } = structure;
+    let set = [!without.is_empty(), !held.is_empty(), !asked.is_empty(), given.is_some(), !stated.is_empty(), !gated.is_empty(), !refused.is_empty(), *checked, !unoffered.is_empty()];
     if set.contains(&true) || inputs.iter().any(|i| !i.knobs.is_empty()) {
         return Err("it holds what only the system sets".into());
     }

@@ -237,6 +237,10 @@ pub struct BuiltStructure {
     /// Per output, the parts of its type it asks, where not every one ([`crate::parts`]); set by
     /// the system.
     pub asked: Vec<(String, Vec<String>)>,
+    /// Of a far machine's part of a program ([`crate::far`]): per input node the rest of the
+    /// program gives a value, the parts of its type that value holds; set by the system. Its
+    /// outputs are all of one run, as the rest asks for them.
+    pub given: Option<Vec<(String, Vec<String>)>>,
     /// Per generator's output feeding an input node of a structure compiled with its generators
     /// ([`crate::feed::Generated::joined`]), the fields that input node was given (the parts of its
     /// type it states held, as the input node would); set by the system.
@@ -266,7 +270,8 @@ pub struct Through {
     /// The edge's source.
     pub source: End,
     /// Which of the edge's gates it is, counted from 1 in the order what crosses passes them; 0:
-    /// its far end, before them ([`crate::far`]).
+    /// none, but what a far machine runs ([`crate::far`]), each of its ports named by the end it
+    /// stands for.
     pub gate: usize,
 }
 
@@ -279,6 +284,7 @@ impl BuiltStructure {
     /// `end` as messages say it: a gate's as its edge's source through that gate.
     pub(crate) fn end_said(&self, end: &End) -> String {
         match self.through(&end.node) {
+            Some(Through { gate: 0, .. }) => end.port.clone(),
             Some(t) => format!("{} (through gate {})", t.source, t.gate),
             None => end.to_string(),
         }
@@ -286,9 +292,9 @@ impl BuiltStructure {
 
     /// `edge` as messages say it: one a gated edge became as that edge.
     pub(crate) fn edge_said(&self, edge: &EdgeSpec) -> String {
-        match self.through(&edge.from.node).or(self.through(&edge.to.node)) {
+        match [&edge.from.node, &edge.to.node].into_iter().filter_map(|n| self.through(n)).find(|t| t.gate > 0) {
             Some(t) => t.edge.clone(),
-            None => format!("{} -> {}", edge.from, edge.to),
+            None => format!("{} -> {}", self.end_said(&edge.from), self.end_said(&edge.to)),
         }
     }
 

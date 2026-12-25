@@ -302,8 +302,12 @@ fn joined_nodes(whole: &Whole, together: &[Together]) -> Vec<usize> {
 /// asynchronous to each other: where two or more parts that run something make outputs, each is a
 /// producer of its own and the caller's part takes what each finished. Outputs that must arrive
 /// together are one group's, whose makers are one part. A part made only of input nodes runs
-/// nothing: the caller sets its values.
+/// nothing: the caller sets its values. A far machine's part of a program is asked for all it
+/// gives by one run of the rest ([`crate::far`]): its outputs are the caller's part's.
 fn outputs_apart(whole: &Whole, roots: &[usize]) -> Vec<usize> {
+    if whole.structure.given.is_some() {
+        return vec![];
+    }
     let runs: HashSet<usize> = (0..roots.len()).filter(|&n| !whole.is_input(n)).map(|n| roots[n]).collect();
     let mut apart: Vec<usize> = vec![];
     for n in whole.structure.outputs.iter().filter_map(|(_, e)| whole.at(e)) {
@@ -550,14 +554,17 @@ impl Split {
     /// part reading them.
     fn add_sources(&mut self, whole: &Whole, part_of: &[PartId], part: PartId, shared: &Arc<Shared>, sources: Vec<Source>) {
         // A producer part made only of gates (the part of an asynchronous gated edge's gates).
-        let gates_only = |k: usize| (0..part_of.len()).filter(|&n| part_of[n] == Some(k)).all(|n| whole.is_gate(n));
+        let gates_only = |k: usize| (0..part_of.len()).filter(|&n| part_of[n] == Some(k)).all(|n| whole.is_on_edge(n));
         for Source { node, ports, outs, closures, readers } in sources {
             for (p, _) in ports.iter().zip(&closures).filter(|(_, c)| c.is_none()) {
                 let end = End { node: node.clone(), port: p.name.into() };
                 self.part(part).0.outputs.push((output_name(part, &node, p.name), end));
             }
             let gated = whole.structure.gated.iter().find(|(gate, _)| *gate == node);
-            let shown = gated.map_or(&node, |(_, through)| &through.source.node);
+            // What a far machine's run gives is said as its nodes there give it.
+            let far = whole.gates.iter().find(|g| g.node == node).and_then(|g| g.far());
+            let shown = far.map(|run| run.makers(&ports));
+            let shown = shown.as_ref().unwrap_or_else(|| gated.map_or(&node, |(_, through)| &through.source.node));
             for SourceReader { part: reader, most, in_cycle } in readers {
                 let arrival = Arrival {
                     node: node.clone(),

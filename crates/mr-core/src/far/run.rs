@@ -1,0 +1,554 @@
+//! What a structure puts on a far machine, as each end has it: there, the nodes of that machine's
+//! units with an input node per value entering them and an output per value leaving them
+//! ([`cut`]); here, one node of the system's own in the place of them all ([`Run`]), an input per
+//! value entering and an output per value leaving, its one function, once a run, one shot of the
+//! far side. So whatever orders the nodes of a program orders the far machine's among them.
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
+
+use crate::{
+    Access, Component, Domain, DynNode, FnDecl, InputElement, Invalid, Io, Knob, Library, Need, Port, Read,
+    model::{Out, Write},
+    of_system::Requests,
+    scheduler::waiting,
+    structure::{BuiltStructure, EdgeSpec, End, INPUT_PORT, InputSpec},
+    wire,
+};
+use super::{Session, identity};
+
+/// The machine of node `node` of `structure` (an input node's or a group's is this one).
+pub(crate) fn machine_of<'g>(structure: &'g BuiltStructure, node: &str) -> &'g crate::Machine {
+    static THIS: crate::Machine = crate::Machine::This;
+    match structure.nodes.iter().find(|n| n.id == node) {
+        Some(n) => structure.topology.machine_of(n),
+        None => &THIS,
+    }
+}
+
+/// Whether node `node` of `structure` is one of machine `machine`.
+fn on(structure: &BuiltStructure, machine: &str, node: &str) -> bool {
+    machine_of(structure, node).far() == Some(machine)
+}
+
+/// Whether what `end` reads is made by nodes of `machine` alone (a group's, every member's).
+fn made_on(structure: &BuiltStructure, machine: &str, end: &End) -> bool {
+    structure.sources(end).iter().all(|s| on(structure, machine, &s.node))
+}
+
+/// An edge entering a far machine's nodes, and the input node its value is there.
+#[derive(Clone)]
+struct Enters {
+    /// Its index in the structure.
+    edge: usize,
+    /// The input node's name: the output's (`cam.camera`), an input node's or a group's own.
+    name: String,
+    /// The port reading it, as the structure names it.
+    port: String,
+}
+
+/// The edges of `structure` ([`crate::groups::direct`]) entering the nodes of `machine`. Those with
+/// no mark reading one output are one input node there; any other has its own (its value may be
+/// another in the same run), those of one output told apart by number. The timing and the gates
+/// are kept here, so no name says them.
+fn entering(structure: &BuiltStructure, machine: &str) -> Vec<Enters> {
+    // Per output, how many input nodes it has, and the one of the edges with no mark.
+    let mut seen: HashMap<String, (usize, Option<String>)> = HashMap::new();
+    let mut out = vec![];
+    for (edge, e) in structure.edges.iter().enumerate() {
+        if !on(structure, machine, &e.to.node) || made_on(structure, machine, &e.from) {
+            continue;
+        }
+        let whole = e.from.port == INPUT_PORT && !structure.nodes.iter().any(|n| n.id == e.from.node);
+        let output = if whole { e.from.node.clone() } else { e.from.to_string() };
+        let plain = !e.iterated && !e.late && !e.asynchronous && e.gates.is_empty() && e.observe.is_none();
+        let (count, shared) = seen.entry(output.clone()).or_default();
+        let name = match shared.clone().filter(|_| plain) {
+            Some(name) => name,
+            None => {
+                *count += 1;
+                let name = if *count == 1 { output } else { format!("{output} ({count})") };
+                if plain {
+                    *shared = Some(name.clone());
+                }
+                name
+            }
+        };
+        out.push(Enters { edge, name, port: e.to.port.clone() });
+    }
+    out
+}
+
+/// The outputs of the nodes of `machine` something else of `structure`
+/// ([`crate::groups::direct`]) reads, each once.
+fn leaving(structure: &BuiltStructure, machine: &str) -> Vec<End> {
+    let read = structure.edges.iter().filter(|e| !on(structure, machine, &e.to.node)).map(|e| &e.from);
+    let mut out: Vec<End> = vec![];
+    for end in read.chain(structure.outputs.iter().map(|o| &o.1)).flat_map(|e| structure.sources(e)) {
+        if on(structure, machine, &end.node) && !out.contains(&end) {
+            out.push(end);
+        }
+    }
+    out
+}
+
+/// `structure` (its components in `lib`) as far machine `machine` runs it: the nodes of its units,
+/// those units on the machine running it (this one, there), each edge between them; an input
+/// node for each value entering them, named by the output it is, of its type and nothing more
+/// stated; and an output for each value leaving them, named by the output it shows. The
+/// program's input nodes all stand there by name and type, so that what a view requests of the
+/// system ([`crate::of_system`]) is requested there too. Refused where it has none of its units.
+pub fn cut(structure: &BuiltStructure, lib: &Library, machine: &str) -> Result<BuiltStructure, String> {
+    let structure = &*crate::groups::direct(structure);
+    let mut topology = structure.topology.clone();
+    topology.units.retain(|u| structure.topology.machine(u).far() == Some(machine));
+    if topology.units.is_empty() {
+        return Err(format!("the program has no unit on machine `{machine}`"));
+    }
+    topology.units.iter_mut().for_each(|u| u.machine = crate::Machine::This);
+    if topology.default.as_deref().is_some_and(|d| topology.unit(d).is_none()) {
+        topology.default = None;
+    }
+    let entering = entering(structure, machine);
+    let mut inputs: Vec<InputSpec> =
+        structure.inputs.iter().map(|i| InputSpec { fields: vec![], knobs: vec![], ..i.clone() }).collect();
+    // The generic parts made for the types bound to them: what one gives is of a known type.
+    let news = entering.iter().any(|x| !inputs.iter().any(|i| i.name == x.name));
+    let made = news.then(|| crate::split::typed(structure, lib).0);
+    for x in &entering {
+        if inputs.iter().any(|i| i.name == x.name) {
+            continue;
+        }
+        let e = &structure.edges[x.edge];
+        let port = made.as_ref().and_then(|(g, lib)| crate::groups::output(g, lib, &e.from).ok());
+        // One of no known type is refused with the structure.
+        let ty = port.map_or(String::new(), |p| p.category_name());
+        inputs.push(InputSpec { name: x.name.clone(), ty, fields: vec![], knobs: vec![], places: e.places.clone() });
+    }
+    let enters = |k: usize| entering.iter().find(|x| x.edge == k);
+    let edges = structure.edges.iter().enumerate().filter(|(_, e)| on(structure, machine, &e.to.node));
+    let edges = edges.map(|(k, e)| match enters(k) {
+        None => e.clone(),
+        Some(x) => EdgeSpec {
+            from: End { node: x.name.clone(), port: INPUT_PORT.into() },
+            to: e.to.clone(),
+            fuse: None,
+            iterated: false,
+            late: false,
+            asynchronous: false,
+            knobs: vec![],
+            gates: vec![],
+            observe: None,
+            places: e.places.clone(),
+        },
+    });
+    let whole = |g: &&crate::structure::GroupSpec| g.members.iter().all(|(_, m)| made_on(structure, machine, m));
+    Ok(BuiltStructure {
+        topology,
+        inputs,
+        nodes: structure.nodes.iter().filter(|n| on(structure, machine, &n.id)).cloned().collect(),
+        groups: structure.groups.iter().filter(whole).cloned().collect(),
+        edges: edges.collect(),
+        outputs: leaving(structure, machine).into_iter().map(|end| (end.to_string(), end)).collect(),
+        places: structure.places.clone(),
+        ..BuiltStructure::default()
+    })
+}
+
+/// What a caller tells a far machine of the values crossing, beside the cut both have: what
+/// follows from the whole program, which only the caller compiles.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Told {
+    /// Per output read here, the parts of its type its value holds, by name.
+    asked: Vec<(String, Vec<String>)>,
+    /// Per input node given a value, the parts of its type that value holds.
+    given: Vec<(String, Vec<String>)>,
+}
+
+/// `parts` held by the member `path` (itself where empty) of `whole` join `list`.
+fn hold(list: &mut Vec<(String, Vec<String>)>, whole: &str, path: &str, parts: Vec<String>) {
+    let k = list.iter().position(|(n, _)| n == whole).unwrap_or_else(|| {
+        list.push((whole.into(), vec![]));
+        list.len() - 1
+    });
+    let held = &mut list[k].1;
+    // Each member on the way to it is held for it.
+    let ends = path.match_indices('.').map(|(at, _)| at).chain((!path.is_empty()).then_some(path.len()));
+    let on_the_way = ends.map(|at| path[..at].to_string());
+    let parts = parts.into_iter().map(|p| if path.is_empty() { p } else { format!("{path}.{p}") });
+    for part in on_the_way.chain(parts) {
+        if !held.contains(&part) {
+            held.push(part);
+        }
+    }
+}
+
+impl Told {
+    pub(super) fn put(&self, m: wire::Out) -> wire::Out {
+        [&self.asked, &self.given].into_iter().fold(m, |m, list| {
+            list.iter().fold(m.u64(list.len() as u64), |m, (name, parts)| {
+                parts.iter().fold(m.str(name).u64(parts.len() as u64), |m, p| m.str(p))
+            })
+        })
+    }
+
+    pub(super) fn take(m: &mut wire::In) -> std::io::Result<Told> {
+        let strings = |m: &mut wire::In| (0..m.u64()?).map(|_| m.str()).collect::<std::io::Result<Vec<String>>>();
+        let list = |m: &mut wire::In| {
+            (0..m.u64()?).map(|_| Ok((m.str()?, strings(m)?))).collect::<std::io::Result<Vec<(String, Vec<String>)>>>()
+        };
+        Ok(Told { asked: list(m)?, given: list(m)? })
+    }
+
+    /// `cut` as its caller has it run: giving the outputs it reads, each holding what it holds
+    /// there, and fed what it gives; an edge from an input node it gives no value (its source
+    /// left out there by a feature) is left out here too.
+    pub(super) fn tell(self, cut: &mut BuiltStructure) {
+        cut.outputs.retain(|(o, _)| self.asked.iter().any(|(n, _)| n == o));
+        let fed = |node: &str| self.given.iter().any(|(n, _)| n == node);
+        let inputs = &cut.inputs;
+        cut.edges.retain(|e| fed(&e.from.node) || !inputs.iter().any(|i| i.name == e.from.node));
+        cut.asked = self.asked;
+        cut.given = Some(self.given);
+    }
+}
+
+/// What a program puts on a far machine it names.
+pub(crate) struct There {
+    machine: String,
+    /// What it runs, as that machine is asked ([`identity`]).
+    identity: Arc<str>,
+    /// Its input nodes requesting features of the system ([`crate::of_system`]).
+    views: Vec<String>,
+    entering: Vec<Enters>,
+    leaving: Vec<End>,
+}
+
+/// What `structure` puts on each far machine it names.
+pub(crate) fn there(structure: &BuiltStructure, lib: &Library) -> Vec<There> {
+    let direct = crate::groups::direct(structure);
+    let machines = structure.topology.far_machines().into_iter();
+    machines.filter_map(|m| {
+        let cut = cut(structure, lib, m).ok()?;
+        let views = cut.inputs.iter().filter(|i| !crate::features::stated_by(lib, &i.ty).is_empty());
+        Some(There {
+            machine: m.into(),
+            identity: identity(&cut, lib).into(),
+            views: views.map(|i| i.name.clone()).collect(),
+            entering: entering(&direct, m),
+            leaving: leaving(&direct, m),
+        })
+    }).collect()
+}
+
+/// A value entering a far run: its port here, the input node it is there and what that is given.
+#[derive(Clone)]
+struct Entering {
+    port: Port,
+    name: String,
+    element: InputElement,
+    /// The ends reading it there.
+    ends: Vec<End>,
+    /// The input its reader states it starts as ([`Port::starts_as`](field@Port::starts_as)),
+    /// where it enters over a late edge.
+    starts_as: Option<End>,
+}
+
+/// A value leaving a far run: its port here (named as the output there), and how it is written.
+#[derive(Clone)]
+struct Leaving {
+    port: Port,
+    /// The output there.
+    end: End,
+    how: Out,
+}
+
+/// A far machine's nodes as the compiler sees them here: one node of the system's own. Its ports
+/// are named by the ends of those nodes they stand for (`far.numbers`), so what is said of
+/// one says that.
+#[derive(Clone)]
+pub(crate) struct Run {
+    machine: String,
+    identity: Arc<str>,
+    views: Vec<String>,
+    entering: Vec<Enters>,
+    leaving: Vec<End>,
+    inputs: Vec<Entering>,
+    outputs: Vec<Leaving>,
+    told: Told,
+}
+
+/// `port` as a far run's named `name`: its type's own facts, none of what its node states.
+fn port_named(port: &Port, name: &End) -> Port {
+    Port {
+        name: wire::kept(&name.to_string()),
+        need: Need::Always,
+        asynchronous: true,
+        starts_as: None,
+        within: vec![],
+        offers: vec![],
+        uses: vec![],
+        only_with: vec![],
+        carries: vec![],
+        reads: vec![],
+        gives: vec![],
+        ..port.clone()
+    }
+}
+
+/// What member `end` is of the value at `whole` (nothing: that itself), its port `PORT.PART`
+/// where that one's is `PORT` ([`crate::members`]); none where it is no member of it.
+fn member<'a>(port: &'a str, whole: &str) -> Option<&'a str> {
+    let rest = port.strip_prefix(whole)?;
+    if rest.is_empty() { Some(rest) } else { rest.strip_prefix('.') }
+}
+
+/// Made only by the system, from a [`Run`].
+fn made_by_the_system(_: &crate::Knobs) -> Box<dyn DynNode> {
+    unreachable!("a far run's node is made by the system")
+}
+
+impl Run {
+    pub(crate) fn of(there: &There) -> Run {
+        let There { machine, identity, views, entering, leaving } = there;
+        Run {
+            machine: machine.clone(),
+            identity: identity.clone(),
+            views: views.clone(),
+            entering: entering.clone(),
+            leaving: leaving.clone(),
+            inputs: vec![],
+            outputs: vec![],
+            told: Told::default(),
+        }
+    }
+
+    /// The machine running it.
+    pub(crate) fn machine(&self) -> &str {
+        &self.machine
+    }
+
+    /// The id of its node: no name of a structure's, which are words.
+    pub(crate) fn node(&self) -> String {
+        format!("far run of {}", self.machine)
+    }
+
+    /// The nodes there making its outputs `ports`, each once, as messages say them.
+    pub(crate) fn makers(&self, ports: &[Port]) -> String {
+        let mut nodes: Vec<&str> = vec![];
+        for o in self.outputs.iter().filter(|o| ports.iter().any(|p| p.name == o.port.name)) {
+            if !nodes.contains(&o.end.node.as_str()) {
+                nodes.push(&o.end.node);
+            }
+        }
+        nodes.join(", ")
+    }
+
+    /// Whether edge `given` of the structure as given is one entering it.
+    pub(crate) fn takes(&self, given: usize) -> bool {
+        self.entering.iter().any(|x| x.edge == given)
+    }
+
+    /// Its input for the value of `port` read at `to` by the edge made of edge `given` of the
+    /// structure as given, `reader` the port reading it there and `late` the edge's mark.
+    pub(crate) fn enters(&mut self, given: usize, to: &End, port: &Port, (reader, late): (&Port, bool)) -> End {
+        let x = self.entering.iter().find(|x| x.edge == given).expect("an edge entering it");
+        let path = member(&to.port, &x.port).unwrap_or_default();
+        let name = if path.is_empty() { x.name.clone() } else { format!("{}.{path}", x.name) };
+        let k = self.inputs.iter().position(|i| i.name == name).unwrap_or_else(|| {
+            hold(&mut self.told.given, &x.name, path, crate::parts::given(port));
+            let starts_as = reader.starts_as.filter(|_| late).map(|s| End { node: to.node.clone(), port: s.into() });
+            let element = InputElement::given(&port.holding(0).category_name(), port, port.held);
+            self.inputs.push(Entering { port: port_named(port, to), name, element, ends: vec![], starts_as });
+            self.inputs.len() - 1
+        });
+        self.inputs[k].ends.push(to.clone());
+        End { node: self.node(), port: self.inputs[k].port.name.into() }
+    }
+
+    /// Its output for output `from` of one of its nodes, whose port is `port`, written `how`.
+    pub(crate) fn leaves(&mut self, from: &End, port: &Port, how: Option<Out>) -> End {
+        let made = port_named(port, from);
+        let name = made.name;
+        if !self.outputs.iter().any(|o| o.port.name == name) {
+            let mut whole = self.leaving.iter().filter(|s| s.node == from.node);
+            let of = whole.find_map(|s| Some((s, member(&from.port, &s.port)?)));
+            let (whole, path) = of.expect("an output read here");
+            // The whole is asked to hold the member, and in it what the member holds.
+            hold(&mut self.told.asked, &whole.to_string(), path, crate::parts::given(port));
+            let how = how.filter(|o| o.emits()).unwrap_or(Out::One);
+            self.outputs.push(Leaving { port: made, end: from.clone(), how });
+        }
+        End { node: self.node(), port: name.into() }
+    }
+
+    /// Once all its values are known: each entering late whose reader states what it starts as
+    /// starts as that input's value here. Refused where that is no value entering it.
+    pub(crate) fn starts(&mut self) -> Vec<Invalid> {
+        let mut refused = vec![];
+        let ends: Vec<(&'static str, Vec<End>)> = self.inputs.iter().map(|i| (i.port.name, i.ends.clone())).collect();
+        for i in &mut self.inputs {
+            let Some(start) = &i.starts_as else { continue };
+            i.port.starts_as = ends.iter().find(|(_, ends)| ends.contains(start)).map(|(name, _)| *name);
+            if i.port.starts_as.is_none() {
+                refused.push(Invalid::new(i.port.name, format!(
+                    "over a late edge it starts as `{start}`, whose value is not carried to machine `{}` for \
+                     it alone: not built; put what makes both on one machine",
+                    self.machine
+                )));
+            }
+        }
+        refused
+    }
+
+    /// Its declaration: one function once a run, reading every value entering and writing every
+    /// one leaving, with no code of its own, so run by any native API.
+    pub(crate) fn component(&self, lib: &Library) -> Component {
+        Component {
+            inputs: self.inputs.iter().map(|i| i.port.clone()).collect(),
+            outputs: self.outputs.iter().map(|o| o.port.clone()).collect(),
+            functions: vec![FnDecl {
+                reads: (0..self.inputs.len()).map(|input| Read::Input { input, how: Access::AtAny }).collect(),
+                writes: self.outputs.iter().enumerate().map(|(port, o)| Write::Output { port, how: o.how }).collect(),
+                apis: lib.apis().iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect(),
+                pure: false,
+                ..FnDecl::new("run", Domain::Once)
+            }],
+            ..Component::new("Runs a far machine's nodes, once a run.", crate::node_maker(made_by_the_system))
+        }
+    }
+
+    /// Its node, the far machine connected to and told what the values hold.
+    pub(crate) fn running(&self, requests: &Arc<Requests>) -> Result<Box<dyn DynNode>, String> {
+        let session = Session::of(&self.machine, &self.identity, &self.told)?;
+        Ok(Box::new(Running { run: self.clone(), session, requests: requests.clone(), extents: vec![] }))
+    }
+}
+
+/// A far run's node.
+struct Running {
+    run: Run,
+    session: Arc<Session>,
+    requests: Arc<Requests>,
+    /// Per output, the grid its last value was written over there.
+    extents: Vec<Option<[u32; 2]>>,
+}
+
+impl DynNode for Running {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let given = self.run.inputs.iter().enumerate().map(|(k, i)| {
+            let upload = i.port.stored.expect("checked: stored").upload;
+            let words = io.value(k).map(upload).unwrap_or_default();
+            ((i.name.clone(), i.element.clone(), words), i.port.changes.is_some())
+        });
+        let given = given.collect();
+        // What this program requests of the system, any view of it, each view there requests.
+        let asks = |view: &String| {
+            let asked = crate::of_system::OF_SYSTEM.iter().map(|f| (f.name, f64::from(u8::from(self.requests.ask(f)))));
+            asked.map(|(name, on)| (view.clone(), name.to_string(), on)).collect::<Vec<Knob>>()
+        };
+        let knobs = self.run.views.iter().flat_map(asks).collect();
+        let shown = waiting(|| self.session.run(given, knobs)).unwrap_or_else(|e| panic!("{e}"));
+        self.extents.clear();
+        for (k, o) in self.run.outputs.iter().enumerate() {
+            let name = o.port.name;
+            let Some(value) = shown.iter().find(|v| v.name == name) else {
+                panic!("machine `{}` gives no output `{name}`", self.run.machine)
+            };
+            let parts = crate::parts::given(&o.port);
+            if value.parts != parts {
+                let said = |p: &[String]| if p.is_empty() { "no part".into() } else { p.join(", ") };
+                panic!(
+                    "the far side's `{name}` holds {} of its type, and the value here holds {}: they differ",
+                    said(&value.parts),
+                    said(&parts)
+                );
+            }
+            let stored = o.port.stored.expect("checked: stored");
+            io.outputs[k] = Some((stored.download)(&value.words, None, stored.held));
+            self.extents.push(value.extent);
+        }
+    }
+
+    fn extents(&self) -> Vec<Option<[u32; 2]>> {
+        self.extents.clone()
+    }
+}
+
+/// The edges of a structure, by index, some machine's run of them being refused, and why.
+type Again = (HashSet<usize>, Vec<Invalid>);
+
+/// What `structure` asks a far machine to run more than once in a run: what its nodes give is
+/// read elsewhere, and something made of it goes back to them in the same run (`at`: the far
+/// machine of a node; `in_run`: whether an edge carries its value within the run it was made
+/// in). Refused, naming the machine and an edge on the way back, with the edges closing the way. A cycle of the structure itself is left
+/// to be refused as one.
+pub(crate) fn again<'g>(
+    structure: &'g BuiltStructure,
+    at: impl Fn(&str) -> Option<&'g str>,
+    in_run: impl Fn(&EdgeSpec) -> bool,
+) -> Again {
+    /// A far machine as one, or a node of this one.
+    type At<'g> = (Option<&'g str>, &'g str);
+    if structure.topology.far_machines().is_empty() {
+        return Again::default();
+    }
+    let edges: Vec<(usize, &EdgeSpec, At, At)> = structure.edges.iter().enumerate().filter(|(_, e)| in_run(e)).map(|(k, e)| {
+        let as_one = |id: &'g str| at(id).map_or((None, id), |m| (Some(m), ""));
+        (k, e, as_one(e.from.node.as_str()), as_one(e.to.node.as_str()))
+    }).collect();
+    // What `from` leads to over `links`, itself only where they lead back to it.
+    fn reached<'g>(from: At<'g>, links: &[(At<'g>, At<'g>)]) -> HashSet<At<'g>> {
+        let (mut seen, mut todo) = (HashSet::new(), vec![from]);
+        while let Some(x) = todo.pop() {
+            todo.extend(links.iter().filter(|l| l.0 == x).map(|l| l.1).filter(|&y| seen.insert(y)));
+        }
+        seen
+    }
+    let (mut dropped, mut refused): Again = Again::default();
+    // The machines on cycles of the structure itself.
+    let mut left: HashSet<&str> = HashSet::new();
+    loop {
+        let links: Vec<(At, At)> =
+            edges.iter().filter(|(k, _, a, b)| a != b && !dropped.contains(k)).map(|&(_, _, a, b)| (a, b)).collect();
+        let back: Vec<(At, At)> = links.iter().map(|&(a, b)| (b, a)).collect();
+        let machines = structure.topology.far_machines().into_iter().map(|m| (Some(m), ""));
+        let mut machines = machines.filter(|m| !left.contains(m.0.expect("far")));
+        let Some(first) = machines.find(|&m| reached(m, &links).contains(&m)) else {
+            return (dropped, refused);
+        };
+        let round: HashSet<At> = reached(first, &links).intersection(&reached(first, &back)).copied().collect();
+        // Among the nodes themselves, whether one is made of what itself gives.
+        fn node(e: &EdgeSpec) -> (At<'_>, At<'_>) {
+            ((None, &e.from.node), (None, &e.to.node))
+        }
+        let plain = edges.iter().filter(|(_, e, a, b)| !e.iterated && round.contains(a) && round.contains(b));
+        let plain: Vec<(At, At)> = plain.map(|(_, e, ..)| node(e)).collect();
+        if plain.iter().any(|&(x, _)| reached(x, &plain).contains(&x)) {
+            left.extend(round.iter().filter_map(|x| x.0));
+            continue;
+        }
+        // The machine given back what is made of its own; where none is, each waits for the others
+        // and the first is said.
+        let given_back = |m: &&&'g str| {
+            let of = |id: &str| at(id) == Some(**m);
+            let apart = edges.iter().filter(|(k, e, ..)| !dropped.contains(k) && !of(&e.from.node));
+            let links: Vec<(At, At)> = apart.map(|(_, e, ..)| node(e)).collect();
+            let out = edges.iter().filter(|(k, e, ..)| !dropped.contains(k) && of(&e.from.node) && !of(&e.to.node));
+            out.flat_map(|(_, e, ..)| reached(node(e).1, &links)).any(|x| of(x.1))
+        };
+        let on: Vec<&str> =
+            structure.topology.far_machines().into_iter().filter(|m| round.contains(&(Some(*m), ""))).collect();
+        let machine = on.iter().find(given_back).copied().unwrap_or(on[0]);
+        let one = (Some(machine), "");
+        let closing = edges.iter().filter(|(k, _, a, b)| a != b && (*a == one || *b == one) && !dropped.contains(k));
+        let closing: Vec<_> = closing.filter(|(_, _, a, b)| round.contains(a) && round.contains(b)).collect();
+        let (_, e, ..) = closing.iter().find(|(_, _, _, b)| *b == one).expect("a way back");
+        refused.push(Invalid::new(structure.edge_said(e), format!(
+            "machine `{machine}` would have to run twice in one run (what it gives is read elsewhere, and what is \
+             made of that goes back to it): not built; mark an edge late or asynchronous"
+        )));
+        dropped.extend(closing.iter().map(|(k, ..)| *k));
+    }
+}

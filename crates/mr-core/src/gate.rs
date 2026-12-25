@@ -49,10 +49,15 @@
 //! arrived, each value given to them as it crossed, which its readers then call. Lost pieces
 //! leave zeros in those words as in any others. A gate on an edge carrying a type with no stored
 //! form is a type mismatch: nothing of such a value can be sent as bytes.
+//!
+//! What a far machine runs stands among the gates as one node of the system's own
+//! ([`crate::far`]): an edge from or to a node there is one from or to that node, the gates it
+//! states on it as on any other.
 use std::{
     io::{self, BufReader, BufWriter, Read as _, Write as _},
     net::{Shutdown, TcpListener, TcpStream},
     cell::RefCell,
+    collections::HashSet,
     sync::{
         Arc, Condvar, Mutex, Weak,
         atomic::{AtomicU64, Ordering},
@@ -65,6 +70,7 @@ use std::{
 use crate::{
     Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Library, Port, Read, Stored,
     compile::{EdgeShown, Invalid},
+    far::{Run, There, machine_of},
     structure::{EdgeSpec, End, GateSpec, BuiltStructure, NodeSpec, Through},
     model::{Out, Write},
     scheduler::waiting,
@@ -200,61 +206,31 @@ impl std::fmt::Display for Setting {
     }
 }
 
-/// A gate as the compiler sees it: the system's node standing on its edge.
+/// A gate as the compiler sees it: the system's node standing on its edge, or in the place of a
+/// far machine's nodes.
 #[derive(Clone)]
 pub(crate) struct Gate {
     pub(crate) node: String,
-    port: Port,
-    how: Out,
-    setting: Setting,
-    /// It carries open functions: their state's words cross, made again on the far side.
-    pub(crate) open: bool,
+    crosses: Crosses,
     /// Where its relay counts what it does: the program's ([`Expanded::sharing`]).
     traffic: Arc<Traffic>,
     /// What the program's views request of the system, told to a far machine.
     requests: Arc<crate::of_system::Requests>,
-    /// Its far end, where it crosses from a far machine ([`crate::far`]): it reads nothing here.
-    far: Option<FarEnd>,
 }
 
-/// The connection to a far machine, shared by the gates reading from it, and the parts each of
-/// their outputs there is asked; no connection until the first gate is made.
-type Shared = Arc<Mutex<(crate::far::Asked, Option<Arc<crate::far::Session>>)>>;
-
-/// A gate's far end: the far machine its value comes from, the output there giving it, what that
-/// machine runs ([`crate::far::identity`]), and the connection to it the program's gates from
-/// that machine share, taken by the first made.
+/// What a gate's node carries its values over.
 #[derive(Clone)]
-struct FarEnd {
-    machine: String,
-    output: String,
-    identity: Arc<str>,
-    session: Shared,
-}
-
-/// A far machine's nodes' outputs, as a gate's far end reads them: holding the parts `parts`.
-struct FarCrossing {
-    stored: Stored,
-    output: String,
-    parts: Vec<String>,
-    session: Arc<crate::far::Session>,
-    requests: Arc<crate::of_system::Requests>,
-}
-
-impl DynNode for FarCrossing {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        let given = waiting(|| self.session.value(&self.output, &self.requests)).unwrap_or_else(|e| panic!("{e}"));
-        if given.parts != self.parts {
-            let said = |p: &[String]| if p.is_empty() { "no part".into() } else { p.join(", ") };
-            panic!(
-                "the far side's `{}` holds {} of its type, and the edge here holds {}: they differ",
-                self.output,
-                said(&given.parts),
-                said(&self.parts)
-            );
-        }
-        io.outputs[0] = Some((self.stored.download)(&given.words, None, self.stored.held));
-    }
+enum Crosses {
+    /// The bench's own relay, on one edge.
+    Relay {
+        port: Box<Port>,
+        how: Out,
+        setting: Setting,
+        /// It carries open functions: their state's words cross, made again past it.
+        open: bool,
+    },
+    /// The connection to a far machine, whose nodes run between what enters and what leaves.
+    Far(Run),
 }
 
 /// The id of node `id` made again on the far side of gate `gate`, over the state words that
@@ -269,9 +245,26 @@ fn made_by_the_system(_: &crate::Knobs) -> Box<dyn DynNode> {
 }
 
 impl Gate {
+    /// Whether it carries open functions.
+    pub(crate) fn open(&self) -> bool {
+        matches!(self.crosses, Crosses::Relay { open: true, .. })
+    }
+
+    /// What it runs on a far machine, where it is no gate on an edge.
+    pub(crate) fn far(&self) -> Option<&Run> {
+        match &self.crosses {
+            Crosses::Far(run) => Some(run),
+            Crosses::Relay { .. } => None,
+        }
+    }
+
     /// Its declaration: the edge's type in and out, one function once a run reading the
     /// whole value and writing it whole, with no code of its own, so run by any native API.
     pub(crate) fn component(&self, lib: &Library) -> Component {
+        let (port, how, open) = match &self.crosses {
+            Crosses::Relay { port, how, open, .. } => (port, *how, *open),
+            Crosses::Far(run) => return run.component(lib),
+        };
         // Its input takes an asynchronous edge: a gate and the node it feeds are together an
         // asynchronous node with an asynchronous input.
         let port = Port {
@@ -279,27 +272,10 @@ impl Gate {
             offers: vec![],
             uses: vec![],
             asynchronous: true,
-            ..self.port.clone()
+            ..(**port).clone()
         };
         let apis: Vec<&'static str> = lib.apis().iter().filter(|(_, a)| a.facts.native).map(|(n, _)| *n).collect();
-        if self.far.is_some() {
-            // Its far end gives the value: it reads nothing here.
-            let port = Port { within: vec![], offers: vec![], uses: vec![], ..self.port.clone() };
-            return Component {
-                outputs: vec![port],
-                functions: vec![FnDecl {
-                    writes: vec![Write::Output { port: 0, how: self.how }],
-                    apis,
-                    pure: false,
-                    ..FnDecl::new("cross", Domain::Once)
-                }],
-                ..Component::new(
-                    "Carries a value across a gate from a far machine.",
-                    crate::node_maker(made_by_the_system),
-                )
-            };
-        }
-        if self.open {
+        if open {
             // Open functions: `cross` carries the words of the nodes they are made over (the
             // program gives and takes them, see `Program::cross_closure`) and holds what
             // arrived; the nodes made again over those stand for its open function, which is
@@ -330,10 +306,7 @@ impl Gate {
                     input: 0,
                     how: Access::AtAny,
                 }],
-                writes: vec![Write::Output {
-                    port: 0,
-                    how: self.how,
-                }],
+                writes: vec![Write::Output { port: 0, how }],
                 apis,
                 pure: false,
                 ..FnDecl::new("cross", Domain::Once)
@@ -347,24 +320,17 @@ impl Gate {
 
     /// Its node: the connections opened, the relay running.
     pub(crate) fn crossing(&self) -> Result<Box<dyn DynNode>, String> {
-        if let Some(far) = &self.far {
-            let mut shared = far.session.lock().unwrap_or_else(|e| e.into_inner());
-            let (asked, session) = &mut *shared;
-            let session = match session {
-                Some(s) => s.clone(),
-                None => session.insert(crate::far::Session::of(&far.machine, &far.identity, asked)?).clone(),
-            };
-            let stored = self.port.stored.expect("checked: stored");
-            let parts = crate::parts::given(&self.port);
-            return Ok(Box::new(FarCrossing { stored, output: far.output.clone(), parts, session, requests: self.requests.clone() }));
-        }
-        let link = Link::open(self.setting, &self.traffic)
+        let (port, setting, open) = match &self.crosses {
+            Crosses::Relay { port, setting, open, .. } => (port, *setting, *open),
+            Crosses::Far(run) => return run.running(&self.requests),
+        };
+        let link = Link::open(setting, &self.traffic)
             .map_err(|e| format!("its connections could not be opened: {e}"))?;
-        if self.open {
+        if open {
             return Ok(Box::new(OpenGate { link, layout: vec![], words: vec![] }));
         }
         Ok(Box::new(ValueGate {
-            stored: self.port.stored.expect("checked: stored"),
+            stored: port.stored.expect("checked: stored"),
             link,
         }))
     }
@@ -375,13 +341,15 @@ impl Gate {
 pub(crate) struct Expanded {
     pub(crate) structure: BuiltStructure,
     pub(crate) gates: Vec<Gate>,
-    /// Per edge of the structure given, the edge into its input here (an index); `Err`: the far
-    /// machine running it, both its ends there.
+    /// Per edge of the structure given, the edge into its input here (an index; several entering a
+    /// far machine as one value have one); `Err`: why there is none, as its report says.
     last: Vec<Result<usize, String>>,
     /// The gated ones.
     edges: Vec<Gated>,
     /// Per edge of the structure given, as written.
     given: Vec<String>,
+    /// Per node of a far machine, the node standing for what that machine runs.
+    away: Vec<(String, String)>,
 }
 
 /// A gated edge: its index in the structure given, as written, its gates as shown, whether it was
@@ -397,24 +365,47 @@ fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
     Invalid::new(at, reason)
 }
 
+/// The run of machine `machine` among `runs`.
+fn run_of<'r>(runs: &'r mut [Run], machine: &str) -> &'r mut Run {
+    runs.iter_mut().find(|r| r.machine() == machine).expect("a run of each far machine")
+}
+
+/// The far machines of `structure` whose values something here is made of (`far`: the far
+/// machine of a node).
+fn read_here<'g>(structure: &'g BuiltStructure, far: &impl Fn(&str) -> Option<&'g str>) -> HashSet<&'g str> {
+    let mut read: HashSet<&str> = structure.outputs.iter().filter_map(|(_, end)| far(&end.node)).collect();
+    loop {
+        let before = read.len();
+        for e in &structure.edges {
+            if let Some(m) = far(&e.from.node)
+                && far(&e.to.node).is_none_or(|to| to != m && read.contains(to))
+            {
+                read.insert(m);
+            }
+        }
+        if read.len() == before {
+            return read;
+        }
+    }
+}
+
 /// `structure` with every gate a node of its own on its edge: `A.x -> B.y gate gate` becomes
 /// `A.x -> g1`, `g1 -> g2` (in this run) and `g2 -> B.y` (the edge's own timing). With
 /// `force`, a gated plain edge into an input taking asynchronous edges becomes one. And what is
 /// refused, the checks after it going on: an edge refused, here or before
 /// ([`BuiltStructure::refused`](field@BuiltStructure::refused)), stays without its gates.
 ///
-/// An edge from a node of a far machine to one here is gated by a gate whose far end is that
-/// machine ([`crate::far`]), before the gates it states; one between two nodes of the same far
-/// machine is run there; the far machines' nodes are left out. `identities`: per far machine,
-/// what this program puts there ([`crate::far::identity`]); the edge's value is asked there
-/// holding the parts it holds here, by the name `names` gives it, per edge
-/// ([`crate::far::output_names`]; a member's asked of the whole as the member and its parts).
+/// What `there` says each far machine runs ([`crate::far`]) stands as one node in the place of
+/// its nodes, `origins` saying of which edge of the structure as given each edge here is made: an
+/// edge from one of them is one from that node, an edge into one of them one into it, gated as
+/// it states, one refused gone; one between two of them is run there. A machine nothing here is
+/// made of is asked nothing.
 pub(crate) fn expand(
     structure: &BuiltStructure,
     lib: &Library,
     force: bool,
     inputs: &[crate::input::Input],
-    (identities, names): (&[(String, String)], &[crate::far::OutputName]),
+    (there, origins): (&[There], &[usize]),
 ) -> (Expanded, Vec<Invalid>) {
     let mut out = Expanded {
         structure: BuiltStructure {
@@ -425,14 +416,14 @@ pub(crate) fn expand(
         last: vec![],
         edges: vec![],
         given: structure.edges.iter().map(|e| format!("{} -> {}", e.from, e.to)).collect(),
+        away: vec![],
     };
     let mut errors = vec![];
-    // The connection to each far machine, shared by its gates.
-    let mut sessions: Vec<(String, Shared)> = vec![];
-    for (name, end) in &structure.outputs {
-        if let Some(m) = crate::far::machine_of(structure, &end.node).far() {
-            errors.push(invalid(name, format!("an output of a node on machine `{m}`: an output is shown here, so it reads a node of this machine, which reads that one")));
-        }
+    let mut runs: Vec<Run> = there.iter().map(Run::of).collect();
+    // An input node is this machine's, wherever nodes placed nowhere run.
+    let far = |id: &str| machine_of(structure, id).far().filter(|_| !inputs.iter().any(|i| i.node == id));
+    for n in structure.nodes.iter().filter(|n| far(&n.id).is_some() && lib.component(&n.component).is_none()) {
+        errors.push(invalid(&n.id, format!("no component `{}` in the library", n.component)));
     }
     let component = |end: &End| {
         let spec = structure.nodes.iter().find(|n| n.id == end.node)?;
@@ -441,47 +432,76 @@ pub(crate) fn expand(
             None => crate::parts::component(lib, structure, spec),
         }
     };
+    let crosses = |e: &EdgeSpec| far(&e.from.node) != far(&e.to.node);
+    let plain = |e: &EdgeSpec| !(e.iterated || e.late || e.asynchronous);
+    // Whether it becomes an asynchronous edge, where asked of it.
+    let takes = |e: &EdgeSpec| component(&e.to).and_then(|c| c.inputs.iter().find(|p| p.name == e.to.port).map(|p| p.asynchronous));
+    let forced = |e: &EdgeSpec| force && plain(e) && (crosses(e) || !e.gates.is_empty()) && takes(e) == Some(true);
+    let (twice, wrong) = crate::far::again(structure, far, |e| {
+        !structure.refused.contains(&e.to) && !e.late && !e.asynchronous && !forced(e)
+    });
+    errors.extend(wrong);
+    let read = read_here(structure, &far);
+    let mut mixed: Vec<usize> = vec![];
     for (of, e) in structure.edges.iter().enumerate() {
-        let machines = (crate::far::machine_of(structure, &e.from.node), crate::far::machine_of(structure, &e.to.node));
-        let far = match machines {
-            (from, to) if from == to => match from.far() {
-                Some(m) => {
-                    out.last.push(Err(m.to_string()));
-                    continue;
-                }
-                None => None,
-            },
-            (crate::Machine::Far(m), crate::Machine::This) => Some(m.clone()),
-            (from, to) => {
-                errors.push(invalid(
-                    format!("{} -> {}", e.from, e.to),
-                    format!("an edge from {from} to {to}: a far machine's nodes read only nodes of their own machine"),
-                ));
-                out.structure.refused.push(e.to.clone());
-                out.last.push(Ok(out.structure.edges.len()));
-                out.structure.edges.push(EdgeSpec { gates: vec![], ..e.clone() });
-                continue;
+        let (from_far, to_far) = (far(&e.from.node), far(&e.to.node));
+        let crossing = crosses(e);
+        let shown = format!("{} -> {}", e.from, e.to);
+        if let Some(m) = from_far.filter(|_| !crossing) {
+            if run_of(&mut runs, m).takes(origins[of]) && !mixed.contains(&origins[of]) {
+                mixed.push(origins[of]);
+                errors.push(invalid(&shown, format!(
+                    "a group of values made on machine `{m}` and of others, read whole there: not built; read each of its members"
+                )));
             }
-        };
-        if structure.refused.contains(&e.to) {
-            out.last.push(Ok(out.structure.edges.len()));
-            out.structure.edges.push(EdgeSpec { gates: vec![], ..e.clone() });
+            out.last.push(Err(format!("it is run on machine `{m}`, both its ends there")));
             continue;
         }
-        // An edge whose ends are not known is refused when the structure compiles.
+        let stay = |out: &mut Expanded, e: EdgeSpec| {
+            out.last.push(Ok(out.structure.edges.len()));
+            out.structure.edges.push(e);
+        };
+        if structure.refused.contains(&e.to) || twice.contains(&of) {
+            match crossing {
+                true => {
+                    out.structure.refused.push(e.to.clone());
+                    out.last.push(Err("it is refused".into()));
+                }
+                false => stay(&mut out, EdgeSpec { gates: vec![], ..e.clone() }),
+            }
+            continue;
+        }
+        if e.gates.is_empty() && !crossing {
+            stay(&mut out, e.clone());
+            continue;
+        }
         let ends = (component(&e.from), component(&e.to));
-        let (false, (Some(fc), Some(tc))) = (e.gates.is_empty() && far.is_none(), ends) else {
-            out.last.push(Ok(out.structure.edges.len()));
-            out.structure.edges.push(e.clone());
+        let known = |c: &Option<Component>, end: &End, outputs: bool| -> Result<usize, Option<Invalid>> {
+            let Some(c) = c else {
+                // One of an unknown component is said once, where it is made.
+                let none = !structure.nodes.iter().any(|n| n.id == end.node);
+                return Err(none.then(|| invalid(end, format!("no node `{}`", end.node))));
+            };
+            let (ports, kind) = if outputs { (&c.outputs, "output") } else { (&c.inputs, "input") };
+            ports.iter().position(|p| p.name == end.port).ok_or_else(|| {
+                let names: Vec<_> = ports.iter().map(|p| p.name).collect();
+                Some(invalid(end, format!("no {kind} `{}` (it has: {})", end.port, names.join(", "))))
+            })
+        };
+        let at = (known(&ends.0, &e.from, true), known(&ends.1, &e.to, false));
+        if crossing && (at.0.is_err() || at.1.is_err()) {
+            errors.extend([at.0.err(), at.1.err()].into_iter().flatten().flatten());
+            out.structure.refused.push(e.to.clone());
+            out.last.push(Err("it is refused".into()));
+            continue;
+        }
+        // Of an edge staying here, ends that are not known are refused when the structure compiles.
+        let (Ok(o), (Some(fc), Some(tc))) = (at.0, ends) else {
+            stay(&mut out, e.clone());
             continue;
         };
-        let Some(o) = fc.outputs.iter().position(|p| p.name == e.from.port) else {
-            out.last.push(Ok(out.structure.edges.len()));
-            out.structure.edges.push(e.clone());
-            continue;
-        };
-        let shown = format!("{} -> {}", e.from, e.to);
         let port = fc.outputs[o].clone();
+        let into = tc.inputs.iter().find(|p| p.name == e.to.port);
         let how = fc.functions.iter().find_map(|f| {
             f.writes.iter().find_map(|w| match w {
                 Write::Output { port, how } if *port == o => Some(*how),
@@ -490,15 +510,25 @@ pub(crate) fn expand(
         });
         let settings: Result<Vec<Setting>, String> = e.gates.iter().map(Setting::of).collect();
         // Between two machines, said where it is refused.
-        let between = far.as_ref().map(|m| format!(" (it goes from machine `{m}` to this machine)")).unwrap_or_default();
-        let refused = if e.fuse == Some(true) {
+        let machine = |m: Option<&str>| m.map_or(crate::Machine::This, |m| crate::Machine::Far(m.into()));
+        let between = match crossing {
+            true => format!(" (it goes from {} to {})", machine(from_far), machine(to_far)),
+            false => String::new(),
+        };
+        let other = into.filter(|p| crossing && p.ty != port.ty);
+        let refused = if let Some(p) = other {
+            let why = crate::split::whole_or_piece(&port, p).unwrap_or_default();
+            Some(format!("mismatched types: {} carries {}, {} takes {}{why}", e.from, port.category_name(), e.to, p.category_name()))
+        } else if to_far.is_some() && e.asynchronous && into.is_some_and(|p| !p.asynchronous) {
+            Some(format!("mismatched types: {} does not take an asynchronous edge", e.to))
+        } else if e.fuse == Some(true) {
             Some(format!("a gated edge is never fused: its gates stand on it in the compiled program{between}"))
-        } else if (how != Some(Out::Callable) || far.is_some()) && port.stored.is_none() {
+        } else if (how != Some(Out::Callable) || crossing) && port.stored.is_none() {
             Some(format!(
                 "mismatched types: a gate on an edge carrying {}, which has no stored form to send: a gate sends what crosses as bytes, and a value is bytes only in its type's stored form{between}",
                 port.category_name()
             ))
-        } else if far.is_some() && how == Some(Out::Callable) {
+        } else if crossing && how == Some(Out::Callable) {
             Some(format!("open functions do not cross to another machine: what they run over would have to{between}"))
         } else {
             settings.as_ref().err().cloned()
@@ -506,8 +536,14 @@ pub(crate) fn expand(
         if let Some(reason) = refused {
             errors.push(invalid(&shown, reason));
             out.structure.refused.push(e.to.clone());
-            out.last.push(Ok(out.structure.edges.len()));
-            out.structure.edges.push(EdgeSpec { gates: vec![], ..e.clone() });
+            match crossing {
+                true => out.last.push(Err("it is refused".into())),
+                false => stay(&mut out, EdgeSpec { gates: vec![], ..e.clone() }),
+            }
+            continue;
+        }
+        if let Some(m) = to_far.filter(|m| !read.contains(m)) {
+            out.last.push(Err(format!("nothing here is made of what machine `{m}` gives: it is asked nothing")));
             continue;
         }
         let settings = settings.expect("checked");
@@ -515,14 +551,13 @@ pub(crate) fn expand(
             gates: vec![],
             ..e.clone()
         };
-        let plain = !(e.iterated || e.late || e.asynchronous);
-        let forced = match tc.inputs.iter().find(|p| p.name == e.to.port) {
-            Some(inp) if force && plain && inp.asynchronous => {
+        let forced = match into {
+            Some(_) if forced(e) => {
                 last.asynchronous = true;
                 last.fuse = None;
                 Some(Ok(()))
             }
-            Some(_) if force && plain => {
+            Some(_) if force && plain(e) => {
                 Some(Err(format!("{} does not take an asynchronous edge", e.to)))
             }
             _ => None,
@@ -533,62 +568,11 @@ pub(crate) fn expand(
         // gates, and the values it gives wait for them as for the node ungated, each crossing
         // once, in order.
         let caller = last.asynchronous;
-        let mut from = e.from.clone();
+        let mut from = match from_far {
+            Some(m) => run_of(&mut runs, m).leaves(&e.from, &port, how),
+            None => e.from.clone(),
+        };
         let same = out.edges.iter().filter(|g| g.shown == shown).count();
-        let mut shown_gates = vec![];
-        if let Some(machine) = &far {
-            // Its far end first: the value comes from the far machine.
-            let mut node = format!("far end of {shown}");
-            if same > 0 {
-                node += &format!(" ({})", same + 1);
-            }
-            let session = match sessions.iter().find(|(m, _)| m == machine) {
-                Some((_, s)) => s.clone(),
-                None => {
-                    let s = Shared::default();
-                    sessions.push((machine.clone(), s.clone()));
-                    s
-                }
-            };
-            let (output, member) = names.get(of).cloned().unwrap_or_else(|| (crate::far::output_name(structure, of), None));
-            let mut shared = session.lock().unwrap_or_else(|e| e.into_inner());
-            let asked = &mut shared.0;
-            match member {
-                None => asked.push((output.clone(), crate::parts::given(&port))),
-                // The whole asked to hold the member, and in it what the member holds.
-                Some((whole, part)) => {
-                    let held = std::iter::once(part.clone()).chain(crate::parts::given(&port).into_iter().map(|p| format!("{part}.{p}")));
-                    match asked.iter_mut().find(|(o, _)| *o == whole) {
-                        Some((_, parts)) => parts.extend(held),
-                        None => asked.push((whole, held.collect())),
-                    }
-                }
-            }
-            drop(shared);
-            let identity = identities.iter().find(|(m, _)| m == machine).map(|(_, i)| i.as_str());
-            out.structure.nodes.push(NodeSpec::system(node.clone(), e.places.clone()));
-            out.gates.push(Gate {
-                node: node.clone(),
-                port: port.clone(),
-                how: match how {
-                    Some(o) if o.emits() => o,
-                    _ => Out::One,
-                },
-                setting: Setting::of(&GateSpec::default()).expect("the defaults are valid"),
-                open: false,
-                traffic: Arc::default(),
-                requests: Arc::default(),
-                far: Some(FarEnd {
-                    machine: machine.clone(),
-                    output,
-                    identity: identity.expect("given for each far machine").into(),
-                    session,
-                }),
-            });
-            out.structure.gated.push((node.clone(), Through { edge: shown.clone(), source: e.from.clone(), gate: 0 }));
-            from = End { node, port: port.name.into() };
-            shown_gates.push(format!("far end on machine `{machine}`"));
-        }
         for (i, setting) in settings.iter().enumerate() {
             let mut node = format!("gate {} of {shown}", i + 1);
             // Of another edge between the same ports: told apart.
@@ -598,16 +582,17 @@ pub(crate) fn expand(
             out.structure.nodes.push(NodeSpec::system(node.clone(), e.gates[i].places.clone()));
             out.gates.push(Gate {
                 node: node.clone(),
-                port: port.clone(),
-                how: match how {
-                    Some(o) if o.emits() => o,
-                    _ => Out::One,
+                crosses: Crosses::Relay {
+                    port: Box::new(port.clone()),
+                    how: match how {
+                        Some(o) if o.emits() => o,
+                        _ => Out::One,
+                    },
+                    setting: *setting,
+                    open: how == Some(Out::Callable),
                 },
-                setting: *setting,
-                open: how == Some(Out::Callable),
                 traffic: Arc::default(),
                 requests: Arc::default(),
-                far: None,
             });
             let through = Through { edge: shown.clone(), source: e.from.clone(), gate: i + 1 };
             out.structure.gated.push((node.clone(), through));
@@ -621,8 +606,8 @@ pub(crate) fn expand(
                 fuse: None,
                 iterated: false,
                 late: false,
-                asynchronous: caller && i == 0 && far.is_none(),
-                knobs: if caller && i == 0 && far.is_none() { e.knobs.clone() } else { vec![] },
+                asynchronous: caller && i == 0,
+                knobs: if caller && i == 0 { e.knobs.clone() } else { vec![] },
                 gates: vec![],
                 observe: None,
                 places: e.places.clone(),
@@ -630,22 +615,70 @@ pub(crate) fn expand(
             from = to;
         }
         last.from = from;
-        out.last.push(Ok(out.structure.edges.len()));
-        out.structure.edges.push(last);
+        if let Some(m) = to_far {
+            let reader = into.expect("checked: known");
+            last.to = run_of(&mut runs, m).enters(origins[of], &e.to, &port, (reader, e.late));
+        }
+        // Entering with others as one value, it is there already.
+        let one = out.structure.edges.iter().position(|d| to_far.is_some() && d.to == last.to);
+        match one {
+            Some(k) => out.last.push(Ok(k)),
+            None => stay(&mut out, last),
+        }
+        let end = |m: Option<&str>| m.map(|m| format!("far end on machine `{m}`"));
+        let gates = settings.iter().map(Setting::to_string);
         out.edges.push(Gated {
             of,
             shown,
-            gates: shown_gates.into_iter().chain(settings.iter().map(Setting::to_string)).collect(),
+            gates: end(from_far).into_iter().chain(gates).chain(end(to_far)).collect(),
             forced,
         });
     }
-    // The far machines' nodes run there.
-    out.structure.nodes.retain(|n| crate::far::machine_of(structure, &n.id).far().is_none());
+    // An output shows a far machine's value as anything here reads it.
+    out.structure.outputs.clear();
+    for (name, end) in &structure.outputs {
+        let shown = far(&end.node).and_then(|m| {
+            let c = component(end)?;
+            let o = c.outputs.iter().position(|p| p.name == end.port)?;
+            let how = c.functions.iter().flat_map(|f| &f.writes).find_map(|w| match w {
+                Write::Output { port, how } if *port == o => Some(*how),
+                _ => None,
+            });
+            Some((m, c.outputs[o].clone(), how))
+        });
+        let Some((m, port, how)) = shown else {
+            match far(&end.node) {
+                // Of an unknown component, said already.
+                Some(_) if component(end).is_none() => {}
+                Some(_) => errors.push(invalid(end, format!("no output `{}`", end.port))),
+                None => out.structure.outputs.push((name.clone(), end.clone())),
+            }
+            continue;
+        };
+        if port.stored.is_none() || how == Some(Out::Callable) {
+            errors.push(invalid(end, format!("mismatched types: output `{name}` carries {}, which has no stored form", port.category_name())));
+            continue;
+        }
+        let end = run_of(&mut runs, m).leaves(end, &port, how);
+        out.structure.outputs.push((name.clone(), end));
+    }
+    // The far machines' nodes run there, one node here for each machine.
+    let away = structure.nodes.iter().filter_map(|n| Some((n.id.clone(), run_of(&mut runs, far(&n.id)?).node())));
+    out.away = away.collect();
+    out.structure.nodes.retain(|n| far(&n.id).is_none());
+    for mut run in runs.into_iter().filter(|r| read.contains(r.machine())) {
+        errors.extend(run.starts());
+        let node = run.node();
+        out.structure.nodes.push(NodeSpec::system(node.clone(), crate::source::Places::default()));
+        let source = End { node: node.clone(), port: String::new() };
+        out.structure.gated.push((node.clone(), Through { edge: node.clone(), source, gate: 0 }));
+        out.gates.push(Gate { node, crosses: Crosses::Far(run), traffic: Arc::default(), requests: Arc::default() });
+    }
     (out, errors)
 }
 
 impl Expanded {
-    /// Its gates' relays count what they do in `traffic`, and its far ends tell their machines
+    /// Its gates' relays count what they do in `traffic`, and its far runs tell their machines
     /// `requests`: the program's.
     pub(crate) fn sharing(&mut self, traffic: &Arc<Traffic>, requests: &Arc<crate::of_system::Requests>) {
         for g in &mut self.gates {
@@ -659,7 +692,9 @@ impl Expanded {
     pub(crate) fn together(&self, joined: &[crate::groups::Joined]) -> Vec<crate::asynchronous::Together> {
         let mut sets = vec![];
         for j in joined {
-            sets.push((Some(j.join.name.clone()), j.makers.iter().cloned().collect()));
+            // A far machine's nodes make what its run gives.
+            let here = |m: &String| self.away.iter().find(|a| a.0 == *m).map_or(m, |a| &a.1).clone();
+            sets.push((Some(j.join.name.clone()), j.makers.iter().map(here).collect()));
             for read in &j.reads {
                 let gates = self.edges.iter().filter(|g| read.contains(&g.of));
                 let edge = |of: usize| {
@@ -668,7 +703,7 @@ impl Expanded {
                     let mut at = &self.structure.edges[last].from.node;
                     let mut own = vec![];
                     // Back from the edge's last piece, gate by gate.
-                    while nodes.iter().any(|(n, _)| n == at) {
+                    while nodes.iter().any(|(n, through)| n == at && through.gate > 0) {
                         own.push(at.clone());
                         at = &self.structure.edges.iter().find(|e| e.to.node == *at).expect("a gate is fed").from.node;
                     }
@@ -683,13 +718,13 @@ impl Expanded {
     /// The report of the edges of the structure given, from that of the edges they became (`shown`,
     /// by index): a gated edge as one, how its last part came out (its own timing), with its
     /// gates.
-    pub(crate) fn show(&self, mut shown: Vec<Option<EdgeShown>>) -> Vec<EdgeShown> {
+    pub(crate) fn show(&self, shown: Vec<Option<EdgeShown>>) -> Vec<EdgeShown> {
         let mut edges: Vec<EdgeShown> = (self.last.iter().zip(&self.given))
             .map(|(k, edge)| match k {
-                Ok(k) => shown[*k].take().expect("in one part"),
-                Err(machine) => EdgeShown {
+                Ok(k) => EdgeShown { edge: edge.clone(), ..shown[*k].clone().expect("in one part") },
+                Err(why) => EdgeShown {
                     edge: edge.clone(),
-                    how: crate::compile::EdgeHow::Stored(format!("it is run on machine `{machine}`, both its ends there")),
+                    how: crate::compile::EdgeHow::Stored(why.clone()),
                     gates: vec![],
                     forced: None,
                     replaces: false,

@@ -12,7 +12,7 @@
 //! machine's program is told with the shots asked of it ([`crate::far`]).
 use std::sync::{Mutex, MutexGuard, PoisonError, atomic::{AtomicBool, Ordering::SeqCst}};
 
-use crate::{BuiltStructure, Library, compile::Invalid, renderer::Knob};
+use crate::{BuiltStructure, Library, compile::Invalid};
 
 /// A feature of the system itself (see the module's text).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,14 +95,5 @@ impl Requests {
         self.views().iter_mut().filter(|v| v.0 == view).for_each(|v| v.1[k] = value == 1.0);
         self.join();
         Some(Ok(()))
-    }
-
-    /// Every view's knobs as they are now.
-    pub(crate) fn knobs(&self) -> Vec<Knob> {
-        let views = self.views();
-        let of = |(view, on): &(String, Vec<bool>)| -> Vec<Knob> {
-            OF_SYSTEM.iter().zip(on).map(|(f, &on)| (view.clone(), f.name.into(), f64::from(u8::from(on)))).collect()
-        };
-        views.iter().flat_map(of).collect()
     }
 }

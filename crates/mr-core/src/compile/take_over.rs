@@ -36,7 +36,8 @@ fn carries_alike(a: &Port, b: &Port) -> bool {
 /// Whether an object made for `a` is one made for `b` (a node, compiled twice): their ports carry
 /// the same and their code chooses the same.
 fn made_alike(a: &PlanNode, b: &PlanNode) -> bool {
-    let ports = |a: &[Port], b: &[Port]| a.len() == b.len() && a.iter().zip(b).all(|(a, b)| carries_alike(a, b));
+    let alike = |(a, b): (&Port, &Port)| a.name == b.name && carries_alike(a, b);
+    let ports = |a: &[Port], b: &[Port]| a.len() == b.len() && a.iter().zip(b).all(alike);
     ports(&a.decl.inputs, &b.decl.inputs) && ports(&a.decl.outputs, &b.decl.outputs) && a.knobs.choose_alike(&b.knobs)
 }
 
@@ -105,7 +106,7 @@ impl Program {
     /// not, the first carrying it (so several may have the same one). A slot whose value holds
     /// other parts than before has none; nor has one of a node made otherwise, nor any of a node
     /// starting over ([`Program::otherwise`]), which where its state is declared has no node
-    /// either. Refused where engines differ, a node of both has other outputs, or one to be made
+    /// either. Refused where engines differ, a node of both with a state has other outputs, or one to be made
     /// anew ([`Mapping`]) keeps its state where it cannot be copied from.
     pub(super) fn mapping(&self, old: &Program) -> Result<Mapping, String> {
         if old.engines.len() != self.engines.len() {
@@ -128,15 +129,22 @@ impl Program {
             let m = by_id.get(&(node.id.as_str(), *k)).copied();
             *k += 1;
             let Some(m) = m else { continue };
-            if old.plan.nodes[m].slots.len() != node.slots.len() {
+            // Its ports by their names: one made otherwise may have others, as a far machine's run
+            // whose values are no longer the same; one with a state has nothing to go on with.
+            let was = &old.plan.nodes[m];
+            let same = |a: &[Port], b: &[Port]| a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.name == b.name);
+            if !same(&was.decl.outputs, &node.decl.outputs) && stateful(&node.decl) {
                 return Err(format!("compiled anew, node `{}` has other outputs than before", node.id));
             }
             nodes[n] = Some(m);
-            for (&s, &o) in node.slots.iter().zip(&old.plan.nodes[m].slots) {
-                slots[s] = Some(o);
+            let named = |ports: &[Port], name: &str| ports.iter().position(|p| p.name == name);
+            for (port, &s) in node.decl.outputs.iter().zip(&node.slots) {
+                slots[s] = named(&was.decl.outputs, port.name).map(|p| was.slots[p]);
             }
-            let bound = node.bound.iter().zip(&old.plan.nodes[m].bound);
-            read_as.extend(bound.filter_map(|(&s, &o)| Some((s?, o?))));
+            for (port, &s) in node.decl.inputs.iter().zip(&node.bound) {
+                let read = named(&was.decl.inputs, port.name).and_then(|p| was.bound[p]);
+                read_as.extend(s.zip(read));
+            }
         }
         let (changed, fresh) = self.otherwise(old, &nodes);
         for &n in changed.iter().chain(&fresh) {

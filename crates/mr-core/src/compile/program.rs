@@ -332,24 +332,17 @@ impl Program {
         // The generic parts made for the types bound to them; the structure as given is kept.
         let given_structure = structure;
         // What it puts on each far machine it names, as that machine is asked.
-        let far: Vec<(String, String)> = structure
-            .topology
-            .far_machines()
-            .into_iter()
-            .filter_map(|m| Some((m.to_string(), crate::far::identity(&crate::far::cut(structure, m, &[]).ok()?, lib))))
-            .collect();
+        let there = crate::far::there(structure, lib);
         refused.add(crate::far::underived(structure, lib));
         let Staged { lib: made_with, featured, features, origins, traced, split_of, refused: wrong, .. } =
             stages(structure, lib, &knobs);
         refused.add(wrong);
         let lib = &*made_with;
         let joined = crate::groups::joins(&featured, &traced, &split_of);
-        // The name each edge leaving a far machine has there.
-        let far_names = if far.is_empty() { vec![] } else { crate::far::output_names(&featured, &traced, &split_of) };
         let featured = traced;
         let origins: Vec<usize> = split_of.iter().map(|&k| origins[k]).collect();
         let (expanded, inputs) = &refused.of(crate::input::expand(&featured, lib));
-        let mut gated = refused.of(gate::expand(expanded, lib, options.gates_async, inputs, (&far, &far_names)));
+        let mut gated = refused.of(gate::expand(expanded, lib, options.gates_async, inputs, (&there, &origins)));
         let together = gated.together(&joined);
         gated.sharing(&traffic, &requests);
         let mut split = refused.of(asynchronous::split(&gated.structure, lib, &gated.gates, inputs, &lines, &together, options.merge));
@@ -509,7 +502,8 @@ impl Program {
         // An input left with no first value starts no rounds.
         iterated.retain(|it| m.nodes[it.input.0].bound[it.input.1].is_some());
         let Making { nodes, mut objects, exec, engines, slot_count, empty, feature_own, .. } = m;
-        let is_gate = |n: &Node| matches!(SystemNode::of(given, &n.id), Some(SystemNode::Gate(_)));
+        // A gate on an edge hands on what it reads; a far machine's run makes what it gives.
+        let is_gate = |n: &Node| matches!(SystemNode::of(given, &n.id), Some(SystemNode::Gate(g)) if given.gates[g].far().is_none());
         let mut hands_on: HashSet<usize> = (0..nodes.len()).filter(|&n| is_gate(&nodes[n])).collect();
         let mut plan = Plan {
             nodes,

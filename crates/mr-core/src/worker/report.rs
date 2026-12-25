@@ -16,8 +16,8 @@ use crate::{
 /// structure builds.
 pub(super) fn built_out(m: Out, structure: &BuiltStructure) -> Result<Out, String> {
     // Every field named: one added is either reported below or the system's.
-    let BuiltStructure { topology, inputs, nodes, groups, edges, outputs, without, held, asked, stated, gated, refused, checked, unoffered, places } = structure;
-    let set = [!without.is_empty(), !held.is_empty(), !asked.is_empty(), !stated.is_empty(), !gated.is_empty(), !refused.is_empty(), *checked, !unoffered.is_empty()];
+    let BuiltStructure { topology, inputs, nodes, groups, edges, outputs, without, held, asked, given, stated, gated, refused, checked, unoffered, places } = structure;
+    let set = [!without.is_empty(), !held.is_empty(), !asked.is_empty(), given.is_some(), !stated.is_empty(), !gated.is_empty(), !refused.is_empty(), *checked, !unoffered.is_empty()];
     if set.contains(&true) || inputs.iter().any(|i| !i.knobs.is_empty()) {
         return Err("the structure holds what only the system sets".into());
     }
