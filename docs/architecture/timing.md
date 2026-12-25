@@ -98,7 +98,7 @@ Edges may run in both directions and form cycles.
   - The main section, the one the program itself runs, keeps its state when a switch changes
     its nodes, except state that must be reset because it is related to what the switch
     changed (owner, 2026-12-24). State is reset where anything it was made from, however far
-    back in the section, late edges included, is now made otherwise (a history of a colour
+    back, in its own section or in another it reads (owner, 2026-12-25), late edges included, is now made otherwise (a history of a colour
     whose lighting was switched off); a loaded world stays. A history that starts over begins
     with the present frame's own colour, so there is neither a ghost of the old picture nor a
     dip to black (owner, 2026-12-24).

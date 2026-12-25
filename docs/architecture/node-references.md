@@ -6,9 +6,19 @@
 - A node type is what a node takes and gives, as a function's signature is: its inputs and
   outputs, each named and of an edge type (owner, 2026-12-24). Its functions' facts are no
   part of it: they say how and not what (owner, 2026-11-30). **◇** Every component of the type
-  uses the type's names, so any of them stands in another's place with nothing rewired. An
-  optional input adds something used where it is connected and never makes another node
-  type; it need not belong to a feature. Where a component lacks an optional input the
+  uses the type's names, so any of them stands in another's place with nothing rewired.
+- The type's contract names every input any component of it can have, and says of each which of
+  four kinds it is (owner, 2026-12-25): in every component and needed by all; in every component
+  and needed by some; in some components and needed by all that have it; in some components and
+  needed by some of those. Each component states which of these inputs it has and which of them
+  it needs. **◇** A component whose statement does not fit the type's is refused by the input's
+  name, and so is a structure leaving an input unconnected that its component needs.
+  **◇** An output is named by the type in the same way, as given by every component or by some
+  (what a technique hands on to itself, say). One given by some is compared with nothing unless
+  a reference of the type gives it, and the check says so; a structure reading an output its
+  component lacks is refused by the output's name.
+- An input a component does not need adds something used where it is connected and never makes
+  another node type; it need not belong to a feature. Where a component lacks an optional input the
   structure connects, the input is not given to it, which is never a refusal, whatever the
   references of the type take. The structure still holds the edge, and so do its source and
   what is saved: another component of the type that has the input, put in its place, reads it

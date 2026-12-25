@@ -405,7 +405,7 @@ G18a o:11-30 default all e: Edge | queue(e) = 0               -- one value ahead
 G18b o:11-30 must all e: Edge | setting(queue(e))             -- a knob of the edge: memory is the user's to control
 G17e o:12-24 must "a feature switch changing which nodes a section other than the main one holds makes another section: it starts fresh, and finished values still waiting to be read are lost"
 G17f o:12-24 must "the main section, the one the program itself runs, keeps its state when a switch changes its nodes, except state that must be reset as related to what the switch changed"
-G17g o:12-24 must "state is reset where anything it was made from, however far back in the section, late edges included, is now made otherwise (a history of a colour whose lighting was switched off); a loaded world stays"
+G17g o:12-24 must "state is reset where anything it was made from, however far back, in its own section or in another it reads, late edges included, is now made otherwise (a history of a colour whose lighting was switched off); a loaded world stays"
 G17h o:12-24 must "a history that starts over begins with the present frame's own colour"
 G17i o:12-24 must "a node swapped for another component: its own state in memory and what was made from it start over; the loaded world and the state of nodes not made from it stay"   -- [G17g]
 G17j o:12-24 must "what a node keeps on disk outlives the swap, under a label: the data it was made from, the component and settings that made it, its stored form"
@@ -844,7 +844,11 @@ Q7a o:11-30 never some n: Node, g: Structure | "n is tested against the whole st
 Q8  o:12-24 is all n: Node | node_type(n) = ("inputs(n), each named and of an edge type", "outputs(n), each named and of an edge type")
               -- as a function's signature; never its functions' facts, which say how and not what
 Q8b p  must   all c: Component | "c uses the port names of node_type(c)"          -- so a component stands in another's place with nothing rewired
-Q8a o:12-23 must "an optional input adds something used where it is connected and never makes another node type; it need not belong to a feature"
+Q8e o:12-25 must "a node type's contract names every input any component of it can have, each of one of four kinds: in all and needed by all; in all and needed by some; in some and needed by all that have it; in some and needed by some of those"
+Q8f o:12-25 must "each component states which of its type's inputs it has and which of them it needs"
+Q8g p  must   "a component whose statement does not fit its type's contract is refused by the input's name, and so is a structure leaving unconnected an input its component needs"
+Q8h p  must   "a type names each output as given by all components or by some; one given by some is compared with nothing unless a reference gives it, and the check says so; reading an output the component lacks is refused by its name"
+Q8a o:12-23 must "an input a component does not need adds something used where it is connected and never makes another node type; it need not belong to a feature"
 Q8c o:12-24 must "an optional input the component lacks is simply not given, never a refusal, whatever the type's references take; the structure, its source and what is saved still hold the edge, so another component of the type that has the input, put there, reads it again with nothing rewired"
 Q8d o:12-24 must "an edge so unread costs nothing: a node only it reads does not run; the compiled structure and the editor say it stands unread, as information and not as a fault"
 Q9  o:11-30 must all t: NodeType | some r: Reference | r = reference(t)          -- trivial ones too
@@ -1079,12 +1083,14 @@ rel editing_allowed(Any), diagnostic_on(Any, Any), at_fault(Any), applies_live(A
 rel holds_knob_values(Any), rebuilt(Any), remade(Node)
 fn views : Any -> Any
 
-E1  o:12-24 is "the document" = "the program's Rust source"; "the graph" = "the editor's view of a program, the way it is shown and edited"
+E1  o:12-25 is "the document" = "the program's Rust source"
+E1f o:12-25 must "a program is shown and edited in its source; the editor draws no graph of it"
+E1d o:12-25 must "beside each line that makes a node stand its component (a click swaps it), its knobs, its time and errors, what it reads and who reads it; an edge is observed from there"
 E1a o  must   editing_allowed("the document")                        -- always
-E1b o  must   all x | at_fault(x) => diagnostic_on(x, reason(x))   -- on the node or edge at fault
+E1b o  must   all x | at_fault(x) => diagnostic_on(x, reason(x))   -- on the line of the node or edge at fault
 E1c o  must   all x | "x is a choice that cannot work" => shows(Editor, reason(x))
 E2  o  must   [G6a]                                           -- the editor owns everything beyond the boundary
-E3  o  must   "knobs and API are on the node, devices on its kernel" and all x | "x can" => applies_live(x)
+E3  o  must   "knobs and API are beside the node's line, devices beside its kernel's" and all x | "x can" => applies_live(x)
 E4  p  must   all k: Knob, n: Node | "k of n changed live" => remade(n) and "state(n) starts over, as at the first frame"
 E4a p  must   all k: Knob, x | "k changed live" and rebuilt(x) => holds_knob_values(x)   -- only code that holds knob values
 E4b p  must   all i: Input | "a state i fills started over" => "the core states i" and "the program around gives i what is held now, whole: its first value joined with every change since, what a change took away kept as taken away" and "a part not remade, which hears it too, ends equal to one that was"   -- the core cannot make a whole world from changes
@@ -1092,7 +1098,7 @@ E5  o  must   views(Editor) = "how a pipeline is running, per pixel and per situ
 E7  o:12-22 must "the editor edits a program's Rust source, with full Rust editing" and "existing libraries are used for it rather than reinvented"
 E8  o:12-22 must "the editor opens any Rust program at all that uses the library, with modules of its own, other libraries and any other code"
 E8a p  is     "a program is a cargo package (a lone .rs file a package of one), built by cargo against this checkout's library and run in a worker process [R10]; opening it runs its code and needs the Rust toolchain at run time"
-E8b p  must   "on the canvas the editor edits what the structure recorded places for: a node made by a plain call in its source line; one made in a loop, by a helper or from data is shown with its place and edited in the source pane; knobs stay live without a rebuild"
+E8b p  must   "a choice made beside a line is written into the source where the structure recorded its place: a node made by a plain call is changed in its line; for one made in a loop, by a helper or from data the place is shown and the source is edited by hand; knobs stay live without a rebuild"
 E9  o:12-22 must "every view the editor deals with is treated alike; routing views to viewing areas is a feature of the editor; a renderer knows only that the view requests its outputs, not how they are used"
 E9a o:12-22 must "the editor changes the view by itself to switch off the features no visible view uses"
 E10 o:12-22 may "several output views of one renderer, the user choosing the pane each is in"   -- one plausible design: each pane a docking bar of views, dragged between them

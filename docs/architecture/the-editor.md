@@ -2,10 +2,12 @@
 
 - The editor always follows the architecture: it has no mechanism of its own, and where the
   architecture changes the editor changes with it (owner, 2026-12-07).
-- The program's Rust source is the document; the graph is the editor's view of a program, the
-  way it is shown and edited (owner, 2026-12-24). Editing is always allowed; diagnostics sit on
-  the node or edge at fault, with the reason. A choice that cannot work says why.
-- Knobs and API are on the node, devices on its kernel; changes apply live where they can.
+- The program's Rust source is the document and the place where a program is shown and edited;
+  the editor draws no graph of it (owner, 2026-12-25). Beside each line that makes a node stand
+  its component (a click swaps it), its knobs, its time and errors, and what it reads and who
+  reads it; an edge is observed from there. Editing is always allowed; diagnostics sit on
+  the line of the node or edge at fault, with the reason. A choice that cannot work says why.
+- Knobs and API are beside the node's line, devices beside its kernel's; changes apply live where they can.
 - **◇** A knob changed live remakes its node from its knobs (its state starts over, as at the
   first frame) and rebuilds only code that holds knob values. The core states which input nodes
   fill a state that started over (so does a restart); the program around it (a feeder, the
@@ -20,9 +22,9 @@
   package (a lone `.rs` file is a package of one file), built by cargo against the library of
   this checkout and run in a worker process (see [The program](program.md)). Opening it runs its
   code, as `cargo run` does, and needs the Rust toolchain at run time.
-- **◇** On the canvas the editor edits what the structure recorded places for: a node made by a
-  plain call is edited in its source line; one made in a loop, by a helper or from data is
-  shown with its place and edited in the source pane. Knobs stay live without a rebuild.
+- **◇** A choice made beside a line is written into the source where the structure recorded its
+  place: a node made by a plain call is changed in its line; for one made in a loop, by a helper
+  or from data the place is shown and the source is edited by hand. Knobs stay live without a rebuild.
 - Every view the editor deals with is treated alike. Routing views to particular viewing areas is
   a feature of the editor; a renderer knows nothing of how its outputs are used, only that the
   view requests them. So the editor changes the view by itself to switch off the features no
