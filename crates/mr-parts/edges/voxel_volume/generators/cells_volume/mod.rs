@@ -1,5 +1,7 @@
 //! The reference storage: every non-empty cell in an ordered map, its bounds found by looking
 //! at every cell. Simple enough to trust.
+#[cfg(test)]
+mod forgetful;
 mod known;
 
 use std::collections::BTreeMap;

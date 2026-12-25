@@ -1,7 +1,7 @@
 //! Feeding a program's input nodes from outside, frame by frame, as the program around a structure
 //! does: a [`World`]'s one value is split per member the program holds (an input of a type of
 //! members stands as its members, `INPUT.PART.PART`), each member given that world's values of
-//! it (its changes: the whole world first, then its edits; how it looks). Members are found by
+//! it (its changes: what is held first, then what changes; how it looks). Members are found by
 //! their type, among several of one type by their path; no part is named. A member nobody reads is
 //! not made. A reader made anew while the program runs is given what is held now of an input whose
 //! values are changes ([`mr_core::Port::changes`]): the first value joined with every change since.

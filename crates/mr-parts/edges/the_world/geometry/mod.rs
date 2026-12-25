@@ -1,8 +1,10 @@
 //! Changes to the world this frame: a set of items, each one cell set to a material (0 =
-//! empty). The initial world arrives as changes from an empty one. A cell appears at most once
-//! in one frame's set, so the items may be applied in any order, or all at once. Its values are
-//! changes ([`mr_core::Port::changes`]): those made since a reader's last run join into one, each
-//! cell's last change kept, so a cell appears at most once in the joined set too.
+//! empty). What is held first arrives as changes from an empty world; a part of a world arrives
+//! as its cells set and leaves as they are set to 0, and nothing says which part is held. A cell
+//! appears at most once in one frame's set, so the items may be applied in any order, or all at
+//! once. Its values are changes ([`mr_core::Port::changes`]): those made since a reader's last
+//! run join into one, each cell's last change kept, so a cell appears at most once in the joined
+//! set too.
 use mr_core::{
     Access, ApiType, Category, Domain, Element, Field, FnDecl, Number, Out, Port, Read, Region, Takes,
     Write,

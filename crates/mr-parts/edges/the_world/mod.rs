@@ -23,7 +23,7 @@ impl mr_core::structure::Holds<lighting::lights::Value> for World {}
 impl mr_core::structure::Holds<lighting::media::Value> for World {}
 
 const PARTS: &[TypePart] = &[
-    TypePart { name: "geometry", doc: "this frame's changes to the cells, the whole world first", needs: &[] },
+    TypePart { name: "geometry", doc: "this frame's changes to the cells, what is held first", needs: &[] },
     TypePart { name: "materials", doc: "the materials' colours, their pictures and the light they let through", needs: &[] },
     TypePart { name: "lighting", doc: "the sky and its light, and the lights", needs: &[] },
 ];
@@ -48,13 +48,15 @@ pub fn port(name: &'static str) -> Port {
 }
 
 /// The world's generators ([`generators`]), each giving one member part; per part, the one
-/// covering most first: the geometry (random cells, growing and shrinking), the colours, the
-/// pictures, the light let through, the sky (a random one before a day's), the lights (a day's
-/// sun with a direction and a point light, before the sun alone and a random sun) and the media (of every shape,
-/// before one filling all of space). `stated_cells` is for tests planting a world by its knobs,
-/// no check's input.
+/// covering most first: the geometry (random cells, growing and shrinking, before a world held
+/// in part, its parts arriving and leaving), the colours, the pictures, the light let through,
+/// the sky (a random one before a day's), the lights (a day's sun with a direction and a point
+/// light, before the sun alone and a random sun) and the media (of every shape, before one
+/// filling all of space). `stated_cells` is for tests planting a world by its knobs, no check's
+/// input.
 const GENERATORS: &[&str] = &[
     "random_changes",
+    "passing_cells",
     "random_materials",
     "random_pictures",
     "random_transmission",
