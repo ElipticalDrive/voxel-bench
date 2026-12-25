@@ -15,10 +15,14 @@ use mr_core::{Across, ApiType, Category, Chosen, Difference, Element, ElementPar
 
 /// The WGSL of a triangle list a component keeps in its storage `$self.tris` (ten words each, as
 /// [`Triangle`]'s stored form): `fn $self.corner(k, c) -> vec3<f32>`, triangle `k`'s corner `c`.
+/// Under the name `$corner` where given.
 macro_rules! corner_wgsl {
     () => {
+        crate::edges::triangles::corner_wgsl!("corner")
+    };
+    ($corner:literal) => {
         concat!(
-            "fn $self.corner(k: u32, c: u32) -> vec3<f32> {\n",
+            "fn $self.", $corner, "(k: u32, c: u32) -> vec3<f32> {\n",
             "    let w = 10u * k + 3u * c;\n",
             "    return vec3<f32>(bitcast<f32>($self.tris[w]), bitcast<f32>($self.tris[w + 1u]), bitcast<f32>($self.tris[w + 2u]));\n",
             "}\n"
@@ -47,22 +51,29 @@ pub(crate) use meet_wgsl;
 /// it met the side the corners' normal points to; [`orientation32`]) and the corners' weights
 /// with the triangle's id, its index plus one ([`weights`], `triangle_weights`), and where the
 /// ray leaves it, its `t` (a triangle has no thickness). Needs
-/// `triangle_cross` and the list's tenth word per triangle as the material.
+/// `triangle_cross` and the list's tenth word per triangle as the material, at the place `$listed`
+/// of triangle `k` in it where that is not `k`.
 macro_rules! hit_wgsl {
     () => {
+        crate::edges::triangles::hit_wgsl!("k")
+    };
+    ($listed:literal) => {
         concat!(
             "fn $self.hit(k: u32, ray: Ray, t: f32, facing: bool, behind: f32) -> $type.query {\n",
             "    let cell = ray_query_cell_behind(ray, t, behind);\n",
             "    var h: $type.query;\n",
-            "    h.t = t; h.cx = cell.x; h.cy = cell.y; h.cz = cell.z; h.material = $self.tris[10u * k + 9u];\n",
-            "$holds query.orientation\n",
+            "    h.t = t; h.cx = cell.x; h.cy = cell.y; h.cz = cell.z; h.material = $self.tris[10u * ", $listed, " + 9u];\n",
+            "    // Its corners taken once: a list may work them out.\n",
             "    let a = $self.corner(k, 0u);\n",
-            "    let n = triangle_cross($self.corner(k, 1u) - a, $self.corner(k, 2u) - a);\n",
+            "    let b = $self.corner(k, 1u);\n",
+            "    let c = $self.corner(k, 2u);\n",
+            "$holds query.orientation\n",
+            "    let n = triangle_cross(b - a, c - a);\n",
             "    let m = n / select(-sqrt(n.x * n.x + n.y * n.y + n.z * n.z), sqrt(n.x * n.x + n.y * n.y + n.z * n.z), facing);\n",
             "    h.nx = m.x; h.ny = m.y; h.nz = m.z;\n",
             "$end\n",
             "$holds query.weights\n",
-            "    let w = triangle_weights($self.corner(k, 0u), $self.corner(k, 1u), $self.corner(k, 2u), ray.origin, ray.dir);\n",
+            "    let w = triangle_weights(a, b, c, ray.origin, ray.dir);\n",
             "    h.w1 = w.x; h.w2 = w.y; h.id = k + 1u;\n",
             "$end\n",
             "$holds query.exit\n",

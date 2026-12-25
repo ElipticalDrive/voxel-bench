@@ -89,6 +89,11 @@ pub fn reference() -> Component {
     }
 }
 
+/// Where rays meet edges and corners: a mesh whose triangles touch, asked along faces and through
+/// edges; and copies of one, placed so that they touch as well.
+const TOUCHING: &[mr_core::Region] = &[triangles::TOUCHING, ray_query::CONTACTS];
+const TOUCHING_COPIES: &[mr_core::Region] = &[triangles::TOUCHING, instances::WHOLE, ray_query::CONTACTS];
+
 /// The query over a mesh in place; `placing`: reading instances on its second input.
 fn declared(placing: bool) -> Component {
     Component {
@@ -127,7 +132,7 @@ fn declared(placing: bool) -> Component {
         known: mr_core::known_maker(known::answers),
         cases: mr_core::Cases {
             decides: vec![
-                mr_core::Case { knob: "edge", any: ray_query::any(2.0), made: &[triangles::TOUCHING, ray_query::CONTACTS] },
+                mr_core::Case { knob: "edge", any: ray_query::any(2.0), made: if placing { TOUCHING_COPIES } else { TOUCHING } },
                 mr_core::Case { knob: "overlap", any: ray_query::any(2.0), ..Default::default() },
                 mr_core::Case { knob: "plane", ..Default::default() },
                 // The rays made for `edge` start on triangles too: none are made for it again.

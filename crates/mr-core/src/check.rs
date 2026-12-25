@@ -2012,7 +2012,7 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
             let own: Vec<(&'static str, &'static str)> = c.inputs.iter().enumerate().flat_map(|(i, p)| regions(&c, modes, i).into_iter().map(|r| (p.name, r.name))).collect();
             // The regions of its made values, their numbers the reference's own.
             let numbered = |m: &[Region]| m.iter().map(|m| m.at(|k| default(&r, k))).collect::<Vec<_>>();
-            let made = std::iter::once(vec![]).chain(r.cases.decides.iter().filter(|d| !d.made.is_empty()).map(|d| numbered(d.made)));
+            let made = std::iter::once(vec![]).chain(r.cases.decides.iter().filter(|d| !d.made.is_empty()).map(|d| numbered(&d.made_for(&r, &c))));
             for made in made {
                 let mut regions = own.clone();
                 for m in &made {

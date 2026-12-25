@@ -127,6 +127,16 @@ impl Case {
     /// A case stating nothing: no knob, no free mode, no regions (a declaration states what
     /// differs: `..Case::NONE`, or `..Default::default()` outside a constant).
     pub const NONE: Case = Case { knob: "", any: None, made: &[] };
+
+    /// The regions of [`Case::made`] in which `c` is compared with `reference`, which states the
+    /// case: all but those of an optional input the reference takes and `c` does not, there being
+    /// no such value.
+    pub fn made_for(&self, reference: &Component, c: &Component) -> Vec<Region> {
+        let of = |c: &Component, m: &Region, optional: bool| {
+            c.inputs.iter().any(|p| p.typed() == (m.ty)() && (!optional || p.need == Need::Optional))
+        };
+        self.made.iter().filter(|m| of(c, m, false) || !of(reference, m, true)).copied().collect()
+    }
 }
 
 impl Default for Case {

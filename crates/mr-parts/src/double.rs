@@ -169,12 +169,11 @@ pub fn variance(xs: &[f32], mean: Double) -> Double {
 /// (`x` the high part, `y` the low), `fn $self.df_opaque(x: f32) -> f32`, `fn $self.df_two_sum(a: f32, b: f32) -> vec2<f32>`,
 /// `df_fast_two_sum`, `df_split(x: f32) -> vec2<f32>`, `df_add_f32(a: vec2<f32>, b: f32)`,
 /// `df_add`, `df_neg`, `df_abs`, `df_product(x: f32, y: f32)`, `df_mul`, `df_quotient`,
-/// `df_sqrt`, `df_narrow(a: vec2<f32>) -> f32`; and over a list of `$n` values,
+/// `df_sqrt`, `df_narrow(a: vec2<f32>) -> f32`; given `$n`, also over a list of `$n` values,
 /// `df_sum(xs: array<f32, $n>)`, `df_mean(xs)`, `df_variance(xs, mean: vec2<f32>)`.
 macro_rules! double_wgsl {
-    ($n:literal) => {
-        concat!(
-            "
+    () => {
+        "
 fn $self.df_opaque(x: f32) -> f32 {
     return bitcast<f32>(pack2x16unorm(unpack2x16unorm(bitcast<u32>(x))));
 }
@@ -237,7 +236,12 @@ fn $self.df_sqrt(a: vec2<f32>) -> vec2<f32> {
 fn $self.df_narrow(a: vec2<f32>) -> f32 {
     return $self.df_opaque(a.x + a.y);
 }
-fn $self.df_sum(xs: array<f32, ",
+"
+    };
+    ($n:literal) => {
+        concat!(
+            crate::double::double_wgsl!(),
+            "fn $self.df_sum(xs: array<f32, ",
             stringify!($n),
             ">) -> vec2<f32> {
     var s = vec2<f32>(0.0);

@@ -236,7 +236,8 @@ fn its_rules(lib: &Library, checked: &[&str], name: &str, scores: &[Score]) -> R
         for reference in against {
             let Some(r) = lib.component(reference) else { continue };
             for case in r.cases.decides.iter().filter(|d| !d.made.is_empty()) {
-                let on_made = |s: &&&Score| s.reference == reference && case.made.iter().all(|m| s.regions.iter().any(|r| r.1 == m.name));
+                let made = case.made_for(&r, &c);
+                let on_made = |s: &&&Score| s.reference == reference && made.iter().all(|m| s.regions.iter().any(|r| r.1 == m.name));
                 for s in of.iter().filter(on_made).filter(|s| s.cases.iter().any(|(c, _)| *c == case.knob)) {
                     let Ok(ideal) = &s.outcome else { continue };
                     for o in &ideal.outputs {

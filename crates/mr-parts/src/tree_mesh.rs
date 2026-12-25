@@ -14,10 +14,7 @@ use mr_core::Knobs;
 pub(crate) type Corners = [[f32; 3]; 3];
 
 /// Items a ray meets, by index.
-pub trait Items: Clone + Default + Send + Sync + 'static {
-    /// What a query meeting them loses against the references of its type ([`mr_core::Loss`]).
-    const LOSS: mr_core::Loss;
-    fn corners(&self) -> Vec<Corners>;
+pub trait Meets {
     /// Where a ray from `o` along `d` meets item `i` before `tmax`, and the side met.
     fn meet(&self, i: u32, o: [f32; 3], d: [f32; 3], tmax: f32) -> Option<(f32, bool)>;
     fn material(&self, i: u32) -> u16;
@@ -27,6 +24,13 @@ pub trait Items: Clone + Default + Send + Sync + 'static {
     /// ([`crate::edges::ray_query::Weights`]): the weights of its corners and its id (its index
     /// plus one).
     fn weights(&self, i: u32, o: [f32; 3], d: [f32; 3]) -> ([f32; 2], u32);
+}
+
+/// Items a node holds, a tree built over them.
+pub trait Items: Meets + Clone + Default + Send + Sync + 'static {
+    /// What a query meeting them loses against the references of its type ([`mr_core::Loss`]).
+    const LOSS: mr_core::Loss;
+    fn corners(&self) -> Vec<Corners>;
     /// The items on input `i` of `io` (the type's own reading of it, where a value may hold
     /// parts the query does not read).
     fn input(io: &mr_core::Io, i: usize) -> Self {
@@ -128,13 +132,19 @@ impl Nearest {
     /// the nearest so far; the nearest t so far (infinity before any), past which a walk passes
     /// parts by.
     #[inline]
-    pub fn offer<I: Items>(&mut self, items: &I, i: u32, o: [f32; 3], d: [f32; 3], tmax: f32)
+    pub fn offer<I: Meets>(&mut self, items: &I, i: u32, o: [f32; 3], d: [f32; 3], tmax: f32)
     -> f32 {
         if let Some((t, facing)) = items.meet(i, o, d, tmax)
             && self.0.is_none_or(|(bt, bi, _)| t < bt || (t == bt && i < bi))
         {
             self.0 = Some((t, i, facing));
         }
+        self.t()
+    }
+
+    /// The nearest t so far, infinity before any.
+    #[inline]
+    pub fn t(&self) -> f32 {
         self.0.map_or(f32::INFINITY, |b| b.0)
     }
 }
@@ -172,6 +182,16 @@ impl<I: Items, T: Walk> Node<I, T> {
         self.items = items;
         self.tree = Arc::new((self.build)(&self.items.corners(), &self.knobs));
         self.version += 1;
+    }
+
+    /// The items held.
+    pub fn items(&self) -> &I {
+        &self.items
+    }
+
+    /// The tree over them.
+    pub fn tree(&self) -> &T {
+        &self.tree
     }
 
     #[inline]

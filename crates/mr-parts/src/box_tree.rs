@@ -177,17 +177,32 @@ pub(crate) fn meet(base: [i32; 3], extent: [u32; 3], o: [f32; 3], d: [f32; 3], t
     best.or(Some((t0, axis, near)))
 }
 
+/// The WGSL reading the box `lo`, `hi` of node `n` of the nodes a component keeps in its storage
+/// `$nodes`: statements of a function of `n`.
+macro_rules! node_box_wgsl {
+    ($nodes:literal) => {
+        concat!(
+            "    let w = 8u * n;\n",
+            "    let lo = vec3<f32>(bitcast<f32>($self.", $nodes, "[w]), bitcast<f32>($self.", $nodes, "[w + 1u]), bitcast<f32>($self.", $nodes, "[w + 2u]));\n",
+            "    let hi = vec3<f32>(bitcast<f32>($self.", $nodes, "[w + 3u]), bitcast<f32>($self.", $nodes, "[w + 4u]), bitcast<f32>($self.", $nodes, "[w + 5u]));\n",
+        )
+    };
+}
+pub(crate) use node_box_wgsl;
+
 /// The WGSL of a tree's walk over the nodes a component keeps in its storage `$self.nodes` (eight
 /// words each: `lo`, `hi` as `f32`, `first`, `count`): `fn $self.enters(n, o, d, limit) -> bool`,
-/// whether the ray passes through node `n`'s box within `[0, limit]` ([`box_enter`]).
+/// whether the ray passes through node `n`'s box within `[0, limit]` ([`box_enter`]); under the
+/// name `$enters` over the storage `$nodes` where given.
 macro_rules! enters_wgsl {
     () => {
+        crate::box_tree::enters_wgsl!("enters", "nodes")
+    };
+    ($enters:literal, $nodes:literal) => {
         concat!(
             "// Whether the ray passes through node n's box within [0, limit] (box_tree::box_enter).\n",
-            "fn $self.enters(n: u32, o: vec3<f32>, d: vec3<f32>, limit: f32) -> bool {\n",
-            "    let w = 8u * n;\n",
-            "    let lo = vec3<f32>(bitcast<f32>($self.nodes[w]), bitcast<f32>($self.nodes[w + 1u]), bitcast<f32>($self.nodes[w + 2u]));\n",
-            "    let hi = vec3<f32>(bitcast<f32>($self.nodes[w + 3u]), bitcast<f32>($self.nodes[w + 4u]), bitcast<f32>($self.nodes[w + 5u]));\n",
+            "fn $self.", $enters, "(n: u32, o: vec3<f32>, d: vec3<f32>, limit: f32) -> bool {\n",
+            crate::box_tree::node_box_wgsl!($nodes),
             "    return ray_query_box_enter(lo, hi, o, d, limit) >= 0.0;\n",
             "}\n"
         )
@@ -233,14 +248,28 @@ impl Tree {
     /// Calls `visit` with the items of every leaf the ray from `o` along `d` passes through
     /// within the limit `visit` returns (the nearest hit so far), with a stack of nodes to visit.
     #[inline]
-    pub fn walk(&self, o: [f32; 3], d: [f32; 3], tmax: f32, mut visit: impl FnMut(u32) -> f32) {
+    pub fn walk(&self, o: [f32; 3], d: [f32; 3], tmax: f32, visit: impl FnMut(u32) -> f32) {
+        self.walk_as(|b| (b.lo, b.hi), o, d, tmax, visit);
+    }
+
+    /// [`Tree::walk`], each node's box the one `bounds` gives of it (the nodes placed elsewhere).
+    #[inline]
+    pub fn walk_as(
+        &self,
+        bounds: impl Fn(&Bound) -> ([f32; 3], [f32; 3]),
+        o: [f32; 3],
+        d: [f32; 3],
+        tmax: f32,
+        mut visit: impl FnMut(u32) -> f32,
+    ) {
         let mut limit = tmax;
         let mut stack = [0u32; 64];
         let mut top = 1;
         while top > 0 {
             top -= 1;
             let b = &self.nodes[stack[top] as usize];
-            if box_enter(b.lo, b.hi, o, d, limit).is_none() {
+            let (lo, hi) = bounds(b);
+            if box_enter(lo, hi, o, d, limit).is_none() {
                 continue;
             }
             if b.count == INNER {

@@ -46,10 +46,23 @@ pub fn rectangle(cell: [i32; 3], normal: [i8; 3], extent: [u32; 2], material: u1
 }
 
 /// Where the ray meets `tri` within `[0, tmax]`, and whether from the side its normal points to:
-/// inside decided exactly ([`super::sides`]), the distance in `f64`, held to `tmax` as the hit
-/// gives it, an `f32` (so a ray asked up to a hit's own `t` reaches it).
+/// its plane met there ([`plane`]), the point inside.
+#[cfg(test)]
 pub(crate) fn meet(tri: &Triangle, ray: &Ray, tmax: f64, closed: bool) -> Option<(f64, V, bool)> {
-    let sign = super::within(super::sides(ray.origin, ray.dir, tri.corners), closed)?;
+    let (t, n) = plane(tri, ray, tmax)?;
+    Some((t, n, inside(tri, ray, closed)?))
+}
+
+/// Whether the ray passes inside `tri`, decided exactly ([`super::sides`]): if so, whether from
+/// the side its normal points to.
+fn inside(tri: &Triangle, ray: &Ray, closed: bool) -> Option<bool> {
+    super::within(super::sides(ray.origin, ray.dir, tri.corners), closed).map(|sign| sign > 0)
+}
+
+/// Where the ray meets the plane of `tri` within `[0, tmax]`, and the triangle's normal: the
+/// distance in `f64`, held to `tmax` as the hit gives it, an `f32` (so a ray asked up to a hit's
+/// own `t` reaches it).
+fn plane(tri: &Triangle, ray: &Ray, tmax: f64) -> Option<(f64, V)> {
     let (o, d) = (ray.origin.map(f64::from), ray.dir.map(f64::from));
     let [a, b, c] = tri.corners.map(|p| p.map(f64::from));
     let n = cross(sub(b, a), sub(c, a));
@@ -58,7 +71,7 @@ pub(crate) fn meet(tri: &Triangle, ray: &Ray, tmax: f64, closed: bool) -> Option
         return None;
     }
     let t = dot(n, sub(a, o)) / towards;
-    (t >= 0.0 && f64::from(t as f32) <= tmax).then_some((t, n, sign > 0))
+    (t >= 0.0 && f64::from(t as f32) <= tmax).then_some((t, n))
 }
 
 /// Which of equally near triangles is hit.
@@ -130,9 +143,12 @@ pub fn nearest<H: Copy>(
         // The nearest, in the order listed.
         let mut near: Vec<(f64, V, bool, u32, Triangle)> = vec![];
         for (i, tri) in (0u32..).zip(set.clone()) {
-            if let Some((t, n, facing)) = meet(&tri, ray, tmax, closed)
+            // Whether it is inside is asked last, of those no farther than the nearest so far: by
+            // far the dearest of what must hold.
+            if let Some((t, n)) = plane(&tri, ray, tmax)
                 && (start || t as f32 != 0.0)
                 && near.first().is_none_or(|&(b, ..)| t <= b)
+                && let Some(facing) = inside(&tri, ray, closed)
             {
                 near.retain(|&(b, ..)| t == b);
                 near.push((t, n, facing, i, tri));

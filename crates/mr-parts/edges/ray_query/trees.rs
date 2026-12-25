@@ -5,7 +5,7 @@
 use super::{
     BEHIND, EXIT, Exit, Finds, Hit, Members, ORIENTATION, WEIGHTS, Weights, cell_behind, held_out, port, put,
 };
-use crate::tree_mesh::{Items, Mesh, Node, Rule, Walk};
+use crate::tree_mesh::{Corners, Items, Meets, Mesh, Node, Rule, Walk};
 use mr_core::{
     Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Port, Ray, Read, Write,
 };
@@ -27,7 +27,7 @@ pub fn thin<O: Members>(h: Hit<O>) -> Hit<O> {
 ///
 /// [`Nearest`]: crate::tree_mesh::Nearest
 #[inline]
-pub fn hit<I: Items, O: Members>(
+pub fn hit<I: Meets, O: Members>(
     items: &I,
     ray: &Ray,
     behind: f32,
@@ -67,8 +67,28 @@ impl<I: Items, T: Walk> DynNode for Node<I, T> {
 pub fn component<I: Items, T: Walk>(
     doc: &'static str,
     items: Port,
-    (wgsl, scalar): (&'static str, &'static str),
+    family: (&'static str, &'static str),
     rule: Rule<T>,
+) -> Component {
+    let build = rule.build;
+    declared(doc, vec![items], family, rule.knobs, I::LOSS, move |k| Box::new(node::<I, T>(build, k)))
+}
+
+/// The node made with the knobs `k` whose tree over items `I` `build` builds.
+pub fn node<I: Items, T: Walk>(build: fn(&[Corners], &mr_core::Knobs) -> T, k: &mr_core::Knobs) -> Node<I, T> {
+    Node::new(build, k, held_out(k, 0), k.get("behind") as f32)
+}
+
+/// The component `doc` reading `inputs` when they change and answering from what `make` then
+/// holds of them, with its code (its walk in WGSL, the path of its scalar query), its `knobs`
+/// after the query's and its `loss`: what every query through a tree declares.
+pub fn declared(
+    doc: &'static str,
+    inputs: Vec<Port>,
+    (wgsl, scalar): (&'static str, &'static str),
+    knobs: Vec<KnobDecl>,
+    loss: mr_core::Loss,
+    make: impl Fn(&mr_core::Knobs) -> Box<dyn DynNode> + Send + Sync + 'static,
 ) -> Component {
     let behind = KnobDecl {
         name: "behind",
@@ -77,17 +97,14 @@ pub fn component<I: Items, T: Walk>(
               is taken",
         ..Default::default()
     };
-    let build = rule.build;
-    let make = move |k: &mr_core::Knobs| -> Box<dyn DynNode> {
-        Box::new(Node::<I, T>::new(build, k, held_out(k, 0), k.get("behind") as f32))
-    };
+    let reads = (0..inputs.len()).map(|input| Read::Input { input, how: Access::AtAny }).collect();
     Component {
-        inputs: vec![items],
+        inputs,
         outputs: vec![port("query").gives(ORIENTATION).gives(WEIGHTS).gives(EXIT)],
-        knobs: std::iter::once(behind).chain(rule.knobs).collect(),
+        knobs: std::iter::once(behind).chain(knobs).collect(),
         functions: vec![
             FnDecl {
-                reads: vec![Read::Input { input: 0, how: Access::AtAny }],
+                reads,
                 writes: vec![Write::State],
                 apis: vec!["scalar"],
                 ..FnDecl::new("update", Domain::Once)
@@ -109,23 +126,24 @@ pub fn component<I: Items, T: Walk>(
                 .to_vec(),
             ..Default::default()
         },
-        loss: I::LOSS,
+        loss,
         ..Component::new(doc, mr_core::node_maker(make))
     }
 }
 
-/// The hit of a ray trying every item in turn, the nearest kept by the computed t (of equal ones
+/// The hit of a ray trying every one of `count` items in turn, the nearest kept by the computed t (of equal ones
 /// the first listed): what a query through any tree answers.
 #[cfg(test)]
-pub(crate) fn every_item_tried<I: Items, O: Members>(
+pub(crate) fn every_item_tried<I: Meets, O: Members>(
     items: &I,
+    count: usize,
     ray: &Ray,
     tmax: f32,
     behind: f32,
     none: O,
 ) -> Option<Hit<O>> {
     let mut want: Option<(f32, u32, bool)> = None;
-    for i in 0..items.corners().len() as u32 {
+    for i in 0..count as u32 {
         if let Some((t, facing)) = items.meet(i, ray.origin, ray.dir, tmax)
             && want.is_none_or(|(bt, ..)| t < bt)
         {
@@ -133,6 +151,26 @@ pub(crate) fn every_item_tried<I: Items, O: Members>(
         }
     }
     hit(items, ray, behind, want, none)
+}
+
+/// The knobs of `c` at their defaults.
+#[cfg(test)]
+pub(crate) fn defaults(c: &Component) -> mr_core::Knobs {
+    let values = c.knobs.iter().map(|k| (k.name, k.default)).collect();
+    mr_core::Knobs { values, ..Default::default() }
+}
+
+/// A random ray on a coarse grid (through corners and in planes of items on one), one in four
+/// along no more than two axes; none where it would go nowhere.
+#[cfg(test)]
+pub(crate) fn random_ray(r: &mut dyn FnMut(u32) -> u32) -> Option<Ray> {
+    let point = |r: &mut dyn FnMut(u32) -> u32| [0, 1, 2].map(|_| r(17) as f32 * 0.5 - 4.0);
+    let origin = point(r).map(|x| x * 1.5);
+    let mut dir = point(r).map(|x| x - 0.25 * r(2) as f32);
+    if r(4) == 0 {
+        dir[r(3) as usize] = 0.0;
+    }
+    (dir != [0.0; 3]).then_some(Ray { origin, dir })
 }
 
 /// Through the tree `rule` builds (its knobs at their defaults) the query answers as trying
@@ -144,8 +182,7 @@ pub(crate) fn answers_as_every_item_tried<I: Items, T: Walk>(rule: Rule<T>) {
     use mr_seeded::next;
     let build = rule.build;
     let c = component::<I, T>("", Port::of::<I>("items"), ("", ""), rule);
-    let values = c.knobs.iter().map(|k| (k.name, k.default)).collect();
-    let knobs = mr_core::Knobs { values, ..Default::default() };
+    let knobs = defaults(&c);
     let mut s = 11u64;
     let mut met = 0;
     for round in 0..400 {
@@ -154,19 +191,10 @@ pub(crate) fn answers_as_every_item_tried<I: Items, T: Walk>(rule: Rule<T>) {
         let mut node = Node::<I, T>::new(build, &knobs, 0, BEHIND);
         node.take(items.clone());
         let mesh = node.query();
-        let point = |r: &mut dyn FnMut(u32) -> u32| [0, 1, 2].map(|_| r(17) as f32 * 0.5 - 4.0);
         for _ in 0..200 {
-            let origin = point(&mut r).map(|x| x * 1.5);
-            let mut dir = point(&mut r).map(|x| x - 0.25 * r(2) as f32);
-            if r(4) == 0 {
-                dir[r(3) as usize] = 0.0;
-            }
-            if dir == [0.0; 3] {
-                continue;
-            }
-            let ray = Ray { origin, dir };
+            let Some(ray) = random_ray(&mut r) else { continue };
             let got: Option<Hit<Full>> = mesh.cast(&ray, 1000.0);
-            let want: Option<Hit<Full>> = every_item_tried(&items, &ray, 1000.0, BEHIND, Full::NONE).map(thin);
+            let want: Option<Hit<Full>> = every_item_tried(&items, items.corners().len(), &ray, 1000.0, BEHIND, Full::NONE).map(thin);
             met += want.is_some() as u32;
             assert_eq!(got, want, "round {round}, ray {ray:?}");
         }
