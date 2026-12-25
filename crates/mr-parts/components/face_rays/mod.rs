@@ -106,23 +106,26 @@ mod tests {
     use crate::edges::{camera_data::View, faces::Face};
     use mr_core::Ray;
 
-    /// Three faces in one place (materials 1, 2, 3), met at t = 3: where a tie is free each is the
-    /// answer of its rank in the order of the set, the last again past it.
+    /// Three faces in one place (materials 1, 2, 3), met at t = 3: a tie decided is the first
+    /// given's or the last's; free, each is the answer of its rank in the order of the set, the
+    /// last again past it.
     #[test]
-    fn a_free_ties_answers_by_rank() {
-        for (rank, material) in [1, 2, 3, 3].into_iter().enumerate() {
+    fn a_ties_answers_by_mode_and_by_rank() {
+        let decided = [(1.0, 0, 1), (2.0, 0, 3)];
+        let free = [1, 2, 3, 3].into_iter().enumerate().map(|(rank, material)| (3.0, rank, material));
+        for (tie, rank, material) in decided.into_iter().chain(free) {
             let mut c = component();
             for k in &mut c.knobs {
                 match k.name {
-                    "tie" => k.default = 3.0,
+                    "tie" => k.default = tie,
                     "rank" => k.default = rank as f64,
                     _ => {}
                 }
             }
             let set = [1, 2, 3].map(|material| Face { cell: [0, 0, 2], normal: [0, 0, -1], material }).to_vec();
             let ray = Ray { origin: [0.5, 0.5, -1.0], dir: [0.0, 0.0, 1.0] };
-            let known = known::case("free", View { w: 1, h: 1, ..View::EMPTY }, vec![ray], set, vec![ray_query::axis_hit(3.0, [0, 0, 2], [0, 0, -1], material)]);
-            mr_core::known::run(&c, &known).unwrap_or_else(|e| panic!("rank {rank}: {e}"));
+            let known = known::case("tie", View { w: 1, h: 1, ..View::EMPTY }, vec![ray], set, vec![ray_query::axis_hit(3.0, [0, 0, 2], [0, 0, -1], material)]);
+            mr_core::known::run(&c, &known).unwrap_or_else(|e| panic!("tie {tie} rank {rank}: {e}"));
         }
     }
 }

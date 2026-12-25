@@ -81,3 +81,16 @@ pub fn answers() -> Vec<Known> {
         },
     ]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_mode_of_every_case_gives_the_answers_worked_by_hand() {
+        ray_query::worked::check(super::super::component(), |cells| {
+            let set: blocks::Value = Arc::new(cells.iter().map(|&(cell, material)| block(cell, [1; 3], material)).collect());
+            given(set)
+        });
+    }
+}

@@ -202,7 +202,7 @@ fn every_technique_scores_against_its_reference() {
 /// this one place for the whole run and for one component alone
 /// ([`the_components_mr_check_one_names`]): what [`mr_core::check::checked`] lists is scored
 /// somewhere, not only refused; every declared mode of every knob of it is tried, and the score
-/// names it; a reference against itself is 100 % wherever it runs ([`matches_itself`]); on values
+/// names it (but a corner case the component decides: never swept, its modes its known answers'); a reference against itself is 100 % wherever it runs ([`matches_itself`]); on values
 /// made inside the regions a reference states for a corner case, a technique compared with that
 /// reference is scored, and one stating the case gives there an answer it allows, its numbers
 /// off by steps of the type's measure at most: no other answer, no element missing. (That the
@@ -217,7 +217,8 @@ fn its_rules(lib: &Library, checked: &[&str], name: &str, scores: &[Score]) -> R
         broken.push(format!("{name} was not scored anywhere: {:?}", said()));
     }
     let mut modes = 0;
-    for k in &c.knobs {
+    let decided = |knob: &str| c.cases.decides.iter().any(|d| d.knob == knob);
+    for k in c.knobs.iter().filter(|k| !decided(k.name)) {
         for m in k.modes {
             modes += 1;
             if !of.iter().any(|s| s.modes.contains(&(k.name, m.name)) && s.to_string().contains(&format!("{} {}", k.name, m.name))) {

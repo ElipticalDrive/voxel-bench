@@ -70,3 +70,29 @@ pub fn answers() -> Vec<Known> {
         ),
     ]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mr_core::known::run;
+
+    /// Each mode of `edge` and `tie`, by hand on T: up through (2, 0), on the edge y = 0, T's
+    /// where edges are its own (closed) and no triangle's where not (open); of two triangles
+    /// in one place, materials 2 and 3 as listed, the first or the last.
+    #[test]
+    fn every_mode_of_every_case_gives_the_answers_worked_by_hand() {
+        let one = |name, at: (f32, f32), set: Vec<Triangle>, want| case(name, View { w: 1, h: 1, ..View::EMPTY }, vec![up(at.0, at.1)], set, vec![want]);
+        let edge = |want| one("edge", (2.0, 0.0), vec![flat(5.0, 2)], want);
+        let tie = |want| one("tie", (1.0, 1.0), vec![flat(5.0, 2), flat(5.0, 3)], want);
+        for (knob, value, known) in [
+            ("edge", 0.0, edge(hit(5.0, [2, 0, 5], 2, 1))),
+            ("edge", 1.0, edge(Hit::MISS)),
+            ("tie", 0.0, tie(hit(5.0, [1, 1, 5], 2, 1))),
+            ("tie", 1.0, tie(hit(5.0, [1, 1, 5], 3, 2))),
+        ] {
+            let mut c = super::super::component();
+            c.knobs.iter_mut().find(|k| k.name == knob).expect("a knob per case").default = value;
+            run(&c, &known).unwrap_or_else(|e| panic!("{knob} {value}: {e}"));
+        }
+    }
+}
