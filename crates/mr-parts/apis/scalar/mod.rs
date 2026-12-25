@@ -231,7 +231,8 @@ fn buildable(plan: &Plan, n: usize, f: usize, reader: bool, fused: Option<usize>
         return Ok(());
     }
     for w in &decl.writes {
-        let Write::Output { port, how } = *w else { continue };
+        // One nothing reads too: its type's code says what the list its code writes is of.
+        let Some((port, how)) = w.output() else { continue };
         let slot = node.slots[port];
         match how {
             Out::One | Out::Emit | Out::Work => stated(slot, "collect"),
@@ -481,7 +482,7 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
     let mut body = String::new();
     let mut args = w.args(n, f, &mut body)?;
     // Per output write: the list it gathers into (`oK`), and how its value is made after.
-    let returned = decl.writes.iter().position(|x| matches!(x, Write::Output { how: Out::One, .. }));
+    let returned = decl.writes.iter().position(|x| matches!(x.output(), Some((_, Out::One))));
     // The loop over its domain and the index passed.
     let (index, looped): (&str, fn(&str) -> String) = match decl.domain {
         Domain::Grid(_) => ("px, extent", |body| {
@@ -516,11 +517,23 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
     // The grids it states after its own (none but over a grid): each scatter's, in write order.
     let mut grids = matches!(decl.domain, Domain::Grid(_)) as usize;
     for (k, x) in decl.writes.iter().enumerate() {
-        let Write::Output { port, how } = *x else { continue };
+        let Some((port, how)) = x.output() else { continue };
         let slot = node.slots[port];
         writeln!(lists, "    let mut o{k} = Vec::new();").unwrap();
         if Some(k) != returned {
             args.push(format!("&mut o{k}"));
+        }
+        if let Write::Unread { .. } = x {
+            // Nothing is made of it. Its list stays, an argument of the code; what its elements are
+            // is said by the type's own code, never run. Returned, its calls alone are counted.
+            grids += matches!(how, Out::Scatter(..)) as usize;
+            let of = match how {
+                Out::Scatter(..) => format!("{}([0, 0], |_| o{k}.pop().map(|(_, _, v)| v))", port_fn(plan, slot, "scattered")?),
+                _ if Some(k) == returned => continue,
+                _ => format!("{}(o{k})", port_fn(plan, slot, "collect")?),
+            };
+            writeln!(after, "    if false {{\n        let _ = {of};\n    }}").unwrap();
+            continue;
         }
         w.binds.push(Bind::Output(slot));
         let b = w.binds.len() - 1;
@@ -597,14 +610,14 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
     let index = (!index.is_empty()).then(|| index.to_string());
     let args = [me].into_iter().chain(index).chain(args).collect::<Vec<_>>().join(", ");
     let args = format!("{}{args}", choices(plan, n));
-    let keep = match returned {
-        Some(k) => format!("o{k}.push(value);"),
-        None => "let () = value;".into(),
-    };
     let value = format!("{call}({args})");
-    let value = match returned.map(|k| &decl.writes[k]) {
-        Some(Write::Output { port, .. }) => formed(plan, n, node.slots[*port], &value),
-        _ => value,
+    let (value, keep) = match returned.map(|k| (k, decl.writes[k])) {
+        Some((k, Write::Output { port, .. })) => (formed(plan, n, node.slots[port], &value), format!("o{k}.push(value);")),
+        Some((k, Write::Unread { port, .. })) => {
+            let collect = port_fn(plan, node.slots[port], "collect")?;
+            (value, format!("if false {{\n            let _ = {collect}(vec![value]);\n        }}\n        o{k}.push(());"))
+        }
+        Some((_, Write::State)) | None => (value, "let () = value;".into()),
     };
     writeln!(body, "        let value = {value};\n        {keep}").unwrap();
     let looped = looped(&body);
@@ -1036,7 +1049,7 @@ impl Backend for Scalar {
         // The slot the reader reads in place: the one the writer writes.
         let shared = plan.nodes[p].decl.functions[g].writes.iter().find_map(|w| match *w {
             Write::Output { port, .. } => Some(plan.nodes[p].slots[port]),
-            Write::State => None,
+            Write::Unread { .. } | Write::State => None,
         });
         // A reader giving open functions is itself computed in place, inside its callers.
         let reader = plan.nodes[n].decl.functions[f].domain != Domain::Open;

@@ -282,6 +282,37 @@ pub(super) fn fused_schedule(
     full: &[Call],
     kept: &[usize],
 ) -> Vec<Call> {
+    run_and_read(plan, inline, full, kept).0
+}
+
+/// The writes of `plan` nothing reads, of the functions of `full` that run though (each writes
+/// something else that is read, or state, or has an effect of its own), are marked so
+/// ([`Write::Unread`]), in every form alike: with no read fused, a slot nothing reads is read by
+/// no fused form either. Open functions stay as they are. Returns the slots read.
+pub(super) fn mark_unread(plan: &mut Plan, full: &[Call], kept: &[usize]) -> HashSet<usize> {
+    let (run, read) = run_and_read(plan, &HashSet::new(), full, kept);
+    for (n, f) in run {
+        let node = &mut plan.nodes[n];
+        for w in &mut node.decl.functions[f].writes {
+            if let Write::Output { port, how } = *w
+                && how != Out::Callable
+                && !read.contains(&node.slots[port])
+            {
+                *w = Write::Unread { port, how };
+            }
+        }
+    }
+    read
+}
+
+/// The functions of `full` that run ([`fused_schedule`]), and the slots they and the system read
+/// stored ([`needed`]).
+fn run_and_read(
+    plan: &Plan,
+    inline: &HashSet<(usize, usize, usize)>,
+    full: &[Call],
+    kept: &[usize],
+) -> (Vec<Call>, HashSet<usize>) {
     let fused: HashSet<usize> = inline
         .iter()
         .map(|&(n, _, i)| plan.nodes[n].bound[i].expect("a fused read is bound"))
@@ -293,7 +324,7 @@ pub(super) fn fused_schedule(
             && decl
                 .writes
                 .iter()
-                .all(|w| matches!(w, Write::Output { how, .. } if *how != Out::Callable))
+                .all(|w| w.output().is_some_and(|(_, how)| how != Out::Callable))
     };
     let mut dropped = HashSet::new();
     loop {
@@ -306,7 +337,7 @@ pub(super) fn fused_schedule(
         let more: Vec<Call> =
             full.iter().copied().filter(|c| !dropped.contains(c) && unread(c)).collect();
         if more.is_empty() {
-            return full.iter().copied().filter(|c| !dropped.contains(c)).collect();
+            return (full.iter().copied().filter(|c| !dropped.contains(c)).collect(), needed);
         }
         dropped.extend(more);
     }

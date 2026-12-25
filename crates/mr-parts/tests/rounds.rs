@@ -561,6 +561,14 @@ fn each_write_read_after_the_rounds_joins_by_its_combine() {
         assert_eq!(got["last"], sorted(last.clone()), "one value at its own index: the last round's");
         assert_eq!(got["total"], [calls * (k as u32 + 1)], "state: as the last round left it");
     }
+    // Each read alone, the others joined over no rounds: the same.
+    for port in ["seen", "mark", "last", "total"] {
+        let mut one = shown_tree("tree");
+        one.outputs.retain(|o| o.0 == port);
+        for (got, all) in run(&one, 2).iter().zip(&frames) {
+            assert_eq!((got.len(), &got[port]), (1, &all[port]), "`{port}` alone");
+        }
+    }
     // A node not handing its nearest-wins scatter's keys when asked fails the frame.
     let mut near = shown_tree("tree_near");
     mr_testing::show(&mut near, "near", "t.near");

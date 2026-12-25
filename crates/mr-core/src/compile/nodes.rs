@@ -491,6 +491,9 @@ pub(super) fn check_declaration(c: &crate::Component, lib: &Library) -> Result<(
             }
         }
         for w in &f.writes {
+            if let Write::Unread { .. } = w {
+                return Err(format!("`{}` states an output unread, which the compiler alone finds", f.name));
+            }
             if let Write::Output { port, .. } = w
                 && *port >= c.outputs.len()
             {

@@ -193,6 +193,46 @@ fn a_node_giving_members_makes_only_those_read_and_its_reader_gets_its_own() {
     assert_eq!(shown(&mut p, "r"), 105);
 }
 
+/// What a node giving a pair was told of its outputs, as bits: 1 its port of members read, 2 its
+/// member `a`, 4 its member `b`.
+static TOLD: AtomicU32 = AtomicU32::new(0);
+
+/// [`Give`], asking which of its outputs are read.
+struct Told(Give);
+impl DynNode for Told {
+    fn call(&mut self, f: usize, io: &mut Io) {
+        let (a, b) = (self.0.0.expect("held"), self.0.1.expect("held"));
+        let bits = [0, a, b].iter().enumerate().map(|(k, &p)| u32::from(io.wants(p)) << k).sum();
+        TOLD.store(bits, Ordering::SeqCst);
+        self.0.call(f, io);
+    }
+}
+
+/// A member whose one reader nothing reads in turn: held, as its reader stands in the structure,
+/// and kept nowhere, the node giving it told so; the member read is given.
+#[test]
+fn a_member_whose_reader_does_not_run_is_kept_nowhere() {
+    static HELD: AtomicU32 = AtomicU32::new(0);
+    let mut lib = lib();
+    lib.components_mut().push(("told", crate::component_maker(|| Component {
+        new: crate::node_maker(|k| Box::new(Told(Give(k.member_out(0, "a"), k.member_out(0, "b"))))),
+        ..give(&HELD)
+    })));
+    let structure = built(|s| {
+        let g = s.node("told").named("g");
+        let (r, idle) = (s.node("read_b").named("r"), s.node("read_a").named("idle"));
+        r.read("p", g.out("out"));
+        idle.read("p", g.out("out"));
+        s.output(r.out("out")).named("shown");
+    });
+    let mut p = Program::compile(&structure, &lib).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(shown(&mut p, "r"), 105);
+    assert_eq!(TOLD.load(Ordering::SeqCst), 1 | 4, "the pair read for its member b");
+    let g = p.plan.nodes.iter().find(|n| n.id == "g").unwrap();
+    let kept: Vec<bool> = [0, 1].map(|k| p.slots[g.slots[g.knobs.members_out[k].2]].native.is_some()).to_vec();
+    assert_eq!(kept, [false, true], "a kept nowhere, b kept");
+}
+
 /// The members the `give` node of [`carrying`] was made to give (as [`GIVEN`]).
 static OBSERVED: AtomicU32 = AtomicU32::new(0);
 

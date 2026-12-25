@@ -213,7 +213,7 @@ fn call_all(c: &Component, node: &mut dyn crate::DynNode, order: &[usize], input
         let extent = extent(c, f, inputs);
         let stored_in = c.inputs.iter().map(|p| p.stored.as_ref()).collect();
         let stored_out = c.outputs.iter().map(|p| p.stored.as_ref()).collect();
-        let mut io = Io { inputs: inputs.to_vec(), outputs: (0..c.outputs.len()).map(|_| None).collect(), extent, cells: crate::Cells::whole(extent), keys_wanted: vec![], keys: vec![], open_calls: Default::default(), stored_in, stored_out, newer: &[] };
+        let mut io = Io { inputs: inputs.to_vec(), outputs: (0..c.outputs.len()).map(|_| None).collect(), extent, cells: crate::Cells::whole(extent), unread: vec![], keys_wanted: vec![], keys: vec![], open_calls: Default::default(), stored_in, stored_out, newer: &[] };
         catch_unwind(AssertUnwindSafe(|| node.call(f, &mut io))).map_err(|p| format!("`{}` panicked: {}", c.functions[f].name, said(&p)))?;
         for (p, v) in io.outputs.into_iter().enumerate() {
             if let Some(v) = v {

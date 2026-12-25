@@ -28,12 +28,19 @@
 //! Calls in bands of 64 (a planted items function and a planted grid function, each a running
 //! sum within its band, the room shared and waited for) give in wgsl what their node's own code
 //! gives on the CPU, word for word; what a band cannot be is refused by name.
+//!
+//! Each output read alone, of every function writing several: its value is the one it has with
+//! all read, on the CPU, in wgsl and built fused, and the code built binds and stores that output
+//! alone; the grid a call knows is that of the first scatter, read or not; a node's own code told
+//! an output is unread does no work for it, and does when it is asked for again; shares are
+//! divided alike whichever output is read.
 use mr_testing::unopened;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use mr_core::{Access, ApiType, Builds, Combine, Component, Domain, DynNode, EdgeHow, Extent, FnDecl, BuiltStructure, Io, Options, Out, Port, Program, Read, Stored, Value, Write};
 use mr_parts::planted;
+use mr_testing::recorded::{Sources, recording};
 use mr_testing::{built, placed};
 
 const SCREEN: [u32; 2] = [16, 12];
@@ -748,6 +755,88 @@ fn bands_drawn() -> Component {
     component(vec![list("v"), list("size")], vec![list("u")], vec![f], |_| Box::new(Hand), raster(at))
 }
 
+/// Over the items `a`: `frame[i]` and `flat[i]` tell the grid the call knows, the first it
+/// scatters into (the frame's; the second's is one row): 1000 width + height + a.
+struct Areas;
+
+impl DynNode for Areas {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let a: &Vec<u32> = io.input(0);
+        let [w, h] = io.extent;
+        let mut told = vec![0; (w * h) as usize];
+        told.iter_mut().zip(a).for_each(|(t, a)| *t = 1000 * w + h + a);
+        io.put(0, told.clone());
+        io.put(1, told);
+    }
+}
+
+const AREAS: &str = "
+fn $self.areas(i: u32, count: u32, area: vec2<u32>, a: u32) {
+    let v = 1000u * area.x + area.y + a;
+    $scatter.frame(i, 0.0, v);
+    $scatter.flat(i, 0.0, v);
+}
+";
+
+fn areas() -> Component {
+    let writes = vec![out(0, Out::Scatter(Combine::Unique, frame_of(1))), out(1, Out::Scatter(Combine::Unique, flat_of(1)))];
+    let f = decl("areas", Domain::Items { input: 0 }, vec![at(0, Access::AtOwn)], writes);
+    component(vec![list("a"), list("size")], vec![list("frame"), list("flat")], vec![f], |_| Box::new(Areas), AREAS)
+}
+
+/// `spread` whose first scatter is into a grid half as long: the others keep their own.
+fn spread_half() -> Component {
+    static HALF: mr_core::Shape = mr_core::Shape::new(|w| [w[0] * w[1] / 2, 1]);
+    let mut c = spread_cpu();
+    c.functions[0].writes[0] = out(0, Out::Scatter(Combine::Unique, Extent { input: 2, shape: &HALF }));
+    c
+}
+
+/// Over the frame, in the native API: `cheap` = i, and `dear` = 7 i + 1, worked out only where
+/// the call is told it is read, its values counted in the counter.
+struct Thrifty(Arc<AtomicUsize>);
+
+impl DynNode for Thrifty {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        io.put(0, io.indices().collect::<Vec<u32>>());
+        if io.wants(1) {
+            self.0.fetch_add(io.count(), Ordering::SeqCst);
+            io.put(1, io.indices().map(|i| 7 * i + 1).collect::<Vec<u32>>());
+        }
+    }
+}
+
+fn thrifty(worked: Arc<AtomicUsize>) -> Component {
+    let f = decl("thrifty", Domain::Grid(frame_of(0)), vec![], vec![out(0, Out::One), out(1, Out::One)]);
+    let new = move |_: &mr_core::Knobs| -> Box<dyn DynNode> { Box::new(Thrifty(worked.clone())) };
+    native(vec![list("size")], vec![frame("cheap"), frame("dear")], vec![f], new, "")
+}
+
+/// Over the frame, two outputs dividing into shares in two ways: `nth` = 3 i + 1 (every n-th
+/// cell a share's), `runs` = 5 i + 2 (each share one run).
+struct TwoWays;
+
+impl DynNode for TwoWays {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        io.put(0, io.indices().map(|i| 3 * i + 1).collect::<Vec<u32>>());
+        io.put(1, io.indices().map(|i| 5 * i + 2).collect::<Vec<u32>>());
+    }
+}
+
+const TWO_WAYS: &str = "
+fn $self.two_ways(px: vec2<u32>, extent: vec2<u32>) -> u32 {
+    let i = px.y * extent.x + px.x;
+    $put.runs(5u * i + 2u);
+    return 3u * i + 1u;
+}
+";
+
+fn two_ways() -> Component {
+    let f = decl("two_ways", Domain::Grid(frame_of(0)), vec![], vec![out(0, Out::One), out(1, Out::One)]);
+    let outputs = vec![planted::divided::<planted::EveryNth>(list("nth")), list("runs").splits_as_stored(mr_core::Across::Never)];
+    component(vec![list("size")], outputs, vec![f], |_| Box::new(TwoWays), TWO_WAYS)
+}
+
 fn library() -> mr_core::Library {
     let mut lib = mr_parts::library();
     lib.components_mut().extend([
@@ -783,6 +872,10 @@ fn library() -> mr_core::Library {
         ("bands_own", mr_core::component_maker(bands_own)),
         ("bands_wide", mr_core::component_maker(bands_wide)),
         ("bands_drawn", mr_core::component_maker(bands_drawn)),
+        ("areas", mr_core::component_maker(areas)),
+        ("spread_half", mr_core::component_maker(spread_half)),
+        ("thrifty", mr_core::component_maker(|| thrifty(Arc::default()))),
+        ("two_ways", mr_core::component_maker(two_ways)),
     ]);
     lib
 }
@@ -1285,4 +1378,212 @@ fn what_a_band_cannot_be_is_refused_by_name() {
     println!("drawn: {}", e[0]);
     let why = "no implementation in wgsl: its code is in the raster form, which runs once per pixel an item covers, and it runs its calls in bands";
     assert!(e.iter().any(|e| e.reason.starts_with(why)), "{e:?}");
+}
+
+/// `g` giving its output `name` alone.
+fn alone(g: &BuiltStructure, name: &str) -> BuiltStructure {
+    let mut g = g.clone();
+    g.outputs.retain(|o| o.0 == name);
+    g
+}
+
+/// The library, the sources its back ends build recorded.
+fn recorded() -> (mr_core::Library, Sources) {
+    let sources = Sources::default();
+    (recording(library(), &sources, |_| true), sources)
+}
+
+/// The outputs the shaders `sources` bind to write into, each by the name of its buffer.
+fn bound(sources: &[String]) -> Vec<String> {
+    let writes = sources.iter().flat_map(|s| s.lines()).filter_map(|l| l.split_once("var<storage, read_write> "));
+    let names = writes.filter_map(|(_, rest)| rest.split(':').next());
+    names.filter(|n| ["sys_out", "sys_emit", "sys_grid"].iter().any(|w| n.starts_with(w))).map(String::from).collect()
+}
+
+/// The words of an output in each of some frames, and the sources built for the program.
+type Alone = (Vec<Vec<u32>>, Vec<String>);
+
+/// Two frames of `g` giving its output `name` alone.
+fn frames_alone(g: &BuiltStructure, name: &str) -> Result<Alone, Vec<mr_core::Invalid>> {
+    let (lib, sources) = recorded();
+    let mut p = Program::compile_with(&alone(g, name), &lib, Options { builds: Builds::Wait, ..Options::default() })?;
+    let got = (0..2).map(|_| outputs(&mut p)).map(|o| <[_; 1]>::try_from(o).expect("one output")[0].1.clone()).collect();
+    let built = sources.lock().unwrap().clone();
+    Ok((got, built))
+}
+
+fn areas_structure(gpu: bool) -> BuiltStructure {
+    built(|s| {
+        let gpu = gpu.then(|| s.unit(&["gpu"]));
+        let (seed, r) = (s.node("seed").named("s"), placed(s.node("areas").named("r"), gpu));
+        r.read("a", seed.out("a"));
+        r.read("size", seed.out("size"));
+        s.output(r.out("frame")).named("frame");
+        s.output(r.out("flat")).named("flat");
+    })
+}
+
+/// Of functions writing several outputs each read alone is what it is with all read, on the CPU
+/// and in wgsl, and the shaders bind that one output and no other: a value returned that nothing
+/// reads is not taken for the next one, a function kept for its state runs, no scatter runs in
+/// the passes of a nearest-wins one nothing reads, and the grid a call knows is the first's.
+#[test]
+fn an_output_read_alone_is_what_it_is_beside_the_others_and_the_only_one_bound() {
+    let _keep = mr_core::Keep::new();
+    type Made = fn(bool) -> BuiltStructure;
+    let shapes: [(Made, &[(&str, &str)]); 3] = [
+        (|gpu| structure(gpu, true), &[
+            ("out", "sys_out0"), ("twice", "sys_out1"), ("big", "sys_emit2"),
+            ("u1", "sys_grid0"), ("u2", "sys_grid1"), ("near", "sys_grid2"),
+            ("painted", "sys_out0"), ("odd", "sys_emit1"), ("total", "sys_out2"),
+        ]),
+        (|gpu| drawn_structure(gpu, true), &[
+            ("u", "sys_grid0"), ("odd", "sys_emit1"), ("total", "sys_out2"), ("nu", "sys_grid0"), ("near", "sys_grid1"),
+        ]),
+        (areas_structure, &[("frame", "sys_grid0"), ("flat", "sys_grid1")]),
+    ];
+    for (made, ports) in shapes {
+        let mut all = Program::compile(&made(false), &library()).unwrap_or_else(|e| panic!("{e:?}"));
+        let all = [outputs(&mut all), outputs(&mut all)];
+        assert_eq!(all[0].len(), ports.len());
+        for &(name, buffer) in ports {
+            let want: Vec<_> = all.iter().map(|o| o.iter().find(|o| o.0 == name).expect("given").1.clone()).collect();
+            let (cpu, _) = frames_alone(&made(false), name).unwrap_or_else(|e| panic!("{e:?}"));
+            assert_eq!(cpu, want, "{name} alone on the CPU");
+            let (gpu, sources) = match frames_alone(&made(true), name) {
+                Err(e) if unopened(&e) => {
+                    eprintln!("no GPU: skipped");
+                    continue;
+                }
+                got => got.unwrap_or_else(|e| panic!("{name}: {e:?}")),
+            };
+            assert_eq!(gpu, want, "{name} alone in wgsl");
+            // What makes the drawn functions' items emits them; nothing else is written.
+            let mut written = bound(&sources);
+            if let Some(hand) = sources.iter().find(|s| s.contains("_hand(")) {
+                let of_hand = bound(std::slice::from_ref(hand));
+                written.retain(|w| !of_hand.contains(w) || w == buffer);
+                assert_eq!(of_hand, ["sys_emit0"]);
+            }
+            assert_eq!(written, [buffer], "{name} alone");
+            let passes = sources.iter().any(|s| s.contains("sys_pass"));
+            assert_eq!(passes, name == "near", "{name}: the passes of a nearest-wins scatter");
+        }
+    }
+}
+
+/// The readers of fused writers built by the scalar API, each output read alone: what it is with
+/// every edge apart and all read, the built code storing that value and no other, equal to the
+/// dynamic form run beside it; each scatter over its own grid, the one before it unread.
+#[test]
+fn an_output_read_alone_is_the_only_one_built_code_stores() {
+    let mut apart = Program::compile(&fused_structure(false, "split", "tally"), &library()).unwrap_or_else(|e| panic!("{e:?}"));
+    let all = [outputs(&mut apart), outputs(&mut apart)];
+    let mut half = fused_structure(true, "split", "tally");
+    mr_testing::node_mut(&mut half, "d").component = "spread_half".into();
+    let whole = fused_structure(true, "split", "tally");
+    let names = all[0].iter().map(|o| (&whole, o.0.as_str()));
+    for (g, name) in names.chain([(&half, "u2"), (&half, "near")]) {
+        let (lib, sources) = recorded();
+        let mut g = alone(g, name);
+        // Of the readers, the one giving it alone: an edge marked to fuse is of a function run.
+        let of = g.outputs[0].1.node.clone();
+        g.nodes.retain(|n| n.id == of || !["sp", "t", "d"].contains(&n.id.as_str()));
+        g.edges.retain(|e| e.to.node == of || !["sp", "t", "d"].contains(&e.to.node.as_str()));
+        let options = Options { builds: Builds::Wait, swap_checks: 2, ..Options::default() };
+        let mut p = Program::compile_with(&g, &lib, options).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        for want in &all {
+            let got = outputs(&mut p);
+            assert_eq!(got[0].1, want.iter().find(|o| o.0 == name).expect("given").1, "{name}");
+        }
+        let checks: Vec<_> = p.swap_checks().iter().map(|c| c.equal.clone()).collect();
+        assert_eq!(checks, [Ok(1.0)], "{name}");
+        let built = sources.lock().unwrap().clone();
+        assert_eq!(built.len(), 1, "{name}: one function built");
+        // The total is another function's: the one built, kept for its state, stores nothing.
+        assert_eq!(built[0].matches("g.put(").count(), usize::from(name != "total"), "{name}:\n{}", built[0]);
+    }
+}
+
+/// A node's own code told an output is unread works out nothing for it; the output left out while
+/// the program runs, then asked for again, is worked out and given.
+#[test]
+fn a_node_told_an_output_is_unread_does_no_work_for_it() {
+    let worked = Arc::new(AtomicUsize::new(0));
+    let mut lib = library();
+    let counted = worked.clone();
+    lib.components_mut().retain(|c| c.0 != "thrifty");
+    lib.components_mut().push(("thrifty", mr_core::component_maker(move || thrifty(counted.clone()))));
+    let g = built(|s| {
+        let (seed, t) = (s.node("seed").named("s"), s.node("thrifty").named("t"));
+        t.read("size", seed.out("size"));
+        s.output(t.out("cheap")).named("cheap");
+        s.output(t.out("dear")).named("dear");
+    });
+    let n = (SCREEN[0] * SCREEN[1]) as usize;
+    let dear: Vec<u32> = (0..n as u32).map(|i| 7 * i + 1).collect();
+    let work = || worked.swap(0, Ordering::SeqCst);
+    let mut one = Program::compile(&alone(&g, "cheap"), &lib).unwrap_or_else(|e| panic!("{e:?}"));
+    outputs(&mut one);
+    assert_eq!(work(), 0, "read by nothing");
+    let options = Options { builds: Builds::Wait, narrow_after: 0, ..Options::default() };
+    let mut p = Program::compile_with(&g, &lib, options).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(outputs(&mut p)[1], ("dear".to_string(), dear.clone()));
+    assert_eq!(work(), n);
+    p.want_outputs(Some(&["cheap"])).unwrap();
+    for _ in 0..2 {
+        assert_eq!(outputs(&mut p).len(), 1);
+    }
+    assert_eq!(work(), 0, "left out");
+    p.want_outputs(None).unwrap();
+    assert_eq!(outputs(&mut p)[1], ("dear".to_string(), dear));
+    assert_eq!(work(), n, "asked for again");
+}
+
+/// A node in shares over several units divides as its first value at its own index does, read or
+/// not: each of two outputs dividing in two ways, read alone, is what it is on one unit, across
+/// two devices and on a work group.
+#[test]
+fn shares_divide_alike_whichever_output_is_read() {
+    let lib = library();
+    let made = |units: &[&str], group: bool| {
+        built(|s| {
+            let (seed, mut t) = (s.node("seed").named("s"), s.node("two_ways").named("t"));
+            if group {
+                let members: Vec<_> = units.iter().map(|u| s.unit(&[u]).cores(1)).collect();
+                t = t.within(s.work_group(&members));
+            } else if !units.is_empty() {
+                t = t.within(s.unit(units)).on(units);
+            }
+            t.read("size", seed.out("size"));
+            for port in ["nth", "runs"] {
+                if group {
+                    let join = s.node("join").named(&format!("join_{port}"));
+                    join.read("pieces", t.out(port));
+                    s.output(join.out("whole")).named(port);
+                } else {
+                    s.output(t.out(port)).named(port);
+                }
+            }
+        })
+    };
+    let one = outputs(&mut Program::compile(&made(&[], false), &lib).unwrap_or_else(|e| panic!("{e:?}")));
+    for (units, group) in [(&["cpu", "cpu"][..], true), (&["cpu", "gpu"], false)] {
+        let g = made(units, group);
+        let mut all = match Program::compile(&g, &lib) {
+            Err(e) if unopened(&e) => return eprintln!("no GPU: skipped"),
+            p => p.unwrap_or_else(|e| panic!("{units:?}: {e:?}")),
+        };
+        assert_eq!(outputs(&mut all), one, "{units:?}: both read");
+        for want in &one {
+            let mut g = alone(&g, &want.0);
+            // The join of the output not read goes with it.
+            g.nodes.retain(|n| !n.id.starts_with("join_") || n.id == format!("join_{}", want.0));
+            g.edges.retain(|e| !e.to.node.starts_with("join_") || e.to.node == format!("join_{}", want.0));
+            let mut p = Program::compile(&g, &lib).unwrap_or_else(|e| panic!("{units:?}, {}: {e:?}", want.0));
+            for _ in 0..2 {
+                assert_eq!(&outputs(&mut p)[..], std::slice::from_ref(want), "{units:?}: read alone");
+            }
+        }
+    }
 }

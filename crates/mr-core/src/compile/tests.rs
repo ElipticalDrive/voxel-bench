@@ -522,6 +522,15 @@ fn an_iterated_edge_runs_its_cycle_in_rounds_until_it_carries_nothing() {
     assert!(r[0].starts_with("b.out -> b.in: mismatched types: an iterated edge carries a set of items"), "{r:?}");
 }
 
+/// That nothing reads an output is found by the compiler, of the program: no component states it.
+#[test]
+fn a_component_stating_an_output_unread_is_refused() {
+    let mut c = component(false, num("out"));
+    c.functions[0].writes.push(Write::Unread { port: 0, how: Out::One });
+    let e = check_declaration(&c, &lib()).expect_err("refused");
+    assert_eq!(e, "`f` states an output unread, which the compiler alone finds");
+}
+
 #[test]
 fn a_scatter_its_api_runs_several_times_per_call_writes_nothing_but_scatters() {
     static FOUR: crate::Shape = crate::Shape::new(|_| [4, 1]);

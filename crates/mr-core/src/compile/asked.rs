@@ -7,7 +7,7 @@
 //! everything read does. Only the outputs the structure states narrow: what the caller's part gives
 //! its producers is read by another part and always asked. A late edge whose reader was left out
 //! reads, asked for again, the value of the run before, the empty value where its source did not
-//! run then, as every late edge does. Asked for an output it does not compute, it is compiled
+//! write it then, as every late edge does. Asked for an output it does not compute, it is compiled
 //! anew for the outputs asked for. The program compiled takes over what runs as a switch does
 //! ([`Beside::takes_over`]).
 //!

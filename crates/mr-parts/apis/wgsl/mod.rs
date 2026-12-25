@@ -1117,20 +1117,20 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
         );
     }
     // One value at its own index: each output bound, one element per call; the first returned
-    // by the function, each further one put by `$put.PORT`. The puts other code names discard.
+    // by the function, each further one put by `$put.PORT`. One nothing reads has no buffer: its
+    // value returned is dropped, its put discards, as the puts other code names do.
     let ones: Vec<usize> = decl
         .writes
         .iter()
-        .filter_map(|w| match *w {
+        .filter_map(|w| match w.output() {
             // A port of members is given no value: its members are.
-            Write::Output { port, how: Out::One } if !node.decl.outputs[port].has_members() => {
-                Some(port)
-            }
+            Some((port, Out::One)) if !node.decl.outputs[port].has_members() => Some(port),
             _ => None,
         })
         .collect();
     let mut returned = None;
-    for (k, &port) in ones.iter().enumerate() {
+    let mut put_here = vec![];
+    for (k, &port) in ones.iter().enumerate().filter(|o| decl.writes_output(*o.1)) {
         let slot = node.slots[port];
         let element = element(&ports[slot]);
         let o = bind(Bind::Output(slot), &mut binds);
@@ -1140,16 +1140,18 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
         } else {
             let e = formed(plan, n, port, "e", &mut entry);
             entry += &format!("fn n{n}_put_{port}(e: {element}) {{ sys_out{port}[sys_at] = {e}; }}\n");
+            put_here.push((n, port));
         }
     }
     for &(m, p) in &put_names {
-        if !(m == n && ones[1.min(ones.len())..].contains(&p)) {
+        if !put_here.contains(&(m, p)) {
             let element = element(&nodes[m].decl.outputs[p]);
             entry += &format!("fn n{m}_put_{p}(e: {element}) {{}}\n");
         }
     }
     // What this function emits goes to a buffer of the room it is given, with a counter; the
-    // emitters other code in the shader names (functions not run here) discard.
+    // emitters other code in the shader names (functions not run here), and those nothing reads,
+    // discard.
     for w in &decl.writes {
         if let Write::Output { port, how } = *w
             && how.emits()
@@ -1180,7 +1182,7 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
     // What this function scatters goes to the grids it is given: unique, written at once (with
     // nearest wins beside it, in the last pass); stated, landed alike through this API's code of
     // the combine, on the grid's words; nearest wins, in three passes (see the module's
-    // documentation). The scatters other code names discard.
+    // documentation). The scatters other code names, and those nothing reads, discard.
     let nearest = decl.writes.iter().any(|w| matches!(w, Write::Output { how: Out::Scatter(Combine::Nearest, _), .. }));
     let pass = nearest.then(|| {
         let pass = bind(Bind::System, &mut binds);

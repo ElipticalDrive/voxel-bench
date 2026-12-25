@@ -115,6 +115,8 @@ pub struct Io<'a> {
     /// Inputs read at its own index hold the whole grid (one element per index: an index past
     /// a value's end holds the empty element).
     pub cells: crate::Cells,
+    /// Per output, whether nothing reads what the call writes there ([`Io::wants`]).
+    pub(crate) unread: Vec<bool>,
     /// Per output, whether the system asks for its nearest-wins scatter's keys.
     pub(crate) keys_wanted: Vec<bool>,
     /// Per output, the keys handed.
@@ -191,6 +193,13 @@ impl Io<'_> {
     /// Stores output `i` from a value as the system holds it (of the output's carried type).
     pub fn put_value(&mut self, i: usize, value: Value) {
         self.outputs[i] = Some(value);
+    }
+    /// Whether anything reads what the call writes to output `i` (a port of members: to one of
+    /// its members). One nothing reads may be left out, with the work it alone needs: a value put
+    /// there is thrown away. The answer stands for the whole call, so it is asked once, before
+    /// any loop.
+    pub fn wants(&self, i: usize) -> bool {
+        !self.unread.get(i).copied().unwrap_or(false)
     }
     /// Whether the system asks for the keys of output `i`, a nearest-wins scatter: then the
     /// call must hand them ([`Io::put_keys`]), or it fails.

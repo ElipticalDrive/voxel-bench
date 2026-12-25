@@ -199,6 +199,25 @@ pub enum Write {
         /// What the function writes into it.
         how: Out,
     },
+    /// An output the function's code writes and nothing of the program reads: stated by the
+    /// compiler alone, in the place of the [`Write::Output`] declared. Its value is kept
+    /// nowhere; its place among the writes and its extent stand, as the code is written by them.
+    Unread {
+        /// The output, by index among the node's outputs.
+        port: usize,
+        /// What the function's code writes into it.
+        how: Out,
+    },
+}
+
+impl Write {
+    /// The output written and how, read or not; none for the state.
+    pub fn output(self) -> Option<(usize, Out)> {
+        match self {
+            Write::Output { port, how } | Write::Unread { port, how } => Some((port, how)),
+            Write::State => None,
+        }
+    }
 }
 
 /// One function of a component and the facts it states. The list of facts may grow when a
@@ -274,14 +293,14 @@ impl FnDecl {
             || self.extents().any(|e| e.input == input)
     }
     /// The extents it states: its own grid's, then those of the grids it scatters into or writes
-    /// whole, in write order.
+    /// whole, read or not, in write order.
     pub fn extents(&self) -> impl Iterator<Item = Extent> + '_ {
         let own = match self.domain {
             Domain::Grid(e) => Some(e),
             _ => None,
         };
-        own.into_iter().chain(self.writes.iter().filter_map(|w| match w {
-            Write::Output { how: Out::Scatter(_, e) | Out::Whole(e), .. } => Some(*e),
+        own.into_iter().chain(self.writes.iter().filter_map(|w| match w.output() {
+            Some((_, Out::Scatter(_, e) | Out::Whole(e))) => Some(e),
             _ => None,
         }))
     }
@@ -290,10 +309,18 @@ impl FnDecl {
     pub(crate) fn known_extent(&self) -> Option<Extent> {
         self.extents().next()
     }
-    /// Whether it writes output `port` (index).
+    /// Whether it writes output `port` (index), for something that reads it.
     pub fn writes_output(&self, port: usize) -> bool {
         self.writes
             .iter()
             .any(|w| matches!(w, Write::Output { port: p, .. } if *p == port))
+    }
+    /// Whether its code writes output `port` (index) and nothing reads it ([`Write::Unread`]).
+    pub(crate) fn leaves_unread(&self, port: usize) -> bool {
+        self.writes.iter().any(|w| matches!(w, Write::Unread { port: p, .. } if *p == port))
+    }
+    /// How its code writes output `port` (index), read or not, if it does.
+    pub(crate) fn how_written(&self, port: usize) -> Option<Out> {
+        self.writes.iter().filter_map(|w| w.output()).find(|w| w.0 == port).map(|w| w.1)
     }
 }

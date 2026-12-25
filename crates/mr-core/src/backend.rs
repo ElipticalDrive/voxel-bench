@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use crate::{
     Component, DynNode, Group, Io, Knobs, Port,
-    model::{Combine, Out, Write},
+    model::{Combine, Out},
 };
 
 /// A buffer of words on a back end's device; only that back end looks inside.
@@ -559,12 +559,7 @@ impl Plan {
     /// How function `f` of node `n` writes its output `port`.
     pub fn out_kind(&self, n: usize, f: usize, port: usize) -> Out {
         self.nodes[n].decl.functions[f]
-            .writes
-            .iter()
-            .find_map(|w| match w {
-                Write::Output { port: p, how } if *p == port => Some(*how),
-                _ => None,
-            })
+            .how_written(port)
             .expect("the writer writes it")
     }
     /// The output's slot a late slot carries, through late slots carrying late ones and copies

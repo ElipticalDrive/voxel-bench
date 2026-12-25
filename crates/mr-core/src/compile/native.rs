@@ -93,7 +93,7 @@ impl Program {
     pub(super) fn native_call(&mut self, n: usize, f: usize, e: usize, cells: Option<&Cells>) {
         let extent = self.known_extent(n, f);
         let fitted = self.fitted(n, f, extent);
-        let mut io = io_of(&self.plan, &self.slots, n, (extent, cells), &fitted, (&self.counted.open_calls, &self.feeds));
+        let mut io = io_of(&self.plan, &self.slots, (n, f), (extent, cells), &fitted, (&self.counted.open_calls, &self.feeds));
         io.keys_wanted = self.plan.nodes[n].slots.iter().enumerate().map(|(p, &s)| {
             matches!(self.plan.nodes[n].decl.functions[f].writes.iter().find(|w| matches!(w, Write::Output { port, .. } if *port == p)),
                 Some(Write::Output { how: Out::Scatter(c, _), .. }) if c.keyed()) && self.keyed(s)
@@ -115,7 +115,9 @@ impl Program {
             }
         }
         for (p, v) in io.outputs.into_iter().enumerate() {
-            if let Some(v) = v {
+            if let Some(v) = v
+                && !self.plan.nodes[n].decl.functions[f].leaves_unread(p)
+            {
                 let v = self.checked_output((n, f), e, p, v);
                 // A value written replaces every form of the slot's last one (a round's).
                 self.slots[self.plan.nodes[n].slots[p]] = Slot { native: Some(v), ..Slot::default() };
@@ -156,12 +158,12 @@ impl Program {
     }
 }
 
-/// What a call of a function of node `n` sees over `cells` of the grid `extent` it knows (none:
+/// What a call of function `f` of node `n` sees over `cells` of the grid `extent` it knows (none:
 /// all of it): the values of `slots`, but those of `given` (input, value) in their place.
 pub(super) fn io_of<'a>(
     plan: &'a Plan,
     slots: &'a [Slot],
-    n: usize,
+    (n, f): Call,
     (extent, cells): ([u32; 2], Option<&Cells>),
     given: &'a [(usize, Value)],
     (open_calls, newer): (&Arc<crate::OpenCalls>, &'a [crate::asynchronous::Feed]),
@@ -175,6 +177,7 @@ pub(super) fn io_of<'a>(
         outputs: (0..node.slots.len()).map(|_| None).collect(),
         extent,
         cells: cells.cloned().unwrap_or_else(|| Cells::whole(extent)),
+        unread: (0..node.slots.len()).map(|p| node.decl.functions[f].leaves_unread(p)).collect(),
         keys_wanted: vec![],
         keys: (0..node.slots.len()).map(|_| None).collect(),
         open_calls: open_calls.clone(),
@@ -188,6 +191,10 @@ pub(super) fn io_of<'a>(
     }
     for (o, m) in crate::members::standing(&node.knobs.members_out) {
         io.stored_out[o] = io.stored_out[m];
+    }
+    // A port of members is read where one of its members is; a member's own members stand after it.
+    for &(o, _, m) in node.knobs.members_out.iter().rev() {
+        io.unread[o] &= io.unread[m];
     }
     io
 }

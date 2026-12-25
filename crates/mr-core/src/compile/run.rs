@@ -568,17 +568,18 @@ impl Program {
         };
         // Over a set, as its own type divides; over the pieces its members wrote, those; over a
         // grid, as the split it reads the pieces of divides, else as the first value it writes at
-        // its own index does, else evenly.
+        // its own index does, read or not, else evenly.
         let scattered = self.scatters(n, f);
-        let own = outs.iter().find(|s| !scattered.iter().any(|(t, _)| t == *s));
+        let how = |p: usize| decl.functions[f].how_written(p);
+        let own = (0..decl.outputs.len()).find(|&p| how(p).is_some_and(|how| !matches!(how, Out::Scatter(..))));
         let given = items.and_then(|input| self.given_pieces(n, input));
         let given = given.map(|pieces| pieces.iter().map(|p| p.0.clone()).collect::<Vec<Cells>>());
         let by = match (items, own) {
             _ if given.is_some() => None,
             (Some(input), _) => Some(self.splitting(n, input).clone()),
             (None, _) if self.divided_by(n, f).is_some() => self.divided_by(n, f).cloned(),
-            (None, Some(&slot)) => Some(self.joined_by(slot).expect("checked: what is split says how")),
-            (None, None) if outs.is_empty() => return,
+            (None, Some(port)) => Some(self.joined_by(self.plan.nodes[n].slots[port]).expect("checked: what is split says how")),
+            (None, None) if decl.functions[f].writes.is_empty() => return,
             (None, None) => None,
         };
         let extent = match items {
@@ -751,7 +752,7 @@ impl Program {
         for (k, (mate, member)) in mates.iter_mut().zip(members).enumerate() {
             let given = if own.is_empty() { &fitted } else { &cut[k] };
             let cells = matches!(decl.domain, Domain::Grid(_)).then(|| &shares[k]);
-            let mut io = io_of(&self.plan, &self.slots, n, (extent, cells), given, (&self.counted.open_calls, &self.feeds));
+            let mut io = io_of(&self.plan, &self.slots, (n, f), (extent, cells), given, (&self.counted.open_calls, &self.feeds));
             for (i, slot) in node.bound.iter().enumerate() {
                 let piece = slot.and_then(|s| self.pieces.get(&s)).filter(|p| p.len() == members.len());
                 if let Some(piece) = piece.map(|p| &p[k].1) {
@@ -767,7 +768,8 @@ impl Program {
         let gave: Vec<Vec<Option<Value>>> = scheduler::at_once(calls, usize::MAX, run);
         self.mates.insert(n, mates);
         let own = |(k, gave): (usize, Vec<Option<Value>>)| {
-            let gave = gave.into_iter().enumerate().filter_map(|(p, v)| Some(self.checked_output((n, f), self.exec[n][k], p, v?)));
+            let read = |p: usize| !self.plan.nodes[n].decl.functions[f].leaves_unread(p);
+            let gave = gave.into_iter().enumerate().filter(|g| read(g.0)).filter_map(|(p, v)| Some(self.checked_output((n, f), self.exec[n][k], p, v?)));
             gave.collect()
         };
         gave.into_iter().enumerate().map(own).collect()

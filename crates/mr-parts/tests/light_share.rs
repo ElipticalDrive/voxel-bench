@@ -55,6 +55,8 @@ struct Said {
 /// `g` compiled and run; none where a device it asks for cannot be opened here.
 fn said(g: &BuiltStructure, lib: &Library, fuse: bool) -> Option<Said> {
     let options = Options { fuse, builds: Builds::Wait, swap_checks: 0, ..Options::default() };
+    // Every function in every frame: nothing changes before the second.
+    let g = &mr_testing::without(g, lib, mr_core::compile::SKIP_UNCHANGED.name);
     let p = match mr_testing::compile_feeding(g, lib, options) {
         Err(e) if unopened(&e) => return None,
         p => p.unwrap_or_else(|e| panic!("{e:?}")),

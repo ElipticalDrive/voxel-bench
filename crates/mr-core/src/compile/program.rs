@@ -21,7 +21,7 @@ use super::{
     edges::{EdgeHow, EdgeShown, bound, check_marks, edge_report},
     engines::Engine,
     failure::{Invalid, Refusals, invalid, panic_text},
-    fuse::{fused_schedule, fusions},
+    fuse::{fused_schedule, fusions, mark_unread},
     late::{LATE, Late, shadow_copies},
     nodes::{Given, Making, Planned, SystemNode, make_nodes, plan_nodes, units_refused},
     options::{Builds, Options},
@@ -559,11 +559,14 @@ impl Program {
         let after = [given_after(&plan, &over_gates), first].concat();
         let ((full, blocks), refused) = order(&plan, &iterated, &after, &unsure);
         errors.extend(refused);
-        let (rounds, refused) = rounds_of(&plan, &iterated, blocks, &outputs);
+        let (mut rounds, refused) = rounds_of(&plan, &iterated, blocks, &outputs);
         errors.extend(refused);
         // The slots read beside the functions' reads: what is watched, what rounds feed back.
         let kept: Vec<usize> =
             watched.iter().map(|w| w.1).chain(rounds.iter().flat_map(|r| &r.fed).map(|f| f.slot)).collect();
+        // What nothing reads is written nowhere, and joined over no rounds.
+        let read = mark_unread(&mut plan, &full, &kept);
+        rounds.iter_mut().for_each(|r| r.collect.retain(|c| read.contains(&c.0)));
         let (scheduler, requests) = (scheduler.clone(), requests.clone());
         // Where the calls of the nodes the program placed run; the system's own run where their
         // part does.
