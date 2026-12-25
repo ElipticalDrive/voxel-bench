@@ -353,8 +353,9 @@ impl Ui {
         let mark = super::mark(&state, editor.paused);
         if let Some(name) = tile.value() {
             let features = session.status().and_then(|s| s.features.iter().find(|f| f.output == name));
-            if let Some(f) = features.filter(|f| !f.left_out.is_empty()) {
-                said.push((format!("left out: {}", f.left_out.join(", ")), super::ORANGE));
+            let left_out = features.map_or(vec![], |f| session.laid().left_out(f));
+            if !left_out.is_empty() {
+                said.push((format!("left out: {}", left_out.join(", ")), super::ORANGE));
             }
         } else if matches!((&tile.of, &state), (Of::Nothing, State::Runs { .. })) {
             said.push(("gives no value".into(), Color32::GRAY));

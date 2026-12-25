@@ -8,7 +8,8 @@
 //! shown, [`Worker::start_built`], in place of its own); the program running until
 //! then goes on, and is shown, until the new one gave its first frame (it is then dropped) or
 //! failed to compile (it then stays, and the reasons are kept). A knob the program refuses
-//! makes the structure compile anew, which tells the reasons where they belong. A program that failed is shown failed, and is made anew only by
+//! makes the structure compile anew, which tells the reasons where they belong. The structure
+//! followed is the document's with what [`crate::switched`] lays over it. A program that failed is shown failed, and is made anew only by
 //! [`Session::restart`] or an edit that compiles the structure anew.
 //!
 //! A program written as Rust source not built in runs in the worker of its host
@@ -49,6 +50,7 @@ use crate::{
     boundary::{Around, Boundary, Values},
     describe,
     said::{Kind, Said},
+    switched::{self, Laid},
 };
 
 /// A size is applied once it has rested this long.
@@ -200,7 +202,6 @@ struct Got {
     said: Vec<String>,
     failure: Option<Failure>,
     building: bool,
-    left_out: Vec<String>,
     status: Option<Arc<Status>>,
     cost: Option<Arc<Cost>>,
     /// An output asked for is not computed yet, its program being compiled; and the count of
@@ -262,6 +263,8 @@ fn next(shared: &Shared, first: bool, told: Option<Instant>) -> Next {
 
 /// Sets `knobs`, then makes a frame of inputs `values`, the inputs whose readers a knob remade
 /// given their first values again by `boundary` (as at the first frame); what the frame took.
+/// `wants`: the outputs asked for from this frame on, where they changed, named once the knobs are
+/// set: what is compiled for them is of the features switched.
 /// `restarted`: the inputs the frame before left to give so (a switch that waited for its
 /// program is made as a frame begins), and then those this one leaves to the next.
 fn shot(
@@ -270,6 +273,7 @@ fn shot(
     mut values: Values,
     boundary: Option<&mut Boundary>,
     restarted: &mut Vec<String>,
+    wants: Option<Option<Vec<String>>>,
 ) -> Result<Given, Failure> {
     let k = Instant::now();
     let (mut knobs_refused, mut switched) = (vec![], false);
@@ -279,6 +283,10 @@ fn shot(
         knobs_refused.extend(shot.refused.into_iter().map(|why| (node.clone(), why)));
         restarted.extend(shot.restarted);
         switched |= shot.switched;
+    }
+    if let Some(names) = wants {
+        // Answered before the frame, on the same thread; its failure is the frame's.
+        let _ = renderer.want_outputs(names);
     }
     if let Some(b) = boundary.filter(|_| !restarted.is_empty()) {
         let refed = b.refed(restarted);
@@ -367,11 +375,8 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &BuiltStructure, lib: 
             Next::Frame { pose, size, held, around, wanted, knobs, chain: effects, jumped } => {
                 let fed = Instant::now();
                 turn = Some(fed);
-                if wanted != asked_for {
-                    // Answered before the frame, on the same thread; its failure is the frame's.
-                    let _ = renderer.want_outputs(wanted.clone());
-                    asked_for = wanted;
-                }
+                let wants = (wanted != asked_for).then(|| wanted.clone());
+                asked_for = wanted;
                 let values = match &mut boundary {
                     Ok(b) => {
                         b.follow(&around);
@@ -391,7 +396,7 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &BuiltStructure, lib: 
                 asks = first || !knobs.is_empty() || s.got.awaited;
                 s.pace.asked();
                 drop(s);
-                given = Some(shot(renderer, knobs, values, boundary.as_mut().ok(), &mut restarted));
+                given = Some(shot(renderer, knobs, values, boundary.as_mut().ok(), &mut restarted, wants));
                 if let Some(Ok(g)) = &given {
                     parts.push(("set changed knobs", g.knobs_took));
                 }
@@ -469,7 +474,6 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &BuiltStructure, lib: 
                 if std::mem::replace(&mut got.awaited, status.asking.awaited()) && !got.awaited {
                     got.answered = got.frames;
                 }
-                got.left_out = status.features.iter().flat_map(|f| f.left_out.iter().map(|l| format!("{l} ({})", f.output))).collect();
                 got.failure = got.failure.take().or(status.failure.clone());
                 got.status = Some(status);
             }
@@ -542,7 +546,6 @@ struct Run {
     outputs: Arc<Vec<Output>>,
     failure: Option<Failure>,
     building: bool,
-    left_out: Vec<String>,
     status: Option<Arc<Status>>,
     /// With times measured, what the last frame measured cost.
     cost: Option<Arc<Cost>>,
@@ -597,7 +600,6 @@ impl Run {
             outputs: Arc::default(),
             failure: None,
             building: false,
-            left_out: vec![],
             status: None,
             cost: None,
             times: VecDeque::new(),
@@ -621,7 +623,6 @@ impl Run {
         self.frames = got.frames;
         self.failure.clone_from(&got.failure);
         self.building = got.building;
-        self.left_out.clone_from(&got.left_out);
         self.status.clone_from(&got.status);
         if !self.around.options.time_functions {
             got.cost = None;
@@ -653,14 +654,15 @@ impl Run {
         came.then_some(refused)
     }
 
-    /// Says what its status tells of builds and swap checks for the first time.
-    fn news(&mut self, say: &mut Vec<Said>) {
+    /// Says what its status tells of builds and swap checks for the first time, `laid` over its
+    /// structure.
+    fn news(&mut self, laid: &Laid, say: &mut Vec<Said>) {
         let (Some(s), told) = (&self.status, &mut self.told) else { return };
         for b in s.builds.iter().skip(told.builds) {
             say.push(Said::new(Kind::Build, b.function.clone(), format!("built {b}")));
         }
         told.builds = s.builds.len();
-        let unrequested: Vec<String> = s.features.iter().filter_map(|f| f.notice()).collect();
+        let unrequested: Vec<String> = s.features.iter().filter_map(|f| laid.notice(f)).collect();
         for n in unrequested.iter().filter(|n| !told.features.contains(n)) {
             say.push(Said::new(Kind::Other, "", n.clone()));
         }
@@ -770,6 +772,8 @@ pub struct Session {
     lib: Library,
     /// The structure the newest program is made of, the knobs set since among it.
     graph: BuiltStructure,
+    /// What of it the editor laid over the document's.
+    laid: Laid,
     /// The program shown.
     current: Option<Run>,
     /// The program replacing it once it gave its first frame.
@@ -1016,6 +1020,7 @@ impl Session {
             name: name.into(),
             lib,
             graph: graph.clone(),
+            laid: Laid::default(),
             current: None,
             next: None,
             reasons: vec![],
@@ -1133,7 +1138,7 @@ impl Session {
         let lib = host::library(&reported);
         let mut graph = reported.structure.clone();
         let mut knobs = vec![];
-        for (node, knob, value) in knobs_between(&h.base, &self.graph, &self.lib).unwrap_or_default() {
+        for (node, knob, value) in knobs_between(&h.base, &self.laid.under(&self.graph), &self.lib).unwrap_or_default() {
             // An input node's field is the editor's: shown over the structure, set on it again.
             if graph.inputs.iter().any(|i| i.name == node) {
                 knobs.push((node, knob, value));
@@ -1183,9 +1188,10 @@ impl Session {
         }
         let mut knobs = knobs_between(&self.graph, graph, &self.lib);
         // Observing another edge takes a program compiled anew (by its worker, of its own
-        // structure: no build).
+        // structure: no build), as another feature stated switchable does.
         let observed = |g: &BuiltStructure| g.edges.iter().map(|e| (EdgeId::of(e), e.observe.clone())).collect::<Vec<_>>();
-        if observed(&self.graph) != observed(graph) {
+        let more = |now: &[(&str, &str)]| switched::stated(graph).iter().any(|f| !now.contains(f));
+        if observed(&self.graph) != observed(graph) || more(&switched::stated(&self.graph)) {
             knobs = None;
         }
         self.graph = graph.clone();
@@ -1205,6 +1211,16 @@ impl Session {
             (Some(knobs), Some(run)) if self.reasons.is_empty() || self.hosted.is_some() => run.tell(|s| s.knobs.extend(knobs)),
             _ => self.compile(drive),
         }
+    }
+
+    /// Says what is laid over the document's structure in the one run ([`Session::follow`]).
+    pub(crate) fn lay(&mut self, laid: &Laid) {
+        self.laid.clone_from(laid);
+    }
+
+    /// What is laid over the document's structure in the one run.
+    pub fn laid(&self) -> &Laid {
+        &self.laid
     }
 
     /// Feeds and runs its structure as `around` says from now on: by the newest program, or by one
@@ -1353,7 +1369,7 @@ impl Session {
                 self.refused(refused, drive, say);
             }
             if let Some(run) = &mut self.current {
-                run.news(say);
+                run.news(&self.laid, say);
             }
         }
     }
@@ -1388,7 +1404,11 @@ impl Session {
             Some(Run { failure: Some(f), .. }) => State::Failed(f.clone()),
             Some(r) if r.awaits() => State::Compiling { runs },
             Some(r) if r.building => State::Building,
-            Some(r) => State::Runs { left_out: r.left_out.clone() },
+            Some(r) => {
+                let features = r.status.iter().flat_map(|s| &s.features);
+                let left_out = features.flat_map(|f| self.laid.left_out(f).into_iter().map(|l| format!("{l} ({})", f.output)));
+                State::Runs { left_out: left_out.collect() }
+            }
             None => State::NothingRuns(0),
         }
     }

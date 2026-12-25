@@ -8,7 +8,12 @@ it by name and value). O hides these texts.
 
 A program is asked only for the values drawn: behind another tab, in a collapsed dock or beside a
 tile shown large, a value is not worked out, but where it is written to a file. Shown again, a tile
-has its last value until the next comes.
+has its last value until the next comes. What the values drawn share with one that is not is
+spared too: a feature a view requests that only values not drawn use is switched off in what runs,
+once the program computes the values drawn alone, and on again as soon as one using it is drawn (no
+program is started for it; the histories made from what it changes start over). The choice set on the view stays as it was.
+A program giving one value has nothing to spare and is compiled as ever; one that has is compiled
+for each such feature off, in the background, as it opens and after a change of a knob.
 
 **Flying.** A click on a tile gives it the keyboard (it says so, with the speed). Its
 keys and gestures are in the table of a tile of the view under [Keys and

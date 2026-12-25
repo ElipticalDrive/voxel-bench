@@ -21,6 +21,7 @@ use crate::{
     describe::{Described, FieldAbout, WorldAbout},
     doc::{EdgeId, Item},
     gesture,
+    switched::Laid,
     values::Look,
 };
 
@@ -396,6 +397,8 @@ pub struct Outside<'a> {
     pub held: bool,
     /// The running program's outputs' features.
     pub features: &'a [Supported],
+    /// What is laid over the structure in the one run.
+    pub laid: Option<&'a Laid>,
     /// What was written last, per output.
     pub written: &'a [(String, String)],
 }
@@ -403,7 +406,7 @@ pub struct Outside<'a> {
 impl<'a> Outside<'a> {
     /// Of a structure that does not run.
     pub fn of(around: &'a Around) -> Outside<'a> {
-        Outside { around, pose: None, size: None, held: false, features: &[], written: &[] }
+        Outside { around, pose: None, size: None, held: false, features: &[], laid: None, written: &[] }
     }
 
     pub fn with(self, status: Option<&'a Status>) -> Outside<'a> {
@@ -603,9 +606,18 @@ pub fn output(graph: &BuiltStructure, library: &Described, o: &Outside, name: &s
         let of_system = OF_SYSTEM.iter().flat_map(|f| {
             rows(s, f.name, f64::from(u8::from(f.default)), f.doc, &|ty| library.of_system(ty).contains(f))
         });
-        out.extend(of_values.chain(of_system).map(Line::Row));
-        if !s.left_out.is_empty() {
-            out.push(Line::Said(format!("left out: {}", s.left_out.join(", "))));
+        let rows: Vec<Row> = of_values.chain(of_system).collect();
+        for row in rows {
+            // The row says what the user chose, the line below it what runs.
+            let is = |f: &(String, &'static str)| matches!(&row.sets, Sets::Field { input, field, .. } if (input, field.as_str()) == (&f.0, f.1));
+            let off = o.laid.is_some_and(|l| l.off.iter().any(is));
+            let said = off.then(|| Line::Said(format!("{}: off while no view shown uses it", row.name)));
+            out.push(Line::Row(row));
+            out.extend(said);
+        }
+        let left_out = o.laid.map_or(s.left_out.clone(), |l| l.left_out(s));
+        if !left_out.is_empty() {
+            out.push(Line::Said(format!("left out: {}", left_out.join(", "))));
         }
         out.extend(s.does_not_apply.iter().map(|f| Line::Said(format!("{f}: does not apply here"))));
         out.extend(s.unsupported.iter().map(|f| Line::Said(format!("{f}: not supported here"))));

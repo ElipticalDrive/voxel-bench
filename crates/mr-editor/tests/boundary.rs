@@ -692,6 +692,11 @@ fn textured(e: &Editor) -> &'static str {
 /// Blocks seen by primary rays over the dda, shaded per face with pictures; every input fed by
 /// the world of known pictures.
 fn pictured() -> Editor {
+    pictured_beside(false)
+}
+
+/// [`pictured`]; `hits`: the rays' hits an output of that name too.
+fn pictured_beside(hits: bool) -> Editor {
     let g = built(|s| {
         let mut view = s.input("camera data").named("view").field("w", 64).field("h", 40);
         view = view.field("x", 2).field("y", 1.5).field("z", -4);
@@ -715,6 +720,9 @@ fn pictured() -> Editor {
         shade.read("view", view);
         shade.read("pictures", cells);
         s.output(shade.out("colour")).named("image");
+        if hits {
+            s.output(prim.out("hits")).named("hits");
+        }
     });
     let mut e = unchosen(&g);
     let world = textured(&e);
@@ -759,4 +767,66 @@ fn a_program_fed_no_pictures_says_textures_are_not_supported() {
     until(&mut e, SIZE, "the status", |e| open(e).session.status().is_some_and(|s| !s.features.is_empty()));
     let l = lines(&e, "image");
     assert!(says(&l, "textures: not supported here"), "{l:?}");
+}
+
+/// Whether feature `feature` of the view runs switched on (`None`: it is not stated switchable).
+fn switched(e: &Editor, feature: &str) -> Option<bool> {
+    let s = open(e).session.status()?.switching.as_ref()?;
+    s.set.iter().position(|m| m.input == "view" && m.feature == feature).map(|k| s.present[k])
+}
+
+/// The words last given of output `name`.
+fn words(e: &Editor, name: &str) -> std::sync::Arc<[u32]> {
+    open(e).session.outputs().iter().find(|o| o.name == name).unwrap_or_else(|| panic!("no {name}")).words.clone()
+}
+
+/// A feature one output uses and another does not is switched off in what runs while the one using
+/// it is not shown, and on again once it is: no program started, the value shown the same, the
+/// user's choice and its row as they were, the row saying what runs. Set off by the user it stays
+/// off, shown or not; a program of one output states none.
+#[test]
+fn a_feature_no_value_shown_uses_is_switched_off() {
+    let mut e = pictured_beside(true);
+    settled(&mut e, SIZE);
+    until(&mut e, SIZE, "the features stated, on", |e| switched(e, "textures") == Some(true));
+    let (lit, hit) = (words(&e, "image"), words(&e, "hits"));
+    let started = open(&e).session.counts().0;
+    let fields = open(&e).around.fields.clone();
+    let graph = open(&e).doc.graph().clone();
+    let off = "textures: off while no view shown uses it";
+    assert!(!says(&lines(&e, "image"), off));
+    make(&mut e, &["goes image nowhere"]);
+    until(&mut e, SIZE, "switched off", |e| switched(e, "textures") == Some(false));
+    until(&mut e, SIZE, "said", |e| says(&lines(e, "image"), off));
+    let n = open(&e).session.counts().1;
+    until(&mut e, SIZE, "two more frames", |e| open(e).session.counts().1 >= n + 2);
+    assert_eq!(words(&e, "hits"), hit, "the value shown is the same");
+    assert_eq!(row(&lines(&e, "image"), "textures").value, 1.0);
+    assert!(!leaves(&lines(&e, "image"), "textures"), "{:?}", lines(&e, "image"));
+    assert_eq!((&open(&e).around.fields, open(&e).doc.graph()), (&fields, &graph));
+    let State::Runs { left_out } = open(&e).session.state() else { panic!("{:?}", open(&e).session.state()) };
+    assert!(!left_out.iter().any(|l| l.starts_with("textures")), "{left_out:?}");
+    // Shown again: on, the picture as it was.
+    make(&mut e, &["goes image view"]);
+    until(&mut e, SIZE, "switched on", |e| switched(e, "textures") == Some(true));
+    until(&mut e, SIZE, "the picture", |e| words(e, "image") == lit);
+    assert!(!says(&lines(&e, "image"), off));
+    assert_eq!(open(&e).session.counts().0, started, "{:?}", e.log.iter().map(|l| &l.text).collect::<Vec<_>>());
+    let told: Vec<_> = e.log.iter().map(|l| &l.text).filter(|t| t.contains("is made without") && t.contains("`textures`")).collect();
+    assert!(told.is_empty(), "the user requests it: {told:?}");
+    // The user's own 0 stays, hidden and shown.
+    make(&mut e, &["input-field view textures 0"]);
+    until(&mut e, SIZE, "the other frame", |e| e.compiled() && words(e, "image") != lit);
+    let bare = words(&e, "image");
+    for to in ["nowhere", "view"] {
+        make(&mut e, &[&format!("goes image {to}")]);
+        settled(&mut e, SIZE);
+        assert_eq!(row(&lines(&e, "image"), "textures").value, 0.0);
+        assert!(leaves(&lines(&e, "image"), "textures") && !says(&lines(&e, "image"), off), "{:?}", lines(&e, "image"));
+    }
+    assert_eq!(words(&e, "image"), bare);
+    let mut one = pictured();
+    settled(&mut one, SIZE);
+    until(&mut one, SIZE, "the status", |e| open(e).session.status().is_some_and(|s| !s.features.is_empty()));
+    assert_eq!(open(&one).session.status().unwrap().switching, None);
 }

@@ -22,6 +22,7 @@ use crate::{
     prefs::{Scales, Was},
     said::{Kind, Said},
     session::{Drive, Launch, Leaving, Session, State},
+    switched::Switched,
     ui::panes::Pane,
 };
 
@@ -45,11 +46,33 @@ pub struct Open {
     pub camera: Camera,
     /// Shown as its text in the graph pane, not as its canvas.
     pub as_text: bool,
+    /// The features switched off in what runs.
+    switched: Switched,
     /// The document's change the session follows.
     followed: u64,
 }
 
 impl Open {
+    /// Looks at the features the values `read` use, and those written every frame
+    /// ([`Switched::look`]).
+    fn look(&mut self, library: &Described, read: Option<&[String]>) -> bool {
+        let graph = self.doc.graph();
+        let read = read.map(|r| r.iter().chain(&self.around.write).cloned().collect::<BTreeSet<_>>());
+        let ends = read.as_ref().map(|names| names.iter().filter_map(|n| self.given_by(n).cloned()).collect::<Vec<End>>());
+        let computes = self.session.status().and_then(|s| s.asking.computes.as_ref());
+        let settled = read.is_some_and(|r| computes.is_some_and(|c| c.iter().eq(&r)));
+        self.switched.look((self.doc.version(), graph), (library, self.session.library(), self.around.options), ends.as_deref(), settled)
+    }
+
+    /// Where the value shown as `name` comes from in its structure: an output's, or an edge's
+    /// observed, under any name the program running gives it.
+    fn given_by(&self, name: &str) -> Option<&End> {
+        let g = self.doc.graph();
+        let said = self.session.observed().iter().find(|o| o.0 == name).map(|o| &o.1);
+        let is = |e: &&mr_core::structure::EdgeSpec| e.observe.as_deref() == Some(name) || said.is_some_and(|s| EdgeId::of(e).to_string() == *s);
+        g.outputs.iter().find(|o| o.0 == name).map(|o| &o.1).or_else(|| g.edges.iter().find(is).map(|e| &e.from))
+    }
+
     /// An edge moved stays selected.
     fn rewired(&mut self, edit: &Edit) {
         match edit {
@@ -505,7 +528,6 @@ impl Editor {
             let name = self.graphs[i].name(&self.graphs);
             let read = self.outputs_read(i);
             let open = &mut self.graphs[i];
-            open.session.show(read);
             open.doc.beyond(&open.around);
             open.selected.retain(|s| s.is_in(open.doc.graph()));
             if open.doc.look() {
@@ -513,12 +535,15 @@ impl Editor {
             }
             // Paused, what runs stays as it was; running again, it follows what is shown now.
             if !self.paused {
-                if open.followed != open.doc.version() {
+                let switched = open.look(&self.library, read.as_deref());
+                if switched || open.followed != open.doc.version() {
                     open.followed = open.doc.version();
-                    open.session.follow(open.doc.graph(), &drive);
+                    open.session.lay(&open.switched.laid);
+                    open.session.follow(&open.switched.laid.over(open.doc.graph()), &drive);
                 }
                 open.session.surround(&open.around, &drive);
             }
+            open.session.show(read);
             let mut lines = vec![];
             open.session.tick(&drive, &mut lines);
             // Its source built anew is shown: the document is its structure from now on.
@@ -769,7 +794,7 @@ impl Editor {
 
     pub fn outside<'a>(&'a self, open: &'a Open) -> Outside<'a> {
         let s = &open.session;
-        let of = Outside { pose: self.pose.as_ref(), size: s.size(), held: self.held, written: s.written(), ..Outside::of(&open.around) };
+        let of = Outside { pose: self.pose.as_ref(), size: s.size(), held: self.held, written: s.written(), laid: Some(s.laid()), ..Outside::of(&open.around) };
         of.with(s.status())
     }
 
@@ -822,16 +847,23 @@ impl Editor {
             self.pose = boundary::pose(doc.graph(), &lib);
         }
         let drive = Drive { pose: self.pose.as_ref(), paused: self.paused, held: self.held, cap: self.cap, want: self.want, launch: self.launch, chain: &self.chain };
-        let session = match source {
+        // A source's worker runs its own structure: what is laid over it is followed.
+        let mut switched = Switched::default();
+        if source.is_none() {
+            switched.look((doc.version(), doc.graph()), (&self.library, &lib, around.options), None, false);
+        }
+        let graph = switched.laid.over(doc.graph());
+        let mut session = match source {
             Some(source) => Session::hosted(&doc.name(), source, &around, &drive, self.leaving.clone()),
             None => match doc.shipped() {
-                Some(program) => Session::shipped(&doc.name(), program, doc.graph(), &around, &drive, self.leaving.clone()),
-                None => Session::start(&doc.name(), doc.graph(), &around, &drive, self.leaving.clone()),
+                Some(program) => Session::shipped(&doc.name(), program, &graph, &around, &drive, self.leaving.clone()),
+                None => Session::start(&doc.name(), &graph, &around, &drive, self.leaving.clone()),
             },
         };
+        session.lay(&switched.laid);
         // A source that does not build is open all the same, its reasons said.
         let reasons: Vec<Said> = session.reasons().iter().map(|r| Said::new(Kind::Reason, r.at.clone(), format!("does not build: {r}"))).collect();
-        self.graphs.push(Open { id, followed: doc.version(), doc, session, around, selected: vec![], camera: Camera::Fit, as_text: self.open_as_text });
+        self.graphs.push(Open { id, followed: doc.version(), doc, session, around, switched, selected: vec![], camera: Camera::Fit, as_text: self.open_as_text });
         self.shown = Some(id);
         let name = self.graphs[self.graphs.len() - 1].name(&self.graphs);
         for said in reasons {

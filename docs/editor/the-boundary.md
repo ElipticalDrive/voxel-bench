@@ -36,7 +36,9 @@ per feature its path supports, each the knob of the view feeding it (the input n
 names; on or off; set as that input's field is; fed by several views, a row per view, named
 `FEATURE (VIEW)`), `left out: ...` for what its view does not request and, dim, `FEATURE: not
 supported here`. The features of the system itself (`skip_unchanged`) are rows beside them, on
-where the view says nothing, set on the running program. With two views in a program, each output
+where the view says nothing, set on the running program. A feature switched off in what runs
+because no value drawn uses it says so below its row, which keeps what was chosen (`FEATURE: off
+while no view shown uses it`). With two views in a program, each output
 shows its own view's. For a file there is `write` (every frame) and `write one` (the frame
 shown), and what was last written.
 
