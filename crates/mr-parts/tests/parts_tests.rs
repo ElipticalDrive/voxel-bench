@@ -49,6 +49,7 @@
 #[path = "input_kinds.rs"] mod input_kinds;
 #[path = "joints.rs"] mod joints;
 #[path = "kept.rs"] mod kept;
+#[path = "knob_grids.rs"] mod knob_grids;
 #[path = "knob_ranges.rs"] mod knob_ranges;
 #[path = "late.rs"] mod late;
 #[path = "light_share.rs"] mod light_share;

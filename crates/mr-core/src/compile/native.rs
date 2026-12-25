@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::{Access, Cells, DynNode, Extent, Group, Io, Read, Value, backend::{Bind, Plan}, model::{Bound, Out, Write}};
+use crate::{Access, Cells, DynNode, GridSize, Group, Io, Read, Value, backend::{Bind, Plan}, model::{Bound, Out, Write}};
 use super::{Call, Program, Slot, rounds::Keys};
 
 impl Program {
@@ -37,7 +37,7 @@ impl Program {
             }
         }
         let extent = self.known_extent(n, f);
-        let stated: Vec<Extent> = self.plan.nodes[n].decl.functions[f].extents().collect();
+        let stated: Vec<GridSize> = self.plan.nodes[n].decl.functions[f].extents().collect();
         let extents = stated.into_iter().map(|x| self.extent_now(n, x).unwrap_or([0, 0])).collect();
         let fitted = self.fitted_together(n, f, extent);
         let wanted: Vec<bool> = binds.iter().map(|b| matches!(*b, Bind::Keys(s) if self.keyed(s))).collect();

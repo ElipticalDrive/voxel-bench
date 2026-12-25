@@ -529,7 +529,7 @@ fn backends : Function -> {BackEnd}
 fn combine : Function -> Combine
 fn band : Function -> Nat                -- how many consecutive calls run as one band; 1: each alone
 rel state_from_declared_reads(Function)  -- the state it writes is set from its declared reads alone
-fn grid_size : (Function, Frame) -> Nat   -- the grid a scatter writes into, from a value it reads
+fn grid_size : (Function, Frame) -> Nat   -- the grid a scatter writes into, from a value it reads or its own knobs
 fn cycle : Edge -> {Function}            -- functions on a path from the input's readers to the value's writer
 fn round_value : (Input, Nat) -> Value
 fn other_edge : Input -> Edge
@@ -568,7 +568,8 @@ N6i o:12-24 must "with the feature of not doing unchanged work again [F8], a pur
 N6a o  may    "the list of facts grows when a technique needs more"
 N6c p  is     all f: Function | pure(f) unless "f states otherwise"
 N7  p  must   all f: Function, k: Frame | writes(f, Scatter) => declares(f, grid_size(f, k))
-              -- stated from a value f reads: the output's size the camera data carries, one element per pixel
+              -- stated from a value f reads (the output's size the camera data carries, one element per pixel)
+              -- or from its own knobs (o:12-25)
 N7a p  must   all f: Function | writes(f, Scatter) => "the API gives every index the empty value first and combines what lands"
 N7b p  may    all f: Function | writes(f, Scatter) => "f runs several times per call"
 N7c o:11-30 never "a function whose scatter's API runs it several times per call writes anything but scatters"   -- any other scatter may sit beside other writes

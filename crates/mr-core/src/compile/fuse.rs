@@ -2,20 +2,36 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::{backend::Plan, model::{Access, Domain, Out, Read, Write}, scheduler::Placed};
+use crate::{GridSize, backend::Plan, model::{Access, Domain, Out, Read, Write}, scheduler::Placed};
 use super::{Call, bind::written, engines::Engine};
 
-/// Whether functions `a` and `b` (node, function) run over the same grid: both over a grid
-/// stated by the same shape from the same value.
-fn same_grid(plan: &Plan, a: (usize, usize), b: (usize, usize)) -> bool {
+/// Why functions `a` (the reader) and `b` (the writer; node, function) do not run over the same
+/// grid; none where they do: both over a grid stated by the same shape from the same value, or
+/// from the knobs of the one node both are of.
+fn other_grid(plan: &Plan, a: (usize, usize), b: (usize, usize)) -> Option<String> {
     let grid = |(n, f): (usize, usize)| match plan.nodes[n].decl.functions[f].domain {
-        Domain::Grid(e) => Some((e.shape, plan.nodes[n].bound[e.input])),
+        Domain::Grid(e) => Some(e),
         _ => None,
     };
-    match (grid(a), grid(b)) {
-        (Some((x, s)), Some((y, t))) => std::ptr::eq(x, y) && s == t && s.is_some(),
-        _ => false,
-    }
+    let why = match (grid(a)?, grid(b)) {
+        (GridSize::Extent { input: i, shape: x }, Some(GridSize::Extent { input: j, shape: y })) => {
+            let (s, t) = (plan.nodes[a.0].bound[i], plan.nodes[b.0].bound[j]);
+            if std::ptr::eq(x, y) && s == t && s.is_some() {
+                return None;
+            }
+            ""
+        }
+        (GridSize::Knobs(x), Some(GridSize::Knobs(y))) => match (a.0 == b.0, std::ptr::eq(x, y)) {
+            (true, true) => return None,
+            (true, false) => "",
+            (false, _) => ": each node's own knobs size its grid, and two nodes' knobs are apart",
+        },
+        (GridSize::Extent { .. }, Some(GridSize::Knobs(_))) | (GridSize::Knobs(_), Some(GridSize::Extent { .. })) => {
+            ": one's size is stated from a value, the other's from its node's own knobs"
+        }
+        (_, None) => "",
+    };
+    Some(format!("the writer `{}` is not over the same grid{why}", plan.name(b.0, b.1)))
 }
 
 /// Why read (node, input) is not fused, for a read at its own index the rule refuses.
@@ -200,8 +216,8 @@ fn refused(
         Some("reader and writer do not run on the same one back end".to_string())
     } else if !engine.facts.fuses {
         Some(format!("API `{}` cannot compile code together", engine.api))
-    } else if !same_grid(plan, (n, f), (p, g)) {
-        Some(format!("the writer `{}` is not over the same grid", plan.name(p, g)))
+    } else if let Some(other) = other_grid(plan, (n, f), (p, g)) {
+        Some(other)
     } else if !w.pure {
         Some(format!("the writer `{}` is not pure", plan.name(p, g)))
     } else if w.band > 1 {

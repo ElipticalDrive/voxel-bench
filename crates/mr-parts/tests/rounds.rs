@@ -29,7 +29,7 @@ use mr_testing::unopened;
 use std::collections::HashMap;
 
 use mr_core::{
-    Access, Combine, Component, Domain, DynNode, Extent, FnDecl, BuiltStructure, Io, Options, Out, Port, Program, Read, Write,
+    Access, Combine, Component, Domain, DynNode, Extent, FnDecl, GridSize, BuiltStructure, Io, Options, Out, Port, Program, Read, Write,
 };
 use mr_parts::planted;
 use mr_core::structure::{Gate, Node, Structure};
@@ -71,7 +71,7 @@ const fn out(port: usize, how: Out) -> Write {
     Write::Output { port, how }
 }
 
-const fn flat(input: usize) -> Extent {
+const fn flat(input: usize) -> GridSize {
     Extent { input, shape: &planted::FLAT }
 }
 

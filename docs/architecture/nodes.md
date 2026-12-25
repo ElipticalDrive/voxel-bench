@@ -58,7 +58,8 @@ One that has to run regardless states itself not pure, or reads something that m
   A writer in bands is never fused into its reader, and a node in bands is never split or put
   on a work group. Each refusal names the function and why.
 - **◇** A scatter writes into a grid whose size it states for the frame from a value it reads
-  (the output's size the camera data carries: one element per pixel); the API gives every
+  (the output's size the camera data carries: one element per pixel) or from its own knobs
+  (owner, 2026-12-25); the API gives every
   index the empty value first and combines what lands. A scatter whose API runs the function several times per call writes nothing
   but scatters; any other scatter may sit beside other writes (owner, 2026-11-30).
 - **◇** A scatter may combine as its element's type states. The type states its combine once,

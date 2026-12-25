@@ -927,10 +927,12 @@ impl<'a> Pieces<'a> {
         for f in &decl.functions {
             for w in &f.writes {
                 let &Write::Output { port, how: Out::Scatter(_, extent) } = w else { continue };
-                if read[extent.input].is_some_and(|r| r != In::One) {
+                // One its own knobs size is the same in every member.
+                let Some(input) = extent.input() else { continue };
+                if read[input].is_some_and(|r| r != In::One) {
                     out.push(format!(
                         "`{}` gives the extent of the grid `{}` scatters into, and is in pieces: each member writes the same whole grid",
-                        decl.inputs[extent.input].name, decl.outputs[port].name
+                        decl.inputs[input].name, decl.outputs[port].name
                     ));
                 }
             }

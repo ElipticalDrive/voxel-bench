@@ -38,7 +38,7 @@ use mr_testing::unopened;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use mr_core::{Access, ApiType, Builds, Combine, Component, Domain, DynNode, EdgeHow, Extent, FnDecl, BuiltStructure, Io, Options, Out, Port, Program, Read, Stored, Value, Write};
+use mr_core::{Access, ApiType, Builds, Combine, Component, Domain, DynNode, EdgeHow, Extent, FnDecl, GridSize, BuiltStructure, Io, Options, Out, Port, Program, Read, Stored, Value, Write};
 use mr_parts::planted;
 use mr_testing::recorded::{Sources, recording};
 use mr_testing::{built, placed};
@@ -104,12 +104,12 @@ const fn out(port: usize, how: Out) -> Write {
 }
 
 /// The frame (one index per pixel, row by row) stated from input `input`, the seed's `size`.
-const fn frame_of(input: usize) -> Extent {
+const fn frame_of(input: usize) -> GridSize {
     Extent { input, shape: &planted::FRAME }
 }
 
 /// The flat grid (one row of one index per pixel) stated from input `input`.
-const fn flat_of(input: usize) -> Extent {
+const fn flat_of(input: usize) -> GridSize {
     Extent { input, shape: &planted::FLAT }
 }
 
@@ -727,7 +727,7 @@ fn bands() -> Component {
 }
 
 /// [`Bands`] over a grid of `extent`, the frame or the flat one.
-fn bands_over(extent: Extent) -> Component {
+fn bands_over(extent: GridSize) -> Component {
     let f = banded(Domain::Grid(extent), Access::AtAny, 64);
     component(vec![list("b"), list("size")], vec![list("sums")], vec![f], |_| Box::new(Bands { grid: true }), BANDS_GRID)
 }

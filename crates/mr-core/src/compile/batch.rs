@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::{Cells, Extent, backend::{Bind, Buf, Calls}, model::{Domain, Out, Write}, scheduler::waiting};
+use crate::{Cells, GridSize, backend::{Bind, Buf, Calls}, model::{Domain, Out, Write}, scheduler::waiting};
 use super::{Held, HostWords, Program, Slot, bind::written, failure::refuse, rounds::Keys};
 
 /// A count of items a batch's call wrote on the device, for the batch's later calls: the counter
@@ -343,7 +343,7 @@ impl Program {
     /// filled even when nothing lands.
     fn scattered(&mut self, n: usize, f: usize) -> Vec<(usize, usize)> {
         let node = &self.plan.nodes[n];
-        let scatters: Vec<(usize, Extent)> = node.decl.functions[f]
+        let scatters: Vec<(usize, GridSize)> = node.decl.functions[f]
             .writes
             .iter()
             .filter_map(|w| match *w {

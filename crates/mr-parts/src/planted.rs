@@ -361,6 +361,56 @@ impl DynNode for Spread {
     }
 }
 
+/// Two functions over a grid the node's own knobs size (`across`, `down`), `start` its first
+/// value: `lay` gives v = start + i (i the index in order); `tilt`, reading v at its own index,
+/// w = 2 v + column, and scatters v into u, `down` wide and `across` high, at (row, column).
+pub mod laid {
+    use mr_core::{DynNode, Io, KnobShape, Knobs};
+
+    pub const CODE: &str = concat!(module_path!(), "::{lay, tilt}");
+
+    /// `across` wide, `down` high.
+    pub static ACROSS: KnobShape = KnobShape::new(|k| [k.get("across") as u32, k.get("down") as u32]);
+    /// `down` wide, `across` high.
+    pub static TURNED: KnobShape = KnobShape::new(|k| [k.get("down") as u32, k.get("across") as u32]);
+
+    pub struct Laid(pub u32);
+
+    impl Laid {
+        pub fn new(k: &Knobs) -> Laid {
+            Laid(k.get("start") as u32)
+        }
+    }
+
+    #[inline]
+    pub fn lay(node: &Laid, px: [u32; 2], extent: [u32; 2]) -> u32 {
+        node.0 + px[1] * extent[0] + px[0]
+    }
+
+    #[inline]
+    pub fn tilt(_: &Laid, px: [u32; 2], extent: [u32; 2], v: &u32, u: &mut Vec<(u32, f32, u32)>) -> u32 {
+        u.push((px[0] * extent[1] + px[1], 0.0, *v));
+        2 * v + px[0]
+    }
+
+    impl DynNode for Laid {
+        fn call(&mut self, f: usize, io: &mut Io) {
+            let extent = io.extent;
+            if f == 0 {
+                let v: Vec<u32> = io.places().map(|px| lay(self, px, extent)).collect();
+                return io.put(0, v);
+            }
+            let (v, mut landed): (&Vec<u32>, _) = (io.input(0), vec![]);
+            let at = |px: [u32; 2]| &v[(px[1] * extent[0] + px[0]) as usize];
+            let w: Vec<u32> = io.places().map(|px| tilt(self, px, extent, at(px), &mut landed)).collect();
+            let mut u = vec![0; super::count(extent)];
+            landed.into_iter().for_each(|(i, _, v)| u[i as usize] = v);
+            io.put(1, w);
+            io.put(2, u);
+        }
+    }
+}
+
 /// Over a grid, `m` read at its own index: `v` = m (returned).
 pub struct Lift;
 
@@ -2191,7 +2241,7 @@ fn $self.give(px: vec2<u32>, extent: vec2<u32>) -> f32 {
 /// by what they are: a writer over the frame of a type stating a form in the library, the native
 /// API and the API of text.
 pub mod bare {
-    use mr_core::{Access, Component, Domain, FnDecl, Library, Out, Port, Read, Write};
+    use mr_core::{Access, Component, Domain, Extent, FnDecl, Library, Out, Port, Read, Write};
 
     use super::{BRIGHT_CODE, Bright, HALF_CODE, Half, Words, apis};
 
@@ -2217,15 +2267,15 @@ pub mod bare {
             let made = lib.made();
             let types = mr_core::input::stored_types(&lib);
             let writer = |c: &Component| {
-                let Domain::Grid(extent) = c.functions.first()?.domain else { return None };
+                let Domain::Grid(Extent { input: view, shape }) = c.functions.first()?.domain else { return None };
                 let colour = c.outputs.first().filter(|p| p.stored.as_ref().is_some_and(|s| s.form.is_some()))?;
                 let knob = colour.stored.as_ref()?.form?.knobs.first()?.0;
-                let view = c.inputs[extent.input].clone();
+                let view = c.inputs[view].clone();
                 let input = types.iter().find(|(_, p)| p.ty == view.ty)?.0.clone();
                 Some(Found {
                     colour: Port { name: "colour", carries: vec![], ..colour.clone() },
                     view: Port { name: "view", ..view },
-                    domain: Domain::Grid(mr_core::Extent { input: 0, ..extent }),
+                    domain: Domain::Grid(Extent { input: 0, shape }),
                     input,
                     knob,
                     apis: apis(&lib),

@@ -398,7 +398,7 @@ pub(super) fn host_reads(
                 }
             }
             // The values grids' extents are stated from, read on the host.
-            reads.extend(decl.extents().filter_map(|e| plan.nodes[n].bound[e.input]));
+            reads.extend(decl.extents().filter_map(|e| plan.nodes[n].bound[e.input()?]));
         }
     }
     reads.retain(|s| !on_device.contains(s));

@@ -1,6 +1,7 @@
 //! A component's functions and the facts each states: domain, reads, writes.
 #[cfg(doc)]
 use super::*;
+use super::Knobs;
 
 /// How a value's stored words give a grid's width and height: declared once, as a `static`, and
 /// the same shape is that one static. A static has one address; a function may have several (a
@@ -19,26 +20,73 @@ impl Shape {
     }
 }
 
-/// The extent of a grid, stated from a value: input `input` of the function's node, whose
-/// stored words `shape` turns into the grid's width and height (its indices run row by row,
-/// `width * height` of them). The value's edge type states the shapes it gives. Two grids
-/// stated from the same value by the same shape are the same grid. The system reads the
-/// value before the function runs, as it reads any input the function reads.
-#[derive(Clone, Copy, Debug)]
-pub struct Extent {
-    /// The input (index among the node's inputs) whose value states the extent.
-    pub input: usize,
-    /// The width and height from the words of that input's stored value.
-    pub shape: &'static Shape,
-}
+/// How a node's own knobs give a grid's width and height: declared once, as a `static`, and
+/// compared by its address, as a [`Shape`] is.
+#[derive(Debug)]
+pub struct KnobShape(fn(&Knobs) -> [u32; 2]);
 
-impl PartialEq for Extent {
-    fn eq(&self, other: &Extent) -> bool {
-        self.input == other.input && std::ptr::eq(self.shape, other.shape)
+impl KnobShape {
+    /// The shape `of` the knobs gives.
+    pub const fn new(of: fn(&Knobs) -> [u32; 2]) -> KnobShape {
+        KnobShape(of)
+    }
+    /// The width and height `knobs` state.
+    pub fn of(&self, knobs: &Knobs) -> [u32; 2] {
+        (self.0)(knobs)
     }
 }
 
-impl Eq for Extent {}
+/// What a grid's width and height are stated from (its indices run row by row, `width *
+/// height` of them): what the running program changes is an input's value, what something
+/// outside it controls a knob of the node.
+#[derive(Clone, Copy, Debug)]
+pub enum GridSize {
+    /// A value: input `input` of the function's node, whose stored words `shape` turns into
+    /// the size. The value's edge type states the shapes it gives. Two grids stated from the
+    /// same value by the same shape are the same grid. The system reads the value before the
+    /// function runs, as it reads any input the function reads. Exported by its own name
+    /// (`Extent { input, shape }`).
+    Extent {
+        /// The input (index among the node's inputs) whose value states the size.
+        input: usize,
+        /// The width and height from the words of that input's stored value.
+        shape: &'static Shape,
+    },
+    /// The node's own knobs, as they stand when the function runs: one set while the program
+    /// runs gives the new size from the next run on. Two functions of one node by the same
+    /// shape run over the same grid; those of two nodes never, each having knobs of its own.
+    Knobs(&'static KnobShape),
+}
+
+impl GridSize {
+    /// The input whose value states the size; none for one the node's knobs state.
+    pub fn input(self) -> Option<usize> {
+        match self {
+            GridSize::Extent { input, .. } => Some(input),
+            GridSize::Knobs(_) => None,
+        }
+    }
+    /// The width and height for a node made of `knobs`, `words` giving the stored words of the
+    /// value on an input; none where that input has none.
+    pub(crate) fn of(self, knobs: &Knobs, words: impl FnOnce(usize) -> Option<Vec<u32>>) -> Option<[u32; 2]> {
+        match self {
+            GridSize::Extent { input, shape } => Some(shape.of(&words(input)?)),
+            GridSize::Knobs(shape) => Some(shape.of(knobs)),
+        }
+    }
+}
+
+impl PartialEq for GridSize {
+    fn eq(&self, other: &GridSize) -> bool {
+        match (self, other) {
+            (GridSize::Extent { input: a, shape: x }, GridSize::Extent { input: b, shape: y }) => a == b && std::ptr::eq(*x, *y),
+            (GridSize::Knobs(x), GridSize::Knobs(y)) => std::ptr::eq(*x, *y),
+            (GridSize::Extent { .. }, GridSize::Knobs(_)) | (GridSize::Knobs(_), GridSize::Extent { .. }) => false,
+        }
+    }
+}
+
+impl Eq for GridSize {}
 
 /// What one call of a function covers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,9 +99,9 @@ pub enum Domain {
         /// The input (index among the node's inputs) carrying the set.
         input: usize,
     },
-    /// Once per index of a grid whose extent a value states. Calls are told their index (column
+    /// Once per index of a grid of the size stated ([`GridSize`]). Calls are told their index (column
     /// and row) and the grid's width and height.
-    Grid(Extent),
+    Grid(GridSize),
     /// Called with any argument by whoever reads the output (a ray, a cell). In the dynamic
     /// form the node hands over, once per run, a value whose functions readers call.
     Open,
@@ -99,14 +147,14 @@ pub enum Out {
     Work,
     /// A value of open functions that readers call.
     Callable,
-    /// Values written at any indices of the output, a grid of the extent stated, any number per
+    /// Values written at any indices of the output, a grid of the size stated, any number per
     /// call, several landing on one index combined as stated. The domain need not be the
     /// output's: a function over items may scatter into a grid.
-    Scatter(Combine, Extent),
-    /// The whole grid of the extent stated, by the one call of a once-a-run function (each value
+    Scatter(Combine, GridSize),
+    /// The whole grid of the size stated, by the one call of a once-a-run function (each value
     /// may follow from those before it, as errors passed on along the rows): its node's own
     /// [`DynNode::call`] in a native API, never code built together.
-    Whole(Extent),
+    Whole(GridSize),
 }
 
 impl Out {
@@ -287,14 +335,15 @@ impl FnDecl {
         self.reads.contains(&Read::State)
     }
     /// Whether it reads input `input`: by a read it states, or as the value its grid's extent
-    /// or that of a grid it scatters into or writes whole is stated from.
+    /// or that of a grid it scatters into or writes whole is stated from (a grid the node's
+    /// knobs size reads no input).
     pub fn reads_input(&self, input: usize) -> bool {
         self.reads.iter().any(|r| matches!(r, Read::Input { input: i, .. } if *i == input))
-            || self.extents().any(|e| e.input == input)
+            || self.extents().any(|e| e.input() == Some(input))
     }
     /// The extents it states: its own grid's, then those of the grids it scatters into or writes
     /// whole, read or not, in write order.
-    pub fn extents(&self) -> impl Iterator<Item = Extent> + '_ {
+    pub fn extents(&self) -> impl Iterator<Item = GridSize> + '_ {
         let own = match self.domain {
             Domain::Grid(e) => Some(e),
             _ => None,
@@ -306,7 +355,7 @@ impl FnDecl {
     }
     /// The extent of the grid a call knows ([`Io::extent`]): its own grid's, else that of
     /// the first grid it scatters into or writes whole.
-    pub(crate) fn known_extent(&self) -> Option<Extent> {
+    pub(crate) fn known_extent(&self) -> Option<GridSize> {
         self.extents().next()
     }
     /// Whether it writes output `port` (index), for something that reads it.

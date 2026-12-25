@@ -1,7 +1,7 @@
 //! A component's ports and functions declared once, as the named fields of a struct of its
 //! own: [`Declare`] takes each port or function in turn and hands back its handle ([`InPort`],
 //! [`OutPort`], [`Func`]), the field the component's facts ([`Read`], [`Write`], [`Domain`],
-//! [`Extent`]) and code ([`Io::read`], [`Io::write`], a call's function) name it by. The lists
+//! [`GridSize`]) and code ([`Io::read`], [`Io::write`], a call's function) name it by. The lists
 //! the core reads ([`Component::inputs`], [`Component::outputs`], [`Component::functions`]) are
 //! derived from it, in the order declared, so no position is written by hand: a port named
 //! wrongly is a compile error, and moving one moves every use of it.
@@ -29,9 +29,9 @@ impl InPort {
     pub fn read(self, how: Access) -> Read {
         Read::Input { input: self.0, how }
     }
-    /// The extent of a grid stated from its value by `shape` ([`Extent`]).
-    pub fn extent(self, shape: &'static Shape) -> Extent {
-        Extent { input: self.0, shape }
+    /// The extent of a grid stated from its value by `shape` ([`GridSize::Extent`]).
+    pub fn extent(self, shape: &'static Shape) -> GridSize {
+        GridSize::Extent { input: self.0, shape }
     }
     /// A function's domain over the items of the set it carries ([`Domain::Items`]).
     pub fn items(self) -> Domain {

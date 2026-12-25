@@ -443,7 +443,7 @@ fn an_output_of_a_type_no_feature_concerns_is_asked_nothing() {
     assert!(made.is_ok(), "{:?}", made.err());
 }
 
-/// A fact of the fusion rule as it is (`same_grid` in the compiler's fusion): two grids are one
+/// A fact of the fusion rule as it is (`other_grid` in the compiler's fusion): two grids are one
 /// when their extents are the same value (one slot), never by equal contents. Two views give two
 /// nodes each fusing what it reads on its own grid; but where each view states the grid of what
 /// follows it (as the spine's camera takes the frame from its view), two values of equal size

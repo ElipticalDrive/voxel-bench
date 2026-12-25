@@ -79,14 +79,11 @@ pub fn none() -> Vec<Known> {
     vec![]
 }
 
-/// The extent of the grid function `f` of `c` knows, stated from its inputs' values ([0, 0]
-/// when it states none or the input is not given).
-fn extent(c: &Component, f: usize, inputs: &[Option<&Value>]) -> [u32; 2] {
-    let Some(e) = c.functions[f].known_extent() else { return [0, 0] };
-    match (inputs.get(e.input).copied().flatten(), c.inputs.get(e.input).and_then(|p| p.stored)) {
-        (Some(v), Some(stored)) => e.shape.of(&(stored.upload)(v)),
-        _ => [0, 0],
-    }
+/// The extent of the grid function `f` of `c` knows, stated from its inputs' values or from
+/// `knobs`, its node's ([0, 0] when it states none or the input is not given).
+fn extent(c: &Component, knobs: &Knobs, f: usize, inputs: &[Option<&Value>]) -> [u32; 2] {
+    let words = |i: usize| Some((c.inputs.get(i)?.stored?.upload)(inputs.get(i).copied().flatten()?));
+    c.functions[f].known_extent().and_then(|e| e.of(knobs, words)).unwrap_or([0, 0])
 }
 
 /// `c` with every port holding every part its type gives on demand ([`crate::Parts`]), and its
@@ -216,7 +213,7 @@ fn run_as_set(c: &Component, known: &Known) -> Result<(), String> {
         }
         let given: Vec<Option<&Value>> = frame.inputs.iter().map(Option::as_ref).collect();
         let inputs = spread(c, knobs, &given).map_err(at)?;
-        let outputs = call_all(c, &mut *node, &order, &inputs).map_err(at)?;
+        let outputs = call_all((c, knobs), &mut *node, &order, &inputs).map_err(at)?;
         for (&p, expect) in ports.iter().zip(&frame.expect) {
             let Some(expect) = expect else { continue };
             let port = &c.outputs[p];
@@ -242,12 +239,12 @@ fn run_as_set(c: &Component, known: &Known) -> Result<(), String> {
     Ok(())
 }
 
-/// Each function of `c` (made whole by [`whole_made`]) called once on `node` in `order`,
+/// Each function of `c` (it and `knobs` as [`whole_made`] gives) called once on `node` in `order`,
 /// on `inputs`: the outputs written.
-fn call_all(c: &Component, node: &mut dyn crate::DynNode, order: &[usize], inputs: &[Option<&Value>]) -> Result<Vec<Option<Value>>, String> {
+fn call_all((c, knobs): (&Component, &Knobs), node: &mut dyn crate::DynNode, order: &[usize], inputs: &[Option<&Value>]) -> Result<Vec<Option<Value>>, String> {
     let mut outputs: Vec<Option<Value>> = (0..c.outputs.len()).map(|_| None).collect();
     for &f in order {
-        let extent = extent(c, f, inputs);
+        let extent = extent(c, knobs, f, inputs);
         let stored_in = c.inputs.iter().map(|p| p.stored.as_ref()).collect();
         let stored_out = c.outputs.iter().map(|p| p.stored.as_ref()).collect();
         let mut io = Io { inputs: inputs.to_vec(), outputs: (0..c.outputs.len()).map(|_| None).collect(), extent, cells: crate::Cells::whole(extent), unread: vec![], keys_wanted: vec![], keys: vec![], open_calls: Default::default(), stored_in, stored_out, newer: &[] };
@@ -278,7 +275,7 @@ pub fn call(c: &Component, inputs: &[Option<&Value>]) -> Result<Vec<Option<Value
     let mut order: Vec<usize> = (0..c.functions.len()).collect();
     order.sort_by_key(|&f| !c.functions[f].writes_state());
     let mut node = catch_unwind(AssertUnwindSafe(|| (c.new)(knobs))).map_err(|p| format!("making the node panicked: {}", said(&p)))?;
-    call_all(c, &mut *node, &order, &spread(c, knobs, inputs)?)
+    call_all((c, knobs), &mut *node, &order, &spread(c, knobs, inputs)?)
 }
 
 /// What the check of undeclared state reads ([`undeclared_state_reads`]) made of a component
@@ -390,8 +387,8 @@ pub fn undeclared_state_reads(lib: &crate::Library, c: &Component, reads: &[Vec<
             let ran = (|| -> Result<_, String> {
                 let (mut fresh, mut used) = (node()?, node()?);
                 let before: &[usize] = if writes { &[f] } else { &writers };
-                (0..2).try_for_each(|_| call_all(c, &mut *used, before, &inputs).map(drop))?;
-                let first = (call_all(c, &mut *fresh, &[f], &inputs)?, call_all(c, &mut *used, &[f], &inputs)?);
+                (0..2).try_for_each(|_| call_all((c, knobs), &mut *used, before, &inputs).map(drop))?;
+                let first = (call_all((c, knobs), &mut *fresh, &[f], &inputs)?, call_all((c, knobs), &mut *used, &[f], &inputs)?);
                 Ok((fresh, used, first))
             })();
             let (mut fresh, mut used, (a, b)) = match ran {
@@ -411,7 +408,7 @@ pub fn undeclared_state_reads(lib: &crate::Library, c: &Component, reads: &[Vec<
                     return Err(unsaid("its state differs".into()));
                 }
                 for k in 0..AFTER {
-                    let (Ok(a), Ok(b)) = (call_all(c, &mut *fresh, &every, &inputs), call_all(c, &mut *used, &every, &inputs)) else { break };
+                    let (Ok(a), Ok(b)) = (call_all((c, knobs), &mut *fresh, &every, &inputs), call_all((c, knobs), &mut *used, &every, &inputs)) else { break };
                     let (more, differs) = compare(&a, &b);
                     any |= more;
                     if let Some(p) = differs {

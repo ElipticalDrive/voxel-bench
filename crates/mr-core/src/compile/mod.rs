@@ -28,7 +28,7 @@
 //! Fusion (on unless [`Options::fuse`] is off; every valid structure runs either way): a function
 //! over a grid reading an input at its own index computes it in place, calling the writer
 //! compiled in, when the writer is a pure function over the same grid (its extent stated by the
-//! same shape from the same value) writing that one value and reading nothing but at its own
+//! same shape from the same value, or from the knobs of the one node both are of) writing that one value and reading nothing but at its own
 //! index or by calling, both run on the same one back end and the same unit's cores, and
 //! its API states it can (`ApiFacts::fuses`). A fused value is still stored for every other
 //! reader and output; a writer whose every read is fused is not run. The structure decides per

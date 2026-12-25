@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::{
-    Component, DynNode, Knobs, Library, UnitSpec,
+    Component, DynNode, GridSize, Knobs, Library, UnitSpec,
     asynchronous::Arrival,
     gate::Gate,
     structure::{BuiltStructure, NodeSpec},
@@ -14,7 +14,7 @@ use crate::{
 use super::{
     Call, Node,
     engines::{Devices, Engine, choose, splits},
-    failure::{Invalid, invalid},
+    failure::{Invalid, invalid, panic_text},
 };
 
 /// The nodes of a structure the system stands for, by id: what arrives from another program, gates
@@ -521,8 +521,18 @@ pub(super) fn check_declaration(c: &crate::Component, lib: &Library) -> Result<(
             }
         }
         for e in f.extents() {
-            match c.inputs.get(e.input) {
-                None => return Err(format!("`{}` states a grid's extent from input {}, which does not exist", f.name, e.input)),
+            let input = match e {
+                GridSize::Extent { input, .. } => input,
+                GridSize::Knobs(shape) => {
+                    let sized = || shape.of(&default_knobs(c));
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(sized)).map_err(|p| {
+                        format!("`{}` states a grid's size from its node's knobs, which fails at their defaults: {}", f.name, panic_text(&*p))
+                    })?;
+                    continue;
+                }
+            };
+            match c.inputs.get(input) {
+                None => return Err(format!("`{}` states a grid's extent from input {input}, which does not exist", f.name)),
                 Some(p) if p.stored.is_none() => {
                     return Err(format!("`{}` states a grid's extent from input `{}`, whose type has no stored form", f.name, p.name));
                 }

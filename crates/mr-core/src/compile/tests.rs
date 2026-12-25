@@ -1374,7 +1374,7 @@ impl DynNode for Measured {
 
 /// The grid of one row as wide as the number at input 0.
 static ROW: crate::Shape = crate::Shape::new(|w| [w[0], 1]);
-const WIDE: crate::Extent = crate::Extent { input: 0, shape: &ROW };
+const WIDE: crate::GridSize = crate::Extent { input: 0, shape: &ROW };
 
 /// `Sevens`, its once-a-run function writing its output as `how`.
 fn sevens(how: Out) -> Component {

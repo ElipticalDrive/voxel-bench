@@ -1,12 +1,12 @@
-//! The grids functions run over: their extents from the values that state them, late values
+//! The grids functions run over: their extents from the values or knobs that state them, late values
 //! fitted to them.
 
-use crate::{Extent, Value, model::{Access, Domain, Out, Read, Write}};
+use crate::{GridSize, Value, model::{Access, Domain, Out, Read, Write}};
 use super::{Call, Program, Slot, bind::written};
 
 /// The extent of the grid function `f` writes output `port` over, if it does: its own grid
 /// for one value at its own index, the grid stated for a scatter or one written whole.
-fn grid_of(f: &crate::FnDecl, port: usize) -> Option<Extent> {
+fn grid_of(f: &crate::FnDecl, port: usize) -> Option<GridSize> {
     f.writes.iter().find_map(|w| match (*w, f.domain) {
         (Write::Output { port: p, how: Out::One }, Domain::Grid(e)) if p == port => Some(e),
         (Write::Output { port: p, how: Out::Scatter(_, e) | Out::Whole(e) }, _) if p == port => Some(e),
@@ -79,7 +79,7 @@ impl Program {
     /// extent stating it: the one its writer writes it over (of a value handed on, as a join's,
     /// the one of the value handed), else, read at its own index by a function over a grid, that
     /// function's.
-    fn late_grid(&self, n: usize, f: usize, i: usize) -> Option<(usize, Extent)> {
+    fn late_grid(&self, n: usize, f: usize, i: usize) -> Option<(usize, GridSize)> {
         let reader = &self.plan.nodes[n].decl.functions[f];
         let own = match reader.domain {
             Domain::Grid(e) if reader.reads.contains(&Read::Input { input: i, how: Access::AtOwn }) => Some((n, e)),
@@ -129,7 +129,7 @@ impl Program {
                     return false;
                 }
                 let grid = self.late_grid(m, g, i);
-                if grid.and_then(|(p, e)| self.plan.nodes[p].bound[e.input]).is_some_and(of_calls) {
+                if grid.and_then(|(p, e)| self.plan.nodes[p].bound[e.input()?]).is_some_and(of_calls) {
                     return true;
                 }
                 let now = grid.and_then(|(p, e)| self.extent_now(p, e));
@@ -138,16 +138,22 @@ impl Program {
         })
     }
 
-    /// The width and height of the grid extent `e` of node `n` states now, from the value bound
-    /// to its input (this run's once written, else the last run's); `None` without one.
-    pub(super) fn extent_now(&mut self, n: usize, e: Extent) -> Option<[u32; 2]> {
-        let slot = self.plan.nodes[n].bound[e.input]?;
-        let stored = self.plan.nodes[n].decl.inputs[e.input].stored?;
-        if self.slots[slot].native.is_none() && !self.slots[slot].held.is_empty() {
+    /// The width and height of the grid `e` of node `n` now: from the value bound to its input
+    /// (this run's once written, else the last run's; `None` without one), or from the knobs
+    /// the node is made of now.
+    pub(super) fn extent_now(&mut self, n: usize, e: GridSize) -> Option<[u32; 2]> {
+        if let Some(slot) = e.input().and_then(|i| self.plan.nodes[n].bound[i])
+            && self.slots[slot].native.is_none()
+            && !self.slots[slot].held.is_empty()
+        {
             self.bring_native(slot);
         }
-        let v = self.slots[slot].native.as_ref().or(self.last[slot].native.as_ref())?;
-        Some(e.shape.of(&(stored.upload)(v)))
+        let node = &self.plan.nodes[n];
+        e.of(&node.knobs, |i| {
+            let (slot, stored) = (node.bound[i]?, node.decl.inputs[i].stored?);
+            let v = self.slots[slot].native.as_ref().or(self.last[slot].native.as_ref())?;
+            Some((stored.upload)(v))
+        })
     }
 
     /// [`Program::fitted`] for function `f` of node `n` and those compiled into it (over the
