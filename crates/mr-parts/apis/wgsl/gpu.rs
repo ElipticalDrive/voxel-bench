@@ -31,6 +31,8 @@ pub(crate) struct Gpu {
     /// raster or not): one asked for again is the same, its handles shared. Each has its own
     /// lock, held while it is built: a second thread asking for it waits for the first's.
     built: Mutex<HashMap<Made, Arc<Mutex<Option<Pipeline>>>>>,
+    /// The instance it is of ([`instance`]), open while any GPU is.
+    _instance: Arc<wgpu::Instance>,
 }
 
 /// What a pipeline is built from: shader text, bindings, raster or not, folded or not
@@ -205,43 +207,57 @@ fn pick(adapters: &[(String, wgpu::DeviceType)], wanted: &[&str]) -> Result<usiz
     })
 }
 
+/// The one instance all GPUs open here are of, so wgpu tells their buffers apart: one used on
+/// another GPU than its own is refused (of two instances, both number theirs from the first, and
+/// one would be taken for the other's of its number). Opened where no GPU is open.
+fn instance() -> Arc<wgpu::Instance> {
+    static OPEN: Mutex<Weak<wgpu::Instance>> = Mutex::new(Weak::new());
+    let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(instance) = open.upgrade() {
+        return instance;
+    }
+    let mut desc = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+    if std::env::var_os("WGPU_BACKEND").is_none() {
+        desc.backends = wgpu::Backends::VULKAN;
+    }
+    // No names on the device's objects unless asked for (`WGPU_DEBUG=1`): to name one the
+    // Vulkan loader walks every instance's devices unlocked, and a process holding a second
+    // instance (a test binary with this library linked twice) crashes when one opens or
+    // closes meanwhile.
+    if std::env::var_os("WGPU_DEBUG").is_none() {
+        desc.flags.remove(wgpu::InstanceFlags::DEBUG);
+    }
+    let instance = Arc::new(wgpu::Instance::new(desc));
+    *open = Arc::downgrade(&instance);
+    instance
+}
+
 impl Gpu {
     /// The GPU of slot `name`, opened where it is not open or is gone: the adapter [`pick`]
     /// gives it, among Vulkan's unless `WGPU_BACKEND` says otherwise.
     pub fn get(name: &str) -> Result<Arc<Gpu>, String> {
         let slot = slots().iter().position(|s| s.name == name).ok_or_else(|| format!("the run gives no GPU `{name}`"))?;
-        Gpu::shared(&slots()[slot].open, slot)
+        let wanted: Vec<&str> = slots()[..=slot].iter().map(|s| s.wanted.as_str()).collect();
+        Gpu::shared(&slots()[slot].open, &wanted)
     }
 
-    /// The GPU `gpu` holds, unless it is gone; else that of slot number `slot`, opened and held
-    /// there.
-    fn shared(gpu: &Mutex<Weak<Gpu>>, slot: usize) -> Result<Arc<Gpu>, String> {
+    /// The GPU `gpu` holds, unless it is gone; else the one [`pick`] gives the last of `wanted`,
+    /// opened and held there.
+    fn shared(gpu: &Mutex<Weak<Gpu>>, wanted: &[&str]) -> Result<Arc<Gpu>, String> {
         let mut gpu = gpu.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(open) = gpu.upgrade().filter(|g| g.gone.get().is_none()) {
             return Ok(open);
         }
-        let open = Arc::new(mr_core::tally::time("gpu.open", None, || Gpu::open(slot))?);
+        let open = Arc::new(mr_core::tally::time("gpu.open", None, || Gpu::open(wanted))?);
         *gpu = Arc::downgrade(&open);
         Ok(open)
     }
 
-    fn open(slot: usize) -> Result<Gpu, String> {
-        let mut desc = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
-        if std::env::var_os("WGPU_BACKEND").is_none() {
-            desc.backends = wgpu::Backends::VULKAN;
-        }
-        // No names on the device's objects unless asked for (`WGPU_DEBUG=1`): to name one the
-        // Vulkan loader walks every instance's devices unlocked, and a process holding a second
-        // instance (a test binary with this library linked twice) crashes when one opens or
-        // closes meanwhile.
-        if std::env::var_os("WGPU_DEBUG").is_none() {
-            desc.flags.remove(wgpu::InstanceFlags::DEBUG);
-        }
-        let instance = wgpu::Instance::new(desc);
+    fn open(wanted: &[&str]) -> Result<Gpu, String> {
+        let instance = instance();
         let mut adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
         let named: Vec<_> = adapters.iter().map(|a| a.get_info()).map(|i| (i.name, i.device_type)).collect();
-        let given: Vec<&str> = slots()[..=slot].iter().map(|s| s.wanted.as_str()).collect();
-        let adapter = adapters.swap_remove(pick(&named, &given)?);
+        let adapter = adapters.swap_remove(pick(&named, wanted)?);
         let wgpu::AdapterInfo { name, device_type, .. } = adapter.get_info();
         let ray_query = adapter.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY);
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
@@ -274,6 +290,7 @@ impl Gpu {
             software: device_type == wgpu::DeviceType::Cpu,
             gone,
             built: Mutex::default(),
+            _instance: instance,
         })
     }
 
@@ -964,7 +981,7 @@ mod tests {
     #[test]
     fn a_device_that_is_gone_is_read_no_more_and_another_is_opened() {
         let slot = Mutex::new(Weak::new());
-        let first = match Gpu::shared(&slot, 0) {
+        let first = match Gpu::shared(&slot, &[""]) {
             Ok(g) => g,
             Err(e) => return eprintln!("SKIPPED: {e}"),
         };
@@ -973,12 +990,30 @@ mod tests {
             let mut words = [vec![]];
             catch_unwind(AssertUnwindSafe(|| gpu.read(&[(&held, 1)], &mut words, None))).map(|()| words[0].clone())
         };
-        assert!(Arc::ptr_eq(&first, &Gpu::shared(&slot, 0).unwrap()));
+        assert!(Arc::ptr_eq(&first, &Gpu::shared(&slot, &[""]).unwrap()));
         assert_eq!(read(&first).unwrap(), [7]);
         first.gone.set("gone".into()).unwrap();
         assert!(read(&first).is_err());
-        let second = Gpu::shared(&slot, 0).unwrap();
+        let second = Gpu::shared(&slot, &[""]).unwrap();
         assert!(!Arc::ptr_eq(&first, &second));
         assert_eq!(read(&second).unwrap(), [7]);
+    }
+
+    /// A buffer of one device used on another is refused, saying so, though both hold one made as
+    /// the other was: of two adapters where there are two, of one card else.
+    #[test]
+    fn a_buffer_of_one_device_is_refused_by_another() {
+        let (first, second) = match (Gpu::open(&[""]), Gpu::open(&["", ""])) {
+            (Ok(a), Ok(b)) => (a, b),
+            (Err(e), _) | (_, Err(e)) => return eprintln!("SKIPPED: {e}"),
+        };
+        let (of_first, of_second, into) = (first.upload(&[7]), second.upload(&[9]), second.output(1));
+        second.copy(&of_second, &into, 1);
+        let scope = second.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let copied = catch_unwind(AssertUnwindSafe(|| second.copy(&of_first, &into, 1)));
+        let refused = pollster::block_on(scope.pop());
+        assert!(copied.is_ok() && refused.is_some(), "a buffer of {} was taken by {}", first.name, second.name);
+        let said = refused.unwrap().to_string();
+        assert!(said.contains("Device"), "{said}");
     }
 }
