@@ -65,8 +65,8 @@ do connect data shade.view
 done wire camera data face_shade.view
 
 say Choose the world that feeds the input: on the world's input node, click
-say "world: none chosen" and pick test_world. {world test_world}
-do world test_world
+say "world: none chosen" and pick spheres. {world spheres}
+do world spheres
 done world world
 
 say Right-click the background, choose "{menu output}" and pick what it shows: the

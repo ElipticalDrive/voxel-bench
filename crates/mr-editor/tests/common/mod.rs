@@ -136,7 +136,9 @@ impl Hand {
     }
 
     fn of(file: PathBuf, graph: &str, script: &str) -> Hand {
-        let worlds: String = mr_testing::worlds_chosen(&mr_testing::structure(graph)).iter().take(1).map(|(_, w)| format!("world {w}\n")).collect();
+        // One every shipped program gives all it uses of: its view says nothing beyond its own.
+        let fed = !world_lines(&mr_testing::structure(graph)).is_empty();
+        let worlds = if fed { "world forest\n" } else { "" };
         let steps = script::parse(&format!("{worlds}{script}")).unwrap();
         let app = App::new(&[file.to_string_lossy().into_owned()], Some(Script::new(steps)), Launch::TestThread);
         let mut h = Hand { app, ctx: egui::Context::default(), time: 0.0, start: Instant::now(), mods: Modifiers::NONE, texts: vec![], clipped: vec![], shapes: vec![], size: vec2(1200.0, 800.0), cursor: egui::CursorIcon::Default, file };
@@ -551,6 +553,16 @@ pub fn scattered(seed: u64, count: usize, wires: usize, keep_apart: bool) -> (Ve
 /// The editor's lines choosing the tests' world for the inputs of program `g`.
 pub fn world_lines(g: &mr_core::BuiltStructure) -> Vec<String> {
     mr_testing::worlds_chosen(g).iter().take(1).map(|(_, w)| format!("world {w}")).collect()
+}
+
+/// The editor's lines for the shipped program `name`: the tests' world chosen for its inputs, what
+/// that world uses and the program lacks said not to be asked for first.
+pub fn shipped_lines(name: &str) -> Vec<String> {
+    let g = mr_testing::structure(name);
+    let uses = mr_testing::world_uses();
+    let off = g.inputs.iter().flat_map(|i| i.fields.iter().map(move |f| (&i.name, f)));
+    let off = off.filter(|(_, f)| f.1 == 0.0 && uses.contains(f.0.as_str())).map(|(i, f)| format!("input-field {i} {} 0", f.0));
+    off.chain(world_lines(&g)).collect()
 }
 
 /// Makes the commands; none is refused.

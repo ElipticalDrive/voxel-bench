@@ -16,6 +16,7 @@ prim: needs input `query`, which is not connected
 
 ```console
 $ target/release/multirenderer run spine --world=forest store=cell_map store.place=gpu image=none
+spine: world `forest` uses lighting
 spine: making the program failed: spine is invalid:
   store.update: runs on `gpu` and has no `wgsl` code
   store.volume: invalid in scalar: this node's functions are asked to run in `scalar` on `cpu`, called natively by the node using them, but its state lives in `wgsl` on `gpu`, kept in a layout only its component knows, and the component has no code to rebuild that state here; so this connection is invalid
@@ -26,8 +27,9 @@ failed: spine
 
 ```console
 $ target/release/multirenderer run spine --world=forest view.textures=1 image=none
+spine: world `forest` uses lighting
 spine: making the program failed: spine is invalid:
-  image: its view `view` requests `textures`, which this output does not support: support is lost at `prim.hits -> shade.hits`, `view.value -> shade.view`, a reader neither supporting it nor carrying it on (its reader, of the output's type, asks for it: the type carries a kind of information the feature concerns)
+  image, view: its view `view` requests `textures`, which this output does not support: support is lost at `prim.hits -> shade.hits`, `view.value -> shade.view`, a reader neither supporting it nor carrying it on (its reader, of the output's type, asks for it: the type carries a kind of information the feature concerns)
 failed: spine
 ```
 
@@ -42,7 +44,7 @@ spine: `walk=primary`: `primary` is of node type `query_hits`, the node of node 
 
 ```console
 $ target/release/multirenderer run spine --world=forest walk.sied=1 image=none
-spine: making the program failed: spine: `walk.sied=1`: `dda` has no knob `sied` (its knobs: side)
+spine: `walk.sied=1`: `dda` has no knob `sied` (its knobs: side)
 failed: spine
 ```
 

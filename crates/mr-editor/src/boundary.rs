@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use mr_core::of_system::OF_SYSTEM;
 use mr_core::{BuiltStructure, InputValue, KnobDecl, Library, Options, Status, features::Supported, structure::InputSpec};
 use mr_parts::{
-    Dimensions, Feeder, Viewpoint,
+    Asked, Dimensions, Feeder, Viewpoint,
     flown::{self, Given, Pose},
     sink::Sink,
 };
@@ -459,6 +459,9 @@ pub struct Outside<'a> {
     pub held: bool,
     /// The running program's outputs' features.
     pub features: &'a [Supported],
+    /// What its views ask for as its worlds use it, where they say nothing; `None`: no world is
+    /// known.
+    pub asked: Option<&'a Asked>,
     /// What is laid over the structure in the one run.
     pub laid: Option<&'a Laid>,
     /// What was written last, per output.
@@ -468,11 +471,31 @@ pub struct Outside<'a> {
 impl<'a> Outside<'a> {
     /// Of a structure that does not run.
     pub fn of(around: &'a Around) -> Outside<'a> {
-        Outside { around, pose: None, size: None, held: false, features: &[], laid: None, written: &[] }
+        Outside { around, pose: None, size: None, held: false, features: &[], asked: None, laid: None, written: &[] }
     }
 
     pub fn with(self, status: Option<&'a Status>) -> Outside<'a> {
         Outside { features: status.map_or(&[], |s| &s.features), ..self }
+    }
+
+    /// The fields of input node `i` ([`Described::fields`]), a feature it says nothing of asked for
+    /// where a world fed uses it.
+    pub fn fields(&self, library: &Described, i: &InputSpec) -> Vec<FieldAbout> {
+        let mut fields = library.fields(i);
+        let stated = library.stated(&i.ty);
+        for f in fields.iter_mut().filter(|f| stated.contains(&f.name.as_str())) {
+            let used = f64::from(u8::from(self.used(&f.name)));
+            f.decl = f.decl.map(|d| KnobDecl { default: used, ..d });
+            if !i.fields.iter().any(|g| g.0 == f.name) {
+                f.value = used;
+            }
+        }
+        fields
+    }
+
+    /// Whether a view saying nothing of `feature` asks for it.
+    fn used(&self, feature: &str) -> bool {
+        self.asked.is_some_and(|a| a.used(feature))
     }
 
     /// The value `by` gives field `f` of input `i` now.
@@ -489,7 +512,7 @@ impl<'a> Outside<'a> {
 
     /// The value field `field` of input `i` has now.
     pub fn now(&self, library: &Described, i: &InputSpec, field: &str) -> Option<f64> {
-        let f = library.fields(i).into_iter().find(|f| f.name == field)?;
+        let f = self.fields(library, i).into_iter().find(|f| f.name == field)?;
         Some(self.value(library, i, &f, self.around.by(library, i, field)))
     }
 }
@@ -599,7 +622,7 @@ pub fn input(graph: &BuiltStructure, library: &Described, o: &Outside, i: &Input
         out.push(Line::Said("several worlds could feed it: choose one".into()));
         return out;
     }
-    let fields = library.fields(i);
+    let fields = o.fields(library, i);
     if fields.is_empty() {
         out.push(Line::Said("empty value".into()));
     }
@@ -621,6 +644,8 @@ pub fn input(graph: &BuiltStructure, library: &Described, o: &Outside, i: &Input
             refused: vec![],
         }));
     }
+    let without = o.asked.iter().flat_map(|a| a.left_out.iter().filter(|l| l.0 == i.name).map(|l| (l.1, a.using(l.1))));
+    out.extend(without.map(|(f, world)| Line::Said(format!("without {f}, which {world} uses"))));
     out
 }
 
@@ -641,7 +666,8 @@ pub fn output(graph: &BuiltStructure, library: &Described, o: &Outside, name: &s
     }
     let supported = o.features.iter().find(|s| s.output == name);
     // A feature its path gives is requested by the knob of the view feeding it (the program
-    // says which input nodes those are; 0 where unsaid): set there, as any field of an input.
+    // says which input nodes those are; as its worlds use it where unsaid): set there, as any
+    // field of an input.
     // Fed by several views, each row names its view.
     let rows = |s: &Supported, decl: KnobDecl, states: &dyn Fn(&str) -> bool| -> Vec<Row> {
         let views = graph.inputs.iter().filter(|i| s.views.contains(&i.name));
@@ -658,7 +684,7 @@ pub fn output(graph: &BuiltStructure, library: &Described, o: &Outside, name: &s
     if let Some(s) = supported {
         let of_values = s.supported.iter().flat_map(|f| {
             let doc = library.features.get(f).map_or("", |f| f.doc);
-            rows(s, feature(f, false, doc), &|ty| library.stated(ty).contains(f))
+            rows(s, feature(f, o.used(f), doc), &|ty| library.stated(ty).contains(f))
         });
         // Those of the system itself, which every structure has.
         let of_system = OF_SYSTEM.iter().flat_map(|f| {
@@ -751,9 +777,9 @@ pub fn feeders<'a>(graph: &BuiltStructure, library: &'a Described) -> Vec<(&'a W
     library.worlds.iter().map(|w| (w, fed(w))).filter(|(_, inputs)| !inputs.is_empty()).collect()
 }
 
-/// The feeder of the worlds `around` says for the inputs `graph` reads.
-fn feeder(graph: &BuiltStructure, around: &Around) -> Result<Feeder, String> {
-    let inputs: Vec<_> = mr_parts::inputs_of(graph).into_iter().filter(|i| graph.inputs.iter().any(|g| mr_parts::feed::is(&i.0, &g.name) && is_read(graph, &g.name))).collect();
+/// The feeder of the worlds `around` says for those of `inputs` (name, type) `graph` reads.
+fn feeder(graph: &BuiltStructure, inputs: Vec<(String, String)>, around: &Around) -> Result<Feeder, String> {
+    let inputs: Vec<_> = inputs.into_iter().filter(|i| graph.inputs.iter().any(|g| mr_parts::feed::is(&i.0, &g.name) && is_read(graph, &g.name))).collect();
     // The world chosen is named for every input: where it feeds none, the input's own is taken.
     let chosen: Vec<_> = around.world.iter().flat_map(|w| graph.inputs.iter().map(|i| (i.name.clone(), w.clone()))).collect();
     let mut feeder = Feeder::choosing(&inputs, &chosen)?;
@@ -762,6 +788,13 @@ fn feeder(graph: &BuiltStructure, around: &Around) -> Result<Feeder, String> {
         feeder.set(input, setting, *value)?;
     }
     Ok(feeder)
+}
+
+/// `graph`, of `lib`, as it is run: its views asking for what the worlds `around` says use, where
+/// they say nothing ([`Feeder::asked`]); as it stands where no world can be told to feed it (none
+/// is chosen).
+pub fn asked(graph: &BuiltStructure, lib: &Library, around: &Around) -> Asked {
+    feeder(graph, mr_parts::inputs_asking(graph), around).map_or_else(|_| Asked::bare(graph), |f| f.asked(graph, lib))
 }
 
 /// The feeds of one program's input nodes.
@@ -799,7 +832,7 @@ impl Boundary {
     /// Of the input nodes of `graph`; why its inputs cannot be given values, if they cannot
     /// (its compilation then gives the reasons too).
     pub fn of(graph: &BuiltStructure, lib: &Library, around: &Around) -> Result<Boundary, String> {
-        let feeder = feeder(graph, around)?;
+        let feeder = feeder(graph, mr_parts::inputs_of(graph), around)?;
         // What each value holds is traced from its readers: the structure's edges kept.
         let read = BuiltStructure { inputs: graph.inputs.iter().filter(|i| is_read(graph, &i.name)).cloned().collect(), ..graph.clone() };
         let graph = BuiltStructure { inputs: read.inputs.clone(), ..BuiltStructure::default() };

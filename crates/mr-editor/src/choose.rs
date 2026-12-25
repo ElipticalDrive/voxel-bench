@@ -240,6 +240,8 @@ pub struct Offer<'a> {
     pub graph: &'a BuiltStructure,
     pub recent: &'a [PathBuf],
     pub around: &'a Around,
+    /// What the structure's views ask for as its worlds use it; `None`: no world is known.
+    pub asked: Option<&'a mr_parts::Asked>,
     /// What is typed in the picker (a file may be named by its path).
     pub typed: &'a str,
     /// What was read of the programs listed.

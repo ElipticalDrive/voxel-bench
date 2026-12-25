@@ -2,7 +2,7 @@
 //! programs and of the whole library, and their groups, filters and names by commands.
 use crate::common;
 
-use common::{Hand, LEFT, make, until_shown, world_lines};
+use common::{Hand, LEFT, make, until_shown};
 use std::{
     collections::BTreeSet,
     fs,
@@ -42,7 +42,7 @@ fn editor(name: &str, more: &[&str]) -> Editor {
     let mut e = Editor::launched(Launch::TestThread);
     let path = format!("open {}", common::source(name));
     make(&mut e, &["pause", &path]);
-    let worlds = world_lines(&mr_testing::structure(name));
+    let worlds = common::shipped_lines(name);
     make(&mut e, &worlds.iter().map(String::as_str).collect::<Vec<_>>());
     make(&mut e, more);
     make(&mut e, &["run"]);
@@ -66,7 +66,7 @@ fn said(e: &Editor, kind: Kind) -> Vec<String> {
 fn the_status_lists_what_the_program_reports() {
     for name in ["spine", "spine-async"] {
         let mut e = editor(name, &[]);
-        until_shown(&mut e, SIZE, "frames", |e| open(e).session.status().is_some() && open(e).session.over(Duration::from_secs(1)).is_some());
+        until_shown(&mut e, SIZE, "frames", |e| e.compiled() && open(e).session.status().is_some() && open(e).session.over(Duration::from_secs(1)).is_some());
         let (g, status) = (open(&e).doc.graph().clone(), open(&e).session.status().unwrap().clone());
         let placed = rows(&e, "placement");
         for n in &g.nodes {

@@ -229,6 +229,32 @@ fn a_source_opened_with_settings_keeps_them_in_every_worker_started_for_it() {
     leaving.wait();
 }
 
+/// A source fed a world using what it lacks: refused where its view asks, though the structure its
+/// host built says nothing of it; said not to be asked for it runs, and no more once back at the
+/// default.
+#[test]
+fn a_source_is_asked_for_what_its_world_uses() {
+    let ctx = egui::Context::default();
+    let file = scratch("asked");
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("hosted-asked");
+    let _ = fs::remove_dir_all(&dir);
+    let mut app = App::kept(&[file.display().to_string()], None, dir, Launch::TestThread);
+    settle(&mut app, &ctx, "opened", |a| a.editor.graphs.len() == 1);
+    let say = |app: &mut App, line: &str| app.editor.push(Command::parse(line).unwrap());
+    let refused = |a: &App, feature: &str| {
+        let named = format!("`{feature}`");
+        of(a, &file).session.reasons().iter().any(|r| r.at.split(", ").any(|p| p == "view") && r.reason.contains(&named))
+    };
+    say(&mut app, "world glass_shell");
+    settle(&mut app, &ctx, "refused", |a| refused(a, "transparency") && refused(a, "textures"));
+    say(&mut app, "input-field view textures 0");
+    say(&mut app, "input-field view transparency 0");
+    settle(&mut app, &ctx, "running", |a| of(a, &file).session.reasons().is_empty() && of(a, &file).session.counts().1 > 0);
+    assert!(!of(&app, &file).doc.dirty());
+    say(&mut app, "input-field view transparency -");
+    settle(&mut app, &ctx, "refused again", |a| refused(a, "transparency") && !refused(a, "textures"));
+}
+
 /// A program opened with settings is there again the next time with them.
 #[test]
 fn what_is_kept_of_a_program_holds_its_settings() {

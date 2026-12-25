@@ -15,7 +15,10 @@ of a field says who sets it:
 A click on the mark switches between what drives the field and 🔒; the field then holds the
 value it had. A field's value (and a view's feature, a knob of its input) is the program's
 until one is typed: the value typed goes over it, set live on the running program as a node's
-knob is (no save, no build), and `-` takes it back to the program's. A value the program
+knob is (no save, no build), and `-` takes it back to the program's. A feature the program says
+nothing of is asked for where the world chosen uses it: that is its row's default. One the program
+cannot give is refused at that row, where setting it to 0 goes without it, which the view then
+says (`without transparency, which glass_shell uses`). A value the program
 refuses is said as a refused knob is. At a first open, viewpoint fields are flown and size fields follow the view.
 An input that a world feeds shows `world: NAME` (the one world; choosing on it opens the 🌍 picker), the
 world's settings as rows and `paused` (P in the View holds every world's values); one world

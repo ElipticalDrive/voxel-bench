@@ -929,7 +929,7 @@ fn the_open_picker_opens_the_first_program_typed_for() {
     let graphs: Vec<(PathBuf, mr_core::BuiltStructure)> = shipped.iter().map(|p| (p.clone(), mr_editor::choose::head(p).unwrap().graph)).collect();
     let has = |g: &mr_core::BuiltStructure, ty: &str| g.nodes.iter().any(|n| ty_of(n).as_deref() == Some(ty));
     // A node type the spine has not whose name no description of a file without it holds.
-    let spine = mr_testing::structure("spine");
+    let spine = mr_testing::unasked("spine");
     let types: std::collections::BTreeSet<String> = graphs.iter().flat_map(|g| g.1.nodes.iter().filter_map(ty_of)).collect();
     let said = |ty: &str| graphs.iter().any(|(p, g)| !has(g, ty) && common::program_text(&p.to_string_lossy()).to_lowercase().contains(&ty.to_lowercase()));
     let ty = types.iter().find(|t| !has(&spine, t) && !said(t)).expect("a node type to type").clone();
@@ -1500,7 +1500,7 @@ fn a_tip_in_a_menu_covers_none_of_its_rows() {
 #[test]
 fn the_programs_are_a_window_of_their_own() {
     let shipped = shipped();
-    let spine = mr_testing::structure("spine");
+    let spine = mr_testing::unasked("spine");
     let other = shipped.iter().map(|p| (p.clone(), mr_editor::choose::head(p).unwrap().graph)).find(|g| g.1 != spine).expect("a program not the spine's");
     let stem = other.0.file_stem().unwrap().to_string_lossy().into_owned();
     let mut h = Hand::new("spine", "");

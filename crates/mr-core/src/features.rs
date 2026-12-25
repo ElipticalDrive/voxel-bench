@@ -23,7 +23,7 @@
 //! values carry, a feature the kinds it concerns). A structure's output is read by what shows or
 //! takes it, of the output's own type, asking as any input does; an output whose type carries no
 //! kind a requested feature concerns is asked nothing. An output asked a feature it does not
-//! support refuses the structure, naming the output and the edges into the reader where support is
+//! support refuses the structure, naming the output, the views asking and the edges into the reader where support is
 //! lost (followed back through carried inputs that ask for it, whose writers lack it too). The
 //! refusal is gathered with the structure's others before any code is made, none hiding another.
 //!
@@ -531,8 +531,10 @@ fn lacking(asking: &Asking, lib: &Library) -> Vec<Invalid> {
         for f in requested.iter().filter(|f| asks(port, f) && !accounted[&at].contains(*f)) {
             let (root, edges) = lost(at, f);
             said.insert((root, *f));
+            // Said where the output is and where each view asks for it, which its knob takes back.
+            let at = std::iter::once(name).chain(&views).map(String::as_str).collect::<Vec<_>>().join(", ");
             errors.push(Invalid::unfit(
-                name,
+                at,
                 format!(
                     "its {} `{f}`, which this output does not support: support is lost at {edges}, a reader \
                      neither supporting it nor carrying it on (its reader, of the output's type, asks for it: the \

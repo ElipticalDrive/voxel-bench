@@ -29,14 +29,13 @@ fn no_mark_is_unstated() {
 fn a_compiled_wire_is_explained_with_its_words_meaning() {
     let name = "spine";
     let mut e = Editor::launched(Launch::TestThread);
-    let worlds = mr_testing::worlds_chosen(&mr_testing::structure(name));
     let lines = std::iter::once(format!("open {name}"));
-    for l in lines.chain(worlds.iter().take(1).map(|(_, w)| format!("world {w}"))) {
+    for l in lines.chain(crate::common::shipped_lines(name)) {
         e.push(Command::parse(&l).unwrap());
         assert_eq!(e.settle(), Vec::<String>::new(), "{l}");
     }
     let t = Instant::now();
-    while e.shown().unwrap().session.status().is_none() {
+    while !e.compiled() || e.shown().unwrap().session.status().is_none() {
         e.graphs.iter_mut().for_each(|o| o.session.shown_at([64, 40]));
         e.frame();
         assert!(t.elapsed() < Duration::from_secs(600), "no program");

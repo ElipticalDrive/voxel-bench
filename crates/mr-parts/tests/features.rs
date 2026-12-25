@@ -497,7 +497,7 @@ fn two_by(shine: i32, blocking: &str) -> BuiltStructure {
 fn two_outputs_of_one_structure_support_different_sets() {
     let lib = planted_library(&Arc::default());
     let e = refused(&two(1), &lib);
-    assert!(e.contains("b: its view `v` requests `shine`, which this output does not support: support is lost at `s.out -> b.x`"), "{e}");
+    assert!(e.contains("b, v: its view `v` requests `shine`, which this output does not support: support is lost at `s.out -> b.x`"), "{e}");
     let mut p = compiled(&two_by(1, "blind"), &lib).unwrap();
     let f = p.features().to_vec();
     assert_eq!((f[0].output.as_str(), f[0].supported.clone(), f[0].left_out.clone()), ("a", vec!["shine"], vec![]));
@@ -668,7 +668,7 @@ fn a_carried_feature_an_unbound_input_exists_only_with_is_not_supported() {
         assert_eq!(p.features()[0].supported.contains(&"glint"), bound, "{:?}", p.features()[0]);
         let options = Options { builds: Builds::Wait, ..Options::default() };
         let said: Vec<String> = Program::refused(&structure(bound, 1), &lib, options).iter().map(|e| e.to_string()).collect();
-        let refused = said.iter().any(|e| e.starts_with("a: its view `v` requests `glint`, which this output does not support"));
+        let refused = said.iter().any(|e| e.starts_with("a, v: its view `v` requests `glint`, which this output does not support"));
         assert_eq!(refused, !bound, "{said:?}");
         assert_eq!(said.is_empty(), bound, "{said:?}");
     }
@@ -713,7 +713,7 @@ fn a_chain_of_nodes_each_bringing_its_own_feature_is_valid_in_any_order() {
         assert_eq!(first_words(&mut p), [("a".to_string(), 3)], "{order:?}");
         let said: Vec<String> = Program::refused(&chain(order, "block"), &lib, options).iter().map(|e| e.to_string()).collect();
         assert_eq!(said.len(), 2, "{order:?}: {said:?}");
-        assert!(said.iter().all(|e| e.starts_with("a: its view `v` requests")), "{order:?}: {said:?}");
+        assert!(said.iter().all(|e| e.starts_with("a, v: its view `v` requests")), "{order:?}: {said:?}");
     }
 }
 

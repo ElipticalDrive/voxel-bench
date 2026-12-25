@@ -162,6 +162,9 @@ impl Given {
                     (element, port) = (InputElement::given(&i.ty, &of, all), wide);
                 }
             }
+            if port.stored.is_none() {
+                return Err(format!("input node `{}`: no value of a structure refused", i.name));
+            }
             let words = input::with_fields(&port, None, &i.fields)?.unwrap_or_else(|| input::empty(&port));
             values.push((i.name.clone(), element, port, words));
         }

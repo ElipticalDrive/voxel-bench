@@ -428,7 +428,7 @@ fn a_view_requesting_what_no_reader_supports_is_refused() {
 fn a_request_an_inner_edge_cannot_support_is_refused_naming_it() {
     let body = passed("two_views");
     let e = refused(&body);
-    assert!(e.contains("t: its view `v` requests `shine`, which this output does not support"), "{e}");
+    assert!(e.contains("t, v: its view `v` requests `shine`, which this output does not support"), "{e}");
     assert!(e.contains("lost at `q.view -> t.a`, `q.view -> t.b`") && !e.contains("n: "), "{e}");
     let all = Program::compile_with(&body, &library(&Default::default()), Options::default()).err().expect("refused");
     assert!(all.iter().all(|i| i.unfit), "the wiring does not fit, not a fault: {e}");

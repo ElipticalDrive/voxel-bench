@@ -3,7 +3,7 @@
 //! view's commands, a tile each, the frames unchanged; looks, maxima and a tile's menu.
 use crate::common;
 
-use common::{until_shown, world_lines};
+use common::{shipped_lines, until_shown};
 use mr_editor::session::Launch;
 use std::{
     fs,
@@ -244,7 +244,7 @@ fn observed<'a>(e: &'a Editor, name: &str) -> Vec<&'a Output> {
 fn every_edge_of_the_spine_is_seen() {
     let mut e = Editor::launched(Launch::TestThread);
     assert!(make(&mut e, &format!("open {}", common::source("spine"))).is_empty());
-    for l in world_lines(&mr_testing::structure("spine")) {
+    for l in shipped_lines("spine") {
         assert!(make(&mut e, &l).is_empty(), "{l}");
     }
     make(&mut e, "hold on");
@@ -735,7 +735,7 @@ fn a_paused_or_failed_run_is_marked_on_its_pictures_and_its_canvas() {
     for place in ["centre", "window"] {
         let ctx = egui::Context::default();
         let mut app = App::new(&["columns".to_string()], None, Launch::TestThread);
-        for c in world_lines(&mr_testing::structure("columns")).iter().map(String::as_str).chain([format!("dock view {place}").as_str()]) {
+        for c in shipped_lines("columns").iter().map(String::as_str).chain([format!("dock view {place}").as_str()]) {
             app.editor.push(Command::parse(c).unwrap());
         }
         let t = Instant::now();

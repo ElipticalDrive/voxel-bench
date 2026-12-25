@@ -8,6 +8,7 @@
 //! their settings, APIs, devices and stored types) and what is typed;
 //! whole, the line is made as the script makes it.
 use crate::{
+    boundary::Outside,
     choose::{Choice, Entry, Group, Offer},
     command::{Ask, Command},
     doc::{FUSIONS, Timing},
@@ -154,7 +155,7 @@ fn choices(o: &Offer, line: &str, arg: &Arg) -> Vec<(String, String)> {
         // A field of the input named before it.
         "FIELD" => {
             let input = o.graph.inputs.iter().find(|i| Some(i.name.as_str()) == given(line, "INPUT"));
-            input.map_or(vec![], |i| o.library.fields(i).into_iter().map(|f| (f.name, format!("now {}", f.value))).collect())
+            input.map_or(vec![], |i| Outside { asked: o.asked, ..Outside::of(o.around) }.fields(o.library, i).into_iter().map(|f| (f.name, format!("now {}", f.value))).collect())
         }
         "ITEM" => {
             let nodes = o.graph.nodes.iter().map(|n| (format!("node {}", n.id), n.component.clone()));

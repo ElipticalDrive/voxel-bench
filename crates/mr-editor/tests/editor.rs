@@ -880,9 +880,9 @@ fn a_type_has_one_colour_and_types_have_different_ones() {
 /// The spine's rays and camera and its edges between them, found by the program's shape: the rays'
 /// id and component, the camera's edge into them (as `unbind` and `pick-also` give it) and the
 /// rays' hits.
-/// The editor's lines choosing the tests' world for the inputs of the shipped program `name`.
+/// [`common::shipped_lines`] as a script.
 fn world_lines(name: &str) -> String {
-    mr_testing::worlds_chosen(&structure(name)).iter().take(1).map(|(_, w)| format!("world {w}\n")).collect()
+    common::shipped_lines(name).iter().map(|l| format!("{l}\n")).collect()
 }
 
 fn spine_ids() -> (String, String, String, String) {
@@ -1139,7 +1139,7 @@ fn programs_are_built_anew_from_nothing() {
 fn the_picker_filters_and_lists_what_fits_first() {
     let library = Described::new(&mr_parts::library());
     let g = structure("spine");
-    let offer = Offer { library: &library, graph: &g, recent: &[], around: &Around::default(), typed: "", heads: &Default::default(), open: &[] };
+    let offer = Offer { library: &library, graph: &g, recent: &[], around: &Around::default(), asked: None, typed: "", heads: &Default::default(), open: &[] };
     let entries = |choice: &Choice| choose::groups(&offer, choice).into_iter().flat_map(|g| g.entries).collect::<Vec<_>>();
     // Every component once, under its node type.
     let all = entries(&Choice::Node { at: [0.0; 2], wire: None });
@@ -1880,7 +1880,7 @@ fn a_program_of_typed_nodes_edited_builds_what_the_canvas_showed() {
     let file = dir.join("typed.rs");
     fs::copy(format!("{ROOT}/crates/mr-parts/programs/heights.rs"), &file).unwrap();
     let mut doc = Document::open(&file).unwrap();
-    assert_eq!(doc.graph(), &structure("heights"));
+    assert_eq!(doc.graph(), &mr_testing::unasked("heights"));
     let edge = |from: End, to: End| EdgeId { from, to };
     let world = |port: &str| edge(end("world", mr_core::structure::INPUT_PORT), end("more", port));
     let hits = edge(end("prim", "hits"), end("more", "hits"));
@@ -2061,7 +2061,7 @@ fn a_rust_program_opens_as_the_structure_it_builds() {
     for (how, at) in [("open", "spine"), ("open-copy", "spine"), ("open", &file), ("open-copy", &file)] {
         run(&mut app, &ctx, &[&format!("{how} {at}")]);
         let doc = &app.editor.shown().unwrap().doc;
-        assert_eq!((doc.graph(), doc.path.as_ref(), doc.dirty()), (&structure("spine"), None, false), "{how} {at}");
+        assert_eq!((doc.graph(), doc.path.as_ref(), doc.dirty()), (&mr_testing::unasked("spine"), None, false), "{how} {at}");
         assert_eq!((doc.from.as_deref(), doc.name().as_str()), (Some(std::path::Path::new(at)), "spine (copy)"));
         assert_eq!(doc.text(), common::program_text("spine"));
         assert!(doc.content().description().starts_with("The spine: "));
@@ -2079,7 +2079,7 @@ fn a_rust_program_opens_as_the_structure_it_builds() {
     let other = dir.join("other.rs");
     fs::write(&other, before + "// changed\n").unwrap();
     let opened = Document::open(&other).unwrap();
-    assert_eq!(opened.graph(), &structure("spine"), "a source not built in opens through its host");
+    assert_eq!(opened.graph(), &mr_testing::unasked("spine"), "a source not built in opens through its host");
 }
 
 /// A shipped renderer opened is there again the next time, still a copy of it, and is saved as
@@ -2090,12 +2090,12 @@ fn a_shipped_renderer_opened_is_kept_as_a_copy() {
     let dir = config("shipped-kept");
     let mut app = App::kept(&["spine".into(), "columns".into()], None, dir.clone(), Launch::TestThread);
     run(&mut app, &ctx, &["select spine (copy)"]);
-    assert_eq!(app.editor.shown().unwrap().doc.graph(), &structure("spine"));
+    assert_eq!(app.editor.shown().unwrap().doc.graph(), &mr_testing::unasked("spine"));
     killed(app, &dir);
     let mut app = App::kept(&[], None, dir.clone(), Launch::TestThread);
     run(&mut app, &ctx, &[]);
     let found: Vec<_> = app.editor.graphs.iter().map(|o| (o.doc.from.clone(), o.doc.path.clone(), o.doc.graph().clone())).collect();
-    assert_eq!(found, [(Some("spine".into()), None, structure("spine")), (Some("columns".into()), None, structure("columns"))]);
+    assert_eq!(found, [(Some("spine".into()), None, mr_testing::unasked("spine")), (Some("columns".into()), None, mr_testing::unasked("columns"))]);
     assert!(app.editor.recent.contains(&PathBuf::from("spine")), "{:?}", app.editor.recent);
     let mine = dir.join("mine.txt");
     run(&mut app, &ctx, &["select spine (copy)", &format!("save-as {}", mine.display())]);
@@ -2509,10 +2509,10 @@ fn the_open_picker_says_what_each_program_is_made_of() {
     let recent = [bare.clone()];
     let g = structure("spine");
     let none = Default::default();
-    let unread = Offer { library: &library, graph: &g, recent: &recent, around: &Around::default(), typed: "", heads: &none, open: &[] };
+    let unread = Offer { library: &library, graph: &g, recent: &recent, around: &Around::default(), asked: None, typed: "", heads: &none, open: &[] };
     let listed = choose::listed(&unread, &Choice::File { beside: false });
     let heads: choose::Heads = listed.into_iter().map(|p| (p.clone(), choose::head(&p))).collect();
-    let offer = Offer { library: &library, graph: &g, recent: &recent, around: &Around::default(), typed: "", heads: &heads, open: &[] };
+    let offer = Offer { library: &library, graph: &g, recent: &recent, around: &Around::default(), asked: None, typed: "", heads: &heads, open: &[] };
     let groups = choose::groups(&offer, &Choice::File { beside: false });
     let entries: Vec<&choose::Entry> = groups.iter().flat_map(|g| &g.entries).filter(|e| e.key != "New").collect();
     assert_eq!(entries.len(), shipped().len() + 1);
@@ -2551,7 +2551,7 @@ fn the_open_picker_says_what_each_program_is_made_of() {
 fn open_picker(library: &Described, g: &BuiltStructure) -> (choose::Heads, Vec<choose::Group>) {
     let none = Default::default();
     let choice = Choice::File { beside: false };
-    let unread = Offer { library, graph: g, recent: &[], around: &Around::default(), typed: "", heads: &none, open: &[] };
+    let unread = Offer { library, graph: g, recent: &[], around: &Around::default(), asked: None, typed: "", heads: &none, open: &[] };
     let heads: choose::Heads = choose::listed(&unread, &choice).into_iter().map(|p| (p.clone(), choose::head(&p))).collect();
     let groups = choose::groups(&Offer { heads: &heads, ..unread }, &choice);
     (heads, groups)
@@ -2874,7 +2874,8 @@ fn the_programs_shipped_classify_into_a_tree_of_kinds_no_branch_holding_all_and_
 #[test]
 fn the_inputs_pane_lists_the_inputs_and_sets_a_field_as_the_inspector_does() {
     let ctx = egui::Context::default();
-    let steps = script::parse(&format!("{}fold input view on\ndock inputs centre\nwait compiled", world_lines("spine"))).unwrap();
+    // A world the program lacks nothing of: every line fits in the window.
+    let steps = script::parse("world forest\nfold input view on\ndock inputs centre\nwait compiled").unwrap();
     let mut app = App::new(&[source("spine")], Some(Script::new(steps)), Launch::TestThread);
     let mut frame = frames(&ctx);
     let find = |texts: &[(String, egui::Rect)], text: &str| texts.iter().find(|t| t.0 == text).map(|t| t.1);

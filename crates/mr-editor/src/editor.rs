@@ -48,20 +48,44 @@ pub struct Open {
     pub as_text: bool,
     /// The features switched off in what runs.
     switched: Switched,
+    asks: Asks,
     /// The document's change the session follows.
     followed: u64,
+}
+
+/// What a document's views ask for as its worlds use it, kept until the document, its worlds or
+/// their settings change.
+struct Asks {
+    /// The document's change, the world and the settings it was found of.
+    of: (u64, Option<String>, Vec<(String, String, f64)>),
+    asked: mr_parts::Asked,
+    /// Counts what was found: another for each change.
+    change: u64,
+}
+
+impl Asks {
+    fn of(doc: &Document, lib: &mr_core::Library, around: &Around) -> Asks {
+        Asks { of: (doc.version(), around.world.clone(), around.settings.clone()), asked: boundary::asked(doc.graph(), lib, around), change: 0 }
+    }
+
+    /// Finds it anew where what it was found of changed.
+    fn look(&mut self, doc: &Document, lib: &mr_core::Library, around: &Around) {
+        if (self.of.0, &self.of.1, &self.of.2) != (doc.version(), &around.world, &around.settings) {
+            *self = Asks { change: self.change + 1, ..Asks::of(doc, lib, around) };
+        }
+    }
 }
 
 impl Open {
     /// Looks at the features the values `read` use, and those written every frame
     /// ([`Switched::look`]).
     fn look(&mut self, library: &Described, read: Option<&[String]>) -> bool {
-        let graph = self.doc.graph();
+        self.asks.look(&self.doc, self.session.library(), &self.around);
         let read = read.map(|r| r.iter().chain(&self.around.write).cloned().collect::<BTreeSet<_>>());
         let ends = read.as_ref().map(|names| names.iter().filter_map(|n| self.given_by(n).cloned()).collect::<Vec<End>>());
         let computes = self.session.status().and_then(|s| s.asking.computes.as_ref());
         let settled = read.is_some_and(|r| computes.is_some_and(|c| c.iter().eq(&r)));
-        self.switched.look((self.doc.version(), graph), (library, self.session.library(), self.around.options), ends.as_deref(), settled)
+        self.switched.look((self.asks.change, &self.asks.asked.structure), (library, self.session.library(), self.around.options), ends.as_deref(), settled)
     }
 
     /// Whether a value of that name is given: an output, or an edge observed.
@@ -613,7 +637,7 @@ impl Editor {
                 if switched || open.followed != open.doc.version() {
                     open.followed = open.doc.version();
                     open.session.lay(&open.switched.laid);
-                    open.session.follow(&open.switched.laid.over(open.doc.graph()), &drive);
+                    open.session.follow(open.doc.graph(), &drive);
                 }
                 open.session.surround(&open.around, &drive);
             }
@@ -811,7 +835,8 @@ impl Editor {
     pub fn offer<'a>(&'a self, typed: &'a str) -> Offer<'a> {
         static EMPTY: std::sync::LazyLock<(mr_core::BuiltStructure, Around)> = std::sync::LazyLock::new(Default::default);
         let (graph, around) = self.shown().map_or((&EMPTY.0, &EMPTY.1), |o| (o.doc.graph(), &o.around));
-        Offer { library: &self.library, graph, recent: &self.recent, around, typed, heads: &self.heads, open: &self.graphs }
+        let asked = self.shown().map(|o| &o.asks.asked);
+        Offer { library: &self.library, graph, recent: &self.recent, around, asked, typed, heads: &self.heads, open: &self.graphs }
     }
 
     /// What a picker lists, `typed` in its filter: [`choose::groups`], the palette's commands
@@ -867,7 +892,7 @@ impl Editor {
 
     pub fn outside<'a>(&'a self, open: &'a Open) -> Outside<'a> {
         let s = &open.session;
-        let of = Outside { pose: self.pose.as_ref(), size: s.size(), held: self.held, written: s.written(), laid: Some(s.laid()), ..Outside::of(&open.around) };
+        let of = Outside { pose: self.pose.as_ref(), size: s.size(), held: self.held, written: s.written(), asked: Some(&open.asks.asked), laid: Some(s.laid()), ..Outside::of(&open.around) };
         of.with(s.status())
     }
 
@@ -939,19 +964,15 @@ impl Editor {
         let drive = Drive { pose: self.pose.as_ref(), paused: self.paused, held: self.held, cap: self.cap, want: self.want, launch: self.launch, chain: &self.chain };
         // A source's worker runs its own structure: what is laid over it is followed.
         let mut switched = Switched::default();
+        let asks = Asks::of(&doc, &lib, &around);
         if source.is_none() {
-            switched.look((doc.version(), doc.graph()), (&self.library, &lib, around.options), None, false);
+            switched.look((asks.change, &asks.asked.structure), (&self.library, &lib, around.options), None, false);
         }
-        let graph = switched.laid.over(doc.graph());
-        let mut session = match source {
+        let session = match source {
             Some(source) => Session::hosted(&doc.name(), source, &around, &drive, self.leaving.clone()),
-            None => match doc.shipped() {
-                Some(program) => Session::shipped(&doc.name(), program, &graph, &around, &drive, self.leaving.clone()),
-                None => Session::start(&doc.name(), &graph, &around, &drive, self.leaving.clone()),
-            },
+            None => Session::laid_over(&doc.name(), doc.shipped(), doc.graph(), &switched.laid, &around, &drive, self.leaving.clone()),
         };
-        session.lay(&switched.laid);
-        Open { id, followed: doc.version(), doc, session, around, switched, selected: vec![], camera: Camera::Fit, as_text: self.open_as_text }
+        Open { id, followed: doc.version(), doc, session, around, switched, asks, selected: vec![], camera: Camera::Fit, as_text: self.open_as_text }
     }
 
     /// Whether the user's own copy of the shipped program `id` is being made.

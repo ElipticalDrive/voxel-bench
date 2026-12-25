@@ -95,7 +95,7 @@ fn editor_by(g: &BuiltStructure, launch: Launch) -> Editor {
 /// renderers started by `launch`.
 fn shipped_by(name: &str, launch: Launch) -> Editor {
     let mut e = Editor::launched(launch);
-    let worlds = world_lines(&structure(name));
+    let worlds = common::shipped_lines(name);
     make(&mut e, &[&format!("open {name}")]);
     make(&mut e, &worlds.iter().map(String::as_str).collect::<Vec<_>>());
     e
@@ -388,10 +388,10 @@ fn features_are_rows_of_outputs() {
     let features = open(&e).session.status().unwrap().features.clone();
     // The first it supports that the view requests.
     let on = *features[0].supported.iter().find(|f| !features[0].left_out.iter().any(|l| l == *f)).unwrap();
-    // Requested by the view (its knob; not requested where unsaid); off it is another frame,
-    // and said in the structure, on the view.
+    // Requested by the view (its knob; as the world uses it where unsaid); off it is another
+    // frame, and said in the structure, on the view.
     let r = row(&lines(&e, "image"), on);
-    assert_eq!((r.value, r.decl.map(|d| d.default)), (1.0, Some(0.0)));
+    assert_eq!((r.value, r.decl.map(|d| d.default)), (1.0, Some(1.0)));
     e.push(r.set(Some(0.0)));
     assert!(e.frame().is_empty());
     assert!(!open(&e).doc.dirty() && open(&e).around.fields.iter().any(|f| f.1 == on && f.2 == 0.0), "{:?}", open(&e).around.fields);
@@ -412,6 +412,51 @@ fn features_are_rows_of_outputs() {
     until(&mut e, SIZE, "the second output", |e| e.compiled() && open(e).session.status().is_some_and(|s| s.features.len() == 2));
     assert_ne!(*open(&e).doc.graph(), g);
     assert!(says(&lines(&e, "seen"), &format!("{on}: does not apply here")), "{:?}", lines(&e, "seen"));
+}
+
+/// What the lines of input node `view` say of `feature`: its row as drawn, the reasons of the
+/// program not compiling at the row they name.
+fn placed(e: &Editor, feature: &str) -> Row {
+    let o = open(e);
+    let mut opened = o.doc.layout.clone();
+    opened.fold(Item::Input("view".into()), false);
+    let shown = scene::Shown { graph: o.doc.graph(), layout: &opened, library: &e.library, reasons: o.session.reasons(), failure: None, status: None, building: &[], form: scene::Form::Full, outside: e.outside(o) };
+    let s = scene::Scene::of(&shown, &mut |t, size, _| [t.len() as f32 * size * 0.5, size * 1.25]);
+    let node = s.nodes.iter().find(|n| n.item == Item::Input("view".into())).unwrap();
+    row(&node.lines.iter().map(|l| l.0.clone()).collect::<Vec<_>>(), feature)
+}
+
+/// A world chosen that uses what the program lacks: refused at the view's own rows, each the
+/// feature asked for as the world uses it; set off there it runs, the view saying what it does
+/// without; back at the default it is refused again. The program's source says none of it.
+#[test]
+fn a_world_using_what_the_program_lacks_is_refused_at_the_view_s_rows() {
+    let mut e = Editor::launched(Launch::TestThread);
+    make(&mut e, &["open spine", "world glass_shell"]);
+    let lacking = ["textures", "transparency"];
+    let refused = |e: &Editor| !open(e).session.reasons().is_empty();
+    until(&mut e, SIZE, "refused", refused);
+    for f in lacking {
+        let r = placed(&e, f);
+        assert_eq!((r.value, r.decl.map(|d| d.default)), (1.0, Some(1.0)), "{f}");
+        assert!(r.refused.iter().any(|w| w.contains("does not support")), "{f}: {:?}", open(&e).session.reasons());
+    }
+    assert!(placed(&e, "lighting").refused.is_empty());
+    for f in lacking {
+        e.push(placed(&e, f).set(Some(0.0)));
+    }
+    assert!(e.frame().is_empty());
+    settled(&mut e, SIZE);
+    assert!(!refused(&e) && !open(&e).doc.dirty(), "{:?}", open(&e).session.reasons());
+    for f in lacking {
+        let r = placed(&e, f);
+        assert_eq!((r.value, r.decl.map(|d| d.default), r.refused.len()), (0.0, Some(1.0), 0), "{f}");
+        assert!(says(&lines(&e, "view"), &format!("without {f}, which glass_shell uses")), "{:?}", lines(&e, "view"));
+    }
+    e.push(placed(&e, "transparency").set(None));
+    assert!(e.frame().is_empty());
+    until(&mut e, SIZE, "refused again", refused);
+    assert!(!placed(&e, "transparency").refused.is_empty() && placed(&e, "textures").refused.is_empty());
 }
 
 /// A feature of the system itself is a row of an output beside the others, on where unsaid, and a
@@ -445,9 +490,9 @@ fn an_output_shows_the_features_of_the_system_and_sets_them_live() {
 fn two_views() -> BuiltStructure {
     built(|s| {
         let near = s.input("camera data").named("near").field("w", 64).field("h", 40);
-        let near = near.field("lighting", 1);
+        let near = near.field("lighting", 1).field("media", 0);
         let far = s.input("camera data").named("far").field("w", 64).field("h", 40);
-        let far = far.field("lighting", 0);
+        let far = far.field("lighting", 0).field("media", 0);
         let world = s.input("world").named("world");
         let store = s.node("dense_grid").named("store");
         let walk = s.node("dda").named("walk");
@@ -796,9 +841,9 @@ fn textures_are_a_feature_of_outputs_fed_by_the_textured_world() {
     assert_eq!(held[0].iter().take(3).map(|r| (r.name.as_str(), r.value)).collect::<Vec<_>>(), [("size", 3.0), ("edits", 0.0), ("seed", 0.0)]);
     let lit = settled(&mut e, SIZE);
     until(&mut e, SIZE, "the status", |e| open(e).session.status().is_some_and(|s| !s.features.is_empty()));
-    // Requested by the view: its knob, not requested where unsaid.
+    // Requested by the view: its knob, as the world uses it where unsaid.
     let r = row(&lines(&e, "image"), "textures");
-    assert_eq!((r.value, r.decl.map(|d| d.default)), (1.0, Some(0.0)));
+    assert_eq!((r.value, r.decl.map(|d| d.default)), (1.0, Some(1.0)));
     // Off: rebuilt, another frame, the view's knob said so.
     e.push(r.set(Some(0.0)));
     assert!(e.frame().is_empty());

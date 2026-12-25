@@ -49,22 +49,16 @@ pub(crate) fn stated(graph: &BuiltStructure) -> Vec<(&str, &str)> {
     graph.inputs.iter().flat_map(|i| i.fields.iter().filter(|f| of(f)).map(|f| (i.name.as_str(), f.0.as_str()))).collect()
 }
 
+/// Whether `graph` states the feature `feature` of input node `input` switchable.
+pub(crate) fn states(graph: &BuiltStructure, input: &str, feature: &str) -> bool {
+    stated(graph).iter().any(|s| s.0 == input && s.1.strip_prefix(SWITCHABLE) == Some(feature))
+}
+
 impl Laid {
     /// `graph` as it is run.
     pub fn over(&self, graph: &BuiltStructure) -> BuiltStructure {
         let mut g = without(graph, &self.off);
         self.stated.iter().for_each(|f| set(&mut g, &f.0, &format!("{SWITCHABLE}{}", f.1), 1.0));
-        g
-    }
-
-    /// `graph`, laid over, as the user has it.
-    pub(crate) fn under(&self, graph: &BuiltStructure) -> BuiltStructure {
-        let mut g = graph.clone();
-        self.off.iter().for_each(|f| set(&mut g, &f.0, f.1, 1.0));
-        for (input, feature) in &self.stated {
-            let i = g.inputs.iter_mut().filter(|i| i.name == *input);
-            i.for_each(|i| i.fields.retain(|f| f.0.strip_prefix(SWITCHABLE) != Some(feature)));
-        }
         g
     }
 
@@ -101,7 +95,8 @@ pub struct Switched {
 }
 
 impl Switched {
-    /// Looks at `graph`, the document's change `version`, with the library it is compiled with
+    /// Looks at `graph`, the document's as it is asked for ([`crate::boundary::asked`]), its change
+    /// `version`, with the library it is compiled with
     /// and the options it runs with, and at the values shown (`None`: all). `settled`: the program
     /// computes these and no other. Whether what is run is to be given anew for it.
     pub fn look(&mut self, (version, graph): (u64, &BuiltStructure), (library, lib, options): (&Described, &Library, Options), shown: Option<&[End]>, settled: bool) -> bool {
