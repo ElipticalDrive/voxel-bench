@@ -3049,11 +3049,11 @@ fn a_unit_added_on_the_canvas_is_written_before_what_uses_it() {
 #[test]
 fn a_feature_no_view_requests_is_said_in_the_log() {
     let drive = Drive { launch: Launch::TestThread, ..Drive::default() };
-    let g = structure("spine-sunlit shade=bounce_rays");
+    let g = structure("spine-sunlit");
     let mut s = Session::start("unrequested", &g, &chosen(&g), &drive, Leaving::default());
     s.shown_at([32, 20]);
     let said = until(&mut s, &drive, "a frame", |s| !s.outputs().is_empty());
     let texts: Vec<&str> = said.iter().map(|w| w.text.as_str()).collect();
-    let told = |t: &&str| t.contains("`bounces`") && t.contains("`view`");
+    let told = |t: &&str| t.contains("`extent`") && t.contains("`view`");
     assert_eq!(texts.iter().filter(|t| told(t)).count(), 1, "{texts:#?}");
 }

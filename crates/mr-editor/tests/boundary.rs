@@ -852,6 +852,8 @@ fn a_feature_no_value_shown_uses_is_switched_off() {
     assert_eq!(row(&lines(&e, "image"), "textures").value, 1.0);
     assert!(!leaves(&lines(&e, "image"), "textures"), "{:?}", lines(&e, "image"));
     assert_eq!((&open(&e).around.fields, open(&e).doc.graph()), (&fields, &graph));
+    // The switch has its code built beside the frames going on.
+    until(&mut e, SIZE, "the switched form built", |e| matches!(open(e).session.state(), State::Runs { .. }));
     let State::Runs { left_out } = open(&e).session.state() else { panic!("{:?}", open(&e).session.state()) };
     assert!(!left_out.iter().any(|l| l.starts_with("textures")), "{left_out:?}");
     // Shown again: on, the picture as it was.
