@@ -7,7 +7,7 @@
 //! in a run is refused, said so; a type with no stored form between machines is refused before anything runs, naming
 //! the edge and both machines; a wrong key is refused; the far process killed is reported, named.
 //! Started again, it is connected to anew by what is compiled from then on, and no running program
-//! goes on with it, its state gone.
+//! goes on with it, its state gone. A machine that never answers holds up what names it alone.
 //! A type with parts crosses holding what its readers here read: the far side gives exactly that.
 //! A switch and an edit here leave the far side's nodes running, their state kept; an edit of
 //! what runs there is refused, naming the machine and what differs, compiled anew or handed to
@@ -1609,6 +1609,32 @@ fn a_structure_handed_goes_on_with_no_far_side_begun_again() {
     assert!(refused.contains("machine `far-begun` at "), "{refused}");
     let lost = values(&mut p).expect_err("its far side is gone");
     assert!(lost.contains("machine `far-begun` at ") && lost.contains("the connection failed"), "{lost}");
+}
+
+/// A machine that takes the connection and says nothing holds up the program naming it alone:
+/// one naming another machine compiles and runs meanwhile.
+#[test]
+fn a_silent_machine_holds_up_no_program_that_does_not_name_it() {
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    far::reach("far-silent", silent.local_addr().unwrap(), key("k"));
+    let side = start("far-beside", "k");
+    far::reach("far-beside", side.1, key("k"));
+    let held = std::thread::spawn(|| compile(&program(Some("far-silent"), "counter", "plus")).err());
+    // Connected to, it is being waited for.
+    let (connected, _) = silent.accept().unwrap();
+    let (tell, told) = std::sync::mpsc::channel();
+    let beside = std::thread::spawn(move || {
+        let _ = tell.send(values(&mut compile(&program(Some("far-beside"), "counter", "plus")).unwrap()));
+    });
+    let ran = told.recv_timeout(std::time::Duration::from_secs(30));
+    let waits = !held.is_finished();
+    // Let go before anything is held against what is expected, so that no thread is left waiting.
+    drop((connected, silent));
+    let refused = held.join().unwrap().expect("it never answered");
+    beside.join().unwrap();
+    assert_eq!(ran.expect("held up by the silent machine"), Ok(vec![1001, 1002, 1007]));
+    assert!(waits, "the silent machine was not waited for");
+    assert!(refused.contains("machine `far-silent` at "), "{refused}");
 }
 
 fn count(p: &mut Program) -> u32 {

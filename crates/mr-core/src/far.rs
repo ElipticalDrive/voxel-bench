@@ -464,13 +464,20 @@ impl Session {
     /// ([`Session::tell`]), else [`Session::open`], told `told`.
     fn of(machine: &str, section: usize, identity: &str, told: &Told) -> Result<Arc<Session>, String> {
         let key = (machine.to_string(), identity.to_string());
-        let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+        let open = || OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(s) = Session::held(&mut open(), &key) {
+            return Ok(s);
+        }
+        // Waited for with nothing locked: a machine that does not answer holds up only what
+        // names it.
+        let made = Arc::new(Session::open(machine, section, identity, told)?);
+        let mut open = open();
+        // Another program may have connected meanwhile: one connection is shared by all.
         if let Some(s) = Session::held(&mut open, &key) {
             return Ok(s);
         }
-        let s = Arc::new(Session::open(machine, section, identity, told)?);
-        open.push((key, Arc::downgrade(&s)));
-        Ok(s)
+        open.push((key, Arc::downgrade(&made)));
+        Ok(made)
     }
 
     /// The one of `key` in `open`, where a program holds it and it goes on. Those that do not are
