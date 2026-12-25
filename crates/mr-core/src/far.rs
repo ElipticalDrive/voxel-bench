@@ -61,6 +61,12 @@
 //! A knob of a node there is set as any other ([`Program::set_knob`]), at once: the far side sets
 //! it on its program, between two of its runs, or refuses it, in its words.
 //!
+//! A far machine's nodes that no edge but asynchronous ones joins run apart, each such section
+//! one node here, a connection and a program of its own there ([`cut`] gives a structure per
+//! section): what is read at its own pace here holds up no run of the rest there either, and a
+//! value going from one section to another of the same machine passes here, as one between two
+//! machines does. Where a machine is said to run as one node, it is a section of it.
+//!
 //! The far side dying, or the connection dropping, is the failure of that machine's run,
 //! named with the machine and its address, as a worker's death is; the caller waits for nothing
 //! beyond the read that finds it, and no time limit is built in.
@@ -358,9 +364,10 @@ fn cut_lines(cut: &BuiltStructure) -> Vec<String> {
 pub fn underived(structure: &BuiltStructure, lib: &Library) -> Vec<crate::Invalid> {
     let mut refused = vec![];
     for machine in structure.topology.far_machines() {
-        let Ok(cut) = cut(structure, lib, machine) else { continue };
+        let Ok(cuts) = cut(structure, lib, machine) else { continue };
         let unknown = |c: &String| lib.component(c).is_some() && lib.code().runs(c).is_none();
-        for (o, c) in cut.opened.iter().flat_map(|o| o.components.iter().map(move |c| (o, c))).filter(|(_, c)| unknown(c)) {
+        let opened = cuts.iter().flat_map(|cut| &cut.opened);
+        for (o, c) in opened.flat_map(|o| o.components.iter().map(move |c| (o, c))).filter(|(_, c)| unknown(c)) {
             refused.push(crate::Invalid::new(
                 &o.name,
                 format!(
@@ -370,7 +377,7 @@ pub fn underived(structure: &BuiltStructure, lib: &Library) -> Vec<crate::Invali
                 ),
             ));
         }
-        for n in cut.nodes.iter().filter(|n| unknown(&n.component)) {
+        for n in cuts.iter().flat_map(|cut| &cut.nodes).filter(|n| unknown(&n.component)) {
             refused.push(crate::Invalid::new(
                 &n.id,
                 format!(
@@ -442,24 +449,24 @@ type Open = Vec<((String, String), std::sync::Weak<Session>)>;
 static OPEN: Mutex<Open> = Mutex::new(vec![]);
 
 impl Session {
-    /// The connection to far machine `machine` running `identity` (its [`cut`]'s, of this
-    /// program): one a program holds already where there is one, told nothing yet
+    /// The connection to far machine `machine` running `identity` (that of section `section`
+    /// of its [`cut`], of this program): one a program holds already where there is one, told nothing yet
     /// ([`Session::tell`]), else [`Session::open`], told `told`.
-    fn of(machine: &str, identity: &str, told: &Told) -> Result<Arc<Session>, String> {
+    fn of(machine: &str, section: usize, identity: &str, told: &Told) -> Result<Arc<Session>, String> {
         let key = (machine.to_string(), identity.to_string());
         let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
         open.retain(|(_, s)| s.strong_count() > 0);
         if let Some(s) = open.iter().find(|(k, _)| *k == key).and_then(|(_, s)| s.upgrade()) {
             return Ok(s);
         }
-        let s = Arc::new(Session::open(machine, identity, told)?);
+        let s = Arc::new(Session::open(machine, section, identity, told)?);
         open.push((key, Arc::downgrade(&s)));
         Ok(s)
     }
 
-    /// Connects to far machine `machine`, as the run says where it is, shows it the key, tells
-    /// it `told`, and checks it runs what this program puts there (`identity`).
-    fn open(machine: &str, identity: &str, told: &Told) -> Result<Session, String> {
+    /// Connects to far machine `machine`, as the run says where it is, shows it the key, names
+    /// the section of its nodes it is to run, tells it `told`, and checks it runs what this program puts there (`identity`).
+    fn open(machine: &str, section: usize, identity: &str, told: &Told) -> Result<Session, String> {
         let Some(reach) = reached(machine) else {
             return Err(format!("the run says nowhere where machine `{machine}` is"));
         };
@@ -474,7 +481,7 @@ impl Session {
         if taken == 0 {
             return Err(format!("{at} refused the connection: {said}"));
         }
-        told.put(Out::new().str(machine)).send(&mut stream).map_err(failed)?;
+        told.put(Out::new().str(machine).u64(section as u64)).send(&mut stream).map_err(failed)?;
         let mut m = In::receive(&mut stream).map_err(|e| format!("{at} refused the connection: {e}"))?;
         let (runs, said) = (m.u32().map_err(failed)?, m.str().map_err(failed)?);
         if runs == 0 {
@@ -648,7 +655,7 @@ pub fn serve<E: Into<Unmade>>(
 }
 
 /// One caller: its key checked, reading no more than [`KEY_MOST`] bytes before; told what this
-/// side runs as the machine it names ([`cut`], [`identity`]); then served that as it tells of
+/// side runs as the section it names of the machine it names ([`cut`], [`identity`]); then served that as it tells of
 /// the values crossing ([`Told`]), at first and as told anew.
 fn caller(
     mut stream: TcpStream,
@@ -665,11 +672,15 @@ fn caller(
     if Out::new().u32(1).str("").send(&mut stream).is_err() {
         return;
     }
-    let asking = |m: &mut In| -> io::Result<(String, Told)> { Ok((m.str()?, Told::take(m)?)) };
-    let Ok((machine, told)) = In::receive(&mut stream).and_then(|mut m| asking(&mut m)) else {
+    let asking = |m: &mut In| -> io::Result<(String, usize, Told)> { Ok((m.str()?, m.u64()? as usize, Told::take(m)?)) };
+    let Ok((machine, section, told)) = In::receive(&mut stream).and_then(|mut m| asking(&mut m)) else {
         return;
     };
-    let mut structure = match cut(&built.structure, &built.library, &machine) {
+    let cuts = cut(&built.structure, &built.library, &machine).and_then(|mut cuts| match section < cuts.len() {
+        true => Ok(cuts.swap_remove(section)),
+        false => Err(format!("the program has no section {} on machine `{machine}`: it has {}", section + 1, cuts.len())),
+    });
+    let mut structure = match cuts {
         Ok(structure) => structure,
         Err(e) => {
             let _ = Out::new().u32(0).str(&e).send(&mut stream);

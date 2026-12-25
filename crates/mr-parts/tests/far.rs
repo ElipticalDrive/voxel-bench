@@ -364,6 +364,17 @@ fn asks_node() -> Component {
     }
 }
 
+/// A number more each run, each taking a second.
+struct Slow(u32);
+
+impl DynNode for Slow {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        self.0 += 1;
+        io.put_value(0, Box::new(Arc::new(vec![self.0]) as Numbers));
+    }
+}
+
 fn library() -> Library {
     let mut lib = bare::library();
     let f = |reads, pure| FnDecl { reads, writes: vec![Write::Output { port: 0, how: Out::One }], pure, apis: vec!["scalar"], ..FnDecl::new("f", Domain::Once) };
@@ -378,6 +389,11 @@ fn library() -> Library {
         outputs: vec![numbers("more")],
         functions: vec![f(input(), true)],
         ..Component::new("Each number plus 1000.", mr_core::node_maker(|_| Box::new(Plus)))
+    };
+    let slow = Component {
+        outputs: vec![numbers("numbers")],
+        functions: vec![f(vec![], false)],
+        ..Component::new("A number more each run, a second a run.", mr_core::node_maker(|_| Box::new(Slow(0))))
     };
     // A type with no stored form.
     let loose = Component { outputs: vec![Port::of::<Vec<f32>>("loose")], ..counter.clone() };
@@ -493,11 +509,12 @@ fn library() -> Library {
         ("loose", mr_core::component_maker(move || loose.clone())),
         ("tight", mr_core::component_maker(move || tight.clone())),
         ("far_view", mr_core::component_maker(far_view)),
+        ("slow", mr_core::component_maker(move || slow.clone())),
         ("opens", mr_core::component_maker(opens_node)),
         ("asks", mr_core::component_maker(asks_node)),
         ("rays_kept", mr_core::component_maker(rays_kept)),
     ]);
-    let planted = ["passing", "summed", "dueted", "duet", "half_a", "half_b", "since", "seen", "dull", "glinting", "framed", "piecewise", "shining", "paired", "narrow", "wide", "counter", "still", "plus", "loose", "tight", "far_view", "rays_kept", "opens", "asks", bare::ABOVE, bare::HALVED];
+    let planted = ["passing", "summed", "dueted", "duet", "half_a", "half_b", "since", "seen", "dull", "glinting", "framed", "piecewise", "shining", "paired", "narrow", "wide", "counter", "still", "plus", "loose", "tight", "far_view", "rays_kept", "opens", "asks", "slow", bare::ABOVE, bare::HALVED];
     derived(lib, &planted)
 }
 
@@ -824,15 +841,27 @@ fn crossing(case: &str, far: bool) -> mr_core::structure::Assembled {
             }
             s.output(asks.out("out")).named("o");
         }
-        "again" | "again_late" => {
+        // A quick node there read in every run, beside a slow one there read at its own pace.
+        "paced" => {
+            read_here(s.node("counter").named("quick").within(a).out("numbers"));
+            let lazy = s.node("passing").named("lazy");
+            lazy.read("numbers", s.node("slow").named("slow").within(a).out("numbers")).asynchronous();
+            s.output(lazy.out("more")).named("late");
+        }
+        // What a node there gives, read here, and what is made of it read there again: by a node
+        // reading the first one too, so of its section, or by one apart from it.
+        "again" | "again_late" | "again_apart" => {
             let there = plus("there").within(a);
             there.read("numbers", counted());
             let here = plus("here");
             here.read("numbers", there.out("more"));
-            let back = plus("back").within(a);
-            let edge = back.read("numbers", here.out("more"));
+            let back = if case == "again_apart" { plus("back") } else { s.node("since").named("back") }.within(a);
+            let edge = back.read(if case == "again_apart" { "numbers" } else { "now" }, here.out("more"));
             if case == "again_late" {
                 edge.late();
+            }
+            if case != "again_apart" {
+                back.read("before", there.out("more"));
             }
             read_here(back.out("more"));
         }
@@ -1147,6 +1176,32 @@ fn a_knob_of_a_far_node_read_at_its_own_pace_is_set_there() {
     assert!(said.contains("machine `far-knob_paced-a` at ") && said.contains("`kept` has no knob `size`"), "{said}");
 }
 
+/// Nodes of a far machine that only asynchronous edges join run apart there too: one read at its
+/// own pace, a second a run, holds up no run of the rest, which reads another node there.
+#[test]
+fn a_far_node_read_at_its_own_pace_holds_up_no_run_of_the_rest() {
+    let side = start_built("far-paced-a", "k", "crossing paced");
+    far::reach("far-paced-a", side.1, key("k"));
+    let mut p = compile(&crossing("paced", true)).unwrap();
+    let start = std::time::Instant::now();
+    let shown = |p: &mut Program, name: &str| {
+        let given = p.next_stored().unwrap_or_else(|f| panic!("{f}"));
+        given.into_iter().find(|g| g.0 == name).expect("an output").1.to_vec()
+    };
+    // The two outputs are made apart, each at its pace: the quick one's fourth value.
+    while shown(&mut p, "o").first().is_none_or(|n| *n < 1004) {
+        assert!(start.elapsed() < std::time::Duration::from_secs(30), "never shown");
+    }
+    let took = start.elapsed();
+    assert!(took < std::time::Duration::from_secs(2), "four runs of the quick node took {took:?}: they waited for the slow one");
+    // The slow one's numbers arrive, at its pace.
+    while shown(&mut p, "late").is_empty() {
+        assert!(start.elapsed() < std::time::Duration::from_secs(30), "never shown");
+    }
+    drop(p);
+    drop(side);
+}
+
 /// Support is asked of an output by the input reading it: a node there that has not a feature its
 /// view requests is refused no more than here where its reader brings the feature itself.
 #[test]
@@ -1168,10 +1223,13 @@ fn a_colour_above_full_white_crosses_to_a_far_machine_and_back_as_written() {
 #[test]
 fn a_far_machine_running_twice_in_a_run_is_refused_and_by_a_late_edge_it_runs_once() {
     let said = refused("again");
-    assert!(said.starts_with("here.more -> back.numbers: machine `far-again-a` would have to run twice in one run"), "{said}");
+    assert!(said.starts_with("here.more -> back.now: machine `far-again-a` would have to run twice in one run"), "{said}");
     assert!(said.contains("not built; mark an edge late or asynchronous"), "{said}");
     let given = alike("again_late", &["a"], 3, |_, _| {});
-    assert_eq!(given[2][0].1, [4002, 4004, 4007]);
+    assert_eq!(given[2][0].1, [3002, 3004, 3007, 2003, 2006, 2007]);
+    // Two nodes there that no edge there joins run apart: the one, what is here, then the other.
+    let given = alike("again_apart", &["a"], 3, |_, _| {});
+    assert_eq!(given[2][0].1, [4003, 4006, 4007]);
 }
 
 #[test]

@@ -374,13 +374,25 @@ fn invalid(at: impl ToString, reason: impl ToString) -> Invalid {
     Invalid::new(at, reason)
 }
 
-/// The run of machine `machine` among `runs`.
-fn run_of<'r>(runs: &'r mut [Run], machine: &str) -> &'r mut Run {
-    runs.iter_mut().find(|r| r.machine() == machine).expect("a run of each far machine")
+/// The run of id `run` among `runs`.
+fn run_of<'r>(runs: &'r mut [Run], run: &str) -> &'r mut Run {
+    runs.iter_mut().find(|r| r.node() == run).expect("a run of each section of a far machine")
 }
 
-/// The far machines of `structure` whose values something here is made of (`far`: the far
-/// machine of a node).
+/// The far run of `there` node `id` of `structure` is of, by its id.
+fn far_of<'g>(structure: &'g BuiltStructure, there: &'g [There], inputs: &[crate::input::Input], id: &str) -> Option<&'g str> {
+    let m = machine_of(structure, id).far().filter(|_| !inputs.iter().any(|i| i.node == id))?;
+    let of = || there.iter().filter(|t| t.machine() == m);
+    of().find(|t| t.has(id)).or_else(|| of().next()).map(There::label)
+}
+
+/// The machine of the far run of id `run` among `there`.
+fn machine_at<'g>(there: &'g [There], run: &str) -> &'g str {
+    there.iter().find(|t| t.label() == run).map_or("", There::machine)
+}
+
+/// The far runs of `structure` whose values something here is made of (`far`: the far run of a
+/// node, by its id).
 fn read_here<'g>(structure: &'g BuiltStructure, far: &impl Fn(&str) -> Option<&'g str>) -> HashSet<&'g str> {
     let mut read: HashSet<&str> = structure.outputs.iter().filter_map(|(_, end)| far(&end.node)).collect();
     loop {
@@ -429,8 +441,11 @@ pub(crate) fn expand(
     };
     let mut errors = vec![];
     let mut runs: Vec<Run> = there.iter().map(|t| Run::of(t, structure)).collect();
-    // An input node is this machine's, wherever nodes placed nowhere run.
-    let far = |id: &str| machine_of(structure, id).far().filter(|_| !inputs.iter().any(|i| i.node == id));
+    // The far run a node is of, by its id (one of no section known: the machine's first): an input
+    // node is this machine's, wherever nodes placed nowhere run.
+    let far = |id: &str| far_of(structure, there, inputs, id);
+    let on = |run: &str| machine_at(there, run);
+    let places: Vec<(&str, &str)> = there.iter().map(|t| (t.label(), t.machine())).collect();
     for n in structure.nodes.iter().filter(|n| far(&n.id).is_some() && lib.component(&n.component).is_none()) {
         errors.push(invalid(&n.id, format!("no component `{}` in the library", n.component)));
     }
@@ -446,11 +461,14 @@ pub(crate) fn expand(
     // Whether it becomes an asynchronous edge, where asked of it.
     let takes = |e: &EdgeSpec| component(&e.to).and_then(|c| c.inputs.iter().find(|p| p.name == e.to.port).map(|p| p.asynchronous));
     let forced = |e: &EdgeSpec| force && plain(e) && (crosses(e) || !e.gates.is_empty()) && takes(e) == Some(true);
-    let (twice, wrong) = crate::far::again(structure, far, |e| {
+    let (twice, wrong) = crate::far::again(structure, &places, far, |e| {
         !structure.refused.contains(&e.to) && !e.late && !e.asynchronous && !forced(e)
     });
     errors.extend(wrong);
     let read = read_here(structure, &far);
+    // Every section of a machine something here is made of runs: a node there that nothing
+    // reads runs each run, as one here does.
+    let read: HashSet<&str> = places.iter().filter(|p| read.iter().any(|r| on(r) == p.1)).map(|p| p.0).collect();
     // Open functions between machines: what crosses is the state of the nodes they are made
     // over, once a run, and the other side makes those nodes again. Why those of `e` do not.
     let marked = |e: &EdgeSpec| !plain(e) || !e.gates.is_empty() || forced(e);
@@ -485,10 +503,11 @@ pub(crate) fn expand(
             if run_of(&mut runs, m).takes(origins[of]) && !mixed.contains(&origins[of]) {
                 mixed.push(origins[of]);
                 errors.push(invalid(&shown, format!(
-                    "a group of values made on machine `{m}` and of others, read whole there: not built; read each of its members"
+                    "a group of values made on machine `{}` and of others, read whole there: not built; read each of its members",
+                    on(m)
                 )));
             }
-            out.last.push(Err(format!("it is run on machine `{m}`, both its ends there")));
+            out.last.push(Err(format!("it is run on machine `{}`, both its ends there", on(m))));
             continue;
         }
         let stay = |out: &mut Expanded, e: EdgeSpec| {
@@ -546,7 +565,7 @@ pub(crate) fn expand(
         // Between two machines, said where it is refused.
         let machine = |m: Option<&str>| m.map_or(crate::Machine::This, |m| crate::Machine::Far(m.into()));
         let between = match crossing {
-            true => format!(" (it goes from {} to {})", machine(from_far), machine(to_far)),
+            true => format!(" (it goes from {} to {})", machine(from_far.map(on)), machine(to_far.map(on))),
             false => String::new(),
         };
         let other = into.filter(|p| crossing && p.ty != port.ty);
@@ -586,7 +605,7 @@ pub(crate) fn expand(
             continue;
         }
         if let Some(m) = to_far.filter(|m| !read.contains(m)) {
-            out.last.push(Err(format!("nothing here is made of what machine `{m}` gives: it is asked nothing")));
+            out.last.push(Err(format!("nothing here is made of what machine `{}` gives: it is asked nothing", on(m))));
             continue;
         }
         let settings = settings.expect("checked");
@@ -671,7 +690,7 @@ pub(crate) fn expand(
             Some(k) => out.last.push(Ok(k)),
             None => stay(&mut out, last),
         }
-        let end = |m: Option<&str>| m.map(|m| format!("far end on machine `{m}`"));
+        let end = |m: Option<&str>| m.map(|m| format!("far end on machine `{}`", on(m)));
         let gates = settings.iter().map(Setting::to_string);
         out.edges.push(Gated {
             of,
@@ -712,7 +731,7 @@ pub(crate) fn expand(
     let away = structure.nodes.iter().filter_map(|n| Some((n.id.clone(), run_of(&mut runs, far(&n.id)?).node())));
     out.away = away.collect();
     out.structure.nodes.retain(|n| far(&n.id).is_none());
-    for mut run in runs.into_iter().filter(|r| read.contains(r.machine())) {
+    for mut run in runs.into_iter().filter(|r| read.contains(r.node().as_str())) {
         errors.extend(run.starts());
         let node = run.node();
         out.structure.nodes.push(NodeSpec::system(node.clone(), crate::source::Places::default()));
