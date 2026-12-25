@@ -192,7 +192,7 @@ fn a_knob_set_live_shows_as_compiled() {
         for q in standing(&made, ty).filter(|q| !q.component.knobs.is_empty()) {
             for place in mr_core::check::placements(&lib, &q.component) {
                 let there = |(file, g, at): Holder| {
-                    let g = swapped(&placed(g, at, &place), at, (q.name, &q.component), None);
+                    let g = swapped(&placed(g, at, &place), at, (q.name, &q.component));
                     match Program::compile(&g, &lib) {
                         Ok(_) => Some((file.to_string(), g, at)),
                         Err(e) => {

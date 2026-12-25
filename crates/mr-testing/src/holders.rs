@@ -6,14 +6,14 @@ use mr_core::check::Place;
 use mr_core::meta::{Made, Part};
 use mr_core::{Component, BuiltStructure, Meaning, UnitSpec};
 
-/// `g` with component `name` (`c`) at node `at` instead of what stands there, knobs set to `knobs`
-/// (those it declares of the node's own when `None`). Its ports have the names of its type's, so
-/// every edge stays as it is; one into an optional input it lacks the compiler leaves out.
-pub fn swapped(g: &BuiltStructure, at: usize, (name, c): (&str, &Component), knobs: Option<Vec<(String, f64)>>) -> BuiltStructure {
+/// `g` with component `name` (`c`) at node `at` instead of what stands there, of the node's knobs
+/// those it declares. Its ports have the names of its type's, so every edge stays as it is; one
+/// into an optional input it lacks the compiler leaves out.
+pub fn swapped(g: &BuiltStructure, at: usize, (name, c): (&str, &Component)) -> BuiltStructure {
     let mut g = g.clone();
     let node = &mut g.nodes[at];
     node.component = name.to_string();
-    node.knobs = knobs.unwrap_or_else(|| node.knobs.iter().filter(|(k, _)| c.knobs.iter().any(|d| d.name == k)).cloned().collect());
+    node.knobs.retain(|(k, _)| c.knobs.iter().any(|d| d.name == k));
     g
 }
 

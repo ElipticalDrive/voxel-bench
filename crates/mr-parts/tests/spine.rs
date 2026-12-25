@@ -157,9 +157,7 @@ fn scattered_faces_are_the_same_fused_or_not() {
 /// The pieces placements are made of are tested, not every placement: a placement is right where
 /// each of its nodes is right on its device and each edge crossing between devices is right.
 /// Each component on each device its code offers is held to its type's reference by the
-/// component checks (`tests/references.rs`, at every placement; `tests/swaps.rs`, in the place
-/// of its type in the shipped structures at every placement its code offers), each edge type
-/// crossing between devices (or engines) each way by `tests/joints.rs`; here a fixed number is
+/// component checks (`tests/references.rs`, at every placement), each edge type crossing between devices (or engines) each way by `tests/joints.rs`; here a fixed number is
 /// drawn per run ([`DRAWN`], from [`seed`]: `MR_DRAW_SEED` draws them again), so the work never
 /// grows with the product of nodes, components and places.
 const DRAWN: usize = 12;
