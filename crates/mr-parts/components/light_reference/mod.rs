@@ -30,7 +30,7 @@ mod known_through;
 use crate::edges::{
     camera::Camera,
     field::self,
-    the_world::lighting::sky::{self, sun, Lights},
+    the_world::lighting::sky::{self, sun, Lighted, Lights},
     the_world::materials::{self, transmission::{self, Transparent}},
     ray_query::{self, Hit, Orientation, RayQuery, Set, panes::{Panes, Passes, layers, layers_knob, met, through}},
     the_world::lighting::lights::{self, Extended, Light},
@@ -297,7 +297,7 @@ pub fn colour<O: Members, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F
 }
 materials::seen_holdings!([ray_query::holdings] colour<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
     h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, query: &Q) -> Rgb;
-    []; [extent: Extended, transparency: Transparent => ref shares: &transmission::Value, bounces: Bounced, occlusion: Occluded]);
+    []; [lighting: Lighted, extent: Extended, transparency: Transparent => ref shares: &transmission::Value, bounces: Bounced, occlusion: Occluded]);
 
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
@@ -323,11 +323,11 @@ pub type Is<'s> = crate::nodes::sunlit_shading::SunlitShading<'s>;
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
-        inputs: sunlit_shading::ports_through(sunlit_shading::effect(sunlit_shading::effect(sky::lit::port("sky"), BOUNCES), OCCLUSION), lights::across("lights")),
+        inputs: sunlit_shading::ports_through(sunlit_shading::effect(sunlit_shading::effect(sky::lit::always("sky"), BOUNCES), OCCLUSION), lights::across("lights")),
         outputs: vec![field::port::<Rgb>("colour")],
         knobs: sky::knobs::SOFT_SHADOWS.into_iter().chain([layers_knob()]).chain(sky::knobs::BOUNCES).chain(sky::knobs::OCCLUSION_RAYS).collect(),
         functions: sunlit_shading::drawing(sunlit_shading::function_through(vec!["scalar"])),
-        code: vec![("scalar", materials::seen_code!([ray_query::holdings_code] ("colour", ["advance"], "hits", "query"); []; [extent, transparency, bounces, occlusion]))],
+        code: vec![("scalar", materials::seen_code!([ray_query::holdings_code] ("colour", ["advance"], "hits", "query"); []; [lighting, extent, transparency, bounces, occlusion]))],
         meta: &[("is", "reference")],
         known: mr_core::known_maker(answers),
         ..Component::new(

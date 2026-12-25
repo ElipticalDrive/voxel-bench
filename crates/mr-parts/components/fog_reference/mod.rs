@@ -72,7 +72,7 @@ pub type Is<'s> = crate::nodes::medium::Medium<'s>;
 pub fn component() -> Component {
     crate::featured::by_view(Component {
         inputs: medium::ports(crate::edges::the_world::port("sky").reads("lighting.sky")),
-        outputs: vec![field::port::<Rgb>("colour")],
+        outputs: vec![field::port::<Rgb>("colour").carries("colour")],
         functions: vec![medium::function_towards_sky("fogged", vec!["scalar"])],
         code: vec![("scalar", crate::featured::featured_code!("fogged"; [media]))],
         meta: &[("is", "reference"), ("medium", "sky_scattered")],

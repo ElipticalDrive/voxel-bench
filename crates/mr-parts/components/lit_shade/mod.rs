@@ -16,7 +16,7 @@ use crate::edges::{
     light_share::{self, Coloured, Shares},
     ray_query::{self, Exiting, Hit, Orientation, RayQuery, Set, panes::{layers, layers_knob}},
     sky_openness::{Occluded, Openness},
-    the_world::lighting::{lights::{self, Light}, sky::{self, sun, Lights}},
+    the_world::lighting::{lights::{self, Light}, sky::{self, sun, Lighted, Lights}},
     the_world::materials::{self, transmission::{self, Transparent}},
 };
 use crate::image::Rgb;
@@ -122,7 +122,7 @@ pub fn colour<
 materials::seen_holdings!([ray_query::holdings] colour<C: Camera, L: Shares, N: Openness, A: Arriving, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
     h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, share: &L,
     openness: Option<&N>, arriving: Option<&A>, query: Option<&Q>) -> Rgb;
-    []; [occlusion: Occluded, bounces: Bounced, coloured_shadows: Coloured, transparency: Transparent => ref transmission: &transmission::Value]);
+    []; [lighting: Lighted, occlusion: Occluded, bounces: Bounced, coloured_shadows: Coloured, transparency: Transparent => ref transmission: &transmission::Value]);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
@@ -144,7 +144,7 @@ pub fn component() -> Component {
         functions: vec![lit_shading::function(vec!["scalar", "wgsl"])],
         code: vec![
             ("wgsl", WGSL),
-            ("scalar", materials::seen_code!([ray_query::holdings_code] ("colour", "hits", "query"); []; [occlusion, bounces, coloured_shadows, transparency])),
+            ("scalar", materials::seen_code!([ray_query::holdings_code] ("colour", "hits", "query"); []; [lighting, occlusion, bounces, coloured_shadows, transparency])),
         ],
         meta: &[("is", "technique")],
         // Rounding: exact on the CPU without transparency; with it its front-to-back sums in f32

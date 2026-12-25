@@ -1698,3 +1698,20 @@ fn the_library_says_which_features_each_apis_code_lacks() {
     println!("lacking, of {judged} codes for an API of components declaring features: {said:?}");
     assert!(judged > 0, "no component's code for an API was judged");
 }
+
+/// Every shipped program takes a view requesting lighting, which every world uses: its shading
+/// supports it, one that shades lit whether asked or not too, and what is between it and the
+/// output carries it on.
+#[test]
+fn every_shipped_program_takes_a_view_requesting_lighting() {
+    let lib = mr_parts::library();
+    let refused = mr_core::check::each_at_once(&mr_parts::programs(), |p| {
+        let mut g = p.built().unwrap();
+        set_field(&mut g, "view", "lighting", Some(1.0));
+        let mut why = Program::refused(&g, &lib, Options::default());
+        why.retain(|e| !mr_testing::unopened(std::slice::from_ref(e)));
+        (!why.is_empty()).then(|| format!("{}: {}", p.name, mr_core::compile::said(&why)))
+    });
+    let refused: Vec<String> = refused.into_iter().flatten().collect();
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
+}

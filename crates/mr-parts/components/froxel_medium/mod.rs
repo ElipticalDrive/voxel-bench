@@ -163,7 +163,7 @@ pub fn component() -> Component {
     ]);
     crate::featured::by_view(Component {
         inputs: medium::ports(sky::seen_through::port("sky")),
-        outputs: vec![field::port::<Rgb>("colour")],
+        outputs: vec![field::port::<Rgb>("colour").carries("colour")],
         knobs,
         functions: vec![inject, shafts],
         code: vec![("scalar", crate::featured::featured_code!("shafts, inject"; [media]))],

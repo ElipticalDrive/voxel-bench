@@ -59,9 +59,9 @@ mr_core::node_type! {
 
 /// The inputs of a component of this type, in this order: the hits (their orientation, what the
 /// read of pictures takes, `ray_query::seeing`, and with transparency where the ray leaves what it
-/// hit), the view, the materials' colours, the sky's light, the lights, the camera, the shares (per
-/// colour with coloured shadows), how open the sky is (only with occlusion), the light arriving from
-/// other surfaces (only with bounces), the query (only with transparency, its hits holding their
+/// hit), the view, the materials' colours, the sky's light (it lights always), the lights, the
+/// camera, the shares (per colour with coloured shadows), how open the sky is (only with
+/// occlusion), the light arriving from other surfaces (only with bounces), the query (only with transparency, its hits holding their
 /// orientation and where the ray leaves them), the pictures' (`materials::seen_ports`) and the
 /// light let through.
 pub(crate) fn ports() -> Vec<Port> {
@@ -71,7 +71,7 @@ pub(crate) fn ports() -> Vec<Port> {
         ray_query::seeing(hits),
         camera_data::port("view"),
         the_world::port("materials").reads("materials.colours"),
-        sky::lit::port("sky"),
+        sky::lit::always("sky"),
         lights::reading("lights"),
         camera::port("camera"),
         light_share::port("share").reads_with(COLOUR, COLOURED_SHADOWS),

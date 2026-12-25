@@ -47,9 +47,9 @@ mr_core::node_type! {
 }
 
 /// The inputs of a component of this type, in this order: `hits` (holding `hits`' parts),
-/// `view`, `materials` (their colours), `sky` (the sky's light, as `sky`), `lights` (the list, a
-/// port of [`lights::reading`] or [`lights::across`]), `camera`, `query`, then the pictures'
-/// (`materials::seen_ports`, the hits reading what that read takes, `ray_query::seeing`).
+/// `view`, `materials` (their colours), `sky` (the sky's light, as `sky`, a
+/// [`sky::lit::always`]), `lights` (the list, a port of [`lights::reading`] or
+/// [`lights::across`]), `camera`, `query`, then the pictures' (`materials::seen_ports`, the hits reading what that read takes, `ray_query::seeing`).
 pub(crate) fn ports(hits: Port, sky: Port, lights: Port) -> Vec<Port> {
     vec![
         hits,

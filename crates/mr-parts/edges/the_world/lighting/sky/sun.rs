@@ -75,12 +75,15 @@ pub fn shade(c: Vec3, n: [f32; 3], t: f32, ray: &Ray, l: &Lights, list: &[Light]
 /// one number, or a `vec3<f32>`, one per colour). It holds `lights::sum_wgsl!`, which sums the
 /// terms. With the feature `textures` (pictures on the node's port `pictures`, its hits holding
 /// their place) the material's colour is the surface's colour by the node's own
-/// `$self.surface(h, c)` (`materials::seen_wgsl!`, which the node holds).
+/// `$self.surface(h, c)` (`materials::seen_wgsl!`, which the node holds). It has the feature
+/// `lighting` and chooses nothing by it: it lights alike with it off.
 macro_rules! shade_wgsl {
     ($hits:literal, $materials:literal, $sky:literal, $lights:literal, $camera:literal) => {
         concat!(
             crate::edges::the_world::lighting::lights::sum_wgsl!($lights, ", px: vec2<u32>, n: vec3<f32>", ", px, n"),
             "
+$with lighting
+$end
 fn $self.colour(px: vec2<u32>, screen: vec2<u32>, h: $type.", $hits, ") -> Rgb {
     let c = $self.shaded(px, screen, h);
     return c;
