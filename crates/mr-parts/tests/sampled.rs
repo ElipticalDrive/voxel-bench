@@ -275,19 +275,25 @@ const REPLAY: &[Held] = &[
         program: |s| {
             let i0 = s.input("camera data").named("i0");
             let i1 = s.input("world").named("i1");
-            let n0 = s.node("shadow_map").named("n0").api("scalar");
+            let n0 = s.node("lit_shade").named("n0").api("scalar");
             let n1 = s.node("corner_discover").named("n1").api("scalar");
             let n2 = s.node("pinhole_reference").named("n2").api("scalar");
             let n3 = s.node("dda").named("n3").api("scalar");
             let n4 = s.node("span_columns").named("n4");
+            let n5 = s.node("shadow_map").named("n5").api("scalar");
             n0.read("hits", n1.out("hits"));
             n0.read("view", i0);
             n0.read("materials", i1);
             n0.read("sky", i1);
             n0.read("lights", i1);
             n0.read("camera", n2.out("camera"));
-            n0.read("query", n3.out("query"));
             n0.read("pictures", i1);
+            n0.read("share", n5.out("share"));
+            n5.read("hits", n1.out("hits"));
+            n5.read("view", i0);
+            n5.read("camera", n2.out("camera"));
+            n5.read("lights", i1);
+            n5.read("query", n3.out("query"));
             n1.read("camera", n2.out("camera"));
             n1.read("volume", n4.out("volume"));
             n1.read("query", n3.out("query"));

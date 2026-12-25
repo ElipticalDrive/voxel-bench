@@ -25,13 +25,15 @@ pub struct Knobs {
     pub search: i32,
 }
 
-/// Where a map's texels lie.
+/// Where a map's texels lie, and what of the world it was cast for.
 enum Laid {
     /// Across the direction `d` toward the light: texel (i, j) at `low` + (i, j) `side` along
-    /// `u` and `v`, on the plane d . x = `top`.
-    Sheet { d: [f32; 3], u: [f32; 3], v: [f32; 3], top: f32, low: [f32; 2], side: f32 },
-    /// On the faces of the cube around `at`, each from -1 to 1 along the two axes after its own.
-    Cube { at: [f32; 3] },
+    /// `u` and `v`, on the plane d . x = `top`; cast for the points whose places along `u`, `v` and
+    /// `d` lie within `fitted`.
+    Sheet { d: [f32; 3], u: [f32; 3], v: [f32; 3], top: f32, low: [f32; 2], side: f32, fitted: [[f32; 2]; 3] },
+    /// On the faces of the cube around `at`, each from -1 to 1 along the two axes after its own; cast
+    /// for the points towards the faces `shown`.
+    Cube { at: [f32; 3], shown: [bool; 6] },
 }
 
 /// Where a point lies in a map.
@@ -105,15 +107,15 @@ fn on_cube(w: [f32; 3]) -> (usize, [f32; 2]) {
 }
 
 impl Map {
-    /// The map of `light` for the shading of `points`, seen across its extent where `extent`.
+    /// The map of `light` for `points`, seen across its extent where `extent`.
     pub fn cast<I: Set, Q: RayQuery<I> + ?Sized>(light: &Light, extent: bool, points: &[[f32; 3]], query: &Q, k: &Knobs) -> Map {
         let radius = if extent { radius(light) } else { 0.0 };
         let n = k.size;
         let met = |origin, dir, tmax| query.cast(&Ray { origin, dir }, tmax).map_or(f32::MAX, |h| h.t);
         let texels = || (0..n).flat_map(|j| (0..n).map(move |i| [i as f32 + 0.5, j as f32 + 0.5]));
         let (laid, met) = match light.kind {
-            // No point: nothing reads the map.
-            _ if points.is_empty() => (Laid::Cube { at: light.at }, vec![]),
+            // No point: cast for none.
+            _ if points.is_empty() => (Laid::Cube { at: light.at, shown: [false; 6] }, vec![]),
             Kind::Direction => {
                 let d = light.at;
                 let (u, v) = across(d);
@@ -129,14 +131,14 @@ impl Map {
                     [0, 1, 2].map(|k| u[k] * a + v[k] * b + d[k] * top)
                 };
                 let sheet = texels().map(|t| met(from(t), d.map(|c| -c), top - d0 + 1.0)).collect();
-                (Laid::Sheet { d, u, v, top, low, side }, sheet)
+                (Laid::Sheet { d, u, v, top, low, side, fitted: [[u0, u1], [v0, v1], [d0, d1]] }, sheet)
             }
             Kind::Point | Kind::Area => {
                 let at = light.at;
-                let mut read = [false; 6];
-                points.iter().for_each(|p| read[on_cube([0, 1, 2].map(|k| p[k] - at[k])).0] = true);
+                let mut shown = [false; 6];
+                points.iter().for_each(|p| shown[on_cube([0, 1, 2].map(|k| p[k] - at[k])).0] = true);
                 let faces = (0..6).flat_map(|face| {
-                    let shown = read[face];
+                    let shown = shown[face];
                     texels().map(move |t| {
                         // No point of the frame lies towards this face: nothing reads it.
                         if !shown {
@@ -149,7 +151,7 @@ impl Map {
                         met(at, lights::unit(w), lights::FAR)
                     })
                 });
-                (Laid::Cube { at }, faces.collect())
+                (Laid::Cube { at, shown }, faces.collect())
             }
         };
         let nearest = met.iter().copied().fold(f32::MAX, f32::min);
@@ -161,11 +163,11 @@ impl Map {
         let n = self.size as f32;
         let texel = |at: [f32; 2]| at.map(|c| (c.floor() as i32).clamp(0, self.size - 1));
         match self.laid {
-            Laid::Sheet { d, u, v, top, low, side } => {
+            Laid::Sheet { d, u, v, top, low, side, .. } => {
                 let at = [(dot(u, p) - low[0]) / side, (dot(v, p) - low[1]) / side];
                 Place { face: 0, texel: texel(at), depth: top - dot(d, p), side }
             }
-            Laid::Cube { at } => {
+            Laid::Cube { at, .. } => {
                 let w = [0, 1, 2].map(|k| p[k] - at[k]);
                 let (face, on) = on_cube(w);
                 let depth = length(w);
@@ -180,8 +182,23 @@ impl Map {
         self.met[(face * n + j as usize) * n + i as usize]
     }
 
-    /// The share of the light `p` sees.
-    pub fn share(&self, p: [f32; 3], k: &Knobs) -> f32 {
+    /// Whether the map was cast for `p` too: a direction light's sheet spans the box of the points
+    /// it was cast for (what lies past its edge or behind them it never met), a cube has the faces
+    /// they lie towards.
+    fn covers(&self, p: [f32; 3]) -> bool {
+        match self.laid {
+            Laid::Sheet { d, u, v, fitted, .. } => [u, v, d].iter().zip(fitted).all(|(&a, [low, high])| (low..=high).contains(&dot(a, p))),
+            Laid::Cube { at, shown } => shown[on_cube([0, 1, 2].map(|k| p[k] - at[k])).0],
+        }
+    }
+
+    /// The share of the light `p` sees; none of a point the map was not cast for.
+    pub fn share(&self, p: [f32; 3], k: &Knobs) -> Option<f32> {
+        self.covers(p).then(|| self.seen(p, k))
+    }
+
+    /// The share of the light `p`, a point the map was cast for, sees.
+    fn seen(&self, p: [f32; 3], k: &Knobs) -> f32 {
         let at = self.place(p);
         // What a texel must have met at least to light the point, by a filter of `r`.
         let least = |r: i32| at.depth - k.bias * at.side * (r + 1) as f32;

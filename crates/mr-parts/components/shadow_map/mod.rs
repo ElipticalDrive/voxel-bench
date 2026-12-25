@@ -1,49 +1,48 @@
-//! Shading with the world's lights seen by shadow maps, cast once a frame through the query
-//! ([`map`]): one surface as `sky::sun::shade` states it, a light's share seen from the hit
-//! point being read from the light's map (Lance Williams, "Casting curved shadows on curved
-//! surfaces", SIGGRAPH 1978), a direction light's fitted to what the frame shows (Lauritzen,
-//! Salvi, Lefohn, "Sample distribution shadow maps", I3D 2011), as the mean of the tests of the
-//! texels around the point's (percentage closer filtering: Reeves, Salesin, Cook, "Rendering
-//! antialiased shadows with depth maps", SIGGRAPH 1987). With the feature `extent` (the lights
-//! read `lights::across`) that filter is as wide as the penumbra a search for blockers finds
-//! (percentage closer soft shadows: Fernando, SIGGRAPH 2005 sketches); a light of no extent, or
-//! made without the feature: `filter` texels wide. Only the first surface is shaded (no
-//! transparency). Lossy by design (lossy: a texel's one depth stands for all it covers, where
-//! the reference casts a ray per hit; and a depth has no way on through a surface letting light
-//! through, so every surface stops the light, and a view asking transparency is refused).
+//! The share of a light by shadow maps, cast once a frame through the query ([`map`]): read from
+//! the light's map (Lance Williams, "Casting curved shadows on curved surfaces", SIGGRAPH 1978), a
+//! direction light's fitted to what the frame shows (Lauritzen, Salvi, Lefohn, "Sample
+//! distribution shadow maps", I3D 2011), as the mean of the tests of the texels around the
+//! point's (percentage closer filtering: Reeves, Salesin, Cook, "Rendering antialiased shadows
+//! with depth maps", SIGGRAPH 1987). With the feature `extent` (the lights read `lights::across`)
+//! that filter is as wide as the penumbra a search for blockers finds (percentage closer soft
+//! shadows: Fernando, SIGGRAPH 2005 sketches); a light of no extent, or made without the feature:
+//! `filter` texels wide. Of a point no map was cast for (asked beside what the frame shows: a
+//! bounce's, one behind a surface) one ray towards the light's centre says it. Lossy by design
+//! (lossy: a texel's one depth stands for all it covers, where the reference casts a ray per
+//! point; and a depth has no way on through a surface letting light through, so every surface
+//! stops the light, and a view asking transparency is refused).
 //!
 //! Two functions: `maps`, once a frame, reads the hits, casts every light's map and keeps them
-//! as the node's state; `colour`, per pixel, reads them. Scalar, by its node object and
-//! built together by its element functions.
+//! as the node's state; `share`, asked at any point, reads them. Scalar.
 mod known;
 mod map;
+
+use std::sync::Arc;
 
 use crate::edges::{
     camera::{self, Camera},
     camera_data::View,
-    field,
-    ray_query::{self, Finds, Hit, Orientation, Plain, RayQuery, Set, laid},
-    the_world::{lighting::{lights::{self, Extended, Light}, sky::{self, Lights, sun}}, materials},
+    light_share::{self, Shares},
+    ray_query::{self, Exiting, Finds, Hit, Orientation, Plain, laid, panes::Panes},
+    the_world::lighting::{lights::{self, Extended, Light}, sky::sun},
 };
-use crate::image::Rgb;
-use crate::nodes::sunlit_shading::{self, Inputs};
+use crate::nodes::light_shares::{self, Around, panes};
 use map::{Knobs, Map};
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Members, Ray, Read, Spacing, Write};
+use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Members, Nil, Read, Spacing, Write};
 
-/// The node: its knobs, how strong a light counts (`lights::faintest`), the features it is
-/// made with and its state, the frame's map per light in the list's order.
+/// The node: its knobs, the features it is made with (lights seen across their extent) and its state,
+/// the frame's map per light in the list's order.
 pub struct Node {
     knobs: Knobs,
-    faintest: f32,
     features: mr_core::Chosen<holds::Features>,
-    maps: Vec<Map>,
+    maps: Arc<Vec<Map>>,
 }
 
-/// Casts the frame's maps, for the points its hits are shaded at (as `sky::sun::shade` gives them
-/// to the share asked of it), for scalar code built together and its node's own `call` alike.
+/// Casts the frame's maps, for the points its hits are shaded at (the hit
+/// moved off its face, `sky::sun::point`), for scalar code built together and its node's own `call` alike.
 #[inline]
-pub fn maps<S: Members, H: laid::Indexed<S> + ?Sized, C: Camera + ?Sized, Q: Finds + ?Sized>(
-    node: &mut Node, hits: &H, view: &View, ls: &lights::Value, cam: &C, query: &Q,
+pub fn maps<S: Members, H: laid::Indexed<S> + ?Sized, C: Camera + ?Sized, Q: Finds + ?Sized, F: Members>(
+    node: &mut Node, hits: &H, view: &View, cam: &C, ls: &lights::Value, query: &Q, f: F,
 ) {
     let place = |i: usize| [i as u32 % view.w, i as u32 / view.w];
     let points: Vec<[f32; 3]> = hits
@@ -52,56 +51,44 @@ pub fn maps<S: Members, H: laid::Indexed<S> + ?Sized, C: Camera + ?Sized, Q: Fin
         .filter(|(_, h)| h.material != 0)
         .map(|(i, h)| sun::point(sun::at(&cam.ray(place(i), [view.w, view.h]), h.t), h.part::<Orientation>()))
         .collect();
-    let across = node.features.holds::<Extended>();
-    node.maps = ls.iter().map(|l| Map::cast::<Plain, _>(l, across, &points, query, &node.knobs)).collect();
+    let across = f.holds::<Extended>();
+    let cast = |l: &Light| Map::cast::<Plain, _>(l, across, &points, query, &node.knobs);
+    node.maps = Arc::new(ls.iter().map(cast).collect());
+}
+ray_query::holdings!(maps<C: Camera, Q: Finds>(node: &mut Node, hits: &[Hit<O>], view: &View, cam: &C, ls: &lights::Value, query: &Q); [extent: Extended]);
+
+/// Its shares, asked at any point: read from the frame's maps, each light's by its index.
+pub struct Mapped<Q> {
+    maps: Arc<Vec<Map>>,
+    knobs: Knobs,
+    around: Around<Q, Nil>,
 }
 
-/// The colour of hit `h`, met along `ray`, each light's share read from its map.
-fn shade<S: Members>(node: &Node, h: &Hit<S>, ray: &Ray, list: &[materials::Material], l: &Lights, ls: &[Light], pics: materials::Seen) -> Rgb {
-    if h.material == 0 {
-        return Rgb(l.sky);
-    }
-    sun::shade(pics.surface(h, list), h.part::<Orientation>(), h.t, ray, l, ls, node.faintest, |p, i, _, _| [node.maps[i].share(p, &node.knobs); 3])
-}
-
-/// `colour` per pixel, for scalar code built together (one function per holding of its hits and
-/// of the query, which it does not call: `maps` did).
-#[allow(clippy::too_many_arguments)]
-#[inline]
-pub fn colour<O: Members, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Members>(
-    node: &Node,
-    px: [u32; 2],
-    extent: [u32; 2],
-    h: &Hit<O>,
-    list: &materials::Value,
-    l: &Lights,
-    ls: &lights::Value,
-    cam: &C,
-    _: &Q,
-    _: F,
-    seen: materials::Seen,
-) -> Rgb {
-    shade(node, h, &cam.ray(px, extent), list, l, ls, seen)
-}
-materials::seen_holdings!([ray_query::holdings] colour<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
-    h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, query: &Q) -> Rgb;
-    []; [extent: Extended]);
-
-/// [`maps`] of the field of hits holding `O`, as built code views it.
-impl<I: Set, O: Set, F: Set> holds::Holds<I, O, F> {
+impl<Q: Finds> Shares for Mapped<Q> {
     #[inline]
-    pub fn maps<C: Camera + ?Sized, Q: Finds + ?Sized>(node: &mut Node, hits: &[Hit<O>], view: &View, ls: &lights::Value, cam: &C, query: &Q) {
-        maps(node, hits, view, ls, cam, query)
+    fn share<const N: usize>(&self, p: [f32; 3], which: usize, _: [u32; 2]) -> [f32; N] {
+        let Some(light) = self.around.light(which) else { return [0.0; N] };
+        if let Some(share) = self.maps.get(which).and_then(|m| m.share(p, &self.knobs)) {
+            return [share; N];
+        }
+        panes::seen::<Plain, Q, Exiting, Q, _, N>(&self.around.query, None::<&Panes<Q>>, p, &light, 1, |_| lights::toward(&light, p))
     }
+}
+
+/// Its shares, for scalar code built together (the query compiled in where the build gives it as
+/// its provider's own value) and its node's own `call` alike.
+#[inline]
+pub fn share<Q: Finds>(node: &Node, lights: &lights::Value, query: Q) -> Mapped<Q> {
+    Mapped { maps: node.maps.clone(), knobs: node.knobs, around: Around::of(lights, query, Nil, None, None, 1) }
 }
 
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
         if f == 0 {
-            let (hits, cam): (&laid::Value, &camera::Value) = (io.input(0), io.input(5));
-            maps(self, &**hits, io.input(1), io.input(4), &**cam, &ray_query::input(io, 6));
+            let (hits, cam): (&laid::Value, &camera::Value) = (io.input(0), io.input(2));
+            maps(self, &**hits, io.input(1), &**cam, io.input(3), &ray_query::input(io, 4), self.features);
         } else {
-            sunlit_shading::run(io, self.features, |_, h, ray, i: &Inputs| shade(self, h, ray, i.list, &i.sky, i.lights, i.seen));
+            light_shares::run(io, Nil, |ls, q, _, _| share(self, ls, q));
         }
     }
 }
@@ -111,12 +98,14 @@ const fn knob(name: &'static str, default: f64, range: (f64, f64), spacing: Spac
     KnobDecl { name, default, doc, range: Some(range), step: 1.0, spacing, ..KnobDecl::NONE }
 }
 
-pub type Is<'s> = crate::nodes::sunlit_shading::SunlitShading<'s>;
+pub type Is<'s> = crate::nodes::light_shares::LightShares<'s>;
 
 pub fn component() -> Component {
-    let mut colour = sunlit_shading::function(vec!["scalar"]);
-    colour.reads.insert(0, Read::State);
-    let reads = [(0, Access::AtAny), (1, Access::AtAny), (4, Access::AtAny), (5, Access::Calls), (6, Access::Calls)];
+    let mut inputs = light_shares::ports(lights::across("lights"));
+    inputs[0] = inputs[0].clone().reads(ray_query::ORIENTATION);
+    let mut share = light_shares::function(vec!["scalar"]);
+    share.reads.insert(0, Read::State);
+    let reads = [(0, Access::AtAny), (1, Access::AtAny), (2, Access::Calls), (3, Access::AtAny), (4, Access::Calls)];
     let maps = FnDecl {
         reads: reads.map(|(input, how)| Read::Input { input, how }).to_vec(),
         writes: vec![Write::State],
@@ -124,8 +113,8 @@ pub fn component() -> Component {
         ..FnDecl::new("maps", Domain::Once)
     };
     crate::featured::by_view(Component {
-        inputs: sunlit_shading::ports_reading(sunlit_shading::hits(), sky::lit::port("sky"), lights::across("lights")),
-        outputs: vec![field::port::<Rgb>("colour")],
+        inputs,
+        outputs: vec![light_share::port("share")],
         knobs: vec![
             knob("size", 256.0, (64.0, 512.0), Spacing::Logarithmic, "how many texels along each side of a shadow map (a point's or an area's has six)"),
             knob("filter", 1.0, (0.0, 3.0), Spacing::Linear, "how many texels to each side of the point's a light of no extent is tested at"),
@@ -135,17 +124,17 @@ pub fn component() -> Component {
             },
             knob("search", 8.0, (1.0, 16.0), Spacing::Logarithmic, "with extent: the most texels to each side of the point's searched for blockers and tested"),
         ],
-        functions: vec![maps, colour],
-        code: vec![("scalar", materials::seen_code!([ray_query::holdings_code] ("colour", [; "maps"], "hits", "query"); []; [extent]))],
+        functions: vec![maps, share],
+        code: vec![("scalar", ray_query::holdings_code!("maps", ["share"], "hits", "query"; [extent]))],
         meta: &[("is", "technique")],
         loss: mr_core::Loss::Design,
         known: mr_core::known_maker(known::answers),
         ..Component::new(
-            "The material's colour times the side's light, plus per light times its strength, n . toward and the share of the texels around the hit point's of the light's shadow map, cast once a frame, that show the point (with extent as many as the penumbra covers) (lossy: a texel's one depth for all it covers); sky on a miss.",
+            "The share of the texels around a point's of the light's shadow map, cast once a frame, that show the point (with extent as many as the penumbra covers) (lossy: a texel's one depth for all it covers); of a point no map was cast for, one ray towards the light.",
             mr_core::node_maker(|k| {
                 let whole = |name| k.get(name).max(0.0) as i32;
                 let knobs = Knobs { size: whole("size").max(1), filter: whole("filter"), bias: k.get("bias") as f32, search: whole("search") };
-                Box::new(Node { knobs, faintest: lights::faintest(k), features: mr_core::made_with::<holds::Features>(k), maps: vec![] })
+                Box::new(Node { knobs, features: mr_core::made_with::<holds::Features>(k), maps: Arc::default() })
             }),
         )
     })
