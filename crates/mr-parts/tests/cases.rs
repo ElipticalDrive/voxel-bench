@@ -1337,8 +1337,8 @@ fn telling<const K: u8, const TOO: bool>() -> Component {
     c
 }
 
-/// A node reading `next` (each value of a told list and 1), `twice` (twice each) and `more` (another told
-/// list), giving each value and `more`'s, `value` finding it.
+/// A node reading `next` (each value of a told list and 1), `twice` (twice each) and `more` (a
+/// told list), giving the sum of each value, as `value` finds it, and `more`'s.
 fn meeting(value: fn(next: u32, twice: u32) -> u32, meta: &'static [(&'static str, &'static str)]) -> Component {
     let inputs = vec![told::<1>("next"), told::<2>("twice"), told::<0>("more")];
     let new = mr_core::node_maker(move |_| Box::new(Meeting(value)));

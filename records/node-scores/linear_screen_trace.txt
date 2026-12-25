@@ -1,3 +1,3 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
-linear_screen_trace vs screen_walk (scalar on cpu)	query.hits	40897/49104	t=5846 largest 1027798240 by 0,243,308,344,369,385,397,424,594,537,521,338,108,74,70,74,155,166,241,201,120,91,41,15,12,0,0,0,0,0,18	wrong cell=2361
+linear_screen_trace vs screen_walk (scalar on cpu)	query.hits	52365/61380	t=6382 largest 1027798240 by 0,265,344,373,400,419,439,472,656,583,557,362,127,86,73,82,168,181,256,223,130,96,43,15,12,2,0,0,0,0,18	wrong cell=2633

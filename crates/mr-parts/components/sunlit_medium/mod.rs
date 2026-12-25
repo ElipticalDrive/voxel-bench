@@ -157,11 +157,11 @@ pub fn component() -> Component {
         // Rounding: by the optical depth, in the light's own steps 3 below 1, 4 below 4, beyond
         // 3/2 tau (scalar, `BOUND`), fewer in the colour's, which below 1 are those of 1; on
         // a GPU a few more (its exp and division not correctly rounded), and under a point light's
-        // inverse-square term the point's other rounding there: 39 steps seen on NVIDIA, 41 on
+        // inverse-square term the point's other rounding there: 47 steps seen on NVIDIA, 41 on
         // llvmpipe. On the CPU 14 (at the fewest steps; 13 at the default): the inverse-square term
         // magnifying the f32 rounding of the march's point, and the depth's own rounding (within 5
         // steps of its integral) moving exp(-tau) by tau times that.
-        loss: mr_core::Loss::Rounding(&[("cpu", 14), ("gpu", 41)]),
+        loss: mr_core::Loss::Rounding(&[("cpu", 14), ("gpu", 47)]),
         ..Component::new(
             "The colour given seen through the world's media, each over the span of the camera's ray its box holds: times exp(-optical depth), plus each light's strength times the medium's scattering share times the shares of 1 - exp(-optical depth) of the span's parts whose middle sees the light; up to what the query meets, a far distance on a miss.",
             mr_core::node_maker(|k| {

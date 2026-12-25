@@ -1,3 +1,3 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
-quads_to_triangles vs quad_triangles (scalar on cpu)	triangles	114464/114464
+quads_to_triangles vs quad_triangles (scalar on cpu)	triangles	135200/135200

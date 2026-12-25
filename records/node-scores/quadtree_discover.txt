@@ -1,4 +1,4 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
 quadtree_discover vs quarter_rays (scalar on cpu)	hits	73656/73656
-quadtree_discover vs quarter_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	hits	7668/24552	direction=15524 largest 5 by 0,4348,11034,142	place=14602 largest 720 by 0,868,1478,2958,5098,3082,926,150,32,6,4	t=10126 largest 45 by 0,7748,2204,148,16,4,6
+quadtree_discover vs quarter_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	hits	18121/36828	direction=17154 largest 5 by 0,4824,12178,152	place=16327 largest 720 by 0,911,1613,3403,5739,3396,1049,170,35,6,5	t=11180 largest 45 by 0,8535,2450,167,17,5,6

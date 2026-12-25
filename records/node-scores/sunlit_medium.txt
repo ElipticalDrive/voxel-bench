@@ -1,7 +1,7 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
 # changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
-sunlit_medium vs sunlit_medium_reference (scalar on cpu)	colour	30985/110484	y=44738 largest 13 by 0,43760,938,33,7	z=43554 largest 10 by 0,42639,897,15,3	x=41714 largest 13 by 0,40665,992,48,9	changed=110478/110484 of colour
-sunlit_medium vs sunlit_medium_reference (scalar on cpu; media without)	colour	110484/110484	changed=0/110484 of colour
-sunlit_medium vs sunlit_medium_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	colour	14236/73656	z=36576 largest 36 by 0,34421,1984,150,13,4,4	x=35704 largest 18 by 0,33031,2480,170,22,1	y=36790 largest 38 by 0,34252,2334,181,17,2,4	changed=73650/73656 of colour
-sunlit_medium vs sunlit_medium_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; media without)	colour	73656/73656	changed=0/73656 of colour
+sunlit_medium vs sunlit_medium_reference (scalar on cpu)	colour	34757/122760	y=49746 largest 13 by 0,48291,1379,69,7	z=48394 largest 10 by 0,47144,1220,27,3	x=46025 largest 13 by 0,44421,1482,110,12	changed=122754/122760 of colour
+sunlit_medium vs sunlit_medium_reference (scalar on cpu; media without)	colour	122760/122760	changed=0/122760 of colour
+sunlit_medium vs sunlit_medium_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	colour	16897/85932	z=42836 largest 43 by 0,39679,2864,243,39,5,6	x=41262 largest 47 by 0,37483,3389,322,63,3,2	y=43084 largest 44 by 0,39453,3265,308,47,5,6	changed=85926/85932 of colour
+sunlit_medium vs sunlit_medium_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; media without)	colour	85932/85932	changed=0/85932 of colour

@@ -1,4 +1,4 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
 # changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
-last_distance_rays vs pixel_rays (scalar on cpu)	hits	79434/98208	place=9763 largest 304 by 0,587,415,1313,3547,2728,1088,77,3,5	t=10783 largest 22 by 0,9816,910,39,13,5	wrong cell=6275	weights=2615 largest 69 by 0,2333,228,49,2,2,0,1	exit=1142 largest 7 by 0,1110,30,2	changed=84342/85932 of hint
+last_distance_rays vs pixel_rays (scalar on cpu)	hits	103048/122760	place=10260 largest 304 by 0,593,424,1336,3663,2943,1213,78,5,5	t=11304 largest 22 by 0,10318,927,40,14,5	wrong cell=6692	weights=2615 largest 69 by 0,2333,228,49,2,2,0,1	exit=1142 largest 7 by 0,1110,30,2	changed=107738/110484 of hint

@@ -1,4 +1,4 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
-corner_ao vs openness_reference (scalar on cpu)	openness.samples	32310/49104	open=16794 largest 1065353216 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,12,1,19,25,78,94,187,335,1364,5490,3672,447,0,0,0,0,5070
-corner_ao vs openness_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	openness.samples	7216/12276	open=5060 largest 1065353216 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,4,0,6,8,24,29,57,104,430,1597,1085,96,0,0,0,0,1620
+corner_ao vs openness_reference (scalar on cpu)	openness.samples	43839/61380	open=17541 largest 1065353216 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,12,2,19,26,79,102,195,356,1434,5754,3792,459,0,0,0,0,5311
+corner_ao vs openness_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	openness.samples	18745/24552	open=5807 largest 1065353216 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,4,1,6,9,25,37,65,125,500,1861,1205,108,0,0,0,0,1861

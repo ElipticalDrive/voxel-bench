@@ -1,7 +1,7 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
 # changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
-fog vs fog_reference (scalar on cpu)	colour	59244/110484	y=25205 largest 3 by 0,24616,589	z=24146 largest 4 by 0,23804,337,5	x=22471 largest 3 by 0,21930,541	changed=110484/110484 of colour
-fog vs fog_reference (scalar on cpu; media without)	colour	110484/110484	changed=0/110484 of colour
-fog vs fog_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	colour	34828/73656	y=20541 largest 39 by 0,19262,1163,100,12,1,3	z=20319 largest 28 by 0,19375,853,82,5,4	x=20653 largest 10 by 0,18833,1695,119,6	changed=73656/73656 of colour
-fog vs fog_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; media without)	colour	73656/73656	changed=0/73656 of colour
+fog vs fog_reference (scalar on cpu)	colour	65551/122760	y=28261 largest 3 by 0,27628,633	z=27463 largest 4 by 0,27061,397,5	x=24989 largest 3 by 0,24393,596	changed=122760/122760 of colour
+fog vs fog_reference (scalar on cpu; media without)	colour	122760/122760	changed=0/122760 of colour
+fog vs fog_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	colour	40010/85932	y=24772 largest 39 by 0,23176,1463,113,15,2,3	z=25220 largest 28 by 0,23836,1257,113,9,5	x=23931 largest 17 by 0,21827,1959,138,6,1	changed=85932/85932 of colour
+fog vs fog_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; media without)	colour	85932/85932	changed=0/85932 of colour
