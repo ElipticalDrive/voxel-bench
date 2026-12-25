@@ -600,18 +600,34 @@ impl Program {
         nodes
     }
 
-    /// The code holding knob values of `nodes` (node, its knobs) built with them, where the
-    /// rest is as it stands; refused, nothing changed, if any does not build.
-    fn builds_with(&mut self, nodes: &[(usize, Vec<f64>)]) -> Result<(Made, KnobsOf), Invalid> {
-        let had = self.put_knobs(nodes.to_vec());
+    /// Those of `keys` (node, function, engine) whose code, the reads fused as the plan has
+    /// them, holds knob values of any of `nodes`.
+    fn holding_now(&self, keys: impl Iterator<Item = (usize, usize, usize)>, nodes: &[usize]) -> Vec<(usize, usize, usize)> {
         // Per engine, those of `nodes` whose values its code holds.
         let bakes = |e: &Engine, m: usize| e.backend.bakes_knobs(&self.plan, m);
-        let baked = |e: &Engine| nodes.iter().map(|n| n.0).filter(|&m| bakes(e, m)).collect();
+        let baked = |e: &Engine| nodes.iter().copied().filter(|&m| bakes(e, m)).collect();
         let baked: Vec<Vec<usize>> = self.engines.iter().map(baked).collect();
         let holds = |&(m, f, e): &(usize, usize, usize)| {
             !baked[e].is_empty() && self.compiled_from(m, f).iter().any(|n| baked[e].contains(n))
         };
-        let mut rebuild: Vec<_> = self.built.keys().copied().filter(holds).collect();
+        keys.filter(holds).collect()
+    }
+
+    /// [`Program::holding_now`] of builds made with the reads `inline` fused: a fused form not
+    /// run yet.
+    pub(super) fn holding(&mut self, keys: &[(usize, usize, usize)], inline: &HashSet<(usize, usize, usize)>, nodes: &[usize]) -> Vec<(usize, usize, usize)> {
+        let own = std::mem::replace(&mut self.plan.inline, inline.clone());
+        let holding = self.holding_now(keys.iter().copied(), nodes);
+        self.plan.inline = own;
+        holding
+    }
+
+    /// The code holding knob values of `nodes` (node, its knobs) built with them, where the
+    /// rest is as it stands; refused, nothing changed, if any does not build.
+    fn builds_with(&mut self, nodes: &[(usize, Vec<f64>)]) -> Result<(Made, KnobsOf), Invalid> {
+        let had = self.put_knobs(nodes.to_vec());
+        let of: Vec<usize> = nodes.iter().map(|n| n.0).collect();
+        let mut rebuild = self.holding_now(self.built.keys().copied(), &of);
         rebuild.sort();
         let mut made = vec![];
         for key @ (m, f, e) in rebuild {
@@ -655,12 +671,18 @@ impl Program {
             .filter(|&(m, f)| self.plan.inline.iter().any(|&(a, b, _)| (a, b) == (m, f)))
             .collect();
         self.built.extend(remade);
-        self.knob_changes += 1;
-        // A fused form built or being checked holds code made with the old value: built again.
+        // Of a fused form being built or checked, the code holding the old value is built again,
+        // the rest stands: one being built finds what when it is taken ([`Program::take_builds`]).
+        let of: Vec<usize> = nodes.iter().map(|n| n.0).collect();
+        if let Some(p) = &mut self.fused_build {
+            p.changed.extend(&of);
+        }
         match self.checking.take() {
-            Some(Checking { shown: Shown::Dynamic { form, made }, .. }) => {
-                let keys = made.iter().map(|(k, _)| *k).collect();
-                self.build_later(form, keys);
+            Some(Checking { shown: Shown::Dynamic { form, mut made }, .. }) => {
+                let keys: Vec<_> = made.iter().map(|(k, _)| *k).collect();
+                let stale = self.holding(&keys, &form.inline, &of);
+                made.retain(|(k, _)| !stale.contains(k));
+                self.build_rest(form, keys, made, vec![]);
             }
             Some(Checking { functions: before, shown: Shown::Built { .. }, .. }) => functions.extend(before),
             None => {}

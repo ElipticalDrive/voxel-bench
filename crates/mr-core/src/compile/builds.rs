@@ -168,16 +168,26 @@ pub(super) fn unfit<'a>(
 /// Builds made, by the (node, function, engine) they are of.
 pub(super) type Made = Vec<((usize, usize, usize), (Built, Vec<Bind>))>;
 
+/// A build that failed, by the (node, function, engine) it is of; of none where the thread making
+/// builds did.
+type Failed = Vec<(Option<(usize, usize, usize)>, Invalid)>;
+
 /// The fused form and the builds it waits for, made on a thread of their own.
 pub(super) struct FusedBuild {
     form: Form,
+    /// Every build the form needs.
     keys: Vec<(usize, usize, usize)>,
-    knob_changes: u64,
+    /// Those made or failed before the thread began, which stand: it makes the others.
+    made: Made,
+    failed: Failed,
+    /// The nodes whose knobs changed since the thread began: what it builds holding a value of
+    /// theirs is of the value before.
+    pub(super) changed: Vec<usize>,
     thread: std::thread::JoinHandle<Apart>,
 }
 
-/// What a build thread gives: its builds, or why some failed, and what each cost.
-type Apart = (Result<Made, Vec<Invalid>>, Vec<BuildCost>);
+/// What a build thread gives: its builds, those that failed and why, and what each cost.
+type Apart = (Made, Failed, Vec<BuildCost>);
 
 /// Builds `keys` (node, function, engine) of `plan` on a thread of its own, with the back end
 /// and API name of each engine.
@@ -194,10 +204,10 @@ fn build_apart(
             costs.push(cost);
             match made {
                 Ok(b) => done.push(((n, f, e), b)),
-                Err(err) => failed.push(err),
+                Err(err) => failed.push((Some((n, f, e)), err)),
             }
         }
-        (if failed.is_empty() { Ok(done) } else { Err(failed) }, costs)
+        (done, failed, costs)
     })
 }
 
@@ -213,33 +223,45 @@ impl Program {
 
     /// Starts building `keys` for `form` apart, with the knobs as they are now.
     pub(super) fn build_later(&mut self, form: Form, keys: Vec<(usize, usize, usize)>) {
-        let plan = Plan { inline: form.inline.clone(), ..self.plan.clone() };
-        let backends = self.engines.iter().map(|e| (e.backend.clone(), e.api)).collect();
-        let thread = build_apart(plan, backends, keys.clone());
-        self.fused_build = Some(FusedBuild {
-            form,
-            keys,
-            knob_changes: self.knob_changes,
-            thread,
-        });
+        self.build_rest(form, keys, vec![], vec![]);
     }
 
-    /// Swaps in the fused form if its builds are done (or, with `wait`, once they are). A
-    /// build begun before a knob changed is begun again, and taken at the next call (or, with
-    /// `wait`, at once): whether it is done by then does not depend on how fast it builds.
+    /// Starts building apart, with the knobs as they are now, those of `keys` for `form` that
+    /// are neither `made` nor `failed`, which stand.
+    pub(super) fn build_rest(&mut self, form: Form, keys: Vec<(usize, usize, usize)>, made: Made, failed: Failed) {
+        let plan = Plan { inline: form.inline.clone(), ..self.plan.clone() };
+        let backends = self.engines.iter().map(|e| (e.backend.clone(), e.api)).collect();
+        let stands = |k: &(usize, usize, usize)| made.iter().any(|m| m.0 == *k) || failed.iter().any(|f| f.0 == Some(*k));
+        let thread = build_apart(plan, backends, keys.iter().copied().filter(|k| !stands(k)).collect());
+        self.fused_build = Some(FusedBuild { form, keys, made, failed, changed: vec![], thread });
+    }
+
+    /// Swaps in the fused form if its builds are done (or, with `wait`, once they are). Of a
+    /// build begun before a knob changed, the functions whose code holds the knob's value, and
+    /// they alone, are built again ([`Program::holding`]), and taken at the next call (or, with
+    /// `wait`, at once): whether they are done by then does not depend on how fast they build.
     pub(super) fn take_builds(&mut self, wait: bool) {
         let mut begun_again = false;
         while let Some(p) = self.fused_build.take_if(|p| wait || (!begun_again && p.thread.is_finished())) {
-            let (made, costs) = p.thread.join().unwrap_or_else(|panic| {
-                let why = format!("panicked: {}", panic_text(&*panic));
-                (Err(vec![invalid("the fused build", why)]), vec![])
-            });
-            self.counted.build_costs.extend(costs);
-            if p.knob_changes != self.knob_changes {
-                self.build_later(p.form, p.keys);
+            let FusedBuild { form, keys, mut made, mut failed, changed, thread } = p;
+            match thread.join() {
+                Ok((more, others, costs)) => {
+                    made.extend(more);
+                    failed.extend(others);
+                    self.counted.build_costs.extend(costs);
+                }
+                Err(panic) => failed.push((None, invalid("the fused build", format!("panicked: {}", panic_text(&*panic))))),
+            }
+            if !changed.is_empty() {
+                let stale = self.holding(&keys, &form.inline, &changed);
+                made.retain(|(k, _)| !stale.contains(k));
+                failed.retain(|(k, _)| k.is_some_and(|k| !stale.contains(&k)));
+                self.build_rest(form, keys, made, failed);
                 begun_again = true;
                 continue;
             }
+            made.sort_by_key(|(k, _)| keys.iter().position(|x| x == k));
+            let made = if failed.is_empty() { Ok(made) } else { Err(failed.into_iter().map(|f| f.1).collect::<Vec<_>>()) };
             // A node whose object is not of the type its build takes keeps the dynamic form.
             let made = made.and_then(|made| {
                 let unfit = unfit(&self.engines, &mut self.dynamic, made.iter().map(|(k, b)| (k, b)));
@@ -252,11 +274,11 @@ impl Program {
                     let functions = each_once(made.iter().map(|&((n, f, _), _)| (n, f)));
                     self.checking = Some(Checking {
                         functions,
-                        shown: Shown::Dynamic { form: p.form, made },
+                        shown: Shown::Dynamic { form, made },
                         left: self.swap_checks,
                     });
                 }
-                Ok(made) => self.swap(p.form, made),
+                Ok(made) => self.swap(form, made),
                 Err(failed) => self.build_failures = failed,
             }
         }

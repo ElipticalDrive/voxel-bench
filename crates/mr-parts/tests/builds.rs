@@ -1,6 +1,7 @@
 //! Builds on demand, cached and checked. Every build made for a program (at compilation, in
 //! the background, for a knob change) is listed with what it cost; a knob change builds only
-//! the code holding the knob's value. Native builds are cached on disk under a key covering their
+//! the code holding the knob's value, of a fused form still being built in the background or
+//! checked before it runs too. Native builds are cached on disk under a key covering their
 //! source and everything they are made with, built into them and checked on loading: a cached
 //! file that is not the build asked for (broken, or holding another key) is never loaded but
 //! compiled again, and once a library the process runs is
@@ -227,6 +228,55 @@ fn a_knob_builds_only_the_code_holding_it() {
     }
 }
 
+/// A knob changed while the fused form is being built in the background, or checked before it
+/// replaces the dynamic one, begins again only the builds of that form whose code holds the
+/// knob's value: `second`, which `first` is fused into, and not `fourth`, built once.
+fn a_knob_changed_before_the_fused_form_runs_builds_again_only_the_code_holding_it() {
+    let g = built(|s| {
+        let gpu = Some(s.unit(&["gpu"]));
+        let size = s.node("size").named("size");
+        let on = |component: &str, name: &str| placed(s.node(component).named(name), gpu);
+        let ask = on("asks", "ask");
+        ask.read("size", size.out("size"));
+        ask.read("table", on("gives", "table").out("table"));
+        let sum = |name: &str| {
+            let n = on("adds", name);
+            n.read("size", size.out("size"));
+            n
+        };
+        let (first, second, third, fourth) = (sum("first"), sum("second"), sum("third"), sum("fourth"));
+        first.read("x", ask.out("out")).apart();
+        second.read("x", first.out("out")).fuse();
+        third.read("x", ask.out("out")).apart();
+        fourth.read("x", third.out("out")).fuse();
+        s.output(second.out("out")).named("one");
+        s.output(fourth.out("out")).named("other");
+    });
+    // Changed while it is built, with no check and with one to come; and while it is checked.
+    for (checks, checked) in [(0, false), (1, false), (1, true)] {
+        let options = Options { swap_checks: checks, ..options(true, Builds::Background) };
+        let Some(mut p) = mr_testing::made(&g, &adding(), options) else {
+            eprintln!("no device: skipped");
+            return;
+        };
+        if checked {
+            p.finish_builds();
+        }
+        p.set_knob("first", "add", 10.0).unwrap();
+        p.finish_builds();
+        let apart = |node: &str| {
+            let of = |b: &&mr_core::BuildCost| b.when == BuildWhen::Background && b.function.split('.').next() == Some(node);
+            p.builds().iter().filter(of).count()
+        };
+        assert_eq!((apart("second"), apart("fourth")), (2, 1), "{checks} checks, checked: {checked}: {:?}", p.builds());
+        for _ in 0..=checks {
+            let words = mr_testing::stored_words(&mut p);
+            assert!(words["one"].iter().all(|&w| w == 15) && words["other"].iter().all(|&w| w == 5), "{words:?}");
+        }
+        assert!(p.building().is_empty() && p.build_failures().is_empty(), "{:?} {:?}", p.building(), p.build_failures());
+    }
+}
+
 /// Runs this test as a child process doing `what`; returns what it printed.
 fn child(what: &str) -> String {
     child_limited(what, None)
@@ -351,6 +401,7 @@ fn builds_listed_cached_and_checked() {
     }
     every_build_is_listed_with_its_cost();
     a_knob_builds_only_the_code_holding_it();
+    a_knob_changed_before_the_fused_form_runs_builds_again_only_the_code_holding_it();
     a_stale_build_is_never_loaded();
 }
 

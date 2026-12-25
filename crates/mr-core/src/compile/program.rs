@@ -712,7 +712,6 @@ impl Program {
                 edges,
                 fused_build: None,
                 build_failures: vec![],
-                knob_changes: 0,
                 checking: None,
                 swap_checks: options.swap_checks,
                 options,

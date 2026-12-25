@@ -415,8 +415,6 @@ pub struct Program {
     fused_build: Option<FusedBuild>,
     /// Why the fused form could not be built (the dynamic form runs on).
     build_failures: Vec<Invalid>,
-    /// Counts knob changes, so a build begun before one is not swapped in.
-    knob_changes: u64,
     /// Built code being compared with the dynamic form it replaces.
     checking: Option<Checking>,
     swap_checks: u32,
