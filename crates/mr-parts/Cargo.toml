@@ -21,6 +21,12 @@ wgpu = { workspace = true, features = ["naga-ir"] }
 # The shader translator wgpu uses (the workspace's patched copy): the wgsl part reads the least
 # size of each binding its shaders declare.
 naga = { version = "30", features = ["wgsl-in"] }
+# GPU memory shared between processes (apis/wgsl/shared.rs).
+ash.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Takes that memory's descriptor from the process that made it.
+rustix.workspace = true
 
 [lib]
 # A Rust dylib: generated builds link against this same compiled library and are loaded at run time.

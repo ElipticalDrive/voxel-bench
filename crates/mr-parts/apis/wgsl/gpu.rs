@@ -253,16 +253,20 @@ impl Gpu {
         Ok(open)
     }
 
-    fn open(wanted: &[&str]) -> Result<Gpu, String> {
+    pub(crate) fn open(wanted: &[&str]) -> Result<Gpu, String> {
         let instance = instance();
         let mut adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
         let named: Vec<_> = adapters.iter().map(|a| a.get_info()).map(|i| (i.name, i.device_type)).collect();
         let adapter = adapters.swap_remove(pick(&named, wanted)?);
         let wgpu::AdapterInfo { name, device_type, .. } = adapter.get_info();
-        let ray_query = adapter.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY);
+        // Those it has of what is used here: hardware ray queries, and memory shared with other
+        // processes ([`super::shared`]).
+        let memory = wgpu::Features::VULKAN_EXTERNAL_MEMORY_FD | wgpu::Features::VULKAN_EXTERNAL_MEMORY_WIN32;
+        let features = adapter.features() & (wgpu::Features::EXPERIMENTAL_RAY_QUERY | memory);
+        let ray_query = features.contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY);
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("multirenderer"),
-            required_features: if ray_query { wgpu::Features::EXPERIMENTAL_RAY_QUERY } else { wgpu::Features::empty() },
+            required_features: features,
             required_limits: adapter.limits(),
             // Ray queries are experimental in wgpu: taken as they are.
             experimental_features: if ray_query {
@@ -433,7 +437,7 @@ impl Gpu {
 
     /// Waits until the device finished all submitted to it, no longer than `limit` if one is
     /// given and the device is not a software one; one that did not, or was lost, is gone.
-    fn wait(&self, limit: Option<Duration>) {
+    pub(crate) fn wait(&self, limit: Option<Duration>) {
         let timeout = limit.filter(|_| !self.software);
         // wgpu panics where the device is lost while it waits, having said why (`gone`).
         let waited = catch_unwind(AssertUnwindSafe(|| self.device.poll(wgpu::PollType::Wait { submission_index: None, timeout })));
@@ -823,12 +827,19 @@ pub struct Held {
     /// empty value is still one word, a kept buffer is reused for fewer).
     words: std::sync::atomic::AtomicUsize,
     _gpu: Arc<Gpu>,
+    /// What it was opened from, if it was: held, its maker writes nothing else into it.
+    _from: Option<mr_core::compile::Shared>,
 }
 
 impl Held {
     /// `buf`, made on `gpu`, which stays open while it is held.
     pub fn new(gpu: &Arc<Gpu>, buf: wgpu::Buffer, words: usize) -> Held {
-        Held { buf, staging: Mutex::new(None), words: words.into(), _gpu: gpu.clone() }
+        Held { buf, staging: Mutex::new(None), words: words.into(), _gpu: gpu.clone(), _from: None }
+    }
+    /// `from`'s memory, opened on `gpu` ([`super::shared::open`]).
+    pub fn opened(gpu: &Arc<Gpu>, from: &mr_core::compile::Shared) -> Result<Held, String> {
+        let buf = super::shared::open(gpu, &from.token, from.words)?;
+        Ok(Held { _from: Some(from.clone()), ..Held::new(gpu, buf, from.words) })
     }
     pub fn words(&self) -> usize {
         self.words.load(std::sync::atomic::Ordering::Relaxed)

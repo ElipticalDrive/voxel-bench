@@ -536,7 +536,10 @@ pub(crate) fn asking(knobs: &[Knob], inputs: &[InputValue], values: bool, held: 
     count(m.u32(values as u32), held, |m, id| m.u64(*id))
 }
 
-fn asked(m: &mut In) -> io::Result<(Vec<Knob>, Vec<InputValue>, bool, Vec<u64>)> {
+/// What [`asking`] puts, in its order.
+type ShotAsked = (Vec<Knob>, Vec<InputValue>, bool, Vec<u64>);
+
+fn asked(m: &mut In) -> io::Result<ShotAsked> {
     let knobs = knobs_in(m)?;
     let inputs = (0..m.u64()?).map(|_| Ok((m.str()?, InputElement { ty: m.str()?, parts: strings_in(m)? }, m.words()?))).collect::<io::Result<_>>()?;
     Ok((knobs, inputs, m.u32()? != 0, list(m, In::u64)?))

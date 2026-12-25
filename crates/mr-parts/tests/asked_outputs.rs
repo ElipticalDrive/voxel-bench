@@ -15,6 +15,9 @@
 //! (`Program::read_lives`, after the counts); the view, living on the host, comes as
 //! its words all the same (the view, a structure output, holds the frame's number, so its words change each frame).
 //! The hits left out as well (`Program::want_outputs`), their bytes are not downloaded either.
+//! Asked for in memory shared between processes (`Format::Shared`), the shaded output is not
+//! downloaded either; the memory given, opened as another program opens it, holds its words, and
+//! those of the frame before while that is held.
 //!
 //! An output not asked for is not computed: asked for the hits alone, the program is compiled
 //! anew without the calls the shaded output alone reads, once, and gives the hits of the program
@@ -22,9 +25,9 @@
 //! frame until the new one takes over (`Program::asking`).
 use std::time::Instant;
 
-use mr_core::compile::{Format, Output};
+use mr_core::compile::{Format, Output, Shared};
 use mr_core::{Builds, BuiltStructure, Options, Program};
-use mr_testing::{Framed, structure, show, unopened};
+use mr_testing::{Framed, opened, structure, show, unopened};
 
 /// The structure's shaded output and the two given beside it.
 const SHOWN: &str = "image";
@@ -164,6 +167,35 @@ fn an_output_asked_for_where_it_lives_is_not_read_back() {
     assert_eq!(b_bytes + bytes(SHOWN) + bytes(SECOND), a_bytes, "neither the hits nor the shaded");
     let held = lives.program().read_lives(output(&b, SHOWN).lives.as_ref().unwrap()).unwrap();
     assert_eq!(held, &output(&a, SHOWN).words[..]);
+}
+
+#[test]
+fn an_output_asked_for_shared_is_not_read_back() {
+    let g = outputs(true);
+    let (Some(mut words), Some(mut shared)) = (program(&g, false), program(&g, false)) else { return };
+    shared.program().give_as(&[(SHOWN, Format::Shared), (VIEW, Format::Shared)]).unwrap();
+    let mut before: Option<(Shared, Vec<u32>)> = None;
+    for s in [None, Some(-0.6), None, Some(-0.4)] {
+        let (a, _, a_bytes) = outputs_of(&mut words, s);
+        let (b, _, b_bytes) = outputs_of(&mut shared, s);
+        let (shown, given) = (output(&a, SHOWN), output(&b, SHOWN));
+        if let Some(why) = &given.instead {
+            assert_eq!(given.words, shown.words, "refused, it comes as words");
+            return eprintln!("SKIPPED: not shared here: {why}");
+        }
+        assert!(given.words.is_empty(), "{s:?}: no words");
+        assert_eq!(b_bytes + 4 * shown.words.len(), a_bytes, "{s:?}: the shaded one not read");
+        assert_eq!(output(&b, SECOND), output(&a, SECOND), "{s:?}: the hits as words, alike");
+        let view = output(&b, VIEW);
+        assert!(view.shared.is_none() && view.words == output(&a, VIEW).words, "{s:?}: on the host: words");
+        assert!(view.instead.as_ref().is_some_and(|why| why.contains("on the host")), "{s:?}: why, said: {:?}", view.instead);
+        let given = given.shared.clone().expect("shared, or why not");
+        assert_eq!(opened(&given).unwrap().words(), shown.words[..], "{s:?}: it holds the words of the other run");
+        if let Some((held, was)) = before {
+            assert_eq!(opened(&held).unwrap().words(), was, "{s:?}: the one before, still held, as it was");
+        }
+        before = Some((given, shown.words.to_vec()));
+    }
 }
 
 #[test]

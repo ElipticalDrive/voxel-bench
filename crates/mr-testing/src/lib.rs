@@ -5,9 +5,9 @@ pub mod exact;
 pub mod holders;
 pub mod recorded;
 
-use mr_core::compile::Output;
+use mr_core::compile::{Output, Shared};
 use mr_core::structure::{EdgeSpec, End, GateSpec, GroupSpec, INPUT_PORT, Input, InputSpec, Node, NodeSpec, PLACE, Settings, Structure, Unit};
-use mr_core::{Failure, BuiltStructure, InputValue, Invalid, Library, Options, Program, compile::StoredOutput};
+use mr_core::{Backend, Buf, Failure, BuiltStructure, InputValue, Invalid, Library, Options, Program, compile::StoredOutput};
 use mr_parts::{Fed, Feeder, image::Image};
 
 /// The shipped renderer (`mr_parts::programs`) `name`, also said as its program's file
@@ -304,6 +304,31 @@ pub fn sized(g: &BuiltStructure, s: [u32; 2]) -> Vec<InputValue> {
     let mut all = mr_parts::sized(g, s).unwrap();
     all.extend(feeder(&mr_parts::inputs_of(g)).values());
     all
+}
+
+/// The memory `shared` names, opened by its API's back end on the first device this process
+/// reaches, as another program would.
+pub fn opened(shared: &Shared) -> Result<Opened, String> {
+    let library = mr_parts::library();
+    let (_, api) = library.apis().iter().find(|(n, _)| *n == shared.api).expect("an API of the library");
+    let device = (api.reaches)().first().expect("a device").device;
+    let backend = (api.open)(device)?;
+    let buffer = backend.open_shared(shared)?;
+    Ok(Opened { backend, buffer, words: shared.words })
+}
+
+/// Shared memory opened here ([`opened`]).
+pub struct Opened {
+    backend: Box<dyn Backend>,
+    buffer: Buf,
+    words: usize,
+}
+
+impl Opened {
+    /// The words it holds now, read back.
+    pub fn words(&self) -> Vec<u32> {
+        self.backend.download(&self.buffer, self.words, None)
+    }
 }
 
 /// Whether every reason a structure failed to compile is a device that cannot be opened here: the

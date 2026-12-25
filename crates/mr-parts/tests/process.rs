@@ -10,7 +10,7 @@
 //! (`CHILD` says what to serve). Names no component: a crash is injected by wrapping a node's
 //! component found from the structure.
 use mr_parts::planted::{Through, within};
-use mr_testing::{compiled, structure, outputs_at, sized};
+use mr_testing::{compiled, opened, structure, outputs_at, sized};
 use std::{
     env, fs,
     path::PathBuf,
@@ -204,6 +204,58 @@ fn an_output_not_given_as_asked_comes_as_words_with_the_reason() {
         r.give_as(vec![]).wait().unwrap();
         assert_eq!(shown(&**r).instead, None, "asked for as words");
     }
+}
+
+/// A worker's output on a device, asked for shared, comes with no words: opened here it holds the
+/// words a thread gives, stays so while held over the frames after (each in other memory, that let
+/// go taken again), and after the worker is killed; what was not opened by then is refused.
+#[test]
+fn a_workers_output_is_opened_here_and_stays_while_held() {
+    const ON_GPU: &str = "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu";
+    if compiled(&structure(ON_GPU), &mr_parts::library(), Options::default()).is_none() {
+        return eprintln!("SKIPPED: no device opens");
+    }
+    let (thread, worker) = (Renderer::start(ON_GPU, move || make(ON_GPU, None)), start(ON_GPU));
+    let shown = |r: &dyn Isolated, frame: usize| {
+        let view = structure(&format!("spine view.shift=-0.{}", frame + 1));
+        let shot = r.shoot_with(vec![], sized(&view, SCREEN), true).wait().unwrap();
+        let [o] = &shot.outputs.unwrap()[..] else { panic!("one output") };
+        o.clone()
+    };
+    let expected: Vec<_> = (0..6).map(|k| shown(&thread, k)).collect();
+    assert!(expected.windows(2).all(|w| w[0].words != w[1].words), "each frame is another");
+    worker.give_as(vec![(expected[0].name.clone(), Format::Shared)]).wait().unwrap();
+    let shared = |frame: usize| {
+        let o = shown(&worker, frame);
+        if let Some(why) = &o.instead {
+            assert_eq!(o.words, expected[frame].words, "refused, it comes as words");
+            eprintln!("SKIPPED: not shared here: {why}");
+            return None;
+        }
+        assert!(o.words.is_empty(), "frame {frame}: no words");
+        Some(o.shared.expect("shared, or why not"))
+    };
+    let Some(first) = shared(0) else { return };
+    let mut memory = vec![first.id];
+    let held = opened(&first).unwrap();
+    drop(first);
+    assert_eq!(held.words(), expected[0].words[..], "the first frame");
+    let mut last = None;
+    for (frame, expected) in expected.iter().enumerate().skip(1) {
+        let given = shared(frame).unwrap();
+        assert_eq!(opened(&given).unwrap().words(), expected.words[..], "frame {frame}");
+        memory.push(given.id);
+        last = Some(given);
+    }
+    assert_eq!(held.words(), expected[0].words[..], "held over the frames after");
+    assert!(memory[1..].iter().all(|m| *m != memory[0]), "never written while held: {memory:?}");
+    memory.sort_unstable();
+    memory.dedup();
+    assert!(memory.len() <= 3, "what was let go is taken again: {memory:?}");
+    drop(worker);
+    assert_eq!(held.words(), expected[0].words[..], "after the worker is killed");
+    let why = opened(&last.unwrap()).err().expect("its maker is gone");
+    println!("not opened before its maker ended: {why}");
 }
 
 #[test]

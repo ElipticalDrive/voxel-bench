@@ -127,6 +127,7 @@
 //! the types its nodes' ports carry.
 mod fold;
 mod gpu;
+mod shared;
 #[cfg(test)]
 mod double_on_gpu;
 #[cfg(test)]
@@ -503,6 +504,12 @@ impl Backend for Wgsl {
         self.0.copy(buffer(buf), buffer(&to), words);
         held(&to).set_words(words);
         to
+    }
+    fn share(&self, buf: &Buf, words: usize, into: Option<Buf>, limit: Option<Duration>) -> Result<(Buf, String), String> {
+        shared::share(&self.0, buffer(buf), words, into, limit)
+    }
+    fn open_shared(&self, shared: &mr_core::compile::Shared) -> Result<Buf, String> {
+        Ok(Arc::new(Held::opened(&self.0, shared)?))
     }
     fn joins(&self) -> bool {
         true

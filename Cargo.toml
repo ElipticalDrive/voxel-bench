@@ -37,6 +37,9 @@ proc-macro2 = { version = "1", default-features = false, features = ["span-locat
 syn = { version = "2", default-features = false, features = ["full", "parsing", "printing", "visit"] }
 pollster = "1"
 wgpu = "30"
+# The Vulkan wgpu's devices are driven through (wgpu's own version): memory shared between processes.
+ash = { version = "0.38", default-features = false }
+rustix = { version = "1", default-features = false, features = ["process", "std"] }
 
 [dependencies]
 mr-core.workspace = true
