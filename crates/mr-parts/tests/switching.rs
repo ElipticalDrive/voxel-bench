@@ -1717,6 +1717,41 @@ fn what_is_set_stays_set_over_a_structure_handed() {
     assert!(cam.next_values().unwrap() == before, "the knob as set");
 }
 
+/// A knob set at a node the structure handed has not is forgotten with it: handed one of that name
+/// later, it is as that structure says, on a program and in what a renderer restarted sets again.
+#[test]
+fn what_was_set_at_a_node_gone_is_forgotten() {
+    let lib = planted_library();
+    let mut g = built(|s| {
+        s.output(s.node("counting").named("one").out("out")).named("out");
+    });
+    let without = g.clone();
+    let tagged = |tag: f64| {
+        let mut n = mr_testing::node_of("read", "tallies_later");
+        n.knobs.push(("tag".into(), tag));
+        n
+    };
+    g.nodes.push(tagged(2.0));
+    g.edges.push(mr_testing::link("one.out", "read.x"));
+    mr_testing::show(&mut g, "read", "read.out");
+    let set = |p: &Program| p.knobs_set().to_vec();
+    let mut p = compiled(&g, &lib).unwrap();
+    p.set_knob("read", "tag", 3.0).unwrap();
+    hand(&mut p, &g).unwrap();
+    assert_eq!(set(&p), [("read".to_string(), "tag".to_string(), 3.0)], "kept while the node is there");
+    hand(&mut p, &without).unwrap();
+    hand(&mut p, &g).unwrap();
+    assert_eq!(set(&p), []);
+
+    use mr_core::{Isolated, Renderer};
+    let (first, own) = (g.clone(), lib.clone());
+    let mut r = Renderer::start("forgets", move || Program::compile_with(&first, &own, options()));
+    r.shoot(vec![("read".into(), "tag".into(), 3.0)], true).wait().unwrap();
+    r.take_structure(&without).wait().unwrap().unwrap();
+    assert_eq!(r.shoot(vec![], true).wait().unwrap().took, Some(Ok(())));
+    assert_eq!(r.restart().wait().unwrap().refused, Vec::<String>::new());
+}
+
 /// What cannot take over is refused by [`Program::took_structure`], and the program runs on as it
 /// was: a structure refused itself, one of other units.
 #[test]

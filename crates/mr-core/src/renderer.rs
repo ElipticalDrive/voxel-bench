@@ -607,6 +607,7 @@ impl Renderer {
                 keep(&mut lock(&record), p.knobs_set());
                 keep_inputs(&mut lock(&inputs), p.inputs_set());
                 if let Some((structure, lib, options)) = p.makes_again() {
+                    lock(&record).retain(|k| crate::compile::handed_has(&structure, &k.0));
                     *lock(&make) = Box::new(move || Program::compile_with(&structure, &lib, options).map_err(Into::into));
                 }
                 if !p.awaits_structure() {

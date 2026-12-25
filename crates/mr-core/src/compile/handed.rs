@@ -9,8 +9,9 @@
 //! another edge into it) starts over with all made of it, over late edges too; a node only the new
 //! structure has starts as compiled, one only the old one has is dropped. The input nodes filling
 //! state that starts are named ([`Program::restarted`]). The knobs and inputs set stay set, over
-//! what the structure says, and so do the features switched. The set it states as switchable is its
-//! own.
+//! what the structure says, and so do the features switched; what was set at a node the structure has
+//! not is forgotten, one of that name handed later another node. The set it states as switchable is
+//! its own.
 //!
 //! Work is linear in what is handed: one compile a structure, made again where a node's knob or a
 //! switch changed what it was compiled with. One handed while another is compiled replaces it.
@@ -60,6 +61,11 @@ fn beside(structure: &BuiltStructure, lib: &Library, options: super::Options, ru
         Ok(_) => Err(refused),
         Err(e) => Err(e.into_iter().chain(refused).collect()),
     }
+}
+
+/// Whether `structure` has a node or an input node `name`: what is set there stays set over it.
+pub(crate) fn has(structure: &BuiltStructure, name: &str) -> bool {
+    structure.nodes.iter().any(|n| n.id == name) || structure.inputs.iter().any(|i| i.name == name)
 }
 
 impl Program {
@@ -177,6 +183,7 @@ impl Program {
         // What was compiled for other outputs asked for is of the structure before.
         std::mem::swap(&mut new.asking, &mut self.asking);
         new.asking.forget();
+        new.caller.knobs.retain(|k| has(structure, &k.0));
         new.requests.follow(Requests::of(structure, &new.lib).0);
         for (node, knob, value) in &new.caller.knobs {
             // One of a view the structure has not is requested by nothing.

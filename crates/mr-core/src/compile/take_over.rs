@@ -329,8 +329,8 @@ impl Program {
     /// objects, state copies, slots (late values among them), the words nodes made again were
     /// given, producers, what the caller set and asked for, what was counted, failure. A node or
     /// slot `old` has not starts as compiled; so does a slot whose value holds other parts than
-    /// before, and an input node whose value was set whole before it did: no value of those parts
-    /// is there. A value set at an input node this has not is kept for a program that has it,
+    /// before, and an input node whose value was set whole of fewer parts than it now holds: no value
+    /// of those parts is there; one set of all of them, or of more, stays set. A value set at an input node this has not is kept for a program that has it,
     /// and set at one `old` had not.
     pub(super) fn take_over(&mut self, old: &mut Program, map: &Mapping) {
         let mut dynamic: Vec<Option<Box<dyn DynNode>>> = std::mem::take(&mut old.dynamic).into_iter().map(Some).collect();
@@ -396,15 +396,18 @@ impl Program {
             if now.is_none() || now == was {
                 // Held as it was; or for a program that has the input node again.
                 self.caller.inputs.push(set);
-            } else if was.is_none() {
+            } else if was.is_none() || set.words.as_ref().is_none_or(|(e, _)| !self.takes_changes(e)) {
+                // New here, or holding other parts now: fields are set over the value the text
+                // gives; a value set whole is given again where it holds the parts now held,
+                // changes not (what they changed goes on).
                 let _ = self.set_input_again(&set);
-            } else if set.words.is_none() {
-                // Fields set over the value the text gives: set again over it.
-                for (field, value) in &set.fields {
-                    let _ = self.set_input_field(&set.name, field, *value);
-                }
             }
         }
+    }
+
+    /// Whether a value of `element` is changes, joined with those before ([`Port::changes`]).
+    fn takes_changes(&self, element: &InputElement) -> bool {
+        crate::input::stored_type(&self.lib, &element.ty).is_ok_and(|p| p.changes.is_some())
     }
 
     /// Whether node `n` is an input node making of its values something else, by its knobs, than

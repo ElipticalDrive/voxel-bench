@@ -537,3 +537,32 @@ fn the_nodes_of_a_chain_keep_their_names() {
     let refused = appended(&g, &lib, &[half()], Some("image")).unwrap_err();
     assert!(refused.contains(&format!("`{kept}`")), "{refused}");
 }
+
+/// Effects put behind a running structure read more of its view than was read: the view given
+/// whole before, somewhere else than the structure says, is the one of the first frame with them,
+/// not the structure's own.
+#[test]
+fn a_view_given_whole_stays_given_as_an_effect_reads_more_of_it() {
+    let lib = mr_parts::library();
+    let g = structure("spine");
+    let made = behind(&g, &lib, &[Effect::new(numbered_effect(&g), &[])]);
+    let shown = &g.outputs[0].0;
+    let options = Options { builds: mr_core::Builds::Wait, ..unbuilt() };
+    let mut p = compiled(&g, &lib, options).unwrap().unwrap();
+    let mut moved = g.clone();
+    mr_testing::set_field(&mut moved, "view", "shift", Some(0.5));
+    let (input, element, words) = view(&moved);
+    assert_ne!(words, view(&g).2, "the view is where the structure says");
+    p.set_input(&input, &element, words.clone()).unwrap();
+    let frame = |p: &mut mr_core::Program| mr_testing::Framed::outputs(p).unwrap_or_else(|e| panic!("{e}"));
+    let before = frame(&mut p);
+    p.take_structure(&made);
+    p.took_structure().unwrap().unwrap();
+    let out = p.next_values().unwrap();
+    let of = |name: &str| out.iter().find(|o| o.name == name).unwrap().words.clone();
+    assert_eq!(of(&bare(shown)), before[0].words, "the picture from elsewhere");
+    let mut fresh = compiled(&made, &lib, options).unwrap().unwrap();
+    fresh.set_input(&input, &element, words).unwrap();
+    let want = frame(&mut fresh);
+    assert_eq!(of(shown), want.iter().find(|o| o.name == *shown).unwrap().words);
+}

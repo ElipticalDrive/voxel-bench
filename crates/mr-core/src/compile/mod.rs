@@ -156,6 +156,7 @@ pub(crate) use nodes::plan_nodes;
 pub(crate) use program::Checked;
 pub(crate) use failure::{panic_text, unrefused};
 pub(crate) use late::{carried_late, late_id};
+pub(crate) use handed::has as handed_has;
 pub(crate) use take_over::Mapping;
 
 /// A node as the compiler places it.

@@ -234,6 +234,9 @@ fn ask(
         let handed = from.handed.take();
         if took.is_ok() {
             from.structure = handed.or(from.structure.take());
+            if let Some(structure) = &from.structure {
+                from.knobs.retain(|k| crate::compile::handed_has(structure, &k.0));
+            }
         }
     }
     let shared = shot.outputs.iter().flatten().filter_map(|o| o.shared.as_ref());
