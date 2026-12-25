@@ -155,6 +155,9 @@ pub struct Judged {
     /// Where it differs by more rounding steps than its component states, that difference,
     /// said with the verdict and never failing it: a test measures ([`beyond`]).
     pub beyond: Option<String>,
+    /// The precision its component states for the values it ran at, where that is of rounding
+    /// ([`stated`]): said with the verdict.
+    pub stated: Option<String>,
     /// The inputs not fed inside a region at its placement ([`Score::unfed`]), in words: said
     /// with the verdict, no key of their own.
     pub unfed: Option<String>,
@@ -178,8 +181,10 @@ impl std::fmt::Display for Judged {
             Verdict::Within(why) => format!("{}: within its stated loss ({why}); now {}", self.key, shown(&self.now)),
         };
         write!(f, "{said}")?;
-        if let Some(why) = &self.beyond {
-            write!(f, "; measured, not failed: {why}")?;
+        match (&self.beyond, &self.stated) {
+            (Some(why), _) => write!(f, "; measured, not failed: {why}")?,
+            (None, Some(stated)) => write!(f, "; {stated}")?,
+            (None, None) => {}
         }
         if let Some(which) = &self.unfed {
             write!(f, "; not fed here, no way making it having code here: {which}")?;
@@ -370,7 +375,7 @@ pub fn within(lib: &crate::Library, s: &Score) -> (Option<Recorded>, Verdict) {
     let loss = lib.component(&s.component).map_or(crate::Loss::None, |c| c.loss);
     let off: Vec<String> = match loss {
         crate::Loss::None => scored.iter().filter(|o| o.equal < o.total).map(|o| format!("{} {}/{} equal", o.name, o.equal, o.total)).collect(),
-        crate::Loss::Rounding(_) => scored
+        crate::Loss::Rounding(_) | crate::Loss::RoundingAt(..) => scored
             .iter()
             .flat_map(|o| o.kinds.iter().filter(|k| k.name != TRUTH && k.steps.is_none()).map(move |k| format!("{} `{}` {}", o.name, k.name, k.count)))
             .collect(),
@@ -380,7 +385,7 @@ pub fn within(lib: &crate::Library, s: &Score) -> (Option<Recorded>, Verdict) {
         (false, crate::Loss::None) => Verdict::Failed(format!("beyond its stated loss, none: {}", off.join(", "))),
         (false, _) => Verdict::Failed(format!("beyond its stated loss, rounding: {}", off.join(", "))),
         (true, crate::Loss::None) => Verdict::Within("none: exact".into()),
-        (true, crate::Loss::Rounding(_)) => Verdict::Within("rounding".into()),
+        (true, crate::Loss::Rounding(_) | crate::Loss::RoundingAt(..)) => Verdict::Within("rounding".into()),
         (true, crate::Loss::Design) => Verdict::Within("lossy by design".into()),
     };
     (now, verdict)
@@ -668,7 +673,7 @@ impl Records {
                 let unfed = s.unfed.iter().map(|(i, r)| format!("{i} inside {r}")).collect::<Vec<_>>();
                 let uncompared = s.uncompared.iter().map(|o| format!("`{o}`")).collect::<Vec<_>>();
                 let listed = |all: Vec<String>| (!all.is_empty()).then(|| all.join(", "));
-                Judged { key, now, was, verdict, beyond: beyond(lib, s), unfed: listed(unfed), uncompared: listed(uncompared) }
+                Judged { key, now, was, verdict, beyond: beyond(lib, s), stated: stated(lib, s), unfed: listed(unfed), uncompared: listed(uncompared) }
             })
             .collect();
         let mut checked = Checked::of(scores).knowing(lib);
@@ -677,7 +682,7 @@ impl Records {
         }
         let given: BTreeSet<String> = judged.iter().map(|j| j.key.clone()).collect();
         for (key, was) in self.scores.iter().filter(|(k, _)| !given.contains(*k) && checked.judges(k)) {
-            judged.push(Judged { key: key.clone(), now: None, was: Some(was.clone()), verdict: Verdict::Gone, beyond: None, unfed: None, uncompared: None });
+            judged.push(Judged { key: key.clone(), now: None, was: Some(was.clone()), verdict: Verdict::Gone, beyond: None, stated: None, unfed: None, uncompared: None });
         }
         judged
     }
@@ -731,17 +736,30 @@ pub fn recordable<'a>(lib: &crate::Library, names: &[&'a str]) -> (Vec<&'a str>,
     (kept, said)
 }
 
-/// Where score `s` of a component stating [`crate::Loss::Rounding`] differs by more steps than
-/// the bound it states for the device `s` ran on (none stated there: 0), why, said beside the
+/// The device score `s` ran on, as the placement names it ([`crate::check::Place::shown`]:
+/// `API on DEVICE`), and what its component states of it there, made as it was
+/// ([`crate::Loss::stated_at`]); `None` where it states no rounding.
+fn stated_steps<'a>(lib: &crate::Library, s: &'a Score) -> Option<(&'a str, crate::StatedSteps)> {
+    let device = s.placement.rsplit_once(" on ").map_or(s.placement.as_str(), |(_, d)| d);
+    Some((device, lib.component(&s.component)?.loss.stated_at(device, &s.departs)?))
+}
+
+/// The precision a component stating rounding states for the values score `s` ran at, or that it
+/// states none there, in words; `None` for any other loss or where no score was made.
+pub fn stated(lib: &crate::Library, s: &Score) -> Option<String> {
+    s.outcome.as_ref().ok()?;
+    let (device, stated) = stated_steps(lib, s)?;
+    let at = stated.departs.map_or(String::new(), |d| format!(" {d}"));
+    Some(stated.steps.map_or(format!("no bound stated on {device}{at}"), |n| format!("stated {n} on {device}{at}")))
+}
+
+/// Where score `s` of a component stating rounding differs by more steps than it states for the
+/// device and the values `s` ran at ([`stated`]; none stated there: 0), why, said beside the
 /// verdict ([`Judged::beyond`]), never a failure: a test measures; `None` within it, or for any
 /// other loss.
 pub fn beyond(lib: &crate::Library, s: &Score) -> Option<String> {
-    let loss = lib.component(&s.component)?.loss;
-    let crate::Loss::Rounding(_) = loss else { return None };
+    let bound = stated_steps(lib, s)?.1.steps;
     let Ok(ideal) = &s.outcome else { return None };
-    // The device as the placement names it ([`crate::check::Place::shown`]: `API on DEVICE`).
-    let device = s.placement.rsplit_once(" on ").map_or(s.placement.as_str(), |(_, d)| d);
-    let bound = loss.bound_on(device);
     // A kind without steps is beyond any bound; [`within`] says it apart, a score counts it.
     let far: Vec<String> = ideal
         .outputs
@@ -749,8 +767,7 @@ pub fn beyond(lib: &crate::Library, s: &Score) -> Option<String> {
         .flat_map(|o| o.beyond(bound.unwrap_or(0)).filter_map(move |k| Some((&o.output, k.name, k.largest?))))
         .map(|(output, kind, largest)| format!("{output} `{kind}` largest {largest} steps"))
         .collect();
-    let stated = bound.map_or(format!("no bound stated on {device}"), |b| format!("stated {b} on {device}"));
-    (!far.is_empty()).then(|| format!("rounding beyond its stated bound ({stated}): {}", far.join(", ")))
+    (!far.is_empty()).then(|| format!("rounding beyond its stated bound ({}): {}", stated(lib, s).unwrap_or_default(), far.join(", ")))
 }
 
 /// Each score below 100 % of a component stating no loss ([`crate::Loss::None`]), recorded or
@@ -872,7 +889,7 @@ mod tests {
         assert!(matches!(&none, Verdict::Lost(why) if why.contains("out: no longer compared")), "{none:?}");
         let lower = judge(Some(&out(4, 4)), &out(3, 4));
         assert!(matches!(lower, Verdict::Worse(_)), "{lower:?}");
-        let failing = |verdict| failures(&[Judged { key: "a vs b (x)".into(), now: None, was: None, verdict, beyond: None, unfed: None, uncompared: None }]).len();
+        let failing = |verdict| failures(&[Judged { key: "a vs b (x)".into(), now: None, was: None, verdict, beyond: None, stated: None, unfed: None, uncompared: None }]).len();
         assert_eq!([v, both, none, lower].map(failing), [1, 1, 1, 0]);
         assert_eq!(judge(Some(&out(4, 4)), &out(4, 4)), Verdict::Equal);
         assert_eq!(judge(Some(&out(4, 4)), &out(8, 8)), Verdict::Equal);

@@ -139,11 +139,11 @@ impl Form {
         self.knobs.iter().map(|&(name, none)| k.recompiled(name).unwrap_or(none)).collect()
     }
     /// Why a writer stating `loss`, run on `devices`, loses more than the form leaves it at
-    /// `values` ([`Form::values`]), if so. One lossy by design states no rounding, so nothing is
-    /// held against it.
-    pub(crate) fn loses(&self, values: &[f64], loss: crate::Loss, devices: &[&str]) -> Option<String> {
+    /// `values` ([`Form::values`]), if so, the node departing from its defaults by `departs`. One
+    /// lossy by design states no rounding, so nothing is held against it.
+    pub(crate) fn loses(&self, values: &[f64], loss: crate::Loss, departs: &[crate::Departs], devices: &[&str]) -> Option<String> {
         let most = (self.leaves)(values)?;
-        let (device, lost) = devices.iter().map(|d| (d, loss.rounding_on(d))).find(|(_, lost)| *lost > most)?;
+        let (device, lost) = devices.iter().map(|d| (d, loss.rounding_on(d, departs))).find(|(_, lost)| *lost > most)?;
         let asked: Vec<String> = self.knobs.iter().zip(values).map(|((name, _), v)| format!("`{name}` {v}")).collect();
         let asked = asked.join(", ");
         Some(format!("it states a loss of {lost} rounding steps on `{device}`, where its form ({asked}) leaves at most {most}"))

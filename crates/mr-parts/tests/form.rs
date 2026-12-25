@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use mr_core::structure::{Edge, Gate, Structure};
-use mr_core::{Access, BuiltStructure, Component, Domain, DynNode, Empty, FnDecl, Io, Library, Loss, Options, Out, Port, Program, Read, Stored, Write};
+use mr_core::{Access, BuiltStructure, Component, Departs, Domain, DynNode, Empty, FnDecl, Io, KnobDecl, Library, Loss, Options, Out, Port, Program, Read, Stored, Write};
 use mr_parts::planted::{BRIGHT, bare};
 
 const SIZE: [u32; 2] = [64, 40];
@@ -138,15 +138,23 @@ fn a_headroom_above_the_highest_is_refused_by_the_form_by_name() {
 /// Why [`bare::ABOVE`], stating `loss`, is refused with a view asking `headroom` and
 /// `precision` (none: neither said); `None`: it compiles.
 fn refused(loss: Loss, asked: Option<(u32, u32)>) -> Option<String> {
+    refused_at(loss, asked, COARSE.default)
+}
+
+/// A knob of [`refused_at`]'s writer that its code does not read.
+const COARSE: KnobDecl = KnobDecl { name: "coarse", default: 1.0, doc: "planted", ..KnobDecl::NONE };
+
+/// [`refused`], the writer's knob [`COARSE`] at `coarse`.
+fn refused_at(loss: Loss, asked: Option<(u32, u32)>, coarse: f64) -> Option<String> {
     let mut lib = bare::library();
     lib.components_mut().retain(|(n, _)| *n != bare::ABOVE);
-    lib.components_mut().push((bare::ABOVE, mr_core::component_maker(move || Component { loss, ..bare::bright() })));
+    lib.components_mut().push((bare::ABOVE, mr_core::component_maker(move || Component { loss, knobs: vec![COARSE], ..bare::bright() })));
     let g = mr_testing::built(|s| {
         let mut view = s.input(&bare::found().input).named("view").field("w", 8).field("h", 4);
         if let Some((headroom, precision)) = asked {
             view = view.field("headroom", f64::from(headroom)).field("precision", f64::from(precision));
         }
-        let b = s.node(bare::ABOVE).named("b");
+        let b = s.node(bare::ABOVE).named("b").knob(COARSE.name, coarse);
         b.read("view", view);
         s.output(b.out("colour")).named("o");
     });
@@ -183,6 +191,19 @@ fn a_writer_losing_more_than_the_precision_asked_is_refused() {
     assert!(refused(elsewhere, Some((4, 8))).is_some(), "a loss stated for another device alone");
 }
 
+/// The loss held against the precision asked is the one stated for the value the node is made at:
+/// too large at one value, the writer is refused there and compiled at the other.
+#[test]
+fn a_writer_is_refused_by_the_loss_stated_for_its_value() {
+    const AT: Departs = Departs::Knob(COARSE.name, 2.0);
+    let coarser = Loss::RoundingAt(&[("cpu", 1024)], &[(AT, &[("cpu", 1025)])]);
+    let finer = Loss::RoundingAt(&[("cpu", 1025)], &[(AT, &[("cpu", 1024)])]);
+    for (loss, coarse, stands) in [(coarser, 1.0, true), (coarser, 2.0, false), (finer, 1.0, false), (finer, 2.0, true)] {
+        let said = refused_at(loss, Some((4, 8)), coarse);
+        assert_eq!(said.is_none(), stands, "{loss:?} at {coarse}: {said:?}");
+    }
+}
+
 /// Every writer of colour in the library meets the default precision at the highest headroom,
 /// by the loss it states.
 #[test]
@@ -191,12 +212,11 @@ fn every_writer_of_the_library_meets_the_default_precision() {
     let made = lib.made();
     let mut held = 0;
     for p in &made.parts {
-        let Loss::Rounding(stated) = p.component.loss else { continue };
         for form in p.component.outputs.iter().filter_map(|o| o.stored?.form) {
             assert!(form.knobs.iter().map(|k| k.0).eq(["headroom", "precision"]));
             let most = (form.leaves)(&[f64::from(mr_parts::image::HIGHEST), mr_parts::image::ASKED]).expect("a bound");
-            for (device, steps) in stated {
-                assert!(*steps <= most, "{}: {steps} steps on {device}, at most {most}", p.name);
+            for (device, steps) in p.component.loss.stated() {
+                assert!(steps <= most, "{}: {steps} steps on {device}, at most {most}", p.name);
                 held += 1;
             }
         }

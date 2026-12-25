@@ -150,8 +150,17 @@ pub fn component() -> Component {
         // Rounding: exact on the CPU without transparency; with it its front-to-back sums in f32
         // differ from the reference's back-to-front ones in f64 by up to 3 steps. On a GPU the hit
         // point rounds otherwise (the camera's ray and the query's t by another formula), which a
-        // point light's inverse-square term amplifies.
-        loss: mr_core::Loss::Rounding(&[("cpu", 3), ("gpu", 172)]),
+        // point light's inverse-square term amplifies: 107 steps seen on llvmpipe, 90 on NVIDIA;
+        // without bounces, the side's light dimmed by how open the sky is instead, 172 and 105.
+        loss: mr_core::Loss::RoundingAt(
+            &[("cpu", 3), ("gpu", 107)],
+            &[
+                (mr_core::Departs::Without("transparency"), &[("cpu", 0), ("gpu", 107)]),
+                (mr_core::Departs::Without("bounces"), &[("cpu", 2), ("gpu", 172)]),
+                (mr_core::Departs::Knob("layers", 1.0), &[("cpu", 1), ("gpu", 107)]),
+                (mr_core::Departs::Knob("layers", 64.0), &[("cpu", 3), ("gpu", 107)]),
+            ],
+        ),
         ..Component::new(
             "The material's colour times the side's light, plus per light times its strength, n . toward and the share of it seen from the hit point, as the node giving the shares says; with bounces plus the light arriving from other surfaces, else with occlusion the side's light dimmed by how open the sky is, as the nodes giving them say; sky on a miss.",
             mr_core::node_maker(|k| Box::new(Node { layers: layers(k), faintest: lights::faintest(k), features: mr_core::made_with::<holds::Features>(k) })),

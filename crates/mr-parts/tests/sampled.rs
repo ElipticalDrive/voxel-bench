@@ -572,8 +572,8 @@ fn exact(name: &str, c: &Component) -> bool {
     });
     let stated = match c.loss {
         mr_core::Loss::None => true,
-        mr_core::Loss::Rounding(on) => on.iter().all(|(_, steps)| *steps == 0),
         mr_core::Loss::Design => false,
+        rounding => rounding.stated().all(|(_, steps)| steps == 0),
     };
     stated && records.of(name).scores.values().flatten().all(|o| o.equal == o.total)
 }

@@ -2017,7 +2017,7 @@ pub mod changing {
 
     use mr_core::known::{Expect, Frame, Known, given};
     use mr_core::{
-        Access, Component, Difference, Domain, DynNode, EdgeOf, Extent, FnDecl, InputOf, Io, KnobDecl, Library, Loss, MetaField, NodeType, Out, OutputOf, Port, Read,
+        Access, Component, Departs, Difference, Domain, DynNode, EdgeOf, Extent, FnDecl, InputOf, Io, KnobDecl, Library, Loss, MetaField, Mode, NodeType, Out, OutputOf, Port, Read,
         Shape, Write,
     };
 
@@ -2027,6 +2027,7 @@ pub mod changing {
     pub const WHOLE: &str = "planted_whole";
     pub const KEPT: &str = "planted_kept";
     pub const ROUNDED: &str = "planted_rounded";
+    pub const GROWING: &str = "planted_growing";
 
     /// The function of [`KEPT`] writing its state.
     pub const TAKE: usize = 0;
@@ -2034,6 +2035,18 @@ pub mod changing {
     pub const MANY: usize = 64;
     /// How many rounding steps a level of [`ROUNDED`] is off (its code says the number too).
     pub const OFF: u64 = 3;
+
+    /// The knob of [`GROWING`]: how many rounding steps its levels are off, which it states of
+    /// the default and [`STATED`], and not of [`UNSTATED`].
+    pub const STEPS_OFF: KnobDecl = KnobDecl {
+        name: "off",
+        default: 1.0,
+        doc: "how many rounding steps a level is off",
+        modes: &[Mode { value: 1.0, name: "little" }, Mode { value: STATED, name: "more" }, Mode { value: UNSTATED, name: "most" }],
+        ..KnobDecl::NONE
+    };
+    pub const STATED: f64 = 4.0;
+    pub const UNSTATED: f64 = 16.0;
 
     /// A reading: a whole number a quarter of which is exact.
     #[derive(Clone, Copy, Debug, PartialEq)]
@@ -2108,7 +2121,7 @@ pub mod changing {
 
     /// The code giving each level `$off` rounding steps up.
     macro_rules! give {
-        ($off:literal) => {
+        ($off:expr) => {
             concat!(
                 "
 @group(0) @binding($bind.0) var<storage, read_write> $self.kept: array<u32>;
@@ -2200,6 +2213,17 @@ fn $self.give(px: vec2<u32>, extent: vec2<u32>) -> f32 {
         }
     }
 
+    /// The technique [`GROWING`]: [`KEPT`] with levels off by its knob [`STEPS_OFF`].
+    fn growing() -> Component {
+        const OFF_BY: &[(&str, u64)] = &[("cpu", STATED as u64), ("gpu", STATED as u64)];
+        let loss = Loss::RoundingAt(&[("cpu", 1), ("gpu", 1)], &[(Departs::Knob("off", STATED), OFF_BY)]);
+        Component {
+            knobs: vec![STEPS_OFF],
+            new: mr_core::node_maker(|k| Box::new(Kept { kept: vec![0; MANY], version: 0, off: k.get("off") as u32 })),
+            ..kept(0, give!("u32($knob.off)"), loss)
+        }
+    }
+
     /// This crate's library with these node types and components, last.
     pub fn library() -> Library {
         let mut lib = crate::library();
@@ -2225,6 +2249,7 @@ fn $self.give(px: vec2<u32>, extent: vec2<u32>) -> f32 {
             (WHOLE, mr_core::component_of::<Whole>(whole)),
             (KEPT, mr_core::component_of::<Whole>(|| kept(0, give!("0u"), Loss::None))),
             (ROUNDED, mr_core::component_of::<Whole>(|| kept(OFF, give!("3u"), Loss::Rounding(&[("cpu", OFF), ("gpu", OFF)])))),
+            (GROWING, mr_core::component_of::<Whole>(growing)),
         ]);
         lib
     }

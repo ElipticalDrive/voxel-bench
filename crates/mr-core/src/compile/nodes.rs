@@ -394,6 +394,7 @@ fn knobs_of(
             None => errors.push(invalid(&spec.id, format!("`{}` has no knob `{name}`", spec.component))),
         }
     }
+    let departs = crate::Departs::of(decl, &knobs.values, &knobs.without);
     // The form of a type it writes counts as asked by it: a change of the form's knobs
     // recompiles every writer of the type.
     // Refused in an API it has code in whose extension states no code of the form.
@@ -401,7 +402,7 @@ fn knobs_of(
         let values = form.values(&knobs);
         if let Some(why) = (form.lacks)(&values) {
             errors.push(invalid(&spec.id, format!("`{port}` is of `{}`, whose form cannot be made: {why}", form.name)));
-        } else if let Some(why) = form.loses(&values, decl.loss, devices) {
+        } else if let Some(why) = form.loses(&values, decl.loss, &departs, devices) {
             errors.push(invalid(&spec.id, format!("`{port}` is of `{}`, and {why}", form.name)));
         }
         for (api, a) in lib.apis() {

@@ -5,7 +5,7 @@
 //! its new keys below 100 % shown only while it states no loss, then is said worse only once it
 //! gets worse, and may be recorded so; a component rounding otherwise than its
 //! reference beyond the bound it states is
-//! measured, the excess said, never failed; a score at an end of a knob's range is judged by the loss its component
+//! measured, the excess said, never failed, against the precision stated for the values it ran at; a score at an end of a knob's range is judged by the loss its component
 //! states alone and never recorded, and one whose check found what remains changed where a part
 //! was withheld fails, recorded or not; a library gaining a provider renames no key and adds none
 //! (a key names no provider), and a key recorded that a component checked no longer gives fails
@@ -15,8 +15,8 @@
 
 use mr_core::check::{Sampling, check};
 use mr_core::guard::{Judged, Records, Verdict, WORSE, beyond, failures, key, tell_worse, unstated, within, worse};
-use mr_core::{Component, Library, Loss};
-use mr_parts::planted::changing::{self, KEPT, ROUNDED, losing};
+use mr_core::{Component, Departs, Library, Loss};
+use mr_parts::planted::changing::{self, GROWING, KEPT, ROUNDED, STATED, UNSTATED, losing};
 
 /// `lib` with component `name` stating `loss` ([`Component::loss`]).
 fn stating(mut lib: Library, name: &str, loss: Loss) -> Library {
@@ -97,6 +97,46 @@ fn rounding_beyond_its_stated_bound_is_said_and_fails_nothing() {
         let judged = Records::default().judge(&tight, &scores);
         assert!(failures(&judged).is_empty(), "{:?}", failures(&judged));
         assert!(judged.iter().any(|j| j.to_string().contains("measured, not failed: rounding beyond its stated bound")), "{judged:?}");
+    }
+}
+
+/// A component whose rounding grows with a knob states it for each value: every score is said
+/// beside the statement of the value it ran at, within it, and at a value of none, that there is
+/// none; stating of one value what another has, the score there is said beyond it. Nothing fails.
+#[test]
+fn a_rounding_growing_with_a_knob_is_held_to_the_statement_of_its_value() {
+    let lib = changing::library();
+    let scores = check(&lib, GROWING, &sampling());
+    let ran = |lib: &Library| -> Vec<(f64, &str, Judged)> {
+        let judged = Records::default().judge(lib, &scores);
+        assert!(failures(&judged).is_empty(), "{:?}", failures(&judged));
+        let at = |s: &mr_core::check::Score| match s.departs[..] {
+            [] => 1.0,
+            [Departs::Knob("off", v)] => v,
+            _ => panic!("{:?}", s.departs),
+        };
+        let made = scores.iter().zip(judged).filter(|(s, _)| s.outcome.is_ok());
+        made.map(|(s, j)| (at(s), s.placement.rsplit_once(" on ").unwrap().1, j)).collect()
+    };
+    let shipped = ran(&lib);
+    for value in [1.0, STATED, UNSTATED] {
+        assert!(shipped.iter().any(|(v, on, _)| *v == value && *on == "cpu"), "not run at {value}");
+    }
+    for (value, on, j) in &shipped {
+        let said = match *value {
+            1.0 => format!("; stated 1 on {on}"),
+            STATED => format!("; stated {STATED} on {on} at `off` {STATED}"),
+            _ => format!("(no bound stated on {on} at `off` {UNSTATED}): levels `level` largest {UNSTATED} steps"),
+        };
+        println!("{j}");
+        assert!(j.to_string().ends_with(&said), "{said}: {j}");
+        assert_eq!(j.beyond.is_some(), *value == UNSTATED, "{j}");
+    }
+    // The statement of the default taken for the other value.
+    let other = Loss::RoundingAt(&[("cpu", 1), ("gpu", 1)], &[(Departs::Knob("off", STATED), &[("cpu", 1), ("gpu", 1)])]);
+    for (value, on, j) in ran(&stating(changing::library(), GROWING, other)) {
+        let said = format!("(stated 1 on {on} at `off` {STATED}): levels `level` largest {STATED} steps");
+        assert_eq!(j.to_string().ends_with(&said), value == STATED, "{j}");
     }
 }
 
@@ -267,7 +307,7 @@ fn a_record_is_a_file_per_component() {
         files += 1;
     }
     assert!(files > 1 && all.scores.len() >= files);
-    let kept = all.scores.iter().map(|(key, was)| Judged { key: key.clone(), now: Some(was.clone()), was: None, verdict: Verdict::Equal, beyond: None, unfed: None, uncompared: None });
+    let kept = all.scores.iter().map(|(key, was)| Judged { key: key.clone(), now: Some(was.clone()), was: None, verdict: Verdict::Equal, beyond: None, stated: None, unfed: None, uncompared: None });
     let unsaid = unstated(&mr_parts::library(), &kept.collect::<Vec<_>>());
     assert!(unsaid.is_empty(), "{}", unsaid.join("\n"));
     let text = "a vs b (x)\thits\t3/4\na vs c (x)\thits\t4/4\nb vs c (y)\thits\t1/4\n";
@@ -410,7 +450,7 @@ fn a_worse_score_is_said_out_of_a_passing_test() {
         let (was, now) = (recorded(4), recorded(3));
         let verdict = mr_core::guard::judge(Some(&was), &now);
         println!("a captured line");
-        return tell_worse(&[Judged { key: "a vs b (x)".into(), now: Some(now), was: Some(was), verdict, beyond: None, unfed: None, uncompared: None }]);
+        return tell_worse(&[Judged { key: "a vs b (x)".into(), now: Some(now), was: Some(was), verdict, beyond: None, stated: None, unfed: None, uncompared: None }]);
     }
     let this = mr_testing::test_name(module_path!(), "a_worse_score_is_said_out_of_a_passing_test");
     let out = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", this.as_str()]).env_remove("RUST_TEST_NOCAPTURE").env(WORSE_CHILD, "1").output().unwrap();
@@ -519,6 +559,7 @@ fn made(name: &str, equal: usize, kind: &'static str, steps: Option<u64>, extrem
         reference: "r".into(),
         placement: "scalar on cpu".into(),
         modes: vec![("level", if extreme { "highest" } else { "two" })],
+        departs: vec![],
         regions: vec![],
         cases: vec![],
         free: vec![],

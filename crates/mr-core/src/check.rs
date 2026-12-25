@@ -114,6 +114,8 @@ pub struct Score {
     /// The mode of each of its knobs declaring modes it ran in (knob, mode); every other knob
     /// at its default.
     pub modes: Vec<(&'static str, &'static str)>,
+    /// How it departs from its component's defaults: each of those not at one, by its value.
+    pub departs: Vec<crate::Departs>,
     /// The regions its inputs were sampled inside (input, region), as it states for those
     /// modes, and those a corner case of the reference is exercised by (an input, or an open
     /// output whose probe asks inside it, or an input made from values inside it); any other
@@ -2102,7 +2104,7 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
     let c = lib.component(name).unwrap_or_else(|| panic!("no component `{name}`"));
     // Its many programs find their devices open.
     let _keep = crate::Keep::new();
-    let unscored = |reference: &str, e: String| Score { component: name.into(), reference: reference.into(), placement: "-".into(), modes: vec![], regions: vec![], cases: vec![], free: vec![], uncovered: vec![], unfed: vec![], uncompared: vec![], variant: vec![], end: false, extreme: false, outcome: Err(Unscored::failed(e)) };
+    let unscored = |reference: &str, e: String| Score { component: name.into(), reference: reference.into(), placement: "-".into(), modes: vec![], departs: vec![], regions: vec![], cases: vec![], free: vec![], uncovered: vec![], unfed: vec![], uncompared: vec![], variant: vec![], end: false, extreme: false, outcome: Err(Unscored::failed(e)) };
     if let Some(why) = crate::meta::refusal(lib, name, &c) {
         return vec![unscored("-", why)];
     }
@@ -2218,6 +2220,7 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
                         reference: policy.reference.into(),
                         placement: place.shown.clone(),
                         modes: modes.iter().map(|(k, m)| (*k, m.name)).collect(),
+                        departs: departing(&c, modes),
                         regions: regions.clone(),
                         cases: policy.kept.clone(),
                         free: policy.free.clone(),
@@ -2323,6 +2326,14 @@ fn as_an_end(c: &Component, modes: &[(&'static str, Mode)], end: bool) -> bool {
 /// The knob settings among `modes` (the others are features left out).
 fn knob_modes(c: &Component, modes: &[(&'static str, Mode)]) -> Vec<(String, f64)> {
     modes.iter().filter(|(k, _)| c.knobs.iter().any(|d| d.name == *k)).map(|(k, m)| (k.to_string(), m.value)).collect()
+}
+
+/// How a node of `c` made at `modes` departs from its defaults: its knobs not at theirs, and the
+/// features left out.
+fn departing(c: &Component, modes: &[(&'static str, Mode)]) -> Vec<crate::Departs> {
+    let (knobs, without): (Vec<_>, Vec<_>) = modes.iter().partition(|(k, _)| c.knobs.iter().any(|d| d.name == *k));
+    let values: Vec<(&'static str, f64)> = knobs.iter().map(|(k, m)| (*k, m.value)).collect();
+    crate::Departs::of(c, &values, &without.iter().map(|(f, _)| *f).collect::<Vec<_>>())
 }
 
 /// The knobs of reference `r` following the technique `c`'s `modes`: each knob of the same name

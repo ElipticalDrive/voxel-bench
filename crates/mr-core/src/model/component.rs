@@ -47,9 +47,10 @@ pub struct Component {
 
 /// What a component states of its scores against its type's reference: a score below 100 % of
 /// a component stating [`Loss::None`] is shown loudly when first recorded
-/// ([`crate::guard::unstated`]); the others are expected to score lower, one rounding beyond
-/// the bound it states said beside its score ([`crate::guard::beyond`]), which fails nothing.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// ([`crate::guard::unstated`]); the others are expected to score lower. A stated precision is no
+/// line of failure: a rounding beyond it is said beside the score
+/// ([`crate::guard::Judged::beyond`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Loss {
     /// Exact: equal to the reference wherever its regions and cases hold.
     #[default]
@@ -57,30 +58,136 @@ pub enum Loss {
     /// Right, but rounding otherwise than the reference does (f32 in another order against a
     /// once-rounded f64): a few rounding steps where the problem is well conditioned, amplified
     /// where it is badly conditioned (a ray grazing a plane, a divisor near zero). It states the
-    /// largest difference in steps seen, per device it runs on (device, steps; as a
-    /// placement's key names the device): a statement of precision, no line of failure. A later
-    /// difference beyond it is said beside the score, as is one on a device it states no bound
-    /// for, and fails nothing.
-    Rounding(&'static [(&'static str, u64)]),
+    /// largest difference in steps seen, per device it runs on.
+    Rounding(Steps),
+    /// [`Loss::Rounding`] whose precision depends on what the node is made with: the largest
+    /// difference seen at the defaults, then at each value departing from one it was seen at,
+    /// the rest at their defaults. Made with several, the larger holds; at a value of a knob
+    /// named here that is neither its default nor listed, none is stated ([`Loss::stated_at`]).
+    RoundingAt(Steps, &'static [(Departs, Steps)]),
     /// Lossy by design: a technique giving up exactness (fewer rays, fixed steps, another
     /// filter or pattern than the reference's).
     Design,
 }
 
-impl Loss {
-    /// The difference in rounding steps it allows on `device` (as a placement's key names it):
-    /// the bound stated there; `None` where it states rounding but no bound there, or states
-    /// no rounding (exact, both).
-    pub fn bound_on(&self, device: &str) -> Option<u64> {
-        let Loss::Rounding(bounds) = self else { return None };
-        bounds.iter().find(|(d, _)| *d == device).map(|(_, n)| *n)
+/// The largest difference seen per device, in rounding steps (device, steps; as a placement's
+/// key names the device).
+pub type Steps = &'static [(&'static str, u64)];
+
+/// One way a node is made otherwise than by its component's defaults.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Departs {
+    /// The knob named, at the value given, not its default.
+    Knob(&'static str, f64),
+    /// The feature named, left out.
+    Without(&'static str),
+}
+
+impl Departs {
+    /// How a node of `c` departs from its defaults, its knobs set to `values` and made without
+    /// the features `without`.
+    pub fn of(c: &Component, values: &[(&'static str, f64)], without: &[&'static str]) -> Vec<Departs> {
+        let default = |(name, value): &&(&str, f64)| c.knobs.iter().any(|d| d.name == *name && d.default == *value);
+        let knobs = values.iter().filter(|v| !default(v)).map(|(name, value)| Departs::Knob(name, *value));
+        knobs.chain(without.iter().map(|f| Departs::Without(f))).collect()
     }
-    /// The most rounding steps it may lose on `device`, as far as it states: its bound there
-    /// ([`Loss::bound_on`]); where it states rounding but no bound there, the largest it states
-    /// anywhere; 0 where it states no rounding.
-    pub(crate) fn rounding_on(&self, device: &str) -> u64 {
-        let Loss::Rounding(bounds) = self else { return 0 };
-        self.bound_on(device).or_else(|| bounds.iter().map(|(_, n)| *n).max()).unwrap_or(0)
+    /// Whether both are of one knob, or of one feature.
+    fn alike(&self, other: &Departs) -> bool {
+        match (self, other) {
+            (Departs::Knob(a, _), Departs::Knob(b, _)) | (Departs::Without(a), Departs::Without(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+impl std::fmt::Display for Departs {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Departs::Knob(name, value) => write!(f, "at `{name}` {value}"),
+            Departs::Without(name) => write!(f, "without `{name}`"),
+        }
+    }
+}
+
+/// The precision a component states for one situation ([`Loss::stated_at`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StatedSteps {
+    /// The largest difference stated, in rounding steps; `None` where none is stated.
+    pub steps: Option<u64>,
+    /// What the statement is of, or what none is stated for; `None`: the defaults.
+    pub departs: Option<Departs>,
+}
+
+impl Loss {
+    /// The steps it states, of the defaults first; none where it states no rounding.
+    fn all(&self) -> impl Iterator<Item = Steps> + use<> {
+        let (own, departing): (Option<Steps>, &'static [(Departs, Steps)]) = match *self {
+            Loss::Rounding(own) => (Some(own), &[]),
+            Loss::RoundingAt(own, departing) => (Some(own), departing),
+            Loss::None | Loss::Design => (None, &[]),
+        };
+        own.into_iter().chain(departing.iter().map(|(_, s)| *s))
+    }
+    /// What it states for each value departing from a default ([`Loss::RoundingAt`]).
+    pub fn departing(&self) -> &'static [(Departs, Steps)] {
+        if let Loss::RoundingAt(_, departing) = *self { departing } else { &[] }
+    }
+    /// Whether it states rounding.
+    pub fn rounds(&self) -> bool {
+        matches!(self, Loss::Rounding(_) | Loss::RoundingAt(..))
+    }
+    /// Every (device, steps) it states, at any value.
+    pub fn stated(&self) -> impl Iterator<Item = (&'static str, u64)> + use<> {
+        self.all().flatten().copied()
+    }
+    /// The largest difference in rounding steps it states on `device` (as a placement's key names
+    /// it), at any value; `None` where it states none there.
+    pub fn bound_on(&self, device: &str) -> Option<u64> {
+        self.stated().filter(|(d, _)| *d == device).map(|(_, n)| n).max()
+    }
+    /// What it states on `device` of a node departing from its defaults by `departs`: of those
+    /// whose knob or feature it names, the larger statement, none where one has none; naming none
+    /// of them, that of the defaults. `None` where it states no rounding.
+    pub fn stated_at(&self, device: &str, departs: &[Departs]) -> Option<StatedSteps> {
+        let own = self.all().next()?;
+        let on = |s: Steps| s.iter().find(|(d, _)| *d == device).map(|(_, n)| *n);
+        let mut held: Option<StatedSteps> = None;
+        for d in departs.iter().filter(|d| self.departing().iter().any(|(s, _)| s.alike(d))) {
+            let steps = self.departing().iter().find(|(s, _)| s == d).and_then(|(_, s)| on(s));
+            // None stated of one is none of them together; else the larger.
+            if held.is_none_or(|h| h.steps.is_some() && steps.is_none_or(|n| Some(n) > h.steps)) {
+                held = Some(StatedSteps { steps, departs: Some(*d) });
+            }
+        }
+        Some(held.unwrap_or(StatedSteps { steps: on(own), departs: None }))
+    }
+    /// The most rounding steps a node departing by `departs` may lose on `device`, as far as it
+    /// states: what it states of that ([`Loss::stated_at`]); where none, the largest it states
+    /// there, then anywhere; 0 where it states no rounding.
+    pub(crate) fn rounding_on(&self, device: &str, departs: &[Departs]) -> u64 {
+        let here = self.stated_at(device, departs).and_then(|s| s.steps);
+        here.or_else(|| self.bound_on(device)).or_else(|| self.stated().map(|(_, n)| n).max()).unwrap_or(0)
+    }
+    /// Why a statement of it says nothing of component `name` (`c`), if one does: of a knob or a
+    /// feature `c` has not, of a knob's default (which the statement of the defaults is of), or
+    /// of a value stated before.
+    pub(crate) fn misfit(&self, name: &str, c: &Component) -> Option<String> {
+        let departing = self.departing();
+        departing.iter().enumerate().find_map(|(i, (d, _))| {
+            let has = |f: &str| c.inputs.iter().chain(&c.outputs).any(|p| p.features().iter().any(|x| x.name == f));
+            let why = match d {
+                Departs::Knob(k, value) => match c.knobs.iter().find(|x| x.name == *k) {
+                    None => "it declares no such knob",
+                    Some(x) if x.default == *value => "the knob's default, which its statement of the defaults is of",
+                    Some(_) => "",
+                },
+                Departs::Without(f) if !has(f) => "no port of it declares the feature",
+                Departs::Without(_) => "",
+            };
+            let twice = departing[..i].iter().any(|(e, _)| e == d);
+            let why = if why.is_empty() && twice { "stated twice" } else { why };
+            (!why.is_empty()).then(|| format!("component `{name}` states its rounding {d}: {why}"))
+        })
     }
 }
 
@@ -230,5 +337,58 @@ impl Component {
     /// an open one where its callers run.
     pub(crate) fn runs_in(&self, f: usize, api: &str, native: bool) -> bool {
         self.functions[f].apis.contains(&api) && (native || self.code(api).is_some())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn maker() -> MakeNode {
+        node_maker(|_| unreachable!())
+    }
+
+    /// Made with two values stated, the larger holds, in either order; with a value of a knob
+    /// named that has no statement, or none on the device, none does; what no statement names
+    /// leaves the statement of the defaults.
+    #[test]
+    fn of_two_values_stated_the_larger_holds() {
+        const FAR: Departs = Departs::Knob("far", 8.0);
+        const PLAIN: Departs = Departs::Without("shine");
+        let loss = Loss::RoundingAt(&[("cpu", 4)], &[(PLAIN, &[("cpu", 0), ("gpu", 3)]), (FAR, &[("cpu", 6)])]);
+        let on = |device, departs: &[Departs]| loss.stated_at(device, departs).unwrap();
+        let of = |steps, departs| StatedSteps { steps, departs };
+        assert_eq!(on("cpu", &[]), of(Some(4), None));
+        assert_eq!(on("cpu", &[Departs::Knob("other", 2.0)]), of(Some(4), None));
+        assert_eq!(on("cpu", &[PLAIN]), of(Some(0), Some(PLAIN)));
+        assert_eq!(on("cpu", &[PLAIN, FAR]), of(Some(6), Some(FAR)));
+        assert_eq!(on("cpu", &[FAR, PLAIN]), of(Some(6), Some(FAR)));
+        let unstated = Departs::Knob("far", 7.0);
+        for departs in [[unstated, PLAIN], [PLAIN, unstated]] {
+            assert_eq!(on("cpu", &departs), of(None, Some(unstated)));
+        }
+        assert_eq!(on("gpu", &[PLAIN, FAR]), of(None, Some(FAR)));
+        // Asked how much it may lose: where nothing is stated, the largest stated.
+        assert_eq!(loss.rounding_on("cpu", &[PLAIN]), 0);
+        assert_eq!(loss.rounding_on("cpu", &[unstated]), 6);
+        assert_eq!(loss.rounding_on("other", &[]), 6);
+        assert_eq!((loss.bound_on("cpu"), loss.bound_on("gpu"), loss.bound_on("other")), (Some(6), Some(3), None));
+        assert_eq!((Loss::None.stated_at("cpu", &[]), Loss::Design.stated_at("cpu", &[])), (None, None));
+    }
+
+    /// A statement of what the component has not, of a knob's default, or made twice is refused.
+    #[test]
+    fn a_statement_of_no_value_the_component_can_be_made_at_is_refused() {
+        let c = Component { knobs: vec![KnobDecl { name: "far", default: 4.0, ..KnobDecl::NONE }], ..Component::new("", maker()) };
+        let why = |departing| Loss::RoundingAt(&[], departing).misfit("a", &c);
+        assert_eq!(why(&[(Departs::Knob("far", 8.0), &[]), (Departs::Knob("far", 2.0), &[])]), None);
+        for (departing, said) in [
+            (&[(Departs::Knob("near", 8.0), &[] as Steps)][..], "declares no such knob"),
+            (&[(Departs::Knob("far", 4.0), &[])], "the knob's default"),
+            (&[(Departs::Without("shine"), &[])], "declares the feature"),
+            (&[(Departs::Knob("far", 8.0), &[]), (Departs::Knob("far", 8.0), &[])], "stated twice"),
+        ] {
+            assert!(why(departing).is_some_and(|w| w.contains(said)), "{said}: {:?}", why(departing));
+        }
     }
 }

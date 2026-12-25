@@ -100,8 +100,20 @@ pub fn component() -> Component {
         ],
         meta: &[("is", "technique")],
         // Of a ray through surfaces the product in f32 of what each lets through, met behind one
-        // another by up to 4 steps; where every surface stops a ray, exact.
-        loss: mr_core::Loss::Rounding(&[("cpu", 4)]),
+        // another by up to 4 steps: more the more surfaces it goes through, and fewer where what they
+        // let through is of no texture; where every surface stops a ray, as on a GPU, exact. One
+        // ray's product is averaged with no other's.
+        loss: mr_core::Loss::RoundingAt(
+            &[("cpu", 4)],
+            &[
+                (mr_core::Departs::Without("transparency"), &[("cpu", 0), ("gpu", 0)]),
+                (mr_core::Departs::Without("textures"), &[("cpu", 2), ("gpu", 0)]),
+                (mr_core::Departs::Knob("rays", 1.0), &[("cpu", 5), ("gpu", 0)]),
+                (mr_core::Departs::Knob("rays", 16.0), &[("cpu", 4), ("gpu", 0)]),
+                (mr_core::Departs::Knob("layers", 1.0), &[("cpu", 0), ("gpu", 0)]),
+                (mr_core::Departs::Knob("layers", 64.0), &[("cpu", 6), ("gpu", 0)]),
+            ],
+        ),
         ..Component::new(
             "The share of a light by shadow rays towards places across its extent, cast where it is asked: those meeting nothing, or with transparency what the surfaces met let through.",
             mr_core::node_maker(|k| {

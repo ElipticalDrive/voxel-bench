@@ -168,13 +168,17 @@ pub fn component() -> Component {
         // Rounding: by the optical depth, in the light's own steps 3 below 1, 4 below 4, beyond
         // 3/2 tau (scalar, `BOUND`), fewer in the colour's, which below 1 are those of 1; on
         // a GPU a few more (its exp and division not correctly rounded), and under a point light's
-        // inverse-square term the point's other rounding there: 38 steps seen on NVIDIA, 65 at the
-        // fewest steps. On the CPU 15, 21 at the fewest: the inverse-square term magnifying the f32
-        // rounding of the march's point, and the depth's own rounding (within 5 steps of its
-        // integral) moving exp(-tau) by tau times that. Apart from these, a pixel here and there at
-        // the most steps, one part of whose ray, its middle rounded otherwise than the reference's,
-        // sees a light past an edge the other's does not.
-        loss: mr_core::Loss::Rounding(&[("cpu", 21), ("gpu", 65)]),
+        // inverse-square term the point's other rounding there: 45 steps seen on llvmpipe, 38 on
+        // NVIDIA; at the fewest steps 65 on NVIDIA, 50 on llvmpipe. On the CPU 15, 21 at the fewest:
+        // the inverse-square term magnifying the f32 rounding of the march's point, and the depth's
+        // own rounding (within 5 steps of its integral) moving exp(-tau) by tau times that. At the
+        // most steps none is stated: one pixel is up to 14957 steps off (on the CPU, NVIDIA and
+        // llvmpipe), the others below 64: one part of its ray, its middle rounded otherwise than
+        // the reference's, sees a light past an edge the other's does not.
+        loss: mr_core::Loss::RoundingAt(
+            &[("cpu", 15), ("gpu", 45)],
+            &[(mr_core::Departs::Knob("steps", 1.0), &[("cpu", 21), ("gpu", 65)])],
+        ),
         ..Component::new(
             "The colour given seen through the world's media, each over the span of the camera's ray its box holds: times exp(-optical depth), plus each light's strength times the medium's scattering share times the shares of 1 - exp(-optical depth) of the span's parts, each times the share of the light seen from its middle, as the node giving the shares says; up to what the query meets, a far distance on a miss.",
             mr_core::node_maker(|k| {

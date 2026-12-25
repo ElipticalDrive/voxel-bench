@@ -964,8 +964,8 @@ pub fn behind_the_output(lib: &Library, g: &BuiltStructure, component: &str) -> 
 }
 
 /// The difference `g` on its devices is allowed from itself on others, in rounding steps: the
-/// largest bound its components state ([`mr_core::Loss::Rounding`]) for the device each node runs
-/// on (its unit's devices, else the CPU); 0, exact, where none states one.
+/// largest bound its components state ([`mr_core::Loss::bound_on`], at any value) for the device
+/// each node runs on (its unit's devices, else the CPU); 0, exact, where none states one.
 pub fn rounding_bound(lib: &Library, g: &BuiltStructure) -> u64 {
     let devices = |n: &mr_core::structure::NodeSpec| -> Vec<&str> {
         match &n.unit {
