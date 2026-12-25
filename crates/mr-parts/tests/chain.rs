@@ -6,10 +6,14 @@
 //! two outputs of one type, each fed by its own view, the chain refines the one it names, given
 //! the view feeding it, and says which it could refine where it names none; and an effect gives
 //! its colours in the form the view feeding the output refined asks, the headroom among it.
+//!
+//! The effects as nodes behind the structure ([`appended`]): each as its divided form; a picture on
+//! the GPU stays there; a part of the view only an effect reads is given; an effect is on a unit it
+//! has code for, or refused by name; the nodes keep their names as others come and go.
 use mr_core::compile::Output;
 use mr_core::input::InputElement;
 use mr_core::{Component, BuiltStructure, Options};
-use mr_parts::chain::{Chain, Effect};
+use mr_parts::chain::{Chain, Effect, appended, bare, names, places};
 use mr_testing::{compiled, structure, outputs_at};
 
 const SIZE: [u32; 2] = [64, 40];
@@ -363,4 +367,173 @@ fn of_two_outputs_of_one_type_the_named_one_is_refined_with_its_own_view() {
     let none: Vec<Output> = all.iter().filter(|o| o.ty != refined).cloned().collect();
     let missing = chain(None).frame(&both, &none, &views).unwrap_err();
     assert!(missing.contains("no output") && !missing.contains("several"), "{missing}");
+}
+
+/// `effects` as nodes of `g` ([`appended`]), refining its only output of their type.
+fn behind(g: &BuiltStructure, lib: &mr_core::Library, effects: &[Effect]) -> BuiltStructure {
+    appended(g, lib, effects, None).unwrap_or_else(|e| panic!("{}: {e}", effects[0].component))
+}
+
+/// Options fusing and building nothing: many programs are compiled for a frame or two.
+fn unbuilt() -> Options {
+    Options { fuse: false, swap_checks: 0, ..Options::default() }
+}
+
+/// `frames` frames of `g` at [`SIZE`] given the whole view of the frame numbered `frame`, each
+/// the words of its output `name`; `None` where its devices cannot be opened here.
+fn run_whole(g: &BuiltStructure, lib: &mr_core::Library, name: &str, frame: u32, frames: usize) -> Option<Vec<Vec<u32>>> {
+    let mut p = compiled(g, lib, unbuilt())?.unwrap_or_else(|e| panic!("{}", mr_core::compile::said(&e)));
+    let (input, element, words) = view_at(g, frame);
+    p.set_input(&input, &element, words).unwrap();
+    let words = |all: Vec<Output>| all.into_iter().find(|o| o.name == name).unwrap().words.to_vec();
+    Some((0..frames).map(|_| words(mr_testing::Framed::outputs(&mut p).unwrap_or_else(|e| panic!("{e}")))).collect())
+}
+
+/// The picture and the effect behind it on the GPU, only the picture refined asked for: nothing
+/// more is read back, or sent there, than by the structure alone asked for its picture, so
+/// neither the bare picture nor the effect's inputs cross to the host. The effect stands on the
+/// unit of what writes the picture, none said.
+#[test]
+fn an_effect_behind_a_picture_on_the_gpu_leaves_it_there() {
+    use mr_parts::planted::bare as planted;
+    let lib = planted::library();
+    let g = structure("heights walk.place=gpu prim.place=gpu shade.place=gpu");
+    let shown = g.outputs[0].0.clone();
+    let refined = behind(&g, &lib, &[Effect::new(planted::HALVED, &[]), Effect::new(planted::HALVED, &[])]);
+    let gpu = g.nodes.iter().find(|n| n.id == g.outputs[0].1.node).unwrap().unit.clone();
+    assert!(gpu.is_some());
+    assert!(refined.nodes[g.nodes.len()..].iter().all(|n| n.unit == gpu), "{refined}");
+    let run = |g: &BuiltStructure| {
+        let options = unbuilt();
+        let mut p = mr_testing::fed(compiled(g, &lib, options)?.unwrap_or_else(|e| panic!("{}", mr_core::compile::said(&e))));
+        p.program.want_outputs(Some(&[shown.as_str()])).unwrap();
+        outputs_at(&mut p, SIZE).unwrap();
+        // The view differs, so the picture is made again.
+        p.program.set_input_field("view", "shift", 0.5).unwrap();
+        let out = outputs_at(&mut p, SIZE).unwrap();
+        assert_eq!(out.iter().map(|o| &o.name).collect::<Vec<_>>(), [&shown]);
+        Some((out[0].clone(), [p.program.outputs_read(), p.program.downloaded(), p.program.uploaded()]))
+    };
+    let (Some((plain, alone)), Some((made, behind))) = (run(&g), run(&refined)) else {
+        return eprintln!("SKIPPED: no device opens");
+    };
+    assert_eq!(floats(&made), floats(&plain).iter().map(|c| c * 0.25).collect::<Vec<_>>());
+    assert_eq!(behind, alone, "values read back, bytes read back, bytes sent");
+}
+
+/// Every post effect refining what the spine gives, as a node behind it, gives in two frames what
+/// its divided form does, a program of its own run on the spine's outputs, within the rounding
+/// bound its chain states.
+#[test]
+fn each_post_effect_appended_is_its_divided_form() {
+    let lib = mr_parts::library();
+    let g = giving_more(&structure("spine"));
+    let Some(given) = outputs(&g) else { return };
+    let mut differ = vec![];
+    for (name, c) in fed_effects(&g) {
+        let (divided, bound) = chained(&g, &given, name, &[]).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let made = behind(&g, &lib, &[Effect::new(name, &[])]);
+        let shown = &g.outputs[0].0;
+        assert_eq!(made.outputs.last().unwrap(), &(bare(shown), g.outputs[0].1.clone()));
+        let appended = run_whole(&made, &lib, shown, 1, 2).unwrap();
+        let mut compared = mr_core::check::Compared::new(name, &c.outputs[0].stored_form().unwrap());
+        for (a, b) in appended.iter().zip(&divided) {
+            assert_eq!(a.len(), b.len(), "{name}");
+            compared.add(a, b);
+        }
+        if compared.beyond(bound).next().is_some() {
+            differ.push(format!("{name}: {:?}, bound {bound}", compared.kinds));
+        }
+    }
+    assert!(differ.is_empty(), "{}", differ.join("\n"));
+}
+
+/// The first effect refining the spine's picture that reads the frame's number, which no node of
+/// the spine reads.
+fn numbered_effect(g: &BuiltStructure) -> &'static str {
+    let numbers = mr_parts::frame_numbers();
+    let numbered = |p: &mr_core::Port| numbers.iter().any(|f| f.ty == p.ty && p.reads.iter().any(|r| r.0 == f.part));
+    fed_effects(g).into_iter().find(|(_, c)| c.inputs.iter().any(numbered)).expect("an effect reading the frame's number").0
+}
+
+/// An effect reading a part of the view no node of the structure reads is given it: the view of
+/// the program with it holds the frame's number, that of the one without does not, and another
+/// number is another picture.
+#[test]
+fn an_effect_reads_a_part_of_the_view_no_node_reads() {
+    let lib = mr_parts::library();
+    let g = structure("spine");
+    let effect = numbered_effect(&g);
+    let made = behind(&g, &lib, &[Effect::new(effect, &[])]);
+    let numbers = mr_parts::frame_numbers();
+    let holds = |g: &BuiltStructure| {
+        let p = compiled(g, &lib, unbuilt()).unwrap().unwrap();
+        let element = p.input_element("view").unwrap();
+        element.parts.iter().any(|p| numbers.iter().any(|f| f.part == p))
+    };
+    assert!(!holds(&g) && holds(&made), "{effect}");
+    let at = |frame: u32| run_whole(&made, &lib, &g.outputs[0].0, frame, 1).unwrap();
+    assert_ne!(at(1), at(3), "{effect}: the frame's number changes nothing");
+}
+
+/// An effect given a unit it has no code for, or one the structure has not, is refused naming
+/// it; one whose component has no code where the picture is written runs on the default unit, and
+/// where it has none there either is refused naming that; given one it has code for, it is there.
+#[test]
+fn an_effect_is_on_a_unit_it_has_code_for_or_refused_by_name() {
+    use mr_parts::planted::bare as planted;
+    let mut lib = planted::library();
+    let native = planted::found().apis.0;
+    lib.components_mut().push(("hosted", mr_core::component_maker(move || {
+        let mut c = planted::half();
+        c.code.retain(|(api, _)| *api == native);
+        c.functions.iter_mut().for_each(|f| f.apis.retain(|api| *api == native));
+        c
+    })));
+    let mut g = structure("heights shade.place=gpu");
+    let gpu = g.topology.units[0].name.clone();
+    let on = |g: &BuiltStructure, effect: &str, place: Option<&str>| {
+        appended(g, &lib, &[Effect { place: place.map(Into::into), ..Effect::new(effect, &[]) }], None)
+    };
+    let unit = |g: Result<BuiltStructure, String>| g.unwrap().nodes.pop().unwrap().unit;
+    assert_eq!(unit(on(&g, planted::HALVED, None)), Some(gpu.clone()));
+    assert_eq!(unit(on(&g, "hosted", None)), None);
+    let refused = on(&g, "hosted", Some(&gpu)).unwrap_err();
+    assert!(refused.contains("`hosted`") && refused.contains(&format!("unit `{gpu}`")), "{refused}");
+    let lacking = on(&g, planted::HALVED, Some("nowhere")).unwrap_err();
+    assert!(lacking.contains("unit `nowhere`"), "{lacking}");
+    let host = lib.apis().iter().flat_map(|(_, a)| (a.reaches)()).find(|r| r.host).unwrap().device;
+    g.topology.units.push(mr_core::UnitSpec::on("cores", &[host]));
+    assert_eq!(unit(on(&g, planted::HALVED, Some("cores"))), Some("cores".into()));
+    let of = |c: &str| places(&g, &lib, &lib.component(c).unwrap()).into_iter().map(String::from).collect::<Vec<_>>();
+    assert_eq!((of(planted::HALVED), of("hosted")), (vec![gpu.clone(), "cores".into()], vec!["cores".to_string()]));
+    g.topology.default = Some(gpu.clone());
+    let refused = on(&g, "hosted", None).unwrap_err();
+    assert!(refused.contains(&format!("unit `{gpu}`")), "{refused}");
+}
+
+/// The nodes of a chain are named by their component and which of it they are, whatever stands
+/// around them, and take no name of the structure; a structure giving an output of the name the
+/// bare picture takes is refused.
+#[test]
+fn the_nodes_of_a_chain_keep_their_names() {
+    use mr_parts::planted::bare as planted;
+    let lib = planted::library();
+    let mut g = structure("spine");
+    let half = || Effect::new(planted::HALVED, &[]);
+    let other = || Effect::new(numbered_effect(&structure("spine")), &[]);
+    let first = names(&g, &[half(), other(), half()]);
+    assert_eq!([&first[0], &first[2]], ["half_1", "half_2"]);
+    assert_eq!(names(&g, &[other(), half()]), [first[1].clone(), first[0].clone()]);
+    mr_testing::node_mut(&mut g, "cam").id = "half_1".into();
+    let cam = |e: &mut mr_core::structure::End| if e.node == "cam" { e.node = "half_1".into() };
+    g.edges.iter_mut().for_each(|e| (cam(&mut e.from), cam(&mut e.to)).1);
+    let made = behind(&g, &lib, &[half()]);
+    assert_eq!(made.nodes.iter().filter(|n| n.id == "half_1").count(), 1);
+    compiled(&made, &lib, unbuilt()).unwrap().unwrap_or_else(|e| panic!("{e:?}"));
+    let end = g.outputs[0].1.to_string();
+    let kept = bare(&g.outputs[0].0);
+    mr_testing::show(&mut g, &kept, &end);
+    let refused = appended(&g, &lib, &[half()], Some("image")).unwrap_err();
+    assert!(refused.contains(&format!("`{kept}`")), "{refused}");
 }
