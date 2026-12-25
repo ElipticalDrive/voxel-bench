@@ -417,7 +417,8 @@ pub(crate) fn shortcuts(editor: &mut Editor, ctx: &Context, flying: bool) {
     }
 }
 
-/// The keys of the tile that has the keyboard, of program `id`, the `tiles` of the view counted.
+/// The keys of the tile that has the keyboard, of program `id`, the `tiles` of the view counted
+/// (0: it is in a pane of its own, none of them).
 /// Whether it keeps the keyboard.
 pub fn tile(editor: &mut Editor, ui: &egui::Ui, id: u64, tiles: usize) -> bool {
     ui.input(|i| {
@@ -433,8 +434,8 @@ pub fn tile(editor: &mut Editor, ui: &egui::Ui, id: u64, tiles: usize) -> bool {
         if let Some(n) = LARGE.which(i).filter(|n| *n < tiles) {
             editor.push(Command::Large(if editor.view.large == Some(n) { None } else { Some(n) }));
         }
-        if NEXT.pressed(i) {
-            editor.push(Command::Large(Some(editor.view.large.map_or(0, |n| (n + 1) % tiles.max(1)))));
+        if NEXT.pressed(i) && tiles > 0 {
+            editor.push(Command::Large(Some(editor.view.large.map_or(0, |n| (n + 1) % tiles))));
         }
         if RESTART_TILE.pressed(i) {
             editor.push(Command::Restart(Which::Id(id)));
@@ -450,7 +451,7 @@ pub fn tile(editor: &mut Editor, ui: &egui::Ui, id: u64, tiles: usize) -> bool {
         }
         match LEAVE.pressed(i) {
             true if editor.view.fullscreen => editor.push(Command::Fullscreen(false)),
-            true if editor.view.large.is_some() => editor.push(Command::Large(None)),
+            true if tiles > 0 && editor.view.large.is_some() => editor.push(Command::Large(None)),
             leaves => return !leaves,
         }
         true

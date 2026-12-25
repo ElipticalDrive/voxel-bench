@@ -15,6 +15,15 @@ program is started for it; the histories made from what it changes start over). 
 A program giving one value has nothing to spare and is compiled as ever; one that has is compiled
 for each such feature off, in the background, as it opens and after a change of a knob.
 
+**A pane of its own.** A tile's menu takes its value out of the View into a pane of its own (`take
+out into a pane of its own`, the script's `view-pane`), beside the View at first. Its tab, called by
+the value's name (and its program's, where several are open), is dragged, torn out and shown
+fullscreen as every other; its menu and the tile's take it back into the View. The pane shows what
+the tile did, with its menu and legend. Where each is, is kept with the program: a value sent
+nowhere has no pane, a program closed takes its panes with it, and both are where they were when
+they come back. A program's frames have the size of the first of its values drawn, in the order
+the program gives them, whichever pane that is in.
+
 **Flying.** A click on a tile gives it the keyboard (it says so, with the speed). Its
 keys and gestures are in the table of a tile of the view under [Keys and
 gestures](keys-and-gestures.md); shown one frame pixel per screen pixel (Z), a frame is cropped.

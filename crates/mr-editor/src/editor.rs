@@ -64,6 +64,11 @@ impl Open {
         self.switched.look((self.doc.version(), graph), (library, self.session.library(), self.around.options), ends.as_deref(), settled)
     }
 
+    /// Whether a value of that name is given: an output, or an edge observed.
+    fn gives(&self, name: &str) -> bool {
+        gesture::names_values(self.doc.graph(), name) || self.session.observed().iter().any(|o| o.0 == name)
+    }
+
     /// Where the value shown as `name` comes from in its structure: an output's, or an edge's
     /// observed, under any name the program running gives it.
     fn given_by(&self, name: &str) -> Option<&End> {
@@ -180,7 +185,8 @@ pub struct View {
     /// The tile to be saved once it is drawn: program, output, file.
     pub to_save: Option<(u64, String, PathBuf)>,
     /// The values the last frame drew, in whatever pane, window or dock peeked: the program, and
-    /// the output (`None`: every one going to the view, those no value came of yet among them).
+    /// the output (`None`: every one among the tiles of the View, those no value came of yet
+    /// too).
     /// `None`: no frame is drawn, whoever runs the editor reading what it likes.
     pub drawn: Option<Vec<(u64, Option<String>)>>,
 }
@@ -217,6 +223,9 @@ pub struct Editor {
     pub programs: PathBuf,
     pub view: View,
     pub docks: Docks,
+    /// The values that were taken out of the View since the editor started, each by its number
+    /// ([`Pane::View`]): program, output.
+    taken: Vec<(u64, String)>,
     /// A pane whose window is to come in front.
     pub to_focus: Option<Pane>,
     pub scales: Scales,
@@ -320,6 +329,7 @@ impl Default for Editor {
             programs: PathBuf::from("."),
             view: View { overlays: true, ..View::default() },
             docks: Docks::default(),
+            taken: vec![],
             to_focus: None,
             scales: Scales::default(),
             preferences: false,
@@ -385,7 +395,68 @@ impl Editor {
 
     /// The pane shown fullscreen, if the view is: the active one, else the centre's.
     pub fn alone(&self) -> Option<Pane> {
-        self.view.fullscreen.then_some(self.view.active.or(self.docks.centre)).flatten()
+        let active = self.view.active.filter(|p| self.docks.holds(*p));
+        self.view.fullscreen.then_some(active.or(self.docks.centre)).flatten()
+    }
+
+    /// The value pane `p` shows, if it is one taken out of the View: its program, and its name.
+    pub fn taken(&self, p: Pane) -> Option<(&Open, &str)> {
+        let Pane::View(n) = p else { return None };
+        let (id, output) = self.taken.get(n as usize)?;
+        Some((self.graphs.iter().find(|o| o.id == *id)?, output))
+    }
+
+    /// What pane `p` is called: a value taken out by its name, and its program's among several.
+    pub fn title(&self, p: Pane) -> String {
+        match self.taken(p) {
+            Some((o, output)) if self.graphs.len() > 1 => format!("{output} · {}", o.name(&self.graphs)),
+            Some((_, output)) => output.into(),
+            None => p.about().title.into(),
+        }
+    }
+
+    /// [`Editor::title`] after the pane's icon, as on its tab.
+    pub fn label(&self, p: Pane) -> String {
+        format!("{} {}", p.about().icon, self.title(p))
+    }
+
+    /// The panes of the values taken out of the View, as the programs keep them
+    /// ([`Around::panes`]) and as far as each is given and goes to the view, are in the docks, and
+    /// no others are.
+    fn take_out(&mut self) {
+        let mut all = vec![];
+        for o in &self.graphs {
+            for (output, place) in o.around.panes.iter().filter(|p| o.gives(&p.0) && o.around.goes(&p.0) == Sink::Window) {
+                let is = |t: &(u64, String)| t.0 == o.id && t.1 == *output;
+                let n = self.taken.iter().position(is).unwrap_or_else(|| {
+                    self.taken.push((o.id, output.clone()));
+                    self.taken.len() - 1
+                });
+                all.push((Pane::View(n as u32), *place));
+            }
+        }
+        self.docks.take_out(&all);
+        self.keep_places();
+    }
+
+    /// Where the values taken out of the View are now is kept with their programs.
+    fn keep_places(&mut self) {
+        for p in self.docks.taken() {
+            let Pane::View(n) = p else { continue };
+            let (id, output) = &self.taken[n as usize];
+            let place = self.docks.place(p);
+            let open = self.graphs.iter_mut().find(|o| o.id == *id);
+            let kept = open.and_then(|o| o.around.panes.iter_mut().find(|k| k.0 == *output));
+            if let Some(kept) = kept {
+                kept.1 = place;
+            }
+        }
+    }
+
+    /// The pane in which value `output` of program `id` is shown.
+    fn pane_of(&self, id: u64, output: &str) -> Pane {
+        let mut taken = self.docks.taken().into_iter();
+        taken.find(|p| self.taken(*p).is_some_and(|(o, name)| (o.id, name) == (id, output))).unwrap_or(Pane::VIEW)
     }
 
     /// The threads to wait for once it is gone: it does not wait itself (a renderer may be long
@@ -451,7 +522,7 @@ impl Editor {
         if tour && self.shown == Some(open.id) || !self.chain.effects.is_empty() {
             return None;
         }
-        let is = |t: &(u64, Option<String>), name: &str| t.0 == open.id && t.1.as_deref().is_none_or(|n| n == name);
+        let is = |t: &(u64, Option<String>), name: &str| t.0 == open.id && t.1.as_deref().map_or(open.around.apart(name).is_none(), |n| n == name);
         let drawn = |name: &str| self.view.drawn.as_ref().is_none_or(|d| d.iter().any(|t| is(t, name)));
         let viewed = |name: &&String| open.around.goes(name) == Sink::Window && drawn(name);
         // An observed edge is given under the names it says, beside the program's outputs.
@@ -559,6 +630,7 @@ impl Editor {
         for (name, line) in said {
             self.note(&name, line);
         }
+        self.take_out();
         self.look();
         self.follow_tour();
         refused
@@ -910,7 +982,12 @@ impl Editor {
                 if let Some((from, to)) = edit.renames() {
                     open.around.renamed(&from, &to);
                     open.selected.iter_mut().filter(|s| **s == from).for_each(|s| *s = to.clone());
+                    if let (Item::Output(a), Item::Output(b)) = (&from, &to) {
+                        let id = open.id;
+                        self.taken.iter_mut().filter(|t| t.0 == id && t.1 == *a).for_each(|t| t.1.clone_from(b));
+                    }
                 }
+                let open = self.get(&which)?;
                 open.rewired(&edit);
                 self.steer();
             }
@@ -965,6 +1042,13 @@ impl Editor {
             Command::Around(which, change) => {
                 let at = self.find(&which)?;
                 self.around(at, &change)?;
+                // Taken out, it is seen where it is taken to.
+                if let Change::Pane { output, place: Some(_) } = &change {
+                    self.take_out();
+                    let p = self.pane_of(self.graphs[at].id, output);
+                    self.docks.show(p);
+                    self.view.active = Some(p);
+                }
             }
             Command::WriteOne(which, output) => {
                 // Written on a thread; said once written, refused as a command is if it is not.
@@ -997,12 +1081,21 @@ impl Editor {
                 self.docks.front(p);
                 self.view.active = Some(p);
             }
-            Command::Dock(p, place) => self.docks.put(p, place),
-            Command::Tab(p, g, at) => self.docks.put_at(p, g, at),
+            Command::Dock(p, place) => {
+                self.docks.put(p, place);
+                self.keep_places();
+            }
+            Command::Tab(p, g, at) => {
+                self.docks.put_at(p, g, at);
+                self.keep_places();
+            }
             Command::Collapse(side, on) => self.docks.collapse(side, on),
             Command::DockSize(side, share) => self.docks.resize(side, share),
             Command::Split(share) => self.docks.set_split(share),
-            Command::Swap => self.docks.swap(),
+            Command::Swap => {
+                self.docks.swap();
+                self.keep_places();
+            }
             Command::Scale(s) => self.scales.interface = Scales::one(s)?,
             Command::PickerList(list) => self.picker_list = list,
             Command::PickerSort(sort) => self.picker_sort = sort,
@@ -1192,12 +1285,16 @@ impl Editor {
         // An edge observed is seen under every name its program gives it.
         let edge = open.doc.graph().edges.iter().find(|e| e.observe.as_deref() == Some(&name)).map(|e| EdgeId::of(e).to_string());
         let names = open.session.observed().iter().filter(|o| Some(&o.1) == edge.as_ref()).map(|o| o.0.clone());
-        for name in std::iter::once(name).chain(names) {
-            if open.around.goes(&name) != Sink::Window {
-                open.around.sinks.retain(|s| s.0 != name);
+        let names: Vec<String> = std::iter::once(name).chain(names).collect();
+        for name in &names {
+            if open.around.goes(name) != Sink::Window {
+                open.around.sinks.retain(|s| s.0 != *name);
             }
         }
-        self.docks.show(Pane::VIEW);
+        let id = open.id;
+        self.take_out();
+        let seen = names.iter().map(|n| self.pane_of(id, n)).find(|p| *p != Pane::VIEW);
+        self.docks.show(seen.unwrap_or(Pane::VIEW));
         Ok(())
     }
 

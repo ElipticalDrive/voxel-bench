@@ -2,7 +2,7 @@
 //! programs and of the whole library, and their groups, filters and names by commands.
 use crate::common;
 
-use common::{make, until_shown, world_lines};
+use common::{Hand, LEFT, make, until_shown, world_lines};
 use std::{
     collections::BTreeSet,
     fs,
@@ -17,7 +17,9 @@ use mr_editor::{
     editor::{Editor, Open},
     prefs,
     report::{self, Cell, Group},
+    docks::{self, Place},
     said::Kind,
+    ui::panes::Pane,
     boundary, cost, scene,
     session::State,
 };
@@ -437,6 +439,171 @@ fn no_glyph_of_a_mark_is_written_where_the_marks_are_drawn() {
             for g in mr_editor::scene::GLYPHS {
                 assert!(!line.contains(g), "{file} writes {g:?}: {line}");
             }
+        }
+    }
+}
+
+/// The command observing the spine's hits under the name `hits`.
+fn observing() -> String {
+    let g = mr_testing::structure("spine");
+    let edge = mr_testing::edge_between(&g, &mr_testing::rays(&g).id, &mr_testing::shown(&g).id);
+    format!("observe {} {} hits", edge.from, edge.to)
+}
+
+/// The tiles of value `value`, each its rectangle.
+fn tiles(h: &Hand, value: &str) -> Vec<egui::Rect> {
+    h.clipped.iter().filter(|t| t.0.contains(&format!(" · {value} · "))).map(|t| t.2).collect()
+}
+
+/// A value taken out of the View has a pane of its own: its tile is drawn there once and not among
+/// the View's, with its menu and legend, dragged, torn out and docked back as every pane, and
+/// taken back by its menu; the program's frames have the size of its first value's tile whichever
+/// pane is drawn first; the program closed, the pane is gone.
+#[test]
+fn a_value_is_taken_out_of_the_view_into_a_pane_of_its_own() {
+    let mut h = Hand::new("spine", "wait compiled");
+    h.run(&observing());
+    h.settle();
+    let place = |h: &Hand| h.app.editor.docks.taken().first().map(|p| h.app.editor.docks.place(*p));
+    let kept = |h: &Hand| h.app.editor.shown().unwrap().around.apart("hits");
+    assert_eq!((tiles(&h, "hits").len(), tiles(&h, "image").len(), place(&h)), (1, 1, None));
+    let tab = "👁 hits";
+    h.run("view-pane hits left");
+    h.settle();
+    assert_eq!((place(&h), kept(&h)), (Some(Place::Group(docks::Group::Left)), Some(Place::Group(docks::Group::Left))));
+    let (own, view) = (tiles(&h, "hits"), tiles(&h, "image"));
+    assert!(own.len() == 1 && view.len() == 1 && own[0].max.x < 500.0 && view[0].min.x > 500.0, "{own:?} {view:?}");
+    assert!(own[0].contains_rect(egui::Rect::from_center_size(own[0].center(), egui::vec2(50.0, 50.0))) && h.seen(tab).is_some());
+    // The size is of `image`'s tile, though the pane of `hits` is drawn before it.
+    std::thread::sleep(Duration::from_millis(200));
+    h.settle();
+    let size = h.app.editor.shown().unwrap().session.size().unwrap();
+    assert_eq!(size, [view[0].width().round() as u32, view[0].height().round() as u32]);
+    // The View behind another tab, the program is asked for the value in the pane alone.
+    h.run("tab keys right 0");
+    let asked = |h: &Hand| h.app.editor.shown().unwrap().session.status().and_then(|s| s.asking.asked.clone());
+    for _ in 0..500 {
+        if asked(&h).is_some_and(|a| a == ["hits"]) {
+            break;
+        }
+        h.frames(1);
+    }
+    assert_eq!(asked(&h), Some(vec!["hits".to_string()]));
+    h.run("tab view right 0");
+    h.settle();
+    // Dragged to the bottom dock's strip.
+    let from = h.find(tab).center();
+    h.drag(from, egui::pos2(500.0, h.size.y - 4.0), LEFT);
+    h.settle();
+    assert_eq!((place(&h), kept(&h)), (Some(Place::Group(docks::Group::Bottom)), Some(Place::Group(docks::Group::Bottom))));
+    assert!(tiles(&h, "hits").len() == 1 && tiles(&h, "hits")[0].min.y > 300.0);
+    // As a field, its legend and its menu are in its pane.
+    h.run("show-as hits by t");
+    let legend = "max: 99th percentile";
+    for _ in 0..500 {
+        if h.seen(legend).is_some() {
+            break;
+        }
+        h.frames(1);
+    }
+    let own = tiles(&h, "hits")[0];
+    assert!(own.contains_rect(h.find(legend)) && own.contains_rect(h.find("t ⏷")), "{own:?}");
+    // Torn out by its tab's menu; its window closed, it is back in the dock.
+    let at = h.find(tab).center();
+    h.menu(at);
+    h.press("↗ Open in a window of its own");
+    h.settle();
+    assert_eq!((place(&h), tiles(&h, "hits").len()), (Some(Place::Window), 1));
+    h.press("↙");
+    h.settle();
+    assert_eq!((place(&h), kept(&h)), (Some(Place::Group(docks::Group::Bottom)), Some(Place::Group(docks::Group::Bottom))));
+    // Sent nowhere it has no pane, shown again it is where it was.
+    h.run("goes hits nowhere");
+    assert_eq!(place(&h), None);
+    h.run("goes hits view");
+    assert_eq!(place(&h), Some(Place::Group(docks::Group::Bottom)));
+    h.run("view-pane hits bottom");
+    // Back by the tile's menu, and out again.
+    h.settle();
+    h.press("t ⏷");
+    h.press("↩ Back into the View");
+    h.settle();
+    assert_eq!((place(&h), kept(&h), tiles(&h, "hits").len()), (None, None, 1));
+    assert!(tiles(&h, "hits")[0].min.x > 500.0, "{:?}", tiles(&h, "hits"));
+    h.press("t ⏷");
+    h.press("take out into a pane of its own");
+    h.settle();
+    assert_eq!((place(&h), tiles(&h, "hits").len()), (Some(Place::Group(docks::Group::RightLower)), 1));
+    h.run("discard");
+    h.frames(3);
+    assert!(h.app.editor.docks.taken().is_empty() && h.seen(tab).is_none());
+}
+
+/// Where a value taken out is, is kept with its program: the editor started again has the pane
+/// there, the other panes as they were.
+#[test]
+fn a_value_taken_out_is_where_it_was_after_a_restart() {
+    let dir = std::env::temp_dir().join(format!("mr-editor-taken-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let ctx = egui::Context::default();
+    let mut app = App::kept(&["spine".to_string()], None, dir.clone(), Launch::TestThread);
+    for l in ["pause", &observing(), "view-pane hits left", "tab keys left 0", "collapse left on", "view-pane image window"] {
+        app.editor.push(Command::parse(l).unwrap());
+    }
+    app.logic(&ctx);
+    app.editor.settle();
+    let places = |app: &App| app.editor.docks.taken().iter().map(|p| (app.editor.taken(*p).unwrap().1.to_string(), app.editor.docks.place(*p))).collect::<Vec<_>>();
+    let was = places(&app);
+    assert_eq!(was, [("hits".to_string(), Place::Group(docks::Group::Left)), ("image".to_string(), Place::Window)]);
+    let text = app.editor.docks.text();
+    app.editor.push(Command::Quit);
+    app.logic(&ctx);
+    assert!(app.editor.leave);
+    drop(app);
+    let mut app = App::kept(&[], None, dir.clone(), Launch::TestThread);
+    app.logic(&ctx);
+    assert_eq!((places(&app), app.editor.docks.text()), (was, text));
+    assert!(app.editor.docks.visible(Pane::GRAPH));
+    drop(app);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// The values taken out of the View are panes as those of the table are: each in one place,
+/// wherever it goes and whatever the other does; taken back, the panes of the table are as sound
+/// as without them.
+#[test]
+fn every_value_taken_out_goes_everywhere_and_is_in_one_place() {
+    use docks::Docks;
+    let [a, b] = [Pane::View(0), Pane::View(1)];
+    let all = |d: &Docks| {
+        let groups = docks::Group::ALL.iter().flat_map(|g| d.tabs(g.0).panes.clone());
+        groups.chain(d.centre).chain(d.windows.iter().map(|w| w.pane)).collect::<Vec<_>>()
+    };
+    let once = |d: &Docks, with: &[Pane]| {
+        let held = all(d);
+        assert_eq!(held.len(), Pane::all().count() + with.len(), "{d:?}");
+        assert!(Pane::all().chain(with.iter().copied()).all(|p| held.contains(&p) && d.holds(p)), "{d:?}");
+        assert!(docks::Group::ALL.iter().all(|g| d.tabs(g.0).front < d.tabs(g.0).panes.len().max(1)), "{d:?}");
+    };
+    for from in Place::ALL {
+        for to in Place::ALL {
+            let mut d = Docks::default();
+            d.take_out(&[(a, from), (b, to)]);
+            once(&d, &[a, b]);
+            assert_eq!(d.place(b), to);
+            d.put(a, to);
+            assert_eq!(d.place(a), to);
+            once(&d, &[a, b]);
+            d.show(a);
+            assert!(d.visible(a));
+            // Its text form says the panes of the table alone.
+            once(&Docks::parse(&d.text()).unwrap(), &[]);
+            d.take_out(&[(a, to)]);
+            once(&d, &[a]);
+            assert!(!d.holds(b));
+            d.take_out(&[]);
+            once(&d, &[]);
+            assert_eq!(Docks::parse(&d.text()).unwrap(), d);
         }
     }
 }

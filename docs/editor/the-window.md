@@ -20,6 +20,8 @@ place: the centre, a group of tabs, or a window of its own.
 | Explain | the right dock, lower | what the pointer is over, else what is selected, in sentences; with neither, what each mark of the canvas means |
 | Inputs | the right dock, lower | every input node of the shown program, its fields, world and settings, with a filter |
 
+A value the View shows can be taken out into [a pane of its own](the-view.md), beside these.
+
 The left and bottom docks start collapsed to a strip.
 
 **Moving panes.** Drag a tab to another dock to move the pane there; drag it over the centre

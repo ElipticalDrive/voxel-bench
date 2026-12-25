@@ -20,6 +20,7 @@ use crate::{
     command::{self, Command, Which, given, number, on_off},
     describe::{Described, FieldAbout, WorldAbout},
     doc::{EdgeId, Item},
+    docks::Place,
     gesture,
     switched::Laid,
     values::Look,
@@ -75,6 +76,8 @@ pub struct Around {
     pub looks: Vec<(String, Look)>,
     /// The largest values typed of fields' ramps: output, field, value.
     pub maxima: Vec<(String, String, f64)>,
+    /// The values taken out of the View, each in a pane of its own: output, where the pane is.
+    pub panes: Vec<(String, Place)>,
     /// The outputs whose file is written every frame.
     pub write: Vec<String>,
     pub options: Options,
@@ -100,6 +103,9 @@ pub enum Change {
     Look { output: String, look: Option<Look> },
     /// The largest value of a field's ramp (`None`: found from each frame).
     Max { output: String, field: String, max: Option<f64> },
+    /// An output or observed edge is shown in a pane of its own there (`None`: among the tiles
+    /// of the View).
+    Pane { output: String, place: Option<Place> },
     Write { output: String, on: bool },
     /// `None`: its default.
     Option { name: String, value: Option<f64> },
@@ -150,6 +156,11 @@ impl Change {
             ["show-as", output, "-"] => Change::Look { output: o(output), look: None },
             ["show-as", output, w @ ..] => Change::Look { output: o(output), look: Some(Look::parse(w)?) },
             ["max", output, field, v] => Change::Max { output: o(output), field: s(field), max: number(v)? },
+            ["view-pane", output, "-"] => Change::Pane { output: o(output), place: None },
+            ["view-pane", output, to] => {
+                let all = || Place::ALL.map(Place::name).join(", ");
+                Change::Pane { output: o(output), place: Some(Place::named(to).ok_or_else(|| format!("`{to}` is none of {}, -", all()))?) }
+            }
             ["write", output, w] => Change::Write { output: s(output), on: on_off(w)? },
             ["option", name, v] => Change::Option { name: s(name), value: number(v)? },
             _ => return Ok(None),
@@ -194,7 +205,7 @@ impl Change {
                     _ => Ok(()),
                 }
             }
-            Change::Goes { output: name, .. } | Change::Look { output: name, .. } => value(name),
+            Change::Goes { output: name, .. } | Change::Look { output: name, .. } | Change::Pane { output: name, .. } => value(name),
             Change::Max { output: name, max, .. } => match max {
                 Some(m) if !(m.is_finite() && *m > 0.0) => Err(format!("a ramp goes from 0 to a number above it: {m}")),
                 _ => value(name),
@@ -251,6 +262,10 @@ impl Around {
                 self.maxima.retain(|m| (&m.0, &m.1) != (&output, &field));
                 self.maxima.extend(max.map(|m| (output, field, m)));
             }
+            Change::Pane { output, place } => {
+                self.panes.retain(|p| p.0 != output);
+                self.panes.extend(place.map(|p| (output, p)));
+            }
             Change::Write { output, on } => {
                 self.write.retain(|o| *o != output);
                 if on {
@@ -277,6 +292,7 @@ impl Around {
         out.extend(self.sinks.iter().map(|(o, to)| format!("goes {} {}", command::word(o), sink(to))));
         out.extend(self.looks.iter().map(|(o, l)| format!("show-as {} {l}", command::word(o))));
         out.extend(self.maxima.iter().map(|(o, f, m)| format!("max {} {f} {m}", command::word(o))));
+        out.extend(self.panes.iter().map(|(o, p)| format!("view-pane {} {}", command::word(o), p.name())));
         for k in Options::KNOBS.iter().map(|o| &o.knob) {
             let v = self.options.get(k.name).expect("an option");
             if v != k.default {
@@ -309,6 +325,9 @@ impl Around {
                 self.maxima.retain(|m| m.0 != *b);
                 self.looks.extend(looks);
                 self.maxima.extend(maxima);
+                let panes: Vec<_> = self.panes.iter().filter(|p| p.0 == *a).map(|p| (b.clone(), p.1)).collect();
+                self.panes.retain(|p| p.0 != *b);
+                self.panes.extend(panes);
                 if self.write.contains(a) && !self.write.contains(b) {
                     self.write.push(b.clone());
                 }
@@ -374,6 +393,11 @@ impl Around {
     /// How `output` is shown, where that is chosen.
     pub fn look(&self, output: &str) -> Option<&Look> {
         self.looks.iter().find(|l| l.0 == output).map(|l| &l.1)
+    }
+
+    /// Where the pane of its own `output` is shown in is, if it has one.
+    pub fn apart(&self, output: &str) -> Option<Place> {
+        self.panes.iter().find(|p| p.0 == output).map(|p| p.1)
     }
 
     /// The largest value typed of the ramp of `output`'s field `field`.

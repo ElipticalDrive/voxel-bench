@@ -65,6 +65,9 @@ pub struct Ui {
     files: HashMap<u64, String>,
     /// Whether a tile has the keyboard.
     flying: bool,
+    /// The size this frame gives each program: that of the tile of the first of its values drawn,
+    /// in the order it gives them.
+    sizes: HashMap<u64, (usize, [u32; 2])>,
     fullscreen: bool,
     inputs: inputs::Inputs,
 }
@@ -168,6 +171,11 @@ impl Ui {
             egui::CentralPanel::no_frame().show(ui, |ui| self.alone(editor, ui));
         }
         self.windows(editor, &ctx, flying);
+        for (id, (_, size)) in self.sizes.drain() {
+            if let Some(o) = editor.graphs.iter_mut().find(|o| o.id == id) {
+                o.session.shown_at(size);
+            }
+        }
         tour::draw(editor, &ctx);
         let alone = editor.alone();
         if editor.docks.place(Pane::GRAPH) != Place::Window || alone == Some(Pane::GRAPH) {

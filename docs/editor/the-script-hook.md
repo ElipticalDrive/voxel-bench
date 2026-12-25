@@ -122,6 +122,7 @@ copy, read only).
 | `drive` | `INPUT FIELD` | what drives a field again (the pose flown, the size of the view) |
 | `world` | `WORLD` | the one world: it feeds every input of the program it can feed |
 | `setting` | `WORLD NAME VALUE or -` | set one of a world's settings |
+| `view-pane` | `OUTPUT PLACE or -` | a value taken out of the view into a pane of its own there, its dock opened (`-`: back among the view's tiles) |
 | `goes` | `OUTPUT WHERE` | where an output goes: view, nowhere or file PATH |
 | `show-as` | `OUTPUT HOW or -` | image, by FIELD, table or `-` (as its type is): how a value is shown |
 | `max` | `OUTPUT FIELD VALUE` | a ramp's largest value (`-`: the 99th percentile of each frame) |

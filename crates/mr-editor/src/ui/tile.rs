@@ -11,9 +11,13 @@ use crate::{
     boundary::Change,
     command::{Command, Which},
     doc::EdgeId,
+    docks::{Group, Place},
     editor::Open,
     values::{self, BELOW, Column, Legend, Look, NOT_FINITE, OVER},
 };
+
+/// What takes a value in a pane of its own back among the tiles of the View.
+pub(super) const BACK_IN: &str = "↩ Back into the View";
 
 const BACK: Color32 = Color32::from_black_alpha(200);
 const PAD: f32 = 7.0;
@@ -240,7 +244,7 @@ pub(crate) struct Shows<'a> {
 }
 
 /// The tile's menu, in its upper right corner: how its value is shown, the largest value of the
-/// ramp, saving it, taking it out of the view.
+/// ramp, saving it, taking it out of the View into a pane of its own, sending it nowhere.
 pub fn menu(ui: &mut egui::Ui, tile: Rect, open: &Open, shows: &Shows) -> (Vec<Command>, f32) {
     let Shows { output, stored, image, look, field: legend } = *shows;
     let mut did = vec![];
@@ -320,6 +324,11 @@ pub fn menu(ui: &mut egui::Ui, tile: Rect, open: &Open, shows: &Shows) -> (Vec<C
                 ui.close();
             }
         };
+        match open.around.apart(&output.name) {
+            // Beside the View where that starts; from there its tab goes anywhere.
+            None => gone(ui, "take out into a pane of its own", around(Change::Pane { output: name(), place: Some(Place::Group(Group::RightLower)) })),
+            Some(_) => gone(ui, BACK_IN, around(Change::Pane { output: name(), place: None })),
+        }
         let away = || around(Change::Goes { output: name(), to: Sink::Nowhere });
         let edge = open.session.observed().iter().find(|o| o.0 == output.name).map(|o| &o.1);
         match edge.and_then(|of| open.doc.graph().edges.iter().find(|e| EdgeId::of(e).to_string() == *of)) {

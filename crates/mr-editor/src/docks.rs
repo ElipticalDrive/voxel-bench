@@ -1,6 +1,7 @@
 //! Where the panes are: in the centre, in one of three docks around it (the right one of two
 //! groups of tabs, one above the other), or in windows of their own. Every pane is in exactly
-//! one place.
+//! one place. The values taken out of the View are panes among them while their programs are open:
+//! where each is, is kept with its program ([`crate::boundary::Around::panes`]), not here.
 use std::collections::HashSet;
 
 use crate::ui::panes::{PANES, Pane};
@@ -176,6 +177,31 @@ impl Docks {
         *full.unwrap_or(&s.groups()[0])
     }
 
+    /// Whether `p` is anywhere: every pane of the table is.
+    pub fn holds(&self, p: Pane) -> bool {
+        self.place(p) != Place::Window || self.windows.iter().any(|t| t.pane == p)
+    }
+
+    /// The values taken out of the View that are panes here.
+    pub fn taken(&self) -> Vec<Pane> {
+        let all = self.tabs.iter().flat_map(|t| &t.panes).chain(&self.centre).chain(self.windows.iter().map(|t| &t.pane));
+        all.copied().filter(|p| matches!(p, Pane::View(_))).collect()
+    }
+
+    /// The values taken out of the View are `all` and no others, each where it says. One new
+    /// here comes behind the tabs there are, its dock as it is.
+    pub fn take_out(&mut self, all: &[(Pane, Place)]) {
+        for p in self.taken().into_iter().filter(|p| !all.iter().any(|a| a.0 == *p)) {
+            self.remove(p);
+        }
+        for &(p, to) in all {
+            match to {
+                Place::Group(g) if !self.holds(p) => self.tabs[g as usize].panes.push(p),
+                _ => self.put(p, to),
+            }
+        }
+    }
+
     /// Where `p` is.
     pub fn place(&self, p: Pane) -> Place {
         if self.centre == Some(p) {
@@ -227,7 +253,7 @@ impl Docks {
 
     /// Takes `p` to `to`; a pane in the centre before goes where `p` was.
     pub fn put(&mut self, p: Pane, to: Place) {
-        if self.place(p) == to {
+        if self.holds(p) && self.place(p) == to {
             return;
         }
         let from = self.remove(p);
@@ -288,21 +314,24 @@ impl Docks {
         self.split = share.clamp(*SHARES.start(), *SHARES.end());
     }
 
-    /// Its text form.
+    /// Its text form, of the panes of the table.
     pub fn text(&self) -> String {
         let mut out = String::new();
-        let names = |panes: &[Pane]| panes.iter().map(|p| format!(" {}", p.name())).collect::<String>();
-        if let Some(p) = self.centre {
+        let kept = |p: &&Pane| matches!(p, Pane::Of(_));
+        if let Some(p) = self.centre.as_ref().filter(kept) {
             out += &format!("centre {}\n", p.name());
         }
         for (g, name) in Group::ALL {
             let t = self.tabs(g);
-            if !t.panes.is_empty() {
-                out += &format!("tabs {name}{}\n", names(&t.panes));
-                out += &format!("front {name} {}\n", t.panes[t.front].name());
+            let names: String = t.panes.iter().filter(kept).map(|p| format!(" {}", p.name())).collect();
+            if !names.is_empty() {
+                out += &format!("tabs {name}{names}\n");
+            }
+            if let Some(p) = t.panes.get(t.front).filter(kept) {
+                out += &format!("front {name} {}\n", p.name());
             }
         }
-        for t in &self.windows {
+        for t in self.windows.iter().filter(|t| kept(&&t.pane)) {
             out += &format!("window {} {}\n", t.pane.name(), t.back.name());
         }
         for (s, name) in Side::ALL {

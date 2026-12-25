@@ -1,4 +1,5 @@
-//! The view: a tile per output and observed edge of every open program that goes there.
+//! The view: a tile per output and observed edge of every open program that goes there, but for
+//! those taken out of it, each in a pane of its own.
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Vec2};
 
 use std::{
@@ -10,7 +11,7 @@ use std::{
 use mr_core::compile::Output;
 use mr_parts::{image::Image, sink::Sink};
 
-use super::{Ui, keys, tile};
+use super::{Ui, keys, panes::Pane, tile};
 
 use crate::{
     command::{Command, Which},
@@ -89,6 +90,8 @@ enum Of {
     Value(String, String),
     /// An observed edge of open functions, and why they are not shown.
     Open(String, String),
+    /// A value taken out of the View none came of yet: its name.
+    Awaited(String),
     Nothing,
 }
 
@@ -106,6 +109,14 @@ impl Tile {
             _ => None,
         }
     }
+
+    /// The name of what it shows, if it is of one value.
+    fn label(&self) -> Option<&str> {
+        match &self.of {
+            Of::Value(name, _) | Of::Open(name, _) | Of::Awaited(name) => Some(name),
+            Of::Nothing => None,
+        }
+    }
 }
 
 /// The shape a frame is thought to have where its tile decides.
@@ -121,20 +132,25 @@ fn columns(n: usize, size: Vec2) -> usize {
 }
 
 impl Ui {
-    /// Every tile of the open programs.
-    fn tiles(&mut self, editor: &Editor) -> Vec<Tile> {
+    /// Every tile of pane `pane`: of the View, those of the open programs not taken out of it;
+    /// else the one of the value taken out.
+    fn tiles(&mut self, editor: &Editor, pane: Pane) -> Vec<Tile> {
         let mut tiles = vec![];
-        for o in &editor.graphs {
+        let taken = editor.taken(pane);
+        for o in editor.graphs.iter().filter(|o| taken.is_none_or(|t| t.0.id == o.id)) {
             let name = o.name(&editor.graphs);
             let outputs = o.session.outputs();
-            let viewed = |name: &str| o.around.goes(name) == Sink::Window;
+            let here = |name: &str| taken.map_or(o.around.apart(name).is_none(), |t| t.1 == name);
+            let viewed = |name: &str| o.around.goes(name) == Sink::Window && here(name);
             let shown: Vec<_> = outputs.iter().filter(|v| viewed(&v.name)).collect();
             let handles = o.session.status().map_or(&[][..], |s| &s.handles);
             let open: Vec<_> = handles.iter().filter(|h| viewed(&h.0)).collect();
             // All goes elsewhere, or is nothing to be shown: nothing but what is wrong is said.
             let elsewhere = !outputs.is_empty() && shown.is_empty();
             let runs = matches!(o.session.state(), State::Runs { .. } | State::Building | State::Compiling { .. });
-            if shown.is_empty() && open.is_empty() && !(elsewhere && runs) {
+            if let (true, Some((_, output))) = (shown.is_empty() && open.is_empty(), taken) {
+                tiles.push(Tile { graph: o.id, name: name.clone(), of: Of::Awaited(output.into()) });
+            } else if shown.is_empty() && open.is_empty() && !(elsewhere && runs) {
                 tiles.push(Tile { graph: o.id, name: name.clone(), of: Of::Nothing });
             }
             for v in shown {
@@ -148,36 +164,41 @@ impl Ui {
         tiles
     }
 
-    pub fn view(&mut self, editor: &mut Editor, ui: &mut egui::Ui) {
+    /// Pane `pane`: the View, or a value taken out of it.
+    pub fn view(&mut self, editor: &mut Editor, ui: &mut egui::Ui, pane: Pane) {
         let all = ui.available_rect_before_wrap();
         ui.painter().rect_filled(all, 0.0, Color32::from_gray(18));
         ui.allocate_rect(all, Sense::hover());
-        self.flying = false;
-        let tiles = self.tiles(editor);
-        let visible: Vec<usize> = match editor.view.large {
+        let tiles = self.tiles(editor, pane);
+        // The tiles counted, one shown large, are the View's.
+        let counted = pane == Pane::VIEW;
+        let visible: Vec<usize> = match editor.view.large.filter(|_| counted) {
             Some(n) if n < tiles.len() => vec![n],
             _ => (0..tiles.len()).collect(),
         };
         // Of a program with no value yet there is nothing to name: whatever it gives is asked for.
         let of = |t: &Tile| match &t.of {
-            Of::Value(name, _) => Some((t.graph, Some(name.clone()))),
+            Of::Value(name, _) | Of::Awaited(name) => Some((t.graph, Some(name.clone()))),
             Of::Open(..) => None,
             Of::Nothing => Some((t.graph, None)),
         };
-        let drawn: Vec<_> = if visible.len() < tiles.len() {
+        let drawn: Vec<_> = if !counted || visible.len() < tiles.len() {
             visible.iter().filter_map(|&i| of(&tiles[i])).collect()
         } else {
             editor.graphs.iter().map(|o| (o.id, None)).collect()
         };
         editor.view.drawn.get_or_insert_default().extend(drawn);
         if tiles.is_empty() {
-            let why = if editor.graphs.is_empty() { "No program is open: 📂 Open" } else { "No output goes to the view" };
+            let why = match editor.graphs.is_empty() {
+                true => "No program is open: 📂 Open",
+                false if editor.docks.taken().is_empty() => "No output goes to the view",
+                false => "Every output shown is in a pane of its own",
+            };
             ui.painter().text(all.center(), Align2::CENTER_CENTER, why, FontId::proportional(18.0), Color32::GRAY);
             return;
         }
         let cols = columns(visible.len(), all.size());
         let size = all.size() / Vec2::new(cols as f32, visible.len().div_ceil(cols) as f32);
-        let mut sized = vec![];
         for (k, &i) in visible.iter().enumerate() {
             let min = all.min + Vec2::new((k % cols) as f32, (k / cols) as f32) * size;
             let mut rect = Rect::from_min_size(min, size);
@@ -187,26 +208,26 @@ impl Ui {
             let ppp = ui.ctx().pixels_per_point();
             let snap = |p: Pos2| (p * ppp).round() / ppp;
             let rect = Rect::from_min_max(snap(rect.min), snap(rect.max));
-            // A program's frames are of the size of its first tile's; those of a program whose
-            // frames are not shown stay of the last.
-            let given = editor.graphs.iter().any(|o| o.id == tiles[i].graph && !o.session.outputs().is_empty());
-            let sizes = tiles[i].value().is_some() || !given;
-            if sizes && !sized.contains(&tiles[i].graph) {
-                sized.push(tiles[i].graph);
+            // A program's frames are of the size of the tile of the first of its values drawn,
+            // whatever pane that is in; those of a program whose frames are not shown stay of the
+            // last.
+            let open = editor.graphs.iter().find(|o| o.id == tiles[i].graph);
+            let given = open.is_some_and(|o| !o.session.outputs().is_empty());
+            if let Some(o) = open.filter(|_| tiles[i].value().is_some() || !given) {
                 let pixels = (rect.size() * ppp).round();
-                if let Some(o) = editor.graphs.iter_mut().find(|o| o.id == tiles[i].graph) {
-                    o.session.shown_at([pixels.x as u32, pixels.y as u32]);
+                let at = o.doc.graph().outputs.iter().position(|g| Some(g.0.as_str()) == tiles[i].label()).unwrap_or(usize::MAX);
+                let sized = self.sizes.entry(o.id).or_insert((at, [pixels.x as u32, pixels.y as u32]));
+                if at < sized.0 {
+                    *sized = (at, [pixels.x as u32, pixels.y as u32]);
                 }
             }
-            self.tile(editor, ui, &tiles[i], rect, i, tiles.len());
+            self.tile(editor, ui, &tiles[i], rect, counted.then_some((i, tiles.len())));
         }
     }
 
-    fn tile(&mut self, editor: &mut Editor, ui: &mut egui::Ui, tile: &Tile, rect: Rect, index: usize, tiles: usize) {
-        let label = match &tile.of {
-            Of::Value(name, _) | Of::Open(name, _) => Some(name),
-            Of::Nothing => None,
-        };
+    /// `counted`: its number among the View's tiles, and theirs; none in a pane of its own.
+    fn tile(&mut self, editor: &mut Editor, ui: &mut egui::Ui, tile: &Tile, rect: Rect, counted: Option<(usize, usize)>) {
+        let label = tile.label();
         let id = ui.id().with(("tile", tile.graph, label));
         let r = ui.interact(rect, id, Sense::click_and_drag());
         if keys::FLY.clicked_at_all(&r) || keys::LOOK.started(&r) {
@@ -216,7 +237,7 @@ impl Ui {
             self.flying = true;
             let own = egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: true };
             ui.memory_mut(|m| m.set_focus_lock_filter(id, own));
-            if !keys::tile(editor, ui, tile.graph, tiles) {
+            if !keys::tile(editor, ui, tile.graph, counted.map_or(0, |c| c.1)) {
                 r.surrender_focus();
                 self.flying = false;
             }
@@ -335,7 +356,7 @@ impl Ui {
                     let at = (at - place.min) / size * pixels;
                     [at.x as u32, at.y as u32]
                 });
-                let at = under.or_else(|| editor.view.pointed.filter(|(t, _)| *t == index).map(|p| p.1));
+                let at = under.or_else(|| editor.view.pointed.filter(|(t, _)| Some(*t) == counted.map(|c| c.0)).map(|p| p.1));
                 if let Some(at) = at
                     && let Some(e) = values::at(v, stored, at)
                 {
@@ -420,7 +441,7 @@ impl Ui {
         painter.rect_stroke(rect, 0.0, edge, StrokeKind::Inside);
         if editor.hints && (r.contains_pointer() || r.has_focus()) {
             let at: &[keys::At] = if r.has_focus() { &[keys::At::Keyboard] } else { &[] };
-            let what = format!("a tile of the view: {}", label.map_or("no value", |l| l.as_str()));
+            let what = format!("a tile of the view: {}", label.unwrap_or("no value"));
             super::hint::draw(ui, rect, keys::On::View, Some(&super::hint::Under::at(at, what)));
         }
         did.into_iter().for_each(|c| editor.push(c));

@@ -158,6 +158,8 @@
 //! show-as o -
 //! max o t 40
 //! max o t -
+//! view-pane o left
+//! view-pane o -
 //! show-edge a.out b.in
 //! show-port a.out
 //! save-picture o target/o.png
@@ -225,7 +227,8 @@
 //! where an output goes, `write` whether its file is written every frame, `write-one` writes the
 //! frame shown. `show-as` says how an output or observed edge is shown in the view (`-`: as its
 //! type is), `max` the largest value of a field's ramp (`-`: the 99th percentile of each frame's
-//! finite values). `show-edge` observes an edge and shows it in the view, `show-port` what an
+//! finite values), `view-pane` takes it out of the view into a pane of its own at a place, or
+//! back among the tiles of the view (`-`). `show-edge` observes an edge and shows it in the view, `show-port` what an
 //! output port hands on; `save-picture` saves a tile as it is shown and beside it the value's
 //! words, `point` shows the element at a pixel of a tile (counted from 0) as if pointed at. A
 //! space in the name of a value is written `\s`. `option` says how the program is compiled.
@@ -358,6 +361,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("goes", "OUTPUT WHERE", "where an output goes: view, nowhere or file PATH"),
     ("show-as", "OUTPUT HOW or -", "image, by FIELD, table or `-` (as its type is): how a value is shown"),
     ("max", "OUTPUT FIELD VALUE", "a ramp's largest value (`-`: the 99th percentile of each frame)"),
+    ("view-pane", "OUTPUT PLACE or -", "a value taken out of the view into a pane of its own there, its dock opened (`-`: back among the view's tiles)"),
     ("show-edge", "A.out B.in", "observe an edge and show it in the view"),
     ("show-port", "A.out", "show what an output port hands on"),
     ("save-picture", "OUTPUT PATH", "save a tile as it is shown, and beside it the value's words"),

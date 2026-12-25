@@ -6,7 +6,8 @@ use egui::{Align, Align2, Area, Color32, Context, CursorIcon, DragAndDrop, FontI
 
 use super::{Ui, keys, panes::Pane};
 use crate::{
-    command::Command,
+    boundary::Change,
+    command::{Command, Which},
     docks::{Group, Place, Side},
     editor::Editor,
 };
@@ -54,7 +55,7 @@ fn pane_viewport(p: Pane) -> egui::ViewportId {
 /// What the hint over a collapsed dock (its strip, the dock peeked) says: the dock and the panes
 /// it holds; the gestures are those the Keys table has for a strip.
 pub fn collapsed(editor: &Editor, side: Side) -> super::hint::Under {
-    let names: Vec<String> = side.groups().iter().flat_map(|g| &editor.docks.tabs(*g).panes).map(|p| p.label()).collect();
+    let names: Vec<String> = side.groups().iter().flat_map(|g| &editor.docks.tabs(*g).panes).map(|p| editor.label(*p)).collect();
     let name = Side::ALL.iter().find(|s| s.0 == side).map_or("", |s| s.1);
     super::hint::Under::at(&[keys::At::Strip], format!("the {name} dock, collapsed: {}", names.join(", ")))
 }
@@ -68,7 +69,8 @@ fn said(g: Group) -> &'static str {
     }
 }
 
-/// The right-click menu of a pane's tab: everywhere else it can go.
+/// The right-click menu of a pane's tab: everywhere else it can go, a value taken out of the View
+/// back into it.
 fn menu(editor: &mut Editor, r: &Response, p: Pane) {
     // Opened by what egui opens a context menu by.
     r.context_menu(|ui| {
@@ -81,6 +83,13 @@ fn menu(editor: &mut Editor, r: &Response, p: Pane) {
             };
             if ui.button(text).clicked() {
                 editor.push(Command::Dock(p, to));
+                ui.close();
+            }
+        }
+        if let Some((open, output)) = editor.taken(p) {
+            let back = Command::Around(Which::Id(open.id), Change::Pane { output: output.into(), place: None });
+            if ui.button(super::tile::BACK_IN).clicked() {
+                editor.push(back);
                 ui.close();
             }
         }
@@ -270,7 +279,7 @@ impl Ui {
                 }
             }
         }
-        if ui.small_button("↗").tip(format!("{} in a window of its own", shown.about().title)).clicked() {
+        if ui.small_button("↗").tip(format!("{} in a window of its own", editor.title(shown))).clicked() {
             editor.push(Command::Dock(shown, Place::Window));
         }
     }
@@ -281,9 +290,9 @@ impl Ui {
         let about = p.about();
         let inner = if about.bare { rect } else { rect.shrink2(Vec2::new(6.0, 4.0)) };
         // Of one id wherever it is: what it keeps (scrolled, focused) goes along.
-        let mut child = ui.new_child(UiBuilder::new().id(Id::new(("pane", p.name()))).max_rect(inner).layout(Layout::top_down(Align::Min)));
+        let mut child = ui.new_child(UiBuilder::new().id(Id::new(("pane", p))).max_rect(inner).layout(Layout::top_down(Align::Min)));
         child.set_clip_rect(rect.intersect(ui.clip_rect()));
-        (about.draw)(self, editor, &mut child);
+        (about.draw)(self, editor, &mut child, p);
         // What is marked under the pointer (its own place of the Keys table): the hint line along
         // the pane; else `under`, of the panes' place.
         if editor.hints {
@@ -380,9 +389,9 @@ impl Ui {
         if let Some((rect, place)) = to.filter(|t| t.1 != editor.docks.place(p)) {
             painter.rect_stroke(rect.shrink(1.0), 2.0, Stroke::new(2.0, DROP), StrokeKind::Inside);
             let text = match place {
-                Place::Centre => format!("{}: in the centre", p.label()),
-                Place::Window => format!("{}: a window of its own", p.label()),
-                Place::Group(g) => format!("{}: {}", p.label(), said(g)),
+                Place::Centre => format!("{}: in the centre", editor.label(p)),
+                Place::Window => format!("{}: a window of its own", editor.label(p)),
+                Place::Group(g) => format!("{}: {}", editor.label(p), said(g)),
             };
             let g = painter.layout_no_wrap(text, FontId::proportional(13.0), Color32::WHITE);
             let back = Rect::from_min_size(at + Vec2::new(14.0, 10.0), g.size() + Vec2::new(10.0, 6.0));
@@ -405,7 +414,7 @@ impl Ui {
         for t in editor.docks.windows.clone().into_iter().filter(|t| alone != Some(t.pane)) {
             let id = pane_viewport(t.pane);
             let about = t.pane.about();
-            let builder = crate::icon::viewport(&format!("MultiRenderer: {}", about.title)).with_inner_size(about.window);
+            let builder = crate::icon::viewport(&format!("MultiRenderer: {}", editor.title(t.pane))).with_inner_size(about.window);
             if editor.to_focus == Some(t.pane) {
                 ctx.send_viewport_cmd_to(id, ViewportCommand::Focus);
             }
@@ -424,7 +433,7 @@ impl Ui {
                 let high = ui.text_style_height(&egui::TextStyle::Button) + BAR;
                 let (top, body) = all.split_top_bottom_at_y(all.min.y + high);
                 let mut bar = ui.new_child(UiBuilder::new().id_salt("bar").max_rect(top.shrink2(Vec2::new(6.0, 0.0))).layout(Layout::left_to_right(Align::Center)));
-                let r = bar.add(egui::Label::new(egui::RichText::new(t.pane.label()).strong()).sense(Sense::click()));
+                let r = bar.add(egui::Label::new(egui::RichText::new(editor.label(t.pane)).strong()).sense(Sense::click()));
                 menu(editor, &r, t.pane);
                 back |= bar.small_button("↙").tip(format!("back into {}", said(t.back))).clicked();
                 if back {
@@ -491,7 +500,7 @@ fn sizer(ui: &egui::Ui, rect: Rect, id: Id, sideways: bool) -> (Response, Option
 /// A pane's tab.
 /// A pane's tab; where it is.
 fn tab(editor: &mut Editor, ui: &mut egui::Ui, p: Pane, front: bool) -> Rect {
-    let r = ui.add(egui::Button::selectable(front, p.label()).sense(Sense::click_and_drag()));
+    let r = ui.add(egui::Button::selectable(front, editor.label(p)).sense(Sense::click_and_drag()));
     if r.clicked() && !front {
         editor.push(Command::Front(p));
     }
