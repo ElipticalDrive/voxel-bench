@@ -856,6 +856,7 @@ Q9c p  must "a node whose type only its own technique has is checked the same wa
 Q10 o:11-30 must all r: Reference, x | scored_against(x, r) => hand_checked(r) and before(hand_checked(r), scored_against(x, r))
               -- hand-checked tiny worlds with known answers
 Q10a p must   "a reference has two known answers at least, so that an answer planted in another's place is caught"
+Q10b p must   "each decided mode of a corner case a reference declares [Q15] is covered by a known answer worked by hand at that mode, which another mode of the case would fail; a run per mode, never per pair of modes"
 Q14 o:11-30 must all c: Component | source(c) => probes_contract(reference(node_type(c))) and not scored_against(c, "another's output")
 Q14a o:12-02 must "the node type of a source declares what checks its contract"
 Q14b o:12-02 must   "a source's node type declares its checks as node types, by the edge types they take (the source's outputs) and give, never by a component's name [N5b]; the references of those types check it; a declared type that takes something else, or of which the library has no reference, is refused with a plain message naming the source's type and the edge types; one declaring none has no reference, as any other node type without one"
