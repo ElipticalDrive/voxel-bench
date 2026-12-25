@@ -340,7 +340,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("fusion", "A.out B.in F", "rules (none), fuse or apart"),
     ("edge-knob", "A.out B.in KNOB VALUE or -", "set an edge's knob"),
     ("add-gate", "A.out B.in", "add a gate to an edge"),
-    ("remove-gate", "A.out B.in N", "remove gate N (counted from 0) (refused: edited in the source)"),
+    ("remove-gate", "A.out B.in N", "remove gate N (counted from 0)"),
     ("gate-knob", "A.out B.in N KNOB VALUE or -", "set a gate's knob"),
     ("observe", "A.out B.in NAME or -", "the editor observes an edge under a name (`-`: not observed)"),
     ("add-unit", "NAME DEV,DEV", "add a unit with its devices"),

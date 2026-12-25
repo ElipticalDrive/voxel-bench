@@ -398,12 +398,26 @@ impl<'t> Source<'t> {
         Ok(vec![Splice { at: last..last, with: format!(".{}(mr_core::structure::Gate::default())", method(Api::Gate)) }])
     }
 
+    /// The `gate`th call stating a gate on the edge made at `made`.
+    fn gate_call(&self, made: usize, gate: usize) -> Result<&Call, Refused> {
+        let gates = method(Api::Gate);
+        let on = self.stating(made)?.0.into_iter().filter(|c| c.method == gates).nth(gate);
+        on.ok_or((self.line(made), format!("no gate {gate} is stated there: set in the source")))
+    }
+
+    /// The splices taking out the `gate`th gate on the edge made at `made`, the others kept.
+    pub fn remove_gate(&self, made: usize, gate: usize) -> Result<Vec<Splice>, Refused> {
+        let c = self.gate_call(made, gate)?;
+        if c.looped || self.call(made)?.looped {
+            return Err((self.line(made), "made in a loop or a closure: its gates are not written".into()));
+        }
+        Ok(vec![Splice { at: c.receiver.end..c.at.end, with: String::new() }])
+    }
+
     /// The splices setting knob `knob` of the `gate`th gate on the edge made at `made` to
     /// `value` (`None`: its default, the call setting it taken out).
     pub fn gate_knob(&self, made: usize, gate: usize, knob: &str, value: Option<&Value>) -> Result<Vec<Splice>, Refused> {
-        let gates = method(Api::Gate);
-        let on = self.stating(made)?.0.into_iter().filter(|c| c.method == gates).nth(gate);
-        let Some(arg) = on.and_then(|c| c.args.first()) else { return Err((self.line(made), format!("no gate {gate} is stated there: set in the source"))) };
+        let Some(arg) = self.gate_call(made, gate)?.args.first() else { return Err((self.line(made), format!("gate {gate} is given no value there: set in the source"))) };
         let knobs = method(Api::Knob);
         let sets = |c: &&Call| c.method == knobs && arg.at.contains(&c.at.start) && c.args.first().and_then(|a| a.words.as_deref()) == Some(knob);
         let line = self.line(arg.at.start);
@@ -1012,6 +1026,18 @@ mod tests {
         assert_eq!(text, gone.iter().fold(PROGRAM.to_string(), |t, g| t.replacen(g, "", 1)));
         // In a loop: refused.
         assert!(s.remove(at(PROGRAM, "node(\"tint_maker", 0), &[]).unwrap_err().1.contains("loop"));
+    }
+
+    #[test]
+    fn a_gate_is_taken_out() {
+        let program = "// Old.\n//  More.\nfn build(s: &Structure) {\n    let a = s.node(\"a\");\n    let b = s.node(\"b\");\n    b.read(\"in\", a.out(\"o\"))\n        .gate(Gate::default().knob(\"k\", 1))\n        .gate(Gate::default());\n    s.output(a.out(\"o\")).named(\"shown\");\n    let c = s.node(\"c\");\n    for _ in 0..2 {\n        s.output(a.out(\"o\")).named(\"looped\");\n    }\n}\n";
+        let s = Source::read(program).unwrap();
+        let after = |splices: Vec<Splice>| made(program, splices).0;
+        let edge = at(program, "read(\"in", 0);
+        assert_eq!(after(s.remove_gate(edge, 0).unwrap()), program.replacen("\n        .gate(Gate::default().knob(\"k\", 1))", "", 1));
+        assert_eq!(after(s.remove_gate(edge, 1).unwrap()), program.replacen("\n        .gate(Gate::default());", ";", 1));
+        assert_eq!(s.remove_gate(edge, 2).unwrap_err().0, 6);
+
     }
 
     #[test]

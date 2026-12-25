@@ -638,6 +638,16 @@ fn a_canvas_edit_is_an_edit_of_the_source() {
     edit(&mut app, Edit::RemoveUnit { name: "card".into() });
     assert_eq!(text(&app), removed, "{:?}", app.editor.refused);
 
+    // A gate taken off its edge, the others kept.
+    let gated = EdgeId { from: input("view"), to: end("shade", "view") };
+    edit(&mut app, Edit::AddGate { edge: gated.clone() });
+    let one = text(&app);
+    edit(&mut app, Edit::AddGate { edge: gated.clone() });
+    edit(&mut app, Edit::RemoveGate { edge: gated.clone(), gate: 1 });
+    assert_eq!(text(&app), one, "{:?}", app.editor.refused);
+    edit(&mut app, Edit::RemoveGate { edge: gated, gate: 0 });
+    assert_eq!(text(&app), removed, "{:?}", app.editor.refused);
+
     // Typing and canvas edits on one history, undone and made again in the order made.
     let typed = removed.replacen(".field(\"w\", 320)", ".field(\"w\", 321)", 1);
     app.editor.push(Command::Code(Which::Shown, Typing::Text(typed.clone())));

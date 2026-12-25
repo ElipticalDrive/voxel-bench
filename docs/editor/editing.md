@@ -44,7 +44,8 @@ A field, a unit of a node and a knob of a node not built yet are set in the call
 (`.field`, `.within`, `.knob`), or one added after the calls on the object. A node is removed
 (its `let` and the statements of its edges; refused where its name is used elsewhere, at that
 line), renamed (its `.named` literal, or one added), an input and an output renamed so, an edge
-unbound (its statement) or rebound (both). A unit is renamed and removed as a node is. The canvas edits what it added before a build as
+unbound (its statement) or rebound (both). A unit is renamed and removed as a node is, a gate
+taken off its edge (its `.gate` call). The canvas edits what it added before a build as
 what the structure recorded. Plain means made once (no loop, no closure),
 by a call the structure recorded in the document's own file (or by an edit on the canvas since
 it was built, whose place the editor keeps), bound to a name of its own. Any other edit is refused,

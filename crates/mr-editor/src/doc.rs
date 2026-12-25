@@ -1463,6 +1463,7 @@ impl Document {
                 let value = value.map(Value::Number);
                 Ok((source.gate_knob(edge(id)?, *gate, knob, value.as_ref()).map_err(at)?, None))
             }
+            Edit::RemoveGate { edge: id, gate } => Ok((source.remove_gate(edge(id)?, *gate).map_err(at)?, None)),
             Edit::RemoveUnit { name: n } => Ok((source.remove(unit(n)?, &[]).map_err(at)?, None)),
             Edit::RenameUnit { name: n, to } => {
                 if to == n {
