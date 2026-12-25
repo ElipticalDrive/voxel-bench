@@ -20,10 +20,12 @@ use mr_core::{Access, Io, Members, Port, Read, Vec3};
 /// The ports a shader reading pictures takes after its own, in this order: `pictures` (only
 /// with textures), `levels` (only with mip levels).
 pub(crate) fn seen_ports() -> Vec<Port> {
-    vec![
-        super::super::port("pictures").reads("materials.pictures").only_with(crate::featured::TEXTURES).optional(),
-        levels::port("levels"),
-    ]
+    vec![pictures_port(), levels::port("levels")]
+}
+
+/// The port of the pictures alone (only with textures), of a reader taking no levels.
+pub(crate) fn pictures_port() -> Port {
+    super::super::port("pictures").reads("materials.pictures").only_with(crate::featured::TEXTURES).optional()
 }
 
 /// The reads of [`seen_ports`] for a function, the first at input `first`.

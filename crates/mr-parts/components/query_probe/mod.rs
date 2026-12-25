@@ -22,13 +22,9 @@ const WGSL: &str = concat!(
     "fn $self.r(s: u32, i: u32, k: u32) -> u32 {
     return $self.hash(s ^ (16u * i + k));
 }
-// random::exact: a whole number of up to 24 bits times 2^-m, no rounding.
-fn $self.exact(w: u32, range: u32) -> f32 {
-    let m = 23u - (firstLeadingBit(max(range, 1u) - 1u) + 1u);
-    let whole = max(range, 1u) << m;
-    return f32(i32($self.hash(w) % (2u * whole)) - i32(whole)) * bitcast<f32>((127u - m) << 23u);
-}
-fn $self.number(w: u32, range: u32, grid: bool) -> f32 {
+",
+    crate::random::exact_wgsl!(),
+    "fn $self.number(w: u32, range: u32, grid: bool) -> f32 {
     if (grid) { return f32(w % (128u * range)) * (1.0 / 64.0) - f32(range); }
     return $self.exact(w, range);
 }

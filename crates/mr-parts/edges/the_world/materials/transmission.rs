@@ -7,11 +7,21 @@
 //!
 //! Read only with the feature [`TRANSPARENCY`], on a port of its own ([`reading`]); it needs no
 //! textures.
-use mr_core::{ApiType, Category, Element, Field, Number, Port};
+use mr_core::{ApiType, Category, Element, ElementPart, Field, Number, Port, TypePart};
 
 use super::pictures::{TRANSMISSION, Textures};
 use crate::featured::TRANSPARENCY;
 use crate::list;
+
+/// [`TRANSPARENCY`] as a member of the set of features a node is made with
+/// (`crate::featured`).
+pub struct Transparent;
+
+impl ElementPart for Transparent {
+    const PART: TypePart = crate::featured::part(TRANSPARENCY);
+    type Value = ();
+    const NONE: () = ();
+}
 
 /// The share of light one material lets through, before any texture refines it.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -25,6 +25,7 @@ use crate::edges::{
     the_world::{self, lighting::{lights::{self, Light}, sky::{self, Lights}}, materials::{self, Seen, pictures::Textures, transmission::{self, Transmission}}},
 };
 use crate::image::Rgb;
+pub use crate::edges::the_world::materials::transmission::Transparent;
 use mr_core::{Access, Domain, ElementPart, Members, Extent, FnDecl, Io, MetaField, Out, Port, Ray, Read, TypePart, Write};
 
 mr_core::node_type! {
@@ -184,15 +185,6 @@ pub fn run(io: &mut Io, f: impl Members, shade: impl Fn([u32; 2], &Hit<Held>, &R
     let at = |px: [u32; 2]| hits.get(px[1] as usize * w + px[0] as usize);
     let out = Field::from_fn(io, |px| Rgb(shade(px, &at(px), &cam.ray(px, extent), &inputs).0));
     io.put::<field::Value<Rgb>>(0, Arc::new(out));
-}
-
-/// [`crate::featured::TRANSPARENCY`] as a member of the set of features a node is made with.
-pub struct Transparent;
-
-impl ElementPart for Transparent {
-    const PART: TypePart = crate::featured::part(crate::featured::TRANSPARENCY);
-    type Value = ();
-    const NONE: () = ();
 }
 
 /// [`crate::featured::BOUNCES`] as a member of the set of features a node is made with.

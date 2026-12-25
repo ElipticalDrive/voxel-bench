@@ -119,6 +119,21 @@ pub fn exact(w: u32, range: u32) -> f32 {
     ((hash(w) % (2 * whole)) as i32 - whole as i32) as f32 * step
 }
 
+/// [`exact`] in WGSL: `fn $self.exact(w: u32, range: u32) -> f32`, calling `$self.hash`
+/// ([`hash_wgsl!`]).
+macro_rules! exact_wgsl {
+    () => {
+        "// random::exact: a whole number of up to 24 bits times 2^-m, no rounding.
+fn $self.exact(w: u32, range: u32) -> f32 {
+    let m = 23u - (firstLeadingBit(max(range, 1u) - 1u) + 1u);
+    let whole = max(range, 1u) << m;
+    return f32(i32($self.hash(w) % (2u * whole)) - i32(whole)) * bitcast<f32>((127u - m) << 23u);
+}
+"
+    };
+}
+pub(crate) use exact_wgsl;
+
 /// [`exact`]'s grid for `range` (at most 2^23): how many steps reach `range`, and the step, `2^-m` with `m` the
 /// largest that keeps twice the steps within 24 bits (as WGSL computes it: `m = 23 -
 /// (firstLeadingBit(range - 1) + 1)`, 23 for a range of 1).

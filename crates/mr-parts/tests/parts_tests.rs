@@ -49,6 +49,7 @@
 #[path = "kept.rs"] mod kept;
 #[path = "knob_ranges.rs"] mod knob_ranges;
 #[path = "late.rs"] mod late;
+#[path = "light_share.rs"] mod light_share;
 #[path = "linked.rs"] mod linked;
 #[path = "lockstep.rs"] mod lockstep;
 #[path = "made.rs"] mod made;

@@ -24,6 +24,11 @@ use mr_core::{Feature, TypePart};
 
 use crate::image::COLOUR;
 
+/// How much of a light is seen from a point: the kind of information a light's share carries
+/// (`edges::light_share`), apart from the colour made of it.
+pub(crate) const LIGHT_SEEN: mr_core::Kind =
+    mr_core::Kind { name: "light seen", doc: "how much of a light is seen from a point, what lies between taken away" };
+
 /// Lighting: the light falling on a face by its side, and the sky where a ray meets nothing.
 /// Without it a face shows its material's colour as it is and a miss is black; a port reading
 /// lights exists only with it.
@@ -48,7 +53,7 @@ pub const TEXTURES: Feature = Feature {
 pub(crate) const TRANSPARENCY: Feature = Feature {
     name: "transparency",
     doc: "a surface letting through its material's share of light (a number, a texture refining it), what lies behind seen and lit through it; without it: every surface opaque",
-    concerns: &[COLOUR],
+    concerns: &[COLOUR, LIGHT_SEEN],
 };
 
 /// Media: the world's media ([`crate::edges::the_world::lighting::media`]) between the eye and
@@ -95,7 +100,7 @@ pub const FOOTPRINT: Feature = Feature {
 pub const EXTENT: Feature = Feature {
     name: "extent",
     doc: "a light's size (a direction light's disc, an area light's parallelogram), shadow rays towards places across it; without it: each light seen at its centre, one ray towards it",
-    concerns: &[COLOUR],
+    concerns: &[COLOUR, LIGHT_SEEN],
 };
 
 /// Bounces: light reaching a surface off what a ray leaving it meets, beside the light it takes
@@ -116,9 +121,19 @@ pub(crate) const OCCLUSION: Feature = Feature {
     concerns: &[COLOUR],
 };
 
+/// Coloured shadows: the share of a light seen from a point followed per colour, so what lets
+/// through one colour more than another colours the light behind it. Without it a share is one
+/// number. It concerns the share alone: a technique giving shares states the part `colour` it gives,
+/// a reader of shares reads that part only with it (`edges::light_share`).
+pub(crate) const COLOURED_SHADOWS: Feature = Feature {
+    name: "coloured_shadows",
+    doc: "the share of a light seen from a point one number per colour, a coloured pane colouring the light behind it; without it: one number",
+    concerns: &[LIGHT_SEEN],
+};
+
 /// The features a view can request ([`crate::edges::camera_data`]), in the order its parts
 /// hold them: a feature requested by the view is declared above and listed here, nowhere else.
-pub(crate) const VIEWED: &[Feature] = &[LIGHTING, EXTENT, TEXTURES, MIP_LEVELS, FOOTPRINT, TRANSPARENCY, MEDIA, BOUNCES, OCCLUSION];
+pub(crate) const VIEWED: &[Feature] = &[LIGHTING, EXTENT, TEXTURES, MIP_LEVELS, FOOTPRINT, TRANSPARENCY, MEDIA, BOUNCES, OCCLUSION, COLOURED_SHADOWS];
 
 /// A feature as a part of a type holding it: of a node's set of features
 /// ([`mr_core::ElementPart`]), or of a type stating it ([`mr_core::Parts::stated`](field@mr_core::Parts::stated)).
@@ -149,7 +164,19 @@ pub(crate) use features;
 /// component's generic `NAME` with ARGS and the set `F` of the features held, each at its value
 /// (ARGS, R and the bounds of GENERICS may name `F`): one function however many features are
 /// stated. [`featured_code`] names the one the node's features choose.
+/// `featured!(..; [FEATURES]; open)`: of a component giving open functions, which takes the open
+/// functions it calls by value, so its GENERICS are sized.
 macro_rules! featured {
+    ($f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),* $(,)?) $(-> $r:ty)?; [$($feat:tt)*]; open) => {
+        pub mod holds {
+            #[allow(unused_imports)]
+            pub use super::*;
+            /// The features stated, every one held.
+            pub(crate) type Features = $crate::featured::features!([$($feat)*]);
+            $crate::featured::featured_set!(@level [$($feat)*] [] [] [] [] [$crate::featured::featured_open]
+                { $f <$($g: $b),*> ($($a: $t),*) $(-> $r)? });
+        }
+    };
     ($f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),* $(,)?) $(-> $r:ty)?; [$($feat:tt)*]) => {
         pub mod holds {
             #[allow(unused_imports)]
@@ -233,6 +260,25 @@ macro_rules! featured_leaf {
     };
 }
 pub(crate) use featured_leaf;
+
+/// The type `Featured<F>` of [`featured`] giving open functions: [`featured_leaf`]'s, the open
+/// functions called taken by value.
+macro_rules! featured_open {
+    (@features [$($fargs:tt)*] [$($v:tt)*] [$($rf:tt)*]
+        { $f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),*) $(-> $r:ty)? }) => {
+        /// The element function made with the features `F`.
+        #[allow(dead_code)]
+        pub struct Featured<F>(std::marker::PhantomData<F>);
+        impl<F: mr_core::Set> Featured<F> {
+            #[inline]
+            #[allow(clippy::too_many_arguments)]
+            pub fn $f<$($g: $b),*>($($a: $t),* $($fargs)*) $(-> $r)? {
+                super::$f($($a,)* <F as mr_core::Set>::NONE $($v)* $($rf)*)
+            }
+        }
+    };
+}
+pub(crate) use featured_open;
 
 /// The scalar code naming element functions `f` (`"NAME"` or `"NAME, OTHER"`) of the module
 /// [`featured`] makes, `NAME` of the `Featured` the node's features choose: `featured_code!("NAME";

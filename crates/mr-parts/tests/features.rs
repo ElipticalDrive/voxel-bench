@@ -152,7 +152,7 @@ fn show_lists_each_outputs_features() {
         let of = |h: &str| lists.iter().find(|(k, _)| k == h).map(|(_, n)| n.clone()).unwrap_or_else(|| panic!("no `{h}`: {said}"));
         assert_eq!(of("supported"), ["footprint", "lighting"], "{said}");
         assert_eq!(of("left out"), left_out, "{said}");
-        assert_eq!(of("does not apply"), Vec::<String>::new(), "{said}");
+        assert_eq!(of("does not apply"), ["coloured_shadows"], "a colour is no share of a light: {said}");
         let unsupported = of("not supported");
         for name in ["extent", "media", "mip_levels", "textures", "transparency"] {
             assert!(unsupported.iter().any(|n| n == name), "`{name}` not among the unsupported: {said}");
