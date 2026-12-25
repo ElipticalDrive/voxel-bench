@@ -6,6 +6,10 @@ frames per second and the frame time; the program's state when it is not plain `
 whole, with `↻ restart`); what the output leaves out; the element under the pointer (each field of
 it by name and value). O hides these texts.
 
+A program is asked only for the values drawn: behind another tab, in a collapsed dock or beside a
+tile shown large, a value is not worked out, but where it is written to a file. Shown again, a tile
+has its last value until the next comes.
+
 **Flying.** A click on a tile gives it the keyboard (it says so, with the speed). Its
 keys and gestures are in the table of a tile of the view under [Keys and
 gestures](keys-and-gestures.md); shown one frame pixel per screen pixel (Z), a frame is cropped.

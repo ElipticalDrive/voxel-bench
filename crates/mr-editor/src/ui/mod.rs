@@ -157,6 +157,8 @@ impl Ui {
         self.texts.retain(|id, _| editor.graphs.iter().any(|o| o.id == *id));
         self.pictures.retain(|(id, _), _| editor.graphs.iter().any(|o| o.id == *id));
         self.preferences.apply(editor, &ctx);
+        // What is drawn from here on says so itself.
+        editor.view.drawn = Some(vec![]);
         let flying = std::mem::take(&mut self.flying);
         keys::shortcuts(editor, &ctx, flying);
         if !self.fullscreen {

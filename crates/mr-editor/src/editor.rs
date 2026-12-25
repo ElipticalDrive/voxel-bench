@@ -156,9 +156,10 @@ pub struct View {
     pub pointed: Option<(usize, [u32; 2])>,
     /// The tile to be saved once it is drawn: program, output, file.
     pub to_save: Option<(u64, String, PathBuf)>,
-    /// The values the view's tiles show, where it shows fewer than every output going to it
-    /// (one large): program, output.
-    pub narrowed: Option<Vec<(u64, String)>>,
+    /// The values the last frame drew, in whatever pane, window or dock peeked: the program, and
+    /// the output (`None`: every one going to the view, those no value came of yet among them).
+    /// `None`: no frame is drawn, whoever runs the editor reading what it likes.
+    pub drawn: Option<Vec<(u64, Option<String>)>>,
 }
 
 /// What is shown that is asked of the APIs.
@@ -416,8 +417,8 @@ impl Editor {
         }
     }
 
-    /// The outputs of program `i` shown or used ([`Session::show`]): those going to the view (but
-    /// those of tiles not shown), the one to be saved; all while the tour looks for a picture in
+    /// The outputs of program `i` shown or used ([`Session::show`]): those going to the view that are
+    /// drawn ([`View::drawn`]), the one to be saved; all while the tour looks for a picture in
     /// the program shown, and while the chain of post effects holds any.
     fn outputs_read(&self, i: usize) -> Option<Vec<String>> {
         let open = &self.graphs[i];
@@ -427,8 +428,9 @@ impl Editor {
         if tour && self.shown == Some(open.id) || !self.chain.effects.is_empty() {
             return None;
         }
-        let tiled = |name: &str| self.view.narrowed.as_ref().is_none_or(|n| n.iter().any(|t| t.0 == open.id && t.1 == name));
-        let viewed = |name: &&String| open.around.goes(name) == Sink::Window && tiled(name);
+        let is = |t: &(u64, Option<String>), name: &str| t.0 == open.id && t.1.as_deref().is_none_or(|n| n == name);
+        let drawn = |name: &str| self.view.drawn.as_ref().is_none_or(|d| d.iter().any(|t| is(t, name)));
+        let viewed = |name: &&String| open.around.goes(name) == Sink::Window && drawn(name);
         // An observed edge is given under the names it says, beside the program's outputs.
         let observed = open.session.observed().iter().map(|o| &o.0);
         let mut names: Vec<String> = open.doc.graph().outputs.iter().map(|o| &o.0).chain(observed).filter(viewed).cloned().collect();

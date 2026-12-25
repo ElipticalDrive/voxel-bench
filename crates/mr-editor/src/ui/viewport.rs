@@ -154,18 +154,27 @@ impl Ui {
         ui.allocate_rect(all, Sense::hover());
         self.flying = false;
         let tiles = self.tiles(editor);
+        let visible: Vec<usize> = match editor.view.large {
+            Some(n) if n < tiles.len() => vec![n],
+            _ => (0..tiles.len()).collect(),
+        };
+        // Of a program with no value yet there is nothing to name: whatever it gives is asked for.
+        let of = |t: &Tile| match &t.of {
+            Of::Value(name, _) => Some((t.graph, Some(name.clone()))),
+            Of::Open(..) => None,
+            Of::Nothing => Some((t.graph, None)),
+        };
+        let drawn: Vec<_> = if visible.len() < tiles.len() {
+            visible.iter().filter_map(|&i| of(&tiles[i])).collect()
+        } else {
+            editor.graphs.iter().map(|o| (o.id, None)).collect()
+        };
+        editor.view.drawn.get_or_insert_default().extend(drawn);
         if tiles.is_empty() {
             let why = if editor.graphs.is_empty() { "No program is open: 📂 Open" } else { "No output goes to the view" };
             ui.painter().text(all.center(), Align2::CENTER_CENTER, why, FontId::proportional(18.0), Color32::GRAY);
             return;
         }
-        let visible: Vec<usize> = match editor.view.large {
-            Some(n) if n < tiles.len() => vec![n],
-            _ => (0..tiles.len()).collect(),
-        };
-        let narrowed = visible.len() < tiles.len();
-        let values = visible.iter().filter_map(|&i| tiles[i].value().map(|v| (tiles[i].graph, v.to_string())));
-        editor.view.narrowed = narrowed.then(|| values.collect());
         let cols = columns(visible.len(), all.size());
         let size = all.size() / Vec2::new(cols as f32, visible.len().div_ceil(cols) as f32);
         let mut sized = vec![];

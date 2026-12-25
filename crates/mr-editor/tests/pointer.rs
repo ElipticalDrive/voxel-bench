@@ -1112,6 +1112,42 @@ fn the_explain_pane_says_what_the_pointer_is_over() {
     assert!(says(&h, &selected), "{:?}", shown(&h));
 }
 
+/// The outputs the program shown is asked for, once they are `want`.
+fn asked_for(h: &mut Hand, want: &[&str], when: &str) {
+    let asked = |h: &Hand| h.app.editor.shown().unwrap().session.status().and_then(|s| s.asking.asked.clone());
+    for _ in 0..500 {
+        if asked(h).is_some_and(|a| a == want) {
+            return;
+        }
+        h.frames(1);
+    }
+    panic!("{when}: asked for {:?}, not {want:?}", asked(h));
+}
+
+/// What is drawn is what is asked for: the view behind another tab or in a collapsed dock, the
+/// program is asked for no output; drawn again (brought in front, its dock peeked, a window of
+/// its own), for those the view shows.
+#[test]
+fn a_program_is_asked_for_what_is_drawn() {
+    let mut h = Hand::new("spine", "wait compiled");
+    h.settle();
+    asked_for(&mut h, &["image"], "the view in front");
+    h.run("tab keys right 0");
+    assert!(!h.app.editor.docks.visible(Pane::VIEW));
+    asked_for(&mut h, &[], "the keys in front of the view");
+    h.run("tab view right 0");
+    asked_for(&mut h, &["image"], "the view in front again");
+    h.run("collapse right on");
+    asked_for(&mut h, &[], "its dock collapsed");
+    let strip = pos2(h.size.x - 4.0, h.size.y / 2.0);
+    (0..40).for_each(|_| h.at(strip));
+    asked_for(&mut h, &["image"], "its dock peeked");
+    h.at(EMPTY);
+    asked_for(&mut h, &[], "the peek over");
+    h.run("dock view window");
+    asked_for(&mut h, &["image"], "a window of its own");
+}
+
 /// Over a name in the Status, Log or Cost list (a node's, an edge's, a line naming one), the hint
 /// line names it and lists what the Keys table has for a list's name.
 #[test]
