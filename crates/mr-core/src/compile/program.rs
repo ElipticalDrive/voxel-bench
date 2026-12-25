@@ -1,6 +1,6 @@
 //! Compiling: a structure and its library made into a program, step by step.
 
-use std::{collections::{HashMap, HashSet}, panic::{AssertUnwindSafe, catch_unwind}, sync::Arc};
+use std::{collections::{BTreeSet, HashMap, HashSet}, panic::{AssertUnwindSafe, catch_unwind}, sync::Arc};
 
 use crate::{
     Library,
@@ -139,6 +139,8 @@ pub(crate) fn stages<'a>(structure: &'a BuiltStructure, lib: &'a Library, knobs:
 /// ([`Program::running`]).
 pub(super) struct Running {
     pub(super) engines: Vec<Engine>,
+    /// Per producer, its nodes and the engines it runs on: its program compiled anew runs on them.
+    pub(super) producers: Vec<(Arc<BTreeSet<String>>, Vec<Engine>)>,
     /// Its producers' lines.
     pub(super) lines: Lines,
     /// The knobs set on it: the nodes made anew take the values its nodes run with.
@@ -217,7 +219,7 @@ impl Program {
         lib: &Library,
         options: Options,
     ) -> Result<Program, Vec<Invalid>> {
-        Program::compile_from(structure, lib, options, None)
+        Program::with_set(structure, lib, options, Some(structure))
     }
 
     /// Every refusal of `structure` as [`Program::compile_with`] gathers them before any code of it
@@ -234,43 +236,21 @@ impl Program {
     /// A structure fed from outside ([`crate::feed::Generated`]): it and the generators feeding its
     /// input nodes compiled as one, so they may run together on any device.
     pub fn compile_fed(fed: &crate::feed::Generated, lib: &Library, options: Options) -> Result<Program, Vec<Invalid>> {
-        Program::with_set(&fed.joined(), lib, options, None, Some(&fed.structure))
-    }
-
-    /// [`Program::compile_with`]; given a running program of the same structure but for what is
-    /// observed (`old`), the new one is compiled on its engines and takes over what runs:
-    /// its node objects (their state), its slots (late values among them), its producers.
-    pub(super) fn compile_from(
-        structure: &BuiltStructure,
-        lib: &Library,
-        options: Options,
-        old: Option<&mut Program>,
-    ) -> Result<Program, Vec<Invalid>> {
-        let outer = old.is_none().then_some(structure);
-        Program::with_set(structure, lib, options, old, outer)
+        Program::with_set(&fed.joined(), lib, options, Some(&fed.structure))
     }
 
     /// `structure` gathered and made ([`Program::gathered`]), with the switchable set it states
     /// ([`super::switch`]): its refusals among the structure's, its members checked once the
-    /// structure is not refused, and the combinations one switch away compiled in the background. A
-    /// set carried from `old` is dropped: what was compiled for it is of the structure before.
+    /// structure is not refused, and the combinations one switch away compiled in the background.
     fn with_set(
         structure: &BuiltStructure,
         lib: &Library,
         options: Options,
-        old: Option<&mut Program>,
         outer: Option<&BuiltStructure>,
     ) -> Result<Program, Vec<Invalid>> {
         let (set, mut refused) = super::switch::stated(structure, lib);
         let made = || {
-            compiling(structure, || {
-                let running = old.as_deref().map(|o| (o.running(), &o.producers[..]));
-                let made = Program::gathered(structure, lib, options, running, outer, true)?.expect("made");
-                match old {
-                    Some(old) => made.takes_over(old),
-                    None => made.starts(),
-                }
-            })
+            compiling(structure, || Program::gathered(structure, lib, options, None, outer, true)?.expect("made").starts())
         };
         if set.is_empty() && refused.is_empty() {
             return made();
@@ -292,21 +272,26 @@ impl Program {
 
     /// [`Program::compile_with`] of `structure`, beside a running program (`running`), to take over
     /// from it later ([`super::switch`], [`super::asked`]): no switchable set of its own.
-    pub(super) fn compiled_beside(structure: &BuiltStructure, lib: &Library, options: Options, running: Running) -> Result<Beside, Vec<Invalid>> {
-        let made = || Program::gathered(structure, lib, options, Some((running, &[])), Some(structure), true);
+    /// The nodes of `outer` refused where they are generators.
+    pub(super) fn compiled_beside(
+        structure: &BuiltStructure,
+        lib: &Library,
+        options: Options,
+        running: Running,
+        outer: Option<&BuiltStructure>,
+    ) -> Result<Beside, Vec<Invalid>> {
+        let made = || Program::gathered(structure, lib, options, Some(running), outer, true);
         compiling(structure, made).map(|p| p.expect("made"))
     }
 
     /// Every refusal of `structure` gathered ([`Refusals`]), directly before any code of it is
     /// made; with none, its program made if `make` (nothing made else): compiled anew from the
-    /// program
-    /// `running` where one is given, whose producers `producers` are there to be compiled anew
-    /// with it. The nodes of `outer` refused where they are generators.
+    /// program `running` where one is given. The nodes of `outer` refused where they are generators.
     fn gathered(
         structure: &BuiltStructure,
         lib: &Library,
         options: Options,
-        running: Option<(Running, &[Producer])>,
+        running: Option<Running>,
         outer: Option<&BuiltStructure>,
         make: bool,
     ) -> Result<Option<Beside>, Vec<Invalid>> {
@@ -314,7 +299,7 @@ impl Program {
         refused.add(outer.map(|g| no_generator(g, lib)).and_then(Result::err).into_iter().flatten());
         let (asked_of_system, wrong) = Requests::of(structure, lib);
         // Compiled anew, the program goes on with the running one's producers' lines.
-        let (running, producers) = running.unwrap_or_else(|| {
+        let running = running.unwrap_or_else(|| {
             // First: what a topology cannot be depends on nothing else of the structure.
             let topology = &structure.topology;
             let machine = crate::cores::Pool::machine();
@@ -324,11 +309,11 @@ impl Program {
             let scheduler = Scheduler::new(driven, units, options.deterministic).sharing(machine.group());
             let lines = Lines::of(&[], None, Arc::new(scheduler));
             let (traffic, requests) = (Arc::default(), Arc::new(asked_of_system));
-            (Running { engines: vec![], lines, knobs: vec![], computes: None, traffic, requests }, &[])
+            Running { engines: vec![], producers: vec![], lines, knobs: vec![], computes: None, traffic, requests }
         });
         refused.add(units_refused(structure, lib));
         refused.add(wrong);
-        let Running { engines, lines, knobs, computes, traffic, requests } = running;
+        let Running { engines, producers, lines, knobs, computes, traffic, requests } = running;
         // The generic parts made for the types bound to them; the structure as given is kept.
         let given_structure = structure;
         // What it puts on each far machine it names, as that machine is asked.
@@ -348,7 +333,7 @@ impl Program {
         let mut split = refused.of(asynchronous::split(&gated.structure, lib, &gated.gates, inputs, &lines, &together, options.merge));
         // Every producer's part and the caller's checked, no code made: what makes each,
         // kept for where it is made.
-        refused.add(split.check_parts(lib, options, &requests, (&gated.gates, inputs), producers));
+        refused.add(split.check_parts(lib, options, &requests, (&gated.gates, inputs), &producers));
         let given = (&split.arrivals[..], &gated.gates[..], &inputs[..]);
         let planned = refused.of(plan_nodes(&split.callers, lib, given));
         // What the caller's part gives its producers is read by another part: always asked.
@@ -429,6 +414,7 @@ impl Program {
     pub(super) fn running(&self) -> Running {
         Running {
             engines: self.engines.clone(),
+            producers: self.producers.iter().map(Producer::runs_on).collect(),
             lines: Lines::of(&self.producers, self.gives.as_ref().map(|g| &g.0), self.scheduler.clone()),
             knobs: self.caller.knobs.clone(),
             computes: self.computes.clone(),

@@ -812,6 +812,48 @@ fn a_switch_computes_the_outputs_asked_for_now() {
     }
 }
 
+/// A switch waiting for its combination is made as an edge is observed, not lost: the program that
+/// observes is of the combination headed for.
+#[test]
+fn an_edge_observed_while_a_switch_waits_keeps_the_switch() {
+    type Held = std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>;
+    let held = Held::default();
+    let mut lib = planted_library();
+    let makes = held.clone();
+    let waits = move || {
+        let (mut c, held) = (glowing(FEATURES[2]), makes.clone());
+        let new = c.new.clone();
+        // Where a combination is prepared beside the program, and nowhere else.
+        c.new = mr_core::node_maker(move |k| {
+            if std::thread::current().name() == Some("a switch prepared") {
+                drop(held.1.wait_while(held.0.lock().unwrap(), |held| *held).unwrap());
+            }
+            new(k)
+        });
+        c
+    };
+    lib.components_mut().iter_mut().find(|c| c.0 == "glints").unwrap().1 = mr_core::component_maker(waits);
+    let set = |on: bool| {
+        *held.0.lock().unwrap() = on;
+        held.1.notify_all();
+    };
+    let mut p = compiled(&planted_structure(3, &[true, false, false], &["shine", "gleam", "glint"]), &lib).unwrap();
+    p.finish_preparing().unwrap();
+    set(true);
+    p.set_knob("v", "shine", 0.0).unwrap();
+    p.set_knob("v", "glint", 1.0).unwrap();
+    let target = vec![false, false, true];
+    let waiting = p.switching().unwrap().waiting;
+    let observed = p.observe(0, Some("seen"));
+    let present = p.switching().unwrap().present;
+    set(false);
+    assert_eq!((waiting, observed), (Some(target.clone()), Ok(())));
+    assert_eq!(present, target);
+    p.finish_preparing().unwrap();
+    assert_eq!(p.switching().unwrap().present, target);
+    assert_eq!(value(&mut p), alone(&lib, &target));
+}
+
 /// What is made, however far back, of something a switch makes otherwise starts over: a history
 /// past a node handing on begins anew, over its own late edge and over one from what the switch
 /// changes itself.

@@ -7,7 +7,7 @@ use std::{
 
 use crate::{
     Library, Port,
-    compile::{Checked, Invalid, Merge, Options, Program, plan_nodes},
+    compile::{Checked, Engine, Invalid, Merge, Options, Program, plan_nodes},
     gate::Gate,
     structure::{EdgeSpec, End, BuiltStructure, NodeSpec},
     lockstep,
@@ -796,11 +796,11 @@ impl Split {
         options: Options,
         requests: &Arc<crate::of_system::Requests>,
         (gates, inputs): (&[Gate], &[crate::input::Input]),
-        producers: &[Producer],
+        producers: &[(Arc<BTreeSet<String>>, Vec<Engine>)],
     ) -> Vec<Invalid> {
         let mut refused = vec![];
         for part in &mut self.parts {
-            let reuse = producers.iter().find(|p| p.nodes == part.nodes).map_or(&[][..], |p| &p.engines[..]);
+            let reuse = producers.iter().find(|p| p.0 == part.nodes).map_or(&[][..], |p| &p.1[..]);
             let given = (&part.arrivals[..], gates, inputs);
             let (planned, wrong) = plan_nodes(&part.structure, lib, given);
             refused.extend(wrong);

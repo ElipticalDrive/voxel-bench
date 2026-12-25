@@ -334,6 +334,11 @@ impl Producer {
         self.shared.change(|r| change(&mut r.program)).unwrap_or_else(|e| Err(e.said(node)))
     }
 
+    /// Its nodes and the engines its program runs on.
+    pub(crate) fn runs_on(&self) -> (Arc<BTreeSet<String>>, Vec<Engine>) {
+        (self.nodes.clone(), self.engines.clone())
+    }
+
     /// `part`, of its nodes, and its program compiled anew from it, between two of its runs,
     /// where the one that runs was compiled for something else ([`Compiled`]); ready to take over
     /// what runs (its nodes' state, slots, what it finished) where told

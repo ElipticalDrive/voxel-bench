@@ -7,7 +7,7 @@ use std::{
 };
 
 use crate::{Component, DynNode, Library, Port, backend::{Plan, PlanNode}, structure::BuiltStructure, input::InputElement};
-use super::{NodeState, Program, Source, engines::Engine, failure::{Invalid, invalid, panic_text, said}};
+use super::{NodeState, Program, Source, engines::Engine, failure::{Invalid, invalid, panic_text}};
 
 /// Per node and per slot of a program compiled anew, the same one of the running program it
 /// takes over from ([`Program::mapping`]).
@@ -449,15 +449,15 @@ impl Program {
     /// [`Program::observe`] does; what is made of the input nodes `otherwise`, whose values are
     /// made otherwise from now on, starts over. Refused, nothing changed, where it cannot.
     pub(crate) fn told_anew(&mut self, structure: &BuiltStructure, otherwise: Vec<String>) -> Result<(), String> {
-        let (lib, options) = (self.lib.clone(), self.options);
         self.caller.otherwise = otherwise;
-        let made = Program::compile_from(structure, &lib, options, Some(self)).map(|p| *self = p);
+        let made = self.take_now(structure);
         self.caller.otherwise.clear();
-        made.map_err(|e| said(&e))
+        made
     }
 
     /// Observes edge `edge` of the structure (its index) under `name`, or, given
-    /// `None`, observes it no longer: the program is compiled anew where that changes what it
+    /// `None`, observes it no longer: its structure so changed is taken over as one handed is
+    /// ([`super::handed`]), at once. The program is compiled anew where that changes what it
     /// stores (a fused value is then also written for the observer), on the same engines, and
     /// takes over what runs (node objects and their state, slots, late values, producers,
     /// knobs set, input values; a producer reading the edge compiled anew between two of its runs and
@@ -468,7 +468,8 @@ impl Program {
     /// edge are dropped, and an input node whose value was set whole has the one the structure's
     /// text gives until it is set again ([`Program::input_element`] tells what it now holds).
     /// The outputs asked for stay so ([`Program::want_outputs`], [`Program::give_as`]):
-    /// where some are named, what is observed is given once `name` is among them.
+    /// where some are named, what is observed is given once `name` is among them. The features
+    /// switched stay so, a switch waiting for its combination made with it.
     /// Refused, nothing changed, where the structure has no such edge, the observation cannot be
     /// (as in the structure's text), a node to be made anew takes its state from no words, or
     /// making it anew fails (in the caller's part or in any producer).
@@ -479,8 +480,6 @@ impl Program {
         let mut structure = structure.clone();
         let e = structure.edges.get_mut(edge).ok_or_else(|| format!("no edge {edge}"))?;
         e.observe = name.map(str::to_string);
-        let (lib, options) = (self.lib.clone(), self.options);
-        *self = Program::compile_from(&structure, &lib, options, Some(self)).map_err(|e| said(&e))?;
-        Ok(())
+        self.take_now(&structure)
     }
 }

@@ -49,10 +49,10 @@ struct Compiling {
 }
 
 /// The program of `structure` compiled beside one running, with the switchable set it states; its
-/// members checked too.
-fn beside(structure: &BuiltStructure, lib: &Library, options: super::Options, running: Running) -> Made {
+/// members checked too. The nodes of `outer` refused where they are generators.
+fn beside(structure: &BuiltStructure, lib: &Library, options: super::Options, running: Running, outer: Option<&BuiltStructure>) -> Made {
     let (set, mut refused) = super::switch::stated(structure, lib);
-    let made = Program::compiled_beside(structure, lib, options, running);
+    let made = Program::compiled_beside(structure, lib, options, running, outer);
     match made {
         Ok(made) if refused.is_empty() => {
             refused = super::switch::unswitchable(structure, lib, options, &set);
@@ -170,10 +170,19 @@ impl Program {
         let given = structure.clone();
         let thread = std::thread::Builder::new().name("a structure handed compiled".into());
         let spawned = thread.spawn(move || {
-            let _ = send.send(beside(&given, &lib, options, running));
+            let _ = send.send(beside(&given, &lib, options, running, Some(&given)));
         });
         spawned.map_err(|e| format!("no thread to compile it on: {e}"))?;
         Ok(Compiling { with, structure, arrive })
+    }
+
+    /// Takes `structure` over at once, waiting for its compile: the one it runs, but for what is
+    /// observed or told of its input nodes. A structure handed goes on being awaited.
+    pub(super) fn take_now(&mut self, structure: &BuiltStructure) -> Result<(), String> {
+        let structure = self.as_switched(structure);
+        let running = Running { computes: self.asked(), ..self.running() };
+        let (new, set) = beside(&structure, &self.lib, self.options, running, None).map_err(|e| super::said(&e))?;
+        self.become_handed(new, set, &structure)
     }
 
     /// Becomes `new`, compiled of `structure` stating the switchable set `set`, which takes over

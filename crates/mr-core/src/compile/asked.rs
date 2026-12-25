@@ -213,7 +213,7 @@ impl Program {
         let thread = std::thread::Builder::new().name("outputs asked for compiled".into());
         let spawned = thread.spawn(move || {
             let begun = Instant::now();
-            let made = Program::compiled_beside(&structure, &lib, options, running);
+            let made = Program::compiled_beside(&structure, &lib, options, running, Some(&structure));
             let _ = send.send((asked, generation, begun.elapsed(), made));
         });
         if let Err(e) = spawned {

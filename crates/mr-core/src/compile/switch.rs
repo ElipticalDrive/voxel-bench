@@ -244,7 +244,7 @@ impl Switches {
         let send = self.send.clone();
         self.preparing.push((c.clone(), generation));
         let spawned = std::thread::Builder::new().name("a switch prepared".into()).spawn(move || {
-            let made = Program::compiled_beside(&structure, &lib, options, running);
+            let made = Program::compiled_beside(&structure, &lib, options, running, Some(&structure));
             let _ = send.send((c, generation, made));
         });
         if let Err(e) = spawned {
