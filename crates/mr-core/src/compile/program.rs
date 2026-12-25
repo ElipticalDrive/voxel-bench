@@ -15,7 +15,7 @@ use crate::{
 use super::{
     Call, CallerSet, Counted, Node, NodeState, Program, Slot, Source, each_once,
     asked::Asked,
-    arrived::{Arriving, arrived_shadows, far_after, far_open},
+    arrived::{Arriving, arrived_shadows, far_after, far_open, sized_after},
     bind::{Edges, Slots, bind_edges, observed, offers, outputs, slots},
     builds::{Alive, BuildWhen, Form, build_now, to_build, unfit},
     edges::{EdgeHow, EdgeShown, bound, check_marks, edge_report},
@@ -535,7 +535,7 @@ impl Program {
         let (first, refused) = pieces_first(&plan, structure);
         errors.extend(refused);
         let after = [given_after(&plan, &over_gates), far_after(&plan, &far_open, &arriving), first].concat();
-        let ((full, blocks), refused) = order(&plan, &iterated, &after, &unsure);
+        let ((full, blocks), refused) = order(&plan, &iterated, &after, sized_after(&plan, given, &hands_on), &unsure);
         errors.extend(refused);
         let (mut rounds, refused) = rounds_of(&plan, &iterated, blocks, &outputs);
         errors.extend(refused);

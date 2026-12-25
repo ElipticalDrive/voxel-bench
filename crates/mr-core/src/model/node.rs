@@ -31,6 +31,12 @@ pub trait DynNode: Send + AsAny {
     fn extents(&self) -> Vec<Option<[u32; 2]>> {
         vec![]
     }
+    /// The grid the value of input `input` is read over, where a node standing for others (the
+    /// system's own) knows it of the one reading it: what a late value is fitted to, as to the
+    /// grid of a function reading it at its own index.
+    fn read_over(&self, _input: usize) -> Option<crate::GridSize> {
+        None
+    }
     /// Whether it only hands on (the system's own nodes): the value on its one output is the one
     /// on its one input, known to be written over the grid that one was.
     fn hands_on(&self) -> bool {

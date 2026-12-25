@@ -9,7 +9,7 @@ use std::{
 };
 
 use crate::{
-    Access, Component, Domain, DynNode, FnDecl, InputElement, Invalid, Io, Knob, Library, Need, Port, Read,
+    Access, Component, Domain, DynNode, FnDecl, GridSize, InputElement, Invalid, Io, Knob, Library, Need, Port, Read, Shape,
     asynchronous::{Gift, HandedClosure, Tap},
     model::{Out, Write},
     of_system::Requests,
@@ -389,6 +389,60 @@ pub(crate) fn there(structure: &BuiltStructure, lib: &Library) -> Vec<There> {
     all
 }
 
+/// What states the size of a grid of a node ([`GridSize`]), its input by name.
+#[derive(Clone, Copy)]
+pub(crate) enum StatedBy {
+    Input(&'static str, &'static Shape),
+    Knobs,
+}
+
+impl StatedBy {
+    /// Size `e` of a function of `c`.
+    pub(crate) fn of(c: &Component, e: GridSize) -> StatedBy {
+        match e {
+            GridSize::Extent { input, shape } => StatedBy::Input(c.inputs[input].name, shape),
+            GridSize::Knobs(_) => StatedBy::Knobs,
+        }
+    }
+}
+
+/// How a node writes an output, and the grid it writes it over, where it states one.
+#[derive(Clone, Copy)]
+pub(crate) struct Written {
+    pub(crate) how: Option<Out>,
+    pub(crate) over: Option<StatedBy>,
+}
+
+impl Written {
+    /// Output `port` of `c`.
+    pub(crate) fn of(c: &Component, port: usize) -> Written {
+        let how = c.functions.iter().flat_map(|f| &f.writes).find_map(|w| match *w {
+            Write::Output { port: p, how } if p == port => Some(how),
+            _ => None,
+        });
+        Written { how, over: c.functions.iter().find_map(|f| f.grid_written(port)).map(|e| StatedBy::of(c, e)) }
+    }
+}
+
+/// A grid of a node of a far run: what states its size there, and the size by the run's own input
+/// for that value, once all its values are known ([`Run::settle`]; none: no value entering it).
+#[derive(Clone)]
+pub(crate) struct GridThere {
+    node: String,
+    by: StatedBy,
+    here: Option<GridSize>,
+}
+
+/// What states its size, as messages say it.
+impl std::fmt::Display for GridThere {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self.by {
+            StatedBy::Input(input, _) => write!(f, "`{}.{input}`", self.node),
+            StatedBy::Knobs => write!(f, "the knobs of `{}`", self.node),
+        }
+    }
+}
+
 /// A value entering a far run: its port here, the input node it is there and what that is given.
 #[derive(Clone)]
 struct Entering {
@@ -400,6 +454,9 @@ struct Entering {
     /// The input its reader states it starts as ([`Port::starts_as`](field@Port::starts_as)),
     /// where it enters over a late edge.
     starts_as: Option<End>,
+    /// The grid its reader reads it over, where it enters over a late edge and its writer states
+    /// none.
+    grid: Option<GridThere>,
     /// Of open functions: what is handed on for them, the state of the nodes they are made over.
     open: Option<Gift>,
 }
@@ -411,6 +468,8 @@ struct Leaving {
     /// The output there.
     end: End,
     how: Out,
+    /// The grid it is written over there, where its writer states one.
+    grid: Option<GridThere>,
     /// Of open functions: what they are made over there, made again here.
     open: Option<HandedClosure>,
 }
@@ -509,7 +568,8 @@ impl Run {
     }
 
     /// Its input for the value of `port` read at `to` by the edge made of edge `given` of the
-    /// structure as given, `reader` the port reading it there, `late` the edge's mark and
+    /// structure as given, `reader` the port reading it there, `late` the edge's mark, `grid`
+    /// the grid it is read over where it is fitted to that, and
     /// `knobs` those its reader is made by ([`crate::parts::Held::knobs`]); of open functions,
     /// `over` what they are made over, by the nodes holding their state here.
     pub(crate) fn enters(
@@ -517,7 +577,7 @@ impl Run {
         given: usize,
         to: &End,
         port: &Port,
-        (reader, late): (&Port, bool),
+        (reader, late, grid): (&Port, bool, Option<StatedBy>),
         knobs: &[(&'static str, f64)],
         over: Option<HandedClosure>,
     ) -> End {
@@ -540,16 +600,17 @@ impl Run {
             let element = InputElement::given(&port.holding(0).category_name(), port, port.held);
             let open = over.as_ref().map(HandedClosure::gift);
             self.told.opened.extend(over.clone().map(|over| (name.clone(), over)));
-            self.inputs.push(Entering { port: port_named(port, to), name, element, ends: vec![], starts_as, open });
+            let grid = grid.map(|by| GridThere { node: to.node.clone(), by, here: None });
+            self.inputs.push(Entering { port: port_named(port, to), name, element, ends: vec![], starts_as, grid, open });
             self.inputs.len() - 1
         });
         self.inputs[k].ends.push(to.clone());
         End { node: self.node(), port: self.inputs[k].port.name.into() }
     }
 
-    /// Its output for output `from` of one of its nodes, whose port is `port`, written `how`; of
-    /// open functions, `over` what they are made over there.
-    pub(crate) fn leaves(&mut self, from: &End, port: &Port, how: Option<Out>, over: Option<HandedClosure>) -> End {
+    /// Its output for output `from` of one of its nodes, whose port is `port`, written as
+    /// `written` says; of open functions, `over` what they are made over there.
+    pub(crate) fn leaves(&mut self, from: &End, port: &Port, written: Written, over: Option<HandedClosure>) -> End {
         let made = port_named(port, from);
         let name = made.name;
         if !self.outputs.iter().any(|o| o.port.name == name) {
@@ -560,20 +621,40 @@ impl Run {
             hold(&mut self.told.asked, &whole.to_string(), path, crate::parts::given(port));
             let how = match over {
                 Some(_) => Out::Callable,
-                None => how.filter(|o| o.emits()).unwrap_or(Out::One),
+                None => written.how.filter(|o| o.emits()).unwrap_or(Out::One),
             };
             self.told.opened.extend(over.clone().map(|over| (whole.to_string(), over)));
-            self.outputs.push(Leaving { port: made, end: from.clone(), how, open: over });
+            let grid = written.over.map(|by| GridThere { node: from.node.clone(), by, here: None });
+            self.outputs.push(Leaving { port: made, end: from.clone(), how, grid, open: over });
         }
         End { node: self.node(), port: name.into() }
     }
 
     /// Once all its values are known: each entering late whose reader states what it starts as
-    /// starts as that input's value here. Refused where that is no value entering it.
-    pub(crate) fn starts(&mut self) -> Vec<Invalid> {
+    /// starts as that input's value here, and each grid is stated by the input here that states it
+    /// there. Refused where what a late value starts as, or the size it is fitted to, is no value
+    /// entering it; of a grid leaving it, the size is known as it ran.
+    pub(crate) fn settle(&mut self) -> Vec<Invalid> {
         let mut refused = vec![];
         let ends: Vec<(&'static str, Vec<End>)> = self.inputs.iter().map(|i| (i.port.name, i.ends.clone())).collect();
+        let here = |g: &GridThere| {
+            let StatedBy::Input(name, shape) = g.by else { return None };
+            let stating = |e: &End| e.node == g.node && e.port == name;
+            let input = ends.iter().position(|(_, ends)| ends.iter().any(stating))?;
+            Some(GridSize::Extent { input, shape })
+        };
+        self.outputs.iter_mut().filter_map(|o| o.grid.as_mut()).for_each(|g| g.here = here(g));
         for i in &mut self.inputs {
+            if let Some(g) = &mut i.grid {
+                g.here = here(g);
+                if g.here.is_none() {
+                    refused.push(Invalid::new(i.port.name, format!(
+                        "over a late edge it is fitted to a grid of the size stated by {g}, no value carried to \
+                         machine `{}`: not built; have its writer state its grid, or make the size on another machine",
+                        self.machine
+                    )));
+                }
+            }
             let Some(start) = &i.starts_as else { continue };
             i.port.starts_as = ends.iter().find(|(_, ends)| ends.contains(start)).map(|(name, _)| *name);
             if i.port.starts_as.is_none() {
@@ -587,6 +668,17 @@ impl Run {
         refused
     }
 
+    /// The machine running it.
+    pub(crate) fn machine(&self) -> &str {
+        &self.machine
+    }
+
+    /// Its outputs over a grid whose size no value entering states, by index: known as it ran.
+    pub(crate) fn sized_there(&self) -> impl Iterator<Item = (usize, &GridThere)> {
+        let grids = self.outputs.iter().enumerate().filter_map(|(k, o)| Some((k, o.grid.as_ref()?)));
+        grids.filter(|(_, g)| g.here.is_none())
+    }
+
     /// Its declaration: one function once a run, reading every value entering and writing every
     /// one leaving, with no code of its own, so run by any native API. Open functions entering
     /// are read by no function: the program gives it the state they are made over as it runs;
@@ -597,7 +689,12 @@ impl Run {
         let stored = (0..self.inputs.len()).filter(|&k| self.inputs[k].open.is_none());
         let writes = |open: bool| -> Vec<Write> {
             let outputs = self.outputs.iter().enumerate().filter(|(_, o)| o.open.is_some() == open);
-            outputs.map(|(port, o)| Write::Output { port, how: o.how }).collect()
+            // One value over a grid is that grid whole, by the run's one call.
+            let how = |o: &Leaving| match (o.how, o.grid.as_ref().and_then(|g| g.here)) {
+                (Out::One, Some(e)) => Out::Whole(e),
+                (how, _) => how,
+            };
+            outputs.map(|(port, o)| Write::Output { port, how: how(o) }).collect()
         };
         let mut functions = vec![FnDecl {
             reads: stored.map(|input| Read::Input { input, how: Access::AtAny }).collect(),
@@ -748,6 +845,10 @@ impl DynNode for Running {
 
     fn extents(&self) -> Vec<Option<[u32; 2]>> {
         self.extents.clone()
+    }
+
+    fn read_over(&self, input: usize) -> Option<GridSize> {
+        self.run.inputs[input].grid.as_ref()?.here
     }
 }
 

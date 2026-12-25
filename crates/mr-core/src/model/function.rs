@@ -358,6 +358,22 @@ impl FnDecl {
     pub(crate) fn known_extent(&self) -> Option<GridSize> {
         self.extents().next()
     }
+    /// The extent of the grid it writes output `port` (index) over, if it does: its own grid for
+    /// one value at its own index, the grid stated for a scatter or one written whole.
+    pub(crate) fn grid_written(&self, port: usize) -> Option<GridSize> {
+        self.writes.iter().find_map(|w| match (*w, self.domain) {
+            (Write::Output { port: p, how: Out::One }, Domain::Grid(e)) if p == port => Some(e),
+            (Write::Output { port: p, how: Out::Scatter(_, e) | Out::Whole(e) }, _) if p == port => Some(e),
+            _ => None,
+        })
+    }
+    /// Its own grid's extent, where it reads input `input` at its own index of it.
+    pub(crate) fn grid_read(&self, input: usize) -> Option<GridSize> {
+        match self.domain {
+            Domain::Grid(e) if self.reads.contains(&Read::Input { input, how: Access::AtOwn }) => Some(e),
+            _ => None,
+        }
+    }
     /// Whether it writes output `port` (index), for something that reads it.
     pub fn writes_output(&self, port: usize) -> bool {
         self.writes

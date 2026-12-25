@@ -84,7 +84,9 @@
 //! the program (a value made there, read elsewhere, what is made of it read there again in the
 //! same run: an edge on the way marked late or asynchronous makes it one); a group of values
 //! made there and elsewhere read whole there; a late value entering whose reader starts it as
-//! another input, where that one does not enter too; open functions between machines over an
+//! another input, where that one does not enter too, or read over a grid whose size is made
+//! there, where its writer states no grid; a grid written there whose size is made there, read
+//! late by what the same run there waits for; open functions between machines over an
 //! edge that is late, asynchronous, iterated or gated, or calling through such an edge, or
 //! calling those of a node of another machine than theirs; an edge between two nodes there
 //! observed that is late or iterated, read member by member, or of no stored form. Coarser than
@@ -94,7 +96,7 @@
 mod run;
 
 pub use run::cut;
-pub(crate) use run::{Run, Running, There, again, machine_of, made_over, run_with, there};
+pub(crate) use run::{Run, Running, StatedBy, There, Written, again, machine_of, made_over, run_with, there};
 
 use run::Told;
 use std::{

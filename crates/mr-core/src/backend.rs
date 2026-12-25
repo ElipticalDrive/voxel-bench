@@ -609,6 +609,19 @@ impl Plan {
         }
         slot
     }
+    /// The slot the value late slot `late` holds was written to first: its source, through the
+    /// nodes handing on alone (`hands_on`), as long as none of them reads one late itself.
+    pub(crate) fn handed_from(&self, late: usize, hands_on: &HashSet<usize>) -> usize {
+        let mut source = self.late_source(late);
+        while let Some(&(p, _)) = self.writer.get(&source)
+            && hands_on.contains(&p)
+            && let Some(&Some(from)) = self.nodes[p].bound.first()
+            && !self.late.contains_key(&from)
+        {
+            source = self.late_source(from);
+        }
+        source
+    }
     /// The slot whose value of this run input `i` of node `n`, bound late, holds where no value
     /// came before ([`Port::starts_as`](fn@Port::starts_as)); none where it states none, or
     /// what it names is not bound or holds another type.

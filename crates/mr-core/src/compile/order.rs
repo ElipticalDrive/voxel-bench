@@ -44,13 +44,20 @@ fn reach(from: &[usize], links: &Links) -> HashSet<usize> {
 }
 
 /// Orders every function after what it reads (see the module's documentation) and as
-/// `given_after` says (the later call, the earlier). Each iterated edge closes a cycle: its body
+/// `given_after` says (the later call, the earlier), then as `sized_after` does, each refused as
+/// it says where the earlier waits for the later. Each iterated edge closes a cycle: its body
 /// (every function on a path from a reader of the input it binds to the writer of its value);
 /// bodies sharing a function, directly or through others, are one block, which runs after
 /// everything any of it depends on and before everything depending on any of it. Returns the
 /// order and each block with its edges, and what is refused. Of the nodes `unsure`, an input is
 /// not known.
-pub(super) fn order(plan: &Plan, iterated: &[Iterated], given_after: &[(Call, Call)], unsure: &HashSet<usize>) -> (Ordered, Vec<Invalid>) {
+pub(super) fn order(
+    plan: &Plan,
+    iterated: &[Iterated],
+    given_after: &[(Call, Call)],
+    sized_after: Vec<(Call, Call, Invalid)>,
+    unsure: &HashSet<usize>,
+) -> (Ordered, Vec<Invalid>) {
     let ids: Vec<Call> = plan
         .nodes
         .iter()
@@ -78,6 +85,19 @@ pub(super) fn order(plan: &Plan, iterated: &[Iterated], given_after: &[(Call, Ca
             if !body.contains(&me) && deps.iter().any(|d| body.contains(d)) {
                 deps.extend(body.iter().copied());
             }
+        }
+    }
+    for (later, earlier, why) in sized_after {
+        // A block runs as one: all of it after, or before.
+        let with = |c: Call| {
+            let i = index[&c];
+            blocks.iter().find(|b| b.0.contains(&i)).map_or_else(|| HashSet::from([i]), |b| b.0.clone())
+        };
+        let (later, earlier) = (with(later), with(earlier));
+        if reach(&earlier.iter().copied().collect::<Vec<_>>(), &after).is_disjoint(&later) {
+            later.iter().for_each(|&i| after[i].extend(&earlier));
+        } else {
+            errors.push(why);
         }
     }
     for deps in &mut after {

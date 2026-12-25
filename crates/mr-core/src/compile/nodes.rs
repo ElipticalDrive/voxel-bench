@@ -26,6 +26,14 @@ pub(super) struct Given<'a> {
     pub(super) inputs: &'a [Input],
 }
 
+impl<'a> Given<'a> {
+    /// The far machines' runs among them that this program runs: one another program runs, read
+    /// here as its values arrive, is an arrival ([`SystemNode::of`]).
+    pub(super) fn far_runs(self) -> impl Iterator<Item = &'a crate::far::Run> {
+        self.gates.iter().filter_map(|g| g.far()).filter(move |run| !self.arrivals.iter().any(|a| a.node == run.node()))
+    }
+}
+
 /// What a node of the system's own stands for, by its place in [`Given`]'s list.
 #[derive(Clone, Copy)]
 pub(super) enum SystemNode {

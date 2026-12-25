@@ -70,7 +70,7 @@ use std::{
 use crate::{
     Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Library, Mode, Port, Read, Spacing, Stored,
     compile::{EdgeShown, Invalid},
-    far::{Run, There, machine_of},
+    far::{Run, StatedBy, There, Written, machine_of},
     structure::{EdgeSpec, End, GateSpec, BuiltStructure, NodeSpec, Through},
     model::{Out, Write},
     scheduler::waiting,
@@ -520,11 +520,7 @@ pub(crate) fn expand(
                 let pieces = origins.iter().filter(|o| **o == origins[of]).count() > 1;
                 let source = component(&e.from).and_then(|c| {
                     let o = c.outputs.iter().position(|p| p.name == e.from.port)?;
-                    let how = c.functions.iter().flat_map(|f| &f.writes).find_map(|w| match w {
-                        Write::Output { port, how } if *port == o => Some(*how),
-                        _ => None,
-                    });
-                    Some((c.outputs[o].clone(), how))
+                    Some((c.outputs[o].clone(), Written::of(&c, o)))
                 });
                 let there = format!("observed on machine `{}`, both its ends there", on(m));
                 let refused = match source {
@@ -534,8 +530,8 @@ pub(crate) fn expand(
                          this machine"
                     )),
                     _ if pieces => Some(format!("{there}, and read member by member: not built; observe a member's edge")),
-                    Some((port, how)) if port.stored.is_some() && how != Some(Out::Callable) => {
-                        observed.push((name.clone(), run_of(&mut runs, m).leaves(&e.from, &port, how, None)));
+                    Some((port, written)) if port.stored.is_some() && written.how != Some(Out::Callable) => {
+                        observed.push((name.clone(), run_of(&mut runs, m).leaves(&e.from, &port, written, None)));
                         None
                     }
                     Some((port, _)) => Some(format!(
@@ -594,12 +590,8 @@ pub(crate) fn expand(
         };
         let port = fc.outputs[o].clone();
         let into = tc.inputs.iter().find(|p| p.name == e.to.port);
-        let how = fc.functions.iter().find_map(|f| {
-            f.writes.iter().find_map(|w| match w {
-                Write::Output { port, how } if *port == o => Some(*how),
-                _ => None,
-            })
-        });
+        let written = Written::of(&fc, o);
+        let how = written.how;
         let settings: Result<Vec<Setting>, String> = e.gates.iter().map(Setting::of).collect();
         // Between two machines, said where it is refused.
         let machine = |m: Option<&str>| m.map_or(crate::Machine::This, |m| crate::Machine::Far(m.into()));
@@ -670,7 +662,7 @@ pub(crate) fn expand(
         // once, in order.
         let caller = last.asynchronous;
         let mut from = match from_far {
-            Some(m) => run_of(&mut runs, m).leaves(&e.from, &port, how, over.clone()),
+            Some(m) => run_of(&mut runs, m).leaves(&e.from, &port, written, over.clone()),
             None => e.from.clone(),
         };
         let same = out.edges.iter().filter(|g| g.shown == shown).count();
@@ -721,7 +713,10 @@ pub(crate) fn expand(
             // Made on another far machine, their state is held here by the nodes made again.
             let over = over.map(|c| if from_far.is_some() { c.named(crate::compile::arrived_id) } else { c });
             let knobs = &structure.held(&e.to.node).knobs;
-            last.to = run_of(&mut runs, m).enters(origins[of], &e.to, &port, (reader, e.late), knobs, over);
+            // Its writer's grid is known here; else a late one is fitted to its reader's.
+            let fitted = tc.inputs.iter().position(|p| e.late && written.over.is_none() && p.name == e.to.port);
+            let grid = fitted.and_then(|i| tc.functions.iter().find_map(|f| f.grid_read(i))).map(|g| StatedBy::of(&tc, g));
+            last.to = run_of(&mut runs, m).enters(origins[of], &e.to, &port, (reader, e.late, grid), knobs, over);
         }
         // Entering with others as one value, it is there already.
         let one = out.structure.edges.iter().position(|d| to_far.is_some() && d.to == last.to);
@@ -744,13 +739,9 @@ pub(crate) fn expand(
         let shown = far(&end.node).and_then(|m| {
             let c = component(end)?;
             let o = c.outputs.iter().position(|p| p.name == end.port)?;
-            let how = c.functions.iter().flat_map(|f| &f.writes).find_map(|w| match w {
-                Write::Output { port, how } if *port == o => Some(*how),
-                _ => None,
-            });
-            Some((m, c.outputs[o].clone(), how))
+            Some((m, c.outputs[o].clone(), Written::of(&c, o)))
         });
-        let Some((m, port, how)) = shown else {
+        let Some((m, port, written)) = shown else {
             match far(&end.node) {
                 // Of an unknown component, said already.
                 Some(_) if component(end).is_none() => {}
@@ -759,11 +750,11 @@ pub(crate) fn expand(
             }
             continue;
         };
-        if port.stored.is_none() || how == Some(Out::Callable) {
+        if port.stored.is_none() || written.how == Some(Out::Callable) {
             errors.push(invalid(end, format!("mismatched types: output `{name}` carries {}, which has no stored form", port.category_name())));
             continue;
         }
-        let end = run_of(&mut runs, m).leaves(end, &port, how, None);
+        let end = run_of(&mut runs, m).leaves(end, &port, written, None);
         out.structure.outputs.push((name.clone(), end));
     }
     out.structure.outputs.extend(observed);
@@ -772,7 +763,7 @@ pub(crate) fn expand(
     out.away = away.collect();
     out.structure.nodes.retain(|n| far(&n.id).is_none());
     for mut run in runs.into_iter().filter(|r| read.contains(r.node().as_str())) {
-        errors.extend(run.starts());
+        errors.extend(run.settle());
         let node = run.node();
         out.structure.nodes.push(NodeSpec::system(node.clone(), crate::source::Places::default()));
         let source = End { node: node.clone(), port: String::new() };

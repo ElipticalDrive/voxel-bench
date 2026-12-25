@@ -1,17 +1,17 @@
 //! The grids functions run over: their extents from the values or knobs that state them, late values
 //! fitted to them.
 
-use crate::{GridSize, Value, model::{Access, Domain, Out, Read, Write}};
+use crate::{GridSize, Value, model::{Access, Domain, Read}};
 use super::{Call, Program, Slot, bind::written};
 
-/// The extent of the grid function `f` writes output `port` over, if it does: its own grid
-/// for one value at its own index, the grid stated for a scatter or one written whole.
-fn grid_of(f: &crate::FnDecl, port: usize) -> Option<GridSize> {
-    f.writes.iter().find_map(|w| match (*w, f.domain) {
-        (Write::Output { port: p, how: Out::One }, Domain::Grid(e)) if p == port => Some(e),
-        (Write::Output { port: p, how: Out::Scatter(_, e) | Out::Whole(e) }, _) if p == port => Some(e),
-        _ => None,
-    })
+/// What is known of the grid a late value is read as.
+enum LateGrid {
+    /// Its size, stated by an input or the knobs of this node.
+    Stated(usize, GridSize),
+    /// The width and height its writer wrote it over last.
+    Said([u32; 2]),
+    /// None is: it is read as it comes.
+    Unknown,
 }
 
 impl Program {
@@ -50,7 +50,7 @@ impl Program {
         inputs.sort_by_key(|&i| self.plan.start_of(n, i).is_some());
         for i in inputs {
             let Some(l) = self.late_read(n, f, i) else { continue };
-            let now = self.late_grid(n, f, i).and_then(|(m, e)| self.extent_now(m, e));
+            let now = self.late_extent(n, f, i);
             if self.fits(n, i, l, now) {
                 self.slots[l].extent = now.or(self.slots[l].extent);
                 continue;
@@ -75,29 +75,35 @@ impl Program {
         node.bound[i].filter(|l| self.plan.late.contains_key(l) && node.decl.functions[f].reads_input(i))
     }
 
-    /// The grid of the late slot function `f` of node `n` reads on input `i`, as the node and its
-    /// extent stating it: the one its writer writes it over (of a value handed on, as a join's,
-    /// the one of the value handed), else, read at its own index by a function over a grid, that
-    /// function's.
-    fn late_grid(&self, n: usize, f: usize, i: usize) -> Option<(usize, GridSize)> {
-        let reader = &self.plan.nodes[n].decl.functions[f];
-        let own = match reader.domain {
-            Domain::Grid(e) if reader.reads.contains(&Read::Input { input: i, how: Access::AtOwn }) => Some((n, e)),
-            _ => None,
-        };
-        let mut source = self.plan.late_source(self.plan.nodes[n].bound[i]?);
-        while let Some(&(p, _)) = self.plan.writer.get(&source)
-            && self.hands_on.contains(&p)
-            && let Some(&Some(from)) = self.plan.nodes[p].bound.first()
-            && !self.plan.late.contains_key(&from)
-        {
-            source = self.plan.late_source(from);
+    /// The width and height now of the grid of the late slot function `f` of node `n` reads on
+    /// input `i`: of the grid stated ([`Program::late_grid`]), or of the one its writer says it
+    /// wrote it over last ([`crate::DynNode::extents`]).
+    fn late_extent(&mut self, n: usize, f: usize, i: usize) -> Option<[u32; 2]> {
+        match self.late_grid(n, f, i) {
+            LateGrid::Stated(m, e) => self.extent_now(m, e),
+            LateGrid::Said(extent) => Some(extent),
+            LateGrid::Unknown => None,
         }
+    }
+
+    /// The grid of the late slot function `f` of node `n` reads on input `i`: the one its writer
+    /// writes it over (of a value handed on, as a join's, the one of the value handed), stated or
+    /// said as it ran, else the one the reader reads it over: a function over a grid reading it
+    /// at its own index that grid, a node standing for its reader the one it says
+    /// ([`crate::DynNode::read_over`]).
+    fn late_grid(&self, n: usize, f: usize, i: usize) -> LateGrid {
+        let reader = &self.plan.nodes[n].decl.functions[f];
+        let Some(bound) = self.plan.nodes[n].bound[i] else { return LateGrid::Unknown };
+        let source = self.plan.handed_from(bound, &self.hands_on);
         let written = self.plan.writer.get(&source).and_then(|&(p, g)| {
             let port = self.plan.nodes[p].slots.iter().position(|&s| s == source)?;
-            Some((p, grid_of(&self.plan.nodes[p].decl.functions[g], port)?))
+            match self.plan.nodes[p].decl.functions[g].grid_written(port) {
+                Some(e) => Some(LateGrid::Stated(p, e)),
+                None => self.dynamic[p].extents().get(port).copied().flatten().map(LateGrid::Said),
+            }
         });
-        written.or(own)
+        let read = || reader.grid_read(i).or_else(|| self.dynamic[n].read_over(i)).map(|e| LateGrid::Stated(n, e));
+        written.or_else(read).unwrap_or(LateGrid::Unknown)
     }
 
     /// Whether late slot `l`, read on input `i` of node `n`, holds what it is to hold this run,
@@ -128,11 +134,12 @@ impl Program {
                 if !of_calls(from) {
                     return false;
                 }
-                let grid = self.late_grid(m, g, i);
-                if grid.and_then(|(p, e)| self.plan.nodes[p].bound[e.input()?]).is_some_and(of_calls) {
+                if let LateGrid::Stated(p, e) = self.late_grid(m, g, i)
+                    && e.input().and_then(|i| self.plan.nodes[p].bound[i]).is_some_and(of_calls)
+                {
                     return true;
                 }
-                let now = grid.and_then(|(p, e)| self.extent_now(p, e));
+                let now = self.late_extent(m, g, i);
                 !self.fits(m, i, l, now)
             })
         })
@@ -227,7 +234,7 @@ impl Program {
             self.slots[slot].extent = extent;
         }
         for port in 0..self.plan.nodes[n].slots.len() {
-            if let Some(e) = grid_of(&self.plan.nodes[n].decl.functions[f], port) {
+            if let Some(e) = self.plan.nodes[n].decl.functions[f].grid_written(port) {
                 let extent = self.extent_now(n, e);
                 let slot = self.plan.nodes[n].slots[port];
                 self.slots[slot].extent = extent;

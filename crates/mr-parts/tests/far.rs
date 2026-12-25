@@ -21,8 +21,15 @@
 //! not known (made in the process) is refused from standing there, here and there alike; a far
 //! side given other settings (another component, a knob) is refused naming that node, both
 //! values said. The planted components here have their code stated as a build would derive it
-//! of this file. (What an input node holds, as the editor asks it, is held beside a
-//! work group to what the compiled program holds.)
+//! of this file. Open functions cross as the state they are made over, either way and between two
+//! far machines, in a part read at its own pace too; over an edge with a mark they are refused.
+//! Nodes there that only asynchronous edges join are sections, each run apart: a slow one holds
+//! up no other, and an asynchronous edge between two of them hands over as here. A grid read late
+//! that changed size since is emptied whichever of its ends is on a far machine; one fitted to a
+//! size made there, its writer stating none, is refused. An edge between two nodes there is
+//! observed as here, a node there starts over, and a knob set there outlives a switch. (What an
+//! input node holds, as the editor asks it, is held beside a work group to what the compiled
+//! program holds.)
 use std::{
     env,
     io::{BufRead, BufReader},
@@ -364,6 +371,41 @@ fn asks_node() -> Component {
     }
 }
 
+/// One row, as wide as the first of the numbers stating it.
+static ROW: mr_core::Shape = mr_core::Shape::new(|w| [w.first().copied().unwrap_or(0), 1]);
+
+/// One row, as wide as the knob `width`.
+static WIDTH: mr_core::KnobShape = mr_core::KnobShape::new(|k| [k.get("width") as u32, 1]);
+
+/// Sevens, as many as the grid it writes whole has places.
+struct Sevens;
+
+impl DynNode for Sevens {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        io.put_value(0, Box::new(Arc::new(vec![7u32; io.extent[0] as usize]) as Numbers));
+    }
+}
+
+/// As many numbers as the first of those it reads, each a hundred times that and its place.
+struct Row;
+
+impl DynNode for Row {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let n = io.input::<Numbers>(0)[0];
+        io.put_value(0, Box::new(Arc::new((0..n).map(|k| 100 * n + k).collect::<Vec<u32>>()) as Numbers));
+    }
+}
+
+/// Each number of its grid plus 1000.
+struct Cells;
+
+impl DynNode for Cells {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let given = io.input::<Numbers>(1);
+        io.put_value(0, Box::new(Arc::new(io.indices().map(|k| given[k as usize] + 1000).collect::<Vec<u32>>()) as Numbers));
+    }
+}
+
 /// A number more each run, each taking a second.
 struct Slow(u32);
 
@@ -486,7 +528,34 @@ fn library() -> Library {
         functions: plus.functions.clone(),
         ..Component::new("Its duo's members added, plus 1000.", mr_core::node_maker(|k| Box::new(Duet(k.member_in(0, "a"), k.member_in(0, "b")))))
     };
+    // A row as wide as `size` says: its writer states the grid, or states none; and read at each
+    // place of the grid `size` states.
+    let across = mr_core::GridSize::Extent { input: 0, shape: &ROW };
+    let rowed = Component {
+        inputs: vec![numbers("size")],
+        functions: vec![FnDecl { writes: vec![Write::Output { port: 0, how: Out::Whole(across) }], ..f(input(), true) }],
+        ..Component::new("A row as wide as its size.", mr_core::node_maker(|_| Box::new(Row)))
+    };
+    let rowed = Component { outputs: plus.outputs.clone(), ..rowed };
+    let sevens = Component {
+        inputs: vec![],
+        functions: vec![FnDecl { writes: vec![Write::Output { port: 0, how: Out::Whole(mr_core::GridSize::Knobs(&WIDTH)) }], ..f(vec![], true) }],
+        knobs: vec![mr_core::KnobDecl { name: "width", default: 1.0, ..Default::default() }],
+        new: mr_core::node_maker(|_| Box::new(Sevens)),
+        ..rowed.clone()
+    };
+    let spread = Component { functions: vec![f(input(), true)], ..rowed.clone() };
+    let cells = Component {
+        inputs: vec![numbers("size"), numbers("numbers")],
+        functions: vec![FnDecl { domain: Domain::Grid(across), ..f(vec![Read::Input { input: 1, how: Access::AtOwn }], true) }],
+        new: mr_core::node_maker(|_| Box::new(Cells)),
+        ..plus.clone()
+    };
     lib.components_mut().extend([
+        ("sevens", mr_core::component_maker(move || sevens.clone())),
+        ("rowed", mr_core::component_maker(move || rowed.clone())),
+        ("spread", mr_core::component_maker(move || spread.clone())),
+        ("cells", mr_core::component_maker(move || cells.clone())),
         ("dueted", mr_core::component_maker(move || dueted.clone())),
         ("passing", mr_core::component_maker(move || passing.clone())),
         ("summed", mr_core::component_maker(move || summed.clone())),
@@ -514,7 +583,7 @@ fn library() -> Library {
         ("asks", mr_core::component_maker(asks_node)),
         ("rays_kept", mr_core::component_maker(rays_kept)),
     ]);
-    let planted = ["passing", "summed", "dueted", "duet", "half_a", "half_b", "since", "seen", "dull", "glinting", "framed", "piecewise", "shining", "paired", "narrow", "wide", "counter", "still", "plus", "loose", "tight", "far_view", "rays_kept", "opens", "asks", "slow", bare::ABOVE, bare::HALVED];
+    let planted = ["sevens", "rowed", "spread", "cells", "passing", "summed", "dueted", "duet", "half_a", "half_b", "since", "seen", "dull", "glinting", "framed", "piecewise", "shining", "paired", "narrow", "wide", "counter", "still", "plus", "loose", "tight", "far_view", "rays_kept", "opens", "asks", "slow", bare::ABOVE, bare::HALVED];
     derived(lib, &planted)
 }
 
@@ -654,12 +723,13 @@ fn crossing(case: &str, far: bool) -> mr_core::structure::Assembled {
     let a = unit("a");
     let counted = || s.node("counter").named("counted").out("numbers");
     let plus = |name: &str| s.node("plus").named(name);
-    // What `there` gives, read here.
-    let read_here = |out: mr_core::structure::Output| {
-        let more = plus("more");
+    // What `there` gives, read here, by a node of a name.
+    let read_here_as = |name: &str, out: mr_core::structure::Output| {
+        let more = plus(name);
         more.read("numbers", out);
         s.output(more.out("more")).named("o");
     };
+    let read_here = |out: mr_core::structure::Output| read_here_as("more", out);
     // `out`, then the numbers of a counter there.
     let beside = |out: mr_core::structure::Output| {
         let both = s.node("since").named("both");
@@ -841,6 +911,60 @@ fn crossing(case: &str, far: bool) -> mr_core::structure::Assembled {
             }
             s.output(asks.out("out")).named("o");
         }
+        // Open functions entering or leaving a far run that is part of a producer: what is made
+        // of them read at its own pace.
+        "opens_here_paced" | "opens_there_paced" => {
+            let (opens, asks) = (s.node("opens").named("opens"), s.node("asks").named("asks"));
+            let (opens, asks) = if case == "opens_here_paced" { (opens, asks.within(a)) } else { (opens.within(a), asks) };
+            asks.read("in", opens.out("out"));
+            let more = s.node("passing").named("more");
+            more.read("numbers", asks.out("out")).asynchronous();
+            s.output(more.out("more")).named("o");
+        }
+        // One node there reading another there at its own pace: two sections of one machine.
+        "apart" => {
+            let there = s.node("passing").named("there").within(a);
+            there.read("numbers", s.node("counter").named("counted").within(a).out("numbers")).asynchronous();
+            read_here(there.out("more"));
+        }
+        // A row another width each run, read late there at each place of the grid the same width
+        // states: its writer here states no grid, or that one; or read so on another machine
+        // than it is made on; or the width made there, the writer stating none.
+        "grid_in" | "grid_in_stated" | "grid_between" | "grid_in_sized_there" => {
+            let size = s.node("counter").named("size");
+            let size = if case == "grid_in_sized_there" { size.within(a) } else { size };
+            let row = s.node(if matches!(case, "grid_in" | "grid_in_sized_there") { "spread" } else { "rowed" }).named("row");
+            let row = if case == "grid_between" { row.within(unit("b")) } else { row };
+            row.read("size", if case == "grid_in_sized_there" { counted() } else { size.out("numbers") });
+            let there = s.node("cells").named("there").within(a);
+            there.read("size", size.out("numbers"));
+            there.read("numbers", row.out("more")).late();
+            read_here(there.out("more"));
+        }
+        // The row made there and read late here, its width made here or there.
+        // Or as wide as a knob of its node there says.
+        "grid_out_by_knob" => {
+            let more = plus("more");
+            more.read("numbers", s.node("sevens").named("row").within(a).out("more")).late();
+            s.output(more.out("more")).named("o");
+        }
+        // Or what is made of it there again.
+        "grid_out" | "grid_out_sized_there" | "grid_out_waited_for" => {
+            let size = s.node("counter").named("size");
+            let size = if case == "grid_out" { size } else { size.within(a) };
+            let row = s.node("rowed").named("row").within(a);
+            row.read("size", size.out("numbers"));
+            let more = plus("more");
+            more.read("numbers", row.out("more")).late();
+            if case != "grid_out_waited_for" {
+                s.output(more.out("more")).named("o");
+            } else {
+                let back = s.node("since").named("back").within(a);
+                back.read("now", more.out("more"));
+                back.read("before", size.out("numbers"));
+                read_here_as("last", back.out("more"));
+            }
+        }
         // An edge between two nodes there, observed; and late too.
         "observed" | "observed_late" => {
             let mid = plus("mid").within(a);
@@ -912,9 +1036,10 @@ fn alike(case: &str, machines: &[&str], runs: u32, mut set: impl FnMut(u32, &mut
     all
 }
 
-/// [`compile`], every build waited for, so that what is handed takes over at once.
+/// [`compile`], every build waited for, so that what is handed takes over at once, and what is
+/// read at its own pace run after each run, so that two alike give alike.
 fn waited(a: &mr_core::structure::Assembled) -> Result<Program, String> {
-    let options = Options { builds: mr_core::Builds::Wait, ..Options::default() };
+    let options = Options { builds: mr_core::Builds::Wait, deterministic: true, ..Options::default() };
     Program::compile_with(&a.structure, &a.library, options).map_err(|e| format!("{e:?}"))
 }
 
@@ -1088,6 +1213,12 @@ fn what_is_not_built_of_values_entering_a_far_machine_is_refused_by_name() {
     let said = refused("started_there");
     assert!(said.starts_with("there.before: over a late edge it starts as `there.now`"), "{said}");
     assert!(said.contains("machine `far-started_there-a`") && said.contains("not built"), "{said}");
+    let said = refused("grid_in_sized_there");
+    assert!(said.starts_with("there.numbers: over a late edge it is fitted to a grid of the size stated by `there.size`, no value"), "{said}");
+    assert!(said.contains("machine `far-grid_in_sized_there-a`") && said.contains("not built"), "{said}");
+    let said = refused("grid_out_waited_for");
+    assert!(said.starts_with("more.numbers: over a late edge it reads `row.more`, a grid of the size stated by `row.size` on"), "{said}");
+    assert!(said.contains("machine `far-grid_out_waited_for-a`") && said.contains("not built"), "{said}");
 }
 
 /// Open functions run where their caller runs: the state they are made over crosses, once a run,
@@ -1104,6 +1235,64 @@ fn open_functions_cross_between_machines_as_the_state_they_are_made_over() {
     let said = refused("opens_late");
     assert!(said.starts_with("opens.out -> asks.in: open functions between machines over an edge that is late"), "{said}");
     assert!(said.contains("not built") && said.contains("to machine `far-opens_late-a`"), "{said}");
+}
+
+/// Open functions enter and leave a far run that is part of a producer, read at its own pace, as
+/// they do one here.
+#[test]
+fn open_functions_cross_to_a_far_machine_in_a_part_read_at_its_own_pace() {
+    for case in ["opens_here_paced", "opens_there_paced"] {
+        let given = alike(case, &["a"], 4, |_, _| {});
+        let last = &given[3][0].1;
+        assert!(last.first().is_some_and(|n| *n > 1008), "{case}: a later run's arrived: {given:?}");
+    }
+}
+
+/// An asynchronous edge between two nodes of one far machine hands over there what it does here.
+#[test]
+fn an_asynchronous_edge_between_two_sections_of_a_far_machine_hands_over_as_here() {
+    let given = alike("apart", &["a"], 4, |_, _| {});
+    assert!(given[3][0].1.first().is_some_and(|n| *n > 2001), "a later run's arrived: {given:?}");
+}
+
+/// [`alike`] for a row another width each run read late: `empty` at each place of the width it
+/// has now, never what it held at another.
+fn emptied(case: &str, machines: &[&str], empty: u32) {
+    let given = alike(case, machines, 3, |_, _| {});
+    for (run, given) in (1..).zip(given) {
+        assert_eq!(given[0].1, vec![empty; run], "{case}, run {run}");
+    }
+}
+
+/// A grid read late that changed size since holds empty elements of the size it has now, read on
+/// a far machine as read here: the size its reader states, or its writer.
+#[test]
+fn a_grid_changing_size_read_late_on_a_far_machine_is_emptied() {
+    emptied("grid_in", &["a"], 2000);
+    emptied("grid_in_stated", &["a"], 2000);
+}
+
+/// So does one written on a far machine and read late here, its size made here or there.
+#[test]
+fn a_grid_changing_size_written_on_a_far_machine_is_emptied_where_it_is_read_late() {
+    emptied("grid_out", &["a"], 1000);
+}
+
+#[test]
+fn a_grid_whose_size_is_made_on_its_far_machine_is_emptied_where_it_is_read_late() {
+    emptied("grid_out_sized_there", &["a"], 1000);
+    let given = alike("grid_out_by_knob", &["a"], 4, |run, p| {
+        if run == 3 {
+            p.set_knob("row", "width", 3.0).unwrap();
+        }
+    });
+    assert_eq!([1, 2, 3].map(|k| &given[k][0].1[..]), [&[1007][..], &[1000; 3], &[1007; 3]]);
+}
+
+/// So does one written on one far machine and read late on another.
+#[test]
+fn a_grid_changing_size_between_two_far_machines_is_emptied_where_it_is_read_late() {
+    emptied("grid_between", &["a", "b"], 2000);
 }
 
 /// The features and the knobs of its code a view requests here are requested of a node there as of

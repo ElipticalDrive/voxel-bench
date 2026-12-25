@@ -1,6 +1,6 @@
 //! The nodes made again for open functions arriving from another program.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::{Component, Domain, Knobs, asynchronous::{self, Called, Gift, HandedClosure, Tap}, backend::Plan};
 use super::{
@@ -56,7 +56,7 @@ pub(super) struct FarOpen {
 /// The open functions the far runs among `m`'s nodes take and give, `arriving` those made again.
 pub(super) fn far_open(m: &Making, given: Given, arriving: &[Arriving]) -> Vec<FarOpen> {
     let mut out = vec![];
-    for run in given.gates.iter().filter_map(|g| g.far()) {
+    for run in given.far_runs() {
         let id = run.node();
         let Some(node) = m.nodes.iter().position(|x| x.id == id) else { continue };
         let left = arriving.iter().enumerate().filter_map(|(k, a)| match &a.tap {
@@ -103,6 +103,36 @@ pub(super) fn far_after(plan: &Plan, far: &[FarOpen], arriving: &[Arriving]) -> 
     after
 }
 
+/// What reads late a grid whose size only the far run writing it knows, as it ran
+/// ([`crate::far::Run::sized_there`]): run after it, so fitted to the size the grid has now. Each
+/// the later call, the earlier, and why it is refused where the run waits for the reader.
+pub(super) fn sized_after(plan: &Plan, given: Given, hands_on: &HashSet<usize>) -> Vec<(Call, Call, Invalid)> {
+    let mut after = vec![];
+    for run in given.far_runs() {
+        let Some(n) = plan.nodes.iter().position(|x| x.id == run.node()) else { continue };
+        for (port, size) in run.sized_there() {
+            let slot = plan.nodes[n].slots[port];
+            for (m, node) in plan.nodes.iter().enumerate() {
+                for (i, l) in node.bound.iter().enumerate() {
+                    if !l.is_some_and(|l| plan.late.contains_key(&l) && plan.handed_from(l, hands_on) == slot) {
+                        continue;
+                    }
+                    let name = node.decl.inputs[i].name;
+                    let why = invalid(format!("{}.{name}", node.id), format!(
+                        "over a late edge it reads `{}`, a grid of the size stated by {size} on machine `{}`, which in \
+                         the same run waits for what is made of it: not built; make the size on another machine",
+                        plan.nodes[n].decl.outputs[port].name,
+                        run.machine()
+                    ));
+                    let reads = (0..node.decl.functions.len()).filter(|&f| node.decl.functions[f].reads_input(i));
+                    after.extend(reads.map(|f| ((m, f), (n, 0), why.clone())));
+                }
+            }
+        }
+    }
+    after
+}
+
 /// For each output of an arriving node carrying open functions: the nodes they are made over
 /// in the program they come from, made again here as shadows of themselves (`shadow`, as in
 /// `Plan::shadow`: the same component and knobs, open functions only, each calling the next as
@@ -128,7 +158,7 @@ pub(super) fn arrived_shadows(
     sources.extend(entering.filter_map(|i| {
         Some((i.node.clone(), None, false, vec![(0, i.opened()?.clone(), Tap::Input(i.node.clone()))]))
     }));
-    sources.extend(given.gates.iter().filter_map(|g| g.far()).map(|run| (run.node(), None, false, run.opened())));
+    sources.extend(given.far_runs().map(|run| (run.node(), None, false, run.opened())));
     for (node, observed, checked, opened) in sources {
         let Some(n) = m.nodes.iter().position(|x| x.id == node) else { continue };
         for (port, HandedClosure { nodes: called, output }, tap) in opened {
