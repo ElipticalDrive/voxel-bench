@@ -458,6 +458,29 @@ fn adding(beside: bool) -> Component {
     Component { inputs, outputs: vec![output], functions: vec![run], ..Component::new("A planted part.", mr_core::node_maker(move |_| Box::new(Adding { sum: 0, beside }))) }
 }
 
+/// How many times `keeps` took its steps in.
+static KEPT: AtomicU64 = AtomicU64::new(0);
+
+/// How many steps its input `c` gave so far, as words: its state, which it declares; each time it
+/// takes them in is counted.
+fn keeping() -> Component {
+    struct Keeping(u32);
+    impl DynNode for Keeping {
+        fn call(&mut self, _: usize, io: &mut Io) {
+            KEPT.fetch_add(1, Ordering::SeqCst);
+            self.0 += io.input::<Steps>(0).0.len() as u32;
+            io.put(0, Words(vec![self.0]));
+        }
+        fn words(&self) -> Vec<Vec<u32>> {
+            vec![vec![self.0]]
+        }
+    }
+    let mut run = once("keep", &[0]);
+    run.reads.push(Read::State);
+    run.writes.push(Write::State);
+    Component { inputs: vec![steps("c")], outputs: vec![words("out")], functions: vec![run], ..Component::new("A planted part.", mr_core::node_maker(|_| Box::new(Keeping(0)))) }
+}
+
 /// Per number `tag` of a planted tally, its calls so far.
 static CALLS: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
 
@@ -587,6 +610,7 @@ fn planted_library() -> Library {
         ("relays_more", mr_core::component_maker(|| relaying(true, true))),
         ("relays_shown", mr_core::component_maker(|| relaying(false, true))),
         ("sums", mr_core::component_maker(summing)),
+        ("keeps", mr_core::component_maker(keeping)),
         ("counts", mr_core::component_maker(counts)),
         ("passes", mr_core::component_maker(passing)),
         ("relays_glowing", mr_core::component_maker(relaying_glowing)),
@@ -746,6 +770,47 @@ fn a_switch_keeps_the_rest_and_observing_keeps_all() {
         p = compiled(&with_shine(&g, shine), &lib).unwrap();
         given(&mut p, 3);
     }
+}
+
+/// A state read only by a feature switched off costs nothing: `keeps`, which `shines` reads with
+/// its feature alone, takes no steps in while it is off. Switched on again it starts over, the
+/// input filling it named to be given what is held now, and gives what one never left out does.
+#[test]
+fn a_state_read_by_a_feature_switched_off_is_not_kept_up_and_returns_as_held_now() {
+    let lib = planted_library();
+    let structure = |set: &[&str]| {
+        let mut g = planted_structure(1, &[true], set);
+        g.inputs.push(mr_testing::input_node("k", "Steps", &[]));
+        g.nodes.retain(|n| n.id != "ten");
+        g.nodes.push(mr_testing::node_of("keeps", "keeps"));
+        mr_testing::edge_mut(&mut g, "ten.out", "shines.glow").from = mr_testing::end("keeps.out");
+        g.edges.push(mr_testing::link("k", "keeps.c"));
+        g
+    };
+    let element = mr_core::InputElement::of("Steps", &[]);
+    let given = |p: &mut Program, n: usize| {
+        p.set_input("k", &element, vec![1; n]).unwrap();
+        value(p)
+    };
+    // Never left out: 3 steps, 2, none, 1.
+    let mut never = compiled(&structure(&[]), &lib).unwrap();
+    let whole = [3, 2, 0, 1].map(|n| given(&mut never, n));
+    assert_eq!(whole, [4, 6, 6, 7]);
+    let mut p = compiled(&structure(&["shine"]), &lib).unwrap();
+    p.finish_preparing().unwrap();
+    assert_eq!(given(&mut p, 3), whole[0]);
+    p.set_knob("v", "shine", 0.0).unwrap();
+    assert_eq!(p.switching().unwrap().waiting, None);
+    let took = KEPT.load(Ordering::SeqCst);
+    assert_eq!([given(&mut p, 2), given(&mut p, 0)], [1, 1]);
+    assert_eq!(KEPT.load(Ordering::SeqCst), took, "`keeps` took steps in, nothing reading it");
+    p.finish_preparing().unwrap();
+    p.set_knob("v", "shine", 1.0).unwrap();
+    assert_eq!(p.switching().unwrap().waiting, None);
+    // The caller gives what is held now, whole: the five steps so far; then one more.
+    assert_eq!(p.restarted(), ["k"]);
+    assert_eq!([given(&mut p, 5), given(&mut p, 1)], whole[2..]);
+    assert_eq!(KEPT.load(Ordering::SeqCst), took + 2);
 }
 
 /// `g`, `shine` requested as `shine` says.

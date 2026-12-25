@@ -274,8 +274,11 @@ fn needed(
 
 /// The functions of `full` that run with the reads `inline` fused: a writer whose every read was
 /// fused is not run (the rule made it pure, writing that one output), nor a pure function writing
-/// only values (no state, no open function) of which nothing that runs reads one and none is
-/// `kept`; until no more are left out, as one left out reads nothing.
+/// only values (no open function) of which nothing that runs reads one and none is `kept`, nor
+/// one writing beside them its node's state, where no function that runs reads that state for
+/// anything read (a feature off, an output not asked for: its store is not kept up, and starts
+/// over when read again, [`Program::idle`](super::Program::idle)); until no more are left out,
+/// as one left out reads nothing.
 pub(super) fn fused_schedule(
     plan: &Plan,
     inline: &HashSet<(usize, usize, usize)>,
@@ -286,7 +289,7 @@ pub(super) fn fused_schedule(
 }
 
 /// The writes of `plan` nothing reads, of the functions of `full` that run though (each writes
-/// something else that is read, or state, or has an effect of its own), are marked so
+/// something else that is read, or state that is, or has an effect of its own), are marked so
 /// ([`Write::Unread`]), in every form alike: with no read fused, a slot nothing reads is read by
 /// no fused form either. Open functions stay as they are. Returns the slots read.
 pub(super) fn mark_unread(plan: &mut Plan, full: &[Call], kept: &[usize]) -> HashSet<usize> {
@@ -326,19 +329,36 @@ fn run_and_read(
                 .iter()
                 .all(|w| w.output().is_some_and(|(_, how)| how != Out::Callable))
     };
+    // Whether a function of node `n` that runs reads its state for something: one writing only
+    // what nothing reads, with no effect of its own, reads it for nothing.
+    let state_read = |n: usize, needed: &HashSet<usize>, dropped: &HashSet<Call>| {
+        let node = &plan.nodes[n];
+        let idle = |f: usize| node.decl.functions[f].pure && written(node, f).iter().all(|s| !needed.contains(s));
+        (0..node.decl.functions.len()).any(|f| node.decl.functions[f].reads_state() && !dropped.contains(&(n, f)) && !idle(f))
+    };
     let mut dropped = HashSet::new();
-    loop {
-        let needed = needed(plan, inline, kept.iter().copied(), &dropped);
-        let unread = |c: &Call| {
-            let slots = written(&plan.nodes[c.0], c.1);
-            let fused_away = slots.iter().any(|s| fused.contains(s));
-            slots.iter().all(|s| !needed.contains(s)) && (fused_away || values_only(c))
-        };
-        let more: Vec<Call> =
-            full.iter().copied().filter(|c| !dropped.contains(c) && unread(c)).collect();
-        if more.is_empty() {
-            return (full.iter().copied().filter(|c| !dropped.contains(c)).collect(), needed);
+    // First with no read fused, where a function left out is one that does not run: there a
+    // state nothing reads is not written either, in any form. Then with the reads fused.
+    let none = HashSet::new();
+    let forms = [(&none, HashSet::new()), (inline, fused)];
+    for (inline, fused) in forms.iter().take(if inline.is_empty() { 1 } else { 2 }) {
+        loop {
+            let needed = needed(plan, inline, kept.iter().copied(), &dropped);
+            let unread = |c: &Call| {
+                let slots = written(&plan.nodes[c.0], c.1);
+                let fused_away = slots.iter().any(|s| fused.contains(s));
+                let decl = &plan.nodes[c.0].decl.functions[c.1];
+                let state_alone = inline.is_empty() && decl.pure && decl.writes_state() && !state_read(c.0, &needed, &dropped);
+                slots.iter().all(|s| !needed.contains(s)) && (fused_away || values_only(c) || state_alone)
+            };
+            let more: Vec<Call> =
+                full.iter().copied().filter(|c| !dropped.contains(c) && unread(c)).collect();
+            if more.is_empty() {
+                break;
+            }
+            dropped.extend(more);
         }
-        dropped.extend(more);
     }
+    let needed = needed(plan, inline, kept.iter().copied(), &dropped);
+    (full.iter().copied().filter(|c| !dropped.contains(c)).collect(), needed)
 }

@@ -108,6 +108,13 @@ impl Program {
         found
     }
 
+    /// Whether node `n` holds a state the runs do not keep up: a function writing it is left out
+    /// of them, as nothing reads what is made of it ([`super::fuse::fused_schedule`]).
+    pub(super) fn idle(&self, n: usize) -> bool {
+        let functions = self.plan.nodes[n].decl.functions.iter().enumerate();
+        functions.filter(|(_, f)| f.writes_state()).any(|(f, _)| !self.schedule.contains(&(n, f)))
+    }
+
     /// Node `n` as a far machine's run, where it is one.
     pub(super) fn far_run(&self, n: usize) -> Option<&crate::far::Running> {
         self.dynamic[n].as_any().downcast_ref()
@@ -116,7 +123,8 @@ impl Program {
     /// Of this program taking over from `old`, `nodes` its nodes' ones there: the nodes made
     /// otherwise themselves (of another component, without other features, of those they declare, or
     /// reading something else), and those starting over with them: made of one of those, in either
-    /// program, or made otherwise in more than their features. A node only one of the two has is no
+    /// program, or made otherwise in more than their features, or holding a state `old` did not
+    /// keep up and this does ([`Program::idle`]). A node only one of the two has is no
     /// such: observing an edge may bring input nodes, and a node reading what a feature brings
     /// declares it. A far machine's run is one made otherwise where a node there is. Then every
     /// node of either kind, gates too.
@@ -137,7 +145,10 @@ impl Program {
         let of = self.made_of(&changed.iter().map(|c| c.0).chain(given(new)).collect::<Vec<_>>());
         let of_old = old.made_of(&changed.iter().map(|c| c.1).chain(given(was)).collect::<Vec<_>>());
         let all = both().filter(|c| of.contains(&c.0) || of_old.contains(&c.1) || changed.contains(c)).map(|c| c.0).collect();
-        let fresh = both().filter(|&(n, m)| of.contains(&n) || of_old.contains(&m) || rebound(n, m) || others.contains(&(n, m)));
+        // A state the runs did not keep up, nothing reading it, is as it was left: read again, it
+        // starts over as one made anew, given what is held now.
+        let left = |n: usize, m: usize| old.idle(m) && !self.idle(n);
+        let fresh = both().filter(|&(n, m)| of.contains(&n) || of_old.contains(&m) || rebound(n, m) || others.contains(&(n, m)) || left(n, m));
         // Never one the caller has a hand on, as a gate: its state is its link.
         let fresh = fresh.map(|(n, _)| n).filter(|n| !self.hands_on.contains(n)).collect();
         (changed.into_iter().map(|c| c.0).collect(), fresh, all)
