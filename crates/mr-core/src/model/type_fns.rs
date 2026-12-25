@@ -17,7 +17,10 @@ pub struct TypeFn {
     /// Per API whose code is text, the adapter: code giving the function from the type's other
     /// functions, which works for every provider but slower; compiled in for a reader that
     /// requires the function where its provider lacks it. Text as for `default`. A reader
-    /// requiring it of a provider lacking it is refused in an API with no adapter.
+    /// requiring it of a provider lacking it is refused in an API with no adapter. Of a native API
+    /// that builds code together, the item of its code making what `native` makes, for the build
+    /// to compile in (scalar: `MODULE::{giving_NAME}`); with none here such a reader is not
+    /// built and is given `native`'s value.
     pub adapter: &'static [(&'static str, &'static str)],
     /// The adapter for native APIs, as `adapter`: a value of the type giving the function so, every
     /// other function being that of the value taken (of several functions lacking, one's

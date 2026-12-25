@@ -9,6 +9,8 @@ use mr_core::{ApiType, Category, Cursor, Difference, Element, Field, Number, Por
 pub mod dag;
 pub(crate) mod gapped;
 pub mod kept;
+#[cfg(feature = "planted")]
+pub mod planted;
 pub(crate) mod octants;
 pub(crate) mod pointer_tree;
 pub(crate) mod stepping;
@@ -80,12 +82,13 @@ const EMPTY_SIDE: TypeFn = TypeFn {
 /// The optional function `empty` (is this whole box empty?): a provider offers it
 /// (`.offers("empty")` on its output) when it answers better than "cannot say"; the default
 /// says `false`; the adapter asks [`VoxelVolume::material`] of every cell of the box inside the
-/// bounds ([`empty_adapted`]).
+/// bounds ([`empty_adapted`]). A reader requiring it is promised only that no box is wrongly
+/// said empty: a provider's own may say `false` of an empty box, where the adapter is exact.
 pub(crate) const EMPTY: TypeFn = TypeFn {
     name: "empty",
     default: &[("wgsl", "fn $self.PORT.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool { return false; }\n")],
-    adapter: &[("wgsl", EMPTY_ADAPTED_WGSL)],
-    ..TypeFn::NONE
+    adapter: &[("wgsl", EMPTY_ADAPTED_WGSL), ("scalar", concat!(module_path!(), "::{giving_empty}"))],
+    native: Some(emptied),
 };
 
 /// [`EMPTY`]'s adapter in WGSL, as [`empty_adapted`].
@@ -104,13 +107,50 @@ fn $self.PORT.empty(lo: vec3<i32>, hi: vec3<i32>) -> bool {
 }
 ";
 
-/// What [`EMPTY`]'s adapter answers in WGSL: from the volume's other functions, every cell of
-/// the box inside the bounds asked its material (slow, always exact); for code that wants an
-/// exact `empty` of any volume (the scalar API compiles in no adapter).
-pub fn empty_adapted(v: &(dyn VoxelVolume + Send + Sync), lo: [i32; 3], hi: [i32; 3]) -> bool {
+/// What [`EMPTY`]'s adapter answers: from the volume's other functions, every cell of the box
+/// inside the bounds asked its material (slow, always exact).
+#[inline]
+pub fn empty_adapted<V: VoxelVolume + ?Sized>(v: &V, lo: [i32; 3], hi: [i32; 3]) -> bool {
     let (blo, bhi) = v.bounds();
     let (a, b) = ([0, 1, 2].map(|i| lo[i].max(blo[i])), [0, 1, 2].map(|i| hi[i].min(bhi[i])));
     (a[2]..b[2]).all(|z| (a[1]..b[1]).all(|y| (a[0]..b[0]).all(|x| v.material([x, y, z]) == 0)))
+}
+
+/// A volume giving [`EMPTY`] by its adapter ([`empty_adapted`]), all else as the one inside does.
+pub struct Emptied<V>(V);
+
+impl<V: VoxelVolume> VoxelVolume for Emptied<V> {
+    #[inline]
+    fn bounds(&self) -> ([i32; 3], [i32; 3]) {
+        self.0.bounds()
+    }
+    #[inline]
+    fn material(&self, cell: [i32; 3]) -> u16 {
+        self.0.material(cell)
+    }
+    #[inline]
+    fn empty(&self, lo: [i32; 3], hi: [i32; 3]) -> bool {
+        empty_adapted(&self.0, lo, hi)
+    }
+    #[inline]
+    fn empty_side(&self) -> i32 {
+        self.0.empty_side()
+    }
+    #[inline]
+    fn material_at(&self, cell: [i32; 3], at: &mut Cursor) -> u16 {
+        self.0.material_at(cell, at)
+    }
+}
+
+/// `v` giving `empty` by its adapter: for built code, the scalar adapter of [`EMPTY`].
+#[inline]
+pub fn giving_empty<V: VoxelVolume>(v: V) -> Emptied<V> {
+    Emptied(v)
+}
+
+/// The volume `v` (natively) giving `empty` by its adapter.
+fn emptied(v: &mr_core::Value) -> mr_core::Value {
+    Box::new(Arc::new(giving_empty(v.downcast_ref::<Value>().expect("a voxel volume").clone())) as Value)
 }
 
 /// What a voxel-volume edge carries.

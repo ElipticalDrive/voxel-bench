@@ -1,7 +1,8 @@
 //! The calls of a volume, counted: a planted pass-through between the spine's storage and its
 //! walk counts each call of the volume (its port the storage's own, so it offers what the
 //! storage offers and the walk picks the same code) and changes no hit. Parts are found by the
-//! spine's shape and their ports' types, never by name. Linked against the library as other
+//! spine's shape and their ports' types, never by name. And the type's adapter of `empty` in a
+//! reader requiring it ([`planted`]). Linked against the library as other
 //! crates link it (`tests/linked.rs`): it reaches mr-testing, which the unit tests may not
 //! (`tests/one_library.rs`).
 use std::any::TypeId;
@@ -12,7 +13,8 @@ use mr_core::structure::{EdgeSpec, End, NodeSpec};
 use mr_core::{Access, Component, Cursor, Domain, DynNode, FnDecl, BuiltStructure, Io, Library, Options};
 use mr_core::{Out, Port, Program, Read, Stored, Write};
 
-use mr_parts::edges::voxel_volume::{Value, VoxelVolume};
+use mr_parts::edges::voxel_volume::{Value, VoxelVolume, generators::cells_volume, planted, port};
+use mr_parts::planted as shapes;
 
 /// The camera's grid: one ray per pixel.
 const SCREEN: [u32; 2] = [64, 40];
@@ -185,7 +187,7 @@ impl Spine {
 /// The library with a counting pass-through `counted_K` for the K-th storage, counting in
 /// `counts`; the storages (parts reading what the spine's storage reads and giving a voxel
 /// volume), the walks (parts reading a voxel volume and giving what the spine's walk gives).
-fn planted(spine: &Spine, counts: &Arc<Counts>) -> (Library, Vec<Store>, Vec<Walk>) {
+fn counting(spine: &Spine, counts: &Arc<Counts>) -> (Library, Vec<Store>, Vec<Walk>) {
     let mut lib = mr_parts::library();
     let volume = TypeId::of::<Value>();
     let changes = spine.ty(&lib, &spine.store, true);
@@ -228,7 +230,7 @@ fn hits(g: &BuiltStructure, lib: &Library, world: &str) -> Result<(std::sync::Ar
 #[test]
 fn the_counted_volume_answers_as_the_volume() {
     let (spine, counts) = (spine(), Arc::new(Counts::default()));
-    let (lib, stores, walks) = planted(&spine, &counts);
+    let (lib, stores, walks) = counting(&spine, &counts);
     let node = |id: &str| spine.g.nodes.iter().find(|n| n.id == id).unwrap().component.clone();
     let k = stores.iter().position(|s| s.0 == node(&spine.store)).expect("the spine's storage");
     let walk = *walks.iter().find(|w| w.0 == node(&spine.walk)).expect("the spine's walk");
@@ -239,4 +241,99 @@ fn the_counted_volume_answers_as_the_volume() {
     let through = hits(&spine.structure(store, walk, Some(&counted)), &lib, world).unwrap().0;
     assert!(counts.0.load(Ordering::SeqCst) > 0, "calls counted");
     assert!(direct.iter().any(|&w| w != 0) && direct == through, "the same hits");
+}
+
+/// Per index `k`: twice the word there, and 1 more if every cell of box `k` is of material 0,
+/// each asked its own.
+struct EveryCell;
+
+impl DynNode for EveryCell {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let (v, volume): (&Vec<u32>, &Value) = (io.input(1), io.input(2));
+        let empty = |k: u32| {
+            let (lo, hi) = planted::of(k);
+            let row = |y, z| (lo[0]..hi[0]).all(|x| volume.material([x, y, z]) == 0);
+            (lo[2]..hi[2]).all(|z| (lo[1]..hi[1]).all(|y| row(y, z)))
+        };
+        let out: Vec<u32> = io.places().map(|px| 2 * v[px[0] as usize] + empty(px[0]) as u32).collect();
+        io.put(0, out);
+    }
+}
+
+/// A reader stating scalar code, requiring `empty` of a storage offering none, is given the
+/// type's adapter: compiled in, around a storage compiled in or one called, or called; each gives
+/// what every cell asked gives.
+#[test]
+fn an_adapter_is_compiled_into_the_code_of_its_reader() {
+    use mr_testing::Framed;
+    let _keep = mr_core::Keep::new();
+    let mut lib = mr_parts::library();
+    const BOXES: [u32; 2] = [planted::SIDE.pow(3), 1];
+    let apis = shapes::apis(&lib);
+    let native = apis.0;
+    let list = move |name| shapes::list(name, apis);
+    let over = move |name, reads| FnDecl {
+        reads,
+        writes: vec![Write::Output { port: 0, how: Out::One }],
+        apis: vec![native],
+        ..FnDecl::new(name, Domain::Grid(mr_core::Extent { input: 0, shape: &shapes::FLAT }))
+    };
+    let part = move |inputs, output, f, new: fn(&mr_core::Knobs) -> Box<dyn DynNode>, code: Option<&'static str>| Component {
+        inputs,
+        outputs: vec![output],
+        functions: vec![f],
+        code: code.map(|c| (native, c)).into_iter().collect(),
+        ..Component::new("A planted part.", mr_core::node_maker(new))
+    };
+    let ramp = move || part(vec![list("size")], list("v"), over("ramp", vec![]), |_| Box::new(shapes::Ramp), Some(shapes::RAMP));
+    let both = || vec![Read::Input { input: 1, how: Access::AtOwn }, Read::Input { input: 2, how: Access::Calls }];
+    let boxes = move || {
+        let inputs = vec![list("size"), list("v"), port("volume").requires("empty")];
+        part(inputs, list("out"), over("boxes", both()), |_| Box::new(planted::Boxes), Some(planted::BOXES))
+    };
+    let every = move || part(vec![list("size"), list("v"), port("volume")], list("out"), over("every", both()), |_| Box::new(EveryCell), None);
+    // The storage with no code to build: called at run time.
+    let called = || Component { code: vec![], ..cells_volume::reference() };
+    lib.components_mut().extend([
+        ("size", mr_core::component_maker(move || shapes::size(&BOXES, apis))),
+        ("ramp", mr_core::component_maker(ramp)),
+        ("boxes", mr_core::component_maker(boxes)),
+        ("every", mr_core::component_maker(every)),
+        ("cells", mr_core::component_maker(cells_volume::reference)),
+        ("called_cells", mr_core::component_maker(called)),
+    ]);
+    for (storage, fuse) in [("cells", false), ("cells", true), ("called_cells", true)] {
+        let what = format!("{storage}, fuse {fuse}");
+        let g = mr_testing::built(|s| {
+            let n = s.node("size").named("n");
+            let store = s.node(storage).named("store");
+            store.read("changes", s.input("world").named("world"));
+            let ramp = s.node("ramp").named("ramp");
+            ramp.read("size", n.out("size"));
+            for reader in ["boxes", "every"] {
+                let r = s.node(reader).named(reader);
+                r.read("size", n.out("size"));
+                r.read("v", ramp.out("v"));
+                r.read("volume", store.out("volume"));
+                s.output(r.out("out")).named(reader);
+            }
+        });
+        let options = Options { fuse, builds: mr_core::Builds::Wait, swap_checks: 0, ..Options::default() };
+        let p = mr_core::Program::compile_with(&g, &lib, options).unwrap_or_else(|e| panic!("{what}: {e:?}"));
+        let shown = |edge: &str| p.edges().iter().find(|e| e.edge == edge).expect("the edge").clone();
+        let how = |edge: &str| shown(edge).how.to_string();
+        let given = vec![mr_core::FnGiven { name: "empty", how: mr_core::Given::Adapter }];
+        assert_eq!(shown("store.volume -> boxes.volume").functions, given, "{what}");
+        assert_eq!(how("store.volume -> boxes.volume") == "compiled into its caller", fuse && storage == "cells", "{what}: {}", how("store.volume -> boxes.volume"));
+        assert_eq!(how("ramp.v -> boxes.v") == "fused", fuse, "{what}: {}", how("ramp.v -> boxes.v"));
+        let mut p = mr_testing::fed(p);
+        let mut told = false;
+        for frame in 0..4 {
+            let out: std::collections::HashMap<String, Vec<u32>> = p.stored().unwrap_or_else(|f| panic!("{what}: {f}")).into_iter().map(|o| (o.0.clone(), o.1.to_vec())).collect();
+            assert_eq!(out["boxes"], out["every"], "{what}, frame {frame}");
+            let says = |bit| out["every"].iter().any(|v| v % 2 == bit);
+            told |= says(0) && says(1);
+        }
+        assert!(told, "{what}: some box is empty and some is not");
+    }
 }
