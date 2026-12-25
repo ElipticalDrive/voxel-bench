@@ -21,6 +21,9 @@
   network, an edge between them a gate with a real far end. The purposes a machine serves
   (server, client, a farm) are no concepts of the system: they are programs and where their
   parts are placed.
+- **◇** A structure names device slots only, each GPU of a machine a slot of its own; the run
+  says which hardware each slot is. A slot the run does not give is refused by name: no other
+  device stands in for it.
 - **◇** The two ends of an edge between machines compare what each runs: the structure's cut
   (each unit, node and edge), and per component it uses its declared ports and functions and
   the digest of each part of code it runs. A component a program defines counts as a shipped

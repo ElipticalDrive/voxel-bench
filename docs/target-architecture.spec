@@ -628,6 +628,7 @@ D1a o  must   all x | "x is a rule (scheduling, state, growth, emission, crossin
               -- no separate architecture for CPUs
 D2  o  never  some c: Component | knows(c, "hardware") or opens_device(c)
 D2a o  must   maps_slots(Host)                                 -- the host maps device slots to hardware
+D2b p  must   "a structure names device slots only, each GPU of a machine a slot of its own; the run says which hardware each slot is; a slot it does not give is refused by name, no other device standing in for it"
 D3  o  may    all e: Edge | crosses_devices(e)                 -- and so kernels
 D3a o  accept all e: Edge | cost(e, "crossing devices")        -- known and accepted
 D3b p  must   all e: Edge | crosses_devices(e) and stored(e) => "the value crosses through" stored_form(type(e))
