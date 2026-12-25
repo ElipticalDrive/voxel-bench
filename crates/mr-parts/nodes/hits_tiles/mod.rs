@@ -11,6 +11,7 @@ mr_core::node_type! {
         camera: camera::Value,
         view: camera_data::View,
     }
+    same { [hits, changes] }
     gives { tiles: tiles::Value }
     form: &[MetaField::IS_COMPARED],
 }

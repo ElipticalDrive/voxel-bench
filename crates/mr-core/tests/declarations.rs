@@ -87,7 +87,7 @@ fn a_declaration_of_only_the_required_fields_equals_the_one_written_in_full() {
     let g = FnDecl { name: "f", domain: Domain::Once, reads: vec![read], writes: vec![], pure: true, apis: vec![], chooses: None, band: 1 };
     assert_eq!(format!("{f:?}"), format!("{g:?}"));
     let t = NodeType { doc: "A type.", form: &[MetaField::IS_COMPARED], ..Default::default() };
-    let u = NodeType { doc: "A type.", is: None, inputs: vec![], optional: vec![], outputs: vec![], checked_by: vec![], form: &[MetaField::IS_COMPARED] };
+    let u = NodeType { doc: "A type.", is: None, inputs: vec![], optional: vec![], same: vec![], outputs: vec![], checked_by: vec![], form: &[MetaField::IS_COMPARED] };
     assert_eq!(format!("{t:?}"), format!("{u:?}"));
     let s = Stored { fields: &[], ..Stored::new(2, upload, download) };
     let full = Stored { words: 2, types: &[], shared: None, upload, download, held: 0, measure: None, fields: &[], input_knobs: &[], form: None, combine: None };
@@ -323,4 +323,24 @@ fn every_domain_built_is_refused_lacking_what_its_build_takes() {
             None => assert!(refused.is_empty(), "{refused:?}"),
         }
     }
+}
+
+/// Inputs a node type states to be of the same data are inputs of it, two at least, each in one
+/// group: anything else is refused, naming the type and the input.
+#[test]
+fn inputs_of_the_same_data_are_two_or_more_the_type_has() {
+    fn refused(same: &'static [&'static [&'static str]]) -> Vec<String> {
+        static SAME: std::sync::Mutex<&'static [&'static [&'static str]]> = std::sync::Mutex::new(&[]);
+        *SAME.lock().unwrap() = same;
+        fn taking() -> NodeType {
+            let same = SAME.lock().unwrap().iter().map(|g| g.to_vec()).collect();
+            NodeType { inputs: vec![("a", EdgeOf::of::<u32>())], optional: vec![("b", EdgeOf::of::<u32>())], same, ..typed() }
+        }
+        meta::refused(&Library::new(vec![], vec![("number", taking)], vec![]))
+    }
+    let said = |inputs: &str, why: &str| vec![format!("node type `number` states its inputs {inputs} to be of the same data{why}")];
+    assert_eq!(refused(&[&["a", "b"]]), Vec::<String>::new());
+    assert_eq!(refused(&[&["a"]]), said("`a`", ": that takes two inputs at least"));
+    assert_eq!(refused(&[&["a", "c"]]), said("`a`, `c`", ", but it has no input `c`"));
+    assert_eq!(refused(&[&["a", "a"]]), said("`a`, `a`", ", but names `a` twice: an input stands in one group, once"));
 }

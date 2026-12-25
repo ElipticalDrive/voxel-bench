@@ -161,6 +161,10 @@ pub struct NodeType {
     /// Optional inputs a component of the type may have beside those. One may have others too,
     /// under names of its own: no optional input makes another type.
     pub optional: Vec<(&'static str, EdgeOf)>,
+    /// Groups of inputs, by name, expected to be of the same data (hits, and the query they were
+    /// asked of): a check feeds the inputs of a group from one source ([`crate::check`]). An
+    /// input stands in one group at most; an optional one a component lacks is none of its own.
+    pub same: Vec<Vec<&'static str>>,
     /// The outputs its nodes give.
     pub outputs: Vec<(&'static str, EdgeOf)>,
     /// On a source's type (no inputs): the node types whose references check that its outputs

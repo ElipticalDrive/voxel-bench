@@ -191,7 +191,8 @@ impl<'s> Node<'s> {
 /// placed node of the type, which is the type's identity, with a method per input and a field per
 /// output, by their names, beside a node's own (`named`, `knob`, `within`, `api`, `on`, `read`; a
 /// port of such a name is refused by the compiler). `may_take` lists the inputs its components
-/// may have beside those it takes (optional), `checked_by` the node types checking a source's
+/// may have beside those it takes (optional), `same` the groups of inputs expected to be of the
+/// same data ([`NodeType::same`](crate::NodeType::same)), `checked_by` the node types checking a source's
 /// contract ([`CheckedBy`](crate::CheckedBy)), each as `(what it takes) -> (what it gives)`.
 #[macro_export]
 macro_rules! node_type {
@@ -199,6 +200,7 @@ macro_rules! node_type {
         $name:ident: $doc:literal;
         takes { $($input:ident: $takes:ty),* $(,)? }
         $(may_take { $($more:ident: $may:ty),* $(,)? })?
+        $(same { $([$($of:ident),* $(,)?]),* $(,)? })?
         gives { $($output:ident: $gives:ty),* $(,)? }
         $(checked_by { $(($($checks:ty),*) -> ($($finds:ty),*)),* $(,)? })?
         form: $form:expr $(,)?
@@ -210,6 +212,7 @@ macro_rules! node_type {
                 is: Some(std::any::TypeId::of::<$name<'static>>()),
                 inputs: vec![$((stringify!($input), $crate::EdgeOf::of::<$takes>())),*],
                 optional: vec![$($((stringify!($more), $crate::EdgeOf::of::<$may>())),*)?],
+                same: vec![$($(vec![$(stringify!($of)),*]),*)?],
                 outputs: vec![$((stringify!($output), $crate::EdgeOf::of::<$gives>())),*],
                 checked_by: vec![$($($crate::CheckedBy {
                     inputs: vec![$($crate::EdgeOf::of::<$checks>()),*],

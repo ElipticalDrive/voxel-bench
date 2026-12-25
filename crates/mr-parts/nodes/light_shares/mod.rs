@@ -39,6 +39,7 @@ mr_core::node_type! {
         pictures: pictures::Value,
         transmission: transmission::Value,
     }
+    same { [hits, query] }
     gives { share: light_share::Value }
     form: &[MetaField::IS_COMPARED],
 }

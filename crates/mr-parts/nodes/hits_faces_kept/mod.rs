@@ -12,6 +12,7 @@ mr_core::node_type! {
         volume: voxel_volume::Value,
         drawn: ray_query::laid::Value,
     }
+    same { [hits, volume] }
     gives { faces: faces::Value }
     form: &[MetaField::IS_COMPARED],
 }

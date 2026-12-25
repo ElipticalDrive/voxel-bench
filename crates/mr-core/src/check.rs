@@ -1350,7 +1350,9 @@ fn covers(out: &crate::Port, input: &crate::Port) -> bool {
 /// changes no check's inputs.
 /// The ways, a sum and never a product: each generator's first way (its inputs at their first
 /// ways), left to the compiler, then at `place` where it has code there; then the first
-/// generator's inputs' other ways, one input at a time, the others at their first. The first
+/// generator's inputs' other ways, one input at a time, the others at their first, those of the
+/// same data together ([`Together`]). A generator whose first ways of such inputs have no source
+/// in common gives none. The first
 /// way is the reference generator's; a generator's own inputs are made the same way, inside the
 /// regions of their type among `made`, else anywhere.
 #[allow(clippy::too_many_arguments)]
@@ -1381,46 +1383,51 @@ fn ways_of(lib: &Library, port: &crate::Port, inside: &[Region], made: &[Region]
     for (p, o, stay) in generators {
         let c = &p.component;
         let lead = firsts.is_empty();
+        // Its inputs, each with its ways; none where one it always needs has none.
+        let mut inputs: Vec<(usize, Vec<Provided>)> = vec![];
+        let mut fed = true;
+        for (i, input) in c.inputs.iter().enumerate() {
+            let within: Vec<Region> = made.iter().filter(|m| (m.ty)() == input.typed()).copied().collect();
+            let ways = ways_of(lib, input, &within, made, place, depth - 1, seed, cap, known);
+            if !ways.is_empty() {
+                inputs.push((i, ways));
+            } else if input.need == Need::Always {
+                fed = false;
+                break;
+            }
+        }
+        let together = Together::of(&same_data(lib, c), &inputs.iter().map(|(i, ways)| (*i, ways.iter().map(|(w, _)| w).collect())).collect::<Vec<_>>());
+        let at_first = vec![0; inputs.len()];
+        if !fed || !together.agree(&at_first) {
+            continue;
+        }
         // At `place` only where it has code there: else no way, refused whatever the device.
         let at_place = lib.has_code(c, place.api).then_some((unit, Some(place.api)));
         for (j, (k, api)) in [(None, None)].into_iter().chain(at_place).enumerate() {
-            let mut first = Generated::new(check_structure());
-            let mut n = node("p", p.name, c, k, api, seed);
-            n.knobs.extend(stay.iter().cloned());
-            first.node(n, true);
-            // The other ways of its inputs, one at a time: of the lead provider, unplaced.
-            let mut others: Vec<(Generated, bool)> = vec![];
-            let mut fed = true;
-            for (i, input) in c.inputs.iter().enumerate() {
-                let within: Vec<Region> = made.iter().filter(|m| (m.ty)() == input.typed()).copied().collect();
-                let ways = ways_of(lib, input, &within, made, place, depth - 1, seed, cap, known);
-                let Some((way0, _)) = ways.first() else {
-                    if input.need == Need::Always {
-                        fed = false;
-                        break;
-                    }
-                    continue;
-                };
-                let feed = |g: &mut Generated, w: usize, (way, id, out): &Way| {
-                    let from = g.splice(lib, way, &way_prefix(i, w), id);
-                    g.edge(lib, edge((&from, out), ("p", input.name)));
-                };
-                for (g, _) in &mut others {
-                    feed(g, 0, way0);
+            let fed_by = |picks: &[usize]| -> Way {
+                let mut g = Generated::new(check_structure());
+                let mut n = node("p", p.name, c, k, api, seed);
+                n.knobs.extend(stay.iter().cloned());
+                g.node(n, true);
+                for ((i, ways), &w) in inputs.iter().zip(picks) {
+                    let ((way, id, out), _) = &ways[w];
+                    let from = g.splice(lib, way, &way_prefix(*i, w), id);
+                    g.edge(lib, edge((&from, out), ("p", c.inputs[*i].name)));
                 }
-                if lead && j == 0 {
-                    for (w, (way, own)) in ways.iter().enumerate().skip(1).take(cap.saturating_sub(others.len())) {
-                        let mut g = first.clone();
-                        feed(&mut g, w, way);
-                        others.push((g, *own));
-                    }
+                (g, "p".to_string(), c.outputs[o].name)
+            };
+            firsts.push((fed_by(&at_first), !lead && j == 0));
+            // The other ways of its inputs, one at a time or together: of the lead provider,
+            // unplaced.
+            if lead && j == 0 {
+                let mut others = together.alone(&at_first);
+                others.truncate(cap);
+                rest.extend(others.into_iter().map(|(f, w, picks)| (fed_by(&picks), inputs[f].1[w].1)));
+                for members in together.moves(&at_first) {
+                    let mut picks = at_first.clone();
+                    members.iter().for_each(|(f, ways)| picks[*f] = ways[0]);
+                    rest.push((fed_by(&picks), true));
                 }
-                feed(&mut first, 0, way0);
-            }
-            if fed {
-                let out = c.outputs[o].name;
-                firsts.push(((first, "p".to_string(), out), !lead && j == 0));
-                rest.extend(others.into_iter().map(|(g, own)| ((g, "p".to_string(), out), own)));
             }
         }
     }
@@ -1428,6 +1435,113 @@ fn ways_of(lib: &Library, port: &crate::Port, inside: &[Region], made: &[Region]
     firsts.truncate(cap);
     known.insert(key, firsts.clone());
     firsts
+}
+
+/// The groups of inputs of `c` its node type states to be of the same data
+/// ([`crate::NodeType::same`]), by index, those `c` has of each: two at least.
+fn same_data(lib: &Library, c: &Component) -> Vec<Vec<usize>> {
+    let made = lib.made();
+    let Some(t) = made.type_at(c) else { return vec![] };
+    let at = |name: &&str| c.inputs.iter().position(|i| i.name == *name);
+    made.types[t].1.same.iter().map(|g| g.iter().filter_map(at).collect::<Vec<_>>()).filter(|g| g.len() > 1).collect()
+}
+
+/// A node a way's value is made from in the end: its component and its knobs, by name.
+type Source = (String, Vec<(String, u64)>);
+
+/// The sources of `way`: its nodes reading no other.
+fn sources(way: &Way) -> Vec<Source> {
+    let joined = way.0.joined();
+    let made = joined.nodes.iter().filter(|n| !joined.edges.iter().any(|e| e.to.node == n.id)).map(|n| {
+        let mut knobs: Vec<(String, u64)> = n.knobs.iter().map(|(k, v)| (k.clone(), v.to_bits())).collect();
+        knobs.sort();
+        (n.component.clone(), knobs)
+    });
+    made.collect()
+}
+
+/// The feeds of one node and those among them of the same data: the ways of a group agree where
+/// all the sources of one of them ([`sources`]) are sources of every other (a query of a world,
+/// and hits made from that world and a camera). Feeds and their ways by index.
+struct Together {
+    groups: Vec<Vec<usize>>,
+    /// Per feed, per way, its sources (of a feed in no group: none said), each source by a number.
+    made: Vec<Vec<Vec<usize>>>,
+}
+
+impl Together {
+    /// Of `feeds`, each the input it feeds and its ways, the inputs of each of `same` one group.
+    fn of(same: &[Vec<usize>], feeds: &[(usize, Vec<&Way>)]) -> Together {
+        let at = |input: &usize| feeds.iter().position(|(i, _)| i == input);
+        let groups: Vec<Vec<usize>> = same.iter().map(|g| g.iter().filter_map(at).collect::<Vec<_>>()).filter(|g| g.len() > 1).collect();
+        let mut known: Vec<Source> = vec![];
+        let mut number = |s: Source| {
+            known.iter().position(|k| *k == s).unwrap_or_else(|| {
+                known.push(s);
+                known.len() - 1
+            })
+        };
+        let mut made: Vec<Vec<Vec<usize>>> = vec![];
+        for (f, (_, ways)) in feeds.iter().enumerate() {
+            let grouped = groups.iter().any(|g| g.contains(&f));
+            made.push(ways.iter().map(|w| if grouped { sources(w).into_iter().map(&mut number).collect() } else { vec![] }).collect());
+        }
+        Together { groups, made }
+    }
+
+    /// Whether way `w` of feed `f` is made from all of `sources`.
+    fn holds(&self, f: usize, w: usize, sources: &[usize]) -> bool {
+        sources.iter().all(|s| self.made[f][w].contains(s))
+    }
+
+    /// Whether the ways `picks` (one per feed) of every group agree.
+    fn agree(&self, picks: &[usize]) -> bool {
+        self.groups.iter().all(|g| g.iter().any(|&m| g.iter().all(|&f| self.holds(f, picks[f], &self.made[m][picks[m]]))))
+    }
+
+    /// The picks differing from `picks` in one feed alone, each other way of it once, those
+    /// that agree: each with the feed and its way.
+    fn alone(&self, picks: &[usize]) -> Vec<(usize, usize, Vec<usize>)> {
+        let mut found = vec![];
+        for (f, ways) in self.made.iter().enumerate() {
+            for w in (0..ways.len()).filter(|&w| w != picks[f]) {
+                let mut other = picks.to_vec();
+                other[f] = w;
+                if self.agree(&other) {
+                    found.push((f, w, other));
+                }
+            }
+        }
+        found
+    }
+
+    /// The moves of a group to other data than `picks` hold: per other source (or least set of
+    /// them) every member has a way from, each member with its ways from it, one at least; a
+    /// member made from it already stays. Those moving one member alone are among
+    /// [`Together::alone`]. A sum over the sources, whatever the members' ways are many.
+    fn moves(&self, picks: &[usize]) -> Vec<Vec<(usize, Vec<usize>)>> {
+        let mut found = vec![];
+        for g in &self.groups {
+            let from = |sources: &[usize]| -> Vec<(usize, Vec<usize>)> {
+                let ways = |f: usize| match self.holds(f, picks[f], sources) {
+                    true => vec![picks[f]],
+                    false => (0..self.made[f].len()).filter(|&w| self.holds(f, w, sources)).collect(),
+                };
+                g.iter().map(|&f| (f, ways(f))).collect()
+            };
+            let mut shared: Vec<&Vec<usize>> = vec![];
+            for s in g.iter().flat_map(|&f| &self.made[f]) {
+                if !shared.contains(&s) && from(s).iter().all(|(_, ways)| !ways.is_empty()) {
+                    shared.push(s);
+                }
+            }
+            let within = |a: &[usize], b: &[usize]| a.iter().all(|s| b.contains(s));
+            let least = shared.iter().filter(|s| !shared.iter().any(|t| within(t, s) && !within(s, t)));
+            let moved = |members: &Vec<(usize, Vec<usize>)>| members.iter().filter(|(f, ways)| *ways != [picks[*f]]).count() > 1;
+            found.extend(least.map(|s| from(s)).filter(moved));
+        }
+        found
+    }
 }
 
 /// Whether component `name` is a generator: fed only by generators, feeding a structure from
@@ -1546,7 +1660,7 @@ fn check_structure() -> BuiltStructure {
 #[allow(clippy::too_many_arguments)]
 fn structures(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, seed: u32, cap: usize, whole: bool, modes: &[(&'static str, Mode)], setup: &Setup) -> Result<Candidates, String> {
     if probes_contract(c, r) {
-        let sets = contract_structures(lib, name, c, reference, r, place, seed, whole, modes).into_iter().map(|g| (g, vec![])).collect();
+        let sets = contract_structures(lib, name, c, reference, r, place, seed, whole, modes).into_iter().map(|g| (g, vec![], Together::of(&[], &[]))).collect();
         return Ok(Candidates { sets, shown: vec![], alike: vec![] });
     }
     let unit = place.unit.as_ref().map(|(k, _)| k.as_str());
@@ -1655,6 +1769,8 @@ fn structures(lib: &Library, name: &str, c: &Component, reference: &str, r: &Com
     // Inputs: each fed once, read by both; every way of feeding them tried.
     let mut feeds = vec![];
     let deep = deep(c, setup.made);
+    let same = same_data(lib, c);
+    let group = |i: usize| same.iter().position(|g| g.contains(&i));
     for (i, input) in c.inputs.iter().enumerate() {
         // None where the input is optional and the reference lacks it ([`unpaired`]).
         let ri = pairing(input, &r.inputs).map(|k| r.inputs[k].name);
@@ -1665,10 +1781,16 @@ fn structures(lib: &Library, name: &str, c: &Component, reference: &str, r: &Com
             }
         }
         // Inputs of one type are fed different samples, so that a node telling them apart is seen to.
-        // One the reference lacks takes a seed no paired input has, of whatever type.
-        let like = match ri {
-            Some(_) => c.inputs[..i].iter().filter(|p| p.typed() == input.typed()).count(),
-            None => c.inputs.len() + i,
+        // One the reference lacks takes a seed no paired input has, of whatever type. Inputs of
+        // the same data take one seed, which no other input of a type among theirs has.
+        let like = match (group(i), ri) {
+            (Some(g), _) => g,
+            (None, Some(_)) => {
+                let alike = |k: &usize| c.inputs[*k].typed() == input.typed();
+                let taken = if same.iter().flatten().any(alike) { same.len() } else { 0 };
+                taken + (0..i).filter(|k| group(*k).is_none()).filter(alike).count()
+            }
+            (None, None) => c.inputs.len() + i,
         } as u32;
         let asked = reads_kept(c, modes, input);
         let mut ways = providers(lib, &asked, &inside, &deep, place, seed.wrapping_add(like.wrapping_mul(0x1_0001)), cap);
@@ -1690,7 +1812,12 @@ fn structures(lib: &Library, name: &str, c: &Component, reference: &str, r: &Com
         let member = input.standing().map(|_| input.reads[0].0.to_string());
         feeds.push(Feed { input: i, member, c: input.name, refs: ri.map_or(vec![], |r| refs.iter().map(|id| (id.clone(), r)).collect()), ways, own, spare });
     }
-    Ok(Candidates { sets: vec![(base, feeds)], shown, alike })
+    let together = Together::of(&same, &feeds.iter().map(|f| (f.input, f.ways.iter().collect())).collect::<Vec<_>>());
+    if !together.agree(&vec![0; feeds.len()]) {
+        let named: Vec<String> = same.iter().map(|g| g.iter().map(|&i| format!("`{}`", c.inputs[i].name)).collect::<Vec<_>>().join(", ")).collect();
+        return Err(format!("its node type states its inputs {} to be of the same data, but the first generators of their types make them from no source in common", named.join(" and ")));
+    }
+    Ok(Candidates { sets: vec![(base, feeds, together)], shown, alike })
 }
 
 /// A node's iterated edges, as [`iterations`] gives them.
@@ -1733,7 +1860,7 @@ impl At {
 /// of ways of feeding several inputs is too many to hold): per base structure, each combination of
 /// its feeds' ways, the last feed's way changing fastest.
 struct Candidates {
-    sets: Vec<(Generated, Vec<Feed>)>,
+    sets: Vec<(Generated, Vec<Feed>, Together)>,
     /// Per output of the checked node shown by structure outputs (its index), those outputs
     /// (theirs and the reference's, directly or through a probe), each with the parts its
     /// type states, by name.
@@ -1745,7 +1872,7 @@ struct Candidates {
 
 impl Candidates {
     fn len(&self) -> usize {
-        self.sets.iter().map(|(_, feeds)| feeds.iter().map(|f| f.ways.len()).product::<usize>()).sum()
+        self.sets.iter().map(|(_, feeds, _)| feeds.iter().map(|f| f.ways.len()).product::<usize>()).sum()
     }
 
     fn extend(&mut self, other: Candidates) {
@@ -1779,7 +1906,7 @@ impl Candidates {
 
     /// Where the `k`-th structure is: its base structure and the way of each of its feeds.
     fn locate(&self, mut k: usize) -> (usize, Vec<usize>) {
-        for (s, (_, feeds)) in self.sets.iter().enumerate() {
+        for (s, (_, feeds, _)) in self.sets.iter().enumerate() {
             let n: usize = feeds.iter().map(|f| f.ways.len()).product();
             if k >= n {
                 k -= n;
@@ -1798,7 +1925,7 @@ impl Candidates {
     /// The index of the structure made of base `s` with the ways `picks`
     /// ([`Candidates::locate`] undone).
     fn index(&self, s: usize, picks: &[usize]) -> usize {
-        let before: usize = self.sets[..s].iter().map(|(_, feeds)| feeds.iter().map(|f| f.ways.len()).product::<usize>()).sum();
+        let before: usize = self.sets[..s].iter().map(|(_, feeds, _)| feeds.iter().map(|f| f.ways.len()).product::<usize>()).sum();
         before + self.sets[s].1.iter().zip(picks).fold(0, |k, (feed, &w)| k * feed.ways.len() + w)
     }
 
@@ -1807,20 +1934,46 @@ impl Candidates {
         at.without.map(|f| self.sets[self.locate(at.k).0].1[f].c)
     }
 
+    /// The structures whose inputs of the same data agree ([`Together::agree`]).
+    fn agreeing(&self) -> impl Iterator<Item = usize> {
+        (0..self.len()).filter(|&k| {
+            let (s, picks) = self.locate(k);
+            self.sets[s].2.agree(&picks)
+        })
+    }
+
+    /// The base of structure `k` and the ways its inputs are fed by there, each (input, way).
+    fn held(&self, k: usize) -> (usize, Vec<(usize, usize)>) {
+        let (s, picks) = self.locate(k);
+        (s, self.sets[s].1.iter().zip(picks).map(|(f, w)| (f.input, w)).collect())
+    }
+
     /// The structures of the base of structure `k` differing from it in the way of one
-    /// feed alone: each other way of each feed once, the other feeds as in `k`; each as (feed, its
-    /// way, the structure's index).
+    /// feed alone: each other way of each feed once, the other feeds as in `k`, where it agrees
+    /// with those of the same data ([`Together::alone`]); each as (feed, its way, the
+    /// structure's index).
     fn each_way(&self, k: usize) -> Vec<(usize, usize, usize)> {
         let (s, picks) = self.locate(k);
-        let mut found = vec![];
-        for (f, feed) in self.sets[s].1.iter().enumerate() {
-            for w in (0..feed.ways.len()).filter(|&w| w != picks[f]) {
+        self.sets[s].2.alone(&picks).into_iter().map(|(f, w, other)| (f, w, self.index(s, &other))).collect()
+    }
+
+    /// The structures of the base of structure `k` differing from it in the data of one group of
+    /// feeds of the same data ([`Together::moves`]): per other data, the structures in the order
+    /// to try, the first that compiles being that data's one run.
+    fn each_move(&self, k: usize) -> Vec<impl Iterator<Item = usize>> {
+        let (s, picks) = self.locate(k);
+        let tried = |members: Vec<(usize, Vec<usize>)>| {
+            let picks = picks.clone();
+            (0..members.iter().map(|(_, ways)| ways.len()).product::<usize>()).map(move |mut j| {
                 let mut other = picks.clone();
-                other[f] = w;
-                found.push((f, w, self.index(s, &other)));
-            }
-        }
-        found
+                for (f, ways) in members.iter().rev() {
+                    other[*f] = ways[j % ways.len()];
+                    j /= ways.len();
+                }
+                self.index(s, &other)
+            })
+        };
+        self.sets[s].2.moves(&picks).into_iter().map(tried).collect()
     }
 
     /// The structure `at`, its outputs showing each output of the checked node listed in `leave`
@@ -1855,7 +2008,7 @@ impl Candidates {
     /// The structure `at`.
     fn structure(&self, lib: &Library, at: At) -> Generated {
         let (s, picks) = self.locate(at.k);
-        let (base, feeds) = &self.sets[s];
+        let (base, feeds, _) = &self.sets[s];
         let mut g = base.clone();
         for (_, (feed, &w)) in feeds.iter().zip(&picks).enumerate().filter(|(f, _)| at.without != Some(*f)) {
             let (way, id, port) = &feed.ways[w];
@@ -2219,23 +2372,26 @@ struct Walked<P> {
     failure: Option<String>,
 }
 
-/// The first of `len` candidates `build` makes (`Err(Some(errors))`: refused for these;
+/// The ways refused together ([`walk`]), each set with its base.
+type Lacks = Vec<(usize, Vec<(usize, usize)>)>;
+
+/// The first of the candidates `tried` `build` makes (`Err(Some(errors))`: refused for these;
 /// `Err(None)`: a fault, ending the walk), `locate` giving each candidate's base
 /// and the (input, way) pairs it holds. A refusal concerns the ways its errors name
 /// ([`ways_named`]); every later candidate of the same base holding the ways one error names is
 /// refused alike and skipped unbuilt, so the walk costs about the sum of the inputs' ways, not
 /// their product; an error naming none concerns them all, every later one of its base skipped
-/// (a device that cannot be opened is tried once per base, not once per candidate). Where
+/// (a device that cannot be opened is tried once per base, not once per candidate). What is
+/// refused is kept in `lacks`, for a later walk over the same candidates. Where
 /// nothing was made, every refusal traced and none a fault: the failure, naming what was not
 /// given and the ways' inputs ([`without_ways`]).
 fn walk<P>(
-    len: usize, locate: impl Fn(usize) -> (usize, Vec<(usize, usize)>), mut build: impl FnMut(usize) -> Result<P, Option<Vec<crate::Invalid>>>,
+    tried: impl Iterator<Item = usize>, lacks: &mut Lacks, locate: impl Fn(usize) -> (usize, Vec<(usize, usize)>), mut build: impl FnMut(usize) -> Result<P, Option<Vec<crate::Invalid>>>,
 ) -> Walked<P> {
-    let mut lacks: Vec<(usize, Vec<(usize, usize)>)> = vec![];
     let (mut traced, mut faulted) = (true, false);
     let (mut skipped, mut built) = (0usize, 0usize);
     let mut said: Vec<String> = vec![];
-    for k in 0..len {
+    for k in tried {
         let (s, held) = locate(k);
         if lacks.iter().any(|(t, set)| *t == s && set.iter().all(|w| held.contains(w))) {
             skipped += 1;
@@ -2378,8 +2534,10 @@ fn refused(refusals: &[Vec<crate::Invalid>]) -> Unscored {
 }
 
 /// The ways a check runs, chosen for the first seed among `candidates`, in this order: the
-/// first structure that compiles; each other way of feeding each input once, the other inputs fed
-/// as in it (a sum of the inputs' ways, never a product): a case of its own ([`Provided`]) run
+/// first structure that compiles, its inputs of the same data agreeing ([`Together`]); each other
+/// way of feeding each input once, the other inputs fed as in it, where it agrees with those of the
+/// same data (a sum of the inputs' ways, never a product), and those inputs moved together to each
+/// other data they all have a way from, once: a case of its own ([`Provided`]) run
 /// wherever it compiles, the first way placed otherwise only where it gives a variant of the
 /// checked node's code no other gives (the choices its code tested, answered:
 /// [`Program::choices_of`]); each optional input of no feature once not connected, the others fed
@@ -2417,12 +2575,11 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
     // `iINPUTwWAY_...`); every candidate holding the ways one error names is refused alike and
     // is skipped unbuilt, so the walk costs about the sum of the inputs' ways, not their product.
     // An error naming no way concerns them all: every later candidate of its base is skipped.
+    let mut lacks = vec![];
     let walked = walk(
-        candidates.len(),
-        |k| {
-            let (s, picks) = candidates.locate(k);
-            (s, candidates.sets[s].1.iter().zip(picks).map(|(f, w)| (f.input, w)).collect())
-        },
+        candidates.agreeing(),
+        &mut lacks,
+        |k| candidates.held(k),
         |k| compile(At::fed(k), &[]).map_err(|e| (Refused::of(&e) != Refused::Fault).then_some(e)),
     );
     let (built, skipped) = (walked.built, walked.skipped);
@@ -2451,6 +2608,13 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
             } else {
                 keep(&mut kept, j, p);
             }
+        }
+    }
+    // The inputs of the same data moved together to each other data, once: a case of its own.
+    for tried in candidates.each_move(k0) {
+        let moved = walk(tried, &mut lacks, |k| candidates.held(k), |k| compile(At::fed(k), &[]).map_err(|e| (Refused::of(&e) != Refused::Fault).then_some(e)));
+        if let Some((k, p)) = moved.first {
+            kept.push(Run { at: At::fed(k), choices: p.choices_of("c"), program: Some(p), withheld: vec![], hides: None });
         }
     }
     // Each input that may be left unconnected ([`Feed::spare`]) left so once, the others fed as in
@@ -2879,20 +3043,20 @@ mod tests {
             }
             e
         };
-        let met = walk(ways * ways, locate, |k| match refusal(k, 31, 17) {
+        let met = walk(0..ways * ways, &mut vec![], locate, |k| match refusal(k, 31, 17) {
             e if e.is_empty() => Ok(k),
             e => Err(Some(e)),
         });
         assert_eq!(met.first.map(|(k, _)| k), Some(31 * ways + 17));
         assert!(met.built <= 2 * ways, "built {}", met.built);
-        let never = walk(ways * ways, locate, |k| Err::<usize, _>(Some(refusal(k, ways, ways))));
+        let never = walk(0..ways * ways, &mut vec![], locate, |k| Err::<usize, _>(Some(refusal(k, ways, ways))));
         assert!(never.first.is_none() && never.built <= 2 * ways, "built {}", never.built);
         let why = never.failure.expect("a failure");
         assert!(why.contains("planted_part") && why.contains("`i0w*_p`") && why.contains("`i6w*_p`"), "{why}");
-        let untraced = walk(4, |k| (0, vec![(0, k)]), |_| Err::<usize, _>(Some(vec![Invalid::unfit("c", "runs nowhere")])));
+        let untraced = walk(0..4, &mut vec![], |k| (0, vec![(0, k)]), |_| Err::<usize, _>(Some(vec![Invalid::unfit("c", "runs nowhere")])));
         assert!(untraced.failure.is_none() && untraced.built == 1 && untraced.skipped == 3);
         // Of two bases, each refused naming no way: one built of each, the product never walked.
-        let bases = walk(ways * ways, |k| (k / (ways * ways / 2), vec![(0, k / ways), (6, k % ways)]), |_| Err::<usize, _>(Some(vec![Invalid::unreachable("device", "cannot be opened")])));
+        let bases = walk(0..ways * ways, &mut vec![], |k| (k / (ways * ways / 2), vec![(0, k / ways), (6, k % ways)]), |_| Err::<usize, _>(Some(vec![Invalid::unreachable("device", "cannot be opened")])));
         assert!(bases.first.is_none() && bases.built == 2, "built {}", bases.built);
     }
 

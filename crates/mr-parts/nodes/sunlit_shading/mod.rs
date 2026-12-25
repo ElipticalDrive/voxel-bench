@@ -42,6 +42,7 @@ mr_core::node_type! {
         levels: materials::levels::Value,
         transmission: transmission::Value,
     }
+    same { [hits, query] }
     gives { colour: field::Value<Rgb> }
     form: &[MetaField::IS_COMPARED],
 }

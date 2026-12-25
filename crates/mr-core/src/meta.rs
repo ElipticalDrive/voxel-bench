@@ -281,6 +281,7 @@ pub fn refused(lib: &Library) -> Vec<String> {
         }
     }
     out.extend(types.iter().flat_map(|(n, t)| checks(&made, n, t).1));
+    out.extend(types.iter().flat_map(|(n, t)| same_misfit(n, t)));
     out.extend(made.parts.iter().filter_map(|p| misfit(&made, lib.apis(), p.name, &p.component).or_else(|| undecided(lib, &made, p.name, &p.component))));
     let options = crate::Options::KNOBS.iter().map(|o| &o.knob);
     out.extend(declared_twice("an asynchronous edge", crate::asynchronous::KNOBS));
@@ -304,6 +305,30 @@ fn input_knobs_twice(port: &Port, seen: &mut Vec<TypeId>, out: &mut Vec<String>)
     if let Some(parts) = port.parts.as_ref().filter(|p| p.members) {
         (0..parts.parts.len()).for_each(|k| input_knobs_twice(&port.member(k), seen, out));
     }
+}
+
+/// What is wrong with the groups of inputs node type `t` (named `name`) states to be of the same
+/// data ([`NodeType::same`]): a name that is no input of it, an input named twice, a group of
+/// fewer than two.
+fn same_misfit(name: &str, t: &NodeType) -> Vec<String> {
+    let mut wrong = vec![];
+    let mut named: Vec<&str> = vec![];
+    for g in &t.same {
+        let said = format!("node type `{name}` states its inputs {} to be of the same data", g.iter().map(|i| format!("`{i}`")).collect::<Vec<_>>().join(", "));
+        if g.len() < 2 {
+            wrong.push(format!("{said}: that takes two inputs at least"));
+        }
+        for i in g {
+            if !t.inputs.iter().chain(&t.optional).any(|(n, _)| n == i) {
+                wrong.push(format!("{said}, but it has no input `{i}`"));
+            }
+            if named.contains(i) {
+                wrong.push(format!("{said}, but names `{i}` twice: an input stands in one group, once"));
+            }
+            named.push(i);
+        }
+    }
+    wrong
 }
 
 /// Why nothing says which part of the library checks component `name` (`c`), or what `c`

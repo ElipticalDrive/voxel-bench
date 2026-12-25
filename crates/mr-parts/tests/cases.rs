@@ -1275,3 +1275,158 @@ fn every_decided_case_the_library_states_is_exercised() {
     }
     assert!(tried > 0);
 }
+
+/// Lists of planted edge type `K`: 0, a source's; 1 and 2, each made from one of those.
+#[derive(Clone, Debug, PartialEq)]
+struct Told<const K: u8>(Vec<u32>);
+
+fn told_upload<const K: u8>(v: &Value) -> Vec<u32> {
+    v.downcast_ref::<Told<K>>().expect("a told list").0.clone()
+}
+
+fn told_download<const K: u8>(w: &[u32], _: Option<Value>, _: u32) -> Value {
+    Box::new(Told::<K>(w.to_vec()))
+}
+
+fn told<const K: u8>(name: &'static str) -> Port {
+    const GENERATORS: [&[&str]; 3] = [&["told_low", "told_high"], &["told_next", "told_next_too"], &["told_twice"]];
+    Port::of::<Told<K>>(name).stored(Stored::new(1, told_upload::<K>, told_download::<K>)).generators(GENERATORS[K as usize])
+}
+
+/// The elements of a told list.
+const TOLD: usize = 12;
+
+/// A node over told lists: `make` of its frame and seed (0 where it has none) and its inputs.
+struct Telling {
+    seed: u32,
+    frame: u32,
+    make: fn(u32, &mut Io),
+}
+
+impl DynNode for Telling {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        self.frame += 1;
+        (self.make)(self.seed * 31 + self.frame * 7, io);
+    }
+}
+
+/// The nodes of the planted type of generators of `Told<K>`, and of the one reading three.
+struct Tells<const K: u8>;
+struct Meets;
+
+/// A generator of told lists from `inputs`.
+fn telling<const K: u8, const TOO: bool>() -> Component {
+    let (inputs, make): (Vec<Port>, fn(u32, &mut Io)) = match K {
+        0 => (vec![], |s, io| io.put(0, Told::<0>((0..TOLD as u32).map(|k| (s + k * 13) % 97 + if TOO { 1000 } else { 1 }).collect()))),
+        1 => (vec![told::<0>("of")], |_, io| {
+            let v = io.input::<Told<0>>(0).0.iter().map(|x| x + 1).collect();
+            io.put(0, Told::<1>(v));
+        }),
+        _ => (vec![told::<0>("of")], |_, io| {
+            let v = io.input::<Told<0>>(0).0.iter().map(|x| x * 2).collect();
+            io.put(0, Told::<2>(v));
+        }),
+    };
+    let reads = inputs.len();
+    // The same wherever it stands: what it gives is no variant of what reads it.
+    let new = mr_core::node_maker(move |k| Box::new(Telling { seed: if K == 0 { k.get("seed") as u32 } else { 0 }, frame: 0, make }));
+    let mut c = Component { inputs, outputs: vec![told::<K>("told")], functions: vec![once("tell", reads, vec![ONE])], meta: GENERATOR, is: is::<Tells<K>>(), ..Component::new("Planted generator of told lists.", new) };
+    if K == 0 {
+        c.knobs = vec![KnobDecl { name: "seed", default: 1.0, doc: "which values", ..Default::default() }];
+    }
+    c
+}
+
+/// A node reading `next` (each value of a told list and 1), `twice` (twice each) and `more` (another told
+/// list), giving each value and `more`'s, `value` finding it.
+fn meeting(value: fn(next: u32, twice: u32) -> u32, meta: &'static [(&'static str, &'static str)]) -> Component {
+    let inputs = vec![told::<1>("next"), told::<2>("twice"), told::<0>("more")];
+    let new = mr_core::node_maker(move |_| Box::new(Meeting(value)));
+    let mut c = Component { inputs, outputs: vec![total_port("met")], functions: vec![once("meet", 3, vec![ONE])], meta, is: is::<Meets>(), ..Component::new("Planted: told lists met.", new) };
+    c.known = mr_core::known_maker(|| {
+        let inputs = vec![given(Told::<1>(vec![6, 4])), given(Told::<2>(vec![10, 6])), given(Told::<0>(vec![100, 200]))];
+        let one = vec![given(Told::<1>(vec![8])), given(Told::<2>(vec![14])), given(Told::<0>(vec![1]))];
+        let known = |name, inputs, met| Known { name, at: vec![], frames: vec![Frame { inputs, expect: vec![Some(Expect::stored(Total(met)))] }] };
+        vec![known("two", inputs, vec![105, 203]), known("one", one, vec![8])]
+    });
+    c
+}
+
+struct Meeting(fn(u32, u32) -> u32);
+
+impl DynNode for Meeting {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let (next, twice, more): (&Told<1>, &Told<2>, &Told<0>) = (io.input(0), io.input(1), io.input(2));
+        let met = next.0.iter().zip(&twice.0).zip(&more.0).map(|((n, t), m)| (self.0)(*n, *t) + m).collect();
+        io.put(0, Total(met));
+    }
+}
+
+/// The library with the planted types of told lists, the one reading three stating `SAME` of its
+/// inputs to be of the same data, as `next, twice` (1), `twice, more` (2) or none (0).
+fn told_library<const SAME: u8>() -> mr_core::Library {
+    fn meets<const SAME: u8>() -> NodeType {
+        let inputs = [("next", EdgeOf::of::<Told<1>>()), ("twice", EdgeOf::of::<Told<2>>()), ("more", EdgeOf::of::<Told<0>>())];
+        let same = [vec![], vec![vec!["next", "twice"]], vec![vec!["twice", "more"]]][SAME as usize].clone();
+        NodeType { same, ..planted_type::<Meets>(&inputs, &[("met", EdgeOf::of::<Total>())]) }
+    }
+    fn tells<const K: u8>() -> NodeType {
+        let of = [("of", EdgeOf::of::<Told<0>>())];
+        planted_type::<Tells<K>>(if K == 0 { &[] } else { &of }, &[("told", EdgeOf::of::<Told<K>>())])
+    }
+    let mut lib = library();
+    lib.types_mut().extend([
+        ("planted_told", tells::<0> as fn() -> NodeType),
+        ("planted_next", tells::<1>),
+        ("planted_twice", tells::<2>),
+        ("planted_meets", meets::<SAME>),
+    ]);
+    lib.components_mut().extend([
+        ("told_low", mr_core::component_maker(telling::<0, false>)),
+        ("told_high", mr_core::component_maker(telling::<0, true>)),
+        ("told_next", mr_core::component_maker(telling::<1, false>)),
+        ("told_next_too", mr_core::component_maker(telling::<1, true>)),
+        ("told_twice", mr_core::component_maker(telling::<2, false>)),
+        ("meets_ref", mr_core::component_maker(|| meeting(|next, _| next - 1, REFERENCE))),
+        ("meets_right", mr_core::component_maker(|| meeting(|_, twice| twice / 2, TECHNIQUE))),
+        ("meets_low", mr_core::component_maker(|| meeting(|_, twice| (twice / 2).min(500), TECHNIQUE))),
+    ]);
+    lib
+}
+
+/// Inputs a node type states to be of the same data are fed from one source: a node right only
+/// where they agree (it reads the one, its reference the other) is exact, where stated of
+/// nothing it scores lower; and they are moved together to the other source, where one wrong
+/// there alone is found. The runs are a sum: the first; the other generator of `next`; the
+/// two together from the other source; the other source of `more`.
+#[test]
+fn inputs_of_the_same_data_are_fed_from_one_source() {
+    let lib = told_library::<1>();
+    assert_eq!(mr_core::meta::refused(&lib), Vec::<String>::new());
+    let of = |lib: &mr_core::Library, name: &str| {
+        let s = scores(lib, name);
+        assert_eq!(s.len(), 1, "one placement");
+        let i = s[0].outcome.as_ref().unwrap_or_else(|e| panic!("{name}: {e}"));
+        (i.fraction(), i.total / (TOLD * SAMPLING.frames * 2))
+    };
+    assert_eq!(of(&lib, "meets_right"), (1.0, 4));
+    assert_eq!(of(&lib, "meets_low"), (0.75, 4), "wrong where both are of the other source alone");
+    let (apart, _) = of(&told_library::<0>(), "meets_right");
+    assert!(apart < 1.0, "stated of nothing, the two are of two sources in some run");
+}
+
+/// Inputs stated to be of the same data whose types' first generators share no source are no
+/// check's: it fails, naming them. `more` is a source of another seed where stated of nothing.
+#[test]
+fn inputs_of_the_same_data_with_no_source_in_common_fail_the_check() {
+    let mut lib = told_library::<2>();
+    let at = lib.components_mut().iter().position(|(n, _)| *n == "told_twice").unwrap();
+    lib.components_mut()[at].1 = mr_core::component_maker(|| {
+        let mut c = telling::<2, false>();
+        c.inputs = vec![];
+        c.functions = vec![once("tell", 0, vec![ONE])];
+        c
+    });
+    let s = check(&lib, "meets_right", &Sampling { seeds: vec![1], ..SAMPLING });
+    assert!(s.iter().all(|s| s.outcome.as_ref().is_err_and(|e| e.why.contains("`twice`, `more`") && e.why.contains("no source in common"))) && !s.is_empty(), "{s:?}");
+}

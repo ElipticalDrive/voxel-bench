@@ -12,7 +12,9 @@
   reference generator, which feeds a set of test cases picked by hand to try the various
   behaviours, rather than generating cases. In a check every input is fed by its type's
   reference generator, while one input at a time is tried against the type's other generators
-  (owner, 2026-12-23): inputs add up, they never multiply. **◇** A fault seen only in a mix of
+  (owner, 2026-12-23): inputs add up, they never multiply. Inputs a node type states to be of
+  the same data (hits, and the query they were asked of) are fed from one source: they vary
+  together, then each alone among those that agree (owner, 2026-12-24). **◇** A fault seen only in a mix of
   two inputs' generators is found by adding the case to a type's picked cases.
 - **◇** A type made from other types' values (a ray query, a field of hits) lists generators
   too, reading other generators' values: the function of a reference of a node type giving it,
