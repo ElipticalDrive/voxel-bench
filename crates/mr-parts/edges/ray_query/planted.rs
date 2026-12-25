@@ -79,8 +79,8 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
     if (!(ray.dir.y < 0.0 && ray.origin.y > 0.0)) { return h; }
     let t = -ray.origin.y / ray.dir.y;
     if (!(t <= tmax)) { return h; }
-    let p = ray.origin + ray.dir * (t + (1.0 / 1024.0) / length(ray.dir));
-    h.t = t; h.cx = i32(floor(p.x)); h.cy = i32(floor(p.y)); h.cz = i32(floor(p.z)); h.material = 1u;
+    let cell = ray_query_cell_behind(ray, t, 1.0 / 1024.0);
+    h.t = t; h.cx = cell.x; h.cy = cell.y; h.cz = cell.z; h.material = 1u;
 $holds query.orientation
     h.nx = 0.0; h.ny = 1.0; h.nz = 0.0;
 $end

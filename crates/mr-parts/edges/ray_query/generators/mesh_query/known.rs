@@ -112,6 +112,20 @@ fn own() -> Vec<Known> {
             )],
         },
         Known {
+            name: "a triangle far from the origin: the cell behind it from either side",
+            at: vec![],
+            // T at z = 20000, where f32 places are 1/512 apart. From z = 19990 up: t = 10, the cell
+            // above the plane; from z = 20010 down: t = 10, the cell below it, though 20000 - 1/1024
+            // rounds to 20000.
+            frames: vec![frame(
+                vec![t(19995.0, 2)],
+                vec![
+                    (ray([1.0, 1.0, 19990.0], [0.0, 0.0, 1.0]), 100.0, hit(10.0, [1, 1, 20000], DOWN, 2, on_t(1.0, 1.0), 1)),
+                    (ray([1.0, 1.0, 20010.0], [0.0, 0.0, -1.0]), 100.0, hit(10.0, [1, 1, 19999], UP, 2, on_t(1.0, 1.0), 1)),
+                ],
+            )],
+        },
+        Known {
             name: "a slanted triangle: its real orientation",
             at: vec![],
             // a (5,0,0), b (5,4,1), c (6,0,4): n = (0,4,1) x (1,0,4) = (16, 1, -4), |n| = sqrt 273.

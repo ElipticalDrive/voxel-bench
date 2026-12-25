@@ -104,7 +104,7 @@ pub fn component() -> Component {
         knobs: vec![KnobDecl {
             name: "behind",
             default: ray_query::BEHIND as f64,
-            doc: "how far past a hit along the ray, in units of length, the point naming its cell is taken",
+            doc: "how far past a hit along the ray, at the least, in units of length, the point naming its cell is taken",
             ..Default::default()
         }],
         functions: vec![

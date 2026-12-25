@@ -74,6 +74,16 @@ pub fn answers() -> Vec<Known> {
             vec![flat(7.0, 4), flat(3.0, 2), flat(3.0, 3)],
             vec![hit(3.0, [1, 1, 3], 2, 2), Hit::MISS, Hit::MISS],
         ),
+        // T at z = 20000, where f32 places are 1/512 apart. From z = 19990 up: t = 10, the cell
+        // above the plane. From z = 20010 down: t = 10 and the cell below it, though 20000 - 1/1024
+        // rounds to 20000; met from n's side, so the orientation is (0, 0, 16) / 16.
+        case(
+            "far from the origin: the cell behind the triangle from either side",
+            View { w: 2, h: 1, ..View::EMPTY },
+            vec![Ray { origin: [1.0, 1.0, 19990.0], dir: [0.0, 0.0, 1.0] }, Ray { origin: [1.0, 1.0, 20010.0], dir: [0.0, 0.0, -1.0] }],
+            vec![flat(20000.0, 2)],
+            vec![hit(10.0, [1, 1, 20000], 2, 1), hit(10.0, [1, 1, 19999], 2, 1).orientation(|| [0.0, 0.0, 1.0])],
+        ),
         // Up through (2, 0), on the edge y = 0 of T: T's where edges are its own, no triangle's
         // where not.
         one("a point on an edge", ("edge", "closed"), (2.0, 0.0), vec![flat(5.0, 2)], hit(5.0, [2, 0, 5], 2, 1)),

@@ -93,8 +93,8 @@ pub fn declared(
     let behind = KnobDecl {
         name: "behind",
         default: BEHIND as f64,
-        doc: "how far past a hit along the ray, in units of length, the point naming its cell \
-              is taken",
+        doc: "how far past a hit along the ray, at the least, in units of length, the point \
+              naming its cell is taken",
         ..Default::default()
     };
     let reads = (0..inputs.len()).map(|input| Read::Input { input, how: Access::AtAny }).collect();

@@ -2,7 +2,7 @@
 //! triangle in turn, in `f64`, up to 1000 along it (the plane met where the ray's distance to
 //! it along the plane's normal runs out, the point kept if the ray passes on the inner side of
 //! all three edges, decided exactly, [`triangles::sides`]); the nearest kept; a miss where none
-//! is met. Seen from both sides; a hit names the cell 1/1024 past its point along the ray and
+//! is met. Seen from both sides; a hit names the cell just behind its point along the ray and
 //! the triangle's orientation turned towards the ray. Slow by design and simple enough to trust.
 //! Corner cases (the edge type's, as its ray query's reference states them, the edge type's
 //! `overlap` named `tie` as a nearest-wins scatter's): `edge`, whether a point on an edge or

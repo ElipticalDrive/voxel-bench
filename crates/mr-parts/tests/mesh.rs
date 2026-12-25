@@ -171,6 +171,57 @@ fn moving_the_mesh_through_its_input_moves_it_in_the_image() {
     }
 }
 
+/// A box one cell thick at x = 20000, where `f32` places are 1/512 apart, seen from either side
+/// (its face at 20000 from below, the one at 20001 from above): every pixel names the cell of the
+/// box behind the face it sees, through a query and drawn into the screen. CPU and GPU.
+#[test]
+fn a_mesh_far_from_the_origin_is_hit_in_the_cell_behind_its_face() {
+    // Its many programs find the devices open.
+    let _keep = mr_core::Keep::new();
+    let plate = cuboid([20000.0, -40.0, -40.0], [20001.0, 40.0, 40.0]);
+    let mut wrong = vec![];
+    for on_gpu in [false, true] {
+        let g = built(|s| {
+            let gpu = on_gpu.then(|| s.unit(&["gpu"]));
+            let view = s.input("camera data").named("view");
+            view.field("w", f64::from(SCREEN[0])).field("h", f64::from(SCREEN[1]));
+            let mesh = s.input("triangles").named("mesh");
+            let cam = s.node("pinhole_camera").named("cam");
+            cam.read("view", view);
+            let q = s.node("triangle_query").named("q");
+            q.read("triangles", mesh);
+            let asked = placed(s.node("primary").named("asked"), gpu);
+            asked.read("query", q.out("query"));
+            let drawn = placed(s.node("triangle_raster").named("drawn"), gpu);
+            drawn.read("triangles", mesh);
+            for n in [asked, drawn] {
+                n.read("camera", cam.out("camera"));
+                n.read("view", view);
+            }
+            s.output(asked.out("hits")).named("asked");
+            s.output(drawn.out("hits")).named("drawn");
+        });
+        let Some(mut p) = program(&g) else { continue };
+        let element = p.input_element("mesh").unwrap().clone();
+        p.set_input("mesh", &element, plate.clone()).unwrap();
+        for (eye, towards) in [(19990.0, 20000.0), (20011.0, 20001.0)] {
+            for (field, v) in [("x", eye), ("y", 0.3), ("z", 0.3), ("tx", towards), ("ty", 0.3), ("tz", 0.3)] {
+                p.set_input_field("view", field, v).unwrap();
+            }
+            let out = mr_testing::outputs_at(&mut p, SCREEN).unwrap_or_else(|e| panic!("{e}"));
+            for name in ["asked", "drawn"] {
+                let words = &out.iter().find(|o| o.name == name).unwrap().words;
+                let hits = mr_testing::hits8(words, (SCREEN[0] * SCREEN[1]) as usize);
+                let off = hits.iter().filter(|h| h[7] != MESH || h[1] != 20000).count();
+                if off > 0 {
+                    wrong.push(format!("{name}, gpu {on_gpu}, from x = {eye}: {off} of {} pixels", hits.len()));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "not hit in cell x = 20000: {wrong:#?}");
+}
+
 /// The rays of `query_probe` (its `seed`, 64x64, in the box of 12 cells, not aimed), as the
 /// probe makes them.
 fn rays(seed: u32) -> Vec<(Ray, f32)> {

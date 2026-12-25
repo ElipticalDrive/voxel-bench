@@ -650,21 +650,34 @@ pub(crate) const fn axis_hit(t: f32, cell: [i32; 3], normal: [i8; 3], material: 
 }
 
 /// How far behind the surface, along the ray (in units of length), the point naming a hit's
-/// cell is taken: the edge type's contract, which its references keep.
+/// cell is taken, at the least ([`cell_behind`]): the edge type's contract, which its references
+/// keep.
 pub(crate) const BEHIND: f32 = 1.0 / 1024.0;
 
+/// How far past a hit the point naming its cell is taken where its coordinates are large, as a
+/// share of their size: 8 rounding steps of `f32` (2^-20), one each for the product and the sum
+/// of `o + d t` and for the point's own, the rest for the `t` of who found the hit.
+const PAST: f32 = 8.0 * f32::EPSILON;
+
 /// The cell of a hit at `t` along `ray` met on a surface that is not a cell's face: the cell
-/// holding the point `behind` ([`BEHIND`] by the contract) past the hit along the ray.
+/// holding the point past the hit along the ray by `behind` ([`BEHIND`] by the contract), or by
+/// [`PAST`] of the coordinates' size (at most `max |o| + |t| max |d|`) where that is more: so far
+/// from the origin too the point does not round back onto the surface.
 #[inline]
 pub(crate) fn cell_behind(ray: &Ray, t: f32, behind: f32) -> [i32; 3] {
     let d = ray.dir;
-    let s = behind / (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    let most = |v: [f32; 3]| v[0].abs().max(v[1].abs()).max(v[2].abs());
+    let past = behind.max(PAST * (most(ray.origin) + t.abs() * most(d)));
+    let s = past / (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
     [0, 1, 2].map(|a| (ray.origin[a] + d[a] * t + d[a] * s).floor() as i32)
 }
 
-/// [`cell_behind`] in `f64`, [`BEHIND`] past the hit (the references').
+/// [`cell_behind`] in `f64`, the point taken as far past the hit as the contract says (the
+/// references').
 pub(crate) fn cell_behind64(o: [f64; 3], d: [f64; 3], t: f64) -> [i32; 3] {
-    let s = f64::from(BEHIND) / (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    let most = |v: [f64; 3]| v[0].abs().max(v[1].abs()).max(v[2].abs());
+    let past = f64::from(BEHIND).max(f64::from(PAST) * (most(o) + t.abs() * most(d)));
+    let s = past / (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
     [0, 1, 2].map(|a| (o[a] + d[a] * t + d[a] * s).floor() as i32)
 }
 
@@ -687,18 +700,25 @@ fn ray_query_place(ray: Ray, t: f32, cell: vec3<i32>, n: vec3<f32>) -> vec2<f32>
 }
 ";
 
-/// The WGSL every ray query port declares (with [`SIDE_WGSL`]): [`cell_behind`] as `ray_query_cell_behind(ray, t,
-/// behind)` and [`crate::box_tree::box_enter`] as `ray_query_box_enter(lo, hi, o, d, limit)`
+/// The WGSL of [`cell_behind`], `ray_query_cell_behind(ray, t, behind)`: declared by every ray
+/// query port and by every port of hits, so whoever makes hits names their cells by it.
+const CELL_WGSL: &str = "// The cell of a hit at t along the ray: the point past it by `behind`, or by 8 rounding steps
+// (2^-20) of its coordinates' size where that is more (ray_query::cell_behind).
+fn ray_query_cell_behind(ray: Ray, t: f32, behind: f32) -> vec3<i32> {
+    let d = ray.dir;
+    let o = abs(ray.origin);
+    let a = abs(d);
+    let size = max(o.x, max(o.y, o.z)) + abs(t) * max(a.x, max(a.y, a.z));
+    let s = max(behind, size * (1.0 / 1048576.0)) / sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+    return vec3<i32>(floor(ray.origin + d * t + d * s));
+}
+";
+
+/// The WGSL every ray query port declares (with [`SIDE_WGSL`], [`PLACE_WGSL`] and
+/// [`CELL_WGSL`]): [`crate::box_tree::box_enter`] as `ray_query_box_enter(lo, hi, o, d, limit)`
 /// (-1: none), and the blocks' slab and meet ([`crate::box_tree::meet`]) as `ray_query_slab`,
 /// `ray_query_block_meet` and `ray_query_before`.
 pub const WGSL: &str = "// A ray query provides: fn $self.PORT.cast(ray: Ray, tmax: f32) -> $type.PORT (material 0: nothing hit)
-
-// The cell of a hit at t along the ray: the point `behind` past it (ray_query::cell_behind).
-fn ray_query_cell_behind(ray: Ray, t: f32, behind: f32) -> vec3<i32> {
-    let d = ray.dir;
-    let s = behind / sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
-    return vec3<i32>(floor(ray.origin + d * t + d * s));
-}
 
 // A little past limit, for a search of boxes whose distances round, so that an item met at
 // exactly limit is not passed by; what is met there is held to limit itself (box_tree::box_enter).
@@ -954,6 +974,7 @@ impl Family for Hits {
         };
         let port = Port::of::<laid::Value>("")
             .code("scalar", concat!(module_path!(), "::laid::{view, at, len, collect, scattered, narrow, to}"))
+            .code("wgsl", CELL_WGSL)
             .stored(stored)
             .splits::<laid::HitField>()
             .splits::<crate::bands::Interleaved<laid::HitField>>()
@@ -1334,6 +1355,7 @@ fn query_variant(held: u32) -> Port {
         .code("wgsl", WGSL)
         .code("wgsl", SIDE_WGSL)
         .code("wgsl", PLACE_WGSL)
+        .code("wgsl", CELL_WGSL)
         .element(hits)
         .empty(mr_core::Empty { native: misses, code: w.empty, offers: &[] })
         .category(Category::new(
@@ -2051,6 +2073,29 @@ mod tests {
         ];
         for (origin, dir, cell, exit) in cases {
             assert_eq!(exit_of(&Ray { origin, dir }, cell), exit, "from {origin:?} along {dir:?} out of {cell:?}");
+        }
+    }
+
+    /// The cell of a hit far from the origin is the one behind the face met, as the references'
+    /// `f64` gives it: a face at x = 20000, where `f32` places are 1/512 apart, met both ways,
+    /// straight and slanted, along directions of several lengths, from starts on no grid.
+    #[test]
+    fn a_hit_far_from_the_origin_names_the_cell_behind_the_face() {
+        let dirs = [[1.0, 0.0, 0.0], [3.0, 0.0, 0.0], [1.0, 0.5, -0.25], [0.1, 0.03, 0.07], [0.25, 1.0, 0.0]];
+        for dir in dirs {
+            for (sign, behind) in [(1.0, 20000), (-1.0, 19999)] {
+                for i in 1..200 {
+                    let dir = [sign * dir[0], dir[1], dir[2]];
+                    let d = dir.map(f64::from);
+                    // The face is met at (20000, 0.5, 0.5).
+                    let start = (20000.0 - f64::from(sign) * 0.37 * f64::from(i)) as f32;
+                    let t = (20000.0 - f64::from(start)) / d[0];
+                    let ray = Ray { origin: [start, (0.5 - d[1] * t) as f32, (0.5 - d[2] * t) as f32], dir };
+                    let want = [behind, 0, 0];
+                    assert_eq!(cell_behind64(ray.origin.map(f64::from), d, t), want, "in f64: {ray:?}");
+                    assert_eq!(cell_behind(&ray, t as f32, BEHIND), want, "{ray:?}");
+                }
+            }
         }
     }
 

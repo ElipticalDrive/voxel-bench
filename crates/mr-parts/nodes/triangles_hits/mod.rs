@@ -19,9 +19,8 @@ fn $self.pixel_hit(i: u32, tri: Triangle, prepared: TrianglePrepared, px: vec2<u
     let met = triangle_meet_prepared(prepared, o, d, tmax);
     if (met.x < 0.0) { return h; }
     let t = met.x;
-    // The edge type's cell of a hit: the point 1/1024 past it.
-    let behind = (1.0 / 1024.0) / sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
-    let cell = vec3<i32>(floor(o + d * t + d * behind));
+    // The edge type's cell of a hit (ray_query::BEHIND).
+    let cell = ray_query_cell_behind(ray, t, 1.0 / 1024.0);
     h.t = t; h.cx = cell.x; h.cy = cell.y; h.cz = cell.z; h.material = tri.material;
 $holds hits.orientation
     let n = triangle_cross(prepared.e1, prepared.e2);
