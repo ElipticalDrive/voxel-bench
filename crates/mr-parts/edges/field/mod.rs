@@ -317,8 +317,15 @@ fn to_image(words: &[u32], [w, h]: [u32; 2]) -> Option<Image> {
     (rest.is_empty() && colours.len() == w as usize * h as usize).then(|| Image::of(w, h, colours.iter().map(|c| Rgb::read(c))))
 }
 
+/// A colour's own red, green and blue: what [`to_image`] shows of it.
+const SHOWN: &[(&str, &str)] = &[(
+    "wgsl",
+    "fn shown(at: u32) -> vec3<f32> {\n    \
+     return vec3<f32>(bitcast<f32>(words[at]), bitcast<f32>(words[at + 1u]), bitcast<f32>(words[at + 2u]));\n}\n",
+)];
+
 pub fn observers() -> Vec<crate::Observer> {
-    vec![crate::Observer { ty: std::any::TypeId::of::<Value<Rgb>>(), image: to_image }]
+    vec![crate::Observer { ty: std::any::TypeId::of::<Value<Rgb>>(), image: to_image, code: SHOWN }]
 }
 
 /// The generators this type supplies: components making its values for the checks of its

@@ -36,8 +36,9 @@ pub(crate) struct Gpu {
     /// raster or not): one asked for again is the same, its handles shared. Each has its own
     /// lock, held while it is built: a second thread asking for it waits for the first's.
     built: Mutex<HashMap<Made, Arc<Mutex<Option<Pipeline>>>>>,
-    /// The instance it is of ([`instance`]), open while any GPU is.
-    _instance: Arc<wgpu::Instance>,
+    /// The instance it is of ([`instance`]), open while any GPU is; `None`: another's, of a device
+    /// opened elsewhere ([`Gpu::over`]).
+    _instance: Option<Arc<wgpu::Instance>>,
 }
 
 /// Work the system itself submitted ([`Gpu::submitted`]).
@@ -175,6 +176,14 @@ pub(crate) struct Slot {
     open: Mutex<Weak<Gpu>>,
 }
 
+impl Slot {
+    /// What the run asks its adapter's name to contain.
+    #[cfg(test)]
+    pub fn wanted(&self) -> &str {
+        &self.wanted
+    }
+}
+
 /// The slots the run gives: `gpu`, then `gpu2`, `gpu3`, .., one per entry of the list `MR_GPU`
 /// (separated by commas; not set: one empty entry). Read once per process; opens nothing.
 pub(crate) fn slots() -> &'static [Slot] {
@@ -219,10 +228,31 @@ fn pick(adapters: &[(String, wgpu::DeviceType)], wanted: &[&str]) -> Result<usiz
     })
 }
 
+/// Of `adapters`, those a window `can` be drawn by, the one the first slot opens where it is among
+/// them ([`pick`]); Vulkan's before another API's of the same card, as memory is shared through it,
+/// and a processor's last.
+pub(super) fn for_a_window(adapters: &[wgpu::Adapter], can: &crate::paint::Draws) -> Option<usize> {
+    let all: Vec<_> = adapters.iter().map(wgpu::Adapter::get_info).enumerate().filter(|(i, _)| can(&adapters[*i])).collect();
+    let real = |i: &wgpu::AdapterInfo| i.device_type != wgpu::DeviceType::Cpu;
+    let among = |wanted: &str, fits: &dyn Fn(&wgpu::AdapterInfo) -> bool| {
+        let (at, named): (Vec<_>, Vec<_>) = all.iter().filter(|a| fits(&a.1)).map(|(k, i)| (*k, (i.name.clone(), i.device_type))).unzip();
+        pick(&named, &[wanted]).ok().map(|k| at[k])
+    };
+    [slots()[0].wanted.as_str(), ""].into_iter().find_map(|wanted| {
+        among(wanted, &|i| real(i) && i.backend == wgpu::Backend::Vulkan).or_else(|| among(wanted, &real)).or_else(|| among(wanted, &|_| true))
+    })
+}
+
+/// What a device of `adapter` needs on to share memory with other processes ([`super::shared`]), of
+/// what the adapter offers.
+pub(super) fn shares_memory(adapter: &wgpu::Adapter) -> wgpu::Features {
+    adapter.features() & (wgpu::Features::VULKAN_EXTERNAL_MEMORY_FD | wgpu::Features::VULKAN_EXTERNAL_MEMORY_WIN32)
+}
+
 /// The one instance all GPUs open here are of, so wgpu tells their buffers apart: one used on
 /// another GPU than its own is refused (of two instances, both number theirs from the first, and
 /// one would be taken for the other's of its number). Opened where no GPU is open.
-fn instance() -> Arc<wgpu::Instance> {
+pub(super) fn instance() -> Arc<wgpu::Instance> {
     static OPEN: Mutex<Weak<wgpu::Instance>> = Mutex::new(Weak::new());
     let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(instance) = open.upgrade() {
@@ -272,9 +302,8 @@ impl Gpu {
         let adapter = adapters.swap_remove(pick(&named, wanted)?);
         let wgpu::AdapterInfo { name, device_type, .. } = adapter.get_info();
         // Those it has of what is used here: hardware ray queries, and memory shared with other
-        // processes ([`super::shared`]).
-        let memory = wgpu::Features::VULKAN_EXTERNAL_MEMORY_FD | wgpu::Features::VULKAN_EXTERNAL_MEMORY_WIN32;
-        let features = adapter.features() & (wgpu::Features::EXPERIMENTAL_RAY_QUERY | memory);
+        // processes.
+        let features = adapter.features() & wgpu::Features::EXPERIMENTAL_RAY_QUERY | shares_memory(&adapter);
         let ray_query = features.contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY);
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("multirenderer"),
@@ -295,20 +324,30 @@ impl Gpu {
         device.set_device_lost_callback(move |_, why| {
             let _ = lost.set(format!("the device was lost ({why})"));
         });
-        Ok(Gpu {
+        Ok(Gpu { ray_query, gone, _instance: Some(instance), ..Gpu::made(device, queue, name, device_type) })
+    }
+
+    /// A device opened elsewhere, of the adapter `info` tells of, for what is done on it from here:
+    /// nothing of the device itself is changed.
+    pub(super) fn over(device: &wgpu::Device, queue: &wgpu::Queue, info: &wgpu::AdapterInfo) -> Gpu {
+        Gpu::made(device.clone(), queue.clone(), info.name.clone(), info.device_type)
+    }
+
+    fn made(device: wgpu::Device, queue: wgpu::Queue, name: String, kind: wgpu::DeviceType) -> Gpu {
+        Gpu {
             device,
             queue,
             counts: OnceLock::new(),
             joins: OnceLock::new(),
             target: Mutex::new(None),
-            ray_query,
+            ray_query: false,
             name,
-            software: device_type == wgpu::DeviceType::Cpu,
+            software: kind == wgpu::DeviceType::Cpu,
             owed: Mutex::default(),
-            gone,
+            gone: Arc::default(),
             built: Mutex::default(),
-            _instance: instance,
-        })
+            _instance: None,
+        }
     }
 
     /// A storage buffer holding `words` (at least one word: empty bindings are not allowed).

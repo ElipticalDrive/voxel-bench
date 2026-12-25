@@ -131,6 +131,11 @@ fn sent(gpu: &Arc<Gpu>, words: usize) -> Result<Sent, String> {
     Ok(Sent { buffer: wrapped(gpu, buffer, bytes), room: words.max(1), place, _handle: handle, _gpu: gpu.clone() })
 }
 
+/// Whether `gpu` shares buffers with other processes, and so opens theirs.
+pub(crate) fn opens(gpu: &Gpu) -> bool {
+    sharing(gpu).is_ok()
+}
+
 /// `gpu`'s Vulkan device, where it shares buffers with other processes; else why it does not.
 fn sharing(gpu: &Gpu) -> Result<impl Deref<Target = Device> + '_, String> {
     let name = &gpu.name;

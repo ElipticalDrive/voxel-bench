@@ -127,6 +127,7 @@
 //! the types its nodes' ports carry.
 mod fold;
 mod gpu;
+mod paint;
 mod shared;
 #[cfg(test)]
 mod double_on_gpu;
@@ -538,6 +539,15 @@ impl Wgsl {
         let [.., last] = passes;
         last
     }
+}
+
+/// The name programs know this API by, its directory's.
+#[cfg(test)]
+const NAME: &str = "wgsl";
+
+/// How it makes pictures on a window's device ([`crate::paint`]).
+pub fn painting() -> crate::paint::Painting {
+    paint::PAINTING
 }
 
 pub fn api() -> ApiDecl {

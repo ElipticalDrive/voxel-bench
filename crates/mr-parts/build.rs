@@ -9,9 +9,9 @@
 //! written here); an edge type's `mod.rs` may have `pub fn observers() -> Vec<crate::Observer>` and
 //! `pub fn viewpoints() -> Vec<crate::Viewpoint>`, `pub fn dimensions() -> Vec<crate::Dimensions>`,
 //! `pub fn frame_numbers() -> Vec<crate::FrameNumber>`, `pub fn uses() -> Vec<crate::Uses>`,
-//! `pub fn between() -> Vec<crate::Between>`; an API's has `pub fn api() -> mr_core::ApiDecl`; a
-//! world's `pub fn world() -> crate::World` (worlds are the program's, not the library's: not in
-//! `PARTS`). Beside the parts, every `programs/<name>.rs` is a renderer written as a Rust program:
+//! `pub fn between() -> Vec<crate::Between>`; an API's has `pub fn api() -> mr_core::ApiDecl`
+//! and may have `pub fn painting() -> crate::paint::Painting`; a world's `pub fn world() ->
+//! crate::World` (worlds are the program's, not the library's: not in `PARTS`). Beside the parts, every `programs/<name>.rs` is a renderer written as a Rust program:
 //! a module whose struct `Renderer` builds it (`mr_core::structure::Build`).
 use std::{env, fmt::Write as _, fs, path::Path};
 
@@ -31,6 +31,7 @@ fn main() {
     let mut uses = String::new();
     let mut between = String::new();
     let mut apis = String::new();
+    let mut paintings = String::new();
     let mut types = String::new();
     let mut viewpoints = String::new();
     let mut generators = String::new();
@@ -107,6 +108,9 @@ fn main() {
                     writeln!(types, "            ({name:?}, nodes::{name}::node_type as fn() -> mr_core::NodeType),").unwrap();
                 } else if dir == "apis" {
                     writeln!(apis, "            ({name:?}, apis::{name}::api()),").unwrap();
+                    if fs::read_to_string(&path).unwrap_or_default().contains("pub fn painting()") {
+                        writeln!(paintings, "    all.push(({name:?}, apis::{name}::painting()));").unwrap();
+                    }
                 } else {
                     if fs::read_to_string(&path).unwrap_or_default().contains("pub fn dimensions()") {
                         writeln!(dimensions, "    all.extend(edges::{name}::dimensions());").unwrap();
@@ -179,6 +183,7 @@ fn main() {
     .unwrap();
     writeln!(code, "/// Every generator an edge type supplies (its `generators/`), by name.\n#[allow(clippy::vec_init_then_push)]\npub fn generators() -> Vec<(&'static str, mr_core::MakeComponent)> {{\n    let mut all = vec![];\n{generators}    all\n}}").unwrap();
     writeln!(code, "/// Every way an edge type offers to show its values as an image.\npub fn observers() -> Vec<Observer> {{\n    let mut all = vec![];\n{observers}    all\n}}").unwrap();
+    writeln!(code, "/// How each API that does makes pictures on a window's device, by name.\n#[allow(clippy::vec_init_then_push)]\npub fn paintings() -> Vec<(&'static str, paint::Painting)> {{\n    let mut all = vec![];\n{paintings}    all\n}}").unwrap();
     writeln!(code, "/// Every way an edge type offers to say which features a value of it uses.\npub fn uses() -> Vec<Uses> {{\n    let mut all = vec![];\n{uses}    all\n}}").unwrap();
     writeln!(code, "/// Every way an edge type offers to say what lies between two of its values.\npub fn between() -> Vec<Between> {{\n    let mut all = vec![];\n{between}    all\n}}").unwrap();
     writeln!(code, "/// Every way an edge type offers to give its values as a width and height.\npub fn dimensions() -> Vec<Dimensions> {{\n    let mut all = vec![];\n{dimensions}    all\n}}").unwrap();

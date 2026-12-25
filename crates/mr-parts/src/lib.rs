@@ -409,6 +409,7 @@ pub(crate) mod indirect;
 pub mod blend;
 pub mod double;
 pub mod paced;
+pub mod paint;
 pub(crate) mod picked;
 pub(crate) mod real;
 pub mod probe;
@@ -450,13 +451,31 @@ pub struct Between {
 pub struct Observer {
     pub ty: std::any::TypeId,
     pub image: fn(words: &[u32], extent: [u32; 2]) -> Option<image::Image>,
+    /// The colour of one element in the languages of APIs, each by the API's name, for pictures made
+    /// on a device ([`paint`]): the function `shown` of where its first word stands among the value's
+    /// `words`, giving red, green and blue in linear light as `image` shows them.
+    pub code: &'static [(&'static str, &'static str)],
+}
+
+impl Observer {
+    /// Its code for the API `api`, if it has one.
+    pub fn code_for(&self, api: &str) -> Option<&'static str> {
+        self.code.iter().find(|c| c.0 == api).map(|c| c.1)
+    }
+}
+
+/// How many words an element of stored type `ty` holding the parts `parts` has, and the observer
+/// showing it, if an edge type offers one.
+pub(crate) fn observed(ty: &str, parts: &[String]) -> Option<(usize, Observer)> {
+    let port = mr_core::input::stored_type(&library(), ty).ok()?.holding_parts(parts)?;
+    let observer = observers().into_iter().find(|o| o.ty == port.ty)?;
+    Some((port.stored?.words, observer))
 }
 
 /// An output of a frame as an image, if an edge type's observer shows its type and its writer
 /// wrote it over a grid (else `extent`, when given, is taken as that grid).
 pub fn show(output: &mr_core::compile::Output, extent: Option<[u32; 2]>) -> Option<image::Image> {
-    let port = mr_core::input::stored_type(&library(), &output.ty).ok()?.holding_parts(&output.parts)?;
-    let observer = observers().into_iter().find(|o| o.ty == port.ty)?;
+    let (_, observer) = observed(&output.ty, &output.parts)?;
     (observer.image)(&output.words, output.extent.or(extent)?)
 }
 
