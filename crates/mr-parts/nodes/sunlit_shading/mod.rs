@@ -19,12 +19,12 @@ use crate::edges::{
     camera::{self, Camera},
     camera_data,
     field::{self, Field},
-    ray_query::{self, Full, Held, Hit, Plain, RayQuery, Set, laid, panes::{Panes, Passes, on}},
+    ray_query::{self, Full, Held, Hit, Plain, RayQuery, laid, panes::{Panes, Passes, on}},
     the_world::{self, lighting::{lights::{self, Light}, sky::{self, Lights}}, materials::{self, Seen, pictures::Textures, transmission::{self, Transparent}}},
 };
 use crate::image::Rgb;
-pub use crate::edges::sky_openness::Occluded;
-use mr_core::{Access, Domain, ElementPart, Members, Extent, FnDecl, Io, MetaField, Out, Port, Ray, Read, TypePart, Write};
+pub use crate::edges::{arriving_light::Bounced, sky_openness::Occluded};
+use mr_core::{Access, Domain, Members, Extent, FnDecl, Io, MetaField, Out, Port, Ray, Read, Write};
 
 mr_core::node_type! {
     SunlitShading: "Shades a view's hits with materials, the sky's light and the world's lights, asking a ray query for shadows: ambient (the material times the side's light) plus, per light, direct (the material times its strength times max(0, n . toward) times the share of rays towards it across its extent meeting nothing); the sky on a miss.";
@@ -47,15 +47,10 @@ mr_core::node_type! {
 }
 
 /// The inputs of a component of this type, in this order: `hits` (holding `hits`' parts),
-/// `view`, `materials` (their colours), `sky` (the sky's light, as `sky`), `lights` (the list,
-/// declaring `lights::WGSL`), `camera`, `query`, then the pictures' (`materials::seen_ports`, the
-/// hits reading what that read takes, `ray_query::seeing`).
-pub(crate) fn ports(hits: Port, sky: Port) -> Vec<Port> {
-    ports_reading(hits, sky, lights::reading("lights"))
-}
-
-/// [`ports`], the lights read by `lights` (a port of [`lights::reading`] or [`lights::across`]).
-pub(crate) fn ports_reading(hits: Port, sky: Port, lights: Port) -> Vec<Port> {
+/// `view`, `materials` (their colours), `sky` (the sky's light, as `sky`), `lights` (the list, a
+/// port of [`lights::reading`] or [`lights::across`]), `camera`, `query`, then the pictures'
+/// (`materials::seen_ports`, the hits reading what that read takes, `ray_query::seeing`).
+pub(crate) fn ports(hits: Port, sky: Port, lights: Port) -> Vec<Port> {
     vec![
         hits,
         camera_data::port("view"),
@@ -113,8 +108,9 @@ pub(crate) fn function_through(apis: Vec<&'static str>) -> FnDecl {
 
 /// A light's share seen from `origin` by one shadow ray along `d`: 1 where it meets nothing
 /// before the light ([`lights::reach`]), else 0.
+#[cfg(test)]
 #[inline]
-pub(crate) fn shadow<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, origin: [f32; 3], light: &Light, d: [f32; 3]) -> f32 {
+pub(crate) fn shadow<I: ray_query::Set, Q: RayQuery<I> + ?Sized>(query: &Q, origin: [f32; 3], light: &Light, d: [f32; 3]) -> f32 {
     if query.cast(&Ray { origin, dir: d }, lights::reach(light, origin)).is_none() { 1.0 } else { 0.0 }
 }
 
@@ -173,15 +169,6 @@ pub fn run(io: &mut Io, f: impl Members, shade: impl Fn([u32; 2], &Hit<Held>, &R
     io.put::<field::Value<Rgb>>(0, Arc::new(out));
 }
 
-/// [`crate::featured::BOUNCES`] as a member of the set of features a node is made with.
-pub struct Bounced;
-
-impl ElementPart for Bounced {
-    const PART: TypePart = crate::featured::part(crate::featured::BOUNCES);
-    type Value = ();
-    const NONE: () = ();
-}
-
 /// `sky` (the port of the sky's light) of a component doing `feature`, an effect with no input
 /// of its own: declared by the read of the sky's light it works on.
 pub(crate) fn effect(sky: Port, feature: mr_core::Feature) -> Port {
@@ -208,7 +195,7 @@ fn hits_through() -> Port {
 /// through (a walk not giving the exit has it given by the type, [`ray_query::exit_of`]), and
 /// after them the light let through (`transmission`, only with transparency).
 pub(crate) fn ports_through(sky: Port, lights: Port) -> Vec<Port> {
-    let mut inputs = ports_reading(hits_through(), sky, lights);
+    let mut inputs = ports(hits_through(), sky, lights);
     inputs[6] = ray_query::port("query")
         .reads_with(ray_query::ORIENTATION, crate::featured::TRANSPARENCY)
         .reads_with(ray_query::EXIT, crate::featured::TRANSPARENCY);

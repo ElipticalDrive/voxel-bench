@@ -1,34 +1,24 @@
-//! Shading with sunlight, one shadow ray and, with the feature `bounces`, one diffuse bounce
-//! per hit: a miss shows the sky; a hit's colour is the material's colour times the light on
-//! the face's side, plus per light the material's colour times its strength times n . toward where
-//! that is above 0 and a ray from the hit point towards it meets nothing before it,
-//! plus the material's colour times the shaded colour of what a bounce ray meets: the sky on a
-//! miss, else the same ambient and direct terms of the hit it meets. The bounce ray leaves the
-//! hit point along a direction drawn per pixel and frame from `seed` (each component in [-1, 1),
-//! turned to the face's side), reaching t = 8 in units of it. The face of the hit it meets: the
-//! axis along which that hit's point lies nearest a bound of its cell (the first of equally
-//! near ones), pointing out of the cell. The hit point: the ray at the hit's `t`, plus the
-//! orientation times 1/1024. Scalar, by its node object (its query read as one of plain hits)
-//! and built together by its element function (per holding of its hits and of its query).
-//! With the feature `textures` (pictures fed on the port `pictures`): a material's colour is
-//! the texel at the place on the side hit where it has a picture there, for the bounce ray's
-//! hit too (its place: where the bounce ray meets the face given it, `ray_query::place`).
-//! Without the feature `bounces`: the ambient and direct terms alone, no bounce ray cast.
+//! The light arriving from other surfaces by one bounce ray: it leaves the point along a direction
+//! drawn per pixel and frame from `seed` (each component in [-1, 1), turned to the surface's side),
+//! reaching t = 8 in units of it, and brings the shaded colour of what it meets: the sky on a miss,
+//! else the material's colour times the light on the face's side plus, per light, times its
+//! strength, n . toward and the share of it seen from there, asked of the node giving the shares.
+//! The face of the hit it meets: the axis along which that hit's point lies nearest a bound of its
+//! cell (the first of equally near ones), pointing out of the cell. With the feature `textures`
+//! (pictures fed on the port `pictures`) the material's colour is the texel at the place on the side
+//! hit where it has a picture there (its place: where the bounce ray meets the face given it,
+//! `ray_query::place`).
 
 use crate::edges::{
-    camera::Camera,
-    field::self,
-    the_world::lighting::sky::{self, sun, Lights},
-    the_world::materials,
-    ray_query::{self, Hit, Orientation, RayQuery, Set},
-    the_world::lighting::lights::{self, Light},
+    arriving_light::Arriving,
+    light_share::{self, Coloured, Shares},
+    ray_query::{self, Finds, Plain, RayQuery},
+    the_world::{lighting::{lights, sky::{knobs, sun, Lights}}, materials::{self, pictures::{self, Textured}}},
 };
-use mr_core::{Members, Component, DynNode, Io, Ray};
-use crate::featured::BOUNCES;
-use crate::image::Rgb;
-use crate::nodes::sunlit_shading::{self, Bounced, Inputs};
+use crate::nodes::arriving_lights::{self, Around};
 use crate::random::hash;
 use crate::spot::Spot;
+use mr_core::{Component, DynNode, Io, Members, Ray};
 
 /// How far a bounce ray goes, in units of its direction.
 const BOUNCE: f32 = 8.0;
@@ -61,42 +51,6 @@ fn face(p: [f32; 3], cell: [i32; 3]) -> [f32; 3] {
     n
 }
 
-/// The ambient and direct terms of a hit of material `material` at `at` (before the offset)
-/// oriented `n`, its point moved off the face, and that point.
-fn lit<I: Set, Q: RayQuery<I> + ?Sized>(c: [f32; 3], at: [f32; 3], n: [f32; 3], l: &Lights, ls: &[Light], faintest: f32, query: &Q) -> (Rgb, [f32; 3]) {
-    let origin = sun::point(at, n);
-    (sun::lit(c, n, l, 1.0, ls, origin, faintest, |_, li, d| [sunlit_shading::shadow(query, origin, li, d); 3]), origin)
-}
-
-/// The colour of hit `h`, met along `ray` at pixel `px`, its bounce drawn for `seed` and
-/// `frame` where `bounced`, of a query of hits holding `I` (none of its parts read).
-#[allow(clippy::too_many_arguments)]
-fn shade<S: Members, I: Set, Q: RayQuery<I> + ?Sized>(h: &Hit<S>, ray: &Ray, px: [u32; 2], bounced: bool, seed: u32, frame: u32, list: &[materials::Material], l: &Lights, ls: &[Light], faintest: f32, query: &Q, seen: materials::Seen) -> Rgb {
-    if h.material == 0 {
-        return Rgb(l.sky);
-    }
-    let n = h.part::<Orientation>();
-    let c = seen.surface(h, list);
-    let (own, origin) = lit(c, sun::at(ray, h.t), n, l, ls, faintest, query);
-    if !bounced {
-        return own;
-    }
-    let e = drawn(seed, px, frame);
-    let dir = if n[0] * e[0] + n[1] * e[1] + n[2] * e[2] < 0.0 { e.map(|x| -x) } else { e };
-    let brought = match query.cast(&Ray { origin, dir }, BOUNCE) {
-        None => l.sky,
-        Some(b) => {
-            let p = [0, 1, 2].map(|k| origin[k] + dir[k] * b.t);
-            let m = face(p, b.cell);
-            // Along a bounce ray no camera made: read at a point.
-            let place = ray_query::place(&Ray { origin, dir }, b.t, b.cell, m);
-            let at = Spot { material: b.material, side: ray_query::side(m), place, ..Spot::default() };
-            *lit(seen.surface(at, list), p, m, l, ls, faintest, query).0
-        }
-    };
-    Rgb([0, 1, 2].map(|k| own[k] + c[k] * brought[k]))
-}
-
 /// The node: its seed, the frame's number (how many frames `advance` began), how strong a light
 /// counts (`lights::faintest`) and the features it is made with.
 pub struct Node {
@@ -112,56 +66,68 @@ pub fn advance(node: &mut Node) {
     node.frame = node.frame.wrapping_add(1);
 }
 
-/// `colour` per pixel, for scalar code built together (one function per holding of its hits
-/// and of the query it calls, so the build names the types: [`holds`]); generic over the camera
-/// and the query, so either is compiled in where the build gives it as its provider's own value.
+/// The light one bounce of the frame brings, asked at any point.
+pub struct Bounce<Q, L, F> {
+    around: Around<Q, L, F>,
+    seed: u32,
+    frame: u32,
+    faintest: f32,
+}
+
+impl<Q: Finds, L: Shares, F: Members> Arriving for Bounce<Q, L, F> {
+    #[inline]
+    fn arriving(&self, p: [f32; 3], n: [f32; 3], px: [u32; 2]) -> [f32; 3] {
+        let a = &self.around;
+        let e = drawn(self.seed, px, self.frame);
+        let dir = if n[0] * e[0] + n[1] * e[1] + n[2] * e[2] < 0.0 { e.map(|x| -x) } else { e };
+        let ray = Ray { origin: p, dir };
+        let Some(b) = RayQuery::<Plain>::cast(&a.query, &ray, BOUNCE) else { return a.sky.sky };
+        let at = sun::at(&ray, b.t);
+        let m = face(at, b.cell);
+        // Along a bounce ray no camera made: read at a point.
+        let place = ray_query::place(&ray, b.t, b.cell, m);
+        let spot = Spot { material: b.material, side: ray_query::side(m), place, ..Spot::default() };
+        let (c, from, coloured) = (a.seen().surface(spot, &a.list), sun::point(at, m), a.features.holds::<Coloured>());
+        sun::lit(c, m, &a.sky, 1.0, &a.lights, from, self.faintest, |which, _, _| light_share::per_colour(&a.share, coloured, from, which, px)).0
+    }
+}
+
+/// Its light, for scalar code built together (the query and the shares compiled in where the build
+/// gives them as their providers' own values) and its node's own `call` alike.
 #[allow(clippy::too_many_arguments)]
 #[inline]
-pub fn colour<O: Members, I: Set, C: Camera + ?Sized, Q: RayQuery<I> + ?Sized, F: Members>(
-    node: &Node,
-    px: [u32; 2],
-    extent: [u32; 2],
-    h: &Hit<O>,
-    list: &materials::Value,
-    l: &Lights,
-    ls: &lights::Value,
-    cam: &C,
-    query: &Q,
-    f: F,
-    seen: materials::Seen,
-) -> Rgb {
-    Rgb(shade(h, &cam.ray(px, extent), px, f.holds::<Bounced>(), node.seed, node.frame, list, l, ls, node.faintest, query, seen).0)
+pub fn arriving<Q: Finds, L: Shares, F: Members>(
+    node: &Node, list: &materials::Value, sky: &Lights, lights: &lights::Value, query: Q, share: L, features: F, pictures: Option<&pictures::Value>,
+) -> Bounce<Q, L, F> {
+    let around = Around { list: list.clone(), sky: *sky, lights: lights.clone(), query, share, features, pictures: pictures.cloned() };
+    Bounce { around, seed: node.seed, frame: node.frame, faintest: node.faintest }
 }
-materials::seen_holdings!([ray_query::holdings] colour<C: Camera, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
-    h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, query: &Q) -> Rgb;
-    []; [bounces: Bounced]);
+crate::featured::featured!(arriving<Q: Finds, L: Shares>(node: &Node, list: &materials::Value, sky: &Lights, lights: &lights::Value, query: Q, share: L) -> Bounce<Q, L, F>;
+    [textures: Textured => ref pictures: &pictures::Value, coloured_shadows: Coloured]; open);
 
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
         if f == 0 {
-            advance(self);
-        } else {
-            let (seed, frame, bounced) = (self.seed, self.frame, self.features.holds::<Bounced>());
-            sunlit_shading::run(io, self.features, |px, h, ray, i: &Inputs| shade(h, ray, px, bounced, seed, frame, i.list, &i.sky, i.lights, self.faintest, i.query, i.seen));
+            return advance(self);
         }
+        arriving_lights::run(io, self.features, |list, sky, ls, query, share, pics| arriving(self, list, sky, ls, query, share, self.features, pics));
     }
 }
 
-pub type Is<'s> = crate::nodes::sunlit_shading::SunlitShading<'s>;
+pub type Is<'s> = crate::nodes::arriving_lights::ArrivingLights<'s>;
 
 pub fn component() -> Component {
     crate::featured::by_view(Component {
-        inputs: sunlit_shading::ports(sunlit_shading::hits(), sunlit_shading::effect(sky::lit::port("sky"), BOUNCES)),
-        outputs: vec![field::port::<Rgb>("colour")],
-        knobs: sky::knobs::BOUNCES.to_vec(),
-        functions: sunlit_shading::drawing(sunlit_shading::function(vec!["scalar"])),
-        code: vec![("scalar", materials::seen_code!([ray_query::holdings_code] ("colour", ["advance"], "hits", "query"); []; [bounces]))],
+        inputs: arriving_lights::ports(),
+        outputs: vec![arriving_lights::arriving()],
+        knobs: knobs::BOUNCES.to_vec(),
+        functions: arriving_lights::functions(vec!["scalar"]),
+        code: vec![("scalar", crate::featured::featured_code!("arriving, advance"; [textures, coloured_shadows]))],
         meta: &[("is", "technique")],
         ..Component::new(
-            "The material's colour times the side's light, plus times the sun's strength and n . toward where a ray from the hit point to the sun meets nothing, plus (with bounces) times the shaded colour of what a bounce ray drawn per pixel and frame meets; sky on a miss.",
+            "The shaded colour of what a bounce ray drawn per pixel and frame meets, the sky where it meets nothing.",
             mr_core::node_maker(|k| {
-                let node = Node { seed: k.get("seed") as u32, frame: 0, faintest: lights::faintest(k), features: mr_core::made_with::<holds::Features>(k) };
-                Box::new(node)
+                Box::new(Node { seed: k.get("seed") as u32, frame: 0, faintest: lights::faintest(k), features: mr_core::made_with::<holds::Features>(k) })
             }),
         )
     })

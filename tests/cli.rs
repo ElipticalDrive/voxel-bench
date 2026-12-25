@@ -179,7 +179,7 @@ fn an_unknown_component_is_named() {
     assert!(!ok && why.contains("no component `ddda`") && why.contains("there are:") && !why.contains("sink"), "{why}");
 }
 
-/// A run of a structure whose component has a feature its view does not request says so.
+/// A run of a structure having a feature its view does not request says so.
 #[test]
 fn a_feature_no_view_requests_is_said() {
     let out = std::env::temp_dir().join(format!("mr-cli-left-{}.ppm", std::process::id()));

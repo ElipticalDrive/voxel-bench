@@ -5,14 +5,14 @@
 //! reader of lights without it gives, naming the output and the edges.
 use mr_core::{BuiltStructure, Library, Options};
 use mr_core::structure::NodeSpec;
-use mr_testing::{edge_mut, end, structure, on_gpu};
+use mr_testing::{edge_mut, end, structure};
 
 const SCREEN: [u32; 2] = [64, 40];
 
-/// `g` with every node on the device (a unit `gpu` added).
+/// `g` with every node having code there on the device (a unit `gpu` added).
 fn all_on_gpu(g: &BuiltStructure) -> BuiltStructure {
     let mut g = g.clone();
-    on_gpu(&mut g, |_| true);
+    mr_testing::all_on_gpu(&mut g);
     g
 }
 

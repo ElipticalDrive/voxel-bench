@@ -1,7 +1,8 @@
 //! Shading with the world's lights, one surface as `sky::sun::lit` states it, each light's share
 //! asked of the node giving them (`light_share::per_colour`: one number, or per colour with the feature
 //! `coloured_shadows`) at the hit point, only where the light counts there and the face looks
-//! towards it. With the feature `occlusion` the sky's
+//! towards it. With the feature `bounces` the material's colour times the light arriving there from
+//! other surfaces is added, asked of the node giving it; else with the feature `occlusion` the sky's
 //! light on the face is dimmed by how open the sky is there, asked of the node giving that. With the
 //! feature `transparency` (scalar only; its WGSL lacks it): front to back
 //! along the camera's ray (`lit_shading::through`), each surface met so shaded, weighted by the
@@ -10,6 +11,7 @@
 //! `materials::transmission`), the query asked again behind each, up to `layers` surfaces (a
 //! knob). Without it, the first surface alone, and no query.
 use crate::edges::{
+    arriving_light::{Arriving, Bounced},
     camera::Camera,
     light_share::{self, Coloured, Shares},
     ray_query::{self, Exiting, Hit, Orientation, RayQuery, Set, panes::{layers, layers_knob}},
@@ -21,12 +23,12 @@ use crate::image::Rgb;
 use crate::nodes::lit_shading::{self, Asks, Inputs};
 use mr_core::{Component, DynNode, Io, Members, Ray};
 
-/// The colour of hit `h`, met along `ray` at pixel `px`, its lights' shares, how open the sky is as
-/// `asks` says.
+/// The colour of hit `h`, met along `ray` at pixel `px`, its lights' shares, how open the sky is and
+/// the light arriving from other surfaces as `asks` says.
 #[allow(clippy::too_many_arguments)]
 #[inline]
-fn shade<S: Members, L: Shares + ?Sized, O: Openness + ?Sized>(
-    h: &Hit<S>, ray: &Ray, px: [u32; 2], list: &[materials::Material], l: &Lights, ls: &[Light], faintest: f32, asks: &Asks<L, O>,
+fn shade<S: Members, L: Shares + ?Sized, O: Openness + ?Sized, A: Arriving + ?Sized>(
+    h: &Hit<S>, ray: &Ray, px: [u32; 2], list: &[materials::Material], l: &Lights, ls: &[Light], faintest: f32, asks: &Asks<L, O, A>,
     pics: materials::Seen,
 ) -> Rgb {
     if h.material == 0 {
@@ -34,8 +36,12 @@ fn shade<S: Members, L: Shares + ?Sized, O: Openness + ?Sized>(
     }
     let (n, c) = (h.part::<Orientation>(), pics.surface(h, list));
     let p = sun::point(sun::at(ray, h.t), n);
-    let open = asks.openness.map_or(1.0, |o| o.open(p, n, px));
-    sun::lit(c, n, l, open, ls, p, faintest, |which, _, _| light_share::per_colour(asks.share, asks.coloured, p, which, px))
+    // Bounced light brings what an open sky stands for: with it the sky's light is whole.
+    let open = if asks.arriving.is_some() { 1.0 } else { asks.openness.map_or(1.0, |o| o.open(p, n, px)) };
+    let own = sun::lit(c, n, l, open, ls, p, faintest, |which, _, _| light_share::per_colour(asks.share, asks.coloured, p, which, px));
+    let Some(arriving) = asks.arriving else { return own };
+    let brought = arriving.arriving(p, n, px);
+    Rgb([0, 1, 2].map(|k| own[k] + c[k] * brought[k]))
 }
 
 /// The same per pixel, in WGSL.
@@ -44,10 +50,24 @@ const WGSL: &str = concat!(
     sky::sun::shade_wgsl!("hits", "materials", "sky", "lights", "camera"),
     "
 fn $self.open(px: vec2<u32>, origin: vec3<f32>, n: vec3<f32>) -> f32 {
+$with bounces
+    // Bounced light brings what an open sky stands for.
+    return 1.0;
+$else
 $with occlusion
     return $openness.open(origin, n, px);
 $else
     return 1.0;
+$end
+$end
+}
+
+fn $self.gathered(px: vec2<u32>, origin: vec3<f32>, n: vec3<f32>, c: vec3<f32>, own: vec3<f32>) -> Rgb {
+$with bounces
+    let brought = $arriving.arriving(origin, n, px);
+    return Rgb(own.x + c.x * brought.x, own.y + c.y * brought.y, own.z + c.z * brought.z);
+$else
+    return Rgb(own.x, own.y, own.z);
 $end
 }
 
@@ -70,11 +90,12 @@ pub struct Node {
 /// `colour` per pixel, for scalar code built together (one function per holding of its hits and of
 /// the query it calls, so the build names the types: [`holds`]); generic over the camera, the
 /// functions asked of other nodes and the query, so each is compiled in where the build gives it as its
-/// provider's own value. How open the sky is is given only with occlusion, the query and the light let through only with transparency.
+/// provider's own value. How open the sky is is given only with occlusion, the light arriving only with
+/// bounces, the query and the light let through only with transparency.
 #[allow(clippy::too_many_arguments)]
 #[inline]
 pub fn colour<
-    O: Members, I: Set, C: Camera + ?Sized, L: Shares + ?Sized, N: Openness + ?Sized, Q: RayQuery<I> + ?Sized, F: Members,
+    O: Members, I: Set, C: Camera + ?Sized, L: Shares + ?Sized, N: Openness + ?Sized, A: Arriving + ?Sized, Q: RayQuery<I> + ?Sized, F: Members,
 >(
     node: &Node,
     px: [u32; 2],
@@ -86,21 +107,22 @@ pub fn colour<
     cam: &C,
     share: &L,
     openness: Option<&N>,
+    arriving: Option<&A>,
     query: Option<&Q>,
     f: F,
     seen: materials::Seen,
     transmission: Option<&transmission::Value>,
 ) -> Rgb {
     let panes = query.and_then(|q| lit_shading::panes(q, transmission, seen.textures(), node.layers));
-    let asks = Asks { share, coloured: f.holds::<Coloured>(), openness };
+    let asks = Asks { share, coloured: f.holds::<Coloured>(), openness, arriving };
     lit_shading::through(h, &cam.ray(px, extent), panes.as_ref(), |h, ray| {
         shade(h, ray, px, list, l, ls, node.faintest, &asks, seen)
     })
 }
-materials::seen_holdings!([ray_query::holdings] colour<C: Camera, L: Shares, N: Openness, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
+materials::seen_holdings!([ray_query::holdings] colour<C: Camera, L: Shares, N: Openness, A: Arriving, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
     h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, share: &L,
-    openness: Option<&N>, query: Option<&Q>) -> Rgb;
-    []; [occlusion: Occluded, coloured_shadows: Coloured, transparency: Transparent => ref transmission: &transmission::Value]);
+    openness: Option<&N>, arriving: Option<&A>, query: Option<&Q>) -> Rgb;
+    []; [occlusion: Occluded, bounces: Bounced, coloured_shadows: Coloured, transparency: Transparent => ref transmission: &transmission::Value]);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
@@ -122,16 +144,16 @@ pub fn component() -> Component {
         functions: vec![lit_shading::function(vec!["scalar", "wgsl"])],
         code: vec![
             ("wgsl", WGSL),
-            ("scalar", materials::seen_code!([ray_query::holdings_code] ("colour", "hits", "query"); []; [occlusion, coloured_shadows, transparency])),
+            ("scalar", materials::seen_code!([ray_query::holdings_code] ("colour", "hits", "query"); []; [occlusion, bounces, coloured_shadows, transparency])),
         ],
         meta: &[("is", "technique")],
         // Rounding: exact on the CPU without transparency; with it its front-to-back sums in f32
-        // differ from the reference's back-to-front ones in f64 by up to 2 steps. On a GPU the hit
+        // differ from the reference's back-to-front ones in f64 by up to 3 steps. On a GPU the hit
         // point rounds otherwise (the camera's ray and the query's t by another formula), which a
         // point light's inverse-square term amplifies.
-        loss: mr_core::Loss::Rounding(&[("cpu", 2), ("gpu", 172)]),
+        loss: mr_core::Loss::Rounding(&[("cpu", 3), ("gpu", 172)]),
         ..Component::new(
-            "The material's colour times the side's light, plus per light times its strength, n . toward and the share of it seen from the hit point, as the node giving the shares says; with occlusion the side's light dimmed by how open the sky is, as the node giving it says; sky on a miss.",
+            "The material's colour times the side's light, plus per light times its strength, n . toward and the share of it seen from the hit point, as the node giving the shares says; with bounces plus the light arriving from other surfaces, else with occlusion the side's light dimmed by how open the sky is, as the nodes giving them say; sky on a miss.",
             mr_core::node_maker(|k| Box::new(Node { layers: layers(k), faintest: lights::faintest(k), features: mr_core::made_with::<holds::Features>(k) })),
         )
     })

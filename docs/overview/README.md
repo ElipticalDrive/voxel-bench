@@ -69,7 +69,7 @@ There are many ways to do each of these jobs, and their effects on each other ar
 predict. Here each technique is written once, against the type of node it is. It then fits
 wherever a node of that type stands, beside every other technique, so the work grows with the
 number of techniques and the number of possible renderers grows as their product:
-[one six-node program](combinations.md) already stands for millions.
+[one nine-node program](combinations.md) already stands for millions.
 
 That holds only if each technique can be trusted alone. So each is
 [checked by itself](checking.md), against a slow and plain component doing the same job, and

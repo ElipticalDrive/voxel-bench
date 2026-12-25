@@ -67,7 +67,9 @@ pub fn shade(c: Vec3, n: [f32; 3], t: f32, ray: &Ray, l: &Lights, list: &[Light]
 /// `fn $self.colour(px, screen, h) -> Rgb`, the
 /// hit point from the camera's ray at the hit's `t`. It calls the node's own
 /// `fn $self.open(px: vec2<u32>, origin: vec3<f32>, n: vec3<f32>) -> f32` (the share of the side's
-/// light) and
+/// light), `fn $self.gathered(px: vec2<u32>, origin: vec3<f32>, n: vec3<f32>, c: vec3<f32>, own:
+/// vec3<f32>) -> Rgb` (the colour of a hit of colour `c` whose own light is `own`: what else reaches
+/// it added) and
 /// `fn $self.seen(px: vec2<u32>, origin: vec3<f32>, which: u32, l: Light, d: vec3<f32>) -> f32`
 /// (the share seen of light `l`, at index `which` of the list, asked only where n . d is above 0;
 /// one number, or a `vec3<f32>`, one per colour). It holds `lights::sum_wgsl!`, which sums the
@@ -102,8 +104,7 @@ $else
 $end
     // Per component: a vector times two numbers the GPU multiplies in another order (NVIDIA).
     let ambient = vec3<f32>(c.x * side * open, c.y * side * open, c.z * side * open);
-    let out = $self.light_sum(origin, ambient, c, px, n);
-    return Rgb(out.x, out.y, out.z);
+    return $self.gathered(px, origin, n, c, $self.light_sum(origin, ambient, c, px, n));
 }
 
 // n . d times the light's share seen from p, 0 where n . d is not above 0.

@@ -3124,7 +3124,7 @@ fn a_unit_added_on_the_canvas_is_written_before_what_uses_it() {
     assert_eq!(unit(built.graph()).as_deref(), Some("kk"), "{text}");
 }
 
-/// A component chosen with a feature the view does not request is said in the log.
+/// A feature of a structure the view does not request is said in the log.
 #[test]
 fn a_feature_no_view_requests_is_said_in_the_log() {
     let drive = Drive { launch: Launch::TestThread, ..Drive::default() };

@@ -3,7 +3,7 @@
 //! the CPU and the GPU, darker beyond where it stops counting and the same before; and a change
 //! of the knob leaves stale the nodes lit by the world's lights alone.
 use mr_core::{Options, Program};
-use mr_testing::{compiled, structure, on_gpu, set_field};
+use mr_testing::{compiled, structure, all_on_gpu, set_field};
 
 const SIZE: [u32; 2] = [64, 40];
 
@@ -19,7 +19,7 @@ fn program(name: &str, stops: u32, gpu: bool) -> Option<Program> {
         set_field(&mut g, "view", field, Some(value));
     }
     if gpu {
-        on_gpu(&mut g, |_| true);
+        all_on_gpu(&mut g);
     }
     let options = Options { builds: mr_core::Builds::Wait, ..Options::default() };
     compiled(&g, &mr_parts::library(), options).map(|p| p.unwrap_or_else(|e| panic!("{name}: {e:?}")))

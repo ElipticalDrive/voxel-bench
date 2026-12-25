@@ -77,6 +77,14 @@ pub fn on_gpu(g: &mut BuiltStructure, which: impl Fn(&mr_core::structure::NodeSp
     settings.apply(g, &mr_parts::library(), &[]).unwrap_or_else(|e| panic!("{e}"));
 }
 
+/// Puts on the device every node of `g` whose component has code for one ([`on_gpu`]); the others,
+/// which could not run there, stay.
+pub fn all_on_gpu(g: &mut BuiltStructure) {
+    let lib = mr_parts::library();
+    let native = |api: &str| lib.apis().iter().any(|(n, d)| *n == api && d.facts.native);
+    on_gpu(g, |n| lib.component(&n.component).is_some_and(|c| c.code.iter().any(|(api, _)| !native(api))));
+}
+
 /// The node `id` of `component` as a structure holds one, no knob set, in the default unit.
 pub fn node_of(id: &str, component: &str) -> NodeSpec {
     NodeSpec { id: id.into(), component: component.into(), knobs: vec![], unit: None, api: None, on: vec![], by: None, places: Default::default() }

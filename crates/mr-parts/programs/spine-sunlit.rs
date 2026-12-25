@@ -1,9 +1,9 @@
 //! The spine shaded under the world's lights, the share of each light a hit sees found by rays
-//! through the same walk, the sky the world's. Where the view asks for occlusion, how open
-//! the sky is at a hit is found by rays too.
+//! through the same walk, the sky the world's. Where the view asks for occlusion or bounces, how
+//! open the sky is at a hit and the light arriving there from other surfaces are found by rays too.
 use mr_core::structure::{Build, Structure};
 use mr_parts::parts::{
-    AmbientOcclusion, Dda, DenseGrid, LightRays, LitShade, PinholeCamera, Primary,
+    AmbientOcclusion, BounceRays, Dda, DenseGrid, LightRays, LitShade, PinholeCamera, Primary,
 };
 
 /// The renderer.
@@ -21,6 +21,7 @@ impl Build for Renderer {
         let prim = s.add(Primary).named("prim");
         let share = s.add(LightRays).named("share");
         let openness = s.add(AmbientOcclusion).named("openness");
+        let arriving = s.add(BounceRays).named("arriving");
         let shade = s.add(LitShade).named("shade");
         cam.view(view);
         store.changes(world);
@@ -34,6 +35,12 @@ impl Build for Renderer {
         share.view(view);
         openness.query(walk.query);
         openness.view(view);
+        arriving.materials(world);
+        arriving.sky(world);
+        arriving.lights(world);
+        arriving.query(walk.query);
+        arriving.share(share.share);
+        arriving.view(view);
         shade.hits(prim.hits);
         shade.materials(world);
         shade.sky(world);
@@ -41,6 +48,7 @@ impl Build for Renderer {
         shade.camera(cam.camera);
         shade.share(share.share);
         shade.openness(openness.openness);
+        shade.arriving(arriving.arriving);
         prim.view(view);
         shade.view(view);
         s.output(shade.colour).named("image");

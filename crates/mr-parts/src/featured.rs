@@ -29,6 +29,11 @@ use crate::image::COLOUR;
 pub(crate) const LIGHT_SEEN: mr_core::Kind =
     mr_core::Kind { name: "light seen", doc: "how much of a light is seen from a point, what lies between taken away" };
 
+/// The light arriving at a surface from other surfaces: the kind of information what a technique
+/// finding it gives carries (`edges::arriving_light`), apart from the colour made of it.
+pub(crate) const LIGHT_ARRIVING: mr_core::Kind =
+    mr_core::Kind { name: "light arriving", doc: "the light arriving at a surface from other surfaces, their colours in it" };
+
 /// Lighting: the light falling on a face by its side, and the sky where a ray meets nothing.
 /// Without it a face shows its material's colour as it is and a miss is black; a port reading
 /// lights exists only with it.
@@ -44,7 +49,7 @@ pub const LIGHTING: Feature = Feature {
 pub const TEXTURES: Feature = Feature {
     name: "textures",
     doc: "a picture on the faces of blocks, the texel at the place hit in place of the material's flat colour; without it: flat colours",
-    concerns: &[COLOUR],
+    concerns: &[COLOUR, LIGHT_ARRIVING],
 };
 
 /// Transparency: a material letting through a share of the light, a number of its own that a
@@ -53,7 +58,7 @@ pub const TEXTURES: Feature = Feature {
 pub(crate) const TRANSPARENCY: Feature = Feature {
     name: "transparency",
     doc: "a surface letting through its material's share of light (a number, a texture refining it), what lies behind seen and lit through it; without it: every surface opaque",
-    concerns: &[COLOUR, LIGHT_SEEN],
+    concerns: &[COLOUR, LIGHT_SEEN, LIGHT_ARRIVING],
 };
 
 /// Media: the world's media ([`crate::edges::the_world::lighting::media`]) between the eye and
@@ -100,12 +105,12 @@ pub const FOOTPRINT: Feature = Feature {
 pub const EXTENT: Feature = Feature {
     name: "extent",
     doc: "a light's size (a direction light's disc, an area light's parallelogram), shadow rays towards places across it; without it: each light seen at its centre, one ray towards it",
-    concerns: &[COLOUR, LIGHT_SEEN],
+    concerns: &[COLOUR, LIGHT_SEEN, LIGHT_ARRIVING],
 };
 
 /// Bounces: light reaching a surface off what a ray leaving it meets, beside the light it takes
-/// from the lights and the sky's side. An effect with no input of its own: a component doing it
-/// declares it by the read of the sky's light it works on (`nodes::sunlit_shading::effect`).
+/// from the lights and the sky's side. A shading takes it from another node, by an input existing
+/// only with it (`edges::arriving_light`).
 pub(crate) const BOUNCES: Feature = Feature {
     name: "bounces",
     doc: "light reaching a surface off other surfaces, by rays leaving it; without it: only the lights' own light and the sky's by side",

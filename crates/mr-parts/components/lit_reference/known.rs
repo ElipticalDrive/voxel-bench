@@ -4,11 +4,13 @@
 //! 1 and 2 white, 3 of colour (0.5, 1, 0.5), 4 of colour (1, 0.5, 0.25), 5 of colour (0.5, 0.25,
 //! 1); material 2 letting through (0.5, 0.25, 0.75) on every side (its number 1 times its texture
 //! of one texel named `transmission`), material 3 (0.25, 0.5, 0.5) (0.5 times (0.5, 1, 1)), the
-//! others nothing; where a case tells them, how open the sky is, at the hit point alone; a query meeting the slabs a case lists. Factors are sums of a few powers of two,
+//! others nothing; where a case tells them, how open the sky is and the light arriving, at the hit
+//! point alone; a query meeting the slabs a case lists. Factors are sums of a few powers of two,
 //! so every step is exact.
 use std::sync::Arc;
 
 use crate::edges::{
+    arriving_light::{self, Arriving},
     camera::{self, Rays},
     camera_data::View,
     field::{self, Field},
@@ -42,17 +44,23 @@ impl Shares for Told {
     }
 }
 
-/// How open the sky is, at the hit point of a face at z = 4 looking to -z.
-struct There(f32);
+/// How open the sky is, and the light arriving, at the hit point of a face at z = 4 looking to -z.
+struct There<T>(T);
 
 /// Whether what is asked is asked there.
 fn there(p: [f32; 3], n: [f32; 3]) -> bool {
     p[2] == before(4.0) && n == [0.0, 0.0, -1.0]
 }
 
-impl Openness for There {
+impl Openness for There<f32> {
     fn open(&self, p: [f32; 3], n: [f32; 3], _: [u32; 2]) -> f32 {
         if there(p, n) { self.0 } else { 1024.0 }
+    }
+}
+
+impl Arriving for There<[f32; 3]> {
+    fn arriving(&self, p: [f32; 3], n: [f32; 3], _: [u32; 2]) -> [f32; 3] {
+        if there(p, n) { self.0 } else { [1024.0; 3] }
     }
 }
 
@@ -82,7 +90,7 @@ fn case(name: &'static str, hits: Vec<Hit<Full>>, slabs: Vec<Hit<Full>>, suns: &
     let want: field::Value<Rgb> = Arc::new(Field { values: colours_out.into_iter().map(Rgb).collect() });
     let inputs = vec![
         given(ray_query::laid::of(&hits)), given(View { w, h: 1, ..View::EMPTY }), given(list), given(SKY), given(Arc::new(suns.to_vec()) as lights::Value),
-        given(cam), given(share), None, given(query), given(pics), None, given(numbers),
+        given(cam), given(share), None, None, given(query), given(pics), None, given(numbers),
     ];
     Known { name, at: vec![], frames: vec![Frame { inputs, expect: vec![Some(Expect::stored(want))] }] }
 }
@@ -153,10 +161,21 @@ fn answers_of(through: bool, coloured: bool) -> Vec<Known> {
         |p, _| if p[2] == before(1.0) { [1.0; 3] } else if p[2] > 4.99 && p[2] < 5.0 { [0.5, 0.25, 0.75] } else { NEVER },
         vec![of(through, of(coloured, [0.75, 0.578125, 1.1875], [0.75, 0.59375, 1.0]), [0.875, 0.625, 1.375])],
     );
-    // The sun not seen, the sky half open: half the face's ambient (0.1875, 0.09375, 0.375).
-    let mut half = case("the sky half open", vec![slab(4.0, 5)], vec![], &SUNS[..1], |_, _| [0.0; 3], vec![[0.09375, 0.046875, 0.1875]]);
-    half.frames[0].inputs[7] = given(Arc::new(There(0.5)) as sky_openness::Value);
-    vec![shares, turned, sky, two, behind, half]
+    // The sun not seen: the face's ambient (0.1875, 0.09375, 0.375), half of it where the sky is
+    // half open; or whole, plus its colour times the light arriving (0.5, 1, 0.25), (0.25, 0.25,
+    // 0.25), however open the sky is.
+    let gathered = |name, openness: Option<f32>, arriving: Option<[f32; 3]>, want| {
+        let mut k = case(name, vec![slab(4.0, 5)], vec![], &SUNS[..1], |_, _| [0.0; 3], vec![want]);
+        let inputs = &mut k.frames[0].inputs;
+        inputs[7] = openness.and_then(|o| given(Arc::new(There(o)) as sky_openness::Value));
+        inputs[8] = arriving.and_then(|a| given(Arc::new(There(a)) as arriving_light::Value));
+        k
+    };
+    let (dimmed, bounced) = ([0.09375, 0.046875, 0.1875], [0.4375, 0.34375, 0.625]);
+    let half = gathered("the sky half open", Some(0.5), None, dimmed);
+    let lit = gathered("light arriving", None, Some([0.5, 1.0, 0.25]), bounced);
+    let both = gathered("light arriving under a sky half open", Some(0.5), Some([0.5, 1.0, 0.25]), bounced);
+    vec![shares, turned, sky, two, behind, half, lit, both]
 }
 
 /// The answers of a node made with every feature.

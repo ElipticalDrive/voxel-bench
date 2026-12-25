@@ -43,7 +43,7 @@ fn sharpening(lib: &mr_core::Library) -> String {
 
 /// `g` with every node on the device (a unit `gpu` added).
 fn on_the_device(mut g: BuiltStructure) -> BuiltStructure {
-    mr_testing::on_gpu(&mut g, |_| true);
+    mr_testing::all_on_gpu(&mut g);
     g
 }
 

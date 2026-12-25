@@ -688,6 +688,7 @@ fn probed(
 /// equal.
 #[test]
 fn a_generator_read_only_on_the_gpu_moves_as_natively() {
+    let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
     let made = lib.made();
     let differing = |(x, stored): &Shown, (y, _): &Shown| {
