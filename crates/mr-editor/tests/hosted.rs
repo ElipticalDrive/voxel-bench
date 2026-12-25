@@ -18,8 +18,9 @@ use mr_core::{BuiltStructure, structure::Build};
 use mr_editor::{
     App,
     boundary::Around,
-    command::{Command, Which},
-    doc::{Document, Edit, EdgeId, Item, Typing},
+    command::{Asked, Command, Of, Which},
+    choose::Choice,
+    doc::{Document, Edit, EdgeId, Item, Made, Typing},
     editor::{Open, Running},
     session::{Drive, Launch, Leaving, Session, State},
 };
@@ -27,7 +28,7 @@ use mr_editor::{
 #[path = "../../mr-parts/tests/sources/own.rs"]
 mod own;
 use crate::common;
-use common::until;
+use common::{Hand, until};
 
 const SIZE: [u32; 2] = [48, 30];
 
@@ -839,4 +840,154 @@ fn a_sources_program_shows_the_chain_or_says_it_does_not() {
         let frames = s.counts().1;
         until(&mut s, &drive, "more frames", |s| s.counts().1 > frames + 1);
     }
+}
+
+/// The top and height of line `line` of the source shown in `h`.
+fn band(h: &Hand, line: u32) -> egui::Rangef {
+    let text = &h.app.editor.shown().unwrap().doc.code().unwrap().text;
+    let code = h.texts.iter().find(|t| t.0 == *text).expect("the source is shown").1;
+    let high = code.height() / text.lines().count() as f32;
+    let top = code.top() + (line - 1) as f32 * high;
+    egui::Rangef::new(top, top + high)
+}
+
+/// Where `words` stand beside the source, first at or below `line`.
+fn beside(h: &Hand, line: u32, words: &str) -> egui::Rect {
+    let mut there: Vec<egui::Rect> = h.clipped.iter().filter(|t| t.0 == words && t.2.contains(t.1.left_center()) && t.1.center().y > band(h, line).min).map(|t| t.1).collect();
+    there.sort_by(|a, b| a.top().total_cmp(&b.top()));
+    *there.first().unwrap_or_else(|| panic!("no `{words}` beside line {line}: {:?}", h.clipped.iter().map(|t| &t.0).collect::<Vec<_>>()))
+}
+
+/// Beside each line that makes a node stand its component, swapped at a click, its knobs, its time
+/// and errors, what it reads and who reads it, each a way to the line of that; an edge is observed
+/// there. Nodes of one line are all listed; one made in a loop or in another file shows its place
+/// and is not changed there.
+#[test]
+fn beside_each_line_stands_what_it_makes() {
+    let extra = common::shared("extra-", "use mr_core::structure::{Input, Structure};\nuse mr_parts::parts::PinholeCamera;\n\n/// Another camera.\npub fn extra(s: &Structure, view: Input) {\n    s.add(PinholeCamera).named(\"far\").read(\"view\", view);\n}\n");
+    let change = |text: String| {
+        let text = text.replacen("/// The renderer.", &format!("#[path = {extra:?}]\nmod extra;\n\n/// The renderer."), 1);
+        let more = "        for name in [\"one\", \"two\"] {\n            s.add(PinholeCamera).named(name).read(\"view\", view);\n        }\n        extra::extra(s, view);\n";
+        text.replacen("        s.output(", &format!("{more}        s.output("), 1)
+    };
+    let mut h = Hand::changed("spine", change, "form text\ncollapse left on\ncollapse right on\ncollapse bottom on");
+    h.size = egui::vec2(2000.0, 900.0);
+    h.settle();
+    let text = h.app.editor.shown().unwrap().doc.code().unwrap().text.clone();
+    let lines = |of: &str| line(&text, of);
+
+    // Each plain node at its line, with its component.
+    let nodes = h.graph().nodes;
+    let plain: Vec<_> = nodes.iter().filter(|n| !["one", "two", "far"].contains(&n.id.as_str())).collect();
+    assert_eq!((plain.len(), nodes.len()), (5, 8));
+    for n in &plain {
+        let at = lines(&format!(".named(\"{}\")", n.id));
+        for words in [n.id.clone(), format!("{} ⏷", n.component)] {
+            let stands = beside(&h, at, &words);
+            assert!(band(&h, at).contains(stands.center().y), "{words} at {stands:?}, not in {:?} of line {at}", band(&h, at));
+        }
+    }
+    // Both of the loop's under each other from its line on, the third with its place.
+    let made = lines("named(name)");
+    assert!(beside(&h, made, "one").bottom() <= beside(&h, made, "two").top() + 1.0);
+    assert!(h.texts.iter().any(|t| t.0.starts_with("extra-") && t.0.ends_with(".rs:6")), "{:?}", h.texts);
+    let hand = h.app.editor.shown().unwrap().doc.by_hand(&Made::Item(Item::Node("two".into())));
+    assert!(hand.unwrap().contains(&format!(":{made}: one call there makes several")));
+    h.click(beside(&h, made, "pinhole_camera ⏷").center());
+    assert!(h.asked().is_none(), "{:?}", h.asked());
+
+    // A component swapped: its picker, opened there, writes it into its line.
+    let walk = lines(".named(\"walk\")");
+    let was = h.component("walk");
+    let at = beside(&h, walk, &format!("{was} ⏷")).center();
+    h.click(at);
+    assert_eq!(h.asked(), Some(&Asked::Pick(Choice::Component { id: "walk".into() })));
+    h.frames(2);
+    let library = &h.app.editor.library;
+    let ty = library.component(&was).unwrap().node_type.map(|t| t.0);
+    let other = library.components().into_iter().find(|(n, c)| **n != was && c.node_type.map(|t| t.0) == ty).unwrap().0.to_string();
+    h.run(&format!("choose {other}"));
+    assert_eq!(h.component("walk"), other);
+    let now = h.app.editor.shown().unwrap().doc.code().unwrap().text.clone();
+    let changed: Vec<usize> = text.lines().zip(now.lines()).enumerate().filter(|(_, (a, b))| a != b).map(|(i, _)| i + 1).collect();
+    assert_eq!(changed, [walk as usize]);
+    h.run("undo");
+
+    // What reads it: a click goes there, and that alone is selected, in full.
+    let prim = lines(".named(\"prim\")");
+    h.click(beside(&h, walk, "prim").center());
+    h.frames(4);
+    assert_eq!(h.selected(), [Item::Node("prim".into())]);
+
+    // An edge observed from a node at its end, and no more at another click; one whose value has
+    // no stored form says so.
+    let edge = h.graph().edges.into_iter().find(|e| e.from.node == "prim" && e.to.node == "shade").unwrap();
+    let after = |h: &Hand, words: &str| {
+        let to = beside(h, prim, &edge.to.to_string());
+        let there = h.clipped.iter().find(|t| t.0 == words && (t.1.center().y - to.center().y).abs() < 6.0 && t.1.left() > to.right());
+        there.unwrap_or_else(|| panic!("no {words} beside the edge at {to:?}: {:?}", h.clipped)).1.center()
+    };
+    let observed = |h: &Hand| h.graph().edges.into_iter().find(|e| EdgeId::of(e) == EdgeId::of(&edge)).unwrap().observe;
+    assert!(h.texts.iter().any(|t| t.0 == "not 👁"));
+    let at = after(&h, "👁");
+    h.click(at);
+    h.settle();
+    let name = observed(&h).expect("observed");
+    let at = after(&h, &format!("👁 {name}"));
+    h.click(at);
+    h.settle();
+    assert_eq!(observed(&h), None);
+
+    // A knob set in its row is written into the line.
+    let knob = h.graph().nodes.iter().find(|n| n.id == "prim").map(|n| n.component.clone()).unwrap();
+    assert!(h.app.editor.library.component(&knob).unwrap().knobs.iter().any(|k| k.name == "tmax"));
+    h.click(beside(&h, prim, "1000").center());
+    h.ctrl(egui::Key::A);
+    h.write("77");
+    h.key(egui::Key::Enter);
+    h.settle();
+    let now = h.app.editor.shown().unwrap().doc.code().unwrap().text.clone();
+    assert!(now.lines().nth(prim as usize - 1).unwrap().contains(".knob(\"tmax\", 77"), "{now}");
+
+    // Named anew from its menu, in place.
+    h.menu(beside(&h, prim, "prim").center());
+    assert_eq!(h.asked(), Some(&Asked::Menu(Of::Item(Item::Node("prim".into())))));
+    h.press("rename");
+    h.ctrl(egui::Key::A);
+    h.write("first");
+    h.key(egui::Key::Enter);
+    h.settle();
+    let now = h.app.editor.shown().unwrap().doc.code().unwrap().text.clone();
+    assert!(now.lines().nth(prim as usize - 1).unwrap().contains(".named(\"first\")"), "{now}");
+
+    // Its time, once measured.
+    h.press("🔥 cost");
+    let t = Instant::now();
+    while !h.texts.iter().any(|t| t.0.contains(" ms") && t.0.ends_with('%') && band(&h, prim).contains(t.1.center().y)) {
+        assert!(t.elapsed() < Duration::from_secs(120), "no time beside: {:?}", h.texts);
+        h.frame(vec![]);
+    }
+}
+
+/// A program that does not compile: what the compile says of a node stands at the line that makes
+/// the node, marked beside it, and goes with the line as text is typed over it.
+#[test]
+fn a_fault_stands_at_the_line_of_what_it_names() {
+    let mut h = Hand::changed("spine", |text| text.replacen("        store.changes(world);\n", "", 1), "form text\ncollapse left on");
+    h.settle();
+    let open = h.app.editor.shown().unwrap();
+    let store = Made::Item(Item::Node("store".into()));
+    let made = open.doc.line_of(&store).unwrap();
+    assert_eq!(made, line(&open.doc.code().unwrap().text, ".named(\"store\")"));
+    let said = open.doc.diagnosed(open.session.reasons());
+    assert!(!said.is_empty() && said.iter().all(|d| d.0 == made), "{said:?} not at line {made}: {:?}", open.session.reasons());
+    assert!(band(&h, made).contains(beside(&h, made, "⚠").center().y));
+    assert!(h.texts.iter().any(|t| t.0 == format!("line {made}: {}", said[0].1)), "{:?}", h.texts);
+
+    let typed = format!("// More.\n{}", open.doc.code().unwrap().text);
+    h.app.editor.push(Command::Code(Which::Shown, Typing::Text(typed)));
+    h.frames(3);
+    let doc = &h.app.editor.shown().unwrap().doc;
+    assert_eq!((doc.line_of(&store), doc.made_on(made + 1)), (Some(made + 1), vec![Item::Node("store".into())]));
+    assert!(band(&h, made + 1).contains(beside(&h, made + 1, "⚠").center().y));
 }

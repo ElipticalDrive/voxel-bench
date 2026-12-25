@@ -5,6 +5,7 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use egui::{Color32, Panel, RichText, TextEdit};
 
+mod beside;
 pub mod canvas;
 mod chain;
 mod dock;
@@ -160,6 +161,9 @@ impl Ui {
         self.texts.retain(|id, _| editor.graphs.iter().any(|o| o.id == *id));
         self.pictures.retain(|(id, _), _| editor.graphs.iter().any(|o| o.id == *id));
         self.preferences.apply(editor, &ctx);
+        if editor.asked.is_none() {
+            self.texts.values_mut().for_each(|t| t.beside.asked = None);
+        }
         // What is drawn from here on says so itself.
         editor.view.drawn = Some(vec![]);
         let flying = std::mem::take(&mut self.flying);
@@ -178,7 +182,7 @@ impl Ui {
         }
         tour::draw(editor, &ctx);
         let alone = editor.alone();
-        if editor.docks.place(Pane::GRAPH) != Place::Window || alone == Some(Pane::GRAPH) {
+        if self.asks_in(&ctx, editor.docks.place(Pane::GRAPH) != Place::Window || alone == Some(Pane::GRAPH)) {
             let drawn = match alone {
                 Some(p) => p == Pane::GRAPH,
                 None => editor.docks.visible(Pane::GRAPH),
@@ -195,13 +199,26 @@ impl Ui {
         self.ask(editor, &ctx);
     }
 
+    /// Whether the picker or menu open is drawn in the window of `ctx`: that whose source it was
+    /// asked for beside, else as `otherwise` says.
+    fn asks_in(&self, ctx: &egui::Context, otherwise: bool) -> bool {
+        self.texts.values().find_map(|t| t.beside.asked).map_or(otherwise, |a| a.0 == ctx.viewport_id())
+    }
+
     /// The picker or menu open; `canvas`: the canvas is drawn.
     fn asked(&mut self, editor: &mut Editor, ui: &egui::Ui, canvas: bool) {
         let under_toolbar = ui.ctx().content_rect().left_top() + egui::vec2(8.0, 30.0);
-        let pos = self.canvas.asked(editor).filter(|_| canvas).unwrap_or(under_toolbar);
+        // Asked for at a place of the canvas, it is not beside a source.
+        let placed = editor.asked.as_ref().is_some_and(|a| a.1.at.is_some());
+        let beside = self.texts.values_mut().find(|t| t.beside.asked.is_some() && !placed);
+        let at = beside.as_ref().and_then(|t| t.beside.asked).map(|a| a.1);
+        let pos = at.or(self.canvas.asked(editor).filter(|_| canvas)).unwrap_or(under_toolbar);
         self.picker.draw(editor, ui, pos);
         if let Some(item) = self.menu.draw(editor, ui, pos) {
-            self.canvas.rename_item(item);
+            match beside {
+                Some(t) => t.beside.rename(item),
+                None => self.canvas.rename_item(item),
+            }
         }
     }
 
@@ -221,8 +238,8 @@ impl Ui {
             });
         });
         match shown {
-            Some((id, true)) => {
-                egui::Frame::new().inner_margin(egui::Margin::symmetric(6, 2)).show(ui, |ui| self.texts.entry(id).or_default().draw(editor, id, ui));
+            Some((_, true)) => {
+                egui::Frame::new().inner_margin(egui::Margin::symmetric(6, 2)).show(ui, |ui| self.text(editor, ui));
             }
             _ => self.canvas.draw(editor, ui),
         }

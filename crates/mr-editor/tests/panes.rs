@@ -421,7 +421,7 @@ fn no_glyph_of_a_mark_is_written_where_the_marks_are_drawn() {
     // (file, text of the line) of a literal that merely shares a glyph with a mark.
     let others = [("canvas.rs", "\"↻ restart\""), ("canvas.rs", "\"its device ⏵\"")];
     let mut found = 0;
-    for file in ["canvas.rs", "knobs.rs", "explain.rs", "hint.rs", "inspector.rs"] {
+    for file in ["canvas.rs", "beside.rs", "knobs.rs", "explain.rs", "hint.rs", "inspector.rs"] {
         let text = std::fs::read_to_string(format!("{}/src/ui/{file}", env!("CARGO_MANIFEST_DIR"))).unwrap();
         for line in text.lines().filter(|l| !l.trim_start().starts_with("//")) {
             for g in mr_editor::scene::GLYPHS {

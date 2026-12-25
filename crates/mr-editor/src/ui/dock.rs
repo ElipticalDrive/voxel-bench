@@ -440,8 +440,8 @@ impl Ui {
                     editor.push(Command::Dock(t.pane, Place::Group(t.back)));
                 }
                 self.pane(editor, ui, t.pane, body, None);
-                if t.pane == Pane::GRAPH {
-                    self.asked(editor, ui, true);
+                if self.asks_in(ui.ctx(), t.pane == Pane::GRAPH) {
+                    self.asked(editor, ui, t.pane == Pane::GRAPH);
                 }
             });
         }

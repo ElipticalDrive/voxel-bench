@@ -194,6 +194,16 @@ impl Item {
             Item::Edge(id) => Edit::Unbind(id),
         }
     }
+
+    /// The edit naming it `to`; none of an edge, which has no name.
+    pub(crate) fn renamed(&self, to: String) -> Option<Edit> {
+        match self.clone() {
+            Item::Node(id) => Some(Edit::RenameNode { id, to }),
+            Item::Input(name) => Some(Edit::RenameInput { name, to }),
+            Item::Output(name) => Some(Edit::RenameOutput { name, to }),
+            Item::Edge(_) => None,
+        }
+    }
 }
 
 /// How a structure's canvas is arranged, beside what its file holds (no edit, not undone).
@@ -744,9 +754,9 @@ const OF_OWN: &str = "a shipped program is edited as the user's own copy of it";
 /// call is in that splice's text.
 type Added = (Made, Splice, usize);
 
-/// What the canvas made in a program's source: an item, or a unit.
+/// What a call of a program's source makes: an item, or a unit.
 #[derive(Clone, Debug, PartialEq)]
-enum Made {
+pub enum Made {
     Item(Item),
     Unit(String),
 }
@@ -1069,35 +1079,93 @@ impl Document {
         }
     }
 
-    /// The items its source made at `line` of its file: nodes, inputs and edges.
-    pub fn made_on(&self, line: u32) -> Vec<Item> {
-        let at = |p: &mr_core::source::Places| p.made.is_some_and(|m| m.line == line && self.of_source(m.file));
+    /// Where the call that made `made` was in the source the structure was built from; none of
+    /// what was added since.
+    pub fn place_of(&self, made: &Made) -> Option<Place> {
         let g = self.graph();
-        let nodes = g.nodes.iter().filter(|n| at(&n.places)).map(|n| Item::Node(n.id.clone()));
-        let inputs = g.inputs.iter().filter(|i| at(&i.places)).map(|i| Item::Input(i.name.clone()));
-        let edges = g.edges.iter().filter(|e| at(&e.places)).map(|e| Item::Edge(EdgeId::of(e)));
-        nodes.chain(inputs).chain(edges).collect()
+        match made {
+            Made::Item(Item::Node(id)) => g.nodes.iter().find(|n| n.id == *id)?.places.made,
+            Made::Item(Item::Input(name)) => g.inputs.iter().find(|i| i.name == *name)?.places.made,
+            Made::Item(Item::Edge(id)) => g.edges.iter().find(|e| EdgeId::of(e) == *id)?.places.made,
+            Made::Item(Item::Output(name)) => g.places.said(Call::Output, name),
+            Made::Unit(name) => g.topology.units.iter().find(|u| u.name == *name)?.places.made,
+        }
     }
 
-    /// The lines of its source's file that made `items`, in order, each once.
-    pub fn lines_of(&self, items: &[Item]) -> Vec<u32> {
-        let g = self.graph();
-        let made = |item: &Item| match item {
-            Item::Node(id) => g.nodes.iter().find(|n| n.id == *id).and_then(|n| n.places.made),
-            Item::Input(name) => g.inputs.iter().find(|i| i.name == *name).and_then(|i| i.places.made),
-            Item::Edge(id) => g.edges.iter().find(|e| EdgeId::of(e) == *id).and_then(|e| e.places.made),
-            Item::Output(_) => None,
+    /// The line of its source as it is now whose call made `made`; none where that is another
+    /// file's or its text changed there since it was built.
+    pub fn line_of(&self, made: &Made) -> Option<u32> {
+        let code = self.code.as_ref()?;
+        let at = match (self.place_of(made), self.hosted()) {
+            (Some(place), Some(file)) => code.here(place, file)?,
+            // A shipped program's text is as it was built.
+            (Some(place), None) => return self.of_source(place.file).then_some(place.line),
+            (None, _) => code.added.iter().find(|a| a.0 == *made)?.1,
         };
-        let mut lines: Vec<u32> = items.iter().filter_map(made).filter(|m| self.of_source(m.file)).map(|m| m.line).collect();
+        Some(code.text[..at].matches('\n').count() as u32 + 1)
+    }
+
+    /// Why what `made` is cannot be changed beside its line, so that its source is edited by hand:
+    /// made in another file, or by a call that makes several (a loop, a helper called again).
+    pub fn by_hand(&self, made: &Made) -> Option<String> {
+        self.by_hand_at(self.place_of(made)?)
+    }
+
+    fn by_hand_at(&self, place: Place) -> Option<String> {
+        if !self.of_source(place.file) {
+            return Some(format!("{place}: made in another file: edited there"));
+        }
+        let g = self.graph();
+        let nodes = g.nodes.iter().map(|n| n.places.made).chain(g.inputs.iter().map(|i| i.places.made));
+        let edges = g.edges.iter().map(|e| e.places.made);
+        let outputs = g.outputs.iter().map(|o| g.places.said(Call::Output, &o.0));
+        let units = g.topology.units.iter().map(|u| u.places.made);
+        let there = nodes.chain(edges).chain(outputs).chain(units).filter(|p| *p == Some(place)).count();
+        let name = self.hosted().map_or(place.file.to_string(), |f| f.display().to_string());
+        (there > 1).then(|| format!("{name}:{}: one call there makes several (a loop): edited in the source", place.line))
+    }
+
+    /// What its source makes, but for its edges: units, inputs, nodes and outputs.
+    pub fn stands(&self) -> Vec<Made> {
+        let g = self.graph();
+        let units = g.topology.units.iter().map(|u| Made::Unit(u.name.clone()));
+        let inputs = g.inputs.iter().map(|i| Item::Input(i.name.clone()));
+        let nodes = g.nodes.iter().map(|n| Item::Node(n.id.clone()));
+        let outputs = g.outputs.iter().map(|o| Item::Output(o.0.clone()));
+        units.chain(inputs.chain(nodes).chain(outputs).map(Made::Item)).collect()
+    }
+
+    /// The items its source made at `line` of its text: nodes, inputs, outputs and edges.
+    pub fn made_on(&self, line: u32) -> Vec<Item> {
+        let edges = self.graph().edges.iter().map(|e| Made::Item(Item::Edge(EdgeId::of(e))));
+        let here = self.stands().into_iter().chain(edges).filter(|m| self.line_of(m) == Some(line));
+        here.filter_map(|m| if let Made::Item(i) = m { Some(i) } else { None }).collect()
+    }
+
+    /// The lines of its source that made `items`, in order, each once.
+    pub fn lines_of(&self, items: &[Item]) -> Vec<u32> {
+        let mut lines: Vec<u32> = items.iter().filter_map(|i| self.line_of(&Made::Item(i.clone()))).collect();
         lines.sort_unstable();
         lines.dedup();
         lines
     }
 
-    /// Of `reasons` (a build's diagnostics) those at a line of its source's file, by line.
+    /// Of `reasons` those at a line of its source, by line: a build's diagnostic at its own, one
+    /// naming a node, an edge or a unit at the line that made it.
     pub fn diagnosed(&self, reasons: &[mr_core::Invalid]) -> Vec<(u32, String)> {
-        let Some(file) = self.hosted() else { return vec![] };
-        reasons.iter().filter_map(|r| Some((line_in(&r.at, file)?, r.reason.clone()))).collect()
+        use crate::describe::{Place as Named, places};
+        let made = |p: Named| match p {
+            Named::Item(item, _) => self.line_of(&Made::Item(item)),
+            Named::Unit(name) => self.line_of(&Made::Unit(name)),
+        };
+        let lines = |at: &str| -> Vec<u32> {
+            let own = self.hosted().and_then(|file| line_in(at, file));
+            let mut all = own.map_or_else(|| places(self.graph(), at).into_iter().filter_map(made).collect(), |l| vec![l]);
+            all.sort_unstable();
+            all.dedup();
+            all
+        };
+        reasons.iter().flat_map(|r| lines(&r.at).into_iter().map(|l| (l, r.reason.clone()))).collect()
     }
 
     /// The text of the lines of its source that made `items`, as copied (of a shipped program
@@ -1355,7 +1423,6 @@ impl Document {
         // The line as the text stood before this edit, some of which may be made in `code`.
         let shown = |line| self.code.as_ref().map_or(line, |was| code.line_in(was, line));
         let at = |(line, why): splice::Refused| format!("{name}:{}: {why}", shown(line));
-        let all = || g.nodes.iter().map(|n| &n.places).chain(g.inputs.iter().map(|i| &i.places)).chain(g.edges.iter().map(|e| &e.places));
         let moved = |p: Place| code.here(p, file).ok_or(format!("{name}:{}: the text changed there since it was built: save it to build it", p.line));
         let added = |m: &Made| code.added.iter().find(|a| a.0 == *m).map(|a| a.1);
         let item = |i: Item| Made::Item(i);
@@ -1364,13 +1431,7 @@ impl Document {
             let Some(made) = made else {
                 return added(&m).ok_or(format!("{name}: made by no call the source recorded: edited in the source"));
             };
-            if !in_file(made.file, file) {
-                return Err(format!("{made}: made in another file: edited there"));
-            }
-            if all().filter(|q| q.made == Some(made)).count() > 1 {
-                return Err(format!("{name}:{}: one call there makes several (a loop): edited in the source", made.line));
-            }
-            moved(made)
+            self.by_hand_at(made).map_or_else(|| moved(made), Err)
         };
         let said = |p: Option<&Places>, call: Call, of: &str| p.and_then(|p| p.said(call, of)).map(moved).transpose();
         let places = |id: &str| g.nodes.iter().find(|n| n.id == id).map(|n| &n.places);

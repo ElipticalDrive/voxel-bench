@@ -1,4 +1,5 @@
-//! A program's Rust source, editable, highlighted ([`Text::source`]).
+//! A program's Rust source, editable, highlighted ([`Text::source`]), and what it makes beside its
+//! lines ([`Beside`]).
 use crate::ui::tip::Tip;
 use egui::{
     Align2, FontId, RichText, ScrollArea, TextEdit,
@@ -6,12 +7,15 @@ use egui::{
 };
 use egui_extras::syntax_highlighting::{self, CodeTheme};
 
-use super::{RED, keys};
+use super::{RED, beside::{self, Beside, Did}, keys};
 use crate::{
     command::{Command, Which},
     doc::Typing,
     editor::{Editor, Running},
 };
+
+/// The share of the pane the code has, beside it what its lines make.
+const CODE: f32 = 0.55;
 
 /// The source of one open program being edited.
 #[derive(Default)]
@@ -24,6 +28,7 @@ pub struct Text {
     lines: Vec<u32>,
     /// A line to put the caret in.
     go: Option<u32>,
+    pub(super) beside: Beside,
 }
 
 impl Text {
@@ -55,11 +60,15 @@ impl Text {
         }
         let (shipped, changed, said) = (code.shipped, code.changed.is_some(), code.said.clone());
         let running = open.running();
-        let diagnosed = open.doc.diagnosed(open.session.reasons());
+        let failed = open.session.failure().map(|f| mr_core::Invalid::new(f.at.clone(), format!("failed: {}", f.reason)));
+        let reasons: Vec<mr_core::Invalid> = open.session.reasons().iter().cloned().chain(failed).collect();
+        let diagnosed = open.doc.diagnosed(&reasons);
+        let timed = open.around.options.time_functions;
         let selected = open.doc.lines_of(&open.selected);
         let stem = open.doc.from.as_ref().and_then(|f| f.file_stem()).map_or("program".into(), |s| s.to_string_lossy().into_owned());
         let dirty = open.doc.dirty();
         ui.horizontal_wrapped(|ui| {
+            beside::cost_switch(ui, timed).into_iter().for_each(|c| editor.push(c));
             if shipped {
                 ui.label(RichText::new("a shipped program's source: typing here makes your own copy").italics());
                 let tip = "writes this source to a file you name and opens that, yours to edit";
@@ -101,8 +110,13 @@ impl Text {
                 self.go = Some(*line);
             }
         }
+        if let Some(open) = editor.graphs.iter().find(|o| o.id == id) {
+            let did = self.beside.elsewhere(editor, open, ui);
+            self.done(did, editor);
+        }
         let field = ui.id().with(("source", id));
-        if let Some(line) = self.go.take() {
+        let went = self.go.take();
+        if let Some(line) = went {
             let at: usize = self.code.split_inclusive('\n').take(line.saturating_sub(1) as usize).map(|l| l.chars().count()).sum();
             let mut state = TextEdit::load_state(ui.ctx(), field).unwrap_or_default();
             state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(at))));
@@ -112,9 +126,10 @@ impl Text {
         let scroll = selected != self.lines && !selected.is_empty();
         self.lines.clone_from(&selected);
         let theme = CodeTheme::from_memory(ui.ctx(), ui.style());
-        let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, width: f32| {
+        let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, _: f32| {
             let mut job = syntax_highlighting::highlight(ui.ctx(), ui.style(), &theme, text.as_str(), "rs");
-            job.wrap.max_width = width;
+            // A line is one row, scrolled to its end.
+            job.wrap.max_width = f32::INFINITY;
             ui.fonts_mut(|f| f.layout_job(job))
         };
         // Its text's history is the document's: a canvas edit and typing undone in the order made.
@@ -126,7 +141,16 @@ impl Text {
             }
         }
         let mut caret = None;
-        ScrollArea::both().auto_shrink(false).id_salt(("source", id)).show(ui, |ui| {
+        // The code, and beside it what its lines make.
+        let all = ui.available_rect_before_wrap().intersect(ui.clip_rect());
+        ui.allocate_rect(all, egui::Sense::hover());
+        let (left, right) = match editor.graphs.iter().any(|o| o.id == id && !o.doc.stands().is_empty()) {
+            true => all.split_left_right_at_fraction(CODE),
+            false => (all, egui::Rect::NOTHING),
+        };
+        let mut tops = vec![];
+        let mut from = all.top();
+        let scrolled = ScrollArea::both().auto_shrink(false).id_salt(("source", id)).show(&mut ui.new_child(egui::UiBuilder::new().id_salt("code").max_rect(left)), |ui| {
             let rows = (ui.available_height() / ui.text_style_height(&egui::TextStyle::Monospace)) as usize;
             let under = ui.painter().add(egui::Shape::Noop);
             let out = TextEdit::multiline(&mut self.code).id(field).code_editor().desired_width(f32::INFINITY).desired_rows(rows.max(8)).layouter(&mut layouter).show(ui);
@@ -139,12 +163,20 @@ impl Text {
             let (font, mut right) = (FontId::monospace(ui.text_style_height(&egui::TextStyle::Monospace) * 0.85), out.response.rect.right());
             let mut behind = vec![];
             let mut line = 1;
+            let mut begins = true;
+            from = out.galley_pos.y;
             for row in &out.galley.rows {
                 let rect = row.rect().translate(out.galley_pos.to_vec2());
                 let wide = egui::Rect::from_x_y_ranges(out.response.rect.x_range(), rect.y_range());
+                if std::mem::replace(&mut begins, row.ends_with_newline) {
+                    tops.push(rect.top());
+                }
                 let said: Vec<&str> = diagnosed.iter().filter(|d| d.0 == line).map(|d| d.1.as_str()).collect();
                 if !said.is_empty() {
                     behind.push(egui::Shape::rect_filled(wide, 0.0, RED.gamma_multiply(0.18)));
+                }
+                if went == Some(line) {
+                    ui.scroll_to_rect(wide, Some(egui::Align::Center));
                 }
                 if selected.contains(&line) {
                     behind.push(egui::Shape::rect_filled(wide, 0.0, super::ORANGE.gamma_multiply(0.16)));
@@ -161,19 +193,46 @@ impl Text {
             }
             painter.set(under, behind);
             ui.expand_to_include_x(right);
+            // Room to scroll to the last of what stands beside.
+            ui.expand_to_include_y(from + self.beside.bottom);
         });
+        if let Some(open) = editor.graphs.iter().find(|o| o.id == id).filter(|_| right.is_positive()) {
+            // Scrolled by the wheel over either, as one.
+            let by = ui.input(|i| i.smooth_scroll_delta.y);
+            if by != 0.0 && ui.rect_contains_pointer(right) {
+                let mut state = scrolled.state;
+                state.offset.y = (state.offset.y - by).max(0.0);
+                state.store(ui.ctx(), scrolled.id);
+                ui.ctx().request_repaint();
+            }
+            let mut column = ui.new_child(egui::UiBuilder::new().id_salt("beside").max_rect(right));
+            column.set_clip_rect(right.intersect(ui.clip_rect()));
+            let row = ui.text_style_height(&egui::TextStyle::Monospace);
+            let top = |line: u32| tops.get(line as usize - 1).copied();
+            let did = self.beside.column(editor, open, &mut column, &top, row, from);
+            self.done(did, editor);
+        }
         if self.code != self.code_from {
             editor.push(Command::Code(Which::Id(id), Typing::Text(self.code.clone())));
             self.code_from.clone_from(&self.code);
         }
-        // The caret moved to a line that made nodes: they are selected.
-        if let Some(line) = caret.filter(|_| caret != self.caret) {
+        // The caret moved to a line that made nodes: they are selected (but where it is only now
+        // being put, for one of them).
+        if let Some(line) = caret.filter(|_| caret != self.caret && self.go.is_none()) {
             self.caret = caret;
             let made = editor.graphs.iter().find(|o| o.id == id).map_or(vec![], |o| o.doc.made_on(line));
             if !made.is_empty() {
                 editor.push(Command::Pick { items: made, add: false });
             }
         }
+    }
+
+    /// Does what was done beside the lines. The caret put in a line selects nothing more there.
+    fn done(&mut self, did: Did, editor: &mut Editor) {
+        if did.go.is_some() {
+            (self.go, self.caret) = (did.go, did.go);
+        }
+        did.commands.into_iter().for_each(|c| editor.push(c));
     }
 }
 

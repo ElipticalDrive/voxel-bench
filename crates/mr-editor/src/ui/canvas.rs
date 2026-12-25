@@ -295,10 +295,7 @@ impl Canvas {
             if ui.small_button("tidy").tip("every node to where the layout puts it").clicked() {
                 done.0.extend([Command::Tidy, Command::Look(Camera::Fit)]);
             }
-            let about = format!("each box tinted by its share of the frame's measured time, with its milliseconds, averaged over the last {} frames; while on, the run measures the time of each function (the option time functions)", scene::WINDOW);
-            if ui.selectable_label(timed, "🔥 cost").tip(about).clicked() {
-                done.0.push(boundary::timed(!timed));
-            }
+            done.0.extend(super::beside::cost_switch(ui, timed));
             if ui.small_button("fit").tip("the whole graph (double click on the background)").clicked() {
                 done.0.push(Command::Look(Camera::Fit));
             }
@@ -985,12 +982,7 @@ impl Canvas {
         } else if e.lost_focus() || !e.has_focus() {
             let to = typed.trim().to_string();
             if !ui.input(|i| keys::CANCEL.pressed(i)) && to != node.title && !to.is_empty() {
-                let from = node.title.clone();
-                done.edit(match node.item {
-                    Item::Input(_) => Edit::RenameInput { name: from, to },
-                    Item::Output(_) => Edit::RenameOutput { name: from, to },
-                    _ => Edit::RenameNode { id: from, to },
-                });
+                node.item.renamed(to).into_iter().for_each(|e| done.edit(e));
             }
             self.renaming = None;
             ui.data_mut(|d| d.remove::<bool>(id));

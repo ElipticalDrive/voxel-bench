@@ -135,6 +135,12 @@ impl Hand {
         Hand::of(own_source(graph).into(), graph, script)
     }
 
+    /// [`Hand::new`], the source changed first (shared too: [`shared`]).
+    pub fn changed(graph: &str, change: impl Fn(String) -> String, script: &str) -> Hand {
+        let file = shared(&format!("{graph}-changed-"), &change(program_text(graph).into()));
+        Hand::of(file.into(), graph, script)
+    }
+
     fn of(file: PathBuf, graph: &str, script: &str) -> Hand {
         // One every shipped program gives all it uses of: its view says nothing beyond its own.
         let fed = !world_lines(&mr_testing::structure(graph)).is_empty();

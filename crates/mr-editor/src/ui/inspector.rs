@@ -82,7 +82,7 @@ fn port(ui: &mut Ui, p: &PortAbout, bound: &[String]) {
 }
 
 /// An edge from the side of one end, the timing said where it is not plain.
-fn mark(e: &EdgeSpec) -> String {
+pub(super) fn mark(e: &EdgeSpec) -> String {
     match Timing::of(e) {
         Timing::InFrame => String::new(),
         _ => format!("  ({})", e.timing()),

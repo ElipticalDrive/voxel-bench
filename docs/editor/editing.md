@@ -78,6 +78,29 @@ writes the source there and opens it (a copy of a shipped program elsewhere is i
 shipped one); it is never saved as any file but a `.rs` file.
 Commands: `source TEXT`, `source-keep file`, `source-keep mine`, `save`, `save-as PATH`.
 
+**Beside the lines.** Right of the code, scrolling with it, stands what each line makes, by the
+place the structure recorded (which moves with the text as it is typed): a node, input, output or
+unit in a row at its line, the several of one line under each other, each led to from its line.
+The row has its name, its component `⏷` (an input its type, an output what it shows, a unit its
+devices), `⚠` with the reason where one names it, its time (`🔥 cost` above measures it), whether
+it is being built and how often the last frame ran it, `⬅` what it reads and `➡` who reads it, the
+unit, API and devices it states, and its knobs, bright where not at their default. A row longer
+than its room is cut: a click on the name selects the node and opens it in full. Then its reasons,
+its placement, each port with its edges and its knobs as rows stand under the name.
+
+- *The component*, and in full the unit, the API and the devices: a click opens the picker.
+- *What it reads and who reads it*: a click goes to the line making that, and selects it.
+- *An edge*, at a port: `👁` observes it and shows it in the view (`not 👁` where its value has no
+  stored form, the tip says so), `👁 NAME` ends that, `…` is its menu (timing, fusion, knobs,
+  gates, `observe as`).
+- *A knob*: its row is that of every other pane.
+- *The name*, by the right button: the node's menu; `rename` is typed in place.
+
+What a loop or a helper called more than once makes is marked `by hand`, the tip with its place and
+the reason: it is shown and its knobs are live, and the source is edited for the rest. What another
+file makes is listed above the code with its file and line. A reason that names a node, an edge or
+a unit stands at the line that makes it, as a build's diagnostic does.
+
 **On the canvas** (the full list of keys and gestures is under [Keys and
 gestures](keys-and-gestures.md)):
 
