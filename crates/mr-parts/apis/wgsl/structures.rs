@@ -39,7 +39,7 @@ fn asked<const N: usize>(gpu: &Arc<Gpu>, geometry: Geometry, primitives: &[[f32;
     let groups = Groups::Fixed([rays.len() as u32, 1]);
     gpu.dispatch(&p, &[&scene, &ins, &out.buf], &[Some(words), None, None], groups);
     let mut read = [vec![]];
-    gpu.read(&[(&out, 2 * rays.len())], &mut read, None);
+    gpu.read(&[(&out, 2 * rays.len())], &mut read);
     let hit = |&[k, t]: &[u32; 2]| (k > 0).then(|| (k - 1, f32::from_bits(t)));
     read[0].as_chunks().0.iter().map(hit).collect()
 }

@@ -136,6 +136,7 @@ mod structures;
 mod fold_planted;
 #[cfg(test)]
 mod naga_patches;
+mod owed;
 pub mod extension;
 
 use std::collections::HashSet;
@@ -345,7 +346,54 @@ impl Backend for Wgsl {
             })
     }
 
-    fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls<'_>, extent: [u32; 2]) {
+    fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls<'_>, extent: [u32; 2], limit: Option<Duration>) {
+        self.0.call(limit, || self.submit(built, binds, calls, extent));
+    }
+
+    fn upload(&self, words: &[u32]) -> Buf {
+        Arc::new(Held::new(&self.0, self.0.upload(words), words.len()))
+    }
+    fn write(&self, buf: &Buf, at: usize, words: &[u32]) -> bool {
+        self.0.write(buffer(buf), at, words);
+        true
+    }
+    fn alloc(&self, words: usize) -> Buf {
+        Arc::new(Held::new(&self.0, self.0.output(words), words))
+    }
+    fn copy(&self, buf: &Buf, words: usize, into: Option<Buf>) -> Buf {
+        let to = into.unwrap_or_else(|| self.alloc(words));
+        self.0.copy(buffer(buf), buffer(&to), words);
+        held(&to).set_words(words);
+        to
+    }
+    fn share(&self, buf: &Buf, words: usize, into: Option<Buf>) -> Result<(Buf, String), String> {
+        shared::share(&self.0, buffer(buf), words, into)
+    }
+    fn open_shared(&self, shared: &mr_core::compile::Shared) -> Result<Buf, String> {
+        Ok(Arc::new(Held::opened(&self.0, shared)?))
+    }
+    fn joins(&self) -> bool {
+        true
+    }
+    fn join(&self, join: Join<'_>, words: usize) {
+        match join {
+            Join::Append { from, into, at, count } => self.0.copy_at(buffer(from), buffer(into), at * words, count * words),
+            Join::Unique { from, into, count } => self.0.join(buffer(from), buffer(into), None, count, words),
+            Join::Nearest { from, keys, into, best, count } => {
+                self.0.join(buffer(from), buffer(into), Some([buffer(keys), buffer(best)]), count, words)
+            }
+            Join::Stated { from, into, count, combine } => self.0.join_stated(buffer(from), buffer(into), count, words, combine),
+        }
+    }
+    fn read(&self, bufs: &[(&Buf, usize)], into: &mut [Vec<u32>]) {
+        let bufs: Vec<(&Held, usize)> = bufs.iter().map(|(b, w)| (held(b), *w)).collect();
+        self.0.read(&bufs, into)
+    }
+}
+
+impl Wgsl {
+    /// Submits a call ([`Backend::run`]); the last it submitted.
+    fn submit(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls<'_>, extent: [u32; 2]) -> wgpu::SubmissionIndex {
         let shader: &Shader = built.downcast_ref().expect("built by this back end");
         // The calls per workgroup over items or a grid.
         let group = grouped(shader.band);
@@ -474,7 +522,7 @@ impl Backend for Wgsl {
         let Some(pass) = shader.pass else {
             return go(binds.iter().enumerate().map(|(i, b)| b.map_or(sys_or(i), buffer)).collect());
         };
-        for p in 0..3u32 {
+        let passes = [0, 1, 2].map(|p| {
             let pass_buf = self.0.upload(&[p]);
             let refs: Vec<&wgpu::Buffer> = binds
                 .iter()
@@ -485,48 +533,10 @@ impl Backend for Wgsl {
                     None => fresh.iter().find(|f| f.0 == i).map_or(sys_or(i), |f| &f.1),
                 })
                 .collect();
-            go(refs);
-        }
-    }
-
-    fn upload(&self, words: &[u32]) -> Buf {
-        Arc::new(Held::new(&self.0, self.0.upload(words), words.len()))
-    }
-    fn write(&self, buf: &Buf, at: usize, words: &[u32]) -> bool {
-        self.0.write(buffer(buf), at, words);
-        true
-    }
-    fn alloc(&self, words: usize) -> Buf {
-        Arc::new(Held::new(&self.0, self.0.output(words), words))
-    }
-    fn copy(&self, buf: &Buf, words: usize, into: Option<Buf>) -> Buf {
-        let to = into.unwrap_or_else(|| self.alloc(words));
-        self.0.copy(buffer(buf), buffer(&to), words);
-        held(&to).set_words(words);
-        to
-    }
-    fn share(&self, buf: &Buf, words: usize, into: Option<Buf>, limit: Option<Duration>) -> Result<(Buf, String), String> {
-        shared::share(&self.0, buffer(buf), words, into, limit)
-    }
-    fn open_shared(&self, shared: &mr_core::compile::Shared) -> Result<Buf, String> {
-        Ok(Arc::new(Held::opened(&self.0, shared)?))
-    }
-    fn joins(&self) -> bool {
-        true
-    }
-    fn join(&self, join: Join<'_>, words: usize) {
-        match join {
-            Join::Append { from, into, at, count } => self.0.copy_at(buffer(from), buffer(into), at * words, count * words),
-            Join::Unique { from, into, count } => self.0.join(buffer(from), buffer(into), None, count, words),
-            Join::Nearest { from, keys, into, best, count } => {
-                self.0.join(buffer(from), buffer(into), Some([buffer(keys), buffer(best)]), count, words)
-            }
-            Join::Stated { from, into, count, combine } => self.0.join_stated(buffer(from), buffer(into), count, words, combine),
-        }
-    }
-    fn read(&self, bufs: &[(&Buf, usize)], into: &mut [Vec<u32>], limit: Option<Duration>) {
-        let bufs: Vec<(&Held, usize)> = bufs.iter().map(|(b, w)| (held(b), *w)).collect();
-        self.0.read(&bufs, into, limit)
+            go(refs)
+        });
+        let [.., last] = passes;
+        last
     }
 }
 

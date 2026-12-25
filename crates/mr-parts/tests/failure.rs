@@ -46,6 +46,8 @@ struct Inject {
     built: Mutex<HashMap<usize, String>>,
     /// The functions run since the last read.
     unread: Mutex<BTreeSet<String>>,
+    /// The limit each function run last was given.
+    limits: Mutex<HashMap<String, Option<Duration>>>,
 }
 
 /// Where `built` is, which stays while it is held.
@@ -406,23 +408,24 @@ impl Backend for Injecting {
         }
         self.0.call_built(built, group)
     }
-    fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls<'_>, screen: [u32; 2]) {
+    fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls<'_>, screen: [u32; 2], limit: Option<Duration>) {
         let name = self.1.built.lock().unwrap().get(&address(built)).cloned();
+        self.1.limits.lock().unwrap().extend(name.clone().map(|n| (n, limit)));
         self.1.unread.lock().unwrap().extend(name);
         if let Some(Differs(b)) = built.downcast_ref::<Differs>() {
             let calls = match calls {
                 Calls::Grid { extent, cells } => Calls::Grid { extent: turned(extent), cells },
                 calls => calls,
             };
-            return self.0.run(b, binds, calls, turned(screen));
+            return self.0.run(b, binds, calls, turned(screen), limit);
         }
         let built = built.downcast_ref::<Misputs>().map_or(built, |m| &m.0);
         match (self.1.mode(), calls) {
             (Mode::BeyondDispatch, Calls::Grid { extent, cells }) => {
-                self.0.run(built, binds, Calls::Grid { extent: [1 << 24, extent[1]], cells }, [1 << 24, screen[1]])
+                self.0.run(built, binds, Calls::Grid { extent: [1 << 24, extent[1]], cells }, [1 << 24, screen[1]], limit)
             }
-            (Mode::BeyondDispatch, Calls::Items(_)) => self.0.run(built, binds, Calls::Items(1 << 40), screen),
-            _ => self.0.run(built, binds, calls, screen),
+            (Mode::BeyondDispatch, Calls::Items(_)) => self.0.run(built, binds, Calls::Items(1 << 40), screen, limit),
+            _ => self.0.run(built, binds, calls, screen, limit),
         }
     }
     fn upload(&self, words: &[u32]) -> Buf {
@@ -437,11 +440,11 @@ impl Backend for Injecting {
     fn copy(&self, buf: &Buf, words: usize, into: Option<Buf>) -> Buf {
         self.0.copy(buf, words, into)
     }
-    fn read(&self, bufs: &[(&Buf, usize)], into: &mut [Vec<u32>], limit: Option<Duration>) {
+    fn read(&self, bufs: &[(&Buf, usize)], into: &mut [Vec<u32>]) {
         if self.1.mode() == Mode::Stalls {
             mr_core::unfinished("injected stall");
         }
-        self.0.read(bufs, into, limit);
+        self.0.read(bufs, into);
         self.1.unread.lock().unwrap().clear();
     }
 }
@@ -590,6 +593,8 @@ fn a_device_that_does_not_finish_fails_the_frame_naming_what_was_submitted() {
             assert!(failure.reason.starts_with("unfinished: injected stall"), "{failure}");
             assert_eq!(frame(&mut p, SCREEN).expect_err("a failed program ran"), failure);
             assert_eq!(frame(&mut compile(&g, &lib).unwrap(), SCREEN).unwrap(), first, "{name}: compiled again");
+            let limits = inj.limits.lock().unwrap();
+            assert!(limits.values().all(|l| *l == Some(Duration::from_secs(30))), "{name}: {limits:?}");
             stalled += 1;
         }
     }

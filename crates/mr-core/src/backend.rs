@@ -438,9 +438,15 @@ pub trait Backend: Send + Sync {
         unreachable!("only a back end of a native API that fuses builds code it calls")
     }
     /// Runs a built function with its bindings in order (`None` for [`Bind::System`]);
-    /// `extent` is the width and height of the grid the call knows ([`crate::Io::extent`]).
-    fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls<'_>, extent: [u32; 2]) {
-        let _ = (built, binds, calls, extent);
+    /// `extent` is the width and height of the grid the call knows ([`crate::Io::extent`]),
+    /// `limit` how long the call may take, if not without end. The device runs the calls it is
+    /// given one after another, whichever program gave them, so those not finished may take the
+    /// sum of their limits, and have none if one has none. A device that did not finish then is
+    /// said by [`crate::unfinished`], by a wait for it ([`Backend::read`], [`Backend::share`])
+    /// and, for a program that waits for nothing, by a later call; the API opened anew opens
+    /// another. A back end computing on the processor may leave the limit out.
+    fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls<'_>, extent: [u32; 2], limit: Option<Duration>) {
+        let _ = (built, binds, calls, extent, limit);
         unreachable!("only a back end of an API that is not native runs built code")
     }
     /// A buffer holding `words` (zero words allowed).
@@ -473,12 +479,11 @@ pub trait Backend: Send + Sync {
     }
     /// Replaces each `into[i]` by the first `bufs[i].1` words of `bufs[i].0`, after the work
     /// writing them, in one wait for the device; `into`'s memory is kept, so reading into the
-    /// same vectors again allocates nothing. It waits no longer than `limit`, if one is given
-    /// ([`crate::Options::device_wait`]): a device that has not finished then, or is lost, is
-    /// said by [`crate::unfinished`], and the API opened anew opens another. A back end
-    /// computing on the processor may leave the limit out.
-    fn read(&self, bufs: &[(&Buf, usize)], into: &mut [Vec<u32>], limit: Option<Duration>) {
-        let _ = (bufs, into, limit);
+    /// same vectors again allocates nothing. It waits no longer than the calls the device was
+    /// given may take ([`Backend::run`]): a device that has not finished then, or is lost, is
+    /// said by [`crate::unfinished`], and the API opened anew opens another.
+    fn read(&self, bufs: &[(&Buf, usize)], into: &mut [Vec<u32>]) {
+        let _ = (bufs, into);
         unreachable!("only a back end of an API that is not native holds words")
     }
     /// The first `words` words of `buf`, after the work writing them, copied on its device into
@@ -487,8 +492,8 @@ pub trait Backend: Send + Sync {
     /// [`Backend::open_shared`]. `into`, when given, is such a buffer this gave before, read by
     /// nobody any more: taken again where the words fit, the text then the same. Or why it cannot,
     /// as by default: the value is then read back as words, the reason said.
-    fn share(&self, buf: &Buf, words: usize, into: Option<Buf>, limit: Option<Duration>) -> Result<(Buf, String), String> {
-        let _ = (buf, words, into, limit);
+    fn share(&self, buf: &Buf, words: usize, into: Option<Buf>) -> Result<(Buf, String), String> {
+        let _ = (buf, words, into);
         Err(NOT_SHARED.into())
     }
     /// A buffer holding what `shared` names, given by [`Backend::share`] of this API in any
@@ -511,9 +516,9 @@ pub trait Backend: Send + Sync {
         unreachable!("only a back end that joins rounds joins them")
     }
     /// The first `words` words of `buf`, as [`Backend::read`] gives them, in new memory.
-    fn download(&self, buf: &Buf, words: usize, limit: Option<Duration>) -> Vec<u32> {
+    fn download(&self, buf: &Buf, words: usize) -> Vec<u32> {
         let mut out = [vec![]];
-        self.read(&[(buf, words)], &mut out, limit);
+        self.read(&[(buf, words)], &mut out);
         let [out] = out;
         out
     }

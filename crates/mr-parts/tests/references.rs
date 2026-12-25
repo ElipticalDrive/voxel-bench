@@ -1713,7 +1713,7 @@ impl Reading {
     fn state(&self, r: &Watching, binds: &[Option<&Buf>]) -> Vec<Vec<u32>> {
         let sizes = self.sizes.lock().unwrap();
         let of = |b: &Buf| sizes.iter().find(|(w, _)| Weak::as_ptr(w).addr() == Arc::as_ptr(b).addr()).expect("made here").1;
-        r.kept.iter().map(|(i, _)| binds[*i].expect("state is bound")).map(|b| self.inner.download(b, of(b), None)).collect()
+        r.kept.iter().map(|(i, _)| binds[*i].expect("state is bound")).map(|b| self.inner.download(b, of(b))).collect()
     }
 }
 
@@ -1761,10 +1761,10 @@ impl Backend for Reading {
     fn bakes_knobs(&self, plan: &Plan, n: usize) -> bool {
         self.inner.bakes_knobs(plan, n)
     }
-    fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls<'_>, extent: [u32; 2]) {
+    fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls<'_>, extent: [u32; 2], limit: Option<Duration>) {
         let r = watching(built);
         let before = self.state(r, binds);
-        self.inner.run(&r.built, binds, calls, extent);
+        self.inner.run(&r.built, binds, calls, extent, limit);
         let after = self.state(r, binds);
         let mut seen = self.run.lock().unwrap();
         seen.0.extend(r.runs.iter().cloned());
@@ -1783,8 +1783,8 @@ impl Backend for Reading {
     fn copy(&self, buf: &Buf, words: usize, into: Option<Buf>) -> Buf {
         self.sized(self.inner.copy(buf, words, into), words)
     }
-    fn read(&self, bufs: &[(&Buf, usize)], into: &mut [Vec<u32>], limit: Option<Duration>) {
-        self.inner.read(bufs, into, limit)
+    fn read(&self, bufs: &[(&Buf, usize)], into: &mut [Vec<u32>]) {
+        self.inner.read(bufs, into)
     }
 }
 

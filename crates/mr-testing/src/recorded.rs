@@ -38,8 +38,8 @@ impl Backend for Recording {
     fn call_built(&self, built: &Built, group: &mut Group) {
         self.0.call_built(built, group)
     }
-    fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls<'_>, extent: [u32; 2]) {
-        self.0.run(built, binds, calls, extent)
+    fn run(&self, built: &Built, binds: &[Option<&Buf>], calls: Calls<'_>, extent: [u32; 2], limit: Option<Duration>) {
+        self.0.run(built, binds, calls, extent, limit)
     }
     fn upload(&self, words: &[u32]) -> Buf {
         self.0.upload(words)
@@ -50,8 +50,8 @@ impl Backend for Recording {
     fn copy(&self, buf: &Buf, words: usize, into: Option<Buf>) -> Buf {
         self.0.copy(buf, words, into)
     }
-    fn read(&self, bufs: &[(&Buf, usize)], into: &mut [Vec<u32>], limit: Option<Duration>) {
-        self.0.read(bufs, into, limit)
+    fn read(&self, bufs: &[(&Buf, usize)], into: &mut [Vec<u32>]) {
+        self.0.read(bufs, into)
     }
 }
 

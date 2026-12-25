@@ -72,8 +72,7 @@ impl Program {
     /// Replaces each of `into` by the first words of its buffer of `bufs` on engine `e`, in one
     /// wait for its device ([`crate::Backend::read`]).
     pub(super) fn read_back(&mut self, e: usize, bufs: &[(&Buf, usize)], into: &mut [Vec<u32>]) {
-        let limit = self.options.wait_limit();
-        waiting(|| self.engines[e].backend.read(bufs, into, limit));
+        waiting(|| self.engines[e].backend.read(bufs, into));
         self.has_read(e, 1, bufs.iter().map(|(_, w)| 4 * w).sum());
     }
 

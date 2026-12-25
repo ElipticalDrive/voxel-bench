@@ -377,7 +377,7 @@ pub struct Opened {
 impl Opened {
     /// The words it holds now, read back.
     pub fn words(&self) -> Vec<u32> {
-        self.backend.download(&self.buffer, self.words, None)
+        self.backend.download(&self.buffer, self.words)
     }
 }
 

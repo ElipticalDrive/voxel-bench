@@ -16,7 +16,6 @@
 //! All unsafe code of sharing stands here.
 use std::ops::Deref;
 use std::sync::Arc;
-use std::time::Duration;
 
 use ash::vk;
 use mr_core::Buf;
@@ -78,16 +77,15 @@ impl Place {
 
 /// Copies the first `words` words of `from`, after the work writing them, into a buffer others can
 /// open (`into`, one made here before that nobody reads, where they fit in it), and waits for
-/// them, no longer than `limit` ([`Gpu::wait`]): the buffer and the text that opens it, or why
+/// them ([`Gpu::wait`]): the buffer and the text that opens it, or why
 /// this GPU shares none.
-pub(crate) fn share(gpu: &Arc<Gpu>, from: &wgpu::Buffer, words: usize, into: Option<Buf>, limit: Option<Duration>) -> Result<(Buf, String), String> {
+pub(crate) fn share(gpu: &Arc<Gpu>, from: &wgpu::Buffer, words: usize, into: Option<Buf>) -> Result<(Buf, String), String> {
     let kept = into.and_then(|b| b.downcast::<Sent>().ok()).filter(|s| s.room >= words);
     let to = kept.map_or_else(|| sent(gpu, words).map(Arc::new), Ok)?;
     let mut copy = gpu.device.create_command_encoder(&Default::default());
     copy.copy_buffer_to_buffer(from, 0, &to.buffer, 0, 4 * words.max(1) as u64);
     let give = passed(gpu, &to.buffer, true)?;
-    gpu.queue.submit([copy.finish(), give]);
-    gpu.wait(limit);
+    gpu.wait(gpu.submitted([copy.finish(), give]));
     let place = to.place.clone();
     Ok((to, place))
 }
@@ -420,7 +418,7 @@ mod tests {
 
     fn words(gpu: &Arc<Gpu>, buffer: wgpu::Buffer, n: usize) -> Vec<u32> {
         let mut out = [vec![]];
-        gpu.read(&[(&Held::new(gpu, buffer, n), n)], &mut out, None);
+        gpu.read(&[(&Held::new(gpu, buffer, n), n)], &mut out);
         let [out] = out;
         out
     }
@@ -436,7 +434,7 @@ mod tests {
             (Err(e), ..) | (_, Err(e), _) | (.., Err(e)) => return eprintln!("SKIPPED: {e}"),
         };
         let given: Vec<u32> = (0..1000).map(|k| k * k + 1).collect();
-        let (kept, text) = match share(&first, &first.upload(&given), given.len(), None, None) {
+        let (kept, text) = match share(&first, &first.upload(&given), given.len(), None) {
             Ok(shared) => shared,
             Err(e) => return eprintln!("SKIPPED: {e}"),
         };
@@ -453,7 +451,7 @@ mod tests {
         assert!(open(&again, &text, given.len() + 1).unwrap_err().contains("words are said"));
         assert!(open(&again, "no place", 1).is_err());
         // Shared again into the same memory: the text is the same.
-        let fewer = share(&first, &first.upload(&[5, 6]), 2, Some(kept), None).unwrap();
+        let fewer = share(&first, &first.upload(&[5, 6]), 2, Some(kept)).unwrap();
         assert_eq!(fewer.1, text);
         let seen = open(&again, &text, 2).unwrap();
         drop(fewer);

@@ -151,8 +151,8 @@ pub fn refuse(reason: impl Into<String>) -> ! {
 /// [`unfinished`]), read there as `unfinished: WHY`.
 struct Unfinished(String);
 
-/// For a back end whose device did not finish what was submitted to it (it took longer than the
-/// limit [`crate::Backend::read`] was given, or was lost), with `why`: never returns. The run
+/// For a back end whose device did not finish what was submitted to it (it took longer than
+/// the limits of the calls [`crate::Backend::run`] was given, or was lost), with `why`: never returns. The run
 /// fails naming every call its part submitted since it last read the device, since which of
 /// them did not finish is not known. Nothing is printed: the panic hook is not run.
 pub fn unfinished(why: impl Into<String>) -> ! {

@@ -3,7 +3,9 @@
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+use super::owed::Owed;
 
 /// An opened GPU: one at a time per slot and process, shared by every program placed on it. What is made
 /// on it (buffers, built functions) holds it, so it closes with the last of them: the driver
@@ -22,10 +24,13 @@ pub(crate) struct Gpu {
     pub ray_query: bool,
     /// The adapter's name.
     pub name: String,
-    /// Whether the adapter computes on the processor: slow without being stuck, so it is waited
-    /// for without a limit.
+    /// Whether the adapter computes on the processor: slow without being stuck, so its calls
+    /// have no limit.
     software: bool,
-    /// Why nothing more is read from the device, once it did not finish in time or was lost.
+    /// The calls given to the device that may not be finished, of every program on it.
+    owed: Mutex<Owed<wgpu::SubmissionIndex>>,
+    /// Why nothing more is submitted to the device or read from it, once it did not finish in
+    /// time or was lost.
     gone: Arc<OnceLock<String>>,
     /// Every pipeline built on the device, by what it is built from (shader text, bindings,
     /// raster or not): one asked for again is the same, its handles shared. Each has its own
@@ -33,6 +38,13 @@ pub(crate) struct Gpu {
     built: Mutex<HashMap<Made, Arc<Mutex<Option<Pipeline>>>>>,
     /// The instance it is of ([`instance`]), open while any GPU is.
     _instance: Arc<wgpu::Instance>,
+}
+
+/// Work the system itself submitted ([`Gpu::submitted`]).
+pub(crate) struct Submitted {
+    /// The calls submitted whole before it ([`Owed::ahead`]).
+    calls: u64,
+    last: wgpu::SubmissionIndex,
 }
 
 /// What a pipeline is built from: shader text, bindings, raster or not, folded or not
@@ -292,6 +304,7 @@ impl Gpu {
             ray_query,
             name,
             software: device_type == wgpu::DeviceType::Cpu,
+            owed: Mutex::default(),
             gone,
             built: Mutex::default(),
             _instance: instance,
@@ -375,7 +388,7 @@ impl Gpu {
         match keys {
             None => self.dispatch(unique, &[from, into, &sys], &[], Groups::Fixed([gx, gy])),
             Some([keys, best]) => self.dispatch(nearest, &[from, into, &sys, keys, best], &[], Groups::Fixed([gx, gy])),
-        }
+        };
     }
 
     /// Joins the round's grid `from` into the grid joined so far `into` (each `count` elements of
@@ -399,8 +412,8 @@ impl Gpu {
     }
 
     /// Replaces each `into[i]` by the first words of `bufs[i]` (keeping its memory), waiting
-    /// for the work writing them, in one wait, no longer than `limit` ([`Gpu::wait`]).
-    pub fn read(&self, bufs: &[(&Held, usize)], into: &mut [Vec<u32>], limit: Option<Duration>) {
+    /// for the work writing them, in one wait ([`Gpu::wait`]).
+    pub fn read(&self, bufs: &[(&Held, usize)], into: &mut [Vec<u32>]) {
         self.there();
         let mut enc = self.device.create_command_encoder(&Default::default());
         let mut staging: Vec<std::sync::MutexGuard<Option<wgpu::Buffer>>> = vec![];
@@ -418,12 +431,12 @@ impl Gpu {
             enc.copy_buffer_to_buffer(&held.buf, 0, s_buf, 0, 4 * words.max(1) as u64);
             staging.push(s);
         }
-        self.queue.submit([enc.finish()]);
+        let submitted = self.submitted([enc.finish()]);
         for (s, &(_, words)) in staging.iter().zip(bufs) {
             let range = 0..4 * words.max(1) as u64;
             s.as_ref().unwrap().map_async(wgpu::MapMode::Read, range, |_| {});
         }
-        self.wait(limit);
+        self.wait(submitted);
         for ((s, &(_, words)), out) in staging.iter().zip(bufs).zip(into) {
             let s = s.as_ref().unwrap();
             {
@@ -435,23 +448,78 @@ impl Gpu {
         }
     }
 
-    /// Waits until the device finished all submitted to it, no longer than `limit` if one is
-    /// given and the device is not a software one; one that did not, or was lost, is gone.
-    pub(crate) fn wait(&self, limit: Option<Duration>) {
-        let timeout = limit.filter(|_| !self.software);
-        // wgpu panics where the device is lost while it waits, having said why (`gone`).
-        let waited = catch_unwind(AssertUnwindSafe(|| self.device.poll(wgpu::PollType::Wait { submission_index: None, timeout })));
-        match waited {
-            Ok(Err(wgpu::PollError::Timeout)) => {
-                let limit = timeout.expect("only a wait with a limit times out").as_secs_f64();
-                if self.gone.set(format!("the device did not finish within {limit} s")).is_ok() {
-                    // Never closed: wgpu waits without end for a queue's work as it drops it.
-                    std::mem::forget((self.device.clone(), self.queue.clone()));
-                }
+    /// Submits `commands`, no call: the work asked of the device by the system itself, to be
+    /// waited for ([`Gpu::wait`]).
+    pub(crate) fn submitted(&self, commands: impl IntoIterator<Item = wgpu::CommandBuffer>) -> Submitted {
+        let calls = self.owed().ahead();
+        Submitted { calls, last: self.queue.submit(commands) }
+    }
+
+    /// Makes one call by `submit`, which gives the last it submitted, with the time limit `limit`,
+    /// none on a software device; fails the run where the device did not finish a call before it
+    /// within that one's, which no wait may ever have asked: a program whose values stay here
+    /// waits for nothing.
+    pub(crate) fn call(&self, limit: Option<Duration>, submit: impl FnOnce() -> wgpu::SubmissionIndex) {
+        /// What a call submitted is known by, once it is; a crash while it submits takes it back.
+        struct Giving<'a>(&'a Gpu, u64, Option<wgpu::SubmissionIndex>);
+        impl Drop for Giving<'_> {
+            fn drop(&mut self) {
+                self.0.owed().given(self.1, self.2.take());
             }
-            Ok(done) => drop(done.expect("waiting for the GPU")),
+        }
+        self.there();
+        let late = {
+            let mut owed = self.owed();
+            owed.settle(Instant::now(), |last| self.finished(last, Some(Duration::ZERO)));
+            owed.late(Instant::now())
+        };
+        if let Some(limit) = late {
+            self.stuck(format!("the device did not finish a call within its limit of {} ms", limit.as_millis()));
+        }
+        let number = self.owed().give(limit.filter(|_| !self.software), Instant::now());
+        let mut giving = Giving(self, number, None);
+        giving.2 = Some(submit());
+    }
+
+    /// The calls it was given and may not have finished.
+    fn owed(&self) -> std::sync::MutexGuard<'_, Owed<wgpu::SubmissionIndex>> {
+        self.owed.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Waits until the device finished `submitted` and all submitted before it, no longer than
+    /// the limits together of the calls it may not have finished, of every program on it, since
+    /// it runs them one after another; without end where one has none, or there are none. A
+    /// device that did not finish then, or was lost, is gone.
+    pub(crate) fn wait(&self, submitted: Submitted) {
+        let limit = self.owed().together();
+        if !self.finished(&submitted.last, limit) {
+            let limit = limit.expect("only a wait with a limit ends unfinished").as_millis();
+            self.stuck(format!("the device did not finish within {limit} ms, the limits together of the calls it was given"));
+        }
+        self.owed().finished(submitted.calls, Instant::now());
+    }
+
+    /// Whether the device finished `last` and all before it, waiting for it no longer than
+    /// `timeout`, if one is given; fails the run where the device was lost.
+    fn finished(&self, last: &wgpu::SubmissionIndex, timeout: Option<Duration>) -> bool {
+        // wgpu panics where the device is lost while it waits, having said why (`gone`).
+        let wait = wgpu::PollType::Wait { submission_index: Some(last.clone()), timeout };
+        match catch_unwind(AssertUnwindSafe(|| self.device.poll(wait))) {
+            Ok(Err(wgpu::PollError::Timeout)) => false,
+            Ok(done) => done.map(|_| true).expect("waiting for the GPU"),
             Err(panic) if self.gone.get().is_none() => resume_unwind(panic),
-            Err(_) => {}
+            Err(_) => {
+                self.there();
+                false
+            }
+        }
+    }
+
+    /// The device did not finish in time, as `why` says: it is gone, and the run fails.
+    fn stuck(&self, why: String) {
+        if self.gone.set(why).is_ok() {
+            // Never closed: wgpu waits without end for a queue's work as it drops it.
+            std::mem::forget((self.device.clone(), self.queue.clone()));
         }
         self.there();
     }
@@ -608,8 +676,8 @@ impl Gpu {
     }
 
     /// Runs `p` over `groups` workgroups with `buffers` bound in order, each holding as many
-    /// words as `words` says (where it says nothing, its whole size).
-    pub(crate) fn dispatch(&self, p: &Pipeline, buffers: &[&wgpu::Buffer], words: &[Option<usize>], groups: Groups) {
+    /// words as `words` says (where it says nothing, its whole size); what it submitted.
+    pub(crate) fn dispatch(&self, p: &Pipeline, buffers: &[&wgpu::Buffer], words: &[Option<usize>], groups: Groups) -> wgpu::SubmissionIndex {
         let mut enc = self.device.create_command_encoder(&Default::default());
         let structures = self.structures(&mut enc, p, buffers, words);
         let stand_ins = self.stand_ins(&mut enc, p, buffers);
@@ -625,12 +693,12 @@ impl Gpu {
             }
         }
         self.restore(&mut enc, p, buffers, &stand_ins);
-        self.queue.submit([enc.finish()]);
+        self.queue.submit([enc.finish()])
     }
 
     /// Draws `instances` instances of six vertices with render pipeline `p` over a target
     /// `area` wide and high, `buffers` bound in order, holding `words` as [`Gpu::dispatch`]'s.
-    pub fn draw(&self, p: &Pipeline, buffers: &[&wgpu::Buffer], words: &[Option<usize>], instances: Instances, area: [u32; 2]) {
+    pub fn draw(&self, p: &Pipeline, buffers: &[&wgpu::Buffer], words: &[Option<usize>], instances: Instances, area: [u32; 2]) -> wgpu::SubmissionIndex {
         let Kind::Raster(_, pipeline) = &p.pipeline else { unreachable!("a raster pipeline") };
         let mut enc = self.device.create_command_encoder(&Default::default());
         let structures = self.structures(&mut enc, p, buffers, words);
@@ -669,7 +737,7 @@ impl Gpu {
             }
         }
         self.restore(&mut enc, p, buffers, &stand_ins);
-        self.queue.submit([enc.finish()]);
+        self.queue.submit([enc.finish()])
     }
 }
 
@@ -999,7 +1067,7 @@ mod tests {
         let read = |gpu: &Arc<Gpu>| {
             let held = Held::new(gpu, gpu.upload(&[7]), 1);
             let mut words = [vec![]];
-            catch_unwind(AssertUnwindSafe(|| gpu.read(&[(&held, 1)], &mut words, None))).map(|()| words[0].clone())
+            catch_unwind(AssertUnwindSafe(|| gpu.read(&[(&held, 1)], &mut words))).map(|()| words[0].clone())
         };
         assert!(Arc::ptr_eq(&first, &Gpu::shared(&slot, &[""]).unwrap()));
         assert_eq!(read(&first).unwrap(), [7]);
@@ -1008,6 +1076,31 @@ mod tests {
         let second = Gpu::shared(&slot, &[""]).unwrap();
         assert!(!Arc::ptr_eq(&first, &second));
         assert_eq!(read(&second).unwrap(), [7]);
+    }
+
+    /// A call the device finished long before anything asked is no late one, however short its limit
+    /// was; one that crashed while it was submitted is not waited for.
+    #[test]
+    fn a_call_finished_unasked_is_not_late() {
+        let gpu = match Gpu::open(&[""]) {
+            Ok(g) => g,
+            Err(e) => return eprintln!("SKIPPED: {e}"),
+        };
+        let copied = || {
+            let mut enc = gpu.device.create_command_encoder(&Default::default());
+            enc.clear_buffer(&gpu.output(1), 0, None);
+            gpu.queue.submit([enc.finish()])
+        };
+        let short = Some(Duration::from_millis(1));
+        gpu.call(short, copied);
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        gpu.call(short, copied);
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        assert!(catch_unwind(AssertUnwindSafe(|| gpu.call(None, || resume_unwind(Box::new("crashed"))))).is_err());
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        gpu.call(None, copied);
+        assert_eq!(gpu.gone.get(), None);
     }
 
     /// A buffer of one device used on another is refused, saying so, though both hold one made as

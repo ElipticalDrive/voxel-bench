@@ -210,14 +210,14 @@ impl Program {
         for &n in refusers {
             let mut waited = 0;
             let mut bytes = 0;
-            let (backend, limit) = (&self.engines[e].backend, self.options.wait_limit());
+            let backend = &self.engines[e].backend;
             let copy = &self.states[n].copies[&e];
             let mut words = |k: usize| {
                 read.get(&(n, k)).cloned().unwrap_or_else(|| {
                     waited += 1;
                     let (buf, words) = &copy.buffers[k];
                     bytes += 4 * words;
-                    waiting(|| backend.download(buf, *words, limit))
+                    waiting(|| backend.download(buf, *words))
                 })
             };
             self.inside = Some(n);
@@ -239,14 +239,14 @@ impl Program {
             self.states[n].changes += 1;
             let mut waited = 0;
             let mut bytes = 0;
-            let (backend, limit) = (&self.engines[e].backend, self.options.wait_limit());
+            let backend = &self.engines[e].backend;
             let copy = &self.states[n].copies[&e];
             let mut words = |k: usize| {
                 read.remove(&(n, k)).unwrap_or_else(|| {
                     waited += 1;
                     let (buf, words) = &copy.buffers[k];
                     bytes += 4 * words;
-                    waiting(|| backend.download(buf, *words, limit))
+                    waiting(|| backend.download(buf, *words))
                 })
             };
             self.inside = Some(n);
@@ -322,12 +322,11 @@ impl Program {
             (None, Domain::Grid(_)) => Calls::Grid { extent, cells },
             (None, _) => Calls::Once,
         };
+        let limit = self.options.wait_limit();
+        self.engines[e].backend.run(&self.built[&(n, f, e)].0, &refs, calls, extent, limit);
         if !self.submitted.contains(&(e, (n, f))) {
             self.submitted.push((e, (n, f)));
         }
-        self.engines[e]
-            .backend
-            .run(&self.built[&(n, f, e)].0, &refs, calls, extent);
         for (slot, buf, len, scatters) in outs.values {
             self.slots[slot] = Slot { native: None, held: vec![(e, buf, len)], extent: None };
             // One output per item: as many as the items counted on the device.
