@@ -241,23 +241,43 @@ impl<'a> Shown<'a> {
 
     /// The coordinates of the corner at `place` (one of [`SQUARE`]) of `side` of `material`, as
     /// stated (not repeated: they may lie past the picture's edge) or of the picture whole, and its
-    /// texture's rectangle: what a mesh made of blocks holds; `None` where it has no texture.
-    pub(crate) fn corner(&self, material: u16, side: usize, place: [f32; 2]) -> Option<([f32; 2], Rect)> {
-        let (f, r) = self.textures.mapped(material, side)?;
+    /// texture's number: what a mesh made of blocks holds; `None` where it has no texture.
+    pub(crate) fn corner(&self, material: u16, side: usize, place: [f32; 2]) -> Option<([f32; 2], u32)> {
+        let (f, _) = self.textures.mapped(material, side)?;
         let k = SQUARE.iter().position(|c| *c == place).expect("a corner of the face");
-        Some((if self.fractional { f.corners[k] } else { f.coordinates(place) }, r))
+        Some((if self.fractional { f.corners[k] } else { f.coordinates(place) }, f.id))
     }
 
     /// The texel mapping `f` shows at `place` on `side`.
     #[inline]
     fn through(&self, f: &Face, side: usize, place: [f32; 2]) -> Option<Vec3> {
-        let Rect { at, size: [w, h] } = *self.textures.rects.get(f.id as usize)?;
+        self.read_at(f.id, || self.coordinates(f, side, place))
+    }
+
+    /// The coordinates `at` a hit states ([`crate::spot::InPicture`]) kept in the picture: with
+    /// fractional coordinates repeated past its edges, else held to them.
+    #[inline]
+    pub(crate) fn held(&self, at: [f32; 2]) -> [f32; 2] {
+        at.map(|x| if self.fractional { repeated(x) } else { x.clamp(0.0, 1.0) })
+    }
+
+    /// The texel of texture `number` at the coordinates `at` a hit states ([`Shown::held`]);
+    /// `None` where there is none. The same in WGSL: `$self.stated_texel` ([`stated_texel_wgsl`]).
+    #[inline]
+    pub(crate) fn at(&self, number: u32, at: [f32; 2]) -> Option<Vec3> {
+        self.read_at(number, || self.held(at))
+    }
+
+    /// The texel of texture `number` at the coordinates `at` gives, each 0 to 1.
+    #[inline]
+    fn read_at(&self, number: u32, at: impl FnOnce() -> [f32; 2]) -> Option<Vec3> {
+        let Rect { at: from, size: [w, h] } = *self.textures.rects.get(number as usize)?;
         if w == 0 || h == 0 {
             return None;
         }
-        let [u, v] = self.coordinates(f, side, place);
-        let x = at[0].saturating_add(((u * w as f32) as u32).min(w - 1));
-        let y = at[1].saturating_add(((v * h as f32) as u32).min(h - 1));
+        let [u, v] = at();
+        let x = from[0].saturating_add(((u * w as f32) as u32).min(w - 1));
+        let y = from[1].saturating_add(((v * h as f32) as u32).min(h - 1));
         read(&self.textures.map, [x, y])
     }
 
@@ -583,6 +603,32 @@ fn $self.map_texel(x: u32, y: u32, c: vec3<f32>) -> vec3<f32> {
     };
 }
 pub(crate) use texel_wgsl;
+
+/// The same as [`Shown::at`] in WGSL, for `concat!` after [`texel_wgsl!`]: `$self.stated_texel(n,
+/// at, c)` the texel of texture `n` at the coordinates `at` a hit states, `c` where there is none;
+/// `$self.stated_held(at)` them kept in the picture ([`Shown::held`]).
+macro_rules! stated_texel_wgsl {
+    () => {
+        "fn $self.stated_held(at: vec2<f32>) -> vec2<f32> {
+$with fractional_coordinates
+    return select(at - floor(at), at, (at >= vec2<f32>(0.0)) & (at <= vec2<f32>(1.0)));
+$else
+    return clamp(at, vec2<f32>(0.0), vec2<f32>(1.0));
+$end
+}
+fn $self.stated_texel(n: u32, at: vec2<f32>, c: vec3<f32>) -> vec3<f32> {
+    if ($count.pictures == 0u) { return c; }
+    let r = $self.rect(n + 1u);
+    if (r.z == 0u || r.w == 0u) { return c; }
+    let p = $self.stated_held(at);
+    let x = r.x + min(u32(p.x * f32(r.z)), r.z - 1u);
+    let y = r.y + min(u32(p.y * f32(r.w)), r.w - 1u);
+    return $self.map_texel(x, y, c);
+}
+"
+    };
+}
+pub(crate) use stated_texel_wgsl;
 
 const TYPES: &[ApiType] = &[ApiType { api: "wgsl", name: "PictureWord", decls: "struct PictureWord { w: u32 }\n" }];
 

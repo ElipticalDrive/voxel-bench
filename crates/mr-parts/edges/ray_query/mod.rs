@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::cone::{Cast, Cone};
-use crate::spot::Spot;
+use crate::spot::{InPicture, Spot};
 use crate::indirect::Indirect;
 
 use mr_core::{ApiType, Category, Difference, Element, ElementPart, Family, Field, Io, Knobs, Number, Parts, Port, Ray, Stored, TypePart, math::{self, rounding_steps}};
@@ -43,6 +43,8 @@ pub(crate) const EXIT: &str = "exit";
 /// The part of a hit given on demand: the weights of the corners of the triangle met and its
 /// index ([`Weights`]).
 pub(crate) const WEIGHTS: &str = "weights";
+/// The part of a hit given on demand: its place in the world's texture map ([`Mapped`]).
+pub(crate) const MAPPED: &str = "mapped";
 /// The parts whoever casts the rays gives itself ([`Hit::placed`], [`placed_wgsl`]), never asked
 /// of the query it casts them into.
 const CAST: [&str; 3] = [PLACE, DIRECTION, FOOTPRINT];
@@ -108,6 +110,61 @@ impl ElementPart for Exit {
     }
 }
 
+/// The place in the world's texture map, as a part of hits ([`InPicture`]): of a hit on a triangle
+/// holding coordinates, by them; a hit stating none (a block's) is read by its material and side.
+/// Given by a node knowing the mesh a query meets, so a reader of a texture needs neither the mesh
+/// nor to know what was hit.
+pub struct Mapped;
+
+impl ElementPart for Mapped {
+    const PART: TypePart = TypePart {
+        name: MAPPED,
+        doc: "the place in the world's texture map the hit states: the texture's number plus two (tex; 1: showing none, 0: not stated, read by material and side), the coordinates there in the picture's own units (tu, tv) and how far each goes at most per unit of the world along the surface (su, sv)",
+        needs: &[],
+    };
+    type Value = InPicture;
+    const NONE: InPicture = InPicture::NONE;
+    const FIELDS: &'static [(&'static str, Number)] =
+        &[("tex", Number::U32), ("tu", Number::F32), ("tv", Number::F32), ("su", Number::F32), ("sv", Number::F32)];
+    #[inline]
+    fn write(v: &InPicture, out: &mut Vec<u32>) {
+        out.push(v.picture);
+        out.extend([v.at, v.stretch].as_flattened().iter().map(|c| c.to_bits()));
+    }
+    #[inline]
+    fn read(w: &[u32]) -> InPicture {
+        let f = |k: usize| f32::from_bits(w[k]);
+        InPicture { picture: w[0], at: [f(1), f(2)], stretch: [f(3), f(4)] }
+    }
+    /// Another picture; else the larger of the coordinates' difference, as the place
+    /// ([`pair_steps`]), and the stretch's in rounding steps.
+    fn differ(a: &InPicture, b: &InPicture) -> Option<Difference> {
+        if a.picture != b.picture {
+            return Some(Difference { kind: MAPPED, steps: None });
+        }
+        let stretch = (0..2).map(|k| rounding_steps(a.stretch[k], b.stretch[k])).max();
+        let steps = pair_steps(a.at, b.at).max(stretch.filter(|s| *s > 0));
+        steps.map(|steps| Difference { kind: MAPPED, steps: Some(steps) })
+    }
+}
+
+/// [`crate::featured::MESH_TEXTURES`] as a member of the set of features a node is made with
+/// (`crate::featured`): its hits, or those it reads, hold their place in the texture map.
+pub struct MeshTextured;
+
+impl ElementPart for MeshTextured {
+    const PART: TypePart = crate::featured::part(crate::featured::MESH_TEXTURES);
+    type Value = ();
+    const NONE: () = ();
+}
+
+/// What a query is asked with by one weighing what a triangle's corners hold: the parts of `none`
+/// and the weights ([`Weights`]).
+#[inline]
+pub fn with_weights<S: Members>(none: S) -> Held {
+    Held::new(none.bits() | const { bit(WEIGHTS) })
+}
+
 /// Where `ray` leaves the cell `cell`: its far side along the ray, the nearest of the planes
 /// it leaves the cell's slab by on each axis it moves along (infinite where it moves along
 /// none). What a hit's [`Exit`] follows from: the same in WGSL ([`FOLLOWS_WGSL`]). A hit on a
@@ -123,9 +180,10 @@ pub(crate) fn exit_of(ray: &Ray, cell: [i32; 3]) -> f32 {
 
 /// The parts of a hit that follow from what every hit holds (its cell and the ray), given by
 /// the type where a query does not give them ([`mr_core::Follows`], [`Hit::followed`]): where
-/// the ray leaves the hit's cell ([`Exit`]). A query whose hits are not cells (a thin
-/// triangle's) gives it itself.
-const FOLLOWS: mr_core::Follows = mr_core::Follows { parts: &[EXIT], native: followed, code: &[("wgsl", FOLLOWS_WGSL)] };
+/// the ray leaves the hit's cell ([`Exit`]), and that it states no place in the texture map
+/// ([`Mapped`], its value of none: its material and side say it). A query whose hits are not
+/// cells (a thin triangle's) gives them itself.
+const FOLLOWS: mr_core::Follows = mr_core::Follows { parts: &[EXIT, MAPPED], native: followed, code: &[("wgsl", FOLLOWS_WGSL)] };
 
 /// [`FOLLOWS`] in WGSL: around a query's `cast`, its hit given what follows ([`Hit::followed`],
 /// [`exit_of`]).
@@ -175,7 +233,9 @@ pub fn given<Q: Finds>(q: Q, bits: u32) -> Followed<Q> {
 
 /// The query `v` (natively) giving what follows of the parts whose bits are set in `bits`.
 fn followed(v: &mr_core::Value, bits: u32) -> mr_core::Value {
-    Box::new(Arc::new(Followed(v.downcast_ref::<Value>().expect("a ray query").clone(), bits)) as Value)
+    let query = v.downcast_ref::<Value>().expect("a ray query").clone();
+    // Nothing is computed for the other parts: their values are those of none.
+    Box::new(if bits & const { bit(EXIT) } == 0 { query } else { Arc::new(Followed(query, bits)) })
 }
 
 /// The weights of a triangle's corners where the ray met it, and the triangle, as a part of hits:
@@ -364,7 +424,8 @@ macro_rules! declared {
                 ($crate::edges::ray_query::Place, "place", Place),
                 ($crate::edges::ray_query::Exit, "exit", Exit),
                 ($crate::edges::ray_query::Weights, "weights", Weights),
-                ($crate::edges::ray_query::Footprint, "footprint", Footprint)
+                ($crate::edges::ray_query::Footprint, "footprint", Footprint),
+                ($crate::edges::ray_query::Mapped, "mapped", Mapped)
             ] $(, $a)*
         }
     };
@@ -560,11 +621,13 @@ pub(crate) fn casting(hits: Port) -> Port {
 
 /// The input of hits `hits` of a shader reading pictures: reading what a read of a texture takes
 /// of a hit beside its orientation ([`Spot`]): its place with textures, the ray's direction with
-/// mip levels, its footprint with the feature footprint.
+/// mip levels, its footprint with the feature footprint, its place in the texture map with
+/// textures on meshes.
 pub(crate) fn seeing(hits: Port) -> Port {
     hits.reads_with(PLACE, crate::featured::TEXTURES)
         .reads_with(DIRECTION, crate::featured::MIP_LEVELS)
         .reads_with(FOOTPRINT, crate::featured::FOOTPRINT)
+        .reads_with(MAPPED, crate::featured::MESH_TEXTURES)
 }
 
 /// Where a hit met its surface, as a read of a texture sees it: each part it does not hold, its
@@ -574,7 +637,7 @@ impl<S: mr_core::Members> From<&Hit<S>> for Spot {
     fn from(h: &Hit<S>) -> Spot {
         let n = h.part::<Orientation>();
         let (place, dir, cone) = (h.part::<Place>(), h.part::<Direction>(), h.part::<Footprint>());
-        Spot { material: h.material, side: side(n), place, t: h.t, dir, n, cone }
+        Spot { material: h.material, side: side(n), place, t: h.t, dir, n, cone, mapped: h.part::<Mapped>() }
     }
 }
 
@@ -1373,6 +1436,12 @@ pub fn port(name: &'static str) -> Port {
     // A walk with code on every device; cells, whose hits have an exit; and triangles, whose
     // faces lie along no axis and whose hits have weights.
     declared_port(name).generators(&["dda_query", "cells_query", "mesh_query"])
+}
+
+/// A port reading a ray query over triangles, for a reader of the parts such a query alone gives
+/// ([`Weights`]): fed by the reference over a mesh, and by one with code on every device.
+pub(crate) fn over_triangles(name: &'static str) -> Port {
+    declared_port(name).generators(&["mesh_query", "tried_query"])
 }
 
 /// The type's port as declared, but for its generators, which [`port`] adds.

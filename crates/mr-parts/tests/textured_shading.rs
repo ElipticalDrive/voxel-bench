@@ -1,7 +1,9 @@
 //! Pictures through a shading lit by the world's lights, one technique for all: on the world of
 //! textured blocks the texel at the place hit, known at chosen pixels, is what the lights light,
 //! on the CPU, the GPU and by the type's reference; left out by the view or no pictures fed, the
-//! same sources, none naming the pictures or the place. (Shading by the side's light
+//! same sources, none naming the pictures or the place. A mesh of triangles stating their coordinates
+//! shows its texels beside the blocks, over copies of it too; without the feature `mesh_textures`
+//! nothing of them is built. (Shading by the side's light
 //! alone: textures.rs. That every technique reads its texels as its type's reference does is
 //! the component checks', which run each with the feature `textures` and without.)
 use mr_core::{BuiltStructure, Program};
@@ -114,6 +116,173 @@ fn without_textures_nothing_of_them_is_built() {
         assert!(off == unfed, "{name}: left out builds other sources than unfed");
         assert!(!off.is_empty(), "{name}: nothing built");
         let traces: Vec<_> = TEXTURED.iter().filter(|t| off.iter().any(|s| s.contains(**t))).collect();
+        assert!(traces.is_empty(), "{name}: {traces:?} in the built sources");
+    }
+}
+
+/// The query over the mesh, the node giving its hits their place in the texture map, and the mesh's
+/// copies placed or not: of the ways of [`WAYS`], in order.
+const MESHED: [[&str; 2]; 3] = [["triangle_walk", "mapped_reference"], ["triangle_bvh", "mapped_by_weights"], ["triangle_bvh", "mapped_by_weights"]];
+
+/// The feed of [`lit`] with one texture of 2 by 2 texels, red, green, blue and white from its top
+/// left, on every side of material 3; the others show none.
+fn quartered(path: &str) -> Option<mr_parts::NewFeed> {
+    if path == "materials.pictures" {
+        return Some(|_| Box::new(|| {
+            // Per side its texture's number plus one, how it lies and its corners' coordinates.
+            let corners = [0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0f32].map(f32::to_bits);
+            let side = [1, 0].into_iter().chain(corners);
+            let mut words = vec![3];
+            words.extend([0; 2 * 6 * 10]);
+            words.extend(side.cycle().take(6 * 10));
+            // One texture, the whole map; its texels; nothing used as data.
+            words.extend([1, 0, 0, 2, 2, 2, 2]);
+            words.extend([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0f32].map(f32::to_bits));
+            words.push(0);
+            words
+        }));
+    }
+    lit(path)
+}
+
+/// The world of [`quartered`] and one triangle of material 7, (0, 0, -2), (4, 0, -2), (0, 4, -2),
+/// showing at its corners the coordinates (0, 0), (1, 0), (0, 1) of the texture of number plus one
+/// `picture`; under `copies` where some are given (twelve numbers each).
+struct Meshed<'a> {
+    eye: [f32; 3],
+    at: [f32; 3],
+    picture: u32,
+    copies: &'a [f32],
+    /// Whether the view requests textures on meshes.
+    asked: bool,
+}
+
+impl Meshed<'_> {
+    /// Built by way `way` of [`WAYS`]: the walk and the mapped mesh's query joined.
+    fn scene(&self, way: usize) -> BuiltStructure {
+        let ((_, parts, gpu), [tris, mapped]) = (WAYS[way], MESHED[way]);
+        built(|s| {
+            let unit = gpu.then(|| s.unit(&["gpu"]));
+            let pose = ["x", "y", "z", "tx", "ty", "tz"].into_iter().zip(self.eye.into_iter().chain(self.at).map(f64::from));
+            let side = f64::from(SIDE);
+            let view = pose.fold(s.input("camera data").named("view").field("w", side).field("h", side), |v, (name, x)| v.field(name, x));
+            view.field("textures", 1).field("mesh_textures", i32::from(self.asked));
+            let (cells, mesh) = (s.input("world").named("cells"), s.input("triangles").named("mesh"));
+            let cam = s.node("pinhole_camera").named("cam");
+            let store = s.node("dense_grid").named("store");
+            let stage = |c: &str, id: &str| placed(s.node(c).named(id), unit);
+            let (walk, map, join) = (stage(parts[0], "walk"), stage(mapped, "map"), stage("query_join", "join"));
+            let tris = s.node(tris).named("tris");
+            // The rays of the view are cast on the CPU in every way: NVIDIA's compiler makes a shader
+            // casting them and those to the light at a walk and a mesh joined run without end.
+            let (prim, shade) = (s.node(parts[1]).named("prim"), stage(parts[3], "shade"));
+            cam.read("view", view);
+            store.read("changes", cells);
+            walk.read("volume", store.out("volume"));
+            tris.read("triangles", mesh);
+            if !self.copies.is_empty() {
+                tris.read("instances", s.input("instances").named("copies"));
+            }
+            map.read("inner", tris.out("query"));
+            map.read("triangles", mesh);
+            map.read("view", view);
+            join.read("first", walk.out("query"));
+            join.read("second", map.out("query"));
+            prim.read("camera", cam.out("camera"));
+            prim.read("query", join.out("query"));
+            prim.read("view", view);
+            shade.read("hits", prim.out("hits"));
+            for port in ["materials", "sky", "lights", "pictures"] {
+                shade.read(port, cells);
+            }
+            shade.read("view", view);
+            shade.read("camera", cam.out("camera"));
+            mr_testing::shared(s, parts[2], unit, view, cells, [cam, join, prim, shade]);
+            s.output(shade.out("colour")).named("image");
+        })
+    }
+
+    /// What each of [`WAYS`] whose device opens shows.
+    fn ways(&self) -> Vec<Shown> {
+        let mut all = mr_parts::worlds();
+        all.retain(|w| w.0 == mr_testing::pictured_by_side());
+        all[0].1.feed = quartered;
+        let coordinates = [[0.0, 0.0], [1.0, 0.0], [0.0f32, 1.0]];
+        let corners = [[0.0, 0.0, -2.0], [4.0, 0.0, -2.0], [0.0f32, 4.0, -2.0]];
+        let mut mesh: Vec<u32> = corners.as_flattened().iter().map(|x| x.to_bits()).chain([7]).collect();
+        if self.asked {
+            mesh.push(self.picture);
+            mesh.extend(coordinates.as_flattened().iter().map(|x| x.to_bits()));
+        }
+        let fed = |p: Program| {
+            let own = |name: &str| ["mesh", "copies"].contains(&name);
+            let inputs: Vec<_> = p.inputs().iter().filter(|i| !own(&i.0)).cloned().collect();
+            let chosen: Vec<_> = inputs.iter().map(|i| (i.0.clone(), all[0].0.to_string())).collect();
+            let feeder = Feeder::among(&all, &inputs, &chosen).unwrap_or_else(|e| panic!("{e}"));
+            let mut p = Fed::of(p, feeder);
+            let mut give = |name: &str, words: Vec<u32>| {
+                let element = p.input_element(name).unwrap().clone();
+                p.set_input(name, &element, words).unwrap();
+            };
+            give("mesh", mesh.clone());
+            if !self.copies.is_empty() {
+                give("copies", self.copies.iter().map(|x| x.to_bits()).collect());
+            }
+            p
+        };
+        let shown = (0..WAYS.len()).filter_map(|way| {
+            let shown = recorded::image(&self.scene(way), [SIDE; 2], fed);
+            if shown.is_none() {
+                eprintln!("{}: no device, skipped", WAYS[way].0);
+            }
+            shown.map(|(pixels, _, built)| (WAYS[way].0, pixels, built))
+        });
+        shown.collect()
+    }
+}
+
+/// The colour of a material past the world's last, its last's, which shows no picture.
+const FLAT: [f32; 3] = [0.3, 0.4, 0.75];
+
+/// The triangle's texel at the place met, worked by hand: at (1, 2) of its plane the corners weigh
+/// 1/4, 1/4 and 1/2, so its place is (1/4, 1/2), column 0 and row 1, blue; at (2.5, 0.5) it is (5/8,
+/// 1/8), column 1 and row 0, green. A second copy ten cells on shows what the first does; naming no
+/// picture the triangle has its material's colour. The block beside it, at (4.25, 0.75) of its -z
+/// side, shows the texel its own mapping says: (3/4, 1/4), green. Its side faces the light: 0.6 and
+/// [`SUN`], 1.
+#[test]
+fn a_free_triangle_shows_its_texel_beside_voxels() {
+    let _keep = mr_core::Keep::new();
+    let place = |x: f32| [1.0, 0.0, 0.0, x, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+    let copies = [place(0.0), place(10.0)].concat();
+    let (blue, green) = ([0.0, 0.0, 1.0], [0.0, 1.0, 0.0]);
+    /// Where the ray meets, the picture named, the copies and the texel seen.
+    type Case<'a> = ([f32; 2], u32, &'a [f32], [f32; 3]);
+    let cases: [Case; 6] = [
+        ([1.0, 2.0], 1, &[], blue),
+        ([2.5, 0.5], 1, &[], green),
+        ([11.0, 2.0], 1, &copies, blue),
+        ([1.0, 2.0], 0, &[], FLAT),
+        ([1.0, 2.0], 2, &[], FLAT),
+        ([4.25, 0.75], 1, &[], green),
+    ];
+    for ([x, y], picture, copies, texel) in cases {
+        let want = texel.map(|c| c * (0.6 + SUN));
+        for (name, img, _) in &(Meshed { eye: [x, y, -5.0], at: [x, y, 0.5], picture, copies, asked: true }).ways() {
+            assert!(close(img[MIDDLE], want), "{name} at ({x}, {y}), picture {picture}: {:?}, expected {want:?}", img[MIDDLE]);
+        }
+    }
+}
+
+/// Textures requested and textures on meshes not: a triangle shows its material's colour, and no
+/// built source names a hit's place in the map, a read of one or a triangle's coordinates.
+#[test]
+fn without_textures_on_meshes_nothing_of_them_is_built() {
+    let _keep = mr_core::Keep::new();
+    for (name, img, built) in &(Meshed { eye: [1.0, 2.0, -5.0], at: [1.0, 2.0, 0.5], picture: 1, copies: &[], asked: false }).ways() {
+        assert!(close(img[MIDDLE], FLAT), "{name}: {:?}", img[MIDDLE]);
+        assert!(!built.is_empty(), "{name}: nothing built");
+        let traces: Vec<_> = ["_mapped", "parts::Mapped", "stated_texel", "Triangle_coordinates"].iter().filter(|t| built.iter().any(|s| s.contains(**t))).collect();
         assert!(traces.is_empty(), "{name}: {traces:?} in the built sources");
     }
 }

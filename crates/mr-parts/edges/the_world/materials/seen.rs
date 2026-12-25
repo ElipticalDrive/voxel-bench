@@ -78,13 +78,18 @@ impl<'a> Seen<'a> {
     }
 
     /// The colour of the surface met at `at` (a hit gives it): the material's colour, or where
-    /// it has a picture at the place on the side met, the texel the filter in force reads there.
+    /// it has a picture at the place on the side met, the texel the filter in force reads there; of
+    /// a hit stating its own place in the map ([`crate::spot::InPicture`]) the texel there.
     /// With levels: the texel of the level the ray's footprint there chooses (the footprint in
     /// `f64` by its definition, [`levels::footprint64`]; zero width, level 0); else the nearest
     /// texel.
     #[inline]
     pub fn surface(&self, at: impl Into<Spot>, list: &[super::Material]) -> Vec3 {
         let s: Spot = at.into();
+        if let (Some(p), stated @ 1..) = (self.pictures, s.mapped.picture) {
+            let texel = stated.checked_sub(2).and_then(|n| p.at(n, s.mapped.at));
+            return texel.unwrap_or_else(|| super::colour(list, s.material));
+        }
         match (self.pictures, self.levels) {
             (Some(p), Some(l)) if s.cone != Cone::POINT => {
                 let foot = |size| levels::footprint64(size, f64::from(s.t), s.dir.map(f64::from), s.n.map(f64::from), s.cone);
@@ -199,7 +204,8 @@ pub(crate) use unread_wgsl;
 /// surface of hit `h` (holding its orientation and place) whose material's colour is `c`, called
 /// only with textures. With mip levels, `$self.level_texel(m, side, place, t, dir, n, cone, c)`
 /// the texel of the level the footprint (`levels_footprint`, the levels port's) chooses;
-/// without, `$self.texel(m, side, place, c)` (`pictures::texel_wgsl!`).
+/// without, `$self.texel(m, side, place, c)` (`pictures::texel_wgsl!`). A hit stating its place in
+/// the map is read there: `$self.stated_texel(n, at, c)` (`pictures::stated_texel_wgsl!`).
 macro_rules! seen_wgsl {
     ($hits:literal) => {
         concat!(
@@ -208,7 +214,15 @@ macro_rules! seen_wgsl {
             "$with mip_levels\n",
             $crate::edges::the_world::materials::level_texel_wgsl!(),
             "$end
+$holds ", $hits, ".mapped
+",
+            $crate::edges::the_world::materials::pictures::stated_texel_wgsl!(),
+            "$end
 fn $self.surface(h: $type.", $hits, ", c: vec3<f32>) -> vec3<f32> {
+$holds ", $hits, ".mapped
+    if (h.tex == 1u) { return c; }
+    if (h.tex > 1u) { return $self.stated_texel(h.tex - 2u, vec2<f32>(h.tu, h.tv), c); }
+$end
     let n = vec3<f32>(h.nx, h.ny, h.nz);
     let place = vec2<f32>(h.u, h.v);
 $with mip_levels

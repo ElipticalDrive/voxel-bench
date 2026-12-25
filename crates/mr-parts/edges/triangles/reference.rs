@@ -176,6 +176,25 @@ pub(crate) fn interpolated(corners: [V; 3], at: [[f64; 2]; 3], p: V) -> [f64; 2]
     [0, 1].map(|i| w[0] * at[0][i] + w[1] * at[1][i] + w[2] * at[2][i])
 }
 
+/// How far u and v each go at most per unit of the world along the triangle of edges `e1` = b - a
+/// and `e2` = c - a over which they go evenly, the coordinates of its corners `at`, in `f64`: with
+/// the edges' products g11, g12 and g22 and a coordinate going up by d1 and d2 along them, the
+/// root of `(d1^2 g22 - 2 d1 d2 g12 + d2^2 g11) / (g11 g22 - g12^2)`, its gradient's length;
+/// zero of a triangle of no area.
+pub fn stretch(e1: V, e2: V, at: [[f64; 2]; 3]) -> [f64; 2] {
+    let (g11, g12, g22) = (dot(e1, e1), dot(e1, e2), dot(e2, e2));
+    // The same as g11 g22 - g12^2, exactly 0 where the edges lie on one line.
+    let n = cross(e1, e2);
+    let det = dot(n, n);
+    if det == 0.0 {
+        return [0.0; 2];
+    }
+    [0, 1].map(|i| {
+        let (d1, d2) = (at[1][i] - at[0][i], at[2][i] - at[0][i]);
+        ((d1 * d1 * g22 - 2.0 * d1 * d2 * g12 + d2 * d2 * g11).max(0.0) / det).sqrt()
+    })
+}
+
 /// The barycentric weights of the point `p` in the triangle with corners `corners`, in `f64`,
 /// as [`interpolated`] weighs the corners: each corner's the area of the triangle `p` makes with
 /// the other two, signed along the triangle's normal, over the whole triangle's area; a

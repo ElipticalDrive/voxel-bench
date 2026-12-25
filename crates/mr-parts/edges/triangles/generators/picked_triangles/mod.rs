@@ -2,9 +2,10 @@
 //! hand below, a few triangles near the origin. `seed` chooses where in their list it starts.
 //! With `touch` 1 it gives those alone whose triangles touch on the cell grid
 //! ([`triangles::TOUCHING`]), with `touch` 2 those near the origin of short legs as well
-//! ([`triangles::CROWDED`]). With texture coordinates, each triangle lies on a square of 8 by 8
-//! texels of its own in a map of 64 by 64, corners on whole texels.
-use crate::edges::triangles::{self, Triangle, none, rectangle};
+//! ([`triangles::CROWDED`]). With texture coordinates, triangle `k` shows
+//! picture `k` mod 5 (0: none), its corners on quarters of it from one picture before it to one past
+//! it.
+use crate::edges::triangles::{self, Cornered, Triangle, none, rectangle};
 use crate::picked;
 use mr_core::{Component, FnDecl, KnobDecl, Knobs, Out};
 
@@ -50,10 +51,11 @@ fn kept(k: &Knobs) -> picked::Cases<triangles::Value> {
     }
 }
 
-/// Where the corners of triangle `k` lie in the map.
-fn coordinates(k: usize) -> [[f32; 2]; 3] {
-    let [u, v] = [8 * (k % 8), 8 * (k / 8 % 8)].map(|t| t as f32);
-    [[u, v], [u + 8.0, v], [u, v + 8.0]]
+/// The picture triangle `k` shows and where its corners lie in it.
+fn coordinates(k: usize) -> Cornered {
+    let quarter = |i: usize| (i % 13) as f32 / 4.0 - 1.0;
+    let corner = |c: usize| [quarter(5 * k + 4 * c + 3), quarter(7 * k + 9 * c + 4)];
+    Cornered { picture: k as u32 % 5, at: [corner(0), corner(1), corner(2)] }
 }
 
 pub type Is<'s> = crate::nodes::triangles_source::TrianglesSource<'s>;

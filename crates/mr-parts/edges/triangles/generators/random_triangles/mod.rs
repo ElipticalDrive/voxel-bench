@@ -10,7 +10,7 @@
 //! cells a side and start within 2 cells of the origin ([`triangles::CROWDED`]). `seed` chooses all of it; each frame's mesh
 //! is new.
 
-use crate::edges::triangles::{self, Triangle};
+use crate::edges::triangles::{self, Cornered, Triangle};
 use crate::random::{self, hash};
 use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Knobs, Out, Read, Write};
 
@@ -78,12 +78,14 @@ impl Node {
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let tris = (0..self.count).map(|k| if self.touch != 0 { self.touching(k) } else { self.triangle(k) }).collect();
-        // With the coordinates, each corner somewhere in a map of 64 by 64 texels.
+        // With the coordinates, one of four pictures or none, each corner somewhere in it or up to
+        // a picture's size past it, on quarters of it.
         let at = |k: usize, c: u32| {
             let r = self.random(16 * k as u32 + 11 + c);
-            [(r % 64) as f32, (r >> 8 & 63) as f32]
+            [r, r >> 8].map(|r| (r % 13) as f32 / 4.0 - 1.0)
         };
-        triangles::give(io, 0, self.held, tris, |k, _| Some([0, 1, 2].map(|c| at(k, c))));
+        let picture = |k: usize| self.random(16 * k as u32 + 14) % 5;
+        triangles::give(io, 0, self.held, tris, |k, _| Some(Cornered { picture: picture(k), at: [0, 1, 2].map(|c| at(k, c)) }));
         self.frame += 1;
     }
 }

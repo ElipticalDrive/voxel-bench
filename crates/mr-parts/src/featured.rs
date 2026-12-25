@@ -79,12 +79,13 @@ pub const MEDIA: Feature = Feature {
     concerns: &[COLOUR],
 };
 
-/// Textures on meshes: each corner of a triangle holds where it lies in the world's texture map
-/// (the triangles' part `coordinates`), a feature of its own beside [`TEXTURES`]. Without it a
-/// triangle holds no coordinates.
+/// Textures on meshes: each corner of a triangle holds the texture it shows and its coordinates
+/// there, in the picture's own units (the triangles' part `coordinates`), and a hit on one its
+/// place in the texture map (the hits' part `mapped`), a feature of its own beside [`TEXTURES`].
+/// Without it a triangle holds no coordinates and shows its material as a block's face does.
 pub const MESH_TEXTURES: Feature = Feature {
     name: "mesh_textures",
-    doc: "texture coordinates on the corners of triangles, into the world's one texture map; without it: triangles hold none",
+    doc: "texture coordinates on the corners of triangles, into the world's one texture map, with textures a mesh showing its texels by them; without it: triangles hold none",
     concerns: &[COLOUR],
 };
 
@@ -150,6 +151,7 @@ pub(crate) const COLOURED_SHADOWS: Feature = Feature {
 /// hold them: a feature requested by the view is declared above and listed here, nowhere else.
 pub(crate) const VIEWED: &[Feature] = &[
     LIGHTING, EXTENT, TEXTURES, FRACTIONAL_COORDINATES, MIP_LEVELS, FOOTPRINT, TRANSPARENCY, MEDIA, BOUNCES, OCCLUSION, COLOURED_SHADOWS,
+    MESH_TEXTURES,
 ];
 
 /// A feature as a part of a type holding it: of a node's set of features

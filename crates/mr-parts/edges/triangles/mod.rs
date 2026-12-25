@@ -92,33 +92,46 @@ pub use crate::featured::MESH_TEXTURES;
 /// The name of the triangles' part [`Coordinates`].
 pub(crate) const COORDINATES: &str = "coordinates";
 
-/// Texture coordinates, as a part of triangles: per corner (a, b, c), where in the world's one
-/// texture map it lies, `[u, v]` in texels from the map's top left (the texel `[x, y]` covers
-/// `x..x + 1`, `y..y + 1`). Held only with the feature [`MESH_TEXTURES`]
-/// (only a reader reading it with that feature asks for it); none: all zero.
+/// Texture coordinates, as a part of triangles ([`Cornered`]): the texture of the world's one map
+/// the triangle shows and where in it each corner lies. Held only with the feature
+/// [`MESH_TEXTURES`] (only a reader reading it with that feature asks for it); none: no picture.
 pub struct Coordinates;
+
+/// The value of [`Coordinates`].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Cornered {
+    /// The texture's number plus one; 0: no picture, the material's colour.
+    pub picture: u32,
+    /// Per corner (a, b, c) its `[u, v]` in the picture's own units: `[0, 0]` its top left, `[1,
+    /// 1]` its bottom right; what lies past them is the reader's to keep in the picture.
+    pub at: [[f32; 2]; 3],
+}
 
 impl ElementPart for Coordinates {
     const PART: TypePart = TypePart {
         name: COORDINATES,
-        doc: "where each corner lies in the world's texture map, in texels from its top left (none: all zero)",
+        doc: "the texture of the world's map the triangle shows, its number plus one (tex; 0: none), and where each corner lies in it, in the picture's own units, 0,0 its top left and 1,1 its bottom right",
         needs: &[],
     };
-    type Value = [[f32; 2]; 3];
-    const NONE: [[f32; 2]; 3] = [[0.0; 2]; 3];
+    type Value = Cornered;
+    const NONE: Cornered = Cornered { picture: 0, at: [[0.0; 2]; 3] };
     const FIELDS: &'static [(&'static str, Number)] =
-        &[("au", Number::F32), ("av", Number::F32), ("bu", Number::F32), ("bv", Number::F32), ("cu", Number::F32), ("cv", Number::F32)];
+        &[("tex", Number::U32), ("au", Number::F32), ("av", Number::F32), ("bu", Number::F32), ("bv", Number::F32), ("cu", Number::F32), ("cv", Number::F32)];
     #[inline]
-    fn write(v: &[[f32; 2]; 3], out: &mut Vec<u32>) {
-        out.extend(v.iter().flatten().map(|c| c.to_bits()));
+    fn write(v: &Cornered, out: &mut Vec<u32>) {
+        out.push(v.picture);
+        out.extend(v.at.iter().flatten().map(|c| c.to_bits()));
     }
     #[inline]
-    fn read(w: &[u32]) -> [[f32; 2]; 3] {
-        std::array::from_fn(|k| [f32::from_bits(w[2 * k]), f32::from_bits(w[2 * k + 1])])
+    fn read(w: &[u32]) -> Cornered {
+        Cornered { picture: w[0], at: std::array::from_fn(|k| [f32::from_bits(w[2 * k + 1]), f32::from_bits(w[2 * k + 2])]) }
     }
-    /// Each coordinate in rounding steps, the largest.
-    fn differ(a: &[[f32; 2]; 3], b: &[[f32; 2]; 3]) -> Option<Difference> {
-        let steps = a.iter().flatten().zip(b.iter().flatten()).map(|(x, y)| rounding_steps(*x, *y)).max().unwrap_or(0);
+    /// Another picture; else each coordinate in rounding steps, the largest.
+    fn differ(a: &Cornered, b: &Cornered) -> Option<Difference> {
+        if a.picture != b.picture {
+            return Some(Difference { kind: COORDINATES, steps: None });
+        }
+        let steps = a.at.iter().flatten().zip(b.at.iter().flatten()).map(|(x, y)| rounding_steps(*x, *y)).max().unwrap_or(0);
         (steps > 0).then_some(Difference { kind: COORDINATES, steps: Some(steps) })
     }
 }
@@ -218,14 +231,34 @@ fn orientation32(n: [f32; 3], facing: bool) -> [f32; 3] {
     n.map(|c| c / s)
 }
 
-/// The place in the texture map of a hit on a triangle whose corners lie at `at` in it
-/// ([`Coordinates`]), from the hit's weights `w` of corners b and c ([`weights`]): the corners'
+/// The place in its picture of a hit on a triangle whose corners lie at `at` in it
+/// ([`Cornered`]), from the hit's weights `w` of corners b and c ([`weights`]): the corners'
 /// coordinates weighted, `a + w1 (b - a) + w2 (c - a)`, in `f32`; what
 /// [`reference::interpolated`] gives of the point met, rounded.
-#[cfg(test)]
+#[inline]
 pub(crate) fn mapped(at: [[f32; 2]; 3], w: [f32; 2]) -> [f32; 2] {
     let [a, b, c] = at;
     [0, 1].map(|i| a[i] + w[0] * (b[i] - a[i]) + w[1] * (c[i] - a[i]))
+}
+
+/// How far u and v each go at most per unit of the world along the triangle of edges `e1` = b - a
+/// and `e2` = c - a, whose corners lie at `at` in its picture: the lengths of the gradients of the
+/// coordinates going evenly over it, `|du1 e2 - du2 e1| / |e1 x e2|` of a coordinate going up by
+/// `du1` and `du2` along the edges (it squared is `(du1^2 e2.e2 - 2 du1 du2 e1.e2 + du2^2 e1.e1) /
+/// (e1.e1 e2.e2 - (e1.e2)^2)`; so written nothing near nothing is a difference of large squares).
+/// Zero of a triangle of no area. In `f32`; [`reference::stretch`] in `f64`, rounded.
+#[inline]
+pub(crate) fn stretch(e1: [f32; 3], e2: [f32; 3], at: [[f32; 2]; 3]) -> [f32; 2] {
+    let length = |v: [f32; 3]| meet::dot(v, v).sqrt();
+    let area = length(meet::cross(e1, e2));
+    if area == 0.0 {
+        return [0.0; 2];
+    }
+    let [a, b, c] = at;
+    [0, 1].map(|i| {
+        let (d1, d2) = (b[i] - a[i], c[i] - a[i]);
+        length([0, 1, 2].map(|k| d1 * e2[k] - d2 * e1[k])) / area
+    })
 }
 
 /// The weights of corners b and c of the triangle `corners` where the ray from `o` along `d`
@@ -767,15 +800,15 @@ pub fn port(name: &'static str) -> Port {
 }
 
 /// The mesh of `plain` holding the parts set in `held`: with the coordinates, triangle `k`'s from
-/// `coordinates(k, triangle)` (none: all zero).
-pub(crate) fn holding(held: u32, plain: Vec<Triangle>, coordinates: impl Fn(usize, &Triangle) -> Option<[[f32; 2]; 3]>) -> Value {
+/// `coordinates(k, triangle)` (none: no picture).
+pub(crate) fn holding(held: u32, plain: Vec<Triangle>, coordinates: impl Fn(usize, &Triangle) -> Option<Cornered>) -> Value {
     let of = |(k, t)| Held::new(held).with::<Coordinates>(|| coordinates(k, t).unwrap_or(Coordinates::NONE)).keep_in(Full::NONE);
     let parts = if held == 0 { vec![] } else { plain.iter().enumerate().map(of).collect() };
     Value { triangles: Arc::new(plain), held, parts: Arc::new(parts) }
 }
 
 /// Writes the mesh [`holding`] makes to output `output` of `io`.
-pub fn give(io: &mut Io, output: usize, held: u32, plain: Vec<Triangle>, coordinates: impl Fn(usize, &Triangle) -> Option<[[f32; 2]; 3]>) {
+pub fn give(io: &mut Io, output: usize, held: u32, plain: Vec<Triangle>, coordinates: impl Fn(usize, &Triangle) -> Option<Cornered>) {
     io.put(output, holding(held, plain, coordinates));
 }
 
@@ -820,7 +853,7 @@ mod tests {
     #[test]
     fn every_set_of_parts_is_one_type_and_comes_back_from_its_words() {
         let triangle = |k: u8| Triangle { corners: [[f32::from(k); 3]; 3], material: 1 + u16::from(k), parts: none::<Full>() };
-        let whole = Value::of(&[1, 2].map(|k| triangle(k).with::<Coordinates>(|| [[f32::from(k), 0.5]; 3])));
+        let whole = Value::of(&[1, 2].map(|k| triangle(k).with::<Coordinates>(|| Cornered { picture: 3, at: [[f32::from(k), 0.5]; 3] })));
         let bare = Value::of(&[1, 2].map(triangle));
         for held in 0..1 << PARTS.len() {
             let port = variant(0).holding(held);
@@ -833,7 +866,7 @@ mod tests {
             let back = (stored.download)(&words, None, held);
             assert_eq!((stored.upload)(&back), words);
             let has = held & 1 == 1;
-            let coordinates = if has { [[2.0, 0.5]; 3] } else { Coordinates::NONE };
+            let coordinates = if has { Cornered { picture: 3, at: [[2.0, 0.5]; 3] } } else { Coordinates::NONE };
             assert_eq!(back.downcast_ref::<Value>().unwrap().part::<Coordinates>(1), coordinates);
             let other = (stored.upload)(&(Box::new(bare.narrowed(held)) as mr_core::Value));
             let differ = |a: &[u32]| stored.measure.unwrap()(a, &words[..stored.words], held).iter().map(|d| d.kind).collect::<Vec<_>>();

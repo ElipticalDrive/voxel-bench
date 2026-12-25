@@ -2,7 +2,7 @@
 use std::sync::Arc;
 
 use crate::edges::instances::{self, Instance};
-use crate::edges::triangles::{self, Coordinates, Full, Triangle};
+use crate::edges::triangles::{self, Coordinates, Cornered, Full, Triangle};
 use mr_core::known::{Expect, Frame, Known, given};
 
 type Corners = [[f32; 3]; 3];
@@ -12,7 +12,7 @@ const T: Corners = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
 
 /// A triangle as the checks hand it over, holding its coordinates.
 fn tri(corners: Corners, material: u16, at: [[f32; 2]; 3]) -> Triangle<Full> {
-    Triangle { corners, material, parts: triangles::none() }.with::<Coordinates>(|| at)
+    Triangle { corners, material, parts: triangles::none() }.with::<Coordinates>(|| Cornered { picture: 1, at })
 }
 
 /// [`T`] with material 3, and another with material 5, each with coordinates of its own.

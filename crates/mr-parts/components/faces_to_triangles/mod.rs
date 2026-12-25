@@ -7,7 +7,7 @@ use crate::edges::{
     faces::{self, Face},
     the_world::materials::{self, pictures::{self, Shown}},
     ray_query,
-    triangles::{self, Triangle},
+    triangles::{self, Cornered, Triangle},
 };
 use crate::side::side;
 use mr_core::{Ray, Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
@@ -18,18 +18,17 @@ fn triangles_of(face: &Face) -> [Triangle; 2] {
     triangles::rectangle(face.cell, face.normal, [1, 1], face.material)
 }
 
-/// The coordinates of `t`, one of the triangles of `face` ([`triangles_of`]): each corner's place
-/// on the face ([`ray_query::place`], the same as a hit there) taken by the face's mapping in
-/// `shown` to its texture's coordinates ([`Shown::corner`]) and into its rectangle (`at +
-/// coordinates * size`, in texels, the sum in `f64`; with fractional coordinates past the picture's
-/// edge, past its rectangle's); none where the face has no mapping.
-fn coordinates(face: &Face, t: &Triangle, shown: Shown) -> Option<[[f32; 2]; 3]> {
+/// The texture `t` shows, one of the triangles of `face` ([`triangles_of`]), and its corners'
+/// coordinates there: each corner's place on the face ([`ray_query::place`], the same as a hit
+/// there) taken by the face's mapping in `shown` ([`Shown::corner`]; with fractional coordinates
+/// they may lie past the picture's edge); none where the face has no mapping.
+fn coordinates(face: &Face, t: &Triangle, shown: Shown) -> Option<Cornered> {
     let n = face.normal.map(f32::from);
-    let mut out = [[0.0; 2]; 3];
-    for (o, &p) in out.iter_mut().zip(&t.corners) {
+    let mut out = Cornered::default();
+    for (o, &p) in out.at.iter_mut().zip(&t.corners) {
         let place = ray_query::place(&Ray { origin: p, dir: [0.0; 3] }, 0.0, face.cell, n);
-        let (at, r) = shown.corner(face.material, side(n), place)?;
-        *o = [0, 1].map(|i| (f64::from(at[i]) * f64::from(r.size[i]) + f64::from(r.at[i])) as f32);
+        let (at, number) = shown.corner(face.material, side(n), place)?;
+        (*o, out.picture) = (at, number + 1);
     }
     Some(out)
 }
@@ -111,11 +110,11 @@ mod tests {
     }
 
     /// A planted map of six rectangles, one per side of material 2, each side's picture lying
-    /// another way: every face's triangles hold at their corners the corners of their face's
-    /// rectangle, each where a hit at that corner would read it; a material without a mapping
-    /// holds none.
+    /// another way: every face's triangles name their face's picture and hold at their corners the
+    /// picture's corners, each where a hit at that corner would read it; a material without a
+    /// mapping holds none.
     #[test]
-    fn a_mesh_from_faces_holds_its_faces_rectangles_at_its_corners() {
+    fn a_mesh_from_faces_holds_its_faces_pictures_at_its_corners() {
         use crate::edges::the_world::materials::pictures::{Face as Mapping, Picture, Rect, SQUARE, Textures, turned};
         let rect = |s: u32| Rect { at: [10 * s, s], size: [4 + s, 8] };
         let mapping = |s: u32| Mapping::of(s, SQUARE.map(|p| turned(s + 1, p)));
@@ -131,21 +130,19 @@ mod tests {
                 normal[axis] = sign;
                 let s = side(normal.map(f32::from)) as u32;
                 let f = Face { cell: [2, -3, 5], normal, material: 2 };
-                let r = rect(s);
-                let (lo, hi) = (r.at.map(|v| v as f32), [r.at[0] + r.size[0], r.at[1] + r.size[1]].map(|v| v as f32));
                 let mut seen = vec![];
                 for t in triangles_of(&f) {
-                    for (p, uv) in t.corners.iter().zip(coordinates(&f, &t, textures.whole()).unwrap()) {
-                        assert!([lo[0], hi[0]].contains(&uv[0]) && [lo[1], hi[1]].contains(&uv[1]), "{f:?} {p:?} {uv:?}");
+                    let held = coordinates(&f, &t, textures.whole()).unwrap();
+                    assert_eq!(held.picture, s + 1);
+                    for (p, uv) in t.corners.iter().zip(held.at) {
                         let at = ray_query::place(&Ray { origin: *p, dir: [0.0; 3] }, 0.0, f.cell, normal.map(f32::from));
-                        let at = turned(s + 1, at);
-                        assert_eq!(uv, [lo[0] + at[0] * r.size[0] as f32, lo[1] + at[1] * r.size[1] as f32]);
+                        assert_eq!(uv, turned(s + 1, at));
                         seen.push(uv.map(f32::to_bits));
                     }
                 }
                 seen.sort();
                 seen.dedup();
-                assert_eq!(seen.len(), 4, "the four corners of the rectangle: {f:?}");
+                assert_eq!(seen.len(), 4, "the four corners of the picture: {f:?}");
                 let none = Face { material: 1, ..f };
                 assert_eq!(coordinates(&none, &triangles_of(&none)[0], textures.whole()), None);
             }
@@ -183,21 +180,20 @@ mod tests {
                 let ray = Ray { origin, dir: n.map(|c| -c) };
                 let place = ray_query::place(&ray, 2.0, f.cell, n);
                 let want = shown.coordinates(&mapping.unwrap(), s, place);
-                let want = [3.0 + 8.0 * want[0], 5.0 + 4.0 * want[1]];
                 for t in triangles_of(&f) {
                     let w = triangles::weights(t.corners, ray.origin, ray.dir);
                     if w[0] < 0.0 || w[1] < 0.0 || w[0] + w[1] > 1.0 {
                         continue;
                     }
-                    let got = triangles::mapped(coordinates(&f, &t, shown).unwrap(), w);
+                    let got = triangles::mapped(coordinates(&f, &t, shown).unwrap().at, w);
                     assert!((0..2).all(|i| (got[i] - want[i]).abs() < 1e-4), "side {s} at {place:?}: {got:?}, the face {want:?}");
                     met += 1;
                 }
             }
             let past = Face { material: 2, ..f };
-            let held = triangles_of(&past).map(|t| coordinates(&past, &t, shown).unwrap());
+            let held = triangles_of(&past).map(|t| coordinates(&past, &t, shown).unwrap().at);
             let holds = |corner| held.as_flattened().contains(&corner);
-            assert!(holds([19.0, 13.0]) && holds([3.0, 5.0]), "side {s}: {held:?}");
+            assert!(holds([2.0, 2.0]) && holds([0.0, 0.0]), "side {s}: {held:?}");
         }
         assert_eq!(met, 6 * 64, "each place lies in one triangle");
     }

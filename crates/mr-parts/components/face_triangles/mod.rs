@@ -10,7 +10,7 @@ mod known;
 use crate::edges::{
     faces, ray_query,
     the_world::materials::{self, pictures::{self, Shown}},
-    triangles::{self, Triangle},
+    triangles::{self, Cornered, Triangle},
 };
 use crate::side::side;
 use mr_core::{Ray, Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
@@ -29,7 +29,7 @@ impl DynNode for Node {
             out.extend(triangles::reference::rectangle(f.cell, f.normal, [1, 1], f.material));
         }
         // With the coordinates: each corner's place on the face (as a hit there has it) taken by
-        // the face's mapping to its texture's coordinates and into its rectangle, in f64.
+        // the face's mapping to its texture's coordinates.
         // The pictures where given (an optional input) and the coordinates are held.
         let given = (self.held != 0).then(|| io.value(1)).flatten();
         let pics: pictures::Value = given.and_then(|v| v.downcast_ref::<pictures::Value>()).cloned().unwrap_or_default();
@@ -39,11 +39,11 @@ impl DynNode for Node {
             let n = f.normal.map(f32::from);
             let corner = |p| {
                 let place = ray_query::place(&Ray { origin: p, dir: [0.0; 3] }, 0.0, f.cell, n);
-                let (at, r) = shown.corner(f.material, side(n), place)?;
-                Some([0, 1].map(|i| (f64::from(r.at[i]) + f64::from(at[i]) * f64::from(r.size[i])) as f32))
+                shown.corner(f.material, side(n), place)
             };
             let [a, b, c] = t.corners.map(corner);
-            Some([a?, b?, c?])
+            let ((a, number), (b, _), (c, _)) = (a?, b?, c?);
+            Some(Cornered { picture: number + 1, at: [a, b, c] })
         };
         triangles::give(io, 0, self.held, out, coordinates);
     }

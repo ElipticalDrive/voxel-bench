@@ -1,0 +1,6 @@
+# Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
+# Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
+mapped_by_weights vs mapped_reference (scalar on cpu)	query.hits	17023/24552	mapped=7529 largest 10 by 0,5958,1544,19,8
+mapped_by_weights vs mapped_reference (scalar on cpu; mesh_textures without; triangles holds no coordinates)	query.hits	24552/24552
+mapped_by_weights vs mapped_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	query.hits	6912/12276	orientation=4101 largest 3 by 0,3545,556	weights=4639 largest 921 by 0,3365,1021,195,47,6,3,1,0,0,1	mapped=4074 largest 730 by 0,1783,1675,477,103,30,3,2,0,0,1	exit=3117 largest 2931 by 0,1742,1028,231,70,26,12,2,2,2,1,0,1	t=3117 largest 2931 by 0,1742,1028,231,70,26,12,2,2,2,1,0,1
+mapped_by_weights vs mapped_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; mesh_textures without; triangles holds no coordinates)	query.hits	6980/12276	orientation=4101 largest 3 by 0,3545,556	weights=4639 largest 921 by 0,3365,1021,195,47,6,3,1,0,0,1	exit=3117 largest 2931 by 0,1742,1028,231,70,26,12,2,2,2,1,0,1	t=3117 largest 2931 by 0,1742,1028,231,70,26,12,2,2,2,1,0,1

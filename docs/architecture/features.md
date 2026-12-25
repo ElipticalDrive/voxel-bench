@@ -54,7 +54,9 @@
   optional (owner, 2026-12-08). Textures on meshes are a feature of their own (owner,
   2026-12-07): the coordinates are a part of the triangles type held only with that feature;
   the meshes made from blocks take them from the block type's face mapping. So a hit, on a
-  block or on a mesh, always has a place in the texture map.
+  block or on a mesh, always has a place in the texture map. A corner's coordinates are in its
+  texture's own units, beside the number of the texture; the view asks for the feature, and a
+  node between a query over a mesh and what reads it gives its hits their place.
   Textures requested are met wherever the structure can do them (owner, 2026-12-08): a world
   stating no textures does not lack them but counts as one whose every texture is its
   material's plain colour, and is rendered with plain colours. Only a structure that cannot do
