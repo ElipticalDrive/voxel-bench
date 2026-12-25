@@ -113,7 +113,7 @@ fn a_view_asking_the_extent_is_refused_for_a_structure_holding_a_hard_reader() {
         let Err(errors) = made else { panic!("{holding}: a view asking the extent compiled") };
         let refusal = errors
             .iter()
-            .find(|e| e.at == "image" && e.reason.contains("`extent`"))
+            .find(|e| e.at == "image, view" && e.reason.contains("`extent`"))
             .unwrap_or_else(|| panic!("{holding}: no refusal of the output for the extent: {errors:?}"));
         assert!(refusal.reason.contains(" -> "), "{holding}: no edge named: {}", refusal.reason);
         eprintln!("{holding}: {}", refusal.reason);
