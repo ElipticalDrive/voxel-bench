@@ -543,6 +543,13 @@ impl<'t> Source<'t> {
         Ok(vec![Splice { at: arg.at.clone(), with: self.value(from, out)? }])
     }
 
+    /// The splice making the head comment (the `//!` lines the text begins with) say `words`.
+    pub fn describe(&self, words: &str) -> Splice {
+        let head = self.text.split_inclusive('\n').take_while(|l| l.starts_with("//!")).map(str::len).sum();
+        let line = |l: &str| format!("//! {l}").trim_end().to_string() + "\n";
+        Splice { at: 0..head, with: words.trim().lines().map(line).collect() }
+    }
+
     /// The statement of the edge made by the call at `made`: one of its own, whose expression
     /// is that call and the calls marking the edge it gives.
     fn edge_stmt(&self, made: usize) -> Result<(&Stmt, &Call), Refused> {
@@ -1046,8 +1053,8 @@ mod tests {
     }
 
     #[test]
-    fn a_gate_is_taken_out_what_is_shown_set() {
-        let program = "// Old.\n//  More.\nfn build(s: &Structure) {\n    let a = s.node(\"a\");\n    let b = s.node(\"b\");\n    b.read(\"in\", a.out(\"o\"))\n        .gate(Gate::default().knob(\"k\", 1))\n        .gate(Gate::default());\n    s.output(a.out(\"o\")).named(\"shown\");\n    let c = s.node(\"c\");\n    for _ in 0..2 {\n        s.output(a.out(\"o\")).named(\"looped\");\n    }\n}\n";
+    fn a_gate_is_taken_out_what_is_shown_set_and_the_description_replaced() {
+        let program = "//! Old.\n//!  More.\nfn build(s: &Structure) {\n    let a = s.node(\"a\");\n    let b = s.node(\"b\");\n    b.read(\"in\", a.out(\"o\"))\n        .gate(Gate::default().knob(\"k\", 1))\n        .gate(Gate::default());\n    s.output(a.out(\"o\")).named(\"shown\");\n    let c = s.node(\"c\");\n    for _ in 0..2 {\n        s.output(a.out(\"o\")).named(\"looped\");\n    }\n}\n";
         let s = Source::read(program).unwrap();
         let after = |splices: Vec<Splice>| made(program, splices).0;
         let edge = at(program, "read(\"in", 0);
@@ -1064,6 +1071,11 @@ mod tests {
         let looped = program.rfind("output(").unwrap();
         assert_eq!(s.output_from(looped, b, Some("p")).unwrap_err().0, 12);
 
+        let rest = &program[at(program, "fn build", 0)..];
+        assert_eq!(after(vec![s.describe("New.\n\nAnd more.\n")]), format!("//! New.\n//!\n//! And more.\n{rest}"));
+        assert_eq!(after(vec![s.describe("")]), rest);
+        let bare = Source::read(rest).unwrap().describe("New.");
+        assert_eq!(bare.on(rest), format!("//! New.\n{rest}"));
     }
 
     #[test]

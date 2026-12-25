@@ -1502,6 +1502,7 @@ impl Document {
                 let (made, out) = from(end)?;
                 Ok((source.output_from(output(n)?, made, out.as_deref()).map_err(at)?, None))
             }
+            Edit::Describe(words) => Ok((vec![source.describe(words)], None)),
             Edit::RemoveNode { id } => {
                 let made = node(id)?;
                 let touching: Vec<_> = edges.iter().filter(|e| e.0.from.node == *id || e.0.to.node == *id).cloned().collect();
@@ -1572,7 +1573,7 @@ impl Document {
             }
             _ => {
                 let at = made_at(g, edit).map_or(name, |p| p.to_string());
-                Err(format!("{at}: made by the program's source; this is edited there (the canvas adds, removes, renames and binds nodes, inputs and outputs, adds units, and sets components, types, knobs, fields and units)"))
+                Err(format!("{at}: groups, splits and units of more than devices are written in the source, as pasted lines"))
             }
         }
     }

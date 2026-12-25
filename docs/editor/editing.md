@@ -47,7 +47,8 @@ line), renamed (its `.named` literal, or one added), an input and an output rena
 unbound (its statement) or rebound (both). A unit is renamed and removed as a node is, a gate
 taken off its edge (its `.gate` call). What an output shows is its call's argument, replaced where
 that is bound before it. A node duplicated is written as a node added, its knobs, unit, API and
-devices set on it (one of the program's own component, or split, is refused). The canvas edits what it added before a build as
+devices set on it (one of the program's own component, or split, is refused). The description is
+the program's head comment (its `//!` lines), written anew. The canvas edits what it added before a build as
 what the structure recorded. Plain means made once (no loop, no closure),
 by a call the structure recorded in the document's own file (or by an edit on the canvas since
 it was built, whose place the editor keeps), bound to a name of its own. Any other edit is refused,

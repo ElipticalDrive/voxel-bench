@@ -89,8 +89,12 @@ fn a_source_runs_in_its_host_and_is_swapped_anew_when_edited() {
     let used = text.lines().position(|l| l.contains("s.output(levels")).unwrap() + 1;
     let refused = doc.edit(&Edit::RemoveNode { id: "levels".into() }).unwrap_err();
     assert!(refused.contains(&format!("posterized.rs:{used}: `levels` is used there")), "{refused}");
-    let refused = doc.edit(&Edit::Describe("Another.".into())).unwrap_err();
-    assert!(refused.starts_with(&file.canonicalize().unwrap().display().to_string()), "{refused}");
+    // The description is the source's head comment.
+    doc.edit(&Edit::Describe("Another.\n\nAnd more.".into())).unwrap();
+    let after: String = text.split_inclusive('\n').skip_while(|l| l.starts_with("//!")).collect();
+    assert_eq!(doc.text(), format!("//! Another.\n//!\n//! And more.\n{after}"));
+    assert!(doc.undo());
+    assert_eq!(doc.text(), text);
 
     // Run in its host's worker, it shows what the same structure shows run here.
     // Paused, each gives the first frame of its program and one asked for, of the size shown,

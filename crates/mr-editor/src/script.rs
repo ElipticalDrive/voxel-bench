@@ -373,7 +373,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("write", "OUTPUT on/off", "whether an output's file is written every frame"),
     ("write-one", "OUTPUT", "write the frame shown to the output's file"),
     ("option", "OPTION VALUE or -", "a compile option"),
-    ("describe", "TEXT", "the program's description (`\\n` ends a line) (refused: edited in the source)"),
+    ("describe", "TEXT", "the program's description (`\\n` ends a line)"),
     ("insert", "TEXT", "paste source lines into the program's source, as pasting does (`\\n` ends a line)"),
     ("wait", "N/compiled/SECONDS s", "N frames; until all programs compiled or failed; that long"),
     ("window", "W H", "ask for that window size"),

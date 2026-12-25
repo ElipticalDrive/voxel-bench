@@ -44,7 +44,7 @@ shows its own view's. For files there is `write` (every frame) and `write one` (
 shown), and what was last written.
 
 **The program's own page** (the Inspector with nothing selected): the program's head comment (its
-`//!` lines; it is edited in the source); `run`: the compile options with their documentation
+`//!` lines, which `describe` writes anew); `run`: the compile options with their documentation
 (`fuse`, `builds` in the background or waiting, `swap checks`, `for this machine`, `gates async`,
 `join rounds on device`, `write changed words`). The program runs in a worker process,
 whose crash of any kind leaves the editor running; it tells its reasons with their places.
