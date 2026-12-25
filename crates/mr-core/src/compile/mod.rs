@@ -224,6 +224,9 @@ struct CallerSet {
     /// The input nodes read by a node a knob remade or a switch started over, not yet asked
     /// ([`Program::restarted`]).
     restarted: Vec<String>,
+    /// While it is compiled anew as a far machine: the input nodes given values made otherwise
+    /// from then on ([`Program::told_anew`]).
+    otherwise: Vec<String>,
     /// A feature was switched, not yet asked ([`Program::switched`]).
     switched: bool,
     /// The outputs a run gives, by name: all when none are named ([`Program::want_outputs`]).

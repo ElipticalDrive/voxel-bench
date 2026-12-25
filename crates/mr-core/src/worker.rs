@@ -57,6 +57,8 @@ const WANT: u32 = 2;
 const STRUCTURE: u32 = 3;
 const TAKE: u32 = 4;
 const START_OVER: u32 = 5;
+/// What a far machine alone is asked besides ([`crate::far`]): to run as told anew.
+pub(crate) const TOLD: u32 = 6;
 
 /// The environment variable telling a worker process where to connect.
 pub(crate) const ADDRESS: &str = "MR_WORKER";
@@ -743,18 +745,20 @@ fn serving(
     let mut m = In::receive(&mut stream).map_err(cannot)?;
     let source = m.str().map_err(cannot)?;
     let structure = optional(&mut m, report::built_in).map_err(cannot)?;
-    answer(stream, &built, source, move |source| make(source, structure.as_ref()));
+    answer(stream, &built, source, move |source| make(source, structure.as_ref()), |_, _, _| None);
     Ok(())
 }
 
 /// Answers what is asked over `stream`, the program made with `make` from `source`, until the
 /// connection closes or a message is not understood: a worker's whole service, whoever opened
-/// the connection (the parent, or a caller from another machine, [`crate::far`]).
+/// the connection (the parent, or a caller from another machine, [`crate::far`]); a request of
+/// another kind is answered by `more`, none where it is not understood.
 pub(crate) fn answer(
     mut stream: TcpStream,
     built: &Built,
     source: String,
     mut make: impl FnMut(&str) -> Result<Program, Unmade> + Send + 'static,
+    mut more: impl FnMut(u32, &mut In, &Renderer) -> Option<Out>,
 ) {
     let renderer = Renderer::start("worker", move || make(&source));
     // A message that is not understood ends it: the caller is not what it expects.
@@ -809,7 +813,11 @@ pub(crate) fn answer(
                 continue;
             }
             Ok(SHOT) => {}
-            _ => break,
+            Ok(kind) => match more(kind, &mut m, &renderer) {
+                Some(answer) if answer.send(&mut stream).is_ok() => continue,
+                _ => break,
+            },
+            Err(_) => break,
         }
         let Ok((knobs, inputs, values)) = asked(&mut m) else {
             break;

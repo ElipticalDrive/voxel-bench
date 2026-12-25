@@ -248,6 +248,12 @@ impl Program {
     /// over, as at the first run, so the program around gives each what is held now: of a world's
     /// changes, the whole world with every change since joined into it. Asking takes them.
     pub fn restarted(&mut self) -> Vec<String> {
+        // Those filling state a far machine started over, by the values entering it.
+        for n in 0..self.plan.nodes.len() {
+            let Some(run) = self.far_run(n) else { continue };
+            let slots = run.restarted().into_iter().filter_map(|k| self.plan.nodes[n].bound[k]).collect();
+            self.inputs_behind(slots).into_iter().for_each(|i| self.restart(i));
+        }
         std::mem::take(&mut self.caller.restarted)
     }
 
@@ -445,7 +451,10 @@ impl Program {
     /// [`Program::restarted`] names when every node is remade.
     pub(crate) fn state_inputs(&self) -> Vec<String> {
         let mut all = self.inputs_read(&(0..self.plan.nodes.len()).collect::<Vec<_>>());
-        for i in self.producers.iter().flat_map(|p| &p.state_inputs) {
+        // A far machine's nodes may hold state filled by whatever enters it.
+        let far = (0..self.plan.nodes.len()).filter(|&n| self.far_run(n).is_some());
+        let far = self.inputs_behind(far.flat_map(|n| self.plan.nodes[n].bound.iter().copied().flatten()).collect());
+        for i in far.iter().chain(self.producers.iter().flat_map(|p| &p.state_inputs)) {
             if !all.contains(i) {
                 all.push(i.clone());
             }
@@ -458,33 +467,45 @@ impl Program {
     /// state (whose outputs are made anew from their inputs each run). A node holding state
     /// on the way keeps its outputs: nothing behind it is given again.
     pub(super) fn inputs_read(&self, nodes: &[usize]) -> Vec<String> {
+        self.inputs_behind(nodes.iter().filter(|&&m| self.holds_state(m)).flat_map(|&m| self.slots_read(m)).collect())
+    }
+
+    /// Whether node `m` holds state.
+    fn holds_state(&self, m: usize) -> bool {
         use crate::model::{Read, Write};
+        self.plan.nodes[m].decl.functions.iter().any(|f| f.writes.contains(&Write::State) || f.reads.contains(&Read::State))
+    }
+
+    /// The slots node `m` reads: of a node holding state, those its state's writers read.
+    fn slots_read(&self, m: usize) -> Vec<usize> {
+        use crate::model::{Read, Write};
+        let node = &self.plan.nodes[m];
+        let fns = node.decl.functions.iter().filter(|f| !self.holds_state(m) || f.writes.contains(&Write::State));
+        let read = fns.flat_map(|f| f.reads.iter().filter_map(|r| match r {
+            Read::Input { input, .. } => Some(*input),
+            Read::State => None,
+        }));
+        read.filter_map(|k| node.bound.get(k).copied().flatten()).collect()
+    }
+
+    /// The input nodes the values of `slots` are made of, directly or through nodes holding no
+    /// state ([`Program::inputs_read`]).
+    fn inputs_behind(&self, mut slots: Vec<usize>) -> Vec<String> {
         let inputs: Vec<String> = self.inputs().into_iter().map(|i| i.0).collect();
-        let holds = |m: usize| self.plan.nodes[m].decl.functions.iter().any(|f| f.writes.contains(&Write::State) || f.reads.contains(&Read::State));
-        // The inputs a node reads, by index: of a node holding state, those its state's writers read.
-        let read = |m: usize| -> Vec<usize> {
-            let fns = self.plan.nodes[m].decl.functions.iter().filter(|f| !holds(m) || f.writes.contains(&Write::State));
-            fns.flat_map(|f| f.reads.iter().filter_map(|r| match r {
-                Read::Input { input, .. } => Some(*input),
-                Read::State => None,
-            }))
-            .collect()
-        };
-        let (mut seen, mut found, mut i) = (nodes.iter().copied().filter(|&m| holds(m)).collect::<Vec<_>>(), vec![], 0);
-        while i < seen.len() {
-            let m = seen[i];
-            for s in read(m).into_iter().filter_map(|k| self.plan.nodes[m].bound.get(k).copied().flatten()) {
-                let Some(&(w, _)) = self.plan.writer.get(&s) else { continue };
-                let id = &self.plan.nodes[w].id;
-                if inputs.contains(id) {
-                    if !found.contains(id) {
-                        found.push(id.clone());
-                    }
-                } else if !holds(w) && !seen.contains(&w) {
-                    seen.push(w);
-                }
-            }
+        let (mut seen, mut found, mut i) = (vec![], vec![], 0);
+        while i < slots.len() {
+            let writer = self.plan.writer.get(&slots[i]).map(|w| w.0);
             i += 1;
+            let Some(w) = writer else { continue };
+            let id = &self.plan.nodes[w].id;
+            if inputs.contains(id) {
+                if !found.contains(id) {
+                    found.push(id.clone());
+                }
+            } else if !self.holds_state(w) && !seen.contains(&w) {
+                seen.push(w);
+                slots.extend(self.slots_read(w));
+            }
         }
         found
     }

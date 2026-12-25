@@ -41,9 +41,13 @@
 //! Nothing it receives names a path or a command.
 //!
 //! The connection to a machine is kept while a program holds it: a program compiled anew (a live
-//! edit, a switch of features) whose nodes there are the same and whose values crossing hold and
-//! state the same goes on with it, the far side's nodes and their state kept; for any other the
-//! far side makes them anew.
+//! edit, a switch of features) whose nodes there are the same goes on with it. Where the values
+//! crossing hold or state other than before, the far side is told as that program takes over
+//! what runs (one compiled beside it tells nothing until then), compiles its own anew and takes
+//! over what it runs, by the rule of a program compiled anew here
+//! ([`Program::observe`]): its nodes and their state are kept, but what is made of something made
+//! otherwise starts over, across the machines too, and the input nodes filling such state are
+//! named here ([`Program::restarted`]). Where it cannot, the taking over is refused, in its words.
 //!
 //! The far side dying, or the connection dropping, is the failure of that machine's run,
 //! named with the machine and its address, as a worker's death is; the caller waits for nothing
@@ -59,11 +63,14 @@
 //! the program (a value made there, read elsewhere, what is made of it read there again in the
 //! same run: an edge on the way marked late or asynchronous makes it one); a group of values
 //! made there and elsewhere read whole there; a late value entering whose reader starts it as
-//! another input, where that one does not enter too. Open functions do not cross.
+//! another input, where that one does not enter too. Open functions do not cross. Coarser than
+//! on one machine, a machine's nodes being one node here: where a switch makes a node there
+//! otherwise, everything made here of any value of that machine starts over, not of that node's
+//! alone; and an input entering a machine is named to be given again for all that is made of it.
 mod run;
 
 pub use run::cut;
-pub(crate) use run::{Run, There, again, machine_of, there};
+pub(crate) use run::{Run, Running, There, again, machine_of, there};
 
 use run::Told;
 use std::{
@@ -76,7 +83,8 @@ use std::{
 use crate::{
     InputValue, Knob, Library, Program,
     structure::{Assembled, BuiltStructure, EdgeSpec},
-    renderer::Unmade,
+    compile::Failure,
+    renderer::{Renderer, Shot, Unmade},
     wire::{In, Out},
     worker,
 };
@@ -384,23 +392,28 @@ pub(crate) struct Session {
 struct State {
     /// The connection; why there is none, once it failed.
     stream: Result<TcpStream, String>,
+    /// What it runs as.
+    holds: Told,
+    /// The input nodes there filling state that started over, not yet asked
+    /// ([`Session::restarted`]).
+    restarted: Vec<String>,
     /// The words last given to each input node there.
     given: HashMap<String, Vec<u32>>,
     /// What it was told the views request of the system.
     told: Vec<Knob>,
 }
 
-/// The connections to far machines some program holds: per machine, what it runs ([`identity`])
-/// and what it was told of the values crossing, the connection.
-type Open = Vec<((String, String, Told), std::sync::Weak<Session>)>;
+/// The connections to far machines some program holds: per machine and what it runs
+/// ([`identity`]), the connection.
+type Open = Vec<((String, String), std::sync::Weak<Session>)>;
 static OPEN: Mutex<Open> = Mutex::new(vec![]);
 
 impl Session {
     /// The connection to far machine `machine` running `identity` (its [`cut`]'s, of this
-    /// program), told `told`: one a program holds already where there is one, else
-    /// [`Session::open`].
+    /// program): one a program holds already where there is one, told nothing yet
+    /// ([`Session::tell`]), else [`Session::open`], told `told`.
     fn of(machine: &str, identity: &str, told: &Told) -> Result<Arc<Session>, String> {
-        let key = (machine.to_string(), identity.to_string(), told.clone());
+        let key = (machine.to_string(), identity.to_string());
         let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
         open.retain(|(_, s)| s.strong_count() > 0);
         if let Some(s) = open.iter().find(|(k, _)| *k == key).and_then(|(_, s)| s.upgrade()) {
@@ -437,43 +450,118 @@ impl Session {
         if said != identity {
             return Err(format!("{at}: {}", differs(machine, &said, identity)));
         }
-        let state = State { stream: Ok(stream), given: HashMap::new(), told: vec![] };
+        let state = State { stream: Ok(stream), holds: told.clone(), restarted: vec![], given: HashMap::new(), told: vec![] };
         Ok(Session { machine: machine.into(), address, state: Mutex::new(state) })
     }
 
-    /// One shot asked of the far side: given of `values` those whose words are others than it
-    /// holds (of changes, marked so, every one: the same change given again is another), told
-    /// what of `knobs` it was not told before. Its outputs.
-    fn run(&self, values: Vec<(InputValue, bool)>, knobs: Vec<Knob>) -> Result<Vec<crate::compile::Output>, String> {
-        let at = format!("machine `{}` at {}", self.machine, self.address);
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        let state = &mut *state;
-        let stream = state.stream.as_mut().map_err(|e| e.clone())?;
+    /// The machine and its address, as messages say them.
+    fn at(&self) -> String {
+        format!("machine `{}` at {}", self.machine, self.address)
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Has the far side run as `told` from now on, taking over what it runs, where it runs as
+    /// told otherwise or values entering it are made otherwise from now on (`otherwise`, by the
+    /// input nodes they are there: what is made of them starts over). Refused in its words, what
+    /// it runs unchanged.
+    fn tell(&self, told: &Told, otherwise: &[String]) -> Result<(), String> {
+        self.state().tell(&self.at(), told, otherwise)
+    }
+
+    /// The input nodes there filling state that started over since this was last asked
+    /// ([`Program::restarted`]). Asking takes them.
+    fn restarted(&self) -> Vec<String> {
+        std::mem::take(&mut self.state().restarted)
+    }
+
+    /// One shot asked of the far side, running as `told`: given of `values` those whose words are
+    /// others than it holds (of changes, marked so, every one: the same change given again is
+    /// another), told what of `knobs` it was not told before. Its outputs.
+    fn run(&self, told: &Told, values: Vec<(InputValue, bool)>, knobs: Vec<Knob>) -> Result<Vec<crate::compile::Output>, String> {
+        let at = self.at();
+        let mut state = self.state();
+        state.tell(&at, told, &[])?;
         let news: Vec<Knob> = knobs.iter().filter(|k| !state.told.contains(k)).cloned().collect();
         let other = |((name, _, words), changes): &(InputValue, bool)| {
             let last = state.given.get(name);
             last != Some(words) || (*changes && !words.is_empty())
         };
         let values: Vec<InputValue> = values.into_iter().filter(other).map(|v| v.0).collect();
-        match shoot(stream, &news, &values) {
-            Ok(Ok(outputs)) => {
-                state.told = knobs;
-                state.given.extend(values.into_iter().map(|(name, _, words)| (name, words)));
-                Ok(outputs)
-            }
-            Ok(Err(f)) => Err(format!("{at}: {}: {}", f.at, f.reason)),
-            Err(e) => {
-                let lost = format!("{at}: the connection failed ({e}): the far side ended or is cut off");
-                state.stream = Err(lost.clone());
-                Err(lost)
-            }
-        }
+        let shot = state.asking(&at, |stream| shoot(stream, &news, &values))?;
+        let failed = |f: Failure| format!("{at}: {}: {}", f.at, f.reason);
+        let shot = shot.map_err(failed)?;
+        let outputs = shot.outputs.map_err(failed)?;
+        state.told = knobs;
+        state.given.extend(values.into_iter().map(|(name, _, words)| (name, words)));
+        state.restart(shot.restarted);
+        Ok(outputs)
     }
 }
 
-/// One shot asked of a far side, `knobs` and `values` set first: its outputs, or its failure, a
+impl State {
+    /// `talk` on the connection to the far side, `at`; broken, there is none from then on.
+    fn asking<T>(&mut self, at: &str, talk: impl FnOnce(&mut TcpStream) -> io::Result<T>) -> Result<T, String> {
+        let stream = self.stream.as_mut().map_err(|e| e.clone())?;
+        talk(stream).map_err(|e| {
+            let lost = format!("{at}: the connection failed ({e}): the far side ended or is cut off");
+            self.stream = Err(lost.clone());
+            lost
+        })
+    }
+
+    /// `change` asked of the far side's program, between two of its runs, which may start state
+    /// over ([`changed`]); refused in its words.
+    fn change(&mut self, at: &str, change: Out) -> Result<(), String> {
+        let answer = self.asking(at, |stream| {
+            change.send(stream)?;
+            let mut m = In::receive(stream)?;
+            Ok(match m.u32()? {
+                0 => Err(m.str()?),
+                _ => Ok(worker::list(&mut m, In::str)?),
+            })
+        })?;
+        self.restart(answer.map_err(|e| format!("{at}: {e}"))?);
+        Ok(())
+    }
+
+    fn restart(&mut self, inputs: Vec<String>) {
+        for i in inputs {
+            if !self.restarted.contains(&i) {
+                self.restarted.push(i);
+            }
+        }
+    }
+
+    /// [`Session::tell`]. An input node there may hold no value of the parts it now holds, so
+    /// each is given its value again.
+    fn tell(&mut self, at: &str, told: &Told, otherwise: &[String]) -> Result<(), String> {
+        if self.holds == *told && otherwise.is_empty() {
+            return Ok(());
+        }
+        let message = told.put(Out::new().u32(worker::TOLD)).u64(otherwise.len() as u64);
+        self.change(at, otherwise.iter().fold(message, |m, name| m.str(name)))?;
+        self.holds = told.clone();
+        self.given.clear();
+        Ok(())
+    }
+}
+
+/// The far side's answer to a change of its program ([`State::change`]): the input nodes filling
+/// state it started over, or why it is refused.
+fn changed(renderer: &Renderer, change: impl FnOnce(&mut Program) -> Result<(), String> + Send + 'static) -> Out {
+    let out = renderer.ask(move |p| change(p).map(|()| p.restarted())).wait();
+    match out.unwrap_or_else(|f| Err(format!("{}: {}", f.at, f.reason))) {
+        Ok(restarted) => restarted.iter().fold(Out::new().u32(1).u64(restarted.len() as u64), |m, i| m.str(i)),
+        Err(e) => Out::new().u32(0).str(&e),
+    }
+}
+
+/// One shot asked of a far side, `knobs` and `values` set first: its shot, or its failure, a
 /// knob or a value it refuses one.
-fn shoot(stream: &mut TcpStream, knobs: &[Knob], values: &[InputValue]) -> io::Result<Result<Vec<crate::compile::Output>, crate::compile::Failure>> {
+fn shoot(stream: &mut TcpStream, knobs: &[Knob], values: &[InputValue]) -> io::Result<Result<Shot, Failure>> {
     worker::asking(knobs, values, true).send(stream)?;
     // What it set first, then the shot.
     let mut set = In::receive(stream)?;
@@ -483,8 +571,8 @@ fn shoot(stream: &mut TcpStream, knobs: &[Knob], values: &[InputValue]) -> io::R
     }
     let mut m = In::receive(stream)?;
     Ok(worker::answered(&mut m)?.and_then(|shot| match shot.refused.is_empty() {
-        true => shot.outputs,
-        false => Err(crate::compile::Failure { at: "what it is given".into(), reason: shot.refused.join("; ") }),
+        true => Ok(shot),
+        false => Err(Failure { at: "what it is given".into(), reason: shot.refused.join("; ") }),
     }))
 }
 
@@ -521,7 +609,7 @@ pub fn serve<E: Into<Unmade>>(
 
 /// One caller: its key checked, reading no more than [`KEY_MOST`] bytes before; told what this
 /// side runs as the machine it names ([`cut`], [`identity`]); then served that as it tells of
-/// the values crossing ([`Told`]).
+/// the values crossing ([`Told`]), at first and as told anew.
 fn caller(
     mut stream: TcpStream,
     key: &Key,
@@ -549,6 +637,7 @@ fn caller(
         }
     };
     let ran = identity(&structure, &built.library);
+    let untold = structure.clone();
     told.tell(&mut structure);
     if Out::new().u32(1).str(&ran).send(&mut stream).is_err() {
         return;
@@ -556,7 +645,16 @@ fn caller(
     let made = move |_: &str| -> Result<Program, Unmade> {
         compile(&Assembled { structure: structure.clone(), library: built.library.clone(), own: built.own.clone() })
     };
-    worker::answer(stream, &worker::Built::default(), machine, made);
+    let more = move |kind: u32, m: &mut In, renderer: &Renderer| match kind {
+        worker::TOLD => {
+            let (told, otherwise) = (Told::take(m).ok()?, worker::list(m, In::str).ok()?);
+            let mut structure = untold.clone();
+            told.tell(&mut structure);
+            Some(changed(renderer, move |p| p.told_anew(&structure, otherwise)))
+        }
+        _ => None,
+    };
+    worker::answer(stream, &worker::Built::default(), machine, made, more);
 }
 
 /// The key a caller's first message shows: its length read, and the rest only where it ends

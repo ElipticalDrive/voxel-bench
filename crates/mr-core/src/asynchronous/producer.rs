@@ -85,8 +85,8 @@ pub(crate) struct Producer {
 /// What the program of a part of given nodes is compiled for, compiled anew where any of it
 /// differs: its structure's edges and what they observe, its outputs, what ports hold
 /// ([`crate::parts`]), per arriving node the line it takes from (another once the producer
-/// there started fresh), its nodes as stated (their knobs as set) and per input node the values of
-/// its knobs.
+/// there started fresh), its nodes as stated (their knobs as set), per input node the values of
+/// its knobs, and what its far runs ask of their machines.
 struct Compiled {
     edges: Vec<EdgeSpec>,
     outputs: Vec<(String, End)>,
@@ -94,18 +94,20 @@ struct Compiled {
     arriving: Vec<(String, Arc<Shared>)>,
     nodes: Vec<NodeSpec>,
     knobs: Vec<Vec<f64>>,
+    far: Vec<crate::far::Run>,
 }
 
 impl Compiled {
-    fn of(structure: &BuiltStructure, arrivals: &[Arrival], inputs: &[crate::input::Input]) -> Compiled {
-        let own = inputs.iter().filter(|i| structure.nodes.iter().any(|n| n.id == i.node));
+    fn of(structure: &BuiltStructure, arrivals: &[Arrival], gates: &[Gate], inputs: &[crate::input::Input]) -> Compiled {
+        let has = |node: &str| structure.nodes.iter().any(|n| n.id == node);
         Compiled {
             edges: structure.edges.clone(),
             outputs: structure.outputs.clone(),
             held: structure.held.clone(),
             arriving: arrivals.iter().map(|a| (a.node.clone(), a.shared.clone())).collect(),
             nodes: structure.nodes.clone(),
-            knobs: own.map(|i| i.knob_values()).collect(),
+            knobs: inputs.iter().filter(|i| has(&i.node)).map(|i| i.knob_values()).collect(),
+            far: gates.iter().filter(|g| has(&g.node)).filter_map(Gate::far).cloned().collect(),
         }
     }
 }
@@ -119,6 +121,8 @@ impl PartialEq for Compiled {
             && self.knobs == other.knobs
             && self.arriving.len() == other.arriving.len()
             && self.arriving.iter().zip(&other.arriving).all(|((a, s), (b, t))| a == b && Arc::ptr_eq(s, t))
+            && self.far.len() == other.far.len()
+            && self.far.iter().zip(&other.far).all(|(a, b)| a.asks_alike(b))
     }
 }
 
@@ -336,7 +340,7 @@ impl Producer {
     /// ([`Producer::take_over`]). `changed`: the sources whose values hold other parts than before.
     pub(super) fn remake(&self, part: Part, lib: &Library, gates: &[Gate], inputs: &[crate::input::Input], changed: HashSet<String>) -> Result<Remade, Vec<Invalid>> {
         let Part { structure, edges, arrivals, sources, checked, .. } = part;
-        let seen = Compiled::of(&structure, &arrivals, inputs);
+        let seen = Compiled::of(&structure, &arrivals, gates, inputs);
         // A part made only of input nodes runs nothing.
         if seen == self.compiled || !self.fed.is_empty() {
             let edges = edges.into_iter().zip(self.edges.iter().map(|(_, e)| e.clone())).collect();
@@ -452,7 +456,7 @@ pub(super) fn start(part: Part, lib: &Library, gates: &[Gate], inputs: &[crate::
         fed,
         sources: sources.clone(),
         inside,
-        compiled: Compiled::of(&structure, &arrivals, inputs),
+        compiled: Compiled::of(&structure, &arrivals, gates, inputs),
         engines,
         shared,
     };

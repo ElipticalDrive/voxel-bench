@@ -428,7 +428,7 @@ pub(crate) fn expand(
         away: vec![],
     };
     let mut errors = vec![];
-    let mut runs: Vec<Run> = there.iter().map(Run::of).collect();
+    let mut runs: Vec<Run> = there.iter().map(|t| Run::of(t, structure)).collect();
     // An input node is this machine's, wherever nodes placed nowhere run.
     let far = |id: &str| machine_of(structure, id).far().filter(|_| !inputs.iter().any(|i| i.node == id));
     for n in structure.nodes.iter().filter(|n| far(&n.id).is_some() && lib.component(&n.component).is_none()) {

@@ -287,6 +287,8 @@ pub(crate) struct Run {
     views: Vec<String>,
     entering: Vec<Enters>,
     leaving: Vec<End>,
+    /// Its nodes, and the features each is made without.
+    nodes: Vec<(String, Vec<&'static str>)>,
     inputs: Vec<Entering>,
     outputs: Vec<Leaving>,
     told: Told,
@@ -323,9 +325,12 @@ fn made_by_the_system(_: &crate::Knobs) -> Box<dyn DynNode> {
 }
 
 impl Run {
-    pub(crate) fn of(there: &There) -> Run {
+    /// What `there` is of `structure` as made for the features requested, no value crossing yet.
+    pub(crate) fn of(there: &There, structure: &BuiltStructure) -> Run {
         let There { machine, identity, views, entering, leaving } = there;
+        let nodes = structure.nodes.iter().filter(|n| on(structure, machine, &n.id));
         Run {
+            nodes: nodes.map(|n| (n.id.clone(), structure.without(&n.id))).collect(),
             machine: machine.clone(),
             identity: identity.clone(),
             views: views.clone(),
@@ -345,6 +350,11 @@ impl Run {
     /// The id of its node: no name of a structure's, which are words.
     pub(crate) fn node(&self) -> String {
         format!("far run of {}", self.machine)
+    }
+
+    /// Whether it asks of its machine what `other` does, its nodes there made alike.
+    pub(crate) fn asks_alike(&self, other: &Run) -> bool {
+        self.told == other.told && self.nodes == other.nodes
     }
 
     /// The nodes there making its outputs `ports`, each once, as messages say them.
@@ -452,18 +462,40 @@ impl Run {
 
     /// Its node, the far machine connected to and told what the values hold.
     pub(crate) fn running(&self, requests: &Arc<Requests>) -> Result<Box<dyn DynNode>, String> {
+        // One held already is told what these hold as this program takes over, or runs first.
         let session = Session::of(&self.machine, &self.identity, &self.told)?;
         Ok(Box::new(Running { run: self.clone(), session, requests: requests.clone(), extents: vec![] }))
     }
 }
 
 /// A far run's node.
-struct Running {
+pub(crate) struct Running {
     run: Run,
     session: Arc<Session>,
     requests: Arc<Requests>,
     /// Per output, the grid its last value was written over there.
     extents: Vec<Option<[u32; 2]>>,
+}
+
+impl Running {
+    /// Whether a node there, of those both have, is made without other features than in `other`.
+    pub(crate) fn made_otherwise(&self, other: &Running) -> bool {
+        let was = |id: &String| other.run.nodes.iter().find(|n| n.0 == *id);
+        self.run.nodes.iter().any(|(id, without)| was(id).is_some_and(|w| w.1 != *without))
+    }
+
+    /// Has the far side go on as this run asks of it, `otherwise` its inputs (by index) whose
+    /// values are made otherwise from now on ([`Session::tell`]).
+    pub(crate) fn tell(&self, otherwise: &[usize]) -> Result<(), String> {
+        let otherwise: Vec<String> = otherwise.iter().map(|&k| self.run.inputs[k].name.clone()).collect();
+        self.session.tell(&self.run.told, &otherwise)
+    }
+
+    /// Its inputs (by index) filling state there that started over since this was last asked.
+    pub(crate) fn restarted(&self) -> Vec<usize> {
+        let names = self.session.restarted();
+        names.iter().filter_map(|n| self.run.inputs.iter().position(|i| i.name == *n)).collect()
+    }
 }
 
 impl DynNode for Running {
@@ -480,7 +512,7 @@ impl DynNode for Running {
             asked.map(|(name, on)| (view.clone(), name.to_string(), on)).collect::<Vec<Knob>>()
         };
         let knobs = self.run.views.iter().flat_map(asks).collect();
-        let shown = waiting(|| self.session.run(given, knobs)).unwrap_or_else(|e| panic!("{e}"));
+        let shown = waiting(|| self.session.run(&self.run.told, given, knobs)).unwrap_or_else(|e| panic!("{e}"));
         self.extents.clear();
         for (k, o) in self.run.outputs.iter().enumerate() {
             let name = o.port.name;

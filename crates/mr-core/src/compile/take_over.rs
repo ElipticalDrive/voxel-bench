@@ -22,6 +22,9 @@ pub(crate) struct Mapping {
     /// their values and declared state start as compiled; other objects are kept, but of a node
     /// that is of another component now.
     fresh: Vec<usize>,
+    /// Per far machine's run of both, its inputs (by index) whose values are made otherwise: told
+    /// it as this program is made ready ([`crate::far`]).
+    crossing: Vec<(usize, Vec<usize>)>,
     /// What each input node of the running program held.
     pub(super) held: Vec<(String, InputElement)>,
 }
@@ -61,14 +64,16 @@ impl Program {
         Some((&node.id, node.decl.outputs[port].name, before))
     }
 
-    /// Whether node `n` reads, on an input that node `m` of `old`, the same one, has too, something
-    /// else than it did there.
-    fn rewired(&self, n: usize, old: &Program, m: usize) -> bool {
+    /// The inputs (by index) node `n` reads something else on than node `m` of `old`, the same
+    /// one, does on its input of that name.
+    fn rewired(&self, n: usize, old: &Program, m: usize) -> Vec<usize> {
         let (new, was) = (&self.plan.nodes[n], &old.plan.nodes[m]);
-        new.decl.inputs.iter().zip(&new.bound).any(|(port, &s)| {
-            let Some(i) = was.decl.inputs.iter().position(|p| p.name == port.name) else { return false };
-            s.and_then(|s| self.wired(s)) != was.bound[i].and_then(|s| old.wired(s))
-        })
+        let other = |&k: &usize| {
+            let named = |p: &Port| p.name == new.decl.inputs[k].name;
+            let Some(i) = was.decl.inputs.iter().position(named) else { return false };
+            new.bound[k].and_then(|s| self.wired(s)) != was.bound[i].and_then(|s| old.wired(s))
+        };
+        (0..new.bound.len()).filter(other).collect()
     }
 
     /// The nodes whose value, over the edge a node reads it by (late ones too), node `n` is
@@ -103,26 +108,39 @@ impl Program {
         found
     }
 
+    /// Node `n` as a far machine's run, where it is one.
+    pub(super) fn far_run(&self, n: usize) -> Option<&crate::far::Running> {
+        self.dynamic[n].as_any().downcast_ref()
+    }
+
     /// Of this program taking over from `old`, `nodes` its nodes' ones there: the nodes made
     /// otherwise themselves (of another component, without other features, of those they declare, or
     /// reading something else), and those starting over with them: made of one of those, in either
-    /// program, or made otherwise in more than their features. A node only one of the two has is no such: observing an edge may bring input
-    /// nodes, and a node reading what a feature brings declares it.
-    fn otherwise(&self, old: &Program, nodes: &[Option<usize>]) -> (Vec<usize>, Vec<usize>) {
+    /// program, or made otherwise in more than their features. A node only one of the two has is no
+    /// such: observing an edge may bring input nodes, and a node reading what a feature brings
+    /// declares it. A far machine's run is one made otherwise where a node there is. Then every
+    /// node of either kind, gates too.
+    fn otherwise(&self, old: &Program, nodes: &[Option<usize>]) -> (Vec<usize>, Vec<usize>, HashSet<usize>) {
         let both = || nodes.iter().enumerate().filter_map(|(n, m)| Some((n, (*m)?)));
         let (new, was) = (&self.plan.nodes, &old.plan.nodes);
-        let other = |n: usize, m: usize| new[n].component != was[m].component || self.rewired(n, old, m);
+        let other = |n: usize, m: usize| new[n].component != was[m].component || !self.rewired(n, old, m).is_empty();
+        let there = |n: usize, m: usize| self.far_run(n).zip(old.far_run(m)).is_some_and(|(a, b)| a.made_otherwise(b));
         let others: Vec<(usize, usize)> = both().filter(|&(n, m)| other(n, m)).collect();
-        let changed: Vec<(usize, usize)> =
-            both().filter(|&(n, m)| new[n].knobs.without != was[m].knobs.without || others.contains(&(n, m))).collect();
+        let without = |n: usize, m: usize| new[n].knobs.without != was[m].knobs.without || there(n, m);
+        let changed: Vec<(usize, usize)> = both().filter(|&(n, m)| without(n, m) || others.contains(&(n, m))).collect();
         let bound = |node: &PlanNode| -> Vec<bool> { node.bound.iter().map(Option::is_some).collect() };
         let rebound = |n: usize, m: usize| changed.contains(&(n, m)) && bound(&new[n]) != bound(&was[m]);
-        let of = self.made_of(&changed.iter().map(|c| c.0).collect::<Vec<_>>());
-        let of_old = old.made_of(&changed.iter().map(|c| c.1).collect::<Vec<_>>());
+        // With the input nodes a caller on another machine says are.
+        let given = |nodes: &[PlanNode]| -> Vec<usize> {
+            (0..nodes.len()).filter(|&n| old.caller.otherwise.contains(&nodes[n].id)).collect()
+        };
+        let of = self.made_of(&changed.iter().map(|c| c.0).chain(given(new)).collect::<Vec<_>>());
+        let of_old = old.made_of(&changed.iter().map(|c| c.1).chain(given(was)).collect::<Vec<_>>());
+        let all = both().filter(|c| of.contains(&c.0) || of_old.contains(&c.1) || changed.contains(c)).map(|c| c.0).collect();
         let fresh = both().filter(|&(n, m)| of.contains(&n) || of_old.contains(&m) || rebound(n, m) || others.contains(&(n, m)));
         // Never one the caller has a hand on, as a gate: its state is its link.
         let fresh = fresh.map(|(n, _)| n).filter(|n| !self.hands_on.contains(n)).collect();
-        (changed.into_iter().map(|c| c.0).collect(), fresh)
+        (changed.into_iter().map(|c| c.0).collect(), fresh, all)
     }
 
     /// Per node and per slot of this program, the same one of `old` (a program compiled beside it,
@@ -176,7 +194,15 @@ impl Program {
                 read_as.extend(s.zip(read));
             }
         }
-        let (changed, fresh) = self.otherwise(old, &nodes);
+        let (changed, fresh, all) = self.otherwise(old, &nodes);
+        let runs = (0..nodes.len()).filter(|&n| nodes[n].is_some() && self.far_run(n).is_some());
+        let made_otherwise = |s: usize| self.plan.writer.get(&self.plan.late_source(s)).is_some_and(|w| all.contains(&w.0));
+        let crossing = runs.map(|n| {
+            let rewired = nodes[n].map_or(vec![], |m| self.rewired(n, old, m));
+            let bound = self.plan.nodes[n].bound.iter().enumerate();
+            (n, bound.filter(|(k, s)| s.is_some_and(made_otherwise) || rewired.contains(k)).map(|(k, _)| k).collect())
+        });
+        let crossing = crossing.collect();
         for &n in changed.iter().filter(|n| !fresh.contains(n)) {
             // Open functions of a node keeping its state go on over it.
             let of = self.plan.nodes[n].slots.iter();
@@ -225,8 +251,10 @@ impl Program {
         for (n, m) in nodes.iter().enumerate() {
             let Some(m) = *m else { continue };
             let node = &self.plan.nodes[n];
-            // Its state on another engine than before crosses as words too.
-            if made_alike(node, &old.plan.nodes[m]) && self.states[n].owner == old.states[m].owner {
+            // Its state on another engine than before crosses as words too; a far machine's run
+            // holds what it asks of it now.
+            let alike = made_alike(node, &old.plan.nodes[m]) && self.states[n].owner == old.states[m].owner;
+            if alike && self.far_run(n).is_none() {
                 continue;
             }
             anew.push(n);
@@ -238,13 +266,14 @@ impl Program {
                 ));
             }
         }
-        Ok(Mapping { nodes, slots, anew, fresh, held: old.input_elements() })
+        Ok(Mapping { nodes, slots, anew, fresh, crossing, held: old.input_elements() })
     }
 
     /// Makes ready to take over what runs in `old` by `map` ([`Program::mapping`]), which goes on
     /// unchanged: everything of it that can fail. A node of [`Mapping::anew`] is made anew and
-    /// given its state; code is built with the knobs its state was made with. Refused
-    /// where that fails, a crash in it too.
+    /// given its state; code is built with the knobs its state was made with; last, a far
+    /// machine is told what is asked of it now. Refused where that fails, a crash in it too (a
+    /// far machine told already is told by the next run of `old` what that asks).
     pub(super) fn make_ready(&mut self, old: &mut Program, map: &Mapping) -> Result<(), String> {
         let made = catch_unwind(AssertUnwindSafe(|| self.make_anew_with_state(old, map)));
         made.unwrap_or_else(|panic| {
@@ -281,7 +310,8 @@ impl Program {
         for (n, w) in words {
             self.with_node(n, |d| d.take_words(w));
         }
-        Ok(())
+        let runs = map.crossing.iter().filter_map(|(n, otherwise)| Some((self.far_run(*n)?, otherwise)));
+        runs.into_iter().try_for_each(|(run, otherwise)| run.tell(otherwise))
     }
 
     /// Takes over what runs in `old` by `map`, made ready ([`Program::make_ready`]): node
@@ -398,6 +428,18 @@ impl Program {
     pub(crate) fn become_anew(&mut self, (mut program, map): (Program, Mapping)) {
         program.take_over(self, &map);
         *self = program;
+    }
+
+    /// As a far machine's program ([`crate::far`]): compiled anew from `structure`, the same nodes
+    /// told other things of the values crossing, taking over what runs as
+    /// [`Program::observe`] does; what is made of the input nodes `otherwise`, whose values are
+    /// made otherwise from now on, starts over. Refused, nothing changed, where it cannot.
+    pub(crate) fn told_anew(&mut self, structure: &BuiltStructure, otherwise: Vec<String>) -> Result<(), String> {
+        let (lib, options) = (self.lib.clone(), self.options);
+        self.caller.otherwise = otherwise;
+        let made = Program::compile_from(structure, &lib, options, Some(self)).map(|p| *self = p);
+        self.caller.otherwise.clear();
+        made.map_err(|e| said(&e))
     }
 
     /// Observes edge `edge` of the structure (its index) under `name`, or, given

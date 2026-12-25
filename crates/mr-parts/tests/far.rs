@@ -267,6 +267,22 @@ impl DynNode for Seen {
     }
 }
 
+/// Per number, the sum of those it read since it started, each times its knob `scale`.
+struct Summed(u32, Vec<u32>);
+
+impl DynNode for Summed {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let given = io.value(0).expect("connected").downcast_ref::<Numbers>().expect("numbers");
+        self.1.resize(given.len(), 0);
+        self.1.iter_mut().zip(given.iter()).for_each(|(s, n)| *s = s.wrapping_add(n.wrapping_mul(self.0)));
+        io.put_value(0, Box::new(Arc::new(self.1.clone()) as Numbers));
+    }
+
+    fn words(&self) -> Vec<Vec<u32>> {
+        vec![self.1.clone()]
+    }
+}
+
 /// Each number plus 1000.
 struct Plus;
 
@@ -364,6 +380,13 @@ fn library() -> Library {
         new: mr_core::node_maker(move |_| Box::new(Seen(stored))),
         ..plus.clone()
     };
+    let sums = vec![Read::Input { input: 0, how: Access::AtAny }, Read::State];
+    let summed = Component {
+        functions: vec![FnDecl { writes: vec![Write::State, Write::Output { port: 0, how: Out::One }], ..f(sums, false) }],
+        knobs: vec![mr_core::KnobDecl { name: "scale", default: 1.0, ..Default::default() }],
+        new: mr_core::node_maker(|k| Box::new(Summed(k.get("scale") as u32, vec![]))),
+        ..plus.clone()
+    };
     let dueted = Component {
         outputs: vec![duo("duo").gives("a").gives("b")],
         ..Component::new("A duo, other each run.", mr_core::node_maker(|k| Box::new(Dueted(0, k.member_out(0, "a"), k.member_out(0, "b")))))
@@ -377,6 +400,7 @@ fn library() -> Library {
     };
     lib.components_mut().extend([
         ("dueted", mr_core::component_maker(move || dueted.clone())),
+        ("summed", mr_core::component_maker(move || summed.clone())),
         ("duet", mr_core::component_maker(move || duet.clone())),
         ("half_a", mr_core::component_maker(move || half_a.clone())),
         ("half_b", mr_core::component_maker(move || half_b.clone())),
@@ -398,7 +422,7 @@ fn library() -> Library {
         ("far_view", mr_core::component_maker(far_view)),
         ("rays_kept", mr_core::component_maker(rays_kept)),
     ]);
-    let planted = ["dueted", "duet", "half_a", "half_b", "since", "seen", "dull", "glinting", "framed", "piecewise", "shining", "paired", "narrow", "wide", "counter", "still", "plus", "loose", "tight", "far_view", "rays_kept", bare::ABOVE, bare::HALVED];
+    let planted = ["summed", "dueted", "duet", "half_a", "half_b", "since", "seen", "dull", "glinting", "framed", "piecewise", "shining", "paired", "narrow", "wide", "counter", "still", "plus", "loose", "tight", "far_view", "rays_kept", bare::ABOVE, bare::HALVED];
     derived(lib, &planted)
 }
 
@@ -544,6 +568,13 @@ fn crossing(case: &str, far: bool) -> mr_core::structure::Assembled {
         more.read("numbers", out);
         s.output(more.out("more")).named("o");
     };
+    // `out`, then the numbers of a counter there.
+    let beside = |out: mr_core::structure::Output| {
+        let both = s.node("since").named("both");
+        both.read("now", out);
+        both.read("before", s.node("counter").named("beside").within(a).out("numbers"));
+        s.output(both.out("more")).named("o");
+    };
     match case {
         "value" | "late" | "gated" => {
             let there = plus("there").within(a);
@@ -629,6 +660,30 @@ fn crossing(case: &str, far: bool) -> mr_core::structure::Assembled {
             there.read("view", v);
             read_here(there.out("more"));
         }
+        // The glow made there too, asked of it only while the feature is on.
+        "asked" => {
+            let v = s.input("Vec<Sight<0>>").named("v").field("shine", 0).field("switchable.shine", 1);
+            let more = s.node("shining").named("more");
+            more.read("numbers", s.node("counter").named("counted").within(a).out("numbers"));
+            more.read("glow", s.node("counter").named("glowing").within(a).out("numbers"));
+            more.read("view", v);
+            s.output(more.out("more")).named("o");
+        }
+        // Sums of what the feature changes, of values made here and summed there (beside a
+        // counter there), or made there and summed here.
+        "summed_there" | "summed_here" => {
+            let v = s.input("Vec<Sight<0>>").named("v").field("shine", 0).field("switchable.shine", 1);
+            let (made, kept) = (s.node("shining").named("made"), s.node("summed").named("kept"));
+            let (made, kept) = if case == "summed_there" { (made, kept.within(a)) } else { (made.within(a), kept) };
+            made.read("numbers", counted());
+            made.read("glow", s.node("counter").named("glowing").out("numbers"));
+            made.read("view", v);
+            kept.read("numbers", made.out("more"));
+            match case {
+                "summed_there" => beside(kept.out("more")),
+                _ => _ = s.output(kept.out("more")).named("o"),
+            }
+        }
         // A feature the reader here brings, which the node there, fed by the same view, has not.
         "brought" => {
             let v = s.input("Vec<Sight<0>>").named("v").field("glint", 1).field("precision", 12);
@@ -672,7 +727,8 @@ fn crossing(case: &str, far: bool) -> mr_core::structure::Assembled {
 
 /// [`crossing`] `case` with its nodes on `machines` (`a`, `b`), each served by a process of its
 /// own, gives in each of `runs` runs what it gives with all of them here: every output's words,
-/// per run, `set` done to both before each.
+/// per run, `set` done to both before each; and names every input
+/// to be given again that that names.
 fn alike(case: &str, machines: &[&str], runs: u32, set: impl Fn(u32, &mut Program)) -> Vec<Vec<(String, Vec<u32>)>> {
     let mut one = compile(&crossing(case, false)).unwrap();
     let sides: Vec<FarSide> = machines.iter().map(|m| {
@@ -690,6 +746,9 @@ fn alike(case: &str, machines: &[&str], runs: u32, set: impl Fn(u32, &mut Progra
         [&mut one, &mut two].into_iter().for_each(|p| set(run, p));
         let (a, b) = (next(&mut one), next(&mut two));
         assert_eq!(a, b, "{case}, run {run}");
+        // An input entering the machine may be named beside those filling what started over.
+        let (a_again, b_again) = (one.restarted(), two.restarted());
+        assert!(a_again.iter().all(|i| b_again.contains(i)), "{case}, run {run}: to be given again {a_again:?}, not {b_again:?}");
         a
     });
     let all = all.collect();
@@ -873,14 +932,36 @@ fn what_is_not_built_of_values_entering_a_far_machine_is_refused_by_name() {
 /// one here, set as it runs too.
 #[test]
 fn a_far_node_is_made_with_what_a_view_here_requests() {
-    let given = alike("requested", &["a"], 3, |run, p| {
-        p.finish_preparing().unwrap();
-        if run == 2 {
-            p.set_knob("v", "shine", 1.0).unwrap();
-        }
-    });
+    let given = alike("requested", &["a"], 3, shone);
     let first: Vec<u32> = given.iter().map(|g| g[0].1[0]).collect();
     assert_eq!(first, [2001, 2002 + 2, 2003 + 3], "with the glow from the second run on");
+}
+
+/// The feature `shine` on from the second run on, its program ready.
+fn shone(run: u32, p: &mut Program) {
+    p.finish_preparing().unwrap();
+    if run == 2 {
+        p.set_knob("v", "shine", 1.0).unwrap();
+    }
+}
+
+/// A switch here that asks another value of the far side makes nothing there start over: its
+/// counter counts on.
+#[test]
+fn a_switch_changing_what_is_asked_of_a_far_machine_keeps_its_state() {
+    let given = alike("asked", &["a"], 3, shone);
+    let first: Vec<u32> = given.iter().map(|g| g[0].1[0] % 1000).collect();
+    assert!(first[2] > first[1] && first[1] > 2, "counted on, with the glow: {first:?}");
+}
+
+/// What is made of something a switch makes otherwise starts over, the machine between them or
+/// not, and nothing else does.
+#[test]
+fn a_switch_starts_over_what_is_made_of_it_across_the_machines() {
+    let given = alike("summed_there", &["a"], 3, shone);
+    assert_eq!(given[1][0].1[0], 1004, "the sum of the second run alone");
+    assert_eq!(given[1][0].1[3], 2, "the counter beside it counts on");
+    assert_eq!(alike("summed_here", &["a"], 3, shone)[1][0].1[0], 1004);
 }
 
 /// Support is asked of an output by the input reading it: a node there that has not a feature its
