@@ -18,7 +18,8 @@ pub enum Meaning {
     Reference,
     /// One compared with a reference of its type.
     Compared,
-    /// Makes sampled values of its outputs' types for the checks: no input it needs; a knob
+    /// Makes sampled values of its outputs' types for the checks, an input it has made by other
+    /// generators (the hits of a query along a camera's rays); a knob
     /// `seed`, if declared, chooses the sample, and every run may give new values.
     Generator,
     /// Turns the value on the input it states ([`Component::probes`](field@Component::probes);

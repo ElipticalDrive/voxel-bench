@@ -2,7 +2,7 @@ One directory per edge type, named by the type (lower snake case), holding a `mo
 the type itself and the components using it name it.
 
 `mod.rs` defines the carried value (an `Arc` of a trait object for a type of open functions; a
-stored form for a grid or a set of items) and `pub fn observers() -> Vec<mr_core::Observer>`,
+stored form for a grid or a set of items) and `pub fn observers() -> Vec<crate::Observer>`,
 the ways its values can be shown as an image (often none).
 
 A stored form may state the type's own measure of difference between two elements
@@ -16,7 +16,7 @@ edge type may also offer `pub fn viewpoints() -> Vec<crate::Viewpoint>`: how a f
 its values as an eye and a point looked at.
 
 An edge type may state regions of its values (`mr_core::Region`: a name and a test of a value,
-such as `camera::LEVEL`), which techniques accept and generators stay inside (`Port::within`);
+such as `camera::BETWEEN`), which techniques accept and generators stay inside (`Port::within`);
 and its contract's test (a breach code per value, `mr_core::check::Breach`), which a reference of the source type (`mr_core::Meaning::Reference`, a component taking what
 the sources give) runs to check them.
 
