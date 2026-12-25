@@ -2992,7 +2992,7 @@ fn the_inputs_pane_lists_the_inputs_and_sets_a_field_as_the_inspector_does() {
     // features a view may be asked for.
     let steps = script::parse("world forest\nfold input view on\ndock inputs centre\nwait compiled").unwrap();
     let mut app = App::new(&[source("spine")], Some(Script::new(steps)), Launch::TestThread);
-    let mut frame = frames_of(egui::vec2(1200.0, 4000.0), &ctx);
+    let mut frame = frames_of(egui::vec2(1200.0, 2000.0), &ctx);
     let find = |texts: &[(String, egui::Rect)], text: &str| texts.iter().find(|t| t.0 == text).map(|t| t.1);
     // The value left of a row's name, on its line.
     let field = |texts: &[(String, egui::Rect)], name: &str| {
