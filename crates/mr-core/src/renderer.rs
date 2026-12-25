@@ -49,8 +49,8 @@ pub struct Shot {
     pub refused: Vec<String>,
     /// The times the run waited for a device.
     pub waits: usize,
-    /// The input nodes whose readers a knob set here remade ([`Program::restarted`]): the
-    /// caller gives each its first value again.
+    /// The input nodes whose readers a knob set here remade, or whose state a switch made here
+    /// started over ([`Program::restarted`]): the caller gives each its first value again.
     pub restarted: Vec<String>,
 }
 

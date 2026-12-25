@@ -99,6 +99,37 @@ fn a_feature_the_structure_does_not_support_is_refused_in_the_set() {
     assert!(!e.contains("`lighting` of the switchable set"), "{e}");
 }
 
+/// A history of the spine's picture begins anew as lighting is switched: the first frame after is
+/// the picture as it is now, nothing of the lit one left in it; the world it is made of stays.
+#[test]
+fn a_history_shows_nothing_of_the_lighting_switched_off() {
+    let lib = mr_parts::library();
+    let mut g = spine(1.0, true);
+    let (name, from) = g.outputs[0].clone();
+    let mut history = mr_testing::node_of("history", "temporal_accumulate");
+    history.knobs.push(("weight".into(), 0.25));
+    g.nodes.push(history);
+    let mut last = mr_testing::link("history.colour", "history.last");
+    last.late = true;
+    g.edges.extend([mr_testing::link(&from.to_string(), "history.colour"), mr_testing::link("view", "history.view"), last]);
+    g.outputs = vec![(name, mr_testing::end("history.colour")), ("bare".into(), from)];
+    let mut p = fed(&g, &lib);
+    p.program.finish_preparing().unwrap();
+    let mut before = None;
+    for lighting in [1.0, 0.0, 1.0] {
+        p.program.set_knob("view", "lighting", lighting).unwrap();
+        assert_eq!(p.program.switching().unwrap().waiting, None);
+        let of_world = |n: &String| !n.starts_with("world.lighting");
+        assert!(!p.program.restarted().iter().any(of_world), "lighting {lighting}: the world is given again");
+        for k in 0..2 {
+            let out = p.frame().unwrap();
+            assert!(out[0].words == out[1].words, "lighting {lighting}, frame {k}: not the picture as it is now");
+            assert_ne!(before.replace(out[1].words.clone()).filter(|_| k == 0).as_ref(), Some(&out[1].words), "lighting {lighting} changes nothing");
+        }
+        p.program.finish_preparing().unwrap();
+    }
+}
+
 // ---- Three planted features: `shine`, `gleam` and `glint` of the planted view.
 
 const LOOK: Kind = Kind { name: "look", doc: "planted" };
@@ -351,6 +382,74 @@ fn passing() -> Component {
     Component { inputs: vec![steps("x")], outputs: vec![steps("out")], functions: vec![once("pass", &[0])], ..Component::new("A planted part.", new) }
 }
 
+/// Hands on the words of its input `x`.
+struct Handing;
+impl DynNode for Handing {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        io.put(0, Words(io.input::<Words>(0).0.clone()));
+    }
+}
+
+/// Its input `x` plus its input `last`: a history, where `last` is its own output, late.
+struct Trailing;
+impl DynNode for Trailing {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        io.put(0, Words(vec![first(io, 0) + first(io, 1)]));
+    }
+}
+
+/// `new` of the inputs `inputs`, the features of the first carried.
+fn handing(inputs: &[&'static str], new: fn() -> Box<dyn DynNode>) -> Component {
+    let reads: Vec<usize> = (0..inputs.len()).collect();
+    let inputs = inputs.iter().map(|n| words(n)).collect();
+    Component { inputs, outputs: vec![words("out").carries("x")], functions: vec![once("hand", &reads)], ..Component::new("A planted part.", mr_core::node_maker(move |_| new())) }
+}
+
+/// How many steps its input `c` gave so far: its state, which it declares; given as words where
+/// it reads some beside, else as a number.
+struct Adding {
+    sum: u32,
+    beside: bool,
+}
+impl DynNode for Adding {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        self.sum += io.input::<Steps>(0).0.len() as u32;
+        match self.beside {
+            false => io.put(0, Count(self.sum)),
+            true => io.put(0, Words(vec![self.sum])),
+        }
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        vec![vec![self.sum]]
+    }
+}
+
+/// The number `z` and the first word of `x`: two values given by one node, so of one part.
+struct Pairing;
+impl DynNode for Pairing {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        io.put(0, Words(vec![io.input::<Count>(1).0, first(io, 0)]));
+    }
+}
+
+fn pairing() -> Component {
+    let inputs = vec![words("x"), count("z")];
+    let new = mr_core::node_maker(|_| Box::new(Pairing));
+    Component { inputs, outputs: vec![words("out").carries("x")], functions: vec![once("pair", &[0, 1])], ..Component::new("A planted part.", new) }
+}
+
+/// [`Adding`], reading words `x` too where `beside`.
+fn adding(beside: bool) -> Component {
+    let mut run = once("add", if beside { &[0, 1] } else { &[0] });
+    run.reads.push(Read::State);
+    run.writes.push(Write::State);
+    let (inputs, output) = match beside {
+        true => (vec![steps("c"), words("x")], words("out").carries("x")),
+        false => (vec![steps("c")], count("out")),
+    };
+    Component { inputs, outputs: vec![output], functions: vec![run], ..Component::new("A planted part.", mr_core::node_maker(move |_| Box::new(Adding { sum: 0, beside }))) }
+}
+
 /// Per number `tag` of a planted tally, its calls so far.
 static CALLS: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
 
@@ -484,6 +583,11 @@ fn planted_library() -> Library {
         ("passes", mr_core::component_maker(passing)),
         ("relays_glowing", mr_core::component_maker(relaying_glowing)),
         ("looks", mr_core::component_maker(looking)),
+        ("hands", mr_core::component_maker(|| handing(&["x"], || Box::new(Handing)))),
+        ("trails", mr_core::component_maker(|| handing(&["x", "last"], || Box::new(Trailing)))),
+        ("pairs", mr_core::component_maker(pairing)),
+        ("adds", mr_core::component_maker(|| adding(false))),
+        ("adds_beside", mr_core::component_maker(|| adding(true))),
         ("one", mr_core::component_maker(|| constant(1))),
         ("ten", mr_core::component_maker(|| constant(10))),
         ("hundred", mr_core::component_maker(|| constant(100))),
@@ -572,6 +676,74 @@ fn three_features_compile_one_plus_three_programs_and_switch_at_once() {
     assert_eq!((s.present, s.waiting, s.refused), (target.clone(), None, vec![]));
     assert_eq!(value(&mut p), alone(&lib, &target));
     assert_eq!(value(&mut p), 1101);
+}
+
+/// What is made, however far back, of something a switch makes otherwise starts over: a history
+/// past a node handing on begins anew, over its own late edge and over one from what the switch
+/// changes itself.
+#[test]
+fn a_switch_resets_what_is_made_otherwise() {
+    let lib = planted_library();
+    for (last, off, on) in [("trails", [1, 2, 3], [11, 22]), ("shines", [1, 2, 2], [11, 22])] {
+        let mut g = planted_structure(1, &[false], &["shine"]);
+        g.nodes.extend([mr_testing::node_of("hands", "hands"), mr_testing::node_of("trails", "trails")]);
+        let mut late = mr_testing::link(&format!("{last}.out"), "trails.last");
+        late.late = true;
+        g.edges.extend([mr_testing::link("shines.out", "hands.x"), mr_testing::link("hands.out", "trails.x"), late]);
+        g.outputs[0].1 = mr_testing::end("trails.out");
+        let mut p = compiled(&g, &lib).unwrap();
+        for (shine, want) in [(0.0, &off[..]), (1.0, &on), (0.0, &off)] {
+            p.finish_preparing().unwrap();
+            p.set_knob("v", "shine", shine).unwrap();
+            assert_eq!(p.switching().unwrap().waiting, None);
+            let got: Vec<u32> = want.iter().map(|_| value(&mut p)).collect();
+            assert_eq!(got, want, "`last` from {last}, shine {shine}");
+        }
+    }
+}
+
+/// State made of nothing a switch makes otherwise goes on (what it was given once is not given
+/// again); state reading that too starts over, the input filling it named to be given anew. An
+/// edge observed, or no longer, makes nothing otherwise: both go on.
+#[test]
+fn a_switch_keeps_the_rest_and_observing_keeps_all() {
+    let lib = planted_library();
+    let mut g = planted_structure(1, &[false], &["shine"]);
+    g.inputs.push(mr_testing::input_node("k", "Steps", &[]));
+    g.nodes.extend([mr_testing::node_of("adds", "adds"), mr_testing::node_of("beside", "adds_beside"), mr_testing::node_of("pairs", "pairs")]);
+    g.edges.extend([("k", "adds.c"), ("k", "beside.c"), ("shines.out", "beside.x"), ("adds.out", "pairs.z"), ("beside.out", "pairs.x")].map(|(from, to)| mr_testing::link(from, to)));
+    g.outputs[0].1 = mr_testing::end("pairs.out");
+    let element = mr_core::InputElement::of("Steps", &[]);
+    let given = |p: &mut Program, n: usize| {
+        p.set_input("k", &element, vec![1; n]).unwrap();
+        let out = p.next_values().unwrap();
+        [0, 1].map(|k| out.iter().find(|o| o.name == "out").unwrap().words[k])
+    };
+    let mut p = compiled(&g, &lib).unwrap();
+    assert_eq!([given(&mut p, 3), given(&mut p, 0)], [[3, 3]; 2]);
+    let k = g.edges.iter().position(|e| e.to.to_string() == "shines.x").unwrap();
+    for name in [Some("seen"), None] {
+        p.observe(k, name).unwrap();
+        assert_eq!((given(&mut p, 0), p.restarted()), ([3, 3], vec![]), "observed: {name:?}");
+    }
+    for shine in [1.0, 0.0] {
+        p.finish_preparing().unwrap();
+        p.set_knob("v", "shine", shine).unwrap();
+        assert_eq!(p.switching().unwrap().waiting, None);
+        assert_eq!(p.restarted(), ["k"], "shine {shine}");
+        assert_eq!(given(&mut p, 0), [3, 0], "shine {shine}");
+        assert_eq!(given(&mut p, 2)[1], 2, "shine {shine}");
+        // As at first: three given, but to the one that kept them.
+        p = compiled(&with_shine(&g, shine), &lib).unwrap();
+        given(&mut p, 3);
+    }
+}
+
+/// `g`, `shine` requested as `shine` says.
+fn with_shine(g: &BuiltStructure, shine: f64) -> BuiltStructure {
+    let mut g = g.clone();
+    set_field(&mut g, "v", "shine", Some(shine));
+    g
 }
 
 /// A feature bringing a node no input, its ports' Rust types the same with it and without, is

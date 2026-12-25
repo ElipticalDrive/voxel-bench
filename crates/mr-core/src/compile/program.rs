@@ -394,8 +394,9 @@ impl Program {
         let in_callers = std::mem::take(&mut split.edges);
         match over {
             Some((old, map)) => {
-                let paused = split.remake(&mut old.producers, lib, &gated.gates, inputs)?;
+                let (paused, restarted) = split.remake(&mut old.producers, lib, &gated.gates, inputs)?;
                 self.take_over(old, map);
+                restarted.into_iter().for_each(|i| self.restart(i));
                 split.prune();
                 drop(paused);
             }

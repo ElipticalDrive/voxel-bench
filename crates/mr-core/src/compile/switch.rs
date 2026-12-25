@@ -19,7 +19,9 @@
 //!
 //! The program switched to takes over what runs by the rule a program compiled anew has
 //! ([`Program::observe`]): every node both hold keeps its object and its state; a node only the
-//! new one has starts as compiled; one only the old one has is dropped with it. Input values
+//! new one has starts as compiled; one only the old one has is dropped with it. What is made, however far back and over late edges
+//! too, of something now made otherwise starts over, state and late values, and the input nodes
+//! filling such state are named ([`Program::restarted`]). Input values
 //! set are kept, also for input nodes the new one lacks, and given again where a later switch
 //! brings them back. A producer of asynchronous edges is taken over with its state as a program
 //! compiled anew takes it over, by the same function ([`Beside::takes_over`]): compiled beside the

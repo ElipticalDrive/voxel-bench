@@ -2,7 +2,7 @@
 //! what runs.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     panic::{AssertUnwindSafe, catch_unwind},
 };
 
@@ -18,6 +18,9 @@ pub(crate) struct Mapping {
     /// ([`crate::parts`]), or whose code chooses otherwise (by a feature, say): their objects are
     /// made anew, given their state.
     anew: Vec<usize>,
+    /// The nodes starting over, made of something now made otherwise ([`Program::otherwise`]):
+    /// their values and declared state start as compiled; other objects are kept.
+    fresh: Vec<usize>,
     /// What each input node of the running program held.
     pub(super) held: Vec<(String, InputElement)>,
 }
@@ -43,14 +46,67 @@ fn stateful(decl: &Component) -> bool {
 }
 
 impl Program {
+    /// The nodes whose value, over the edge a node reads it by (late ones too), node `n` is
+    /// made of.
+    fn sources_of(&self, n: usize) -> impl Iterator<Item = usize> + '_ {
+        let bound = self.plan.nodes[n].bound.iter().flatten();
+        bound.filter_map(|&s| Some(self.plan.writer.get(&self.plan.late_source(s))?.0))
+    }
+
+    /// The nodes made of one of `seeds`, directly or through others, over late edges too, past
+    /// gates, and in the state a node is made again with; a seed only where it is itself so.
+    fn made_of(&self, seeds: &[usize]) -> HashSet<usize> {
+        let mut readers: HashMap<usize, Vec<usize>> = HashMap::new();
+        for n in 0..self.plan.nodes.len() {
+            self.sources_of(n).for_each(|w| readers.entry(w).or_default().push(n));
+        }
+        // What a shadow is of, itself made of what its original is.
+        let shadows = self.plan.shadow.iter().map(|(&shadow, &of)| (shadow, of));
+        let past = self.over_gates.iter().flat_map(|c| c.shadows.iter().copied().zip(c.closure.iter().copied()));
+        for (shadow, of) in shadows.chain(past) {
+            readers.entry(of).or_default().push(shadow);
+        }
+        let mut found = HashSet::new();
+        let mut todo = seeds.to_vec();
+        while let Some(n) = todo.pop() {
+            for &r in readers.get(&n).into_iter().flatten() {
+                if found.insert(r) {
+                    todo.push(r);
+                }
+            }
+        }
+        found
+    }
+
+    /// Of this program taking over from `old`, `nodes` its nodes' ones there: the nodes made
+    /// otherwise themselves (without other features, of those they declare), and those starting
+    /// over with them: made of one of those, in either program, or made otherwise of other inputs
+    /// than before. A node only one of the two has is no such: observing an edge may bring input
+    /// nodes, and a node reading what a feature brings declares it.
+    fn otherwise(&self, old: &Program, nodes: &[Option<usize>]) -> (Vec<usize>, Vec<usize>) {
+        let both = || nodes.iter().enumerate().filter_map(|(n, m)| Some((n, (*m)?)));
+        let (new, was) = (&self.plan.nodes, &old.plan.nodes);
+        let changed: Vec<(usize, usize)> =
+            both().filter(|&(n, m)| new[n].knobs.without != was[m].knobs.without).collect();
+        let bound = |node: &PlanNode| -> Vec<bool> { node.bound.iter().map(Option::is_some).collect() };
+        let rebound = |n: usize, m: usize| changed.contains(&(n, m)) && bound(&new[n]) != bound(&was[m]);
+        let of = self.made_of(&changed.iter().map(|c| c.0).collect::<Vec<_>>());
+        let of_old = old.made_of(&changed.iter().map(|c| c.1).collect::<Vec<_>>());
+        let fresh = both().filter(|&(n, m)| of.contains(&n) || of_old.contains(&m) || rebound(n, m));
+        // Never one the caller has a hand on, as a gate: its state is its link.
+        let fresh = fresh.map(|(n, _)| n).filter(|n| !self.hands_on.contains(n)).collect();
+        (changed.into_iter().map(|c| c.0).collect(), fresh)
+    }
+
     /// Per node and per slot of this program, the same one of `old` (a program of the same
     /// structure but for what is observed, on the same engines), where it has one: nodes by id
     /// (the k-th of an id the k-th), an output's slot by its node and port, a late slot or a
     /// copy by the slot it carries: the one the same input read, else, for a reader `old` had
     /// not, the first carrying it (so several may have the same one). A slot whose value holds
-    /// other parts than before has none. Refused where engines differ, a node of both has other
-    /// outputs, or one to be made anew ([`Mapping`]) keeps its state where it cannot be copied
-    /// from.
+    /// other parts than before has none; nor has one of a node made otherwise, nor any of a node
+    /// starting over ([`Program::otherwise`]), which where its state is declared has no node
+    /// either. Refused where engines differ, a node of both has other outputs, or one to be made
+    /// anew ([`Mapping`]) keeps its state where it cannot be copied from.
     pub(super) fn mapping(&self, old: &Program) -> Result<Mapping, String> {
         if old.engines.len() != self.engines.len() {
             return Err("compiled anew, it has other engines than before".into());
@@ -81,6 +137,16 @@ impl Program {
             }
             let bound = node.bound.iter().zip(&old.plan.nodes[m].bound);
             read_as.extend(bound.filter_map(|(&s, &o)| Some((s?, o?))));
+        }
+        let (changed, fresh) = self.otherwise(old, &nodes);
+        for &n in changed.iter().chain(&fresh) {
+            // Open functions of a node keeping its state go on over it.
+            let over = fresh.contains(&n);
+            let of = self.plan.nodes[n].slots.iter();
+            of.filter(|&&s| over || self.plan.ports[s].stored.is_some()).for_each(|&s| slots[s] = None);
+        }
+        for &n in fresh.iter().filter(|&&n| stateful(&self.plan.nodes[n].decl)) {
+            nodes[n] = None;
         }
         // Late slots and copies, by what they carry (late ones carrying late ones in turn). Those
         // of one source may differ, one reader's grid fitted: each is its own reader's.
@@ -127,7 +193,7 @@ impl Program {
                 ));
             }
         }
-        Ok(Mapping { nodes, slots, anew, held: old.input_elements() })
+        Ok(Mapping { nodes, slots, anew, fresh, held: old.input_elements() })
     }
 
     /// Makes ready to take over what runs in `old` by `map` ([`Program::mapping`]), which goes on
@@ -218,8 +284,9 @@ impl Program {
         let slot = |o: &usize| slot_back.get(o).copied();
         self.emit_room = old.emit_room.iter().filter_map(|((o, k), &r)| Some(((slot(o)?, *k), r))).collect();
         self.empty_now = old.empty_now.iter().filter_map(slot).collect();
-        // Open functions holding other parts than before: called late, the empty value.
-        let outputs = map.anew.iter().flat_map(|&n| &self.plan.nodes[n].slots);
+        // Open functions holding other parts than before, or starting over: called late, the
+        // empty value.
+        let outputs = map.anew.iter().chain(&map.fresh).flat_map(|&n| &self.plan.nodes[n].slots);
         self.empty_now.extend(outputs.filter(|&&s| self.plan.ports[s].stored.is_none() && map.slots[s].is_none()));
         self.given = std::mem::take(&mut old.given).into_iter().filter_map(|(m, w)| Some((*back.get(&m)?, w))).collect();
         self.given_knobs = std::mem::take(&mut old.given_knobs).into_iter().filter_map(|(m, k)| Some((*back.get(&m)?, k))).collect();
@@ -229,6 +296,9 @@ impl Program {
         let own = std::mem::replace(&mut self.counted, std::mem::take(&mut old.counted));
         self.counted.build_costs.extend(own.build_costs);
         self.caller = std::mem::take(&mut old.caller);
+        // What fills the state starting over is given again.
+        let filling = self.inputs_read(&map.fresh);
+        filling.into_iter().for_each(|i| self.restart(i));
         let known = |n: &String| self.outputs.iter().any(|o| o.0 == *n);
         self.caller.wanted.iter_mut().for_each(|w| w.retain(known));
         self.caller.lives.retain(known);

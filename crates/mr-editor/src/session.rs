@@ -229,7 +229,7 @@ enum Next {
     Stop,
 }
 
-/// Waits for what there is to do; `first`: no frame was asked for yet; `told`: when the status
+/// Waits for what there is to do; `first`: a frame is made at once, as the first is; `told`: when the status
 /// was last asked for.
 fn next(shared: &Shared, first: bool, told: Option<Instant>) -> Next {
     let mut s = shared.lock();
@@ -262,9 +262,17 @@ fn next(shared: &Shared, first: bool, told: Option<Instant>) -> Next {
 
 /// Sets `knobs`, then makes a frame of inputs `values`, the inputs whose readers a knob remade
 /// given their first values again by `boundary` (as at the first frame); what the frame took.
-fn shot(renderer: &dyn Isolated, knobs: Vec<Knob>, mut values: Values, boundary: Option<&mut Boundary>) -> Result<Given, Failure> {
+/// `restarted`: the inputs the frame before left to give so (a switch that waited for its
+/// program is made as a frame begins), and then those this one leaves to the next.
+fn shot(
+    renderer: &dyn Isolated,
+    knobs: Vec<Knob>,
+    mut values: Values,
+    boundary: Option<&mut Boundary>,
+    restarted: &mut Vec<String>,
+) -> Result<Given, Failure> {
     let k = Instant::now();
-    let (mut knobs_refused, mut restarted) = (vec![], vec![]);
+    let mut knobs_refused = vec![];
     for knob in knobs {
         let node = knob.0.clone();
         let shot = renderer.shoot(vec![knob], false).wait()?;
@@ -272,13 +280,14 @@ fn shot(renderer: &dyn Isolated, knobs: Vec<Knob>, mut values: Values, boundary:
         restarted.extend(shot.restarted);
     }
     if let Some(b) = boundary.filter(|_| !restarted.is_empty()) {
-        let refed = b.refed(&restarted);
+        let refed = b.refed(restarted);
         values.worlds.retain(|w| !refed.iter().any(|r| r.0 == w.0));
         values.worlds.extend(refed);
     }
     let t = Instant::now();
     let inputs = values.driven.into_iter().chain(values.worlds).collect();
-    let shot = renderer.shoot_with(vec![], inputs, true).wait()?;
+    let mut shot = renderer.shoot_with(vec![], inputs, true).wait()?;
+    *restarted = std::mem::take(&mut shot.restarted);
     Ok(Given { shot, knobs_refused, seconds: t.elapsed().as_secs_f64(), knobs_took: t - k })
 }
 
@@ -342,13 +351,15 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &BuiltStructure, lib: 
     let mut asked_for = None::<Vec<String>>;
     // The chain of post effects as it runs, and why it did not, as last said.
     let (mut chain, mut refused) = (None::<Chain>, None::<String>);
+    // The inputs the next frame gives their first values again: it is made at once.
+    let mut restarted = vec![];
     loop {
         let mut given = None;
         let mut frame = None;
         let mut asks = false;
         // The driver's turn giving a frame, and each part of it the driver ran itself.
         let (mut turn, mut parts) = (None, vec![]);
-        match next(shared, first, told) {
+        match next(shared, first || !restarted.is_empty(), told) {
             Next::Stop => return,
             Next::Status => {}
             Next::Frame { pose, size, held, around, wanted, knobs, chain: effects, jumped } => {
@@ -378,7 +389,7 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &BuiltStructure, lib: 
                 asks = first || !knobs.is_empty() || s.got.awaited;
                 s.pace.asked();
                 drop(s);
-                given = Some(shot(renderer, knobs, values, boundary.as_mut().ok()));
+                given = Some(shot(renderer, knobs, values, boundary.as_mut().ok(), &mut restarted));
                 if let Some(Ok(g)) = &given {
                     parts.push(("set changed knobs", g.knobs_took));
                 }

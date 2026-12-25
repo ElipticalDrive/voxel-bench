@@ -700,14 +700,15 @@ impl Split {
     /// over, the queues not there yet made. Where observing changes how the structure falls into
     /// parts (an observed edge of a type of members holds every member, each its own edge
     /// joining its source to the reader), a part no producer ran is started, and a producer
-    /// whose part is gone stops.
+    /// whose part is gone stops. With it, the input nodes whose readers' state started over
+    /// ([`crate::Program::restarted`]).
     pub(crate) fn remake(
         &mut self,
         producers: &mut Vec<Producer>,
         lib: &Library,
         gates: &[Gate],
         inputs: &[crate::input::Input],
-    ) -> Result<Paused, Vec<Invalid>> {
+    ) -> Result<(Paused, Vec<String>), Vec<Invalid>> {
         let paused = Paused::new(producers);
         let other = |(shared, key, queue): &&(Arc<Shared>, (String, Reader), Queue)| shared.lock().queues.get(key).is_some_and(|q| q.carries != queue.carries);
         let changed: Vec<_> = self.queues.iter().filter(other).cloned().collect();
@@ -758,8 +759,9 @@ impl Split {
             return Err(e);
         }
         self.install();
+        let mut restarted = vec![];
         for (k, made) in remade {
-            producers[k].take_over(made);
+            restarted.extend(producers[k].take_over(made));
         }
         for k in gone.into_iter().rev() {
             producers.remove(k);
@@ -774,7 +776,7 @@ impl Split {
         for p in producers {
             p.hold(inputs);
         }
-        Ok(paused)
+        Ok((paused, restarted))
     }
 
     /// Every producer's part checked as the caller's part is ([`Program::checked`]), no code

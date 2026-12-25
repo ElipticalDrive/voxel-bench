@@ -339,24 +339,29 @@ impl Producer {
     /// From now on it gives what it finishes to the parts reading it in `remade`, its program
     /// compiled anew, if one was, taking over what runs; what it finished and has not given yet
     /// is given to the sources still there whose values are made of the same. A crash there
-    /// (what it ran before dropped) is its failure, as one in a run.
-    pub(super) fn take_over(&mut self, remade: Remade) {
+    /// (what it ran before dropped) is its failure, as one in a run. The input nodes whose
+    /// readers' state started over ([`Program::restarted`]).
+    pub(super) fn take_over(&mut self, remade: Remade) -> Vec<String> {
+        let mut restarted = vec![];
         let Remade { edges, sources, anew } = remade;
         let read = |sources: &[Given]| sources.iter().map(|s| (s.node.clone(), s.readers.clone())).collect::<Vec<_>>();
         if let Some(Anew { made, seen, changed }) = anew {
-            let _ = self.shared.change(|r| {
+            let named = self.shared.change(|r| {
                 r.sources = sources.clone();
                 r.finished.iter_mut().for_each(|f| f.retain(|(node, _)| !changed.contains(node)));
                 if r.on_arrival {
                     seen.arriving.iter().for_each(|(_, from)| from.read_by(&self.shared));
                 }
                 r.program.become_anew(made);
+                r.program.restarted()
             });
+            restarted = named.unwrap_or_default();
             self.compiled = seen;
         } else if self.fed.is_empty() && read(&sources) != read(&self.sources) {
             let _ = self.shared.change(|r| r.sources = sources.clone());
         }
         (self.edges, self.sources) = (edges, sources);
+        restarted
     }
 
     /// Its input nodes as `inputs` now hold; one of them the caller is the producer of, whose

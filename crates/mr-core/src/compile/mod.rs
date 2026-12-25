@@ -218,7 +218,8 @@ struct CallerSet {
     knobs: Vec<Knob>,
     /// The inputs set ([`Program::inputs_set`]).
     inputs: Vec<InputSet>,
-    /// The input nodes read by a node a knob remade, not yet asked ([`Program::restarted`]).
+    /// The input nodes read by a node a knob remade or a switch started over, not yet asked
+    /// ([`Program::restarted`]).
     restarted: Vec<String>,
     /// The outputs a run gives, by name: all when none are named ([`Program::want_outputs`]).
     wanted: Option<HashSet<String>>,

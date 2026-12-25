@@ -237,16 +237,16 @@ impl Program {
             .ok_or(format!("no input node `{name}`"))
     }
 
-    /// The input nodes read (at any depth) by a node [`Program::set_knob`] remade since this
-    /// was last asked, each once: their readers' state started over, as at the first run, so
-    /// the program around gives each its first value again (of a world's changes: the whole
-    /// world), as it did at the first run. Asking takes them.
+    /// The input nodes read (at any depth) by a node [`Program::set_knob`] remade, or whose state
+    /// a switch started over, since this was last asked, each once: their readers' state started
+    /// over, as at the first run, so the program around gives each its first value again (of a
+    /// world's changes: the whole world), as it did at the first run. Asking takes them.
     pub fn restarted(&mut self) -> Vec<String> {
         std::mem::take(&mut self.caller.restarted)
     }
 
     /// Input node `input` is one of [`Program::restarted`], named once.
-    fn restart(&mut self, input: String) {
+    pub(super) fn restart(&mut self, input: String) {
         if !self.caller.restarted.contains(&input) {
             self.caller.restarted.push(input);
         }
@@ -394,7 +394,7 @@ impl Program {
     /// run: those the functions writing the state read, directly or through nodes holding no
     /// state (whose outputs are made anew from their inputs each run). A node holding state
     /// on the way keeps its outputs: nothing behind it is given again.
-    fn inputs_read(&self, nodes: &[usize]) -> Vec<String> {
+    pub(super) fn inputs_read(&self, nodes: &[usize]) -> Vec<String> {
         use crate::model::{Read, Write};
         let inputs: Vec<String> = self.inputs().into_iter().map(|i| i.0).collect();
         let holds = |m: usize| self.plan.nodes[m].decl.functions.iter().any(|f| f.writes.contains(&Write::State) || f.reads.contains(&Read::State));
