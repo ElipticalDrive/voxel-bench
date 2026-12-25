@@ -1,33 +1,10 @@
-//! The reference of instanced meshes laid out: every corner of every copy placed in `f64`,
-//! rounded to `f32` last. Scalar only: the triangles go into a list in the copies' order, which
+//! The reference of instanced meshes laid out: every corner of every copy placed
+//! ([`instances::placed`]), copy by copy. Scalar only: the triangles go into a list in the copies' order, which
 //! WGSL here (items emitting in no order) cannot keep.
 mod known;
 
-use crate::edges::{
-    instances::{self, Instance},
-    triangles::{self, Triangle},
-};
+use crate::edges::{instances, triangles};
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
-
-/// The corner `p` where `instance` places it.
-fn placed(instance: &Instance, p: [f32; 3]) -> [f32; 3] {
-    let p = p.map(f64::from);
-    instance.m.map(|row| {
-        let r = row.map(f64::from);
-        (r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3]) as f32
-    })
-}
-
-/// A copy of `mesh` per instance, copy by copy. Panics where the triangles' ids (index plus
-/// one) would pass `u32`.
-fn copies(instances: &[Instance], mesh: &[Triangle]) -> Vec<Triangle> {
-    let (c, n) = (instances.len(), mesh.len());
-    assert!(c.checked_mul(n).is_some_and(|all| all < u32::MAX as usize), "{c} instances of {n} triangles: more triangles than u32 ids name");
-    instances
-        .iter()
-        .flat_map(|i| mesh.iter().map(move |t| Triangle { corners: t.corners.map(|p| placed(i, p)), ..*t }))
-        .collect()
-}
 
 /// `held`: the parts its triangles hold.
 struct Node {
@@ -38,7 +15,11 @@ impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let instances: instances::Value = io.input::<instances::Value>(0).clone();
         let mesh = io.input::<triangles::Value>(1).narrowed(self.held);
-        io.put(0, mesh.remade(copies(&instances, &mesh)));
+        if let Some(why) = instances::unnamed(instances.len(), mesh.len(), 1 << 32) {
+            mr_core::refuse(why);
+        }
+        let copies = instances::each(&mesh, Some(&instances), |i, t| t.moved(|p| instances::placed(i, p)));
+        io.put(0, mesh.remade(copies.collect()));
     }
 }
 
@@ -57,21 +38,8 @@ pub fn component() -> Component {
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(
-            "Reference: a copy of the triangles per instance, each corner placed in f64.",
+            "Reference: a copy of the triangles per instance, each corner placed in double-f32 arithmetic.",
             mr_core::node_maker(|k| Box::new(Node { held: triangles::held_out(k, 0) })),
         )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// 65536 copies of 65536 triangles: one more than ids name, refused before any is made.
-    #[test]
-    #[should_panic(expected = "65536 instances of 65536 triangles")]
-    fn more_triangles_than_ids_name_are_refused() {
-        let mesh = vec![Triangle { corners: [[0.0; 3]; 3], material: 1, parts: triangles::none() }; 1 << 16];
-        copies(&vec![Instance::IDENTITY; 1 << 16], &mesh);
     }
 }

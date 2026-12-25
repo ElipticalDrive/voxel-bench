@@ -2,7 +2,7 @@
 //! plane met where the ray's distance to it along the plane's normal runs out, the point kept if
 //! the ray passes on the inner side of all three edges, decided exactly, [`super::sides`]), and
 //! the nearest kept with the corner cases decided by knobs ([`Rules`], [`nearest`]).
-use super::{Triangle, Value};
+use super::Triangle;
 use mr_core::Ray;
 
 /// A point or vector in `f64`.
@@ -112,33 +112,33 @@ impl Rules {
 }
 
 /// The answer of rank `rules.rank` (the last where there are fewer) of the distinct answers the
-/// `rules` allow along `ray` within `[0, tmax]` over triangles `set`: per rule of the start and of
+/// `rules` allow along `ray` within `[0, tmax]` over the triangles `set` lists: per rule of the start and of
 /// the edges, the equally nearest triangles, each made a hit by `hit` (t, the normal, whether met from the side
-/// it points to, its index in `set`), those the rule of overlaps keeps added to the answers by `allow`
+/// it points to, its index in `set`, the triangle), those the rule of overlaps keeps added to the answers by `allow`
 /// (none: a miss).
 pub fn nearest<H: Copy>(
-    set: &Value,
+    set: impl Iterator<Item = Triangle> + Clone,
     ray: &Ray,
     tmax: f64,
     rules: &Rules,
-    hit: impl Fn(f64, V, bool, u32) -> H,
+    hit: impl Fn(f64, V, bool, u32, &Triangle) -> H,
     allow: impl Fn(&mut Vec<Option<H>>, &[H]),
 ) -> Option<H> {
     let mut answers = vec![];
     let ways = rules.starts.iter().flat_map(|&start| rules.closed.iter().map(move |&closed| (start, closed)));
     for (start, closed) in ways {
         // The nearest, in the order listed.
-        let mut near: Vec<(f64, V, bool, u32)> = vec![];
-        for (i, tri) in (0u32..).zip(set.iter()) {
-            if let Some((t, n, facing)) = meet(tri, ray, tmax, closed)
+        let mut near: Vec<(f64, V, bool, u32, Triangle)> = vec![];
+        for (i, tri) in (0u32..).zip(set.clone()) {
+            if let Some((t, n, facing)) = meet(&tri, ray, tmax, closed)
                 && (start || t as f32 != 0.0)
                 && near.first().is_none_or(|&(b, ..)| t <= b)
             {
                 near.retain(|&(b, ..)| t == b);
-                near.push((t, n, facing, i));
+                near.push((t, n, facing, i, tri));
             }
         }
-        let hits: Vec<H> = near.into_iter().map(|(t, n, f, i)| hit(t, n, f, i)).collect();
+        let hits: Vec<H> = near.iter().map(|(t, n, f, i, tri)| hit(*t, *n, *f, *i, tri)).collect();
         match rules.overlap {
             Overlap::First => allow(&mut answers, &hits[..hits.len().min(1)]),
             Overlap::Last => allow(&mut answers, &hits[hits.len().saturating_sub(1)..]),

@@ -33,13 +33,12 @@ pub struct Node {
 pub fn hits<I: Members, O: Members, C: Camera + ?Sized>(node: &Node, px: [u32; 2], screen: [u32; 2], set: &triangles::Value, cam: &C, (_, gives): (I, O)) -> Hit<O> {
     let ray = cam.ray(px, screen);
     let (o, d) = (ray.origin.map(f64::from), ray.dir.map(f64::from));
-    let hit = |t, n, facing, i| {
-        let tri = &set[i as usize];
+    let hit = |t, n, facing, i, tri: &triangles::Triangle| {
         let hit = Hit::of(gives, t as f32, ray_query::cell_behind64(o, d, t), tri.material);
         let hit = hit.orientation(|| triangles::orientation(n, facing)).placed(&ray);
         hit.with::<ray_query::Weights>(|| reference::weights_of(tri, i, o, d, t).into())
     };
-    reference::nearest(set, &ray, 1000.0, &node.rules, hit, ray_query::allow_all).unwrap_or(Hit::miss(gives))
+    reference::nearest(set.iter().copied(), &ray, 1000.0, &node.rules, hit, ray_query::allow_all).unwrap_or(Hit::miss(gives))
 }
 ray_query::holdings!(hits<C: Camera>(node: &Node, px: [u32; 2], screen: [u32; 2],
     set: &triangles::Value, cam: &C) -> Hit<O>; sets);

@@ -2,7 +2,7 @@
 //! (every number finite). An instance names no mesh: it places the triangles it is paired with.
 use mr_core::{ApiType, Category, Difference, Element, Field, Number, Port, math::rounding_steps};
 
-use crate::list;
+use crate::{double, list};
 
 /// One placement: the point p goes to `m[r][0..3]·p + m[r][3]` along axis r = 0..2.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -13,6 +13,33 @@ pub struct Instance {
 impl Instance {
     /// Every point where it is.
     pub const IDENTITY: Instance = Instance { m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]] };
+}
+
+/// Where `instance` places the point `p`: per axis the three products and the shift summed in
+/// double-f32 arithmetic ([`crate::double`]), rounded to `f32` last; its sums and products give the
+/// same words in every API, so whatever places a point places it there.
+#[inline]
+pub fn placed(instance: &Instance, p: [f32; 3]) -> [f32; 3] {
+    instance.m.map(|[a, b, c, shift]| {
+        let turned = double::add(double::add(double::product(a, p[0]), double::product(b, p[1])), double::product(c, p[2]));
+        double::narrow(double::add_f32(turned, shift))
+    })
+}
+
+/// The items (a mesh's triangles) of the copies `copies` places, copy by copy: item k of n under
+/// copy c is the item c·n + k, for whatever lists them or tries each; made by `at` as it is
+/// reached. Without `copies` the items themselves, in place.
+pub fn each<'a, T: Copy>(items: &'a [T], copies: Option<&'a [Instance]>, at: impl Fn(&Instance, &T) -> T + Copy + 'a) -> impl Iterator<Item = T> + Clone + 'a {
+    let in_place = copies.is_none().then_some(None);
+    let placings = in_place.into_iter().chain(copies.into_iter().flatten().map(Some));
+    placings.flat_map(move |by| items.iter().map(move |t| by.map_or(*t, |i| at(i, t))))
+}
+
+/// Why `copies` copies of `items` items are more than ids below `end` name (an item's id is its
+/// index plus one), if they are.
+pub fn unnamed(copies: usize, items: usize, end: u64) -> Option<String> {
+    let all = copies as u128 * items as u128;
+    (all + 1 > u128::from(end)).then(|| format!("{copies} instances of a mesh of {items}: more than ids below {end} name"))
 }
 
 /// What an instances edge carries: this frame's list.
@@ -78,6 +105,15 @@ pub mod generators {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn more_items_than_ids_name_are_said() {
+        // 65536 copies of 65535 items have the ids 1 to 2^32 - 2^16; of one item more, 2^32.
+        assert_eq!(unnamed(1 << 16, (1 << 16) - 1, 1 << 32), None);
+        let why = unnamed(1 << 16, 1 << 16, 1 << 32).expect("one id too many");
+        assert!(why.starts_with("65536 instances of a mesh of 65536"), "{why}");
+        assert_eq!(unnamed(0, 1 << 16, 1 << 32), None);
+    }
 
     /// The words of a list give the list back, `m` row by row.
     #[test]

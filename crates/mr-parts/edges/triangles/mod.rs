@@ -172,6 +172,14 @@ impl<S: Set> Triangle<S> {
     }
 }
 
+impl<S: Copy> Triangle<S> {
+    /// It with each corner where `place` puts it, its material and its parts kept.
+    #[inline]
+    pub fn moved(&self, place: impl Fn([f32; 3]) -> [f32; 3]) -> Triangle<S> {
+        Triangle { corners: self.corners.map(place), ..*self }
+    }
+}
+
 impl Triangle {
     /// Its unit normal turned towards the side a ray met (`facing`: the side the corners'
     /// normal points to), in `f32` ([`orientation32`]).

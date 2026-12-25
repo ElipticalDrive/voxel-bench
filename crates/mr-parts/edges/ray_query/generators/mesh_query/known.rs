@@ -6,6 +6,7 @@
 //! (0, 0), (4, 0), (0, 4)) the point (x, y) weighs `[x / 4, y / 4]`; its id is the index of the
 //! triangle met in the list plus one.
 use crate::edges::{
+    instances::{self, Instance},
     ray_query::{self, Hit, Full},
     triangles::{self, Triangle},
 };
@@ -236,4 +237,106 @@ fn free() -> Vec<Known> {
         });
     }
     all
+}
+
+/// The answers above with no instances connected, and those of a mesh's copies.
+pub fn of_copies() -> Vec<Known> {
+    let mut all = answers();
+    all.iter_mut().flat_map(|k| &mut k.frames).for_each(|f| f.inputs.push(None));
+    let t = |dz: f32, material| tri([0.0, 0.0, 5.0 + dz], [4.0, 0.0, 5.0 + dz], [0.0, 4.0, 5.0 + dz], material);
+    let up = |x, y| ray([x, y, 0.0], [0.0, 0.0, 1.0]);
+    // The identity, its first row and shift replaced.
+    let copy = |first: f32, dx: f32| {
+        let mut i = Instance::IDENTITY;
+        (i.m[0][0], i.m[0][3]) = (first, dx);
+        i
+    };
+    let placed = |mesh: Vec<Triangle>, copies: Option<Vec<Instance>>, asked| {
+        let mut f = frame(mesh, asked);
+        f.inputs.push(copies.and_then(|c| given::<instances::Value>(std::sync::Arc::new(c))));
+        f
+    };
+    // T (material 2) at z = 5 and U (3) at z = 7, the same right triangle: ids 1 and 2 under the
+    // first copy, 3 and 4 under the second.
+    let mesh = || vec![t(0.0, 2), t(2.0, 3)];
+    all.push(Known {
+        name: "a copy shifted, one mirrored; then none; then none connected",
+        at: vec![],
+        frames: vec![
+            placed(
+                mesh(),
+                // Ten along x, and x negated.
+                Some(vec![copy(1.0, 10.0), copy(-1.0, 0.0)]),
+                vec![
+                    // T's point (1, 1) shifted, the cell with it.
+                    (up(11.0, 1.0), 100.0, hit(5.0, [11, 1, 5], DOWN, 2, on_t(1.0, 1.0), 1)),
+                    // T's point (1, 1) mirrored: the corners (0, 0), (-4, 0), (0, 4) turn the other
+                    // way, n = (0, 0, -16), and the ray up meets it from n's side: -z again.
+                    (up(-1.0, 1.0), 100.0, hit(5.0, [-1, 1, 5], DOWN, 2, on_t(1.0, 1.0), 3)),
+                    // Down from z = 10, U mirrored first, at z = 7: from behind n, so +z.
+                    (ray([-1.0, 1.0, 10.0], [0.0, 0.0, -1.0]), 100.0, hit(3.0, [-1, 1, 6], UP, 3, on_t(1.0, 1.0), 4)),
+                    // The mesh itself stands nowhere.
+                    (up(1.0, 1.0), 100.0, None),
+                ],
+            ),
+            placed(mesh(), Some(vec![]), vec![(up(1.0, 1.0), 100.0, None), (up(11.0, 1.0), 100.0, None)]),
+            placed(mesh(), None, vec![(up(1.0, 1.0), 100.0, hit(5.0, [1, 1, 5], DOWN, 2, on_t(1.0, 1.0), 1)), (up(11.0, 1.0), 100.0, None)]),
+        ],
+    });
+    all.push(Known {
+        name: "of copies on each other the first counts",
+        at: vec![],
+        frames: vec![placed(
+            mesh(),
+            Some(vec![copy(1.0, 10.0), copy(1.0, 0.0), copy(1.0, 0.0)]),
+            // T's under the second copy (its id 2 + 1) and the third, both at t = 5.
+            vec![(up(1.0, 1.0), 100.0, hit(5.0, [1, 1, 5], DOWN, 2, on_t(1.0, 1.0), 3))],
+        )],
+    });
+    all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Given copies it answers every ray as over the triangles the reference listing them gives (the
+    /// one taking instances and a mesh and giving triangles), its hits' ids theirs, over the meshes
+    /// and lists the types' own generators make.
+    #[test]
+    fn over_copies_placed_it_answers_as_over_the_copies_listed() {
+        use crate::edges::ray_query::RayQuery;
+        use mr_core::{Meaning, Port, known::call};
+        let lib = crate::library();
+        let made = lib.made();
+        let of = |ports: &[Port]| ports.iter().map(Port::typed).collect::<Vec<_>>();
+        let (taken, given) = (of(&[instances::port(""), triangles::port("")]), of(&[triangles::port("")]));
+        let lists = |c: &mr_core::Component| of(&c.inputs) == taken && of(&c.outputs) == given;
+        let copies = made.parts.iter().find(|p| p.meaning == Some(Meaning::Reference) && lists(&p.component)).expect("one lists copies");
+        let one = |mut out: Vec<Option<mr_core::Value>>| out.remove(0).expect("given");
+        let from = |port: Port, seed: u32| {
+            let mut c = made.part(port.generators[0]).expect("listed").component.clone();
+            c.knobs.iter_mut().filter(|k| k.name == "seed").for_each(|k| k.default = f64::from(seed));
+            one(call(&c, &[]).unwrap())
+        };
+        let asked = super::super::reference();
+        let query = |mesh: &mr_core::Value, list: Option<&mr_core::Value>| {
+            let v = one(call(&asked, &[Some(mesh), list]).unwrap());
+            v.downcast_ref::<ray_query::Value>().expect("a query").clone()
+        };
+        let (mut met, mut s) = (0, 5u64);
+        for seed in 0..12 {
+            let (mesh, list) = (from(triangles::port(""), seed), from(instances::port(""), seed));
+            let listed = one(call(&copies.component, &[Some(&list), Some(&mesh)]).unwrap());
+            let (a, b) = (query(&mesh, Some(&list)), query(&listed, None));
+            for _ in 0..1000 {
+                let mut point = |by: f32| [0; 3].map(|_| (mr_seeded::unit(&mut s) - 0.5) * by);
+                let asked = ray(point(60.0), point(1.0));
+                let (ours, theirs): (Option<Hit<Full>>, Option<Hit<Full>>) = (a.cast(&asked, 1000.0), b.cast(&asked, 1000.0));
+                assert_eq!(ours, theirs, "seed {seed}, {asked:?}");
+                met += u32::from(ours.is_some());
+            }
+        }
+        assert!(met > 500, "only {met} rays met");
+    }
 }

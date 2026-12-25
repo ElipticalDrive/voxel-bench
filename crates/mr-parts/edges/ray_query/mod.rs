@@ -183,8 +183,10 @@ fn followed(v: &mr_core::Value, bits: u32) -> mr_core::Value {
 /// met in the triangle's plane as the corners weighted so (its barycentric coordinates, as
 /// [`crate::edges::triangles::reference::weights`] defines them), and the triangle's id: its index
 /// in the list met plus one, 0 where no triangle was met (so a field joining hits on blocks and
-/// on triangles tells them apart without a further part). Given by queries over triangles alone (a hit on anything else gives none), so
-/// a reader finds a place in what the triangle holds per corner without asking who made it.
+/// on triangles tells them apart without a further part). Over copies of a mesh of n triangles
+/// the list is theirs, copy by copy: c·n + k + 1 is triangle k under copy c, so what the mesh
+/// holds per corner is found at (id - 1) mod n. Given by queries over triangles alone (a hit on
+/// anything else gives none), so a reader finds a place in what the triangle holds per corner without asking who made it.
 pub struct Weights;
 
 /// The value of [`Weights`]: the weights of the triangle's second and third corner and its id
