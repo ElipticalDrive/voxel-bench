@@ -1,7 +1,7 @@
 //! The decoder of PNG files on each form it reads (RGB, RGBA, grey, grey with alpha, a palette,
 //! grey of 1 bit), each texel the file's sRGB sample made linear, alpha dropped; a file of 16
 //! bits per sample and bytes that are no PNG refused, saying what. Pictures packed into one map,
-//! read through the faces' rectangles.
+//! read through the faces' mappings; the way a whole picture lies that corners choose.
 use super::*;
 
 /// The PNG file of `ty` at `depth`, `size`, `palette` (RGB triples, empty for none) and `data`
@@ -69,10 +69,10 @@ fn pictures_packed_side_by_side_keep_their_texels_and_a_rectangle_outside_the_ma
     let mut t = Textures::packed(&[a, b], &[[Some(1), Some(0), None, None, None, None]]);
     assert_eq!(t.map.size, [3, 2]);
     assert_eq!(t.map.texels, vec![[0.1; 3], [0.2; 3], [0.3; 3], [0.0; 3], [0.0; 3], [0.4; 3]]);
-    assert_eq!(t.faces[0][0], Some(Face { id: 1, at: [2, 0], size: [1, 2] }));
+    assert_eq!((t.faces[0][0], t.rects[1]), (Some(Face::of(1, SQUARE)), Rect { at: [2, 0], size: [1, 2] }));
     assert_eq!((t.texel(1, 0, [0.9, 0.9]), t.texel(1, 1, [0.9, 0.9]), t.texel(1, 2, [0.5; 2])), (Some([0.4; 3]), Some([0.2; 3]), None));
     assert_eq!(Textures::of(&t.words()), t);
-    t.faces[0][0] = Some(Face { id: 1, at: [2, 1], size: [2, 2] });
+    t.rects[1] = Rect { at: [2, 1], size: [2, 2] };
     assert_eq!((t.texel(1, 0, [0.1, 0.1]), t.texel(1, 0, [0.9, 0.1]), t.texel(1, 0, [0.1, 0.9])), (Some([0.4; 3]), None, None));
 }
 
@@ -88,4 +88,48 @@ fn a_texture_used_as_data_is_read_by_its_name_through_its_own_mapping_and_kept_i
     // Without data the stored form ends with no datum, and reads back the same.
     let plain = Textures::packed(&[Picture { size: [1, 1], texels: vec![[0.1; 3]] }], &[[Some(0); 6]]);
     assert_eq!((plain.words().last(), Textures::of(&plain.words())), (Some(&0), plain));
+}
+
+/// Corners lying as one of the eight ways choose it, wherever they lie and however large they are;
+/// the eight ways are eight, and each takes the corners of the square to corners of it.
+#[test]
+fn corners_choose_the_way_they_lie_whatever_their_place_and_size() {
+    let mut ways: Vec<[[f32; 2]; 4]> = vec![];
+    for turn in 0..8 {
+        let way = SQUARE.map(|p| turned(turn, p));
+        assert!(way.iter().all(|c| SQUARE.contains(c)) && !ways.contains(&way), "{turn}: {way:?}");
+        ways.push(way);
+        for (size, at) in [(1.0, [0.0, 0.0]), (0.2, [0.2, 0.2]), (0.01, [0.9, -3.0]), (2.0, [0.0, 0.0]), (3.0, [100.0, 7.5])] {
+            let f = Face::of(0, way.map(|c| [at[0] + size * c[0], at[1] + size * c[1]]));
+            assert_eq!(f.turn, turn, "of size {size} at {at:?}");
+            assert_eq!(SQUARE.map(|p| f.coordinates(p)), way);
+        }
+    }
+}
+
+/// Between two ways the first, the unturned one first: turned by an eighth, and all corners at one
+/// point; a trapezoid is the square it is nearest.
+#[test]
+fn corners_between_two_ways_choose_the_first() {
+    let turn = |corners| Face::of(0, corners).turn;
+    assert_eq!(turn([[0.5, 0.0], [1.0, 0.5], [0.5, 1.0], [0.0, 0.5]]), 0);
+    assert_eq!(turn([[0.7, 0.3]; 4]), 0);
+    assert_eq!(turn([[0.3, 0.0], [0.6, 0.0], [1.0, 1.0], [0.0, 1.0]]), 0);
+    assert_eq!(turn([[0.6, 0.0], [0.3, 0.0], [0.0, 1.0], [1.0, 1.0]]), 2);
+}
+
+/// A picture of 2 by 3 turned by a quarter, its top left at the face's top right: read so, the same
+/// from its stored form, and 3 texels lie across the face; a number past the last texture: none.
+#[test]
+fn a_turned_mapping_reads_its_picture_turned_and_is_kept_in_the_stored_form() {
+    let p = Picture { size: [2, 3], texels: (0..6).map(|i| [i as f32; 3]).collect() };
+    let mut t = Textures::packed(&[p], &[[Some(0), Some(0), None, None, None, None]]);
+    let f = Face::of(0, [[0.0, 1.0], [0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]);
+    t.faces[0][0] = Some(f);
+    t.faces[0][1] = Some(Face::of(1, SQUARE));
+    let shown = [0.1, 0.5, 0.9].map(|u| [0.2, 0.8].map(|v| t.texel(1, 0, [u, v]).map(|c| c[0])));
+    assert_eq!(shown, [[Some(4.0), Some(5.0)], [Some(2.0), Some(3.0)], [Some(0.0), Some(1.0)]]);
+    assert_eq!((f.across([2, 3]), t.texel(1, 1, [0.5; 2])), ([3, 2], None));
+    assert_eq!(super::super::sheet::cell(&t), [4, 4]);
+    assert_eq!(Textures::of(&t.words()), t);
 }

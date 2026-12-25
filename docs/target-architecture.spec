@@ -1007,7 +1007,7 @@ F2f o:12-07 must "textures are a feature the bench cannot be without: every bloc
 F2g o:12-07 must "textures are two layers: one texture map per world, a single picture loaded once from an embedded file or generated, a value of the world's materials part; a block type's description holds per face ids into the map and, as a feature, the coordinates of the face's corners in it [F2l]; a shader reads a texture only through that mapping"
 F2l o:12-08 must "a block face stating no texture coordinates is the unit square over its picture, its corners at 0,0 1,0 1,1 and 0,1"
 F2t o:12-24 must "a face's mapping is the standard one: coordinates at each corner, interpolated over the face; turning and mirroring follow from the coordinates and have no means of their own"
-F2u o:12-24 is  "coordinates that are not whole numbers are a feature the view can request; without it a face's coordinates are rounded to the nearest whole ones that fill a full square"
+F2u o:12-24 is  "coordinates that are not whole numbers are a feature the view can request; without it a face's coordinates are rounded to the nearest whole ones that fill a full square, so a block's face shows exactly one full picture, also where they run from 0 to 2; repeating a picture belongs to the feature"
 F2h o:12-07 is  "mip levels are levels of the texture map"
 F2i o:12-07 must "whether the texture map is virtual is decided by a measurement"
 F2o o:12-22 is  "texture read footprints are a feature; a footprint of zero width, its value without the feature, is a sample at a point"

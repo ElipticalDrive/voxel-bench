@@ -77,8 +77,9 @@ mod tests {
         let p = of(&colours);
         assert_eq!(p.map.size, [5 * SIZE, SIZE]);
         for (k, c) in colours.iter().enumerate() {
-            let face = super::super::pictures::Face { id: k as u32, at: [k as u32 * SIZE, 0], size: [SIZE, SIZE] };
-            assert_eq!(p.faces[k], [Some(face); 6]);
+            use super::super::pictures::{Face, Rect, SQUARE};
+            assert_eq!(p.rects[k], Rect { at: [k as u32 * SIZE, 0], size: [SIZE, SIZE] });
+            assert_eq!(p.faces[k], [Some(Face::of(k as u32, SQUARE)); 6]);
             let pic = picture(k as u32 + 1, *c);
             assert_eq!(pic.size, [SIZE, SIZE]);
             let n = SIZE as usize;

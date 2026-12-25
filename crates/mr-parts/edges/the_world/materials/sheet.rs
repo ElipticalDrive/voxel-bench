@@ -1,9 +1,9 @@
 //! The textures of the materials' faces shown as one sheet: a row per material (1 at the top),
 //! a cell per face in the order of the type (+x, -x, +y, -y, +z, -z), the cells apart by a
 //! line of [`GAP`] one pixel wide. Every cell has the size of the widest and of the highest
-//! rectangle mapped (at least 4 by 4, so that the mark of none shows), each face's texture
-//! enlarged to it through its mapping, the type's nearest texel at the middle of each pixel
-//! ([`Textures::texel`]). A face of none is marked by [`NONE`]: the observer sees the textures
+//! texture mapped, each as it lies on its face (at least 4 by 4, so that the mark of none
+//! shows), each face's texture enlarged to it through its mapping, turned and mirrored as the
+//! face shows it, the type's nearest texel at the middle of each pixel ([`Textures::texel`]). A face of none is marked by [`NONE`]: the observer sees the textures
 //! alone, not the materials' flat colours.
 //! No materials: one row of sides of none (material 1, past the end, has none).
 use crate::image::Rgb;
@@ -18,10 +18,12 @@ pub const NONE: [Vec3; 2] = [[0.5; 3], [0.25; 3]];
 /// The lines between the cells.
 pub(crate) const GAP: Vec3 = [0.0; 3];
 
-/// The size of a cell: the widest and the highest rectangle mapped, at least 4 by 4.
+/// The size of a cell: the widest and the highest texture mapped, as it lies on its face (one
+/// turned by a quarter as wide as the texture is high), at least 4 by 4.
 pub fn cell(p: &Textures) -> [u32; 2] {
-    let most = |i: usize| p.faces.iter().flatten().flatten().map(|f| f.size[i]).max().unwrap_or(0).max(4);
-    [most(0), most(1)]
+    let sides = (1..=p.faces.len()).flat_map(|m| (0..6).map(move |s| (u16::try_from(m).unwrap_or(u16::MAX), s)));
+    let sizes = sides.filter_map(|(m, s)| p.mapped(m, s)).map(|(f, r)| f.across(r.size));
+    sizes.fold([4; 2], |most, size| [most[0].max(size[0]), most[1].max(size[1])])
 }
 
 /// The sheet of `p`.

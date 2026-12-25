@@ -2,12 +2,13 @@
 //! materials' faces, each face showing one of `pictures` random pictures or none (faces may
 //! share one), each picture 1 to 4 texels wide and high, each texel's component from 0 to 1
 //! drawn as [`crate::random`] says (every bit random; now and then exactly 0 or 1); the datum
-//! [`pictures::TRANSMISSION`] mapped the same way, from the same pictures. The pictures are
-//! packed into one map as [`Textures::packed_with`] does. `seed` chooses them; each frame's
+//! [`pictures::TRANSMISSION`] mapped the same way, from the same pictures. Each face's corners
+//! are a square lying one of the eight ways, each as likely, of a size and at a place drawn (now
+//! and then the unit square's). The pictures are packed into one map as [`Textures::packed_with`] does. `seed` chooses them; each frame's
 //! textures are new.
 use std::sync::Arc;
 
-use crate::edges::the_world::materials::pictures::{self, Picture, Textures};
+use crate::edges::the_world::materials::pictures::{self, Face, Picture, SQUARE, Textures, turned};
 use crate::random::{self, hash, number};
 use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Knobs, Out, Read, Write};
 
@@ -44,7 +45,13 @@ impl DynNode for Node {
             })
             .collect();
         self.frame += 1;
-        let t = Textures::packed_with(&list, &images, &[(pictures::TRANSMISSION, &through)]);
+        let mut t = Textures::packed_with(&list, &images, &[(pictures::TRANSMISSION, &through)]);
+        for f in t.faces.iter_mut().chain(t.data.iter_mut().flat_map(|d| &mut d.faces)).flatten().flatten() {
+            let turn = next() % 8;
+            let size = number(next(), 0.05, 2.0, &[1.0]);
+            let at = [0; 2].map(|_| number(next(), -1.0, 1.0, &[0.0]));
+            *f = Face::of(f.id(), SQUARE.map(|p| turned(turn, p)).map(|c| [0, 1].map(|i| at[i] + size * c[i])));
+        }
         io.put::<pictures::Value>(0, Arc::new(t));
     }
 }

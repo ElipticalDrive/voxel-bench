@@ -19,15 +19,15 @@ fn triangles_of(face: &Face) -> [Triangle; 2] {
 }
 
 /// The coordinates of `t`, one of the triangles of `face` ([`triangles_of`]): each corner's place
-/// on the face ([`ray_query::place`], the same as a hit there) taken into the rectangle of the
-/// face's mapping in `textures` (`at + place * size`, in texels); none where the face has no
-/// mapping.
+/// on the face ([`ray_query::place`], the same as a hit there) taken by the face's mapping in
+/// `textures` to its texture's coordinates and into its rectangle (`at + coordinates * size`, in
+/// texels); none where the face has no mapping.
 fn coordinates(face: &Face, t: &Triangle, textures: &Textures) -> Option<[[f32; 2]; 3]> {
     let n = face.normal.map(f32::from);
-    let f = (face.material as usize).checked_sub(1).and_then(|k| textures.faces.get(k)).and_then(|f| f[side(n)])?;
+    let (f, r) = textures.mapped(face.material, side(n))?;
     Some(t.corners.map(|p| {
-        let at = ray_query::place(&Ray { origin: p, dir: [0.0; 3] }, 0.0, face.cell, n);
-        [0, 1].map(|i| f.at[i] as f32 + at[i] * f.size[i] as f32)
+        let at = f.coordinates(ray_query::place(&Ray { origin: p, dir: [0.0; 3] }, 0.0, face.cell, n));
+        [0, 1].map(|i| r.at[i] as f32 + at[i] * r.size[i] as f32)
     }))
 }
 
@@ -102,16 +102,19 @@ mod tests {
         }
     }
 
-    /// A planted map of six rectangles, one per side of material 2: every face's triangles hold
-    /// at their corners the corners of their face's rectangle, each where a hit at that corner
-    /// would read it; a material without a mapping holds none.
+    /// A planted map of six rectangles, one per side of material 2, each side's picture lying
+    /// another way: every face's triangles hold at their corners the corners of their face's
+    /// rectangle, each where a hit at that corner would read it; a material without a mapping
+    /// holds none.
     #[test]
     fn a_mesh_from_faces_holds_its_faces_rectangles_at_its_corners() {
-        use crate::edges::the_world::materials::pictures::{Face as Mapping, Picture};
-        let rect = |s: u32| Mapping { id: s, at: [10 * s, s], size: [4 + s, 8] };
+        use crate::edges::the_world::materials::pictures::{Face as Mapping, Picture, Rect, SQUARE, turned};
+        let rect = |s: u32| Rect { at: [10 * s, s], size: [4 + s, 8] };
+        let mapping = |s: u32| Mapping::of(s, SQUARE.map(|p| turned(s + 1, p)));
         let textures = Textures {
             map: Picture { size: [64, 16], texels: vec![[0.0; 3]; 64 * 16] },
-            faces: vec![[None; 6], std::array::from_fn(|s| Some(rect(s as u32)))],
+            rects: (0..6).map(rect).collect(),
+            faces: vec![[None; 6], std::array::from_fn(|s| Some(mapping(s as u32)))],
             data: vec![],
         };
         for axis in 0..3 {
@@ -127,6 +130,7 @@ mod tests {
                     for (p, uv) in t.corners.iter().zip(coordinates(&f, &t, &textures).unwrap()) {
                         assert!([lo[0], hi[0]].contains(&uv[0]) && [lo[1], hi[1]].contains(&uv[1]), "{f:?} {p:?} {uv:?}");
                         let at = ray_query::place(&Ray { origin: *p, dir: [0.0; 3] }, 0.0, f.cell, normal.map(f32::from));
+                        let at = turned(s + 1, at);
                         assert_eq!(uv, [lo[0] + at[0] * r.size[0] as f32, lo[1] + at[1] * r.size[1] as f32]);
                         seen.push(uv.map(f32::to_bits));
                     }

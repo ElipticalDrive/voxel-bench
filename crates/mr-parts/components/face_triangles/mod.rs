@@ -27,18 +27,18 @@ impl DynNode for Node {
         for f in set.iter() {
             out.extend(triangles::reference::rectangle(f.cell, f.normal, [1, 1], f.material));
         }
-        // With the coordinates: each corner's place on the face (as a hit there has it) taken
-        // into the rectangle of the face's mapping, in f64.
+        // With the coordinates: each corner's place on the face (as a hit there has it) taken by
+        // the face's mapping to its texture's coordinates and into its rectangle, in f64.
         // The pictures where given (an optional input) and the coordinates are held.
         let given = (self.held != 0).then(|| io.value(1)).flatten();
         let pics: pictures::Value = given.and_then(|v| v.downcast_ref::<pictures::Value>()).cloned().unwrap_or_default();
         let coordinates = |k: usize, t: &Triangle| {
             let f = &set[k / 2];
             let n = f.normal.map(f32::from);
-            let m = (f.material as usize).checked_sub(1).and_then(|i| pics.faces.get(i)).and_then(|s| s[side(n)])?;
+            let (m, r) = pics.mapped(f.material, side(n))?;
             Some(t.corners.map(|p| {
-                let at = ray_query::place(&Ray { origin: p, dir: [0.0; 3] }, 0.0, f.cell, n);
-                [0, 1].map(|i| (f64::from(m.at[i]) + f64::from(at[i]) * f64::from(m.size[i])) as f32)
+                let at = m.coordinates(ray_query::place(&Ray { origin: p, dir: [0.0; 3] }, 0.0, f.cell, n));
+                [0, 1].map(|i| (f64::from(r.at[i]) + f64::from(at[i]) * f64::from(r.size[i])) as f32)
             }))
         };
         triangles::give(io, 0, self.held, out, coordinates);

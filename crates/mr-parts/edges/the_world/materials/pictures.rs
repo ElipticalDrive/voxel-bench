@@ -2,14 +2,25 @@
 //! map per world, a single picture (width by height texels, each red, green and blue as a
 //! material's colour is, rows from the top), and per material (block type) and face of a block
 //! (+x, -x, +y, -y, +z, -z, numbered as `crate::side::side` does) its mapping into the map: the
-//! texture's number (faces showing the same texture share it) and its rectangle in the map
-//! (least column and row, width and height), or none (the material's flat colour there). A
-//! material chooses its mapping freely; faces and materials may share a rectangle. The texel at
-//! the place `[u, v]` of a face (u across, v down, each from 0 to 1) is the nearest one of its
-//! rectangle: column `u` times the width, row `v` times the height, each cut to a whole number
-//! and kept inside the rectangle; a rectangle reaching outside the map gives none there.
-//! Material `k` (1 and up) has entry `k` - 1; a material past the end has no texture. A reader
-//! reads a texture only through the mapping.
+//! texture's number (faces showing the same texture share it) and the coordinates of the face's
+//! four corners in that texture, or none (the material's flat colour there). Each texture has
+//! its rectangle in the map (least column and row, width and height), kept once by its number;
+//! coordinates are in the texture's own units, `[0, 0]` its top left and `[1, 1]` its bottom
+//! right. The corners are in the order of [`SQUARE`]: the face's top left, top right, bottom
+//! right and bottom left, as it is seen from outside. A material chooses its mapping freely;
+//! faces and materials may share a texture.
+//!
+//! A face shows its texture once, whole: its corners' coordinates count as the nearest of the
+//! eight ways the unit square lies on itself, four turns and their mirrorings ([`Face::of`]), so
+//! coordinates are how a picture is turned and mirrored. That way is found once, when a mapping
+//! is made, and kept beside the coordinates; a read only swaps and flips the place.
+//!
+//! The texel at the place `[u, v]` of a face (u across, v down, each from 0 to 1) is, at the
+//! coordinates it takes there, the nearest one of the texture's rectangle: column `u` times the
+//! width, row `v` times the height, each cut to a whole number and kept inside the rectangle; a
+//! rectangle reaching outside the map gives none there, a number no rectangle is kept for none
+//! at all. Material `k` (1 and up) has entry `k` - 1; a material past the end has no texture. A
+//! reader reads a texture only through the mapping.
 //!
 //! Textures are data as well as images: besides the mapping of the faces' images, a world may
 //! name further mappings into the same map, each a property of its materials described by a
@@ -21,11 +32,14 @@
 //! and an output whose structure feeds none does not use it.
 //!
 //! The stored form, one word per item (WGSL `PictureWord { w: u32 }`): the number of materials
-//! `M`; the table of mappings, per material and face five items: the texture's number plus one
-//! (0: none), the rectangle's least column, least row, width, height; the map: its width, its
-//! height, its texels, each three items (the `f32` bits of red, green, blue), rows from the top,
-//! each row from the left; then the number of data `D` and per datum its key ([`key`] of its
-//! name), its number of materials and its table of mappings as the images' is.
+//! `M`; the table of mappings, per material and face ten items: the texture's number plus one
+//! (0: none, the others 0 too), the way its whole picture lies (bit 0: u and v swapped, then bit
+//! 1: u flipped, bit 2: v flipped), the `f32` bits of its corners' coordinates (u, v of each);
+//! the number of textures `T` and per texture its rectangle's least column, least row, width,
+//! height; the map: its width, its height, its texels, each three items (the `f32` bits of red,
+//! green, blue), rows from the top, each row from the left; then the number of data `D` and per
+//! datum its key ([`key`] of its name), its number of materials and its table of mappings as the
+//! images' is.
 use std::sync::Arc;
 
 use mr_core::{ApiType, Category, ElementPart, Field, Number, Port, Stored, TypePart, Vec3};
@@ -61,20 +75,84 @@ pub struct Picture {
     pub texels: Vec<Vec3>,
 }
 
-/// The mapping of one face into the map: the texture's number and its rectangle.
+/// The rectangle of one texture in the map.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Face {
-    pub id: u32,
-    /// The rectangle's least column and row in the map.
+pub struct Rect {
+    /// Its least column and row in the map.
     pub at: [u32; 2],
     /// Its width and height in texels.
     pub size: [u32; 2],
 }
 
-/// A world's textures: its one map and, per material, per face, the mapping into it.
+/// The unit square: the corners of a face, in their order, as places on it, and the coordinates
+/// of a face stating none.
+pub(crate) const SQUARE: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+
+/// The mapping of one face: the texture's number and its corners' coordinates in the texture
+/// (in the order of [`SQUARE`]), made by [`Face::of`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Face {
+    id: u32,
+    corners: [[f32; 2]; 4],
+    /// The way the whole picture lies on the face ([`turned`]), found from the corners.
+    turn: u32,
+}
+
+/// The place `[u, v]` taken by `turn`, one of the eight ways the unit square lies on itself:
+/// with bit 0 u and v are swapped, then with bit 1 u is flipped and with bit 2 v (0: as it is).
+#[inline]
+pub(crate) fn turned(turn: u32, [u, v]: [f32; 2]) -> [f32; 2] {
+    let [u, v] = if turn & 1 != 0 { [v, u] } else { [u, v] };
+    [if turn & 2 != 0 { 1.0 - u } else { u }, if turn & 4 != 0 { 1.0 - v } else { v }]
+}
+
+/// The way ([`turned`]) whose corners lie nearest `corners`: the least sum of the squared
+/// distances, of equal ones the first. The squares of the eight ways' corners sum to the same,
+/// so the least distance is the greatest sum of products; taken about the square's middle, where
+/// the coordinates lie and how large they are changes no choice.
+fn nearest_whole(corners: &[[f32; 2]; 4]) -> u32 {
+    let along = |turn| -> f64 {
+        let products = |(p, c): (&[f32; 2], &[f32; 2])| {
+            let q = turned(turn, *p);
+            f64::from(q[0] - 0.5) * f64::from(c[0]) + f64::from(q[1] - 0.5) * f64::from(c[1])
+        };
+        SQUARE.iter().zip(corners).map(products).sum()
+    };
+    (1..8).fold(0, |best, turn| if along(turn) > along(best) { turn } else { best })
+}
+
+impl Face {
+    /// Texture `id` over a face whose corners have the coordinates `corners`, in the order of
+    /// [`SQUARE`]: shown once, whole, lying the nearest way ([`nearest_whole`]).
+    pub fn of(id: u32, corners: [[f32; 2]; 4]) -> Face {
+        Face { id, corners, turn: nearest_whole(&corners) }
+    }
+
+    /// The texture's number.
+    #[inline]
+    pub fn id(&self) -> u32 {
+        self.id
+    }
+
+    /// The coordinates in the texture at `place` of the face.
+    #[inline]
+    pub fn coordinates(&self, place: [f32; 2]) -> [f32; 2] {
+        turned(self.turn, place)
+    }
+
+    /// How many texels of a texture of `size` lie across the face and down it.
+    pub fn across(&self, [w, h]: [u32; 2]) -> [u32; 2] {
+        if self.turn & 1 != 0 { [h, w] } else { [w, h] }
+    }
+}
+
+/// A world's textures: its one map, where in it each lies and, per material, per face, the
+/// mapping to one.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Textures {
     pub map: Picture,
+    /// Per texture, by its number, its rectangle in the map.
+    pub rects: Vec<Rect>,
     /// Per material (1 and up at index 0 and up), per face, its mapping, or none.
     pub faces: Vec<[Option<Face>; 6]>,
     /// The mappings of textures used as data, each named ([`Data`]).
@@ -104,17 +182,9 @@ pub const fn key(name: &str) -> u32 {
 /// Per material, per face, a mapping or none.
 type Mappings = Vec<[Option<Face>; 6]>;
 
-/// The texel of a face's mapping in `faces` (per material) at `place` in `map`.
-fn through(map: &Picture, faces: &[[Option<Face>; 6]], material: u16, side: usize, place: [f32; 2]) -> Option<Vec3> {
-    let k = (material as usize).checked_sub(1)?;
-    let f = faces.get(k)?[side]?;
-    let [w, h] = f.size;
-    if w == 0 || h == 0 {
-        return None;
-    }
-    let x = f.at[0].saturating_add(((place[0] * w as f32) as u32).min(w - 1));
-    let y = f.at[1].saturating_add(((place[1] * h as f32) as u32).min(h - 1));
-    read(map, [x, y])
+/// The mapping of `material` on `side` in `faces` (per material), or none.
+fn mapping(faces: &[[Option<Face>; 6]], material: u16, side: usize) -> Option<&Face> {
+    faces.get((material as usize).checked_sub(1)?)?[side].as_ref()
 }
 
 /// The texel `[x, y]` of the map (from its top left), `None` outside it: the one read of the
@@ -130,7 +200,8 @@ fn read(map: &Picture, [x, y]: [u32; 2]) -> Option<Vec3> {
 fn table(out: &mut Vec<u32>, faces: &[[Option<Face>; 6]]) {
     out.push(faces.len() as u32);
     for f in faces.iter().flatten() {
-        out.extend(f.map_or([0; FACE], |f| [f.id + 1, f.at[0], f.at[1], f.size[0], f.size[1]]));
+        out.extend(f.map_or([0; 2], |f| [f.id + 1, f.turn]));
+        out.extend(f.map_or([[0; 2]; 4], |f| f.corners.map(|c| c.map(f32::to_bits))).as_flattened());
     }
 }
 
@@ -138,7 +209,8 @@ fn table(out: &mut Vec<u32>, faces: &[[Option<Face>; 6]]) {
 fn read_table(w: &[u32]) -> Option<(Mappings, &[u32])> {
     let m = *w.first()? as usize;
     let table = w.get(1..1 + 6 * FACE * m)?;
-    let face = |f: &[u32]| (f[0] != 0).then(|| Face { id: f[0] - 1, at: [f[1], f[2]], size: [f[3], f[4]] });
+    let corners = |f: &[u32]| std::array::from_fn(|c| [f[2 + 2 * c], f[3 + 2 * c]].map(f32::from_bits));
+    let face = |f: &[u32]| (f[0] != 0).then(|| Face { id: f[0] - 1, corners: corners(f), turn: f[1] });
     let faces = table.chunks(6 * FACE).map(|k| std::array::from_fn(|s| face(&k[FACE * s..FACE * (s + 1)]))).collect();
     Some((faces, &w[1 + 6 * FACE * m..]))
 }
@@ -147,13 +219,14 @@ fn read_table(w: &[u32]) -> Option<(Mappings, &[u32])> {
 pub type Value = Arc<Textures>;
 
 /// Items of the table of mappings per face.
-const FACE: usize = 5;
+const FACE: usize = 10;
 
 impl Textures {
     /// The textures of `pictures` packed into one map, side by side from the left, their tops
     /// on row 0 (the map as high as the highest, the texels no picture covers black), each
-    /// material's face `faces` gives picture `p` mapped to it as texture `p`: what a world
-    /// keeping its textures as several pictures makes once, when it is loaded.
+    /// material's face `faces` gives picture `p` mapped to it as texture `p`, its corners those
+    /// of the picture ([`SQUARE`]): what a world keeping its textures as several pictures makes
+    /// once, when it is loaded.
     pub fn packed(pictures: &[Picture], faces: &[[Option<u32>; 6]]) -> Textures {
         Textures::packed_with(pictures, faces, &[])
     }
@@ -174,19 +247,39 @@ impl Textures {
                 texels[(r * w + x + c) as usize] = t;
             }
         }
-        let face = |p: u32| pictures.get(p as usize).map(|q| Face { id: p, at: [at[p as usize], 0], size: q.size });
+        let face = |p: u32| ((p as usize) < pictures.len()).then(|| Face::of(p, SQUARE));
         let mapped = |faces: &[[Option<u32>; 6]]| faces.iter().map(|f| f.map(|p| p.and_then(face))).collect();
         Textures {
             map: Picture { size: [w, h], texels },
+            rects: pictures.iter().zip(&at).map(|(p, &x)| Rect { at: [x, 0], size: p.size }).collect(),
             faces: mapped(faces),
             data: data.iter().map(|&(name, f)| Data { key: key(name), faces: mapped(f) }).collect(),
         }
     }
 
-    /// The texel of `material` on `side` (0 to 5) at `place`, the nearest one of its rectangle;
+    /// The mapping of the image of `material` on `side` (0 to 5) and its texture's rectangle in
+    /// the map; `None` where it has no texture there.
+    pub(crate) fn mapped(&self, material: u16, side: usize) -> Option<(&Face, Rect)> {
+        let f = mapping(&self.faces, material, side)?;
+        Some((f, *self.rects.get(f.id as usize)?))
+    }
+
+    /// The texel mapping `f` shows at `place`.
+    fn through(&self, f: &Face, place: [f32; 2]) -> Option<Vec3> {
+        let Rect { at, size: [w, h] } = *self.rects.get(f.id as usize)?;
+        if w == 0 || h == 0 {
+            return None;
+        }
+        let [u, v] = f.coordinates(place);
+        let x = at[0].saturating_add(((u * w as f32) as u32).min(w - 1));
+        let y = at[1].saturating_add(((v * h as f32) as u32).min(h - 1));
+        read(&self.map, [x, y])
+    }
+
+    /// The texel of `material` on `side` (0 to 5) at `place`, the nearest one of its texture;
     /// `None` where it has no texture there. The same in WGSL: `$self.texel` ([`texel_wgsl`]).
     pub(crate) fn texel(&self, material: u16, side: usize, place: [f32; 2]) -> Option<Vec3> {
-        through(&self.map, &self.faces, material, side, place)
+        self.through(mapping(&self.faces, material, side)?, place)
     }
 
     /// The texel of the datum named `name` of `material` on `side` at `place`, read as
@@ -194,13 +287,15 @@ impl Textures {
     /// maps no texture there.
     pub(crate) fn datum(&self, name: &str, material: u16, side: usize, place: [f32; 2]) -> Option<Vec3> {
         let d = self.data.iter().find(|d| d.key == key(name))?;
-        through(&self.map, &d.faces, material, side, place)
+        self.through(mapping(&d.faces, material, side)?, place)
     }
 
     /// Its stored form (see the module).
     pub fn words(&self) -> Vec<u32> {
         let mut out = vec![];
         table(&mut out, &self.faces);
+        out.push(self.rects.len() as u32);
+        out.extend(self.rects.iter().flat_map(|r| [r.at[0], r.at[1], r.size[0], r.size[1]]));
         out.extend(self.map.size);
         out.extend(self.map.texels.iter().flatten().map(|c| c.to_bits()));
         out.push(self.data.len() as u32);
@@ -218,6 +313,9 @@ impl Textures {
 
     fn read(w: &[u32]) -> Option<Textures> {
         let (faces, w) = read_table(w)?;
+        let count = *w.first()? as usize;
+        let rects = w.get(1..1 + 4 * count)?.chunks(4).map(|r| Rect { at: [r[0], r[1]], size: [r[2], r[3]] }).collect();
+        let w = &w[1 + 4 * count..];
         let size = [*w.first()?, *w.get(1)?];
         let n = (size[0] as usize).checked_mul(size[1] as usize)?;
         let texels = w.get(2..2 + 3 * n)?.chunks(3).map(|c| [c[0], c[1], c[2]].map(f32::from_bits)).collect();
@@ -231,7 +329,7 @@ impl Textures {
             data.push(Data { key, faces });
             rest = after;
         }
-        Some(Textures { map: Picture { size, texels }, faces, data })
+        Some(Textures { map: Picture { size, texels }, rects, faces, data })
     }
 }
 
@@ -316,24 +414,42 @@ pub(crate) use picture_file;
 /// textures`), its textures on the port `pictures`: `$self.texel(m, side, place, c)` the texel
 /// of material `m` on `side` at `place` through its mapping, or `c` where it has no texture there;
 /// `$self.map_texel(x, y, c)` the texel `[x, y]` of the map, `c` outside it (the one read of the
-/// map, which the mapping ends in).
+/// map, which the mapping ends in); `$self.mapping(m, side)` the item its mapping begins at (0:
+/// none), `$self.rect(id)` the rectangle of the texture of number plus one `id` (column, row,
+/// width, height; past the last, all 0) and `$self.coordinates(f, place)` the coordinates the
+/// mapping at item `f` has at `place`.
 macro_rules! texel_wgsl {
     () => {
         "fn $self.texel(m: u32, side: u32, place: vec2<f32>, c: vec3<f32>) -> vec3<f32> {
-    if ($count.pictures == 0u) { return c; }
-    let count = $any.pictures(0u).w;
-    if (m == 0u || m > count) { return c; }
-    let f = 1u + 5u * (6u * (m - 1u) + side);
-    if ($any.pictures(f).w == 0u) { return c; }
-    let w = $any.pictures(f + 3u).w;
-    let h = $any.pictures(f + 4u).w;
-    if (w == 0u || h == 0u) { return c; }
-    let x = $any.pictures(f + 1u).w + min(u32(place.x * f32(w)), w - 1u);
-    let y = $any.pictures(f + 2u).w + min(u32(place.y * f32(h)), h - 1u);
+    let f = $self.mapping(m, side);
+    if (f == 0u) { return c; }
+    let r = $self.rect($any.pictures(f).w);
+    if (r.z == 0u || r.w == 0u) { return c; }
+    let p = $self.coordinates(f, place);
+    let x = r.x + min(u32(p.x * f32(r.z)), r.z - 1u);
+    let y = r.y + min(u32(p.y * f32(r.w)), r.w - 1u);
     return $self.map_texel(x, y, c);
 }
+fn $self.mapping(m: u32, side: u32) -> u32 {
+    if ($count.pictures == 0u) { return 0u; }
+    if (m == 0u || m > $any.pictures(0u).w) { return 0u; }
+    let f = 1u + 10u * (6u * (m - 1u) + side);
+    return select(f, 0u, $any.pictures(f).w == 0u);
+}
+fn $self.rect(id: u32) -> vec4<u32> {
+    let rects = 1u + 60u * $any.pictures(0u).w;
+    if (id > $any.pictures(rects).w) { return vec4<u32>(0u); }
+    let r = rects + 1u + 4u * (id - 1u);
+    return vec4<u32>($any.pictures(r).w, $any.pictures(r + 1u).w, $any.pictures(r + 2u).w, $any.pictures(r + 3u).w);
+}
+fn $self.coordinates(f: u32, place: vec2<f32>) -> vec2<f32> {
+    let turn = $any.pictures(f + 1u).w;
+    let p = select(place, place.yx, (turn & 1u) != 0u);
+    return select(p, vec2<f32>(1.0) - p, vec2<bool>((turn & 2u) != 0u, (turn & 4u) != 0u));
+}
 fn $self.map_texel(x: u32, y: u32, c: vec3<f32>) -> vec3<f32> {
-    let map = 1u + 30u * $any.pictures(0u).w;
+    let rects = 1u + 60u * $any.pictures(0u).w;
+    let map = rects + 1u + 4u * $any.pictures(rects).w;
     let mw = $any.pictures(map).w;
     if (x >= mw || y >= $any.pictures(map + 1u).w) { return c; }
     let t = map + 2u + 3u * (y * mw + x);
@@ -368,7 +484,7 @@ pub(crate) fn uses() -> crate::Uses {
 pub fn port(name: &'static str) -> Port {
     Port::of::<Value>(name).category(Category::new(
         "pictures",
-        "The world's one texture map and, per block type and face, the texture's number and its rectangle in the map.",
+        "The world's one texture map, each texture's rectangle in it and, per block type and face, a texture's number and the coordinates of the face's corners in it.",
     ))
         .stored(Stored { types: TYPES, fields: FIELDS, ..Stored::new(1, upload, download) })
         .code("wgsl", crate::side::WGSL)

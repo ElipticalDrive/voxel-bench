@@ -1,5 +1,5 @@
-//! The levels of means of a world's textures ([`super::pictures`]): each texture (a number of
-//! the table of mappings, its rectangle in the map) followed by its levels, level 1 half its
+//! The levels of means of a world's textures ([`super::pictures`]): each texture (by its number,
+//! its rectangle in the map) followed by its levels, level 1 half its
 //! width and height, each next half the last, down to one texel. A texel of a level is the exact
 //! mean of the 2 by 2 texels of the level before it at twice its column and row; where the level
 //! before has an odd width (height), its last column (row) is averaged alone, so the level is
@@ -24,7 +24,7 @@ use std::sync::Arc;
 
 use mr_core::{ApiType, Category, ElementPart, Field, Number, Port, Stored, TypePart, Vec3};
 
-use super::pictures::{Face, Picture, Textures};
+use super::pictures::{Picture, Rect, Textures};
 use crate::cone::Cone;
 
 #[cfg(test)]
@@ -88,9 +88,9 @@ pub fn of(p: &Picture) -> Vec<Picture> {
     out
 }
 
-/// The rectangle of `f` cut from `map`, or none where it reaches outside it.
-fn cut(map: &Picture, f: &Face) -> Option<Picture> {
-    let ([x, y], [w, h]) = (f.at, f.size);
+/// The rectangle `r` cut from `map`, or none where it reaches outside it.
+fn cut(map: &Picture, r: &Rect) -> Option<Picture> {
+    let ([x, y], [w, h]) = (r.at, r.size);
     if x.checked_add(w)? > map.size[0] || y.checked_add(h)? > map.size[1] {
         return None;
     }
@@ -99,19 +99,9 @@ fn cut(map: &Picture, f: &Face) -> Option<Picture> {
     Some(Picture { size: [w, h], texels })
 }
 
-/// The levels of `textures`: of each texture its rectangle's ([`of`]), by its number (a number
-/// no face maps: none).
+/// The levels of `textures`: of each texture its rectangle's ([`of`]), by its number.
 pub fn made(textures: &Textures) -> Levels {
-    let faces = || textures.faces.iter().chain(textures.data.iter().flat_map(|d| &d.faces)).flatten().flatten();
-    let count = faces().map(|f| f.id as usize + 1).max().unwrap_or(0);
-    let mut out = vec![vec![]; count];
-    for f in faces() {
-        let slot = &mut out[f.id as usize];
-        if slot.is_empty() {
-            *slot = cut(&textures.map, f).map_or(vec![], |p| of(&p));
-        }
-    }
-    Levels { textures: out }
+    Levels { textures: textures.rects.iter().map(|r| cut(&textures.map, r).map_or(vec![], |p| of(&p))).collect() }
 }
 
 /// The texel of `p` nearest `place` ([`super::pictures`]), `None` of an empty picture.
@@ -157,12 +147,11 @@ impl Levels {
     /// chooses ([`level`]), level 0 as [`Textures::texel`] reads it; `None` where the material
     /// has no texture there.
     pub(crate) fn texel(&self, textures: &Textures, material: u16, side: usize, place: [f32; 2], footprint: impl FnOnce(u32) -> f64) -> Option<Vec3> {
-        let k = (material as usize).checked_sub(1)?;
-        let f = textures.faces.get(k)?[side]?;
-        let levels = self.textures.get(f.id as usize).map_or(&[][..], Vec::as_slice);
-        match level(footprint(f.size[0].max(f.size[1])), levels.len()) {
+        let (f, r) = textures.mapped(material, side)?;
+        let levels = self.textures.get(f.id() as usize).map_or(&[][..], Vec::as_slice);
+        match level(footprint(r.size[0].max(r.size[1])), levels.len()) {
             0 => textures.texel(material, side, place),
-            l => nearest(&levels[l - 1], place),
+            l => nearest(&levels[l - 1], f.coordinates(place)),
         }
     }
 

@@ -335,18 +335,28 @@ fn textured_blocks_seen_aslant_agree_with_the_reference() {
     }
 }
 
+/// The words of a mapping, in the stored form as the module of the type states it: texture `id`
+/// with the coordinates `corners`, its whole picture lying the way `turn`.
+fn mapping(id: u32, turn: u32, corners: [[f32; 2]; 4]) -> Vec<u32> {
+    [id + 1, turn].into_iter().chain(corners.as_flattened().iter().map(|c| c.to_bits())).collect()
+}
+
+/// The corners' coordinates of a face stating none.
+const SQUARE: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+
 /// The planted textures: a map of seven rectangles of 3 by 3 texels side by side, rectangle `r`
 /// at column 3r, its middle texel [`middle`] of r, the others white; materials 1 and 2 map
 /// rectangle 0 on every face (one texture shared), material 3 rectangle 1 + s on face s (six
-/// textures), in the stored form as the module of the type states it.
+/// textures), in the stored form.
 fn planted_textures(_: &[f64]) -> mr_parts::Feed {
     let mut words = vec![3];
     for m in 0..3u32 {
         for s in 0..6u32 {
-            let r = if m < 2 { 0 } else { 1 + s };
-            words.extend([r + 1, 3 * r, 0, 3, 3]);
+            words.extend(mapping(if m < 2 { 0 } else { 1 + s }, 0, SQUARE));
         }
     }
+    words.push(7);
+    words.extend((0..7).flat_map(|r| [3 * r, 0, 3, 3]));
     words.extend([21, 3]);
     for y in 0..3 {
         for x in 0..21u32 {
@@ -357,13 +367,19 @@ fn planted_textures(_: &[f64]) -> mr_parts::Feed {
     Box::new(move || words.clone())
 }
 
-/// The value of the world of [`world`] with [`planted_textures`] as its pictures (the member of
-/// the type `pictures`), by members' paths.
+/// The value of the world of [`world`] with [`planted_textures`] as its pictures, by members'
+/// paths.
 fn with_planted_textures(path: &str) -> Option<mr_parts::NewFeed> {
+    with_pictures(planted_textures, path)
+}
+
+/// The value of the world of [`world`] with `planted` as its pictures (the member of the type
+/// `pictures`), by members' paths.
+fn with_pictures(planted: mr_parts::NewFeed, path: &str) -> Option<mr_parts::NewFeed> {
     let ty = mr_core::input::stored_type(&mr_parts::library(), "pictures").expect("pictures").ty;
     let real = mr_parts::worlds().into_iter().find(|w| w.0 == world()).expect("the world").1;
     match real.members().iter().any(|m| m.0 == path && m.1.ty == ty) {
-        true => Some(planted_textures),
+        true => Some(planted),
         false => (real.feed)(path),
     }
 }
@@ -405,6 +421,68 @@ fn a_planted_map_is_read_through_each_face_s_mapping_on_every_way() {
             assert!(close(got, want), "{name} on side {side} seen from {eye:?}: {got:?}, expected {want:?}");
         }
     }
+}
+
+/// One texel of each quarter of the picture [`laid_textures`] plants: top left, top right, bottom
+/// left, bottom right.
+const QUARTERS: [[f32; 3]; 4] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 1.0, 0.0]];
+
+/// Planted textures: one picture of 2 by 2, [`QUARTERS`], at column 1 of row 1 of a map of 3 by 3,
+/// the others white; its corners on the faces: material 1 turned by a quarter (the face's top left
+/// shows the picture's top right), material 2 mirrored, material 3 from 0.2 to 0.4 on -z, the
+/// same turned by half on +x, and from 0 to 2 on -x.
+fn laid_textures(_: &[f64]) -> mr_parts::Feed {
+    let quarter = mapping(0, 3, [[1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [0.0, 0.0]]);
+    let mirrored = mapping(0, 2, [[1.0, 0.0], [0.0, 0.0], [0.0, 1.0], [1.0, 1.0]]);
+    let part = mapping(0, 0, [[0.2, 0.2], [0.4, 0.2], [0.4, 0.4], [0.2, 0.4]]);
+    let half = mapping(0, 6, [[0.4, 0.4], [0.2, 0.4], [0.2, 0.2], [0.4, 0.2]]);
+    let twice = mapping(0, 0, [[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]]);
+    let plain = mapping(0, 0, SQUARE);
+    let mut words = vec![3];
+    words.extend(quarter.repeat(6));
+    words.extend(mirrored.repeat(6));
+    words.extend([&half, &twice, &plain, &plain, &plain, &part].into_iter().flatten());
+    words.extend([1, 1, 1, 2, 2, 3, 3]);
+    for (x, y) in (0..3).flat_map(|y| (0..3).map(move |x| (x, y))) {
+        let c = if x > 0 && y > 0 { QUARTERS[2 * (y - 1) + x - 1] } else { [1.0; 3] };
+        words.extend(c.map(f32::to_bits));
+    }
+    words.push(0);
+    Box::new(move || words.clone())
+}
+
+/// Each face looked at straight on at its place [0.75, 0.25] shows the texel its corners bring
+/// there, the picture once and whole, on every way (reference, CPU, GPU): turned by a quarter the
+/// bottom right, mirrored the top left, a part of the picture stated (0.2 to 0.4) the top right as
+/// stating none, that part turned by half the bottom left, and coordinates past the picture's
+/// edge (0 to 2) the top right, not a picture repeated.
+#[test]
+fn a_face_shows_its_whole_picture_as_its_corners_lie_on_every_way() {
+    let mut all = mr_parts::worlds();
+    all.retain(|w| w.0 == world());
+    all[0].1.feed = |path| with_pictures(laid_textures, path);
+    let views = [
+        ("turned by a quarter", [0.25, 0.75, -5.0], [0.25, 0.75, 0.5], 0.6, 3),
+        ("mirrored", [2.25, 0.75, -5.0], [2.25, 0.75, 0.5], 0.6, 0),
+        ("from 0.2 to 0.4", [4.25, 0.75, -5.0], [4.25, 0.75, 0.5], 0.6, 1),
+        ("from 0.2 to 0.4, turned by half", [8.0, 0.75, 0.25], [4.5, 0.75, 0.25], 0.8, 2),
+        ("from 0 to 2", [3.5, 0.75, 0.75], [4.5, 0.75, 0.75], 0.7, 1),
+    ];
+    let mut wrong = vec![];
+    for (how, eye, at, light, quarter) in views {
+        let want = QUARTERS[quarter].map(|t| t * light);
+        for (name, reference, gpu) in [("reference", true, false), ("cpu", false, false), ("gpu", false, true)] {
+            let Some((img, _, _)) = image_among(&world_scene(eye, at, |scene| shaded(scene, reference), gpu, true, true), &all) else {
+                eprintln!("{name}: no device, skipped");
+                continue;
+            };
+            let got = img[(MIDDLE * SIDE + MIDDLE) as usize];
+            if !close(got, want) {
+                wrong.push(format!("{how}, {name}: {got:?}, expected {want:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// What only code built with textures names: the pictures' WGSL type and texel function, the

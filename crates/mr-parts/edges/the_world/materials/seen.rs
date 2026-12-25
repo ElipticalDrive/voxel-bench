@@ -161,11 +161,12 @@ macro_rules! level_texel_wgsl {
     () => {
         "fn $self.level_texel(m: u32, side: u32, place: vec2<f32>, t: f32, dir: vec3<f32>, n: vec3<f32>, cone: vec2<f32>, c: vec3<f32>) -> vec3<f32> {
     if ($count.pictures == 0u || $count.levels == 0u || (cone.x == 0.0 && cone.y == 0.0)) { return $self.texel(m, side, place, c); }
-    if (m == 0u || m > $any.pictures(0u).w) { return c; }
-    let f = 1u + 5u * (6u * (m - 1u) + side);
+    let f = $self.mapping(m, side);
+    if (f == 0u) { return c; }
     let id = $any.pictures(f).w;
-    if (id == 0u || id > $any.levels(0u).w) { return $self.texel(m, side, place, c); }
-    let foot = levels_footprint(max($any.pictures(f + 3u).w, $any.pictures(f + 4u).w), t, dir, n, cone);
+    if (id > $any.levels(0u).w) { return $self.texel(m, side, place, c); }
+    let r = $self.rect(id);
+    let foot = levels_footprint(max(r.z, r.w), t, dir, n, cone);
     let count = $any.levels(2u * id).w;
     if (!(foot > 1.0) || count == 0u) { return $self.texel(m, side, place, c); }
     let l = min(u32(min(floor(log2(foot)), 64.0)), count);
@@ -174,8 +175,9 @@ macro_rules! level_texel_wgsl {
     let w = $any.levels(head + 1u).w;
     let hh = $any.levels(head + 2u).w;
     if (w == 0u || hh == 0u) { return c; }
-    let x = min(u32(place.x * f32(w)), w - 1u);
-    let y = min(u32(place.y * f32(hh)), hh - 1u);
+    let p = $self.coordinates(f, place);
+    let x = min(u32(p.x * f32(w)), w - 1u);
+    let y = min(u32(p.y * f32(hh)), hh - 1u);
     let i = $any.levels(head).w + 3u * (y * w + x);
     return vec3<f32>(bitcast<f32>($any.levels(i).w), bitcast<f32>($any.levels(i + 1u).w), bitcast<f32>($any.levels(i + 2u).w));
 }

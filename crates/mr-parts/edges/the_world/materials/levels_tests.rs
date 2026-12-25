@@ -1,3 +1,4 @@
+use super::super::pictures::Face;
 use super::*;
 
 /// A 3 by 2 texture: level 1 is 2 by 1 (the odd last column averaged alone), level 2 one texel;
@@ -26,6 +27,18 @@ fn levels_of_packed_textures_are_each_its_own() {
     assert_eq!(l.texel(&t, 1, 1, [0.9, 0.0], |_| 0.5), t.texel(1, 1, [0.9, 0.0]));
     assert_eq!(l.texel(&t, 1, 1, [0.9, 0.0], |_| 2.0), Some([0.25; 3]));
     assert_eq!(l.texel(&t, 1, 2, [0.9, 0.0], |_| 2.0), None);
+}
+
+/// A level is read through the face's mapping as the texture is: mirrored, the left of the face
+/// shows the right of the level.
+#[test]
+fn a_level_of_a_mirrored_picture_is_mirrored() {
+    let p = Picture { size: [4, 2], texels: (0..8).map(|i| [(i % 4) as f32; 3]).collect() };
+    let mut t = Textures::packed(&[p], &[[Some(0), None, None, None, None, None]]);
+    t.faces[0][0] = Some(Face::of(0, [[1.0, 0.0], [0.0, 0.0], [0.0, 1.0], [1.0, 1.0]]));
+    let l = made(&t);
+    let at = |u, foot| l.texel(&t, 1, 0, [u, 0.5], |_| foot);
+    assert_eq!((at(0.1, 0.5), at(0.1, 2.0), at(0.9, 2.0)), (Some([3.0; 3]), Some([2.5; 3]), Some([0.5; 3])));
 }
 
 /// A ray spreading 0.1 per unit of distance (a field of view of 90 degrees over 20 pixels):
