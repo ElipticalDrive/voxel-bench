@@ -3,10 +3,6 @@
 //! - code outside a part's directory never names it (an edge type may be named by components
 //!   and node types, an API by components and edge types, which state their code per API, a
 //!   node type by the components of that type, for code they share);
-//! - adding a component, or a new edge type with a node type and a component using it, is
-//!   adding their directories: a copy of the tree with only those added builds, lists them and
-//!   refuses none (the new node type's metadata form, with a field and values no other type
-//!   has, is touched by nothing else; the component's value fits it).
 //! - the core names no image, colour, screen or pixel: no word of its source, comments
 //!   included, says one (a frame's size is a value at an input node; grids are sized by values).
 //!
@@ -15,12 +11,12 @@
 //!
 //! "Names" means, in code (comments and text for people left out, `naming::code_of`): the
 //! string `"name"`, or `name` joined to a path by `::`.
-//! The fixture parts are read from `tests/fixtures/` by directory, so this file names none.
+//! That adding a part is adding its directory is shown in `added_parts.rs`, which builds a copy
+//! of the tree. The fixture parts are read from `tests/fixtures/` by directory, so this file names none.
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
-    process::Command,
 };
 
 use crate::naming;
@@ -66,7 +62,7 @@ fn unwanted(dir: &Path, files: &Files, dirs: &BTreeSet<PathBuf>) {
 /// its last run and nothing else (copied anew, every crate of the workspace and the vendored
 /// crate it patches were built again on each run, 60 s of CPU); a file in neither is
 /// removed.
-fn tree_copy(what: &str) -> PathBuf {
+pub(crate) fn tree_copy(what: &str) -> PathBuf {
     let dir = root().join("target/binding").join(what);
     let (mut files, mut dirs) = (BTreeMap::new(), BTreeSet::new());
     wanted(&root(), &dir, true, &mut files, &mut dirs);
@@ -95,7 +91,7 @@ fn no_part_named_outside_itself() {
 
 /// The node types of the library's components ([`types`]) and of the fixture components among
 /// `added`, which this build's library lacks: each states its own in its line `Is`.
-fn types_with<'a>(added: &'a [(&'static str, String, PathBuf)]) -> Vec<(&'a str, &'a str)> {
+pub(crate) fn types_with<'a>(added: &'a [(&'static str, String, PathBuf)]) -> Vec<(&'a str, &'a str)> {
     let mut all: Vec<(&str, &str)> = types();
     for (_, component, dir) in added.iter().filter(|p| p.0 == "components") {
         let text = fs::read_to_string(dir.join("mod.rs")).unwrap();
@@ -104,48 +100,6 @@ fn types_with<'a>(added: &'a [(&'static str, String, PathBuf)]) -> Vec<(&'a str,
         all.extend(stated.map(|(_, node, _)| (component.as_str(), node.as_str())));
     }
     all
-}
-
-#[test]
-fn adding_parts_touches_only_their_files() {
-    let tree = tree_copy("add");
-    let fixtures = root().join(PARTS).join("tests/fixtures");
-    let added = parts(&tree)
-        .into_iter()
-        .filter(|(k, n, _)| fixtures.join(k).join(n).is_dir())
-        .collect::<Vec<_>>();
-    assert!(added.iter().any(|p| p.0 == "components") && added.iter().any(|p| p.0 == "nodes") && added.iter().any(|p| p.0 == "edges"));
-
-    let out = Command::new(env!("CARGO"))
-        // The core optimised: unoptimised, its checks of every part's code took 110 s of CPU
-        // (12 s so), more than building it does.
-        .args(["run", "-q", "--config", "profile.dev.package.mr-core.opt-level=2", "--", "parts"])
-        .current_dir(&tree)
-        .env("CARGO_TARGET_DIR", root().join("target/binding/build"))
-        .env_remove("RUSTFLAGS")
-        .output()
-        .unwrap();
-    let listed = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "the copy did not build:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    for (kind, name, _) in &added {
-        let line = match *kind {
-            "edges" => format!("EdgeType {name}"),
-            "apis" => format!("Api {name}"),
-            "nodes" => format!("NodeType {name}"),
-            _ => format!("Component {name}"),
-        };
-        assert!(
-            // A component's line goes on with its metadata.
-            listed.lines().any(|l| l == line || l.strip_prefix(&line).is_some_and(|rest| rest.starts_with(' '))),
-            "`{line}` not listed:\n{listed}"
-        );
-    }
-    let v = violations_typed(&tree, None, &types_with(&added));
-    assert!(v.is_empty(), "{}", v.join("\n"));
 }
 
 #[test]

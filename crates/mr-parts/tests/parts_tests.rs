@@ -8,6 +8,7 @@
 // Shared by several modules, loaded once.
 #[path = "naming/mod.rs"] mod naming;
 
+#[path = "added_parts.rs"] mod added_parts;
 #[path = "area_light.rs"] mod area_light;
 #[path = "asked_outputs.rs"] mod asked_outputs;
 #[path = "asynchronous.rs"] mod asynchronous;
