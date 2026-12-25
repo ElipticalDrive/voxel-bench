@@ -400,12 +400,18 @@ pub fn source(name: &str) -> String {
     shared(&format!("{name}-"), program_text(name))
 }
 
-/// The source of the shipped program `name` in a file of the test's own (by its thread's name).
-pub fn own_source(name: &str) -> String {
+/// A directory of the test's own (by its thread's name) in this process: the same test run beside
+/// it by another process writes over no file saved here before it is built.
+fn own_dir() -> PathBuf {
     let test: String = std::thread::current().name().unwrap_or("test").chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("own").join(test);
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("own").join(format!("{test}-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
-    let file = dir.join(format!("{name}.rs"));
+    dir
+}
+
+/// The source of the shipped program `name` in a file of the test's own ([`own_dir`]).
+pub fn own_source(name: &str) -> String {
+    let file = own_dir().join(format!("{name}.rs"));
     fs::write(&file, program_text(name)).unwrap();
     file.to_string_lossy().into_owned()
 }
@@ -415,12 +421,9 @@ pub fn program_text(name: &str) -> &'static str {
     mr_parts::program(name).unwrap_or_else(|| panic!("no program {name}")).text
 }
 
-/// [`source_of`], in a file of the test's own (by its thread's name): one it may save into.
+/// [`source_of`], in a file of the test's own ([`own_dir`]): one it may save into.
 pub fn own_source_of(g: &BuiltStructure) -> String {
-    let test: String = std::thread::current().name().unwrap_or("test").chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("own").join(test);
-    fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("made.rs");
+    let file = own_dir().join("made.rs");
     fs::write(&file, made_text(g)).unwrap();
     file.to_string_lossy().into_owned()
 }
