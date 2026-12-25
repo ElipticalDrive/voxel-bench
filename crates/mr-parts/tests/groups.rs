@@ -218,7 +218,7 @@ fn library() -> Library {
 /// statements in `says`).
 fn both(program: fn(&Structure), says: &[&str]) -> BuiltStructure {
     let structure = built(program);
-    let rust = written(&structure, "").unwrap();
+    let rust = written(&structure, "", |_| None).unwrap();
     says.iter().for_each(|w| assert!(rust.contains(w), "{w} in\n{rust}"));
     structure
 }

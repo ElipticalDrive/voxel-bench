@@ -2,6 +2,7 @@
 //! cells kept from the world's changes and each ray met with the nearest, each pixel's camera ray
 //! asked, a colour per material under the world's lights).
 use mr_core::structure::{Build, Structure};
+use mr_parts::parts::{CellWalk, MaterialShade, PinholeReference, PixelRays};
 
 /// The renderer.
 #[derive(Default)]
@@ -16,19 +17,19 @@ impl Build for Renderer {
             .field("h", 200)
             .field("lighting", 1);
         let world = s.input("world").named("world");
-        let cam = s.node("pinhole_reference").named("cam");
-        let cells = s.node("cell_walk").named("cells");
-        let rays = s.node("pixel_rays").named("rays");
-        let shade = s.node("material_shade").named("shade");
-        cam.read("view", view);
-        cells.read("changes", world);
-        rays.read("camera", cam.out("camera"));
-        rays.read("query", cells.out("query"));
-        rays.read("view", view);
-        shade.read("hits", rays.out("hits"));
-        shade.read("materials", world);
-        shade.read("sky", world);
-        shade.read("view", view);
-        s.output(shade.out("colour")).named("image");
+        let cam = s.add(PinholeReference).named("cam");
+        let cells = s.add(CellWalk).named("cells");
+        let rays = s.add(PixelRays).named("rays");
+        let shade = s.add(MaterialShade).named("shade");
+        cam.view(view);
+        cells.changes(world);
+        rays.camera(cam.camera);
+        rays.query(cells.query);
+        rays.view(view);
+        shade.hits(rays.hits);
+        shade.materials(world);
+        shade.sky(world);
+        shade.view(view);
+        s.output(shade.colour).named("image");
     }
 }

@@ -90,7 +90,7 @@ pub fn entries(m: &Measured) -> Result<Vec<Entry>, String> {
     let mut knobs = m.knobs.clone();
     knobs.sort();
     let what = What {
-        program: speed::identity(&mr_core::structure::written(m.structure, "")?),
+        program: speed::identity(&mr_core::structure::written(m.structure, "", |_| None)?),
         name: m.path.into(),
         knobs: knobs.join(" "),
         sizes: said(m.size),

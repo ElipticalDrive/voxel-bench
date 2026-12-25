@@ -11,6 +11,7 @@ impl Build for Renderer {
         let k = s.unit(&["dev"]).named("k").cores(2);
         let both_of = s.unit(&["dev", "dev1"]).named("both-of");
         let idle = s.unit(&["dev2"]).named("idle");
+        s.unit(&["dev3"]).named("away").cores(1).on_machine("elsewhere");
         idle.driven_by(k);
         let all = s.work_group(&[k, both_of]).named("all");
         s.default_unit(k);

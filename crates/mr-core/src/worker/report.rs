@@ -6,7 +6,7 @@ use std::io;
 
 use super::{count, list, option, optional, strings_in, strings_out};
 use crate::{
-    Component, BuiltStructure, KnobDecl, Library, Mode, Need, Port, Spacing, UnitSpec,
+    Component, BuiltStructure, KnobDecl, Library, Machine, Mode, Need, Port, Spacing, UnitSpec,
     structure::{End, EdgeSpec, GateSpec, GroupSpec, InputSpec, NodeSpec},
     source::{Call, Place, Places},
     wire::{In, Out},
@@ -22,8 +22,9 @@ pub(super) fn built_out(m: Out, structure: &BuiltStructure) -> Result<Out, Strin
         return Err("the structure holds what only the system sets".into());
     }
     let m = count(m, &topology.units, |m, u| {
-        let UnitSpec { name, machine: _, devices, cores, driver, members, places } = u;
-        let m = option(strings_out(m.str(name), devices), cores, |m, c| m.u64(*c as u64));
+        let UnitSpec { name, machine, devices, cores, driver, members, places } = u;
+        let m = option(m.str(name), &machine.far(), |m, far| m.str(far));
+        let m = option(strings_out(m, devices), cores, |m, c| m.u64(*c as u64));
         places_out(strings_out(option(m, driver, |m, d| m.str(d)), members), places)
     });
     let m = option(m, &topology.default, |m, d| m.str(d));
@@ -52,10 +53,11 @@ pub(super) fn built_out(m: Out, structure: &BuiltStructure) -> Result<Out, Strin
 pub(super) fn built_in(m: &mut In) -> io::Result<BuiltStructure> {
     let mut g = BuiltStructure::default();
     g.topology.units = list(m, |m| {
-        let (name, devices, cores) = (m.str()?, strings_in(m)?, optional(m, |m| m.u64())?);
+        let (name, machine) = (m.str()?, optional(m, |m| m.str())?.map_or(Machine::This, Machine::Far));
+        let (devices, cores) = (strings_in(m)?, optional(m, |m| m.u64())?);
         let (driver, members) = (optional(m, |m| m.str())?, strings_in(m)?);
         let cores = cores.map(|c| c as usize);
-        Ok(UnitSpec { name, devices, cores, driver, members, places: places_in(m)?, ..UnitSpec::default() })
+        Ok(UnitSpec { name, machine, devices, cores, driver, members, places: places_in(m)? })
     })?;
     g.topology.default = optional(m, |m| m.str())?;
     g.inputs = list(m, |m| {
@@ -295,7 +297,7 @@ mod tests {
     use super::*;
     use crate::{NodeType, Structure};
 
-    /// A structure stating units, a group of units, the default unit, an input node, a node of
+    /// A structure stating units, one of another machine, a group of units, the default unit, an input node, a node of
     /// every call, a group, an edge of every mark and gate, and an output comes back equal,
     /// with the place of every call.
     #[test]
@@ -303,6 +305,7 @@ mod tests {
         let s = Structure::default();
         let k = s.unit(&["dev"]).named("k").cores(2);
         let both = s.unit(&["dev", "dev1"]);
+        s.unit(&["dev"]).named("away").on_machine("elsewhere");
         k.driven_by(both);
         let all = s.work_group(&[k, both]);
         s.default_unit(k);

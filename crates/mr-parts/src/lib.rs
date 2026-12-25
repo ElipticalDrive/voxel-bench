@@ -3,6 +3,9 @@
 //! part's directory never names it; only the components using an edge type name that type,
 //! and components and edge types name the APIs they have code for.
 
+// A program's text names the library as `mr_parts`, built in as through a host.
+extern crate self as mr_parts;
+
 include!(concat!(env!("OUT_DIR"), "/parts.rs"));
 include!(concat!(env!("OUT_DIR"), "/code.rs"));
 
@@ -74,8 +77,21 @@ impl Written {
     /// Its text as written anew from the structure it builds ([`mr_core::structure::written`]),
     /// under its head comment.
     pub fn rewritten(&self) -> Result<String, String> {
-        mr_core::structure::written(&self.built()?, &self.description())
+        let library = library();
+        mr_core::structure::written(&self.built()?, &self.description(), |component| typed(&library, component))
     }
+}
+
+/// The component `component` of `library` as the Rust value a program places ([`parts`]), where it
+/// is one.
+pub fn typed(library: &mr_core::Library, component: &str) -> Option<mr_core::structure::Typed> {
+    let (_, value) = PLACED.iter().find(|(n, _)| *n == component)?;
+    let (_, ty) = mr_core::meta::type_of(library, &library.component(component)?)?;
+    Some(mr_core::structure::Typed {
+        path: format!("mr_parts::parts::{value}"),
+        inputs: ty.inputs.iter().chain(&ty.optional).map(|p| p.0).collect(),
+        outputs: ty.outputs.iter().map(|p| p.0).collect(),
+    })
 }
 
 /// What `program` builds, ready to compile ([`mr_core::Structure::assembled`]): its structure, and

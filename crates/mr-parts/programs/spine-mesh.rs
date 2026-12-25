@@ -2,6 +2,7 @@
 //! a caller sets any mesh), are asked by a brute-force triangle query, and its query is joined
 //! with the voxel walk's, nearest hit wins; primary rays and shading ask the joined query.
 use mr_core::structure::{Build, Structure};
+use mr_parts::parts::{Dda, DenseGrid, FaceShade, PinholeCamera, Primary, QueryJoin, TriangleQuery};
 
 /// The renderer.
 #[derive(Default)]
@@ -28,26 +29,26 @@ impl Build for Renderer {
             .field("cz", 14)
             .field("material", 6);
         let world = s.input("world").named("world");
-        let cam = s.node("pinhole_camera").named("cam");
-        let store = s.node("dense_grid").named("store");
-        let walk = s.node("dda").named("walk");
-        let tris = s.node("triangle_query").named("tris");
-        let join = s.node("query_join").named("join");
-        let prim = s.node("primary").named("prim");
-        let shade = s.node("face_shade").named("shade");
-        cam.read("view", view);
-        store.read("changes", world);
-        walk.read("volume", store.out("volume"));
-        tris.read("triangles", mesh);
-        join.read("first", walk.out("query"));
-        join.read("second", tris.out("query"));
-        prim.read("camera", cam.out("camera"));
-        prim.read("query", join.out("query"));
-        shade.read("hits", prim.out("hits"));
-        shade.read("materials", world);
-        shade.read("sky", world);
-        prim.read("view", view);
-        shade.read("view", view);
-        s.output(shade.out("colour")).named("image");
+        let cam = s.add(PinholeCamera).named("cam");
+        let store = s.add(DenseGrid).named("store");
+        let walk = s.add(Dda).named("walk");
+        let tris = s.add(TriangleQuery).named("tris");
+        let join = s.add(QueryJoin).named("join");
+        let prim = s.add(Primary).named("prim");
+        let shade = s.add(FaceShade).named("shade");
+        cam.view(view);
+        store.changes(world);
+        walk.volume(store.volume);
+        tris.triangles(mesh);
+        join.first(walk.query);
+        join.second(tris.query);
+        prim.camera(cam.camera);
+        prim.query(join.query);
+        shade.hits(prim.hits);
+        shade.materials(world);
+        shade.sky(world);
+        prim.view(view);
+        shade.view(view);
+        s.output(shade.colour).named("image");
     }
 }

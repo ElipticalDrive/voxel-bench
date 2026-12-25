@@ -5,6 +5,9 @@
 //! kept from the frame before (a late edge; faces leave when no longer exposed or not met for
 //! `keep` frames, a face still drawn counting as met), the set rasterised and shaded.
 use mr_core::structure::{Build, Structure};
+use mr_parts::parts::{
+    CornerDiscover, Dda, DenseGrid, FaceRaster, FaceShade, HoleTiles, KeptFaces, PinholeCamera,
+};
 
 /// The renderer.
 #[derive(Default)]
@@ -19,38 +22,38 @@ impl Build for Renderer {
             .field("h", 200)
             .field("lighting", 1);
         let world = s.input("world").named("world");
-        let cam = s.node("pinhole_camera").named("cam");
-        let store = s.node("dense_grid").named("store");
-        let walk = s.node("dda").named("walk");
-        let holes = s.node("hole_tiles").named("holes").knob("jitter", 1);
-        let disc = s.node("corner_discover").named("disc").knob("sky", 2);
-        let kept = s.node("kept_faces").named("kept");
-        let raster = s.node("face_raster").named("raster");
-        let shade = s.node("face_shade").named("shade");
-        cam.read("view", view);
-        store.read("changes", world);
-        walk.read("volume", store.out("volume"));
-        disc.read("volume", store.out("volume"));
-        kept.read("volume", store.out("volume"));
-        disc.read("camera", cam.out("camera"));
-        raster.read("camera", cam.out("camera"));
-        disc.read("query", walk.out("query"));
-        disc.read("tiles", holes.out("tiles"));
-        holes.read("hits", raster.out("hits")).late();
-        holes.read("changes", world);
-        holes.read("camera", cam.out("camera"));
-        disc.read("tiles", disc.out("children")).iterated();
-        kept.read("hits", disc.out("hits"));
-        kept.read("last", kept.out("faces")).late();
-        kept.read("drawn", raster.out("hits")).late();
-        raster.read("faces", kept.out("faces"));
-        shade.read("hits", raster.out("hits"));
-        shade.read("materials", world);
-        shade.read("sky", world);
-        holes.read("view", view);
-        disc.read("view", view);
-        raster.read("view", view);
-        shade.read("view", view);
-        s.output(shade.out("colour")).named("image");
+        let cam = s.add(PinholeCamera).named("cam");
+        let store = s.add(DenseGrid).named("store");
+        let walk = s.add(Dda).named("walk");
+        let holes = s.add(HoleTiles).named("holes").knob("jitter", 1);
+        let disc = s.add(CornerDiscover).named("disc").knob("sky", 2);
+        let kept = s.add(KeptFaces).named("kept");
+        let raster = s.add(FaceRaster).named("raster");
+        let shade = s.add(FaceShade).named("shade");
+        cam.view(view);
+        store.changes(world);
+        walk.volume(store.volume);
+        disc.volume(store.volume);
+        kept.volume(store.volume);
+        disc.camera(cam.camera);
+        raster.camera(cam.camera);
+        disc.query(walk.query);
+        disc.tiles(holes.tiles);
+        holes.hits(raster.hits.late());
+        holes.changes(world);
+        holes.camera(cam.camera);
+        disc.tiles(disc.children.iterated());
+        kept.hits(disc.hits);
+        kept.last(kept.faces.late());
+        kept.drawn(raster.hits.late());
+        raster.faces(kept.faces);
+        shade.hits(raster.hits);
+        shade.materials(world);
+        shade.sky(world);
+        holes.view(view);
+        disc.view(view);
+        raster.view(view);
+        shade.view(view);
+        s.output(shade.colour).named("image");
     }
 }

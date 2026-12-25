@@ -1,5 +1,5 @@
 //! A structure written as the Rust program building it.
-use std::{collections::BTreeSet, fmt::Write};
+use std::{collections::{BTreeMap, BTreeSet}, fmt::Write};
 
 use super::{RENDERER, named_well};
 use crate::{
@@ -52,16 +52,46 @@ fn statement(out: &mut String, lead: &str, calls: &[String]) {
     }
 }
 
+/// The `use` of `values` of `module`, on more lines where one is too long.
+fn import(module: &str, values: &[&str]) -> String {
+    if let [value] = values {
+        return format!("use {module}::{value};");
+    }
+    let line = format!("use {module}::{{{}}};", values.join(", "));
+    if line.len() <= 100 {
+        return line;
+    }
+    let mut lines = vec![String::from("   ")];
+    for value in values {
+        if lines.last().is_some_and(|l| l.len() + value.len() + 2 > 100) {
+            lines.push("   ".into());
+        }
+        write!(lines.last_mut().expect("one is there"), " {value},").unwrap();
+    }
+    format!("use {module}::{{\n{}\n}};", lines.join("\n"))
+}
+
 /// `devices` as a list of string literals.
 fn list(devices: &[String]) -> String {
     format!("&{devices:?}")
 }
 
+/// A component as the Rust value a program places ([`Structure::add`](super::Structure::add)).
+pub struct Typed {
+    /// The value's path, in a module.
+    pub path: String,
+    /// The inputs its node type names: methods of the placed node.
+    pub inputs: Vec<&'static str>,
+    /// The outputs its node type names: fields of the placed node.
+    pub outputs: Vec<&'static str>,
+}
+
 /// The Rust program building `structure`, headed by `description` (what it is): a module whose struct [`RENDERER`] builds it in the
 /// [`Structure`](super::Structure) given ([`Build`](super::Build)). Refused where no program could build it: a structure
 /// holding what only the system sets, a name that is none, an edge marked twice, or edges, nodes
-/// and outputs naming what is not there.
-pub fn written(structure: &BuiltStructure, description: &str) -> Result<String, String> {
+/// and outputs naming what is not there. A node is placed as the Rust value `typed` gives of its
+/// component's name, by that name where it gives none or its type names no output read of it.
+pub fn written(structure: &BuiltStructure, description: &str, typed: impl Fn(&str) -> Option<Typed>) -> Result<String, String> {
     // Every field named: one added is either written below or the system's.
     let BuiltStructure { topology, inputs, nodes, groups, edges, outputs, without, held, asked, stated, gated, refused, checked, unoffered, places: _ } = structure;
     let set = [!without.is_empty(), !held.is_empty(), !asked.is_empty(), !stated.is_empty(), !gated.is_empty(), !refused.is_empty(), *checked, !unoffered.is_empty()];
@@ -90,16 +120,21 @@ pub fn written(structure: &BuiltStructure, description: &str) -> Result<String, 
     };
     let is_input = |name: &str| inputs.iter().any(|i| i.name == name);
     let is_group = |name: &str| groups.iter().any(|g| g.name == name);
+    let given = || edges.iter().map(|e| &e.from).chain(outputs.iter().map(|o| &o.1)).chain(groups.iter().flat_map(|g| &g.members).map(|m| &m.1));
+    let names_all_read = |id: &str, t: &Typed| given().filter(|e| e.node == id).all(|e| t.outputs.contains(&e.port.as_str()));
+    let placed: BTreeMap<&str, Typed> = nodes
+        .iter()
+        .filter_map(|n| Some((n.id.as_str(), typed(&n.component).filter(|t| names_all_read(&n.id, t))?)))
+        .collect();
     let read = |end: &End| match (is_input(&end.node), end.port == INPUT_PORT) {
         (true, true) => of(&objects, "input node", &end.node),
         (true, false) => Err(format!("input node `{}` gives `{INPUT_PORT}`, not `{}`", end.node, end.port)),
         (false, true) if is_group(&end.node) => of(&objects, "group", &end.node),
+        (false, _) if placed.contains_key(end.node.as_str()) => Ok(format!("{}.{}", of(&objects, "node", &end.node)?, end.port)),
         (false, _) => Ok(format!("{}.out({:?})", of(&objects, "node", &end.node)?, end.port)),
     };
     // An object nothing refers to is held by no variable.
-    let ends = edges.iter().flat_map(|e| [&e.from, &e.to]).chain(outputs.iter().map(|o| &o.1));
-    let ends = ends.chain(groups.iter().flat_map(|g| &g.members).map(|m| &m.1));
-    let used: BTreeSet<&str> = ends.map(|e| e.node.as_str()).collect();
+    let used: BTreeSet<&str> = given().chain(edges.iter().map(|e| &e.to)).map(|e| e.node.as_str()).collect();
     let bound = |used: bool, variable: String| if used { format!("let {variable} = ") } else { String::new() };
 
     let gated = edges.iter().any(|e| !e.gates.is_empty());
@@ -107,16 +142,24 @@ pub fn written(structure: &BuiltStructure, description: &str) -> Result<String, 
     for line in description.lines() {
         writeln!(out, "{}", format!("//! {line}").trim_end()).unwrap();
     }
-    writeln!(out, "use mr_core::structure::{{Build, {}Structure}};\n", if gated { "Gate, " } else { "" }).unwrap();
+    writeln!(out, "use mr_core::structure::{{Build, {}Structure}};", if gated { "Gate, " } else { "" }).unwrap();
+    let mut values: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for (module, value) in placed.values().filter_map(|t| t.path.rsplit_once("::")) {
+        values.entry(module).or_default().insert(value);
+    }
+    for (module, values) in values {
+        writeln!(out, "{}", import(module, &values.into_iter().collect::<Vec<_>>())).unwrap();
+    }
+    writeln!(out).unwrap();
     writeln!(out, "/// The renderer.\n#[derive(Default)]\npub struct {RENDERER};\n").unwrap();
     writeln!(out, "impl Build for {RENDERER} {{\n    /// Builds it in `s`.\n    fn build(&self, s: &Structure) {{").unwrap();
     // A unit driven by one stated later is given it once every unit is there.
-    for UnitSpec { name, devices, cores, driver, .. } in topology.units.iter().filter(|u| !u.is_group()) {
+    for UnitSpec { name, machine, devices, cores, driver, .. } in topology.units.iter().filter(|u| !u.is_group()) {
         let refers = nodes.iter().map(|n| &n.unit).chain(topology.units.iter().map(|u| &u.driver)).chain([&topology.default]);
         let used = refers.flatten().chain(topology.units.iter().flat_map(|u| &u.members)).any(|u| u == name) || driver.is_some();
         let lead = format!("{}s.unit({})", bound(used, of(&units, "unit", name)?), list(devices));
-        let named = [format!(".named({name:?})")].into_iter();
-        statement(&mut out, &lead, &named.chain(cores.map(|n| format!(".cores({n})"))).collect::<Vec<_>>());
+        let calls = [format!(".named({name:?})")].into_iter().chain(cores.map(|n| format!(".cores({n})")));
+        statement(&mut out, &lead, &calls.chain(machine.far().map(|m| format!(".on_machine({m:?})"))).collect::<Vec<_>>());
     }
     for UnitSpec { name, driver, .. } in &topology.units {
         let Some(driver) = driver else { continue };
@@ -147,7 +190,9 @@ pub fn written(structure: &BuiltStructure, description: &str) -> Result<String, 
             calls.push(format!(".on({})", list(&n.on)));
         }
         calls.extend(sets(".knob", &n.knobs));
-        statement(&mut out, &format!("{variable}s.node({:?})", n.component), &calls);
+        let value = placed.get(n.id.as_str()).map(|t| t.path.rsplit("::").next().unwrap_or(&t.path));
+        let made = value.map_or_else(|| format!("node({:?})", n.component), |value| format!("add({value})"));
+        statement(&mut out, &format!("{variable}s.{made}"), &calls);
     }
     // A group given one stated later is given its members once every group is there.
     let mut later = vec![];
@@ -175,7 +220,7 @@ pub fn written(structure: &BuiltStructure, description: &str) -> Result<String, 
         if is_input(&e.to.node) {
             return Err(format!("edge {} -> {}: an input node reads nothing", e.from, e.to));
         }
-        let lead = format!("{}.read({:?}, {})", of(&objects, "node", &e.to.node)?, e.to.port, read(&e.from)?);
+        let (to, from) = (of(&objects, "node", &e.to.node)?, read(&e.from)?);
         let marks = [
             (e.fuse == Some(true), ".fuse()"),
             (e.fuse == Some(false), ".apart()"),
@@ -190,7 +235,14 @@ pub fn written(structure: &BuiltStructure, description: &str) -> Result<String, 
         calls.extend(sets(".knob", &e.knobs));
         calls.extend(e.observe.iter().map(|n| format!(".observe({n:?})")));
         calls.extend(e.gates.iter().map(|g| format!(".gate(Gate::default(){})", sets(".knob", &g.knobs).collect::<String>())));
-        statement(&mut out, &lead, &calls);
+        // An input its type names is a method, the marks on the value read; another is read by name.
+        if placed.get(e.to.node.as_str()).is_some_and(|t| t.inputs.contains(&e.to.port.as_str())) {
+            let mut lead = format!("{to}.{}({from}", e.to.port);
+            calls.last_mut().unwrap_or(&mut lead).push(')');
+            statement(&mut out, &lead, &calls);
+        } else {
+            statement(&mut out, &format!("{to}.read({:?}, {from})", e.to.port), &calls);
+        }
     }
     let shown = outputs.iter().map(|o| &o.0).chain(edges.iter().filter_map(|e| e.observe.as_ref()));
     let mut taken = BTreeSet::new();
@@ -205,4 +257,54 @@ pub fn written(structure: &BuiltStructure, description: &str) -> Result<String, 
     }
     writeln!(out, "    }}\n}}").unwrap();
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Structure;
+
+    /// A node of a component given as a Rust value is placed as one: the inputs its type names
+    /// methods, their marks on the value read, its outputs fields, another input by its name. One
+    /// whose output read its type does not name, or given as none, is placed by name.
+    #[test]
+    fn a_node_is_written_as_the_rust_value_of_its_component() {
+        let s = Structure::default();
+        let eye = s.input("some category").named("eye");
+        let walk = s.node("some_walk").named("walk").knob("far", 9);
+        let more = s.node("other_walk").named("more");
+        let odd = s.node("odd_walk").named("odd");
+        let plain = s.node("plain").named("plain");
+        walk.read("rays", eye);
+        walk.read("own", eye).late();
+        more.read("rays", walk.out("hits")).asynchronous().knob("waiting", 2);
+        odd.read("rays", more.out("hits"));
+        plain.read("in", more.out("hits")).late();
+        plain.read("truth", odd.out("truth"));
+        s.output(more.out("hits")).named("shown");
+        let values = [("some_walk", "SomeWalk"), ("other_walk", "OtherWalk"), ("odd_walk", "OddWalk")];
+        let typed = |component: &str| {
+            let (_, value) = values.iter().find(|(n, _)| *n == component)?;
+            Some(Typed { path: format!("some_library::parts::{value}"), inputs: vec!["rays"], outputs: vec!["hits"] })
+        };
+        let program = written(&s.built().unwrap(), "", typed).unwrap();
+        let (head, body) = program.split_once("\n\n").unwrap();
+        assert_eq!(head, "use mr_core::structure::{Build, Structure};\nuse some_library::parts::{OtherWalk, SomeWalk};");
+        let body: Vec<&str> = body.lines().map(str::trim).skip_while(|l| !l.starts_with("let eye")).skip(1).collect();
+        assert_eq!(body, [
+            "let walk = s.add(SomeWalk).named(\"walk\").knob(\"far\", 9);",
+            "let more = s.add(OtherWalk).named(\"more\");",
+            "let odd = s.node(\"odd_walk\").named(\"odd\");",
+            "let plain = s.node(\"plain\").named(\"plain\");",
+            "walk.rays(eye);",
+            "walk.read(\"own\", eye).late();",
+            "more.rays(walk.hits.asynchronous().knob(\"waiting\", 2));",
+            "odd.read(\"rays\", more.hits);",
+            "plain.read(\"in\", more.hits).late();",
+            "plain.read(\"truth\", odd.out(\"truth\"));",
+            "s.output(more.hits).named(\"shown\");",
+            "}",
+            "}",
+        ]);
+    }
 }

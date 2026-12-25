@@ -2,6 +2,7 @@
 //! primary rays and shading front to back through surfaces letting light through, the walk asked
 //! again behind each.
 use mr_core::structure::{Build, Structure};
+use mr_parts::parts::{CellWalk, PinholeCamera, Primary, SoftShadows};
 
 /// The renderer.
 #[derive(Default)]
@@ -17,24 +18,24 @@ impl Build for Renderer {
             .field("textures", 1)
             .field("transparency", 1);
         let world = s.input("world").named("world");
-        let cam = s.node("pinhole_camera").named("cam");
-        let cells = s.node("cell_walk").named("cells");
-        let rays = s.node("primary").named("rays");
-        let shade = s.node("soft_shadows").named("shade");
-        cam.read("view", view);
-        cells.read("changes", world);
-        rays.read("camera", cam.out("camera"));
-        rays.read("query", cells.out("query"));
-        rays.read("view", view);
-        shade.read("hits", rays.out("hits"));
-        shade.read("materials", world);
-        shade.read("sky", world);
-        shade.read("lights", world);
-        shade.read("pictures", world);
-        shade.read("transmission", world);
-        shade.read("camera", cam.out("camera"));
-        shade.read("query", cells.out("query"));
-        shade.read("view", view);
-        s.output(shade.out("colour")).named("image");
+        let cam = s.add(PinholeCamera).named("cam");
+        let cells = s.add(CellWalk).named("cells");
+        let rays = s.add(Primary).named("rays");
+        let shade = s.add(SoftShadows).named("shade");
+        cam.view(view);
+        cells.changes(world);
+        rays.camera(cam.camera);
+        rays.query(cells.query);
+        rays.view(view);
+        shade.hits(rays.hits);
+        shade.materials(world);
+        shade.sky(world);
+        shade.lights(world);
+        shade.pictures(world);
+        shade.transmission(world);
+        shade.camera(cam.camera);
+        shade.query(cells.query);
+        shade.view(view);
+        s.output(shade.colour).named("image");
     }
 }

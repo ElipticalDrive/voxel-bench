@@ -1,6 +1,7 @@
 //! The spine shaded under the world's lights, each hit's light found through the same walk, the
 //! sky the world's.
 use mr_core::structure::{Build, Structure};
+use mr_parts::parts::{Dda, DenseGrid, PinholeCamera, Primary, SoftShadows};
 
 /// The renderer.
 #[derive(Default)]
@@ -11,24 +12,24 @@ impl Build for Renderer {
     fn build(&self, s: &Structure) {
         let view = s.input("camera data").named("view").field("w", 320).field("h", 200);
         let world = s.input("world").named("world");
-        let cam = s.node("pinhole_camera").named("cam");
-        let store = s.node("dense_grid").named("store");
-        let walk = s.node("dda").named("walk");
-        let prim = s.node("primary").named("prim");
-        let shade = s.node("soft_shadows").named("shade");
-        cam.read("view", view);
-        store.read("changes", world);
-        walk.read("volume", store.out("volume"));
-        prim.read("camera", cam.out("camera"));
-        prim.read("query", walk.out("query"));
-        shade.read("hits", prim.out("hits"));
-        shade.read("materials", world);
-        shade.read("sky", world);
-        shade.read("lights", world);
-        shade.read("camera", cam.out("camera"));
-        shade.read("query", walk.out("query"));
-        prim.read("view", view);
-        shade.read("view", view);
-        s.output(shade.out("colour")).named("image");
+        let cam = s.add(PinholeCamera).named("cam");
+        let store = s.add(DenseGrid).named("store");
+        let walk = s.add(Dda).named("walk");
+        let prim = s.add(Primary).named("prim");
+        let shade = s.add(SoftShadows).named("shade");
+        cam.view(view);
+        store.changes(world);
+        walk.volume(store.volume);
+        prim.camera(cam.camera);
+        prim.query(walk.query);
+        shade.hits(prim.hits);
+        shade.materials(world);
+        shade.sky(world);
+        shade.lights(world);
+        shade.camera(cam.camera);
+        shade.query(walk.query);
+        prim.view(view);
+        shade.view(view);
+        s.output(shade.colour).named("image");
     }
 }

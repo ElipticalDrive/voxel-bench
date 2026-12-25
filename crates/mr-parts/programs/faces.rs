@@ -1,6 +1,7 @@
 //! Rasterised faces: the world's exposed faces scattered into the screen, nearest wins, then the
 //! spine's shading.
 use mr_core::structure::{Build, Structure};
+use mr_parts::parts::{ExposedFaces, FaceRaster, FaceShade, PinholeCamera};
 
 /// The renderer.
 #[derive(Default)]
@@ -15,19 +16,19 @@ impl Build for Renderer {
             .field("h", 200)
             .field("lighting", 1);
         let world = s.input("world").named("world");
-        let cam = s.node("pinhole_camera").named("cam");
-        let exposed = s.node("exposed_faces").named("exposed");
-        let raster = s.node("face_raster").named("raster");
-        let shade = s.node("face_shade").named("shade");
-        cam.read("view", view);
-        exposed.read("changes", world);
-        raster.read("camera", cam.out("camera"));
-        raster.read("faces", exposed.out("faces"));
-        shade.read("hits", raster.out("hits"));
-        shade.read("materials", world);
-        shade.read("sky", world);
-        raster.read("view", view);
-        shade.read("view", view);
-        s.output(shade.out("colour")).named("image");
+        let cam = s.add(PinholeCamera).named("cam");
+        let exposed = s.add(ExposedFaces).named("exposed");
+        let raster = s.add(FaceRaster).named("raster");
+        let shade = s.add(FaceShade).named("shade");
+        cam.view(view);
+        exposed.changes(world);
+        raster.camera(cam.camera);
+        raster.faces(exposed.faces);
+        shade.hits(raster.hits);
+        shade.materials(world);
+        shade.sky(world);
+        raster.view(view);
+        shade.view(view);
+        s.output(shade.colour).named("image");
     }
 }

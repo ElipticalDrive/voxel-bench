@@ -231,6 +231,16 @@ impl<'t> Source<'t> {
         self.call(made).map(|c| c.method == "add")
     }
 
+    /// Whether the node made at `made` was placed as a Rust value whose node type names the
+    /// input `port`: a method of it.
+    fn names_input(&self, made: usize, port: &str) -> Result<bool, Refused> {
+        let value = self.call(made)?.args.first().filter(|_| self.typed_node(made).is_ok_and(|t| t));
+        let value = value.and_then(|a| self.text[a.at.clone()].rsplit("::").next()).map(str::trim);
+        let component = mr_parts::PLACED.iter().find(|(_, v)| Some(*v) == value).map(|(n, _)| *n);
+        let typed = component.and_then(|c| mr_parts::typed(&mr_parts::library(), c));
+        Ok(typed.is_some_and(|t| t.inputs.contains(&port)))
+    }
+
     /// The statement whose expression is `expr`.
     fn stmt_of(&self, expr: &Range<usize>) -> Option<&Stmt> {
         self.stmts.iter().find(|s| s.expr == *expr)
@@ -409,7 +419,7 @@ impl<'t> Source<'t> {
 
     /// How the call binding port `port` of the node made at `to` begins, up to the value read.
     pub fn reading(&self, to: usize, port: &str) -> Result<String, Refused> {
-        Ok(if self.typed_node(to)? { format!("{port}(") } else { format!("read({port:?}, ") })
+        Ok(if self.names_input(to, port)? { format!("{port}(") } else { format!("read({port:?}, ") })
     }
 
     /// The splices binding port `port` of the node made at `to` to what the call at `from`

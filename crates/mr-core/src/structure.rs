@@ -163,7 +163,7 @@ pub use built::{BuiltStructure, EdgeSpec, End, GateSpec, GroupSpec, INPUT_PORT, 
 pub use conversion::{CONVERSION_FORM, Conversion, Converted, GivesOf, TakesOf};
 pub use settings::{PLACE, Said, Settings};
 pub use typed::{Given, Holds, Marked, Part, Placed, Read, Reads};
-pub use written::written;
+pub use written::{Typed, written};
 
 /// A value given to a knob or a field: a number, or the name of one of the knob's modes.
 #[derive(Clone, Debug, PartialEq)]

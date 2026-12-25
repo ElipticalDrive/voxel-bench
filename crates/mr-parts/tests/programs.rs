@@ -14,8 +14,6 @@ use mr_testing::{end, gated, input_node, link, node_of};
 
 #[path = "programs/every-statement.rs"]
 mod every_statement;
-#[path = "sources/heights_typed.rs"]
-mod heights_typed;
 
 /// Every shipped program compiles and runs, the world it is fed changing every frame: no frame
 /// fails and no output is missing. What its picture is worth is nobody's to say here.
@@ -72,17 +70,31 @@ fn every_shipped_program_builds_and_is_what_the_converter_writes_of_its_structur
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// A program placing nodes as Rust values of their node types builds the structure the same program
-/// builds by names, edges in the same order; each of its edges has a place of its own.
+/// One program stands for one structure: no two shipped ones build the same nodes, by name and node
+/// type, joined by the same edges with the same marks, whatever components run them, where, and at
+/// what knobs and fields.
 #[test]
-fn a_program_of_typed_nodes_builds_the_structure_of_names() {
-    let g = built(mr_core::structure::build::<heights_typed::Renderer>);
-    assert_eq!(g, built(mr_parts::program("heights").unwrap().program));
-    let mut places: Vec<_> = g.edges.iter().map(|e| e.places.made.map(|p| (p.line, p.column))).collect();
-    assert!(places.iter().all(|p| p.is_some()));
-    places.sort();
-    places.dedup();
-    assert_eq!(places.len(), g.edges.len());
+fn no_two_shipped_programs_stand_for_one_structure() {
+    let lib = mr_parts::library();
+    let made = lib.made();
+    let mut stands = std::collections::BTreeMap::new();
+    let mut same = vec![];
+    for p in mr_parts::programs() {
+        let g = p.built().unwrap();
+        let of = |component: &str| made.part(component).and_then(|c| made.type_name(c)).unwrap_or_else(|| panic!("{}: `{component}` is of no type", p.name));
+        let mut nodes: Vec<(String, String)> = g.nodes.iter().map(|n| (n.id.clone(), of(&n.component).to_string())).collect();
+        nodes.extend(g.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())));
+        nodes.extend(g.groups.iter().map(|x| (x.name.clone(), x.ty.clone())));
+        let mut edges: Vec<_> = g.edges.iter().map(|e| (e.from.to_string(), e.to.to_string(), Some((e.timing(), e.fuse == Some(false))))).collect();
+        edges.extend(g.outputs.iter().map(|(name, from)| (from.to_string(), name.clone(), None)));
+        edges.extend(g.groups.iter().flat_map(|x| x.members.iter().map(|(m, from)| (from.to_string(), format!("{}.{m}", x.name), None))));
+        nodes.sort();
+        edges.sort();
+        if let Some(other) = stands.insert((nodes, edges), p.name) {
+            same.push(format!("{other} and {}", p.name));
+        }
+    }
+    assert!(same.is_empty(), "one structure, two programs: {same:?}");
 }
 
 /// A program stating everything one can is written again, word for word, from the structure it
@@ -226,11 +238,11 @@ fn what_no_structure_is_is_refused() {
         (|g| g.checked = true, "only the system sets"),
         (|g| g.without.push(("a".into(), vec!["lighting"])), "only the system sets"),
     ];
-    assert!(written(&whole(), "").is_ok());
+    assert!(written(&whole(), "", |_| None).is_ok());
     for (change, says) in changes {
         let mut g = whole();
         change(&mut g);
-        let e = written(&g, "").unwrap_err();
+        let e = written(&g, "", |_| None).unwrap_err();
         assert!(e.contains(says), "{e}");
         assert!(g.to_string().contains(&e), "{g}");
     }
@@ -326,7 +338,8 @@ fn every_node_of_a_shipped_program_was_made_in_its_file() {
             let at = n.places.made.unwrap_or_else(|| panic!("{}: {} has no place", p.name, n.id));
             assert!(at.file.ends_with(&file), "{}: {} at {at}", p.name, n.id);
             let line = p.text.lines().nth(at.line as usize - 1).unwrap();
-            assert!(line.contains(&format!("s.node({:?})", n.component)), "{}: {} at {at}: {line}", p.name, n.id);
+            let (_, value) = mr_parts::PLACED.iter().find(|(c, _)| *c == n.component).unwrap();
+            assert!(line.contains(&format!("s.add({value})")), "{}: {} at {at}: {line}", p.name, n.id);
         }
     }
 }

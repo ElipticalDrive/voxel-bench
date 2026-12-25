@@ -1,6 +1,7 @@
 //! The world's solid cells merged into blocks, asked through a bounding volume hierarchy over
 //! them.
 use mr_core::structure::{Build, Structure};
+use mr_parts::parts::{BoxBvhQuery, BoxList, FaceShade, PinholeCamera, Primary};
 
 /// The renderer.
 #[derive(Default)]
@@ -15,21 +16,21 @@ impl Build for Renderer {
             .field("h", 200)
             .field("lighting", 1);
         let world = s.input("world").named("world");
-        let cam = s.node("pinhole_camera").named("cam");
-        let boxes = s.node("box_list").named("boxes");
-        let bvh = s.node("box_bvh_query").named("bvh");
-        let prim = s.node("primary").named("prim");
-        let shade = s.node("face_shade").named("shade");
-        cam.read("view", view);
-        boxes.read("changes", world);
-        bvh.read("blocks", boxes.out("blocks"));
-        prim.read("query", bvh.out("query"));
-        prim.read("camera", cam.out("camera"));
-        shade.read("hits", prim.out("hits"));
-        shade.read("materials", world);
-        shade.read("sky", world);
-        prim.read("view", view);
-        shade.read("view", view);
-        s.output(shade.out("colour")).named("image");
+        let cam = s.add(PinholeCamera).named("cam");
+        let boxes = s.add(BoxList).named("boxes");
+        let bvh = s.add(BoxBvhQuery).named("bvh");
+        let prim = s.add(Primary).named("prim");
+        let shade = s.add(FaceShade).named("shade");
+        cam.view(view);
+        boxes.changes(world);
+        bvh.blocks(boxes.blocks);
+        prim.query(bvh.query);
+        prim.camera(cam.camera);
+        shade.hits(prim.hits);
+        shade.materials(world);
+        shade.sky(world);
+        prim.view(view);
+        shade.view(view);
+        s.output(shade.colour).named("image");
     }
 }

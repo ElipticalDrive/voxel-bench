@@ -434,7 +434,7 @@ fn shown(sizes: &[Size]) -> String {
 /// of [`REPLAY`] or [`LEFT_OUT`] is written; or why no program builds it.
 fn held(what: &str, seed: u64, g: &BuiltStructure, sizes: &[Size]) -> Result<String, String> {
     let (found, sizes) = (what.lines().next().unwrap_or(""), shown(sizes));
-    let program = written(g, "")?;
+    let program = written(g, "", |_| None)?;
     let (_, body) = program.split_once("s: &Structure) {\n").expect("a function");
     // The body of `fn build` inside `impl Build`: its closing braces dropped, a chain of calls
     // the written form wraps joined into its statement's line, its lines one level less deep,
@@ -694,7 +694,7 @@ fn one_structure(t: &mut Tally, seed: u64, g: BuiltStructure, sizes: Vec<Size>) 
     for e in &g.edges {
         *t.timings.entry(e.timing()).or_default() += 1;
     }
-    if let Err(why) = written(&g, "") {
+    if let Err(why) = written(&g, "", |_| None) {
         return finding(t, seed, &g, &sizes, format!("no program builds it: {why}"));
     }
     let fed = |t: &mut Tally, p: &Program| match Feeds::new(&lib, p, seed) {

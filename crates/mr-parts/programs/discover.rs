@@ -1,6 +1,7 @@
 //! Quadtree discovery: screen tiles split round by round (the discoverer's children come back to
 //! its own tiles, iterated) until single pixels, which ask the walk.
 use mr_core::structure::{Build, Structure};
+use mr_parts::parts::{Dda, DenseGrid, FaceShade, PinholeCamera, QuadtreeDiscover, ScreenTiles};
 
 /// The renderer.
 #[derive(Default)]
@@ -15,26 +16,26 @@ impl Build for Renderer {
             .field("h", 200)
             .field("lighting", 1);
         let world = s.input("world").named("world");
-        let cam = s.node("pinhole_camera").named("cam");
-        let store = s.node("dense_grid").named("store");
-        let walk = s.node("dda").named("walk");
-        let seed = s.node("screen_tiles").named("seed");
-        let disc = s.node("quadtree_discover").named("disc");
-        let shade = s.node("face_shade").named("shade");
-        cam.read("view", view);
-        store.read("changes", world);
-        walk.read("volume", store.out("volume"));
-        disc.read("volume", store.out("volume"));
-        disc.read("camera", cam.out("camera"));
-        disc.read("query", walk.out("query"));
-        disc.read("tiles", seed.out("tiles"));
-        disc.read("tiles", disc.out("children")).iterated();
-        shade.read("hits", disc.out("hits"));
-        shade.read("materials", world);
-        shade.read("sky", world);
-        seed.read("view", view);
-        disc.read("view", view);
-        shade.read("view", view);
-        s.output(shade.out("colour")).named("image");
+        let cam = s.add(PinholeCamera).named("cam");
+        let store = s.add(DenseGrid).named("store");
+        let walk = s.add(Dda).named("walk");
+        let seed = s.add(ScreenTiles).named("seed");
+        let disc = s.add(QuadtreeDiscover).named("disc");
+        let shade = s.add(FaceShade).named("shade");
+        cam.view(view);
+        store.changes(world);
+        walk.volume(store.volume);
+        disc.volume(store.volume);
+        disc.camera(cam.camera);
+        disc.query(walk.query);
+        disc.tiles(seed.tiles);
+        disc.tiles(disc.children.iterated());
+        shade.hits(disc.hits);
+        shade.materials(world);
+        shade.sky(world);
+        seed.view(view);
+        disc.view(view);
+        shade.view(view);
+        s.output(shade.colour).named("image");
     }
 }

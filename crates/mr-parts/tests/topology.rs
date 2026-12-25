@@ -397,7 +397,7 @@ fn a_program_is_written_with_its_topology() {
         s.default_unit(rest);
         s.output(s.node("source").named("a").within(far).out("out")).named("a");
     });
-    let program = mr_core::structure::written(&g, "").unwrap();
+    let program = mr_core::structure::written(&g, "", |_| None).unwrap();
     for statement in [
         "let rest = s.unit(&[\"cpu\"]).named(\"rest\").cores(2);",
         "let far = s.unit(&[\"far\"]).named(\"far\");",

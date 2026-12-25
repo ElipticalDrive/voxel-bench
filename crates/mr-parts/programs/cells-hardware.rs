@@ -1,6 +1,7 @@
 //! Ray queries answered by the GPU's ray-query hardware: one box per non-empty cell in an
 //! acceleration structure, each box met exactly.
 use mr_core::structure::{Build, Structure};
+use mr_parts::parts::{FaceShade, HardwareCellQuery, PinholeCamera, Primary};
 
 /// The renderer.
 #[derive(Default)]
@@ -16,19 +17,19 @@ impl Build for Renderer {
             .field("h", 200)
             .field("lighting", 1);
         let world = s.input("world").named("world");
-        let cam = s.node("pinhole_camera").named("cam");
-        let cells = s.node("hardware_cell_query").named("cells");
-        let prim = s.node("primary").named("prim").within(gpu);
-        let shade = s.node("face_shade").named("shade").within(gpu);
-        cam.read("view", view);
-        cells.read("changes", world);
-        prim.read("query", cells.out("query"));
-        prim.read("camera", cam.out("camera"));
-        shade.read("hits", prim.out("hits"));
-        shade.read("materials", world);
-        shade.read("sky", world);
-        prim.read("view", view);
-        shade.read("view", view);
-        s.output(shade.out("colour")).named("image");
+        let cam = s.add(PinholeCamera).named("cam");
+        let cells = s.add(HardwareCellQuery).named("cells");
+        let prim = s.add(Primary).named("prim").within(gpu);
+        let shade = s.add(FaceShade).named("shade").within(gpu);
+        cam.view(view);
+        cells.changes(world);
+        prim.query(cells.query);
+        prim.camera(cam.camera);
+        shade.hits(prim.hits);
+        shade.materials(world);
+        shade.sky(world);
+        prim.view(view);
+        shade.view(view);
+        s.output(shade.colour).named("image");
     }
 }

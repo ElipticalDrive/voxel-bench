@@ -2,6 +2,7 @@
 //! then edits) waits for the storage and reaches it in a frame of its own; any number may wait,
 //! so none is lost.
 use mr_core::structure::{Build, Structure};
+use mr_parts::parts::{Dda, DenseGrid, FaceShade, PinholeCamera, Primary};
 
 /// The renderer.
 #[derive(Default)]
@@ -16,21 +17,21 @@ impl Build for Renderer {
             .field("h", 200)
             .field("lighting", 1);
         let world = s.input("world").named("world");
-        let cam = s.node("pinhole_camera").named("cam");
-        let store = s.node("dense_grid").named("store");
-        let walk = s.node("dda").named("walk");
-        let prim = s.node("primary").named("prim");
-        let shade = s.node("face_shade").named("shade");
-        cam.read("view", view);
-        store.read("changes", world).asynchronous().knob("waiting", f64::INFINITY);
-        walk.read("volume", store.out("volume"));
-        prim.read("camera", cam.out("camera"));
-        prim.read("query", walk.out("query"));
-        shade.read("hits", prim.out("hits"));
-        shade.read("materials", world);
-        shade.read("sky", world);
-        prim.read("view", view);
-        shade.read("view", view);
-        s.output(shade.out("colour")).named("image");
+        let cam = s.add(PinholeCamera).named("cam");
+        let store = s.add(DenseGrid).named("store");
+        let walk = s.add(Dda).named("walk");
+        let prim = s.add(Primary).named("prim");
+        let shade = s.add(FaceShade).named("shade");
+        cam.view(view);
+        store.changes(world.asynchronous().knob("waiting", f64::INFINITY));
+        walk.volume(store.volume);
+        prim.camera(cam.camera);
+        prim.query(walk.query);
+        shade.hits(prim.hits);
+        shade.materials(world);
+        shade.sky(world);
+        prim.view(view);
+        shade.view(view);
+        s.output(shade.colour).named("image");
     }
 }

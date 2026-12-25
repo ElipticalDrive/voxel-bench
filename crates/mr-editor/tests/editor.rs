@@ -1177,8 +1177,18 @@ fn a_component_changed_keeps_what_both_have() {
     app.editor.frame();
     let id = app.editor.shown().unwrap().doc.graph().nodes[0].clone();
     let of = library.component(&id.component).unwrap().node_type;
-    let other = library.components().into_iter().find(|(_, a)| a.node_type != of && a.inputs.is_empty()).unwrap_or(library.components()[0]).0;
-    let gone = gesture::change_component(&library, app.editor.shown().unwrap().doc.graph(), &id.id, other).1;
+    let gone = |app: &App, to: &str| gesture::change_component(&library, app.editor.shown().unwrap().doc.graph(), &id.id, to).1;
+    let value = |n: &str| mr_parts::PLACED.iter().any(|(c, _)| *c == n);
+    let others: Vec<&str> = library.components().into_iter().filter(|(_, a)| a.node_type != of).map(|(n, _)| n).collect();
+    // The program places its nodes as Rust values: one that is none is refused, saying so.
+    let none = others.iter().find(|n| !value(n)).unwrap();
+    step(&mut app, &format!("ask component {}", id.id));
+    app.editor.push(Command::Choose(none.to_string()));
+    app.editor.frame();
+    assert!(app.editor.refused.as_ref().is_some_and(|r| r.contains(&format!("`{none}` states no node type of its own"))), "{:?}", app.editor.refused);
+    assert_eq!(app.editor.shown().unwrap().doc.graph().nodes[0].component, id.component);
+    let other = *others.iter().find(|n| value(n) && !gone(&app, n).is_empty()).unwrap();
+    let gone = gone(&app, other);
     step(&mut app, &format!("ask component {}", id.id));
     app.editor.push(Command::Choose(other.into()));
     app.editor.frame();
@@ -1751,6 +1761,8 @@ fn a_node_placed_as_a_rust_value_is_edited_as_one() {
     // Bound: each end as its node was placed.
     assert_eq!(after(s.bind(shade, "materials", view, None)), last("shade.materials(view);"));
     assert_eq!(after(s.bind(shade, "hits", prim, Some("hits"))), last("shade.hits(prim.hits);"));
+    // An input its type does not name: by its name.
+    assert_eq!(after(s.bind(shade, "own", prim, Some("hits"))), last("shade.read(\"own\", prim.hits);"));
     assert_eq!(after(s.bind(cam, "in", prim, Some("hits"))), last("cam.read(\"in\", prim.hits);"));
     assert_eq!(after(s.add_output(prim, Some("hits"), "o")), last("s.output(prim.hits).named(\"o\");"));
     // Marked, on the value read: added, there already, taken out.
@@ -1785,7 +1797,7 @@ fn a_program_of_typed_nodes_edited_builds_what_the_canvas_showed() {
     let dir = config("typed");
     fs::create_dir_all(&dir).unwrap();
     let file = dir.join("typed.rs");
-    fs::copy(format!("{ROOT}/crates/mr-parts/tests/sources/heights_typed.rs"), &file).unwrap();
+    fs::copy(format!("{ROOT}/crates/mr-parts/programs/heights.rs"), &file).unwrap();
     let mut doc = Document::open(&file).unwrap();
     assert_eq!(doc.graph(), &structure("heights"));
     let edge = |from: End, to: End| EdgeId { from, to };
@@ -1806,9 +1818,10 @@ fn a_program_of_typed_nodes_edited_builds_what_the_canvas_showed() {
         doc.edit(&e).unwrap_or_else(|why| panic!("{e:?}: {why}"));
     }
     let text = doc.text();
-    for line in ["let more = s.add(mr_parts::parts::FaceShade).named(\"more\");", "more.hits(prim.hits.late());", "shade.hits(prim.hits).sky(world);"] {
+    for line in ["let more = s.add(mr_parts::parts::FaceShade).named(\"more\");", "more.hits(prim.hits.late());", "shade.hits(prim.hits);", "shade.sky(world);"] {
         assert!(text.contains(line), "{line}\n{text}");
     }
+    assert!(!text.contains("shade.materials("), "{text}");
     let of = |g: &BuiltStructure| {
         let mut nodes: Vec<_> = g.nodes.iter().map(|n| (n.id.clone(), n.component.clone())).collect();
         let mut edges: Vec<_> = g.edges.iter().map(|e| (e.to.to_string(), e.from.to_string(), e.late)).collect();
