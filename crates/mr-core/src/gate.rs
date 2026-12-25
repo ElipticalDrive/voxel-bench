@@ -394,7 +394,10 @@ fn machine_at<'g>(there: &'g [There], run: &str) -> &'g str {
 /// The far runs of `structure` whose values something here is made of (`far`: the far run of a
 /// node, by its id).
 fn read_here<'g>(structure: &'g BuiltStructure, far: &impl Fn(&str) -> Option<&'g str>) -> HashSet<&'g str> {
-    let mut read: HashSet<&str> = structure.outputs.iter().filter_map(|(_, end)| far(&end.node)).collect();
+    // Whoever observes an edge reads its value here, wherever its ends run.
+    let observed = structure.edges.iter().filter(|e| e.observe.is_some()).map(|e| &e.to);
+    let mut read: HashSet<&str> =
+        structure.outputs.iter().map(|(_, end)| end).chain(observed).filter_map(|end| far(&end.node)).collect();
     loop {
         let before = read.len();
         for e in &structure.edges {
@@ -495,6 +498,9 @@ pub(crate) fn expand(
         ))
     };
     let mut mixed: Vec<usize> = vec![];
+    // The edges observed between two nodes of one far run: each observation's name, and the output
+    // of the run its value is.
+    let mut observed: Vec<(String, End)> = vec![];
     for (of, e) in structure.edges.iter().enumerate() {
         let (from_far, to_far) = (far(&e.from.node), far(&e.to.node));
         let crossing = crosses(e);
@@ -506,6 +512,39 @@ pub(crate) fn expand(
                     "a group of values made on machine `{}` and of others, read whole there: not built; read each of its members",
                     on(m)
                 )));
+            }
+            if let Some(name) = e.observe.as_ref().filter(|_| !structure.refused.contains(&e.to)) {
+                // Its source's value leaves the run as any other, under the observation's name.
+                let before = structure.edges[..of].iter().zip(origins).filter(|(_, o)| **o != origins[of]);
+                let taken = structure.outputs.iter().any(|(n, _)| n == name) || before.map(|d| &d.0.observe).any(|o| o.as_ref() == Some(name));
+                let pieces = origins.iter().filter(|o| **o == origins[of]).count() > 1;
+                let source = component(&e.from).and_then(|c| {
+                    let o = c.outputs.iter().position(|p| p.name == e.from.port)?;
+                    let how = c.functions.iter().flat_map(|f| &f.writes).find_map(|w| match w {
+                        Write::Output { port, how } if *port == o => Some(*how),
+                        _ => None,
+                    });
+                    Some((c.outputs[o].clone(), how))
+                });
+                let there = format!("observed on machine `{}`, both its ends there", on(m));
+                let refused = match source {
+                    _ if taken => Some(format!("observed as `{name}`, a name another output has")),
+                    _ if e.late || e.iterated => Some(format!(
+                        "{there}, and late or iterated: not built; observe an edge with no such mark, or one read on \
+                         this machine"
+                    )),
+                    _ if pieces => Some(format!("{there}, and read member by member: not built; observe a member's edge")),
+                    Some((port, how)) if port.stored.is_some() && how != Some(Out::Callable) => {
+                        observed.push((name.clone(), run_of(&mut runs, m).leaves(&e.from, &port, how, None)));
+                        None
+                    }
+                    Some((port, _)) => Some(format!(
+                        "{there}, and it carries {}, which has no stored form to hand out: not built",
+                        port.category_name()
+                    )),
+                    None => Some(format!("{there}, and its source is a group or not known: not built")),
+                };
+                errors.extend(refused.map(|why| invalid(structure.edge_said(e), why)));
             }
             out.last.push(Err(format!("it is run on machine `{}`, both its ends there", on(m))));
             continue;
@@ -727,6 +766,7 @@ pub(crate) fn expand(
         let end = run_of(&mut runs, m).leaves(end, &port, how, None);
         out.structure.outputs.push((name.clone(), end));
     }
+    out.structure.outputs.extend(observed);
     // The far machines' nodes run there, one node here for each machine.
     let away = structure.nodes.iter().filter_map(|n| Some((n.id.clone(), run_of(&mut runs, far(&n.id)?).node())));
     out.away = away.collect();

@@ -410,7 +410,8 @@ impl Program {
     /// named by [`Program::restarted`]) and what late edges carry of its outputs empty, each a
     /// grid's of the size it has where it is read, as a switch starts over what it makes otherwise
     /// ([`super::switch`]); nothing is compiled. A history the node reads of its own output starts
-    /// again, and no other does: what other nodes made of it before stays. Refused where there is
+    /// again, and no other does: what other nodes made of it before stays. A node on a far
+    /// machine starts over there ([`crate::far`]). Refused where there is
     /// no such node, where it is the system's own (an input node, a gate) or made again for
     /// another, and by a failed program.
     pub fn start_over(&mut self, node: &str) -> Result<(), String> {
@@ -418,10 +419,20 @@ impl Program {
             return Err(f.to_string());
         }
         self.settable(node)?;
-        if let Some(p) = self.producers.iter().position(|p| p.has(node) && self.plan.nodes.iter().all(|n| n.id != node)) {
+        // The part running a far machine's node is the one its run is of.
+        let run = match &self.source {
+            Source::BuiltStructure(s) => crate::far::run_with(s, node),
+            Source::Part => None,
+        };
+        let held = |p: &crate::asynchronous::Producer| p.has(run.as_deref().unwrap_or(node));
+        if let Some(p) = self.producers.iter().position(|p| held(p) && self.plan.nodes.iter().all(|n| n.id != node)) {
             let restarted = self.producers[p].start_over(node)?;
             restarted.into_iter().for_each(|i| self.restart(i));
             return Ok(());
+        }
+        // One on a far machine starts over there.
+        if let Some(run) = (0..self.plan.nodes.len()).filter_map(|n| self.far_run(n)).find(|r| r.has(node)) {
+            return run.start_over(node);
         }
         let n = self.plan.nodes.iter().position(|p| p.id == node).ok_or(format!("no node `{node}`"))?;
         if self.plan.nodes[n].component.is_empty() {

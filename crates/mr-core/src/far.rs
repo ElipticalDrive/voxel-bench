@@ -59,7 +59,10 @@
 //! with their code. The cost is the state's size, sent where it is another than before.
 //!
 //! A knob of a node there is set as any other ([`Program::set_knob`]), at once: the far side sets
-//! it on its program, between two of its runs, or refuses it, in its words.
+//! it on its program, between two of its runs, or refuses it, in its words; it keeps its value as
+//! the far side compiles anew. A node there starts over as any other ([`Program::start_over`]),
+//! there. An edge between two nodes there is observed as any other: its source's value leaves
+//! with the run's others, under the observation's name.
 //!
 //! A far machine's nodes that no edge but asynchronous ones joins run apart, each such section
 //! one node here, a connection and a program of its own there ([`cut`] gives a structure per
@@ -83,10 +86,11 @@
 //! made there and elsewhere read whole there; a late value entering whose reader starts it as
 //! another input, where that one does not enter too; open functions between machines over an
 //! edge that is late, asynchronous, iterated or gated, or calling through such an edge, or
-//! calling those of a node of another machine than theirs. Coarser than
-//! on one machine, a machine's nodes being one node here: where a switch makes a node there
-//! otherwise, everything made here of any value of that machine starts over, not of that node's
-//! alone; and an input entering a machine is named to be given again for all that is made of it.
+//! calling those of a node of another machine than theirs; an edge between two nodes there
+//! observed that is late or iterated, read member by member, or of no stored form. Coarser than
+//! on one machine, a section's nodes being one node here: where a switch makes a node there
+//! otherwise, everything made here of any value of its section starts over, not of that node's
+//! alone; and an input entering a section is named to be given again for all that is made of it.
 mod run;
 
 pub use run::cut;
@@ -516,6 +520,19 @@ impl Session {
     fn set_knob(&self, node: &str, knob: &str, value: f64) -> Result<(), String> {
         let change = Out::new().u32(worker::KNOB).str(node).str(knob).f64(value);
         self.state().change(&self.at(), change)
+    }
+
+    /// Has node `node` there start over ([`Program::start_over`]), answered at once: no run is
+    /// made for it. Refused in the far side's words; the input nodes filling its state are named
+    /// with the next run.
+    fn start_over(&self, node: &str) -> Result<(), String> {
+        let at = self.at();
+        let asked = worker::starting_over(&[node.to_string()]);
+        let answer = self.state().asking(&at, |stream| {
+            asked.send(stream)?;
+            worker::done(&mut In::receive(stream)?)
+        })?;
+        answer.map_err(|f| format!("{at}: {}: {}", f.at, f.reason))?.map_err(|e| format!("{at}: {e}"))
     }
 
     /// The input nodes there filling state that started over since this was last asked

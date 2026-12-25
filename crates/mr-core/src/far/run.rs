@@ -153,9 +153,10 @@ fn entering(structure: &BuiltStructure, nodes: &[String]) -> Vec<Enters> {
 }
 
 /// The outputs of `nodes`, a section's, something else of `structure`
-/// ([`crate::groups::direct`]) reads, each once.
+/// ([`crate::groups::direct`]) reads, each once: another node, an output, or whoever observes
+/// an edge between two of them.
 fn leaving(structure: &BuiltStructure, nodes: &[String]) -> Vec<End> {
-    let read = structure.edges.iter().filter(|e| !on(nodes, &e.to.node)).map(|e| &e.from);
+    let read = structure.edges.iter().filter(|e| !on(nodes, &e.to.node) || e.observe.is_some()).map(|e| &e.from);
     let mut out: Vec<End> = vec![];
     for end in read.chain(structure.outputs.iter().map(|o| &o.1)).flat_map(|e| structure.sources(e)) {
         if on(nodes, &end.node) && !out.contains(&end) {
@@ -224,7 +225,8 @@ fn cut_of(structure: &BuiltStructure, lib: &Library, machine: &str, nodes: &[Str
     let enters = |k: usize| entering.iter().find(|x| x.edge == k);
     let edges = structure.edges.iter().enumerate().filter(|(_, e)| on(nodes, &e.to.node));
     let edges = edges.map(|(k, e)| match enters(k) {
-        None => e.clone(),
+        // Observed, its source is an output the caller reads by the observation's name.
+        None => EdgeSpec { observe: None, ..e.clone() },
         Some(x) => EdgeSpec {
             from: End { node: x.name.clone(), port: INPUT_PORT.into() },
             to: e.to.clone(),
@@ -685,6 +687,11 @@ impl Running {
     /// ([`Run::opened`]).
     pub(crate) fn left_open(&self) -> &[Vec<u32>] {
         &self.left
+    }
+
+    /// Has a node there start over ([`Session::start_over`]).
+    pub(crate) fn start_over(&self, node: &str) -> Result<(), String> {
+        self.session.start_over(node)
     }
 
     /// Its inputs (by index) filling state there that started over since this was last asked.

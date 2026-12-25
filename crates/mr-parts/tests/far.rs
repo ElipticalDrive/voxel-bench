@@ -763,21 +763,21 @@ fn crossing(case: &str, far: bool) -> mr_core::structure::Assembled {
         }
         // Sums of what the feature changes, of values made here and summed there (beside a
         // counter there), or made there and summed here.
-        "summed_there" | "summed_here" => {
+        "summed_there" | "summed_here" | "knob_kept" => {
             let v = s.input("Vec<Sight<0>>").named("v").field("shine", 0).field("switchable.shine", 1);
             let (made, kept) = (s.node("shining").named("made"), s.node("summed").named("kept"));
-            let (made, kept) = if case == "summed_there" { (made, kept.within(a)) } else { (made.within(a), kept) };
+            let (made, kept) = if case != "summed_here" { (made, kept.within(a)) } else { (made.within(a), kept) };
             made.read("numbers", counted());
             made.read("glow", s.node("counter").named("glowing").out("numbers"));
             made.read("view", v);
             kept.read("numbers", made.out("more"));
             match case {
-                "summed_there" => beside(kept.out("more")),
-                _ => _ = s.output(kept.out("more")).named("o"),
+                "summed_here" => _ = s.output(kept.out("more")).named("o"),
+                _ => beside(kept.out("more")),
             }
         }
         // Sums there of a counter here, read as it is or late.
-        "entering" | "entering_late" => {
+        "entering" | "entering_late" | "started_over" => {
             let kept = s.node("summed").named("kept").within(a);
             let edge = kept.read("numbers", counted());
             if case == "entering_late" {
@@ -840,6 +840,17 @@ fn crossing(case: &str, far: bool) -> mr_core::structure::Assembled {
                 edge.late();
             }
             s.output(asks.out("out")).named("o");
+        }
+        // An edge between two nodes there, observed; and late too.
+        "observed" | "observed_late" => {
+            let mid = plus("mid").within(a);
+            mid.read("numbers", counted());
+            let there = plus("there").within(a);
+            let edge = there.read("numbers", mid.out("more")).observe("seen");
+            if case == "observed_late" {
+                edge.late();
+            }
+            read_here(there.out("more"));
         }
         // A quick node there read in every run, beside a slow one there read at its own pace.
         "paced" => {
@@ -1174,6 +1185,48 @@ fn a_knob_of_a_far_node_read_at_its_own_pace_is_set_there() {
     until(&mut p, &|v| v == [1000, 1000, 1000]);
     let said = p.set_knob("kept", "size", 3.0).expect_err("no such knob");
     assert!(said.contains("machine `far-knob_paced-a` at ") && said.contains("`kept` has no knob `size`"), "{said}");
+}
+
+/// An edge between two nodes of one far machine is observed as one here: the value its source
+/// gives. One late is refused by name.
+#[test]
+fn an_edge_between_two_nodes_of_a_far_machine_is_observed_as_here() {
+    let given = alike("observed", &["a"], 2, |_, _| {});
+    for (run, given) in (1..).zip(given) {
+        let seen = given.iter().find(|g| g.0 == "seen").expect("the observation");
+        assert_eq!(seen.1, [1000 + run, 1000 + 2 * run, 1007]);
+    }
+    let said = refused("observed_late");
+    assert!(said.starts_with("mid.more -> there.numbers: observed on machine `far-observed_late-a`, both its ends there, and late"), "{said}");
+    assert!(said.contains("not built"), "{said}");
+}
+
+/// A node on a far machine starts over there as one here does, the others counting on.
+#[test]
+fn a_node_of_a_far_machine_starts_over_there() {
+    let given = alike("started_over", &["a"], 3, |run, p| {
+        if run == 3 {
+            p.start_over("beside").unwrap();
+        }
+    });
+    assert_eq!((given[1][0].1[3], given[2][0].1[3]), (2, 1), "counted to two, then started over");
+    assert!(given[2][0].1[0] > given[1][0].1[0], "the sums beside it go on");
+}
+
+/// A knob set on a node of a far machine keeps its value as a switch here has the far side
+/// compile anew.
+#[test]
+fn a_knob_of_a_far_node_keeps_its_value_across_a_switch() {
+    let given = alike("knob_kept", &["a"], 4, |run, p| {
+        p.finish_preparing().unwrap();
+        match run {
+            2 => p.set_knob("kept", "scale", 3.0).unwrap(),
+            3 => p.set_knob("v", "shine", 1.0).unwrap(),
+            _ => {}
+        }
+    });
+    let first = |run: usize| given[run][0].1[0];
+    assert!(first(2) % 3 == 0 && first(3) % 3 == 0, "at the scale set, after the switch too: {} {}", first(2), first(3));
 }
 
 /// Nodes of a far machine that only asynchronous edges join run apart there too: one read at its

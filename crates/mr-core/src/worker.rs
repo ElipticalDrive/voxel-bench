@@ -483,7 +483,18 @@ fn told(link: &mut Link, process: &Mutex<Process>, asked: Out) -> Result<Result<
         asked.send(stream)?;
         In::receive(stream)
     })?;
-    results(&mut m, |m| results(m, |_| Ok(()), |m| m.str()), Failure::take).map_err(|e| failure(format!("answered wrongly: {e}")))?
+    done(&mut m).map_err(|e| failure(format!("answered wrongly: {e}")))?
+}
+
+/// What is sent to have the nodes `nodes` of a served program start over; answered as [`done`]
+/// reads.
+pub(crate) fn starting_over(nodes: &[String]) -> Out {
+    strings_out(Out::new().u32(START_OVER), nodes)
+}
+
+/// The answer to a change asked of a served program: done, why it is refused, or its failure.
+pub(crate) fn done(m: &mut In) -> io::Result<Result<Result<(), String>, Failure>> {
+    results(m, |m| results(m, |_| Ok(()), |m| m.str()), Failure::take)
 }
 
 /// The answer [`told`] reads.
