@@ -94,8 +94,8 @@ struct Fed1 {
     /// program's own.
     supplier: Box<dyn Supplier>,
     world: Option<usize>,
-    /// Its supplier gave a value.
-    begun: bool,
+    /// How many values its supplier gave.
+    given: usize,
     /// Its newest value, where that is changes and not the first: some reader may not have had it.
     newest: Vec<u32>,
     /// Its next value is all that is held then: a reader's state started over.
@@ -213,14 +213,15 @@ impl Fed1 {
     /// Input `input` of type `ty`, held as `port`, fed by `supplier`, of world `world`.
     fn of(input: &str, ty: &str, port: mr_core::Port, supplier: Box<dyn Supplier>, world: Option<usize>) -> Fed1 {
         let (input, element) = (input.into(), InputElement::of(ty, &[]));
-        Fed1 { input, element, port, supplier, world, begun: false, newest: vec![], anew: false, gone: false }
+        Fed1 { input, element, port, supplier, world, given: 0, newest: vec![], anew: false, gone: false }
     }
 
     /// Its next value; all that is held then, where a reader's state started over.
     fn next(&mut self) -> Vec<u32> {
         let value = self.supplier.next();
         // A first value is all that is held.
-        let first = !std::mem::replace(&mut self.begun, true);
+        let first = self.given == 0;
+        self.given += 1;
         let anew = std::mem::take(&mut self.anew);
         if first || self.port.changes.is_none() {
             return value;
@@ -232,7 +233,7 @@ impl Fed1 {
     /// All its readers hold now, as one value: its first value where it gave none; `None` of an
     /// input whose values are no changes (the program holds its value whole).
     fn now(&mut self) -> Option<Vec<u32>> {
-        if !self.begun {
+        if self.given == 0 {
             return Some(self.next());
         }
         self.anew = false;
@@ -389,7 +390,7 @@ impl Feeder {
         let (name, ty) = input;
         let port = mr_core::input::stored_type(&crate::library(), ty)?;
         let at = self.fed.iter().position(|f| f.input == *name);
-        if at.is_some_and(|k| self.fed[k].begun) && port.changes.is_some() {
+        if at.is_some_and(|k| self.fed[k].given > 0) && port.changes.is_some() {
             return Err(format!("the changes of input node `{name}` were begun by another supplier"));
         }
         let fed = Fed1::of(name, ty, port, supplier, None);
@@ -462,7 +463,7 @@ impl Feeder {
         for f in self.fed.iter_mut().filter(|f| f.world == Some(w)) {
             let before = if f.port.changes.is_some() { f.supplier.held() } else { vec![] };
             f.supplier = supplier(world, &f.input, &f.port, values, before).expect("the world feeds the input");
-            (f.begun, f.newest) = (false, vec![]);
+            (f.given, f.newest) = (0, vec![]);
         }
         Ok(())
     }
@@ -497,8 +498,9 @@ impl Feeder {
     /// changed the members an input of a type of members stands as, a member gone is given no
     /// more, its feed going on; back, it is given what is held now, as one whose readers' state
     /// started over ([`Feeder::restart_inputs`]), never its first value again. One come that was
-    /// never held is fed by the world chosen for its input, from its first value; the others
-    /// go on.
+    /// never held is fed by the world chosen for its input as if held from the start: its feed is
+    /// brought to where the world's others are, value by value, and what is held then is given.
+    /// The others go on.
     fn follow(&mut self, inputs: &[(String, String)]) {
         for f in &mut self.fed {
             let gone = !inputs.iter().any(|(n, _)| *n == f.input);
@@ -518,7 +520,13 @@ impl Feeder {
             let Ok(port) = mr_core::input::stored_type(&lib, ty) else { continue };
             let (_, of, settings) = &self.worlds[world];
             let Some(supplier) = supplier(of, name, &port, settings, vec![]) else { continue };
-            self.fed.push(Fed1::of(name, ty, port, supplier, Some(world)));
+            let mut fed = Fed1::of(name, ty, port, supplier, Some(world));
+            let others = self.fed.iter().filter(|f| f.world == Some(world));
+            for _ in 0..others.map(|f| f.given).max().unwrap_or(0) {
+                fed.next();
+            }
+            fed.anew = true;
+            self.fed.push(fed);
         }
     }
 
@@ -639,13 +647,36 @@ mod tests {
     /// The settings of [`moving`].
     const START: &[mr_core::KnobDecl] = &[crate::setting::count("start", 0.0, (0.0, 100.0), "where")];
 
-    /// The feeder of [`moving`] alone, as that member of input `world`.
-    fn feeder() -> Feeder {
-        let feed: Member = |path| (path == changing().0).then_some(moving as crate::NewFeed);
+    /// The number of each value, from where it starts: a value that is no change.
+    fn counting(values: &[f64]) -> crate::Feed {
+        let mut at = values[0] as u32;
+        Box::new(move || {
+            at += 1;
+            vec![at]
+        })
+    }
+
+    /// The first member of the library's worlds whose values are no changes.
+    fn whole() -> (String, mr_core::Port) {
+        let members = crate::worlds()[0].1.members();
+        members.into_iter().find(|m| m.1.changes.is_none()).map(|m| (m.0, m.1)).expect("a world with a value given whole")
+    }
+
+    /// The feeder of the members `held` of input `world`: [`moving`] and [`counting`].
+    fn feeding(held: &[(String, String)]) -> Feeder {
+        let feed: Member = |path| match path {
+            _ if path == changing().0 => Some(moving as crate::NewFeed),
+            _ if path == whole().0 => Some(counting as crate::NewFeed),
+            _ => None,
+        };
         let (_, one) = crate::worlds().swap_remove(0);
         let world = World { settings: START, feed, small: &[], ..one };
-        let input = (all().remove(0), changing().1.category_name());
-        Feeder::among(&[("moving", world)], &[input], &[]).unwrap()
+        Feeder::among(&[("moving", world)], held, &[]).unwrap()
+    }
+
+    /// The feeder of [`moving`] alone, as that member of input `world`.
+    fn feeder() -> Feeder {
+        feeding(&[(all().remove(0), changing().1.category_name())])
     }
 
     /// A reader of changes: the cells it holds, `values` heard.
@@ -709,6 +740,45 @@ mod tests {
         assert_eq!((&anew.0, &kept.0), (&filled(0, 7), &filled(0, 7)));
         kept.hear(&feeder.values());
         assert_eq!(kept.0, filled(0, 8));
+    }
+
+    /// A member held for the first time while the feeds go on (an edge begins to be observed) is
+    /// given what one held from the start holds, whether its values are changes or whole, also of
+    /// a world set anew since; and its feed goes on from there, value for value.
+    #[test]
+    fn a_member_first_held_while_running_is_given_what_is_held_now() {
+        let of = |m: (String, mr_core::Port)| (format!("world.{}", m.0), m.1.category_name());
+        let (moved, counted) = (of(changing()), of(whole()));
+        let both = [moved.clone(), counted.clone()];
+        for (first, start, steps) in [(&counted, 0, 5), (&moved, 0, 5), (&counted, 50, 2), (&moved, 50, 2), (&counted, 50, 0)] {
+            let (mut always, mut late) = (feeding(&both), feeding(std::slice::from_ref(first)));
+            let mut kept = Reader::default();
+            // The cells of the changes among `values`, and the others.
+            let split = |values: Vec<InputValue>| values.into_iter().partition::<Vec<_>, _>(|v| v.0 == moved.0);
+            let run = |always: &mut Feeder, late: &mut Feeder, kept: &mut Reader, n: usize| {
+                (0..n).for_each(|_| {
+                    kept.hear(&split(always.values()).0);
+                    assert_eq!(late.values().len(), 1);
+                });
+            };
+            if start > 0 {
+                run(&mut always, &mut late, &mut kept, 3);
+                [&mut always, &mut late].into_iter().for_each(|f| f.set("world", "start", f64::from(start)).unwrap());
+            }
+            run(&mut always, &mut late, &mut kept, steps);
+            late.follow(&both);
+            let ((changes, held), (now, given)) = (split(always.values()), split(late.values()));
+            kept.hear(&changes);
+            assert_eq!(kept.0, filled(start, steps as i32));
+            assert!(given == held, "the count, {} held first, {steps} steps from {start}", first.0);
+            if *first == counted {
+                let mut anew = Reader::default();
+                anew.hear(&now);
+                assert!(anew.0 == kept.0, "the cells, {steps} steps from {start}");
+            }
+            let sorted = |f: &mut Feeder| f.values().into_iter().map(|v| (v.0, v.2)).collect::<BTreeMap<_, _>>();
+            assert_eq!(sorted(&mut late), sorted(&mut always), "the feeds go on");
+        }
     }
 
     #[test]
