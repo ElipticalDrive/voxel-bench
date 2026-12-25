@@ -548,7 +548,7 @@ N6  o  must   all f: Function | declares(f, domain(f)) and declares(f, "how it r
 N6w p  must   "each output of a component is written by exactly one of its functions"
 N6f o:12-23 may "a function states that its calls run in bands: consecutive calls in the domain's order (items in order, a grid row by row) sharing room its code declares and waiting for each other, as the threads of one group on a GPU"
 N6g p  must   all f: Function | band(f) > 1 => (domain(f) = Items or domain(f) = Grid)
-                and (no i: Input | reads(f, i, OwnIndex)) and "its dynamic form is its node's own code"
+                and (no i: Input | reads(f, i, OwnIndex))
               -- a band of no call is a mismatch of facts; each refusal names the function
 N6h p  must   all f: Function | band(f) > 1 => "at most the largest band each API it has code for runs (scalar any, WGSL 256); a wider one is refused, naming both"
 N6b o  must   all f: Function | writes(f, State) and not declares(f, reads(State)) => state_from_declared_reads(f)

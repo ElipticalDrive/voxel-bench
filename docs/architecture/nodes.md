@@ -50,7 +50,7 @@ One that has to run regardless states itself not pure, or reads something that m
 - **◇** A band is consecutive calls in the domain's order (items in order, a grid row by row),
   sharing room its component's code declares; one call alone by default. A band is over items
   or a grid and reads nothing at its own index; it is at most the largest band each API it has
-  code for runs, and its node's own code runs it, never a form the system makes call by call.
+  code for runs, and its node's own code runs it.
   A writer in bands is never fused into its reader, and a node in bands is never split or put
   on a work group. Each refusal names the function and why.
 - **◇** A scatter writes into a grid whose size it states for the frame from a value it reads
