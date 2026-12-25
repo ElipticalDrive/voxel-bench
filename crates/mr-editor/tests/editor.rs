@@ -2356,9 +2356,14 @@ fn a_save_writes_the_program_as_asked_off_the_ui_thread_and_an_edit_meanwhile_st
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     let asked = e.graphs[0].doc.text();
-    // The file becomes a pipe: the save is held until the test reads it.
-    fs::remove_file(&file).unwrap();
-    assert!(std::process::Command::new("mkfifo").arg(&file).status().unwrap().success());
+    // The file becomes a pipe: the save is held until the test reads it. The pipe takes the
+    // file's time and its place in one step: the program's watch, which goes by the time, would
+    // else read the pipe and build from it, taking what the save writes in the test's place.
+    let held = file.with_extension("held");
+    let run = |c: &str, with: &[&PathBuf]| assert!(std::process::Command::new(c).args(with).status().unwrap().success());
+    run("mkfifo", &[&held]);
+    run("touch", &[&PathBuf::from("-r"), &file, &held]);
+    fs::rename(&held, &file).unwrap();
     for line in ["add-node a some_component", "save"] {
         e.push(Command::parse(line).unwrap());
     }
