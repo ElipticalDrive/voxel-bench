@@ -320,6 +320,9 @@ pub struct Program {
     /// their original's words at each run's start.
     kept_nodes: HashSet<usize>,
     slots: Vec<Slot>,
+    /// The late slots no value came for before this run, until given what they start as
+    /// ([`Program::fit_late`]).
+    starting: HashSet<usize>,
     /// The last run's slots: memory a value of the same size may take again this run when
     /// nothing else holds it (buffers, Rust values).
     last: Vec<Slot>,

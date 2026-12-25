@@ -57,9 +57,11 @@ fn knobs_of(words: &[u32]) -> Vec<f64> {
 
 impl Program {
     /// Gives each late slot the value its source held at the end of the run before, or the
-    /// empty value of its type in the first run. A grid's that changed size is made empty
-    /// where it is read ([`Program::fit_late`]).
+    /// empty value of its type where it held none (the first run). One whose reader states what
+    /// it starts as is given that, and a grid's that changed size is made empty, where it is
+    /// read ([`Program::fit_late`]).
     pub(super) fn carry_late(&mut self) {
+        self.starting.clear();
         let mut late: Vec<(usize, usize)> = self.plan.late.iter().map(|(&l, &s)| (l, s)).collect();
         late.sort();
         // Per source, the late slot given its value first: another late slot of the same source
@@ -69,6 +71,9 @@ impl Program {
             let stored = self.plan.ports[l].stored.expect("checked: a late edge has a stored form");
             if let Some(&first) = given.get(&source) {
                 self.copy_slot(first, l);
+                if self.starting.contains(&first) {
+                    self.starting.insert(l);
+                }
                 continue;
             }
             given.insert(source, l);
@@ -78,6 +83,7 @@ impl Program {
                 continue;
             }
             self.slots[l] = Slot { native: Some((stored.download)(&[], None, stored.held)), ..Slot::default() };
+            self.starting.insert(l);
         }
     }
 

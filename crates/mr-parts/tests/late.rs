@@ -376,6 +376,90 @@ fn linked() -> mr_core::Library {
     lib
 }
 
+/// Planted: `sized` (a frame's size, its knobs `w` and `h`), `ramp` (over that frame) and over it
+/// too ten times `last` plus `x` ([`mr_parts::planted::tens`]), `last` stating that it starts as
+/// `x` (`tens`) or nothing (`tens_undeclared`).
+fn starting() -> mr_core::Library {
+    use mr_core::{Component, DynNode, KnobDecl, Knobs};
+    use mr_parts::planted::{self, tens};
+    const RAMP: &str = "
+fn $self.ramp(px: vec2<u32>, extent: vec2<u32>) -> u32 {
+    return ((px.y * extent.x + px.x) * 7u + 3u) % 61u;
+}
+";
+    let mut lib = mr_parts::library();
+    let apis = planted::apis(&lib);
+    let part = move |inputs: &[&'static str], run, code: [&'static str; 2], new: fn(&Knobs) -> Box<dyn DynNode>| Component {
+        inputs: inputs.iter().map(|n| planted::list(n, apis)).collect(),
+        outputs: vec![planted::list("out", apis)],
+        functions: vec![run],
+        code: vec![(apis.0, code[0]), (apis.1, code[1])],
+        ..Component::new("A planted node.", mr_core::node_maker(new))
+    };
+    let tens = move |starts: Option<&'static str>| {
+        let run = planted::over_frame("tens", &[1, 2], apis);
+        let mut c = part(&["size", "x", "last"], run, [tens::CODE, tens::TEXT], |_| Box::new(tens::Tens));
+        c.inputs[2].starts_as = starts;
+        c
+    };
+    let sized = move || Component {
+        knobs: ["w", "h"].map(|name| KnobDecl { name, doc: "planted", default: 4.0, ..KnobDecl::NONE }).to_vec(),
+        new: mr_core::node_maker(|k| Box::new(planted::Given(["w", "h"].map(|n| k.get(n) as u32).to_vec()))),
+        ..planted::size(&[], apis)
+    };
+    lib.components_mut().extend([
+        ("sized", mr_core::component_maker(sized)),
+        ("ramp", mr_core::component_maker(move || part(&["size"], planted::over_frame("ramp", &[], apis), [planted::RAMP, RAMP], |_| Box::new(planted::Ramp)))),
+        ("tens", mr_core::component_maker(move || tens(Some("x")))),
+        ("tens_undeclared", mr_core::component_maker(move || tens(None))),
+    ]);
+    lib
+}
+
+/// An input stating what it starts as ([`mr_core::Port::starts_as`]) holds over a late edge, where
+/// no value came before (the first run, the first of another size), that input's value of the same
+/// run, not the empty one: on the CPU and the GPU, fused or not, what it starts as written just
+/// before it (on the GPU in its batch in every other run). That value is stored, the edge saying
+/// why; one stating none begins empty and has it fused.
+#[test]
+fn a_late_input_starts_as_the_value_it_states() {
+    let lib = starting();
+    for (component, declared) in [("tens", true), ("tens_undeclared", false)] {
+        for (gpu, fuse) in [(false, true), (false, false), (true, true), (true, false)] {
+            let g = built(|s| {
+                let unit = gpu.then(|| s.unit(&["gpu"]));
+                let z = s.node("sized").named("z");
+                let x = mr_testing::placed(s.node("ramp").named("x"), unit);
+                let t = mr_testing::placed(s.node(component).named("t"), unit);
+                x.read("size", z.out("size"));
+                t.read("size", z.out("size"));
+                t.read("x", x.out("out"));
+                t.read("last", t.out("out")).late();
+                s.output(t.out("out")).named("t");
+            });
+            let said = format!("{component}, gpu {gpu}, fuse {fuse}");
+            let Some(mut p) = mr_testing::made(&g, &lib, options(fuse)) else {
+                eprintln!("SKIPPED: {said}");
+                continue;
+            };
+            let how = p.edges().iter().find(|e| e.edge.contains("t.x")).unwrap().how.clone();
+            match (&how, fuse) {
+                (EdgeHow::Fused, true) => assert!(!declared, "{said}"),
+                (EdgeHow::Stored(why), true) => assert!(declared && why.contains("`last`, bound late, starts as this value"), "{said}: {why}"),
+                (how, _) => assert!(matches!(how, EdgeHow::Stored(_)), "{said}: {how:?}"),
+            }
+            for [w, h] in [[4, 4], [5, 3], [3, 5]] {
+                p.set_knob("z", "w", f64::from(w)).unwrap();
+                p.set_knob("z", "h", f64::from(h)).unwrap();
+                for by in if declared { [11, 111, 1111] } else { [1, 11, 111] } {
+                    let want: Vec<u32> = (0..w * h).map(|i| (i * 7 + 3) % 61 * by).collect();
+                    assert_eq!(mr_testing::stored_words(&mut p)["t"], want, "{said}, {w} x {h}, {by} times x");
+                }
+            }
+        }
+    }
+}
+
 /// A port of numbers, each a word: native only.
 fn numbers(name: &'static str) -> mr_core::Port {
     mr_core::Port::of::<Vec<u32>>(name).stored(mr_core::Stored {

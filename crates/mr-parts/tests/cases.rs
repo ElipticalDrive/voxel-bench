@@ -806,6 +806,38 @@ fn a_component_has_the_ports_of_the_type_it_states() {
     assert_eq!(mr_core::meta::refused(&lib), ["node type `planted_nameless` has no identity (`is`), so no component could state it"]);
 }
 
+/// An input starting as another over a late edge names one of its own type that starts as none
+/// itself, which each function reading the one reads too, and every component of the type states
+/// the same; else it is refused, saying which of these fails.
+#[test]
+fn an_input_starts_as_one_that_can_give_it_its_value() {
+    let hinting = |starts: Option<&'static str>, reads: &[usize]| {
+        let mut c = pick_last();
+        c.inputs.extend([Port { starts_as: starts, ..list("hint").optional() }, list("more").optional()]);
+        c.functions[0].reads = reads.iter().map(|&input| Read::Input { input, how: Access::AtAny }).collect();
+        c
+    };
+    let mut lib = library();
+    let refusal = |lib: &mr_core::Library, c: &Component| mr_core::meta::refusal(lib, "odd", c);
+    let said = |why: &str| Some(format!("component `odd` of node type `planted_pick`: its input `hint` {why}"));
+    assert_eq!(refusal(&lib, &hinting(Some("v"), &[0, 1])), None);
+    for (starts, reads, why) in [
+        ("nothing", &[0, 1][..], "starts as `nothing`, which is no other input of its type"),
+        ("hint", &[0, 1], "starts as `hint`, which is no other input of its type"),
+        ("v", &[1], "starts as `v`, which the function `pick` reading it does not read"),
+    ] {
+        assert_eq!(refusal(&lib, &hinting(Some(starts), reads)), said(why));
+    }
+    let mut chained = hinting(Some("more"), &[0, 1, 2]);
+    chained.inputs[2].starts_as = Some("v");
+    assert_eq!(refusal(&lib, &chained), said("starts as `more`, which starts as another itself"));
+    let mut open = hinting(Some("more"), &[0, 1, 2]);
+    open.inputs[1..].iter_mut().for_each(|p| p.stored = None);
+    assert!(refusal(&lib, &open).is_some_and(|e| e.contains("it has no stored form")));
+    lib.components_mut().push(("even", mr_core::component_maker(move || hinting(None, &[0, 1]))));
+    assert_eq!(refusal(&lib, &hinting(Some("v"), &[0, 1])), said("starts as `v` over a late edge, and that of `even` starts empty"));
+}
+
 /// The planted source's type, checked by nodes taking `T` and giving `G`.
 fn values_checked_by<T: 'static, G: 'static>() -> NodeType {
     let checked_by = vec![CheckedBy { inputs: vec![EdgeOf::of::<T>()], outputs: vec![EdgeOf::of::<G>()] }];

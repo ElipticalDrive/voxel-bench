@@ -1626,6 +1626,36 @@ pub mod asked {
     }
 }
 
+/// Over the frame, ten times its input `last` (its third) plus its input `x` (its second): what a
+/// value over a late edge began as is read off its digits.
+pub mod tens {
+    use mr_core::{DynNode, Io};
+
+    /// The node.
+    pub struct Tens;
+
+    pub const CODE: &str = concat!(module_path!(), "::{tens}");
+
+    pub const TEXT: &str = "
+fn $self.tens(px: vec2<u32>, extent: vec2<u32>, x: $type.x, last: $type.last) -> u32 {
+    return 10u * last + x;
+}
+";
+
+    #[inline]
+    pub fn tens(_: &Tens, _: [u32; 2], _: [u32; 2], x: &u32, last: &u32) -> u32 {
+        10 * last + x
+    }
+
+    impl DynNode for Tens {
+        fn call(&mut self, _: usize, io: &mut Io) {
+            let (x, last): (&Vec<u32>, &Vec<u32>) = (io.input(1), io.input(2));
+            let out: Vec<u32> = x.iter().zip(last).map(|(x, l)| 10 * l + x).collect();
+            io.put(0, out);
+        }
+    }
+}
+
 /// How a planted writer of a colour makes and reads values of its port's type without naming
 /// it: the port's stored form's `upload` and `download` (`mr_core::Stored`), found by the test.
 #[derive(Clone, Copy)]

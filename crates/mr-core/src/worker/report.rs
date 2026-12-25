@@ -121,6 +121,8 @@ pub struct DeclaredPort {
     pub need: Need,
     /// Whether it takes an asynchronous edge ([`Port::asynchronous`]).
     pub asynchronous: bool,
+    /// The input it starts as over a late edge ([`Port::starts_as`](field@Port::starts_as)).
+    pub starts_as: Option<&'static str>,
     /// The inputs whose features it carries ([`Port::carries`](field@Port::carries)).
     pub carries: Vec<&'static str>,
     /// The parts it gives on demand ([`Port::gives`]).
@@ -139,6 +141,7 @@ impl Declared {
             ty: p.ty_name,
             need: p.need,
             asynchronous: p.asynchronous,
+            starts_as: p.starts_as,
             carries: p.carries.clone(),
             gives: p.gives.clone(),
         };
@@ -163,7 +166,7 @@ impl Declared {
             let like = ports.iter().find(|p| p.ty_name == d.ty).map(|p| (*p).clone());
             let like = like.unwrap_or_else(|| Port { ty_name: d.ty, ..Port::of::<Unknown>(d.name) });
             let (need, asynchronous) = (d.need, d.asynchronous);
-            Port { name: d.name, need, asynchronous, carries: d.carries.clone(), gives: d.gives.clone(), within: vec![], only_with: vec![], reads: vec![], ..like }
+            Port { name: d.name, need, asynchronous, starts_as: d.starts_as, carries: d.carries.clone(), gives: d.gives.clone(), within: vec![], only_with: vec![], reads: vec![], ..like }
         };
         let name = self.name;
         Component {
@@ -218,6 +221,7 @@ fn names_in(m: &mut In) -> io::Result<Vec<&'static str>> {
 pub(super) fn declared_out(m: Out, d: &Declared) -> Out {
     let port = |m: Out, p: &DeclaredPort| {
         let m = need_out(m.str(p.name).str(p.ty), &p.need).u32(p.asynchronous as u32);
+        let m = option(m, &p.starts_as, |m, s| m.str(s));
         names_out(names_out(m, &p.carries), &p.gives)
     };
     let m = count(count(option(m.str(d.name).str(d.doc), &d.node_type, |m, t| m.str(t)), &d.inputs, port), &d.outputs, port);
@@ -233,7 +237,8 @@ pub(super) fn declared_out(m: Out, d: &Declared) -> Out {
 pub(super) fn declared_in(m: &mut In) -> io::Result<Declared> {
     let port = |m: &mut In| {
         let (name, ty, need, asynchronous) = (m.name()?, m.name()?, need_in(m)?, m.u32()? != 0);
-        Ok(DeclaredPort { name, ty, need, asynchronous, carries: names_in(m)?, gives: names_in(m)? })
+        let starts_as = optional(m, In::name)?;
+        Ok(DeclaredPort { name, ty, need, asynchronous, starts_as, carries: names_in(m)?, gives: names_in(m)? })
     };
     let (name, doc, node_type) = (m.name()?, m.name()?, optional(m, In::name)?);
     let (inputs, outputs) = (list(m, port)?, list(m, port)?);
@@ -351,7 +356,7 @@ mod tests {
         let types = |make: crate::MakeNodeType| Library::new(vec![], vec![("numbers", make)], vec![]);
         let c = Component {
             is: Some(TypeId::of::<u32>()),
-            inputs: vec![Port { need: Need::OneOf("either"), asynchronous: true, ..Port::of::<u32>("a") }],
+            inputs: vec![Port { need: Need::OneOf("either"), asynchronous: true, starts_as: Some("c"), ..Port::of::<u32>("a") }],
             outputs: vec![Port { carries: vec!["a"], ..Port::of::<f32>("b") }],
             knobs: vec![knob],
             meta: &[("is", "technique")],
@@ -364,7 +369,7 @@ mod tests {
         assert_eq!(back, declared);
         let lib = Declared::added(types(|| NodeType { is: Some(TypeId::of::<f32>()), ..Default::default() }), &[back]);
         let held = lib.component("mine").unwrap();
-        let ports = |c: &Component| c.inputs.iter().chain(&c.outputs).map(|p| (p.name, p.ty_name, p.need, p.asynchronous, p.carries.clone())).collect::<Vec<_>>();
+        let ports = |c: &Component| c.inputs.iter().chain(&c.outputs).map(|p| (p.name, p.ty_name, p.need, p.asynchronous, p.starts_as, p.carries.clone())).collect::<Vec<_>>();
         assert_eq!(ports(&held), ports(&c));
         assert_eq!((declared.node_type, held.is), (Some("numbers"), Some(TypeId::of::<f32>())));
         assert_eq!((held.doc, held.knobs, held.meta), (c.doc, c.knobs, c.meta));

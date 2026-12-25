@@ -41,6 +41,10 @@ pub struct Port {
     /// For an input: whether it takes an asynchronous edge (a value arriving at a time not
     /// known in advance; see [`crate::Program`]). An input that does not declare it refuses one.
     pub asynchronous: bool,
+    /// For an input: the input (by name) whose value of the same run it holds over a late edge
+    /// where no value came before ([`Port::starts_as`](fn@Port::starts_as)); none: the empty
+    /// value of its type.
+    pub starts_as: Option<&'static str>,
     /// Regions of its type's values ([`Region`]): on an input, the node accepts only values
     /// inside each region whose knob setting it is made with; on an output, it gives only
     /// values inside each region whose knob setting it is made with.
@@ -242,6 +246,7 @@ impl Port {
             element: None,
             need: Need::Always,
             asynchronous: false,
+            starts_as: None,
             within: vec![],
             type_fns: vec![],
             offers: vec![],
@@ -569,6 +574,14 @@ impl Port {
     /// holds the next value its producer finished, or the empty value of its type.
     pub fn asynchronous(mut self) -> Port {
         self.asynchronous = true;
+        self
+    }
+    /// An input that, over a late edge, where no value came before (the first run, the first
+    /// after its state started over or its grid changed size), holds this run's value of the
+    /// input `input`, of the same type (the empty value where that one is not connected). What
+    /// such an input may name is checked ([`crate::meta::refused`]).
+    pub fn starts_as(mut self, input: &'static str) -> Port {
+        self.starts_as = Some(input);
         self
     }
     /// A type of open functions with an empty value ([`Empty`]).

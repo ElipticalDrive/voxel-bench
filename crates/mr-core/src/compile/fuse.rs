@@ -190,6 +190,8 @@ fn refused(
         Some("fed by an iterated edge: its first value is a copy".to_string())
     } else if !on {
         Some("fusion is off".to_string())
+    } else if let Some(i) = (0..plan.nodes[n].bound.len()).find(|&i| plan.start_of(n, i) == Some(slot)) {
+        Some(format!("its input `{}`, bound late, starts as this value, which is then stored", plan.nodes[n].decl.inputs[i].name))
     } else if marks.get(&(n, input)) == Some(&false) {
         Some("marked `apart`".to_string())
     } else if !matches!(plan.nodes[n].decl.functions[f].domain, Domain::Grid(_)) {

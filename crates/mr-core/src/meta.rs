@@ -260,7 +260,9 @@ pub(crate) fn checks(made: &Made, name: &str, t: &NodeType) -> (Vec<Vec<&'static
 /// form, one of a type whose form offers no value carrying a meaning ([`offers_meaning`]), one
 /// reading a part only with a feature that is none of its own, a technique whose subtype no
 /// reference of its type states ([`subtype`]), a node type without an identity, one listed twice, a
-/// declared check of a source's type that is none ([`checks`]), a component compared that two
+/// declared check of a source's type that is none ([`checks`]), an input starting as none that can
+/// give it its value, or as another of its type's components does not
+/// ([`Port::starts_as`](fn@Port::starts_as)), a component compared that two
 /// references judge equally, two probes of one edge type ([`undecided`]).
 pub fn refused(lib: &Library) -> Vec<String> {
     let made = lib.made();
@@ -628,6 +630,35 @@ fn port_misfit(made: &Made, t: &str, ty: &NodeType, name: &str, c: &Component) -
     })
 }
 
+/// Why an input of component `name` (`c`) of node type `t` cannot start as the input it names
+/// ([`Port::starts_as`](fn@Port::starts_as)), if so: that is no other input of its type starting as
+/// none itself, their type has no stored form or gives parts on demand (which the two may hold
+/// differently), a function reads the one and not the other, or another component of the type
+/// states otherwise.
+fn start_misfit(made: &Made, t: &str, name: &str, c: &Component) -> Option<String> {
+    c.inputs.iter().enumerate().find_map(|(i, p)| {
+        let said = |why: String| Some(format!("component `{name}` of node type `{t}`: its input `{}` {why}", p.name));
+        let of_type = made.parts.iter().filter(|q| same_type(&q.component, c));
+        let other = of_type.flat_map(|q| q.component.inputs.iter().map(move |o| (q.name, o))).find(|(_, o)| o.name == p.name && o.starts_as != p.starts_as);
+        if let Some((q, o)) = other {
+            let as_said = |s: Option<&str>| s.map_or("empty".to_string(), |s| format!("as `{s}`"));
+            return said(format!("starts {} over a late edge, and that of `{q}` starts {}", as_said(p.starts_as), as_said(o.starts_as)));
+        }
+        let start = p.starts_as?;
+        let Some(k) = c.inputs.iter().position(|q| q.name == start && q.typed() == p.typed() && q.name != p.name) else {
+            return said(format!("starts as `{start}`, which is no other input of its type"));
+        };
+        if c.inputs[k].starts_as.is_some() {
+            return said(format!("starts as `{start}`, which starts as another itself"));
+        }
+        if p.stored_form().is_none() || p.parts.is_some() {
+            return said(format!("starts as `{start}`, and values of its type cannot be handed from one input to another: it has no stored form, or gives parts on demand"));
+        }
+        let f = c.functions.iter().find(|f| f.reads_input(i) && !f.reads_input(k))?;
+        said(format!("starts as `{start}`, which the function `{}` reading it does not read", f.name))
+    })
+}
+
 /// [`misfit`] within its node type.
 fn misfit_in_type(made: &Made, name: &str, c: &Component) -> Option<String> {
     match made.type_at(c).map(|t| &made.types[t]) {
@@ -640,7 +671,7 @@ fn misfit_in_type(made: &Made, name: &str, c: &Component) -> Option<String> {
             (!offers_meaning(ty)).then(|| {
                 format!("component `{name}` of node type `{t}`: the form of its type offers no value carrying a meaning to the checks, so no node of it is compared, nor stated unchecked by a value of the form")
             })
-        }).or_else(|| port_misfit(made, t, ty, name, c)).or_else(|| {
+        }).or_else(|| port_misfit(made, t, ty, name, c)).or_else(|| start_misfit(made, t, name, c)).or_else(|| {
             let probe = fit(ty, c.meta).ok().flatten() == Some(Meaning::Probe);
             match c.probes {
                 None if probe => Some(format!("component `{name}`: a probe stating no input it probes (`probes`)")),

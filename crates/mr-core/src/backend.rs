@@ -575,6 +575,17 @@ impl Plan {
         }
         slot
     }
+    /// The slot whose value of this run input `i` of node `n`, bound late, holds where no value
+    /// came before ([`Port::starts_as`](fn@Port::starts_as)); none where it states none, or
+    /// what it names is not bound or holds another type.
+    pub(crate) fn start_of(&self, n: usize, i: usize) -> Option<usize> {
+        let node = &self.nodes[n];
+        let name = node.decl.inputs[i].starts_as?;
+        let late = node.bound[i].filter(|l| self.late.contains_key(l))?;
+        let from = node.bound[node.decl.inputs.iter().position(|p| p.name == name)?]?;
+        let (a, b) = (&self.ports[from], &self.ports[late]);
+        ((a.ty, a.held) == (b.ty, b.held)).then_some(from)
+    }
     /// Which output of its node `slot` is (a late slot: its source).
     pub fn writer_port(&self, slot: usize) -> usize {
         let slot = self.late_source(slot);

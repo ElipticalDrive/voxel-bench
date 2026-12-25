@@ -681,6 +681,7 @@ impl Program {
                 arrived_root: arriving.iter().flat_map(|a| a.shadows.iter().map(move |&s| (s, a.root))).collect(),
                 arriving,
                 slots: (0..slot_count).map(|_| Slot::default()).collect(),
+                starting: HashSet::new(),
                 last: (0..slot_count).map(|_| Slot::default()).collect(),
                 scratch: vec![vec![]; slot_count],
                 read: HashMap::new(),
