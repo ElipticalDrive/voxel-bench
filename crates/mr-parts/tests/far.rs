@@ -6,6 +6,8 @@
 //! as members, as a group, a colour above full white); what would have the far machine run twice
 //! in a run is refused, said so; a type with no stored form between machines is refused before anything runs, naming
 //! the edge and both machines; a wrong key is refused; the far process killed is reported, named.
+//! Started again, it is connected to anew by what is compiled from then on, and no running program
+//! goes on with it, its state gone.
 //! A type with parts crosses holding what its readers here read: the far side gives exactly that.
 //! A switch and an edit here leave the far side's nodes running, their state kept; an edit of
 //! what runs there is refused, naming the machine and what differs, compiled anew or handed to
@@ -1555,6 +1557,60 @@ fn an_input_holds_what_the_compiled_program_holds_beside_a_work_group() {
 }
 
 /// The numbers' count this run: the far counter's (the second number less the first).
+/// A far side that ended and runs again is connected to anew by whatever is compiled from then on,
+/// also while a program still holds the connection lost; not running, the compile is refused,
+/// naming the machine.
+#[test]
+fn a_connection_lost_is_handed_to_no_program_compiled_after() {
+    let there = program(Some("far-again"), "counter", "plus");
+    let serve = || {
+        let side = start("far-again", "k");
+        far::reach("far-again", side.1, key("k"));
+        side
+    };
+    let side = serve();
+    let (mut one, mut two) = (compile(&there).unwrap(), compile(&there).unwrap());
+    assert_eq!((values(&mut one).unwrap()[0], values(&mut two).unwrap()[0]), (1001, 1002));
+    drop(side);
+    // Found by nobody yet: no run was made since.
+    let refused = compile(&there).err().expect("nothing serves the machine");
+    assert!(refused.contains("machine `far-again` at ") && !refused.contains("the connection failed"), "{refused}");
+    let side = serve();
+    assert_eq!(values(&mut compile(&there).unwrap()).unwrap()[0], 1001);
+    // Found by a run of one, both holding it: one made again runs, the other's stays lost.
+    let lost = values(&mut one).expect_err("its far side is gone");
+    assert!(lost.contains("machine `far-again` at ") && lost.contains("the connection failed"), "{lost}");
+    drop(one);
+    let mut one = compile(&there).unwrap();
+    assert_eq!(values(&mut one).unwrap()[0], 1001);
+    values(&mut two).expect_err("its far side is gone");
+    drop(side);
+}
+
+/// A structure handed to a program whose far side ended and runs again is refused, naming the
+/// machine: the state there is lost, which is that program's failure, found by its next run.
+#[test]
+fn a_structure_handed_goes_on_with_no_far_side_begun_again() {
+    let serve = || {
+        let side = start_built("far-begun", "k", "switched");
+        far::reach("far-begun", side.1, key("k"));
+        side
+    };
+    let side = serve();
+    let there = switched("far-begun", "counted");
+    let mut p = waited(&there).unwrap();
+    assert_eq!((count(&mut p), count(&mut p)), (1, 2));
+    drop(side);
+    let _side = serve();
+    let mut g = there.structure.clone();
+    g.inputs.iter_mut().find(|i| i.name == "v").expect("the view").fields.retain(|(k, _)| k != "switchable.shine");
+    p.take_structure(&g);
+    let refused = p.took_structure().expect("builds are waited for").expect_err("the count there is lost");
+    assert!(refused.contains("machine `far-begun` at "), "{refused}");
+    let lost = values(&mut p).expect_err("its far side is gone");
+    assert!(lost.contains("machine `far-begun` at ") && lost.contains("the connection failed"), "{lost}");
+}
+
 fn count(p: &mut Program) -> u32 {
     let v = values(p).unwrap();
     v[1] - v[0]

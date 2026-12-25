@@ -72,7 +72,10 @@
 //!
 //! The far side dying, or the connection dropping, is the failure of that machine's run,
 //! named with the machine and its address, as a worker's death is; the caller waits for nothing
-//! beyond the read that finds it, and no time limit is built in.
+//! beyond the read that finds it, and no time limit is built in. A connection lost is given to no
+//! program compiled from then on: that is said once, naming the machine, and the program connects
+//! anew, or is refused where nothing answers there. It takes over from no program whose nodes ran
+//! over the one lost: their state is gone, which is that program's failure.
 //!
 //! The connection is not encrypted: what crosses can be read on the way, the key included.
 //! Hiding it is a tunnel's work.
@@ -103,7 +106,7 @@ use std::{
     collections::HashMap,
     io::{self, Read as _},
     net::{SocketAddr, TcpListener, TcpStream},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, PoisonError, TryLockError},
 };
 
 use crate::{
@@ -456,18 +459,41 @@ static OPEN: Mutex<Open> = Mutex::new(vec![]);
 
 impl Session {
     /// The connection to far machine `machine` running `identity` (that of section `section`
-    /// of its [`cut`], of this program): one a program holds already where there is one, told nothing yet
+    /// of its [`cut`], of this program): one a program holds already where there is one that
+    /// goes on ([`Session::lives`]), told nothing yet
     /// ([`Session::tell`]), else [`Session::open`], told `told`.
     fn of(machine: &str, section: usize, identity: &str, told: &Told) -> Result<Arc<Session>, String> {
         let key = (machine.to_string(), identity.to_string());
         let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
-        open.retain(|(_, s)| s.strong_count() > 0);
-        if let Some(s) = open.iter().find(|(k, _)| *k == key).and_then(|(_, s)| s.upgrade()) {
+        if let Some(s) = Session::held(&mut open, &key) {
             return Ok(s);
         }
         let s = Arc::new(Session::open(machine, section, identity, told)?);
         open.push((key, Arc::downgrade(&s)));
         Ok(s)
+    }
+
+    /// The one of `key` in `open`, where a program holds it and it goes on. Those that do not are
+    /// taken out, each one lost said with its machine.
+    fn held(open: &mut Open, key: &(String, String)) -> Option<Arc<Session>> {
+        open.retain(|(_, s)| s.upgrade().is_some_and(|s| {
+            let lives = s.lives();
+            if !lives {
+                eprintln!("{}: the connection is lost: what is compiled from now on connects anew", s.at());
+            }
+            lives
+        }));
+        open.iter().find(|(k, _)| k == key).and_then(|(_, s)| s.upgrade())
+    }
+
+    /// Whether the connection goes on, as far as this side can tell without asking the far one
+    /// or waiting: one in the middle of a shot is not known to be lost.
+    fn lives(&self) -> bool {
+        match self.state.try_lock() {
+            Ok(mut state) => state.lives(&self.at()),
+            Err(TryLockError::Poisoned(e)) => e.into_inner().lives(&self.at()),
+            Err(TryLockError::WouldBlock) => true,
+        }
     }
 
     /// Connects to far machine `machine`, as the run says where it is, shows it the key, names
@@ -571,11 +597,29 @@ impl State {
     /// `talk` on the connection to the far side, `at`; broken, there is none from then on.
     fn asking<T>(&mut self, at: &str, talk: impl FnOnce(&mut TcpStream) -> io::Result<T>) -> Result<T, String> {
         let stream = self.stream.as_mut().map_err(|e| e.clone())?;
-        talk(stream).map_err(|e| {
-            let lost = format!("{at}: the connection failed ({e}): the far side ended or is cut off");
-            self.stream = Err(lost.clone());
-            lost
-        })
+        talk(stream).map_err(|e| self.lost(at, &e.to_string()))
+    }
+
+    /// There is no connection to the far side, `at`, from now on, for `why`: what is said of it.
+    fn lost(&mut self, at: &str, why: &str) -> String {
+        let lost = format!("{at}: the connection failed ({why}): the far side ended or is cut off");
+        self.stream = Err(lost.clone());
+        lost
+    }
+
+    /// [`Session::lives`]. The far side speaks only when asked, so between two askings there is
+    /// nothing to read of a connection that goes on; one that ended reads as its end.
+    fn lives(&mut self, at: &str) -> bool {
+        let Ok(stream) = &self.stream else { return false };
+        let read = stream.set_nonblocking(true).and_then(|()| stream.peek(&mut [0]));
+        let why = match (read, stream.set_nonblocking(false)) {
+            (Err(e), Ok(())) if e.kind() == io::ErrorKind::WouldBlock => return true,
+            (Ok(0), _) => "closed there".into(),
+            (Ok(_), _) => "it spoke unasked".into(),
+            (Err(e), _) => e.to_string(),
+        };
+        self.lost(at, &why);
+        false
     }
 
     /// `change` asked of the far side's program, between two of its runs, which may start state

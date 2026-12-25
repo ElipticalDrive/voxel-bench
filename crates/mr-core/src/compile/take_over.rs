@@ -321,8 +321,11 @@ impl Program {
         for (n, w) in words {
             self.with_node(n, |d| d.take_words(w));
         }
-        let runs = map.crossing.iter().filter_map(|(n, otherwise)| Some((self.far_run(*n)?, otherwise)));
-        runs.into_iter().try_for_each(|(run, otherwise)| run.tell(otherwise))
+        let runs = || map.crossing.iter().filter_map(|(n, otherwise)| Some((*n, self.far_run(*n)?, otherwise)));
+        for (n, run, _) in runs() {
+            map.nodes[n].and_then(|m| old.far_run(m)).map_or(Ok(()), |was| run.goes_on_from(was))?;
+        }
+        runs().try_for_each(|(_, run, otherwise)| run.tell(otherwise))
     }
 
     /// Takes over what runs in `old` by `map`, made ready ([`Program::make_ready`]): node

@@ -757,6 +757,16 @@ impl Running {
         self.run.nodes.iter().any(|(id, without)| was(id).is_some_and(|w| w.1 != *without))
     }
 
+    /// Refused where the same nodes ran in `was` over a connection lost since: this one's began
+    /// anew there, and would go on with a state that is gone.
+    pub(crate) fn goes_on_from(&self, was: &Running) -> Result<(), String> {
+        let (now, before) = (&self.session, &was.session);
+        if Arc::ptr_eq(now, before) || self.run.identity != was.run.identity || before.lives() {
+            return Ok(());
+        }
+        Err(format!("{}: the connection its nodes ran over is lost, their state with it", before.at()))
+    }
+
     /// Whether node `node` runs there.
     pub(crate) fn has(&self, node: &str) -> bool {
         self.run.nodes.iter().any(|n| n.0 == node)
