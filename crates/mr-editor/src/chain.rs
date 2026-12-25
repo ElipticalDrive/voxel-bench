@@ -4,7 +4,7 @@
 //! ([`mr_parts::chain::Effect`]), and the structure output it refines where it names one
 //! ([`Setting`]); the changes the user makes to it are [`Change`]s, the same from the pane, a
 //! script and the kept lines.
-use mr_core::{BuiltStructure, Library};
+use mr_core::{BuiltStructure, Library, structure::End};
 pub use mr_parts::chain::Effect;
 
 /// The chain as the editor holds it: its effects, in order, and the structure output it refines by
@@ -124,12 +124,75 @@ pub fn carriers(lib: &Library) -> Vec<(&'static str, String)> {
 /// The outputs of `graph`, by name, each with the name of its type (those of no known node's
 /// port left out).
 pub fn outputs(graph: &BuiltStructure, lib: &Library) -> Vec<(String, String)> {
-    let ty = |end: &mr_core::structure::End| {
+    let ty = |end: &End| {
         let node = graph.nodes.iter().find(|n| n.id == end.node)?;
         let c = lib.component(&node.component)?;
         c.outputs.iter().find(|o| o.name == end.port).map(|o| o.category_name())
     };
     graph.outputs.iter().filter_map(|(name, end)| Some((name.clone(), ty(end)?))).collect()
+}
+
+/// A value the chain needs that no output of the structure gives, and the node outputs an edge
+/// of it carries one from, none of which is an output: any of them, added as an output, gives it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Missing {
+    pub effect: String,
+    pub ty: String,
+    pub from: Vec<End>,
+}
+
+/// What `chain` needs that `graph` could give by an output more, each type once: the type its
+/// first effect refines where no output is of it, then every other input of an effect that
+/// neither an output nor a view feeding the refined output is of.
+pub fn missing(chain: &Setting, graph: &BuiltStructure, lib: &Library) -> Vec<Missing> {
+    let given = outputs(graph, lib);
+    let parts: Vec<(&str, mr_core::Component)> = chain.effects.iter().filter_map(|e| Some((e.component.as_str(), lib.component(&e.component)?))).collect();
+    let Some((first, c)) = parts.first() else { return vec![] };
+    let carried = mr_parts::chain::carried;
+    let Some(refines) = carried(c).and_then(|o| c.inputs.iter().find(|i| i.name == o.carries[0])) else { return vec![] };
+    let refined = match &chain.refines {
+        Some(name) => given.iter().find(|(n, _)| n == name),
+        None => given.iter().find(|(_, t)| *t == refines.category_name()),
+    };
+    let mut needed: Vec<(&str, String)> = vec![];
+    match refined {
+        // Which views feed it is known only once there is an output to refine.
+        None if chain.refines.is_none() => needed.push((*first, refines.category_name())),
+        None => {}
+        Some((name, _)) => {
+            let fed = mr_parts::chain::feeding(graph, name);
+            let views: Vec<&str> = graph.inputs.iter().filter(|i| fed.contains(&i.name)).map(|i| i.ty.as_str()).collect();
+            for (effect, c) in &parts {
+                let Some(out) = carried(c) else { continue };
+                // Not the value it refines, nor its history.
+                for i in c.inputs.iter().filter(|i| i.name != out.carries[0] && i.ty != out.ty) {
+                    let ty = i.category_name();
+                    let is_given = given.iter().any(|g| g.1 == ty) || views.contains(&ty.as_str());
+                    if !is_given && needed.iter().all(|n| n.1 != ty) {
+                        needed.push((*effect, ty));
+                    }
+                }
+            }
+        }
+    }
+    let carries = |end: &End, ty: &str| {
+        let node = graph.nodes.iter().find(|n| n.id == end.node);
+        let c = node.and_then(|n| lib.component(&n.component));
+        c.is_some_and(|c| c.outputs.iter().any(|o| o.name == end.port && o.category_name() == ty))
+    };
+    needed
+        .into_iter()
+        .map(|(effect, ty)| {
+            let mut from: Vec<End> = vec![];
+            for e in graph.edges.iter().map(|e| &e.from) {
+                if carries(e, &ty) && !from.contains(e) && graph.outputs.iter().all(|o| o.1 != *e) {
+                    from.push(e.clone());
+                }
+            }
+            Missing { effect: effect.into(), ty, from }
+        })
+        .filter(|m| !m.from.is_empty())
+        .collect()
 }
 
 /// Of `carriers`, the components the chain may take after `graph`: those refining a type one of

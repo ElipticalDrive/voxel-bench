@@ -7,8 +7,9 @@ use mr_core::Library;
 
 use super::{inspector::rows, tip::Tip};
 use crate::{
-    chain::{Change, carriers, offered, outputs},
-    command::Command,
+    chain::{Change, carriers, missing, offered, outputs},
+    command::{Command, Which},
+    doc::Edit,
     editor::Editor,
 };
 
@@ -61,6 +62,24 @@ impl Chain {
                     }
                 });
             });
+        }
+        // What the chain lacks and an edge of the shown program carries: offered as an output,
+        // added only as the user says.
+        let lacking = editor.shown().map_or(vec![], |o| missing(&editor.chain, o.doc.graph(), lib));
+        let mut added = None;
+        for m in &lacking {
+            ui.label(format!("`{}` needs a `{}`, which no output gives:", m.effect, m.ty));
+            for from in &m.from {
+                if ui.button(format!("add output {} ({from})", from.port)).clicked() {
+                    added = Some(from.clone());
+                }
+            }
+        }
+        if let Some((from, o)) = added.zip(editor.shown()) {
+            let g = o.doc.graph();
+            let taken = |n: &str| g.nodes.iter().any(|m| m.id == n) || g.inputs.iter().any(|i| i.name == n) || g.outputs.iter().any(|o| o.0 == n);
+            let name = (1..).map(|i| if i == 1 { from.port.clone() } else { format!("{}{i}", from.port) }).find(|n| !taken(n)).expect("unbounded");
+            editor.push(Command::Edit(Which::Shown, Edit::AddOutput { name, from }));
         }
         let last = editor.chain.effects.len().saturating_sub(1);
         ScrollArea::vertical().id_salt("chain").auto_shrink(false).show(ui, |ui| {

@@ -1591,3 +1591,18 @@ fn a_slider_walks_a_logarithmic_range_in_ratio() {
     assert!(said.iter().any(|s| s.contains("geometric mean")) && said.iter().any(|s| s.contains("steps of 1") && s.contains("here 4.")), "{said:?}");
     assert!((slider_place(&log, 10.0) - 0.5).abs() < 1e-12);
 }
+
+/// A post effect needing what no output gives, but an edge of the structure carries: the chain
+/// offers to add that output, and with it added the offer goes; nothing is added unasked.
+#[test]
+fn a_needed_output_an_edge_carries_is_offered() {
+    let mut h = Hand::new("spine", "chain-add depth_of_field\nshow chain\nwait compiled");
+    h.settle();
+    let outputs = |h: &Hand| h.app.editor.shown().unwrap().doc.graph().outputs.iter().map(|o| (o.0.clone(), o.1.node.clone(), o.1.port.clone())).collect::<Vec<_>>();
+    assert_eq!(outputs(&h).len(), 1);
+    let offer = h.find("add output hits (prim.hits)").center();
+    h.click(offer);
+    h.settle();
+    assert_eq!(outputs(&h)[1..], [("hits".to_string(), "prim".to_string(), "hits".to_string())]);
+    assert!(!h.texts.iter().any(|t| t.0.starts_with("add output")), "{}", h.text());
+}
