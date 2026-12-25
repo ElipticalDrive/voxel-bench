@@ -16,6 +16,8 @@
 //! name them), stated by knobs of the input node giving it (`input view : camera data lighting=1`),
 //! each 0 (not requested, as where nothing is said) or 1. They change nothing of its value: a node taking its features from the view
 //! ([`crate::featured::by_view`]) is made with those its view holds.
+pub(crate) mod poses;
+
 use mr_core::{ApiType, Category, Field, InputKnob, Number, Parts, Port, Region, Stored, Takes, TypePart, Value};
 
 use crate::featured::{VIEWED, part};

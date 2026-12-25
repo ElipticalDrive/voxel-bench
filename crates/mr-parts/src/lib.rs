@@ -361,6 +361,7 @@ pub(crate) mod indirect;
 pub mod blend;
 pub mod double;
 pub mod paced;
+pub(crate) mod picked;
 pub(crate) mod real;
 pub mod probe;
 pub mod tree_mesh;

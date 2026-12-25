@@ -3,6 +3,7 @@
 //! distance, each camera stating its own two numbers. A reader of the footprint takes it from the
 //! hit (the part `footprint` of hits, given by whoever casts the ray), never from the camera data.
 pub mod exact;
+pub mod moving;
 
 use std::sync::Arc;
 
