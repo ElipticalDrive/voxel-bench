@@ -1,0 +1,35 @@
+# The repository
+
+What stands where and how it is checked. What the project is: the [overview](overview/README.md);
+installing and trying it: the [root README](../README.md).
+
+**State:** the foundation is being rebuilt from an empty skeleton to
+[docs/architecture/](architecture/README.md). The previous tree (its renderers,
+GUI, tools and documents) is kept under the git tag `old-tree`.
+
+## Layout
+
+- `crates/mr-core`: what every part shares; it names no component and no edge type.
+- `crates/mr-parts`: the library. One directory per component (`components/<name>/`) and per
+  edge type (`edges/<name>/`), found by its `build.rs`; adding one is adding its directory. The
+  shipped renderers are Rust programs, one file each (`programs/<name>.rs`), known by that name.
+- `crates/mr-editor`: the editor (`multirenderer` alone, or `multirenderer edit [RENDERER...]`):
+  its [tour](overview/editor-tour.md) and its [reference](editor/README.md).
+- `crates/mr-yardsticks`: one pipeline written by hand, the yardstick for speed.
+- `src/`: the command line: `multirenderer parts` lists the library; `run`, `show`,
+  `time` and `fly` take a shipped renderer's name (`spine`; `fly` opens a window to fly in, its speeds and limits
+  options: `--speed`, `--fast`, `--look`, `--mouse`, `--pitch-limit`; the compile options are
+  given as `--option=NAME=VALUE`, e.g. `--option=fuse=off`, listed with `multirenderer --help`); `builds` lists the
+  builds kept on disk, `builds clear` removes them (`MR_BUILDS_LIMIT` sets their size limit,
+  4 GB by default).
+
+## Checking
+
+`python3 scripts/check.py` lints the architecture's symbolic form
+([docs/target-architecture.spec](target-architecture.spec); `scripts/spec.py ID` prints a
+rule), builds, runs clippy and the tests, warnings counting as failures
+(one Windows target is
+cross-checked with clippy; `all` checks both and makes the release build; full logs in
+`target/logs/`). Among the tests are the
+binding tests: code outside a part's directory never names it, and a copy of the tree with
+only new part directories added builds and lists them.

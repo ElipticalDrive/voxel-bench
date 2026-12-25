@@ -1,30 +1,10 @@
 # MultiRenderer
 
-**New here? Begin with the [overview](docs/overview/README.md):** what a renderer is in this project,
-with pictures, and how techniques are written, combined and checked.
-
 MultiRenderer is a research project and a toolkit for building and testing ultra-high-performance
-renderers of voxel worlds.
-
-**State:** the foundation is being rebuilt from an empty skeleton to
-[docs/architecture/](docs/architecture/README.md). The previous tree (its renderers,
-GUI, tools and documents) is kept under the git tag `old-tree`.
-
-## Layout
-
-- `crates/mr-core`: what every part shares; it names no component and no edge type.
-- `crates/mr-parts`: the library. One directory per component (`components/<name>/`) and per
-  edge type (`edges/<name>/`), found by its `build.rs`; adding one is adding its directory. The
-  shipped renderers are Rust programs, one file each (`programs/<name>.rs`), known by that name.
-- `crates/mr-editor`: the editor (`multirenderer` alone, or `multirenderer edit [RENDERER...]`):
-  its [tour](docs/overview/editor-tour.md) and its [reference](docs/editor/README.md).
-- `crates/mr-yardsticks`: one pipeline written by hand, the yardstick for speed.
-- `src/`: the command line: `multirenderer parts` lists the library; `run`, `show`,
-  `time` and `fly` take a shipped renderer's name (`spine`; `fly` opens a window to fly in, its speeds and limits
-  options: `--speed`, `--fast`, `--look`, `--mouse`, `--pitch-limit`; the compile options are
-  given as `--option=NAME=VALUE`, e.g. `--option=fuse=off`, listed with `multirenderer --help`); `builds` lists the
-  builds kept on disk, `builds clear` removes them (`MR_BUILDS_LIMIT` sets their size limit,
-  4 GB by default).
+renderers of voxel worlds. A renderer is a short Rust program that joins techniques; each technique
+is written once, checked by itself and freely combined with the others, on the CPU and the GPU.
+**The [overview](docs/overview/README.md) shows what that means, with pictures.** How the repository
+is laid out and checked is in [docs/development.md](docs/development.md).
 
 ## Install
 
@@ -63,17 +43,6 @@ tile of the View and fly with W A S D and the mouse (Esc gives the keyboard back
 program is read only: press `open as my own copy` in the Text pane and give a file name to edit it.
 The [tour of the editor](docs/overview/editor-tour.md) goes on from there; the Keys pane lists every
 key and gesture.
-
-## Checking
-
-`python3 scripts/check.py` lints the architecture's symbolic form
-([docs/target-architecture.spec](docs/target-architecture.spec); `scripts/spec.py ID` prints a
-rule), builds, runs clippy and the tests, warnings counting as failures
-(one Windows target is
-cross-checked with clippy; `all` checks both and makes the release build; full logs in
-`target/logs/`). Among the tests are the
-binding tests: code outside a part's directory never names it, and a copy of the tree with
-only new part directories added builds and lists them.
 
 ## License
 
