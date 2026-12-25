@@ -394,7 +394,9 @@ const NEED_THEIR_STATE: &[(&str, &str)] = &[];
 #[test]
 fn a_state_made_of_a_value_given_whole_is_not_made_again_while_it_stands() {
     let _keep = mr_core::Keep::new();
-    let lib = mr_parts::library();
+    // What feeds a node may be a generator, which stands in a structure as a technique.
+    let shipped = mr_parts::library();
+    let lib = shipped.components().iter().fold(shipped.clone(), |lib, (name, make)| with(&lib, name, make()));
     let (mut shown, mut again, mut left) = (0, vec![], vec![]);
     for (name, make) in lib.components() {
         let c = make();

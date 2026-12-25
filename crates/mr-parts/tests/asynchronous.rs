@@ -2572,7 +2572,8 @@ fn adding(slow: &Arc<Slow>) -> Library {
 fn a_knob_reaches_the_open_functions_over_its_node_wherever_they_are_made_again() {
     let slow = Arc::new(Slow::default());
     let free = slow.clone();
-    within(Duration::from_secs(60), move || free.let_all(), move || {
+    // Two programs of each of 15 structures: each has 30 s of its own below.
+    within(Duration::from_secs(240), move || free.let_all(), move || {
         // Its many programs find the devices open (a keep counts on the thread taking it).
         let _keep = mr_core::Keep::new();
         const ADD: u32 = 2_000_000_000;
