@@ -49,6 +49,8 @@
 //! recompilation: each combination near the present one is compiled apart, folded as here
 //! ([`crate::compile::Switching`]).
 //!
+//! Which of the features requested the values shown use is asked of [`used`].
+//!
 //! A feature of the system itself concerns no value and is none of these: [`crate::of_system`].
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -267,11 +269,53 @@ fn views<'g>(structure: &'g BuiltStructure, lib: &Library, node: &str) -> Vec<(&
     fed.map(|i| (i, stated_by(lib, &i.ty))).filter(|(_, s)| !s.is_empty()).collect()
 }
 
+/// Whether the view `i` requests `feature`: its knob, as set last, is 1.
+fn asks(i: &InputSpec, feature: &str) -> bool {
+    i.fields.iter().rev().find(|f| f.0 == feature).is_some_and(|f| f.1 == 1.0)
+}
+
+/// The features requested that the values `shown` use, each with the view requesting it, in the
+/// order of the structure's inputs and what their types state; any other could be switched off
+/// with no value of `shown` changed. Used is a feature on for a node feeding one of them, by every
+/// view feeding that node that requests it: on where the node declares it ([`Port::features`]) and
+/// is made with it, or reads it as a part of the view. A value shown that holds the part itself
+/// uses it too. `None` where that cannot be told: the structure is refused as far as its features
+/// are traced, or `shown` names what is not in it.
+pub fn used(structure: &BuiltStructure, lib: &Library, shown: &[End]) -> Option<Vec<(String, &'static str)>> {
+    let made = crate::compile::featured(structure, lib);
+    if !made.refused.is_empty() {
+        return None;
+    }
+    let (g, lib) = (&made.featured, &*made.lib);
+    // Per node looked at, the features it uses where they are requested of it.
+    let mut uses: Vec<(String, BTreeSet<&'static str>)> = vec![];
+    let mut seen: HashSet<String> = HashSet::new();
+    for end in shown.iter().flat_map(|e| g.sources(e)) {
+        let port = crate::groups::output(g, lib, &end).ok()?;
+        uses.push((end.node.clone(), port.parts.map_or(&[][..], |p| p.stated).iter().copied().collect()));
+        seen.extend(feeding(g, &end.node));
+    }
+    for n in g.nodes.iter().filter(|n| seen.contains(&n.id)) {
+        let c = lib.component(&n.component)?;
+        let without = g.without(&n.id);
+        let declared = c.inputs.iter().chain(&c.outputs).flat_map(Port::features).map(|f| f.name);
+        let read = c.inputs.iter().flat_map(|p| &p.reads).map(|(part, _)| *part);
+        uses.push((n.id.clone(), declared.filter(|f| !without.contains(f)).chain(read).collect()));
+    }
+    let mut used: HashSet<(&str, &str)> = HashSet::new();
+    for (node, features) in &uses {
+        for (i, stated) in views(g, lib, node) {
+            used.extend(stated.iter().filter(|f| features.contains(*f) && asks(i, f)).map(|f| (i.name.as_str(), *f)));
+        }
+    }
+    let stated = g.inputs.iter().flat_map(|i| stated_by(lib, &i.ty).iter().map(move |f| (i.name.as_str(), *f)));
+    Some(stated.filter(|u| used.contains(u)).map(|(i, f)| (i.to_string(), f)).collect())
+}
+
 /// The features the views feeding `node` request (their stated parts with knob 1), and the
 /// views' names, in the structure's order.
 fn requested(structure: &BuiltStructure, lib: &Library, node: &str) -> (BTreeSet<&'static str>, Vec<String>) {
     let views = views(structure, lib, node);
-    let asks = |i: &InputSpec, s: &str| i.fields.iter().rev().find(|f| f.0 == s).is_some_and(|f| f.1 == 1.0);
     let out = views.iter().flat_map(|&(i, stated)| stated.iter().copied().filter(move |s| asks(i, s)));
     (out.collect(), views.iter().map(|(i, _)| i.name.clone()).collect())
 }

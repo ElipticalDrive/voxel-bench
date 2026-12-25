@@ -280,12 +280,17 @@ fn set_node(input: bool, new: fn(&Knobs) -> Box<dyn DynNode>) -> Component {
 /// A planted view: one word, stating the feature `lit`.
 struct Look;
 
-/// A component reading a planted view: what makes its type one of the library's.
-fn viewed() -> Component {
+/// A port of the planted view.
+fn look() -> Port {
     const PARTS: &[crate::TypePart] = &[crate::TypePart { name: "lit", doc: "", needs: &[] }];
     let view = |_| Port::of::<Look>("view").stored(crate::Stored::new(1, |_| vec![0], |_, _, _| Box::new(Look)));
     let port = view(0).parts(crate::Parts { parts: PARTS, variant: crate::variant(view), stated: &["lit"], members: false, input_knobs: &[] });
-    Component { inputs: vec![port], ..component(true, num("out")) }
+    Port { name: "view", ..port }
+}
+
+/// A component reading a planted view: what makes its type one of the library's.
+fn viewed() -> Component {
+    Component { inputs: vec![look()], ..component(true, num("out")) }
 }
 
 /// The view `v`, read by nothing, requesting `value` of [`SKIP_UNCHANGED`].
@@ -589,6 +594,82 @@ fn a_feature_no_port_declares_is_refused_by_name() {
     let why = with("asks_undeclared").err().expect("refused").iter().map(|e| e.to_string()).collect::<Vec<_>>().join("\n");
     assert!(why.contains("b:") && why.contains("`planted_feature`") && why.contains("only_with"), "{why}");
     with("asks_declared").unwrap_or_else(|e| panic!("{e:?}"));
+}
+
+/// The features used by what is shown, by view: one on for a node the value shown is made
+/// through, though its output carries nothing on and says so of no feature; one read as a part of
+/// the view; one held by the view itself, shown as it enters or passed on. Not used: one no node
+/// on the way declares, one of a view that does not feed what is shown, one not requested. A
+/// structure whose features are refused, a component not known and an output there is none of
+/// tell nothing.
+#[test]
+fn the_features_used_are_those_on_for_what_feeds_the_values_shown() {
+    const LIT: crate::Feature = crate::Feature { name: "lit", doc: "", concerns: &[] };
+    let mut lib = lib();
+    let declares = || Component { inputs: vec![look(), Port::of::<u32>("extra").optional().only_with(LIT)], ..component(true, num("out")) };
+    let reads = || Component { inputs: vec![look().reads("lit")], ..component(true, num("out")) };
+    let passes = || component(true, look().carries("view"));
+    let passes = move || Component { inputs: vec![look()], ..passes() };
+    let gives = || Component { inputs: vec![look()], ..component(true, num("out").only_with(LIT)) };
+    lib.components_mut().push(("declares", crate::component_maker(declares)));
+    lib.components_mut().push(("reads", crate::component_maker(reads)));
+    lib.components_mut().push(("passes", crate::component_maker(passes)));
+    lib.components_mut().push(("gives", crate::component_maker(gives)));
+    let of = |lit: f64, more: &dyn Fn(&Structure)| {
+        built(|s| {
+            let v = s.input("Look").named("v").field("lit", lit);
+            let w = s.input("Look").named("w").field("lit", 1.0);
+            let on = |component: &str, name: &str, view| {
+                let n = s.node(component).named(name);
+                n.read("view", view);
+                n
+            };
+            let through = s.node("double").named("through");
+            through.read("in", on("declares", "a", v).out("out"));
+            on("viewed", "beside", v);
+            on("declares", "other", w);
+            on("reads", "part", v);
+            on("passes", "passed", v);
+            more(s);
+        })
+    };
+    let used = |g: &BuiltStructure, shown: &[(&str, &str)]| {
+        let shown: Vec<End> = shown.iter().map(|&(node, port)| End { node: node.into(), port: port.into() }).collect();
+        crate::features::used(g, &lib, &shown)
+    };
+    let (v, w) = (("v".to_string(), "lit"), ("w".to_string(), "lit"));
+    let g = of(1.0, &|_| {});
+    let supported = crate::features::apply(&{
+        let mut g = g.clone();
+        g.outputs.push(("o".into(), End { node: "through".into(), port: "out".into() }));
+        g
+    }, &lib).unwrap().1;
+    assert!(supported[0].supported.is_empty(), "the output says it supports it: {supported:?}");
+    for (shown, uses) in [
+        (&[][..], vec![]),
+        (&[("through", "out")], vec![v.clone()]),
+        (&[("beside", "out")], vec![]),
+        (&[("other", "out")], vec![w.clone()]),
+        (&[("other", "out"), ("beside", "out"), ("through", "out")], vec![v.clone(), w.clone()]),
+        (&[("part", "out")], vec![v.clone()]),
+        (&[("passed", "view")], vec![v.clone()]),
+        (&[("v", crate::structure::INPUT_PORT)], vec![v.clone()]),
+    ] {
+        assert_eq!(used(&g, shown), Some(uses), "{shown:?}");
+    }
+    let off = of(0.0, &|_| {});
+    assert_eq!(used(&off, &[("through", "out"), ("part", "out"), ("passed", "view")]), Some(vec![]), "not requested");
+    assert_eq!(used(&g, &[("through", "nothing")]), None);
+    let unknown = of(1.0, &|s| {
+        s.node("nothing").named("unknown");
+    });
+    assert_eq!(used(&unknown, &[("unknown", "out")]), None);
+    let refused = of(0.0, &|s| {
+        let gives = s.node("gives").named("gives");
+        gives.read("view", s.input("Look").named("x"));
+        s.node("double").named("reader").read("in", gives.out("out"));
+    });
+    assert_eq!(used(&refused, &[("beside", "out")]), None);
 }
 
 #[test]
