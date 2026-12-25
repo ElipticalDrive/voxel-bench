@@ -1279,6 +1279,9 @@ impl Document {
                 if let Some((from, to)) = e.renames() {
                     code.added = std::mem::take(&mut code.added).into_iter().map(|(m, at)| (m.renamed(&from, &to), at)).collect();
                 }
+                if let Edit::RenameUnit { name, to } = e {
+                    code.added.iter_mut().filter(|a| a.0 == Made::Unit(name.clone())).for_each(|a| a.0 = Made::Unit(to.clone()));
+                }
                 code.added.extend(new);
                 code.live = None;
                 continue;
@@ -1459,6 +1462,17 @@ impl Document {
             Edit::SetGateKnob { edge: id, gate, knob, value } => {
                 let value = value.map(Value::Number);
                 Ok((source.gate_knob(edge(id)?, *gate, knob, value.as_ref()).map_err(at)?, None))
+            }
+            Edit::RemoveUnit { name: n } => Ok((source.remove(unit(n)?, &[]).map_err(at)?, None)),
+            Edit::RenameUnit { name: n, to } => {
+                if to == n {
+                    return Ok((vec![], None));
+                }
+                if g.topology.units.iter().any(|u| u.name == *to) || added(&Made::Unit(to.clone())).is_some() {
+                    return Err(format!("`{to}` is the name of a unit already"));
+                }
+                let places = g.topology.units.iter().find(|u| u.name == *n).map(|u| &u.places);
+                Ok((source.rename(unit(n)?, said(places, Call::Named, "")?, to).map_err(at)?, None))
             }
             Edit::RemoveNode { id } => {
                 let made = node(id)?;

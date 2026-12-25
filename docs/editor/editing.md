@@ -44,11 +44,11 @@ A field, a unit of a node and a knob of a node not built yet are set in the call
 (`.field`, `.within`, `.knob`), or one added after the calls on the object. A node is removed
 (its `let` and the statements of its edges; refused where its name is used elsewhere, at that
 line), renamed (its `.named` literal, or one added), an input and an output renamed so, an edge
-unbound (its statement) or rebound (both). The canvas edits what it added before a build as
+unbound (its statement) or rebound (both). A unit is renamed and removed as a node is. The canvas edits what it added before a build as
 what the structure recorded. Plain means made once (no loop, no closure),
 by a call the structure recorded in the document's own file (or by an edit on the canvas since
-it was built, whose place the editor keeps), bound to a name of its own. Any other edit is refused, naming the source line that
-made the node, edge or input it touches (or the file): its structure is edited in the source.
+it was built, whose place the editor keeps), bound to a name of its own. Any other edit is refused,
+naming the source line that prevents it (or the file): there the structure is edited in the source.
 
 **The source is the document.** Such a document is its source's text, shown in the Text pane
 (and in the graph pane's `📄 text`), highlighted as Rust: typed there;

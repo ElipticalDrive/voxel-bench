@@ -623,6 +623,21 @@ fn a_canvas_edit_is_an_edit_of_the_source() {
     assert!(app.editor.refused.as_ref().is_some_and(|r| r.starts_with("line 2 of what is pasted: `nowhere`")), "{:?}", app.editor.refused);
     assert_eq!(text(&app), removed);
 
+    // A unit renamed, also one added since it was built: its `named`, the nodes' text as it
+    // is. Removed while used: refused at the line using it.
+    edit(&mut app, Edit::AddUnit { name: "gpu".into(), devices: vec!["gpu".into()] });
+    edit(&mut app, Edit::SetUnit { id: "raster".into(), unit: Some("gpu".into()) });
+    let put_on = text(&app);
+    edit(&mut app, Edit::RenameUnit { name: "gpu".into(), to: "card".into() });
+    let renamed_unit = put_on.replacen(".named(\"gpu\")", ".named(\"card\")", 1);
+    assert_eq!(text(&app), renamed_unit, "{:?}", app.editor.refused);
+    edit(&mut app, Edit::RemoveUnit { name: "card".into() });
+    let used_at = format!(":{}: `gpu` is used there", line(&renamed_unit, ".within(gpu)"));
+    assert!(app.editor.refused.as_ref().is_some_and(|r| r.contains(&used_at)), "{:?}", app.editor.refused);
+    edit(&mut app, Edit::SetUnit { id: "raster".into(), unit: None });
+    edit(&mut app, Edit::RemoveUnit { name: "card".into() });
+    assert_eq!(text(&app), removed, "{:?}", app.editor.refused);
+
     // Typing and canvas edits on one history, undone and made again in the order made.
     let typed = removed.replacen(".field(\"w\", 320)", ".field(\"w\", 321)", 1);
     app.editor.push(Command::Code(Which::Shown, Typing::Text(typed.clone())));
