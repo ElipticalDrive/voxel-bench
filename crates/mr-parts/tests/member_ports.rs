@@ -19,8 +19,8 @@ use mr_core::check::{Sampling, Score, check};
 use mr_core::structure::Settings;
 use mr_core::known::{self, Expect, Frame, Known, given};
 use mr_core::{
-    Access, Builds, Category, Component, Domain, DynNode, EdgeOf, Extent, FnDecl, BuiltStructure, Io, KnobDecl, Library, MetaField, NodeType, Options,
-    Out, Parts, Port, Read, Stored, TypePart, Value, Write,
+    Access, Builds, Category, Component, Domain, DynNode, EdgeOf, Extent, FnDecl, BuiltStructure, InputOf, Io, KnobDecl, Library, MetaField, NodeType, Options,
+    Out, OutputOf, Parts, Port, Read, Stored, TypePart, Value, Write,
 };
 use mr_parts::planted::{self, nested};
 use mr_testing::{built, placed};
@@ -319,6 +319,8 @@ type Ports = Vec<(&'static str, EdgeOf)>;
 
 /// A planted node type known by `T`.
 fn planted_type<T: Any>(inputs: Ports, outputs: Ports, form: &'static [MetaField]) -> NodeType {
+    let inputs = inputs.into_iter().map(|(name, e)| InputOf::new(name, e)).collect();
+    let outputs = outputs.into_iter().map(|(name, e)| OutputOf::new(name, e)).collect();
     NodeType { doc: "planted", is: Some(TypeId::of::<T>()), inputs, outputs, form, ..Default::default() }
 }
 
@@ -462,12 +464,19 @@ fn unhinted() -> Vec<Known> {
 const REFERENCE: &[(&str, &str)] = &[("is", "reference")];
 const TECHNIQUE: &[(&str, &str)] = &[("is", "technique")];
 
-/// The planted library with the generators [`Hinted`] is fed by.
+/// The planted library with the generators [`Hinted`] is fed by, its type naming the `hint` some
+/// components have.
 fn hinted_library() -> Library {
     let mut lib = duo_library();
     lib.components_mut().retain(|(name, _)| !name.starts_with("up_"));
     let words = || planted_type::<Seeded<false>>(vec![], vec![("out", EdgeOf::of::<Vec<u32>>())], &[MetaField::IS_SOURCE]);
     lib.types_mut().push(("planted_words", words));
+    mr_testing::retyped(&mut lib, "planted_up", || {
+        let hint = InputOf::new("hint", EdgeOf::of::<Vec<u32>>()).had_by_some().needed_by_some();
+        let mut ty = planted_type::<Up>(vec![("in", EdgeOf::of::<Listed>())], vec![("out", EdgeOf::of::<Listed>())], &[MetaField::IS_COMPARED]);
+        ty.inputs.push(hint);
+        ty
+    });
     lib.components_mut().extend([
         ("seeded_member", mr_core::component_of::<Duo>(seeded::<true>)),
         ("seeded_words", mr_core::component_of::<Seeded<false>>(seeded::<false>)),

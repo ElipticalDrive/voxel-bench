@@ -285,8 +285,10 @@ impl<'t> Source<'t> {
         }
         let (was, is) = (was.map(|t| t.1).unwrap_or_default(), is.map(|t| t.1).unwrap_or_default());
         let has = |t: &NodeType, output: bool, port: &str| {
-            let mut ports = if output { t.outputs.iter().chain(&[]) } else { t.inputs.iter().chain(&t.optional) };
-            ports.find(|p| p.0 == port).map(|p| p.1.ty)
+            match output {
+                true => t.outputs.iter().find(|o| o.name == port).map(|o| o.edge.ty),
+                false => t.inputs.iter().find(|i| i.name == port).map(|i| i.edge.ty),
+            }
         };
         let (name, stmt) = self.statement(made)?;
         // The node, by the call placing it and by its name after: each with what is called on it.

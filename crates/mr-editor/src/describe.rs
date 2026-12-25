@@ -6,7 +6,7 @@ use std::{
 
 use mr_core::of_system::{OF_SYSTEM, SystemFeature};
 use mr_core::{
-    Component, Feature, BuiltStructure, KnobDecl, Library, Meaning, MetaField, Mode, Need, Number, Port, Stored, TypeFn, ApiDecl, ApiFacts, Cache, EdgeOf, NodeType,
+    Component, Feature, BuiltStructure, KnobDecl, Library, Meaning, MetaField, Mode, Need, Number, Port, Stored, TypeFn, ApiDecl, ApiFacts, Cache, NodeType,
     compile::Output,
     structure::{CONVERSION_FORM, EdgeSpec, End, InputSpec, NodeSpec},
     input, meta,
@@ -244,7 +244,7 @@ fn devices(lib: &Library) -> Vec<Device> {
 }
 
 /// What is said of an input an edge stands unread at.
-pub const UNREAD: &str = "an optional input the component there does without: the edge stands unread, and a component having the input reads it";
+pub const UNREAD: &str = "an input the component there does without: the edge stands unread, and a component having the input reads it";
 
 /// A port of a component; `name`: its type's.
 fn port(p: &Port, name: String) -> PortAbout {
@@ -386,8 +386,9 @@ impl Described {
             WorldAbout { name, doc: w.doc, settings: w.settings, feeds, types, made, picture: Default::default() }
         };
         let node_type = |(name, t): &(&'static str, NodeType)| {
-            let all = |ports: &[(&str, EdgeOf)]| ports.iter().map(|(_, e)| made.edge_named(e)).collect();
-            NodeTypeAbout { name, doc: t.doc, takes: all(&t.inputs), gives: all(&t.outputs), form: t.form }
+            let takes = t.inputs.iter().map(|i| made.edge_named(&i.edge) + i.kind()).collect();
+            let gives = t.outputs.iter().map(|o| made.edge_named(&o.edge) + o.kind()).collect();
+            NodeTypeAbout { name, doc: t.doc, takes, gives, form: t.form }
         };
         let observers = mr_parts::observers();
         Described {
@@ -528,7 +529,7 @@ impl Described {
     }
 
     /// The input `port` that component `name` does without: it has none, and another component of
-    /// its node type has it as an optional one ([`meta::does_without`], over the descriptions, a
+    /// its node type has it ([`meta::does_without`], over the descriptions, a
     /// program's own components among them). An edge into it stays, unread while `name` is there.
     pub fn unread(&self, name: &str, port: &str) -> Option<&PortAbout> {
         let c = self.component(name)?;
@@ -537,10 +538,10 @@ impl Described {
             return None;
         }
         let of_type = self.components.values().chain(self.own.values()).filter(|o| o.node_type.is_some_and(|t| t.0 == ty));
-        of_type.flat_map(|o| &o.inputs).find(|p| p.name == port && p.need == Need::Optional)
+        of_type.flat_map(|o| &o.inputs).find(|p| p.name == port)
     }
 
-    /// Whether the edge `e` stands unread: into an optional input the component there does without.
+    /// Whether the edge `e` stands unread: into an input the component there does without.
     pub fn stands_unread(&self, graph: &BuiltStructure, e: &EdgeSpec) -> bool {
         graph.nodes.iter().find(|n| n.id == e.to.node).is_some_and(|n| self.unread(&n.component, &e.to.port).is_some())
     }

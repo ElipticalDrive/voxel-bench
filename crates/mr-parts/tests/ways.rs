@@ -59,7 +59,7 @@ fn a_part_added_feeds_no_check_until_a_type_lists_it() {
         // The node type of hits of a query, taking the view alone.
         let types = mr_parts::library();
         let of = types.types().iter().find(|(n, _)| *n == "query_hits").expect("a node type").1();
-        let view = *of.inputs.last().expect("the view");
+        let view = *of.inputs.iter().find(|i| i.name == "view").expect("the view");
         NodeType { is: Some(std::any::TypeId::of::<Planted>()), inputs: vec![view], outputs: of.outputs, form: &[MetaField::IS_COMPARED], ..Default::default() }
     }));
     let colour = made.part("random_colours").expect("a generator").component.clone();

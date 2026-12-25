@@ -197,9 +197,8 @@ fn every_component_of_a_nodes_type_stands_in_its_place() {
 
 /// A component lacking an optional input that a structure binds for another component of its type
 /// stands there with that edge left out: it is the structure without it, and runs; an edge into an
-/// input no component of its type has is refused, naming it. The structure is this test's own: a
-/// node of a planted component, a library's one with an optional input more, no reference having
-/// it.
+/// input its type does not name is refused, naming it. The structure is this test's own: a
+/// node of a planted component, a library's one with an optional input more, its type naming it.
 #[test]
 fn a_component_without_an_optional_input_stands_there_without_its_edge() {
     let _keep = mr_core::Keep::new();
@@ -213,6 +212,7 @@ fn a_component_without_an_optional_input_stands_there_without_its_edge() {
         c
     };
     lib.components_mut().push(("planted_more", mr_core::component_maker(more)));
+    mr_testing::retyped(&mut lib, "query_hits", || mr_testing::naming("query_hits", "planted_view", "view"));
     let bound = mr_testing::built(|s| {
         let view = s.input("camera data").named("view");
         let cam = s.node("pinhole_camera").named("cam");

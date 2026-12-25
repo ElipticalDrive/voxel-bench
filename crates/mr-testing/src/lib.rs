@@ -88,6 +88,21 @@ pub fn all_on_gpu(g: &mut BuiltStructure) {
     on_gpu(g, |n| lib.component(&n.component).is_some_and(|c| c.code.iter().any(|(api, _)| !native(api))));
 }
 
+/// The shipped node type `name`, naming an input `more` too, of the edge type of its input `like`,
+/// which some components have and some of those need: what a test's own component of it may have.
+pub fn naming(name: &str, more: &'static str, like: &str) -> mr_core::NodeType {
+    let lib = mr_parts::library();
+    let mut ty = lib.types().iter().find(|(n, _)| *n == name).unwrap_or_else(|| panic!("no node type `{name}`")).1();
+    let like = ty.inputs.iter().find(|i| i.name == like).expect("an input of the type").edge;
+    ty.inputs.push(mr_core::InputOf::new(more, like).had_by_some().needed_by_some());
+    ty
+}
+
+/// Puts `make` in the place of the node type `name` of `lib`.
+pub fn retyped(lib: &mut Library, name: &str, make: mr_core::MakeNodeType) {
+    lib.types_mut().iter_mut().find(|(n, _)| *n == name).unwrap_or_else(|| panic!("no node type `{name}`")).1 = make;
+}
+
 /// The node `id` of `component` as a structure holds one, no knob set, in the default unit.
 pub fn node_of(id: &str, component: &str) -> NodeSpec {
     NodeSpec { id: id.into(), component: component.into(), knobs: vec![], unit: None, api: None, on: vec![], by: None, places: Default::default() }
@@ -904,7 +919,7 @@ pub fn formless(lib: &Library) -> (&'static str, &'static str, Library, Library)
         mr_core::NodeType {
             doc: "planted",
             is: Some(std::any::TypeId::of::<Formless>()),
-            outputs: vec![("out", mr_core::EdgeOf::of::<Formless>())],
+            outputs: vec![mr_core::OutputOf::new("out", mr_core::EdgeOf::of::<Formless>())],
             ..Default::default()
         }
     }

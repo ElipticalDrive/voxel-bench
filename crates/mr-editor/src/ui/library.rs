@@ -196,8 +196,8 @@ fn group(editor: &Editor, ui: &mut Ui, g: &Group, pushed: &mut Vec<Command>) {
             return;
         };
         wrapped(ui, RichText::new(t.doc).weak());
-        let takes = if t.takes.is_empty() { "nothing".into() } else { t.takes.join(", ") };
-        wrapped(ui, RichText::new(format!("takes {takes}; gives {}", t.gives.join(", "))).weak());
+        let takes = if t.takes.is_empty() { "nothing".into() } else { t.takes.join("; ") };
+        wrapped(ui, RichText::new(format!("takes: {takes}. Gives: {}.", t.gives.join("; "))).weak());
         for f in t.form {
             let listed = f.values.iter().map(|v| v.name).collect::<Vec<_>>().join(", ");
             let values = if f.subtype { "a subtype: the values its references state".into() } else { listed };

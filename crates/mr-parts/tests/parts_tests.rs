@@ -46,6 +46,7 @@
 #[path = "groups.rs"] mod groups;
 #[path = "guard.rs"] mod guard;
 #[path = "host.rs"] mod host;
+#[path = "input_kinds.rs"] mod input_kinds;
 #[path = "joints.rs"] mod joints;
 #[path = "kept.rs"] mod kept;
 #[path = "knob_ranges.rs"] mod knob_ranges;

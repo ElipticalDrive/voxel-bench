@@ -89,8 +89,8 @@ pub fn typed(library: &mr_core::Library, component: &str) -> Option<mr_core::str
     let (_, ty) = mr_core::meta::type_of(library, &library.component(component)?)?;
     Some(mr_core::structure::Typed {
         path: format!("mr_parts::parts::{value}"),
-        inputs: ty.inputs.iter().chain(&ty.optional).map(|p| p.0).collect(),
-        outputs: ty.outputs.iter().map(|p| p.0).collect(),
+        inputs: ty.inputs.iter().map(|i| i.name).collect(),
+        outputs: ty.outputs.iter().map(|o| o.name).collect(),
     })
 }
 

@@ -29,7 +29,7 @@ use mr_core::check::{Sampling, Score, check, policy};
 use mr_core::known::{Expect, Frame, Known, given};
 use mr_core::{
     Access, ApiType, Case, Combine, Component, Domain, DynNode, Extent, FnDecl, Io, Keeps, KnobDecl, Mode, Out, Port, Rank, Read, Region,
-    Stored, Value, Write, CheckedBy, EdgeOf, Meaning, MetaField, MetaValue, NodeType,
+    Stored, Value, Write, CheckedBy, EdgeOf, InputOf, Meaning, MetaField, MetaValue, NodeType, OutputOf,
 };
 
 /// The library's first native API and its first other one.
@@ -167,7 +167,9 @@ type Ports = [(&'static str, EdgeOf)];
 
 /// A planted node type of the form [`FORM`], known by `T`.
 fn planted_type<T: Any>(inputs: &Ports, outputs: &Ports) -> NodeType {
-    NodeType { doc: "planted", is: is::<T>(), inputs: inputs.to_vec(), outputs: outputs.to_vec(), form: FORM, ..Default::default() }
+    let inputs = inputs.iter().map(|&(name, e)| InputOf::new(name, e)).collect();
+    let outputs = outputs.iter().map(|&(name, e)| OutputOf::new(name, e)).collect();
+    NodeType { doc: "planted", is: is::<T>(), inputs, outputs, form: FORM, ..Default::default() }
 }
 
 /// The planted node type known by `T`, as a component states it.
@@ -189,6 +191,8 @@ const ONE: Write = Write::Output { port: 0, how: Out::One };
 
 /// Twelve distinct values a frame; with `ties`, one value twice and the largest three times.
 struct Values {
+    /// The output it gives them on.
+    at: usize,
     seed: u32,
     ties: bool,
     frame: u32,
@@ -206,7 +210,7 @@ impl DynNode for Values {
                 v.push(largest);
             }
         }
-        io.put(0, v);
+        io.put(self.at, v);
     }
 }
 
@@ -216,7 +220,7 @@ fn values() -> Component {
         vec![],
         vec![list("values").within(TIES, &[("ties", 1.0)])],
         vec![once("values", 0, vec![ONE])],
-        |k| Box::new(Values { seed: k.get("seed") as u32, ties: k.get("ties") == 1.0, frame: 0 }),
+        |k| Box::new(Values { at: 0, seed: k.get("seed") as u32, ties: k.get("ties") == 1.0, frame: 0 }),
         GENERATOR,
     );
     c.is = is::<Values>();
@@ -887,8 +891,7 @@ fn node_types_of_equal_ports_stand_side_by_side() {
 }
 
 /// A component has the ports of the type it states, by name and edge type: lacking one, giving one
-/// another name or needing one more it is refused, naming the port; an optional input more, under
-/// a name of its own, is no misfit, under a name the type uses it is one.
+/// another name or having one more, though it can do without it, it is refused, naming the port.
 #[test]
 fn a_component_has_the_ports_of_the_type_it_states() {
     let mut lib = library();
@@ -897,9 +900,9 @@ fn a_component_has_the_ports_of_the_type_it_states() {
         change(&mut c);
         mr_core::meta::refusal(&lib, "odd", &c)
     };
-    assert_eq!(refusal(|c| c.inputs.push(list("hint").optional())), None);
     type Change = fn(&mut Component);
-    let odd: [(Change, &str); 5] = [
+    let odd: [(Change, &str); 6] = [
+        (|c| c.inputs.push(list("hint").optional()), "its input `hint` (Vec<u32>) is none its type names: `v` (Vec<u32>)"),
         (|c| c.inputs.clear(), "it has the input `v` (Vec<u32>) of its type 0 times, not once"),
         (|c| c.inputs.push(list("v")), "it has the input `v` (Vec<u32>) of its type 2 times, not once"),
         (|c| c.outputs[0].name = "index", "its output `index` (Vec<u32>) is none its type names: `at` (Vec<u32>)"),
@@ -925,6 +928,11 @@ fn an_input_starts_as_one_that_can_give_it_its_value() {
         c
     };
     let mut lib = library();
+    mr_testing::retyped(&mut lib, "planted_pick", || {
+        let mut ty = planted_type::<Pick>(&[words("v")], &[words("at")]);
+        ty.inputs.extend(["hint", "more"].map(|name| InputOf::new(name, EdgeOf::of::<Vec<u32>>()).had_by_some().needed_by_some()));
+        ty
+    });
     let refusal = |lib: &mr_core::Library, c: &Component| mr_core::meta::refusal(lib, "odd", c);
     let said = |why: &str| Some(format!("component `odd` of node type `planted_pick`: its input `hint` {why}"));
     assert_eq!(refusal(&lib, &hinting(Some("v"), &[0, 1])), None);
@@ -983,6 +991,30 @@ fn a_source_is_checked_by_what_its_type_declares() {
     let mut lib = with("planted_values", values_checked_by::<Vec<u32>, Vec<u32>>);
     lib.components_mut().push(("pick_ref_empty", mr_core::component_maker(pick_ref_empty)));
     assert_eq!(found(&lib), vec!["pick_ref", "pick_ref_empty"]);
+    // An output only some sources of the type give is no part of what checks it, wherever it
+    // stands among the others: compared with nothing, and said.
+    let some = || {
+        let mut ty = values_checked_by::<Vec<u32>, Near>();
+        ty.outputs.push(OutputOf::new("spare", EdgeOf::of::<Vec<u32>>()).given_by_some());
+        ty
+    };
+    let mut lib = with("planted_values", some);
+    let judged = |lib: &mr_core::Library| scores(lib, "source").iter().map(|s| (fraction(s), s.uncompared.clone())).collect::<Vec<_>>();
+    let without = judged(&lib);
+    assert!(!without.is_empty() && without.iter().all(|(_, none)| none.is_empty()), "{without:?}");
+    lib.components_mut().iter_mut().find(|(n, _)| *n == "source").unwrap().1 = mr_core::component_maker(|| {
+        struct Spare(Values);
+        impl DynNode for Spare {
+            fn call(&mut self, f: usize, io: &mut Io) {
+                if f == 1 { self.0.call(0, io) } else { io.put(0, vec![3u32]) }
+            }
+        }
+        let c = values();
+        let spare = once("spare", 0, vec![ONE]);
+        let own = FnDecl { writes: vec![Write::Output { port: 1, how: Out::One }], ..c.functions[0].clone() };
+        Component { meta: TECHNIQUE, outputs: vec![list("spare"), c.outputs[0].clone()], functions: vec![spare, own], new: mr_core::node_maker(|k| Box::new(Spare(Values { at: 1, seed: k.get("seed") as u32, ties: false, frame: 0 }))), ..c }
+    });
+    assert_eq!(judged(&lib), without.iter().map(|(f, _)| (*f, vec!["spare"])).collect::<Vec<_>>());
     // None declared: no reference of its type, as any other part.
     let lib = with("planted_values", values_type);
     assert_eq!(mr_core::meta::refused(&lib), Vec::<String>::new());

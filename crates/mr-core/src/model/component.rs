@@ -11,9 +11,11 @@ pub struct Component {
     /// Its node type, by the type's identity ([`NodeType::is`](field@NodeType::is)): the library's
     /// parts are given it where they are listed ([`component_of`]); none is of no type.
     pub is: Option<TypeId>,
-    /// Its inputs, in order.
+    /// Its inputs, in order: of those its node type names ([`NodeType::inputs`]), the ones it has,
+    /// each stating whether it needs it ([`Port::need`]).
     pub inputs: Vec<Port>,
-    /// Its outputs, in order.
+    /// Its outputs, in order: of those its node type names ([`NodeType::outputs`]), the ones it
+    /// gives.
     pub outputs: Vec<Port>,
     /// Its knobs, in order.
     pub knobs: Vec<KnobDecl>,
@@ -129,13 +131,11 @@ impl Case {
     pub const NONE: Case = Case { knob: "", any: None, made: &[] };
 
     /// The regions of [`Case::made`] in which `c` is compared with `reference`, which states the
-    /// case: all but those of an optional input the reference takes and `c` does not, there being
+    /// case: all but those of an input the reference takes and `c` does not, there being
     /// no such value.
     pub fn made_for(&self, reference: &Component, c: &Component) -> Vec<Region> {
-        let of = |c: &Component, m: &Region, optional: bool| {
-            c.inputs.iter().any(|p| p.typed() == (m.ty)() && (!optional || p.need == Need::Optional))
-        };
-        self.made.iter().filter(|m| of(c, m, false) || !of(reference, m, true)).copied().collect()
+        let takes = |c: &Component, m: &Region| c.inputs.iter().any(|p| p.typed() == (m.ty)());
+        self.made.iter().filter(|m| takes(c, m) || !takes(reference, m)).copied().collect()
     }
 }
 

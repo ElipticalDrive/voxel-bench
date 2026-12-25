@@ -77,16 +77,16 @@ fn component<C: Conversion>(c: &C, lib: &Library) -> Component {
     let ports = |given: bool| made.parts.iter().flat_map(move |p| if given { &p.component.outputs } else { &p.component.inputs });
     // Taken or given as the library's components take or give a value of the type; one none of
     // them has is a plain value of the process.
-    let port = |name: &'static str, e: &crate::EdgeOf, given: bool| {
+    let port = |name: &'static str, e: crate::EdgeOf, given: bool| {
         let like = ports(given).chain(ports(!given)).find(|p| p.typed() == e.ty && p.truth_of.is_none());
         let plain = || Port { ty: e.ty, ty_name: e.ty_name, ..Port::of::<()>(name) };
         like.map_or_else(plain, |p| of_its_type(p, name))
     };
-    let inputs: Vec<Port> = ty.inputs.iter().map(|(name, e)| port(name, e, false)).collect();
+    let inputs: Vec<Port> = ty.inputs.iter().map(|i| port(i.name, i.edge, false)).collect();
     // A value given of a type taken is that one changed: it carries its features.
-    let output = |(name, e): &(&'static str, crate::EdgeOf)| {
-        let carries = ty.inputs.iter().filter(|(_, i)| i.ty == e.ty).map(|(n, _)| *n).collect();
-        Port { carries, ..port(name, e, true) }
+    let output = |o: &crate::OutputOf| {
+        let carries = ty.inputs.iter().filter(|i| i.edge.ty == o.edge.ty).map(|i| i.name).collect();
+        Port { carries, ..port(o.name, o.edge, true) }
     };
     let how = |p: &Port| if p.stored_form().is_some() { Access::AtAny } else { Access::Calls };
     let function = FnDecl {

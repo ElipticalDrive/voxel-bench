@@ -885,7 +885,7 @@ fn source() -> NodeType {
     NodeType {
         doc: "Gives values of the type.",
         is: Some(std::any::TypeId::of::<Hands>()),
-        outputs: vec![("out", EdgeOf { ty: port.ty, ty_name: port.ty_name })],
+        outputs: vec![mr_core::OutputOf::new("out", EdgeOf { ty: port.ty, ty_name: port.ty_name })],
         form: &[MetaField { name: "is", doc: "A generator.", values: &[MetaValue { name: "generator", meaning: Some(Meaning::Generator) }], ..MetaField::NONE }],
         ..Default::default()
     }

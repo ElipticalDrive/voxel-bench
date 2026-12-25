@@ -158,6 +158,9 @@ pub struct Judged {
     /// The inputs not fed inside a region at its placement ([`Score::unfed`]), in words: said
     /// with the verdict, no key of their own.
     pub unfed: Option<String>,
+    /// The outputs compared with nothing ([`Score::uncompared`]), in words: said with the
+    /// verdict, no key of their own.
+    pub uncompared: Option<String>,
 }
 
 impl std::fmt::Display for Judged {
@@ -178,8 +181,11 @@ impl std::fmt::Display for Judged {
         if let Some(why) = &self.beyond {
             write!(f, "; measured, not failed: {why}")?;
         }
-        match &self.unfed {
-            Some(which) => write!(f, "; not fed here, no way making it having code here: {which}"),
+        if let Some(which) = &self.unfed {
+            write!(f, "; not fed here, no way making it having code here: {which}")?;
+        }
+        match &self.uncompared {
+            Some(which) => write!(f, "; compared with nothing, the reference not giving it: {which}"),
             None => Ok(()),
         }
     }
@@ -660,7 +666,9 @@ impl Records {
                 let was = self.scores.get(&key).cloned();
                 let (now, verdict) = if s.extreme { within(lib, s) } else { verdict(was.as_ref(), &s.outcome, s.end || s.component == s.reference) };
                 let unfed = s.unfed.iter().map(|(i, r)| format!("{i} inside {r}")).collect::<Vec<_>>();
-                Judged { key, now, was, verdict, beyond: beyond(lib, s), unfed: (!unfed.is_empty()).then(|| unfed.join(", ")) }
+                let uncompared = s.uncompared.iter().map(|o| format!("`{o}`")).collect::<Vec<_>>();
+                let listed = |all: Vec<String>| (!all.is_empty()).then(|| all.join(", "));
+                Judged { key, now, was, verdict, beyond: beyond(lib, s), unfed: listed(unfed), uncompared: listed(uncompared) }
             })
             .collect();
         let mut checked = Checked::of(scores).knowing(lib);
@@ -669,7 +677,7 @@ impl Records {
         }
         let given: BTreeSet<String> = judged.iter().map(|j| j.key.clone()).collect();
         for (key, was) in self.scores.iter().filter(|(k, _)| !given.contains(*k) && checked.judges(k)) {
-            judged.push(Judged { key: key.clone(), now: None, was: Some(was.clone()), verdict: Verdict::Gone, beyond: None, unfed: None });
+            judged.push(Judged { key: key.clone(), now: None, was: Some(was.clone()), verdict: Verdict::Gone, beyond: None, unfed: None, uncompared: None });
         }
         judged
     }
@@ -864,7 +872,7 @@ mod tests {
         assert!(matches!(&none, Verdict::Lost(why) if why.contains("out: no longer compared")), "{none:?}");
         let lower = judge(Some(&out(4, 4)), &out(3, 4));
         assert!(matches!(lower, Verdict::Worse(_)), "{lower:?}");
-        let failing = |verdict| failures(&[Judged { key: "a vs b (x)".into(), now: None, was: None, verdict, beyond: None, unfed: None }]).len();
+        let failing = |verdict| failures(&[Judged { key: "a vs b (x)".into(), now: None, was: None, verdict, beyond: None, unfed: None, uncompared: None }]).len();
         assert_eq!([v, both, none, lower].map(failing), [1, 1, 1, 0]);
         assert_eq!(judge(Some(&out(4, 4)), &out(4, 4)), Verdict::Equal);
         assert_eq!(judge(Some(&out(4, 4)), &out(8, 8)), Verdict::Equal);

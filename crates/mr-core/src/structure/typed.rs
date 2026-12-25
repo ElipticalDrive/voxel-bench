@@ -190,8 +190,11 @@ impl<'s> Node<'s> {
 /// Declares a node type, once: `node_type()` (its [`NodeType`](crate::NodeType)) and a struct, a
 /// placed node of the type, which is the type's identity, with a method per input and a field per
 /// output, by their names, beside a node's own (`named`, `knob`, `within`, `api`, `on`, `read`; a
-/// port of such a name is refused by the compiler). `may_take` lists the inputs its components
-/// may have beside those it takes (optional), `same` the groups of inputs expected to be of the
+/// port of such a name is refused by the compiler). It names every input a component of the type can
+/// have, by its kind ([`InputOf`](crate::InputOf)): `takes` those every component has and needs,
+/// `takes_if_given` those every component has and some need, `may_need` those some components have
+/// and all of these need, `may_take` those some components have and some of these need; and every
+/// output, `gives` those every component gives, `may_give` those some give. `same` lists the groups of inputs expected to be of the
 /// same data ([`NodeType::same`](crate::NodeType::same)), `checked_by` the node types checking a source's
 /// contract ([`CheckedBy`](crate::CheckedBy)), each as `(what it takes) -> (what it gives)`.
 #[macro_export]
@@ -199,9 +202,12 @@ macro_rules! node_type {
     (
         $name:ident: $doc:literal;
         takes { $($input:ident: $takes:ty),* $(,)? }
+        $(takes_if_given { $($spared:ident: $spares:ty),* $(,)? })?
+        $(may_need { $($asked:ident: $asks:ty),* $(,)? })?
         $(may_take { $($more:ident: $may:ty),* $(,)? })?
         $(same { $([$($of:ident),* $(,)?]),* $(,)? })?
         gives { $($output:ident: $gives:ty),* $(,)? }
+        $(may_give { $($extra:ident: $given:ty),* $(,)? })?
         $(checked_by { $(($($checks:ty),*) -> ($($finds:ty),*)),* $(,)? })?
         form: $form:expr $(,)?
     ) => {
@@ -210,10 +216,17 @@ macro_rules! node_type {
             $crate::NodeType {
                 doc: $doc,
                 is: Some(std::any::TypeId::of::<$name<'static>>()),
-                inputs: vec![$((stringify!($input), $crate::EdgeOf::of::<$takes>())),*],
-                optional: vec![$($((stringify!($more), $crate::EdgeOf::of::<$may>())),*)?],
+                inputs: vec![
+                    $($crate::InputOf::new(stringify!($input), $crate::EdgeOf::of::<$takes>()),)*
+                    $($($crate::InputOf::new(stringify!($spared), $crate::EdgeOf::of::<$spares>()).needed_by_some(),)*)?
+                    $($($crate::InputOf::new(stringify!($asked), $crate::EdgeOf::of::<$asks>()).had_by_some(),)*)?
+                    $($($crate::InputOf::new(stringify!($more), $crate::EdgeOf::of::<$may>()).had_by_some().needed_by_some(),)*)?
+                ],
                 same: vec![$($(vec![$(stringify!($of)),*]),*)?],
-                outputs: vec![$((stringify!($output), $crate::EdgeOf::of::<$gives>())),*],
+                outputs: vec![
+                    $($crate::OutputOf::new(stringify!($output), $crate::EdgeOf::of::<$gives>()),)*
+                    $($($crate::OutputOf::new(stringify!($extra), $crate::EdgeOf::of::<$given>()).given_by_some(),)*)?
+                ],
                 checked_by: vec![$($($crate::CheckedBy {
                     inputs: vec![$($crate::EdgeOf::of::<$checks>()),*],
                     outputs: vec![$($crate::EdgeOf::of::<$finds>()),*],
@@ -230,25 +243,28 @@ macro_rules! node_type {
                 #[doc = concat!("What its output `", stringify!($output), "` gives.")]
                 pub $output: $crate::structure::Given<'s, $gives>,
             )*
+            $($(
+                #[doc = concat!("What its output `", stringify!($extra), "` gives, where its component has it.")]
+                pub $extra: $crate::structure::Given<'s, $given>,
+            )*)?
         }
 
         impl<'s> $crate::structure::Placed<'s> for $name<'s> {
             fn over(node: $crate::structure::Node<'s>) -> Self {
-                $name { node, $($output: node.gives(stringify!($output)),)* }
+                $name { node, $($output: node.gives(stringify!($output)),)* $($($extra: node.gives(stringify!($extra)),)*)? }
             }
         }
 
         impl<'s> $name<'s> {
-            $crate::node_type!(@inputs $($input: $takes,)* $($($more: $may,)*)?);
+            $crate::node_type!(@inputs $($input: $takes,)* $($($spared: $spares,)*)? $($($asked: $asks,)*)? $($($more: $may,)*)?);
 
-            /// Hands its input `port`, an optional one its component has beside its type's, the
-            /// value `from`: the edge between them.
+            /// Hands its input named `port` the value `from`: the edge between them.
             #[track_caller]
             pub fn read(self, port: &str, from: impl Into<$crate::structure::Output<'s>>) -> $crate::structure::Edge<'s> {
                 self.node.read(port, from)
             }
 
-            /// What its output `port` gives, one its component has beside its type's.
+            /// What its output named `port` gives.
             #[track_caller]
             pub fn out(self, port: &str) -> $crate::structure::Output<'s> {
                 self.node.out(port)

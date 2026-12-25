@@ -908,7 +908,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 });
                 let noted = noted.unwrap_or_else(|| match kept.contains(&at) {
                     true => "left out: made only with a feature its view does not request".into(),
-                    false => format!("unread: `{}` is an optional input the component there does without; one having it reads the edge", edge.to),
+                    false => format!("unread: `{}` is an input the component there does without; one having it reads the edge", edge.to),
                 });
                 println!("// edge {} -> {}: {noted}", edge.from, edge.to);
             }

@@ -95,6 +95,10 @@ mr_core::node_type! {
 }
 ```
 
+An input or output only some techniques of the type have is named there too, as such: `may_take`
+says that a technique may have an input, `may_give` that it may give an output. So another
+technique can take its place, and what it lacks waits unread.
+
 What the values are, a field of colours or a view, is declared the same way, a directory for each in
 [`edges/`](../../crates/mr-parts/edges/README.md).
 

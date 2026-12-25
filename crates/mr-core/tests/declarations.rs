@@ -6,8 +6,8 @@
 use std::sync::Arc;
 
 use mr_core::{
-    Access, Cases, Component, Domain, DynNode, EdgeOf, FnDecl, KnobDecl, Library, Loss, Meaning, MetaField, MetaValue,
-    NodeType, Out, Port, Read, Stored, Value, Write, known, known_maker, meta, node_maker,
+    Access, Cases, Component, Domain, DynNode, EdgeOf, FnDecl, InputOf, KnobDecl, Library, Loss, Meaning, MetaField, MetaValue,
+    NodeType, Out, OutputOf, Port, Read, Stored, Value, Write, known, known_maker, meta, node_maker,
 };
 use mr_core::structure::Structure;
 
@@ -87,7 +87,7 @@ fn a_declaration_of_only_the_required_fields_equals_the_one_written_in_full() {
     let g = FnDecl { name: "f", domain: Domain::Once, reads: vec![read], writes: vec![], pure: true, apis: vec![], chooses: None, band: 1 };
     assert_eq!(format!("{f:?}"), format!("{g:?}"));
     let t = NodeType { doc: "A type.", form: &[MetaField::IS_COMPARED], ..Default::default() };
-    let u = NodeType { doc: "A type.", is: None, inputs: vec![], optional: vec![], same: vec![], outputs: vec![], checked_by: vec![], form: &[MetaField::IS_COMPARED] };
+    let u = NodeType { doc: "A type.", is: None, inputs: vec![], same: vec![], outputs: vec![], checked_by: vec![], form: &[MetaField::IS_COMPARED] };
     assert_eq!(format!("{t:?}"), format!("{u:?}"));
     let s = Stored { fields: &[], ..Stored::new(2, upload, download) };
     let full = Stored { words: 2, types: &[], shared: None, upload, download, held: 0, measure: None, fields: &[], input_knobs: &[], form: None, combine: None };
@@ -109,7 +109,7 @@ fn typed() -> NodeType {
         default: Some("plain"),
         subtype: false,
     };
-    NodeType { doc: "Gives a number.", is: number(), outputs: vec![("out", EdgeOf::of::<u32>())], form: &[MetaField::IS_COMPARED, SUBTYPE], ..Default::default() }
+    NodeType { doc: "Gives a number.", is: number(), outputs: vec![OutputOf::new("out", EdgeOf::of::<u32>())], form: &[MetaField::IS_COMPARED, SUBTYPE], ..Default::default() }
 }
 
 fn stating(meta: &'static [(&'static str, &'static str)]) -> Component {
@@ -214,7 +214,7 @@ fn parted(code: &'static str) -> Port {
 }
 
 fn tinted() -> NodeType {
-    NodeType { doc: "Gives a tinted number.", is: number(), outputs: vec![("out", EdgeOf::of::<u32>())], form: &[MetaField::IS_COMPARED], ..Default::default() }
+    NodeType { doc: "Gives a tinted number.", is: number(), outputs: vec![OutputOf::new("out", EdgeOf::of::<u32>())], form: &[MetaField::IS_COMPARED], ..Default::default() }
 }
 
 /// A type with parts is refused, by name, where its scalar code states no `narrow` or no `to`: a
@@ -235,8 +235,8 @@ fn a_type_with_parts_without_narrow_or_to_is_refused_with_its_name() {
 }
 
 fn passing() -> NodeType {
-    let port = |name| vec![(name, EdgeOf::of::<u32>())];
-    NodeType { doc: "Passes a number.", is: number(), inputs: port("a"), outputs: port("out"), form: &[MetaField::IS_COMPARED], ..Default::default() }
+    let of = EdgeOf::of::<u32>();
+    NodeType { doc: "Passes a number.", is: number(), inputs: vec![InputOf::new("a", of)], outputs: vec![OutputOf::new("out", of)], form: &[MetaField::IS_COMPARED], ..Default::default() }
 }
 
 /// A component whose function `f` (`domain`, writing `out` as `how`) reads its input at its own
@@ -334,7 +334,7 @@ fn inputs_of_the_same_data_are_two_or_more_the_type_has() {
         *SAME.lock().unwrap() = same;
         fn taking() -> NodeType {
             let same = SAME.lock().unwrap().iter().map(|g| g.to_vec()).collect();
-            NodeType { inputs: vec![("a", EdgeOf::of::<u32>())], optional: vec![("b", EdgeOf::of::<u32>())], same, ..typed() }
+            NodeType { inputs: vec![InputOf::new("a", EdgeOf::of::<u32>()), InputOf::new("b", EdgeOf::of::<u32>()).had_by_some()], same, ..typed() }
         }
         meta::refused(&Library::new(vec![], vec![("number", taking)], vec![]))
     }

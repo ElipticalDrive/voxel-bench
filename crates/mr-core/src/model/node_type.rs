@@ -139,8 +139,91 @@ impl EdgeOf {
     }
 }
 
-/// A node type, declared once as a part of the library: what its nodes take and give, each port
-/// by its name and edge type, in no order, and the form of the metadata every node of it states
+/// Of which components a statement of a node type holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Among {
+    /// Of every one.
+    All,
+    /// Of some, whichever state so.
+    Some,
+}
+
+/// An input of a node type: its name, its edge type and which of four kinds it is, by whether
+/// every component of the type has it or some do, and whether all that have it need it or some of
+/// those. What a component states of it is its own port of that name: it has the input where it
+/// has the port, and needs it where the port is needed always ([`crate::Need::Always`]). A
+/// component stating otherwise than the kind allows is refused by the input's name
+/// ([`crate::meta::refused`]).
+#[derive(Clone, Copy, Debug)]
+pub struct InputOf {
+    /// Its name.
+    pub name: &'static str,
+    /// Its edge type.
+    pub edge: EdgeOf,
+    /// The components that have it.
+    pub had: Among,
+    /// Of those that have it, the ones that need it connected.
+    pub needed: Among,
+}
+
+impl InputOf {
+    /// An input every component has and needs.
+    pub fn new(name: &'static str, edge: EdgeOf) -> InputOf {
+        InputOf { name, edge, had: Among::All, needed: Among::All }
+    }
+    /// One only some components have.
+    pub fn had_by_some(self) -> InputOf {
+        InputOf { had: Among::Some, ..self }
+    }
+    /// One only some of the components that have it need.
+    pub fn needed_by_some(self) -> InputOf {
+        InputOf { needed: Among::Some, ..self }
+    }
+    /// Its kind in words, to follow its name; nothing of one every component has and needs.
+    pub fn kind(&self) -> &'static str {
+        match (self.had, self.needed) {
+            (Among::All, Among::All) => "",
+            (Among::All, Among::Some) => ", needed by some components",
+            (Among::Some, Among::All) => ", in some components, needed by those",
+            (Among::Some, Among::Some) => ", in some components, needed by some of those",
+        }
+    }
+}
+
+/// An output of a node type: its name, its edge type and whether every component of the type
+/// gives it or some do. One given by some is compared with nothing where the reference judging a
+/// component does not give it, which its score says ([`crate::check::Score::uncompared`]).
+#[derive(Clone, Copy, Debug)]
+pub struct OutputOf {
+    /// Its name.
+    pub name: &'static str,
+    /// Its edge type.
+    pub edge: EdgeOf,
+    /// The components that give it.
+    pub given: Among,
+}
+
+impl OutputOf {
+    /// An output every component gives.
+    pub fn new(name: &'static str, edge: EdgeOf) -> OutputOf {
+        OutputOf { name, edge, given: Among::All }
+    }
+    /// One only some components give.
+    pub fn given_by_some(self) -> OutputOf {
+        OutputOf { given: Among::Some, ..self }
+    }
+    /// Its kind in words, to follow its name; nothing of one every component gives.
+    pub fn kind(&self) -> &'static str {
+        match self.given {
+            Among::All => "",
+            Among::Some => ", given by some components",
+        }
+    }
+}
+
+/// A node type, declared once as a part of the library: its contract, naming every input and
+/// output any component of it can have, in no order, each with its edge type and its kind
+/// ([`InputOf`], [`OutputOf`]), and the form of the metadata every node of it states
 /// ([`Component::meta`]). A component states which type it is of
 /// ([`Component::is`](field@Component::is)), and its ports have the names of the type's. Its
 /// `Default` states nothing (no edge types, checks or form): a declaration states what differs
@@ -156,17 +239,14 @@ pub struct NodeType {
     /// [`node_type!`](crate::node_type) declares with it (of one made by hand, any type of its
     /// own). One without is refused ([`crate::meta::refused`]).
     pub is: Option<TypeId>,
-    /// The inputs its nodes take.
-    pub inputs: Vec<(&'static str, EdgeOf)>,
-    /// Optional inputs a component of the type may have beside those. One may have others too,
-    /// under names of its own: no optional input makes another type.
-    pub optional: Vec<(&'static str, EdgeOf)>,
+    /// Every input a component of it can have.
+    pub inputs: Vec<InputOf>,
     /// Groups of inputs, by name, expected to be of the same data (hits, and the query they were
     /// asked of): a check feeds the inputs of a group from one source ([`crate::check`]). An
-    /// input stands in one group at most; an optional one a component lacks is none of its own.
+    /// input stands in one group at most; one a component lacks is none of its own.
     pub same: Vec<Vec<&'static str>>,
-    /// The outputs its nodes give.
-    pub outputs: Vec<(&'static str, EdgeOf)>,
+    /// Every output a component of it can give.
+    pub outputs: Vec<OutputOf>,
     /// On a source's type (no inputs): the node types whose references check that its outputs
     /// keep their contract; empty where none does, and on every other type.
     pub checked_by: Vec<CheckedBy>,
@@ -179,7 +259,8 @@ pub struct NodeType {
 /// those it takes (the source's outputs) and gives.
 #[derive(Clone, Debug)]
 pub struct CheckedBy {
-    /// The edge types it takes, in no order of ports.
+    /// The edge types it takes, in no order of ports: those of the outputs every such source
+    /// gives.
     pub inputs: Vec<EdgeOf>,
     /// The edge types it gives.
     pub outputs: Vec<EdgeOf>,

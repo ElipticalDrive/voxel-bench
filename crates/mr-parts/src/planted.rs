@@ -1963,7 +1963,7 @@ pub mod changing {
 
     use mr_core::known::{Expect, Frame, Known, given};
     use mr_core::{
-        Access, Component, Difference, Domain, DynNode, EdgeOf, Extent, FnDecl, Io, KnobDecl, Library, Loss, MetaField, NodeType, Out, Port, Read,
+        Access, Component, Difference, Domain, DynNode, EdgeOf, Extent, FnDecl, InputOf, Io, KnobDecl, Library, Loss, MetaField, NodeType, Out, OutputOf, Port, Read,
         Shape, Write,
     };
 
@@ -2153,15 +2153,15 @@ fn $self.give(px: vec2<u32>, extent: vec2<u32>) -> f32 {
             ("planted_readings", (|| NodeType {
                 doc: "Gives readings.",
                 is: Some(TypeId::of::<Source>()),
-                outputs: vec![("readings", EdgeOf::of::<Vec<Reading>>())],
+                outputs: vec![OutputOf::new("readings", EdgeOf::of::<Vec<Reading>>())],
                 form: &[MetaField::IS_SOURCE],
                 ..Default::default()
             }) as mr_core::MakeNodeType),
             ("planted_levels", || NodeType {
                 doc: "Gives readings as levels.",
                 is: Some(TypeId::of::<Whole>()),
-                inputs: vec![("readings", EdgeOf::of::<Vec<Reading>>())],
-                outputs: vec![("levels", EdgeOf::of::<Vec<Level>>())],
+                inputs: vec![InputOf::new("readings", EdgeOf::of::<Vec<Reading>>())],
+                outputs: vec![OutputOf::new("levels", EdgeOf::of::<Vec<Level>>())],
                 form: &[MetaField::IS_COMPARED],
                 ..Default::default()
             }),

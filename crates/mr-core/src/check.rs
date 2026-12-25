@@ -132,6 +132,9 @@ pub struct Score {
     /// exercised by values made inside it: every way making them has a node without code at its
     /// placement, so no score inside it is made there; said, neither scored nor failed.
     pub unfed: Vec<(&'static str, &'static str)>,
+    /// Its outputs that only some components of its type give ([`crate::OutputOf`]) and this
+    /// reference does not: compared with nothing; said, neither scored nor failed.
+    pub uncompared: Vec<&'static str>,
     /// The variant of its code it ran in, in words: of the choices its code tests, what the way
     /// it was fed and read lacks of what its ports' types declare (a function an input's
     /// provider does not offer, a part an input does not hold or an output does not give), and
@@ -540,6 +543,10 @@ impl std::fmt::Display for Score {
             let u: Vec<String> = self.unfed.iter().map(|(i, r)| format!("{i} inside {r}")).collect();
             write!(f, "[not fed here, no way making it having code here: {}] ", u.join(", "))?;
         }
+        if !self.uncompared.is_empty() {
+            let u: Vec<String> = self.uncompared.iter().map(|o| format!("`{o}`")).collect();
+            write!(f, "[compared with nothing, the reference not giving it: {}] ", u.join(", "))?;
+        }
         match &self.outcome {
             Ok(i) => {
                 if i.open_only {
@@ -575,52 +582,48 @@ fn probes_contract(c: &Component, r: &Component) -> bool {
 }
 
 /// The port of `to` that pairs with port `p` of a component of the same node type: the one of its
-/// name (and edge type, for an input the type does not name), if `to` has it.
+/// name and edge type, if `to` has it.
 fn pairing(p: &crate::Port, to: &[crate::Port]) -> Option<usize> {
     to.iter().position(|q| q.name == p.name && q.typed() == p.typed() && q.truth_of.is_none())
 }
 
-/// The input of a contract's reference, among `to`, that takes output `i` of a source, among
-/// `from`: the k-th of its edge type in both, the source naming what checks it by edge types
-/// alone ([`crate::CheckedBy`]).
-fn contract_pairing(from: &[crate::Port], i: usize, to: &[crate::Port]) -> Option<usize> {
-    let ty = from[i].typed();
-    let alike = |p: &crate::Port| p.typed() == ty && p.truth_of.is_none();
-    let k = from[..i].iter().filter(|p| alike(p)).count();
-    to.iter().enumerate().filter(|(_, p)| alike(p)).nth(k).map(|(j, _)| j)
+/// The input of a contract's reference, among `to`, that takes output `i` of the source `c`, one
+/// of those every source of its type gives, `given` ([`crate::meta::given_by_all`]): the k-th of
+/// its edge type in both, the source naming what checks it by edge types alone
+/// ([`crate::CheckedBy`]).
+fn contract_pairing(c: &Component, given: &[usize], i: usize, to: &[crate::Port]) -> Option<usize> {
+    let ty = c.outputs[i].typed();
+    let k = given.iter().filter(|&&o| o < i && c.outputs[o].typed() == ty).count();
+    to.iter().enumerate().filter(|(_, p)| p.typed() == ty).nth(k).map(|(j, _)| j)
 }
 
-/// Why `name` (`c`) cannot be checked against `reference` (`r`), where it cannot: each port of
-/// `c` with nothing to pair with in `r` (its inputs with `r`'s inputs, its outputs with `r`'s
-/// outputs, or with `r`'s inputs where `r` probes a source's contract), named with its type. An
-/// optional input needs no counterpart in `r`: it is fed to `c` alone.
-/// And each part an output of `c` leaves to its type ([`crate::Follows`]) that the output paired
+/// The outputs of `c` compared with nothing where `r` judges it ([`Score::uncompared`]).
+fn uncompared(lib: &Library, c: &Component, r: &Component) -> Vec<&'static str> {
+    let given = crate::meta::given_by_all(&lib.made(), c);
+    let none = |(o, p): &(usize, &crate::Port)| p.truth_of.is_none() && !given.contains(o) && (probes_contract(c, r) || pairing(p, &r.outputs).is_none());
+    c.outputs.iter().enumerate().filter(none).map(|(_, p)| p.name).collect()
+}
+
+/// Why `name` (`c`) cannot be checked against `reference` (`r`), where it cannot: each output of
+/// a source with no input of `r` to take it, where `r` probes the contract of its outputs; and
+/// each part an output of `c` leaves to its type ([`crate::Follows`]) that the output paired
 /// with it gives itself: what `r` gives is then not what follows, and as `c` gives none the
 /// comparison would ask it of neither ([`unasked`]) while the readers of `c` are given another.
-fn unpaired(name: &str, c: &Component, reference: &str, r: &Component) -> Result<(), String> {
-    let contract = probes_contract(c, r);
-    let sides: [(&str, &[crate::Port], &str, &[crate::Port]); 2] = if contract {
-        [("input", &[], "inputs", &[]), ("output", &c.outputs, "inputs", &r.inputs)]
-    } else {
-        [("input", &c.inputs, "inputs", &r.inputs), ("output", &c.outputs, "outputs", &r.outputs)]
-    };
+/// A port one of the two lacks is one its type says only some have ([`crate::meta::refused`]): an
+/// input is fed to the one having it alone, an output compared with nothing ([`uncompared`]).
+fn unpaired(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component) -> Result<(), String> {
     let mut said = vec![];
-    for (side, ours, theirs, to) in sides {
-        for (i, p) in ours.iter().enumerate().filter(|(_, p)| p.truth_of.is_none()) {
-            let pair = if contract { contract_pairing(ours, i, to) } else { pairing(p, to) };
-            if let Some(k) = pair {
-                if side == "output" && !contract {
-                    let left = p.parts.as_ref().map_or(vec![], |t| t.names(p.given_bits(!0)));
-                    said.extend(left.iter().filter(|q| to[k].gives.contains(q)).map(|q| {
-                        format!("its output `{}` does not give the part `{q}`, which its reference `{reference}` gives itself: its type would give what follows from the rest, which is not the reference's; it gives the part too", p.name)
-                    }));
-                }
-                continue;
-            }
-            if side == "input" && p.need == Need::Optional {
-                continue;
-            }
-            said.push(format!("its {side} `{}` ({}) pairs with none of the {theirs} of its reference `{reference}`", p.name, p.category_name()));
+    if probes_contract(c, r) {
+        let given = crate::meta::given_by_all(&lib.made(), c);
+        for p in given.iter().filter(|&&o| contract_pairing(c, &given, o, &r.inputs).is_none()).map(|&o| &c.outputs[o]) {
+            said.push(format!("its output `{}` ({}) pairs with none of the inputs of its reference `{reference}`", p.name, p.category_name()));
+        }
+    } else {
+        for (p, k) in c.outputs.iter().filter(|p| p.truth_of.is_none()).filter_map(|p| Some((p, pairing(p, &r.outputs)?))) {
+            let left = p.parts.as_ref().map_or(vec![], |t| t.names(p.given_bits(!0)));
+            said.extend(left.iter().filter(|q| r.outputs[k].gives.contains(q)).map(|q| {
+                format!("its output `{}` does not give the part `{q}`, which its reference `{reference}` gives itself: its type would give what follows from the rest, which is not the reference's; it gives the part too", p.name)
+            }));
         }
     }
     if said.is_empty() { Ok(()) } else { Err(format!("component `{name}`: {}", said.join("; "))) }
@@ -1703,7 +1706,8 @@ fn structures(lib: &Library, name: &str, c: &Component, reference: &str, r: &Com
     // A truth the checked component gives (a reference checked against itself) is no output
     // of its type: nothing pairs with it.
     for (o, port) in c.outputs.iter().enumerate().filter(|(_, p)| p.truth_of.is_none()) {
-        let rk = pairing(port, &r.outputs).expect("every output paired, as `unpaired` found");
+        // One the reference does not give is compared with nothing ([`uncompared`]).
+        let Some(rk) = pairing(port, &r.outputs) else { continue };
         if ci.iter().any(|&(k, _)| k == o) || ri.iter().any(|&(k, _)| k == rk) {
             continue;
         }
@@ -1767,12 +1771,17 @@ fn structures(lib: &Library, name: &str, c: &Component, reference: &str, r: &Com
         shown.push((o, names));
     }
     // Inputs: each fed once, read by both; every way of feeding them tried.
+    // Those the reference needs and the checked node lacks after its own, fed to the reference
+    // alone.
     let mut feeds = vec![];
     let deep = deep(c, setup.made);
+    let own_inputs = c.inputs.len();
+    let lacked = r.inputs.iter().filter(|p| p.need != Need::Optional && pairing(p, &c.inputs).is_none());
+    let c = &Component { inputs: c.inputs.iter().chain(lacked).cloned().collect(), ..c.clone() };
     let same = same_data(lib, c);
     let group = |i: usize| same.iter().position(|g| g.contains(&i));
     for (i, input) in c.inputs.iter().enumerate() {
-        // None where the input is optional and the reference lacks it ([`unpaired`]).
+        // None where the reference lacks it ([`unpaired`]).
         let ri = pairing(input, &r.inputs).map(|k| r.inputs[k].name);
         let mut inside = regions(c, modes, i);
         for m in setup.made.iter().filter(|m| (m.ty)() == input.typed()) {
@@ -1810,7 +1819,7 @@ fn structures(lib: &Library, name: &str, c: &Component, reference: &str, r: &Com
         let needed = pairing(input, &r.inputs).is_some_and(|k| r.inputs[k].need != Need::Optional);
         let spare = input.need == Need::Optional && input.exists_with().is_empty() && !needed;
         let member = input.standing().map(|_| input.reads[0].0.to_string());
-        feeds.push(Feed { input: i, member, c: input.name, refs: ri.map_or(vec![], |r| refs.iter().map(|id| (id.clone(), r)).collect()), ways, own, spare });
+        feeds.push(Feed { input: i, member, c: input.name, refs: ri.map_or(vec![], |r| refs.iter().map(|id| (id.clone(), r)).collect()), ways, own, spare, lacked: i >= own_inputs });
     }
     let together = Together::of(&same, &feeds.iter().map(|f| (f.input, f.ways.iter().collect())).collect::<Vec<_>>());
     if !together.agree(&vec![0; feeds.len()]) {
@@ -1823,12 +1832,15 @@ fn structures(lib: &Library, name: &str, c: &Component, reference: &str, r: &Com
 /// A node's iterated edges, as [`iterations`] gives them.
 type Pairs = Vec<(usize, usize)>;
 
-/// One input's ways of being fed: input `input` of `c` (port `c`).
+/// One input's ways of being fed: input `input` of `c` (port `c`), past `c`'s own one its
+/// reference alone has (`lacked`).
 struct Feed {
     input: usize,
     /// The member the input stands as ([`crate::Port::standing`]), by its path.
     member: Option<String>,
     c: &'static str,
+    /// Whether the checked node lacks it: the reference's nodes alone read it.
+    lacked: bool,
     /// The reference's nodes reading it, each with its port; none where the reference lacks it.
     refs: Vec<(String, &'static str)>,
     ways: Vec<Way>,
@@ -2013,7 +2025,9 @@ impl Candidates {
         for (_, (feed, &w)) in feeds.iter().zip(&picks).enumerate().filter(|(f, _)| at.without != Some(*f)) {
             let (way, id, port) = &feed.ways[w];
             let from = g.splice(lib, way, &way_prefix(feed.input, w), id);
-            g.edge(lib, edge((&from, port), ("c", feed.c)));
+            if !feed.lacked {
+                g.edge(lib, edge((&from, port), ("c", feed.c)));
+            }
             if self.alike.iter().any(|&(_, i)| i == feed.c) {
                 // Asking no part of its own: the feed holds what the nodes read, as without it
                 // (of a feed standing as one member, that member).
@@ -2050,9 +2064,10 @@ fn contract_structures(lib: &Library, name: &str, c: &Component, reference: &str
             let mut n = node("r", reference, r, rk, ra, 0);
             n.knobs.extend(followed(c, r, modes));
             g.node(n, generator(lib, reference));
-            for (o, port) in c.outputs.iter().enumerate().filter(|(_, p)| p.truth_of.is_none()) {
-                let k = contract_pairing(&c.outputs, o, &r.inputs).expect("every output paired, as `unpaired` found");
-                g.edge(lib, edge(("c", port.name), ("r", r.inputs[k].name)));
+            let given = crate::meta::given_by_all(&lib.made(), c);
+            for &o in &given {
+                let k = contract_pairing(c, &given, o, &r.inputs).expect("every output paired, as `unpaired` found");
+                g.edge(lib, edge(("c", c.outputs[o].name), ("r", r.inputs[k].name)));
             }
             for port in &r.outputs {
                 g.output(lib, port.name.into(), End { node: "r".into(), port: port.name.into() });
@@ -2087,7 +2102,7 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
     let c = lib.component(name).unwrap_or_else(|| panic!("no component `{name}`"));
     // Its many programs find their devices open.
     let _keep = crate::Keep::new();
-    let unscored = |reference: &str, e: String| Score { component: name.into(), reference: reference.into(), placement: "-".into(), modes: vec![], regions: vec![], cases: vec![], free: vec![], uncovered: vec![], unfed: vec![], variant: vec![], end: false, extreme: false, outcome: Err(Unscored::failed(e)) };
+    let unscored = |reference: &str, e: String| Score { component: name.into(), reference: reference.into(), placement: "-".into(), modes: vec![], regions: vec![], cases: vec![], free: vec![], uncovered: vec![], unfed: vec![], uncompared: vec![], variant: vec![], end: false, extreme: false, outcome: Err(Unscored::failed(e)) };
     if let Some(why) = crate::meta::refusal(lib, name, &c) {
         return vec![unscored("-", why)];
     }
@@ -2126,7 +2141,7 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
                 None => {
                     let t = match crate::meta::refusal(lib, policy.reference, &r) {
                         Some(why) => Err(why),
-                        None => unpaired(name, &c, policy.reference, &r)
+                        None => unpaired(lib, name, &c, policy.reference, &r)
                             .and_then(|()| crate::known::trust_reference(&r).map_err(|e| format!("its reference is untrusted: {e}"))),
                     };
                     if let Err(e) = &t {
@@ -2208,6 +2223,7 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
                         free: policy.free.clone(),
                         uncovered: policy.uncovered.clone(),
                         unfed: vec![],
+                        uncompared: uncompared(lib, &c, &r),
                         variant,
                         end: at_end,
                         extreme: *i >= ended,
@@ -2630,7 +2646,7 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
     // where that compiles and gives the node's code a variant no way run gives, counted into
     // that way's variant. So what the node does without them is checked though every provider
     // offers them (as on a device where one generator alone feeds it), and never twice.
-    for f in feeds.iter().filter(|f| !c.inputs[f.input].uses.is_empty()) {
+    for f in feeds.iter().filter(|f| c.inputs.get(f.input).is_some_and(|i| !i.uses.is_empty())) {
         let ways = kept.len();
         for w in 0..ways {
             compiled.set(compiled.get() + 1);
@@ -2734,7 +2750,8 @@ fn variant(c: &Component, choices: &[(crate::Choice, bool)], all: &[&Choices]) -
 #[allow(clippy::too_many_arguments)]
 fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, sampling: &Sampling, modes: &[(&'static str, Mode)], setup: &Setup) -> Vec<(Vec<String>, Result<Ideal, Unscored>)> {
     let options = Options { fuse: false, ..Options::default() };
-    let open = c.outputs.iter().any(|o| o.stored_form().is_none());
+    let compared = |o: &crate::Port| probes_contract(c, r) || pairing(o, &r.outputs).is_some();
+    let open = c.outputs.iter().any(|o| o.stored_form().is_none() && compared(o));
     let candidates = |seed: u32, setup: &Setup| -> Result<(Candidates, usize), Unscored> {
         let mut candidates = structures(lib, name, c, reference, r, place, seed, sampling.ways, true, modes, setup).map_err(Unscored::failed)?;
         let whole = candidates.len();
@@ -3093,25 +3110,6 @@ mod tests {
         assert!(variant(&c, &offering, &[&lacking, &offering]).is_empty());
         let with: Choices = vec![(With("planted_feature".into()), true)];
         assert_eq!(variant(&c, &lacking[1..], &[&lacking[1..].to_vec(), &with]), ["without planted_feature"]);
-    }
-
-    /// A technique with an optional input its reference lacks, existing only with a feature or
-    /// without, is checked against it; with an input always needed that the reference lacks it is
-    /// refused, naming the component, the reference and the port, not a panic.
-    #[test]
-    fn a_needed_port_its_reference_lacks_is_refused_by_name() {
-        const PLANTED: crate::Feature = crate::Feature { name: "planted_feature", doc: "", concerns: &[] };
-        let port = |name| crate::Port::of::<Vec<u32>>(name);
-        let r = Component { inputs: vec![port("x")], outputs: vec![port("y")], ..Component::new("", crate::node_maker(|_| unreachable!())) };
-        let mut c = r.clone();
-        c.inputs.extend([port("more").only_with(PLANTED).optional(), port("other").optional()]);
-        assert_eq!(unpaired("planted", &c, "planted_reference", &r), Ok(()));
-        c.inputs.push(port("extra"));
-        let why = unpaired("planted", &c, "planted_reference", &r).expect_err("refused");
-        for said in ["`planted`", "`planted_reference`", "`extra`"] {
-            assert!(why.contains(said), "{why}: says {said}");
-        }
-        assert_eq!(unpaired("planted", &c, "planted_reference", &c), Ok(()));
     }
 
     /// A setting leaving out a feature is judged as a knob's end: an output giving its input
