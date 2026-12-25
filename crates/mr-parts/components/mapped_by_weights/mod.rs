@@ -1,32 +1,34 @@
 //! A mesh's query whose hits hold their place in the texture map, found from the weights the hit
 //! holds: the corners' coordinates weighted by them ([`triangles::mapped`]) and how far they go at
-//! most per unit of the world along the triangle ([`triangles::stretch`]), in `f32`, only where a
-//! reader reads the place. The same in WGSL. Without the feature `mesh_textures` the query as it
+//! most per unit of the world along the triangle ([`triangles::stretch`]) as the instance of its
+//! copy, where one does, turns and scales its edges, in `f32`, only where a reader reads the place.
+//! The same in WGSL. Without the feature `mesh_textures` the query as it
 //! is.
 use crate::edges::{
+    instances::{self, Instance},
     ray_query::{self, Finds, Hit, Mapped, Members, Weighed, Weights},
-    triangles::{self, Coordinates, meet::sub},
+    triangles::{self, meet::sub},
 };
-use crate::nodes::mapped_query;
+use crate::nodes::mapped_query::{self, Mesh};
 use crate::spot::InPicture;
 use mr_core::{Component, DynNode, Io, Ray};
 
 /// The query of `inner`, over `mesh` (none without the feature).
 pub struct Mapping<Q> {
     inner: Q,
-    mesh: Option<triangles::Value>,
+    mesh: Option<Mesh>,
 }
 
 /// The place in the texture map of a hit on `mesh` weighing its corners so.
 #[inline]
-fn placed(mesh: &triangles::Value, Weighed(w, id): Weighed) -> InPicture {
-    let Some(k) = mapped_query::named(mesh, id) else { return InPicture::NONE };
-    let held = mesh.part::<Coordinates>(k);
+fn placed(mesh: &Mesh, Weighed(w, id): Weighed) -> InPicture {
+    let edges = |t: &triangles::Triangle| [sub(t.corners[1], t.corners[0]), sub(t.corners[2], t.corners[0])];
+    let turned = |i: &Instance, e: [f32; 3]| i.m.map(|[x, y, z, _]| x * e[0] + y * e[1] + z * e[2]);
+    let Some((held, [e1, e2])) = mesh.hit(id, edges, turned) else { return InPicture::NONE };
     if held.picture == 0 {
         return InPicture::PLAIN;
     }
-    let [a, b, c] = mesh[k].corners;
-    InPicture { picture: held.picture + 1, at: triangles::mapped(held.at, w), stretch: triangles::stretch(sub(b, a), sub(c, a), held.at) }
+    InPicture { picture: held.picture + 1, at: triangles::mapped(held.at, w), stretch: triangles::stretch(e1, e2, held.at) }
 }
 
 impl<Q: Finds> Finds for Mapping<Q> {
@@ -67,7 +69,18 @@ $holds query.mapped
             let d2 = vec2<f32>(tri.cu, tri.cv) - a;
             let at = a + h.w1 * d1 + h.w2 * d2;
             let corner = vec3<f32>(tri.ax, tri.ay, tri.az);
-            let s = $self.stretch(vec3<f32>(tri.bx, tri.by, tri.bz) - corner, vec3<f32>(tri.cx, tri.cy, tri.cz) - corner, d1, d2);
+            var e1 = vec3<f32>(tri.bx, tri.by, tri.bz) - corner;
+            var e2 = vec3<f32>(tri.cx, tri.cy, tri.cz) - corner;
+            let copy = (h.id - 1u) / $count.triangles;
+            if (copy < $count.instances) {
+                let i = $any.instances(copy);
+                let x = vec3<f32>(i.m00, i.m10, i.m20);
+                let y = vec3<f32>(i.m01, i.m11, i.m21);
+                let z = vec3<f32>(i.m02, i.m12, i.m22);
+                e1 = e1.x * x + e1.y * y + e1.z * z;
+                e2 = e2.x * x + e2.y * y + e2.z * z;
+            }
+            let s = $self.stretch(e1, e2, d1, d2);
             out.tu = at.x;
             out.tv = at.y;
             out.su = s.x;
@@ -89,16 +102,20 @@ pub struct Node {
 /// Its query, for scalar code built together (`inner` compiled in where the build gives it as its
 /// provider's own value) and its node's own `call` alike.
 #[inline]
-pub fn cast<Q: Finds, F: Members>(_: &Node, inner: Q, triangles: Option<&triangles::Value>, f: F) -> Mapping<Q> {
-    Mapping { inner, mesh: if f.holds::<ray_query::MeshTextured>() { triangles.cloned() } else { None } }
+pub fn cast<Q: Finds, F: Members>(
+    _: &Node, inner: Q, triangles: Option<&triangles::Value>, instances: Option<&instances::Value>, f: F,
+) -> Mapping<Q> {
+    let triangles = if f.holds::<ray_query::MeshTextured>() { triangles } else { None };
+    Mapping { inner, mesh: triangles.map(|t| Mesh::of(t, instances)) }
 }
-crate::featured::featured!(cast<Q: Finds>(node: &Node, inner: Q, triangles: Option<&triangles::Value>) -> Mapping<Q>;
+crate::featured::featured!(cast<Q: Finds>(node: &Node, inner: Q, triangles: Option<&triangles::Value>,
+    instances: Option<&instances::Value>) -> Mapping<Q>;
     [mesh_textures: ray_query::MeshTextured]; open);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let mesh = mapped_query::mesh(io, self.textured);
-        let query = cast(self, ray_query::input(io, 0), mesh.as_ref(), self.features);
+        let (triangles, instances) = mapped_query::mesh(io, self.textured);
+        let query = cast(self, ray_query::input(io, 0), triangles, instances, self.features);
         ray_query::put(io, 0, query);
     }
 }
@@ -116,7 +133,7 @@ pub fn component() -> Component {
         // distance by 2931 steps seen on NVIDIA, the place following its weights by 730.
         loss: mr_core::Loss::Rounding(&[("cpu", 10), ("gpu", 2931)]),
         ..Component::new(
-            "A mesh's query, each hit's place in the texture map the coordinates its triangle's corners hold weighted by the hit's weights.",
+            "A mesh's query, each hit's place in the texture map the coordinates its triangle's corners hold weighted by the hit's weights, going as far per unit of the world as the triangle does where its copy is placed.",
             mr_core::node_maker(|k| Box::new(Node { features: mr_core::made_with::<holds::Features>(k), textured: mapped_query::holds_corners(k) })),
         )
     })

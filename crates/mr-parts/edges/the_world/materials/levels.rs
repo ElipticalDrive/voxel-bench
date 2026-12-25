@@ -8,10 +8,13 @@
 //!
 //! A surface seen with levels shows, in place of the nearest texel, the nearest texel of the
 //! level the ray's footprint chooses ([`level`]): the number of the texture's texels the ray
-//! covers across, at the hit, `f` ([`footprint`], from the hit's part `footprint`, as its camera
-//! stated it); level `floor(log2 f)` (0 where `f` is 1 or less, as for a ray of zero width),
-//! kept to the texture's last level. Level 0 is read as without levels. A picture counts as spanning
-//! its face once, also where its corners' coordinates (fractional) cover more or less of it.
+//! covers across, at the hit, `f` ([`footprint64`], from the hit's part `footprint`, as its camera
+//! stated it, and the texels shown there per unit of the world); level `floor(log2 f)` (0 where `f`
+//! is 1 or less, as for a ray of zero width), kept to the texture's last level. Level 0 is read as
+//! without levels. A block's face shows its whole picture across its side of one unit, or where its
+//! corners' coordinates count (fractional) as much of it as they span ([`Shown::texels`]); a hit
+//! stating its own place in the map says how far its coordinates go per unit
+//! ([`crate::spot::InPicture`]). Of columns and rows the more texels count.
 //!
 //! Levels exist only with the feature [`MIP_LEVELS`] (read only where textures are): a port
 //! reading them exists only with it, and is optional (unconnected: the nearest texel, as
@@ -27,6 +30,7 @@ use mr_core::{ApiType, Category, ElementPart, Field, Number, Port, Stored, TypeP
 
 use super::pictures::{Picture, Rect, Shown, Textures};
 use crate::cone::Cone;
+use crate::spot::InPicture;
 
 #[cfg(test)]
 #[path = "levels_tests.rs"]
@@ -116,24 +120,24 @@ pub fn nearest(p: &Picture, place: [f32; 2]) -> Option<Vec3> {
     p.texels.get((y * w + x) as usize).copied()
 }
 
-/// The number of a picture's texels across a ray covers at a hit: the picture spans one side
-/// of a block, `size` its larger side in texels; the hit is `t` along a ray of direction `dir`
+/// The number of a picture's texels across a ray covers at a hit: the surface shows `texels` of
+/// them per unit of the world; the hit is `t` along a ray of direction `dir`
 /// and footprint `cone` on a face of normal `n`. The distance is `t |dir|`, the ray as wide
 /// there as its cone says ([`Cone::at`]), and a face aslant stretches it by `|dir| / |dir . n|`
 /// along the slope; a cone of zero width covers none. The same in WGSL: `levels_footprint`
 /// ([`FOOTPRINT_WGSL`]); in `f64` [`footprint64`].
 #[cfg(test)]
-pub(crate) fn footprint(size: u32, t: f32, dir: [f32; 3], n: [f32; 3], cone: Cone) -> f32 {
+pub(crate) fn footprint(texels: f32, t: f32, dir: [f32; 3], n: [f32; 3], cone: Cone) -> f32 {
     let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
     let cos = (dir[0] * n[0] + dir[1] * n[1] + dir[2] * n[2]).abs() / len;
-    size as f32 * (cone.width + cone.spread * t * len) / cos.max(1e-6)
+    texels * (cone.width + cone.spread * t * len) / cos.max(1e-6)
 }
 
 /// [`footprint`] in `f64` (the references').
-pub(crate) fn footprint64(size: u32, t: f64, dir: [f64; 3], n: [f64; 3], cone: Cone) -> f64 {
+pub(crate) fn footprint64(texels: f64, t: f64, dir: [f64; 3], n: [f64; 3], cone: Cone) -> f64 {
     let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
     let cos = (dir[0] * n[0] + dir[1] * n[1] + dir[2] * n[2]).abs() / len;
-    f64::from(size) * cone.at(t * len) / cos.max(1e-6)
+    texels * cone.at(t * len) / cos.max(1e-6)
 }
 
 /// The level a footprint `f` chooses among `count` levels past the picture: `floor(log2 f)`, 0
@@ -144,15 +148,28 @@ pub fn level(f: f64, count: usize) -> usize {
 
 impl Levels {
     /// The texel of `material` on `side` at `place` seen with the footprint `footprint` (a
-    /// function of the texture's larger side, [`footprint`]): the nearest texel of the level it
+    /// function of the texels shown per unit there, [`footprint64`]): the nearest texel of the level it
     /// chooses ([`level`]), level 0 as [`Shown::texel`] reads it; `None` where the material
     /// has no texture there.
-    pub(crate) fn texel(&self, shown: Shown, material: u16, side: usize, place: [f32; 2], footprint: impl FnOnce(u32) -> f64) -> Option<Vec3> {
+    pub(crate) fn texel(&self, shown: Shown, material: u16, side: usize, place: [f32; 2], footprint: impl FnOnce(f64) -> f64) -> Option<Vec3> {
         let (f, r) = shown.textures().mapped(material, side)?;
         let levels = self.textures.get(f.id() as usize).map_or(&[][..], Vec::as_slice);
-        match level(footprint(r.size[0].max(r.size[1])), levels.len()) {
+        match level(footprint(shown.texels(f, side, place, r.size)), levels.len()) {
             0 => shown.texel(material, side, place),
             l => nearest(&levels[l - 1], shown.coordinates(f, side, place)),
+        }
+    }
+
+    /// The texel at the place `s` a hit states, seen with the footprint `footprint` as
+    /// [`Levels::texel`]'s is, the coordinates going `s.stretch` per unit of the world: level 0 as
+    /// [`Shown::at`] reads it; `None` where there is no such texture.
+    pub(crate) fn at(&self, shown: Shown, number: u32, s: &InPicture, footprint: impl FnOnce(f64) -> f64) -> Option<Vec3> {
+        let [w, h] = shown.textures().rects.get(number as usize)?.size;
+        let levels = self.textures.get(number as usize).map_or(&[][..], Vec::as_slice);
+        let [u, v] = s.stretch.map(f64::from);
+        match level(footprint((f64::from(w) * u).max(f64::from(h) * v)), levels.len()) {
+            0 => shown.at(number, s.at),
+            l => nearest(&levels[l - 1], shown.held(s.at)),
         }
     }
 
@@ -198,12 +215,12 @@ impl Levels {
     }
 }
 
-/// [`footprint`] in WGSL, `levels_footprint(size, t, dir, n, cone)` (`cone`: width, spread).
+/// [`footprint`] in WGSL, `levels_footprint(texels, t, dir, n, cone)` (`cone`: width, spread).
 const FOOTPRINT_WGSL: &str = "
-fn levels_footprint(size: u32, t: f32, dir: vec3<f32>, n: vec3<f32>, cone: vec2<f32>) -> f32 {
+fn levels_footprint(texels: f32, t: f32, dir: vec3<f32>, n: vec3<f32>, cone: vec2<f32>) -> f32 {
     let len = length(dir);
     let cos = abs(dot(dir, n)) / len;
-    return f32(size) * (cone.x + cone.y * t * len) / max(cos, 1e-6);
+    return texels * (cone.x + cone.y * t * len) / max(cos, 1e-6);
 }
 ";
 

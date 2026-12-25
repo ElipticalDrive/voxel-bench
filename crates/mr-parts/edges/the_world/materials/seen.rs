@@ -79,20 +79,21 @@ impl<'a> Seen<'a> {
 
     /// The colour of the surface met at `at` (a hit gives it): the material's colour, or where
     /// it has a picture at the place on the side met, the texel the filter in force reads there; of
-    /// a hit stating its own place in the map ([`crate::spot::InPicture`]) the texel there.
+    /// a hit stating its own place in the map ([`crate::spot::InPicture`]) the texel there, filtered alike.
     /// With levels: the texel of the level the ray's footprint there chooses (the footprint in
     /// `f64` by its definition, [`levels::footprint64`]; zero width, level 0); else the nearest
     /// texel.
     #[inline]
     pub fn surface(&self, at: impl Into<Spot>, list: &[super::Material]) -> Vec3 {
         let s: Spot = at.into();
+        let levels = self.levels.filter(|_| s.cone != Cone::POINT);
+        let foot = |texels| levels::footprint64(texels, f64::from(s.t), s.dir.map(f64::from), s.n.map(f64::from), s.cone);
         if let (Some(p), stated @ 1..) = (self.pictures, s.mapped.picture) {
-            let texel = stated.checked_sub(2).and_then(|n| p.at(n, s.mapped.at));
+            let texel = stated.checked_sub(2).and_then(|n| levels.map_or_else(|| p.at(n, s.mapped.at), |l| l.at(p, n, &s.mapped, foot)));
             return texel.unwrap_or_else(|| super::colour(list, s.material));
         }
-        match (self.pictures, self.levels) {
-            (Some(p), Some(l)) if s.cone != Cone::POINT => {
-                let foot = |size| levels::footprint64(size, f64::from(s.t), s.dir.map(f64::from), s.n.map(f64::from), s.cone);
+        match (self.pictures, levels) {
+            (Some(p), Some(l)) => {
                 l.texel(p, s.material, s.side, s.place, foot).unwrap_or_else(|| super::colour(list, s.material))
             }
             _ => pictures::surface(list, self.pictures, s.material, || (s.side, s.place)),
@@ -205,7 +206,8 @@ pub(crate) use unread_wgsl;
 /// only with textures. With mip levels, `$self.level_texel(m, side, place, t, dir, n, cone, c)`
 /// the texel of the level the footprint (`levels_footprint`, the levels port's) chooses;
 /// without, `$self.texel(m, side, place, c)` (`pictures::texel_wgsl!`). A hit stating its place in
-/// the map is read there: `$self.stated_texel(n, at, c)` (`pictures::stated_texel_wgsl!`).
+/// the map is read there: `$self.stated_texel(n, at, c)` (`pictures::stated_texel_wgsl!`), with mip
+/// levels `$self.stated_level_texel(n, at, stretch, t, dir, n, cone, c)`.
 macro_rules! seen_wgsl {
     ($hits:literal) => {
         concat!(
@@ -217,11 +219,14 @@ macro_rules! seen_wgsl {
 $holds ", $hits, ".mapped
 ",
             $crate::edges::the_world::materials::pictures::stated_texel_wgsl!(),
+            "$with mip_levels
+",
+            $crate::edges::the_world::materials::stated_level_texel_wgsl!(),
             "$end
+$end
 fn $self.surface(h: $type.", $hits, ", c: vec3<f32>) -> vec3<f32> {
 $holds ", $hits, ".mapped
     if (h.tex == 1u) { return c; }
-    if (h.tex > 1u) { return $self.stated_texel(h.tex - 2u, vec2<f32>(h.tu, h.tv), c); }
 $end
     let n = vec3<f32>(h.nx, h.ny, h.nz);
     let place = vec2<f32>(h.u, h.v);
@@ -234,8 +239,16 @@ $end
 $holds ", $hits, ".footprint
     cone = vec2<f32>(h.fw, h.fs);
 $end
+$holds ", $hits, ".mapped
+    if (h.tex > 1u) {
+        return $self.stated_level_texel(h.tex - 2u, vec2<f32>(h.tu, h.tv), vec2<f32>(h.su, h.sv), h.t, dir, n, cone, c);
+    }
+$end
     return $self.level_texel(h.material, ray_query_side(n), place, h.t, dir, n, cone, c);
 $else
+$holds ", $hits, ".mapped
+    if (h.tex > 1u) { return $self.stated_texel(h.tex - 2u, vec2<f32>(h.tu, h.tv), c); }
+$end
     return $self.texel(h.material, ray_query_side(n), place, c);
 $end
 }
@@ -250,6 +263,8 @@ pub(crate) use seen_wgsl;
 /// [`levels`] states): `$self.level_texel(m, side, place, t, dir, n, cone, c)`, as
 /// [`Levels::texel`] reads with the footprint [`levels::footprint64`] states (in `f32`); a cone
 /// of zero width, level 0: `$self.texel(m, side, place, c)`; `c` where it has no texture there.
+/// `$self.level(id, foot)` the level the footprint `foot` chooses of the texture of number plus one
+/// `id`, `$self.nearest(id, l, p, c)` the texel of its level `l` nearest the coordinates `p`.
 macro_rules! level_texel_wgsl {
     () => {
         "fn $self.level_texel(m: u32, side: u32, place: vec2<f32>, t: f32, dir: vec3<f32>, n: vec3<f32>, cone: vec2<f32>, c: vec3<f32>) -> vec3<f32> {
@@ -259,16 +274,25 @@ macro_rules! level_texel_wgsl {
     let id = $any.pictures(f).w;
     if (id > $any.levels(0u).w) { return $self.texel(m, side, place, c); }
     let r = $self.rect(id);
-    let foot = levels_footprint(max(r.z, r.w), t, dir, n, cone);
-    let count = $any.levels(2u * id).w;
-    if (!(foot > 1.0) || count == 0u) { return $self.texel(m, side, place, c); }
-    let l = min(u32(min(floor(log2(foot)), 64.0)), count);
+$with fractional_coordinates
+    let s = $self.face_steps(f, side, place);
+    let texels = max(f32(r.z) * length(s.xz), f32(r.w) * length(s.yw));
+$else
+    let texels = f32(max(r.z, r.w));
+$end
+    let l = $self.level(id, levels_footprint(texels, t, dir, n, cone));
     if (l == 0u) { return $self.texel(m, side, place, c); }
+    return $self.nearest(id, l, $self.coordinates(f, side, place), c);
+}
+fn $self.level(id: u32, foot: f32) -> u32 {
+    if (!(foot > 1.0)) { return 0u; }
+    return min(u32(min(floor(log2(foot)), 64.0)), $any.levels(2u * id).w);
+}
+fn $self.nearest(id: u32, l: u32, p: vec2<f32>, c: vec3<f32>) -> vec3<f32> {
     let head = 2u + 2u * $any.levels(0u).w + 3u * ($any.levels(2u * id - 1u).w + l - 1u);
     let w = $any.levels(head + 1u).w;
     let hh = $any.levels(head + 2u).w;
     if (w == 0u || hh == 0u) { return c; }
-    let p = $self.coordinates(f, side, place);
     let x = min(u32(p.x * f32(w)), w - 1u);
     let y = min(u32(p.y * f32(hh)), hh - 1u);
     let i = $any.levels(head).w + 3u * (y * w + x);
@@ -278,3 +302,22 @@ macro_rules! level_texel_wgsl {
     };
 }
 pub(crate) use level_texel_wgsl;
+
+/// The level read of a place a hit states, after [`level_texel_wgsl!`] and
+/// `pictures::stated_texel_wgsl!`: `$self.stated_level_texel(k, at, stretch, t, dir, n, cone, c)`,
+/// as [`Levels::at`] reads texture `k`; a cone of zero width, level 0.
+macro_rules! stated_level_texel_wgsl {
+    () => {
+        "fn $self.stated_level_texel(k: u32, at: vec2<f32>, stretch: vec2<f32>, t: f32, dir: vec3<f32>, n: vec3<f32>, cone: vec2<f32>, c: vec3<f32>) -> vec3<f32> {
+    if ($count.pictures == 0u || $count.levels == 0u || (cone.x == 0.0 && cone.y == 0.0)) { return $self.stated_texel(k, at, c); }
+    if (k >= $any.levels(0u).w) { return $self.stated_texel(k, at, c); }
+    let r = $self.rect(k + 1u);
+    let texels = max(f32(r.z) * stretch.x, f32(r.w) * stretch.y);
+    let l = $self.level(k + 1u, levels_footprint(texels, t, dir, n, cone));
+    if (l == 0u) { return $self.stated_texel(k, at, c); }
+    return $self.nearest(k + 1u, l, $self.stated_held(at), c);
+}
+"
+    };
+}
+pub(crate) use stated_level_texel_wgsl;

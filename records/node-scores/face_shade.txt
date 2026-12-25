@@ -2,11 +2,15 @@
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
 face_shade vs material_shade (scalar on cpu)	colour	73656/73656
 face_shade vs material_shade (scalar on cpu; footprint without)	colour	73656/73656
+face_shade vs material_shade (scalar on cpu; fractional_coordinates without)	colour	73656/73656
 face_shade vs material_shade (scalar on cpu; lighting without)	colour	73656/73656
+face_shade vs material_shade (scalar on cpu; mesh_textures without)	colour	73656/73656
 face_shade vs material_shade (scalar on cpu; mip_levels without)	colour	73656/73656
 face_shade vs material_shade (scalar on cpu; textures without)	colour	73656/73656
 face_shade vs material_shade (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	colour	73656/73656
 face_shade vs material_shade (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; footprint without; hits holds no footprint)	colour	73656/73656
+face_shade vs material_shade (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fractional_coordinates without)	colour	73656/73656
 face_shade vs material_shade (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; lighting without)	colour	73656/73656
+face_shade vs material_shade (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; mesh_textures without; hits holds no mapped)	colour	73656/73656
 face_shade vs material_shade (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; mip_levels without; hits holds no direction)	colour	73656/73656
 face_shade vs material_shade (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; textures without)	colour	73656/73656

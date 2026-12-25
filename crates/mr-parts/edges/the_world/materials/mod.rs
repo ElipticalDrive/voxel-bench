@@ -8,7 +8,7 @@ pub mod pictures;
 mod seen;
 pub use seen::{Kept, Seen};
 pub(crate) use seen::{
-    Features, kept_code, kept_featured, level_texel_wgsl, pictures_port, seen_code, seen_holdings, seen_ports, seen_reads, seen_wgsl, unread_wgsl,
+    Features, kept_code, kept_featured, level_texel_wgsl, pictures_port, stated_level_texel_wgsl, seen_code, seen_holdings, seen_ports, seen_reads, seen_wgsl, unread_wgsl,
 };
 pub(crate) mod sheet;
 pub mod transmission;

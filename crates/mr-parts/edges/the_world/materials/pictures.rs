@@ -175,16 +175,24 @@ impl Face {
     /// one down it, whose steps `u` and `v` count. In `f32`, exactly the place where the corners are
     /// the unit square's; the same in WGSL: `$self.coordinates` ([`texel_wgsl`]).
     #[inline]
-    fn between(&self, side: usize, [u, v]: [f32; 2]) -> [f32; 2] {
+    fn between(&self, side: usize, place: [f32; 2]) -> [f32; 2] {
         let [a, b, c, d] = self.corners;
-        let otherwise = OTHERWISE >> side & 1 != 0;
-        let top = if otherwise { u + v <= 1.0 } else { u >= v };
-        [0, 1].map(|i| {
-            let along = if top { b[i] - a[i] } else { c[i] - d[i] };
-            let down = if top != otherwise { c[i] - b[i] } else { d[i] - a[i] };
-            let from = if otherwise && !top { b[i] + d[i] - c[i] } else { a[i] };
-            from + u * along + v * down
-        })
+        let (along, down) = self.steps(side, place);
+        let [u, v] = place;
+        let from = |i: usize| if OTHERWISE >> side & 1 != 0 && !top(side, place) { b[i] + d[i] - c[i] } else { a[i] };
+        [0, 1].map(|i| from(i) + u * along[i] + v * down[i])
+    }
+
+    /// How far the coordinates go across the face and down it, over the one of its two triangles
+    /// the place lies in ([`Face::between`]).
+    #[inline]
+    fn steps(&self, side: usize, place: [f32; 2]) -> ([f32; 2], [f32; 2]) {
+        let [a, b, c, d] = self.corners;
+        let top = top(side, place);
+        let less = |p: [f32; 2], q: [f32; 2]| [p[0] - q[0], p[1] - q[1]];
+        let along = if top { less(b, a) } else { less(c, d) };
+        let down = if top != (OTHERWISE >> side & 1 != 0) { less(c, b) } else { less(d, a) };
+        (along, down)
     }
 
     /// The coordinates in the texture at `place` of the face, its picture shown whole.
@@ -197,6 +205,13 @@ impl Face {
     pub fn across(&self, [w, h]: [u32; 2]) -> [u32; 2] {
         if self.turn & 1 != 0 { [h, w] } else { [w, h] }
     }
+}
+
+/// Whether `[u, v]` on `side` lies in the first of the face's two triangles ([`OTHERWISE`]), the
+/// one with the face's upper edge.
+#[inline]
+fn top(side: usize, [u, v]: [f32; 2]) -> bool {
+    if OTHERWISE >> side & 1 != 0 { u + v <= 1.0 } else { u >= v }
 }
 
 /// A world's textures: its one map, where in it each lies and, per material, per face, the
@@ -246,6 +261,19 @@ impl<'a> Shown<'a> {
         let (f, _) = self.textures.mapped(material, side)?;
         let k = SQUARE.iter().position(|c| *c == place).expect("a corner of the face");
         Some((if self.fractional { f.corners[k] } else { f.coordinates(place) }, f.id))
+    }
+
+    /// How many texels of its texture, of size `[w, h]`, `f` shows at `place` on `side` across one
+    /// side of a block, of columns and rows the more: with its corners' own coordinates how far they
+    /// go there, both ways across the face at once; its picture whole, its larger side.
+    #[inline]
+    pub(crate) fn texels(&self, f: &Face, side: usize, place: [f32; 2], [w, h]: [u32; 2]) -> f64 {
+        if !self.fractional {
+            return f64::from(w.max(h));
+        }
+        let (along, down) = f.steps(side, place);
+        let far = |i: usize| (f64::from(along[i]).powi(2) + f64::from(down[i]).powi(2)).sqrt();
+        (f64::from(w) * far(0)).max(f64::from(h) * far(1))
     }
 
     /// The texel mapping `f` shows at `place` on `side`.
@@ -541,7 +569,8 @@ pub(crate) use picture_file;
 /// none), `$self.rect(id)` the rectangle of the texture of number plus one `id` (column, row,
 /// width, height; past the last, all 0) and `$self.coordinates(f, side, place)` the coordinates
 /// the mapping at item `f` has at `place` on `side` ([`Shown::coordinates`]: with the feature
-/// `fractional_coordinates` those between its corners' own, `$self.stated_corner`).
+/// `fractional_coordinates` those between its corners' own, `$self.stated_corner`, by how far they
+/// go across the face and down it there, `$self.face_steps`: [`Face::steps`]).
 macro_rules! texel_wgsl {
     () => {
         "fn $self.texel(m: u32, side: u32, place: vec2<f32>, c: vec3<f32>) -> vec3<f32> {
@@ -571,19 +600,25 @@ fn $self.stated_corner(f: u32, k: u32) -> vec2<f32> {
     let i = f + 2u + 2u * k;
     return vec2<f32>(bitcast<f32>($any.pictures(i).w), bitcast<f32>($any.pictures(i + 1u).w));
 }
-$end
-fn $self.coordinates(f: u32, side: u32, place: vec2<f32>) -> vec2<f32> {
-$with fractional_coordinates
+fn $self.face_top(side: u32, place: vec2<f32>) -> bool {
+    return select(place.x >= place.y, place.x + place.y <= 1.0, ((26u >> side) & 1u) != 0u);
+}
+fn $self.face_steps(f: u32, side: u32, place: vec2<f32>) -> vec4<f32> {
     let a = $self.stated_corner(f, 0u);
     let b = $self.stated_corner(f, 1u);
     let c = $self.stated_corner(f, 2u);
     let d = $self.stated_corner(f, 3u);
-    let otherwise = ((26u >> side) & 1u) != 0u;
-    let top = select(place.x >= place.y, place.x + place.y <= 1.0, otherwise);
-    let along = select(c - d, b - a, top);
-    let down = select(d - a, c - b, top != otherwise);
-    let from_ = select(a, b + d - c, otherwise && !top);
-    let p = from_ + place.x * along + place.y * down;
+    let top = $self.face_top(side, place);
+    return vec4<f32>(select(c - d, b - a, top), select(d - a, c - b, top != (((26u >> side) & 1u) != 0u)));
+}
+$end
+fn $self.coordinates(f: u32, side: u32, place: vec2<f32>) -> vec2<f32> {
+$with fractional_coordinates
+    let a = $self.stated_corner(f, 0u);
+    let far = $self.stated_corner(f, 1u) + $self.stated_corner(f, 3u) - $self.stated_corner(f, 2u);
+    let steps = $self.face_steps(f, side, place);
+    let from_ = select(a, far, ((26u >> side) & 1u) != 0u && !$self.face_top(side, place));
+    let p = from_ + place.x * steps.xy + place.y * steps.zw;
     return select(p - floor(p), p, (p >= vec2<f32>(0.0)) & (p <= vec2<f32>(1.0)));
 $else
     let turn = $any.pictures(f + 1u).w;
