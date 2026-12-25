@@ -14,6 +14,9 @@
 //! nearest value wins, and states nothing: its tie is its API's (first on the CPU, any on the
 //! GPU), read from the API it is placed on, and scores 100 % on made ties either way.
 //!
+//! A technique may state cases of its own for an input, fed in its check alone: one wrong there
+//! alone (`pick_short`) is told the case and why it is there.
+//!
 //! What a node is comes from its type's metadata form (`mr_core::meta`): the planted type of
 //! `total` (a list's sum) has a form of its own, with a field no other type has and a value
 //! meaning nothing to the checks; the check picks its references by the values its nodes
@@ -27,6 +30,7 @@ use std::sync::OnceLock;
 
 use mr_core::check::{Sampling, Score, check, policy};
 use mr_core::known::{Expect, Frame, Known, given};
+use mr_core::picked::{OwnCases, give};
 use mr_core::{
     Access, ApiType, Case, Combine, Component, Domain, DynNode, Extent, FnDecl, Io, Keeps, KnobDecl, Mode, Out, Port, Rank, Read, Region,
     Stored, Value, Write, CheckedBy, EdgeOf, InputOf, Meaning, MetaField, MetaValue, NodeType, OutputOf,
@@ -500,6 +504,23 @@ fn land_ref() -> Component {
     c
 }
 
+/// The cases [`pick_short`] is wrong at the last of.
+const SHORT: [(&str, &[u32]); 3] = [("one alone", &[5]), ("two, the later larger", &[1, 2]), ("three, the last the largest", &[1, 2, 3])];
+
+/// Lists for a technique's own cases of `v`.
+fn own(cases: &[(&'static str, &[u32])]) -> OwnCases {
+    let function = FnDecl { apis: vec![apis().0], ..give(Out::One) };
+    OwnCases::of("v", list("own"), function, cases.iter().map(|(why, v)| (*why, v.to_vec())).collect())
+}
+
+/// A `pick` wrong at lists of three alone, which no list of its input's type is; it states the
+/// cases `own` of its own.
+fn pick_short(own: Vec<OwnCases>) -> Component {
+    let mut c = pick(|_| Box::new(Other(|v, _| (v.len() == 3).then_some(0))), vec![]);
+    c.cases.own = own;
+    c
+}
+
 fn library() -> mr_core::Library {
     let mut lib = mr_parts::library();
     lib.types_mut().extend([
@@ -613,6 +634,61 @@ fn a_free_case_scores_unequal_what_is_not_tied() {
     let s = scores(&lib, "pick_free_off");
     let (_, made) = pair(&s);
     assert_eq!((fraction(made), made.free.clone()), (0.0, vec!["tie"]));
+}
+
+/// A technique wrong at a case it states of its own alone scores below 100 % and is told the case
+/// and why it is there; stating none it is checked as any other; and no other component is fed
+/// the case.
+#[test]
+fn a_case_of_a_components_own_is_fed_in_its_check_alone() {
+    let mut lib = library();
+    let was: Vec<String> = scores(&lib, "pick_first").iter().map(ToString::to_string).collect();
+    lib.components_mut().extend([
+        ("pick_short", mr_core::component_maker(|| pick_short(vec![]))),
+        ("pick_short_told", mr_core::component_maker(|| pick_short(vec![own(&SHORT)]))),
+        ("pick_short_right", mr_core::component_maker(|| pick_short(vec![own(&SHORT[..2])]))),
+    ]);
+    let s = scores(&lib, "pick_short_told");
+    let (plain, made) = pair(&s);
+    assert_eq!(fraction(made), 1.0, "its own cases are fed once, not inside the regions of a corner case");
+    assert!(fraction(plain) < 1.0, "{plain}");
+    let first = plain.outcome.as_ref().unwrap().first_difference.clone().unwrap();
+    assert!(first.contains("seed 1, frame 2 (its own case of `v`: three, the last the largest)"), "{first}");
+    let judged = mr_core::guard::Records::default().judge(&lib, &s);
+    assert_eq!(mr_core::guard::unstated(&lib, &judged).len(), 1, "said: a technique stating no loss is not exact");
+
+    for name in ["pick_short", "pick_short_right"] {
+        let s = scores(&lib, name);
+        let (plain, made) = pair(&s);
+        assert_eq!((fraction(plain), fraction(made)), (1.0, 1.0), "{name}");
+        assert_eq!(plain.to_string().contains("own cases of `v`"), name == "pick_short_right", "{plain}");
+    }
+    let now: Vec<String> = scores(&lib, "pick_first").iter().map(ToString::to_string).collect();
+    assert_eq!(now, was);
+}
+
+/// Cases of a component's own no check could feed, or would meet in part, are refused by name.
+#[test]
+fn cases_of_its_own_a_check_cannot_meet_are_refused() {
+    const WHYS: [&str; 13] = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m"];
+    let refused = |own: Vec<OwnCases>, said: &str| {
+        let mut lib = library();
+        lib.components_mut().push(("pick_short", mr_core::component_maker(move || pick_short(own.clone()))));
+        let s = scores(&lib, "pick_short");
+        let why = s.iter().find_map(|s| s.outcome.as_ref().err()).unwrap_or_else(|| panic!("not refused: {said}"));
+        assert!(why.why.contains("of its own for `") && why.why.contains(said), "{said}: {why}");
+    };
+    let elsewhere = OwnCases { input: "w", ..own(&SHORT) };
+    refused(vec![elsewhere], "it has no such input");
+    refused(vec![own(&SHORT), own(&SHORT[..1])], "stated twice");
+    refused(vec![own(&WHYS.map(|w| (w, &[1u32][..])))], "of which a check meets 12, never: m");
+    refused(vec![own(&[])], "no case is in the list");
+    let mut other = own(&SHORT);
+    other.giver.outputs = vec![total_port("own")];
+    refused(vec![other], "does not give what the input reads");
+    let mut nowhere = own(&SHORT);
+    nowhere.giver.functions[0].apis.clear();
+    refused(vec![nowhere], "cannot be fed here");
 }
 
 /// A reference with a case to leave free and no rank.

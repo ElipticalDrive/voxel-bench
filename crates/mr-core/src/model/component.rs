@@ -205,6 +205,9 @@ pub struct Cases {
     pub rank: Option<Rank>,
     /// On a technique: the mode it keeps of each case it states, by the case's name.
     pub keeps: Vec<Keeps>,
+    /// Cases of its own for its inputs, one list an input at most: what its check feeds it beside
+    /// what its inputs' types list, and no other component's does ([`crate::picked::OwnCases`]).
+    pub own: Vec<crate::picked::OwnCases>,
 }
 
 /// A reference's rank: with the cases left free set to their free modes ([`Case::any`]), it

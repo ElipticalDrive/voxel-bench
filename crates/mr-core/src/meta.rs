@@ -423,7 +423,7 @@ pub fn refusal(lib: &Library, name: &str, c: &Component) -> Option<String> {
     misfit(&made, lib, name, c).or_else(|| {
         let (t, ty) = &made.types[made.type_at(c)?];
         let why = checks(&made, t, ty).1.into_iter().next();
-        why.map(|why| format!("component `{name}`: {why}")).or_else(|| undecided(lib, &made, name, c))
+        why.map(|why| format!("component `{name}`: {why}")).or_else(|| undecided(lib, &made, name, c)).or_else(|| crate::picked::own_misfit(lib, name, c))
     })
 }
 

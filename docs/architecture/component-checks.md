@@ -15,14 +15,26 @@
   (owner, 2026-12-23): inputs add up, they never multiply. Inputs a node type states to be of
   the same data (hits, and the query they were asked of) are fed from one source: they vary
   together, then each alone among those that agree (owner, 2026-12-24). **◇** A fault seen only in a mix of
-  two inputs' generators is found by adding the case to a type's picked cases.
+  two inputs' generators is found by adding the case to a type's picked cases where the
+  type's contract needs it, and else to the component's own.
+- A technique may have test cases of its own, as long as they raise no annoying false alarms
+  (owner, 2026-12-24). **◇** A component states them for an input of its own, each with its reason.
+  They are fed after what the input's type lists, once, in that component's check alone, the
+  other inputs fed as usual, and a difference found there names the case and its reason. No
+  other component is fed them, and one stating none is checked as before. So the type's list
+  keeps what the type's contract needs, and nobody pays for a case only another needs.
+- **◇** Which case of a list a frame feeds follows from the seed, the frame and the list, never
+  from how much a check runs, so a case appended changes only the places that come to give it.
+  A list, a type's or a component's own, holds no more cases than a check has places for (its
+  seeds times its frames): a longer one, some case of which no check would meet, is refused,
+  with the advice to state on a component what that component alone needs.
 - **◇** A type made from other types' values (a ray query, a field of hits) lists generators
   too, reading other generators' values: the function of a reference of a node type giving it,
   or, where the type is read where no reference has code (an open type on a GPU), the simplest
   technique's. The function stands in the type's directory and the component of that node type
   declares it from there, so that component's known answers or check vouch for the generator.
-  A type lists the fewest that together meet its corner cases and optional functions. Nothing
-  else feeds a check: a part added to the library feeds none until a type lists it. A type
+  A type lists the fewest that together meet its corner cases and optional functions. But for a
+  component's own cases in its own check, nothing else feeds a check: a part added to the library feeds none until a type lists it. A type
   read by some input and listing no generator is refused by name with the library's metadata
   (proposal, 2026-12-23).
 - A component whose loss is rounding states, per device, the largest difference it was seen

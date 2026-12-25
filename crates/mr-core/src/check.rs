@@ -61,11 +61,13 @@ pub struct Sampling {
 impl Sampling {
     /// The ways tried unless another number is given.
     pub const WAYS: usize = 64;
+    /// The frames of a run unless another number is given.
+    pub const FRAMES: usize = 4;
 }
 
 impl Default for Sampling {
     fn default() -> Sampling {
-        Sampling { seeds: vec![1, 2, 3], frames: 4, ways: Sampling::WAYS }
+        Sampling { seeds: vec![1, 2, 3], frames: Sampling::FRAMES, ways: Sampling::WAYS }
     }
 }
 
@@ -1342,7 +1344,7 @@ type Found = HashMap<Asked, Vec<Provided>>;
 /// state ([`crate::Parts::stated`]), which no provider gives; one carrying the parts of what it
 /// is made from may give any (where that lacks one, the way is refused as it is compiled, naming
 /// the part).
-fn covers(out: &crate::Port, input: &crate::Port) -> bool {
+pub(crate) fn covers(out: &crate::Port, input: &crate::Port) -> bool {
     let within = |a: &str, b: &str| a.strip_prefix(b).is_some_and(|t| t.starts_with('.'));
     let stated = |r: &str| input.parts.as_ref().is_some_and(|t| t.stated.iter().any(|s| r == *s || within(r, s)));
     let given = |r: &str| out.parts.as_ref().is_some_and(|p| out.given_bits(p.bits([r])) != 0);
@@ -1444,7 +1446,7 @@ fn ways_of(lib: &Library, port: &crate::Port, inside: &[Region], made: &[Region]
 
 /// The groups of inputs of `c` its node type states to be of the same data
 /// ([`crate::NodeType::same`]), by index, those `c` has of each: two at least.
-fn same_data(lib: &Library, c: &Component) -> Vec<Vec<usize>> {
+pub(crate) fn same_data(lib: &Library, c: &Component) -> Vec<Vec<usize>> {
     let made = lib.made();
     let Some(t) = made.type_at(c) else { return vec![] };
     let at = |name: &&str| c.inputs.iter().position(|i| i.name == *name);
@@ -1817,11 +1819,26 @@ fn structures(lib: &Library, name: &str, c: &Component, reference: &str, r: &Com
             }
             continue;
         }
-        let (ways, own) = ways.into_iter().unzip();
+        let (mut ways, mut own): (Vec<Way>, Vec<bool>) = ways.into_iter().unzip();
+        // The cases it states of its own after its type's, once: not again inside a corner case's
+        // regions. Its generators are listed in its own check alone ([`crate::picked::with_own`]).
+        let mut cases = None;
+        let stated = c.cases.own.iter().filter(|o| i < own_inputs && o.input == input.name && setup.made.is_empty());
+        for o in stated.filter(|o| generator(lib, o.name(name))) {
+            let giver = lib.component(o.name(name)).expect("listed");
+            let Some(stay) = staying(&giver.outputs[0], &inside) else { continue };
+            let mut g = Generated::new(check_structure());
+            let mut n = node("p", o.name(name), &giver, None, None, seed);
+            n.knobs.extend(stay);
+            g.node(n, true);
+            cases = Some((ways.len(), o.whys.clone()));
+            ways.push((g, "p".into(), giver.outputs[0].name));
+            own.push(true);
+        }
         let needed = pairing(input, &r.inputs).is_some_and(|k| r.inputs[k].need != Need::Optional);
         let spare = input.need == Need::Optional && input.exists_with().is_empty() && !needed;
         let member = input.standing().map(|_| input.reads[0].0.to_string());
-        feeds.push(Feed { input: i, member, c: input.name, refs: ri.map_or(vec![], |r| refs.iter().map(|id| (id.clone(), r)).collect()), ways, own, spare, lacked: i >= own_inputs });
+        feeds.push(Feed { input: i, member, c: input.name, refs: ri.map_or(vec![], |r| refs.iter().map(|id| (id.clone(), r)).collect()), ways, own, cases, spare, lacked: i >= own_inputs });
     }
     let together = Together::of(&same, &feeds.iter().map(|f| (f.input, f.ways.iter().collect())).collect::<Vec<_>>());
     if !together.agree(&vec![0; feeds.len()]) {
@@ -1849,6 +1866,9 @@ struct Feed {
     /// Per way, whether it is a case of its own ([`Provided`]): a run of its own wherever it
     /// compiles, not only where its variant is new.
     own: Vec<bool>,
+    /// The way giving the cases the checked component states of its own, the last, and why each
+    /// is there.
+    cases: Option<(usize, Vec<&'static str>)>,
     /// Whether it may be left unconnected in every structure alike: an optional input of no
     /// feature (one of a feature is left out where that is, [`left_out`]), which the reference does
     /// without too.
@@ -1954,6 +1974,14 @@ impl Candidates {
             let (s, picks) = self.locate(k);
             self.sets[s].2.agree(&picks)
         })
+    }
+
+    /// The input structure `k` feeds the cases the checked component states of its own for it, if
+    /// one, and why each is there.
+    fn stated(&self, k: usize) -> Option<(&'static str, &[&'static str])> {
+        let (s, picks) = self.locate(k);
+        let mut fed = self.sets[s].1.iter().zip(picks);
+        fed.find_map(|(f, w)| f.cases.as_ref().filter(|(at, _)| *at == w).map(|(_, whys)| (f.c, &whys[..])))
     }
 
     /// The base of structure `k` and the ways its inputs are fed by there, each (input, way).
@@ -2117,6 +2145,9 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
     if references_of(lib, &c).is_empty() {
         return vec![unscored("-", "no reference of its type".into())];
     }
+    // Fed the cases it states of its own too, by generators no other check has.
+    let own = crate::picked::with_own(lib, name, &c);
+    let lib = own.as_ref().unwrap_or(lib);
     let places = placements(lib, &c);
     if places.is_empty() {
         return vec![unscored("-", format!("component `{name}`: {}", unplaced(lib, &c)))];
@@ -2573,7 +2604,8 @@ fn refused(refusals: &[Vec<crate::Invalid>]) -> Unscored {
 /// refusal for a fault in any structure compiled, such as in code one provider chooses, is a
 /// failure whichever compiled; where none compiled, the refusals say why ([`refused`]). A fault
 /// arising only from a mix of two inputs' generators is found by adding the case to a type's
-/// reference generator.
+/// reference generator, or, where one component alone needs it, to its own
+/// ([`crate::Cases::own`]): fed after its input's other ways, once.
 fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates: &Candidates, options: Options) -> Result<Vec<Run>, Unscored> {
     let mut refusals: Vec<Vec<crate::Invalid>> = vec![];
     let mut tried = std::collections::BTreeSet::new();
@@ -2604,7 +2636,7 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
     // An error naming no way concerns them all: every later candidate of its base is skipped.
     let mut lacks = vec![];
     let walked = walk(
-        candidates.agreeing(),
+        candidates.agreeing().filter(|&k| candidates.stated(k).is_none()),
         &mut lacks,
         |k| candidates.held(k),
         |k| compile(At::fed(k), &[]).map_err(|e| (Refused::of(&e) != Refused::Fault).then_some(e)),
@@ -2628,7 +2660,13 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
     // of its own, counted into its variant's score; the first way placed otherwise is kept where
     // its variant is new.
     for (f, w, j) in candidates.each_way(k0) {
-        if let Ok(p) = compile(At::fed(j), &[]) {
+        let built = compile(At::fed(j), &[]);
+        // Cases the component states itself are met, or the check says why not.
+        if let (Err(e), Some((input, _))) = (&built, candidates.stated(j)) {
+            let Unscored { why, unreachable } = refused(std::slice::from_ref(e));
+            return Err(Unscored { why: format!("the cases it states of its own for `{input}` cannot be fed here: {why}"), unreachable });
+        }
+        if let Ok(p) = built {
             if feeds[f].own[w] {
                 let choices = p.choices_of("c");
                 kept.push(Run { at: At::fed(j), choices, program: Some(p), withheld: vec![], hides: None });
@@ -2852,6 +2890,11 @@ fn run_way(c: &Component, contract: bool, mut way: Run, sampling: &Sampling, set
         // The reference's answers past its first are each new against those before it in every
         // word it gives, so which they are changes with the parts asked: not held to the rule.
         let alternative = |out: &str| out.rsplit_once("~reference~").is_some_and(|(_, k)| k.parse::<usize>().is_ok());
+        // The case of its own a frame feeds, said with what is found there.
+        let stated = candidates.stated(way.at.k);
+        let case = |frame: usize| {
+            stated.map_or(String::new(), |(input, whys)| format!(" (its own case of `{input}`: {})", whys[crate::picked::which(seed, frame as u32, whys.len())]))
+        };
         // Providers' ids start with their input's prefix, `i`.
         ideal.fed = vec![
             g.nodes
@@ -2870,7 +2913,7 @@ fn run_way(c: &Component, contract: bool, mut way: Run, sampling: &Sampling, set
         for frame in 0..sampling.frames {
             let outputs = p
                 .next_stored()
-                .map_err(|f| Unscored::failed(format!("seed {seed}, frame {frame}: a run failed: {f}")))?;
+                .map_err(|f| Unscored::failed(format!("seed {seed}, frame {frame}{}: a run failed: {f}", case(frame))))?;
             let outputs = candidates.as_asked(outputs);
             // The reference's answers of output `out`, by rank.
             let answers = |out: &str| -> Vec<&[u32]> {
@@ -2917,7 +2960,7 @@ fn run_way(c: &Component, contract: bool, mut way: Run, sampling: &Sampling, set
                 {
                     let size = stored.words.max(1);
                     let element = |w: &[u32]| w.chunks(size).nth(i).map_or("none".into(), |e| format!("{e:?}"));
-                    ideal.first_difference = Some(format!("{out}, seed {seed}, frame {frame}, element {i}: {} vs {}", element(words), element(theirs)));
+                    ideal.first_difference = Some(format!("{out}, seed {seed}, frame {frame}{}, element {i}: {} vs {}", case(frame), element(words), element(theirs)));
                 }
                 ideal.equal += c.equal - equal;
                 ideal.total += c.total - total;
@@ -2926,14 +2969,14 @@ fn run_way(c: &Component, contract: bool, mut way: Run, sampling: &Sampling, set
                 }
             }
             for (said, q) in &mut held {
-                let theirs = q.next_stored().map_err(|f| Unscored::failed(format!("seed {seed}, frame {frame}, where {said}: a run failed: {f}")))?;
+                let theirs = q.next_stored().map_err(|f| Unscored::failed(format!("seed {seed}, frame {frame}{}, where {said}: a run failed: {f}", case(frame))))?;
                 for (out, words, stored) in candidates.as_asked(theirs).iter().filter(|(n, ..)| !alternative(n)) {
                     let Some((_, full, whole)) = outputs.iter().find(|(n, ..)| n == out) else { continue };
                     let head = format!("{out} differs where {said}");
                     if let Some(why) = remains(words, stored, full, whole)
                         && !ideal.withheld.iter().any(|w| w.starts_with(&format!("{head}:")))
                     {
-                        ideal.withheld.push(format!("{head}: seed {seed}, frame {frame}, {why}"));
+                        ideal.withheld.push(format!("{head}: seed {seed}, frame {frame}{}, {why}", case(frame)));
                     }
                 }
             }

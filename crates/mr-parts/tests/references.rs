@@ -2521,7 +2521,7 @@ fn set(name: &'static str, case: &'static str, mode: Mode, stated: &'static str)
     let lib = mr_parts::library();
     let mut c = lib.component(name).expect("listed");
     c.meta = compared(&lib, &c);
-    c.cases = Cases { decides: vec![], rank: None, keeps: vec![Keeps { case, mode: stated, apis: &[] }] };
+    c.cases = Cases { decides: vec![], rank: None, keeps: vec![Keeps { case, mode: stated, apis: &[] }], ..Default::default() };
     for k in &mut c.knobs {
         k.modes = &[];
         if k.name == case {

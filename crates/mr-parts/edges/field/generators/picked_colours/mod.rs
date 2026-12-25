@@ -9,8 +9,8 @@ use crate::edges::{
     field::{self, Field},
 };
 use crate::image::Rgb;
-use crate::picked::{self, which};
-use mr_core::{Component, Domain, DynNode, Extent, FnDecl, Io, Out, Write};
+use crate::picked::{self, places, which};
+use mr_core::{Component, Domain, DynNode, Extent, FnDecl, Io, Out, Write, check::Sampling};
 
 /// The pixels a pattern is wide and high.
 const SIDE: u32 = 8;
@@ -39,7 +39,10 @@ fn patterns() -> picked::Cases<Pattern> {
 fn place([x, y]: [u32; 2], w: u32, seed: u32, n: usize) -> (usize, [u32; 2]) {
     // A row goes on where the whole patterns of the one before end, a cut one counting for none.
     let before = y / SIDE * (w / SIDE).max(1) + x / SIDE;
-    (which(seed, before, n), [x % SIDE, y % SIDE])
+    // The places of a check, round and round, each seed from its own: a frame shows them all.
+    let start = u64::from(seed.wrapping_sub(1)) * Sampling::FRAMES as u64;
+    let at = (start + u64::from(before)) % places() as u64;
+    (which(1, at as u32, n), [x % SIDE, y % SIDE])
 }
 
 struct Node {

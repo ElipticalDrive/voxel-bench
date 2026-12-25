@@ -78,7 +78,7 @@ fn a_declaration_of_only_the_required_fields_equals_the_one_written_in_full() {
         meta: &[("is", "technique")],
         probes: None,
         known: known_maker(known::none),
-        cases: Cases { decides: vec![], rank: None, keeps: vec![] },
+        cases: Cases { decides: vec![], rank: None, keeps: vec![], own: vec![] },
         loss: Loss::None,
     };
     assert!(same(&short, &full));
