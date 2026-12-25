@@ -44,7 +44,7 @@ use std::{
 
 use crate::{
     compile::{BuildWhen, EdgeHow, Failure, Format, Given, Output, Program, Shared},
-    input::{InputElement, InputSet},
+    input::{InputElement, InputSet, SetWords},
     structure::{Assembled, BuiltStructure},
     renderer::{self, Asked, InputValue, Isolated, Knob, Renderer, Reply, Restarted, Shot, Status, Unmade, keep, keep_inputs, lock},
     wire::{In, Out, Wire},
@@ -62,6 +62,9 @@ const START_OVER: u32 = 5;
 /// a knob.
 pub(crate) const TOLD: u32 = 6;
 pub(crate) const KNOB: u32 = 7;
+/// Its program made anew was set as the one before: the inputs filling its state are given
+/// whole next ([`crate::Program::begun`]).
+const BEGUN: u32 = 8;
 
 /// The environment variable telling a worker process where to connect.
 pub(crate) const ADDRESS: &str = "MR_WORKER";
@@ -225,7 +228,7 @@ fn ask(
     if let Some((knobs, taken)) = set {
         keep(&mut from.knobs, &knobs);
         let taken = inputs.into_iter().zip(taken).filter(|(_, t)| *t != 0);
-        let set: Vec<InputSet> = taken.map(|((name, element, words), _)| InputSet { name, words: Some((element, words.into())), fields: vec![], later: None }).collect();
+        let set: Vec<InputSet> = taken.map(|((name, element, words), _)| InputSet { name, words: Some((element, SetWords::of(words.into()))), fields: vec![] }).collect();
         keep_inputs(&mut from.inputs, &set);
     }
     let mut m = exchange(link, process, In::receive)?;
@@ -407,7 +410,7 @@ impl Isolated for Worker {
             }
             let inputs = from.inputs.iter().filter_map(|i| {
                 let (element, words) = i.words.as_ref()?;
-                Some((i.name.clone(), element.clone(), words.to_vec()))
+                Some((i.name.clone(), element.clone(), words.one().to_vec()))
             });
             let inputs = inputs.collect::<Vec<_>>();
             let knobs = from.knobs.clone();
@@ -418,6 +421,7 @@ impl Isolated for Worker {
             // Its program is made anew: the inputs filling its state are named by its status.
             let restarted = restarted.and_then(|refused| {
                 let restarted = Self::status_of(link, process)?.state_inputs;
+                let _ = told(link, process, Out::new().u32(BEGUN))?;
                 Ok(Restarted { refused, restarted })
             });
             let _ = tell.send(restarted);
@@ -862,6 +866,13 @@ pub(crate) fn answer(
                     let Ok(nodes) = strings_in(&mut m) else { break };
                     renderer.start_over(nodes).wait()
                 };
+                if telling(&done).send(&mut stream).is_err() {
+                    break;
+                }
+                continue;
+            }
+            Ok(BEGUN) => {
+                let done = renderer.ask(|p| Ok(_ = p.begun())).wait();
                 if telling(&done).send(&mut stream).is_err() {
                     break;
                 }

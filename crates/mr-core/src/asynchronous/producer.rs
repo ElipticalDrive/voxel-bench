@@ -251,21 +251,28 @@ impl Producer {
     }
 
     /// Sets one of its input nodes to `words` ([`Producer::takes`]) from its next run on, never
-    /// waiting for a run under way.
-    pub(crate) fn set_input(&mut self, node: &str, words: Arc<[u32]>) -> Result<(), String> {
+    /// waiting for a run under way. Changes join those set since its last run began, as its run
+    /// takes them, but where `whole`: they are all it takes.
+    pub(crate) fn set_input(&mut self, node: &str, words: Arc<[u32]>, whole: bool) -> Result<(), String> {
         if self.fed.contains_key(node) {
             return self.give(node, &words);
         }
         let (port, element) = self.input(node)?;
-        let (join, element) = (port.changes, element.clone());
-        self.set(node, |set| {
-            // Changes join those set since its last run began, as its run takes them.
-            let before = set.iter_mut().find(|i| i.name == node && i.words.as_ref().is_some_and(|(e, _)| *e == element));
-            match (join, before) {
-                (Some(join), Some(before)) => before.later.get_or_insert((join, vec![])).1.push(words),
-                _ => crate::input::set_whole(set, node, &element, words),
-            }
-        })
+        let waits = (!whole).then_some(port);
+        self.set(node, |set| crate::input::set_whole(set, node, element, words, waits))
+    }
+
+    /// The port of its input node `node`, of a type of changes, where changes set there wait for
+    /// a run to take them.
+    pub(crate) fn waiting(&self, node: &str) -> Option<Port> {
+        let fed = self.fed.get(node).map(|f| &f.0);
+        let port = fed.or_else(|| self.ports.get(node)).filter(|p| p.changes.is_some())?;
+        let line = self.shared.lock();
+        let waits = match fed {
+            Some(_) => line.queues.iter().any(|((from, _), q)| from == node && !q.values.is_empty()),
+            None => line.set.iter().any(|i| i.name == node),
+        };
+        waits.then(|| port.clone())
     }
 
     /// `set` joins what the caller set for its next run ([`Line::set`]).

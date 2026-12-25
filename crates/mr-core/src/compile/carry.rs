@@ -175,7 +175,7 @@ impl Program {
                 Tap::Run(..) => continue,
                 Tap::Input(name) => {
                     let name = name.clone();
-                    self.giver(&name).ok().and_then(|g| g.value.clone()).filter(|w| !w.is_empty())
+                    self.giver(&name).ok().and_then(|g| g.value.as_ref().map(crate::input::SetWords::one)).filter(|w| !w.is_empty())
                 }
                 tap => tap.take(),
             };

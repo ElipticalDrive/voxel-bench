@@ -227,6 +227,8 @@ struct CallerSet {
     /// The input nodes read by a node a knob remade or a switch started over, not yet asked
     /// ([`Program::restarted`]).
     restarted: Vec<String>,
+    /// Those named so, not given since: what is set there next is all they hold.
+    whole: HashSet<String>,
     /// While it is compiled anew as a far machine: the input nodes given values made otherwise
     /// from then on ([`Program::told_anew`]).
     otherwise: Vec<String>,

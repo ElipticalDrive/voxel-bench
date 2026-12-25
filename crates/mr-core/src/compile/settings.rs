@@ -138,7 +138,9 @@ impl Program {
 
     /// Sets input node `name`'s value (in its type's stored form), made of `element`, from the
     /// next run on, until set again; one of a type of changes for the next run alone, which
-    /// receives it ([`Program::changes_received`]). Unlike a knob it remakes no node and builds
+    /// receives it ([`Program::changes_received`]), joined with those set before it since the
+    /// last run, oldest first ([`crate::Port::changes`]), but the first after the input was
+    /// named as one to give whole ([`Program::restarted`]), which replaces them. Unlike a knob it remakes no node and builds
     /// nothing. A value holding parts besides those its readers read is taken without them
     /// ([`crate::input::narrowed`]). Refused, with nothing changed, when there is no such input
     /// (one nothing reads is dropped), when it holds another element than `element` (but for
@@ -148,13 +150,27 @@ impl Program {
     /// brings it ([`super::switch`]).
     pub fn set_input(&mut self, name: &str, element: &InputElement, words: Vec<u32>) -> Result<(), String> {
         let words: Arc<[u32]> = words.into();
-        if self.switched_away(name) {
-            crate::input::set_whole(&mut self.caller.inputs, name, element, words);
-            return Ok(());
+        let whole = self.caller.whole.contains(name);
+        let away = self.switched_away(name);
+        let waits = match away {
+            _ if whole => None,
+            true => self.switch.as_ref().and_then(|s| s.port_of(&element.ty)),
+            false => self.waiting(name),
+        };
+        match away {
+            true => _ = self.caller.whole.remove(name),
+            false => self.give_input(name, element, words.clone())?,
         }
-        self.give_input(name, element, words.clone())?;
-        crate::input::set_whole(&mut self.caller.inputs, name, element, words);
+        crate::input::set_whole(&mut self.caller.inputs, name, element, words, waits.as_ref());
         Ok(())
+    }
+
+    /// The port of input node `name`, of a type of changes, where changes set at it wait for a
+    /// run to take them.
+    fn waiting(&mut self, name: &str) -> Option<crate::Port> {
+        let own = self.giver(name).ok().filter(|g| g.value.as_ref().is_some_and(|v| !v.is_empty())).map(|g| &g.port);
+        let own = own.filter(|p| p.changes.is_some()).cloned();
+        own.or_else(|| self.producers.iter().find_map(|p| p.waiting(name)))
     }
 
     /// [`Program::set_input`], without keeping what was set.
@@ -171,12 +187,13 @@ impl Program {
             (Err(none), true) => return Err(none),
             (Err(_), false) => None,
         };
+        let whole = self.caller.whole.remove(name);
         for (p, words) in held.into_iter().zip(theirs) {
-            self.producers[p].set_input(name, words)?;
+            self.producers[p].set_input(name, words, whole)?;
         }
         if let Some(words) = mine {
             let compared = self.unchanged.counts();
-            let changed = self.giver(name)?.set(words, compared)?;
+            let changed = self.giver(name)?.set(words, compared, whole)?;
             self.input_changed(name, changed);
         }
         Ok(())
@@ -190,10 +207,10 @@ impl Program {
         let compared = self.unchanged.counts();
         for n in 0..self.plan.nodes.len() {
             let Some(giver) = self.dynamic[n].as_any_mut().downcast_mut::<crate::input::Giver>() else { continue };
-            if giver.port.changes.is_none() || giver.value.as_ref().is_none_or(|v| v.is_empty()) {
+            if giver.port.changes.is_none() || giver.value.as_ref().is_none_or(crate::input::SetWords::is_empty) {
                 continue;
             }
-            let changed = giver.set(Arc::from([]), compared).expect("no words are whole elements");
+            let changed = giver.set(Arc::from([]), compared, true).expect("no words are whole elements");
             let name = self.plan.nodes[n].id.clone();
             self.input_changed(&name, changed);
         }
@@ -213,7 +230,7 @@ impl Program {
     /// Sets an input node as `set` says: its whole value, then its fields, as given before.
     pub(crate) fn set_input_again(&mut self, set: &InputSet) -> Result<(), String> {
         if let Some((element, words)) = &set.words {
-            self.set_input(&set.name, element, words.to_vec())?;
+            self.set_input(&set.name, element, words.one().to_vec())?;
         }
         set.fields.iter().try_for_each(|(f, v)| self.set_input_field(&set.name, f, *v))
     }
@@ -240,8 +257,8 @@ impl Program {
         }
         let compared = self.unchanged.counts();
         let giver = self.giver(name)?;
-        let words = crate::input::with_fields(&giver.port, giver.value.as_ref().map(|v| v.to_vec()), &[(field.to_string(), value)])?;
-        let changed = giver.set(words.expect("fields given").into(), compared)?;
+        let words = crate::input::with_fields(&giver.port, giver.value.as_ref().map(|v| v.one().to_vec()), &[(field.to_string(), value)])?;
+        let changed = giver.set(words.expect("fields given").into(), compared, true)?;
         self.input_changed(name, changed);
         Ok(())
     }
@@ -256,7 +273,8 @@ impl Program {
     /// The input nodes read (at any depth) by a node [`Program::set_knob`] remade, or whose state
     /// started over (a switch, a structure taken over, [`Program::start_over`]), since this was last asked, each once: their readers' state started
     /// over, as at the first run, so the program around gives each what is held now: of a world's
-    /// changes, the whole world with every change since joined into it. Asking takes them.
+    /// changes, the whole world with every change since joined into it, which replaces what waits
+    /// there. Asking takes them.
     pub fn restarted(&mut self) -> Vec<String> {
         // Those filling state a far machine started over, by the values entering it.
         for n in 0..self.plan.nodes.len() {
@@ -264,7 +282,9 @@ impl Program {
             let slots = run.restarted().into_iter().filter_map(|k| self.plan.nodes[n].bound[k]).collect();
             self.inputs_behind(slots).into_iter().for_each(|i| self.restart(i));
         }
-        std::mem::take(&mut self.caller.restarted)
+        let named = std::mem::take(&mut self.caller.restarted);
+        self.caller.whole.extend(named.iter().cloned());
+        named
     }
 
     /// Input node `input` is one of [`Program::restarted`], named once.
@@ -466,6 +486,14 @@ impl Program {
         let p = &self.plan.nodes[m];
         self.dynamic[m] = (p.decl.new)(&p.knobs);
         self.mates.remove(&m);
+    }
+
+    /// Those of [`Program::state_inputs`], each to be given whole next, as those
+    /// [`Program::restarted`] names: of a program made anew, what was set before set again.
+    pub(crate) fn begun(&mut self) -> Vec<String> {
+        let named = self.state_inputs();
+        self.caller.whole.extend(named.iter().cloned());
+        named
     }
 
     /// The state of node `n` is what its object, just made, holds: every copy is made of it again.

@@ -3066,6 +3066,44 @@ fn an_input_node_of_changes_set_several_times_between_a_producers_runs_gives_the
     }
 }
 
+/// The same of a producer's part whose state begins again: the value given whole once the input
+/// was named replaces those set that no run took, and those set after it join it.
+#[test]
+fn a_value_given_whole_replaces_the_changes_a_producer_has_not_taken() {
+    let s = Stepped::new();
+    s.let_.store(1, Ordering::SeqCst);
+    let g = built(|b| {
+        let t = b.node("take").named("t").knob("held", 1);
+        t.read("in", b.input("Steps").named("k"));
+        let f = b.node("show").named("f");
+        f.read("in", t.out("out")).asynchronous();
+        b.output(f.out("out")).named("f");
+    });
+    // Its node holding state, which a knob set begins again.
+    let mut lib = stepping(&s, true);
+    let mut take = lib.component("take").unwrap();
+    take.functions[0].reads.push(Read::State);
+    take.functions[0].writes.push(Write::State);
+    lib.components_mut().iter_mut().find(|(n, _)| *n == "take").unwrap().1 = mr_core::component_maker(move || take.clone());
+    let mut p = compile(&g, &lib).unwrap().unwrap();
+    frames_until(&mut p, |_| s.took.lock().unwrap().len() == 1 && s.made.load(Ordering::SeqCst) >= 2, "the second run never began");
+    let element = InputElement::of("Steps", &[]);
+    let set = |p: &mut Program, v: &[u32]| p.set_input("k", &element, v.to_vec()).unwrap();
+    set(&mut p, &[1]);
+    // Between two runs: the second ends, a third may not begin.
+    s.let_.store(2, Ordering::SeqCst);
+    p.set_knob("t", "long", 1.0).unwrap();
+    assert_eq!(p.restarted(), ["k"]);
+    let taken = s.took.lock().unwrap().concat();
+    set(&mut p, &[1, 2]);
+    set(&mut p, &[3]);
+    s.let_.store(u64::MAX, Ordering::SeqCst);
+    frames_until(&mut p, |_| s.took.lock().unwrap().concat().ends_with(&[3]), "the last never arrived");
+    let took = s.took.lock().unwrap().concat();
+    // A run begun before the state did may have taken the first.
+    assert!(took == [&taken[..], &[1, 2, 3]].concat() || took == [1, 1, 2, 3], "{took:?}");
+}
+
 /// A planted list of keys, each set to a number: two words an element.
 struct Keyed(Vec<u32>);
 
@@ -3127,9 +3165,10 @@ fn values_of_changes_piling_up_for_a_stalled_reader_stay_within_twice_their_join
     }
     assert!(p.replaced().is_empty(), "{:?}", p.replaced());
     // Joined each time the pile reaches twice the floor (the join holds 8 words): about
-    // 40000 / 8192 times, never given more than the pile's bound.
+    // 40000 / 8192 times, never given more than the pile's bound; and as often where the program
+    // keeps what was set for one made anew, as no run took it.
     let (joins, most) = (KEY_JOINS.load(Ordering::SeqCst), KEY_JOIN_MOST.load(Ordering::SeqCst));
-    assert!(joins <= u64::from(2 * n) / (2 * floor - 8) + 1, "{joins} joins");
+    assert!(joins <= 2 * (u64::from(2 * n) / (2 * floor - 8) + 1), "{joins} joins");
     assert!(most <= 2 * floor + 2, "{most} words waited");
     // The run taking them sees each key's last number, as a reader taking every value would.
     let out = p.next_values().unwrap();

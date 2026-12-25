@@ -253,14 +253,7 @@ impl PartProgram {
         }
         for i in set {
             if let Some((element, words)) = &i.words {
-                let words = match &i.later {
-                    Some((join, later)) => {
-                        let values: Vec<&[u32]> = std::iter::once(words).chain(later).map(|w| &w[..]).collect();
-                        crate::model::joined(*join, &values)
-                    }
-                    None => words.clone(),
-                };
-                self.program.give_input(&i.name, element, words).expect("checked where it was set");
+                self.program.give_input(&i.name, element, words.one()).expect("checked where it was set");
             }
             for (field, v) in &i.fields {
                 self.program.give_input_field(&i.name, field, *v).expect("checked where it was set");

@@ -676,7 +676,7 @@ fn remake(
     refused.extend(inputs.iter().filter_map(|i| p.set_input_again(i).err()));
     // Those the knobs set again remade are among the program's own.
     p.restarted();
-    let restarted = p.state_inputs();
+    let restarted = p.begun();
     // A crash while setting them fails the new program.
     p.failure().map_or(Ok(Restarted { refused, restarted }), |f| Err(f.clone()))
 }

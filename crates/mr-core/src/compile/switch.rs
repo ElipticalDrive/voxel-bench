@@ -221,6 +221,11 @@ impl Switches {
         s
     }
 
+    /// The port of an input node of the type named `ty`, where its values are changes.
+    pub(crate) fn port_of(&self, ty: &str) -> Option<crate::Port> {
+        crate::input::stored_type(&self.lib, ty).ok().filter(|p| p.changes.is_some())
+    }
+
     /// The member `(input, knob)` is, if any.
     pub(crate) fn member(&self, input: &str, knob: &str) -> Option<usize> {
         self.set.iter().position(|m| m.input == input && m.feature == knob)

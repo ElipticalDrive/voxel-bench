@@ -1043,6 +1043,40 @@ fn a_change_set_once_is_received_once() {
     }
 }
 
+/// Changes set one after another before a run are all received by it, oldest first and each
+/// once, a field set between them of the one before; the value given whole once the input was
+/// named as filling a state begun again replaces what waits, and those set after it join it.
+#[test]
+fn changes_set_before_a_run_are_all_received_by_it() {
+    let structure = built(|s| {
+        let folds = s.node("hands_on").named("folds");
+        folds.read("changes", s.input("Steps").named("k"));
+        s.output(folds.out("out")).named("steps");
+    });
+    let lib = folding(&Told::default(), &Told::default());
+    let element = crate::InputElement::of("Steps", &[]);
+    for g in [structure.clone(), running_all(&structure)] {
+        let mut p = Program::compile(&g, &lib).unwrap();
+        let received = |p: &mut Program, set: &[&[u32]]| {
+            set.iter().for_each(|v| p.set_input("k", &element, v.to_vec()).unwrap());
+            p.next_values().unwrap()[0].words.to_vec()
+        };
+        assert_eq!(received(&mut p, &[&[1], &[2, 3], &[], &[4]]), [1, 2, 3, 4]);
+        assert_eq!(received(&mut p, &[]), []);
+        assert_eq!(received(&mut p, &[&[5]]), [5]);
+        // More than are kept apart.
+        let many: Vec<Vec<u32>> = (0..5).map(|k| vec![k; crate::PILE_FLOOR]).collect();
+        assert_eq!(received(&mut p, &many.iter().map(|v| &v[..]).collect::<Vec<_>>()), many.concat());
+        p.set_input("k", &element, vec![6]).unwrap();
+        p.start_over("folds").unwrap();
+        p.set_input("k", &element, vec![7]).unwrap();
+        assert_eq!(p.restarted(), ["k"]);
+        assert_eq!(received(&mut p, &[&[6, 7], &[8]]), [6, 7, 8]);
+        // What is kept for a program made anew is what this one received last.
+        assert_eq!(p.inputs_set()[0].words.as_ref().unwrap().1.one()[..], [6, 7, 8]);
+    }
+}
+
 /// A pure function folding changes into its state runs in no run in which every change it reads
 /// is empty and nothing else it reads differs, its output kept: its changes' source runs each
 /// time all the same. It runs where another input was written or another function wrote its

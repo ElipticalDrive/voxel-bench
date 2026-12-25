@@ -106,9 +106,10 @@ pub fn stored_type(lib: &Library, name: &str) -> Result<Port, String> {
 /// readers read ([`crate::Stored::narrowed`]). Refused when `given` lacks a part `port`
 /// holds, or a stored form names no fields to take them by.
 pub fn narrowed(port: &Port, given: &InputElement, words: &[u32]) -> Result<Vec<u32>, String> {
-    let Some(parts) = &port.parts else { return Err(format!("`{}` has no parts to drop", given.ty)) };
-    let held = port.held;
-    let wide = port.holding(held & parts.stated_bits() | parts.bits(given.parts.iter().map(String::as_str)));
+    if port.parts.is_none() {
+        return Err(format!("`{}` has no parts to drop", given.ty));
+    }
+    let (held, wide) = (port.held, holding(port, given));
     if wide.held & held != held {
         return Err(format!("{given} lacks parts the input holds"));
     }
@@ -117,6 +118,14 @@ pub fn narrowed(port: &Port, given: &InputElement, words: &[u32]) -> Result<Vec<
         return Err(format!("{} words are not whole elements of {} words", words.len(), from.words));
     }
     from.narrowed(&to, words).ok_or(format!("{given} names no fields to take `{}`'s words by", port.category_name()))
+}
+
+/// `port` holding the parts `given` holds, and those its input node states.
+fn holding(port: &Port, given: &InputElement) -> Port {
+    match &port.parts {
+        Some(parts) => port.holding(port.held & parts.stated_bits() | parts.bits(given.parts.iter().map(String::as_str))),
+        None => port.clone(),
+    }
 }
 
 /// The words of the empty value of `port`'s type: its stored form read from no words, as
@@ -259,31 +268,105 @@ impl std::fmt::Display for InputElement {
     }
 }
 
+/// The words set whole at an input node: one value, or of a type of changes those set one after
+/// another that no run took yet, oldest first, taken as one ([`crate::Port::changes`]).
+#[derive(Clone, Debug)]
+pub(crate) struct SetWords {
+    values: Vec<Arc<[u32]>>,
+    /// Where there are several, their type's join.
+    join: Option<crate::ChangesJoin>,
+    /// The words of all, and what they were when last joined (0: not yet).
+    words: usize,
+    joined: usize,
+}
+
+impl SetWords {
+    pub(crate) fn of(words: Arc<[u32]>) -> SetWords {
+        SetWords { words: words.len(), values: vec![words], join: None, joined: 0 }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.words == 0
+    }
+
+    /// `later`, changes set after it, joins it by `join`: put beside it, and all joined into one
+    /// once their words reach twice what they were when last joined (at least twice
+    /// [`crate::PILE_FLOOR`]), as values pile up on an asynchronous edge.
+    fn push(&mut self, join: crate::ChangesJoin, later: Arc<[u32]>) {
+        if self.is_empty() {
+            *self = SetWords::of(later);
+        } else if !later.is_empty() {
+            self.words += later.len();
+            self.values.push(later);
+            self.join = Some(join);
+            if self.words >= 2 * self.joined.max(crate::PILE_FLOOR) {
+                self.settle();
+            }
+        }
+    }
+
+    /// Its values as one.
+    pub(crate) fn one(&self) -> Arc<[u32]> {
+        match (&self.values[..], self.join) {
+            (several @ [_, _, ..], Some(join)) => {
+                crate::model::joined(join, &several.iter().map(|v| &v[..]).collect::<Vec<_>>())
+            }
+            (values, _) => values[0].clone(),
+        }
+    }
+
+    /// Joins its values into one, where they are several.
+    fn settle(&mut self) {
+        if self.values.len() > 1 {
+            let one = self.one();
+            *self = SetWords { joined: one.len(), ..SetWords::of(one) };
+        }
+    }
+}
+
 /// What a program's caller set at one input node ([`crate::Program::inputs_set`]): the value set
 /// whole last, if any, and the fields set since, each once with its latest value.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub(crate) struct InputSet {
     /// The input node's name.
     pub name: String,
-    /// The value set whole, what it is made of and its stored words, last time it was.
-    pub words: Option<(InputElement, Arc<[u32]>)>,
+    /// The value set whole, what it is made of and its stored words, last time it was; of a
+    /// type of changes, those set since a run last took any.
+    pub words: Option<(InputElement, SetWords)>,
     /// The fields set since, by name.
     pub fields: Vec<(String, f64)>,
-    /// Of a type of changes, the values set whole after `words`, oldest first, and their join:
-    /// taken joined with it ([`crate::Port::changes`]).
-    pub later: Option<(crate::ChangesJoin, Vec<Arc<[u32]>>)>,
 }
 
-/// `name` set whole joins `sets`, what was set there before gone.
-pub(crate) fn set_whole(sets: &mut Vec<InputSet>, name: &str, element: &InputElement, words: Arc<[u32]>) {
-    sets.retain(|i| i.name != name);
-    sets.push(InputSet { name: name.into(), words: Some((element.clone(), words)), fields: vec![], later: None });
+/// `name` set whole joins `sets`, what was set there before gone; or, given `waits` (its port, of
+/// a type of changes, where no run took what was set there before), after that, both taken.
+pub(crate) fn set_whole(sets: &mut Vec<InputSet>, name: &str, element: &InputElement, words: Arc<[u32]>, waits: Option<&Port>) {
+    let before = sets.iter().position(|i| i.name == name).map(|at| sets.remove(at));
+    let waiting = waits.and_then(|port| Some((port, port.changes?, before?)));
+    let waiting = waiting.filter(|(.., b)| b.words.as_ref().is_none_or(|(e, _)| e == element));
+    let given = match waiting {
+        Some((port, join, before)) => {
+            let set = before.words.map(|(_, given)| given);
+            let mut given = match before.fields.is_empty() {
+                true => set.unwrap_or_else(|| SetWords::of(Arc::from([]))),
+                // The fields set after it are of what was set before `words`.
+                false => {
+                    let set = set.map(|g| g.one().to_vec());
+                    let made = with_fields(&holding(port, element), set, &before.fields).expect("checked where they were set");
+                    SetWords::of(made.unwrap_or_default().into())
+                }
+            };
+            given.push(join, words);
+            given
+        }
+        None => SetWords::of(words),
+    };
+    sets.push(InputSet { name: name.into(), words: Some((element.clone(), given)), fields: vec![] });
 }
 
 /// Field `field` of `name` set joins `sets`, over what was set there before.
 pub(crate) fn set_field(sets: &mut Vec<InputSet>, name: &str, field: &str, value: f64) {
     let at = sets.iter().position(|i| i.name == name);
-    let mut set = at.map_or_else(|| InputSet { name: name.into(), words: None, fields: vec![], later: None }, |i| sets.remove(i));
+    let mut set = at.map_or_else(|| InputSet { name: name.into(), words: None, fields: vec![] }, |i| sets.remove(i));
     set.fields.retain(|(f, _)| f != field);
     set.fields.push((field.into(), value));
     sets.push(set);
@@ -502,7 +585,7 @@ impl Input {
     }
 
     pub(crate) fn giver(&self) -> Box<dyn DynNode> {
-        let value = self.given.as_deref().map(Arc::from);
+        let value = self.given.as_deref().map(|w| SetWords::of(w.into()));
         Box::new(Giver { element: self.element.clone(), port: self.port.clone(), value, knobs: self.knobs.clone() })
     }
 }
@@ -513,7 +596,7 @@ pub(crate) struct Giver {
     pub(crate) element: InputElement,
     pub(crate) port: Port,
     /// `None`: the type's empty value.
-    pub(crate) value: Option<Arc<[u32]>>,
+    pub(crate) value: Option<SetWords>,
     /// Its knobs with their values ([`knobs`]): what it makes of every value it is given.
     pub(crate) knobs: Vec<(crate::InputKnob, f64)>,
 }
@@ -521,20 +604,26 @@ pub(crate) struct Giver {
 impl Giver {
     /// Takes `words`, as its knobs make them, as its value from the next run, or says
     /// why they are not one; whether they differ from the value it held, compared only if
-    /// `compared`.
-    pub(crate) fn set(&mut self, words: Arc<[u32]>, compared: bool) -> Result<bool, String> {
+    /// `compared`. Of a type of changes they join those it holds, which no run took yet
+    /// ([`crate::Program::changes_received`]), but where `whole`: they are all there is.
+    pub(crate) fn set(&mut self, words: Arc<[u32]>, compared: bool, whole: bool) -> Result<bool, String> {
         // The state words of open functions: no elements of a stored form.
         if self.port.stored.is_none() {
-            self.value = Some(words);
+            self.value = Some(SetWords::of(words));
             return Ok(true);
         }
-        whole(&self.port, &words)?;
-        let words = match self.knobs.iter().all(|(k, v)| *v == k.knob.default) {
+        self::whole(&self.port, &words)?;
+        let words: Arc<[u32]> = match self.knobs.iter().all(|(k, v)| *v == k.knob.default) {
             true => words,
             false => prepared(&self.port, &self.knobs, words.to_vec()).into(),
         };
-        let changed = compared && self.value.as_ref().is_none_or(|v| *v != words);
-        self.value = Some(words);
+        if let (Some(join), Some(value), false) = (self.port.changes, &mut self.value, whole) {
+            let changed = compared && !words.is_empty();
+            value.push(join, words);
+            return Ok(changed);
+        }
+        let changed = compared && self.value.as_ref().is_none_or(|v| v.one() != words);
+        self.value = Some(SetWords::of(words));
         Ok(changed)
     }
 }
@@ -542,6 +631,8 @@ impl Giver {
 impl DynNode for Giver {
     fn call(&mut self, _: usize, io: &mut Io) {
         let stored = self.port.stored.expect("an input's type is stored");
-        io.outputs[0] = Some((stored.download)(self.value.as_ref().map_or(&[], |v| v), None, stored.held));
+        self.value.iter_mut().for_each(SetWords::settle);
+        let value = self.value.as_ref().map(SetWords::one);
+        io.outputs[0] = Some((stored.download)(value.as_deref().unwrap_or(&[]), None, stored.held));
     }
 }
