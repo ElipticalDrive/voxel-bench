@@ -359,46 +359,55 @@ fn the_chain_refines_the_shown_output_reading_the_frame_number() {
     assert_eq!(value(&s, &bare).unwrap(), first_bare, "the program's own output changed");
 }
 
-/// The editor says a jump when the camera is set (`place`), not when it flies: a history-holding
-/// post effect's frame after it is the first frame again, and a flight leaves the history.
-#[test]
-fn setting_the_camera_restarts_the_chains_histories() {
-    let lib = mr_parts::library();
-    let g = structure("spine");
-    let ty = mr_editor::chain::offered(&mr_editor::chain::carriers(&lib), &g, &lib).first().unwrap().1.clone();
+/// A post effect refining a `ty` that blends it with its own last output.
+fn with_a_history(lib: &mr_core::Library, ty: &String) -> &'static str {
     let history = |n: &str, t: &String| {
         let c = lib.component(n).unwrap();
         let out = &c.outputs[0];
         let numbered = mr_parts::frame_numbers().iter().any(|f| c.inputs.iter().any(|p| p.ty == f.ty && p.reads.iter().any(|r| r.0 == f.part)));
         // Of the type that blends with its own last output: another effect taking a second field
         // (last colours moved to this frame's pixels) need not show a history of its own.
-        let blends = mr_core::meta::type_of(&lib, &c).is_some_and(|(n, _)| n == "colour_history");
-        t == &ty && blends && !numbered && c.inputs.iter().any(|i| i.ty == out.ty && i.name != out.carries[0])
+        let blends = mr_core::meta::type_of(lib, &c).is_some_and(|(n, _)| n == "colour_history");
+        t == ty && blends && !numbered && c.inputs.iter().any(|i| i.ty == out.ty && i.name != out.carries[0])
     };
-    let (effect, _) = mr_editor::chain::carriers(&lib).into_iter().find(|(n, t)| !n.ends_with("_reference") && history(n, t)).expect("a post effect holding a history");
+    mr_editor::chain::carriers(lib).into_iter().find(|(n, t)| !n.ends_with("_reference") && history(n, t)).expect("a post effect holding a history").0
+}
+
+/// The editor says a jump when the camera is set (`place`), not when it flies: a history-holding
+/// post effect's frame after it is the present picture, as the first is, and a flight leaves the history.
+#[test]
+fn setting_the_camera_restarts_the_chains_histories() {
+    let lib = mr_parts::library();
+    let g = structure("spine");
+    let ty = mr_editor::chain::offered(&mr_editor::chain::carriers(&lib), &g, &lib).first().unwrap().1.clone();
+    let effect = with_a_history(&lib, &ty);
     let chain = mr_editor::chain::Setting { effects: vec![mr_editor::chain::Effect::new(effect, &[])], refines: None };
-    let drive = Drive { chain: &chain, held: true, launch: Launch::TestThread, ..Drive::default() };
+    let level = mr_editor::boundary::pose(&g, &lib).unwrap();
+    let drive = Drive { pose: Some(&level), chain: &chain, held: true, launch: Launch::TestThread, ..Drive::default() };
     // Started paused: the frame looked at is the first made, however late the look.
     let paused = Drive { paused: true, ..drive };
     let mut s = Session::start("chained", &g, &chosen(&g), &paused, Leaving::default());
     s.shown_at([64, 40]);
     let shown = &g.outputs[0].0;
-    let value = |s: &Session| s.outputs().iter().find(|o| &o.name == shown).map(|o| o.words.clone());
-    until(&mut s, &paused, "the first frame, at rest", |s| value(s).is_some() && !s.busy());
+    let bare = format!("{shown} bare");
+    let value = |s: &Session, name: &str| s.outputs().iter().find(|o| o.name == name).map(|o| o.words.clone());
+    until(&mut s, &paused, "the first frame, at rest", |s| value(s, shown).is_some() && !s.busy());
     assert_eq!(s.counts().1, 1, "paused, more than the first frame");
-    let first = value(&s).unwrap();
-    for _ in 0..4 {
-        another(&mut s, &drive);
-    }
-    assert_ne!(value(&s).unwrap(), first, "{effect}: no history used");
+    assert!(value(&s, shown) == value(&s, &bare), "{effect}: the first frame is not the present picture");
+    // Flown elsewhere, the last picture is blended with this one.
+    let turned = Pose { yaw: level.yaw + 0.3, ..level };
+    let first = value(&s, &bare);
+    let flown = Drive { pose: Some(&turned), ..drive };
+    until(&mut s, &flown, "a frame flown to", |s| value(s, &bare) != first);
     // Paused, the frame under way lands and no other is asked; then the jump alone asks the one
-    // frame, and it is the first again.
-    let drive = paused;
+    // frame, and it is as a first one.
+    let drive = Drive { paused: true, ..flown };
     until(&mut s, &drive, "the paused session at rest", |s| !s.busy());
+    assert!(value(&s, shown) != value(&s, &bare), "{effect}: no history used");
     let n = s.counts().1;
     s.jump();
     until(&mut s, &drive, "the frame after the jump", |s| s.counts().1 > n);
-    assert_eq!(value(&s).unwrap(), first, "{effect}: the history stayed after a jump");
+    assert!(value(&s, shown) == value(&s, &bare), "{effect}: the history stayed after a jump");
     until(&mut s, &drive, "the paused session at rest again", |s| !s.busy());
     assert_eq!(s.counts().1, n + 1, "paused, frames still come");
 }

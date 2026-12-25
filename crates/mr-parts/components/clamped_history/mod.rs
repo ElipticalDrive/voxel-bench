@@ -10,8 +10,8 @@
 //! unchanged (no round trip), else the colour back is the sum of the held coordinates' terms
 //! rounded once ([`field::mean::Exact`]), so nothing cancels after a rounding. Exact: its
 //! reference is clamped_history_reference (subtype `rejection` `clamp`), at the same `space`.
-//! Reads the colours at any index (`Access::AtAny`); the late edge gives `last` (a grid of black
-//! in the first frame).
+//! Reads the colours at any index (`Access::AtAny`); the late edge gives `last` (the frame's
+//! own colours in the first frame).
 
 use crate::blend::blend;
 use crate::edges::field::space::Space;
@@ -183,7 +183,7 @@ pub type Is<'s> = crate::nodes::colour_history::ColourHistory<'s>;
 
 pub fn component() -> Component {
     Component {
-        inputs: vec![field::port::<Rgb>("colour"), field::port::<Rgb>("last"), camera_data::port("view")],
+        inputs: vec![field::port::<Rgb>("colour"), crate::nodes::colour_history::last(), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("colour").carries("colour")],
         knobs: [&crate::edges::field::knobs::HISTORY[..], &[field::space::KNOB]].concat(),
         functions: vec![FnDecl {

@@ -1,7 +1,8 @@
 //! The program's chain of post effects, run after a structure on its outputs: a tone curve run by
 //! the chain is the curve worked on the host, before and after its knob changes; each post effect
 //! fed by the spine runs by a chain after it, and each so is its reference run so; a type
-//! nothing given is of is refused by name; a restart drops the history an effect holds; and of
+//! nothing given is of is refused by name; a history begins with the frame's own colours, and a
+//! restart drops the one an effect holds; and of
 //! two outputs of one type, each fed by its own view, the chain refines the one it names, given
 //! the view feeding it, and says which it could refine where it names none.
 use mr_core::compile::Output;
@@ -216,25 +217,47 @@ fn a_missing_type_is_refused_by_name() {
     assert!(refused.contains(&format!("`{}`", others(&c)[0])), "{refused}");
 }
 
-/// An effect's history is kept between frames (without a restart a frame is not a fresh chain's
-/// first on the same input), and a restart drops it: the chain's frame after one is a fresh
-/// chain's first.
+/// `o`, colours, each half as bright.
+fn halved(o: &Output) -> Output {
+    let words: Vec<u32> = floats(o).iter().map(|f| (f * 0.5).to_bits()).collect();
+    Output { words: words.into(), ..o.clone() }
+}
+
+/// The first effect holding a history that `fits` and reads nothing but the type it refines and
+/// the view's: all these tests give.
+fn accumulating(g: &BuiltStructure, fits: impl Fn(&Component) -> bool) -> Vec<Effect> {
+    let types = [given_type(g), view(g).1.ty];
+    let fed = |c: &Component| c.inputs.iter().all(|i| types.contains(&i.category_name()));
+    vec![Effect::new(&effect_where(|c| holding_history(c) && fed(c) && fits(c)), &[("weight", 0.25)])]
+}
+
+/// An effect blending with its history as it is shows a fresh chain's first frame as given, bit
+/// for bit: the history begins with the frame's own colours, not with black.
+#[test]
+fn a_history_begins_with_the_frames_own_colours() {
+    let g = structure("spine");
+    let Some(given) = outputs(&g) else { return };
+    let effects = accumulating(&g, |c| c.meta.contains(&("rejection", "none")));
+    let first = Chain::new(mr_parts::library(), effects).frame(&g, &given, &[view(&g)]).unwrap();
+    assert!(first.words == given[0].words, "the first frame is not the colours given");
+}
+
+/// An effect's history is kept between frames (a frame is not a fresh chain's first on the same
+/// input where another picture came before), and a restart drops it: the chain's frame after one
+/// is a fresh chain's first.
 #[test]
 fn a_restart_drops_the_history_giving_a_fresh_chains_first_frame() {
     let g = structure("spine");
     let Some(given) = outputs(&g) else { return };
-    // One reading nothing this test does not give: the type it refines and the view's.
-    let types = [given_type(&g), view(&g).1.ty];
-    let fed = |c: &Component| c.inputs.iter().all(|i| types.contains(&i.category_name()));
-    let name = effect_where(|c| holding_history(c) && fed(c));
-    let effects = || vec![Effect::new(&name, &[("weight", 0.25)])];
-    let fresh = Chain::new(mr_parts::library(), effects()).frame(&g, &given, &[view(&g)]).unwrap().words;
+    let effects = || accumulating(&g, |_| true);
+    let later = vec![halved(&given[0])];
+    let fresh = Chain::new(mr_parts::library(), effects()).frame(&g, &later, &[view(&g)]).unwrap().words;
     let mut chain = Chain::new(mr_parts::library(), effects());
-    let frames: Vec<_> = (0..4).map(|_| chain.frame(&g, &given, &[view(&g)]).unwrap().words).collect();
-    assert_ne!(frames[1], frames[0], "the history kept");
+    let frames: Vec<_> = [&given[..1], &later, &later, &later].map(|o| chain.frame(&g, o, &[view(&g)]).unwrap().words).into();
+    assert_ne!(frames[1], fresh, "the history kept");
     assert_ne!(frames[3], fresh, "no jump: the history is used");
     chain.restart();
-    assert_eq!(chain.frame(&g, &given, &[view(&g)]).unwrap().words, fresh, "after a jump: as fresh");
+    assert_eq!(chain.frame(&g, &later, &[view(&g)]).unwrap().words, fresh, "after a jump: as fresh");
 }
 
 /// `name` of `g`'s second copy in [`twice`].
@@ -279,10 +302,6 @@ fn of_two_outputs_of_one_type_the_named_one_is_refined_with_its_own_view() {
     let refined = given_type(&g);
     let reads_only_these = |c: &Component| c.inputs.iter().all(|i| [&refined, &viewed].contains(&&i.category_name()) || i.ty == c.outputs[0].ty);
     let name = effect_where(|c| c.outputs[0].category_name() == refined && c.inputs.iter().any(numbered) && reads_only_these(c));
-    let halved = |o: &Output| {
-        let words: Vec<u32> = floats(o).iter().map(|f| (f * 0.5).to_bits()).collect();
-        Output { words: words.into(), ..o.clone() }
-    };
     // The second copy's outputs: of the type refined, halved.
     let others: Vec<Output> = given.iter().map(|o| if o.ty == refined { halved(o) } else { o.clone() }).collect();
     let (first_view, other_view) = (view_at(&g, 1), view_at(&g, 3));

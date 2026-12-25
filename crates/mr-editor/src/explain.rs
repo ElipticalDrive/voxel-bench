@@ -214,7 +214,7 @@ pub fn table() -> String {
 pub fn timing(t: Timing) -> &'static str {
     match t {
         Timing::InFrame => "its value arrives in this frame",
-        Timing::Late => "late: it carries the value its output held at the end of the frame before (the empty value in the first frame)",
+        Timing::Late => "late: it carries the value its output held at the end of the frame before (in the first frame the empty value, or what its input says it starts as)",
         Timing::Async => "asynchronous: its arrival cannot be known at compile time relative to frames",
         Timing::Iterated => "iterated: it carries a set of items fed back, round after round, until it carries none",
     }

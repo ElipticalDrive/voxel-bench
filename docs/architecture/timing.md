@@ -59,7 +59,9 @@ Edges may run in both directions and form cycles.
 - *From the previous frame*: the edge carries the value its output held at the end of the
   frame before; in the first frame, and in the first frame after the extent of its value's
   own grid changes (a grid of another size cannot be carried), the input takes the empty
-  value of its type (no items, a grid of empty elements) (owner, 2026-11-30). A value with
+  value of its type (no items, a grid of empty elements) (owner, 2026-11-30), or, where the
+  input states another input it starts as, that one's value of the same frame, as a history
+  begins with the present colour (owner, 2026-12-24). A value with
   no grid extent of its own (an open function, a set of items, an input value) is carried
   across any change of size. Inputs such as the world and the view are set from outside the
   structure and never change during a frame, so they are read as they are at every point, late

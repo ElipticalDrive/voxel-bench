@@ -96,7 +96,7 @@ pub fn component() -> Component {
     Component {
         inputs: vec![
             field::port::<Rgb>("colour"),
-            field::port::<Rgb>("last"),
+            crate::nodes::history_moved::last(),
             field::parted::<ray_query::Hits>("hits"),
             field::parted::<ray_query::Hits>("last_hits"),
             camera::port("camera"),

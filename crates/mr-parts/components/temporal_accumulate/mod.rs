@@ -2,8 +2,7 @@
 //! `last + w (c - last)` with `w` the knob `weight` (the new frame's share): wired as the
 //! structures keep a value from the last frame, its output back to its input `last` by a late edge.
 //! Where there is no last frame (the first frame, or after the view's size changed) the late edge
-//! gives a grid of black, so the frame starts at `w` times its colour and brightens frame by
-//! frame. Colours are blended as they are, negative ones too, each channel by the family's
+//! gives the frame's own colours, so the history begins with the picture as it is. Colours are blended as they are, negative ones too, each channel by the family's
 //! exact blend rounded once ([`crate::blend::blend`]).
 //!
 //! What the component cannot state: that `last` must be its own output of the frame before (any
@@ -49,7 +48,7 @@ pub type Is<'s> = crate::nodes::colour_history::ColourHistory<'s>;
 
 pub fn component() -> Component {
     Component {
-        inputs: vec![field::port::<Rgb>("colour"), field::port::<Rgb>("last"), camera_data::port("view")],
+        inputs: vec![field::port::<Rgb>("colour"), crate::nodes::colour_history::last(), camera_data::port("view")],
         outputs: vec![field::port::<Rgb>("colour").carries("colour")],
         knobs: crate::edges::field::knobs::HISTORY.to_vec(),
         functions: vec![FnDecl {

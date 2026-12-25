@@ -7,7 +7,13 @@
 //! `last`, so every rejection technique after it works on reprojected colours.
 use crate::edges::{camera, camera_data, field, ray_query};
 use crate::image::Rgb;
-use mr_core::MetaField;
+use mr_core::{MetaField, Port};
+
+/// The input `last` of every component of the type: where no frame came before, this frame's own
+/// colours, as at a pixel whose hit the last frame did not see.
+pub fn last() -> Port {
+    field::port::<Rgb>("last").starts_as("colour")
+}
 
 mr_core::node_type! {
     HistoryMoved: "Moves the colours of the frame before to the pixels of this frame at which what they show is seen now.";
