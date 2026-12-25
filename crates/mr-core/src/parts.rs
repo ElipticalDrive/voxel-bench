@@ -107,8 +107,12 @@ pub fn names(port: &Port, bits: u32) -> Vec<&'static str> {
 /// ([`Port::held`]) but what an input node states ([`Parts::stated`](field@Parts::stated)), a
 /// request and no part of the value.
 pub(crate) fn given(port: &Port) -> Vec<String> {
-    let stated = port.parts.as_ref().map_or(0, Parts::stated_bits);
-    names(port, port.held & !stated).into_iter().map(String::from).collect()
+    names(port, given_bits(port)).into_iter().map(String::from).collect()
+}
+
+/// [`given`], as bits.
+pub(crate) fn given_bits(port: &Port) -> u32 {
+    port.held & !port.parts.as_ref().map_or(0, Parts::stated_bits)
 }
 
 /// `bits` of `port`'s parts with the parts they need ([`crate::Parts::closed`]).

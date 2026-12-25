@@ -6,7 +6,7 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
 };
 
-use crate::{Component, DynNode, Library, backend::Plan, structure::BuiltStructure, input::InputElement};
+use crate::{Component, DynNode, Library, Port, backend::{Plan, PlanNode}, structure::BuiltStructure, input::InputElement};
 use super::{NodeState, Program, Source, failure::{Invalid, invalid, panic_text, said}};
 
 /// Per node and per slot of a program compiled anew, the same one of the running program it
@@ -14,17 +14,27 @@ use super::{NodeState, Program, Source, failure::{Invalid, invalid, panic_text, 
 pub(crate) struct Mapping {
     nodes: Vec<Option<usize>>,
     slots: Vec<Option<usize>>,
-    /// The nodes of both whose ports carry other types than before (a type's value holding
-    /// other parts, [`crate::parts`]): their objects are made anew, given their state.
+    /// The nodes of both whose ports carry other types or hold other parts than before
+    /// ([`crate::parts`]), or whose code chooses otherwise (by a feature, say): their objects are
+    /// made anew, given their state.
     anew: Vec<usize>,
     /// What each input node of the running program held.
     pub(super) held: Vec<(String, InputElement)>,
 }
 
-/// Whether the ports of `a` and `b` (a node's declaration, compiled twice) carry the same types.
-fn carry_alike(a: &Component, b: &Component) -> bool {
-    let types = |c: &Component| c.inputs.iter().chain(&c.outputs).map(|p| p.ty).collect::<Vec<_>>();
-    types(a) == types(b)
+/// Whether ports `a` and `b` (one port, compiled twice) carry the same: one type, holding the
+/// same parts (which one Rust type may hold any set of). What an input node states is a request,
+/// no part of the value ([`crate::parts::given_bits`]): who chooses by it is found by its choice.
+fn carries_alike(a: &Port, b: &Port) -> bool {
+    let given = crate::parts::given_bits;
+    a.ty == b.ty && given(a) == given(b)
+}
+
+/// Whether an object made for `a` is one made for `b` (a node, compiled twice): their ports carry
+/// the same and their code chooses the same.
+fn made_alike(a: &PlanNode, b: &PlanNode) -> bool {
+    let ports = |a: &[Port], b: &[Port]| a.len() == b.len() && a.iter().zip(b).all(|(a, b)| carries_alike(a, b));
+    ports(&a.decl.inputs, &b.decl.inputs) && ports(&a.decl.outputs, &b.decl.outputs) && a.knobs.choose_alike(&b.knobs)
 }
 
 /// Whether a node so declared has a state.
@@ -39,8 +49,8 @@ impl Program {
     /// copy by the slot it carries: the one the same input read, else, for a reader `old` had
     /// not, the first carrying it (so several may have the same one). A slot whose value holds
     /// other parts than before has none. Refused where engines differ, a node of both has other
-    /// outputs, or one to be made anew (its ports' values hold other parts) keeps its state
-    /// where it cannot be copied from.
+    /// outputs, or one to be made anew ([`Mapping`]) keeps its state where it cannot be copied
+    /// from.
     pub(super) fn mapping(&self, old: &Program) -> Result<Mapping, String> {
         if old.engines.len() != self.engines.len() {
             return Err("compiled anew, it has other engines than before".into());
@@ -99,21 +109,21 @@ impl Program {
             }
         }
         for (s, o) in slots.iter_mut().enumerate() {
-            *o = o.filter(|&o| self.plan.ports[s].ty == old.plan.ports[o].ty);
+            *o = o.filter(|&o| carries_alike(&self.plan.ports[s], &old.plan.ports[o]));
         }
         let mut anew = vec![];
         for (n, m) in nodes.iter().enumerate() {
             let Some(m) = *m else { continue };
-            let decl = &self.plan.nodes[n].decl;
-            if carry_alike(decl, &old.plan.nodes[m].decl) {
+            let node = &self.plan.nodes[n];
+            if made_alike(node, &old.plan.nodes[m]) {
                 continue;
             }
             anew.push(n);
             // A node made again is given its words as they cross.
-            if stateful(decl) && !self.plan.shadow.contains_key(&n) && !old.dynamic[m].takes_words() {
+            if stateful(&node.decl) && !self.plan.shadow.contains_key(&n) && !old.dynamic[m].takes_words() {
                 return Err(format!(
-                    "`{}` would be made anew, its values holding other parts, but it has a state and its node object takes no words",
-                    self.plan.nodes[n].id
+                    "`{}` would be made anew, its values holding other parts or its code another, but it has a state and its node object takes no words",
+                    node.id
                 ));
             }
         }
@@ -121,9 +131,9 @@ impl Program {
     }
 
     /// Makes ready to take over what runs in `old` by `map` ([`Program::mapping`]), which goes on
-    /// unchanged: everything of it that can fail. A node whose ports' values hold other parts is
-    /// made anew and given its state; code is built with the knobs its state was made with.
-    /// Refused where that fails, a crash in it too.
+    /// unchanged: everything of it that can fail. A node of [`Mapping::anew`] is made anew and
+    /// given its state; code is built with the knobs its state was made with. Refused
+    /// where that fails, a crash in it too.
     pub(super) fn make_ready(&mut self, old: &mut Program, map: &Mapping) -> Result<(), String> {
         let made = catch_unwind(AssertUnwindSafe(|| self.make_anew_with_state(old, map)));
         made.unwrap_or_else(|panic| {

@@ -278,19 +278,28 @@ impl Knobs {
     pub(crate) fn choices(&self) -> Vec<(Choice, bool)> {
         let mut list = self.tested.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         list.sort();
-        let answer = |c: &Choice| match c {
+        list.into_iter()
+            .map(|c| {
+                let yes = self.answers(&c);
+                (c, yes)
+            })
+            .collect()
+    }
+    /// How its knobs answer the choice `c`.
+    fn answers(&self, c: &Choice) -> bool {
+        match c {
             Choice::Offered(i, n) => self.offered.iter().any(|&(j, m)| j == *i && m == n),
             Choice::InputHolds(i, p) => self.held_in.iter().any(|&(j, m)| j == *i && m == p),
             Choice::OutputHolds(o, p) => self.held_out.iter().any(|&(j, m)| j == *o && m == p),
             Choice::Recompiled(n) => self.recompiling.iter().any(|(m, _)| m == n),
             Choice::With(f) => !self.without.iter().any(|w| w == f),
-        };
-        list.into_iter()
-            .map(|c| {
-                let yes = answer(&c);
-                (c, yes)
-            })
-            .collect()
+        }
+    }
+    /// Whether `other` (the same node's, compiled again) answers every choice either's code
+    /// tested as these do: a node object made with one chose the code one made with the other
+    /// chooses.
+    pub(crate) fn choose_alike(&self, other: &Knobs) -> bool {
+        self.choices().iter().chain(&other.choices()).all(|(c, _)| self.answers(c) == other.answers(c))
     }
     /// Why the node's code may not run as `decl`: it asked for a feature none of `decl`'s ports
     /// declares ([`Port::only_with`](crate::Port::only_with)), which [`Knobs::with`] would answer

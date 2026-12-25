@@ -1,8 +1,9 @@
 //! Features switched while a program runs (`mr_core::compile::Switching`): a view's knobs
 //! `switchable.FEATURE` state the set; the feature's own knob then switches it with no
-//! recompilation. With the library: the spine, lighting in the set, switched off and on while
-//! it runs, gives word for word the frames of the spine compiled for each request, at once at
-//! each switch, and the combination compiled again finds every build of its code already loaded.
+//! recompilation, also one bringing a node no input of its own. With the library: the spine,
+//! lighting in the set, switched off and on while it runs, gives word for word the frames of the
+//! spine compiled for each request, at once at each switch, and the combination compiled again
+//! finds every build of its code already loaded.
 //! With planted parts and the planted view's three features: 1 + k programs compiled for k = 3,
 //! never 2^k, each run giving what its combination compiled alone gives; a switch to a
 //! combination not ready waits, the present one running, and is made once it is; what is kept
@@ -17,7 +18,7 @@
 //! program following, and stays as set over a switch and an observation.
 use mr_core::{
     Access, Builds, Category, Component, Domain, DynNode, Feature, FnDecl, BuiltStructure, Io, Kind, Library,
-    Merge, Options, Out, Port, Program, Read, Stored, Value, Write,
+    Merge, Options, Out, Parts, Port, Program, Read, Stored, TypePart, Value, Write,
 };
 use mr_core::structure::{Gate, Node, Output, Structure};
 use mr_parts::planted;
@@ -368,6 +369,88 @@ fn tallying(later: bool) -> Component {
     Component { inputs: vec![x], outputs: vec![words("out").carries("x")], knobs, functions: vec![once("tally", &[0])], ..Component::new("A planted part.", new) }
 }
 
+/// A planted view of one Rust type whatever features it requests, no form of it saying which.
+struct Glance(u32);
+
+fn glance(_: u32) -> Port {
+    let upload = |v: &Value| vec![v.downcast_ref::<Glance>().expect("a glance").0];
+    let download = |w: &[u32], _: Option<Value>, _: u32| -> Value { Box::new(Glance(w[0])) };
+    let parts = Parts { parts: planted::sight::SIGHT_PARTS, variant: mr_core::variant(glance), stated: &["shine", "gleam", "glint"], members: false, input_knobs: &[] };
+    Port::of::<Glance>("view").stored(Stored::new(1, upload, download)).parts(parts)
+}
+
+/// A planted value of one Rust type whatever it holds, `held` saying it: words, and the part
+/// `more` given on demand.
+struct Bag {
+    held: u32,
+    words: Vec<u32>,
+}
+
+fn bag_holding(held: u32) -> Port {
+    let upload = |v: &Value| v.downcast_ref::<Bag>().expect("a bag").words.clone();
+    let download = |w: &[u32], _: Option<Value>, held: u32| -> Value { Box::new(Bag { held, words: w.to_vec() }) };
+    let parts = &[TypePart { name: "more", doc: "planted", needs: &[] }];
+    let parts = Parts { parts, variant: mr_core::variant(bag_holding), stated: &[], members: false, input_knobs: &[] };
+    Port::of::<Bag>("bag").stored(Stored { held, ..Stored::new(1, upload, download) }).parts(parts)
+}
+
+fn bag(name: &'static str) -> Port {
+    Port { name, ..bag_holding(0) }
+}
+
+/// Gives a bag of one word, holding what is asked of it.
+struct Bagging(bool);
+impl DynNode for Bagging {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        io.put(0, Bag { held: u32::from(self.0), words: vec![1] });
+    }
+}
+
+fn bagging() -> Component {
+    let new = mr_core::node_maker(|k| Box::new(Bagging(k.output_holds(0, "more"))));
+    Component { outputs: vec![bag("out").gives("more")], functions: vec![once("bag", &[])], ..Component::new("A planted part.", new) }
+}
+
+/// What its bag holds, how many words, and whether it was made with `shine`, which it reads the
+/// part `more` with: a feature bringing no input.
+struct Peeking(bool);
+impl DynNode for Peeking {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let bag = io.input::<Bag>(0);
+        let seen = vec![bag.held, bag.words.len() as u32, u32::from(self.0)];
+        io.put(0, Words(seen));
+    }
+}
+
+fn peeking() -> Component {
+    let f = FEATURES[0];
+    let new = mr_core::node_maker(move |k| Box::new(Peeking(k.with(f.name))));
+    let inputs = vec![bag("x").reads_with("more", f), Port { name: "view", ..glance(0) }.reads(f.name)];
+    Component { inputs, outputs: vec![words("out")], functions: vec![once("peek", &[0])], ..Component::new("A planted part.", new) }
+}
+
+const FRAME: [u32; 2] = [4, 3];
+
+/// Over the frame 1 where made with `shine`, else 0, by a feature bringing no input.
+fn flagging() -> Component {
+    const CODE: &str = "$with shine\nmr_parts::planted::asked::{Asked::<1>::asked}\n$else\nmr_parts::planted::asked::{Asked::<0>::asked}\n$end\n";
+    let f = FEATURES[0];
+    let new = mr_core::node_maker(move |k| Box::new(planted::asked::Asker(u32::from(k.with(f.name)))));
+    let inputs = vec![planted::list("size", apis()), bag("x").reads_with("more", f), Port { name: "view", ..glance(0) }.reads(f.name)];
+    let run = FnDecl { apis: vec![apis().0], ..planted::over_frame("asked", &[], apis()) };
+    let (outputs, code) = (vec![planted::list("out", apis())], vec![(apis().0, CODE)]);
+    Component { inputs, outputs, functions: vec![run], code, ..Component::new("A planted part.", new) }
+}
+
+/// Over the frame its input `x` plus 5.
+fn five_more() -> Component {
+    let inputs = ["size", "unread", "x"].map(|n| planted::list(n, apis())).to_vec();
+    let run = FnDecl { apis: vec![apis().0], ..planted::over_frame("plain", &[2], apis()) };
+    let (outputs, code) = (vec![planted::list("out", apis())], vec![(apis().0, planted::asked::PLAIN)]);
+    let new = mr_core::node_maker(|_| Box::new(planted::asked::Plain));
+    Component { inputs, outputs, functions: vec![run], code, ..Component::new("A planted part.", new) }
+}
+
 fn planted_library() -> Library {
     let mut lib = mr_parts::library();
     let counting = || {
@@ -380,6 +463,11 @@ fn planted_library() -> Library {
         c
     };
     lib.components_mut().extend([
+        ("size", mr_core::component_maker(|| planted::size(&FRAME, apis()))),
+        ("bagging", mr_core::component_maker(bagging)),
+        ("peeks", mr_core::component_maker(peeking)),
+        ("flags", mr_core::component_maker(flagging)),
+        ("five_more", mr_core::component_maker(five_more)),
         ("counting", mr_core::component_maker(counting)),
         ("tallies", mr_core::component_maker(|| tallying(false))),
         ("tallies_later", mr_core::component_maker(|| tallying(true))),
@@ -484,6 +572,70 @@ fn three_features_compile_one_plus_three_programs_and_switch_at_once() {
     assert_eq!((s.present, s.waiting, s.refused), (target.clone(), None, vec![]));
     assert_eq!(value(&mut p), alone(&lib, &target));
     assert_eq!(value(&mut p), 1101);
+}
+
+/// A feature bringing a node no input, its ports' Rust types the same with it and without, is
+/// switched as any other, in code called apart and fused: each run gives what the combination
+/// compiled alone gives.
+#[test]
+fn a_feature_bringing_no_input_is_switched() {
+    let lib = planted_library();
+    let g = |on: i32, set: bool| {
+        built(|s| {
+            let mut v = s.input("Glance").named("v").field("shine", on);
+            if set {
+                v = v.field("switchable.shine", 1);
+            }
+            let size = s.node("size").named("size");
+            let bag = s.node("bagging").named("bag").out("out");
+            let flags = s.node("flags").named("flags");
+            flags.read("size", size.out("size"));
+            flags.read("x", bag);
+            flags.read("view", v);
+            let more = s.node("five_more").named("more");
+            more.read("size", size.out("size"));
+            more.read("unread", size.out("size"));
+            more.read("x", flags.out("out")).fuse();
+            s.output(more.out("out")).named("out");
+        })
+    };
+    let made = |g: &BuiltStructure, fuse| Program::compile_with(g, &lib, Options { fuse, ..options() }).unwrap_or_else(|e| panic!("{}", mr_core::compile::said(&e)));
+    let all = |p: &mut Program| p.next_values().unwrap()[0].words.to_vec();
+    for fuse in [false, true] {
+        let mut p = made(&g(0, true), fuse);
+        p.finish_preparing().unwrap();
+        for on in [0, 1, 0] {
+            p.set_knob("v", "shine", f64::from(on)).unwrap();
+            assert_eq!(p.switching().unwrap().present, vec![on == 1]);
+            let alone = all(&mut made(&g(on, false), fuse));
+            assert_eq!(alone, vec![5 + on as u32; 12]);
+            for _ in 0..2 {
+                assert_eq!(all(&mut p), alone, "fused: {fuse}, shine: {on}");
+            }
+            p.finish_preparing().unwrap();
+        }
+    }
+}
+
+/// A value kept from before a switch that changed the parts it holds, its Rust type the same, is
+/// none any more: its late reader is given the empty one, holding what its port says.
+#[test]
+fn a_value_holding_other_parts_is_not_kept_over_a_switch() {
+    let lib = planted_library();
+    let g = built(|s| {
+        let v = s.input("Glance").named("v").field("shine", 0).field("switchable.shine", 1);
+        let n = s.node("peeks").named("peeks");
+        n.read("x", s.node("bagging").named("bag").out("out")).late();
+        n.read("view", v);
+        s.output(n.out("out")).named("out");
+    });
+    let mut p = compiled(&g, &lib).unwrap();
+    p.finish_preparing().unwrap();
+    let seen = |p: &mut Program| p.next_values().unwrap()[0].words.to_vec();
+    assert_eq!([seen(&mut p), seen(&mut p)], [[0, 0, 0], [0, 1, 0]]);
+    p.set_knob("v", "shine", 1.0).unwrap();
+    assert_eq!(p.switching().unwrap().present, vec![true]);
+    assert_eq!([seen(&mut p), seen(&mut p)], [[1, 0, 1], [1, 1, 1]]);
 }
 
 #[test]
