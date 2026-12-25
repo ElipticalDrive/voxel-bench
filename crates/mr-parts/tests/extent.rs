@@ -99,21 +99,12 @@ fn rays_across_lights_made_without_the_extent_shade_as_one_ray_each_bit_for_bit(
 
 #[test]
 fn a_view_asking_the_extent_is_refused_for_a_structure_holding_a_hard_reader() {
-    let lib = mr_parts::library();
-    let spine = structure("spine-sunlit");
-    // `spine` with its shading made by `component`, which casts its shadow rays itself.
-    let shaded_by = |component: &str| {
-        let mut g = spine.clone();
-        mr_testing::node_mut(&mut g, "shade").component = component.into();
-        g.nodes.retain(|n| n.id != "share");
-        g.edges.retain(|e| e.to.node != "share");
-        let shares = edge_mut(&mut g, "share.share", "shade.share");
-        (shares.from, shares.to) = (end("walk.query"), end("shade.query"));
-        g
-    };
+    let lib = with_one_ray();
+    // The spine, each light's share found by one ray.
+    let mut hard = structure("spine-sunlit");
+    mr_testing::node_mut(&mut hard, "share").component = "one_ray".into();
     let structures = [
-        ("ambient occlusion", shaded_by("ambient_occlusion")),
-        ("corner ambient occlusion", shaded_by("corner_ao")),
+        ("one ray towards each light", hard),
         ("a sunlit medium", structure("spine-sunlit-medium")),
     ];
     for (holding, g) in structures {

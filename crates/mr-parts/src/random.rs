@@ -134,6 +134,45 @@ fn $self.exact(w: u32, range: u32) -> f32 {
 }
 pub(crate) use exact_wgsl;
 
+/// Point `i` of seed `seed` as a probe of what is found at surfaces asks it: a point of the box of
+/// `range` cells each side of the origin ([`exact`]), moved onto a side of the cell it lies in and
+/// 1/1024 off it, and that side's orientation (across a drawn axis, to its lower or upper end);
+/// one in eight as drawn, with no orientation. No step rounds for a `range` up to 4096.
+pub fn off_a_face(i: u32, seed: u32, range: u32) -> ([f32; 3], [f32; 3]) {
+    let s = hash(seed);
+    let r = |k: u32| hash(s ^ (4 * i + k));
+    let (mut p, mut n) = ([0, 1, 2].map(|a| exact(r(a), range)), [0.0; 3]);
+    let side = r(3);
+    if !(side / 6).is_multiple_of(8) {
+        let (a, up) = ((side % 3) as usize, side / 3 % 2 == 1);
+        n[a] = if up { 1.0 } else { -1.0 };
+        p[a] = p[a].floor() + n[a] * (1.0 / 1024.0);
+    }
+    (p, n)
+}
+
+/// [`off_a_face`] in WGSL: `fn $self.off_a_face(i: u32, seed: u32, range: u32) -> mat2x3<f32>` (the
+/// point, then the orientation), calling `$self.hash` and `$self.exact` ([`hash_wgsl!`],
+/// [`exact_wgsl!`]).
+macro_rules! off_a_face_wgsl {
+    () => {
+        "fn $self.off_a_face(i: u32, seed: u32, range: u32) -> mat2x3<f32> {
+    let s = $self.hash(seed);
+    var p = vec3<f32>($self.exact($self.hash(s ^ (4u * i)), range), $self.exact($self.hash(s ^ (4u * i + 1u)), range), $self.exact($self.hash(s ^ (4u * i + 2u)), range));
+    var n = vec3<f32>(0.0);
+    let side = $self.hash(s ^ (4u * i + 3u));
+    if ((side / 6u) % 8u != 0u) {
+        let a = side % 3u;
+        n[a] = select(-1.0, 1.0, (side / 3u) % 2u == 1u);
+        p[a] = floor(p[a]) + n[a] * (1.0 / 1024.0);
+    }
+    return mat2x3<f32>(p, n);
+}
+"
+    };
+}
+pub(crate) use off_a_face_wgsl;
+
 /// [`exact`]'s grid for `range` (at most 2^23): how many steps reach `range`, and the step, `2^-m` with `m` the
 /// largest that keeps twice the steps within 24 bits (as WGSL computes it: `m = 23 -
 /// (firstLeadingBit(range - 1) + 1)`, 23 for a range of 1).

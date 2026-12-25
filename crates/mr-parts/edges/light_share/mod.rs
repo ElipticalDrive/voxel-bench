@@ -96,6 +96,26 @@ impl<T: Shares + ?Sized> Shares for &T {
     }
 }
 
+/// A shared one is asked (the value an edge carries, taken by a provider asking it itself).
+impl<T: Shares + ?Sized> Shares for Arc<T> {
+    #[inline]
+    fn share<const N: usize>(&self, p: [f32; 3], which: usize, px: [u32; 2]) -> [f32; N] {
+        (**self).share(p, which, px)
+    }
+}
+
+/// The share of light `which` seen from `p`, for pixel `px`, as a colour is multiplied by it:
+/// `coloured` (a reader made with [`COLOURED_SHADOWS`]), each colour's own, else the one number for
+/// all.
+#[inline]
+pub fn per_colour<L: Shares + ?Sized>(share: &L, coloured: bool, p: [f32; 3], which: usize, px: [u32; 2]) -> [f32; 3] {
+    if coloured {
+        return share.share(p, which, px);
+    }
+    let [one] = share.share(p, which, px);
+    [one; 3]
+}
+
 /// Its dynamic form: each call counted.
 impl<T: Shares> Shares for Indirect<T> {
     fn share<const N: usize>(&self, p: [f32; 3], which: usize, px: [u32; 2]) -> [f32; N] {

@@ -66,8 +66,8 @@ pub fn shade(c: Vec3, n: [f32; 3], t: f32, ray: &Ray, l: &Lights, list: &[Light]
 /// `fn $self.shaded(px, screen, h) -> Rgb`, the sky on a miss, black without materials, and
 /// `fn $self.colour(px, screen, h) -> Rgb`, the
 /// hit point from the camera's ray at the hit's `t`. It calls the node's own
-/// `fn $self.open(px: vec2<u32>, h: $type.HITS, origin: vec3<f32>, n: vec3<f32>) -> f32` (the
-/// share of the side's light) and
+/// `fn $self.open(px: vec2<u32>, origin: vec3<f32>, n: vec3<f32>) -> f32` (the share of the side's
+/// light) and
 /// `fn $self.seen(px: vec2<u32>, origin: vec3<f32>, which: u32, l: Light, d: vec3<f32>) -> f32`
 /// (the share seen of light `l`, at index `which` of the list, asked only where n . d is above 0;
 /// one number, or a `vec3<f32>`, one per colour). It holds `lights::sum_wgsl!`, which sums the
@@ -94,7 +94,7 @@ fn $self.shaded(px: vec2<u32>, screen: vec2<u32>, h: $type.", $hits, ") -> Rgb {
     let side = lights_side(l, n);
     let r = $", $camera, ".ray(px, screen);
     let origin = r.origin + r.dir * h.t + n * (1.0 / 1024.0);
-    let open = $self.open(px, h, origin, n);
+    let open = $self.open(px, origin, n);
 $with textures
     let c = $self.surface(h, vec3<f32>(m.r, m.g, m.b));
 $else

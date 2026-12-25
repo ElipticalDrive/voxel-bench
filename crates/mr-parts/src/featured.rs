@@ -114,7 +114,8 @@ pub(crate) const BOUNCES: Feature = Feature {
 
 /// Occlusion: the sky's light on a surface dimmed by the share of it the surfaces near hide. It
 /// approximates bounced light, so with [`BOUNCES`] asked too the bounces alone are done.
-/// Declared as [`BOUNCES`] is.
+/// A shading takes that share from another node, by an input existing only with it
+/// (`edges::sky_openness`).
 pub(crate) const OCCLUSION: Feature = Feature {
     name: "occlusion",
     doc: "the sky's light on a surface dimmed by what the surfaces near it hide (with bounces asked too, only those are done); without it: undimmed",

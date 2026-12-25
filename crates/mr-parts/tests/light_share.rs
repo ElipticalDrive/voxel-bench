@@ -2,7 +2,8 @@
 //! in, natively and in a shader; only where coloured shadows are requested is a share more than
 //! one number, and a technique not giving the colours' is refused there; what the provider's type
 //! takes and the provider does not read is not made, nor what a shading reads with a feature left
-//! out.
+//! out. So of how open the sky is, asked of a node of its own too: a technique for one of the two
+//! goes with every one for the other, unchanged.
 use mr_core::structure::BuiltStructure;
 use mr_core::{Builds, Component, Library, Options};
 use mr_testing::{built, frame_stored, on_gpu, unopened};
@@ -199,4 +200,49 @@ fn a_technique_without_the_colours_is_refused_where_they_are_requested() {
     let e = mr_testing::compile_feeding(&asking("grey_rays", &[COLOURED]), &lib, Options::default()).err().expect("refused");
     let e: Vec<String> = e.iter().map(ToString::to_string).collect();
     assert!(e.len() == 1 && e[0].starts_with("read.share: ") && e[0].contains("colour") && e[0].contains("`share` does not give"), "{e:?}");
+}
+
+/// One technique planted for the shares of lights or for how open the sky is goes with
+/// every technique the library has for the other: nothing is written per pair.
+#[test]
+fn a_technique_goes_with_every_technique_for_the_rest_of_the_light() {
+    let _keep = mr_core::Keep::new();
+    let mut lib = mr_parts::library();
+    // Each a generator of its edge type made a node: written in a file of its own, naming none.
+    let planted = [("planted_shares", "light_rays", "hard_shares"), ("planted_openness", "ambient_occlusion", "told_openness")];
+    for (name, _, from) in planted {
+        let made = lib.component(from).expect("in the library");
+        lib.components_mut().push((name, mr_core::component_maker(move || Component { meta: &[], ..made.clone() })));
+    }
+    // The techniques the library has of the type of `like`, the planted ones left out.
+    let made = lib.made();
+    let of = |like: &str| -> Vec<String> {
+        let ty = made.type_name(made.part(like).expect("listed")).expect("typed");
+        let own = made.of_type(ty).filter(|p| p.meaning == Some(mr_core::Meaning::Compared) && planted.iter().all(|t| t.0 != p.name));
+        own.map(|p| p.name.to_string()).collect()
+    };
+    let [shares, opens] = planted.map(|(_, like, _)| of(like));
+    assert!(shares.len() > 1 && opens.len() > 1, "{shares:?} {opens:?}");
+    let own = |i: usize| vec![planted[i].0.to_string()];
+    let mut tried = 0;
+    for (shares, opens) in [(own(0), opens.clone()), (shares, own(1))] {
+        for i in 0..shares.len() * opens.len() {
+            let (s, o) = (&shares[i % shares.len()], &opens[i / shares.len()]);
+            let picture = |feature: &str| {
+                let mut g = mr_testing::structure(&format!("spine-sunlit {feature}"));
+                for (id, component) in [("share", s), ("openness", o)] {
+                    mr_testing::node_mut(&mut g, id).component = component.clone();
+                }
+                let made = mr_testing::compile_feeding(&g, &lib, Options { builds: Builds::Wait, swap_checks: 0, ..Options::default() });
+                let mut p = made.map(mr_testing::fed).unwrap_or_else(|e| panic!("{s} {o} {feature}: {e:?}"));
+                let words = mr_testing::words::<Vec<(String, Vec<u32>)>>(frame_stored(&mut p, SCREEN).unwrap()).swap_remove(0).1;
+                (words, p.program.ran())
+            };
+            let [plain, open] = ["", "view.occlusion=1"].map(picture);
+            assert!(plain.0 != open.0, "{s} {o}: occlusion shows");
+            assert!(plain.1.iter().all(|f| !f.starts_with("openness.")), "{:?}", plain.1);
+            tried += 1;
+        }
+    }
+    println!("{tried} combinations");
 }

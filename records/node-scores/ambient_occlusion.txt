@@ -1,12 +1,4 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
-ambient_occlusion vs light_reference (scalar on cpu)	colour	122760/122760
-ambient_occlusion vs light_reference (scalar on cpu; footprint without)	colour	122760/122760
-ambient_occlusion vs light_reference (scalar on cpu; mip_levels without)	colour	122760/122760
-ambient_occlusion vs light_reference (scalar on cpu; occlusion without)	colour	122760/122760
-ambient_occlusion vs light_reference (scalar on cpu; textures without)	colour	122760/122760
-ambient_occlusion vs light_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	colour	85005/85932	x=835 largest 105 by 0,544,146,73,35,13,16,8	y=777 largest 65 by 0,458,157,65,56,21,16,4	z=448 largest 79 by 0,296,65,33,22,20,4,8
-ambient_occlusion vs light_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; footprint without; hits holds no footprint)	colour	85002/85932	x=827 largest 105 by 0,560,128,72,31,12,16,8	y=744 largest 65 by 0,431,130,86,53,24,16,4	z=417 largest 79 by 0,257,81,26,25,16,4,8
-ambient_occlusion vs light_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; mip_levels without; hits holds no direction)	colour	85002/85932	x=827 largest 105 by 0,560,128,72,31,12,16,8	y=744 largest 65 by 0,431,130,86,53,24,16,4	z=417 largest 79 by 0,257,81,26,25,16,4,8
-ambient_occlusion vs light_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; occlusion without)	colour	85059/85932	x=760 largest 105 by 0,490,135,69,29,13,19,5	y=728 largest 65 by 0,397,178,56,56,27,10,4	z=402 largest 79 by 0,255,65,28,22,20,7,5
-ambient_occlusion vs light_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; textures without)	colour	85043/85932	x=819 largest 105 by 0,408,233,86,51,28,5,8	y=713 largest 65 by 0,404,171,69,41,16,8,4	z=783 largest 79 by 0,562,94,68,27,20,4,8
+ambient_occlusion vs openness_reference (scalar on cpu)	openness.samples	49104/49104
+ambient_occlusion vs openness_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	openness.samples	12276/12276

@@ -23,6 +23,7 @@ use crate::edges::{
     the_world::{self, lighting::{lights::{self, Light}, sky::{self, Lights}}, materials::{self, Seen, pictures::Textures, transmission::{self, Transparent}}},
 };
 use crate::image::Rgb;
+pub use crate::edges::sky_openness::Occluded;
 use mr_core::{Access, Domain, ElementPart, Members, Extent, FnDecl, Io, MetaField, Out, Port, Ray, Read, TypePart, Write};
 
 mr_core::node_type! {
@@ -177,15 +178,6 @@ pub struct Bounced;
 
 impl ElementPart for Bounced {
     const PART: TypePart = crate::featured::part(crate::featured::BOUNCES);
-    type Value = ();
-    const NONE: () = ();
-}
-
-/// [`crate::featured::OCCLUSION`] as a member of the set of features a node is made with.
-pub struct Occluded;
-
-impl ElementPart for Occluded {
-    const PART: TypePart = crate::featured::part(crate::featured::OCCLUSION);
     type Value = ();
     const NONE: () = ();
 }

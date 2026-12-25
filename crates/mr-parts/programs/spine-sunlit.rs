@@ -1,7 +1,10 @@
 //! The spine shaded under the world's lights, the share of each light a hit sees found by rays
-//! through the same walk, the sky the world's.
+//! through the same walk, the sky the world's. Where the view asks for occlusion, how open
+//! the sky is at a hit is found by rays too.
 use mr_core::structure::{Build, Structure};
-use mr_parts::parts::{Dda, DenseGrid, LightRays, LitShade, PinholeCamera, Primary};
+use mr_parts::parts::{
+    AmbientOcclusion, Dda, DenseGrid, LightRays, LitShade, PinholeCamera, Primary,
+};
 
 /// The renderer.
 #[derive(Default)]
@@ -17,6 +20,7 @@ impl Build for Renderer {
         let walk = s.add(Dda).named("walk");
         let prim = s.add(Primary).named("prim");
         let share = s.add(LightRays).named("share");
+        let openness = s.add(AmbientOcclusion).named("openness");
         let shade = s.add(LitShade).named("shade");
         cam.view(view);
         store.changes(world);
@@ -28,12 +32,15 @@ impl Build for Renderer {
         share.lights(world);
         share.query(walk.query);
         share.view(view);
+        openness.query(walk.query);
+        openness.view(view);
         shade.hits(prim.hits);
         shade.materials(world);
         shade.sky(world);
         shade.lights(world);
         shade.camera(cam.camera);
         shade.share(share.share);
+        shade.openness(openness.openness);
         prim.view(view);
         shade.view(view);
         s.output(shade.colour).named("image");
