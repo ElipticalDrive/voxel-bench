@@ -13,6 +13,9 @@
 //! the value's number. How it ideally looks, the same every value: the colours of its
 //! materials and its lights and sky.
 
+use mr_core::KnobDecl;
+
+use crate::setting;
 use crate::edges::{
     the_world::lighting::sky::{Lighting, Lights},
     the_world::materials::{Coloured},
@@ -115,13 +118,13 @@ impl Lighting for Shape {
 }
 
 /// The settings, in the order a feed is given their values: the shape's, then `edits`.
-const SETTINGS: &[(&str, f64, &str)] = &[
-    ("size", 96.0, "edge of the square ground, cells (1 to 512)"),
-    ("relief", 24.0, "height of the highest ground, cells (1 to 128)"),
-    ("hill", 24.0, "cells between the hills' lattice points (2 to 256)"),
-    ("level", 10.0, "columns lower than this are water up to it, 0 or 1 none (0 to 129)"),
-    ("seed", 0.0, "which hills and which edits"),
-    ("edits", 0.0, "cells changed each value after the first"),
+const SETTINGS: &[KnobDecl] = &[
+    setting::size("size", 96.0, (1.0, 512.0), "edge of the square ground, cells (1 to 512)"),
+    setting::size("relief", 24.0, (1.0, 128.0), "height of the highest ground, cells (1 to 128)"),
+    setting::size("hill", 24.0, (2.0, 256.0), "cells between the hills' lattice points (2 to 256)"),
+    setting::count("level", 10.0, (0.0, 129.0), "columns lower than this are water up to it, 0 or 1 none (0 to 129)"),
+    setting::seed("which hills and which edits"),
+    setting::edits("cells changed each value after the first"),
 ];
 
 /// The lakes as a world the program feeds input nodes with.

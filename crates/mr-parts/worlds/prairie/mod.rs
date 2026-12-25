@@ -11,6 +11,9 @@
 //! the value's number. How it ideally looks, the same every value: the colours of its
 //! materials and its lights and sky.
 
+use mr_core::KnobDecl;
+
+use crate::setting;
 use crate::edges::{
     the_world::lighting::sky::{Lighting, Lights},
     the_world::materials::{Coloured},
@@ -109,14 +112,14 @@ impl Lighting for Shape {
 }
 
 /// The settings, in the order a feed is given their values: the shape's, then `edits`.
-const SETTINGS: &[(&str, f64, &str)] = &[
-    ("size", 96.0, "edge of the square floor, cells (1 to 512)"),
-    ("floor", 6.0, "height of the floor, cells (1 to 128)"),
-    ("tall", 20.0, "height of a post above the floor, cells (2 to 128)"),
-    ("rarity", 512.0, "one column in about this many holds a post, 65536 none (1 to 65536)"),
-    ("ripple", 0.0, "one column in about this many is one cell higher, 0 none (0 to 64; 1 is 2)"),
-    ("seed", 0.0, "which posts, which ripples and which edits"),
-    ("edits", 0.0, "cells changed each value after the first"),
+const SETTINGS: &[KnobDecl] = &[
+    setting::size("size", 96.0, (1.0, 512.0), "edge of the square floor, cells (1 to 512)"),
+    setting::size("floor", 6.0, (1.0, 128.0), "height of the floor, cells (1 to 128)"),
+    setting::size("tall", 20.0, (2.0, 128.0), "height of a post above the floor, cells (2 to 128)"),
+    setting::size("rarity", 512.0, (1.0, 65536.0), "one column in about this many holds a post, 65536 none (1 to 65536)"),
+    setting::count("ripple", 0.0, (0.0, 64.0), "one column in about this many is one cell higher, 0 none (0 to 64; 1 is 2)"),
+    setting::seed("which posts, which ripples and which edits"),
+    setting::edits("cells changed each value after the first"),
 ];
 
 /// The prairie as a world the program feeds input nodes with.

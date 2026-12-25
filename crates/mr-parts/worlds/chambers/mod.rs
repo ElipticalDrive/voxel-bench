@@ -11,6 +11,9 @@
 //! the value's number. How it ideally looks, the same every value: the colours of its
 //! materials and its lights and sky.
 
+use mr_core::KnobDecl;
+
+use crate::setting;
 use crate::edges::{
     the_world::lighting::sky::{Lighting, Lights},
     the_world::materials::{Coloured},
@@ -137,14 +140,14 @@ impl Lighting for Shape {
 }
 
 /// The settings, in the order a feed is given their values: the shape's, then `edits`.
-const SETTINGS: &[(&str, f64, &str)] = &[
-    ("size", 64.0, "edge of the cube, cells (4 to 256)"),
-    ("pitch", 16.0, "cells from one room's wall to the next (4 to 64)"),
-    ("wall", 2.0, "thickness of a wall, cells (1 to pitch - 2)"),
-    ("door", 4.0, "width and height of a door, cells (1 to the room's inside)"),
-    ("doors", 60.0, "per cent of the walls between rooms with a door, 0 sealed (0 to 100)"),
-    ("seed", 0.0, "which doors' places and which edits"),
-    ("edits", 0.0, "cells changed each value after the first"),
+const SETTINGS: &[KnobDecl] = &[
+    setting::size("size", 64.0, (4.0, 256.0), "edge of the cube, cells (4 to 256)"),
+    setting::size("pitch", 16.0, (4.0, 64.0), "cells from one room's wall to the next (4 to 64)"),
+    setting::size("wall", 2.0, (1.0, 62.0), "thickness of a wall, cells (1 to pitch - 2)"),
+    setting::size("door", 4.0, (1.0, 63.0), "width and height of a door, cells (1 to the room's inside)"),
+    setting::count("doors", 60.0, (0.0, 100.0), "per cent of the walls between rooms with a door, 0 sealed (0 to 100)"),
+    setting::seed("which doors' places and which edits"),
+    setting::edits("cells changed each value after the first"),
 ];
 
 /// The chambers as a world the program feeds input nodes with.

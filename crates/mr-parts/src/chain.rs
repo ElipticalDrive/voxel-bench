@@ -235,7 +235,7 @@ impl Chain {
         }
         let port = &self.types.iter().find(|t| t.0 == spec.ty).expect("just looked up").1;
         let all = mr_core::input::knobs(port, &spec.fields).into_iter();
-        Ok(all.filter(|(k, _)| k.recompiles).map(|(k, v)| (k.name.to_string(), v)).collect())
+        Ok(all.filter(|(k, _)| k.recompiles).map(|(k, v)| (k.knob.name.to_string(), v)).collect())
     }
 
     /// The chain run once on `outputs` (`structure`'s after a frame) and `views` (the values of the

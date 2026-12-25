@@ -9,6 +9,9 @@
 //! the value's number. How it ideally looks, the same every value: the colours of its
 //! materials and its lights and sky.
 
+use mr_core::KnobDecl;
+
+use crate::setting;
 use crate::random::hash;
 use crate::edges::{
     the_world::lighting::sky::{Lighting, Lights},
@@ -103,15 +106,15 @@ impl Lighting for Shape {
 
 /// The settings, in the order a feed is given their values: the shape's, then `edits` and
 /// `seed`.
-const SETTINGS: &[(&str, f64, &str)] = &[
-    ("extent", 48.0, "edge of the ground, cells (at least 8)"),
-    ("block", 10.0, "cells from one street to the next, the grid's period (2 to extent)"),
-    ("street", 3.0, "width of a street, cells (1 to block - 1)"),
-    ("low", 4.0, "the lowest a building may be, cells above the ground (1 to high)"),
-    ("high", 24.0, "the tallest a building may be, cells above the ground (1 to extent - 1)"),
-    ("court", 0.25, "share of the lots left open as courts (0 to 1)"),
-    ("edits", 0.0, "cells changed each value after the first"),
-    ("seed", 0.0, "which lots are courts, the buildings' heights and which edits"),
+const SETTINGS: &[KnobDecl] = &[
+    setting::size("extent", 48.0, (8.0, 512.0), "edge of the ground, cells (at least 8)"),
+    setting::size("block", 10.0, (2.0, 128.0), "cells from one street to the next, the grid's period (2 to extent)"),
+    setting::size("street", 3.0, (1.0, 64.0), "width of a street, cells (1 to block - 1)"),
+    setting::size("low", 4.0, (1.0, 128.0), "the lowest a building may be, cells above the ground (1 to high)"),
+    setting::size("high", 24.0, (1.0, 256.0), "the tallest a building may be, cells above the ground (1 to extent - 1)"),
+    setting::share("court", 0.25, (0.0, 1.0), "share of the lots left open as courts (0 to 1)"),
+    setting::edits("cells changed each value after the first"),
+    setting::seed("which lots are courts, the buildings' heights and which edits"),
 ];
 
 /// The city as a world the program feeds input nodes with.

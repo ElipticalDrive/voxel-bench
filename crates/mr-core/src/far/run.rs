@@ -380,7 +380,7 @@ impl Run {
         let k = self.inputs.iter().position(|i| i.name == name).unwrap_or_else(|| {
             hold(&mut self.told.given, &x.name, path, crate::parts::given(port));
             let requests = crate::parts::names(port, port.held & !crate::parts::given_bits(port));
-            let own = |k: &str| port.stored.is_some_and(|s| s.input_knobs.iter().any(|d| d.recompiles && d.name == k));
+            let own = |k: &str| port.stored.is_some_and(|s| s.input_knobs.iter().any(|d| d.recompiles && d.knob.name == k));
             let stated = requests.into_iter().map(|f| (f, 1.0)).chain(knobs.iter().copied().filter(|k| own(k.0)));
             let within = |f: &str| if path.is_empty() { f.to_string() } else { format!("{path}.{f}") };
             let stated: Vec<(String, f64)> = stated.map(|(f, v)| (within(f), v)).collect();

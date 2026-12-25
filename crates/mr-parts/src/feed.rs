@@ -246,7 +246,7 @@ impl Feeder {
             let world = used.iter().position(|&u| u == w).unwrap_or_else(|| {
                 used.push(w);
                 let (name, world) = &all[w];
-                worlds.push((*name, world.clone(), world.settings.iter().map(|s| s.1).collect()));
+                worlds.push((*name, world.clone(), world.defaults()));
                 worlds.len() - 1
             });
             fed.push(Fed1::of(name, ty, port, world, new));
@@ -264,22 +264,24 @@ impl Feeder {
         self.fed.iter().find(|f| is(&f.input, input)).map(|f| self.worlds[f.world].0)
     }
 
-    /// The settings of the world feeding input `input`: name, default, what it is.
-    pub fn settings(&self, input: &str) -> &'static [(&'static str, f64, &'static str)] {
+    /// The settings of the world feeding input `input`.
+    pub fn settings(&self, input: &str) -> &'static [mr_core::KnobDecl] {
         self.fed.iter().find(|f| is(&f.input, input)).map_or(&[], |f| self.worlds[f.world].1.settings)
     }
 
-    /// Sets `setting` of the world feeding input `input` to `value`; every input it feeds starts
+    /// Sets `setting` of the world feeding input `input` to `value`, on its
+    /// steps ([`mr_core::KnobDecl::rounded`]); every input it feeds starts
     /// anew (the next value of its changes is the whole of the new world, and takes away what
     /// readers hold of the one before). Refused, saying why, for an input fed by none or a
     /// setting it has not.
     pub fn set(&mut self, input: &str, setting: &str, value: f64) -> Result<(), String> {
         let w = self.fed.iter().find(|f| is(&f.input, input)).ok_or(format!("no input node `{input}` fed by a world"))?.world;
         let (_, world, values) = &mut self.worlds[w];
-        let Some(i) = world.settings.iter().position(|s| s.0 == setting) else {
-            let names: Vec<&str> = world.settings.iter().map(|s| s.0).collect();
+        let Some(i) = world.settings.iter().position(|s| s.name == setting) else {
+            let names: Vec<&str> = world.settings.iter().map(|s| s.name).collect();
             return Err(format!("the world feeding `{input}` has no setting `{setting}` (it has: {})", names.join(", ")));
         };
+        let value = world.settings[i].rounded(value);
         for f in self.fed.iter_mut().filter(|f| f.world == w) {
             let now = f.now(values);
             if let (Some(held), Some(now)) = (&mut f.held, now) {
@@ -456,11 +458,14 @@ mod tests {
         members.into_iter().find(|m| m.1.changes.is_some()).map(|m| (m.0, m.1)).expect("a world that changes")
     }
 
+    /// The settings of [`moving`].
+    const START: &[mr_core::KnobDecl] = &[crate::setting::count("start", 0.0, (0.0, 100.0), "where")];
+
     /// The feeder of [`moving`] alone, as that member of input `world`.
     fn feeder() -> Feeder {
         let feed: Member = |path| (path == changing().0).then_some(moving as crate::NewFeed);
         let (_, one) = crate::worlds().swap_remove(0);
-        let world = World { settings: &[("start", 0.0, "where")], feed, small: &[], ..one };
+        let world = World { settings: START, feed, small: &[], ..one };
         let input = (all().remove(0), changing().1.category_name());
         Feeder::among(&[("moving", world)], &[input], &[]).unwrap()
     }
@@ -519,6 +524,23 @@ mod tests {
             assert_eq!((&anew.0, &kept.0), (&filled(0, steps), &filled(0, steps)), "{steps} steps");
             kept.hear(&feeder.values());
             assert_eq!(kept.0, filled(0, steps + 1), "the feed goes on after {steps} steps");
+        }
+    }
+
+    /// A setting between its steps is read at the nearest, set before the first value or while
+    /// the values go on; one past its range is taken as it is.
+    #[test]
+    fn a_setting_between_steps_is_read_at_the_nearest() {
+        for (said, read) in [(49.6, 50), (50.4, 50), (1000.0, 1000)] {
+            let (mut feeder, mut kept) = (feeder(), Reader::default());
+            feeder.set("world", "start", said).unwrap();
+            kept.hear(&feeder.values());
+            assert_eq!(kept.0, filled(read, 0), "{said}");
+            feeder.set("world", "start", 7.0).unwrap();
+            kept.hear(&feeder.values());
+            feeder.set("world", "start", said).unwrap();
+            kept.hear(&feeder.values());
+            assert_eq!(kept.0, filled(read, 0), "{said}, live");
         }
     }
 

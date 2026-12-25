@@ -6,7 +6,7 @@ use std::{
     sync::Arc,
 };
 
-use crate::{Port, compile::Failure, structure::EdgeSpec, input::InputSet, model::KnobDecl};
+use crate::{Port, compile::Failure, structure::EdgeSpec, input::InputSet, model::{KnobDecl, Spacing}};
 use super::open::HandedClosure;
 
 /// The knobs an asynchronous edge has.
@@ -14,6 +14,9 @@ pub(crate) const KNOBS: &[KnobDecl] = &[KnobDecl {
     name: "waiting",
     default: 1.0,
     doc: "how many finished values may wait on the edge (a whole number from 1, or inf)",
+    range: Some((1.0, 64.0)),
+    step: 1.0,
+    spacing: Spacing::Logarithmic,
     ..KnobDecl::NONE
 }];
 
@@ -23,7 +26,7 @@ pub(crate) fn waiting(e: &EdgeSpec) -> Result<Option<u64>, String> {
     let v = e.knob("waiting").ok_or("not an asynchronous edge")?;
     if v == f64::INFINITY {
         Ok(None)
-    } else if v >= 1.0 && v.fract() == 0.0 {
+    } else if v >= 1.0 {
         Ok(Some(v as u64))
     } else {
         Err(format!(

@@ -419,18 +419,22 @@ fn nest(name: &'static str) -> Port {
 /// `set` + 10 `also`, seeing both; `also` alone does nothing of its own.
 const NEST_KNOBS: &[crate::InputKnob] = &[
     crate::InputKnob {
-        name: "set",
-        default: 0.0,
-        doc: "u made this plus ten times `also`",
+        knob: crate::KnobDecl { name: "set", doc: "u made this plus ten times `also`", ..crate::KnobDecl::NONE },
         apply: |w, _, knobs| {
             let of = |name: &str| knobs.iter().find(|k| k.0 == name).map_or(0.0, |k| k.1);
             w[0] = (of("set") + 10.0 * of("also")) as u32;
         },
         member: "inner.u",
         recompiles: false,
-        most: f64::INFINITY,
+        widens: false,
     },
-    crate::InputKnob { name: "also", default: 0.0, doc: "read by `set`", apply: |_, _, _| {}, member: "inner.u", recompiles: false, most: f64::INFINITY },
+    crate::InputKnob {
+        knob: crate::KnobDecl { name: "also", doc: "read by `set`", ..crate::KnobDecl::NONE },
+        apply: |_, _, _| {},
+        member: "inner.u",
+        recompiles: false,
+        widens: false,
+    },
 ];
 
 /// Reads one value (`U`, `V`, `Plain` as their word, `PlainExtra` as ten times the word and

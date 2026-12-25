@@ -18,7 +18,7 @@
 //! ([`crate::featured::by_view`]) is made with those its view holds.
 pub(crate) mod poses;
 
-use mr_core::{ApiType, Category, Field, InputKnob, Number, Parts, Port, Region, Stored, Takes, TypePart, Value};
+use mr_core::{ApiType, Category, Field, InputKnob, KnobDecl, Mode, Number, Parts, Port, Region, Stored, Takes, TypePart, Value};
 
 use crate::featured::{VIEWED, part};
 
@@ -199,51 +199,71 @@ fn variant(held: u32) -> Port {
 /// `faintest_light`, needing recompilation, is how faint a light still counts.
 const KNOBS: &[InputKnob] = &[LEVEL, HEADROOM, PRECISION, WHITE, FAINTEST_LIGHT];
 
-/// The headroom of the colour form above full white, in whole bits; 0 (none): SDR.
+/// The headroom of the colour form above full white, in whole bits; 0 (none): SDR. More than the
+/// highest the colour's form holds is refused by it ([`HIGHEST`](crate::image::HIGHEST)).
 const HEADROOM: InputKnob = InputKnob {
-    name: "headroom",
-    default: 0.0,
-    doc: "The bits above full white the colour given out holds; 0 (none): SDR.",
+    knob: KnobDecl {
+        name: "headroom",
+        default: 0.0,
+        doc: "The bits above full white the colour given out holds; 0 (none): SDR.",
+        range: Some((0.0, crate::image::HIGHEST as f64)),
+        step: 1.0,
+        ..KnobDecl::NONE
+    },
     apply: |_, _, _| {},
     member: "",
     recompiles: true,
-    most: crate::image::HIGHEST as f64,
+    widens: true,
 };
 
 /// The precision of the colour form, in bits after the point: met or exceeded, never missed.
 pub(crate) const PRECISION: InputKnob = InputKnob {
-    name: "precision",
-    default: 8.0,
-    doc: "The bits after the point the colour given out holds at least.",
+    knob: KnobDecl {
+        name: "precision",
+        default: 8.0,
+        doc: "The bits after the point the colour given out holds at least.",
+        range: Some((8.0, 24.0)),
+        step: 1.0,
+        ..KnobDecl::NONE
+    },
     apply: |_, _, _| {},
     member: "",
     recompiles: true,
-    most: f64::INFINITY,
+    widens: false,
 };
 
 /// The white point's offset from its default, [`WHITE_POINT`](crate::display::WHITE_POINT), in cd/m2: it scales nothing in
-/// the structure; the program's mapping to a display reads it.
+/// the structure; the program's mapping to a display reads it. Its range is white at 80 cd/m2 (sRGB's) to 480.
 pub(crate) const WHITE: InputKnob = InputKnob {
-    name: "white",
-    default: 0.0,
-    doc: "The offset of full white from 203 cd/m2, read by the mapping to a display.",
+    knob: KnobDecl {
+        name: "white",
+        default: 0.0,
+        doc: "The offset of full white from 203 cd/m2, read by the mapping to a display.",
+        range: Some((-123.0, 277.0)),
+        ..KnobDecl::NONE
+    },
     apply: |_, _, _| {},
     member: "",
     recompiles: false,
-    most: f64::INFINITY,
+    widens: false,
 };
 
-/// How faint a light still counts, in stops below white (n: strength 2^-n), a whole number,
-/// at least 4: read by every node lit by the world's lights (`lights::faintest`), the
+/// How faint a light still counts, in stops below white (n: strength 2^-n), a whole number:
+/// read by every node lit by the world's lights (`lights::faintest`), the
 /// references too.
 pub(crate) const FAINTEST_LIGHT: InputKnob = InputKnob {
-    name: "faintest_light",
-    default: 16.0,
-    doc: "How many stops below white a light's strength at a point may lie and still count there.",
+    knob: KnobDecl {
+        name: "faintest_light",
+        default: 16.0,
+        doc: "How many stops below white a light's strength at a point may lie and still count there.",
+        range: Some((4.0, 24.0)),
+        step: 1.0,
+        ..KnobDecl::NONE
+    },
     apply: |_, _, _| {},
     member: "",
     recompiles: true,
-    most: 24.0,
+    widens: true,
 };
 
 /// Level views: the eye kept, the target lifted or lowered to the eye's height, the looking up
@@ -252,9 +272,13 @@ pub(crate) const FAINTEST_LIGHT: InputKnob = InputKnob {
 /// at most. A pinhole camera of a level view gives rays of each screen column in one vertical
 /// plane.
 pub const LEVEL: InputKnob = InputKnob {
-    name: "level",
-    default: 0.0,
-    doc: "At 1, makes every view level: the eye's height kept, looking up or down by lens shift only.",
+    knob: KnobDecl {
+        name: "level",
+        default: 0.0,
+        doc: "At 1, makes every view level: the eye's height kept, looking up or down by lens shift only.",
+        modes: &[Mode { value: 0.0, name: "off" }, Mode { value: 1.0, name: "on" }],
+        ..KnobDecl::NONE
+    },
     apply: |words, _, knobs| {
         if knobs.iter().all(|&(n, v)| n != "level" || v == 0.0) {
             return;
@@ -266,7 +290,7 @@ pub const LEVEL: InputKnob = InputKnob {
     },
     member: "",
     recompiles: false,
-    most: f64::INFINITY,
+    widens: false,
 };
 
 /// `v` made level ([`LEVEL`]).

@@ -6,6 +6,9 @@
 //! the value's number. How it ideally looks, the same every value: the colours of its
 //! materials and its lights and sky.
 
+use mr_core::KnobDecl;
+
+use crate::setting;
 use crate::edges::{
     the_world::lighting::sky::{Lighting, Lights},
     the_world::materials::{Coloured},
@@ -82,12 +85,12 @@ impl Lighting for Shape {
 
 /// The settings, in the order a feed is given their values: the shape's, then `edits` and
 /// `seed`.
-const SETTINGS: &[(&str, f64, &str)] = &[
-    ("size", 32.0, "edge of the cube, cells (at least 4)"),
-    ("period", 4.0, "cells from one bar to the next (at least 2)"),
-    ("thickness", 1.0, "cells across a bar (1 to period - 1)"),
-    ("edits", 0.0, "cells changed each value after the first"),
-    ("seed", 0.0, "which edits"),
+const SETTINGS: &[KnobDecl] = &[
+    setting::size("size", 32.0, (4.0, 256.0), "edge of the cube, cells (at least 4)"),
+    setting::size("period", 4.0, (2.0, 64.0), "cells from one bar to the next (at least 2)"),
+    setting::size("thickness", 1.0, (1.0, 63.0), "cells across a bar (1 to period - 1)"),
+    setting::edits("cells changed each value after the first"),
+    setting::seed("which edits"),
 ];
 
 /// The lattice as a world the program feeds input nodes with.

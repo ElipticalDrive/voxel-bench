@@ -9,6 +9,9 @@
 //! the value's number. How it ideally looks, the same every value: the colours of its
 //! materials (one for each of the `materials` kinds, by a hash) and its lights and sky.
 
+use mr_core::KnobDecl;
+
+use crate::setting;
 use crate::edges::{
     the_world::lighting::sky::{Lighting, Lights},
     the_world::materials::{Coloured},
@@ -104,12 +107,12 @@ impl Lighting for Shape {
 }
 
 /// The settings, in the order a feed is given their values: the shape's, then `edits`.
-const SETTINGS: &[(&str, f64, &str)] = &[
-    ("size", 32.0, "edge of the box, cells (1 to 256)"),
-    ("materials", 8.0, "kinds of material (1 to 65535)"),
-    ("patch", 1.0, "cells on a side of a patch of one material, 1 every cell by itself (1 to 256)"),
-    ("seed", 0.0, "which materials where, and which edits"),
-    ("edits", 0.0, "cells changed each value after the first"),
+const SETTINGS: &[KnobDecl] = &[
+    setting::size("size", 32.0, (1.0, 256.0), "edge of the box, cells (1 to 256)"),
+    setting::size("materials", 8.0, (1.0, 65535.0), "kinds of material (1 to 65535)"),
+    setting::size("patch", 1.0, (1.0, 256.0), "cells on a side of a patch of one material, 1 every cell by itself (1 to 256)"),
+    setting::seed("which materials where, and which edits"),
+    setting::edits("cells changed each value after the first"),
 ];
 
 /// The noise palette as a world the program feeds input nodes with.

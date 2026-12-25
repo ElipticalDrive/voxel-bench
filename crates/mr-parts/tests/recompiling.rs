@@ -131,7 +131,8 @@ fn expect(precision: u32) -> Vec<(String, Vec<u32>)> {
 fn a_node_asking_a_recompiling_knob_is_built_differently_at_two_values() {
     for how in [How::CpuApart, How::CpuFused, How::Gpu] {
         let builds = if how == How::CpuApart { Builds::Background } else { Builds::Wait };
-        for precision in [8, 12] {
+        // 40 lies above the knob's range: taken as it is, neither refused nor held to it.
+        for precision in [8, 12, 40] {
             let Some((mut p, sources)) = compiled(&structure(precision, how), builds) else {
                 eprintln!("{how:?}: no device, skipped");
                 continue;
@@ -156,7 +157,17 @@ fn a_change_of_the_knob_leaves_stale_only_the_nodes_asking_it() {
     let Some((p, _)) = compiled(&structure(8, How::CpuApart), Builds::Background) else { return };
     assert_eq!(p.incomplete("precision", 12.0), ["a"]);
     assert!(p.incomplete("precision", 8.0).is_empty());
+    assert!(p.incomplete("precision", 8.3).is_empty(), "read as 8, its nearest step");
     assert!(p.incomplete("headroom", 3.0).is_empty(), "nothing asked the headroom");
+}
+
+/// A value between the knob's steps is compiled as the nearest.
+#[test]
+fn a_recompiling_knob_between_its_steps_is_compiled_at_the_nearest() {
+    let mut g = structure(8, How::CpuApart);
+    g.inputs[0].fields = vec![("precision".into(), 11.6)];
+    let Some((mut p, _)) = compiled(&g, Builds::Background) else { return };
+    assert_eq!(sorted_words(&mut p), expect(12));
 }
 
 /// Two values of `precision` reaching one node are refused at the node, with both values.

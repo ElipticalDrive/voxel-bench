@@ -1615,9 +1615,9 @@ fn a_slider_walks_a_logarithmic_range_in_ratio() {
     use mr_core::{KnobDecl, Spacing};
     use mr_editor::ui::knobs::{slid, slider_place};
     let log = KnobDecl { name: "size", default: 4.0, range: Some((1.0, 100.0)), spacing: Spacing::Logarithmic, ..KnobDecl::NONE };
-    let even = KnobDecl { spacing: Spacing::Linear, ..log.clone() };
-    let whole = KnobDecl { range: Some((1.0, 64.0)), step: 1.0, ..log.clone() };
-    let stepped = KnobDecl { range: Some((0.0, 1.0)), step: 0.25, spacing: Spacing::Linear, ..log.clone() };
+    let even = KnobDecl { spacing: Spacing::Linear, ..log };
+    let whole = KnobDecl { range: Some((1.0, 64.0)), step: 1.0, ..log };
+    let stepped = KnobDecl { range: Some((0.0, 1.0)), step: 0.25, spacing: Spacing::Linear, ..log };
     assert_eq!([0.1, 0.2, 0.6, 1.0].map(|p| slid(&stepped, p)), [0.0, 0.25, 0.5, 1.0].map(Some));
     assert!(mr_editor::ui::knobs::slider_tip(&stepped).contains("in steps of 0.25"));
     assert_eq!([0.0, 0.5, 1.0].map(|p| slid(&log, p)), [1.0, 10.0, 100.0].map(Some));

@@ -73,17 +73,7 @@ fn component(editor: &Editor, ui: &mut Ui, name: &str) {
     if !c.knobs.is_empty() {
         head(ui, "knobs");
     }
-    for k in &c.knobs {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(k.name);
-            let mode = k.modes.iter().find(|m| m.value == k.default);
-            ui.weak(format!("default {}", mode.map_or(number(k.default), |m| m.name.into())));
-            if !k.modes.is_empty() {
-                ui.weak(format!("modes: {}", k.modes.iter().map(|m| m.name).collect::<Vec<_>>().join(", ")));
-            }
-        });
-        ui.indent(("knob", k.name), |ui| wrapped(ui, RichText::new(k.doc).weak()));
-    }
+    c.knobs.iter().for_each(|k| knob(ui, k));
     head(ui, "recorded scores");
     match editor.scores.of(name) {
         Err(why) => wrapped(ui, RichText::new(why).color(RED)),
@@ -151,13 +141,20 @@ fn world(editor: &Editor, ui: &mut Ui, name: &str) {
     if !w.settings.is_empty() {
         head(ui, "settings");
     }
-    for (name, default, doc) in w.settings {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(*name);
-            ui.weak(format!("default {}", number(*default)));
-        });
-        ui.indent(("setting", name), |ui| wrapped(ui, RichText::new(*doc).weak()));
-    }
+    w.settings.iter().for_each(|k| knob(ui, k));
+}
+
+/// A knob as declared, a component's or a world's: its default, its modes, what it is.
+fn knob(ui: &mut Ui, k: &mr_core::KnobDecl) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(k.name);
+        let mode = k.modes.iter().find(|m| m.value == k.default);
+        ui.weak(format!("default {}", mode.map_or(number(k.default), |m| m.name.into())));
+        if !k.modes.is_empty() {
+            ui.weak(format!("modes: {}", k.modes.iter().map(|m| m.name).collect::<Vec<_>>().join(", ")));
+        }
+    });
+    ui.indent(("knob", k.name), |ui| wrapped(ui, RichText::new(k.doc).weak()));
 }
 
 /// An entry of `section`, opened by its name.

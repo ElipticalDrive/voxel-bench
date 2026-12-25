@@ -193,8 +193,8 @@ pub struct FrameNumber {
 #[derive(Clone)]
 pub struct World {
     pub doc: &'static str,
-    /// Its settings: name, default, what it is.
-    pub settings: &'static [(&'static str, f64, &'static str)],
+    /// Its settings, declared as any knob is.
+    pub settings: &'static [mr_core::KnobDecl],
     /// The type its value is of: its members' names and types, to any depth.
     pub port: fn(&'static str) -> mr_core::Port,
     /// Its value as its members' values: the feed of the member at path `PART.PART` (as
@@ -206,6 +206,11 @@ pub struct World {
 }
 
 impl World {
+    /// Its settings' values where nothing is said.
+    pub fn defaults(&self) -> Vec<f64> {
+        self.settings.iter().map(|s| s.default).collect()
+    }
+
     /// The members of its value it feeds, to any depth: path, the member's port, its feed.
     pub fn members(&self) -> Vec<(String, mr_core::Port, NewFeed)> {
         let (mut out, mut todo) = (vec![], vec![(String::new(), (self.port)(""))]);
@@ -227,9 +232,9 @@ impl World {
     /// defaults, a name it has not ignored), derived from what its first value holds: each
     /// member's, by the type's own say ([`uses`]). The view's request defaults to them.
     pub fn features(&self, set: &[(&str, f64)]) -> std::collections::BTreeSet<&'static str> {
-        let mut values: Vec<f64> = self.settings.iter().map(|s| s.1).collect();
+        let mut values = self.defaults();
         for (name, value) in set {
-            self.settings.iter().position(|s| s.0 == *name).into_iter().for_each(|i| values[i] = *value);
+            self.settings.iter().position(|s| s.name == *name).into_iter().for_each(|i| values[i] = self.settings[i].rounded(*value));
         }
         let all = uses();
         let mut out = std::collections::BTreeSet::new();
@@ -248,6 +253,12 @@ impl World {
     pub fn member_of(&self, ty: std::any::TypeId) -> Option<NewFeed> {
         self.members().into_iter().find(|m| m.1.ty == ty).map(|m| m.2)
     }
+}
+
+/// What of the worlds `all` (name, world) is refused, each in plain words: one declaring two
+/// settings of one name ([`mr_core::model::declared_twice`]).
+pub fn refused_worlds(all: &[(&'static str, World)]) -> Vec<String> {
+    all.iter().filter_map(|(name, w)| mr_core::model::declared_twice(&format!("world `{name}`"), w.settings)).collect()
 }
 
 /// A world's feed of one member, made from its settings' values.
@@ -368,6 +379,7 @@ pub mod tree_mesh;
 pub mod random;
 #[cfg(test)]
 pub(crate) mod same_bits;
+mod setting;
 pub mod side;
 pub mod sink;
 pub(crate) mod sphere;

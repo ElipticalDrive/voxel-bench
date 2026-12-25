@@ -7,7 +7,7 @@ use super::keys;
 use crate::{
     boundary,
     explain::{Key, look},
-    scene::{BODY, KNOB, MARK, MARKED, VALUE, number},
+    scene::{BODY, KNOB, MARK, MARKED, SLIDER, VALUE, number},
 };
 
 pub(crate) const BRIGHT: Color32 = Color32::from_gray(235);
@@ -39,14 +39,23 @@ impl<'a> Row<'a> {
             mark: row.by.map_or("", |b| b.mark()),
             marked: row.by.map_or("", |b| b.doc()),
             switch: row.other.is_some(),
-            value: row.value,
-            default: row.default,
-            name: &row.name,
-            doc: &row.doc,
-            modes: row.modes,
-            // The boundary's values are no declared knobs.
-            decl: None,
-            refused: &row.refused,
+            ..Row::declared(&row.name, row.value, row.decl.as_ref(), &row.refused)
+        }
+    }
+
+    /// The row of `name`, declared as `decl`: the one way a knob is listed, whoever declares it.
+    pub fn declared(name: &'a str, value: f64, decl: Option<&'a KnobDecl>, refused: &'a [String]) -> Row<'a> {
+        Row {
+            mark: "",
+            marked: "",
+            switch: false,
+            value,
+            default: decl.map(|d| d.default),
+            name,
+            doc: decl.map_or("", |d| d.doc),
+            modes: decl.map_or(&[], |d| d.modes),
+            decl,
+            refused,
         }
     }
 }
@@ -95,9 +104,6 @@ struct Typing {
 fn tick(modes: &[Mode]) -> bool {
     modes.len() == 2 && ["off", "on"].iter().zip([0.0, 1.0]).all(|(n, v)| modes.iter().any(|m| m.name == *n && m.value == v))
 }
-
-/// How wide a row's slider is, where its knob declares a range.
-const SLIDER: f32 = 56.0;
 
 /// The tip of a slider over the range of `decl`, with its step where it has one.
 pub fn slider_tip(decl: &KnobDecl) -> String {

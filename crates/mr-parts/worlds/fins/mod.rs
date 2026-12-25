@@ -12,6 +12,9 @@
 //! the value's number. How it ideally looks, the same every value: the colours of its
 //! materials and its lights and sky.
 
+use mr_core::KnobDecl;
+
+use crate::setting;
 use crate::edges::{
     the_world::lighting::sky::{Lighting, Lights},
     the_world::materials::{Coloured},
@@ -96,13 +99,13 @@ impl Lighting for Shape {
 }
 
 /// The settings, in the order a feed is given their values: the shape's, then `edits`.
-const SETTINGS: &[(&str, f64, &str)] = &[
-    ("size", 64.0, "edge of the block along x and z, cells (1 to 256)"),
-    ("gap", 3.0, "empty cells between two walls (1 to 64)"),
-    ("height", 32.0, "height of the walls, cells (1 to 256)"),
-    ("holes", 0.25, "share of the wall cells open, by a hash (0 to 1)"),
-    ("seed", 0.0, "which holes, and which edits"),
-    ("edits", 0.0, "cells changed each value after the first"),
+const SETTINGS: &[KnobDecl] = &[
+    setting::size("size", 64.0, (1.0, 256.0), "edge of the block along x and z, cells (1 to 256)"),
+    setting::size("gap", 3.0, (1.0, 64.0), "empty cells between two walls (1 to 64)"),
+    setting::size("height", 32.0, (1.0, 256.0), "height of the walls, cells (1 to 256)"),
+    setting::share("holes", 0.25, (0.0, 1.0), "share of the wall cells open, by a hash (0 to 1)"),
+    setting::seed("which holes, and which edits"),
+    setting::edits("cells changed each value after the first"),
 ];
 
 /// The fins as a world the program feeds input nodes with.

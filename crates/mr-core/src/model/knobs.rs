@@ -2,10 +2,11 @@
 #[cfg(doc)]
 use super::*;
 
-/// A knob of a component: a number set in the structure, with its default. Its `Default` is
+/// A number a person or program may set, whoever declares it: a component, an edge's timing, a
+/// gate, an input node's type ([`crate::InputKnob`]), a world, the compile options. Its `Default` is
 /// [`KnobDecl::NONE`]: a declaration states its name and what differs (`..Default::default()`,
 /// in a constant `..KnobDecl::NONE`).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct KnobDecl {
     /// The knob's name in the structure.
     pub name: &'static str,
@@ -102,6 +103,18 @@ impl Default for KnobDecl {
     fn default() -> KnobDecl {
         KnobDecl::NONE
     }
+}
+
+/// Why the declaration `of` (what it is of, in words) of the knobs `decls` is refused, if it is:
+/// two of them have one name, so the second could never be set.
+pub fn declared_twice<'a>(of: &str, decls: impl IntoIterator<Item = &'a KnobDecl>) -> Option<String> {
+    let mut names = vec![];
+    let twice = decls.into_iter().map(|k| k.name).find(|n| {
+        let again = names.contains(n);
+        names.push(*n);
+        again
+    })?;
+    Some(format!("{of} declares two knobs named `{twice}`: the second could never be set"))
 }
 
 /// The value code reads for `value` set to knob `knob` of `decls`: on the knob's steps
@@ -211,8 +224,8 @@ impl Knobs {
     pub fn checked(c: &crate::Component) -> Knobs {
         let mut recompiling: Vec<(&'static str, f64)> = vec![];
         for k in c.inputs.iter().flat_map(|p| p.stored.iter().flat_map(|s| s.input_knobs)) {
-            if k.recompiles && !recompiling.iter().any(|(n, _)| *n == k.name) {
-                recompiling.push((k.name, k.checked()));
+            if k.recompiles && !recompiling.iter().any(|(n, _)| *n == k.knob.name) {
+                recompiling.push((k.knob.name, k.checked()));
             }
         }
         Knobs { values: c.knobs.iter().map(|k| (k.name, k.default)).collect(), recompiling, ..Knobs::default() }

@@ -15,6 +15,9 @@
 //! the value's number. How it ideally looks, the same every value: the colours of its
 //! materials and its lights and sky.
 
+use mr_core::KnobDecl;
+
+use crate::setting;
 use crate::edges::{
     the_world::lighting::sky::{Lighting, Lights},
     the_world::materials::{Coloured},
@@ -135,12 +138,12 @@ impl Lighting for Shape {
 
 /// The settings, in the order a feed is given their values: the shape's, then `edits` and
 /// `seed`.
-const SETTINGS: &[(&str, f64, &str)] = &[
-    ("size", 64.0, "edge of the cube, cells (1 to 256)"),
-    ("block", 12.0, "edge of the blocks, each holding one chamber's point, cells (4 to 64)"),
-    ("thickness", 1.0, "most difference of the two nearest distances in a wall (1 to block / 2)"),
-    ("edits", 0.0, "cells changed each value after the first"),
-    ("seed", 0.0, "where each block's point lies and its colour, and which edits"),
+const SETTINGS: &[KnobDecl] = &[
+    setting::size("size", 64.0, (1.0, 256.0), "edge of the cube, cells (1 to 256)"),
+    setting::size("block", 12.0, (4.0, 64.0), "edge of the blocks, each holding one chamber's point, cells (4 to 64)"),
+    setting::size("thickness", 1.0, (1.0, 32.0), "most difference of the two nearest distances in a wall (1 to block / 2)"),
+    setting::edits("cells changed each value after the first"),
+    setting::seed("where each block's point lies and its colour, and which edits"),
 ];
 
 /// The foam as a world the program feeds input nodes with.

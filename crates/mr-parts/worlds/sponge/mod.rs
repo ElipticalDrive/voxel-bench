@@ -12,6 +12,9 @@
 //! or built), chosen by `seed` and the value's number. How it ideally looks, the same every
 //! value: the colours of its materials and its lights and sky.
 
+use mr_core::KnobDecl;
+
+use crate::setting;
 use crate::{
     edges::{
         the_world::lighting::sky::{Lighting, Lights},
@@ -143,13 +146,13 @@ impl Lighting for Shape {
 
 /// The settings, in the order a feed is given their values: the shape's, then `edits` and
 /// `seed`.
-const SETTINGS: &[(&str, f64, &str)] = &[
-    ("levels", 4.0, "levels of hollowing (1 up to the deepest whose cube has an edge of at most 256 cells)"),
-    ("split", 3.0, "how many parts a cell is cut into along each axis (3 to 5)"),
-    ("cell", 1.0, "edge of the deepest blocks, cells (1 to 8)"),
-    ("skip", 0.0, "share of the holes filled again as solid blocks (0 to 1; 0 is the exact figure)"),
-    ("edits", 0.0, "cells changed each value after the first"),
-    ("seed", 0.0, "which holes are filled again and which edits"),
+const SETTINGS: &[KnobDecl] = &[
+    setting::count("levels", 4.0, (1.0, 5.0), "levels of hollowing (1 up to the deepest whose cube has an edge of at most 256 cells)"),
+    setting::count("split", 3.0, (3.0, 5.0), "how many parts a cell is cut into along each axis (3 to 5)"),
+    setting::size("cell", 1.0, (1.0, 8.0), "edge of the deepest blocks, cells (1 to 8)"),
+    setting::share("skip", 0.0, (0.0, 1.0), "share of the holes filled again as solid blocks (0 to 1; 0 is the exact figure)"),
+    setting::edits("cells changed each value after the first"),
+    setting::seed("which holes are filled again and which edits"),
 ];
 
 /// The sponge as a world the program feeds input nodes with.

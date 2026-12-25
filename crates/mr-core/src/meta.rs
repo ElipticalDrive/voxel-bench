@@ -6,7 +6,7 @@ use std::any::TypeId;
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use crate::{ApiDecl, CheckedBy, Component, EdgeOf, BuiltStructure, Library, Meaning, MetaField, Need, NodeType, Port, Takes};
+use crate::{ApiDecl, CheckedBy, Component, EdgeOf, BuiltStructure, Library, Meaning, MetaField, Need, NodeType, Port, Takes, model::declared_twice};
 
 /// Sorted types.
 fn sorted(t: impl Iterator<Item = TypeId>) -> Vec<TypeId> {
@@ -263,7 +263,9 @@ pub(crate) fn checks(made: &Made, name: &str, t: &NodeType) -> (Vec<Vec<&'static
 /// declared check of a source's type that is none ([`checks`]), an input starting as none that can
 /// give it its value, or as another of its type's components does not
 /// ([`Port::starts_as`](fn@Port::starts_as)), a component compared that two
-/// references judge equally, two probes of one edge type ([`undecided`]).
+/// references judge equally, two probes of one edge type ([`undecided`]), two knobs of one name in
+/// one declaration, of a component, an edge type, an edge's timing, a gate or the options
+/// ([`crate::model::declared_twice`]).
 pub fn refused(lib: &Library) -> Vec<String> {
     let made = lib.made();
     let types = &made.types;
@@ -278,7 +280,28 @@ pub fn refused(lib: &Library) -> Vec<String> {
     }
     out.extend(types.iter().flat_map(|(n, t)| checks(&made, n, t).1));
     out.extend(made.parts.iter().filter_map(|p| misfit(&made, lib.apis(), p.name, &p.component).or_else(|| undecided(lib, &made, p.name, &p.component))));
+    let options = crate::Options::KNOBS.iter().map(|o| &o.knob);
+    out.extend(declared_twice("an asynchronous edge", crate::asynchronous::KNOBS));
+    out.extend(declared_twice("a gate", crate::gate::KNOBS));
+    out.extend(declared_twice("the set of compile options", options));
+    let mut seen = vec![];
+    for p in made.parts.iter().flat_map(|p| p.component.inputs.iter().chain(&p.component.outputs)) {
+        input_knobs_twice(p, &mut seen, &mut out);
+    }
     out
+}
+
+/// Why the knobs an input node of `port`'s type holds, and one of each of its members' types, are
+/// refused ([`declared_twice`]), each type once (those met: `seen`).
+fn input_knobs_twice(port: &Port, seen: &mut Vec<TypeId>, out: &mut Vec<String>) {
+    if seen.contains(&port.ty) {
+        return;
+    }
+    seen.push(port.ty);
+    out.extend(declared_twice(&format!("edge type `{}`", port.category_name()), crate::input::declared(port).map(|k| &k.knob)));
+    if let Some(parts) = port.parts.as_ref().filter(|p| p.members) {
+        (0..parts.parts.len()).for_each(|k| input_knobs_twice(&port.member(k), seen, out));
+    }
 }
 
 /// Why nothing says which part of the library checks component `name` (`c`), or what `c`
@@ -344,11 +367,12 @@ pub fn refusal(lib: &Library, name: &str, c: &Component) -> Option<String> {
 /// not the type's, its metadata not fitting the form, or the form offering no value carrying a
 /// meaning), or a region it states names a knob it does not declare, or a case it leaves free has
 /// no rank ([`crate::Cases::rank`]), or it reads a part only with a feature none of its ports
-/// declares, or it names an API wrongly ([`api_misfit`]), if so.
+/// declares, or it names an API wrongly ([`api_misfit`]), or it declares two knobs of one name, if so.
 fn misfit(made: &Made, apis: &[(&'static str, ApiDecl)], name: &str, c: &Component) -> Option<String> {
     api_misfit(apis, name, c)
         .or_else(|| narrow_misfit(apis, name, c))
         .or_else(|| use_misfit(apis, name, c))
+        .or_else(|| declared_twice(&format!("component `{name}`"), &c.knobs))
         .or_else(|| misfit_in_type(made, name, c))
 }
 

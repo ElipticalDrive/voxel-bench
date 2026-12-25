@@ -475,7 +475,7 @@ fn gates_are_written_on_edges() {
     for (bad, why) in [
         (&[("speed", 3.0)][..], "a gate has no knob `speed`"),
         (&[("latency", -1.0)], "`latency` is milliseconds from 0"),
-        (&[("piece", 0.5)], "`piece` is a whole number"),
+        (&[("piece", 0.4)], "`piece` is a whole number"),
         (&[("loss", 2.0)], "`loss` is a share from 0 to 1"),
         (&[("resend", 0.5)], "`resend` is 0 or 1"),
         (&[("loss", 1.0), ("resend", 1.0)], "never delivers"),

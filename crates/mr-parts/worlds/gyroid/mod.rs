@@ -13,6 +13,9 @@
 //! the value's number. How it ideally looks, the same every value: the colours of its
 //! materials and its lights and sky.
 
+use mr_core::KnobDecl;
+
+use crate::setting;
 use crate::edges::{
     the_world::lighting::sky::{Lighting, Lights},
     the_world::materials::{Coloured},
@@ -125,12 +128,12 @@ impl Lighting for Shape {
 
 /// The settings, in the order a feed is given their values: the shape's, then `edits` and
 /// `seed`.
-const SETTINGS: &[(&str, f64, &str)] = &[
-    ("extent", 64.0, "edge of the cube, cells (at least 8)"),
-    ("period", 16.0, "cells to one repeat of the surface on each axis (4 to 4 · extent: at 4 the wall is a cell or two thick, at the top one part of it fills the cube)"),
-    ("thickness", 0.35, "a cell is full where the function is under this in absolute value (0 to 2: empty at 0, full from 1.5)"),
-    ("edits", 0.0, "cells changed each value after the first"),
-    ("seed", 0.0, "which edits (the gyroid itself is not random)"),
+const SETTINGS: &[KnobDecl] = &[
+    setting::size("extent", 64.0, (8.0, 256.0), "edge of the cube, cells (at least 8)"),
+    setting::size("period", 16.0, (4.0, 1024.0), "cells to one repeat of the surface on each axis (4 to 4 · extent: at 4 the wall is a cell or two thick, at the top one part of it fills the cube)"),
+    setting::share("thickness", 0.35, (0.0, 2.0), "a cell is full where the function is under this in absolute value (0 to 2: empty at 0, full from 1.5)"),
+    setting::edits("cells changed each value after the first"),
+    setting::seed("which edits (the gyroid itself is not random)"),
 ];
 
 /// The gyroid as a world the program feeds input nodes with.

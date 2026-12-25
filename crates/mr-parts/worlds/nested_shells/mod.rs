@@ -10,6 +10,9 @@
 //! the value's number. How it ideally looks, the same every value: the colours of its
 //! materials and its lights and sky.
 
+use mr_core::KnobDecl;
+
+use crate::setting;
 use crate::random::hash;
 use crate::sphere::{Sphere, CENTRE};
 use crate::edges::{
@@ -148,14 +151,14 @@ impl Lighting for Shape {
 
 /// The settings, in the order a feed is given their values: the shape's, then `edits` and
 /// `seed`.
-const SETTINGS: &[(&str, f64, &str)] = &[
-    ("radius", 40.0, "the outermost shell's radius at most, cells (at least 4)"),
-    ("shells", 5.0, "how many shells (1 to radius / (thickness + 1))"),
-    ("thickness", 1.0, "cells through each shell (1 to radius / 2)"),
-    ("windows", 12.0, "windows cut in each shell (0 to 32)"),
-    ("window", 6.0, "across a window, cells (0 to radius / shells)"),
-    ("edits", 0.0, "cells changed each value after the first"),
-    ("seed", 0.0, "the windows' directions, which shell cuts which, and which edits"),
+const SETTINGS: &[KnobDecl] = &[
+    setting::size("radius", 40.0, (4.0, 128.0), "the outermost shell's radius at most, cells (at least 4)"),
+    setting::size("shells", 5.0, (1.0, 32.0), "how many shells (1 to radius / (thickness + 1))"),
+    setting::size("thickness", 1.0, (1.0, 32.0), "cells through each shell (1 to radius / 2)"),
+    setting::count("windows", 12.0, (0.0, 32.0), "windows cut in each shell (0 to 32)"),
+    setting::share("window", 6.0, (0.0, 64.0), "across a window, cells (0 to radius / shells)"),
+    setting::edits("cells changed each value after the first"),
+    setting::seed("the windows' directions, which shell cuts which, and which edits"),
 ];
 
 /// The nested shells as a world the program feeds input nodes with.

@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 
 use mr_core::of_system::OF_SYSTEM;
-use mr_core::{BuiltStructure, InputValue, Library, Mode, Options, Status, features::Supported, structure::InputSpec};
+use mr_core::{BuiltStructure, InputValue, KnobDecl, Library, Options, Status, features::Supported, structure::InputSpec};
 use mr_parts::{
     Dimensions, Feeder, Viewpoint,
     flown::{self, Given, Pose},
@@ -18,7 +18,7 @@ use mr_parts::{
 use crate::{
     choose::Choice,
     command::{self, Command, Which, given, number, on_off},
-    describe::{Described, FieldAbout, WorldAbout},
+    describe::{Described, FieldAbout, WorldAbout, feature},
     doc::{EdgeId, Item},
     docks::Place,
     gesture,
@@ -209,8 +209,8 @@ impl Change {
             Change::Setting { world, setting, .. } => {
                 let all = || names(library.worlds.iter().map(|w| w.name).collect());
                 let w = library.worlds.iter().find(|w| w.name == world).ok_or_else(|| format!("no world `{world}` (there are: {})", all()))?;
-                let all = || names(w.settings.iter().map(|s| s.0).collect());
-                w.settings.iter().find(|s| s.0 == setting).map(drop).ok_or_else(|| format!("world `{world}` has no setting `{setting}` (it has: {})", all()))
+                let all = || names(w.settings.iter().map(|s| s.name).collect());
+                w.settings.iter().find(|s| s.name == setting).map(drop).ok_or_else(|| format!("world `{world}` has no setting `{setting}` (it has: {})", all()))
             }
             Change::Observe { edge: id, name } => {
                 let e = graph.edges.iter().find(|e| EdgeId::of(e) == *id).ok_or(format!("no edge {id}"))?;
@@ -512,9 +512,8 @@ pub struct Row {
     pub other: Option<Command>,
     pub name: String,
     pub value: f64,
-    pub default: Option<f64>,
-    pub doc: String,
-    pub modes: &'static [Mode],
+    /// How it is declared, its default, doc, modes and range: `None`: it is not.
+    pub decl: Option<KnobDecl>,
     pub sets: Sets,
     /// The reasons naming it.
     pub refused: Vec<String>,
@@ -531,8 +530,6 @@ pub enum Line {
     Act { text: String, doc: String, does: Command },
 }
 
-const OFF_ON: &[Mode] = &[Mode { value: 0.0, name: "off" }, Mode { value: 1.0, name: "on" }];
-
 fn change(c: Change) -> Command {
     Command::Around(Which::Shown, c)
 }
@@ -544,17 +541,18 @@ pub fn timed(on: bool) -> Command {
 }
 
 impl Row {
-    fn of(sets: Sets, name: &str, value: f64, default: f64, doc: &str) -> Row {
-        Row { by: None, other: None, name: name.into(), value, default: Some(default), doc: doc.into(), modes: &[], sets, refused: vec![] }
+    /// What is declared as `decl`, under its name.
+    fn of(sets: Sets, value: f64, decl: KnobDecl) -> Row {
+        Row { by: None, other: None, name: decl.name.into(), value, decl: Some(decl), sets, refused: vec![] }
     }
 
-    fn tick(sets: Sets, name: &str, on: bool, default: bool, doc: &str) -> Row {
-        Row { modes: OFF_ON, ..Row::of(sets, name, on as u8 as f64, default as u8 as f64, doc) }
+    fn tick(sets: Sets, name: &'static str, on: bool, doc: &'static str) -> Row {
+        Row::of(sets, f64::from(u8::from(on)), feature(name, false, doc))
     }
 
     /// What setting it to `value` does (`None`: back to its default).
     pub fn set(&self, value: Option<f64>) -> Command {
-        let or_default = value.or(self.default).unwrap_or(0.0);
+        let or_default = value.or(self.decl.map(|d| d.default)).unwrap_or(0.0);
         let on = or_default == 1.0;
         match self.sets.clone() {
             Sets::Field { input, field, driven: true } => change(Change::Lock { input, field, value: Some(or_default) }),
@@ -587,12 +585,12 @@ pub fn input(graph: &BuiltStructure, library: &Described, o: &Outside, i: &Input
             out.push(Line::Said("fed by the same world".into()));
             return out;
         }
-        for &(name, default, doc) in world.settings {
-            let set = o.around.settings.iter().find(|s| s.0 == world.name && s.1 == name);
-            let sets = Sets::Setting { world: world.name, setting: name };
-            out.push(Line::Row(Row::of(sets, name, set.map_or(default, |s| s.2), default, doc)));
+        for k in world.settings {
+            let set = o.around.settings.iter().find(|s| s.0 == world.name && s.1 == k.name);
+            let sets = Sets::Setting { world: world.name, setting: k.name };
+            out.push(Line::Row(Row::of(sets, set.map_or(k.default, |s| s.2), *k)));
         }
-        out.push(Line::Row(Row::tick(Sets::Hold, "paused", o.held, false, "the worlds' values are held as they are (P in the view)")));
+        out.push(Line::Row(Row::tick(Sets::Hold, "paused", o.held, "the worlds' values are held as they are (P in the view)")));
         return out;
     }
     if !library.feeding(&i.ty).is_empty() {
@@ -618,9 +616,7 @@ pub fn input(graph: &BuiltStructure, library: &Described, o: &Outside, i: &Input
             other: other.map(change),
             name: f.name.clone(),
             value: o.value(library, i, &f, by),
-            default: f.default,
-            doc: f.doc.into(),
-            modes: &[],
+            decl: f.decl,
             sets: Sets::Field { input: at().0, field: at().1, driven: by != By::Typed },
             refused: vec![],
         }));
@@ -637,7 +633,7 @@ pub fn output(graph: &BuiltStructure, library: &Described, o: &Outside, name: &s
     let mut out = vec![Line::Pick { text: format!("to {}", sinks(&to)), choice: Choice::Goes { output: name.into() } }];
     if !o.around.files(name).is_empty() {
         let on = o.around.write.iter().any(|w| w == name);
-        out.push(Line::Row(Row::tick(Sets::Write(name.into()), "write", on, false, "each file it goes to is written every frame")));
+        out.push(Line::Row(Row::tick(Sets::Write(name.into()), "write", on, "each file it goes to is written every frame")));
         let does = Command::WriteOne(Which::Shown, name.into());
         out.push(Line::Act { text: "write one".into(), doc: "writes the frame shown".into(), does });
         let wrote = o.written.iter().find(|w| w.0 == name);
@@ -647,26 +643,26 @@ pub fn output(graph: &BuiltStructure, library: &Described, o: &Outside, name: &s
     // A feature its path gives is requested by the knob of the view feeding it (the program
     // says which input nodes those are; 0 where unsaid): set there, as any field of an input.
     // Fed by several views, each row names its view.
-    let rows = |s: &Supported, feature: &str, default: f64, doc: &str, states: &dyn Fn(&str) -> bool| -> Vec<Row> {
+    let rows = |s: &Supported, decl: KnobDecl, states: &dyn Fn(&str) -> bool| -> Vec<Row> {
         let views = graph.inputs.iter().filter(|i| s.views.contains(&i.name));
         let stating: Vec<_> = views.filter(|i| states(&i.ty)).collect();
         let several = stating.len() > 1;
         let row = |i: &&InputSpec| {
-            let value = i.fields.iter().rev().find(|f| f.0 == feature).map_or(default, |f| f.1);
-            let sets = Sets::Field { input: i.name.clone(), field: feature.into(), driven: false };
-            let name = if several { format!("{feature} ({})", i.name) } else { feature.to_string() };
-            Row { modes: OFF_ON, ..Row::of(sets, &name, value, default, doc) }
+            let value = i.fields.iter().rev().find(|f| f.0 == decl.name).map_or(decl.default, |f| f.1);
+            let sets = Sets::Field { input: i.name.clone(), field: decl.name.into(), driven: false };
+            let name = if several { format!("{} ({})", decl.name, i.name) } else { decl.name.to_string() };
+            Row { name, ..Row::of(sets, value, decl) }
         };
         stating.iter().map(row).collect()
     };
     if let Some(s) = supported {
         let of_values = s.supported.iter().flat_map(|f| {
             let doc = library.features.get(f).map_or("", |f| f.doc);
-            rows(s, f, 0.0, doc, &|ty| library.stated(ty).contains(f))
+            rows(s, feature(f, false, doc), &|ty| library.stated(ty).contains(f))
         });
         // Those of the system itself, which every structure has.
         let of_system = OF_SYSTEM.iter().flat_map(|f| {
-            rows(s, f.name, f64::from(u8::from(f.default)), f.doc, &|ty| library.of_system(ty).contains(f))
+            rows(s, feature(f.name, f.default, f.doc), &|ty| library.of_system(ty).contains(f))
         });
         let rows: Vec<Row> = of_values.chain(of_system).collect();
         for row in rows {
@@ -714,8 +710,8 @@ pub fn summary(lines: &[Line]) -> String {
     if typed > 0 {
         out.push(format!("{typed} typed"));
     }
-    for r in rows.iter().filter(|r| r.by.is_none() && r.default != Some(r.value)) {
-        out.push(match r.modes.iter().find(|m| m.value == r.value) {
+    for r in rows.iter().filter(|r| r.by.is_none() && r.decl.map(|d| d.default) != Some(r.value)) {
+        out.push(match r.decl.and_then(|d| d.modes.iter().find(|m| m.value == r.value)) {
             Some(m) => format!("{} {}", r.name, m.name),
             None => format!("{} {}", r.name, r.value),
         });
@@ -730,7 +726,7 @@ pub fn page(o: &Outside) -> Vec<Line> {
     for o in Options::KNOBS {
         let k = &o.knob;
         let value = a.options.get(k.name).expect("an option");
-        run.push(Line::Row(Row { modes: k.modes, ..Row::of(Sets::Option(k.name), o.words, value, k.default, k.doc) }));
+        run.push(Line::Row(Row { name: o.words.into(), ..Row::of(Sets::Option(k.name), value, *k) }));
     }
     run
 }

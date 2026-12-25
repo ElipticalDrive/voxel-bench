@@ -10,6 +10,9 @@
 //! the value's number. How it ideally looks, the same every value: the colours of its
 //! materials and its lights and sky.
 
+use mr_core::KnobDecl;
+
+use crate::setting;
 use crate::edges::{
     the_world::lighting::sky::{Lighting, Lights},
     the_world::materials::{Coloured},
@@ -114,15 +117,15 @@ impl Lighting for Shape {
 }
 
 /// The settings, in the order a feed is given their values: the shape's, then `edits`.
-const SETTINGS: &[(&str, f64, &str)] = &[
-    ("size", 64.0, "edge of the square, cells (8 to 256)"),
-    ("storeys", 5.0, "floors, the lowest the ground (1 to 16)"),
-    ("thick", 1.0, "a floor's thickness, cells (1 to 8)"),
-    ("height", 9.0, "air between a floor and the next, cells (1 to 32)"),
-    ("pillars", 16.0, "cells from one pillar to the next, along x and z (4 to 64)"),
-    ("holes", 30.0, "share of the tiles of 4 by 4 cells that are holes in a floor, percent (0 to 100)"),
-    ("seed", 0.0, "which holes, and which edits"),
-    ("edits", 0.0, "cells changed each value after the first"),
+const SETTINGS: &[KnobDecl] = &[
+    setting::size("size", 64.0, (8.0, 256.0), "edge of the square, cells (8 to 256)"),
+    setting::size("storeys", 5.0, (1.0, 16.0), "floors, the lowest the ground (1 to 16)"),
+    setting::size("thick", 1.0, (1.0, 8.0), "a floor's thickness, cells (1 to 8)"),
+    setting::size("height", 9.0, (1.0, 32.0), "air between a floor and the next, cells (1 to 32)"),
+    setting::size("pillars", 16.0, (4.0, 64.0), "cells from one pillar to the next, along x and z (4 to 64)"),
+    setting::count("holes", 30.0, (0.0, 100.0), "share of the tiles of 4 by 4 cells that are holes in a floor, percent (0 to 100)"),
+    setting::seed("which holes, and which edits"),
+    setting::edits("cells changed each value after the first"),
 ];
 
 /// The overhangs as a world the program feeds input nodes with.

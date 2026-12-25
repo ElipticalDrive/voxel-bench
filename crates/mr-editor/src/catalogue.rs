@@ -24,7 +24,7 @@ pub fn sections(library: &Described, filter: &str) -> Vec<Section> {
     let types = library.edge_types.iter().map(|t| entry(&t.name, t.said()));
     let apis = library.api_facts.iter().map(|a| entry(a.name, a.facts.join("; ")));
     let worlds = library.worlds.iter().map(|w| {
-        let settings = w.settings.iter().map(|s| format!(" {}", s.0));
+        let settings = w.settings.iter().map(|s| format!(" {}", s.name));
         entry(w.name, w.doc.to_string() + &settings.collect::<String>())
     });
     let all = [

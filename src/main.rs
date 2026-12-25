@@ -525,9 +525,10 @@ fn size(arg: Option<&String>) -> Result<Option<[u32; 2]>, String> {
 }
 
 /// What the library refuses (a component of no declared node type, metadata not fitting its
-/// type's form), printed; an error when there is any.
+/// type's form), or refused of the worlds, printed; an error when there is any.
 fn refused() -> Result<(), String> {
-    let refused = mr_core::meta::refused(&mr_parts::library());
+    let mut refused = mr_core::meta::refused(&mr_parts::library());
+    refused.extend(mr_parts::refused_worlds(&mr_parts::worlds()));
     for r in &refused {
         eprintln!("refused: {r}");
     }

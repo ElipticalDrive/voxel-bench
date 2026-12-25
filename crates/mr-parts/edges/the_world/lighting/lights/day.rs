@@ -13,22 +13,19 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use super::{Kind, Light};
+use crate::setting;
 use mr_core::{Element, InputKnob, KnobDecl, Knobs, Vec3};
 
-/// The day's three numbers: name, default, what it is, its range; the one place of each, read
-/// by [`knobs`] and [`INPUT_KNOBS`].
-const DAY: [(&str, f64, &str, (f64, f64)); 3] = [
-    ("hour", 12.0, "local solar time, 0 to 24 (12: noon)", (0.0, 24.0)),
-    ("latitude", 45.0, "degrees north (negative: south), -90 to 90", (-90.0, 90.0)),
-    ("day", 80.0, "day of the year from 0 (80: the March equinox)", (0.0, 365.0)),
+/// The day's three numbers; the one place of each, read by [`knobs`] and [`INPUT_KNOBS`].
+const DAY: [KnobDecl; 3] = [
+    setting::share("hour", 12.0, (0.0, 24.0), "local solar time, 0 to 24 (12: noon)"),
+    setting::share("latitude", 45.0, (-90.0, 90.0), "degrees north (negative: south), -90 to 90"),
+    setting::share("day", 80.0, (0.0, 365.0), "day of the year from 0 (80: the March equinox)"),
 ];
 
 /// The knobs of a day's light: the hour, the latitude, the day of the year.
 pub fn knobs() -> Vec<KnobDecl> {
-    let decl = |(name, default, doc, range): (&'static str, f64, &'static str, (f64, f64))| {
-        KnobDecl { name, default, doc, range: Some(range), ..Default::default() }
-    };
-    DAY.into_iter().map(decl).collect()
+    DAY.to_vec()
 }
 
 /// The day as knobs of the world's input node: the hour, latitude and day the world is shown
@@ -36,8 +33,7 @@ pub fn knobs() -> Vec<KnobDecl> {
 pub(crate) const INPUT_KNOBS: &[InputKnob] = &[input_knob(0), input_knob(1), input_knob(2)];
 
 const fn input_knob(i: usize) -> InputKnob {
-    let (name, default, doc, _) = DAY[i];
-    InputKnob { name, default, doc, apply: follow, member: "lighting.lights", recompiles: false, most: f64::INFINITY }
+    InputKnob { knob: DAY[i], apply: follow, member: "lighting.lights", recompiles: false, widens: false }
 }
 
 /// One light of a world's list in its stored form as the day of `knobs` makes it: the light the
@@ -49,7 +45,7 @@ fn follow(words: &mut [u32], at: usize, knobs: &[(&str, f64)]) {
     if at != 0 || light.kind != Kind::Direction {
         return;
     }
-    let of = |i: usize| knobs.iter().find(|k| k.0 == DAY[i].0).map_or(DAY[i].1, |k| k.1);
+    let of = |i: usize| knobs.iter().find(|k| k.0 == DAY[i].name).map_or(DAY[i].default, |k| k.1);
     let mut sun = vec![];
     sun_light(&Day { hour: of(0), latitude: of(1), day: of(2) }, light.size).write(&mut sun);
     words.copy_from_slice(&sun);
@@ -117,26 +113,20 @@ pub(crate) fn sun_light(d: &Day, size: f32) -> Light {
 
 /// The knob of the sun's angular size, radians (0: a point, the hard shadow exactly).
 pub(crate) fn size_knob() -> KnobDecl {
-    KnobDecl { name: "sun_size", default: 0.0, doc: "the sun's angular size, radians (0: hard shadows)", range: Some((0.0, 1.5)), ..Default::default() }
+    setting::share("sun_size", 0.0, (0.0, 1.5), "the sun's angular size, radians (0: hard shadows)")
 }
-
-/// A world's setting: name, default, what it is.
-type Setting = (&'static str, f64, &'static str);
 
 /// `own` and then the setting of [`size_knob`], made once for each `own` (the worlds are listed
 /// anew each time they are asked for); the day is the world input's knobs ([`INPUT_KNOBS`]).
-pub(crate) fn with_day(own: &'static [Setting]) -> &'static [Setting] {
-    static MADE: OnceLock<Mutex<HashMap<usize, &'static [Setting]>>> = OnceLock::new();
+pub(crate) fn with_day(own: &'static [KnobDecl]) -> &'static [KnobDecl] {
+    static MADE: OnceLock<Mutex<HashMap<usize, &'static [KnobDecl]>>> = OnceLock::new();
     let mut made = MADE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
-    made.entry(own.as_ptr() as usize).or_insert_with(|| {
-        let size = size_knob();
-        Box::leak(own.iter().copied().chain([(size.name, size.default, size.doc)]).collect())
-    })
+    made.entry(own.as_ptr() as usize).or_insert_with(|| Box::leak(own.iter().copied().chain([size_knob()]).collect()))
 }
 
 /// The day of [`DAY`]'s defaults, the one a world is fed at before its input's knobs act.
 fn default_day() -> Day {
-    Day { hour: DAY[0].1, latitude: DAY[1].1, day: DAY[2].1 }
+    Day { hour: DAY[0].default, latitude: DAY[1].default, day: DAY[2].default }
 }
 
 /// The lights of a world's settings' values, the same each value: the sun of [`sun_light`] alone

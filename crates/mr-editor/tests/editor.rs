@@ -2744,8 +2744,8 @@ fn the_world_picker_lists_each_world_with_its_doc_and_card_and_picking_one_feeds
         assert_eq!(e.picture.is_some(), w.feeds.iter().any(|t| app.editor.library.shows(t)), "{}", w.name);
         let card = choose::Card::of(e).unwrap();
         assert_eq!(card.facets, vec![("feeds".to_string(), inputs.clone())]);
-        for (name, default, _) in w.settings {
-            assert!(card.description.contains(&format!("{name} = {default}")), "{}: {name}", w.name);
+        for k in w.settings {
+            assert!(card.description.contains(&format!("{} = {}", k.name, k.default)), "{}: {}", w.name, k.name);
         }
     }
     // Typing narrows it.
@@ -2978,15 +2978,16 @@ fn the_view_input_lists_its_knobs_with_their_hints() {
     let view = g.inputs.iter().find(|i| i.name == "view").unwrap();
     let fields = library.fields(view);
     let level = fields.iter().find(|f| f.name == "level").expect("the knob `level`");
-    assert_eq!((level.value, level.default), (0.0, Some(0.0)));
+    assert_eq!((level.value, level.decl.map(|d| d.default)), (0.0, Some(0.0)));
     let knobs = ["level", "headroom", "precision", "white", "faintest_light"];
     for f in &fields {
+        let doc = f.decl.expect("declared").doc;
         if knobs.contains(&f.name.as_str()) {
-            assert!(f.doc.ends_with('.') && f.doc.matches(". ").count() == 0, "{}: {}", f.name, f.doc);
+            assert!(doc.ends_with('.') && doc.matches(". ").count() == 0, "{}: {doc}", f.name);
         } else {
             // A feature of the system itself is said by what the system says of it.
             let said = mr_core::of_system::OF_SYSTEM.iter().find(|s| s.name == f.name).map_or("", |s| s.doc);
-            assert_eq!(f.doc, said, "{}", f.name);
+            assert_eq!(doc, said, "{}", f.name);
         }
     }
     assert!(knobs.iter().all(|k| fields.iter().any(|f| f.name == *k)));
@@ -3002,11 +3003,11 @@ fn the_world_input_lists_the_day_as_its_knobs_with_their_hints() {
     let fields = library.fields(world);
     let port = (mr_parts::worlds()[0].1.port)("world");
     let declared: Vec<_> = mr_core::input::declared(&port).collect();
-    assert_eq!(declared.iter().map(|k| k.name).collect::<Vec<_>>(), ["hour", "latitude", "day"]);
-    for k in declared {
+    assert_eq!(declared.iter().map(|k| k.knob.name).collect::<Vec<_>>(), ["hour", "latitude", "day"]);
+    for k in declared.iter().map(|k| k.knob) {
         let f = fields.iter().find(|f| f.name == k.name).unwrap_or_else(|| panic!("no knob {}", k.name));
-        assert!(!f.doc.is_empty(), "{}: no hint", k.name);
-        assert_eq!((f.value, f.default, f.doc), (k.default, Some(k.default), k.doc), "{}", k.name);
+        assert!(!k.doc.is_empty(), "{}: no hint", k.name);
+        assert_eq!((f.value, f.decl), (k.default, Some(k)), "{}", k.name);
     }
 }
 

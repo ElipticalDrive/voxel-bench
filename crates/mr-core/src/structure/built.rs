@@ -141,12 +141,13 @@ pub struct GateSpec {
 }
 
 impl GateSpec {
-    /// The value of its knob `name`: as set (the last time), else the declared default;
+    /// The value of its knob `name`: as set (the last time) and on
+    /// its steps, else the declared default;
     /// `None` where a gate has no such knob.
     pub fn knob(&self, name: &str) -> Option<f64> {
         let declared = crate::gate::KNOBS.iter().find(|k| k.name == name)?;
         let set = self.knobs.iter().rev().find(|(n, _)| n == name);
-        Some(set.map_or(declared.default, |(_, v)| *v))
+        Some(set.map_or(declared.default, |(_, v)| declared.rounded(*v)))
     }
 }
 
@@ -170,12 +171,13 @@ impl EdgeSpec {
         }
     }
 
-    /// The value of its knob `name`: as set (the last time), else the declared default;
+    /// The value of its knob `name`: as set (the last time) and on
+    /// its steps, else the declared default;
     /// `None` where its timing declares no such knob.
     pub fn knob(&self, name: &str) -> Option<f64> {
         let declared = self.declared_knobs().iter().find(|k| k.name == name)?;
         let set = self.knobs.iter().rev().find(|(n, _)| n == name);
-        Some(set.map_or(declared.default, |(_, v)| *v))
+        Some(set.map_or(declared.default, |(_, v)| declared.rounded(*v)))
     }
 }
 

@@ -1479,12 +1479,17 @@ pub mod sight {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
 
-    use mr_core::{ApiType, InputKnob, Parts, Port, Stored, TypePart, Value};
+    use mr_core::{ApiType, InputKnob, KnobDecl, Parts, Port, Stored, TypePart, Value};
 
     /// A knob of the view needing recompilation: it changes no value, the nodes asking it
     /// ([`mr_core::Knobs::recompiled`]) are made by it.
-    pub const PRECISION: InputKnob =
-        InputKnob { name: "precision", default: 8.0, doc: "planted", apply: |_, _, _| {}, member: "", recompiles: true, most: f64::INFINITY };
+    pub const PRECISION: InputKnob = InputKnob {
+        knob: KnobDecl { name: "precision", default: 8.0, doc: "planted", range: Some((8.0, 24.0)), step: 1.0, ..KnobDecl::NONE },
+        apply: |_, _, _| {},
+        member: "",
+        recompiles: true,
+        widens: false,
+    };
 
     /// A view holding the stated parts whose bits are `B`.
     #[derive(Clone, Copy, Debug, Default)]

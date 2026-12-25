@@ -12,6 +12,9 @@
 //! the value's number. How it ideally looks, the same every value: the colours of its
 //! materials and its lights and sky.
 
+use mr_core::KnobDecl;
+
+use crate::setting;
 use crate::edges::{
     the_world::lighting::sky::{Lighting, Lights},
     the_world::materials::{Coloured},
@@ -88,13 +91,13 @@ impl Lighting for Shape {
 }
 
 /// The settings, in the order a feed is given their values: the shape's, then `edits`.
-const SETTINGS: &[(&str, f64, &str)] = &[
-    ("size", 64.0, "edge of the square ground, cells (1 to 512)"),
-    ("run", 4.0, "cells along x for each cell of rise (1 to 64)"),
-    ("slant", 0.0, "cells along z for each cell of rise, 0 none (0 to 64)"),
-    ("rise", 16.0, "steps before the height wraps to the lowest (1 to 256)"),
-    ("seed", 0.0, "which edits"),
-    ("edits", 0.0, "cells changed each value after the first"),
+const SETTINGS: &[KnobDecl] = &[
+    setting::size("size", 64.0, (1.0, 512.0), "edge of the square ground, cells (1 to 512)"),
+    setting::size("run", 4.0, (1.0, 64.0), "cells along x for each cell of rise (1 to 64)"),
+    setting::count("slant", 0.0, (0.0, 64.0), "cells along z for each cell of rise, 0 none (0 to 64)"),
+    setting::size("rise", 16.0, (1.0, 256.0), "steps before the height wraps to the lowest (1 to 256)"),
+    setting::seed("which edits"),
+    setting::edits("cells changed each value after the first"),
 ];
 
 /// The stairs as a world the program feeds input nodes with.

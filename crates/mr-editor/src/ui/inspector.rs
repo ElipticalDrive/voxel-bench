@@ -24,18 +24,8 @@ pub fn rows(ui: &mut Ui, id: Id, declared: &[KnobDecl], set: &[(String, f64)], r
     for (name, decl) in declared.iter().map(|d| (d.name, Some(d))).chain(undeclared).filter(|(n, _)| keep(n)) {
         let mine = format!("`{name}`");
         let refused: Vec<String> = reasons.iter().filter(|r| r.contains("knob") && r.contains(&mine)).cloned().collect();
-        let row = knobs::Row {
-            mark: "",
-            marked: "",
-            switch: false,
-            value: value(name).or(decl.map(|d| d.default)).unwrap_or(0.0),
-            default: decl.map(|d| d.default),
-            name,
-            doc: decl.map_or("", |d| d.doc),
-            modes: decl.map_or(&[], |d| d.modes),
-            decl,
-            refused: &refused,
-        };
+        let value = value(name).or(decl.map(|d| d.default)).unwrap_or(0.0);
+        let row = knobs::Row::declared(name, value, decl, &refused);
         if let Some(to) = knobs::row(ui, id.with(name), &row) {
             out = Some((name.to_string(), to.value()));
         }

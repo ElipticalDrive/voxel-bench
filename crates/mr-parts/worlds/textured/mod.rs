@@ -9,6 +9,9 @@
 //! cells a value, chosen by `seed` and the value's number. How it ideally looks, the same every
 //! value: the colours and pictures of its materials, its lights and sky.
 
+use mr_core::KnobDecl;
+
+use crate::setting;
 use crate::edges::{
     the_world::lighting::sky::{Lighting, Lights},
     the_world::materials::{
@@ -85,10 +88,10 @@ impl Lighting for Shape {
 
 /// The settings, in the order a feed is given their values: the shape's, then `edits` and
 /// `seed`.
-const SETTINGS: &[(&str, f64, &str)] = &[
-    ("size", 3.0, "blocks in the row (at least 1)"),
-    ("edits", 0.0, "cells changed each value after the first"),
-    ("seed", 0.0, "which edits"),
+const SETTINGS: &[KnobDecl] = &[
+    setting::size("size", 3.0, (1.0, 64.0), "blocks in the row (at least 1)"),
+    setting::edits("cells changed each value after the first"),
+    setting::seed("which edits"),
 ];
 
 /// The row of textured blocks as a world the program feeds input nodes with.

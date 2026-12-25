@@ -59,7 +59,7 @@ fn the_one_world_feeding_a_type_is_taken() {
 #[test]
 fn every_world_feeds_the_same_values_twice_and_something_first() {
     for (name, world) in mr_parts::worlds() {
-        let values: Vec<f64> = world.settings.iter().map(|s| s.1).collect();
+        let values: Vec<f64> = world.defaults();
         let mut something = false;
         for (k, (_, port, feed)) in world.members().iter().enumerate() {
             let (mut a, mut b) = (feed(&values), feed(&values));
@@ -151,7 +151,7 @@ fn every_world_using_transparency_runs_through_the_program_showing_it() {
     let mut failed = vec![];
     for (world, w) in using {
         let mut edited = vec![("edits", 3.0), ("seed", 5.0)];
-        edited.retain(|e| w.settings.iter().any(|s| s.0 == e.0));
+        edited.retain(|e| w.settings.iter().any(|s| s.name == e.0));
         for settings in [w.small, &edited] {
             failed.extend(runs(world, settings, &g));
         }

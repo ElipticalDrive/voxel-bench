@@ -68,7 +68,7 @@ use std::{
 };
 
 use crate::{
-    Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Library, Port, Read, Stored,
+    Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Library, Mode, Port, Read, Spacing, Stored,
     compile::{EdgeShown, Invalid},
     far::{Run, There, machine_of},
     structure::{EdgeSpec, End, GateSpec, BuiltStructure, NodeSpec, Through},
@@ -82,32 +82,41 @@ pub const KNOBS: &[KnobDecl] = &[
     KnobDecl {
         name: "latency",
         doc: "how long each piece is held back, in milliseconds",
+        range: Some((0.0, 1000.0)),
         ..KnobDecl::NONE
     },
     KnobDecl {
         name: "bandwidth",
         doc: "how fast the link carries bytes, in megabytes (10^6 bytes) per second; 0: unlimited",
+        range: Some((0.0, 1000.0)),
         ..KnobDecl::NONE
     },
     KnobDecl {
         name: "piece",
         default: 1400.0,
         doc: "the most bytes of a value one piece carries (a whole number from 1)",
+        range: Some((1.0, 65536.0)),
+        step: 1.0,
+        spacing: Spacing::Logarithmic,
         ..KnobDecl::NONE
     },
     KnobDecl {
         name: "loss",
         doc: "the share of pieces the relay drops, from 0 to 1",
+        range: Some((0.0, 1.0)),
         ..KnobDecl::NONE
     },
     KnobDecl {
         name: "seed",
         doc: "the seed of the generator deciding which pieces are dropped (a whole number from 0)",
+        range: Some((0.0, 255.0)),
+        step: 1.0,
         ..KnobDecl::NONE
     },
     KnobDecl {
         name: "resend",
         doc: "1: a dropped piece is sent again on the receiver's notice, arriving late; 0: it leaves zeros",
+        modes: &[Mode { value: 0.0, name: "off" }, Mode { value: 1.0, name: "on" }],
         ..KnobDecl::NONE
     },
 ];
@@ -169,13 +178,13 @@ impl Setting {
                 "a gate's `bandwidth` is megabytes per second from 0 (0: unlimited), not {bandwidth}"
             ));
         }
-        if !(piece >= 1.0 && piece.fract() == 0.0 && piece <= u32::MAX as f64) {
+        if !(piece >= 1.0 && piece <= u32::MAX as f64) {
             return Err(format!("a gate's `piece` is a whole number of bytes from 1, not {piece}"));
         }
         if !(0.0..=1.0).contains(&loss) {
             return Err(format!("a gate's `loss` is a share from 0 to 1, not {loss}"));
         }
-        if !(seed >= 0.0 && seed.fract() == 0.0 && seed <= (1u64 << 53) as f64) {
+        if !(seed >= 0.0 && seed <= (1u64 << 53) as f64) {
             return Err(format!("a gate's `seed` is a whole number from 0, not {seed}"));
         }
         if resend != 0.0 && resend != 1.0 {

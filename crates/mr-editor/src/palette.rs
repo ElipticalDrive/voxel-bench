@@ -166,7 +166,7 @@ fn choices(o: &Offer, line: &str, arg: &Arg) -> Vec<(String, String)> {
         "NAME" if given(line, "ID").is_some() => knobs(o, node(given(line, "ID"))).iter().map(|k| (k.name.to_string(), k.doc.to_string())).collect(),
         "NAME" if given(line, "WORLD").is_some() => {
             let world = o.library.worlds.iter().find(|w| Some(w.name) == given(line, "WORLD"));
-            world.map_or(vec![], |w| w.settings.iter().map(|s| (s.0.to_string(), s.2.to_string())).collect())
+            world.map_or(vec![], |w| w.settings.iter().map(|s| (s.name.to_string(), s.doc.to_string())).collect())
         }
         // A value of a node's knob: the knob's modes by name.
         "VALUE" if given(line, "ID").is_some() => {

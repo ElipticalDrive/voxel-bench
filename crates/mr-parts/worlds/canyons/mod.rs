@@ -11,6 +11,9 @@
 //! the value's number. How it ideally looks, the same every value: the colours of its
 //! materials and its lights and sky.
 
+use mr_core::KnobDecl;
+
+use crate::setting;
 use crate::edges::{
     the_world::lighting::sky::{Lighting, Lights},
     the_world::materials::{Coloured},
@@ -112,16 +115,16 @@ impl Lighting for Shape {
 }
 
 /// The settings, in the order a feed is given their values: the shape's, then `edits`.
-const SETTINGS: &[(&str, f64, &str)] = &[
-    ("size", 64.0, "edge of the square plateau, cells (1 to 512)"),
-    ("height", 24.0, "height of the plateau, cells (2 to 256)"),
-    ("width", 3.0, "width of a slot, cells, 0 none (0 to the pitch)"),
-    ("depth", 16.0, "depth of a slot, cells (0 to height - 1)"),
-    ("pitch", 12.0, "cells between slots along x (2 to 256)"),
-    ("cross", 0.0, "cells between slots along z, 0 none (0 to 256)"),
-    ("jitter", 0.0, "most cells a slot's place is moved, 0 regular (0 to pitch - 1)"),
-    ("seed", 0.0, "which jitter and which edits"),
-    ("edits", 0.0, "cells changed each value after the first"),
+const SETTINGS: &[KnobDecl] = &[
+    setting::size("size", 64.0, (1.0, 512.0), "edge of the square plateau, cells (1 to 512)"),
+    setting::size("height", 24.0, (2.0, 256.0), "height of the plateau, cells (2 to 256)"),
+    setting::count("width", 3.0, (0.0, 64.0), "width of a slot, cells, 0 none (0 to the pitch)"),
+    setting::count("depth", 16.0, (0.0, 255.0), "depth of a slot, cells (0 to height - 1)"),
+    setting::size("pitch", 12.0, (2.0, 256.0), "cells between slots along x (2 to 256)"),
+    setting::count("cross", 0.0, (0.0, 256.0), "cells between slots along z, 0 none (0 to 256)"),
+    setting::count("jitter", 0.0, (0.0, 255.0), "most cells a slot's place is moved, 0 regular (0 to pitch - 1)"),
+    setting::seed("which jitter and which edits"),
+    setting::edits("cells changed each value after the first"),
 ];
 
 /// The canyons as a world the program feeds input nodes with.

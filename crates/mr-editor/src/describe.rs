@@ -6,7 +6,7 @@ use std::{
 
 use mr_core::of_system::{OF_SYSTEM, SystemFeature};
 use mr_core::{
-    Component, Feature, BuiltStructure, KnobDecl, Library, Meaning, MetaField, Need, Number, Port, Stored, TypeFn, ApiDecl, ApiFacts, Cache, EdgeOf, NodeType,
+    Component, Feature, BuiltStructure, KnobDecl, Library, Meaning, MetaField, Mode, Need, Number, Port, Stored, TypeFn, ApiDecl, ApiFacts, Cache, EdgeOf, NodeType,
     compile::Output,
     structure::{CONVERSION_FORM, EdgeSpec, End, InputSpec, NodeSpec},
     input, meta,
@@ -140,16 +140,21 @@ pub struct NodeAbout {
     pub outputs: Vec<PortAbout>,
 }
 
+/// Something off (0) or on (1) as a knob is declared, `on` by default.
+pub(crate) fn feature(name: &'static str, on: bool, doc: &'static str) -> KnobDecl {
+    const OFF_ON: &[Mode] = &[Mode { value: 0.0, name: "off" }, Mode { value: 1.0, name: "on" }];
+    KnobDecl { name, default: f64::from(u8::from(on)), doc, modes: OFF_ON, ..KnobDecl::NONE }
+}
+
 /// A field of an input node's value, as the structure gives it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FieldAbout {
     pub name: String,
     pub value: f64,
-    /// Its value in the type's empty value; `None`: the type has no such field.
-    pub default: Option<f64>,
-    /// What it does, in one sentence, where the type says (a knob of the input node's); else
-    /// empty.
-    pub doc: &'static str,
+    /// How it is declared: a knob of the input node's as its type does, a field with its value
+    /// in the type's empty value as its default, a feature off and on; `None`: the type has no
+    /// such field.
+    pub decl: Option<KnobDecl>,
 }
 
 /// A world the program may feed input nodes with.
@@ -157,8 +162,8 @@ pub struct FieldAbout {
 pub struct WorldAbout {
     pub name: &'static str,
     pub doc: &'static str,
-    /// Its settings: name, default, what it is.
-    pub settings: &'static [(&'static str, f64, &'static str)],
+    /// Its settings.
+    pub settings: &'static [KnobDecl],
     /// The types it feeds.
     types: Vec<TypeId>,
     /// Their names.
@@ -178,7 +183,7 @@ impl WorldAbout {
     /// type it feeds is shown.
     pub fn picture(&self) -> Option<Picture> {
         let make = || {
-            let defaults: Vec<f64> = self.settings.iter().map(|s| s.1).collect();
+            let defaults: Vec<f64> = self.settings.iter().map(|s| s.default).collect();
             let observers = mr_parts::observers();
             self.made.iter().find_map(|(ty, feed)| {
                 let o = observers.iter().find(|o| o.ty == *ty)?;
@@ -564,6 +569,7 @@ impl Described {
     pub fn fields(&self, i: &InputSpec) -> Vec<FieldAbout> {
         let given = |name: &str| i.fields.iter().rev().find(|(n, _)| n == name).map(|f| f.1);
         let mut out = vec![];
+        let about = |k: KnobDecl| FieldAbout { name: k.name.into(), value: given(k.name).unwrap_or(k.default), decl: Some(k) };
         if let Some((_, port)) = self.types.iter().find(|(n, _)| *n == i.ty) {
             let fields = port.stored.map_or(&[][..], |s| s.fields);
             let words = if fields.is_empty() { vec![] } else { input::empty(port) };
@@ -574,26 +580,22 @@ impl Described {
                     Number::U32 => word as f64,
                     Number::I32 => word as i32 as f64,
                 };
-                out.push(FieldAbout { name: f.name.into(), value: given(f.name).unwrap_or(empty), default: Some(empty), doc: "" });
+                out.push(about(KnobDecl { name: f.name, default: empty, ..KnobDecl::NONE }));
             }
             // The features it requests by its knobs: 0 (not requested) where unsaid.
             for &name in port.parts.as_ref().map_or(&[][..], |p| p.stated) {
-                out.push(FieldAbout { name: name.into(), value: given(name).unwrap_or(0.0), default: Some(0.0), doc: "" });
+                out.push(about(feature(name, false, "")));
             }
             // The features of the system a view requests: as the system has them where unsaid.
             for f in self.of_system(&i.ty) {
-                let default = f64::from(u8::from(f.default));
-                out.push(FieldAbout { name: f.name.into(), value: given(f.name).unwrap_or(default), default: Some(default), doc: f.doc });
+                out.push(about(feature(f.name, f.default, f.doc)));
             }
             // The input node's knobs, no part of its value: their defaults where unsaid.
-            for k in input::declared(port) {
-                let value = given(k.name).unwrap_or(k.default);
-                out.push(FieldAbout { name: k.name.into(), value, default: Some(k.default), doc: k.doc });
-            }
+            out.extend(input::declared(port).map(|k| about(k.knob)));
         }
         for (name, value) in &i.fields {
             if !out.iter().any(|f| f.name == *name) {
-                out.push(FieldAbout { name: name.clone(), value: *value, default: None, doc: "" });
+                out.push(FieldAbout { name: name.clone(), value: *value, decl: None });
             }
         }
         out

@@ -132,7 +132,7 @@ pub fn empty(port: &Port) -> Vec<u32> {
 pub(crate) fn passed_over(port: &Port, name: &str) -> bool {
     let stated = port.parts.as_ref().map_or(&[][..], |p| p.stated);
     let of_system = !stated.is_empty() && crate::of_system::of_system(name).is_some();
-    of_system || stated.contains(&name) || name.starts_with(crate::compile::SWITCHABLE) || declared(port).any(|k| k.name == name)
+    of_system || stated.contains(&name) || name.starts_with(crate::compile::SWITCHABLE) || declared(port).any(|k| k.knob.name == name)
 }
 
 /// `words` (a value of `port`'s type, or its empty value when `None`) with each of `fields`
@@ -167,10 +167,11 @@ pub fn with_fields(port: &Port, words: Option<Vec<u32>>, fields: &[(String, f64)
 }
 
 /// The knobs of an input node of `port`'s type ([`crate::InputKnob`]) given `fields`, each with
-/// its value (the last saying, else its default), in the type's order.
+/// its value (the last saying, on its steps, [`crate::KnobDecl::rounded`]; else its default), in the
+/// type's order.
 pub fn knobs(port: &Port, fields: &[(String, f64)]) -> Vec<(crate::InputKnob, f64)> {
     let said = |k: &crate::InputKnob| {
-        fields.iter().rev().find(|(n, _)| n == k.name).map_or(k.default, |f| f.1)
+        fields.iter().rev().find(|(n, _)| n == k.knob.name).map_or(k.knob.default, |f| k.knob.rounded(f.1))
     };
     declared(port).map(|k| (*k, said(k))).collect()
 }
@@ -187,10 +188,10 @@ pub fn declared(port: &Port) -> impl Iterator<Item = &'static crate::InputKnob> 
 /// elements, each seeing the values of all ([`crate::InputKnob::apply`]).
 pub fn prepared(port: &Port, knobs: &[(crate::InputKnob, f64)], mut words: Vec<u32>) -> Vec<u32> {
     let n = port.stored.expect("an input's type is stored").words;
-    if knobs.iter().all(|(k, v)| *v == k.default) {
+    if knobs.iter().all(|(k, v)| *v == k.knob.default) {
         return words;
     }
-    let values: Vec<(&str, f64)> = knobs.iter().map(|(k, v)| (k.name, *v)).collect();
+    let values: Vec<(&str, f64)> = knobs.iter().map(|(k, v)| (k.knob.name, *v)).collect();
     for (k, _) in knobs.iter().filter(|(k, _)| !k.recompiles && k.member.is_empty()) {
         words.chunks_mut(n).enumerate().for_each(|(at, e)| (k.apply)(e, at, &values));
     }
@@ -393,7 +394,7 @@ pub(crate) fn expand(structure: &BuiltStructure, lib: &Library) -> ((BuiltStruct
         let port = port.holding(held);
         let knobs: Vec<_> = spec.knobs.iter().copied().chain(knobs(&port, &spec.fields)).collect();
         let given = match with_fields(&port, None, &spec.fields) {
-            Ok(given) if knobs.iter().all(|(k, v)| *v == k.default) => given,
+            Ok(given) if knobs.iter().all(|(k, v)| *v == k.knob.default) => given,
             Ok(given) => Some(prepared(&port, &knobs, given.unwrap_or_else(|| empty(&port)))),
             Err(e) => {
                 errors.push(invalid(&spec.name, e));
@@ -452,7 +453,7 @@ impl Giver {
     /// `compared`.
     pub(crate) fn set(&mut self, words: Arc<[u32]>, compared: bool) -> Result<bool, String> {
         whole(&self.port, &words)?;
-        let words = match self.knobs.iter().all(|(k, v)| *v == k.default) {
+        let words = match self.knobs.iter().all(|(k, v)| *v == k.knob.default) {
             true => words,
             false => prepared(&self.port, &self.knobs, words.to_vec()).into(),
         };

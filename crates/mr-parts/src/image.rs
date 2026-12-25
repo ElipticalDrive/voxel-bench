@@ -95,10 +95,14 @@ impl mr_core::Element for Rgb {
     // `headroom` reaching the writer (none: 0, full white); each API's code of it stands in
     // that API's extension.
     const FORM: Option<&'static [(&'static str, f64)]> = Some(&[("headroom", 0.0)]);
+    const FORM_LACKS: fn(&[f64]) -> Option<String> = |k| {
+        let above = k[0] > f64::from(HIGHEST);
+        above.then(|| format!("`headroom` is {}, above the largest a colour is written with, {HIGHEST}", k[0]))
+    };
 }
 
 /// The largest headroom, in bits, code is compiled for : 16 times full white. A
-/// view stating more is refused when its structure is compiled (the knob's largest value).
+/// view stating more is refused when its structure is compiled, by the form of the colour.
 pub const HIGHEST: u32 = 4;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -10,6 +10,9 @@
 //! the value's number. How it ideally looks, the same every value: the colours of its
 //! materials and its lights and sky.
 
+use mr_core::KnobDecl;
+
+use crate::setting;
 use crate::edges::{
     the_world::lighting::sky::{Lighting, Lights},
     the_world::materials::{Coloured},
@@ -90,15 +93,15 @@ impl Lighting for Shape {
 
 /// The settings, in the order a feed is given their values: the shape's, then `edits` and
 /// `seed`.
-const SETTINGS: &[(&str, f64, &str)] = &[
-    ("extent", 64.0, "edge of the cube, cells (at least 8)"),
-    ("nx", 1.0, "the normal's x, a whole number (-4 to 4)"),
-    ("ny", 2.0, "the normal's y, a whole number (-4 to 4)"),
-    ("nz", 3.0, "the normal's z, a whole number (-4 to 4); all three 0 is one full cube"),
-    ("spacing", 12.0, "steps of the dot product from one sheet to the next (2 to 64)"),
-    ("thickness", 2.0, "steps of the dot product a sheet is thick (1 to spacing: at spacing the cube is full)"),
-    ("edits", 0.0, "cells changed each value after the first"),
-    ("seed", 0.0, "which edits (the sheets are not random)"),
+const SETTINGS: &[KnobDecl] = &[
+    setting::size("extent", 64.0, (8.0, 256.0), "edge of the cube, cells (at least 8)"),
+    setting::count("nx", 1.0, (-4.0, 4.0), "the normal's x, a whole number (-4 to 4)"),
+    setting::count("ny", 2.0, (-4.0, 4.0), "the normal's y, a whole number (-4 to 4)"),
+    setting::count("nz", 3.0, (-4.0, 4.0), "the normal's z, a whole number (-4 to 4); all three 0 is one full cube"),
+    setting::size("spacing", 12.0, (2.0, 64.0), "steps of the dot product from one sheet to the next (2 to 64)"),
+    setting::size("thickness", 2.0, (1.0, 64.0), "steps of the dot product a sheet is thick (1 to spacing: at spacing the cube is full)"),
+    setting::edits("cells changed each value after the first"),
+    setting::seed("which edits (the sheets are not random)"),
 ];
 
 /// The slanted sheets as a world the program feeds input nodes with.

@@ -15,7 +15,7 @@ fn ty(path: &str) -> std::any::TypeId {
 
 /// The first value `world`'s feed of type `t` gives at its default settings.
 fn fed(world: &mr_parts::World, t: std::any::TypeId) -> Option<Vec<u32>> {
-    let defaults: Vec<f64> = world.settings.iter().map(|s| s.1).collect();
+    let defaults: Vec<f64> = world.defaults();
     world.member_of(t).map(|f| f(&defaults)())
 }
 

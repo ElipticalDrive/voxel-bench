@@ -10,6 +10,9 @@
 //! the value's number. How it ideally looks, the same every value: the colours of its
 //! materials and its lights and sky.
 
+use mr_core::KnobDecl;
+
+use crate::setting;
 use crate::edges::{
     the_world::lighting::sky::{Lighting, Lights},
     the_world::materials::{Coloured},
@@ -119,14 +122,14 @@ impl Lighting for Shape {
 
 /// The settings, in the order a feed is given their values: the shape's, then `edits` and
 /// `seed`.
-const SETTINGS: &[(&str, f64, &str)] = &[
-    ("extent", 96.0, "edge of the cube, cells (at least 8)"),
-    ("cell", 4.0, "edge of the grid's squares, each holding at most one needle, cells (2 to extent)"),
-    ("density", 0.5, "share of the squares holding a needle (0 to 1)"),
-    ("low", 8.0, "the least height of a needle, cells (1 to high)"),
-    ("high", 40.0, "the greatest height of a needle, cells (1 to extent - 1)"),
-    ("edits", 0.0, "cells changed each value after the first"),
-    ("seed", 0.0, "which squares hold a needle, where in them, how tall, and which edits"),
+const SETTINGS: &[KnobDecl] = &[
+    setting::size("extent", 96.0, (8.0, 512.0), "edge of the cube, cells (at least 8)"),
+    setting::size("cell", 4.0, (2.0, 64.0), "edge of the grid's squares, each holding at most one needle, cells (2 to extent)"),
+    setting::share("density", 0.5, (0.0, 1.0), "share of the squares holding a needle (0 to 1)"),
+    setting::size("low", 8.0, (1.0, 256.0), "the least height of a needle, cells (1 to high)"),
+    setting::size("high", 40.0, (1.0, 256.0), "the greatest height of a needle, cells (1 to extent - 1)"),
+    setting::edits("cells changed each value after the first"),
+    setting::seed("which squares hold a needle, where in them, how tall, and which edits"),
 ];
 
 /// The needles as a world the program feeds input nodes with.

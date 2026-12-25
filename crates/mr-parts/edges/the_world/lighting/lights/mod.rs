@@ -126,12 +126,11 @@ pub fn strength(l: &Light, p: [f32; 3]) -> Vec3 {
 }
 
 /// The strength from which on a light counts at a point: 2^-n, n the view's knob
-/// `faintest_light` reaching a node made with `k`, rounded, 4 to 24 (WGSL: `$self.counts`,
+/// `faintest_light` reaching a node made with `k`, held only to the powers an `f32` writes in full (WGSL: `$self.counts`,
 /// [`counts_wgsl!`]).
 pub fn faintest(k: &mr_core::Knobs) -> f32 {
     let stops = k.recompiled("faintest_light").expect("a view reaches every node lit by the lights");
-    let stops = stops.round_ties_even().clamp(4.0, 24.0);
-    f32::from_bits((127 - stops as u32) << 23)
+    f32::from_bits(((127 - (stops as i32).clamp(-127, 126)) as u32) << 23)
 }
 
 /// The lights of `list` that count at `p`, each with its index in the list and its [`strength`]
@@ -331,7 +330,7 @@ macro_rules! counts_wgsl {
     () => {
         "
 fn $self.counts(li: Light, p: vec3<f32>) -> bool {
-    let stops = clamp(i32(round(f32($knob.faintest_light))), 4, 24);
+    let stops = clamp(i32($knob.faintest_light), -127, 126);
     return any(light_strength(li, p) >= vec3<f32>(bitcast<f32>(u32(127 - stops) << 23u)));
 }
 "
@@ -520,9 +519,9 @@ mod tests {
     }
 
     #[test]
-    fn the_threshold_is_the_views_knob_in_whole_stops_kept_in_its_range() {
+    fn the_threshold_is_the_views_knob_in_whole_stops_beyond_its_range_too() {
         let at = |n| faintest(&mr_core::Knobs { recompiling: vec![("faintest_light", n)], ..Default::default() });
-        for (n, stops) in [(16.0, 16), (24.0, 24), (7.4, 7), (0.0, 4), (-3.0, 4)] {
+        for (n, stops) in [(16.0, 16), (24.0, 24), (30.0, 30), (0.0, 0), (-3.0, -3), (500.0, 126)] {
             assert_eq!(at(n), 0.5f32.powi(stops), "{n}");
         }
     }

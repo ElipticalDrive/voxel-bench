@@ -121,7 +121,7 @@ fn a_change_of_headroom_leaves_stale_exactly_the_nodes_asking_it() {
 }
 
 #[test]
-fn a_headroom_above_the_highest_is_refused_by_name() {
+fn a_headroom_above_the_highest_is_refused_by_the_form_by_name() {
     let above = mr_parts::image::HIGHEST + 1;
     let lib = mr_parts::library();
     let made = mr_testing::compiled(&at("spine", above), &lib, Options::default()).expect("the CPU");

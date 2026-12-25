@@ -4,14 +4,14 @@ use std::collections::HashMap;
 
 use super::{Built, Change, feed};
 
-/// A world's settings, as its part states them: name, default, what it is.
-type Settings = [(&'static str, f64, &'static str)];
+/// A world's settings, as its part states them.
+type Settings = [mr_core::KnobDecl];
 
 /// The defaults of `settings`, those of `knobs` at their values instead.
 pub(crate) fn with(settings: &Settings, knobs: &[(&str, f64)]) -> Vec<f64> {
-    let mut values: Vec<f64> = settings.iter().map(|s| s.1).collect();
+    let mut values: Vec<f64> = settings.iter().map(|s| s.default).collect();
     for (name, value) in knobs {
-        values[settings.iter().position(|s| s.0 == *name).unwrap()] = *value;
+        values[settings.iter().position(|s| s.name == *name).unwrap()] = *value;
     }
     values
 }

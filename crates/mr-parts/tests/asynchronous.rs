@@ -1271,7 +1271,7 @@ fn a_knob_an_edge_does_not_have_is_refused() {
     for timing in ["", "late", "apart", "fuse"] {
         refused(timing, "waiting", 2.0, "no knob `waiting`");
     }
-    for value in [0.0, -1.0, 1.5, f64::NAN, f64::NEG_INFINITY] {
+    for value in [0.0, 0.4, -1.0, f64::NAN, f64::NEG_INFINITY] {
         refused("async", "waiting", value, "a whole number from 1, or inf");
     }
     // Set, it is taken, and the program runs.

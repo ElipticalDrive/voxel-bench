@@ -9,7 +9,7 @@ fn sheet() -> Image {
     // The world of known pictures (named by no test).
     let name = mr_testing::pictured_by_side();
     let world = mr_parts::worlds().into_iter().find(|w| w.0 == name).expect("the world").1;
-    let defaults: Vec<f64> = world.settings.iter().map(|s| s.1).collect();
+    let defaults: Vec<f64> = world.defaults();
     let feed = world.member_of(ty).expect("pictures fed");
     let words = feed(&defaults)();
     let observer = mr_parts::observers().into_iter().find(|o| o.ty == ty).expect("an observer of pictures");

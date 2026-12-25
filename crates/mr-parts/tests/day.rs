@@ -102,7 +102,7 @@ fn a_world_with_a_sky_feeds_the_generators_sunlight_at_its_knobs() {
     for (hour, latitude, day) in days {
         let want = generated(hour, latitude, day);
         for (name, w) in &lit {
-            let values: Vec<f64> = w.settings.iter().map(|s| s.1).collect();
+            let values: Vec<f64> = w.defaults();
             let mut fed = w.member_of(sun).unwrap()(&values);
             let knobs = [("hour", hour), ("latitude", latitude), ("day", day)];
             let at = at_the_day(w, &lights, fed(), &knobs);
@@ -124,7 +124,7 @@ fn the_world_inputs_hour_moves_its_sun_and_leaves_a_world_without_one() {
     let lights = read_by("spine-sunlit-medium", "world.lighting.lights");
     let (n, all) = (lights.stored.expect("stored").words, mr_parts::worlds());
     let (name, w) = all.iter().find(|w| w.1.member_of(lights.ty).is_some()).expect("a world with a sun");
-    let values: Vec<f64> = w.settings.iter().map(|s| s.1).collect();
+    let values: Vec<f64> = w.defaults();
     let fed = w.member_of(lights.ty).unwrap()(&values)();
     let at = |hour: f64| at_the_day(w, &lights, fed.clone(), &[("hour", hour)])[1..4].to_vec();
     let (morning, afternoon) = (at(9.0), at(15.0));
@@ -149,7 +149,7 @@ fn the_days_knobs_leave_the_worlds_own_direction_lights_unmoved() {
     let direction = |l: &[u32]| l[0] == nine[0];
     let mut stating = 0;
     for (name, w) in mr_parts::worlds().iter() {
-        let values: Vec<f64> = w.settings.iter().map(|s| s.1).collect();
+        let values: Vec<f64> = w.defaults();
         let Some(feed) = w.member_of(lights.ty) else { continue };
         let fed = feed(&values)();
         if !fed.chunks(n).skip(1).any(direction) {
@@ -174,7 +174,7 @@ fn a_world_feeding_a_light_that_moves_changes_the_lit_frame() {
     let moving: Vec<&str> = mr_parts::worlds()
         .iter()
         .filter_map(|(name, w)| {
-            let values: Vec<f64> = w.settings.iter().map(|s| s.1).collect();
+            let values: Vec<f64> = w.defaults();
             let mut feed = w.member_of(lights.ty)?(&values);
             let (a, b) = (feed(), feed());
             assert_eq!(a.len() % n, 0, "{name}: whole lights");

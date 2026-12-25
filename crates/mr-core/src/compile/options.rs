@@ -84,14 +84,15 @@ impl OptionValue for u32 {
     }
 }
 
-/// Declares the options: each once, as its field, default, knob and how a record of a run says
-/// it. The struct, its default, [`Options::KNOBS`], [`Options::get`] and [`Options::with`] all
+/// Declares the options: each once, as its field, default, knob (its range, step and spacing
+/// after its doc, where it has them) and how a record of a run says it. The struct, its
+/// default, [`Options::KNOBS`], [`Options::get`] and [`Options::with`] all
 /// come from these lines, and so does everything that lists the options (the command line, the
 /// editor's worker).
 macro_rules! options {
     ($(#[$smeta:meta])* pub struct Options {
         $($(#[$meta:meta])* $name:ident: $ty:ty = $default:expr,
-            words $words:literal, says $says:expr, doc $doc:literal;)*
+            words $words:literal, says $says:expr, doc $doc:literal $(, $walk:ident $walked:expr)*;)*
     }) => {
         $(#[$smeta])*
         pub struct Options {
@@ -115,6 +116,7 @@ macro_rules! options {
                     default: $default,
                     doc: $doc,
                     modes: <$ty as OptionValue>::MODES,
+                    $($walk: $walked,)*
                     ..KnobDecl::NONE
                 },
                 get: |o| OptionValue::to_f64(&o.$name),
@@ -144,7 +146,8 @@ options! {
         /// built before the first run (from it), rebuilt for a knob change (from the next run).
         /// 0: none, at no cost. A difference is shown, not refused.
         swap_checks: u32 = 1.0, words "swap checks", says ["", ""],
-            doc "on how many runs built code is run beside the dynamic form it replaces and their outputs compared; 0: none";
+            doc "on how many runs built code is run beside the dynamic form it replaces and their outputs compared; 0: none",
+            range Some((0.0, 64.0)), step 1.0;
         /// Build for the machine the program runs on, with its own instruction set (on by
         /// default). Off, an API that chooses an instruction set builds for any machine of this
         /// one's architecture. Every valid structure runs either way.
@@ -185,19 +188,22 @@ options! {
         /// the present one and those a single switch away (`Program::switching`), the least
         /// recently used dropped beyond it.
         kept_paths: u32 = 2.0, words "kept paths", says ["", ""],
-            doc "how many programs compiled for other combinations of the switchable features are kept besides those one switch away";
+            doc "how many programs compiled for other combinations of the switchable features are kept besides those one switch away",
+            range Some((0.0, 32.0)), step 1.0;
         /// Over how many runs fewer outputs must have been asked for (`Program::want_outputs`)
         /// before a program leaving out the others is compiled (`Program::asking`); 0: at once.
         /// An output asked for that the program does not compute is compiled for at once.
         narrow_after: u32 = 30.0, words "narrow after runs", says ["", ""],
-            doc "over how many runs fewer outputs must be asked for before a program computing only those is compiled; 0: at once";
+            doc "over how many runs fewer outputs must be asked for before a program computing only those is compiled; 0: at once",
+            range Some((0.0, 600.0)), step 1.0;
         /// How many seconds a read waits for a device to finish what was submitted to it before
         /// the program fails, naming the calls it submitted ([`crate::unfinished`]); 0: without
         /// end. Set per program, since how long its work may take is the program's to say, not
         /// the device's. The default is far beyond any one run and short enough to wait out. A
         /// device computed on the processor, slow without being stuck, has no limit.
         device_wait: u32 = 30.0, words "device wait (s)", says ["", ""],
-            doc "how many seconds a device may take to finish what was submitted to it before the program fails, naming the calls; 0: no limit; a software device has none";
+            doc "how many seconds a device may take to finish what was submitted to it before the program fails, naming the calls; 0: no limit; a software device has none",
+            range Some((0.0, 600.0)), step 1.0;
     }
 }
 
@@ -209,7 +215,7 @@ pub struct OptionDecl {
     /// How a record of a run says it has its default and says it has another value (empty:
     /// not said).
     pub says: [&'static str; 2],
-    /// Its name, default and modes as a knob's.
+    /// Its declaration as a knob.
     pub knob: KnobDecl,
     /// Its value in options, as a knob's.
     pub get: fn(&Options) -> f64,
@@ -228,11 +234,11 @@ impl Options {
         Options::KNOBS.iter().find(|d| d.knob.name == name).map(|d| (d.get)(self))
     }
 
-    /// With the option named `name` set to `value`, or why it cannot be.
+    /// With the option named `name` set to `value`, on its steps, or why it cannot be.
     pub fn with(self, name: &str, value: f64) -> Result<Options, String> {
         let names = || Options::KNOBS.iter().map(|k| k.knob.name).collect::<Vec<_>>().join(", ");
         let decl = Options::KNOBS.iter().find(|d| d.knob.name == name).ok_or_else(|| format!("no option `{name}` (there are: {})", names()))?;
-        let modes = decl.knob.modes;
+        let (value, modes) = (decl.knob.rounded(value), decl.knob.modes);
         let one = |m: &Mode| format!("{} ({})", m.value, m.name);
         if !modes.is_empty() && !modes.iter().any(|m| m.value == value) {
             return Err(format!("option `{name}` is {}, not {value}", modes.iter().map(one).collect::<Vec<_>>().join(" or ")));

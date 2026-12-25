@@ -1082,18 +1082,7 @@ impl Canvas {
         }
         for k in &node.knobs {
             let rect = Rect::from_min_size(at(PAD - crate::scene::MARK, k.y), Vec2::new(r.width() - (2.0 * PAD - crate::scene::MARK) * z, KNOB * z));
-            let row = knobs::Row {
-                mark: "",
-                marked: "",
-                switch: false,
-                value: k.value,
-                default: k.decl.as_ref().map(|d| d.default),
-                name: &k.name,
-                doc: k.decl.as_ref().map_or("", |d| d.doc),
-                modes: k.decl.as_ref().map_or(&[], |d| d.modes),
-                decl: k.decl.as_ref(),
-                refused: &k.refused,
-            };
+            let row = knobs::Row::declared(&k.name, k.value, k.decl.as_ref(), &k.refused);
             let knobs::Did { set, bad, .. } = knobs::at(ui, rect, id.with(("knob", &k.name)), &row, z);
             if let (Some(set), Item::Node(id)) = (set, &node.item) {
                 done.edit(Edit::SetKnob { id: id.clone(), knob: k.name.clone(), value: set.value() });

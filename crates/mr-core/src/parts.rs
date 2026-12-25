@@ -317,20 +317,14 @@ impl Table<'_> {
     /// inputs once with its value; and the refusals of a node two values of one knob reach (a
     /// node is made one way).
     fn recompiling(&self) -> (HashMap<usize, Values>, Vec<Invalid>) {
-        let own = |p: &Port, name: &str| p.stored.is_some_and(|s| s.input_knobs.iter().any(|k| k.recompiles && k.name == name));
+        let own = |p: &Port, name: &str| p.stored.is_some_and(|s| s.input_knobs.iter().any(|k| k.recompiles && k.knob.name == name));
         let (edges, carried) = (self.edges(), self.carried());
         let first = self.structure.nodes.len();
         let mut out: HashMap<At, Values> = HashMap::new();
-        // A value said above a knob's largest is refused by name, not taken as another.
-        let mut above = vec![];
         for (k, spec) in self.structure.inputs.iter().enumerate() {
             let Some(port) = self.ports[first + k].as_ref().map(|p| &p.1[0]) else { continue };
             let all = crate::input::knobs(port, &spec.fields);
-            for (d, v) in all.iter().filter(|(d, v)| *v > d.most) {
-                let (name, most) = (d.name, d.most);
-                above.push(invalid(self.ids[first + k], format!("the knob `{name}` is {v}, above its largest, {most}")));
-            }
-            let said: Values = all.into_iter().filter(|(k, _)| k.recompiles).map(|(k, v)| (k.name, v)).collect();
+            let said: Values = all.into_iter().filter(|(k, _)| k.recompiles).map(|(k, v)| (k.knob.name, v)).collect();
             if !said.is_empty() {
                 out.insert((first + k, 0), said);
             }
@@ -338,11 +332,11 @@ impl Table<'_> {
         // A value made inside the structure says nothing of its type's knobs: each at its default,
         // as an input node leaving it unsaid (in a check's structure at its value in the checks); a
         // carrier hands on what reached it instead.
-        let unsaid_at = |k: &crate::InputKnob| if self.structure.checked { k.checked() } else { k.default };
+        let unsaid_at = |k: &crate::InputKnob| if self.structure.checked { k.checked() } else { k.knob.default };
         for (n, ports) in self.ports.iter().enumerate().take(first) {
             let Some(ports) = ports.as_ref().map(|p| &p.1) else { continue };
             for (j, port) in ports.iter().enumerate().filter(|(j, _)| !carried.iter().any(|&(o, _)| o == (n, *j))) {
-                let unsaid: Values = port.stored.iter().flat_map(|s| s.input_knobs).filter(|k| k.recompiles).map(|k| (k.name, unsaid_at(k))).collect();
+                let unsaid: Values = port.stored.iter().flat_map(|s| s.input_knobs).filter(|k| k.recompiles).map(|k| (k.knob.name, unsaid_at(k))).collect();
                 if !unsaid.is_empty() {
                     out.insert((n, j), unsaid);
                 }
@@ -390,7 +384,6 @@ impl Table<'_> {
         let errors = twice
             .into_iter()
             .map(|(n, k, w, v)| invalid(self.ids[n], format!("two values of the knob `{k}` reach it, {w} and {v}; a node is made one way")))
-            .chain(above)
             .collect();
         (per_node, errors)
     }
@@ -619,7 +612,7 @@ pub(crate) fn gathered(structure: &BuiltStructure, lib: &Library) -> (BuiltStruc
     for (&n, values) in &knobs {
         let Some(c) = lib.component(&structure.nodes[n].component) else { continue };
         for (k, _) in values.iter().filter(|(k, _)| c.knobs.iter().any(|d| d.name == *k)) {
-            let declares = |p: &&Port| p.stored.is_some_and(|s| s.input_knobs.iter().any(|d| d.recompiles && d.name == *k));
+            let declares = |p: &&Port| p.stored.is_some_and(|s| s.input_knobs.iter().any(|d| d.recompiles && d.knob.name == *k));
             let by: Vec<String> = ports[n].iter().flat_map(|p| &p.0).filter(declares).map(|p| format!("`{}` ({})", p.name, p.category_name())).collect();
             errors.push(invalid(
                 ids[n],

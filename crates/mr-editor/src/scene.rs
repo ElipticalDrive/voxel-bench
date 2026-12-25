@@ -129,6 +129,9 @@ pub struct Said {
     pub height: f32,
 }
 
+/// How wide a row's slider is, where its knob declares a range.
+pub(crate) const SLIDER: f32 = 56.0;
+
 /// A knob's row in a box.
 #[derive(Clone, Debug)]
 pub struct Knob {
@@ -436,7 +439,7 @@ impl Scene {
             let set = |name: &str| n.knobs.iter().rev().find(|k| k.0 == name).map(|k| k.1);
             let mut knobs: Vec<Knob> = declared
                 .iter()
-                .map(|k| Knob { name: k.name.into(), value: set(k.name).unwrap_or(k.default), decl: Some(k.clone()), given: set(k.name).is_some(), y: 0.0, refused: vec![] })
+                .map(|k| Knob { name: k.name.into(), value: set(k.name).unwrap_or(k.default), decl: Some(*k), given: set(k.name).is_some(), y: 0.0, refused: vec![] })
                 .collect();
             for (name, value) in &n.knobs {
                 if !knobs.iter().any(|k| k.name == *name) {
@@ -819,12 +822,13 @@ fn boxed(shown: &Shown, item: Item, title: &str, subtitle: &str, contents: Conte
         width = width.max(wide(text, CHIP) + 18.0);
     }
     if full && !folded {
+        let slid = |k: Option<&KnobDecl>| if k.is_some_and(|k| k.range.is_some()) { SLIDER + 6.0 } else { 0.0 };
         for k in &knobs {
-            width = width.max(MARK + VALUE + 7.0 + wide(&k.name, BODY));
+            width = width.max(MARK + VALUE + 7.0 + slid(k.decl.as_ref()) + wide(&k.name, BODY));
         }
         for l in &lines {
             width = width.max(match l {
-                boundary::Line::Row(r) => (if r.by.is_some() { MARKED } else { MARK }) + VALUE + 7.0 + wide(&r.name, BODY),
+                boundary::Line::Row(r) => (if r.by.is_some() { MARKED } else { MARK }) + VALUE + 7.0 + slid(r.decl.as_ref()) + wide(&r.name, BODY),
                 boundary::Line::Said(t) => MARK + wide(t, BODY).min(FAULT),
                 boundary::Line::Pick { text, .. } | boundary::Line::Act { text, .. } => MARK + wide(text, BODY).min(FAULT) + 18.0,
             });

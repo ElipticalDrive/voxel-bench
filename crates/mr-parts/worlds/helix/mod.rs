@@ -18,6 +18,9 @@
 //! the value's number. How it ideally looks, the same every value: the colours of its
 //! materials and its lights and sky.
 
+use mr_core::KnobDecl;
+
+use crate::setting;
 use crate::edges::{
     the_world::lighting::sky::{Lighting, Lights},
     the_world::materials::{Coloured},
@@ -153,13 +156,13 @@ impl Lighting for Shape {
 
 /// The settings, in the order a feed is given their values: the shape's, then `edits` and
 /// `seed`.
-const SETTINGS: &[(&str, f64, &str)] = &[
-    ("size", 64.0, "edge of the cube, cells (1 to 256)"),
-    ("spacing", 16.0, "edge of the squares, each holding one pillar, cells (4 to 64)"),
-    ("width", 4.0, "cells from the pillar to a stair's outer edge (1 to (spacing - 2) / 2)"),
-    ("storey", 12.0, "steps a turn, the height of one storey, cells (2 to 64)"),
-    ("edits", 0.0, "cells changed each value after the first"),
-    ("seed", 0.0, "each stair's starting step and turning, and which edits"),
+const SETTINGS: &[KnobDecl] = &[
+    setting::size("size", 64.0, (1.0, 256.0), "edge of the cube, cells (1 to 256)"),
+    setting::size("spacing", 16.0, (4.0, 64.0), "edge of the squares, each holding one pillar, cells (4 to 64)"),
+    setting::size("width", 4.0, (1.0, 31.0), "cells from the pillar to a stair's outer edge (1 to (spacing - 2) / 2)"),
+    setting::size("storey", 12.0, (2.0, 64.0), "steps a turn, the height of one storey, cells (2 to 64)"),
+    setting::edits("cells changed each value after the first"),
+    setting::seed("each stair's starting step and turning, and which edits"),
 ];
 
 /// The helix as a world the program feeds input nodes with.

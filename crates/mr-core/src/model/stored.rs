@@ -47,6 +47,10 @@ pub trait Element: Sized + Send + Sync + 'static {
     /// it to each value written to an output of the type, fused or not, on every device; no
     /// component writes it, and every writer of the type counts as asking its knobs.
     const FORM: Option<&'static [(&'static str, f64)]> = None;
+    /// Why the form cannot be made at the values of its knobs given (in [`Element::FORM`]'s
+    /// order), naming the knob, if it cannot: refused at each writer of the type when the
+    /// structure is compiled, not taken as another form. By default it can at any.
+    const FORM_LACKS: fn(&[f64]) -> Option<String> = |_| None;
     /// How values of the type landing on one index of a scatter combine, stated once with the
     /// type, naming no API (`None`: it states none): what a scatter combined as its element's
     /// type states ([`crate::Combine::Stated`]) does. The combine's code for each API stands in
@@ -116,6 +120,8 @@ pub struct Form {
     pub apply: fn(&mut Value, &[f64], NativeForm),
     /// [`Element::FORM`]'s knobs.
     pub knobs: &'static [(&'static str, f64)],
+    /// [`Element::FORM_LACKS`].
+    pub lacks: fn(&[f64]) -> Option<String>,
 }
 
 impl Form {
@@ -213,12 +219,9 @@ pub type Apply = fn(element: &mut [u32], at: usize, knobs: &[(&str, f64)]);
 /// is compiled to every node its value reaches ([`crate::Knobs::recompiled`]).
 #[derive(Clone, Copy, Debug)]
 pub struct InputKnob {
-    /// The knob's name.
-    pub name: &'static str,
-    /// Its value where nothing is said.
-    pub default: f64,
-    /// What it does, in one sentence (the knob's hint).
-    pub doc: &'static str,
+    /// The knob as any other is declared: its value where nothing is said is its default, its
+    /// doc one sentence (the knob's hint).
+    pub knob: crate::KnobDecl,
     /// Makes one element in its stored form, the `at`th of those the node hands on (0 the
     /// first), what the node hands on at the values `knobs` of every knob of its node (each by
     /// name), in place; one already so made is unchanged. It runs when any of them is off its
@@ -232,24 +235,25 @@ pub struct InputKnob {
     /// node fed the value through the edges of its type, and a change of it is complete only
     /// once every node whose code asked it is compiled again ([`crate::Program::incomplete`]).
     pub recompiles: bool,
-    /// Its largest value: a value above it is refused when the structure is compiled, naming the
-    /// knob, not taken as another (`f64::INFINITY`: no limit).
-    pub most: f64,
+    /// Whether a higher value lets more of the values through (the light above white, the faint
+    /// lights), so that the checks, leaving it unsaid, are made at its range's high end
+    /// ([`InputKnob::checked`]).
+    pub widens: bool,
 }
 
 impl InputKnob {
     /// Its value in the checks (the guards' structures and the known answers), wherever they leave
-    /// it unsaid: its largest where it has one, else its default. So a check's code is made
-    /// with the least a knob trading range takes away.
+    /// it unsaid: its range's high end where it widens what passes, else its default. So a
+    /// check's code is made with the least a knob trading range takes away.
     pub fn checked(&self) -> f64 {
-        if self.most.is_finite() { self.most } else { self.default }
+        self.knob.range.filter(|_| self.widens).map_or(self.knob.default, |(_, high)| high)
     }
 }
 
 impl PartialEq for InputKnob {
     /// The same knob: all but `apply`, which a name and a member tell apart.
     fn eq(&self, o: &InputKnob) -> bool {
-        (self.name, self.default, self.doc, self.member, self.recompiles, self.most) == (o.name, o.default, o.doc, o.member, o.recompiles, o.most)
+        (self.knob, self.member, self.recompiles, self.widens) == (o.knob, o.member, o.recompiles, o.widens)
     }
 }
 

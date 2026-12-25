@@ -39,10 +39,12 @@ impl Program {
     }
 
     /// The nodes a change of the knob needing recompilation `knob` ([`crate::InputKnob`]) to
-    /// `value` leaves stale: those whose code asked it ([`crate::Knobs::recompiled`]) and was
+    /// `value` (on its steps) leaves stale: those whose code asked it ([`crate::Knobs::recompiled`]) and was
     /// made at another value. The change is complete only once each is compiled again; none:
     /// it is complete.
     pub fn incomplete(&self, knob: &str, value: f64) -> Vec<String> {
+        let declared = self.plan.nodes.iter().flat_map(|n| &n.decl.inputs).flat_map(crate::input::declared);
+        let value = declared.map(|k| k.knob).find(|k| k.name == knob).map_or(value, |k| k.rounded(value));
         let stale = |k: &crate::Knobs| k.asked_recompiling().iter().any(|&(n, v)| n == knob && v != value);
         let mut ids: Vec<String> = self.plan.nodes.iter().filter(|n| stale(&n.knobs)).map(|n| n.id.clone()).collect();
         ids.sort();

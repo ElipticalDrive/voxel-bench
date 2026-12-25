@@ -12,6 +12,9 @@
 //! the value's number. How it ideally looks, the same every value: the colours of its
 //! materials and its lights and sky.
 
+use mr_core::KnobDecl;
+
+use crate::setting;
 use crate::edges::{
     the_world::lighting::sky::{Lighting, Lights},
     the_world::materials::{Coloured},
@@ -101,15 +104,15 @@ impl Lighting for Shape {
 }
 
 /// The settings, in the order a feed is given their values: the shape's, then `edits`.
-const SETTINGS: &[(&str, f64, &str)] = &[
-    ("size", 128.0, "edge of the square floor, cells (1 to 512)"),
-    ("width", 1.0, "width of a bar, cells (1 to 64)"),
-    ("pitch", 4.0, "cells from one bar to the next (2 to 256, at least width + 1)"),
-    ("turn", 16.0, "the bars move one cell along x per this many along z, 0 none (0 to 512)"),
-    ("tall", 2.0, "height of a bar above the floor, cells (1 to 64)"),
-    ("alternate", 0.0, "1: every other bar a material of its own, stripes; 0 one material"),
-    ("seed", 0.0, "which edits"),
-    ("edits", 0.0, "cells changed each value after the first"),
+const SETTINGS: &[KnobDecl] = &[
+    setting::size("size", 128.0, (1.0, 512.0), "edge of the square floor, cells (1 to 512)"),
+    setting::size("width", 1.0, (1.0, 64.0), "width of a bar, cells (1 to 64)"),
+    setting::size("pitch", 4.0, (2.0, 256.0), "cells from one bar to the next (2 to 256, at least width + 1)"),
+    setting::count("turn", 16.0, (0.0, 512.0), "the bars move one cell along x per this many along z, 0 none (0 to 512)"),
+    setting::size("tall", 2.0, (1.0, 64.0), "height of a bar above the floor, cells (1 to 64)"),
+    setting::switch("alternate", "1: every other bar a material of its own, stripes; 0 one material"),
+    setting::seed("which edits"),
+    setting::edits("cells changed each value after the first"),
 ];
 
 /// The bars as a world the program feeds input nodes with.

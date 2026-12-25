@@ -9,6 +9,9 @@
 //! the value's number. How it ideally looks, the same every value: the colours of its
 //! materials and its lights and sky.
 
+use mr_core::KnobDecl;
+
+use crate::setting;
 use crate::random::hash;
 use crate::edges::{
     the_world::lighting::sky::{Lighting, Lights},
@@ -113,13 +116,13 @@ impl Lighting for Shape {
 
 /// The settings, in the order a feed is given their values: the shape's, then `edits` and
 /// `seed`.
-const SETTINGS: &[(&str, f64, &str)] = &[
-    ("extent", 32.0, "edge of the ground, cells (at least 8)"),
-    ("relief", 16.0, "cells from the lowest ground to the highest (1 to extent - 1)"),
-    ("flat", 0.5, "share of each terrace that is level ground (0 to 1)"),
-    ("step", 4.0, "cells from one terrace to the next (1 to relief)"),
-    ("edits", 0.0, "cells changed each value after the first"),
-    ("seed", 0.0, "which hills and which edits"),
+const SETTINGS: &[KnobDecl] = &[
+    setting::size("extent", 32.0, (8.0, 512.0), "edge of the ground, cells (at least 8)"),
+    setting::size("relief", 16.0, (1.0, 128.0), "cells from the lowest ground to the highest (1 to extent - 1)"),
+    setting::share("flat", 0.5, (0.0, 1.0), "share of each terrace that is level ground (0 to 1)"),
+    setting::size("step", 4.0, (1.0, 64.0), "cells from one terrace to the next (1 to relief)"),
+    setting::edits("cells changed each value after the first"),
+    setting::seed("which hills and which edits"),
 ];
 
 /// The terraces as a world the program feeds input nodes with.

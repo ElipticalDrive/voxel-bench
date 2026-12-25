@@ -10,6 +10,9 @@
 //! cells a value, a run along x or z set to materials 0-5 (dug or built), chosen by `seed` and
 //! the value's number. How it ideally looks, the same every value: the colours of its
 //! materials and its lights and sky.
+use mr_core::KnobDecl;
+
+use crate::setting;
 use std::collections::HashSet;
 
 use crate::random::{hash, hash3};
@@ -178,15 +181,15 @@ impl Lighting for Shape {
 
 /// The settings, in the order a feed is given their values: the shape's, then `edits` and
 /// `seed`.
-const SETTINGS: &[(&str, f64, &str)] = &[
-    ("extent", 48.0, "edge of the ground, cells (at least 8)"),
-    ("trees", 2.0, "trees per 100 columns of ground (0 to 11: one in every square of a grid 3 to extent cells wide)"),
-    ("low", 6.0, "the shortest a trunk may be, cells (1 to high)"),
-    ("high", 16.0, "the tallest a trunk may be, cells (1 to extent - 1)"),
-    ("canopy", 3.0, "radius of a canopy around its trunk's top, cells (1 to extent / 4)"),
-    ("leaves", 0.6, "share of a canopy's cells that are leaves, the rest holes (0 to 1)"),
-    ("edits", 0.0, "cells changed each value after the first"),
-    ("seed", 0.0, "the ground's waves, where the trees stand, their heights, their leaves and which edits"),
+const SETTINGS: &[KnobDecl] = &[
+    setting::size("extent", 48.0, (8.0, 512.0), "edge of the ground, cells (at least 8)"),
+    setting::share("trees", 2.0, (0.0, 11.0), "trees per 100 columns of ground (0 to 11: one in every square of a grid 3 to extent cells wide)"),
+    setting::size("low", 6.0, (1.0, 64.0), "the shortest a trunk may be, cells (1 to high)"),
+    setting::size("high", 16.0, (1.0, 128.0), "the tallest a trunk may be, cells (1 to extent - 1)"),
+    setting::size("canopy", 3.0, (1.0, 32.0), "radius of a canopy around its trunk's top, cells (1 to extent / 4)"),
+    setting::share("leaves", 0.6, (0.0, 1.0), "share of a canopy's cells that are leaves, the rest holes (0 to 1)"),
+    setting::edits("cells changed each value after the first"),
+    setting::seed("the ground's waves, where the trees stand, their heights, their leaves and which edits"),
 ];
 
 /// The forest as a world the program feeds input nodes with.
