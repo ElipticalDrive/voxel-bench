@@ -7,6 +7,7 @@ use crate::{input::{InputElement, InputSet}, renderer::Knob};
 use super::{
     Program, each_once,
     builds::{BuildWhen, Made, build_timed},
+    engines::Engine,
     failure::{Failure, Invalid, panic_text},
     swap_checks::{Checking, Shown},
 };
@@ -498,18 +499,38 @@ impl Program {
         had
     }
 
+    /// The nodes whose code function `f` of node `n` is compiled from: its own, that of the
+    /// writers its reads fuse, and that of the open functions any of them calls, the empty value's
+    /// a slot may hold instead among them.
+    fn compiled_from(&self, n: usize, f: usize) -> Vec<usize> {
+        let mut nodes: Vec<usize> = self.compiled_together(n, f).into_iter().map(|(m, _)| m).collect();
+        let mut k = 0;
+        while let Some(&m) = nodes.get(k) {
+            let open = self.plan.nodes[m].bound.iter().flatten().filter(|&&s| self.plan.ports[s].stored.is_none());
+            for s in open {
+                let given = self.plan.writer.get(s).map(|w| w.0).into_iter().chain(self.plan.empty.get(s).copied());
+                nodes.extend(given.filter(|m| !nodes.contains(m)).collect::<Vec<_>>());
+            }
+            k += 1;
+        }
+        nodes
+    }
+
     /// The code holding knob values of `nodes` (node, its knobs) built with them, where the
     /// rest is as it stands; refused, nothing changed, if any does not build.
     fn builds_with(&mut self, nodes: &[(usize, Vec<f64>)]) -> Result<(Made, KnobsOf), Invalid> {
         let had = self.put_knobs(nodes.to_vec());
-        let mut rebuild = HashSet::new();
-        for e in self.built.keys().map(|k| k.2) {
-            if nodes.iter().any(|&(m, _)| self.engines[e].backend.bakes_knobs(&self.plan, m)) {
-                rebuild.insert(e);
-            }
-        }
+        // Per engine, those of `nodes` whose values its code holds.
+        let bakes = |e: &Engine, m: usize| e.backend.bakes_knobs(&self.plan, m);
+        let baked = |e: &Engine| nodes.iter().map(|n| n.0).filter(|&m| bakes(e, m)).collect();
+        let baked: Vec<Vec<usize>> = self.engines.iter().map(baked).collect();
+        let holds = |&(m, f, e): &(usize, usize, usize)| {
+            !baked[e].is_empty() && self.compiled_from(m, f).iter().any(|n| baked[e].contains(n))
+        };
+        let mut rebuild: Vec<_> = self.built.keys().copied().filter(holds).collect();
+        rebuild.sort();
         let mut made = vec![];
-        for &key @ (m, f, e) in self.built.keys().filter(|k| rebuild.contains(&k.2)) {
+        for key @ (m, f, e) in rebuild {
             let engine = &self.engines[e];
             let (b, cost) = build_timed(&*engine.backend, engine.api, &self.plan, (m, f), BuildWhen::Knob);
             self.counted.build_costs.push(cost);

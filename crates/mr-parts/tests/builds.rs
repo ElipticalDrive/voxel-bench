@@ -1,8 +1,9 @@
 //! Builds on demand, cached and checked. Every build made for a program (at compilation, in
-//! the background, for a knob change) is listed with what it cost. Native builds are cached on
-//! disk under a key covering their source and everything they are made with, built into them
-//! and checked on loading: a cached file that is not the build asked for (broken, or holding
-//! another key) is never loaded but compiled again, and once a library the process runs is
+//! the background, for a knob change) is listed with what it cost; a knob change builds only
+//! the code holding the knob's value. Native builds are cached on disk under a key covering their
+//! source and everything they are made with, built into them and checked on loading: a cached
+//! file that is not the build asked for (broken, or holding another key) is never loaded but
+//! compiled again, and once a library the process runs is
 //! replaced on disk nothing is built against it; builds of other libraries are removed.
 //! Builds for the machine and builds for any machine of its architecture are kept apart, both
 //! giving the unfused structure's outputs; under a small size limit the least recently used
@@ -11,16 +12,16 @@
 //! be removed alone, an unknown key removing nothing and a loaded build refused; cleared, the
 //! cache is empty and the next run builds anew. The cache is seen across processes: the test
 //! runs itself as a child process for each step. Names no component and no API of the parts.
-use mr_testing::{frame, structure};
-use mr_parts::Fed;
+use mr_testing::{built, frame, placed, structure};
+use mr_parts::{Fed, planted};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, SystemTime};
 
 use mr_core::{
-    ApiDecl, ApiFacts, BuildWhen, Builds, Cache, BuiltStructure, KEPT_LIMIT, Kept, KeptBuild, Library, Options, Program,
-    remove_kept,
+    Access, ApiDecl, ApiFacts, BuildWhen, Builds, Cache, BuiltStructure, Component, Domain, DynNode, FnDecl, Io, KEPT_LIMIT, Kept,
+    KeptBuild, KnobDecl, Library, Options, Out, Port, Program, Read, Write, remove_kept,
 };
 
 const SCREEN: [u32; 2] = [64, 48];
@@ -65,7 +66,7 @@ fn planted_clear() -> Result<Kept, String> {
 }
 
 /// An API that runs on no device and keeps builds.
-fn planted() -> (&'static str, ApiDecl) {
+fn planted_api() -> (&'static str, ApiDecl) {
     let api = ApiDecl {
         facts: ApiFacts { native: false, shader: false, allocates: false, fuses: false, ties: &[], repeats: &[], band: u32::MAX },
         reaches: Vec::new,
@@ -81,7 +82,7 @@ fn planted() -> (&'static str, ApiDecl) {
 fn library() -> Library {
     let mut library = mr_parts::library();
     if std::env::var_os(PLANTED).is_some() {
-        library.apis_mut().push(planted());
+        library.apis_mut().push(planted_api());
     }
     library
 }
@@ -130,6 +131,100 @@ fn every_build_is_listed_with_its_cost() {
     let knob: Vec<_> = p.builds()[at_compile..].iter().collect();
     assert!(!knob.is_empty() && knob.iter().all(|b| b.when == BuildWhen::Knob && b.how.is_ok()), "{knob:?}");
     frame(&mut p, SCREEN).unwrap();
+}
+
+/// A planted part running on the API of text alone.
+fn text_part(inputs: Vec<Port>, output: Port, f: FnDecl, code: &'static str) -> Component {
+    struct Never;
+    impl DynNode for Never {
+        fn call(&mut self, _: usize, _: &mut Io) {
+            unreachable!("runs on the device")
+        }
+    }
+    let text = apis().1;
+    let knobs = match code.contains("$knob.add") {
+        true => vec![KnobDecl { name: "add", doc: "what it adds", ..KnobDecl::NONE }],
+        false => vec![],
+    };
+    let (outputs, functions, code) = (vec![output], vec![FnDecl { apis: vec![text], ..f }], vec![(text, code)]);
+    Component { inputs, outputs, knobs, functions, code, ..Component::new("A planted part.", mr_core::node_maker(|_| Box::new(Never))) }
+}
+
+fn apis() -> (&'static str, &'static str) {
+    planted::apis(&mr_parts::library())
+}
+
+/// The library with parts whose code holds their knob `add`: `gives`, an open function giving
+/// `k + add`; `adds`, over the frame its input plus `add`; and `asks`, over the frame what
+/// `gives` gives at 5, with no knob of its own.
+fn adding() -> Library {
+    let list = |name| planted::list(name, apis());
+    let table = Port::of::<planted::once::Value>;
+    let over = |name, reads: &[usize]| planted::over_frame(name, reads, apis());
+    let gives = move || {
+        let f = FnDecl { writes: vec![Write::Output { port: 0, how: Out::Callable }], ..FnDecl::new("table", Domain::Open) };
+        text_part(vec![], table("table"), f, "fn $self.table.pick(k: u32) -> u32 { return k + u32($knob.add); }")
+    };
+    let asks = move || {
+        let f = FnDecl { reads: vec![Read::Input { input: 1, how: Access::Calls }], ..over("ask", &[]) };
+        let code = "fn $self.ask(px: vec2<u32>, extent: vec2<u32>) -> u32 { return $table.pick(5u); }";
+        text_part(vec![list("size"), table("table")], list("out"), f, code)
+    };
+    let adds = move || {
+        let code = "fn $self.sum(px: vec2<u32>, extent: vec2<u32>, x: u32) -> u32 { return x + u32($knob.add); }";
+        text_part(vec![list("size"), list("x")], list("out"), over("sum", &[1]), code)
+    };
+    let mut lib = mr_parts::library();
+    lib.components_mut().extend([
+        ("size", mr_core::component_maker(|| planted::size(&SCREEN, apis()))),
+        ("gives", mr_core::component_maker(gives)),
+        ("asks", mr_core::component_maker(asks)),
+        ("adds", mr_core::component_maker(adds)),
+    ]);
+    lib
+}
+
+/// A knob changed while the program runs builds again only the functions whose code holds its
+/// value: the node's own, one its writer's code is fused into, one calling its open function;
+/// the others on the same device stay as built.
+fn a_knob_builds_only_the_code_holding_it() {
+    let g = built(|s| {
+        let gpu = Some(s.unit(&["gpu"]));
+        let size = s.node("size").named("size");
+        let on = |component: &str, name: &str| placed(s.node(component).named(name), gpu);
+        let ask = on("asks", "ask");
+        ask.read("size", size.out("size"));
+        ask.read("table", on("gives", "table").out("table"));
+        let sum = |name: &str| {
+            let n = on("adds", name);
+            n.read("size", size.out("size"));
+            n
+        };
+        let (first, second, apart) = (sum("first"), sum("second"), sum("apart"));
+        first.read("x", ask.out("out")).apart();
+        second.read("x", first.out("out")).fuse();
+        apart.read("x", ask.out("out")).apart();
+        s.output(second.out("out")).named("fused");
+        s.output(apart.out("out")).named("apart");
+    });
+    // No checks, whose dynamic forms are builds of their own.
+    let options = Options { swap_checks: 0, ..options(true, Builds::Wait) };
+    let Some(mut p) = mr_testing::made(&g, &adding(), options) else {
+        eprintln!("no device: skipped");
+        return;
+    };
+    let gives = |fused: u32, apart: u32, p: &mut Program| {
+        let words = mr_testing::stored_words(p);
+        assert!(words["fused"].iter().all(|&w| w == fused) && words["apart"].iter().all(|&w| w == apart), "{words:?}");
+    };
+    gives(5, 5, &mut p);
+    for (node, holding, fused, apart) in [("apart", "apart", 5, 15), ("first", "second", 15, 15), ("second", "second", 25, 15), ("table", "ask", 35, 25)] {
+        let before = p.builds().len();
+        p.set_knob(node, "add", 10.0).unwrap();
+        let built: Vec<&str> = p.builds()[before..].iter().map(|b| b.function.split('.').next().unwrap()).collect();
+        assert_eq!(built, [holding], "built for the knob of `{node}`");
+        gives(fused, apart, &mut p);
+    }
 }
 
 /// Runs this test as a child process doing `what`; returns what it printed.
@@ -255,6 +350,7 @@ fn builds_listed_cached_and_checked() {
         _ => {}
     }
     every_build_is_listed_with_its_cost();
+    a_knob_builds_only_the_code_holding_it();
     a_stale_build_is_never_loaded();
 }
 

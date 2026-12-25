@@ -17,7 +17,7 @@ fn grid_of(f: &crate::FnDecl, port: usize) -> Option<Extent> {
 impl Program {
     /// Function `f` of node `n` and those compiled into it: the writers of what it, and they,
     /// read fused.
-    fn compiled_together(&self, n: usize, f: usize) -> Vec<Call> {
+    pub(super) fn compiled_together(&self, n: usize, f: usize) -> Vec<Call> {
         let mut all = vec![(n, f)];
         let mut k = 0;
         while let Some(&(m, g)) = all.get(k) {
