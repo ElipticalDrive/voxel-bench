@@ -37,6 +37,7 @@ use std::any::TypeId;
 use std::collections::{HashMap, HashSet};
 
 use crate::feed::Generated;
+use crate::guard::Lacking;
 
 use crate::{
     ApiType, Cells, Component, Difference, Domain, Element, Library, Measure, Mode, Need, Out, Region, Options, Program, Stored, Takes, Write, Meaning, Rank, UnitSpec, Value,
@@ -1395,7 +1396,7 @@ fn ways_of(lib: &Library, port: &crate::Port, inside: &[Region], made: &[Region]
                     continue;
                 };
                 let feed = |g: &mut Generated, w: usize, (way, id, out): &Way| {
-                    let from = g.splice(lib, way, &format!("i{i}w{w}_"), id);
+                    let from = g.splice(lib, way, &way_prefix(i, w), id);
                     g.edge(lib, edge((&from, out), ("p", input.name)));
                 };
                 for (g, _) in &mut others {
@@ -1826,7 +1827,7 @@ impl Candidates {
         let mut g = base.clone();
         for (feed, &w) in feeds.iter().zip(&picks) {
             let (way, id, port) = &feed.ways[w];
-            let from = g.splice(lib, way, &format!("i{}w{w}_", feed.input), id);
+            let from = g.splice(lib, way, &way_prefix(feed.input, w), id);
             g.edge(lib, edge((&from, port), ("c", feed.c)));
             if self.alike.iter().any(|&(_, i)| i == feed.c) {
                 // Asking no part of its own: the feed holds what the nodes read, as without it
@@ -2186,8 +2187,8 @@ struct Walked<P> {
     failure: Option<String>,
 }
 
-/// The first of `len` candidates `build` makes (`Err(Some(text))`: refused, the text its errors,
-/// `; ` between; `Err(None)`: a fault, ending the walk), `locate` giving each candidate's base
+/// The first of `len` candidates `build` makes (`Err(Some(errors))`: refused for these;
+/// `Err(None)`: a fault, ending the walk), `locate` giving each candidate's base
 /// and the (input, way) pairs it holds. A refusal concerns the ways its errors name
 /// ([`ways_named`]); every later candidate of the same base holding the ways one error names is
 /// refused alike and skipped unbuilt, so the walk costs about the sum of the inputs' ways, not
@@ -2196,7 +2197,7 @@ struct Walked<P> {
 /// nothing was made, every refusal traced and none a fault: the failure, naming what was not
 /// given and the ways' inputs ([`without_ways`]).
 fn walk<P>(
-    len: usize, locate: impl Fn(usize) -> (usize, Vec<(usize, usize)>), mut build: impl FnMut(usize) -> Result<P, Option<String>>,
+    len: usize, locate: impl Fn(usize) -> (usize, Vec<(usize, usize)>), mut build: impl FnMut(usize) -> Result<P, Option<Vec<crate::Invalid>>>,
 ) -> Walked<P> {
     let mut lacks: Vec<(usize, Vec<(usize, usize)>)> = vec![];
     let (mut traced, mut faulted) = (true, false);
@@ -2209,21 +2210,21 @@ fn walk<P>(
             continue;
         }
         built += 1;
-        let text = match build(k) {
+        let errors = match build(k) {
             Ok(p) => return Walked { first: Some((k, p)), built, skipped, failure: None },
             Err(None) => {
                 faulted = true;
                 break;
             }
-            Err(Some(text)) => text,
+            Err(Some(errors)) => errors,
         };
-        for one in text.split("; ").map(without_ways) {
+        for one in errors.iter().map(|e| without_ways(&e.to_string())) {
             if !said.contains(&one) {
                 said.push(one);
             }
         }
-        let sets: Vec<Vec<(usize, usize)>> = text.split("; ").map(ways_named).collect();
-        if text.is_empty() || sets.iter().any(Vec::is_empty) {
+        let sets: Vec<Vec<(usize, usize)>> = errors.iter().map(|e| ways_named(e, &held)).collect();
+        if sets.is_empty() || sets.iter().any(Vec::is_empty) {
             // Naming no way, it holds for every candidate of the base: each is skipped.
             traced = false;
             lacks.push((s, vec![]));
@@ -2237,30 +2238,17 @@ fn walk<P>(
     Walked { first: None, built, skipped, failure }
 }
 
-/// The (input, way) pairs an error's text names: the leading `iINPUTwWAY_` of each node name
-/// (one spliced into a way keeps its way's prefix first).
-fn ways_named(e: &str) -> Vec<(usize, usize)> {
-    let mut out = vec![];
-    let b = e.as_bytes();
-    for (at, _) in e.match_indices('i') {
-        if at > 0 && !matches!(b[at - 1], b'`' | b' ') {
-            continue;
-        }
-        let digits = |from: usize| b[from..].iter().take_while(|c| c.is_ascii_digit()).count();
-        let n = digits(at + 1);
-        if n == 0 || b.get(at + 1 + n) != Some(&b'w') {
-            continue;
-        }
-        let m = digits(at + 2 + n);
-        if m == 0 || b.get(at + 2 + n + m) != Some(&b'_') {
-            continue;
-        }
-        let pair = (e[at + 1..at + 1 + n].parse().unwrap_or(0), e[at + 2 + n..at + 2 + n + m].parse().unwrap_or(0));
-        if !out.contains(&pair) {
-            out.push(pair);
-        }
-    }
-    out
+/// What the ids of the nodes of input `input`'s way `way` begin with, spliced into a structure;
+/// a node spliced into a way keeps its way's first.
+fn way_prefix(input: usize, way: usize) -> String {
+    format!("i{input}w{way}_")
+}
+
+/// Those of the (input, way) pairs `held` whose nodes error `e` names, where it stands or in
+/// what it says: a name beginning as theirs do ([`way_prefix`]).
+fn ways_named(e: &crate::Invalid, held: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    let names = |text: &str, prefix: &str| text.match_indices(prefix).any(|(at, _)| at == 0 || text[..at].ends_with(['`', ' ']));
+    held.iter().copied().filter(|&(input, way)| [&e.at, &e.reason].iter().any(|t| names(t, &way_prefix(input, way)))).collect()
 }
 
 /// An error's text with its ways' numbers left out (`i0w3_p` as `i0w*_p`): one per input.
@@ -2337,17 +2325,19 @@ struct Run {
     hides: Option<(&'static str, usize)>,
 }
 
-/// The failure, or what cannot be reached here, that `refusals` (each one way's) say where no
+/// The failure, or what cannot be reached here, that `refusals` (each one way's errors) say where no
 /// way may run: any refusal for a fault is a failure, said by every such refusal (each once);
 /// with none, not reachable here where one at least was refused as unreachable, said by
 /// those; else (every way unfit, or none) a failure said by every refusal.
-fn refused(refusals: &[(Refused, String)]) -> Unscored {
-    let fault = refusals.iter().any(|(r, _)| *r == Refused::Fault);
-    let unreachable = !fault && refusals.iter().any(|(r, _)| *r == Refused::Unreachable);
+fn refused(refusals: &[Vec<crate::Invalid>]) -> Unscored {
+    let any = |r: Refused| refusals.iter().any(|e| Refused::of(e) == r);
+    let fault = any(Refused::Fault);
+    let unreachable = !fault && any(Refused::Unreachable);
     let saying = |r: Refused| if unreachable { r == Refused::Unreachable } else { !fault || r == Refused::Fault };
-    let mut said: Vec<&str> = vec![];
-    for (_, why) in refusals.iter().filter(|(r, _)| saying(*r)) {
-        if !said.contains(&why.as_str()) {
+    let mut said: Vec<String> = vec![];
+    for errors in refusals.iter().filter(|e| saying(Refused::of(e))) {
+        let why = errors.iter().map(ToString::to_string).collect::<Vec<_>>().join("; ");
+        if !said.contains(&why) {
             said.push(why);
         }
     }
@@ -2367,27 +2357,17 @@ fn refused(refusals: &[(Refused, String)]) -> Unscored {
 /// arising only from a mix of two inputs' generators is found by adding the case to a type's
 /// reference generator.
 fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates: &Candidates, options: Options) -> Result<Vec<Run>, Unscored> {
-    let mut refusals = vec![];
-    let faulted = std::cell::Cell::new(false);
-    // The last refusal's text, for the search below to read while `compile` holds the list.
-    let last = std::cell::RefCell::new(String::new());
+    let mut refusals: Vec<Vec<crate::Invalid>> = vec![];
     let mut tried = std::collections::BTreeSet::new();
     // The structures compiled, for `MR_CHECK_WAYS`.
     let compiled = std::cell::Cell::new(0usize);
-    let mut compile = |k: usize, leave: &[(usize, Vec<&'static str>)]| -> Option<Program> {
+    // A structure compiled, or its errors, kept too; none of one tried before.
+    let mut compile = |k: usize, leave: &[(usize, Vec<&'static str>)]| -> Result<Program, Vec<crate::Invalid>> {
         if !tried.insert((k, leave.to_vec())) {
-            return None;
+            return Err(vec![]);
         }
         compiled.set(compiled.get() + 1);
-        match Program::compile_fed(&candidates.fed_leaving(lib, c, modes, k, leave), lib, options) {
-            Ok(p) => Some(p),
-            Err(e) => {
-                faulted.set(faulted.get() || Refused::of(&e) == Refused::Fault);
-                refusals.push((Refused::of(&e), e.iter().map(ToString::to_string).collect::<Vec<_>>().join("; ")));
-                *last.borrow_mut() = refusals.last().map_or(String::new(), |(_, e)| e.clone());
-                None
-            }
-        }
+        Program::compile_fed(&candidates.fed_leaving(lib, c, modes, k, leave), lib, options).inspect_err(|e| refusals.push(e.clone()))
     };
     let mut kept: Vec<Run> = vec![];
     // A way is kept where its variant is new.
@@ -2410,14 +2390,7 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
             let (s, picks) = candidates.locate(k);
             (s, candidates.sets[s].1.iter().zip(picks).map(|(f, w)| (f.input, w)).collect())
         },
-        |k| {
-            last.borrow_mut().clear();
-            match compile(k, &[]) {
-                Some(p) => Ok(p),
-                None if faulted.get() => Err(None),
-                None => Err(Some(last.borrow().clone())),
-            }
-        },
+        |k| compile(k, &[]).map_err(|e| (Refused::of(&e) != Refused::Fault).then_some(e)),
     );
     let (built, skipped) = (walked.built, walked.skipped);
     if std::env::var_os("MR_CHECK_WAYS").is_some() && walked.first.is_none() {
@@ -2438,7 +2411,7 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
     // of its own, counted into its variant's score; the first way placed otherwise is kept where
     // its variant is new.
     for (f, w, j) in candidates.each_way(k0) {
-        if let Some(p) = compile(j, &[]) {
+        if let Ok(p) = compile(j, &[]) {
             if feeds[f].own[w] {
                 let choices = p.choices_of("c");
                 kept.push(Run { k: j, choices, program: Some(p), withheld: vec![], hides: None });
@@ -2500,7 +2473,7 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
     }
     for w in kept.iter_mut().filter(|w| w.hides.is_none()) {
         for leave in &leaves {
-            if let Some(p) = compile(w.k, leave) {
+            if let Ok(p) = compile(w.k, leave) {
                 w.withheld.push((leave.clone(), Some(p)));
             }
         }
@@ -2511,7 +2484,7 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
         let runs: usize = kept.iter().map(|w| 1 + w.withheld.len()).sum();
         eprintln!("check ways: built {built}, skipped {skipped}, found true, compiled {}, run {runs}", compiled.get());
     }
-    if refusals.iter().any(|(r, _)| *r == Refused::Fault) {
+    if refusals.iter().any(|e| Refused::of(e) == Refused::Fault) {
         return Err(refused(&refusals));
     }
     Ok(kept)
@@ -2542,8 +2515,8 @@ fn variant(c: &Component, choices: &[(crate::Choice, bool)], all: &[&Choices]) -
         .filter(|(choice, yes)| !yes && (declared(choice) || all.iter().any(|w| w.contains(&(choice.clone(), true)))))
         .map(|(choice, _)| match choice {
             Offered(i, name) => format!("{} offers no {name}", input(*i)),
-            InputHolds(i, part) => format!("{} holds no {part}", input(*i)),
-            OutputHolds(o, part) => format!("{} gives no {part}", c.outputs.get(*o).map_or("?", |p| p.name)),
+            InputHolds(i, part) => Lacking::NotHeld.said(input(*i), part),
+            OutputHolds(o, part) => Lacking::NotGiven.said(c.outputs.get(*o).map_or("?", |p| p.name), part),
             Recompiled(knob) => format!("no knob {knob} reaches it"),
             With(feature) => format!("without {feature}"),
         })
@@ -2629,7 +2602,7 @@ fn run_way(c: &Component, contract: bool, mut way: Run, sampling: &Sampling, set
         }
         let fed = candidates.fed_hiding(lib, c, modes, way.k, way.hides.map(|(i, _)| i));
         let g = &fed.joined();
-        let compiled = |fed: &Generated| Program::compile_fed(fed, lib, options).map_err(|e| refused(&[(Refused::of(&e), e.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))]));
+        let compiled = |fed: &Generated| Program::compile_fed(fed, lib, options).map_err(|e| refused(&[e]));
         let mut p = match way.program.take() {
             Some(p) => p,
             None => compiled(&fed)?,
@@ -2747,7 +2720,7 @@ fn run_way(c: &Component, contract: bool, mut way: Run, sampling: &Sampling, set
 /// What `leave` withholds of `c`'s outputs, in words (`OUTPUT gives no PART, PART`).
 fn withholding(c: &Component, leave: &Leave) -> String {
     let output = |o: usize| c.outputs.get(o).map_or("?", |p| p.name);
-    leave.iter().map(|(o, parts)| format!("{} gives no {}", output(*o), parts.join(", "))).collect::<Vec<_>>().join("; ")
+    leave.iter().map(|(o, parts)| Lacking::NotGiven.said(output(*o), &parts.join(", "))).collect::<Vec<_>>().join("; ")
 }
 
 /// Why `ours` (an output's words, stored as `held`, of a structure withholding a part) is not what
@@ -2819,6 +2792,7 @@ fn first_way(lib: &Library, name: &str, fed: bool) -> Result<(crate::Program, Op
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Invalid;
 
     /// What remains of an output where a part is withheld is compared with the full case by the
     /// fields its narrower form names, each at the word the full form holds it; the same form is
@@ -2855,43 +2829,46 @@ mod tests {
             let (a, b) = (k / ways, k % ways);
             let mut e = vec![];
             if a != carried {
-                e.push(format!("c.planted_in: reads the part(s) planted_part, which `i0w{a}_p` does not give on demand"));
+                e.push(Invalid::unfit("c.planted_in", format!("reads the part(s) planted_part, which `i0w{a}_p` does not give on demand")));
             }
             if b != given {
-                e.push(format!("c.planted_other: reads the part(s) planted_part, which `i6w{b}_p` does not give on demand"));
+                // A refusal is one whatever its text holds.
+                e.push(Invalid::unfit("c.planted_other", format!("reads the part(s) planted_part; it has no other, and `i6w{b}_p` does not give it on demand")));
             }
             e
         };
         let met = walk(ways * ways, locate, |k| match refusal(k, 31, 17) {
             e if e.is_empty() => Ok(k),
-            e => Err(Some(e.join("; "))),
+            e => Err(Some(e)),
         });
         assert_eq!(met.first.map(|(k, _)| k), Some(31 * ways + 17));
         assert!(met.built <= 2 * ways, "built {}", met.built);
-        let never = walk(ways * ways, locate, |k| Err::<usize, _>(Some(refusal(k, ways, ways).join("; "))));
+        let never = walk(ways * ways, locate, |k| Err::<usize, _>(Some(refusal(k, ways, ways))));
         assert!(never.first.is_none() && never.built <= 2 * ways, "built {}", never.built);
         let why = never.failure.expect("a failure");
         assert!(why.contains("planted_part") && why.contains("`i0w*_p`") && why.contains("`i6w*_p`"), "{why}");
-        let untraced = walk(4, |k| (0, vec![(0, k)]), |_| Err::<usize, _>(Some("c: runs nowhere".into())));
+        let untraced = walk(4, |k| (0, vec![(0, k)]), |_| Err::<usize, _>(Some(vec![Invalid::unfit("c", "runs nowhere")])));
         assert!(untraced.failure.is_none() && untraced.built == 1 && untraced.skipped == 3);
         // Of two bases, each refused naming no way: one built of each, the product never walked.
-        let bases = walk(ways * ways, |k| (k / (ways * ways / 2), vec![(0, k / ways), (6, k % ways)]), |_| Err::<usize, _>(Some("device: cannot be opened".into())));
+        let bases = walk(ways * ways, |k| (k / (ways * ways / 2), vec![(0, k / ways), (6, k % ways)]), |_| Err::<usize, _>(Some(vec![Invalid::unreachable("device", "cannot be opened")])));
         assert!(bases.first.is_none() && bases.built == 2, "built {}", bases.built);
     }
 
-    /// A refusal's errors name the ways they concern by the leading prefix of each node name
-    /// (a node spliced into a way keeps its way's prefix first); one naming none concerns all.
+    /// A refusal's errors name the ways held they concern by what the names of a way's nodes
+    /// begin with, where the error stands or in what it says (a node spliced into a way keeps its
+    /// way's first); one naming none concerns all.
     #[test]
     fn a_refusal_names_the_ways_it_concerns() {
-        let hits = "c.hits: reads the part(s) planted_part of planted type, which `i0w3_p` does not give on demand";
-        let carried = "i0w2_p.hits: carries to a reader the part(s) planted_part, which `i0w2_i6w0_p` does not give on demand";
-        let query = "r.query: reads the part(s) planted_part, which `i6w1_p` does not give on demand";
-        assert_eq!(ways_named(hits), [(0, 3)]);
-        assert_eq!(ways_named(carried), [(0, 2)]);
-        assert_eq!(ways_named(query), [(6, 1)]);
-        assert_eq!(ways_named("c: runs on `cpu` and has no `scalar` code"), []);
-        assert_eq!(without_ways(hits), without_ways(&hits.replace("i0w3_p", "i0w7_p")));
-        assert!(without_ways(carried).contains("`i0w*_i6w*_p`"), "{}", without_ways(carried));
+        let hits = Invalid::unfit("c.hits", "reads the part(s) planted_part of planted type, which `i0w3_p` does not give on demand");
+        let carried = Invalid::unfit("i0w2_p.hits", "carries to a reader the part(s) planted_part, which `i0w2_i6w0_p` does not give on demand");
+        let query = Invalid::unfit("r.query", "reads the part(s) planted_part, which `i6w1_p` does not give on demand");
+        assert_eq!(ways_named(&hits, &[(0, 3), (6, 0)]), [(0, 3)]);
+        assert_eq!(ways_named(&carried, &[(0, 2), (6, 0)]), [(0, 2)]);
+        assert_eq!(ways_named(&query, &[(0, 2), (6, 1)]), [(6, 1)]);
+        assert_eq!(ways_named(&Invalid::unfit("c", "runs on `cpu` and has no `scalar` code"), &[(0, 0)]), []);
+        let (hits, carried) = (hits.to_string(), carried.to_string());
+        assert_eq!(without_ways(&hits), without_ways(&hits.replace("i0w3_p", "i0w7_p")));
+        assert!(without_ways(&carried).contains("`i0w*_i6w*_p`"), "{}", without_ways(&carried));
     }
 
     /// A key's variant words are what the ports' types declare and the way lacks, whatever the

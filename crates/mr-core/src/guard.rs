@@ -218,17 +218,51 @@ pub fn key(s: &Score) -> String {
     k + ")"
 }
 
-/// What a run checked: each component that ran, with the placements where a score of it was
-/// not checked for what cannot be reached here (`-`: none checked anywhere), which hide what
-/// keys it would have given there (a failed score hides nothing: it is a failure itself);
-/// and, of each placement, the devices its checked scores ran on (as a key writes them): a key
-/// recorded on another device is not one this run could have given; and the library's
-/// components and the parts its ports' types state, by name, if known (none known: no key is
-/// of another library). A
-/// key naming a part this library's types do not state (`hits gives no mark`: the tests'
-/// build states one more) is of another library: not one this run could have given either.
+/// How a part of its type is lacking of a port, as the words of a key say it (`PORT gives no
+/// PART`): of an output, not given, or of an input, not held.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Lacking {
+    /// An output's value does not give the part.
+    NotGiven,
+    /// An input's value does not hold it.
+    NotHeld,
+}
+
+impl Lacking {
+    /// Between the port's name and the part's.
+    fn between(self) -> &'static str {
+        match self {
+            Lacking::NotGiven => " gives no ",
+            Lacking::NotHeld => " holds no ",
+        }
+    }
+    /// The words for `part` of port `port`.
+    pub(crate) fn said(self, port: &str, part: &str) -> String {
+        format!("{port}{}{part}", self.between())
+    }
+    /// How `words` ([`Lacking::said`]) say a part is lacking, and the part; none for other words.
+    fn read(words: &str) -> Option<(Lacking, &str)> {
+        [Lacking::NotGiven, Lacking::NotHeld].into_iter().find_map(|l| Some((l, words.split_once(l.between())?.1)))
+    }
+}
+
+/// What a run checked, by which a recorded key no score gives now is judged gone or not one
+/// this run could have given.
 #[derive(Clone, Debug, Default)]
-pub struct Checked(pub BTreeMap<String, BTreeSet<String>>, pub BTreeMap<String, BTreeSet<String>>, pub BTreeSet<String>, pub BTreeSet<String>);
+pub struct Checked {
+    /// Each component that ran, with the placements where a score of it was not checked for
+    /// what cannot be reached here (`-`: none checked anywhere), which hide what keys it would
+    /// have given there (a failed score hides nothing: it is a failure itself).
+    pub unchecked: BTreeMap<String, BTreeSet<String>>,
+    /// Of each placement, the devices its checked scores ran on (as a key writes them): a key
+    /// recorded on another device is not one this run could have given.
+    pub devices: BTreeMap<String, BTreeSet<String>>,
+    /// The parts the types of the library's ports state, by how a key may say them lacking (of
+    /// outputs not given, of inputs not held); `None`: no library known. A key saying another
+    /// (`hits gives no mark`: the tests' build states one more) is of another library, not one
+    /// this run could have given.
+    pub parts: Option<BTreeSet<(Lacking, String)>>,
+}
 
 impl Checked {
     /// What `scores` checked.
@@ -241,14 +275,14 @@ impl Checked {
     /// Adds what `scores` checked.
     pub fn add(&mut self, scores: &[Score]) {
         for s in scores {
-            let unchecked = self.0.entry(s.component.clone()).or_default();
+            let unchecked = self.unchecked.entry(s.component.clone()).or_default();
             match &s.outcome {
                 Err(e) if e.unreachable => {
                     unchecked.insert(s.placement.clone());
                 }
                 Err(_) => {}
                 Ok(i) => {
-                    self.1.entry(s.placement.clone()).or_default().insert(i.devices.iter().map(|d| format!("; {d}")).collect());
+                    self.devices.entry(s.placement.clone()).or_default().insert(i.devices.iter().map(|d| format!("; {d}")).collect());
                 }
             }
         }
@@ -256,26 +290,28 @@ impl Checked {
 
     /// Adds that component `name` ran, whether or not it gave a score.
     pub fn ran(&mut self, name: &str) {
-        self.0.entry(name.to_string()).or_default();
+        self.unchecked.entry(name.to_string()).or_default();
     }
 
-    /// Knows the components of `lib` and the parts its types state, so a key of another library
-    /// is told.
+    /// Knows the parts the types of `lib` state, so a key of another library is told.
     pub(crate) fn knowing(mut self, lib: &crate::Library) -> Checked {
-        self.2 = lib.components().iter().map(|c| c.0.to_string()).collect();
+        let mut parts = BTreeSet::new();
         for c in lib.components().iter().filter_map(|(n, _)| lib.component(n)) {
-            let parts = c.inputs.iter().chain(&c.outputs).filter_map(|p| p.parts.as_ref());
-            self.3.extend(parts.flat_map(|p| p.parts.iter().map(|t| t.name.to_string())));
+            for (lacking, ports) in [(Lacking::NotGiven, &c.outputs), (Lacking::NotHeld, &c.inputs)] {
+                let of = ports.iter().filter_map(|p| p.parts.as_ref()).flat_map(|p| p.parts);
+                parts.extend(of.map(|t| (lacking, t.name.to_string())));
+            }
         }
+        self.parts = Some(parts);
         self
     }
 
-    /// Whether key `key` names a part (`PORT gives no PART`, `PORT holds no PART`) the known
-    /// library's types do not state.
+    /// Whether key `key` says a part lacking ([`Lacking`]) that the known library's types do not
+    /// state.
     fn of_another_library(&self, key: &str) -> bool {
         let inside = key.split_once(" (").map_or("", |(_, r)| r.strip_suffix(')').unwrap_or(r));
-        let part = |s: &str| s.split_once(" gives no ").or_else(|| s.split_once(" holds no ")).map(|(_, p)| p.to_string());
-        !self.2.is_empty() && inside.split("; ").filter_map(part).any(|p| !self.3.contains(&p))
+        let mut said = inside.split("; ").filter_map(Lacking::read);
+        self.parts.as_ref().is_some_and(|known| said.any(|(l, p)| !known.contains(&(l, p.to_string()))))
     }
 
     /// Whether recorded key `key`, given by no score now, is judged (gone): of this library,
@@ -286,9 +322,9 @@ impl Checked {
         let placement = placement_of(key);
         let here = || {
             let after = key.split_once(" (").map_or("", |(_, r)| &r[placement.len()..]);
-            self.1.get(placement).is_none_or(|ran| ran.iter().any(|d| after.strip_prefix(d.as_str()).is_some_and(|rest| rest.starts_with([';', ')']))))
+            self.devices.get(placement).is_none_or(|ran| ran.iter().any(|d| after.strip_prefix(d.as_str()).is_some_and(|rest| rest.starts_with([';', ')']))))
         };
-        self.0.get(component_of(key)).is_some_and(|u| !u.contains("-") && !u.contains(placement)) && here() && !self.of_another_library(key)
+        self.unchecked.get(component_of(key)).is_some_and(|u| !u.contains("-") && !u.contains(placement)) && here() && !self.of_another_library(key)
     }
 }
 
