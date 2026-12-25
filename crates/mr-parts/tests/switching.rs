@@ -12,7 +12,8 @@
 //! takes over a running asynchronous producer with its state, as a program compiled anew does,
 //! and the values of a type of changes waiting for the caller's part, switched: every one arrives
 //! after it; a producer whose own nodes the switch changes starts fresh, what waited for it and
-//! what it finished lost, and the parts beside it go on with it; what the
+//! what it finished lost, and the parts beside it go on with it; an input node made a section of
+//! its own as the program runs gives the value its text states, once; what the
 //! caller counts (a gate's bytes, calls through open values) goes on being counted. A feature of
 //! the system itself (`mr_core::of_system`) is switched by its knob in no set, every part of the
 //! program following, and stays as set over a switch and an observation.
@@ -214,7 +215,8 @@ struct Steps(Vec<u32>);
 fn steps(name: &'static str) -> Port {
     let upload = |v: &Value| v.downcast_ref::<Steps>().expect("steps").0.clone();
     let download = |w: &[u32], _: Option<Value>, _: u32| -> Value { Box::new(Steps(w.to_vec())) };
-    Port::of::<Steps>(name).stored(Stored::new(1, upload, download)).changes(mr_core::end_to_end)
+    const STEP: &[mr_core::Field] = &[mr_core::Field { name: "step", word: 0, number: mr_core::Number::U32 }];
+    Port::of::<Steps>(name).stored(Stored { fields: STEP, ..Stored::new(1, upload, download) }).changes(mr_core::end_to_end)
 }
 
 /// How many runs of `stepping` began.
@@ -1629,6 +1631,36 @@ fn an_input_gives_a_section_started_fresh_what_is_set_since() {
                 std::thread::sleep(Duration::from_millis(10));
             }
         }
+    }
+}
+
+/// An input node whose edge is made asynchronous while the program runs is a section of its own,
+/// started with the value the structure's text gives it: that value arrives, once.
+#[test]
+fn an_input_made_a_section_as_the_program_runs_gives_its_stated_value_once() {
+    for extra in ["a", "z"] {
+        let mut structure = growing(extra);
+        structure.inputs.push(mr_testing::input_node("k", "Steps", &[("step", 1.0)]));
+        let edge = mr_testing::edge_mut(&mut structure, "d.out", "p.x");
+        (edge.from, edge.asynchronous) = (mr_testing::end("k"), false);
+        let mut g = Giving::new(&structure);
+        // What arrived once `least` did, some runs later.
+        let settled = |g: &mut Giving, least: u32| {
+            let (start, mut more) = (Instant::now(), 5);
+            loop {
+                let got = g.p.next_values().unwrap()[0].words[0];
+                more -= i32::from(got >= least);
+                if more == 0 {
+                    return got;
+                }
+                assert!(start.elapsed() < Duration::from_secs(20), "{extra}: {got} steps arrived, not {least}");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        assert_eq!(settled(&mut g, 1), 1, "{extra}");
+        mr_testing::edge_mut(&mut structure, "k", "p.x").asynchronous = true;
+        assert_eq!(hand(&mut g.p, &structure), Ok(()), "{extra}");
+        assert_eq!(settled(&mut g, 2), 2, "{extra}");
     }
 }
 

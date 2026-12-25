@@ -680,7 +680,12 @@ impl Split {
     /// Makes every queue of the lines not there yet (on a running program's lines, those
     /// there go on as they are).
     pub(crate) fn install(&self) {
-        for (shared, key, queue) in &self.queues {
+        self.install_on(|_| true);
+    }
+
+    /// [`Split::install`] on the lines `of` alone.
+    fn install_on(&self, of: impl Fn(&Arc<Shared>) -> bool) {
+        for (shared, key, queue) in self.queues.iter().filter(|(shared, ..)| of(shared)) {
             shared.lock().queues.entry(key.clone()).or_insert_with(|| queue.clone());
         }
     }
@@ -704,7 +709,8 @@ impl Split {
     /// values waiting that are made of something else than the edges now carry are dropped.
     /// The producers wait until what is returned is dropped. Each is compiled anew and made ready
     /// first: nothing changed where one of them cannot be, or failed until then; then all take
-    /// over, the queues not there yet made. Where observing changes how the structure falls into
+    /// over, the queues not there yet made (those of a part to be started before it is: its start
+    /// may give them their first value). Where observing changes how the structure falls into
     /// parts (an observed edge of a type of members holds every member, each its own edge
     /// joining its source to the reader), a part no producer ran is started, and a producer
     /// whose part is gone stops. With it, the input nodes whose readers' state started over
@@ -751,6 +757,8 @@ impl Split {
         let mut started = vec![];
         if refused.is_none() {
             for part in std::mem::take(&mut self.parts) {
+                // On its own line, which nothing running has: refused, it goes with the part.
+                self.install_on(|line| Arc::ptr_eq(line, &part.shared));
                 match start(part, lib, gates, inputs) {
                     Ok(p) => started.push(p),
                     Err(e) => {
