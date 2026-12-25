@@ -462,6 +462,59 @@ impl DynNode for Asking {
     }
 }
 
+/// How many times `counts_stored` took a value in.
+static STORED: AtomicU64 = AtomicU64::new(0);
+
+/// How many steps its input `c` gave so far: its state, which its open functions give; each time it
+/// takes them in is counted.
+fn counting_stored() -> Component {
+    struct Counted(u32);
+    impl DynNode for Counted {
+        fn call(&mut self, f: usize, io: &mut Io) {
+            let held = self.0;
+            match f {
+                0 => {
+                    STORED.fetch_add(1, Ordering::SeqCst);
+                    self.0 += io.input::<Steps>(0).0.len() as u32;
+                }
+                _ => io.put::<Opened>(0, std::sync::Arc::new(move || held)),
+            }
+        }
+    }
+    let mut c = storing();
+    c.functions[0].reads.push(Read::State);
+    Component { inputs: vec![steps("c")], new: mr_core::node_maker(|_| Box::new(Counted(0))), ..c }
+}
+
+/// The open functions it reads, given on in another form: 1 more. With an input `last` where
+/// `late`, the larger of what they give and that: what it gave the run before, in a ring.
+fn adapting(late: bool) -> Component {
+    struct Adapting(bool);
+    impl DynNode for Adapting {
+        fn call(&mut self, _: usize, io: &mut Io) {
+            let of = io.input::<Opened>(0).clone();
+            match self.0 {
+                false => io.put::<Opened>(0, std::sync::Arc::new(move || of() + 1)),
+                true => io.put(0, Words(vec![of().max(first(io, 1))])),
+            }
+        }
+    }
+    let calls = Read::Input { input: 0, how: Access::Calls };
+    let give = Write::Output { port: 0, how: Out::Callable };
+    let mut c = Component::new("A planted part.", mr_core::node_maker(move |_| Box::new(Adapting(late))));
+    c.inputs = vec![opened("of")];
+    if late {
+        let mut run = once("ring", &[1]);
+        run.reads.push(calls);
+        c.inputs.push(words("last"));
+        (c.outputs, c.functions) = (vec![words("out")], vec![run]);
+    } else {
+        c.outputs = vec![opened("out")];
+        c.functions = vec![FnDecl { reads: vec![calls], writes: vec![give], apis: vec![apis().0], ..FnDecl::new("adapt", Domain::Open) }];
+    }
+    c
+}
+
 /// [`Asking`], `glow` read asynchronously where `later`.
 fn asking(later: bool) -> Component {
     let glow = if later { opened("glow").asynchronous() } else { opened("glow") };
@@ -687,6 +740,9 @@ fn planted_library() -> Library {
         ("adds", mr_core::component_maker(|| adding(false))),
         ("adds_beside", mr_core::component_maker(|| adding(true))),
         ("stores", mr_core::component_maker(storing)),
+        ("counts_stored", mr_core::component_maker(counting_stored)),
+        ("adapts", mr_core::component_maker(|| adapting(false))),
+        ("rings", mr_core::component_maker(|| adapting(true))),
         ("asks_beside", mr_core::component_maker(|| asking(false))),
         ("asks_later", mr_core::component_maker(|| asking(true))),
         ("hands_later", mr_core::component_maker(|| Component { inputs: vec![words("x").asynchronous()], ..handing(&["x"], || Box::new(Handing)) })),
@@ -1023,6 +1079,84 @@ fn a_state_read_by_a_feature_switched_off_is_not_kept_up_and_returns_as_held_now
     assert_eq!(p.restarted(), ["k"]);
     assert_eq!([given(&mut p, 5), given(&mut p, 1)], whole[2..]);
     assert_eq!(KEPT.load(Ordering::SeqCst), took + 2);
+}
+
+/// A store read only through nodes nobody reads takes nothing in, however the chain ends: at an
+/// adapter of its open functions, at a second one behind it, or at a node reading its own value of
+/// the run before. Read again it starts over, the input filling it named to be given what is held
+/// now, and gives what one never left out does.
+#[test]
+fn a_store_behind_nodes_nobody_reads_is_not_kept_up() {
+    let lib = planted_library();
+    // `asks` reads the last of the chain with the feature `shine` alone.
+    let structure = |chain: &str, set: &[&str]| {
+        let mut g = built(|s| {
+            let stores = s.node("counts_stored").named("stores");
+            stores.read("c", s.input("Steps").named("k"));
+            let mut last = stores;
+            for (k, component) in chain.split(' ').enumerate() {
+                let n = s.node(component).named(&format!("n{k}"));
+                n.read("of", last.out("out"));
+                if component == "rings" {
+                    n.read("last", n.out("out")).late();
+                }
+                last = n;
+            }
+            let one = s.node("one").named("one").out("out");
+            let mut glow = last.out("out");
+            if !chain.ends_with("rings") {
+                let asks = s.node("asks_beside").named("asks");
+                asks.read("x", one.clone());
+                asks.read("glow", glow);
+                glow = asks.out("out");
+            }
+            let mut v = s.input("Vec<Sight<0>>").named("v").field("shine", 1);
+            for f in set {
+                v = v.field(&format!("switchable.{f}"), 1);
+            }
+            let shines = s.node("shines").named("shines");
+            shines.read("x", one);
+            shines.read("glow", glow);
+            shines.read("view", v);
+            s.output(shines.out("out")).named("out");
+        });
+        // Beside it, the same end read by nobody.
+        let end = g.nodes.iter().find(|n| n.id == format!("n{}", chain.split(' ').count() - 1)).unwrap().clone();
+        let more: Vec<_> = g.edges.iter().filter(|e| e.to.node == end.id).cloned().collect();
+        g.nodes.push(mr_core::structure::NodeSpec { id: "unread".into(), ..end.clone() });
+        for mut e in more {
+            e.to.node = "unread".into();
+            if e.from.node == end.id {
+                e.from.node = "unread".into();
+            }
+            g.edges.push(e);
+        }
+        g
+    };
+    let element = mr_core::InputElement::of("Steps", &[]);
+    let given = |p: &mut Program, n: usize| {
+        p.set_input("k", &element, vec![1; n]).unwrap();
+        value(p)
+    };
+    for chain in ["adapts", "adapts adapts", "rings", "adapts rings"] {
+        let mut never = compiled(&structure(chain, &[]), &lib).unwrap();
+        let whole = [3, 2, 0, 1].map(|n| given(&mut never, n));
+        assert_eq!(whole.map(|w| w - whole[0]), [0, 2, 2, 3], "{chain}");
+        let mut p = compiled(&structure(chain, &["shine"]), &lib).unwrap();
+        p.finish_preparing().unwrap();
+        assert_eq!(given(&mut p, 3), whole[0], "{chain}");
+        p.set_knob("v", "shine", 0.0).unwrap();
+        assert_eq!(p.switching().unwrap().waiting, None);
+        let took = STORED.load(Ordering::SeqCst);
+        assert_eq!([given(&mut p, 2), given(&mut p, 0)], [1, 1], "{chain}");
+        assert_eq!(STORED.load(Ordering::SeqCst), took, "{chain}: the store took steps in, nobody reading what is made of it");
+        p.finish_preparing().unwrap();
+        p.set_knob("v", "shine", 1.0).unwrap();
+        assert_eq!(p.switching().unwrap().waiting, None);
+        assert_eq!(p.restarted(), ["k"], "{chain}");
+        assert_eq!([given(&mut p, 5), given(&mut p, 1)], whole[2..], "{chain}");
+        assert_eq!(STORED.load(Ordering::SeqCst), took + 2, "{chain}");
+    }
 }
 
 /// A count stored, read through open functions by `beside`, itself read by `shines` with the

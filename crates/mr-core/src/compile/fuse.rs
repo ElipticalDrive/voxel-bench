@@ -309,70 +309,12 @@ pub(super) fn used_for(plan: &Plan, taken: &Taken) -> Vec<(&'static str, HashSet
     features.into_iter().map(alone).collect()
 }
 
-/// The slots some reader reads stored (not fused: not in `inline`) or that the system takes
-/// (`taken`), with the sources of late ones: a late slot's, a shadow's original's. A reader
-/// `dropped` reads nothing, unless compiled into one that reads (a fused writer).
-fn needed(
-    plan: &Plan,
-    inline: &HashSet<(usize, usize, usize)>,
-    taken: &Taken,
-    dropped: &HashSet<Call>,
-) -> HashSet<usize> {
-    let mut needed = HashSet::new();
-    // The slot of a shadow's original its own slot stands for (a late edge carrying open
-    // functions binds its input to a shadow: natively the original's value of the run before).
-    let original = |slot: usize| {
-        let &(s, _) = plan.writer.get(&slot)?;
-        let o = *plan.shadow.get(&s).filter(|&&o| o != s)?;
-        let port = plan.nodes[s].slots.iter().position(|&x| x == slot)?;
-        Some(plan.nodes[o].slots[port])
-    };
-    // A late read needs its source written the run before.
-    let mut need = |slot: usize| {
-        needed.extend([slot, plan.late_source(slot)]);
-        let mut at = slot;
-        while let Some(o) = original(at) {
-            needed.insert(o);
-            at = o;
-        }
-    };
-    taken.slots.iter().for_each(|&s| need(s));
-    let mut reads: HashSet<Call> = every(plan).into_iter().filter(|c| !dropped.contains(c)).collect();
-    loop {
-        let compiled_in: Vec<Call> = inline
-            .iter()
-            .filter(|&&(n, f, _)| reads.contains(&(n, f)))
-            .map(|&(n, _, i)| plan.writer[&plan.nodes[n].bound[i].expect("a fused read is bound")])
-            .filter(|c| !reads.contains(c))
-            .collect();
-        if compiled_in.is_empty() {
-            break;
-        }
-        reads.extend(compiled_in);
-    }
-    for (n, node) in plan.nodes.iter().enumerate() {
-        let counted = |&(f, _): &(usize, _)| reads.contains(&(n, f));
-        for (f, decl) in node.decl.functions.iter().enumerate().filter(counted) {
-            for (i, slot) in node.bound.iter().enumerate() {
-                if let Some(slot) = slot
-                    && decl.reads_input(i)
-                    && !inline.contains(&(n, f, i))
-                {
-                    need(*slot);
-                }
-            }
-        }
-    }
-    needed
-}
-
 /// The functions of `full` that run with the reads `inline` fused: a writer whose every read was
 /// fused is not run (the rule made it pure, writing that one output), nor a pure function writing
 /// only values, open functions among them, of which nothing that runs reads one and none is `kept`, nor
 /// one writing beside them its node's state, where no function that runs reads that state for
 /// anything read (a feature off, an output not asked for: its store is not kept up, and starts
-/// over when read again, [`Program::idle`](super::Program::idle)); until no more are left out,
-/// as one left out reads nothing.
+/// over when read again, [`Program::idle`](super::Program::idle)). One left out reads nothing.
 pub(super) fn fused_schedule(
     plan: &Plan,
     inline: &HashSet<(usize, usize, usize)>,
@@ -403,51 +345,112 @@ pub(super) fn mark_unread(plan: &mut Plan, full: &[Call], kept: &Taken) -> HashS
 }
 
 /// The functions of `full` that run ([`fused_schedule`]), and the slots they and the system read
-/// stored ([`needed`]).
+/// stored: what is followed back ([`Followed`]) from what the system takes and from the functions
+/// with an effect of their own.
 fn run_and_read(
     plan: &Plan,
     inline: &HashSet<(usize, usize, usize)>,
     full: &[Call],
     kept: &Taken,
 ) -> (Vec<Call>, HashSet<usize>) {
-    let fused: HashSet<usize> = inline
-        .iter()
-        .map(|&(n, _, i)| plan.nodes[n].bound[i].expect("a fused read is bound"))
-        .collect();
-    let values_only = |&(n, f): &Call| {
-        let decl = &plan.nodes[n].decl.functions[f];
-        decl.pure && !decl.writes.is_empty() && decl.writes.iter().all(|w| w.output().is_some())
-    };
-    // Whether the state of node `n` is taken, or a function of it that runs reads it for something:
-    // one writing only what nothing reads, with no effect of its own, reads it for nothing.
-    let state_read = |n: usize, needed: &HashSet<usize>, dropped: &HashSet<Call>| {
-        let node = &plan.nodes[n];
-        let idle = |f: usize| node.decl.functions[f].pure && written(node, f).iter().all(|s| !needed.contains(s));
-        kept.states.contains(&n) || (0..node.decl.functions.len()).any(|f| node.decl.functions[f].reads_state() && !dropped.contains(&(n, f)) && !idle(f))
-    };
-    let mut dropped = HashSet::new();
-    // First with no read fused, where a function left out is one that does not run: there a
-    // state nothing reads is not written either, in any form. Then with the reads fused.
-    let none = HashSet::new();
-    let forms = [(&none, HashSet::new()), (inline, fused)];
-    for (inline, fused) in forms.iter().take(if inline.is_empty() { 1 } else { 2 }) {
-        loop {
-            let needed = needed(plan, inline, kept, &dropped);
-            let unread = |c: &Call| {
-                let slots = written(&plan.nodes[c.0], c.1);
-                let fused_away = slots.iter().any(|s| fused.contains(s));
-                let decl = &plan.nodes[c.0].decl.functions[c.1];
-                let state_alone = inline.is_empty() && decl.pure && decl.writes_state() && !state_read(c.0, &needed, &dropped);
-                slots.iter().all(|s| !needed.contains(s)) && (fused_away || values_only(c) || state_alone)
-            };
-            let more: Vec<Call> =
-                full.iter().copied().filter(|c| !dropped.contains(c) && unread(c)).collect();
-            if more.is_empty() {
-                break;
-            }
-            dropped.extend(more);
+    let all = every(plan);
+    let mut writers: HashMap<usize, Vec<Call>> = HashMap::new();
+    for &(n, f) in &all {
+        written(&plan.nodes[n], f).into_iter().for_each(|s| writers.entry(s).or_default().push((n, f)));
+    }
+    let (run, read, states) = (HashSet::new(), HashSet::new(), HashSet::new());
+    let mut back = Followed { plan, inline, writers, run, reading: HashSet::new(), todo: vec![], read, states };
+    kept.slots.iter().for_each(|&s| back.slot(s));
+    kept.states.iter().for_each(|&n| back.state(n));
+    let decl = |&(n, f): &Call| &plan.nodes[n].decl.functions[f];
+    all.iter().filter(|c| !decl(c).pure || decl(c).writes.is_empty()).for_each(|&c| back.runs(c));
+    while let Some(c) = back.todo.pop() {
+        back.reads_of(c);
+    }
+    (full.iter().copied().filter(|c| back.run.contains(c)).collect(), back.read)
+}
+
+/// What is read, followed back from its readers to what makes it, each function, slot and state
+/// once: a node nothing read leads back to is no reader, whatever chain or ring of such nodes it
+/// stands in.
+struct Followed<'a> {
+    plan: &'a Plan,
+    inline: &'a HashSet<(usize, usize, usize)>,
+    /// The functions writing each slot not read so far.
+    writers: HashMap<usize, Vec<Call>>,
+    /// The functions that run.
+    run: HashSet<Call>,
+    /// Those whose reads count: running, or compiled into one that does (a fused writer); those
+    /// of them whose reads are still to be followed.
+    reading: HashSet<Call>,
+    todo: Vec<Call>,
+    /// The slots read stored, and the nodes whose state is read.
+    read: HashSet<usize>,
+    states: HashSet<usize>,
+}
+
+impl Followed<'_> {
+    fn runs(&mut self, c: Call) {
+        self.run.insert(c);
+        self.reads(c);
+    }
+
+    fn reads(&mut self, c: Call) {
+        if self.reading.insert(c) {
+            self.todo.push(c);
         }
     }
-    let needed = needed(plan, inline, kept, &dropped);
-    (full.iter().copied().filter(|c| !dropped.contains(c)).collect(), needed)
+
+    /// The state of node `n` is read: what writes it runs.
+    fn state(&mut self, n: usize) {
+        if self.states.insert(n) {
+            let functions = self.plan.nodes[n].decl.functions.iter().enumerate();
+            functions.filter(|(_, d)| d.writes_state()).for_each(|(f, _)| self.runs((n, f)));
+        }
+    }
+
+    /// `slot` is read stored, and with it the source of a late one (written the run before) and
+    /// the original's of a shadow's.
+    fn slot(&mut self, slot: usize) {
+        self.made(self.plan.late_source(slot));
+        let mut at = Some(slot);
+        while let Some(s) = at {
+            self.made(s);
+            at = self.original(s);
+        }
+    }
+
+    /// What writes `slot` runs.
+    fn made(&mut self, slot: usize) {
+        if self.read.insert(slot) {
+            let writers = self.writers.remove(&slot).unwrap_or_default();
+            writers.into_iter().for_each(|c| self.runs(c));
+        }
+    }
+
+    /// The slot of a shadow's original its own slot stands for (a late edge carrying open
+    /// functions binds its input to a shadow: natively the original's value of the run before).
+    fn original(&self, slot: usize) -> Option<usize> {
+        let &(s, _) = self.plan.writer.get(&slot)?;
+        let o = *self.plan.shadow.get(&s).filter(|&&o| o != s)?;
+        let port = self.plan.nodes[s].slots.iter().position(|&x| x == slot)?;
+        Some(self.plan.nodes[o].slots[port])
+    }
+
+    /// Follows what `(n, f)` reads: a fused read to its writer, compiled in; any other stored.
+    fn reads_of(&mut self, (n, f): Call) {
+        let node = &self.plan.nodes[n];
+        let decl = &node.decl.functions[f];
+        if decl.reads_state() {
+            self.state(n);
+        }
+        for (i, slot) in node.bound.iter().enumerate() {
+            let Some(slot) = *slot else { continue };
+            if self.inline.contains(&(n, f, i)) {
+                self.reads(self.plan.writer[&slot]);
+            } else if decl.reads_input(i) {
+                self.slot(slot);
+            }
+        }
+    }
 }
