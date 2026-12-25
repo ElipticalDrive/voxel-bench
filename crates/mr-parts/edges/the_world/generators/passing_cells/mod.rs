@@ -1,18 +1,23 @@
 //! A generator of world changes for the checks of components: a world held in part, its parts
 //! arriving and leaving. The world is one for a `seed` and never changes: about half of its
 //! cells are set, each to a material of its own (now and then the largest, 65535). Held of it is
-//! a cube of `size` cells a side that moves on: the first frame gives its cells around the
-//! origin; the second, `step` cells further along each axis (either way, by the seed); the
+//! a cube of `size` cells a side that moves on: the first frame gives, around the origin, what
+//! stands in the place of cells not there yet, every cell of the cube of one material; the
+//! second replaces it, those still held given as the world has them, `step` cells further along each axis (either way, by the seed); the
 //! third, `far` cells further still; the fourth, back where it was before; the fifth finds it
 //! there, no cell changed, and the next three go on so from there. Each frame gives the cells
-//! arriving, and those leaving set to 0; a cell of both cubes is not given again. So a storage
-//! forgetting to let a part go shows it still around the origin, where the probes ask.
+//! arriving, and those leaving set to 0; a cell of both cubes is given again only where it
+//! changes. So a storage forgetting to let a part go, or to replace a stand-in, shows it still
+//! around the origin, where the probes ask.
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::edges::the_world::geometry::{self, Change};
 use crate::random::{hash, hash3};
 use mr_core::{Component, Domain, DynNode, FnDecl, Io, KnobDecl, Knobs, Out, Read, Write};
+
+/// The material of every cell standing in for the first part: none the world's cells have.
+const STAND_IN: u16 = 8;
 
 /// The cells held, with their materials.
 type Held = BTreeMap<[i32; 3], u16>;
@@ -46,14 +51,15 @@ impl Node {
         let lo = [0, 1, 2].map(|a| -self.size / 2 + if ways >> a & 1 == 0 { along } else { -along });
         let s = self.size;
         let cells = (0..s * s * s).map(|k| [lo[0] + k % s, lo[1] + k / s % s, lo[2] + k / s / s]);
-        cells.map(|c| (c, self.material(c))).filter(|c| c.1 != 0).collect()
+        let material = |c| if frame == 0 { STAND_IN } else { self.material(c) };
+        cells.map(|c| (c, material(c))).filter(|c| c.1 != 0).collect()
     }
 }
 
-/// What makes `from` into `to`: the cells leaving set to 0, then those arriving.
+/// What makes `from` into `to`: the cells leaving set to 0, then those arriving or replaced.
 fn between(from: &Held, to: &Held) -> Vec<Change> {
     let gone = from.keys().filter(|c| !to.contains_key(*c)).map(|&cell| Change { cell, material: 0 });
-    let come = to.iter().filter(|c| !from.contains_key(c.0)).map(|(&cell, &material)| Change { cell, material });
+    let come = to.iter().filter(|(c, m)| from.get(*c) != Some(m)).map(|(&cell, &material)| Change { cell, material });
     gone.chain(come).collect()
 }
 
@@ -106,7 +112,8 @@ mod tests {
     use super::*;
 
     /// Known answers: the cubes of the first six frames by where they lie, each value taking
-    /// what was held to what is, no cell given twice, and some cells staying as it steps on.
+    /// what was held to what is, no cell given twice, and some cells staying as it steps on, those
+    /// of the first cube replaced: a stand-in, each cell full.
     #[test]
     fn a_cube_steps_on_goes_far_and_comes_back() {
         for seed in 1..4 {
@@ -122,7 +129,10 @@ mod tests {
                 let changes = between(&held, &next);
                 assert_eq!(geometry::breaches(&changes), vec![0; changes.len()]);
                 let stay = held.keys().filter(|c| next.contains_key(*c)).count();
-                assert_eq!(changes.len(), held.len() + next.len() - 2 * stay);
+                let replaced = held.iter().filter(|(c, m)| next.get(*c).is_some_and(|n| n != *m)).count();
+                assert_eq!(replaced, if frame == 1 { stay } else { 0 });
+                assert_eq!(next.len() == 512 && next.values().all(|&m| m == STAND_IN), frame == 0);
+                assert_eq!(changes.len(), held.len() + next.len() - 2 * stay + replaced);
                 assert_eq!(stay > 0, [false, true, false, false, true, true][frame], "seed {seed}, frame {frame}");
                 geometry::Cells::apply(&mut held, &changes);
                 assert_eq!(held, next);
