@@ -398,6 +398,14 @@ impl DynNode for Trailing {
     }
 }
 
+/// Refuses in its first run.
+struct Refusing;
+impl DynNode for Refusing {
+    fn call(&mut self, _: usize, _: &mut Io) {
+        mr_core::refuse("planted refusal");
+    }
+}
+
 /// `new` of the inputs `inputs`, the features of the first carried.
 fn handing(inputs: &[&'static str], new: fn() -> Box<dyn DynNode>) -> Component {
     let reads: Vec<usize> = (0..inputs.len()).collect();
@@ -585,6 +593,7 @@ fn planted_library() -> Library {
         ("looks", mr_core::component_maker(looking)),
         ("hands", mr_core::component_maker(|| handing(&["x"], || Box::new(Handing)))),
         ("trails", mr_core::component_maker(|| handing(&["x", "last"], || Box::new(Trailing)))),
+        ("refuses", mr_core::component_maker(|| handing(&["x"], || Box::new(Refusing)))),
         ("pairs", mr_core::component_maker(pairing)),
         ("adds", mr_core::component_maker(|| adding(false))),
         ("adds_beside", mr_core::component_maker(|| adding(true))),
@@ -1665,6 +1674,20 @@ fn a_structure_that_cannot_take_over_leaves_the_program_running() {
     assert_eq!(shown(&mut p), [("out".to_string(), 2)]);
     hand(&mut p, &refined()).unwrap();
     assert_eq!(value(&mut p), 3);
+}
+
+/// A program that has failed takes no structure, not even one that would run: it says why it
+/// failed, which stays its failure.
+#[test]
+fn a_program_that_has_failed_takes_no_structure() {
+    let mut g = summed();
+    mr_testing::node_mut(&mut g, "sum").component = "refuses".into();
+    g.edges.retain(|e| !e.late);
+    let mut p = compiled(&g, &planted_library()).unwrap();
+    let failure = p.next_values().expect_err("the node refuses").to_string();
+    assert!(failure.contains("planted refusal"), "{failure}");
+    assert_eq!(hand(&mut p, &summed()), Err(format!("the program failed: {failure}")));
+    assert_eq!(p.failure().map(|f| f.to_string()), Some(failure));
 }
 
 /// A view stating as switchable what its type does not.

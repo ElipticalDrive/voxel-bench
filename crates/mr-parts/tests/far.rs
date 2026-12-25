@@ -8,7 +8,8 @@
 //! the edge and both machines; a wrong key is refused; the far process killed is reported, named.
 //! A type with parts crosses holding what its readers here read: the far side gives exactly that.
 //! A switch and an edit here leave the far side's nodes running, their state kept; an edit of
-//! what runs there is refused, naming the machine and what differs. A work group whose units
+//! what runs there is refused, naming the machine and what differs, compiled anew or handed to
+//! the program running, which runs on. A work group whose units
 //! are on the far machine runs there, its split and join with it. A far side whose components
 //! run other code (as a build of an older source would) is refused before the first value,
 //! naming the part of code that differs; other code of a component it does not run refuses
@@ -1012,6 +1013,31 @@ fn a_session_outlives_a_switch_and_an_edit_here_and_an_edit_there_is_refused() {
     // An edit of what runs there: refused, naming the machine and what differs.
     let refused = compile(&switched("far-switch", "tallied")).err().expect("refused");
     assert!(refused.contains("machine `far-switch`") && refused.contains("tallied") && refused.contains("counted"), "{refused}");
+}
+
+/// A structure handed to a running program that differs here alone takes over, the far counter
+/// counting on; one running something else on the far machine is refused, naming the machine, and
+/// the program runs on, the far counter with it.
+#[test]
+fn a_structure_handed_with_something_else_on_a_far_machine_is_refused() {
+    let side = start_built("far-handed", "k", "switched");
+    far::reach("far-handed", side.1, key("k"));
+    let present = switched("far-handed", "counted");
+    let options = Options { builds: mr_core::Builds::Wait, ..Options::default() };
+    let mut p = Program::compile_with(&present.structure, &present.library, options).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(count(&mut p), 1);
+    let mut hand = |far: &str, shine: &str| {
+        let mut g = switched("far-handed", far).structure;
+        g.inputs.iter_mut().find(|i| i.name == "v").expect("the view").fields.retain(|(k, _)| k != shine);
+        p.take_structure(&g);
+        let took = p.took_structure().expect("builds are waited for");
+        (took, count(&mut p))
+    };
+    assert_eq!(hand("counted", "switchable.shine"), (Ok(()), 2));
+    let (refused, counted) = hand("tallied", "");
+    let refused = refused.expect_err("something else there");
+    assert!(refused.contains("something else on far machine `far-handed`"), "{refused}");
+    assert_eq!(counted, 3);
 }
 
 /// What the views request of the system is requested of the far side too, as it is when first
