@@ -39,7 +39,7 @@ struct Told;
 
 impl Shares for Told {
     fn share<const N: usize>(&self, p: [f32; 3], which: usize, _: [u32; 2]) -> [f32; N] {
-        let met = which == 0 && p[2] == 4.0;
+        let met = which == 0 && (p[2] == 4.0 || p[2] == 4.0 + 1.0 / 1024.0);
         light_share::numbers(if !met { [1024.0; 3] } else if p[1] == 0.5 { [0.0; 3] } else { [0.5, 0.25, 0.75] })
     }
 }
@@ -56,11 +56,17 @@ fn answers_of(coloured: bool) -> Vec<Known> {
     // (0.125, 0.015625, 0.75), or by its one number 0.5 (0.125, 0.03125, 0.5).
     let dark = [0.375, 0.1875, 0.75];
     let lit = if coloured { [0.5, 0.203125, 1.5] } else { [0.5, 0.21875, 1.25] };
+    // Of no orientation the direction is not turned: the bounce leaves from z 4 itself, on the
+    // cell's upper z bound, so +z again.
     let asked = move |v: &Value, [first, second]: [[f32; 3]; 2]| {
-        let asked = [([0.5, 0.5, before], first), ([0.5, 0.25, before], second), ([1.5, 0.5, before], SKY.sky)];
-        let wrong = |&(p, want): &([f32; 3], [f32; 3])| {
-            let got = v.arriving(p, [0.0, 0.0, -1.0], [3, 5]);
-            (got != want).then(|| format!("at {p:?}: {got:?}, expected {want:?}"))
+        let back = [0.0, 0.0, -1.0];
+        let asked = [
+            ([0.5, 0.5, before], back, first), ([0.5, 0.25, before], back, second), ([1.5, 0.5, before], back, SKY.sky),
+            ([0.5, 0.5, 4.0], [0.0; 3], first), ([0.5, 0.25, 4.0], [0.0; 3], second),
+        ];
+        let wrong = |&(p, n, want): &([f32; 3], [f32; 3], [f32; 3])| {
+            let got = v.arriving(p, n, [3, 5]);
+            (got != want).then(|| format!("at {p:?} facing {n:?}: {got:?}, expected {want:?}"))
         };
         asked.iter().filter_map(wrong).collect()
     };

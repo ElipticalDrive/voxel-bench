@@ -1,7 +1,7 @@
 //! Shades a view's hits with materials and lights. Its components share their first inputs
 //! ([`ports`]), their function's reads ([`function`]), the run over a node's rows ([`run`]), the
-//! WGSL around their colour ([`wgsl!`]) and, with the shaders of `sunlit_shading`, what they read
-//! of pictures and how (`materials::Seen`).
+//! WGSL around their colour ([`wgsl!`]) and, with the shaders of `lit_shading`, what they read of
+//! pictures and how (`materials::Seen`).
 use std::sync::Arc;
 
 use crate::edges::{
