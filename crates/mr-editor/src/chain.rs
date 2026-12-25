@@ -1,11 +1,11 @@
 //! The chain of post effects as the editor holds it: its own setting, not a structure's (no
 //! structure file holds it), kept with its other settings ([`crate::prefs::Kept::chain`]). It is
-//! the effects, in order, each a library component by its name with its knobs
+//! the effects, in order, each a library component by its name with its knobs and its place
 //! ([`mr_parts::chain::Effect`]), and the structure output it refines where it names one
 //! ([`Setting`]); the changes the user makes to it are [`Change`]s, the same from the pane, a
 //! script and the kept lines.
 use mr_core::{BuiltStructure, Library, structure::End};
-pub use mr_parts::chain::Effect;
+pub use mr_parts::chain::{Effect, outputs};
 
 /// The chain as the editor holds it: its effects, in order, and the structure output it refines by
 /// name (`None`: the only output of the type its first effect refines).
@@ -35,14 +35,17 @@ pub enum Change {
     Move(usize, usize),
     /// A knob of the effect at this place set, or (`None`) back at its default.
     Knob(usize, String, Option<f64>),
+    /// The effect at this place run on the unit of this name, or (`None`) where the chain puts it.
+    Place(usize, Option<String>),
     /// The structure output of this name refined, or (`None`) the only one of the type refined.
     Refines(Option<String>),
 }
 
 impl Change {
     /// Reads `chain-add NAME`, `chain-remove N`, `chain-move N TO`, `chain-knob N KNOB VALUE`
-    /// (places counted from 0; the value `-`: back at its default), `chain-refines OUTPUT` (`-`:
-    /// the only output of the type refined); `None`: the words are no change of the chain.
+    /// (places counted from 0; the value `-`: back at its default), `chain-place N UNIT` (`-`: where
+    /// the chain puts it), `chain-refines OUTPUT` (`-`: the only output of the type refined);
+    /// `None`: the words are no change of the chain.
     pub fn parse(words: &[&str]) -> Result<Option<Change>, String> {
         let at = |w: &str| w.parse::<usize>().map_err(|_| format!("`{w}` is no place in the chain"));
         Ok(Some(match words {
@@ -54,6 +57,8 @@ impl Change {
                 let v = v.parse().ok().filter(|v: &f64| v.is_finite()).ok_or(format!("`{v}` is not a number"))?;
                 Change::Knob(at(a)?, knob.to_string(), Some(v))
             }
+            ["chain-place", a, "-"] => Change::Place(at(a)?, None),
+            ["chain-place", a, unit] => Change::Place(at(a)?, Some(unit.to_string())),
             ["chain-refines", "-"] => Change::Refines(None),
             ["chain-refines", output] => Change::Refines(Some(output.to_string())),
             _ => return Ok(None),
@@ -62,8 +67,8 @@ impl Change {
 }
 
 /// `setting` changed by `change`; refused, unchanged, where a place is beyond its end or a
-/// component is not in `lib`. The output named is not held to a structure: the chain runs after
-/// every structure opened, and one giving no output of that name refuses it as it runs.
+/// component is not in `lib`. The output and the units named are not held to a structure: the chain
+/// runs behind every structure opened, and one having none of that name refuses it as it runs.
 pub fn apply(setting: &mut Setting, change: &Change, lib: &Library) -> Result<(), String> {
     let chain = &mut setting.effects;
     let len = chain.len();
@@ -84,16 +89,22 @@ pub fn apply(setting: &mut Setting, change: &Change, lib: &Library) -> Result<()
             knobs.retain(|(k, _)| k != knob);
             knobs.extend(value.map(|v| (knob.clone(), v)));
         }
+        Change::Place(at, unit) => {
+            let at = place(*at)?;
+            chain[at].place.clone_from(unit);
+        }
         Change::Refines(output) => setting.refines.clone_from(output),
     }
     Ok(())
 }
 
-/// The lines keeping `chain`: one `effect NAME KNOB=VALUE ...` per effect, in order, and
+/// The lines keeping `chain`: one `effect NAME KNOB=VALUE ...` per effect, in order, `effect-place
+/// UNIT` after one given a unit, and
 /// `refines OUTPUT` where it names the output it refines.
 pub fn lines(chain: &Setting) -> String {
     let knobs = |e: &Effect| e.knobs.iter().map(|(k, v)| format!(" {k}={v}")).collect::<String>();
-    let effects = chain.effects.iter().map(|e| format!("effect {}{}\n", e.component, knobs(e)));
+    let place = |e: &Effect| e.place.iter().map(|u| format!("effect-place {u}\n")).collect::<String>();
+    let effects = chain.effects.iter().map(|e| format!("effect {}{}\n{}", e.component, knobs(e), place(e)));
     effects.chain(chain.refines.iter().map(|o| format!("refines {o}\n"))).collect()
 }
 
@@ -101,6 +112,10 @@ pub fn lines(chain: &Setting) -> String {
 pub fn line(chain: &mut Setting, words: &[&str]) -> Result<bool, String> {
     if let ["refines", output] = words {
         chain.refines = Some(output.to_string());
+        return Ok(true);
+    }
+    if let ["effect-place", unit] = words {
+        chain.effects.last_mut().ok_or("a place of no effect")?.place = Some(unit.to_string());
         return Ok(true);
     }
     let ["effect", name, knobs @ ..] = words else { return Ok(false) };
@@ -119,17 +134,6 @@ pub fn line(chain: &mut Setting, words: &[&str]) -> Result<bool, String> {
 pub fn carriers(lib: &Library) -> Vec<(&'static str, String)> {
     let carried = |n: &str| lib.component(n).and_then(|c| mr_parts::chain::carried(&c).map(|o| o.category_name()));
     lib.components().iter().filter_map(|(n, _)| Some((*n, carried(n)?))).collect()
-}
-
-/// The outputs of `graph`, by name, each with the name of its type (those of no known node's
-/// port left out).
-pub fn outputs(graph: &BuiltStructure, lib: &Library) -> Vec<(String, String)> {
-    let ty = |end: &End| {
-        let node = graph.nodes.iter().find(|n| n.id == end.node)?;
-        let c = lib.component(&node.component)?;
-        c.outputs.iter().find(|o| o.name == end.port).map(|o| o.category_name())
-    };
-    graph.outputs.iter().filter_map(|(name, end)| Some((name.clone(), ty(end)?))).collect()
 }
 
 /// A value the chain needs that no output of the structure gives, and the node outputs an edge

@@ -442,6 +442,104 @@ fn switching_a_feature_restarts_the_chains_histories() {
     }
 }
 
+/// The spine with its picture gone into a history `trail`, shown as `image`, the picture itself
+/// as `present`.
+fn trailing_spine() -> BuiltStructure {
+    let mut g = structure("spine");
+    let picture = g.outputs[0].1.clone();
+    let mut trail = mr_testing::node_of("trail", "temporal_accumulate");
+    trail.knobs.push(("weight".into(), 0.01));
+    g.nodes.push(trail);
+    let mut last = mr_testing::link("trail.colour", "trail.last");
+    last.late = true;
+    g.edges.extend([mr_testing::link(&picture.to_string(), "trail.colour"), mr_testing::link("view", "trail.view"), last]);
+    g.outputs = vec![("image".into(), end("trail", "colour")), ("present".into(), picture)];
+    g
+}
+
+/// A chain of one effect of `component` refining `image`.
+fn chain_of(component: &str, knobs: &[(&str, f64)]) -> mr_editor::chain::Setting {
+    mr_editor::chain::Setting { effects: vec![mr_editor::chain::Effect::new(component, knobs)], refines: Some("image".into()) }
+}
+
+/// An effect added to what runs keeps the program: no other is started, so the world is not fed
+/// again, and the renderer's own history goes on; so it does when the effect goes, its bare value
+/// shown no more. A jump starts over the chain's history alone, an effect's knob nothing else.
+#[test]
+fn an_effect_added_keeps_what_the_renderer_holds() {
+    let g = trailing_spine();
+    let value = |s: &Session, name: &str| s.outputs().iter().find(|o| o.name == name).map(|o| o.words.clone());
+    let none = mr_editor::chain::Setting::default();
+    let paused = Drive { chain: &none, held: true, paused: true, launch: Launch::TestThread, ..Drive::default() };
+    let mut s = Session::start("trailing", &g, &chosen(&g), &paused, Leaving::default());
+    s.shown_at([64, 40]);
+    until(&mut s, &paused, "the first frame, at rest", |s| value(s, "image").is_some() && !s.busy());
+    assert!(value(&s, "image") == value(&s, "present"), "the first frame is not the present picture");
+    let (prim, ..) = spine_ids();
+    let near = edited(&g, &format!("knob {prim} tmax 4"));
+    s.follow(&near, &paused);
+    until(&mut s, &paused, "the knob's frame", |s| !s.busy());
+    let present = value(&s, "present");
+    assert!(value(&s, "image") != present, "the renderer's history is not used");
+
+    let chain = chain_of("temporal_accumulate", &[("weight", 0.01)]);
+    let with = Drive { chain: &chain, ..paused };
+    s.tick(&with, &mut vec![]);
+    assert!(s.busy(), "the effect is taken though paused");
+    until(&mut s, &with, "the effect", |s| value(s, "image bare").is_some() && !s.busy());
+    assert_eq!(s.counts().0, 1, "another program was started");
+    assert!(value(&s, "present") == present, "the world was fed again");
+    assert!(value(&s, "image bare") != present, "the renderer's history started over");
+    // Another picture, so the two histories differ from it, and from each other.
+    s.follow(&g, &with);
+    until(&mut s, &with, "the knob's frame", |s| value(s, "present") != present && !s.busy());
+    let present = value(&s, "present");
+    assert!(value(&s, "image") != value(&s, "image bare"), "the chain's history is not used");
+    let n = s.counts().1;
+    s.jump();
+    until(&mut s, &with, "the frame after the jump", |s| s.counts().1 > n && !s.busy());
+    assert_eq!(s.counts().1, n + 1);
+    assert!(value(&s, "image") == value(&s, "image bare"), "the chain's history stayed after a jump");
+    assert!(value(&s, "image bare") != present, "the renderer's history started over with the jump");
+    // Its knob, set live.
+    let all_new = chain_of("temporal_accumulate", &[("weight", 1.0)]);
+    let set = Drive { chain: &all_new, ..paused };
+    s.follow(&near, &set);
+    until(&mut s, &set, "the knobs' frame", |s| value(s, "present") != present && !s.busy());
+    assert!(value(&s, "image") == value(&s, "image bare"), "the effect's knob is not set");
+    until(&mut s, &paused, "the effect gone", |s| value(s, "image bare").is_none() && !s.busy());
+    assert!(value(&s, "image") != value(&s, "present"), "the renderer's history started over");
+    assert_eq!(s.counts().0, 1);
+}
+
+/// An effect runs on the unit it is given; given one the program has not, or refining what it
+/// does not give, the program is shown without the chain, saying why once, and runs on.
+#[test]
+fn an_effect_runs_on_the_unit_given_or_the_chain_is_not_shown() {
+    let mut g = structure("spine");
+    g.topology.units.push(mr_core::UnitSpec::on("cores", &["cpu"]));
+    let on = |unit: &str| {
+        let mut chain = chain_of("temporal_accumulate", &[]);
+        chain.effects[0].place = Some(unit.into());
+        chain
+    };
+    let (there, nowhere) = (on("cores"), on("nowhere"));
+    let drive = Drive { chain: &there, launch: Launch::TestThread, ..Drive::default() };
+    let mut s = Session::start("placed", &g, &chosen(&g), &drive, Leaving::default());
+    s.shown_at([64, 40]);
+    let bare = |s: &Session| s.outputs().iter().any(|o| o.name == "image bare");
+    until(&mut s, &drive, "the effect", bare);
+    let runs = |s: &Session| s.status().is_some_and(|s| s.placement.iter().any(|p| p.0 == "temporal_accumulate_1"));
+    until(&mut s, &drive, "its placement", runs);
+    let without = Drive { chain: &nowhere, ..drive };
+    let mut said = until(&mut s, &without, "the program without it", |s| !bare(s));
+    another(&mut s, &without);
+    s.tick(&without, &mut said);
+    let why: Vec<_> = said.iter().filter(|w| w.text.contains("the chain of post effects")).map(|w| &w.text).collect();
+    assert!(matches!(why[..], [w] if w.contains("unit `nowhere`")), "{why:?}");
+    assert!(s.reasons().is_empty() && s.counts().0 == 1, "{:?}", s.reasons());
+}
+
 /// The headroom the user sets on the running program is the chain's too: a glow gives colours
 /// above full white from then on.
 #[test]
@@ -3111,6 +3209,14 @@ fn the_chain_is_the_editors_setting_changed_by_commands() {
     run(&mut app, &[format!("chain-knob 1 {knob} -"), "chain-remove 0".into()]);
     assert_eq!(effects(&app), [(knobbed.to_string(), vec![])]);
     assert!(Command::parse("chain-knob 0 k nan").is_err() && Command::parse("chain-move x 0").is_err());
+    // The unit it runs on is named, kept with it, and named no more.
+    run(&mut app, &["chain-place 0 some_unit".into(), "chain-place 3 some_unit".into()]);
+    let place = |app: &App| app.editor.chain.effects[0].place.clone();
+    assert_eq!(place(&app).as_deref(), Some("some_unit"));
+    let kept = Kept { chain: app.editor.chain.clone(), ..Kept::default() };
+    assert_eq!(Kept::parse(&kept.text()).unwrap().chain, app.editor.chain);
+    run(&mut app, &["chain-place 0 -".into()]);
+    assert_eq!(place(&app), None);
     // The output it refines is named, and named no more.
     run(&mut app, &["chain-refines lit".into()]);
     assert_eq!(app.editor.chain.refines.as_deref(), Some("lit"));

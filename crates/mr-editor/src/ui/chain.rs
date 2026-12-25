@@ -1,9 +1,11 @@
 //! The chain of post effects, as the editor holds it ([`crate::chain`]): its effects in order,
-//! each with its knobs drawn by the rows every knob has ([`super::inspector::rows`]), buttons
+//! each with the unit it runs on, its knobs drawn by the rows every knob has
+//! ([`super::inspector::rows`]), buttons
 //! moving and removing it, and the components the chain may take after the shown program to add.
 //! A change is a [`Command::Chain`], as a script's.
 use egui::{ComboBox, RichText, ScrollArea, Ui};
 use mr_core::Library;
+use mr_parts::chain::places;
 
 use super::{inspector::rows, tip::Tip};
 use crate::{
@@ -27,7 +29,7 @@ impl Chain {
             (lib, all)
         });
         let mut changes = vec![];
-        ui.weak("Run after the programs, in this order: the editor's setting, no program's.");
+        ui.weak("Run behind the programs, in this order: the editor's setting, no program's.");
         let fits = editor.shown().map_or(vec![], |o| offered(all, o.doc.graph(), lib));
         ui.horizontal(|ui| {
             ComboBox::from_id_salt("chain add").selected_text("add an effect").show_ui(ui, |ui| {
@@ -99,6 +101,25 @@ impl Chain {
                     if ui.button("✖").tip("remove").clicked() {
                         changes.push(Change::Remove(at));
                     }
+                });
+                // Its place, among the units of the shown program it has code for.
+                let component = lib.component(&effect.component);
+                let units = editor.shown().zip(component).map_or(vec![], |(o, c)| places(o.doc.graph(), lib, &c));
+                ui.horizontal(|ui| {
+                    ui.label("runs on");
+                    let where_written = "the unit of what it refines";
+                    let text = effect.place.as_deref().unwrap_or(where_written);
+                    ComboBox::from_id_salt(("chain place", at)).selected_text(text).show_ui(ui, |ui| {
+                        let tip = "the unit of what writes the output refined, where it has code there, else the default unit";
+                        if ui.selectable_label(effect.place.is_none(), where_written).tip(tip).clicked() {
+                            changes.push(Change::Place(at, None));
+                        }
+                        for unit in units {
+                            if ui.selectable_label(effect.place.as_deref() == Some(unit), unit).clicked() {
+                                changes.push(Change::Place(at, Some(unit.into())));
+                            }
+                        }
+                    });
                 });
                 let declared = editor.library.component(&effect.component).map_or(vec![], |c| c.knobs.clone());
                 let id = ui.id().with(("chain", at, &effect.component));

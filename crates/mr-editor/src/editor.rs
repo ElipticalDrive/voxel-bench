@@ -540,13 +540,11 @@ impl Editor {
 
     /// The outputs of program `i` shown or used ([`Session::show`]): those going to the view that are
     /// drawn ([`View::drawn`]), the one to be saved; all while the tour looks for a picture in
-    /// the program shown, and while the chain of post effects holds any.
+    /// the program shown.
     fn outputs_read(&self, i: usize) -> Option<Vec<String>> {
         let open = &self.graphs[i];
         let tour = self.tour.as_ref().is_some_and(|t| t.reads_outputs());
-        // The chain of post effects may read any output, and its output and the bare one are
-        // shown under the names of outputs it refined.
-        if tour && self.shown == Some(open.id) || !self.chain.effects.is_empty() {
+        if tour && self.shown == Some(open.id) {
             return None;
         }
         let is = |t: &(u64, Option<String>), name: &str| t.0 == open.id && t.1.as_deref().map_or(open.around.apart(name).is_none(), |n| n == name);
@@ -554,7 +552,8 @@ impl Editor {
         let viewed = |name: &&String| open.around.viewed(name) && drawn(name);
         // An observed edge is given under the names it says, beside the program's outputs.
         let observed = open.session.observed().iter().map(|o| &o.0);
-        let mut names: Vec<String> = open.doc.graph().outputs.iter().map(|o| &o.0).chain(observed).filter(viewed).cloned().collect();
+        let beside = open.session.beside();
+        let mut names: Vec<String> = open.doc.graph().outputs.iter().map(|o| &o.0).chain(&beside).chain(observed).filter(viewed).cloned().collect();
         names.extend(self.view.to_save.iter().filter(|s| s.0 == open.id).map(|s| s.1.clone()));
         Some(names)
     }
@@ -633,7 +632,9 @@ impl Editor {
             }
             // Paused, what runs stays as it was; running again, it follows what is shown now.
             if !self.paused {
-                let switched = open.look(&self.library, read.as_deref());
+                // What the chain of post effects reads is no value shown: with one, all are in use.
+                let used = read.as_deref().filter(|_| self.chain.effects.is_empty());
+                let switched = open.look(&self.library, used);
                 if switched || open.followed != open.doc.version() {
                     open.followed = open.doc.version();
                     open.session.lay(&open.switched.laid);

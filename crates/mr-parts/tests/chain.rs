@@ -1,4 +1,5 @@
-//! The program's chain of post effects, run after a structure on its outputs: a tone curve run by
+//! The program's chain of post effects. In its divided form ([`mr_testing::divided`]), run after a
+//! structure on its outputs: a tone curve run by
 //! the chain is the curve worked on the host, before and after its knob changes; each post effect
 //! fed by the spine runs by a chain after it, and each so is its reference run so; a type
 //! nothing given is of is refused by name; a history begins with the frame's own colours, and a
@@ -13,7 +14,8 @@
 use mr_core::compile::Output;
 use mr_core::input::InputElement;
 use mr_core::{Component, BuiltStructure, Options};
-use mr_parts::chain::{Chain, Effect, appended, bare, names, places};
+use mr_parts::chain::{Effect, appended, bare, names, places};
+use mr_testing::divided::Chain;
 use mr_testing::{compiled, structure, outputs_at};
 
 const SIZE: [u32; 2] = [64, 40];

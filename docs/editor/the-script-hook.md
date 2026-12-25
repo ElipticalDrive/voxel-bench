@@ -47,10 +47,11 @@ copy, its first edit making your own).
 | `open-as-text` | `on/off` | programs opened shown as their text in the graph pane, or as their canvas |
 | `preferences` | `on/off` | the preferences window |
 | `heard` |  | take the notice of a start away |
-| `chain-add` | `NAME` | the component NAME at the end of the chain of post effects run after the programs (the editor's setting) |
+| `chain-add` | `NAME` | the component NAME at the end of the chain of post effects run behind the programs (the editor's setting) |
 | `chain-remove` | `N` | the chain's Nth post effect taken out (from 0) |
 | `chain-move` | `N N` | the chain's post effect at the first place moved to the second |
 | `chain-knob` | `N NAME VALUE` | a knob of the chain's Nth post effect set (`-`: back at its default) |
+| `chain-place` | `N UNIT or -` | the unit the chain's Nth post effect runs on (`-`: that of what writes the output refined, where it has code there, else the default unit) |
 | `chain-refines` | `OUTPUT or -` | the program output the chain refines (`-`: the only output of the type its first effect refines) |
 | `pick` | `ITEM or -` | select one item (`-`: none); `ITEM of PROGRAM` shows that program |
 | `pick-also` | `ITEM` | select another beside what is selected |

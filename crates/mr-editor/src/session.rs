@@ -23,6 +23,13 @@
 //! again where its nodes still take them, and said where they do not. A build that fails keeps
 //! the program running, cargo's diagnostics its reasons.
 //!
+//! The chain of post effects ([`crate::chain`]) is nodes of the copy of the structure its program
+//! is handed ([`appended`]), never of the document's or the session's own. Another chain is another
+//! structure the running program takes over ([`Isolated::take_structure`]), what runs going on; one
+//! it cannot take is compiled by a program of its own. Its knobs are set as any node's. A frame
+//! that does not continue the last (the view or the world jumped) starts its nodes over; what a
+//! feature switched makes otherwise starts over in the program by itself.
+//!
 //! What its program is fed is [`Boundary`]'s; when it is asked for frames, [`Live`]'s, on a
 //! thread of its own ([`drive`]): the window takes the newest frame whenever it draws.
 use std::{
@@ -39,9 +46,9 @@ use std::{
 };
 
 use mr_core::of_system::OF_SYSTEM;
-use mr_core::{Failure, BuiltStructure, Invalid, Isolated, Knob, Library, Options, Program, Renderer, Shot, Status, SwapCheck, Worker, compile::Output, requested::Judgement, worker::Reported, structure::Settings};
+use mr_core::{Failure, BuiltStructure, Invalid, Isolated, Knob, Library, Options, Program, Renderer, Shot, Status, SwapCheck, Worker, compile::{Output, said}, features::Supported, requested::Judgement, worker::Reported, structure::{InputSpec, NodeSpec, Settings}};
 use mr_parts::{
-    chain::Chain,
+    chain::{appended, names},
     flown::Pose,
     host::{self, Diagnostic, Host},
     paced::Live,
@@ -103,7 +110,7 @@ pub struct Drive<'a> {
     pub cap: Option<f64>,
     pub want: Option<f64>,
     pub launch: Launch,
-    /// The chain of post effects run on every frame's outputs ([`refine`]).
+    /// The chain of post effects run behind every program's structure.
     pub chain: &'a crate::chain::Setting,
 }
 
@@ -149,6 +156,8 @@ struct Given {
     seconds: f64,
     /// What setting the knobs took, before the frame.
     knobs_took: Duration,
+    /// Whether the structure handed last took over, or why not, where that was told.
+    took: Option<Result<(), String>>,
 }
 
 /// What one frame of a driver cost, measured where its program measures its own (the option
@@ -175,10 +184,14 @@ struct Shares {
     asked: Option<Vec<String>>,
     /// Knobs to set before its next frame.
     knobs: Vec<Knob>,
-    /// The chain of post effects run on its outputs.
-    chain: crate::chain::Setting,
-    /// This frame does not continue the last (the view or the world jumped): the chain's
-    /// histories restart with it.
+    /// The structure to hand its program before its next frame, and its number among those handed.
+    take: Option<(u64, BuiltStructure)>,
+    /// The number of the one handed, until its program tells whether it took over.
+    taking: Option<u64>,
+    /// The nodes of the chain of post effects.
+    chain: Vec<String>,
+    /// This frame does not continue the last (the view or the world jumped): the chain's nodes
+    /// start over with it.
     jumped: bool,
     pace: Live,
     stop: bool,
@@ -203,6 +216,8 @@ struct Got {
     /// The knobs refused, each with its node; the inputs refused and what else there is to say.
     refused: Vec<(String, String)>,
     said: Vec<String>,
+    /// The structures handed, by number, that took over, or why one did not.
+    took: Vec<(u64, Result<(), String>)>,
     failure: Option<Failure>,
     building: bool,
     status: Option<Arc<Status>>,
@@ -228,12 +243,22 @@ impl Shared {
 
 /// What a driver does next.
 enum Next {
-    Frame { pose: Option<Pose>, size: Option<[u32; 2]>, held: bool, around: Arc<Around>, wanted: Option<Vec<String>>, knobs: Vec<Knob>, chain: crate::chain::Setting, jumped: bool },
+    Frame { pose: Option<Pose>, size: Option<[u32; 2]>, held: bool, around: Arc<Around>, wanted: Option<Vec<String>>, set: Box<Set> },
     Status,
     Stop,
 }
 
-/// Waits for what there is to do; `first`: a frame is made at once, as the first is; `told`: when the status
+/// What is done to a program before a frame, in this order.
+struct Set {
+    /// The structure it is handed.
+    take: Option<BuiltStructure>,
+    knobs: Vec<Knob>,
+    /// The nodes started over (one it does not compute has nothing to start over).
+    over: Vec<String>,
+}
+
+/// Waits for what there is to do; while a structure handed is waited for, frames are made though
+/// paused (a program takes one over as a run begins), the worlds held; `first`: a frame is made at once, as the first is; `told`: when the status
 /// was last asked for.
 fn next(shared: &Shared, first: bool, told: Option<Instant>) -> Next {
     let mut s = shared.lock();
@@ -245,26 +270,28 @@ fn next(shared: &Shared, first: bool, told: Option<Instant>) -> Next {
             s = shared.wake.wait(s).unwrap_or_else(PoisonError::into_inner);
             continue;
         }
-        if first || !s.knobs.is_empty() || s.jumped || !s.paused && s.pace.due() {
+        if first || s.take.is_some() || !s.knobs.is_empty() || s.jumped || s.goes_on() && s.pace.due() {
             s.asking = true;
             let knobs = std::mem::take(&mut s.knobs);
+            let held = s.held || s.paused && s.takes();
+            let (at, take) = s.take.take().unzip();
+            s.taking = at.or(s.taking);
             s.got.awaited |= s.asks_more();
             let (around, wanted) = (s.around.clone(), s.wanted());
             s.asked.clone_from(&wanted);
-            let chain = s.chain.clone();
-            let jumped = std::mem::take(&mut s.jumped);
-            return Next::Frame { pose: s.pose, size: s.size, held: s.held, around, wanted, knobs, chain, jumped };
+            let over = if std::mem::take(&mut s.jumped) { s.chain.clone() } else { vec![] };
+            return Next::Frame { pose: s.pose, size: s.size, held, around, wanted, set: Box::new(Set { take, knobs, over }) };
         }
         let stale = told.map_or(Duration::ZERO, |t| TOLD.saturating_sub(t.elapsed()));
         if stale.is_zero() {
             return Next::Status;
         }
-        let due = s.pace.wait().filter(|_| !s.paused).unwrap_or(stale);
+        let due = s.pace.wait().filter(|_| s.goes_on()).unwrap_or(stale);
         s = shared.wake.wait_timeout(s, due.min(stale)).unwrap_or_else(PoisonError::into_inner).0;
     }
 }
 
-/// Sets `knobs`, then makes a frame of inputs `values`, the inputs whose readers a knob remade
+/// Does as `set` says, then makes a frame of inputs `values`, the inputs whose readers a knob remade
 /// given what is held now of them by `boundary`; what the frame took.
 /// `wants`: the outputs asked for from this frame on, where they changed, named once the knobs are
 /// set: what is compiled for them is of the features switched.
@@ -272,20 +299,28 @@ fn next(shared: &Shared, first: bool, told: Option<Instant>) -> Next {
 /// program is made as a frame begins), and then those this one leaves to the next.
 fn shot(
     renderer: &dyn Isolated,
-    knobs: Vec<Knob>,
+    set: Set,
     mut values: Values,
     boundary: Option<&mut Boundary>,
     restarted: &mut Vec<String>,
     wants: Option<Option<Vec<String>>>,
 ) -> Result<Given, Failure> {
     let k = Instant::now();
-    let (mut knobs_refused, mut switched) = (vec![], false);
-    for knob in knobs {
+    let mut took = None;
+    if let Some(structure) = &set.take {
+        took = renderer.take_structure(structure).wait()?.err().map(Err);
+    }
+    let mut knobs_refused = vec![];
+    for knob in set.knobs {
         let node = knob.0.clone();
         let shot = renderer.shoot(vec![knob], false).wait()?;
         knobs_refused.extend(shot.refused.into_iter().map(|why| (node.clone(), why)));
         restarted.extend(shot.restarted);
-        switched |= shot.switched;
+        took = took.or(shot.took);
+    }
+    for node in set.over {
+        // Refused only of a node not computed, or by a failed program, as the frame says.
+        let _ = renderer.start_over(vec![node]).wait()?;
     }
     if let Some(names) = wants {
         // Answered before the frame, on the same thread; its failure is the frame's.
@@ -300,45 +335,21 @@ fn shot(
     let inputs = values.driven.into_iter().chain(values.worlds).collect();
     let mut shot = renderer.shoot_with(vec![], inputs, true).wait()?;
     *restarted = std::mem::take(&mut shot.restarted);
-    shot.switched |= switched;
-    Ok(Given { shot, knobs_refused, seconds: t.elapsed().as_secs_f64(), knobs_took: t - k })
-}
-
-/// `outputs` (`graph`'s) refined by the chain `setting` (`chain` holding it as it runs, made
-/// anew when its effects change but for their knobs, or the output it names) given `whole`, the
-/// whole view: the chain's output takes the place and name of the output it refined, which
-/// follows as `NAME bare`. Where the chain holds no effect or is refused, `outputs` stay as they
-/// are.
-fn refine(chain: &mut Option<Chain>, setting: &crate::chain::Setting, graph: &BuiltStructure, outputs: &mut Vec<Output>, whole: &[mr_core::InputValue]) -> Result<(), String> {
-    let effects = &setting.effects;
-    if effects.is_empty() {
-        *chain = None;
-        return Ok(());
-    }
-    let same = |c: &Chain| c.effects().iter().map(|e| &e.component).eq(effects.iter().map(|e| &e.component));
-    // Knobs only set are set in the running chain, its histories kept; one back at its default
-    // makes it anew.
-    let kept = |c: &Chain| same(c) && c.output() == setting.refines.as_deref() && c.effects().iter().zip(effects).all(|(a, b)| a.knobs.iter().all(|k| b.knobs.iter().any(|l| l.0 == k.0)));
-    match chain {
-        Some(c) if kept(c) => {
-            for (at, (a, b)) in c.effects().to_vec().iter().zip(effects).enumerate() {
-                for (knob, v) in b.knobs.iter().filter(|k| !a.knobs.contains(k)) {
-                    c.set_knob(at, knob, *v)?;
-                }
-            }
-        }
-        _ => *chain = Some(Chain::new(mr_parts::library(), effects.to_vec()).refining(setting.refines.as_deref())),
-    }
-    let c = chain.as_mut().expect("made above");
-    let at = c.refines(outputs)?;
-    let refined = c.frame(graph, outputs, whole)?;
-    let name = outputs[at].name.clone();
-    let bare = std::mem::replace(&mut outputs[at], Output { name, ..refined });
-    outputs.push(Output { name: format!("{} bare", bare.name), ..bare });
-    Ok(())
+    took = took.or(shot.took.take());
+    Ok(Given { shot, knobs_refused, seconds: t.elapsed().as_secs_f64(), knobs_took: t - k, took })
 }
 
 impl Shares {
+    /// Whether a structure is to be handed, or handed and not told of yet.
+    fn takes(&self) -> bool {
+        self.take.is_some() || self.taking.is_some()
+    }
+
+    /// Whether frames are asked for at its pace.
+    fn goes_on(&self) -> bool {
+        !self.paused || self.takes()
+    }
+
     /// The outputs a frame is to give: those shown (`None`: all) and those written every frame,
     /// each once, in order.
     fn wanted(&self) -> Option<Vec<String>> {
@@ -359,28 +370,25 @@ impl Shares {
 /// Drives `renderer`, running `graph`, until told to stop.
 fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &BuiltStructure, lib: &Library, around: &Around) {
     let mut boundary = Boundary::of(graph, lib, around);
-    // The structure as it runs: the knobs of its input nodes set live since are in it.
-    let mut graph = graph.clone();
     let (mut first, mut told) = (true, None::<Instant>);
     // The outputs last asked of the renderer: all, as it starts.
     let mut asked_for = None::<Vec<String>>;
-    // The chain of post effects as it runs, and why it did not, as last said.
-    let (mut chain, mut refused) = (None::<Chain>, None::<String>);
     // The inputs the next frame gives what is held now of: it is made at once.
     let mut restarted = vec![];
     loop {
         let mut given = None;
         let mut frame = None;
-        let mut asks = false;
+        let (mut asks, mut withheld) = (false, false);
         // The driver's turn giving a frame, and each part of it the driver ran itself.
         let (mut turn, mut parts) = (None, vec![]);
         match next(shared, first || !restarted.is_empty(), told) {
             Next::Stop => return,
             Next::Status => {}
-            Next::Frame { pose, size, held, around, wanted, knobs, chain: effects, jumped } => {
+            Next::Frame { pose, size, held, around, wanted, set } => {
                 let fed = Instant::now();
                 turn = Some(fed);
-                let wants = (wanted != asked_for).then(|| wanted.clone());
+                // Named again to a structure handed: it may give what the one before did not.
+                let wants = (wanted != asked_for || set.take.is_some()).then(|| wanted.clone());
                 asked_for = wanted;
                 let values = match &mut boundary {
                     Ok(b) => {
@@ -390,47 +398,38 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &BuiltStructure, lib: 
                     // Its compilation says why, where it belongs.
                     Err(_) => Ok(Values::default()),
                 };
-                let mut values = values.unwrap_or_else(|e| {
+                let values = values.unwrap_or_else(|e| {
                     shared.lock().got.said.push(e);
                     Values::default()
                 });
                 parts.push(("inputs: the worlds' and the driven values", fed.elapsed()));
-                let whole = std::mem::take(&mut values.whole);
                 let mut s = shared.lock();
                 // Whether an output waited for came is the program's to say, of this frame.
-                asks = first || !knobs.is_empty() || s.got.awaited;
+                asks = first || !set.knobs.is_empty() || s.got.awaited;
                 s.pace.asked();
                 drop(s);
-                let set: Vec<Knob> = knobs.iter().filter(|k| graph.inputs.iter().any(|i| i.name == k.0)).cloned().collect();
-                given = Some(shot(renderer, knobs, values, boundary.as_mut().ok(), &mut restarted, wants));
+                given = Some(shot(renderer, *set, values, boundary.as_mut().ok(), &mut restarted, wants));
                 if let Some(Ok(g)) = &given {
-                    for (input, knob, v) in set.into_iter().filter(|k| !g.knobs_refused.iter().any(|r| r.0 == k.0)) {
-                        let i = graph.inputs.iter_mut().find(|i| i.name == input).expect("one of its inputs");
-                        i.fields.retain(|f| f.0 != knob);
-                        i.fields.push((knob, v));
-                    }
                     parts.push(("set changed knobs", g.knobs_took));
                 }
-                shared.lock().pace.given();
-                if let Some(Ok(Given { shot: Shot { outputs: Ok(outputs), switched, .. }, .. })) = &mut given {
-                    let refined = Instant::now();
-                    if let Some(c) = chain.as_mut().filter(|_| jumped || *switched) {
-                        c.restart();
-                    }
-                    let why = refine(&mut chain, &effects, &graph, outputs, &whole).err();
-                    if why.is_some() && why != refused {
-                        shared.lock().got.said.extend(why.iter().map(|w| format!("the chain of post effects: {w}")));
-                    }
-                    refused = why;
-                    parts.push(("the chain of post effects", refined.elapsed()));
+                let mut s = shared.lock();
+                s.pace.given();
+                if let Some(Ok(g)) = &mut given
+                    && let Some(how) = g.took.take()
+                    && let Some(n) = s.taking.take()
+                {
+                    s.got.took.push((n, how));
                 }
+                // The first shown is of what it is handed.
+                withheld = first && s.taking.is_some();
+                drop(s);
                 frame = Some((around, size));
             }
         }
         let mut written = vec![];
         let wrote = Instant::now();
         if let (Some((around, size)), Some(Ok(Given { shot: Shot { outputs: Ok(outputs), .. }, .. }))) = (&frame, &given) {
-            for output in outputs.iter().filter(|o| around.write.contains(&o.name)) {
+            for output in outputs.iter().filter(|o| !withheld && around.write.contains(&o.name)) {
                 let to = around.files(&output.name);
                 if !to.is_empty() {
                     written.push((output.name.clone(), write(output, &to, *size)));
@@ -451,7 +450,7 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &BuiltStructure, lib: 
         let mut spent = std::mem::take(&mut shared.lock().got.spent);
         let mut s = shared.lock();
         s.asking &= given.is_none();
-        first &= given.is_none();
+        first &= given.is_none() || withheld;
         let got = &mut s.got;
         match given {
             Some(Ok(given)) => {
@@ -460,6 +459,7 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &BuiltStructure, lib: 
                 got.written.retain(|w| !written.iter().any(|n| n.0 == w.0));
                 got.written.append(&mut written);
                 match given.shot.outputs {
+                    Ok(_) if withheld => {}
                     Ok(outputs) => {
                         got.frames += 1;
                         spent.extend(got.outputs.replace(Arc::new(outputs)));
@@ -555,6 +555,16 @@ fn kept(new: Arc<Vec<Output>>, old: Arc<Vec<Output>>) -> (Arc<Vec<Output>>, Arc<
 
 /// A program in its renderer, its driver, and what was last taken from it.
 struct Run {
+    /// The structure it runs, the knobs set since among it, without the chain's nodes.
+    of: BuiltStructure,
+    /// What its program runs now, the chain's nodes among it, and, each by its number, the
+    /// structures handed since that it has not told of.
+    runs: BuiltStructure,
+    handed: Vec<(u64, BuiltStructure)>,
+    /// How many structures it was handed.
+    count: u64,
+    /// Why its program could not take over the one handed last.
+    untaken: Option<String>,
     /// Of a source built anew: what the session is once it is shown.
     rebuilt: Option<Box<Rebuilt>>,
     around: Arc<Around>,
@@ -573,6 +583,15 @@ struct Run {
     told: Told,
 }
 
+/// What a program is started to run: the structure it was compiled of, and the same with the
+/// chain's nodes, which are named; the program is handed that where it was not compiled of it.
+struct Begun {
+    of: BuiltStructure,
+    chained: BuiltStructure,
+    nodes: Vec<String>,
+    with_chain: bool,
+}
+
 /// What the log was told of a program's builds.
 #[derive(Default)]
 struct Told {
@@ -583,10 +602,15 @@ struct Told {
 }
 
 impl Run {
-    /// `graph` of `lib` running in `renderer`, which sets `knobs` first.
-    fn start(graph: &BuiltStructure, lib: &Library, (renderer, knobs): (Box<dyn Isolated + Send>, Vec<Knob>), around: Arc<Around>, shown: &Option<Vec<String>>, size: Option<[u32; 2]>, drive: &Drive) -> Run {
+    /// `begun` of `lib` running in `renderer`, which sets `knobs` first.
+    fn start(begun: Begun, lib: &Library, (renderer, knobs): (Box<dyn Isolated + Send>, Vec<Knob>), around: Arc<Around>, shown: &Option<Vec<String>>, size: Option<[u32; 2]>, drive: &Drive) -> Run {
         let name = renderer.name().to_string();
+        let Begun { of, chained, nodes, with_chain } = begun;
+        let handed = if with_chain || chained == of { vec![] } else { vec![(1, chained.clone())] };
+        let runs = if with_chain { chained } else { of.clone() };
         let shares = Shares {
+            take: handed.last().cloned(),
+            taking: None,
             pose: drive.pose.copied(),
             paused: drive.paused,
             held: drive.held,
@@ -596,21 +620,26 @@ impl Run {
             asked: None,
             knobs,
             jumped: false,
-            chain: drive.chain.clone(),
+            chain: nodes,
             pace: Live::new(&name, size, drive.cap, drive.want).expect("rates accepted before"),
             stop: false,
             asking: true,
             got: Got::default(),
         };
         let shared = Arc::new(Shared { shares: Mutex::new(shares), wake: Condvar::new() });
-        let (own, made, fed, of) = (shared.clone(), graph.clone(), around.clone(), lib.clone());
-        let driver = std::thread::Builder::new().name(format!("{name} driven")).spawn(move || self::drive(&own, &*renderer, &made, &of, &fed));
+        let (own, made, fed, lib) = (shared.clone(), runs.clone(), around.clone(), lib.clone());
+        let driver = std::thread::Builder::new().name(format!("{name} driven")).spawn(move || self::drive(&own, &*renderer, &made, &lib, &fed));
         let (driver, failure) = match driver {
             Ok(d) => (Some(d), None),
             Err(e) => (None, Some(Failure { at: "the renderer's driver".into(), reason: e.to_string() })),
         };
         shared.lock().got.failure = failure;
         Run {
+            count: handed.len() as u64,
+            of,
+            runs,
+            handed,
+            untaken: None,
             rebuilt: None,
             around,
             shared,
@@ -630,6 +659,51 @@ impl Run {
     fn tell(&self, change: impl FnOnce(&mut Shares)) {
         change(&mut self.shared.lock());
         self.shared.wake.notify_all();
+    }
+
+    /// Runs `chained`, the structure `of` with the chain's `nodes`, from now on: by the knobs that
+    /// differ where nothing else does, else handed it.
+    fn become_of(&mut self, of: BuiltStructure, (chained, nodes): (BuiltStructure, Vec<String>), lib: &Library) {
+        let knobs = knobs_of_both(&self.runs, &chained, lib).unwrap_or_default();
+        let same = bare(&self.runs) == bare(&chained);
+        let newest = self.handed.last().map(|h| &h.1);
+        let hand = newest.map_or(!same, |n| *n != chained);
+        for g in std::iter::once(&mut self.runs).chain(self.handed.iter_mut().map(|h| &mut h.1)) {
+            set_as(g, &chained);
+        }
+        if hand {
+            self.count += 1;
+            self.handed.push((self.count, chained.clone()));
+        }
+        self.of = of;
+        let take = hand.then_some((self.count, chained));
+        self.tell(|s| {
+            s.knobs.extend(knobs);
+            s.chain = nodes;
+            s.take = take.or(s.take.take());
+        });
+    }
+
+    /// Takes over what `took` tells of the structures handed; an output only the one before gave is
+    /// given no more.
+    fn told_of(&mut self, took: Vec<(u64, Result<(), String>)>) {
+        for (n, how) in took {
+            let Some(at) = self.handed.iter().position(|h| h.0 == n) else { continue };
+            let (_, runs) = self.handed.drain(..=at).next_back().expect("found");
+            match how {
+                Ok(()) => {
+                    let before = std::mem::replace(&mut self.runs, runs);
+                    let gone = |o: &Output| before.outputs.iter().any(|b| b.0 == o.name) && !self.runs.outputs.iter().any(|r| r.0 == o.name);
+                    if self.outputs.iter().any(gone) {
+                        let outputs = self.outputs.iter().filter(|o| !gone(o)).cloned().collect();
+                        self.outputs = Arc::new(outputs);
+                    }
+                }
+                // Another handed since may be taken.
+                Err(why) if self.handed.is_empty() => self.untaken = Some(why),
+                Err(_) => {}
+            }
+        }
     }
 
     /// Takes what its driver got (`written`: what was last written); the knobs refused, if a frame
@@ -669,8 +743,10 @@ impl Run {
                 written.push((output, text));
             }
         }
-        let refused = std::mem::take(&mut got.refused);
-        came.then_some(refused)
+        let (refused, took) = (came.then(|| std::mem::take(&mut got.refused)), std::mem::take(&mut got.took));
+        drop(s);
+        self.told_of(took);
+        refused
     }
 
     /// Says what its status tells of builds and swap checks for the first time, `laid` over its
@@ -681,7 +757,9 @@ impl Run {
             say.push(Said::new(Kind::Build, b.function.clone(), format!("built {b}")));
         }
         told.builds = s.builds.len();
-        let unrequested: Vec<String> = s.features.iter().filter_map(|f| laid.notice(f)).collect();
+        // The value before the chain is the one its program's output gives.
+        let own = s.features.iter().filter(|f| self.runs.outputs.iter().all(|o| o.0 != f.output) || self.of.outputs.iter().any(|o| o.0 == f.output));
+        let unrequested: Vec<String> = own.filter_map(|f| laid.notice(f)).collect();
         for n in unrequested.iter().filter(|n| !told.features.contains(n)) {
             say.push(Said::new(Kind::Other, "", n.clone()));
         }
@@ -707,10 +785,11 @@ impl Run {
     }
 
     /// Whether an output asked for is still to come in a frame, its program not computing it
-    /// yet. Not while paused: no frame is asked for, so none brings it.
+    /// yet, or a structure handed is not taken over yet. No output while paused: no frame is asked
+    /// for, so none brings it.
     fn awaits(&self) -> bool {
         let s = self.shared.lock();
-        !s.paused && s.got.failure.is_none() && (s.got.awaited || s.got.answered > self.frames || s.asks_more())
+        s.got.failure.is_none() && (s.takes() || !s.got.took.is_empty() || !s.paused && (s.got.awaited || s.got.answered > self.frames || s.asks_more()))
     }
 
     /// Whether a frame is under way, was given and not taken, or is to come for a knob or with
@@ -785,6 +864,9 @@ pub struct Speed {
     pub worst: f64,
 }
 
+/// Why the chain of a source whose worker cannot be handed a structure is not shown.
+const UNHANDED: &str = "the program running is its source's own, which cannot be handed another structure";
+
 /// An open program running.
 pub struct Session {
     name: String,
@@ -812,8 +894,14 @@ pub struct Session {
     around: Arc<Around>,
     /// The outputs shown or used ([`Session::show`]).
     shown: Option<Vec<String>>,
-    /// The chain of post effects its programs run on their outputs.
+    /// The chain of post effects run behind its programs' structures, and why it is not shown.
     chain: crate::chain::Setting,
+    unchained: Option<String>,
+    /// The structure last looked at with the chain's nodes, without the knobs of its nodes, the
+    /// options, and why it is refused.
+    looked: Option<(BuiltStructure, Options, Option<String>)>,
+    /// What there is to say at the next look.
+    unsaid: Vec<Said>,
     /// What was written last, per output.
     written: Vec<(String, String)>,
     leaving: Leaving,
@@ -961,33 +1049,49 @@ pub(crate) fn diagnosed(all: &[Diagnostic]) -> Vec<Invalid> {
     all.iter().filter(|d| d.error).map(|d| Invalid::new(at(d), &d.message)).collect()
 }
 
+/// `g` without what is set as it runs: the knobs of its nodes, its input nodes' fields, and which
+/// edges are observed.
+fn bare(g: &BuiltStructure) -> BuiltStructure {
+    let mut g = g.clone();
+    g.nodes.iter_mut().for_each(|n| n.knobs.clear());
+    g.inputs.iter_mut().for_each(|i| i.fields.clear());
+    g.edges.iter_mut().for_each(|e| e.observe = None);
+    g
+}
+
 /// The knobs to set to go from `a` to `b` (of nodes, and of input nodes: their fields), when
 /// nothing else differs but which edges are observed.
 fn knobs_between(a: &BuiltStructure, b: &BuiltStructure, lib: &Library) -> Option<Vec<Knob>> {
-    let bare = |g: &BuiltStructure| {
-        let mut g = g.clone();
-        g.nodes.iter_mut().for_each(|n| n.knobs.clear());
-        g.inputs.iter_mut().for_each(|i| i.fields.clear());
-        g.edges.iter_mut().for_each(|e| e.observe = None);
-        g
-    };
-    if bare(a) != bare(b) {
-        return None;
-    }
+    if bare(a) == bare(b) { knobs_of_both(a, b, lib) } else { None }
+}
+
+/// The input nodes `a` and `b` both have, each of both.
+fn both_inputs<'a>(a: &'a BuiltStructure, b: &'a BuiltStructure) -> impl Iterator<Item = (&'a InputSpec, &'a InputSpec)> {
+    b.inputs.iter().filter_map(|j| Some((a.inputs.iter().find(|i| i.name == j.name && i.ty == j.ty)?, j)))
+}
+
+/// The nodes `a` and `b` both have, of one component, each of both.
+fn both_nodes<'a>(a: &'a BuiltStructure, b: &'a BuiltStructure) -> impl Iterator<Item = (&'a NodeSpec, &'a NodeSpec)> {
+    b.nodes.iter().filter_map(|n| Some((a.nodes.iter().find(|m| m.id == n.id && m.component == n.component)?, n)))
+}
+
+/// The knobs to set for the nodes and input nodes `a` and `b` both have to be as in `b`; none where
+/// a knob set in `a` alone has no default known.
+fn knobs_of_both(a: &BuiltStructure, b: &BuiltStructure, lib: &Library) -> Option<Vec<Knob>> {
     let mut out = vec![];
-    for (i, j) in a.inputs.iter().zip(&b.inputs) {
+    for (i, j) in both_inputs(a, b) {
         for (field, v) in j.fields.iter().filter(|f| !i.fields.contains(f)) {
             out.push((j.name.clone(), field.clone(), *v));
         }
         // A feature of the system said no longer is as where unsaid.
         for f in OF_SYSTEM {
-            let said = |i: &mr_core::structure::InputSpec| i.fields.iter().any(|(n, _)| n == f.name);
+            let said = |i: &InputSpec| i.fields.iter().any(|(n, _)| n == f.name);
             if said(i) && !said(j) {
                 out.push((j.name.clone(), f.name.into(), f64::from(u8::from(f.default))));
             }
         }
     }
-    for (m, n) in a.nodes.iter().zip(&b.nodes) {
+    for (m, n) in both_nodes(a, b) {
         for (knob, v) in n.knobs.iter().filter(|k| !m.knobs.contains(k)) {
             out.push((n.id.clone(), knob.clone(), *v));
         }
@@ -1006,6 +1110,18 @@ fn features_of(g: &BuiltStructure, lib: &Library) -> Vec<(String, &'static str, 
         parts.map_or(&[][..], |p| p.stated).iter().map(|f| (i.name.clone(), *f, said(f))).collect::<Vec<_>>()
     };
     g.inputs.iter().flat_map(of).collect()
+}
+
+/// The nodes and input nodes `g` and `as_in` both have are set in `g` as in `as_in`.
+fn set_as(g: &mut BuiltStructure, as_in: &BuiltStructure) {
+    let fields: Vec<_> = both_inputs(g, as_in).map(|(_, j)| (j.name.clone(), j.fields.clone())).collect();
+    let knobs: Vec<_> = both_nodes(g, as_in).map(|(_, n)| (n.id.clone(), n.knobs.clone())).collect();
+    for (name, fields) in fields {
+        g.inputs.iter_mut().filter(|i| i.name == name).for_each(|i| i.fields.clone_from(&fields));
+    }
+    for (id, knobs) in knobs {
+        g.nodes.iter_mut().filter(|n| n.id == id).for_each(|n| n.knobs.clone_from(&knobs));
+    }
 }
 
 impl Session {
@@ -1052,7 +1168,10 @@ impl Session {
         s.reasons = std::mem::take(&mut source.reasons);
         s.hosted = Some(Hosted { file: source.file, host: source.host, settings: source.settings, base: graph, watch, pending: None, runs });
         match source.started.take().filter(|_| around.options == Options::default() && features_of(&s.runs, &s.lib) == features_of(&s.graph, &s.lib)) {
-            Some(worker) => s.run(Box::new(worker), vec![], drive),
+            Some(worker) => {
+                let begun = s.begun(&s.runs.clone(), false);
+                s.run(Box::new(worker), vec![], begun, drive);
+            }
             None => s.compile(drive),
         }
         s
@@ -1076,6 +1195,9 @@ impl Session {
             around: Arc::new(around.clone()),
             shown: None,
             chain: drive.chain.clone(),
+            unchained: None,
+            looked: None,
+            unsaid: vec![],
             written: vec![],
             leaving,
             hosted: None,
@@ -1085,10 +1207,92 @@ impl Session {
         }
     }
 
+    /// `graph` with the chain's nodes behind it and those nodes; where the chain is refused, `graph`
+    /// alone, the reason said once. One whose program would be refused is refused here, so a chain
+    /// never keeps a program from running.
+    fn chained(&mut self, graph: &BuiltStructure, lib: &Library) -> (BuiltStructure, Vec<String>) {
+        let effects = &self.chain.effects;
+        let made = match effects.is_empty() {
+            true => Ok((graph.clone(), vec![])),
+            false => appended(graph, lib, effects, self.chain.refines.as_deref()).and_then(|g| {
+                let options = self.around.options;
+                let mut form = g.clone();
+                form.nodes.iter_mut().for_each(|n| n.knobs.clear());
+                if self.looked.as_ref().is_none_or(|l| (&l.0, l.1) != (&form, options)) {
+                    let mut refused = Program::refused(&g, lib, options);
+                    // Not for the chain: what the structure alone is refused for (it is the
+                    // program's to say), as a source's own components, which run in its worker.
+                    if !refused.is_empty() {
+                        let own = Program::refused(graph, lib, options);
+                        refused.retain(|r| !own.contains(r));
+                    }
+                    self.looked = Some((form, options, (!refused.is_empty()).then(|| said(&refused))));
+                }
+                match self.looked.as_ref().and_then(|l| l.2.clone()) {
+                    Some(why) => Err(why),
+                    None => Ok((g, names(graph, effects))),
+                }
+            }),
+        };
+        self.unshown(made.as_ref().err().cloned());
+        made.unwrap_or_else(|_| (graph.clone(), vec![]))
+    }
+
+    /// Why the chain is not shown, said where it was not already.
+    fn unshown(&mut self, why: Option<String>) {
+        if self.unchained != why {
+            self.unsaid.extend(why.iter().map(|w| Said::new(Kind::Refused, "", format!("the chain of post effects is not shown: {w}"))));
+            self.unchained = why;
+        }
+    }
+
+    /// What a program compiled of `of` is started to run, or, where `with_chain`, of it with the
+    /// chain's nodes.
+    fn begun(&mut self, of: &BuiltStructure, with_chain: bool) -> Begun {
+        let (chained, nodes) = self.chained(of, &self.lib.clone());
+        Begun { of: of.clone(), chained, nodes, with_chain }
+    }
+
+    /// Every program runs the chain as it is now.
+    fn rechain(&mut self) {
+        if self.unhanded {
+            let none = self.chain.effects.is_empty();
+            return self.unshown((!none).then(|| UNHANDED.into()));
+        }
+        let (mut current, mut next) = (self.current.take(), self.next.take());
+        for run in current.iter_mut().chain(&mut next) {
+            let lib = run.rebuilt.as_ref().map_or(&self.lib, |r| &r.lib).clone();
+            let of = run.of.clone();
+            let chained = self.chained(&of, &lib);
+            run.become_of(of, chained, &lib);
+        }
+        (self.current, self.next) = (current, next);
+    }
+
+    /// The outputs the chain gives beside its program's: the bare value of the one it refines.
+    pub fn beside(&self) -> Vec<String> {
+        let mut out: Vec<String> = vec![];
+        for run in self.current.iter().chain(&self.next) {
+            let given = &run.handed.last().map_or(&run.runs, |h| &h.1).outputs;
+            let more = given.iter().filter(|o| run.of.outputs.iter().all(|p| p.0 != o.0)).map(|o| o.0.clone());
+            for name in more {
+                if !out.contains(&name) {
+                    out.push(name);
+                }
+            }
+        }
+        out
+    }
+
     /// Makes a program of the structure anew, beside the one running: in its host's worker, the
     /// knobs set live set first, or as `drive` launches one; of a source that never built,
     /// none.
     fn compile(&mut self, drive: &Drive) {
+        if self.hosted.as_ref().is_some_and(|h| h.host.is_none()) {
+            return;
+        }
+        let mut begun = self.begun(&self.runs.clone(), true);
+        let graph = &begun.chained;
         let (name, options) = (&self.name, self.around.options);
         let (renderer, knobs): (Box<dyn Isolated + Send>, _) = match (&self.hosted, drive.launch) {
             (Some(Hosted { host: None, .. }), _) => return,
@@ -1102,7 +1306,7 @@ impl Session {
                     command.args(settings.words());
                     command
                 };
-                let handed = Worker::start_built(name, command(), "", &self.runs);
+                let handed = Worker::start_built(name, command(), "", graph);
                 self.unhanded = handed.is_err();
                 match handed {
                     Ok(worker) => (Box::new(worker), vec![]),
@@ -1114,14 +1318,14 @@ impl Session {
                 }
             }
             (None, Launch::TestThread) => {
-                let (graph, lib) = (self.runs.clone(), self.lib.clone());
+                let (graph, lib) = (graph.clone(), self.lib.clone());
                 (Box::new(Renderer::start(name, move || Program::compile_with(&graph, &lib, options))), vec![])
             }
             (None, Launch::Process(command)) => match (command(&options), &self.shipped) {
                 // The structure shown, as opened with its settings and set live since, compiled
                 // with the library the program of that name assembles. A shipped program's
                 // structure holds nothing only the system sets.
-                (Ok(command), Some(program)) => match Worker::start_built(name, command, program, &self.runs) {
+                (Ok(command), Some(program)) => match Worker::start_built(name, command, program, graph) {
                     Ok(worker) => (Box::new(worker), vec![]),
                     Err(e) => (Box::new(Renderer::start(name, move || Err(e.clone()))), vec![]),
                 },
@@ -1133,13 +1337,18 @@ impl Session {
                 }
             },
         };
-        self.run(renderer, knobs, drive);
+        if self.unhanded {
+            (begun.chained, begun.nodes) = (begun.of.clone(), vec![]);
+            let none = self.chain.effects.is_empty();
+            self.unshown((!none).then(|| UNHANDED.into()));
+        }
+        self.run(renderer, knobs, begun, drive);
     }
 
-    /// Runs the structure in `renderer` (setting `knobs` first) beside the one running.
-    fn run(&mut self, renderer: Box<dyn Isolated + Send>, knobs: Vec<Knob>, drive: &Drive) {
+    /// Runs `begun` in `renderer` (setting `knobs` first) beside the one running.
+    fn run(&mut self, renderer: Box<dyn Isolated + Send>, knobs: Vec<Knob>, begun: Begun, drive: &Drive) {
         self.started += 1;
-        let run = Run::start(&self.runs, &self.lib, (renderer, knobs), self.around.clone(), &self.shown, self.size, drive);
+        let run = Run::start(begun, &self.lib, (renderer, knobs), self.around.clone(), &self.shown, self.size, drive);
         if let Some(old) = self.next.replace(run) {
             self.leaving.leave(old);
         }
@@ -1221,7 +1430,9 @@ impl Session {
         };
         let rebuilt = Rebuilt { graph, reported, lib: lib.clone(), host, text, runs: asked.clone() };
         let (old_runs, old_lib) = (std::mem::replace(&mut self.runs, asked), std::mem::replace(&mut self.lib, lib));
-        self.run(Box::new(worker), knobs, drive);
+        let begun = self.begun(&self.runs.clone(), false);
+        self.unhanded = false;
+        self.run(Box::new(worker), knobs, begun, drive);
         (self.runs, self.lib) = (old_runs, old_lib);
         if let Some(run) = &mut self.next {
             run.rebuilt = Some(Box::new(rebuilt));
@@ -1278,7 +1489,18 @@ impl Session {
             // Set on a failed program, a knob would be refused: it is in the structure, for the
             // restart.
             // A source's reasons are its build's: its program runs.
-            (Some(knobs), Some(run)) if self.reasons.is_empty() || self.hosted.is_some() => run.tell(|s| s.knobs.extend(knobs)),
+            (Some(knobs), Some(run)) if self.reasons.is_empty() || self.hosted.is_some() => match self.unhanded {
+                true => {
+                    run.of = self.runs.clone();
+                    run.tell(|s| s.knobs.extend(knobs));
+                }
+                false => {
+                    let lib = run.rebuilt.as_ref().map_or(&self.lib, |r| &r.lib).clone();
+                    let chained = self.chained(&self.runs.clone(), &lib);
+                    let run = self.next.as_mut().or(self.current.as_mut()).expect("just looked at");
+                    run.become_of(self.runs.clone(), chained, &lib);
+                }
+            },
             _ => self.compile(drive),
         }
     }
@@ -1314,7 +1536,7 @@ impl Session {
     }
 
     /// Says the next frame does not continue the last (the view was set, not moved on): the
-    /// chain of post effects restarts every history with it.
+    /// chain of post effects starts every history over with it.
     pub fn jump(&mut self) {
         for run in self.current.iter_mut().chain(&mut self.next) {
             run.tell(|s| s.jumped = true);
@@ -1387,10 +1609,9 @@ impl Session {
         }
         if self.chain != *drive.chain {
             self.chain = drive.chain.clone();
-            for run in self.current.iter_mut().chain(&mut self.next) {
-                run.tell(|s| s.chain.clone_from(&self.chain));
-            }
+            self.rechain();
         }
+        say.append(&mut self.unsaid);
         let rates = (self.rates != (drive.cap, drive.want)).then_some((drive.cap, drive.want));
         self.rates = (drive.cap, drive.want);
         for run in self.current.iter_mut().chain(&mut self.next) {
@@ -1447,6 +1668,12 @@ impl Session {
             if let Some(run) = &mut self.current {
                 run.news(&self.laid, say);
             }
+            if let Some(why) = self.current.as_mut().and_then(|r| r.untaken.take())
+                && self.next.is_none()
+            {
+                say.push(Said::new(Kind::Other, "", format!("the chain of post effects is compiled into a new program: {why}")));
+                self.compile(drive);
+            }
         }
     }
 
@@ -1481,7 +1708,8 @@ impl Session {
             Some(r) if r.awaits() => State::Compiling { runs },
             Some(r) if r.building => State::Building,
             Some(r) => {
-                let features = r.status.iter().flat_map(|s| &s.features);
+                let own = |f: &&Supported| r.of.outputs.iter().any(|o| o.0 == f.output) || r.runs.outputs.iter().all(|o| o.0 != f.output);
+                let features = r.status.iter().flat_map(|s| &s.features).filter(own);
                 let left_out = features.flat_map(|f| self.laid.left_out(f).into_iter().map(|l| format!("{l} ({})", f.output)));
                 State::Runs { left_out: left_out.collect() }
             }

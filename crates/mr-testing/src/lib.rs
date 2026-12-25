@@ -1,5 +1,6 @@
 //! What the crates' tests share: the shipped renderers' structures, a program's frames at a size.
 
+pub mod divided;
 pub mod drawn;
 pub mod exact;
 pub mod holders;

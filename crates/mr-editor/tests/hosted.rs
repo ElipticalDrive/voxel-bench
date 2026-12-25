@@ -815,3 +815,28 @@ fn a_conversion_of_the_program_is_shown_unchecked() {
     let texts = shown("shade");
     assert!(!texts.iter().any(|t| t == "unchecked") && texts.iter().any(|t| t == "technique"), "{texts:?}");
 }
+
+/// A source's program that can be handed the chain's nodes shows its first frame with them; one
+/// whose structure cannot be handed (it holds what only the system sets) is shown without, saying
+/// so, and runs on.
+#[test]
+fn a_sources_program_shows_the_chain_or_says_it_does_not() {
+    let file = scratch("chained");
+    let effect = mr_editor::chain::Effect::new("temporal_accumulate", &[]);
+    let chain = mr_editor::chain::Setting { effects: vec![effect], refines: Some("image".into()) };
+    let drive = Drive { chain: &chain, launch: Launch::TestThread, held: true, ..Drive::default() };
+    for handed in [true, false] {
+        let mut doc = Document::open(&file).unwrap();
+        let mut source = doc.take_source().expect("run by its host");
+        source.reported.structure.checked = !handed;
+        let around = Around { world: mr_testing::worlds_chosen(doc.graph()).first().map(|c| c.1.clone()), ..Around::default() };
+        let mut s = Session::hosted("chained", source, &around, &drive, Leaving::default());
+        s.shown_at(SIZE);
+        let said = until(&mut s, &drive, "a frame, at rest", |s| !s.outputs().is_empty() && matches!(s.state(), State::Runs { .. } | State::Building));
+        let bare = s.outputs().iter().any(|o| o.name == "image bare");
+        let not: Vec<_> = said.iter().filter(|w| w.text.contains("the chain of post effects is not shown")).collect();
+        assert_eq!((bare, not.len()), (handed, usize::from(!handed)), "{said:?}");
+        let frames = s.counts().1;
+        until(&mut s, &drive, "more frames", |s| s.counts().1 > frames + 1);
+    }
+}

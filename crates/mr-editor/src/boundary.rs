@@ -799,9 +799,9 @@ pub fn asked(graph: &BuiltStructure, lib: &Library, around: &Around) -> Asked {
 
 /// The feeds of one program's input nodes.
 pub(crate) struct Boundary {
+    /// Its input nodes' values, each holding every part of its type: whatever its program's nodes
+    /// read of it, the chain of post effects' among them, is there.
     given: Given,
-    /// The same inputs holding every part of their types: the chain's.
-    whole: Given,
     steered: Vec<(String, Viewpoint)>,
     sizes: Vec<(String, Dimensions)>,
     feeder: Feeder,
@@ -819,13 +819,10 @@ pub(crate) struct Boundary {
 /// The values of a frame's inputs.
 #[derive(Clone, Default)]
 pub(crate) struct Values {
-    /// Those steered and sized.
+    /// Those steered and sized, each the whole value.
     pub driven: Vec<InputValue>,
     /// Those of the worlds (none: as they were).
     pub worlds: Vec<InputValue>,
-    /// Those driven, each holding every part of its type: the whole view the chain of post
-    /// effects is given.
-    pub whole: Vec<InputValue>,
 }
 
 impl Boundary {
@@ -837,8 +834,7 @@ impl Boundary {
         let read = BuiltStructure { inputs: graph.inputs.iter().filter(|i| is_read(graph, &i.name)).cloned().collect(), ..graph.clone() };
         let graph = BuiltStructure { inputs: read.inputs.clone(), ..BuiltStructure::default() };
         Ok(Boundary {
-            given: Given::of(&read, lib)?,
-            whole: Given::whole(&read, lib)?,
+            given: Given::whole(&read, lib)?,
             steered: flown::steered(&graph, lib),
             sizes: mr_parts::dimensioned(&mr_parts::inputs_of(&graph)),
             feeder,
@@ -866,10 +862,8 @@ impl Boundary {
             fields.extend(self.sizes.iter().map(|(name, d)| (name.clone(), d.set(size))));
         }
         self.frames = self.frames.wrapping_add(1);
-        let mut whole = fields.clone();
         fields.extend(self.given.numbered(self.frames));
-        whole.extend(self.whole.numbered(self.frames));
-        for (name, set) in fields.iter_mut().chain(&mut whole) {
+        for (name, set) in &mut fields {
             set.retain(|f| !self.typed.iter().any(|t| t.0 == *name && t.1 == f.0));
             // A field driven has no value of the editor's ([`Change::Drive`]).
             let own = self.fields.iter().filter(|f| f.0 == *name && !set.iter().any(|s| s.0 == f.1));
@@ -879,13 +873,12 @@ impl Boundary {
         // An input none of whose fields is driven keeps its value in the structure, given all the
         // same: it may have been driven before.
         let driven = self.given.words(fields)?;
-        let whole = self.whole.words(whole)?;
         let mut worlds = vec![];
         if !held || self.fed == 0 {
             worlds = self.feeder.values();
             self.fed += 1;
         }
-        Ok(Values { driven, worlds, whole })
+        Ok(Values { driven, worlds })
     }
 
     /// What is held now of the fed inputs of `inputs` whose values are changes (the whole world,
