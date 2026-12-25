@@ -560,6 +560,7 @@ N6g p  must   all f: Function | band(f) > 1 => (domain(f) = Items or domain(f) =
                 and (no i: Input | reads(f, i, OwnIndex))
               -- a band of no call is a mismatch of facts; each refusal names the function
 N6h p  must   all f: Function | band(f) > 1 => "at most the largest band each API it has code for runs (scalar any, WGSL 256); a wider one is refused, naming both"
+N6d o:12-25 may  "any function of a node writes the node's state, several of them too; their safety from each other is the node's own plan, and failing at it is the node being incorrect, no matter of its contract"
 N6b o  must   all f: Function | writes(f, State) and not declares(f, reads(State)) => state_from_declared_reads(f)
               -- a function states what it reads, its own state included; the checker runs it twice on equal
               -- reads from different starting states and shows a differing one

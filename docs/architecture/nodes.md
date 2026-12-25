@@ -2,6 +2,9 @@
 
 - A node owns state and exposes callable functions. It has no loop of its own and no executive
   control: it never decides when it runs.
+- Any function of a node may write the node's state, several of them too. How they keep out of
+  each other's way is the node's own plan; a node failing at it is incorrect, its author's
+  error and no matter of its contract (owner, 2026-12-25).
 - A node states the default value of each of its knobs: any value, not necessarily off
   (owner, 2026-12-23). One stated without a default has the global one, 0, and a warning says
   so (owner, 2026-12-24).
