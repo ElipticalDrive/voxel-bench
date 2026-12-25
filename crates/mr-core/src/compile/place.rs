@@ -20,21 +20,21 @@ type Placed = (HashMap<Call, usize>, HashMap<usize, HashSet<usize>>, Vec<(usize,
 /// The refusals of placement only a node's object can give: each of `wanted` whose node's object
 /// does not take words ([`DynNode::takes_words`]). Those objects alone are made for it, and kept
 /// in `objects` for the program.
-pub(super) fn words_refused(wanted: Vec<(usize, Invalid)>, objects: &mut [Object], nodes: &[Node], given: Given) -> Vec<Invalid> {
+pub(super) fn words_refused(wanted: Vec<(usize, Invalid)>, objects: &mut [Object], nodes: &[Node], given: Given) -> Vec<(usize, Invalid)> {
     let refused = |(n, refusal): (usize, Invalid)| match objects[n].made(&nodes[n], given) {
-        Ok(object) => (!object.takes_words()).then_some(refusal),
-        Err(e) => Some(e),
+        Ok(object) => (!object.takes_words()).then_some((n, refusal)),
+        Err(e) => Some((n, e)),
     };
     wanted.into_iter().filter_map(refused).collect()
 }
 
-/// Checks that every function has code for the engine it runs on, that the engine offers what
-/// it does, that every optional function required is offered or given by an adapter there, and
-/// that every value read on another engine can cross; returns the open functions
-/// whose callable value a native caller reads, with that caller's engine, and the engines
-/// shadows are called on, and what it refuses, each with its node. Where only a node's object can
-/// say whether it takes words, placement goes on as if it did, the refusal kept for
-/// [`words_refused`]. What a node of `unsure` does or runs on is not known: its functions are not
+/// Checks that every function of `used` (what nothing reads never runs: [`super::fuse::used`]) has
+/// code for the engine it runs on, that the engine offers what it does, that every optional function
+/// required is offered or given by an adapter there, and that every value read on another engine can
+/// cross; returns the open functions whose callable value a native caller reads, with that caller's
+/// engine, and the engines shadows are called on, and what it refuses, each with its node. Where only
+/// a node's object can say whether it takes words, placement goes on as if it did, the refusal kept
+/// for [`words_refused`]. What a node of `unsure` does or runs on is not known: its functions are not
 /// placed, nor what it writes.
 pub(super) fn place(
     plan: &Plan,
@@ -42,6 +42,7 @@ pub(super) fn place(
     exec: &[Vec<usize>],
     states: &[NodeState],
     unsure: &HashSet<usize>,
+    used: &HashSet<Call>,
 ) -> (Placed, Vec<(usize, Invalid)>) {
     let mut p = Placing {
         plan,
@@ -57,7 +58,7 @@ pub(super) fn place(
     };
     for (n, node) in plan.nodes.iter().enumerate().filter(|(n, _)| !unsure.contains(n)) {
         for (f, decl) in node.decl.functions.iter().enumerate() {
-            if decl.domain != Domain::Open {
+            if decl.domain != Domain::Open && used.contains(&(n, f)) {
                 p.todo.extend(exec[n].iter().map(|&e| (n, f, e)));
             }
         }
@@ -73,18 +74,69 @@ pub(super) fn place(
         }
     }
     given_along(plan, &mut p.shadow_engines);
-    p.errors.extend(unadapted(plan, engines, exec, &seen));
+    let placed = seen.iter().map(|&(n, f, _)| (n, f)).collect();
+    p.errors.extend(misread(plan, unsure, used, placed));
+    p.errors.extend(unadapted(plan, engines, exec, &seen, used));
     ((p.native_open, p.shadow_engines, p.words), p.errors)
+}
+
+/// Why input `input` of node `n`, read as `how` says, is of another kind than what is bound to it:
+/// open functions read as a stored value, or a stored value called.
+fn other_kind(plan: &Plan, n: usize, input: usize, how: Access) -> Option<Invalid> {
+    let node = &plan.nodes[n];
+    let slot = node.bound[input]?;
+    // (One of an edge refused has none.)
+    let &(p, g) = plan.writer.get(&slot)?;
+    let callable = plan.out_kind(p, g, plan.writer_port(slot)) == Out::Callable;
+    let at = || format!("{}.{}", node.id, node.decl.inputs[input].name);
+    match (how, callable) {
+        (Access::Calls, false) => Some(invalid(at(), "is called, and what is bound to it is stored, not open")),
+        (Access::Calls, true) | (_, false) => None,
+        (_, true) => Some(invalid(at(), "is read as stored, and what is bound to it is open")),
+    }
+}
+
+/// The reads of another kind than what is bound ([`other_kind`]) of the functions not `used`, and of
+/// the open functions they call, but those `placed`, whose reads were checked: a structure wired
+/// wrongly is refused wherever its nodes stand, whatever reads them.
+fn misread(plan: &Plan, unsure: &HashSet<usize>, used: &HashSet<Call>, placed: HashSet<Call>) -> Vec<(usize, Invalid)> {
+    let (mut refused, mut seen) = (vec![], placed);
+    let mut todo: Vec<Call> = plan
+        .nodes
+        .iter()
+        .enumerate()
+        .flat_map(|(n, node)| node.decl.functions.iter().enumerate().map(move |(f, decl)| ((n, f), decl)))
+        .filter(|(c, decl)| decl.domain != Domain::Open && !used.contains(c))
+        .map(|(c, _)| c)
+        .collect();
+    while let Some((n, f)) = todo.pop() {
+        if unsure.contains(&n) || plan.shadow.contains_key(&n) || !seen.insert((n, f)) {
+            continue;
+        }
+        for r in &plan.nodes[n].decl.functions[f].reads {
+            let Read::Input { input, how } = *r else { continue };
+            match other_kind(plan, n, input, how) {
+                Some(e) => refused.push((n, e)),
+                None if how == Access::Calls => {
+                    todo.extend(plan.nodes[n].bound[input].and_then(|slot| plan.writer.get(&slot)));
+                }
+                None => {}
+            }
+        }
+    }
+    refused
 }
 
 /// Refuses each input requiring an optional function its provider (or its type's empty value,
 /// where it holds that in some runs) lacks where its type states no
 /// adapter in an API the code calling it runs in, the first such API named: open functions run
 /// where their callers run, whatever unit their own node is in (`placed`: each function placed,
-/// with its engine); of an input no function placed calls, the APIs of its node's own unit.
-fn unadapted(plan: &Plan, engines: &[Engine], exec: &[Vec<usize>], placed: &HashSet<(usize, usize, usize)>) -> Vec<(usize, Invalid)> {
+/// with its engine); of an input no function placed calls, the APIs of its node's own unit; of a node
+/// not `used`, which runs nowhere, any API at all.
+fn unadapted(plan: &Plan, engines: &[Engine], exec: &[Vec<usize>], placed: &HashSet<(usize, usize, usize)>, used: &HashSet<Call>) -> Vec<(usize, Invalid)> {
     let mut refused = vec![];
     for (n, node) in plan.nodes.iter().enumerate() {
+        let runs = used.iter().any(|c| c.0 == n);
         for (i, inp) in node.decl.inputs.iter().enumerate() {
             let required = plan.adapted(n, i, true);
             if required.is_empty() {
@@ -99,6 +151,7 @@ fn unadapted(plan: &Plan, engines: &[Engine], exec: &[Vec<usize>], placed: &Hash
                 let lacks = |e: &&usize| {
                     let engine = &engines[**e];
                     match engine.facts.native {
+                        _ if !runs => f.native.is_none() && f.adapter.is_empty(),
                         true => f.native.is_none(),
                         false => !f.adapter.iter().any(|(a, _)| *a == engine.api),
                     }
@@ -254,19 +307,16 @@ impl Placing<'_> {
         let (plan, node, engine) = (self.plan, &self.plan.nodes[n], &self.engines[e]);
         // An unconnected input is not read: the node sees it is not there.
         let Some(slot) = node.bound[input] else { return };
+        if let Some(e) = other_kind(plan, n, input, how) {
+            self.errors.push((n, e));
+            return;
+        }
         let (p, g) = plan.writer[&slot];
-        let port = plan.writer_port(slot);
-        let callable = plan.out_kind(p, g, port) == Out::Callable;
-        let at = format!("{}.{}", node.id, node.decl.inputs[input].name);
-        match (how, callable) {
-            (Access::Calls, true) => self.todo.push((p, g, e)),
-            (Access::Calls, false) => {
-                self.errors.push((n, invalid(at, "is called, and what is bound to it is stored, not open")))
-            }
-            (_, true) => self.errors.push((n, invalid(at, "is read as stored, and what is bound to it is open"))),
+        match how {
+            Access::Calls => self.todo.push((p, g, e)),
             // Written nowhere known, whether it crosses is not known.
-            (_, false) if self.exec[p].is_empty() => {}
-            (_, false) => {
+            _ if self.exec[p].is_empty() => {}
+            _ => {
                 // Rust values pass between native engines as they are; anything else crosses as
                 // words, which code holding words also needs a type for.
                 let stored = node.decl.inputs[input].stored;
@@ -277,7 +327,7 @@ impl Placing<'_> {
                 };
                 if !ok {
                     self.errors.push((n, Invalid::unfit(
-                        at,
+                        format!("{}.{}", node.id, node.decl.inputs[input].name),
                         format!(
                             "{} is written in {}, read in {}, and has no stored form to cross",
                             node.decl.inputs[input].category_name(),

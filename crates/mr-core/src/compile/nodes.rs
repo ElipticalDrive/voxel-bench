@@ -112,6 +112,10 @@ pub(super) struct Making<'a> {
     pub(super) feature_own: Vec<(Call, usize)>,
     /// The nodes of the structure (by id) refused, of which nothing says what they are made of.
     pub(super) unmade: HashSet<String>,
+    /// Per node that cannot run as it is placed, why, and those of which nothing more can be said
+    /// there ([`Planned`]).
+    pub(super) misfits: Vec<(usize, Invalid)>,
+    pub(super) homeless: HashSet<usize>,
 }
 
 impl Making<'_> {
@@ -226,6 +230,11 @@ pub(crate) struct Planned {
     decl: Component,
     own: Vec<usize>,
     chosen: Vec<(usize, usize)>,
+    /// Why it cannot run as it is placed, a refusal only where something reads what it makes
+    /// ([`super::fuse::used`]); and whether nothing more can be said of where it runs: its component
+    /// has no code there.
+    unfit: Vec<Invalid>,
+    homeless: bool,
     knobs: Knobs,
 }
 
@@ -253,10 +262,10 @@ pub(crate) fn plan_nodes(
             continue;
         }
         match made_of(structure, lib, given, &units, &devices, spec, &mut errors) {
-            Ok((decl, own, left_out, chosen)) => {
-                let on: Vec<&str> = chosen.iter().map(|&(d, _)| devices.slots[d].name).collect();
-                let knobs = Knobs { left_out, ..knobs_of(lib, structure, spec, &decl, &on, &mut errors) };
-                planned.push(Some(Planned { decl, own, chosen, knobs }));
+            Ok((made, left_out)) => {
+                let on: Vec<&str> = made.chosen.iter().map(|&(d, _)| devices.slots[d].name).collect();
+                let knobs = Knobs { left_out, ..knobs_of(lib, structure, spec, &made.decl, &on, &mut errors) };
+                planned.push(Some(Planned { knobs, ..made }));
             }
             Err(e) => {
                 errors.push(e);
@@ -289,10 +298,14 @@ pub(super) fn make_nodes<'a>(
         empty: HashMap::new(),
         feature_own: vec![],
         unmade: structure.nodes.iter().zip(planned).filter(|(_, p)| p.is_none()).map(|(n, _)| n.id.clone()).collect(),
+        misfits: vec![],
+        homeless: HashSet::new(),
     };
     let made = structure.nodes.iter().zip(planned).filter_map(|(n, p)| Some((n, p.as_ref()?)));
-    for (spec, Planned { decl, own, chosen, knobs }) in made {
+    for (spec, Planned { decl, own, chosen, unfit, homeless, knobs }) in made {
         let n = m.nodes.len();
+        m.misfits.extend(unfit.iter().map(|e| (n, e.clone())));
+        m.homeless.extend(homeless.then_some(n));
         m.feature_own.extend(own.iter().enumerate().filter(|&(f, &k)| f != k).map(|(f, &k)| ((n, f), k)));
         let mut engines = vec![];
         for &(device, api) in chosen {
@@ -309,11 +322,12 @@ pub(super) fn make_nodes<'a>(
     (m, errors)
 }
 
-/// What a node is made of but its knobs ([`Planned`]), and the reads its features left out
+/// What a node is made of, its knobs not set yet, and the reads its features left out
 /// ([`Knobs::left_out`]).
-type MadeOf = (Component, Vec<usize>, Vec<(&'static str, usize)>, Vec<(usize, usize)>);
+type MadeOf = (Planned, Vec<(&'static str, usize)>);
 
-/// What node `spec` is made of, or why that is not known; what else is refused of it in `errors`.
+/// What node `spec` is made of, or why that is not known; what else is refused of it, used or not, in
+/// `errors`.
 fn made_of(
     structure: &BuiltStructure,
     lib: &Library,
@@ -337,9 +351,9 @@ fn made_of(
         errors.push(wrong(format!("no unit `{}`", spec.unit.as_deref().unwrap_or_default())));
     }
     let group = system.is_none() && spec.unit.as_deref().and_then(|u| structure.topology.unit(u)).is_some_and(UnitSpec::is_group);
-    let mut chosen = vec![];
+    let (mut chosen, mut unfit) = (vec![], vec![]);
     for member in unit.into_iter().flatten() {
-        let on = match choose(lib, devices, member, spec, &decl) {
+        let on = match choose(lib, devices, member, spec, &decl, &mut unfit) {
             Ok(on) => on,
             Err(e) => {
                 errors.push(e);
@@ -354,22 +368,23 @@ fn made_of(
         }
         chosen.extend(on);
     }
-    let before = errors.len();
+    let homeless = !unfit.is_empty();
+    let before = unfit.len();
     if group || chosen.len() > 1 {
-        errors.extend(splits(&decl, group).err().map(|e| Invalid::unfit(id, e)));
+        unfit.extend(splits(&decl, group).err().map(|e| Invalid::unfit(id, e)));
     }
     if group && chosen.len() > 1
         && let Some(f) = decl.functions.iter().find(|f| matches!(f.domain, Domain::Items { .. }))
         && let Some((name, _)) = chosen.iter().map(|&(_, a)| &lib.apis()[a]).find(|(_, a)| !a.facts.native)
     {
-        errors.push(Invalid::unfit(id, format!("is on a work group, and `{}` runs over the items of a piece, which `{name}` has no way to be given", f.name)));
+        unfit.push(Invalid::unfit(id, format!("is on a work group, and `{}` runs over the items of a piece, which `{name}` has no way to be given", f.name)));
     }
     // Not run in shares, it has nothing to say of where the others would run: the checks after
     // go on with the first.
-    if errors.len() > before {
+    if unfit.len() > before {
         chosen.truncate(1);
     }
-    Ok((decl, own, left_out, chosen))
+    Ok((Planned { decl, own, chosen, unfit, homeless, knobs: Knobs::default() }, left_out))
 }
 
 /// The knobs of node `spec`, declared as `decl`: each it sets checked (a knob it declares) and

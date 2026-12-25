@@ -68,20 +68,22 @@ impl Engine {
 
 /// The devices and APIs (indices) node `spec` runs on in a unit of `unit`'s devices: as it
 /// states them, each defaulting only where one choice exists; one pair per device it names
-/// (several split it), or one among all of its unit's.
+/// (several split it), or one among all of its unit's. Where its component has code in none of
+/// several APIs, the first of them and why it cannot run there, in `unfit`: a refusal if it is used.
 pub(super) fn choose(
     lib: &Library,
     devices: &Devices,
     unit: &[usize],
     spec: &crate::structure::NodeSpec,
     decl: &crate::Component,
+    unfit: &mut Vec<Invalid>,
 ) -> Result<Vec<(usize, usize)>, Invalid> {
     let wrong = |e: String| Invalid::new(&spec.id, e);
     if unit.is_empty() {
         return Err(wrong("its unit has no device (no API of the library reaches the host)".into()));
     }
     if spec.on.is_empty() {
-        return choose_among(lib, devices, unit.to_vec(), spec, decl).map(|c| vec![c]);
+        return choose_among(lib, devices, unit.to_vec(), spec, decl, unfit).map(|c| vec![c]);
     }
     let mut chosen = vec![];
     for d in &spec.on {
@@ -91,18 +93,19 @@ pub(super) fn choose(
         if chosen.iter().any(|&(c, _)| c == i) {
             return Err(wrong(format!("device `{d}` given twice")));
         }
-        chosen.push(choose_among(lib, devices, vec![i], spec, decl)?);
+        chosen.push(choose_among(lib, devices, vec![i], spec, decl, unfit)?);
     }
     Ok(chosen)
 }
 
-/// The device and API (indices) among devices `ds` for node `spec`.
+/// The device and API (indices) among devices `ds` for node `spec` ([`choose`]).
 fn choose_among(
     lib: &Library,
     devices: &Devices,
     ds: Vec<usize>,
     spec: &crate::structure::NodeSpec,
     decl: &crate::Component,
+    unfit: &mut Vec<Invalid>,
 ) -> Result<(usize, usize), Invalid> {
     let wrong = |e: String| Invalid::new(&spec.id, e);
     let described = |ds: &[usize]| {
@@ -141,10 +144,11 @@ fn choose_among(
         .collect();
     match (fitting.as_slice(), pairs.as_slice()) {
         ([one], _) | ([], [one]) => Ok(*one),
-        ([], _) => Err(Invalid::unfit(
-            &spec.id,
-            format!("`{}` has code in none of the APIs of its unit's devices ({})", spec.component, described(&ds)),
-        )),
+        ([], several) => {
+            let why = format!("`{}` has code in none of the APIs of its unit's devices ({})", spec.component, described(&ds));
+            let first = several.first().copied();
+            first.inspect(|_| unfit.push(Invalid::unfit(&spec.id, &why))).ok_or_else(|| Invalid::unfit(&spec.id, &why))
+        }
         (many, _) => Err(wrong(format!(
             "several back ends fit; say which with `api` or `on` ({})",
             many.iter()

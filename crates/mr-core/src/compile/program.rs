@@ -21,7 +21,7 @@ use super::{
     edges::{EdgeHow, EdgeShown, bound, check_marks, edge_report},
     engines::Engine,
     failure::{Invalid, Refusals, invalid, panic_text},
-    fuse::{Taken, fused_schedule, fusions, mark_unread},
+    fuse::{Taken, fused_schedule, fusions, mark_unread, used, used_for},
     late::{LATE, Late, shadow_copies},
     nodes::{Given, Making, Planned, SystemNode, make_nodes, plan_nodes, units_refused},
     options::{Builds, Options},
@@ -490,7 +490,7 @@ impl Program {
         let Edges { mut iterated, ends, .. } = edges;
         // An input left with no first value starts no rounds.
         iterated.retain(|it| m.nodes[it.input.0].bound[it.input.1].is_some());
-        let Making { nodes, mut objects, exec, engines, slot_count, empty, feature_own, .. } = m;
+        let Making { nodes, mut objects, exec, engines, slot_count, empty, feature_own, mut misfits, homeless, .. } = m;
         // A gate on an edge hands on what it reads; a far machine's run makes what it gives.
         let is_gate = |n: &Node| matches!(SystemNode::of(given, &n.id), Some(SystemNode::Gate(g)) if given.gates[g].far().is_none());
         let mut hands_on: HashSet<usize> = (0..nodes.len()).filter(|&n| is_gate(&nodes[n])).collect();
@@ -520,11 +520,6 @@ impl Program {
                 ..NodeState::default()
             })
             .collect();
-        let ((mut native_open, shadow_engines, wanted), misplaced) = place(&plan, &engines, &exec, &states, &unsure);
-        let (misplaced, unplaced): (Vec<usize>, Vec<Invalid>) = misplaced.into_iter().unzip();
-        errors.extend(unplaced);
-        let wanted = wanted.into_iter().filter(|(n, _)| !unsure.contains(n)).collect();
-        errors.extend(words_refused(wanted, &mut objects, &plan.nodes, given));
         // What observes open functions reads their value, as the system's outputs are read.
         // The outputs the structure states narrow to those asked for; what another part reads,
         // never.
@@ -551,6 +546,33 @@ impl Program {
         let far = far_open.iter().flat_map(|o| &o.gifts).map(|g| &g.1);
         gifts.iter().chain(hands.iter().map(|h| &h.1)).chain(far).for_each(|g| handed.gift(&plan, g));
         let kept = handed.and(watched.iter().map(|w| w.1));
+        // What nothing reads is asked nowhere whether it can run where it stands; what only an
+        // output not asked for reads is, as that may be asked for as the program runs.
+        let any = kept.and(outputs.iter().map(|o| o.1));
+        let used = used(&plan, &any);
+        misfits.retain(|(n, _)| used.iter().any(|c| c.0 == *n));
+        unsure.extend(misfits.iter().map(|u| u.0).filter(|n| homeless.contains(n)));
+        let ((mut native_open, shadow_engines, wanted), mut misplaced) = place(&plan, &engines, &exec, &states, &unsure, &used);
+        misplaced.append(&mut misfits);
+        let wanted = wanted.into_iter().filter(|(n, _)| !unsure.contains(n)).collect();
+        misplaced.extend(words_refused(wanted, &mut objects, &plan.nodes, given));
+        // What cannot run where it stands and is used for a feature alone is refused for it.
+        let needed_for = if misplaced.is_empty() { vec![] } else { used_for(&plan, &any) };
+        let (misplaced, unplaced): (Vec<usize>, Vec<Invalid>) = misplaced
+            .into_iter()
+            .map(|(n, e)| {
+                let features: Vec<&str> = needed_for.iter().filter(|f| e.unfit && f.1.contains(&n)).map(|f| f.0).collect();
+                match features.len() {
+                    0 => (n, e),
+                    k => {
+                        let what = if k == 1 { "the feature" } else { "the features" };
+                        let reason = format!("{}; it runs for {what} {} alone", e.reason, crate::features::named(features));
+                        (n, Invalid { reason, ..e })
+                    }
+                }
+            })
+            .unzip();
+        errors.extend(unplaced);
         // What nothing reads is written nowhere, and joined over no rounds.
         let read = mark_unread(&mut plan, &full, &kept);
         rounds.iter_mut().for_each(|r| r.collect.retain(|c| read.contains(&c.0)));

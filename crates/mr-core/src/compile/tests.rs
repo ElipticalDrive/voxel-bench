@@ -758,7 +758,7 @@ fn devices_apis_and_units_are_chosen_or_refused_generically() {
     assert_eq!(
         reasons(|s: &Structure| {
             let k = s.unit(&["dev"]).named("k");
-            s.node("source").named("a").within(k);
+            s.output(s.node("source").named("a").within(k).out("out")).named("shown");
         }),
         ["a.f: runs on `dev` and has no `text` code"]
     );
@@ -766,7 +766,7 @@ fn devices_apis_and_units_are_chosen_or_refused_generically() {
     let both = |on: &'static [&'static str]| {
         move |s: &Structure| {
             let k = s.unit(&["host", "dev"]).named("k");
-            s.node("source").named("a").within(k).on(on);
+            s.output(s.node("source").named("a").within(k).on(on).out("out")).named("read");
         }
     };
     assert_eq!(run(both(&[]), "a"), 1);
@@ -792,6 +792,45 @@ fn devices_apis_and_units_are_chosen_or_refused_generically() {
         }),
         ["k: no device `elsewhere` in this run (there are: host, dev)"]
     );
+}
+
+/// What nothing reads is not asked whether it can run where it stands: a node with no code there, or
+/// split where it cannot be, is refused once an output takes what it makes, itself or through
+/// another node, also while that output is not asked for.
+#[test]
+fn what_nothing_reads_is_not_refused_for_where_it_stands() {
+    let mut lib = lib();
+    let apart = crate::ApiDecl { reaches: || vec![crate::Reach { device: "dev", host: false }], ..lib.apis()[1].1.clone() };
+    lib.apis_mut().push(("apart", apart));
+    // Per way to stand: the node's devices, those it names, and why it cannot.
+    let ways: [(&[&str], &[&str], &str); 2] = [
+        (&["dev"], &[], "`source` has code in none of the APIs of its unit's devices"),
+        (&["host", "dev"], &["host", "dev"], "is split across devices, and `f` is not a function over a grid"),
+    ];
+    for (devices, on, why) in ways {
+        let made = |shown: Option<&str>| {
+            let g = built(|s: &Structure| {
+                let k = s.unit(devices).named("k");
+                let here = s.node("source").named("here");
+                let there = s.node("source").named("there").within(k).on(on);
+                let after = s.node("double").named("after");
+                after.read("in", there.out("out"));
+                s.output(here.out("out")).named("here");
+                match shown {
+                    Some("there") => s.output(there.out("out")).named("shown"),
+                    Some(_) => s.output(after.out("out")).named("shown"),
+                    None => return,
+                };
+            });
+            Program::compile(&g, &lib)
+        };
+        let mut p = made(None).unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!(p.next_values().unwrap()[0].words[..], [1], "{why}");
+        for shown in ["there", "after"] {
+            let e = made(Some(shown)).err().expect("refused");
+            assert!(e.iter().any(|e| e.at == "there" && e.reason.contains(why)), "{shown}: {e:?}");
+        }
+    }
 }
 
 #[test]

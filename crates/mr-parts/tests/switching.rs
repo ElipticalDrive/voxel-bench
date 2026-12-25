@@ -2267,3 +2267,41 @@ fn a_history_of_the_picture_is_put_behind_a_running_spine() {
         }
     }
 }
+
+/// A node with no code where it stands is refused only while something reads what it makes: lit,
+/// everything on the GPU, the bounced light, which has code on the CPU alone, stands in the way of
+/// nothing while bounces are off. Asked for as the program runs, or as a member of its switchable
+/// set, they are refused naming the node and the feature, and the program runs on as it did.
+#[test]
+fn a_node_that_cannot_run_where_it_stands_is_refused_only_with_the_feature_using_it() {
+    let lib = mr_parts::library();
+    let mut g = mr_testing::structure("spine-sunlit");
+    set_field(&mut g, "view", "lighting", Some(1.0));
+    mr_testing::on_gpu(&mut g, |_| true);
+    let mut off = g.clone();
+    // The same, the node nothing reads where it could run.
+    mr_testing::node_mut(&mut off, "arriving").unit = None;
+    let made = |g: &BuiltStructure| mr_testing::made(g, &lib, options());
+    let (Some(program), Some(plain)) = (made(&g), made(&off)) else {
+        eprintln!("SKIPPED: no GPU opens");
+        return;
+    };
+    let [mut p, mut plain] = [program, plain].map(|p| {
+        let mut fed = mr_testing::fed(p);
+        mr_parts::set_size(&mut fed.program, SIZE).unwrap();
+        fed
+    });
+    let named = |e: &str| {
+        assert!(e.contains("arriving") && e.contains("it runs for the feature `bounces` alone"), "{e}");
+        assert!(!e.contains("openness"), "{e}");
+    };
+    assert!(frames(&mut p, 2) == frames(&mut plain, 2), "bounces off");
+    let mut on = g.clone();
+    set_field(&mut on, "view", "bounces", Some(1.0));
+    named(&hand(&mut p.program, &on).unwrap_err());
+    assert!(frames(&mut p, 2) == frames(&mut plain, 2), "after the refusal");
+    set_field(&mut g, "view", "switchable.bounces", Some(1.0));
+    let e = compiled(&g, &lib).err().expect("refused");
+    assert!(e.contains("`bounces` of the switchable set cannot be switched on"), "{e}");
+    named(&e);
+}

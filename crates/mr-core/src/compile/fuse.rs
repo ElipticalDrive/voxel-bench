@@ -1,8 +1,8 @@
 //! The fusion rule, and open functions compiled into native callers.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
-use crate::{GridSize, asynchronous::Gift, backend::Plan, model::{Access, Domain, Out, Read, Write}, scheduler::Placed};
+use crate::{GridSize, Port, asynchronous::Gift, backend::Plan, model::{Access, Domain, Out, Read, Write}, scheduler::Placed};
 use super::{Call, bind::written, engines::Engine};
 
 /// Why functions `a` (the reader) and `b` (the writer; node, function) do not run over the same
@@ -278,6 +278,35 @@ impl Taken {
 /// Every function of `plan`.
 fn every(plan: &Plan) -> Vec<Call> {
     (0..plan.nodes.len()).flat_map(|n| (0..plan.nodes[n].decl.functions.len()).map(move |f| (n, f))).collect()
+}
+
+/// The functions of `plan` that run, or are called by one that does, where the system takes `taken`:
+/// what is left when nothing nobody reads is made. What else a structure holds is used by nothing, so
+/// it is not asked whether that could run.
+pub(super) fn used(plan: &Plan, taken: &Taken) -> HashSet<Call> {
+    run_and_read(plan, &HashSet::new(), &every(plan), taken).0.into_iter().collect()
+}
+
+/// Per feature some input exists with ([`crate::Port::only_with`]), the nodes [`used`] for it alone:
+/// nothing reads them where the inputs existing with it, and the outputs, are not there.
+pub(super) fn used_for(plan: &Plan, taken: &Taken) -> Vec<(&'static str, HashSet<usize>)> {
+    let nodes = |plan: &Plan| used(plan, taken).into_iter().map(|c| c.0).collect::<HashSet<usize>>();
+    let with = nodes(plan);
+    let features: BTreeSet<&'static str> =
+        plan.nodes.iter().flat_map(|n| &n.decl.inputs).chain(&plan.ports).flat_map(|p| &p.only_with).map(|f| f.name).collect();
+    let alone = |feature: &'static str| {
+        let of = |p: &Port| !p.exists(|f| f != feature);
+        let mut without = plan.clone();
+        for node in &mut without.nodes {
+            let gone: Vec<bool> =
+                node.decl.inputs.iter().zip(&node.bound).map(|(p, b)| of(p) || b.is_some_and(|s| of(&plan.ports[s]))).collect();
+            for f in &mut node.decl.functions {
+                f.reads.retain(|r| !matches!(r, Read::Input { input, .. } if gone[*input]));
+            }
+        }
+        (feature, &with - &nodes(&without))
+    };
+    features.into_iter().map(alone).collect()
 }
 
 /// The slots some reader reads stored (not fused: not in `inline`) or that the system takes
