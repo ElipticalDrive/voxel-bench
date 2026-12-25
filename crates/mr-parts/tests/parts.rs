@@ -616,13 +616,15 @@ $end
 }
 ";
 
-fn looks(c: Counts) -> Component {
+/// The provider of `Look`; `scalar`: its scalar code (none: it runs alone, compiled into no
+/// native caller).
+fn looks(c: Counts, scalar: &'static str) -> Component {
     let f = FnDecl {
         writes: vec![Write::Output { port: 0, how: Out::Callable }],
         apis: vec![apis().0, apis().1],
         ..FnDecl::new("looks", Domain::Open)
     };
-    component(vec![], vec![look("out").gives("twice")], f, move |k| p::new_looks(k, &c), "", LOOKS)
+    component(vec![], vec![look("out").gives("twice")], f, move |k| p::new_looks(k, &c), scalar, LOOKS)
 }
 
 const SAMPLE_PLAIN: &str = "
@@ -648,13 +650,21 @@ fn sample_sum() -> Component {
     component(vec![list("size"), look("x").reads("twice")], vec![list("out")], f, |k| p::new_sample(k, true), "", SAMPLE_SUM)
 }
 
-/// `sample_plain` beside `read_a` of a second input (scalar code only).
-fn sample_plain_a() -> Component {
-    let mut f = over_frame("sample_plain_a", Some(Access::Calls), Out::One);
+/// A reader of `x`, open functions, beside `read_a` of a second input (scalar code only).
+fn beside_a(name: &'static str, x: Port, new: fn(&mr_core::Knobs) -> Box<dyn DynNode>, code: &'static str) -> Component {
+    let mut f = over_frame(name, Some(Access::Calls), Out::One);
     f.reads.push(Read::Input { input: 2, how: Access::AtOwn });
     f.apis = vec![apis().0];
-    let ports = vec![list("size"), look("x"), two("y").reads("a")];
-    component(ports, vec![list("out")], f, p::new_sample_plain_a, p::SAMPLE_PLAIN_A, "")
+    component(vec![list("size"), x, two("y").reads("a")], vec![list("out")], f, new, code, "")
+}
+
+/// `sample_plain`'s, and `sample_sum`'s.
+fn sample_plain_a() -> Component {
+    beside_a("sample_plain_a", look("x"), p::new_sample_plain_a, p::SAMPLE_PLAIN_A)
+}
+
+fn sample_sum_a() -> Component {
+    beside_a("sample_sum_a", look("x").reads("twice"), p::new_sample_sum_a, p::SAMPLE_SUM_A)
 }
 
 // ---- Items over rounds.
@@ -872,10 +882,13 @@ fn library(seen: &Arc<Seen>) -> Library {
         ("take_none", mr_core::component_maker(take_none)),
         ("beside_a", mr_core::component_maker(beside::<false>)),
         ("beside_both", mr_core::component_maker(beside::<true>)),
-        ("looks", counting_in(looks)),
+        ("looks", counting_in(|c| looks(c, ""))),
+        ("looks_built", counting_in(|c| looks(c, p::LOOKS))),
+        ("looks_fixed", counting_in(|c| looks(c, p::LOOKS_FIXED))),
         ("sample_plain", mr_core::component_maker(sample_plain)),
         ("sample_sum", mr_core::component_maker(sample_sum)),
         ("sample_plain_a", mr_core::component_maker(sample_plain_a)),
+        ("sample_sum_a", mr_core::component_maker(sample_sum_a)),
         ("roots", counting_in(roots)),
         ("halve", counting_in(halve)),
         ("again", mr_core::component_maker(again)),
@@ -1217,6 +1230,59 @@ fn an_open_value_is_narrowed_before_it_is_called_in_a_build() {
         }
     }
     assert_eq!(frames[0], frames[1], "built and unbuilt");
+}
+
+/// `looks` (a component) held with its part and called by two readers built for a fused read
+/// each: `s` takes the part, `r` takes none.
+fn asked_twice(looks: &'static str) -> BuiltStructure {
+    built(|s| {
+        let made = [("z", "size"), ("l", looks), ("g", "give_two"), ("r", "sample_plain_a"), ("s", "sample_sum_a")];
+        let [z, l, g, r, sum] = nodes_of(s, made);
+        sizes(z, &[g, r, sum]);
+        for n in [r, sum] {
+            takes(n, l);
+            n.read("y", g.out("out")).fuse();
+        }
+        shows(s, &[("r", r), ("s", sum)]);
+    })
+}
+
+/// Open functions compiled into two callers, held with more parts than one of them takes: each
+/// caller asks the provider's own value for the set it takes, nothing put around it, and gives
+/// what the node objects alone give.
+#[test]
+fn open_functions_compiled_in_answer_the_set_each_caller_takes() {
+    let seen = Arc::<Seen>::default();
+    let g = asked_twice("looks_built");
+    for fuse in [false, true] {
+        let options = Options { fuse, builds: Builds::Wait, ..Options::default() };
+        let mut prog = Program::compile_with(&g, &library(&seen), options).unwrap_or_else(|e| panic!("{e:?}"));
+        let all = seen.recorded().join("\n");
+        assert_eq!(holds(&prog, "l.out -> r.x"), ["twice"], "fuse {fuse}");
+        for e in ["l.out -> r.x", "l.out -> s.x"] {
+            let edge = prog.edges().iter().find(|x| x.edge == e).expect("the edge");
+            assert_eq!(matches!(edge.how, EdgeHow::CompiledIn), fuse, "{edge}");
+        }
+        let f = sorted_words(&mut prog);
+        assert_eq!(named(&f, "r"), &expect(|v| 5 * v), "fuse {fuse}");
+        assert_eq!(named(&f, "s"), &expect(|v| 7 * v + 1), "fuse {fuse}");
+        if fuse {
+            assert!(all.contains("sample_plain_a(") && all.contains("sample_sum_a(") && all.contains("::looks("), "{all}");
+            assert!(!all.contains("look::"), "nothing of the type is put around the value: {all}");
+        }
+    }
+}
+
+/// A provider whose own open functions are fixed to one set of parts is refused by its name
+/// where a caller they are compiled into asks another.
+#[test]
+fn open_functions_fixed_to_one_set_are_refused_by_their_providers_name() {
+    let seen = Arc::<Seen>::default();
+    let options = Options { builds: Builds::Wait, ..Options::default() };
+    let e = Program::compile_with(&asked_twice("looks_fixed"), &library(&seen), options).err().expect("refused");
+    let e = said(&e);
+    assert!(e.contains("r.sample_plain_a") && e.contains("the open functions of `l.looks` compiled in"), "{e}");
+    assert!(e.contains("every set of parts asked"), "{e}");
 }
 
 /// A function over items held with more parts than it takes (their writer's output shown

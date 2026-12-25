@@ -277,7 +277,8 @@ fn tinted() -> NodeType {
 
 /// A type with parts is refused, by name, where its scalar code states no `narrow` or no `to`: a
 /// build narrows a value, or an element computed in place, to the parts its reader takes, and
-/// without them the node would run unfused.
+/// without them the node would run unfused. An open type, having no element computed in place,
+/// is asked for `narrow` alone.
 #[test]
 fn a_type_with_parts_without_narrow_or_to_is_refused_with_its_name() {
     let giving = |code: &'static str| Component { outputs: vec![parted(code)], ..stating(&[("is", "technique")]) };
@@ -288,8 +289,13 @@ fn a_type_with_parts_without_narrow_or_to_is_refused_with_its_name() {
     let element = meta::refused(&lib("m::{at, narrow}"));
     assert_eq!(element.len(), 1, "{element:?}");
     assert!(element[0].contains("`tinted numbers`") && element[0].contains("`to`"), "{element:?}");
-    let none = meta::refused(&lib("m::{at, narrow, to}"));
-    assert!(none.is_empty(), "{none:?}");
+    let open = meta::refused(&lib("m::{open}"));
+    assert_eq!(open.len(), 1, "{open:?}");
+    assert!(open[0].contains("`tinted numbers`") && open[0].contains("`narrow`"), "{open:?}");
+    for whole in ["m::{at, narrow, to}", "m::{open, narrow}"] {
+        let none = meta::refused(&lib(whole));
+        assert!(none.is_empty(), "{whole}: {none:?}");
+    }
 }
 
 fn passing() -> NodeType {

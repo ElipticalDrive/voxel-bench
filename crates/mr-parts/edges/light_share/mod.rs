@@ -143,11 +143,6 @@ pub fn narrow(v: &mr_core::Value, _: u32) -> mr_core::Value {
     Box::new(v.downcast_ref::<Value>().expect("a light's share").clone())
 }
 
-/// The same of a provider's value `v` computed in place.
-pub fn to(v: &Value) -> Value {
-    v.clone()
-}
-
 /// What the function answers with, as WGSL names it: of a value holding no part, and holding
 /// [`COLOUR`].
 const ONE: &[ApiType] = &[ApiType { api: "wgsl", name: "f32", decls: "" }];
@@ -169,7 +164,7 @@ fn variant(held: u32) -> Port {
         _ => Stored { types: EACH, held: 1, ..Stored::new(4, upload::<4>, download::<4>) },
     };
     Port::of::<Value>("")
-        .code("scalar", concat!(module_path!(), "::{open, narrow, to}"))
+        .code("scalar", concat!(module_path!(), "::{open, narrow}"))
         .code("wgsl", "// A light's share provides: fn $self.PORT.share(p: vec3<f32>, which: u32, px: vec2<u32>) -> $type.PORT\n")
         .element(answers)
         .category(Category::new("light shares", "Asked at a point, how much of a light is seen from there.").carrying(&[LIGHT_SEEN]))

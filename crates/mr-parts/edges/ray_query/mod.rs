@@ -1351,7 +1351,7 @@ fn query_variant(held: u32) -> Port {
     let w = words(held);
     let hits = Stored { types: w.types, fields: w.fields, measure: Some(measure), held, ..Stored::new(w.fields.len(), upload_field, download_field) };
     Port::of::<Value>("")
-        .code("scalar", concat!(module_path!(), "::{open, narrow, to, given}"))
+        .code("scalar", concat!(module_path!(), "::{open, narrow, given}"))
         .code("wgsl", WGSL)
         .code("wgsl", SIDE_WGSL)
         .code("wgsl", PLACE_WGSL)

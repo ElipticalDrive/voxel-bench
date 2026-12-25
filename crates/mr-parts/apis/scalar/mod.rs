@@ -63,7 +63,10 @@
 //!   makes it once before its loop, from what it calls made the same way, so the caller's
 //!   generic element function is compiled with the provider's own type and its calls inlined.
 //!   Its node's own `call` gives `NAME(self, ...)` as the dynamic form, so the two cannot
-//!   differ;
+//!   differ. `V` answers every set of parts of its type that is asked, whatever its output
+//!   holds (its trait implemented generically over the set, if the trait names one): a caller
+//!   taking fewer calls it as it is, nothing put around it. One fixed to a set fails the build
+//!   of a caller asking another, which says so by the provider's name;
 //! - an open edge type: `open(&V) -> &dyn Trait`, the carried value as its dynamic form, for an
 //!   open read the build does not make in place (its trait implemented for `&T`, so a value
 //!   made in place is passed by reference); one stating parts that follow
@@ -269,10 +272,8 @@ fn buildable(plan: &Plan, n: usize, f: usize, reader: bool, fused: Option<usize>
     Ok(())
 }
 
-/// What the build of function `f` of node `n` is of, as the list of kept builds says: it and
-/// the writers computed in it, each with its element function, and the machines it is made
-/// for.
-fn described(plan: &Plan, n: usize, f: usize) -> String {
+/// Function `f` of node `n` and the writers computed in its build, each once, it first.
+fn computed(plan: &Plan, n: usize, f: usize) -> Vec<(usize, usize)> {
     let mut all = vec![(n, f)];
     let mut next = 0;
     while let Some(&(n, f)) = all.get(next) {
@@ -286,7 +287,37 @@ fn described(plan: &Plan, n: usize, f: usize) -> String {
             }
         }
     }
-    let named: Vec<String> = all
+    all
+}
+
+/// Why the build of function `f` of node `n` failed, `why` being rustc's messages: where a bound
+/// is not met (E0277) and providers of open functions of a type with parts are compiled in, led
+/// by their names, one fixed to a set of parts being such a failure. Which set a provider's own
+/// value answers stands in its Rust alone, so nothing tells it before rustc does.
+fn failed(plan: &Plan, n: usize, f: usize, why: String) -> String {
+    let parted = |&(p, g): &(usize, usize)| {
+        let decl = &plan.nodes[p].decl;
+        decl.functions[g].writes.iter().any(|w| {
+            matches!(*w, Write::Output { port, how: Out::Callable } if decl.outputs[port].parts.is_some())
+        })
+    };
+    let made = computed(plan, n, f).into_iter().skip(1).filter(parted);
+    let named: Vec<String> = made.map(|(p, g)| format!("`{}`", plan.name(p, g))).collect();
+    if named.is_empty() || !why.contains("error[E0277]") {
+        return why;
+    }
+    format!(
+        "a bound is not met with the open functions of {} compiled in: a provider's own open functions \
+         answer every set of parts asked, never one alone\n{why}",
+        named.join(", ")
+    )
+}
+
+/// What the build of function `f` of node `n` is of, as the list of kept builds says: it and
+/// the writers computed in it, each with its element function, and the machines it is made
+/// for.
+fn described(plan: &Plan, n: usize, f: usize) -> String {
+    let named: Vec<String> = computed(plan, n, f)
         .iter()
         .map(|&(n, f)| {
             let code = element(plan, n, f).unwrap_or_default();
@@ -442,7 +473,8 @@ fn source(plan: &Plan, n: usize, f: usize) -> Result<(String, Vec<Bind>), String
                 let arg = if plan.inline.contains(&(n, f, input)) {
                     let (p, g) = plan.writer[&slot];
                     let value = self.value(p, g, body)?;
-                    // Open functions are made whole before the loop, an element in it.
+                    // Open functions are made whole before the loop and answer whatever set of
+                    // parts is asked; an element is made in it, holding what its slot holds.
                     let value = match plan.nodes[p].decl.functions[g].domain == Domain::Open {
                         true => self.adapted(n, input, &format!("&{value}"), false)?.unwrap_or(value),
                         false => self.taken(slot, get, (held, took), optional, Some((&value, &mut *body)))?,
@@ -1110,7 +1142,7 @@ impl Backend for Scalar {
         let fail = |reason: String| Invalid::new(plan.name(n, f), reason);
         let (text, binds) = source(plan, n, f).map_err(fail)?;
         let (entry, origin) =
-            build_and_load(&text, plan.for_machine, &described(plan, n, f), &plan.caches).map_err(fail)?;
+            build_and_load(&text, plan.for_machine, &described(plan, n, f), &plan.caches).map_err(|why| fail(failed(plan, n, f, why)))?;
         Ok((Box::new(Loaded(entry, origin)), binds))
     }
     fn build_note(&self, built: &Built) -> String {
