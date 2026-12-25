@@ -26,6 +26,8 @@ use mr_core::{
 const SCREEN: [u32; 2] = [64, 48];
 /// The spine shaded through a medium: primary rays (`prim`) and shading, two nodes with knobs.
 const MEDIUM: &str = "spine-sunlit-medium";
+/// The spine, every node on the GPU.
+const ON_GPU: &str = "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu";
 const FRAMES: usize = 3;
 /// What a worker started by this test serves: `RENDERER` or `RENDERER CRASH`.
 const CHILD: &str = "MR_PROCESS_CHILD";
@@ -211,7 +213,6 @@ fn an_output_not_given_as_asked_comes_as_words_with_the_reason() {
 /// go taken again), and after the worker is killed; what was not opened by then is refused.
 #[test]
 fn a_workers_output_is_opened_here_and_stays_while_held() {
-    const ON_GPU: &str = "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu";
     if compiled(&structure(ON_GPU), &mr_parts::library(), Options::default()).is_none() {
         return eprintln!("SKIPPED: no device opens");
     }
@@ -256,6 +257,55 @@ fn a_workers_output_is_opened_here_and_stays_while_held() {
     assert_eq!(held.words(), expected[0].words[..], "after the worker is killed");
     let why = opened(&last.unwrap()).err().expect("its maker is gone");
     println!("not opened before its maker ended: {why}");
+}
+
+/// An output asked for shared goes on being given so after the program took another structure,
+/// from a worker as from a thread, and one that structure alone has, asked for, is given so too;
+/// what was given before, still held, keeps its value in memory of its own.
+#[test]
+fn shared_outputs_are_given_on_after_another_structure_is_taken() {
+    if compiled(&structure(ON_GPU), &mr_parts::library(), Options::default()).is_none() {
+        return eprintln!("SKIPPED: no device opens");
+    }
+    let shown = structure(ON_GPU).outputs[0].0.clone();
+    let mut other = structure(&format!("{ON_GPU} prim.tmax=4"));
+    mr_testing::show(&mut other, "hits", "prim.hits");
+    let on_thread = || -> Box<dyn Isolated> { Box::new(Renderer::start(ON_GPU, || make(ON_GPU, Some("wait")))) };
+    let shot = |r: &dyn Isolated| r.shoot_with(vec![], sized(&structure("spine"), SCREEN), true).wait().unwrap();
+    // The words of each frame: the structure's, and two of the one taken, which shows two.
+    let words = on_thread();
+    let before = shot(&*words).outputs.unwrap();
+    words.take_structure(&other).wait().unwrap().unwrap();
+    let after = shot(&*words).outputs.unwrap();
+    assert_eq!((before.len(), after.len()), (1, 2));
+    assert_ne!(before[0].words, after[0].words, "the structure taken shows another picture");
+    let worker: Box<dyn Isolated> = Box::new(start(&format!("{ON_GPU} wait")));
+    for (who, r) in [("a thread", on_thread()), ("a worker", worker)] {
+        r.give_as(vec![(shown.clone(), Format::Shared)]).wait().unwrap();
+        let first = shot(&*r).outputs.unwrap().remove(0);
+        if let Some(why) = first.instead {
+            return eprintln!("SKIPPED: not shared here: {why}");
+        }
+        let held = first.shared.expect("shared, or why not");
+        r.take_structure(&other).wait().unwrap().unwrap();
+        let taken = shot(&*r);
+        assert_eq!(taken.took, Some(Ok(())), "{who}");
+        let mut given = taken.outputs.unwrap();
+        assert!(!given[1].words.is_empty(), "{who}: the one not asked for shared, as words");
+        r.give_as(vec![(shown.clone(), Format::Shared), ("hits".into(), Format::Shared)]).wait().unwrap();
+        given.extend(shot(&*r).outputs.unwrap());
+        for (o, expected) in given.iter().zip(after.iter().chain(&after)) {
+            assert_eq!((&o.name, &o.instead), (&expected.name, &None), "{who}");
+            let Some(shared) = &o.shared else {
+                assert_eq!(o.words, expected.words, "{who}: {}", o.name);
+                continue;
+            };
+            assert!(o.words.is_empty() && shared.id != held.id, "{who}: {}, in other memory than what is held", o.name);
+            assert_eq!(opened(shared).unwrap().words(), expected.words[..], "{who}: {}", o.name);
+        }
+        assert_eq!(given.iter().filter(|o| o.shared.is_some()).count(), 3, "{who}");
+        assert_eq!(opened(&held).unwrap().words(), before[0].words[..], "{who}: held since before");
+    }
 }
 
 #[test]
