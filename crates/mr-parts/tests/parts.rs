@@ -22,7 +22,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use mr_core::{
-    Access, ApiType, Builds, Component, Domain, DynNode, EdgeHow, Extent, Feature, FnDecl, BuiltStructure, InputElement, Io,
+    Access, ApiType, Builds, Component, Domain, DynNode, EdgeHow, Extent, Feature, FnDecl, GridSize,
+    BuiltStructure, InputElement, Io,
     Library, Options, Out, Parts, Port, Program, Read, Stored, TypePart, Value, Write,
 };
 use mr_parts::planted;
@@ -2261,6 +2262,38 @@ fn reading_with(change: impl FnOnce(&mut Component)) -> Component {
     c
 }
 
+/// Takes from `c` the inputs `keep` refuses: its functions' reads of them go, and whatever
+/// names an input left by its index (a read, a domain, a grid's size, the input probed) names it
+/// where it now stands.
+fn retain_inputs(c: &mut Component, keep: impl Fn(&Port) -> bool) {
+    let kept: Vec<usize> = (0..c.inputs.len()).filter(|&i| keep(&c.inputs[i])).collect();
+    let now = |i: usize| kept.iter().position(|&k| k == i);
+    let moved = |i: &mut usize| *i = now(*i).expect("an input a domain, size or probe names stays");
+    let sized = |e: &mut GridSize| {
+        if let GridSize::Extent { input, .. } = e {
+            moved(input)
+        }
+    };
+    c.inputs.retain(|p| keep(p));
+    c.probes.iter_mut().for_each(moved);
+    for f in &mut c.functions {
+        f.reads.retain_mut(|r| match r {
+            Read::Input { input, .. } => now(*input).map(|i| *input = i).is_some(),
+            Read::State => true,
+        });
+        match &mut f.domain {
+            Domain::Items { input } => moved(input),
+            Domain::Grid(e) => sized(e),
+            Domain::Once | Domain::Open => {}
+        }
+        for w in &mut f.writes {
+            if let Write::Output { how: Out::Scatter(_, e) | Out::Whole(e), .. } = w {
+                sized(e)
+            }
+        }
+    }
+}
+
 /// A part its providers give on demand, read only with a feature, declares that feature, as a
 /// port existing only with it does: also one nothing else declares, or one its ports exist with
 /// no longer. A part its input nodes state, read only with a feature none of the component's
@@ -2274,7 +2307,7 @@ fn a_part_read_with_a_feature_declares_it() {
         // Its optional inputs existing only with a feature go (they count to no node type, and
         // would once they exist always); the others exist always.
         reading_with(|c| {
-            c.inputs.retain(|p| p.only_with.is_empty() || p.need != mr_core::Need::Optional);
+            retain_inputs(c, |p| p.only_with.is_empty() || p.need != mr_core::Need::Optional);
             c.inputs.iter_mut().chain(&mut c.outputs).for_each(|p| p.only_with.clear())
         })
     }
