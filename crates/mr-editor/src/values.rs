@@ -103,9 +103,14 @@ impl Column {
     }
 }
 
+/// How many words `output` holds, in shared memory where it came without them.
+fn length(output: &Output) -> usize {
+    output.shared.as_ref().map_or(output.words.len(), |s| s.words)
+}
+
 /// How many elements `output` holds.
 pub fn count(output: &Output, stored: &Stored) -> usize {
-    output.words.len() / stored.words.max(1)
+    length(output) / stored.words.max(1)
 }
 
 /// The element at index `i`.
@@ -116,7 +121,7 @@ pub fn element<'a>(output: &'a Output, stored: &Stored, i: usize) -> Option<&'a 
 
 /// The grid `output` was written over, if it holds an element for each place of it.
 pub fn grid(output: &Output, stored: &Stored) -> Option<[u32; 2]> {
-    output.extent.filter(|[w, h]| *w as usize * *h as usize * stored.words == output.words.len())
+    output.extent.filter(|[w, h]| *w as usize * *h as usize * stored.words == length(output))
 }
 
 /// The element at `[x, y]` of its grid.

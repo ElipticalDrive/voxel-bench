@@ -1935,6 +1935,7 @@ dependencies = [
  "mr-parts",
  "mr-testing",
  "png",
+ "pollster",
  "proc-macro2",
  "syn 2.0.119",
 ]

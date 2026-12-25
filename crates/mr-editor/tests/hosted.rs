@@ -767,7 +767,7 @@ fn an_edit_of_the_structure_is_an_edit_of_the_source() {
     let mods = egui::Modifiers::NONE;
     let size = egui::vec2(1200.0, 800.0);
     // Its directory is removed with it: this test's own, never the sources' (every test's).
-    let mut hand = common::Hand { app, ctx, time, start: Instant::now(), mods, texts, clipped, shapes, size, cursor: egui::CursorIcon::Default, file: dir.join("hand") };
+    let mut hand = common::Hand { app, ctx, time, start: Instant::now(), mods, texts, clipped, shapes, pictures: vec![], size, cursor: egui::CursorIcon::Default, file: dir.join("hand") };
     hand.frames(2);
     let field = hand.find(&knobbed);
     hand.click(field.min + egui::vec2(30.0, 6.0));

@@ -1,6 +1,7 @@
 //! The view: a tile per output and observed edge of every open program that goes there, but for
 //! those taken out of it, each in a pane of its own.
-use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Vec2};
+use eframe::wgpu;
+use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, TextureHandle, TextureId, TextureOptions, Vec2};
 
 use std::{
     path::PathBuf,
@@ -8,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use mr_core::compile::Output;
+use mr_core::{Stored, compile::Output};
 use mr_parts::{image::Image, sink::Sink};
 
 use super::{Ui, keys, panes::Pane, tile};
@@ -21,6 +22,7 @@ use crate::{
     said::{Kind, Said},
     session::State,
     values::{self, Column, Legend, Look, Shown},
+    window::{self, Placed, Window, wordless},
 };
 
 /// A tile's picture: made on a thread of its own, shown once it is.
@@ -31,6 +33,37 @@ pub struct Picture {
     asked: Asked<Made>,
     /// The frames shown no more: large, they are let go of by the thread making the next.
     spent: Vec<Arc<Vec<Output>>>,
+    /// The window's device could not open what the program of this number gave ([`Session::counts`]):
+    /// it is asked for as words.
+    ///
+    /// [`Session::counts`]: crate::session::Session::counts
+    refused: Option<u64>,
+    /// Why the value comes as words, as said last.
+    said: Option<String>,
+}
+
+/// A picture where the UI draws it from.
+enum Texture {
+    /// Handed to the window, of pixels made here.
+    Loaded(TextureHandle),
+    /// Made on the window's device.
+    Placed(Placed),
+}
+
+impl Texture {
+    fn id(&self) -> TextureId {
+        match self {
+            Texture::Loaded(t) => t.id(),
+            Texture::Placed(t) => t.id(),
+        }
+    }
+
+    fn size(&self) -> Vec2 {
+        match self {
+            Texture::Loaded(t) => t.size_vec2(),
+            Texture::Placed(t) => t.size(),
+        }
+    }
 }
 
 /// What a picture is made of: the session's frame it counts, the look and the ramp's typed maximum.
@@ -38,7 +71,7 @@ type Source = (u64, Look, Option<f64>);
 
 /// The picture shown.
 struct Drawn {
-    texture: Option<TextureHandle>,
+    texture: Option<Texture>,
     made: Source,
     outputs: Arc<Vec<Output>>,
     /// The field it shows.
@@ -47,15 +80,59 @@ struct Drawn {
     not: Option<String>,
 }
 
-/// An image, and the field it shows.
-type Painted = (egui::ColorImage, Option<(Column, Legend)>);
+/// What a thread made of a value.
+enum Painted {
+    /// An image, and the field it shows.
+    Pixels(egui::ColorImage, Option<(Column, Legend)>),
+    /// On the window's device.
+    There(wgpu::Texture),
+    /// None: the value is shown otherwise.
+    Otherwise,
+    /// None yet: its shared memory was not opened, the picture before stays.
+    Unopened,
+}
 
 /// A picture made.
 struct Made {
     of: Source,
     outputs: Arc<Vec<Output>>,
-    /// `Ok(None)`: the value is shown otherwise.
-    image: Result<Option<Painted>, String>,
+    image: Result<Painted, String>,
+    /// Why no picture of it was made on the window's device, where one was to be.
+    refused: Option<String>,
+}
+
+impl Made {
+    /// The picture `of` says of output `name` of `outputs`, `stored` its stored form, `size` its
+    /// grid where its writer states none. Of a value in shared memory it is made by `window`, on
+    /// its device, where it is the observer's and no `words` are needed; else its words are read
+    /// back first, and are among [`Made::outputs`] then.
+    fn of(of: Source, mut outputs: Arc<Vec<Output>>, (name, stored): (&str, &Stored), size: Option<[u32; 2]>, window: Option<&Window>, words: bool) -> Made {
+        let mut refused = None;
+        let at = outputs.iter().position(|o| o.name == name);
+        if let Some(at) = at.filter(|&at| wordless(&outputs[at])) {
+            if let (Some(w), Look::Image, false) = (window, &of.1, words) {
+                match w.paint(&outputs[at], size) {
+                    Ok(texture) => return Made { of, outputs, image: Ok(Painted::There(texture)), refused },
+                    Err(why) => refused = Some(why),
+                }
+            }
+            match window::worded(&outputs[at], window) {
+                Ok(worded) => {
+                    let mut all = outputs.to_vec();
+                    all[at] = worded;
+                    outputs = Arc::new(all);
+                }
+                Err(why) => return Made { of, outputs, image: Ok(Painted::Unopened), refused: refused.or(Some(why)) },
+            }
+        }
+        let image = match at.map(|at| values::show(&outputs[at], stored, &of.1, of.2, size)) {
+            Some(Ok(Shown::Image(image))) => Ok(Painted::Pixels(painted(image), None)),
+            Some(Ok(Shown::Field { image, column, legend })) => Ok(Painted::Pixels(painted(image), Some((column, legend)))),
+            Some(Ok(Shown::Table)) | None => Ok(Painted::Otherwise),
+            Some(Err(why)) => Err(why),
+        };
+        Made { of, outputs, image, refused }
+    }
 }
 
 fn painted(image: Image) -> egui::ColorImage {
@@ -299,53 +376,85 @@ impl Ui {
         let held_at = |f: &'_ Arc<Vec<Output>>| f.iter().position(|o| Some(o.name.as_str()) == tile.value());
         let value = value.map(|(_, v)| frozen.as_ref().and_then(|f| f.get(held_at(f)?)).unwrap_or(v));
         let mut pointed = None;
+        // What of the value's way here is new: its words read back, a frame to ask for, why.
+        let (mut worded, mut again, mut told, mut shared) = (None, false, None, None);
         if let (Some(v), Some((stored, look, max)), Some(key)) = (value, &shown, &key) {
-            let (frame, size) = (session.counts().1, session.size());
+            let ((program, frame), size) = (session.counts(), session.size());
+            let pointed_by = editor.view.pointed.filter(|(t, _)| Some(*t) == counted.map(|c| c.0)).map(|p| p.1);
+            let points = overlays && (pointed_by.is_some() || r.hover_pos().is_some() && !r.dragged());
+            // The observer's picture alone is made of no words here.
+            let words = *look != Look::Image || points || frozen.is_some();
             let picture = self.pictures.entry(key.clone()).or_default();
-            if let Some(Made { of, outputs, image }) = picture.asked.once() {
-                let mut texture = picture.shown.take().and_then(|d| {
-                    picture.spent.push(d.outputs);
-                    d.texture
-                });
-                let (mut field, mut not) = (None, None);
+            if let Some(Made { of, outputs, image, refused }) = picture.asked.once() {
+                let (mut texture, mut field, mut not) = match picture.shown.take() {
+                    Some(d) => {
+                        picture.spent.push(d.outputs);
+                        (d.texture, d.field, None)
+                    }
+                    None => (None, None, None),
+                };
+                if let Some(why) = refused {
+                    picture.refused = Some(program);
+                    told = Some(why);
+                }
                 match image {
-                    Ok(Some((image, shows))) => {
+                    Ok(Painted::Pixels(image, shows)) => {
                         field = shows;
                         match &mut texture {
-                            Some(t) => t.set(image, TextureOptions::NEAREST),
-                            None => texture = Some(ui.ctx().load_texture(format!("{}/{}", key.0, key.1), image, TextureOptions::NEAREST)),
+                            Some(Texture::Loaded(t)) => t.set(image, TextureOptions::NEAREST),
+                            _ => texture = Some(Texture::Loaded(ui.ctx().load_texture(format!("{}/{}", key.0, key.1), image, TextureOptions::NEAREST))),
                         }
                     }
-                    Ok(None) => texture = None,
-                    Err(why) => (texture, not) = (None, Some(why)),
+                    Ok(Painted::There(made)) => {
+                        field = None;
+                        match (&mut texture, &editor.window) {
+                            (Some(Texture::Placed(t)), _) => t.set(&made),
+                            (_, Some(w)) => texture = Some(Texture::Placed(Placed::new(w.clone(), &made))),
+                            (_, None) => texture = None,
+                        }
+                    }
+                    Ok(Painted::Otherwise) => (texture, field) = (None, None),
+                    // The words come with the next frame, asked for though paused.
+                    Ok(Painted::Unopened) => again = true,
+                    Err(why) => (texture, field, not) = (None, None, Some(why)),
                 }
                 picture.shown = Some(Drawn { texture, made: of, outputs, field, not });
             }
-            let stale = picture.shown.as_ref().is_none_or(|p| (&p.made.1, p.made.2) != (look, *max) || p.made.0 != frame && frozen.is_none());
+            let refused = picture.refused == Some(program);
+            let output = |d: &Drawn| d.outputs.iter().find(|o| o.name == v.name).cloned();
+            let lacks = |d: &Drawn| words && !refused && output(d).is_some_and(|o| wordless(&o));
+            let stale = picture.shown.as_ref().is_none_or(|p| (&p.made.1, p.made.2) != (look, *max) || p.made.0 != frame && frozen.is_none() || lacks(p));
             if stale {
                 let of = (frame, look.clone(), *max);
                 let outputs = frozen.clone().unwrap_or_else(|| session.given());
-                let (name, stored, ctx) = (v.name.clone(), *stored, ui.ctx().clone());
+                let (name, stored, ctx, window) = (v.name.clone(), *stored, ui.ctx().clone(), editor.window.clone());
                 let spent = std::mem::take(&mut picture.spent);
                 picture.asked.ask(Some(Duration::ZERO), &editor.leaving, move || {
                     drop(spent);
-                    let image = match outputs.iter().find(|o| o.name == name).map(|v| values::show(v, &stored, &of.1, of.2, size)) {
-                        Some(Ok(Shown::Image(image))) => Ok(Some((painted(image), None))),
-                        Some(Ok(Shown::Field { image, column, legend })) => Ok(Some((painted(image), Some((column, legend))))),
-                        Some(Ok(Shown::Table)) | None => Ok(None),
-                        Some(Err(why)) => Err(why),
-                    };
+                    let made = Made::of(of, outputs, (&name, &stored), size, window.as_deref(), words);
                     ctx.request_repaint();
-                    Made { of, outputs, image }
+                    made
                 });
             }
+            if !words && !refused && editor.window.as_ref().is_some_and(|w| w.shows(&v.ty)) {
+                shared = Some((tile.graph, v.name.clone()));
+            }
+            told = told.or_else(|| v.instead.clone()).filter(|why| picture.said.as_ref() != Some(why));
+            if told.is_some() {
+                picture.said.clone_from(&told);
+            }
+            // Where it came without words, those read back with its picture, of the frame drawn.
+            if wordless(v) {
+                worded = picture.shown.as_ref().and_then(output).filter(|o| !wordless(o));
+            }
+            let v = worded.as_ref().unwrap_or(v);
             let drawn = picture.shown.as_ref();
             if let Some(why) = drawn.and_then(|d| d.not.as_ref()) {
                 said.push((format!("not shown: {why}"), Color32::GRAY));
             }
             if let Some(texture) = drawn.filter(|_| *look != Look::Table).and_then(|d| d.texture.as_ref()) {
                 let ppp = ui.ctx().pixels_per_point();
-                let pixels = texture.size_vec2();
+                let pixels = texture.size();
                 let fit = (rect.size() / pixels).min_elem();
                 let size = if exact { pixels / ppp } else { pixels * fit };
                 let min = ((rect.center() - size / 2.0) * ppp).round() / ppp;
@@ -356,7 +465,7 @@ impl Ui {
                     let at = (at - place.min) / size * pixels;
                     [at.x as u32, at.y as u32]
                 });
-                let at = under.or_else(|| editor.view.pointed.filter(|(t, _)| Some(*t) == counted.map(|c| c.0)).map(|p| p.1));
+                let at = under.or(pointed_by);
                 if let Some(at) = at
                     && let Some(e) = values::at(v, stored, at)
                 {
@@ -366,6 +475,7 @@ impl Ui {
                 }
             }
         }
+        let value = worded.as_ref().or(value);
         if let Some(paced) = session.paced() {
             said.push((paced, Color32::LIGHT_GRAY));
         }
@@ -445,6 +555,11 @@ impl Ui {
             super::hint::draw(ui, rect, keys::On::View, Some(&super::hint::Under::at(at, what)));
         }
         did.into_iter().for_each(|c| editor.push(c));
+        editor.view.shared.extend(shared);
+        editor.view.again.extend(again.then_some(tile.graph));
+        if let (Some(why), Some(name)) = (told, tile.value()) {
+            editor.note(&tile.name, Said::new(Kind::Other, name, format!("output {name} comes as words, not in the GPU's shared memory: {why}")));
+        }
         if frozen.is_some() {
             let ready = tabled || picture_shown;
             self.save(editor, ui, rect, &tile.name, ready);
@@ -459,10 +574,10 @@ impl Ui {
             let words = s.path.with_extension("words");
             let Some(output) = s.outputs.iter().find(|o| o.name == s.output) else { return };
             let of = output.extent.map_or(String::new(), |[w, h]| format!(" ({w} x {h})"));
-            let (outputs, name, to, of_graph) = (s.outputs.clone(), s.output.clone(), words.clone(), graph.to_string());
+            let (outputs, name, to, of_graph, window) = (s.outputs.clone(), s.output.clone(), words.clone(), graph.to_string(), editor.window.clone());
             editor.files.put(&words, Way::Write, move || {
                 let output = outputs.iter().find(|o| o.name == name).expect("found");
-                let done = mr_parts::sink::deliver(output, &Sink::File(to.clone()), None);
+                let done = window::worded(output, window.as_deref()).and_then(|o| mr_parts::sink::deliver(&o, &Sink::File(to.clone()), None));
                 Box::new(move |e: &mut Editor| {
                     done?;
                     e.note(&of_graph, Said::new(Kind::File, "", format!("saved {}{of}", to.display())));

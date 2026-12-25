@@ -172,6 +172,7 @@ impl Ui {
         }
         // What is drawn from here on says so itself.
         editor.view.drawn = Some(vec![]);
+        editor.view.shared.clear();
         let flying = std::mem::take(&mut self.flying);
         keys::shortcuts(editor, &ctx, flying);
         if !self.fullscreen {

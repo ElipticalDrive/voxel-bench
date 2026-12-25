@@ -22,6 +22,7 @@ syn.workspace = true
 
 [dev-dependencies]
 mr-testing.workspace = true
+pollster.workspace = true
 
 [[test]]
 name = "editor_tests"

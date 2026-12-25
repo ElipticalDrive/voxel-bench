@@ -24,6 +24,15 @@ nowhere has no pane, a program closed takes its panes with it, and both are wher
 they come back. A program's frames have the size of the first of its values drawn, in the order
 the program gives them, whichever pane that is in.
 
+**Where a picture is made.** The picture of an output that lives on the GPU the window is drawn by is
+made there: the program gives the output in memory shared between processes, and its values never
+pass through the host. The window is drawn by the GPU programs run on (the first `MR_GPU` names),
+where that can draw it. The values are read back only where they are needed themselves: a field or a
+table of them, the pointer on the tile (what lies under it is said), a file written every frame, a
+picture saved. Paused, they are read of the frame shown and no other is asked for. Where the memory
+is not shared (a program on the CPU, on another GPU, a driver without it), the output comes as its
+values and the log says why, once.
+
 **Flying.** A click on a tile gives it the keyboard (it says so, with the speed). Its
 keys and gestures are in the table of a tile of the view under [Keys and
 gestures](keys-and-gestures.md); shown one frame pixel per screen pixel (Z), a frame is cropped.

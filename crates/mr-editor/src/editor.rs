@@ -2,6 +2,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -24,6 +25,7 @@ use crate::{
     session::{Drive, Launch, Leaving, Session, State},
     switched::Switched,
     ui::panes::Pane,
+    window::Window,
 };
 
 /// How many programs opened last are kept.
@@ -209,6 +211,12 @@ pub struct View {
     /// too).
     /// `None`: no frame is drawn, whoever runs the editor reading what it likes.
     pub drawn: Option<Vec<(u64, Option<String>)>>,
+    /// Of those, the ones whose pictures the window's device makes of shared memory, no words
+    /// needed: program, output.
+    pub shared: Vec<(u64, String)>,
+    /// The programs a frame is asked of though paused: what the last gave was not opened here, and
+    /// is now asked for as words.
+    pub again: Vec<u64>,
 }
 
 /// What is shown that is asked of the APIs.
@@ -239,6 +247,8 @@ pub struct Editor {
     pub picker_sort: crate::choose::Sort,
     /// What starts a worker process.
     pub launch: Launch,
+    /// The device the window is drawn by; `None`: there is none.
+    pub window: Option<Arc<Window>>,
     /// Where the user's own programs are written: a new one, and an own copy of a shipped one.
     pub programs: PathBuf,
     pub view: View,
@@ -345,6 +355,7 @@ impl Default for Editor {
             picker_sort: Default::default(),
             want: None,
             launch: Launch::default(),
+            window: None,
             programs: PathBuf::from("."),
             view: View { overlays: true, ..View::default() },
             docks: Docks::default(),
@@ -650,6 +661,11 @@ impl Editor {
                 open.session.surround(&open.around, &drive);
             }
             open.session.show(read);
+            let of = |s: &&(u64, String)| s.0 == open.id;
+            open.session.share(self.view.shared.iter().filter(of).map(|s| s.1.clone()).collect());
+            if self.view.again.contains(&open.id) {
+                open.session.again();
+            }
             let mut lines = vec![];
             open.session.tick(&drive, &mut lines);
             // Its source built anew is shown: the document is its structure from now on.
@@ -663,6 +679,7 @@ impl Editor {
             }
             said.extend(lines.into_iter().map(|l| (name.clone(), l)));
         }
+        self.view.again.clear();
         for (name, line) in said {
             self.note(&name, line);
         }
@@ -1157,7 +1174,7 @@ impl Editor {
             Command::WriteOne(which, output) => {
                 // Written on a thread; said once written, refused as a command is if it is not.
                 let open = &self.graphs[self.find(&which)?];
-                let (id, one) = (open.id, open.session.write_one(&open.around, &output)?);
+                let (id, one) = (open.id, open.session.write_one(&open.around, &output, self.window.clone())?);
                 // One job for all of them, of the first file's name.
                 let path = one.to.iter().find_map(|s| if let Sink::File(p) = s { Some(p.clone()) } else { None }).unwrap_or_default();
                 self.files.put(&path, Way::Write, move || {

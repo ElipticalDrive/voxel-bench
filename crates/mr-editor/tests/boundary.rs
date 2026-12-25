@@ -13,7 +13,9 @@ use std::{
 };
 
 use mr_core::{BuiltStructure, Options, Program, Status, Unmade, worker};
+use eframe::egui_wgpu;
 use mr_editor::{
+    App,
     boundary::{self, Around, By, Line, Outside, Row, Sets},
     choose,
     choose::Choice,
@@ -22,6 +24,7 @@ use mr_editor::{
     editor::{Editor, Open},
     explain,
     session::{Launch, State},
+    window::{self, Window},
 };
 use mr_parts::image::Image;
 
@@ -536,6 +539,93 @@ fn each_output_shows_the_features_of_its_own_view() {
     until(&mut e, SIZE, "compiled anew", |e| e.compiled() && open(e).session.status().is_some_and(|s| s.features.iter().all(|f| !f.left_out.contains(&"lighting"))));
     assert_eq!(row(&lines(&e, "flat"), "lighting").value, 1.0);
     assert!(!leaves(&lines(&e, "flat"), "lighting"), "{:?}", lines(&e, "flat"));
+}
+
+/// A window's device as the editor's window opens its own, though no window is drawn by it; why not,
+/// where none opens here.
+fn window() -> Result<std::sync::Arc<Window>, String> {
+    let all = window::configuration();
+    let instance = pollster::block_on(all.wgpu_setup.new_instance());
+    let state = pollster::block_on(egui_wgpu::RenderState::create(&all, &instance, None, Default::default()));
+    state.map(Window::of).map_err(|e| e.to_string())
+}
+
+/// A picture a worker process makes on the GPU reaches its tile without words: given in shared
+/// memory, drawn by a texture of the window's device. The element pointed at, a program paused, is
+/// read of the memory held, no frame asked for; so is the output written once. A field of it
+/// brings words from a next frame on, and the picture shown again none.
+#[test]
+fn a_tiles_picture_is_made_on_the_windows_device() {
+    const ON_GPU: &str = "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu";
+    if mr_testing::compiled(&structure(ON_GPU), &mr_parts::library(), Options::default()).is_none() {
+        return eprintln!("SKIPPED: no device opens");
+    }
+    let window = match window() {
+        Ok(w) => w,
+        Err(e) => return eprintln!("SKIPPED: {e}"),
+    };
+    let app = App::new(&[ON_GPU.to_string()], None, IN_PROCESS);
+    let mut h = common::Hand { app, ctx: egui::Context::default(), time: 0.0, start: Instant::now(), mods: egui::Modifiers::NONE, texts: vec![], clipped: vec![], shapes: vec![], pictures: vec![], size: egui::vec2(1200.0, 800.0), cursor: egui::CursorIcon::Default, file: PathBuf::new() };
+    h.app.editor.window = Some(window.clone());
+    make(&mut h.app.editor, &common::shipped_lines(ON_GPU).iter().map(String::as_str).collect::<Vec<_>>());
+    let given = |h: &common::Hand| open(&h.app.editor).session.given();
+    let until = |h: &mut common::Hand, what: &str, done: &dyn Fn(&common::Hand) -> bool| {
+        while !done(h) {
+            let log: Vec<&str> = h.app.editor.log.iter().map(|l| l.text.as_str()).collect();
+            assert!(h.start.elapsed() < Duration::from_secs(200), "{what}: {}: {log:?}", open(&h.app.editor).session.state());
+            h.frame(vec![]);
+        }
+    };
+    // The one picture drawn, if it is of the window's device.
+    let there = |h: &common::Hand| h.pictures.iter().find(|p| matches!(p.0, egui::TextureId::User(_))).map(|p| p.1);
+    until(&mut h, "a frame", &|h| !given(h).is_empty());
+    let (name, ty) = (given(&h)[0].name.clone(), given(&h)[0].ty.clone());
+    if !window.shows(&ty) {
+        return eprintln!("SKIPPED: the window's device opens no shared memory");
+    }
+    until(&mut h, "shared memory", &|h| given(h)[0].shared.is_some() || given(h)[0].instead.is_some());
+    if let Some(why) = &given(&h)[0].instead {
+        return eprintln!("SKIPPED: not shared here: {why}");
+    }
+    until(&mut h, "its picture", &|h| there(h).is_some());
+    assert!(given(&h)[0].words.is_empty());
+
+    // Paused: pointed at, written, all of the memory held.
+    make(&mut h.app.editor, &["pause"]);
+    until(&mut h, "idle", &|h| !open(&h.app.editor).session.busy());
+    (0..5).for_each(|_| h.frame(vec![]));
+    let frames = open(&h.app.editor).session.counts();
+    let expected = mr_testing::opened(given(&h)[0].shared.as_ref().unwrap()).unwrap().words();
+    let place = there(&h).unwrap();
+    h.at(place.center());
+    until(&mut h, "the element pointed at", &|h| h.pictures.iter().any(|p| matches!(p.0, egui::TextureId::Managed(_))));
+    h.frame(vec![]);
+    let [w, height] = given(&h)[0].extent.unwrap();
+    let head = h.texts.iter().filter_map(|t| t.0.split_once(", ")).find_map(|(x, y)| Some([x.parse::<u32>().ok()?, y.parse::<u32>().ok()?]));
+    let [x, y] = head.expect("the element's place is said");
+    assert!(x < w && y < height);
+    let first = f32::from_bits(expected[3 * (y * w + x) as usize]);
+    assert!(h.texts.iter().any(|t| t.0 == format!("{first}") || t.0 == format!("{first:e}")), "{first} at {x}, {y}: {:?}", h.texts);
+    let file = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("shared-once");
+    let _ = fs::remove_file(&file);
+    make(&mut h.app.editor, &[&format!("goes-also {name} file {}", file.display()), &format!("write-one {name}")]);
+    assert_eq!(mr_parts::sink::words_of(&fs::read(&file).unwrap()), expected);
+    assert!(given(&h)[0].words.is_empty());
+    assert_eq!(open(&h.app.editor).session.counts(), frames, "no frame was asked for");
+    h.at(egui::pos2(0.0, 0.0));
+    until(&mut h, "the picture there again", &|h| there(h).is_some());
+
+    // By a field of it: words, and of the picture none again.
+    make(&mut h.app.editor, &["run", &format!("show-as {name} by x")]);
+    until(&mut h, "words", &|h| !given(h)[0].words.is_empty());
+    until(&mut h, "the field", &|h| there(h).is_none() && !h.pictures.is_empty());
+    let n = open(&h.app.editor).session.counts().1;
+    until(&mut h, "frames after", &|h| open(&h.app.editor).session.counts().1 >= n + 3);
+    assert!(given(&h)[0].shared.is_none() && !given(&h)[0].words.is_empty());
+    make(&mut h.app.editor, &[&format!("show-as {name} image")]);
+    until(&mut h, "no words", &|h| given(h)[0].words.is_empty() && there(h).is_some());
+    let log = &h.app.editor.log;
+    assert!(log.iter().all(|l| !l.text.contains("comes as words")), "{:?}", log.iter().map(|l| &l.text).collect::<Vec<_>>());
 }
 
 #[cfg(unix)]

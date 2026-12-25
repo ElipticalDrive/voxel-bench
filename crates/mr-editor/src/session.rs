@@ -46,7 +46,7 @@ use std::{
 };
 
 use mr_core::of_system::OF_SYSTEM;
-use mr_core::{Failure, BuiltStructure, Invalid, Isolated, Knob, Library, Options, Program, Renderer, Shot, Status, SwapCheck, Worker, compile::{Output, said}, features::Supported, requested::Judgement, worker::Reported, structure::{InputSpec, NodeSpec, Settings}};
+use mr_core::{Failure, BuiltStructure, Invalid, Isolated, Knob, Library, Options, Program, Renderer, Shot, Status, SwapCheck, Worker, compile::{Format, Output, said}, features::Supported, requested::Judgement, worker::Reported, structure::{InputSpec, NodeSpec, Settings}};
 use mr_parts::{
     chain::{appended, names},
     flown::Pose,
@@ -61,6 +61,7 @@ use crate::{
     describe,
     said::{Kind, Said},
     switched::{self, Laid},
+    window::{self, Window},
 };
 
 /// A size is applied once it has rested this long.
@@ -180,6 +181,10 @@ struct Shares {
     around: Arc<Around>,
     /// The outputs shown or used, beside those written every frame (`None`: all).
     shown: Option<Vec<String>>,
+    /// The outputs whose reader takes them in shared memory ([`Session::share`]).
+    shared: Vec<String>,
+    /// A frame is made though paused ([`Session::again`]).
+    again: bool,
     /// The outputs the last frame was asked for ([`Shares::wanted`]; all before the first).
     asked: Option<Vec<String>>,
     /// Knobs to set before its next frame.
@@ -243,7 +248,7 @@ impl Shared {
 
 /// What a driver does next.
 enum Next {
-    Frame { pose: Option<Pose>, size: Option<[u32; 2]>, held: bool, around: Arc<Around>, wanted: Option<Vec<String>>, set: Box<Set> },
+    Frame { pose: Option<Pose>, size: Option<[u32; 2]>, held: bool, around: Arc<Around>, wanted: Option<Vec<String>>, shared: Vec<String>, set: Box<Set> },
     Status,
     Stop,
 }
@@ -270,17 +275,18 @@ fn next(shared: &Shared, first: bool, told: Option<Instant>) -> Next {
             s = shared.wake.wait(s).unwrap_or_else(PoisonError::into_inner);
             continue;
         }
-        if first || s.take.is_some() || !s.knobs.is_empty() || s.jumped || s.goes_on() && s.pace.due() {
+        if first || s.take.is_some() || !s.knobs.is_empty() || s.jumped || s.again || s.goes_on() && s.pace.due() {
             s.asking = true;
             let knobs = std::mem::take(&mut s.knobs);
-            let held = s.held || s.paused && s.takes();
+            let held = s.held || s.paused && (s.takes() || s.again);
+            s.again = false;
             let (at, take) = s.take.take().unzip();
             s.taking = at.or(s.taking);
             s.got.awaited |= s.asks_more();
-            let (around, wanted) = (s.around.clone(), s.wanted());
+            let (around, wanted, shared) = (s.around.clone(), s.wanted(), s.shares());
             s.asked.clone_from(&wanted);
             let over = if std::mem::take(&mut s.jumped) { s.chain.clone() } else { vec![] };
-            return Next::Frame { pose: s.pose, size: s.size, held, around, wanted, set: Box::new(Set { take, knobs, over }) };
+            return Next::Frame { pose: s.pose, size: s.size, held, around, wanted, shared, set: Box::new(Set { take, knobs, over }) };
         }
         let stale = told.map_or(Duration::ZERO, |t| TOLD.saturating_sub(t.elapsed()));
         if stale.is_zero() {
@@ -295,6 +301,7 @@ fn next(shared: &Shared, first: bool, told: Option<Instant>) -> Next {
 /// given what is held now of them by `boundary`; what the frame took.
 /// `wants`: the outputs asked for from this frame on, where they changed, named once the knobs are
 /// set: what is compiled for them is of the features switched.
+/// `shares`: those of them asked for in shared memory, where these changed, the others as words.
 /// `restarted`: the inputs the frame before left to give so (a switch that waited for its
 /// program is made as a frame begins), and then those this one leaves to the next.
 fn shot(
@@ -304,6 +311,7 @@ fn shot(
     boundary: Option<&mut Boundary>,
     restarted: &mut Vec<String>,
     wants: Option<Option<Vec<String>>>,
+    shares: Option<Vec<String>>,
 ) -> Result<Given, Failure> {
     let k = Instant::now();
     let mut took = None;
@@ -325,6 +333,9 @@ fn shot(
     if let Some(names) = wants {
         // Answered before the frame, on the same thread; its failure is the frame's.
         let _ = renderer.want_outputs(names);
+    }
+    if let Some(names) = shares {
+        let _ = renderer.give_as(names.into_iter().map(|n| (n, Format::Shared)).collect());
     }
     if let Some(b) = boundary.filter(|_| !restarted.is_empty()) {
         let refed = b.refed(restarted);
@@ -360,6 +371,12 @@ impl Shares {
         Some(names)
     }
 
+    /// The outputs a frame is to give in shared memory: those its reader takes so, but for any
+    /// written every frame, which is written of its words.
+    fn shares(&self) -> Vec<String> {
+        self.shared.iter().filter(|n| !self.around.write.contains(n)).cloned().collect()
+    }
+
     /// Whether the next frame is asked for an output the last was not.
     fn asks_more(&self) -> bool {
         let Some(asked) = &self.asked else { return false };
@@ -373,6 +390,8 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &BuiltStructure, lib: 
     let (mut first, mut told) = (true, None::<Instant>);
     // The outputs last asked of the renderer: all, as it starts.
     let mut asked_for = None::<Vec<String>>;
+    // Those last asked for in shared memory: none, as it starts.
+    let mut shared_so = vec![];
     // The inputs the next frame gives what is held now of: it is made at once.
     let mut restarted = vec![];
     loop {
@@ -384,12 +403,16 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &BuiltStructure, lib: 
         match next(shared, first || !restarted.is_empty(), told) {
             Next::Stop => return,
             Next::Status => {}
-            Next::Frame { pose, size, held, around, wanted, set } => {
+            Next::Frame { pose, size, held, around, wanted, shared: shares, set } => {
                 let fed = Instant::now();
                 turn = Some(fed);
                 // Named again to a structure handed: it may give what the one before did not.
                 let wants = (wanted != asked_for || set.take.is_some()).then(|| wanted.clone());
                 asked_for = wanted;
+                let shares = (shares != shared_so || set.take.is_some()).then(|| shares.clone());
+                if let Some(names) = &shares {
+                    shared_so.clone_from(names);
+                }
                 let values = match &mut boundary {
                     Ok(b) => {
                         b.follow(&around);
@@ -408,7 +431,7 @@ fn drive(shared: &Shared, renderer: &dyn Isolated, graph: &BuiltStructure, lib: 
                 asks = first || !set.knobs.is_empty() || s.got.awaited;
                 s.pace.asked();
                 drop(s);
-                given = Some(shot(renderer, *set, values, boundary.as_mut().ok(), &mut restarted, wants));
+                given = Some(shot(renderer, *set, values, boundary.as_mut().ok(), &mut restarted, wants, shares));
                 if let Some(Ok(g)) = &given {
                     parts.push(("set changed knobs", g.knobs_took));
                 }
@@ -524,13 +547,16 @@ pub(crate) struct WriteOne {
     at: usize,
     pub to: Vec<Sink>,
     size: Option<[u32; 2]>,
+    /// What reads its words back where it came in shared memory.
+    window: Option<Arc<Window>>,
 }
 
 impl WriteOne {
     /// Writes it (any thread): where, in words, or why not.
     pub fn write(&self) -> Result<String, String> {
         let output = &self.given[self.at];
-        write(output, &self.to, self.size).map_err(|e| format!("output `{}`: {e}", output.name))
+        let written = window::worded(output, self.window.as_deref()).and_then(|o| write(&o, &self.to, self.size));
+        written.map_err(|e| format!("output `{}`: {e}", output.name))
     }
 }
 
@@ -603,7 +629,7 @@ struct Told {
 
 impl Run {
     /// `begun` of `lib` running in `renderer`, which sets `knobs` first.
-    fn start(begun: Begun, lib: &Library, (renderer, knobs): (Box<dyn Isolated + Send>, Vec<Knob>), around: Arc<Around>, shown: &Option<Vec<String>>, size: Option<[u32; 2]>, drive: &Drive) -> Run {
+    fn start(begun: Begun, lib: &Library, (renderer, knobs): (Box<dyn Isolated + Send>, Vec<Knob>), around: Arc<Around>, (shown, shared): (&Option<Vec<String>>, &[String]), size: Option<[u32; 2]>, drive: &Drive) -> Run {
         let name = renderer.name().to_string();
         let Begun { of, chained, nodes, with_chain } = begun;
         let handed = if with_chain || chained == of { vec![] } else { vec![(1, chained.clone())] };
@@ -617,6 +643,8 @@ impl Run {
             size,
             around: around.clone(),
             shown: shown.clone(),
+            shared: shared.to_vec(),
+            again: false,
             asked: None,
             knobs,
             jumped: false,
@@ -894,6 +922,8 @@ pub struct Session {
     around: Arc<Around>,
     /// The outputs shown or used ([`Session::show`]).
     shown: Option<Vec<String>>,
+    /// Those taken in shared memory ([`Session::share`]).
+    shared: Vec<String>,
     /// The chain of post effects run behind its programs' structures, and why it is not shown.
     chain: crate::chain::Setting,
     unchained: Option<String>,
@@ -1194,6 +1224,7 @@ impl Session {
             rates: (drive.cap, drive.want),
             around: Arc::new(around.clone()),
             shown: None,
+            shared: vec![],
             chain: drive.chain.clone(),
             unchained: None,
             looked: None,
@@ -1348,7 +1379,7 @@ impl Session {
     /// Runs `begun` in `renderer` (setting `knobs` first) beside the one running.
     fn run(&mut self, renderer: Box<dyn Isolated + Send>, knobs: Vec<Knob>, begun: Begun, drive: &Drive) {
         self.started += 1;
-        let run = Run::start(begun, &self.lib, (renderer, knobs), self.around.clone(), &self.shown, self.size, drive);
+        let run = Run::start(begun, &self.lib, (renderer, knobs), self.around.clone(), (&self.shown, &self.shared), self.size, drive);
         if let Some(old) = self.next.replace(run) {
             self.leaving.leave(old);
         }
@@ -1544,14 +1575,14 @@ impl Session {
     }
 
     /// Writes `output` of the frame shown to the files it goes to; what is said of it.
-    pub(crate) fn write_one(&self, around: &Around, output: &str) -> Result<WriteOne, String> {
+    pub(crate) fn write_one(&self, around: &Around, output: &str, window: Option<Arc<Window>>) -> Result<WriteOne, String> {
         let to = around.files(output);
         if to.is_empty() {
             return Err(format!("output `{output}` goes to no file"));
         }
         let given = self.given();
         let at = given.iter().position(|o| o.name == output).ok_or(format!("no frame gave output `{output}` yet"))?;
-        Ok(WriteOne { given, at, to, size: self.size })
+        Ok(WriteOne { given, at, to, size: self.size, window })
     }
 
     /// Says that `output` was written once ([`WriteOne::write`] said how).
@@ -1576,6 +1607,25 @@ impl Session {
         for run in self.current.iter_mut().chain(&mut self.next) {
             run.tell(|s| s.shown.clone_from(&self.shown));
         }
+    }
+
+    /// Names the outputs whose reader takes them in shared memory, without words (none, as it
+    /// starts): they come so from the next frame on, but for those written every frame, or as
+    /// words with the reason ([`Output::instead`]).
+    pub fn share(&mut self, outputs: Vec<String>) {
+        if self.shared == outputs {
+            return;
+        }
+        self.shared = outputs;
+        for run in self.current.iter_mut().chain(&mut self.next) {
+            run.tell(|s| s.shared.clone_from(&self.shared));
+        }
+    }
+
+    /// Asks for a frame though paused, the worlds held: the last gave something its reader could
+    /// not open.
+    pub fn again(&mut self) {
+        self.current.iter().for_each(|run| run.tell(|s| s.again = true));
     }
 
     /// The size of the tile its frames are shown in, in pixels.

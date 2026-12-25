@@ -44,6 +44,7 @@ pub mod splice;
 pub mod switched;
 pub mod ui;
 pub mod values;
+pub mod window;
 pub mod cost;
 pub mod explain;
 pub mod palette;
@@ -223,6 +224,7 @@ pub fn run(paths: &[String]) -> Result<(), String> {
         viewport: icon::viewport("MultiRenderer").with_app_id("multirenderer").with_inner_size([1600.0, 950.0]),
         persist_window: dir.is_some(),
         persistence_path: dir.as_deref().map(prefs::eframe_file),
+        wgpu_options: window::configuration(),
         ..Default::default()
     };
     let app = match dir {
@@ -233,6 +235,7 @@ pub fn run(paths: &[String]) -> Result<(), String> {
     // The window goes at once, whatever its renderers are at.
     let leaving = app.editor.hand_over();
     let made = Box::new(move |cc: &eframe::CreationContext| {
+        app.editor.window = cc.wgpu_render_state.clone().map(window::Window::of);
         // A size kept wins; a script sizes its window itself.
         app.sized_from_screen = app.script.is_none() && cc.storage.is_none_or(|s| s.get_string(KEPT_WINDOW).is_none());
         Ok(Box::new(app) as Box<dyn eframe::App>)

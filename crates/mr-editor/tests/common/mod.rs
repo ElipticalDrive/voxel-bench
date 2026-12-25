@@ -93,6 +93,8 @@ pub struct Hand {
     pub clipped: Vec<(String, Rect, Rect)>,
     /// Every shape of the last frame's draw list.
     pub shapes: Vec<Painted>,
+    /// The textures drawn but the fonts', each where.
+    pub pictures: Vec<(egui::TextureId, Rect)>,
     pub size: Vec2,
     pub cursor: egui::CursorIcon,
     /// The program's file (shared, or the test's own: written anew at its start).
@@ -123,7 +125,7 @@ impl Hand {
         let worlds = if fed { "world forest\n" } else { "" };
         let steps = script::parse(&format!("{worlds}{script}")).unwrap();
         let app = App::new(&[file.to_string_lossy().into_owned()], Some(Script::new(steps)), Launch::TestThread);
-        let mut h = Hand { app, ctx: egui::Context::default(), time: 0.0, start: Instant::now(), mods: Modifiers::NONE, texts: vec![], clipped: vec![], shapes: vec![], size: vec2(1200.0, 800.0), cursor: egui::CursorIcon::Default, file };
+        let mut h = Hand { app, ctx: egui::Context::default(), time: 0.0, start: Instant::now(), mods: Modifiers::NONE, texts: vec![], clipped: vec![], shapes: vec![], pictures: vec![], size: vec2(1200.0, 800.0), cursor: egui::CursorIcon::Default, file };
         h.frames(4);
         h
     }
@@ -151,6 +153,8 @@ impl Hand {
         self.cursor = out.platform_output.cursor_icon;
         self.shapes.clear();
         out.shapes.iter().for_each(|s| Painted::gather(&s.shape, &mut self.shapes));
+        let textured = out.shapes.iter().map(|s| (s.shape.texture_id(), s.shape.visual_bounding_rect()));
+        self.pictures = textured.filter(|t| t.0 != egui::TextureId::default()).collect();
         self.clipped.clear();
         for s in &out.shapes {
             let mut one = vec![];
