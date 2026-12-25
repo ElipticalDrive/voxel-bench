@@ -13,7 +13,7 @@ use crate::{
     input::{InputElement, InputSet},
     scheduler::{Scheduler, Work},
 };
-use super::{parts::{Part, invalid}, run::{Arrival, Given, Gives, PartProgram, Shared, Stopped, drop_contained}};
+use super::{open::Gift, parts::{Part, invalid}, run::{Arrival, Given, Gives, PartProgram, Shared, Stopped, drop_contained}};
 
 /// The producers of a program ([`Program::asked_in_runs`]).
 pub struct AskedInRuns(Vec<Arc<Shared>>);
@@ -82,11 +82,16 @@ pub(crate) struct Producer {
     pub(super) engines: Vec<Engine>,
 }
 
+/// What open functions handed on are made over: nodes by id, and the stored values they read (node,
+/// input).
+type MadeOver = (Vec<String>, Vec<(String, usize)>);
+
 /// What the program of a part of given nodes is compiled for, compiled anew where any of it
 /// differs: its structure's edges and what they observe, its outputs, what ports hold
 /// ([`crate::parts`]), per arriving node the line it takes from (another once the producer
 /// there started fresh), its nodes as stated (their knobs as set), per input node the values of
-/// its knobs, and what its far runs ask of their machines.
+/// its knobs, what its far runs ask of their machines, and what the open functions it hands on are
+/// made over (nodes, and the values they read), whose state it keeps up.
 struct Compiled {
     edges: Vec<EdgeSpec>,
     outputs: Vec<(String, End)>,
@@ -95,10 +100,11 @@ struct Compiled {
     nodes: Vec<NodeSpec>,
     knobs: Vec<Vec<f64>>,
     far: Vec<crate::far::Run>,
+    handed: BTreeSet<MadeOver>,
 }
 
 impl Compiled {
-    fn of(structure: &BuiltStructure, arrivals: &[Arrival], gates: &[Gate], inputs: &[crate::input::Input]) -> Compiled {
+    fn of(structure: &BuiltStructure, arrivals: &[Arrival], gates: &[Gate], inputs: &[crate::input::Input], sources: &[Given]) -> Compiled {
         let has = |node: &str| structure.nodes.iter().any(|n| n.id == node);
         Compiled {
             edges: structure.edges.clone(),
@@ -108,6 +114,10 @@ impl Compiled {
             nodes: structure.nodes.clone(),
             knobs: inputs.iter().filter(|i| has(&i.node)).map(|i| i.knob_values()).collect(),
             far: gates.iter().filter(|g| has(&g.node)).filter_map(Gate::far).cloned().collect(),
+            handed: sources.iter().flat_map(|s| &s.gifts).filter_map(|g| match g {
+                Gift::Open(nodes, values, _) => Some((nodes.clone(), values.clone())),
+                Gift::Stored(_) => None,
+            }).collect(),
         }
     }
 }
@@ -119,6 +129,7 @@ impl PartialEq for Compiled {
             && self.held == other.held
             && self.nodes == other.nodes
             && self.knobs == other.knobs
+            && self.handed == other.handed
             && self.arriving.len() == other.arriving.len()
             && self.arriving.iter().zip(&other.arriving).all(|((a, s), (b, t))| a == b && Arc::ptr_eq(s, t))
             && self.far.len() == other.far.len()
@@ -352,7 +363,7 @@ impl Producer {
     /// ([`Producer::take_over`]). `changed`: the sources whose values hold other parts than before.
     pub(super) fn remake(&self, part: Part, lib: &Library, gates: &[Gate], inputs: &[crate::input::Input], changed: HashSet<String>) -> Result<Remade, Vec<Invalid>> {
         let Part { structure, edges, arrivals, sources, checked, .. } = part;
-        let seen = Compiled::of(&structure, &arrivals, gates, inputs);
+        let seen = Compiled::of(&structure, &arrivals, gates, inputs, &sources);
         // A part made only of input nodes runs nothing.
         if seen == self.compiled || !self.fed.is_empty() {
             let edges = edges.into_iter().zip(self.edges.iter().map(|(_, e)| e.clone())).collect();
@@ -468,7 +479,7 @@ pub(super) fn start(part: Part, lib: &Library, gates: &[Gate], inputs: &[crate::
         fed,
         sources: sources.clone(),
         inside,
-        compiled: Compiled::of(&structure, &arrivals, gates, inputs),
+        compiled: Compiled::of(&structure, &arrivals, gates, inputs, &sources),
         engines,
         shared,
     };

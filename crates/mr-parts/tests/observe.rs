@@ -610,6 +610,9 @@ fn open_functions_a_producer_reads_are_observed() {
             }
             assert!(p.handles().is_empty());
             p.observe(n, Some(SEEN)).unwrap_or_else(|e| panic!("{e}"));
+            // Nothing read `bwalk`, so the storage beside was not kept up: it starts over, and is
+            // given the world as held now by the frame fed next.
+            frame(&mut p);
         }
         assert_eq!(p.edge_shown(n).unwrap().observed.as_deref().map(|o| held(o, SEEN)), Some(true));
         let (mut arrived, mut i, mut got) = (0, 0, vec![]);

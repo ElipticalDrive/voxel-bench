@@ -804,7 +804,8 @@ impl Split {
             let given = (&part.arrivals[..], gates, inputs);
             let (planned, wrong) = plan_nodes(&part.structure, lib, given);
             refused.extend(wrong);
-            match Program::checked(&part.structure, lib, options, given, reuse, &planned, (&part.shared.scheduler, requests, None)) {
+            let gifts: Vec<Gift> = part.sources.iter().flat_map(|s| &s.gifts).cloned().collect();
+            match Program::checked(&part.structure, lib, options, given, reuse, &planned, (&part.shared.scheduler, requests, &gifts, None)) {
                 Ok(checked) => part.checked = Some(checked),
                 Err(e) => refused.extend(e),
             }

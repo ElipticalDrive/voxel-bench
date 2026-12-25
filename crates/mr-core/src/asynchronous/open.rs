@@ -16,6 +16,16 @@ pub(crate) enum Gift {
     Open(Vec<String>, Vec<(String, usize)>, Vec<(String, usize)>),
 }
 
+impl Gift {
+    /// The output whose stored form it is, if it is one.
+    pub(crate) fn stored(&self) -> Option<&String> {
+        match self {
+            Gift::Stored(name) => Some(name),
+            Gift::Open(..) => None,
+        }
+    }
+}
+
 /// A node of those open functions handed between programs are made over, as the program
 /// reading them makes it again ([`closure`]): its id where it runs, its component and knobs,
 /// per input it calls, the node (index among them) and output called, and per input holding a

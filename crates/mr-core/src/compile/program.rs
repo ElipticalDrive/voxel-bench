@@ -21,7 +21,7 @@ use super::{
     edges::{EdgeHow, EdgeShown, bound, check_marks, edge_report},
     engines::Engine,
     failure::{Invalid, Refusals, invalid, panic_text},
-    fuse::{fused_schedule, fusions, mark_unread},
+    fuse::{Taken, fused_schedule, fusions, mark_unread},
     late::{LATE, Late, shadow_copies},
     nodes::{Given, Making, Planned, SystemNode, make_nodes, plan_nodes, units_refused},
     options::{Builds, Options},
@@ -336,9 +336,8 @@ impl Program {
         refused.add(split.check_parts(lib, options, &requests, (&gated.gates, inputs), &producers));
         let given = (&split.arrivals[..], &gated.gates[..], &inputs[..]);
         let planned = refused.of(plan_nodes(&split.callers, lib, given));
-        // What the caller's part gives its producers is read by another part: always asked.
-        let given_on: Vec<String> = split.gives.iter().flat_map(|g| g.names()).cloned().collect();
-        let caller = (lines.scheduler(), &requests, Some((computes.as_deref(), &given_on[..])));
+        let gives: Vec<asynchronous::Gift> = split.gives.iter().flat_map(|g| g.gifts()).cloned().collect();
+        let caller = (lines.scheduler(), &requests, &gives[..], Some(computes.as_deref()));
         let callers = Program::checked(&split.callers, lib, options, given, &engines, &planned, caller);
         let make_callers = callers.map_err(|e| refused.add(e));
         // Directly before any code is made: every refusal of the structure, or none.
@@ -440,8 +439,8 @@ impl Program {
 
     /// A part of a structure (the caller's, a producer's), expanded and split, checked as
     /// [`Program::compile_with`] compiles it, its arrivals, gates and input nodes given, its nodes
-    /// `planned` ([`plan_nodes`]), run by `scheduler` (the caller's part: said so by the outputs
-    /// it computes, all where it names none), what the views request of the system in `requests`, on the engines `reuse` where it runs on them, no
+    /// `planned` ([`plan_nodes`]), run by `scheduler`, handing `gifts` on to other parts (the
+    /// caller's part: said so by the outputs it computes, all where it names none), what the views request of the system in `requests`, on the engines `reuse` where it runs on them, no
     /// code made (the engines it runs on opened, and the node objects asked whether they take
     /// words made: [`words_refused`]): every refusal
     /// of it but those of `planned` and those marked in `structure` (none where nothing else is),
@@ -455,15 +454,13 @@ impl Program {
         (arrivals, gates, inputs): Around,
         reuse: &[Engine],
         planned: &[Option<Planned>],
-        (scheduler, requests, asked): (&Arc<Scheduler>, &Arc<Requests>, Option<CallersAsked>),
+        (scheduler, requests, gifts, asked): (&Arc<Scheduler>, &Arc<Requests>, &[asynchronous::Gift], Option<CallersAsked>),
     ) -> Result<Checked, Vec<Invalid>> {
-        // The caller's part is given the outputs it computes (none named: all), and those of
-        // its outputs another part reads, which it always computes.
+        // The caller's part is given the outputs it computes (none named: all); those of its
+        // outputs another part reads it always computes.
         let callers = asked.is_some();
-        let (computes, read_beside): (Asked, &[String]) = match asked {
-            Some((computes, beside)) => (computes.map(<[String]>::to_vec), beside),
-            None => (None, &[]),
-        };
+        let computes: Asked = asked.flatten().map(<[String]>::to_vec);
+        let read_beside: Vec<&String> = gifts.iter().filter_map(asynchronous::Gift::stored).collect();
         let given = Given { arrivals, gates, inputs };
         let (mut m, mut errors) = make_nodes(structure, lib, given, reuse, planned);
         let mut edges = bind_edges(&mut m, structure, arrivals, &mut errors);
@@ -532,7 +529,7 @@ impl Program {
         // The outputs the structure states narrow to those asked for; what another part reads,
         // never.
         let computed = |o: &&(String, usize)| {
-            computes.as_ref().is_none_or(|c| c.contains(&o.0)) || read_beside.contains(&o.0)
+            computes.as_ref().is_none_or(|c| c.contains(&o.0)) || read_beside.contains(&&o.0)
         };
         let watched: Vec<(String, usize)> = outputs
             .iter()
@@ -547,9 +544,13 @@ impl Program {
         errors.extend(refused);
         let (mut rounds, refused) = rounds_of(&plan, &iterated, blocks, &outputs);
         errors.extend(refused);
-        // The slots read beside the functions' reads: what is watched, what rounds feed back.
-        let kept: Vec<usize> =
-            watched.iter().map(|w| w.1).chain(rounds.iter().flat_map(|r| &r.fed).map(|f| f.slot)).collect();
+        // What is read beside the functions' reads: what rounds feed back, what open functions handed
+        // on are made over, and what is watched.
+        let mut handed = Taken::default().and(rounds.iter().flat_map(|r| &r.fed).map(|f| f.slot));
+        over_gates.iter().for_each(|c| handed.open(&plan, &c.closure, &c.values));
+        let far = far_open.iter().flat_map(|o| &o.gifts).map(|g| &g.1);
+        gifts.iter().chain(hands.iter().map(|h| &h.1)).chain(far).for_each(|g| handed.gift(&plan, g));
+        let kept = handed.and(watched.iter().map(|w| w.1));
         // What nothing reads is written nowhere, and joined over no rounds.
         let read = mark_unread(&mut plan, &full, &kept);
         rounds.iter_mut().for_each(|r| r.collect.retain(|c| read.contains(&c.0)));
@@ -740,8 +741,8 @@ impl Program {
 }
 
 /// What the caller's part is asked to compute ([`Program::checked`]): the outputs asked for (all
-/// where none are named), and those of its outputs another part reads, always computed.
-pub(crate) type CallersAsked<'a> = (Option<&'a [String]>, &'a [String]);
+/// where none are named).
+pub(crate) type CallersAsked<'a> = Option<&'a [String]>;
 
 /// The arrivals, gates and input nodes of a part of a structure ([`Program::checked`]).
 pub(crate) type Around<'a> = (&'a [Arrival], &'a [gate::Gate], &'a [crate::input::Input]);

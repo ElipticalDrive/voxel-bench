@@ -406,6 +406,69 @@ impl DynNode for Refusing {
     }
 }
 
+/// Planted open functions giving a number, 0 where none is there.
+type Opened = std::sync::Arc<dyn Fn() -> u32 + Send + Sync>;
+
+fn opened(name: &'static str) -> Port {
+    let native = || Box::new(std::sync::Arc::new(|| 0u32) as Opened) as Value;
+    Port::of::<Opened>(name).empty(mr_core::Empty { native, code: &[], offers: &[] }).category(Category::new("Opened", "A planted function.").carrying(&[LOOK]))
+}
+
+/// The first word of its input `x`: its state, which its open functions give.
+#[derive(Default)]
+struct Storing(u32);
+impl DynNode for Storing {
+    fn call(&mut self, f: usize, io: &mut Io) {
+        let held = self.0;
+        match f {
+            0 => self.0 = first(io, 0),
+            _ => io.put::<Opened>(0, std::sync::Arc::new(move || held)),
+        }
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        vec![vec![self.0]]
+    }
+    fn words_version(&self) -> u64 {
+        self.0.into()
+    }
+    fn takes_words(&self) -> bool {
+        true
+    }
+    fn take_words(&mut self, words: Vec<Vec<u32>>) {
+        self.0 = words[0][0];
+    }
+}
+
+fn storing() -> Component {
+    let store = FnDecl { writes: vec![Write::State], ..once("store", &[0]) };
+    let give = FnDecl {
+        reads: vec![Read::State],
+        writes: vec![Write::Output { port: 0, how: Out::Callable }],
+        apis: vec![apis().0],
+        ..FnDecl::new("give", Domain::Open)
+    };
+    let new = mr_core::node_maker(|_| Box::<Storing>::default());
+    Component { inputs: vec![words("x")], outputs: vec![opened("out")], functions: vec![store, give], ..Component::new("A planted part.", new) }
+}
+
+/// Its input `x`, plus what the open functions `glow` give.
+struct Asking;
+impl DynNode for Asking {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let glow = io.input::<Opened>(1)();
+        io.put(0, Words(vec![first(io, 0) + glow]));
+    }
+}
+
+/// [`Asking`], `glow` read asynchronously where `later`.
+fn asking(later: bool) -> Component {
+    let glow = if later { opened("glow").asynchronous() } else { opened("glow") };
+    let mut run = once("ask", &[0]);
+    run.reads.push(Read::Input { input: 1, how: Access::Calls });
+    let new = mr_core::node_maker(|_| Box::new(Asking));
+    Component { inputs: vec![words("x"), glow], outputs: vec![words("out")], functions: vec![run], ..Component::new("A planted part.", new) }
+}
+
 /// `new` of the inputs `inputs`, the features of the first carried.
 fn handing(inputs: &[&'static str], new: fn() -> Box<dyn DynNode>) -> Component {
     let reads: Vec<usize> = (0..inputs.len()).collect();
@@ -621,6 +684,10 @@ fn planted_library() -> Library {
         ("pairs", mr_core::component_maker(pairing)),
         ("adds", mr_core::component_maker(|| adding(false))),
         ("adds_beside", mr_core::component_maker(|| adding(true))),
+        ("stores", mr_core::component_maker(storing)),
+        ("asks_beside", mr_core::component_maker(|| asking(false))),
+        ("asks_later", mr_core::component_maker(|| asking(true))),
+        ("hands_later", mr_core::component_maker(|| Component { inputs: vec![words("x").asynchronous()], ..handing(&["x"], || Box::new(Handing)) })),
         ("one", mr_core::component_maker(|| constant(1))),
         ("ten", mr_core::component_maker(|| constant(10))),
         ("hundred", mr_core::component_maker(|| constant(100))),
@@ -954,6 +1021,81 @@ fn a_state_read_by_a_feature_switched_off_is_not_kept_up_and_returns_as_held_now
     assert_eq!(p.restarted(), ["k"]);
     assert_eq!([given(&mut p, 5), given(&mut p, 1)], whole[2..]);
     assert_eq!(KEPT.load(Ordering::SeqCst), took + 2);
+}
+
+/// A count stored, read through open functions by `beside`, itself read by `shines` with the
+/// feature `shine` alone, which is off; and by `there`, asynchronously. `shines` is an output, or
+/// (`apart`) read asynchronously too, so that no output is made where the store is.
+fn stored_for_two(apart: bool) -> BuiltStructure {
+    built(|s| {
+        let v = s.input("Vec<Sight<0>>").named("v").field("shine", 0);
+        let one = s.node("one").named("one").out("out");
+        let stores = s.node("stores").named("stores");
+        stores.read("x", s.node("counting").named("counting").out("out"));
+        let (beside, there) = (s.node("asks_beside").named("beside"), s.node("asks_later").named("there"));
+        beside.read("x", one.clone());
+        beside.read("glow", stores.out("out"));
+        let shines = s.node("shines").named("shines");
+        shines.read("x", one);
+        shines.read("glow", beside.out("out"));
+        shines.read("view", v);
+        there.read("x", s.node("ten").named("ten").out("out"));
+        there.read("glow", stores.out("out")).asynchronous();
+        s.output(there.out("out")).named("there");
+        let mut shown = shines.out("out");
+        if apart {
+            let later = s.node("hands_later").named("later");
+            later.read("x", shown).asynchronous();
+            shown = later.out("out");
+        }
+        s.output(shown).named("shown");
+    })
+}
+
+/// What a worker started by this test serves: `frame` or `apart` ([`stored_for_two`]).
+const CHILD: &str = "MR_SWITCHING_CHILD";
+
+fn storing_program(what: &str) -> Result<Program, Vec<mr_core::Invalid>> {
+    Program::compile_with(&stored_for_two(what == "apart"), &planted_library(), options())
+}
+
+/// Run as a worker when `CHILD` is set (otherwise does nothing).
+#[test]
+fn child() {
+    let Ok(what) = std::env::var(CHILD) else { return };
+    mr_core::worker::serve(move |_| storing_program(&what)).unwrap();
+}
+
+/// A state whose reader beside it is switched off, and which another section reads too at its own
+/// pace, goes on being kept up: what is given there goes on rising with the count stored (in a run in which
+/// nothing arrived, the empty value). On a
+/// thread and in a worker process, the store in the frame's section and in one of its own.
+#[test]
+fn a_state_read_by_another_section_is_kept_up_while_its_reader_beside_is_off() {
+    use mr_core::{Isolated, Renderer, Worker};
+    for what in ["frame", "apart"] {
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command
+            .args(["--exact", mr_testing::test_name(module_path!(), "child").as_str(), "--nocapture", "--test-threads=1"])
+            .env(CHILD, what)
+            .stdout(std::process::Stdio::null());
+        let renderers: [(&str, Box<dyn Isolated>); 2] = [
+            ("a thread", Box::new(Renderer::start(what, move || storing_program(what)))),
+            ("a worker", Box::new(Worker::start(what, command, ""))),
+        ];
+        for (on, r) in renderers {
+            let (start, mut seen) = (Instant::now(), vec![0]);
+            while seen.len() < 5 {
+                assert!(start.elapsed() < Duration::from_secs(20), "{what}, {on}: {seen:?}");
+                let shot = r.shoot(vec![], true).wait().unwrap_or_else(|f| panic!("{what}, {on}: {f}"));
+                let outputs = shot.outputs.unwrap_or_else(|f| panic!("{what}, {on}: {f}"));
+                let there = outputs.iter().find(|o| o.name == "there").unwrap().words.first().copied().unwrap_or(0);
+                if there > *seen.last().unwrap() {
+                    seen.push(there);
+                }
+            }
+        }
+    }
 }
 
 /// `g`, `shine` requested as `shine` says.

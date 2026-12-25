@@ -314,10 +314,12 @@ impl Gives {
 
     /// The names of the caller's outputs it gives.
     pub(crate) fn names(&self) -> impl Iterator<Item = &String> {
-        self.sources.iter().flat_map(|s| &s.gifts).filter_map(|g| match g {
-            Gift::Stored(name) => Some(name),
-            Gift::Open(..) => None,
-        })
+        self.gifts().filter_map(Gift::stored)
+    }
+
+    /// What it gives.
+    pub(crate) fn gifts(&self) -> impl Iterator<Item = &Gift> {
+        self.sources.iter().flat_map(|s| &s.gifts)
     }
 
     /// After a run: per source, the words of each output it gives ([`Gift`]) join the values
