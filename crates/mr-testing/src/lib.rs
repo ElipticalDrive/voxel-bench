@@ -1,5 +1,8 @@
 //! What the crates' tests share: the shipped renderers' structures, a program's frames at a size.
 
+// Not by its file's name, which is an edge type's too: a path through it would read as naming that.
+#[path = "contract.rs"]
+pub mod kinds;
 pub mod divided;
 pub mod drawn;
 pub mod exact;

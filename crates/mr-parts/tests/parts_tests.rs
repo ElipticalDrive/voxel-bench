@@ -21,6 +21,7 @@
 #[path = "closes.rs"] mod closes;
 #[path = "columns.rs"] mod columns;
 #[path = "component.rs"] mod component;
+#[path = "contract.rs"] mod contract;
 #[path = "cursors.rs"] mod cursors;
 #[path = "day.rs"] mod day;
 #[path = "discover.rs"] mod discover;
