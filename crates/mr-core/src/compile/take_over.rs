@@ -370,8 +370,9 @@ impl Program {
         let slot = |o: &usize| slot_back.get(o).copied();
         self.emit_room = old.emit_room.iter().filter_map(|((o, k), &r)| Some(((slot(o)?, *k), r))).collect();
         self.empty_now = old.empty_now.iter().filter_map(slot).collect();
-        // Open functions holding other parts than before: called late, the empty value.
-        let outputs = map.anew.iter().flat_map(|&n| &self.plan.nodes[n].slots);
+        // Open functions `old` had not, or holding other parts than before: called late, the empty
+        // value.
+        let outputs = self.plan.nodes.iter().flat_map(|n| &n.slots);
         self.empty_now.extend(outputs.filter(|&&s| self.plan.ports[s].stored.is_none() && map.slots[s].is_none()));
         self.given = std::mem::take(&mut old.given).into_iter().filter_map(|(m, w)| Some((*back.get(&m)?, w))).collect();
         self.given_knobs = std::mem::take(&mut old.given_knobs).into_iter().filter_map(|(m, k)| Some((*back.get(&m)?, k))).collect();

@@ -1713,6 +1713,110 @@ fn a_structure_handed_goes_on_with_the_histories_running() {
     assert_eq!(shown(&mut compiled(&refined(), &lib).unwrap()), of(&[("out", 1), ("bare", 1)]));
 }
 
+/// Open functions of a planted number.
+type Asked = std::sync::Arc<dyn Fn(u32) -> u32 + Send + Sync>;
+
+/// How often it ran, its state, made natively: its open function adds that to a number.
+#[derive(Default)]
+struct Ticking(u32);
+impl DynNode for Ticking {
+    fn call(&mut self, f: usize, io: &mut Io) {
+        if f == 0 {
+            self.0 += 1;
+            return;
+        }
+        let n = self.0;
+        io.put::<Asked>(0, std::sync::Arc::new(move |x: u32| x + n));
+    }
+    fn words_version(&self) -> u64 {
+        self.0.into()
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        vec![vec![self.0]]
+    }
+}
+
+/// The sum of its two lists' first numbers; `beside` is read, so what makes it is of its part.
+struct Piling;
+impl DynNode for Piling {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let of = |i: usize| io.input::<Vec<u32>>(i).first().copied().unwrap_or(0);
+        let sum = of(0) + of(1);
+        io.put(0, vec![sum]);
+    }
+}
+
+/// The planted library with [`Ticking`], its type's empty value giving 7 for every number; what calls
+/// it for 0, in code holding words alone; and [`Piling`].
+fn ticked() -> Library {
+    static CODE: std::sync::OnceLock<[(&'static str, &'static str); 1]> = std::sync::OnceLock::new();
+    fn port(name: &'static str) -> Port {
+        let code = CODE.get_or_init(|| [(apis().1, "fn $self.value.f(x: u32) -> u32 { return 7u; }\n")]);
+        Port::of::<Asked>(name).empty(mr_core::Empty { native: || Box::new(std::sync::Arc::new(|_: u32| 7u32) as Asked), code, offers: &[] })
+    }
+    let ticks = || {
+        let tick = FnDecl { reads: vec![Read::State], writes: vec![Write::State], pure: false, ..once("tick", &[]) };
+        let open = FnDecl {
+            reads: vec![Read::State],
+            writes: vec![Write::Output { port: 0, how: Out::Callable }],
+            apis: vec![apis().0, apis().1],
+            ..FnDecl::new("f", Domain::Open)
+        };
+        let code = "@group(0) @binding($bind.0) var<storage, read_write> $self.count: array<u32>;\n\
+             fn $self.f.f(x: u32) -> u32 { return x + $self.count[0]; }\n";
+        let new = mr_core::node_maker(|_| Box::new(Ticking::default()));
+        Component { outputs: vec![port("f")], functions: vec![tick, open], code: vec![(apis().1, code)], ..Component::new("A planted part.", new) }
+    };
+    let asks = || {
+        let run = FnDecl { reads: vec![Read::Input { input: 0, how: Access::Calls }], apis: vec![apis().1], ..once("run", &[]) };
+        let new = mr_core::node_maker(|_| Box::new(Constant(0)));
+        let code = vec![(apis().1, "fn $self.run() -> u32 { return $f.f(0u); }\n")];
+        Component { inputs: vec![port("f")], outputs: vec![planted::list("out", apis())], functions: vec![run], code, ..Component::new("A planted part.", new) }
+    };
+    let piles = || {
+        let inputs = vec![planted::list("x", apis()), planted::list("last", apis()), words("beside")];
+        let new = mr_core::node_maker(|_| Box::new(Piling));
+        Component { inputs, outputs: vec![planted::list("out", apis())], functions: vec![once("pile", &[0, 1, 2])], ..Component::new("A planted part.", new) }
+    };
+    let mut lib = planted_library();
+    lib.components_mut().extend([
+        ("ticks", mr_core::component_maker(ticks)),
+        ("asks", mr_core::component_maker(asks)),
+        ("piles", mr_core::component_maker(piles)),
+    ]);
+    lib
+}
+
+/// A node a structure handed brings holds nothing yet: a late edge of its open functions gives the
+/// type's empty value in the first run, as where the structure is compiled alone, not what the
+/// functions are over the state the node was made with; a history of it goes on right.
+#[test]
+fn a_node_a_structure_handed_brings_reads_the_empty_value_late_at_first() {
+    let lib = ticked();
+    let mut g = summed();
+    let gpu = mr_core::UnitSpec::on("gpu", &["gpu"]);
+    g.topology.units.push(gpu);
+    let before = g.clone();
+    g.nodes.extend([("ticks", "ticks"), ("asks", "asks"), ("pile", "piles")].map(|(id, c)| mr_testing::node_of(id, c)));
+    mr_testing::node_mut(&mut g, "asks").unit = Some("gpu".into());
+    let edges = [("ticks.f", "asks.f"), ("asks.out", "pile.x"), ("pile.out", "pile.last"), ("sum.out", "pile.beside")];
+    let mut edges = edges.map(|(a, b)| mr_testing::link(a, b));
+    (edges[0].late, edges[2].late) = (true, true);
+    g.edges.extend(edges);
+    mr_testing::show(&mut g, "piled", "pile.out");
+    let Some(mut fresh) = mr_testing::made(&g, &lib, options()) else {
+        eprintln!("no device: skipped");
+        return;
+    };
+    let mut p = compiled(&before, &lib).unwrap();
+    shown(&mut p);
+    hand(&mut p, &g).unwrap();
+    let piled = |p: &mut Program| -> Vec<u32> { (0..3).map(|_| shown(p).into_iter().find(|o| o.0 == "piled").unwrap().1).collect() };
+    let alone = piled(&mut fresh);
+    assert_eq!(alone, [7, 7 + 1, 7 + 1 + 2]);
+    assert_eq!(piled(&mut p), alone);
+}
+
 /// Only the outputs asked for of the structure handed are computed and given, one it alone has
 /// among them, asked for once it is handed.
 #[test]
