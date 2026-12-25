@@ -22,6 +22,8 @@ pub(crate) struct Mapping {
     /// their values and declared state start as compiled; other objects are kept, but of a node
     /// that is of another component now.
     fresh: Vec<usize>,
+    /// The nodes made otherwise, and all made of them, gates and arriving nodes too.
+    otherwise: Vec<usize>,
     /// Per far machine's run of both, its inputs (by index) whose values are made otherwise: told
     /// it as this program is made ready ([`crate::far`]).
     crossing: Vec<(usize, Vec<usize>)>,
@@ -46,7 +48,7 @@ fn made_alike(a: &PlanNode, b: &PlanNode) -> bool {
 }
 
 /// Whether a node so declared has a state.
-fn stateful(decl: &Component) -> bool {
+pub(super) fn stateful(decl: &Component) -> bool {
     decl.functions.iter().any(|f| f.writes_state())
 }
 
@@ -84,8 +86,9 @@ impl Program {
     }
 
     /// The nodes made of one of `seeds`, directly or through others, over late edges too, past
-    /// gates, and in the state a node is made again with; a seed only where it is itself so.
-    fn made_of(&self, seeds: &[usize]) -> HashSet<usize> {
+    /// gates and through other sections, and in the state a node is made again with; a seed only
+    /// where it is itself so.
+    pub(super) fn made_of(&self, seeds: &[usize]) -> HashSet<usize> {
         let mut readers: HashMap<usize, Vec<usize>> = HashMap::new();
         for n in 0..self.plan.nodes.len() {
             self.sources_of(n).for_each(|w| readers.entry(w).or_default().push(n));
@@ -93,7 +96,8 @@ impl Program {
         // What a shadow is of, itself made of what its original is.
         let shadows = self.plan.shadow.iter().map(|(&shadow, &of)| (shadow, of));
         let past = self.over_gates.iter().flat_map(|c| c.shadows.iter().copied().zip(c.closure.iter().copied()));
-        for (shadow, of) in shadows.chain(past) {
+        // What this section gives comes back through others at an arriving node.
+        for (shadow, of) in shadows.chain(past).chain(self.known.back().map(|(of, n)| (n, of))) {
             readers.entry(of).or_default().push(shadow);
         }
         let mut found = HashSet::new();
@@ -120,22 +124,32 @@ impl Program {
         self.dynamic[n].as_any().downcast_ref()
     }
 
+    /// Of `nodes`, this program's nodes' ones in `old`: the nodes of another component now or
+    /// reading something else, and with them those without other features. A far machine's run is
+    /// one made otherwise where a node there is. An arriving node never is: what it stands for is
+    /// made in another section, and its values say themselves what they are ([`super::since`]).
+    pub(super) fn changed(&self, old: &Program, nodes: &[Option<usize>]) -> [Vec<(usize, usize)>; 2] {
+        let both = || nodes.iter().enumerate().filter_map(|(n, m)| Some((n, (*m)?))).filter(|&(n, _)| !self.known.arrives(n));
+        let (new, was) = (&self.plan.nodes, &old.plan.nodes);
+        let other = |n: usize, m: usize| new[n].component != was[m].component || !self.rewired(n, old, m).is_empty();
+        let there = |n: usize, m: usize| self.far_run(n).zip(old.far_run(m)).is_some_and(|(a, b)| a.made_otherwise(b));
+        let others: Vec<(usize, usize)> = both().filter(|&(n, m)| other(n, m)).collect();
+        let without = |n: usize, m: usize| new[n].knobs.without != was[m].knobs.without || there(n, m);
+        let changed = both().filter(|&(n, m)| without(n, m) || others.contains(&(n, m))).collect();
+        [others, changed]
+    }
+
     /// Of this program taking over from `old`, `nodes` its nodes' ones there: the nodes made
     /// otherwise themselves (of another component, without other features, of those they declare, or
     /// reading something else), and those starting over with them: made of one of those, in either
     /// program, or made otherwise in more than their features, or holding a state `old` did not
     /// keep up and this does ([`Program::idle`]). A node only one of the two has is no
     /// such: observing an edge may bring input nodes, and a node reading what a feature brings
-    /// declares it. A far machine's run is one made otherwise where a node there is. Then every
-    /// node of either kind, gates too.
+    /// declares it. Then every node of either kind, gates too.
     fn otherwise(&self, old: &Program, nodes: &[Option<usize>]) -> (Vec<usize>, Vec<usize>, HashSet<usize>) {
         let both = || nodes.iter().enumerate().filter_map(|(n, m)| Some((n, (*m)?)));
         let (new, was) = (&self.plan.nodes, &old.plan.nodes);
-        let other = |n: usize, m: usize| new[n].component != was[m].component || !self.rewired(n, old, m).is_empty();
-        let there = |n: usize, m: usize| self.far_run(n).zip(old.far_run(m)).is_some_and(|(a, b)| a.made_otherwise(b));
-        let others: Vec<(usize, usize)> = both().filter(|&(n, m)| other(n, m)).collect();
-        let without = |n: usize, m: usize| new[n].knobs.without != was[m].knobs.without || there(n, m);
-        let changed: Vec<(usize, usize)> = both().filter(|&(n, m)| without(n, m) || others.contains(&(n, m))).collect();
+        let [others, changed] = self.changed(old, nodes);
         let bound = |node: &PlanNode| -> Vec<bool> { node.bound.iter().map(Option::is_some).collect() };
         let rebound = |n: usize, m: usize| changed.contains(&(n, m)) && bound(&new[n]) != bound(&was[m]);
         // With the input nodes a caller on another machine says are.
@@ -277,7 +291,7 @@ impl Program {
                 ));
             }
         }
-        Ok(Mapping { nodes, slots, anew, fresh, crossing, held: old.input_elements() })
+        Ok(Mapping { nodes, slots, anew, fresh, otherwise: all.into_iter().collect(), crossing, held: old.input_elements() })
     }
 
     /// Makes ready to take over what runs in `old` by `map` ([`Program::mapping`]), which goes on
@@ -334,8 +348,10 @@ impl Program {
     /// slot `old` has not starts as compiled; so does a slot whose value holds other parts than
     /// before, and an input node whose value was set whole of fewer parts than it now holds: no value
     /// of those parts is there; one set of all of them, or of more, stays set. A value set at an input node this has not is kept for a program that has it,
-    /// and set at one `old` had not.
-    pub(super) fn take_over(&mut self, old: &mut Program, map: &Mapping) {
+    /// and set at one `old` had not. What is made otherwise is made since `switch`
+    /// ([`super::since`]).
+    pub(super) fn take_over(&mut self, old: &mut Program, map: &Mapping, switch: u64) {
+        self.knows_as(old, &map.otherwise, switch);
         let mut dynamic: Vec<Option<Box<dyn DynNode>>> = std::mem::take(&mut old.dynamic).into_iter().map(Some).collect();
         let mut states: Vec<Option<NodeState>> = std::mem::take(&mut old.states).into_iter().map(Some).collect();
         let back: HashMap<usize, usize> = map.nodes.iter().enumerate().filter_map(|(n, m)| Some(((*m)?, n))).collect();
@@ -443,8 +459,8 @@ impl Program {
     }
 
     /// Becomes the program `made` ([`Program::anew`]), which takes over what runs.
-    pub(crate) fn become_anew(&mut self, (mut program, map): (Program, Mapping)) {
-        program.take_over(self, &map);
+    pub(crate) fn become_anew(&mut self, (mut program, map): (Program, Mapping), switch: u64) {
+        program.take_over(self, &map, switch);
         *self = program;
     }
 

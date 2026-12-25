@@ -82,7 +82,9 @@
 //! producer and the part reading it ([`Split::install`]): a producer is kept where its part holds
 //! the same nodes. One whose nodes are others then starts fresh: its state, what it
 //! finished and what waited for it are gone; the parts beside it go on with it. The caller's part
-//! is kept whatever its nodes. While it works a part may ask whether a newer value waits
+//! is kept whatever its nodes. A value carries the switches it was made since, so what a switch
+//! makes otherwise starts over the state made of it in every part, as it arrives
+//! ([`crate::compile::Since`]). While it works a part may ask whether a newer value waits
 //! for it ([`crate::Io::newer_waits`]); one that never asks pays nothing.
 //!
 //! A type with neither an empty value nor a stored form, or open functions whose type states

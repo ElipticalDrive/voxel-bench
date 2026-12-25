@@ -382,13 +382,17 @@ impl Program {
         let in_callers = std::mem::take(&mut split.edges);
         match over {
             Some((old, map)) => {
-                let (paused, restarted) = split.remake(&mut old.producers, lib, &gated.gates, inputs)?;
-                self.take_over(old, map);
+                let switch = super::another();
+                let mut producers = std::mem::take(&mut old.producers);
+                let remade = split.remake(&mut producers, lib, &gated.gates, inputs, (&*old, switch));
+                old.producers = producers;
+                let taken = remade?;
+                self.take_over(old, map, switch);
                 self.given_as_said(old, inputs);
-                restarted.into_iter().for_each(|i| self.restart(i));
+                taken.restarted.iter().for_each(|i| self.restart(i.clone()));
                 split.prune();
                 asynchronous::mark_read(&self.feeds, &self.producers, gives.as_ref());
-                drop(paused);
+                taken.end(self, switch);
             }
             None => {
                 self.producers = split.start(lib, &gated.gates, inputs)?;
@@ -691,6 +695,7 @@ impl Program {
                 }
                 apart.extend(unfit);
             };
+            let known = super::Known::of(&plan, arrivals);
             let mut program = Program {
                 plan,
                 dynamic,
@@ -763,6 +768,7 @@ impl Program {
                 producers: vec![],
                 feeds: asynchronous::feeds(arrivals, &heard),
                 gives: None,
+                known,
                 caller: CallerSet::default(),
                 counted: Counted { build_costs, ..Counted::default() },
                 lib: lib.clone(),

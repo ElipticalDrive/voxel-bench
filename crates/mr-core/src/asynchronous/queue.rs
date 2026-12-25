@@ -6,7 +6,7 @@ use std::{
     sync::Arc,
 };
 
-use crate::{Port, compile::Failure, structure::EdgeSpec, input::InputSet, model::{KnobDecl, Spacing}};
+use crate::{Port, compile::{Failure, Since}, structure::EdgeSpec, input::InputSet, model::{KnobDecl, Spacing}};
 use super::open::HandedClosure;
 
 /// The knobs an asynchronous edge has.
@@ -68,6 +68,8 @@ pub(super) struct Line {
     /// What the caller set at its input nodes since its last run began: taken as the next
     /// begins, so a caller setting one never waits for a run under way.
     pub(super) set: Vec<InputSet>,
+    /// The input nodes filling state its runs started over as a value arrived, not yet asked.
+    pub(super) restarted: Vec<String>,
 }
 
 impl Line {
@@ -97,13 +99,32 @@ fn carries(ports: &[Port], closures: &[Option<HandedClosure>]) -> Carries {
 /// grid, that grid's width and height.
 pub(crate) type Words = (Arc<[u32]>, Option<[u32; 2]>);
 
+/// What waits at one place of a queue: a value, or where values of changes joined a full queue
+/// ([`Queue::put`]) several, oldest first, each its asynchronous outputs in their stored form.
+#[derive(Clone)]
+pub(super) struct Place {
+    values: Vec<Vec<Words>>,
+    /// The switches they were made since, one and all.
+    since: Since,
+    /// Where values pile here: the pile's words, and what they were after it was last joined (0:
+    /// not yet).
+    pile: Option<(usize, usize)>,
+    /// How many values joined into one in the pile, besides that one.
+    piled: u64,
+}
+
+impl Place {
+    /// How many values the producer finished are in it.
+    fn count(&self) -> u64 {
+        self.values.len() as u64 + self.piled
+    }
+}
+
 /// The values of a source node waiting for one part reading it.
 #[derive(Clone)]
 pub(super) struct Queue {
-    /// Per place waiting, oldest first, the values the producer finished there and the part has
-    /// not taken (more than one only where values of changes joined a full queue,
-    /// [`Queue::put`]), each its asynchronous outputs in their stored form.
-    pub(super) values: VecDeque<Vec<Vec<Words>>>,
+    /// The places waiting, oldest first: what the producer finished and the part has not taken.
+    pub(super) values: VecDeque<Place>,
     /// What they are made of.
     pub(super) carries: Carries,
     /// Per output, where its type's values are changes, how they join: where one is, a run of
@@ -111,14 +132,10 @@ pub(super) struct Queue {
     changes: Vec<Option<crate::ChangesJoin>>,
     /// The producer runs only while fewer values than this wait here.
     most: Option<u64>,
-    /// Where values of changes pile on the newest waiting ([`Queue::put`]): the pile's words, and
-    /// what they were after it was last joined (0: not yet).
-    pile: Option<(usize, usize)>,
-    /// How many values joined into one in the pile, besides that one, since the last take.
-    piled: u64,
     /// How many the part took so far.
     pub(super) taken: u64,
-    /// How many were replaced untaken by a newer value (only where the caller's part gives them).
+    /// How many were never taken: replaced by a newer value (only where the caller's part gives
+    /// them), or made before what would read them started over ([`Queue::take`]).
     pub(super) replaced: u64,
     /// The value the part took when its run started, until its arriving node hands it on.
     pub(super) held: Option<Vec<Words>>,
@@ -165,8 +182,6 @@ impl Queue {
                 _ => changes(ports, closures),
             },
             most,
-            pile: None,
-            piled: 0,
             taken: 0,
             replaced: 0,
             held: None,
@@ -201,25 +216,28 @@ impl Queue {
         self.changes.iter().any(Option::is_some)
     }
 
-    /// `value` joins those waiting. Where as many wait as may and its writer is not held back:
-    /// of changes it joins the newest waiting, taken with it, none lost; any other value
-    /// replaces the oldest, counted where `counted` and the queue is read.
+    /// `value`, made since the switches `since`, joins those waiting. Where as many wait as may
+    /// and its writer is not held back: of changes it joins the newest waiting, taken with it,
+    /// none lost; any other value replaces the oldest, counted where `counted` and the queue is
+    /// read. Changes made since a switch the newest was not never join it: they wait at a place
+    /// more, one a switch.
     ///
     /// The values piled on the newest are joined into one once their words reach twice what
     /// they were after the last such joining, and at least twice [`crate::PILE_FLOOR`]: what
     /// waits stays within twice the joined size (a join keeping each cell's last change: the
     /// cells changed), and joining costs a constant times the words that arrived.
-    pub(super) fn put(&mut self, value: Vec<Words>, counted: bool) {
-        if !self.has_room() {
+    pub(super) fn put(&mut self, value: Vec<Words>, since: Since, counted: bool) {
+        let alike = self.values.back().is_some_and(|p| p.since == since);
+        if !self.has_room() && (alike || !self.of_changes()) {
             if self.of_changes()
-                && let Some(newest) = self.values.back_mut()
+                && let Some(Place { values: newest, pile, piled, .. }) = self.values.back_mut()
             {
-                let (words, joined) = self.pile.get_or_insert_with(|| (newest.iter().map(|v| words_of(v)).sum(), 0));
+                let (words, joined) = pile.get_or_insert_with(|| (newest.iter().map(|v| words_of(v)).sum(), 0));
                 *words += words_of(&value);
                 newest.push(value);
                 if *words >= 2 * (*joined).max(crate::PILE_FLOOR) {
                     let all = std::mem::take(newest);
-                    self.piled += all.len() as u64 - 1;
+                    *piled += all.len() as u64 - 1;
                     let one = join_all(&self.changes, all).expect("values piled");
                     (*words, *joined) = (words_of(&one), words_of(&one));
                     newest.push(one);
@@ -229,27 +247,35 @@ impl Queue {
             self.values.pop_front();
             self.replaced += u64::from(counted && !self.unread);
         }
-        self.values.push_back(vec![value]);
+        self.values.push_back(Place { values: vec![value], since, pile: None, piled: 0 });
     }
 
     /// What a run of the part reading it takes: the oldest value waiting; where an output's
-    /// type states that its values are changes, every value waiting, an output of such a type
+    /// type states that its values are changes, every value waiting (but for those made since a
+    /// switch the oldest was not, the next run's), an output of such a type
     /// holding theirs joined by the type's join in one call, oldest first (the cost of the sum
-    /// of their sizes), and any other the newest's.
-    pub(super) fn take(&mut self) -> Option<Vec<Words>> {
-        let all: Vec<Vec<Words>> = match self.of_changes() {
-            true => self.values.drain(..).flatten().collect(),
-            false => self.values.pop_front().into_iter().flatten().collect(),
-        };
-        self.pile = None;
-        self.taken += all.len() as u64 + std::mem::take(&mut self.piled);
-        join_all(&self.changes, all)
+    /// of their sizes), and any other the newest's; with it, the switches it was made since.
+    /// Those before the first that `takes` takes by that are dropped, counted as replaced.
+    pub(super) fn take(&mut self, takes: impl Fn(&Since) -> bool) -> Option<(Vec<Words>, Since)> {
+        while let Some(stale) = self.values.pop_front_if(|p| !takes(&p.since)) {
+            self.replaced += stale.count();
+        }
+        let first = self.values.pop_front()?;
+        let since = first.since.clone();
+        self.taken += first.count();
+        let mut all = first.values;
+        while self.of_changes()
+            && let Some(next) = self.values.pop_front_if(|p| p.since == since)
+        {
+            self.taken += next.count();
+            all.extend(next.values);
+        }
+        Some((join_all(&self.changes, all)?, since))
     }
 
     /// No value waits.
     pub(super) fn clear(&mut self) {
         self.values.clear();
-        (self.pile, self.piled) = (None, 0);
     }
 }
 

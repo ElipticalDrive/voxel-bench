@@ -531,6 +531,12 @@ fn handing(inputs: &[&'static str], new: fn() -> Box<dyn DynNode>) -> Component 
     Component { inputs, outputs: vec![words("out").carries("x")], functions: vec![once("hand", &reads)], ..Component::new("A planted part.", mr_core::node_maker(move |_| new())) }
 }
 
+/// `c`, its inputs taking asynchronous edges.
+fn later(mut c: Component) -> Component {
+    c.inputs = c.inputs.into_iter().map(Port::asynchronous).collect();
+    c
+}
+
 /// How many steps its input `c` gave so far: its state, which it declares; given as words where
 /// it reads some beside, else as a number.
 struct Adding {
@@ -735,6 +741,8 @@ fn planted_library() -> Library {
         ("looks", mr_core::component_maker(looking)),
         ("hands", mr_core::component_maker(|| handing(&["x"], || Box::new(Handing)))),
         ("trails", mr_core::component_maker(|| handing(&["x", "last"], || Box::new(Trailing)))),
+        ("trails_later", mr_core::component_maker(|| later(handing(&["x", "last"], || Box::new(Trailing))))),
+        ("adds_later", mr_core::component_maker(|| later(adding(true)))),
         ("refuses", mr_core::component_maker(|| handing(&["x"], || Box::new(Refusing)))),
         ("pairs", mr_core::component_maker(pairing)),
         ("adds", mr_core::component_maker(|| adding(false))),
@@ -1001,6 +1009,214 @@ fn a_switch_resets_what_is_made_otherwise() {
             assert_eq!(got, want, "`last` from {last}, shine {shine}");
         }
     }
+}
+
+/// [`planted_structure`] of `shine`, off, with `nodes` (id, component) and `edges` (from, to, how:
+/// `~` asynchronous, `<` late, else neither) behind it, showing `out`.
+fn behind_shine(nodes: &[(&str, &str)], edges: &[(&str, &str, char)], out: &str) -> BuiltStructure {
+    let mut g = planted_structure(1, &[false], &["shine"]);
+    g.nodes.extend(nodes.iter().map(|(id, c)| mr_testing::node_of(id, c)));
+    g.edges.extend(edges.iter().map(|&(from, to, how)| {
+        let mut e = mr_testing::link(from, to);
+        (e.late, e.asynchronous) = (how == '<', how == '~');
+        if e.asynchronous {
+            e.knobs.push(("waiting".into(), 3.0));
+        }
+        e
+    }));
+    g.outputs[0].1 = mr_testing::end(out);
+    g
+}
+
+/// `g` compiled, its sections kept apart and run in turns, every combination a switch away ready.
+fn in_turns(g: &BuiltStructure, lib: &Library) -> Program {
+    all_ready(g, lib, Options { deterministic: true, merge: Merge::Off, ..options() })
+}
+
+/// The outputs of 12 runs after `shine` is switched to `on`, runs giving what the one before
+/// gave left out.
+fn switched_to(p: &mut Program, on: f64) -> Vec<u32> {
+    p.finish_preparing().unwrap();
+    p.set_knob("v", "shine", on).unwrap();
+    assert_eq!(p.switching().unwrap().waiting, None);
+    let mut given: Vec<u32> = (0..12).map(|_| p.next_values().unwrap()[0].words.first().copied().unwrap_or(0)).collect();
+    given.dedup();
+    given
+}
+
+/// A switch looks the same however the program is cut into sections: a history in a later one, past
+/// any number of them, starts over with the first value made otherwise, and what was made before
+/// and waited goes to the history before.
+#[test]
+fn a_switch_resets_a_history_in_a_later_section() {
+    let lib = planted_library();
+    for (first, second) in [(' ', ' '), ('~', ' '), (' ', '~'), ('~', '~')] {
+        let edges = [("shines.out", "hands.x", first), ("hands.out", "trails.x", second), ("trails.out", "trails.last", '<')];
+        let g = behind_shine(&[("hands", "hands_later"), ("trails", "trails_later")], &edges, "trails.out");
+        let mut p = in_turns(&g, &lib);
+        let cut = format!("cut {first:?} {second:?}");
+        let mut last = switched_to(&mut p, 0.0).pop().unwrap();
+        for (on, each) in [(1.0, 11), (0.0, 1), (1.0, 11)] {
+            let was = if each == 11 { 1 } else { 11 };
+            let got = switched_to(&mut p, on);
+            let new = got.iter().enumerate().position(|(k, &v)| v == each && got.get(k + 1) == Some(&(2 * each))).unwrap_or_else(|| panic!("{cut}: never started over: {got:?}"));
+            assert!(new <= 8, "{cut}: {got:?}");
+            let mut before = got[..new].iter().copied().filter(|&v| v != last).zip(1..);
+            assert!(before.all(|(v, k)| v == last + k * was), "{cut}: from {last}: {got:?}");
+            assert!(got[new..].iter().copied().eq((1..).map(|k| k * each).take(got.len() - new)), "{cut}: {got:?}");
+            if (first, second) == (' ', ' ') {
+                assert_eq!(new, 0, "{cut}: {got:?}");
+            }
+            last = *got.last().unwrap();
+        }
+    }
+}
+
+/// Where the switch makes a node of the later section otherwise too, the history there starts over
+/// with it, and is given nothing made before: neither what waited on the edge nor what the section
+/// before still finishes.
+#[test]
+fn a_history_started_over_takes_nothing_that_waited() {
+    let lib = planted_library();
+    let g = behind_shine(
+        &[("again", "shines_later"), ("more", "ten"), ("trails", "trails")],
+        &[("shines.out", "again.x", '~'), ("more.out", "again.glow", ' '), ("v", "again.view", ' '), ("again.out", "trails.x", ' '), ("trails.out", "trails.last", '<')],
+        "trails.out",
+    );
+    let mut p = in_turns(&g, &lib);
+    for _ in 0..2 {
+        switched_to(&mut p, 0.0);
+        let on = switched_to(&mut p, 1.0);
+        let new = on.windows(2).position(|w| w == [21, 42]).unwrap_or_else(|| panic!("never started over: {on:?}"));
+        assert!(on[..new].iter().zip(1..).all(|(&v, k)| v == 10 * k), "something that waited was taken: {on:?}");
+        assert!(on[new..].iter().zip(1..).all(|(&v, k)| v == 21 * k), "{on:?}");
+    }
+}
+
+/// A history whose output is not asked for as the switch is made, its section running nothing then,
+/// starts over all the same once it is asked for again: with the first value made otherwise, what
+/// waited since before going to the history before it (a value an edge), or, where its own section
+/// was switched too, to none. A switch made and unmade meanwhile starts it over, and with none made it goes on.
+#[test]
+fn a_switch_resets_a_history_not_asked_for_meanwhile() {
+    let lib = planted_library();
+    let trails = [("trails.out", "trails.last", '<'), ("shines.out", "beside.x", '~')];
+    let one = (vec![], vec![("shines.out", "trails.x", '~')]);
+    let two = (vec![("hands", "hands_later")], vec![("shines.out", "hands.x", '~'), ("hands.out", "trails.x", '~')]);
+    let own = (
+        vec![("again", "shines_later"), ("more", "ten")],
+        vec![("shines.out", "again.x", '~'), ("more.out", "again.glow", ' '), ("v", "again.view", ' '), ("again.out", "trails.x", ' ')],
+    );
+    for (name, (nodes, edges), waits, lit) in [("one section on", one, 1, 11), ("two sections on", two, 2, 11), ("switched itself", own, 0, 21)] {
+        let nodes = [nodes, vec![("trails", "trails_later"), ("beside", "hands_later")]].concat();
+        let mut g = behind_shine(&nodes, &[&edges[..], &trails[..]].concat(), "trails.out");
+        g.outputs.push(("beside".into(), mr_testing::end("beside.out")));
+        let history = g.outputs[0].0.clone();
+        for (first, switches) in [(true, &[][..]), (true, &[1.0]), (true, &[1.0, 0.0]), (false, &[]), (false, &[1.0]), (false, &[1.0, 0.0])] {
+            let mut g = g.clone();
+            if !first {
+                g.outputs.reverse();
+            }
+            let case = format!("{name}, {} output, {switches:?}", if first { "first" } else { "second" });
+            let mut p = all_ready(&g, &lib, Options { deterministic: true, merge: Merge::Off, narrow_after: 0, ..options() });
+            let run = |p: &mut Program, of: &str| p.next_values().unwrap().iter().find(|o| o.name == of).unwrap().words.first().copied().unwrap_or(0);
+            let last = (0..13).map(|_| run(&mut p, &history)).last().unwrap();
+            assert!(last >= 3, "{case}: {last}");
+            p.want_outputs(Some(&["beside"])).unwrap();
+            (0..6).for_each(|_| _ = run(&mut p, "beside"));
+            for &on in switches {
+                p.finish_preparing().unwrap();
+                p.set_knob("v", "shine", on).unwrap();
+                assert_eq!(p.switching().unwrap().waiting, None, "{case}");
+                let seen = (0..6).map(|_| run(&mut p, "beside")).last().unwrap();
+                assert_eq!(seen, if on == 1.0 { 11 } else { 1 }, "{case}: what is asked for follows the switch");
+            }
+            p.want_outputs(None).unwrap();
+            let mut got: Vec<u32> = (0..16).map(|_| run(&mut p, &history)).collect();
+            got.dedup();
+            assert!(got.len() >= 8, "{case}: from {last}: {got:?}");
+            let goes_on = |of: &[u32], from: u32, each: u32| of.iter().zip(1..).all(|(&v, k)| v == from + k * each);
+            let Some(&on) = switches.last() else {
+                assert!(goes_on(&got, last, 1), "{case}: from {last}: {got:?}");
+                continue;
+            };
+            let each = if on == 1.0 { lit } else { 1 };
+            let new = (0..=got.len() - 8).find(|&n| goes_on(&got[n..], 0, each) && got[..n].iter().all(|v| (last..=last + waits).contains(v)));
+            assert!(new.is_some(), "{case}: from {last}: {got:?}");
+        }
+    }
+}
+
+/// What a switch makes otherwise reaching a history by two ways of other lengths, or a cycle of
+/// sections from inside it or from outside, leaves nothing made before in it, and it goes on.
+#[test]
+fn a_switch_leaves_nothing_of_before_past_two_ways_or_a_cycle() {
+    let lib = planted_library();
+    let ways = behind_shine(
+        &[("hands", "hands_later"), ("joins", "trails_later"), ("trails", "trails_later")],
+        &[("shines.out", "hands.x", '~'), ("shines.out", "joins.x", '~'), ("hands.out", "joins.last", '~'), ("joins.out", "trails.x", '~'), ("trails.out", "trails.last", '<')],
+        "trails.out",
+    );
+    let inside = behind_shine(
+        &[("joins", "trails_later"), ("hands", "hands_later")],
+        &[("shines.out", "joins.x", ' '), ("hands.out", "joins.last", '~'), ("joins.out", "hands.x", '~')],
+        "joins.out",
+    );
+    let outside = behind_shine(
+        &[("joins", "trails_later"), ("hands", "hands_later"), ("shows", "hands_later")],
+        &[("shines.out", "joins.x", '~'), ("hands.out", "joins.last", '~'), ("joins.out", "hands.x", '~'), ("hands.out", "shows.x", '~')],
+        "shows.out",
+    );
+    for (name, g) in [("two ways", ways), ("a cycle, inside", inside), ("a cycle, outside", outside)] {
+        let mut p = in_turns(&g, &lib);
+        for _ in 0..2 {
+            let off = switched_to(&mut p, 0.0);
+            assert!(off.iter().any(|v| v % 11 != 0), "{name}: {off:?}");
+            let on = switched_to(&mut p, 1.0);
+            let clean = on.iter().rposition(|v| v % 11 != 0).map_or(0, |k| k + 1);
+            assert!(on.len() >= clean + 3, "{name}: something of before is left, or it stands still: {on:?}");
+        }
+    }
+}
+
+/// State a section fills with changes is lost as it starts over: the input node filling it, behind
+/// another section that hands them on, is named as the value arrives, and given whole fills it
+/// again. State made of nothing the switch changed goes on, and nothing is named twice.
+#[test]
+fn an_input_behind_another_section_fills_what_a_switch_started_over_there() {
+    let lib = planted_library();
+    let mut g = behind_shine(
+        &[("p", "relays_glowing"), ("adds", "adds_later"), ("q", "relays"), ("stays", "adds_later"), ("both", "trails")],
+        &[
+            ("k", "p.x", ' '), ("ten.out", "p.glow", ' '), ("v", "p.view", ' '), ("p.out", "adds.c", '~'), ("shines.out", "adds.x", '~'),
+            ("k", "q.x", ' '), ("q.out", "stays.c", '~'), ("one.out", "stays.x", '~'), ("adds.out", "both.x", ' '), ("stays.out", "both.last", ' '),
+        ],
+        "adds.out",
+    );
+    g.inputs.push(mr_testing::input_node("k", "Steps", &[]));
+    g.outputs.push(("stays".into(), mr_testing::end("stays.out")));
+    g.outputs.push(("both".into(), mr_testing::end("both.out")));
+    let element = mr_core::InputElement::of("Steps", &[]);
+    let mut p = in_turns(&g, &lib);
+    let run = |p: &mut Program| {
+        let out = p.next_values().unwrap();
+        ["out", "stays"].map(|n| out.iter().find(|o| o.name == n).unwrap().words[0])
+    };
+    p.set_input("k", &element, vec![1; 3]).unwrap();
+    let before = (0..6).map(|_| run(&mut p)).last().unwrap();
+    assert_eq!(before, [3, 3]);
+    assert_eq!(p.restarted(), Vec::<String>::new());
+    p.set_knob("v", "shine", 1.0).unwrap();
+    assert_eq!(p.switching().unwrap().waiting, None);
+    let (mut named, mut last) = (vec![], [0; 2]);
+    for _ in 0..8 {
+        last = run(&mut p);
+        named.extend(p.restarted());
+    }
+    assert_eq!((named, last), (vec!["k".to_string()], [0, 3]));
+    p.set_input("k", &element, vec![1; 3]).unwrap();
+    let after = (0..6).map(|_| run(&mut p)).last().unwrap();
+    assert_eq!(after[0], 3);
 }
 
 /// State made of nothing a switch makes otherwise goes on (what it was given once is not given

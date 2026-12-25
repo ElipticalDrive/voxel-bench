@@ -283,6 +283,10 @@ impl Program {
             let slots = run.restarted().into_iter().filter_map(|k| self.plan.nodes[n].bound[k]).collect();
             self.inputs_behind(slots).into_iter().for_each(|i| self.restart(i));
         }
+        // Those filling state a producer started over as a value arrived there.
+        for i in self.producers.iter().flat_map(|p| p.take_restarted()).collect::<Vec<_>>() {
+            self.restart(i);
+        }
         let named = std::mem::take(&mut self.caller.restarted);
         self.caller.whole.extend(named.iter().cloned());
         named
@@ -461,15 +465,19 @@ impl Program {
         }
         self.contained(|p| {
             let all = p.given_next(n);
-            for &m in &all {
-                p.object_anew(m);
-                p.state_from_object(m);
-            }
-            p.empty_values(&all);
-            p.inputs_read(&all).into_iter().for_each(|i| p.restart(i));
-            p.unchanged.run_anew();
+            all.iter().for_each(|&m| p.object_anew(m));
+            p.begin_again(&all);
         })
         .map_err(|f| f.to_string())
+    }
+
+    /// The state of `nodes` is what their objects, just made, hold, the input nodes filling it
+    /// named, and what late edges carry of their outputs empty.
+    pub(super) fn begin_again(&mut self, nodes: &[usize]) {
+        nodes.iter().for_each(|&m| self.state_from_object(m));
+        self.empty_values(nodes);
+        self.inputs_read(nodes).into_iter().for_each(|i| self.restart(i));
+        self.unchanged.run_anew();
     }
 
     /// Empties what late edges carry of the outputs of `nodes`, which start over: what the next
@@ -483,7 +491,7 @@ impl Program {
     }
 
     /// Makes the object of node `m` anew from its knobs, its state as at the first run.
-    fn object_anew(&mut self, m: usize) {
+    pub(super) fn object_anew(&mut self, m: usize) {
         let p = &self.plan.nodes[m];
         self.dynamic[m] = (p.decl.new)(&p.knobs);
         self.mates.remove(&m);
@@ -547,16 +555,19 @@ impl Program {
     }
 
     /// The input nodes the values of `slots` are made of, directly or through nodes holding no
-    /// state ([`Program::inputs_read`]).
+    /// state, those of other sections too ([`Program::inputs_read`]).
     fn inputs_behind(&self, mut slots: Vec<usize>) -> Vec<String> {
         let inputs: Vec<String> = self.inputs().into_iter().map(|i| i.0).collect();
-        let (mut seen, mut found, mut i) = (vec![], vec![], 0);
+        let (mut seen, mut found, mut i): (_, Vec<String>, _) = (vec![], vec![], 0);
         while i < slots.len() {
             let writer = self.plan.writer.get(&slots[i]).map(|w| w.0);
             i += 1;
             let Some(w) = writer else { continue };
             let id = &self.plan.nodes[w].id;
-            if inputs.contains(id) {
+            if let Some(fills) = self.known.fills(w) {
+                let more: Vec<String> = fills.iter().filter(|i| !found.contains(i)).cloned().collect();
+                found.extend(more);
+            } else if inputs.contains(id) {
                 if !found.contains(id) {
                     found.push(id.clone());
                 }

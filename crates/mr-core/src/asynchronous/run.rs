@@ -8,7 +8,7 @@ use std::{
 
 use crate::{
     Component, Domain, DynNode, FnDecl, Io, Library, Port, Stored,
-    compile::{Failure, Program, panic_text},
+    compile::{Failure, Known, Program, Since, panic_text},
     input::InputSet,
     model::{Out, Write},
     scheduler::{Scheduler, Step, Task, Work, waiting as waiting_for},
@@ -182,6 +182,10 @@ pub(super) fn drop_contained<T>(what: T) {
     let _ = catch_unwind(AssertUnwindSafe(move || drop(what)));
 }
 
+/// What a run finished of a source node: the words it hands on, and the switches they were made
+/// since.
+pub(super) type Finished = (String, Vec<Words>, Since);
+
 /// What runs a producer's part: its program and what its runs give.
 pub(super) struct PartProgram {
     pub(super) program: Program,
@@ -190,7 +194,7 @@ pub(super) struct PartProgram {
     /// It is made only of gates: run only on a value arriving.
     pub(super) on_arrival: bool,
     /// What the last run finished, per source node, until given.
-    pub(super) finished: Option<Vec<(String, Vec<Words>)>>,
+    pub(super) finished: Option<Vec<Finished>>,
     /// The links its gates opened.
     pub(super) links: Arc<crate::gate::Links>,
 }
@@ -228,8 +232,10 @@ impl PartProgram {
         drop(line);
         self.take(&set);
         let out = self.run();
+        let restarted = self.program.restarted();
         let mut line = shared.lock();
         line.in_run = false;
+        line.restarted.extend(restarted);
         match out {
             Ok(finished) => {
                 self.finished = Some(finished);
@@ -265,8 +271,8 @@ impl PartProgram {
         }
     }
 
-    /// One run of its program: per source node, the words it hands on.
-    fn run(&mut self) -> Result<Vec<(String, Vec<Words>)>, Failure> {
+    /// One run of its program: per source node, what it hands on.
+    fn run(&mut self) -> Result<Vec<Finished>, Failure> {
         let values = self.program.next_values()?;
         let program = &mut self.program;
         let mut words = |gift: &Gift| match gift {
@@ -280,7 +286,8 @@ impl PartProgram {
         for Given { node, gifts, .. } in &self.sources {
             all.push((node.clone(), gifts.iter().map(&mut words).collect::<Result<_, _>>()?));
         }
-        Ok(all)
+        let since = |of: &String| self.program.known().since(of);
+        Ok(all.into_iter().zip(&self.sources).map(|((node, words), s)| (node, words, since(&s.of))).collect())
     }
 
     /// Gives what it finished to the parts reading it, `line` the line of `shared`, if each has
@@ -291,10 +298,10 @@ impl PartProgram {
         }
         let values = self.finished.take().expect("finished");
         for Given { node, readers, .. } in &self.sources {
-            let Some((_, words)) = values.iter().find(|(n, _)| n == node) else { continue };
+            let Some((_, words, since)) = values.iter().find(|(n, ..)| n == node) else { continue };
             for r in readers {
                 let queue = line.queues.get_mut(&(node.clone(), r.clone())).expect("made with the producer");
-                queue.put(words.clone(), false);
+                queue.put(words.clone(), since.clone(), false);
             }
         }
         drop(line);
@@ -328,18 +335,19 @@ impl Gives {
 
     /// After a run: per source, the words of each output it gives ([`Gift`]) join the values
     /// waiting for each producer reading it; where as many as may wait are waiting, they
-    /// replace the oldest, counted. The caller never waits.
-    pub(crate) fn give(&self, mut words: impl FnMut(&Gift) -> Words) {
+    /// replace the oldest, counted. The caller never waits. `known`: the switches they were made
+    /// since.
+    pub(crate) fn give(&self, known: &Known, mut words: impl FnMut(&Gift) -> Words) {
         let values: Vec<Vec<Words>> = self
             .sources
             .iter()
             .map(|s| s.gifts.iter().map(&mut words).collect())
             .collect();
         let mut line = self.shared.lock();
-        for (Given { node, readers, .. }, value) in self.sources.iter().zip(values) {
+        for (Given { node, of, readers, .. }, value) in self.sources.iter().zip(values) {
             for r in readers {
                 let queue = line.queues.get_mut(&(node.clone(), r.clone())).expect("made with the caller's gives");
-                queue.put(value.clone(), true);
+                queue.put(value.clone(), known.since(of), true);
             }
         }
         self.shared.rouse(&line);
@@ -366,17 +374,34 @@ pub(crate) struct Feed(pub(super) Arc<Shared>, pub(super) Vec<(String, Reader)>)
 impl Feed {
     /// At the start of a run of its reader: tells the producer its reader runs and takes the
     /// oldest value waiting in each of the reader's queues (of changes, every one:
-    /// [`Queue::take`]); the producer's failure, if it failed.
-    pub(crate) fn next(&self) -> Option<Failure> {
+    /// [`Queue::take`]), of those made since what the reader awaits (`known`); per arriving node a
+    /// value was taken for, the switches it was made since, in `taken`; the producer's failure, if
+    /// it failed.
+    pub(crate) fn next(&self, known: &Known, taken: &mut Vec<(String, Since)>) -> Option<Failure> {
         let mut line = self.0.lock();
         line.started = true;
         for key in &self.1 {
             let queue = line.queues.get_mut(key).expect("made with the arriving node");
             let first = !std::mem::replace(&mut queue.started, true);
-            queue.held = if first && queue.in_cycle() { None } else { queue.take() };
+            let took = if first && queue.in_cycle() { None } else { queue.take(|since| known.takes(&key.0, since)) };
+            queue.held = took.map(|(words, since)| {
+                taken.push((key.0.clone(), since));
+                words
+            });
         }
         self.0.rouse(&line);
         line.failed.clone()
+    }
+
+    /// What was taken for the arriving nodes `nodes` is none any more: never handed on.
+    pub(crate) fn forget(&self, nodes: &[String]) {
+        if nodes.is_empty() {
+            return;
+        }
+        let mut line = self.0.lock();
+        for key in self.1.iter().filter(|k| nodes.contains(&k.0)) {
+            line.queues.get_mut(key).expect("made with the arriving node").held = None;
+        }
     }
 
     /// Before a run of a reader run only on a value arriving: tells the producer its reader
@@ -428,6 +453,14 @@ pub(crate) struct Arrival {
     /// that did (the empty value before the first), not the empty value; of a type whose
     /// values are changes, the empty value (no change twice).
     pub(super) holds: bool,
+    /// The nodes of the reading part whose values, given to other parts, its values are made of:
+    /// it is what comes back of them.
+    pub(crate) back: Vec<String>,
+    /// Every node its values are made of, of whatever parts.
+    pub(crate) behind: Vec<String>,
+    /// The input nodes its values are made of through nodes holding no state, of whatever parts:
+    /// given again, they fill again the state made of it.
+    pub(crate) fills: Vec<String>,
 }
 
 /// Made only by the system, from an [`Arrival`].
@@ -569,6 +602,8 @@ impl DynNode for Receiver {
 #[derive(Clone)]
 pub(super) struct Given {
     pub(super) node: String,
+    /// The node making it: itself, but where `node` stands for an output or an observation.
+    pub(super) of: String,
     /// What it hands on per output read so.
     pub(super) gifts: Vec<Gift>,
     /// The parts reading it.

@@ -850,6 +850,19 @@ fn crossing(case: &str, far: bool) -> mr_core::structure::Assembled {
                 _ => beside(kept.out("more")),
             }
         }
+        // Sums there of what the feature changes, made here in a section of its own.
+        "summed_later" => {
+            let v = s.input("Vec<Sight<0>>").named("v").field("shine", 0).field("switchable.shine", 1);
+            let (made, counted) = (s.node("shining").named("made"), counted());
+            made.read("numbers", counted.clone());
+            made.read("glow", counted);
+            made.read("view", v);
+            let passed = s.node("passing").named("passed");
+            passed.read("numbers", made.out("more")).asynchronous();
+            let kept = s.node("summed").named("kept").within(a);
+            kept.read("numbers", passed.out("more"));
+            beside(kept.out("more"));
+        }
         // Sums there of a counter here, read as it is or late.
         "entering" | "entering_late" | "started_over" => {
             let kept = s.node("summed").named("kept").within(a);
@@ -1333,6 +1346,10 @@ fn a_switch_starts_over_what_is_made_of_it_across_the_machines() {
     assert_eq!(given[1][0].1[0], 1004, "the sum of the second run alone");
     assert_eq!(given[1][0].1[3], 2, "the counter beside it counts on");
     assert_eq!(alike("summed_here", &["a"], 3, shone)[1][0].1[0], 1004);
+    // Made in another section: as the first value made with the feature arrives, a run later.
+    let given = alike("summed_later", &["a"], 4, shone);
+    assert_eq!([1, 2, 3].map(|run| given[run][0].1[0]), [2001, 2004, 2004 + 2006]);
+    assert_eq!(given[2][0].1[3], 3, "the counter beside it counts on");
 }
 
 /// A knob of a node there is set as one of a node here, shown by the next run, the node's state

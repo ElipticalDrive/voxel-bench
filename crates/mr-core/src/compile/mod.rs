@@ -113,6 +113,7 @@ mod shown;
 mod swap_checks;
 mod switch;
 mod system;
+mod since;
 mod take_over;
 mod unchanged;
 mod batch;
@@ -158,6 +159,7 @@ pub(crate) use program::Checked;
 pub(crate) use failure::{panic_text, unrefused};
 pub(crate) use late::{carried_late, late_id};
 pub(crate) use handed::has as handed_has;
+pub(crate) use since::{Known, Since, another};
 pub(crate) use take_over::Mapping;
 
 /// A node as the compiler places it.
@@ -454,6 +456,8 @@ pub struct Program {
     /// What the caller's part gives the producers reading it, and the slots of the outputs it
     /// gives.
     gives: Option<(asynchronous::Gives, Vec<(String, usize)>)>,
+    /// The switches its values, and those it reads, were made since ([`since`]).
+    known: Known,
     /// What the caller set and asked for.
     caller: CallerSet,
     /// What is counted across the programs compiled from it.

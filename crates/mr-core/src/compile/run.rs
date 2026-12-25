@@ -264,16 +264,20 @@ impl Program {
         for (name, slot) in &given {
             words.insert(name, (self.output_words(*slot), self.slots[*slot].extent));
         }
-        gives.give(|g| match g {
+        let known = std::mem::take(&mut self.known);
+        gives.give(&known, |g| match g {
             asynchronous::Gift::Stored(n) => words.remove(n.as_str()).expect("every given output is kept"),
             asynchronous::Gift::Open(ids, values, empties) => (self.closure_state(ids, values, empties).into(), None),
         });
+        self.known = known;
         self.gives = Some((gives, given));
     }
 
     /// Per source node in the run read by a producer, or input node alone on its side of an
     /// asynchronous edge, the most values a part reading it never took because a newer value
-    /// (the run's, the caller's) replaced them as they waited. Reported by the edge as drawn:
+    /// (the run's, the caller's) replaced them as they waited, or, of any source, because they
+    /// were made before a switch what would read them started over with ([`super::since`]).
+    /// Reported by the edge as drawn:
     /// under its source node, whatever gates stand on it.
     pub fn replaced(&self) -> Vec<(String, u64)> {
         let mut all = self.gives.as_ref().map_or(vec![], |(g, _)| g.replaced());
@@ -287,7 +291,17 @@ impl Program {
         if self.failed.is_some() {
             return;
         }
-        self.failed = self.feeds.iter().find_map(asynchronous::Feed::next);
+        let mut taken = vec![];
+        self.failed = self.feeds.iter().find_map(|f| f.next(&self.known, &mut taken));
+        if self.failed.is_some() || taken.is_empty() {
+            return;
+        }
+        // Made otherwise since the value before, what is made of it starts over.
+        match self.contained(|p| p.arrived_since(taken)) {
+            Ok(Ok(stale)) => self.feeds.iter().for_each(|f| f.forget(&stale)),
+            Ok(Err(reason)) => self.failed = Some(Failure { at: "what arrived made otherwise".into(), reason }),
+            Err(_) => {}
+        }
     }
 
     /// Tells every producer this program reads that it runs, taking nothing: a program run only

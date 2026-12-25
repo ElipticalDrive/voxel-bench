@@ -21,7 +21,8 @@
 //! ([`Program::observe`]): every node both hold keeps its object and its state; a node only the
 //! new one has starts as compiled; one only the old one has is dropped with it. What is made,
 //! however far back and over late edges too, of something now made otherwise starts over, state
-//! and late values, and the input nodes filling such state are named ([`Program::restarted`]);
+//! and late values, and the input nodes filling such state are named ([`Program::restarted`]); in
+//! another section, as the first value made otherwise arrives there ([`super::since`]);
 //! what keeps histories of the outputs outside is told too ([`Program::switched`]). Input values
 //! set are kept, also for input nodes the new one lacks, and given again where a later switch
 //! brings them back.

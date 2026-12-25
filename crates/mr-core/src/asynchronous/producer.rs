@@ -7,7 +7,7 @@ use std::{
 
 use crate::{
     Library, Port,
-    compile::{Checked, EdgeShown, Engine, Invalid, Mapping, Program, panic_text},
+    compile::{Checked, EdgeShown, Engine, Invalid, Mapping, Program, Since, panic_text},
     gate::Gate,
     structure::{EdgeSpec, End, BuiltStructure, NodeSpec},
     input::{InputElement, InputSet},
@@ -262,6 +262,11 @@ impl Producer {
         self.change(node, |p| p.start_over(node).map(|()| p.restarted()))
     }
 
+    /// The input nodes filling state it started over as a value arrived, since last asked.
+    pub(crate) fn take_restarted(&self) -> Vec<String> {
+        std::mem::take(&mut self.shared.lock().restarted)
+    }
+
     /// Refuses a knob of another program's node with a value its code calling open functions
     /// over that node as they arrived does not build with ([`Program::try_knob`]), between two
     /// of its runs.
@@ -345,7 +350,7 @@ impl Producer {
         for source in self.sources.iter().filter(|s| s.node == node) {
             for r in &source.readers {
                 let queue = line.queues.get_mut(&(node.to_string(), r.clone())).expect("made with the producer");
-                queue.put(vec![(Arc::from(words), None)], true);
+                queue.put(vec![(Arc::from(words), None)], Since::default(), true);
             }
         }
         self.shared.rouse(&line);
@@ -410,8 +415,9 @@ impl Producer {
     /// compiled anew, if one was, taking over what runs; what it finished and has not given yet
     /// is given to the sources still there whose values are made of the same. A crash there
     /// (what it ran before dropped) is its failure, as one in a run. The input nodes whose
-    /// readers' state started over ([`Program::restarted`]).
-    pub(super) fn take_over(&mut self, remade: Remade) -> Vec<String> {
+    /// readers' state started over ([`Program::restarted`]). What it makes otherwise is made since
+    /// `switch`.
+    pub(super) fn take_over(&mut self, remade: Remade, switch: u64) -> Vec<String> {
         let mut restarted = vec![];
         let Remade { edges, sources, anew } = remade;
         let read = |sources: &[Given]| sources.iter().map(|s| (s.node.clone(), s.readers.clone())).collect::<Vec<_>>();
@@ -419,11 +425,11 @@ impl Producer {
             self.feeds = made.0.feeds().to_vec();
             let named = self.shared.change(|r| {
                 r.sources = sources.clone();
-                r.finished.iter_mut().for_each(|f| f.retain(|(node, _)| !changed.contains(node)));
+                r.finished.iter_mut().for_each(|f| f.retain(|(node, ..)| !changed.contains(node)));
                 if r.on_arrival {
                     seen.arriving.iter().for_each(|(_, from)| from.read_by(&self.shared));
                 }
-                r.program.become_anew(made);
+                r.program.become_anew(made, switch);
                 r.program.restarted()
             });
             restarted = named.unwrap_or_default();
