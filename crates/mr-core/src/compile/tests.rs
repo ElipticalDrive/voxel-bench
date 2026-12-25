@@ -1714,6 +1714,17 @@ fn who_drops_a_program_does_not_wait_for_its_build() {
     assert_eq!(observed, Ok(Ok(())), "it waited for the build");
 }
 
+/// A knob the system itself gives a node is no component's to declare: its value would never
+/// reach the component's code.
+#[test]
+fn a_component_declaring_a_knob_of_the_system_s_is_refused() {
+    let mut c = sevens(Out::Whole(WIDE));
+    c.knobs = vec![crate::KnobDecl { name: "limit", ..crate::KnobDecl::NONE }];
+    assert_eq!(check_declaration(&c, &lib()), Ok(()));
+    c.knobs[0].name = crate::model::NODE_KNOBS[0].name;
+    assert!(check_declaration(&c, &lib()).unwrap_err().contains("which the system itself gives a node"));
+}
+
 /// What the caller asked for stays asked for as an edge is observed and as it is observed no
 /// longer: the outputs named are the ones given, each in the format asked for.
 #[test]

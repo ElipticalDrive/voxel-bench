@@ -322,7 +322,7 @@ impl Program {
             (None, Domain::Grid(_)) => Calls::Grid { extent, cells },
             (None, _) => Calls::Once,
         };
-        let limit = self.options.wait_limit();
+        let limit = self.requests.time_limit(&self.plan.nodes[n].id);
         self.engines[e].backend.run(&self.built[&(n, f, e)].0, &refs, calls, extent, limit);
         if !self.submitted.contains(&(e, (n, f))) {
             self.submitted.push((e, (n, f)));

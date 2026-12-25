@@ -414,6 +414,36 @@ fn a_knob_named_place_cannot_be_set_by_name() {
     assert!(e.contains("declares a knob `place`, which cannot be set by name"), "{e}");
 }
 
+/// The time limit the system gives a node whose calls a device's host submits is the node's: it
+/// stays as the component and the place change, and a component with none has it refused.
+#[test]
+fn a_time_limit_is_the_node_s_whatever_it_runs_and_wherever() {
+    let node = |words: &[&str], id: &str| given("spine", words).unwrap().nodes.into_iter().find(|n| n.id == id).unwrap();
+    let said = ("time_limit".to_string(), 50.0);
+    for words in [
+        &["shade.time_limit=50"][..],
+        &["shade.time_limit=50", "shade=sky_shade", "shade.place=gpu"],
+        &["shade.place=cpu", "shade=sky_shade", "shade.time_limit=50"],
+    ] {
+        assert!(node(words, "shade").knobs.contains(&said), "{words:?}");
+    }
+    fn native() -> Component {
+        Component::new("Gives nothing.", mr_core::node_maker(|_| unimplemented!()))
+    }
+    let mut a = mr_parts::assembled(|s| _ = s.own_node("some_native", native).named("n")).unwrap();
+    let e = Settings::parse(["n.time_limit=50"]).unwrap().apply(&mut a.structure, &a.library, &[]).unwrap_err();
+    assert!(e.contains("`some_native` has no knob `time_limit`"), "{e}");
+    // A node whose functions are only called by others makes no call of its own.
+    assert!(given("spine", &["walk.time_limit=50"]).unwrap_err().contains("has no knob `time_limit`"));
+    let mut wrong = given("spine", &[]).unwrap();
+    for value in [-1.0, f64::NAN, f64::INFINITY] {
+        wrong.nodes.iter_mut().find(|n| n.id == "shade").unwrap().knobs = vec![("time_limit".into(), value)];
+        let e = mr_core::Program::compile(&wrong, &mr_parts::library()).map(|_| ()).unwrap_err();
+        let of_it: Vec<_> = e.iter().filter(|e| e.reason.contains("time_limit")).collect();
+        assert!(of_it.len() == 1 && of_it[0].at == "shade" && of_it[0].reason.contains("milliseconds"), "{e:?}");
+    }
+}
+
 /// A knob the program wrote belongs to the component it wrote it for: another chosen by a
 /// setting keeps those it declares, whichever order the settings come in; a knob a setting names
 /// that the chosen component lacks is refused by name.

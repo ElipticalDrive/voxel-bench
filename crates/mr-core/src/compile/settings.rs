@@ -48,7 +48,8 @@ impl Program {
     /// sets it; a part it requests, or a knob it takes, is refused as a knob of no node is.
     ///
     /// A knob of a view requesting a feature of the system ([`crate::of_system`]) remakes and
-    /// compiles nothing either: every part does as asked from its next run on.
+    /// compiles nothing either: every part does as asked from its next run on. So does one the
+    /// system gives a node ([`crate::model::NODE_KNOBS`]): its state goes on.
     ///
     /// One of a node on a far machine is set there, by the same rules ([`crate::far`]).
     pub fn set_knob(&mut self, node: &str, knob: &str, value: f64) -> Result<(), String> {

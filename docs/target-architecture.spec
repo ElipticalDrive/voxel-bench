@@ -1000,6 +1000,7 @@ I6  o:11-30 never some x | hangs(x) and timed_out_by(x, System)   -- a frame may
 I6a o:11-30 may  setting("a limit for a hanging worker") and not builtin("a limit for a hanging worker")
 I6b o:12-24 must "a call of a function run on a GPU under the CPU's management (a draw or a dispatch the host submits, no kernel of the GPU's own in charge) has a time limit as a knob, in milliseconds, enforced: a call exceeding it fails the program, naming the call; 0 is no limit"
 I6c p  default "the knob's default is far beyond any honest call; calls submitted together may take the sum of their limits, and have none if one has none"
+I6d p  is     "a device computed on the processor is no GPU: it is slow without being stuck, so its calls have no limit"
 
 ## Features
 sort Feature

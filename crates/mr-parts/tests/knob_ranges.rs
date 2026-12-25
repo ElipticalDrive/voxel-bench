@@ -1,4 +1,4 @@
-//! Knob ranges by what declares them (components, the types' input nodes, an edge's timing, gates,
+//! Knob ranges by what declares them (components, the system for every node, the types' input nodes, an edge's timing, gates,
 //! the options, worlds): no declaration has two knobs of one name; every declared default lies in its knob's range; a
 //! stepped knob states values on its steps (its default, its range's ends, its modes); a range
 //! walked in ratio has both ends above 0; and a technique and a reference judging it that state a
@@ -65,7 +65,7 @@ fn every_knob_states_its_default_and_what_it_does() {
 #[test]
 fn every_knob_states_values_on_its_steps_and_a_walk_it_can_take() {
     let all = declared();
-    for of in ["edge type `camera data`", "edge type `world`", "an asynchronous edge", "a gate", "the set of compile options", "world `"] {
+    for of in ["edge type `camera data`", "edge type `world`", "an asynchronous edge", "a gate", "every node", "the set of compile options", "world `"] {
         assert!(all.iter().any(|(o, k)| o.starts_with(of) && k.range.is_some()), "{of}: no range declared");
     }
     let mut found: Vec<String> = all.iter().flat_map(|(of, k)| faults(k).into_iter().map(move |f| format!("{of}: {f}"))).collect();

@@ -512,7 +512,9 @@ fn library() -> Library {
     };
     let sums = vec![Read::Input { input: 0, how: Access::AtAny }, Read::State];
     let summed = Component {
-        functions: vec![FnDecl { writes: vec![Write::State, Write::Output { port: 0, how: Out::One }], ..f(sums, false) }],
+        functions: vec![FnDecl { writes: vec![Write::State, Write::Output { port: 0, how: Out::One }], apis: vec!["scalar", apis().1], ..f(sums, false) }],
+        // Never run here: it gives its nodes the knobs of a node on a device.
+        code: vec![(apis().1, "fn $self.f() {}")],
         knobs: vec![mr_core::KnobDecl { name: "scale", default: Some(1.0), ..Default::default() }],
         new: mr_core::node_maker(|k| Box::new(Summed(k.get("scale") as u32, vec![]))),
         ..plus.clone()
@@ -1343,6 +1345,10 @@ fn a_knob_of_a_far_node_is_set_there_and_a_wrong_one_refused_by_the_far_side() {
                 let said = p.set_knob("kept", "size", 3.0).expect_err("no such knob");
                 assert!(said.contains("`kept` has no knob `size`"), "{said}");
                 assert!(p.set_knob("nothing", "size", 3.0).is_err());
+                // The system's own knob of the node: set where the node runs, its state going on.
+                p.set_knob("kept", "time_limit", 50.0).unwrap();
+                let said = p.set_knob("kept", "time_limit", -1.0).expect_err("no time");
+                assert!(said.contains("knob `time_limit` of `kept` is a number of milliseconds"), "{said}");
                 assert_eq!(p.knob_value("kept", "scale", "5"), Ok(5.0));
                 assert!(p.knob_value("kept", "scale", "wide").is_err());
             }

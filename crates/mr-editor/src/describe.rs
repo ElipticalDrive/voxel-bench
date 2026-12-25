@@ -19,9 +19,9 @@ use crate::{
     doc::{EdgeId, Item},
 };
 
-/// The declared default of knob `knob` of `component`; `None`: it declares none of that name.
+/// The declared default of knob `knob` of a node of `component`; `None`: it has none of that name.
 pub(crate) fn knob_default(lib: &Library, component: &str, knob: &str) -> Option<f64> {
-    lib.component(component)?.knobs.iter().find(|k| k.name == knob).map(|k| k.default_value())
+    lib.node_knobs(&lib.component(component)?).iter().find(|k| k.name == knob).map(|k| k.default_value())
 }
 
 /// A port, as its component declares it (or only as an edge names it).
@@ -367,7 +367,7 @@ fn about(lib: &Library, names: &mut HashMap<TypeId, String>, name: &str, c: Comp
         reference: meta::meaning(lib, &c) == Some(Meaning::Reference),
         unchecked: meta::type_of(lib, &c).is_some_and(|(_, t)| unchecked(t.form, c.meta)),
         refused: meta::refusal(lib, name, &c),
-        knobs: c.knobs,
+        knobs: lib.node_knobs(&c),
         apis,
     }
 }

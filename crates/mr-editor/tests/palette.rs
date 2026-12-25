@@ -81,6 +81,7 @@ fn the_palette_offers_the_shown_programs_nodes_and_a_nodes_knobs() {
     let graph = e.shown().unwrap().doc.graph().clone();
     let node = graph.nodes.iter().find(|n| e.library.component(&n.component).is_some_and(|a| !a.knobs.is_empty())).unwrap();
     let knobs: Vec<String> = e.library.component(&node.component).unwrap().knobs.iter().map(|k| k.name.to_string()).collect();
+    assert!(knobs.iter().any(|k| k == "time_limit"), "the system's knob of a node: {knobs:?}");
     make(e, &["palette knob"]);
     assert_eq!(keys(&listed(e, "")), graph.nodes.iter().map(|n| n.id.clone()).collect::<Vec<_>>());
     make(e, &[&format!("choose {}", node.id)]);

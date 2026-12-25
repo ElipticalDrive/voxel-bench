@@ -42,4 +42,5 @@
   milliseconds, and the limit is enforced: a call that exceeds it fails the program, naming the
   call; 0 is no limit (owner, 2026-12-24). **◇** The knob has a default far beyond any honest
   call, so that a hung driver is reported; calls submitted together may take the sum of their
-  limits, and have none if one of them has none.
+  limits, and have none if one of them has none. A device computed on the processor is no GPU:
+  it is slow without being stuck, so its calls have no limit.

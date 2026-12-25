@@ -483,7 +483,8 @@ fn make(c: &mut Content, edit: &Edit) -> Result<(), String> {
         Edit::SetKnob { id, knob, value } => set(&mut node(g, id)?.knobs, knob, *value),
         Edit::SetKnobMode { id, knob, mode } => {
             let spec = node(g, id)?;
-            let decls = mr_parts::library().component(&spec.component).map_or(vec![], |c| c.knobs);
+            let lib = mr_parts::library();
+            let decls = lib.component(&spec.component).map_or(vec![], |c| lib.node_knobs(&c));
             let value = mr_core::model::knob_value(&decls, knob, mode)?;
             set(&mut spec.knobs, knob, Some(value));
         }

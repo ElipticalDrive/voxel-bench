@@ -114,6 +114,24 @@ impl Default for KnobDecl {
     }
 }
 
+/// How long one call of a node on a device the host submits to may take, in milliseconds
+/// ([`NODE_KNOBS`]); of an open function, the time is its caller's, whose code it is compiled into.
+pub const TIME_LIMIT: KnobDecl = KnobDecl {
+    name: "time_limit",
+    default: Some(10000.0),
+    doc: "how many milliseconds a call of this node may take on a device the host submits to before the program fails, naming the calls; 0: no limit. \
+        Calls submitted together may take the sum of their limits, and have none if one has none. A call run by the host itself has none, \
+        nor has one on a device computed on the processor, slow without being stuck",
+    range: Some((1.0, 600000.0)),
+    step: 1.0,
+    spacing: Spacing::Logarithmic,
+    ..KnobDecl::NONE
+};
+
+/// The knobs the system itself gives a node, whatever component it runs, beside the component's
+/// own ([`Library::node_knobs`]).
+pub const NODE_KNOBS: &[KnobDecl] = &[TIME_LIMIT];
+
 /// Why the declaration `of` (what it is of, in words) of the knobs `decls` is refused, if it is:
 /// two of them have one name, so the second could never be set.
 pub fn declared_twice<'a>(of: &str, decls: impl IntoIterator<Item = &'a KnobDecl>) -> Option<String> {

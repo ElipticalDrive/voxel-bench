@@ -9,7 +9,8 @@
 //! - `NODE.place=UNIT`: the unit it runs on: one of the structure's units by name, else a unit
 //!   added on the device slot of that name that some API of the library reaches, named after it
 //!   (as a unit given no name is).
-//! - `NODE.KNOB=VALUE`: a knob of its component, a number or the name of one of its modes.
+//! - `NODE.KNOB=VALUE`: a knob of the node, its component's or one the system gives it
+//!   ([`Library::node_knobs`]), a number or the name of one of its modes.
 //! - `INPUT.FIELD=VALUE`: a field of an input node, a number.
 //!
 //! `place` names a node's unit, never a knob: a component declaring a knob `place` cannot have
@@ -163,7 +164,7 @@ fn one(s: &Said, g: &mut BuiltStructure, lib: &Library, others: &[&str]) -> Resu
                     listed(theirs)
                 ));
             }
-            let declared = lib.component(&s.value).map_or(vec![], |c| c.knobs);
+            let declared = lib.component(&s.value).map_or(vec![], |c| lib.node_knobs(&c));
             g.nodes[at].knobs.retain(|(k, _)| declared.iter().any(|d| d.name == k.as_str()));
             g.nodes[at].component = s.value.clone();
             Ok(())
@@ -195,11 +196,12 @@ fn one(s: &Said, g: &mut BuiltStructure, lib: &Library, others: &[&str]) -> Resu
             Ok(())
         }
         Some(knob) => {
-            if let Some(c) = decl.as_ref().filter(|c| !c.knobs.iter().any(|k| k.name == knob)) {
-                let all = c.knobs.iter().map(|k| k.name);
+            let declared = decl.as_ref().map(|c| lib.node_knobs(c));
+            if let Some(knobs) = declared.as_ref().filter(|d| !d.iter().any(|k| k.name == knob)) {
+                let all = knobs.iter().map(|k| k.name);
                 return Err(format!("`{running}` has no knob `{knob}` (its knobs: {})", listed(all)));
             }
-            let v = knob_value(decl.as_ref().map_or(&[][..], |c| &c.knobs), knob, &s.value)?;
+            let v = knob_value(declared.as_deref().unwrap_or_default(), knob, &s.value)?;
             let knobs = &mut g.nodes[at].knobs;
             knobs.retain(|(k, _)| k != knob);
             knobs.push((knob.into(), v));

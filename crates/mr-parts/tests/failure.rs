@@ -7,7 +7,7 @@
 //! runs on. Through a wrapped API: a fused build that fails or panics, a crash in the
 //! compiler, a buffer beyond the device's limits, work beyond its limits at run time, a knob
 //! change whose code does not build (refused) or that crashes (the program failed), a device
-//! that does not finish. Names no
+//! that does not finish. A node's time limit is given to its calls, and to no other's. Names no
 //! component and no API: each node's component and each API of the library is wrapped in turn.
 use mr_testing::{frame, frame_stored, structure, unopened};
 use mr_parts::Fed;
@@ -593,13 +593,145 @@ fn a_device_that_does_not_finish_fails_the_frame_naming_what_was_submitted() {
             assert!(failure.reason.starts_with("unfinished: injected stall"), "{failure}");
             assert_eq!(frame(&mut p, SCREEN).expect_err("a failed program ran"), failure);
             assert_eq!(frame(&mut compile(&g, &lib).unwrap(), SCREEN).unwrap(), first, "{name}: compiled again");
-            let limits = inj.limits.lock().unwrap();
-            assert!(limits.values().all(|l| *l == Some(Duration::from_secs(30))), "{name}: {limits:?}");
             stalled += 1;
         }
     }
     // Where a device holding words was opened (`compile` skips without one).
     assert!(stalled > 0 || Program::compile(&structure(GRAPH_NAMES[1]), &mr_parts::library()).is_err());
+}
+
+/// The limit a node's calls are given: its `time_limit` in milliseconds.
+const LIMIT: &str = "time_limit";
+
+/// The structure whose nodes run on the GPU, `change`d.
+fn on_gpu(change: impl FnOnce(&mut BuiltStructure)) -> BuiltStructure {
+    let mut g = structure(GRAPH_NAMES[1]);
+    change(&mut g);
+    g
+}
+
+/// Runs `p` until `node` is called, or fails; the limits given to its calls since `inj` was last
+/// asked, and those given to every other's.
+fn limits_given(inj: &Inject, p: &mut Fed, node: &str) -> (Vec<Option<Duration>>, Vec<Option<Duration>>) {
+    let began = std::time::Instant::now();
+    loop {
+        frame(p, SCREEN).unwrap();
+        let given: Vec<(String, Option<Duration>)> = inj.limits.lock().unwrap().drain().collect();
+        let (own, others): (Vec<_>, Vec<_>) = given.into_iter().partition(|l| l.0.split('.').next() == Some(node));
+        if !own.is_empty() {
+            return (own.into_iter().map(|l| l.1).collect(), others.into_iter().map(|l| l.1).collect());
+        }
+        assert!(began.elapsed() < Duration::from_secs(60), "`{node}` never ran");
+    }
+}
+
+/// The wrapped APIs holding words, each with structure `g` compiled for it; what reads the hits
+/// takes them at another's pace too.
+fn on_devices(g: &BuiltStructure, mut check: impl FnMut(&Inject, Fed, &mr_core::Library)) {
+    for a in (0..mr_parts::library().apis().len()).filter(|&a| !mr_parts::library().apis()[a].1.facts.native) {
+        let inj = Arc::<Inject>::default();
+        let mut lib = with_api_wrapped(a, &inj);
+        let shade = &g.nodes.iter().find(|n| n.id == "shade").unwrap().component;
+        let (_, listed) = lib.components_mut().iter_mut().find(|c| c.0 == *shade).unwrap();
+        let make = listed.clone();
+        *listed = mr_core::component_maker(move || {
+            let mut c = make();
+            c.inputs.iter_mut().filter(|p| p.name == "hits").for_each(|p| p.asynchronous = true);
+            c
+        });
+        let Some(p) = compile(g, &lib) else { continue };
+        check(&inj, p, &lib);
+    }
+}
+
+/// A node's time limit is given to each of its calls and to no other's, live: nothing is built,
+/// and its state goes on; one that is no time is refused, the one before staying.
+#[test]
+fn a_time_limit_set_live_is_given_to_the_node_s_calls_alone() {
+    let _keep = mr_core::Keep::new();
+    let ms = |n| Some(Duration::from_millis(n));
+    on_devices(&on_gpu(|_| ()), |inj, mut p, lib| {
+        let mut plain = compile(&on_gpu(|_| ()), lib).unwrap();
+        let expected: Vec<_> = (0..4).map(|_| frame(&mut plain, SCREEN).unwrap()).collect();
+        inj.limits.lock().unwrap().clear();
+        p.finish_builds();
+        let (own, others) = limits_given(inj, &mut p, "store");
+        assert!(own.iter().chain(&others).all(|l| *l == ms(10000)) && !others.is_empty(), "{own:?} {others:?}");
+        let builds = p.builds().len();
+        for (at, (value, limit)) in [(50.0, ms(50)), (0.0, None), (7.4, ms(7))].into_iter().enumerate() {
+            p.set_knob("store", LIMIT, value).unwrap();
+            p.set_knob("prim", LIMIT, value).unwrap();
+            assert!([-1.0, f64::NAN, f64::INFINITY].iter().all(|v| p.set_knob("prim", LIMIT, *v).unwrap_err().contains("milliseconds")));
+            assert!(p.restarted().is_empty(), "{value}: a state started over");
+            assert_eq!(frame(&mut p, SCREEN).unwrap(), expected[at + 1], "{value}");
+            let given: HashMap<_, _> = inj.limits.lock().unwrap().drain().collect();
+            let of = |n: &str| given.iter().filter(|l| l.0.split('.').next() == Some(n)).map(|l| *l.1).collect::<Vec<_>>();
+            assert!(!of("prim").is_empty() && of("prim").iter().chain(&of("store")).all(|l| *l == limit), "{value}: {given:?}");
+            assert!(!of("shade").is_empty() && of("shade").iter().all(|l| *l == ms(10000)), "{value}: {given:?}");
+        }
+        assert_eq!(p.builds().len(), builds, "built for a limit");
+    });
+}
+
+/// So is that of a node of a producer of its own pace, on its thread; and a structure handed that
+/// states another compiles no producer anew, whose state goes on.
+#[test]
+fn a_time_limit_reaches_the_calls_of_a_producer() {
+    let _keep = mr_core::Keep::new();
+    let ms = |n| Some(Duration::from_millis(n));
+    let apart = |limit: Option<f64>| {
+        on_gpu(|g| {
+            g.edges.iter_mut().filter(|e| e.from.node == "prim").for_each(|e| e.asynchronous = true);
+            let prim = g.nodes.iter_mut().find(|n| n.id == "prim").unwrap();
+            prim.knobs.extend(limit.map(|v| (LIMIT.to_string(), v)));
+        })
+    };
+    // The run going on when it was set may be given the limit before.
+    let settled = |inj: &Inject, p: &mut Fed| {
+        let of_two = [(); 2].map(|()| limits_given(inj, p, "prim").0);
+        of_two[1].clone()
+    };
+    let built = |inj: &Inject| inj.built.lock().unwrap().values().filter(|f| f.starts_with("prim.")).count();
+    on_devices(&apart(Some(20.0)), |inj, mut p, lib| {
+        assert_eq!(settled(inj, &mut p).iter().find(|l| **l != ms(20)), None);
+        p.set_knob("prim", LIMIT, 50.0).unwrap();
+        assert_eq!(settled(inj, &mut p).iter().find(|l| **l != ms(50)), None);
+        p.finish_builds();
+        let _ = p.restarted();
+        let before = built(inj);
+        // A knob set stays set over a structure handed; one never set is as the structure says.
+        let every_run = |g| mr_testing::without(&g, lib, mr_core::compile::SKIP_UNCHANGED.name);
+        p.take_structure(&every_run(apart(Some(30.0))));
+        while p.took_structure().is_none_or(|t| t.map_err(|e| panic!("{e}")).is_err()) {
+            frame(&mut p, SCREEN).unwrap();
+        }
+        assert_eq!(settled(inj, &mut p).iter().find(|l| **l != ms(50)), None);
+        assert_eq!(built(inj), before, "the producer compiled anew for a limit");
+        assert_eq!(p.restarted(), Vec::<String>::new());
+    });
+}
+
+/// A node's time limit stays as the features asked for are switched.
+#[test]
+fn a_time_limit_stays_across_a_switch() {
+    let _keep = mr_core::Keep::new();
+    let g = on_gpu(|g| {
+        mr_testing::set_field(g, "view", "lighting", Some(1.0));
+        mr_testing::set_field(g, "view", "switchable.lighting", Some(1.0));
+    });
+    on_devices(&g, |inj, mut p, _| {
+        p.set_knob("prim", LIMIT, 50.0).unwrap();
+        for lighting in [0.0, 1.0] {
+            p.finish_preparing().unwrap();
+            p.set_knob("view", "lighting", lighting).unwrap();
+            p.finish_preparing().unwrap();
+            frame(&mut p, SCREEN).unwrap();
+            inj.limits.lock().unwrap().clear();
+            let (own, others) = limits_given(inj, &mut p, "prim");
+            assert!(own.iter().all(|l| *l == Some(Duration::from_millis(50))), "{lighting}: {own:?}");
+            assert!(others.iter().all(|l| *l == Some(Duration::from_secs(10))), "{lighting}: {others:?}");
+        }
+    });
 }
 
 /// A node passing every call through to its component's own, then putting [`Another`] on every

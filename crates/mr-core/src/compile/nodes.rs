@@ -511,6 +511,9 @@ fn band(c: &crate::Component, f: &crate::FnDecl, lib: &Library) -> Result<(), St
 
 /// What a component must say of itself for the system to drive it (in `lib`'s APIs).
 pub(crate) fn check_declaration(c: &crate::Component, lib: &Library) -> Result<(), String> {
+    if let Some(k) = c.knobs.iter().find(|k| crate::model::NODE_KNOBS.iter().any(|d| d.name == k.name)) {
+        return Err(format!("it declares a knob `{}`, which the system itself gives a node", k.name));
+    }
     for (p, port) in c.outputs.iter().enumerate() {
         let writers = c.functions.iter().filter(|f| f.writes_output(p)).count();
         if writers != 1 {

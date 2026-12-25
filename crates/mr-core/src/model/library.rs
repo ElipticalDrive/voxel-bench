@@ -178,6 +178,15 @@ impl Library {
         (a.facts.native || decl.code(api).is_some()) && self.runs(decl, api, |f| f.domain != Domain::Open)
     }
 
+    /// The knobs a node of `decl` has: its component's own, then those the system gives a node
+    /// ([`NODE_KNOBS`]) it can have a use for: a component that runs a function itself in an API
+    /// that is not native, whose calls the host submits.
+    pub fn node_knobs(&self, decl: &Component) -> Vec<KnobDecl> {
+        let submitted = decl.functions.iter().any(|f| f.domain != Domain::Open)
+            && self.apis.iter().any(|(name, a)| !a.facts.native && self.has_code(decl, name));
+        decl.knobs.iter().chain(if submitted { NODE_KNOBS } else { &[] }).copied().collect()
+    }
+
     /// Whether every open function of `decl` runs in API `api` ([`Component::runs_in`]): then
     /// callers there may call them.
     pub(crate) fn open_in(&self, decl: &Component, api: &str) -> bool {

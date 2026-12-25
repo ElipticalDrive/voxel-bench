@@ -1,5 +1,8 @@
-//! Features of the system itself: what it does of its own accord while a program runs, whatever
-//! the values it moves. Such a feature concerns no kind of information ([`crate::Kind`]), so no
+//! What the system itself reads while a program runs: features of its own, requested by views,
+//! and knobs every node may have ([`crate::model::NODE_KNOBS`]).
+//!
+//! A feature of the system is what it does of its own accord, whatever the values it moves. Such
+//! a feature concerns no kind of information ([`crate::Kind`]), so no
 //! edge asks for it, no component supports it and no type holds a part for it: the system
 //! declares it once ([`OF_SYSTEM`]), and every input node whose type states features
 //! ([`crate::Parts::stated`]: a view) requests it by a knob of its name, as it requests those
@@ -10,9 +13,15 @@
 //! where the structure has no view. The parts share one [`Requests`], read as each run begins, so
 //! setting the knob ([`crate::Program::set_knob`]) compiles nothing and what runs goes on. A far
 //! machine's program is told with the shots asked of it ([`crate::far`]).
+//!
+//! A knob of the system's at a node is held here too, of the nodes of this machine: no code holds
+//! it, so setting it remakes no node and builds nothing, and no part is compiled anew for it. One
+//! of a node on a far machine is set there, as any knob of it.
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard, PoisonError, atomic::{AtomicBool, Ordering::SeqCst}};
+use std::time::Duration;
 
-use crate::{BuiltStructure, Library, compile::Invalid};
+use crate::{BuiltStructure, Library, compile::Invalid, model::TIME_LIMIT};
 
 /// A feature of the system itself (see the module's text).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,19 +42,32 @@ pub fn of_system(name: &str) -> Option<&'static SystemFeature> {
     OF_SYSTEM.iter().find(|f| f.name == name)
 }
 
-/// The features of the system the views of a program request, shared by its parts.
+/// How long a call may take by the value `value` of [`TIME_LIMIT`], `None` without end; or why
+/// it is no such value of node `node`.
+fn time_limit(node: &str, value: f64) -> Result<Option<Duration>, String> {
+    if !(value.is_finite() && value >= 0.0) {
+        return Err(format!("knob `{}` of `{node}` is a number of milliseconds, 0 for no limit, not {value}", TIME_LIMIT.name));
+    }
+    let ms = TIME_LIMIT.rounded(value);
+    Ok((ms > 0.0).then(|| Duration::from_millis(ms as u64)))
+}
+
+/// What a program is asked of the system: the features its views request and the system's knobs
+/// at its nodes, shared by its parts.
 #[derive(Debug)]
 pub(crate) struct Requests {
     /// Per view, whether it requests each of [`OF_SYSTEM`].
     views: Mutex<Vec<(String, Vec<bool>)>>,
     /// Whether each of [`OF_SYSTEM`] is requested.
     asked: Vec<AtomicBool>,
+    /// Per node of this machine having [`TIME_LIMIT`], how long a call of it may take.
+    limits: Mutex<HashMap<String, Option<Duration>>>,
 }
 
 impl Default for Requests {
     /// Those of a structure with no view.
     fn default() -> Requests {
-        Requests { views: Mutex::default(), asked: OF_SYSTEM.iter().map(|f| AtomicBool::new(f.default)).collect() }
+        Requests { views: Mutex::default(), asked: OF_SYSTEM.iter().map(|f| AtomicBool::new(f.default)).collect(), limits: Mutex::default() }
     }
 }
 
@@ -63,6 +85,20 @@ impl Requests {
             }
         }
         out.join();
+        for n in &structure.nodes {
+            let has = |c| lib.node_knobs(&c).iter().any(|k| k.name == TIME_LIMIT.name);
+            if !lib.component(&n.component).is_some_and(has) {
+                continue;
+            }
+            let said = n.knobs.iter().rev().find(|k| k.0 == TIME_LIMIT.name).map_or(TIME_LIMIT.default_value(), |k| k.1);
+            let limit = time_limit(&n.id, said).unwrap_or_else(|e| {
+                refused.push(Invalid::new(&n.id, e));
+                None
+            });
+            if crate::far::machine_of(structure, &n.id).far().is_none() {
+                out.limits().insert(n.id.clone(), limit);
+            }
+        }
         (out, refused)
     }
 
@@ -70,8 +106,24 @@ impl Requests {
         self.views.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// From each part's next run on, what `other` requests.
+    fn limits(&self) -> MutexGuard<'_, HashMap<String, Option<Duration>>> {
+        self.limits.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// How long a call of node `node` may take, `None` without end.
+    pub(crate) fn time_limit(&self, node: &str) -> Option<Duration> {
+        let default = || Some(Duration::from_millis(TIME_LIMIT.default_value() as u64));
+        self.limits().get(node).copied().unwrap_or_else(default)
+    }
+
+    /// The nodes whose knobs of the system are held here.
+    pub(crate) fn nodes(&self) -> HashSet<String> {
+        self.limits().keys().cloned().collect()
+    }
+
+    /// From each part's next run on, what `other` holds.
     pub(crate) fn follow(&self, other: Requests) {
+        *self.limits() = std::mem::take(&mut *other.limits());
         *self.views() = std::mem::take(&mut *other.views());
         self.join();
     }
@@ -90,9 +142,15 @@ impl Requests {
         OF_SYSTEM.iter().position(|f| f == feature).is_some_and(|k| self.asked[k].load(SeqCst))
     }
 
-    /// Knob `name` of view `view` set to `value`, from each part's next run on; `None` where
-    /// `view` is no view or `name` no feature of the system.
+    /// Knob `name` of the view or node `view` set to `value`, from each part's next run on; `None`
+    /// where `view` is neither, or a node of a far machine, or `name` no feature or knob of the
+    /// system.
     pub(crate) fn set(&self, view: &str, name: &str, value: f64) -> Option<Result<(), String>> {
+        if name == TIME_LIMIT.name {
+            let mut limits = self.limits();
+            let limit = limits.get_mut(view)?;
+            return Some(time_limit(view, value).map(|l| *limit = l));
+        }
         let k = OF_SYSTEM.iter().position(|f| f.name == name)?;
         self.views().iter().find(|v| v.0 == view)?;
         if value != 0.0 && value != 1.0 {

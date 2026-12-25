@@ -298,6 +298,7 @@ impl Program {
         let mut refused = Refusals::default();
         refused.add(outer.map(|g| no_generator(g, lib)).and_then(Result::err).into_iter().flatten());
         let (asked_of_system, wrong) = Requests::of(structure, lib);
+        let asked_at = asked_of_system.nodes();
         // Compiled anew, the program goes on with the running one's producers' lines.
         let running = running.unwrap_or_else(|| {
             // First: what a topology cannot be depends on nothing else of the structure.
@@ -324,7 +325,11 @@ impl Program {
         refused.add(wrong);
         let lib = &*made_with;
         let joined = crate::groups::joins(&featured, &traced, &split_of);
-        let featured = traced;
+        let mut featured = traced;
+        // The system's own knobs are read as it runs: no part is compiled for them.
+        for n in featured.nodes.iter_mut().filter(|n| asked_at.contains(&n.id)) {
+            n.knobs.retain(|(k, _)| crate::model::NODE_KNOBS.iter().all(|d| d.name != k));
+        }
         let origins: Vec<usize> = split_of.iter().map(|&k| origins[k]).collect();
         let (expanded, inputs) = &refused.of(crate::input::expand(&featured, lib));
         let mut gated = refused.of(gate::expand(expanded, lib, options.gates_async, inputs, (&there, &origins)));

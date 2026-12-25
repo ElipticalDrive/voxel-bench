@@ -309,10 +309,11 @@ pub fn knobs(lib: &Library) -> Vec<(String, Vec<KnobDecl>)> {
 }
 
 /// The declarations of [`knobs`] the core itself makes.
-fn core_knobs() -> [(String, Vec<KnobDecl>); 3] {
+fn core_knobs() -> [(String, Vec<KnobDecl>); 4] {
     [
         ("an asynchronous edge".into(), crate::asynchronous::KNOBS.to_vec()),
         ("a gate".into(), crate::gate::KNOBS.to_vec()),
+        ("every node".into(), crate::model::NODE_KNOBS.to_vec()),
         ("the set of compile options".into(), crate::Options::KNOBS.iter().map(|o| o.knob).collect()),
     ]
 }
