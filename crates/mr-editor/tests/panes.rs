@@ -169,13 +169,17 @@ fn the_library_lists_everything_once() {
 #[test]
 fn the_log_is_filtered_and_copied() {
     let mut e = editor("spine", &[]);
-    until_shown(&mut e, SIZE, "a frame", |e| !open(e).session.outputs().is_empty());
+    // A feature the world's lines set may reach a program running without it, which refuses it and
+    // is compiled anew: the log is read once nothing is under way.
+    until_shown(&mut e, SIZE, "a frame", |e| e.compiled() && !open(e).session.outputs().is_empty());
     let node = open(&e).doc.graph().nodes[0].id.clone();
     assert!(!refused(&mut e, "undo").is_empty());
     let lines = |e: &Editor, k: Kind| e.lines().filter(|l| l.kind == k).count();
-    assert_eq!((lines(&e, Kind::Compiled), lines(&e, Kind::Command)), (1, 1));
+    let compiled = lines(&e, Kind::Compiled);
+    assert!(compiled > 0);
+    assert_eq!(lines(&e, Kind::Command), 1);
     make(&mut e, &["log-kind commands off"]);
-    assert_eq!((lines(&e, Kind::Compiled), lines(&e, Kind::Command)), (1, 0));
+    assert_eq!((lines(&e, Kind::Compiled), lines(&e, Kind::Command)), (compiled, 0));
     make(&mut e, &["copy-log"]);
     let copied = e.to_clipboard.take().unwrap();
     assert!(copied.contains("compiled") && !copied.contains("commands"), "{copied}");
@@ -183,11 +187,12 @@ fn the_log_is_filtered_and_copied() {
     make(&mut e, &["log-kind commands on"]);
     assert_eq!(lines(&e, Kind::Command), 1);
     assert!(Command::parse("log-kind some off").is_err());
-    // A knob refused is said with its node.
+    // A knob refused is said with its node, whatever else was refused before.
+    let on_its_node = |e: &Editor| e.log.iter().any(|l| matches!(l.kind, Kind::Refused | Kind::Reason) && l.place.starts_with(&node));
+    assert!(!on_its_node(&e));
     let k = format!("knob {node} nothing 1");
     make(&mut e, &[&k]);
-    until_shown(&mut e, SIZE, "the refusal", |e| !said(e, Kind::Refused).is_empty() || !said(e, Kind::Reason).is_empty());
-    assert!(e.log.iter().any(|l| matches!(l.kind, Kind::Refused | Kind::Reason) && l.place.starts_with(&node)));
+    until_shown(&mut e, SIZE, "the refusal on its node", on_its_node);
     // An item of a program named is selected, its program shown.
     let name = open(&e).doc.name();
     make(&mut e, &["new", &format!("pick node {node} of {name}")]);
