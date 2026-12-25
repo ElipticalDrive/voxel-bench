@@ -623,6 +623,12 @@ fn a_canvas_edit_is_an_edit_of_the_source() {
     assert!(app.editor.refused.as_ref().is_some_and(|r| r.starts_with("line 2 of what is pasted: `nowhere`")), "{:?}", app.editor.refused);
     assert_eq!(text(&app), removed);
 
+    let undone = |app: &mut App, to: &str| {
+        while text(app) != to {
+            app.editor.push(Command::Undo);
+            app.logic(&ctx);
+        }
+    };
     // A unit renamed, also one added since it was built: its `named`, the nodes' text as it
     // is. Removed while used: refused at the line using it.
     edit(&mut app, Edit::AddUnit { name: "gpu".into(), devices: vec!["gpu".into()] });
@@ -647,6 +653,19 @@ fn a_canvas_edit_is_an_edit_of_the_source() {
     assert_eq!(text(&app), one, "{:?}", app.editor.refused);
     edit(&mut app, Edit::RemoveGate { edge: gated, gate: 0 });
     assert_eq!(text(&app), removed, "{:?}", app.editor.refused);
+
+    // What an output shows: its argument; of a node bound after it, refused at its line.
+    edit(&mut app, Edit::SetOutputFrom { name: "image".into(), from: end("raster", "hits") });
+    let shown = removed.replacen("s.output(shade.out(\"colour\")).named(\"image\")", "s.output(raster.out(\"hits\")).named(\"image\")", 1);
+    assert_eq!(text(&app), shown, "{:?}", app.editor.refused);
+    undone(&mut app, &removed);
+    edit(&mut app, Edit::AddNode { id: "late".into(), component: "face_shade".into() });
+    let added = text(&app);
+    edit(&mut app, Edit::SetOutputFrom { name: "image".into(), from: end("late", "colour") });
+    let at_output = format!(":{}: `late` is not bound before", line(&added, ".named(\"image\")"));
+    assert!(app.editor.refused.as_ref().is_some_and(|r| r.contains(&at_output)), "{:?}", app.editor.refused);
+    assert_eq!(text(&app), added);
+    undone(&mut app, &removed);
 
     // Typing and canvas edits on one history, undone and made again in the order made.
     let typed = removed.replacen(".field(\"w\", 320)", ".field(\"w\", 321)", 1);

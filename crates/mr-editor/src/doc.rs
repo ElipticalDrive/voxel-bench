@@ -1475,6 +1475,10 @@ impl Document {
                 let places = g.topology.units.iter().find(|u| u.name == *n).map(|u| &u.places);
                 Ok((source.rename(unit(n)?, said(places, Call::Named, "")?, to).map_err(at)?, None))
             }
+            Edit::SetOutputFrom { name: n, from: end } => {
+                let (made, out) = from(end)?;
+                Ok((source.output_from(output(n)?, made, out.as_deref()).map_err(at)?, None))
+            }
             Edit::RemoveNode { id } => {
                 let made = node(id)?;
                 let touching: Vec<_> = edges.iter().filter(|e| e.0.from.node == *id || e.0.to.node == *id).cloned().collect();

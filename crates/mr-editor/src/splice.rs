@@ -526,6 +526,23 @@ impl<'t> Source<'t> {
         })
     }
 
+    /// The splices making the output of the call at `made` show what the call at `from` made
+    /// (a node's output `out`, or an input's value where `out` is `None`), in place of its
+    /// argument; refused where that is not bound before it, in the same function.
+    pub fn output_from(&self, made: usize, from: usize, out: Option<&str>) -> Result<Vec<Splice>, Refused> {
+        let call = self.call(made)?;
+        let line = self.line(made);
+        let Some(arg) = call.args.first().filter(|_| !call.looped) else {
+            return Err((line, "made in a loop or a closure: what it shows is set in the source".into()));
+        };
+        let (name, bound) = self.binding(from)?;
+        let body = self.bodies.iter().filter(|b| b.contains(&call.at.start)).min_by_key(|b| b.len());
+        if !body.is_some_and(|b| b.contains(&bound.at.start)) || bound.at.end > call.at.start {
+            return Err((line, format!("`{name}` is not bound before that line: shown in the source")));
+        }
+        Ok(vec![Splice { at: arg.at.clone(), with: self.value(from, out)? }])
+    }
+
     /// The statement of the edge made by the call at `made`: one of its own, whose expression
     /// is that call and the calls marking the edge it gives.
     fn edge_stmt(&self, made: usize) -> Result<(&Stmt, &Call), Refused> {
@@ -1029,7 +1046,7 @@ mod tests {
     }
 
     #[test]
-    fn a_gate_is_taken_out() {
+    fn a_gate_is_taken_out_what_is_shown_set() {
         let program = "// Old.\n//  More.\nfn build(s: &Structure) {\n    let a = s.node(\"a\");\n    let b = s.node(\"b\");\n    b.read(\"in\", a.out(\"o\"))\n        .gate(Gate::default().knob(\"k\", 1))\n        .gate(Gate::default());\n    s.output(a.out(\"o\")).named(\"shown\");\n    let c = s.node(\"c\");\n    for _ in 0..2 {\n        s.output(a.out(\"o\")).named(\"looped\");\n    }\n}\n";
         let s = Source::read(program).unwrap();
         let after = |splices: Vec<Splice>| made(program, splices).0;
@@ -1037,6 +1054,15 @@ mod tests {
         assert_eq!(after(s.remove_gate(edge, 0).unwrap()), program.replacen("\n        .gate(Gate::default().knob(\"k\", 1))", "", 1));
         assert_eq!(after(s.remove_gate(edge, 1).unwrap()), program.replacen("\n        .gate(Gate::default());", ";", 1));
         assert_eq!(s.remove_gate(edge, 2).unwrap_err().0, 6);
+
+        let [b, c] = ["node(\"b", "node(\"c"].map(|n| at(program, n, 0));
+        let shown = at(program, "output(", 0);
+        let text = after(s.output_from(shown, b, Some("p")).unwrap());
+        assert_eq!(text, program.replacen("s.output(a.out(\"o\"))", "s.output(b.out(\"p\"))", 1));
+        // Bound after it, and in a loop: refused at its line.
+        assert_eq!(s.output_from(shown, c, Some("p")).unwrap_err().0, 9);
+        let looped = program.rfind("output(").unwrap();
+        assert_eq!(s.output_from(looped, b, Some("p")).unwrap_err().0, 12);
 
     }
 

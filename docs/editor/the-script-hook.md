@@ -117,7 +117,7 @@ copy, its first edit making your own).
 | `add-output` | `NAME A.out` | add an output node showing a port |
 | `remove-output` | `OUTPUT` | remove an output node |
 | `rename-output` | `OUTPUT NEW` | rename an output node |
-| `output-from` | `OUTPUT A.out` | what an output node shows (refused: edited in the source) |
+| `output-from` | `OUTPUT A.out` | what an output node shows |
 | `lock` | `INPUT FIELD [VALUE]` | make a field the value typed (the one it has, or the one given) |
 | `drive` | `INPUT FIELD` | what drives a field again (the pose flown, the size of the view) |
 | `world` | `WORLD` | the one world: it feeds every input of the program it can feed |
