@@ -1277,7 +1277,9 @@ impl Document {
         let mut code = self.code.clone().ok_or("a program run by its host without its source")?;
         code.said = None;
         let mut cut = vec![];
-        let all = flat(&mut self.content.clone(), edit).map_err(|(id, why)| {
+        // The content the whole edit leaves.
+        let mut after = self.content.clone();
+        let all = flat(&mut after, edit).map_err(|(id, why)| {
             let made = self.content.graph.nodes.iter().find(|n| n.id == id).and_then(|n| n.places.made);
             let at = made.and_then(|p| code.here(p, file)).map(|at| format!(":{}", code.text[..at].matches('\n').count() + 1));
             format!("{}{}: {why}", file.display(), at.unwrap_or_default())
@@ -1291,7 +1293,7 @@ impl Document {
             // A node's knob is set live where the node runs (it is built); else written alone.
             let built = |id: &String| self.content.graph.nodes.iter().any(|n| n.id == *id && n.places.made.is_some());
             let Some((id, knob, value)) = knob.filter(|k| built(k.0)) else {
-                let (splices, new) = self.structure_splices(&code, file, e, &mut cut)?;
+                let (splices, new) = self.structure_splices(&code, file, e, &after.graph, &mut cut)?;
                 let (text, made) = splice::made(&code.text, splices);
                 // Where what it adds is in the text made.
                 let new = new.and_then(|(item, by, within)| {
@@ -1345,7 +1347,8 @@ impl Document {
     /// edit so far. What is added goes at the end of the function building the structure, by the
     /// rule of a paste ([`splice::Source::paste`]). With them what it adds: what it made, the
     /// splice adding it and where its call is in that splice's text. Refused at its line.
-    fn structure_splices(&self, code: &Code, file: &Path, edit: &Edit, cut: &mut Vec<EdgeId>) -> Result<(Vec<Splice>, Option<Added>), String> {
+    /// `after`: the structure the whole edit leaves.
+    fn structure_splices(&self, code: &Code, file: &Path, edit: &Edit, after: &BuiltStructure, cut: &mut Vec<EdgeId>) -> Result<(Vec<Splice>, Option<Added>), String> {
         use mr_core::source::Places;
         let (g, name) = (&self.content.graph, file.display().to_string());
         let source = Text::read(&code.text).map_err(|e| format!("{name}: {e}"))?;
@@ -1401,6 +1404,17 @@ impl Document {
         let making = |splices: Vec<Splice>, m: Made, call: &str| {
             let new = splices.iter().find_map(|s| s.with.find(call).map(|i| (m.clone(), s.clone(), i + 1)));
             Ok((splices, new))
+        };
+        // The call at `made` of node `id` is not taken out or changed while it defines the
+        // component of another node: nothing else would define it.
+        let kept_defined = |id: &str, made: usize| -> Result<(), String> {
+            let Some(spec) = g.nodes.iter().find(|n| n.id == id) else { return Ok(()) };
+            let component = &spec.component;
+            let other = after.nodes.iter().find(|n| n.id != id && n.component == *component);
+            match other {
+                Some(other) if source.defines(made, component).map_err(at)? => Err(at((source.line(made), format!("`{}` is a node of `{component}`, which is defined there: edited in the source", other.id)))),
+                _ => Ok(()),
+            }
         };
         match edit {
             Edit::AddNode { id, component } => {
@@ -1505,6 +1519,7 @@ impl Document {
             Edit::Describe(words) => Ok((vec![source.describe(words)], None)),
             Edit::RemoveNode { id } => {
                 let made = node(id)?;
+                kept_defined(id, made)?;
                 let touching: Vec<_> = edges.iter().filter(|e| e.0.from.node == *id || e.0.to.node == *id).cloned().collect();
                 let at_it = touching.iter().map(|e| plain(item(Item::Edge(e.0.clone())), e.1)).collect::<Result<Vec<_>, _>>()?;
                 cut.extend(touching.into_iter().map(|e| e.0));
@@ -1517,7 +1532,11 @@ impl Document {
                 cut.extend(touching.into_iter().map(|e| e.0));
                 Ok((source.remove(made, &at_it).map_err(at)?, None))
             }
-            Edit::SetComponent { id, component } => Ok((source.argument(node(id)?, component).map_err(at)?, None)),
+            Edit::SetComponent { id, component } => {
+                let made = node(id)?;
+                kept_defined(id, made)?;
+                Ok((source.argument(made, component).map_err(at)?, None))
+            }
             Edit::SetInputType { name: n, ty } => Ok((source.argument(input(n)?, ty).map_err(at)?, None)),
             Edit::RemoveOutput { name: n } => Ok((source.remove(output(n)?, &[]).map_err(at)?, None)),
             Edit::RenameNode { id, to } => {
@@ -1565,7 +1584,7 @@ impl Document {
                 let mut new = None;
                 if let Edit::Rebind { to, .. } = edit {
                     // Both of the same text, apart: made as one.
-                    let (bound, added) = self.structure_splices(code, file, &Edit::Bind(to.clone()), cut)?;
+                    let (bound, added) = self.structure_splices(code, file, &Edit::Bind(to.clone()), after, cut)?;
                     splices.extend(bound);
                     new = added;
                 }

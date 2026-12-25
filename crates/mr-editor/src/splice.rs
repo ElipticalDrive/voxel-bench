@@ -253,6 +253,13 @@ impl<'t> Source<'t> {
         self.call(made).map(|c| c.method == "add")
     }
 
+    /// Whether the call at `made`, of a node of `component`, defines that component as the
+    /// program's own: by `own_node`, or by `add` of a value whose component is not the library's.
+    pub fn defines(&self, made: usize, component: &str) -> Result<bool, Refused> {
+        let method = &self.call(made)?.method;
+        Ok(method == "own_node" || method == "add" && mr_parts::library().component(component).is_none())
+    }
+
     /// The component of the library the call at `made` placed as a Rust value, if it did.
     fn placed(&self, made: usize) -> Result<Option<&'static str>, Refused> {
         let value = self.call(made)?.args.first().filter(|_| self.typed_node(made).is_ok_and(|t| t));

@@ -73,6 +73,42 @@ fn knob(g: &BuiltStructure, node: &str, knob: &str) -> Option<f64> {
 }
 
 #[test]
+fn the_node_defining_a_component_is_kept_while_another_node_has_it() {
+    // By `own_node`, and by `add` of a value of the program's own.
+    let cases = [("kept-own", "own", "posterized", "s.own_node("), ("kept-added", "own_conversion", "bright", "s.add(Brighten { by: 2.0 })")];
+    for (name, source, output, defining) in cases {
+        let file = scratch_of(source, name);
+        let mut doc = Document::open(&file).unwrap();
+        // The node the output shows.
+        let node = doc.graph().outputs.iter().find(|o| o.0 == output).unwrap().1.node.clone();
+        let node = node.as_str();
+        let component = doc.graph().nodes.iter().find(|n| n.id == node).unwrap().component.clone();
+        doc.edit(&Edit::RemoveOutput { name: output.into() }).unwrap();
+        let alone = doc.text().to_string();
+        doc.edit(&Edit::AddNode { id: "again".into(), component: component.clone() }).unwrap();
+        let text = doc.text().to_string();
+        let at = format!("{name}.rs:{}: `again` is a node of `{component}`, which is defined there", line(&text, defining));
+        for edit in [Edit::RemoveNode { id: node.into() }, Edit::SetComponent { id: node.into(), component: "vignette".into() }] {
+            let refused = doc.edit(&edit).unwrap_err();
+            assert!(refused.contains(&at), "{refused}");
+            assert_eq!(doc.text(), text);
+        }
+        // Both taken out at once, nothing has it left.
+        doc.edit(&Edit::Several(vec![Edit::RemoveNode { id: node.into() }, Edit::RemoveNode { id: "again".into() }])).unwrap();
+        assert!(!doc.text().contains(defining), "{}", doc.text());
+        assert!(doc.undo());
+        // With no other node of it: taken out; a change of its component is refused as before,
+        // for what the call itself says.
+        assert!(doc.undo());
+        assert_eq!(doc.text(), alone);
+        let changed = doc.edit(&Edit::SetComponent { id: node.into(), component: "vignette".into() }).unwrap_err();
+        assert!(!changed.contains("defined there"), "{changed}");
+        doc.edit(&Edit::RemoveNode { id: node.into() }).unwrap();
+        assert!(!doc.text().contains(defining), "{}", doc.text());
+    }
+}
+
+#[test]
 fn a_source_runs_in_its_host_and_is_swapped_anew_when_edited() {
     let file = scratch("posterized");
     let mut doc = Document::open(&file).unwrap();
