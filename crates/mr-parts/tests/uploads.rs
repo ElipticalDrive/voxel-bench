@@ -257,3 +257,65 @@ fn every_api_holding_words_writes_in_place() {
     }
     eprintln!("{written} back ends written in place");
 }
+
+/// One of 100 copies of a mesh of 5000 triangles moved, the query through its tree on the GPU: the
+/// frame uploads no more than the copies' placings and the tree over them, nothing of the mesh,
+/// and its image is the one a program made anew gives.
+#[test]
+fn a_copy_moved_uploads_none_of_its_mesh() {
+    let _keep = mr_core::Keep::new();
+    let mut g = mr_testing::structure("mesh");
+    g.nodes.iter_mut().find(|n| n.id == "tris").expect("the query").component = "triangle_bvh".into();
+    g.inputs.push(mr_testing::input_node("copies", "instances", &[]));
+    g.edges.push(mr_testing::link("copies", "tris.instances"));
+    mr_testing::on_gpu(&mut g, |n| ["prim", "shade"].contains(&n.id.as_str()));
+    // Small triangles over a ball of radius 1/2.
+    let mut s = 7u64;
+    let mut mesh = vec![];
+    for _ in 0..5000 {
+        let mut near = |by: f32| [0; 3].map(|_| (mr_seeded::unit(&mut s) - 0.5) * by);
+        let at = near(1.0);
+        for _ in 0..3 {
+            let by = near(0.1);
+            mesh.extend([0, 1, 2].map(|a| (at[a] + by[a]).to_bits()));
+        }
+        mesh.push(1);
+    }
+    // Ten by ten, two cells apart; the one moved in the middle of the view.
+    let copies = |moved: f32| -> Vec<u32> {
+        let at = |k: usize| [2.0 * (k % 10) as f32, if k == 88 { 9.0 + moved } else { 9.0 }, 2.0 * (k / 10) as f32];
+        let rows = |k| [0, 1, 2].map(|r| [0, 1, 2, 3].map(|c| if c == 3 { at(k)[r] } else { f32::from(u8::from(c == r)) }));
+        (0..100).flat_map(rows).flatten().map(f32::to_bits).collect()
+    };
+    let program = || match Program::compile_with(&g, &mr_parts::library(), Options { builds: Builds::Wait, ..Options::default() }) {
+        Ok(p) => Some(mr_testing::fed(p)),
+        Err(e) if unopened(&e) => {
+            eprintln!("SKIPPED: {e:?}");
+            None
+        }
+        Err(e) => panic!("{e:?}"),
+    };
+    let frame = |p: &mut mr_parts::Fed, given: &[(&str, &[u32])]| {
+        for (name, words) in given {
+            let element = p.input_element(name).unwrap().clone();
+            p.set_input(name, &element, words.to_vec()).unwrap();
+        }
+        mr_parts::set_size(p, SCREEN).unwrap();
+        let out = p.frame().unwrap();
+        let image = mr_parts::images(&out, Some(SCREEN)).into_iter().find(|(n, _)| n == "image").unwrap().1;
+        (image, p.uploaded())
+    };
+    let Some(mut p) = program() else { return };
+    let (before, first) = frame(&mut p, &[("mesh", &mesh), ("copies", &copies(0.0))]);
+    let (_, idle) = frame(&mut p, &[]);
+    let (after, bytes) = frame(&mut p, &[("copies", &copies(1.5))]);
+    let Some(mut fresh) = program() else { return };
+    let (expected, _) = frame(&mut fresh, &[("mesh", &mesh), ("copies", &copies(1.5))]);
+    eprintln!("first frame {first} bytes, one changing nothing {idle}, a copy moved {bytes}");
+    assert_eq!(after.matching(&expected), 1.0, "the image differs from a program made anew");
+    assert!(after.matching(&before) < 1.0, "the copy moved shows");
+    // Twelve words a copy; of the tree less than two nodes a copy, eight words each, and an index.
+    let most = 4 * 100 * (12 + 2 * 8 + 1);
+    assert!(first > 4 * mesh.len() && idle == 0, "the first frame uploads the mesh, one changing nothing nothing");
+    assert!(bytes > 0 && bytes <= most, "{bytes} bytes uploaded, at most {most} wanted");
+}

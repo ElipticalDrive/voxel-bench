@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::{DynNode, Value, backend::Buf, scheduler::waiting};
-use super::{HostWords, Program, Slot};
+use super::{HostWords, Program, Slot, StateCopy};
 
 impl Program {
     /// Node `n`'s state as words: its owner's copy, or its node object's words when it takes
@@ -231,19 +231,28 @@ impl Program {
             let mut words: Vec<Vec<u32>> = from.iter().map(|_| vec![]).collect();
             let refs: Vec<(&Buf, usize)> = from.iter().map(|(b, w)| (b, *w)).collect();
             self.read_back(o, &refs, &mut words);
-            self.send_state(e, m, words, version);
+            self.send_state(e, m, words.into_iter().map(Some).collect(), version);
             return;
         }
         let owned = self.states[m].owner == Some(e);
         let version = if owned { 0 } else { self.with_node(m, |d| d.words_version()) };
-        if self.states[m].copies.get(&e).and_then(|c| c.version) != Some(version) {
-            let words = self.with_node(m, |d| d.words());
+        let held = self.states[m].copies.get(&e).and_then(|c| c.version);
+        if held != Some(version) {
             if owned {
+                let words = self.with_node(m, |d| d.words());
                 let buffers = self.upload_all(e, &words);
                 let copy = self.states[m].copies.entry(e).or_default();
                 copy.buffers = buffers;
                 copy.version = Some(version);
             } else {
+                // Asked only for what changed where the buffers hold what was sent at a version
+                // and may be kept.
+                let sent = |c: &StateCopy| !c.sent.is_empty() && c.sent.len() == c.buffers.len();
+                let since = held.filter(|_| self.options.write_changed && self.states[m].copies.get(&e).is_some_and(sent));
+                let words = self.with_node(m, |d| match since {
+                    Some(v) => d.words_since(v),
+                    None => d.words().into_iter().map(Some).collect(),
+                });
                 self.send_state(e, m, words, version);
             }
         }
@@ -251,8 +260,8 @@ impl Program {
 
     /// Makes engine `e`'s copy of node `m`'s state (one following words written elsewhere)
     /// hold `words`, of version `version`, each binding sent as [`Program::send`] does over
-    /// the words last sent into it.
-    fn send_state(&mut self, e: usize, m: usize, words: Vec<Vec<u32>>, version: u64) {
+    /// the words last sent into it; one of `None` unchanged since then, left as it is.
+    fn send_state(&mut self, e: usize, m: usize, words: Vec<Option<Vec<u32>>>, version: u64) {
         let copy = self.states[m].copies.entry(e).or_default();
         let buffers = std::mem::take(&mut copy.buffers);
         let sent = std::mem::take(&mut copy.sent);
@@ -262,9 +271,11 @@ impl Program {
         };
         kept.resize_with(words.len(), || None);
         let (buffers, sent) = words.into_iter().zip(kept).map(|(w, k)| {
-            let len = w.len();
-            let (buf, w) = self.send(e, k, w);
-            ((buf, len), w)
+            let (buf, w) = match w {
+                Some(w) => self.send(e, k, w),
+                None => k.expect("words unchanged since they were sent"),
+            };
+            ((buf, w.len()), w)
         }).unzip();
         let copy = self.states[m].copies.get_mut(&e).expect("made above");
         copy.buffers = buffers;

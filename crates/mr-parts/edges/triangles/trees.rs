@@ -33,9 +33,10 @@ impl Items for Value {
     fn input(io: &mr_core::Io, i: usize) -> Self {
         super::input(io, i)
     }
+    /// At once where they are one list.
     fn same(&self, other: &Self) -> bool {
         let bits = |t: &Triangle| (t.corners.map(|c| c.map(f32::to_bits)), t.material);
-        self.len() == other.len() && self.iter().zip(other.iter()).all(|(a, b)| bits(a) == bits(b))
+        self.shares(other) || self.len() == other.len() && self.iter().zip(other.iter()).all(|(a, b)| bits(a) == bits(b))
     }
     fn words(&self) -> Vec<u32> {
         let mut words = vec![];

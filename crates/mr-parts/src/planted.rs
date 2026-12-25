@@ -471,6 +471,9 @@ impl DynNode for Dropping {
     fn words(&self) -> Vec<Vec<u32>> {
         self.inner.words()
     }
+    fn words_since(&self, since: u64) -> Vec<Option<Vec<u32>>> {
+        self.inner.words_since(since)
+    }
     fn grow(&mut self, read: &mut dyn FnMut(usize) -> Vec<u32>) -> Option<Vec<Vec<u32>>> {
         self.inner.grow(read)
     }
@@ -1744,6 +1747,9 @@ impl<F: FnMut(usize) + Send + 'static> DynNode for Through<F> {
     }
     fn words(&self) -> Vec<Vec<u32>> {
         self.0.words()
+    }
+    fn words_since(&self, since: u64) -> Vec<Option<Vec<u32>>> {
+        self.0.words_since(since)
     }
     fn grow(&mut self, read: &mut dyn FnMut(usize) -> Vec<u32>) -> Option<Vec<Vec<u32>>> {
         self.0.grow(read)

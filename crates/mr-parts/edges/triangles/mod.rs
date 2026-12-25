@@ -609,6 +609,10 @@ impl Value {
         let held = Held::new(self.held);
         self.parts.get(i).and_then(|p| p.keep_in(held).get::<X>()).unwrap_or(X::NONE)
     }
+    /// Whether it is `other`'s very list of triangles, not one made alike.
+    pub(crate) fn shares(&self, other: &Value) -> bool {
+        Arc::ptr_eq(&self.triangles, &other.triangles)
+    }
     /// It holding, of the parts it holds, those set in `held` alone: nothing copied.
     pub fn narrowed(&self, held: u32) -> Value {
         let held = self.held & held;

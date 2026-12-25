@@ -55,6 +55,14 @@ pub trait DynNode: Send + AsAny {
     fn words(&self) -> Vec<Vec<u32>> {
         vec![]
     }
+    /// [`DynNode::words`] for whoever holds them as they were at the version `since`
+    /// ([`DynNode::words_version`]): `None` for a binding unchanged since then, whose words are so
+    /// neither made nor compared again. As many as [`DynNode::words`] gives; all of them unless
+    /// the node knows better.
+    fn words_since(&self, since: u64) -> Vec<Option<Vec<u32>>> {
+        let _ = since;
+        self.words().into_iter().map(Some).collect()
+    }
     /// For a node whose state lives in an API that cannot allocate while it runs (its
     /// functions writing state run there): called after the calls that ran there as one unit
     /// (see [`crate::Program`]), with `read(K)` giving its binding `K` as they left it. If its

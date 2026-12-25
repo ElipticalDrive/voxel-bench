@@ -95,13 +95,14 @@ impl Finds for Query {
 pub struct Node {
     mesh: tree_mesh::Node<Value, Tree>,
     copies: Option<Copies>,
-    /// How many times the mesh or the copies changed.
+    /// How many times the mesh or the copies changed, and which of those times the mesh last did.
     version: u64,
+    meshed: u64,
 }
 
 impl Node {
     fn new(rule: fn(&[tree_mesh::Corners], &mr_core::Knobs) -> Tree, k: &mr_core::Knobs) -> Node {
-        Node { mesh: trees::node(rule, k), copies: None, version: 0 }
+        Node { mesh: trees::node(rule, k), copies: None, version: 0, meshed: 0 }
     }
 
     /// Takes the mesh and its instances, a tree built anew only over what changed: the mesh's
@@ -114,19 +115,34 @@ impl Node {
             (None, None) => true,
             _ => false,
         };
-        if !same || self.mesh.version != was {
-            self.place(list.cloned());
+        let meshed = self.mesh.version != was;
+        if !same || meshed {
+            self.place(list.cloned(), meshed);
         }
     }
 
-    /// Takes the instances of the mesh held, the tree over the copies built anew. Refuses more
-    /// triangles than the walk's signed indices name.
-    fn place(&mut self, list: Option<instances::Value>) {
+    /// Takes the instances of the mesh held (`meshed`: held anew), the tree over the copies built
+    /// anew. Refuses more triangles than the walk's signed indices name.
+    fn place(&mut self, list: Option<instances::Value>, meshed: bool) {
         if let Some(why) = list.as_ref().and_then(|l| instances::unnamed(l.len(), self.mesh.items().len(), 1 << 31)) {
             mr_core::refuse(why);
         }
         self.copies = list.map(|l| Copies::of(l, self.mesh.tree()));
         self.version += 1;
+        if meshed {
+            self.meshed = self.version;
+        }
+    }
+
+    /// The words of the copies' bindings, after the mesh's.
+    fn copies_words(&self) -> Vec<Vec<u32>> {
+        let Some(c) = &self.copies else {
+            // No copies' tree has so few words: a node of it is eight.
+            return vec![never_empty(&[]); 3];
+        };
+        let mut list = vec![];
+        c.list.iter().for_each(|i| i.write(&mut list));
+        std::iter::once(never_empty(&list)).chain(tree_mesh::Walk::words(&*c.tree)).collect()
     }
 }
 
@@ -143,17 +159,16 @@ impl DynNode for Node {
     }
     fn words(&self) -> Vec<Vec<u32>> {
         let mut words = self.mesh.words();
-        match &self.copies {
-            Some(c) => {
-                let mut list = vec![];
-                c.list.iter().for_each(|i| i.write(&mut list));
-                words.push(never_empty(&list));
-                words.extend(tree_mesh::Walk::words(&*c.tree));
-            }
-            // No copies' tree has so few words: a node of it is eight.
-            None => words.extend([const { vec![] }; 3].map(|none| never_empty(&none))),
-        }
+        words.extend(self.copies_words());
         words
+    }
+    /// The mesh's only where it changed: a copy moved, they are not made again.
+    fn words_since(&self, since: u64) -> Vec<Option<Vec<u32>>> {
+        if since < self.meshed {
+            return self.words().into_iter().map(Some).collect();
+        }
+        const MESH: usize = 3;
+        [const { None }; MESH].into_iter().chain(self.copies_words().into_iter().map(Some)).collect()
     }
     fn takes_words(&self) -> bool {
         true
@@ -161,7 +176,7 @@ impl DynNode for Node {
     fn take_words(&mut self, words: Vec<Vec<u32>>) {
         self.mesh.take(Items::read(&words[0]));
         let list = || Arc::new(words[3].as_chunks::<{ Instance::WORDS }>().0.iter().map(|w| Instance::read(w)).collect());
-        self.place((words[4].len() > 1).then(list));
+        self.place((words[4].len() > 1).then(list), true);
     }
 }
 
@@ -369,4 +384,32 @@ fn random_copies(r: &mut dyn FnMut(u32) -> u32) -> Vec<Instance> {
         list.push(one);
     }
     list
+}
+
+/// A copy moved, the mesh's tree is the one there was and its words are not given again; the mesh
+/// changed, all are.
+#[cfg(test)]
+#[test]
+fn a_copy_moved_leaves_the_mesh_as_it_was() {
+    let rule = || Rule { knobs: vec![], build: |c, _| box_tree::build(&tree_mesh::boxes(c)) };
+    let mut node = Node::new(rule().build, &trees::defaults(&component("", rule())));
+    let mut s = 5u64;
+    let mut r = |m: u32| mr_seeded::next(&mut s) % m;
+    let mesh = <Value as Items>::random(&mut r);
+    let mut moved = [random_copies(&mut r), vec![Instance::IDENTITY]].concat();
+    node.update(&mesh, Some(&Arc::new(moved.clone())));
+    let (tree, at) = (node.mesh.query().tree, node.words_version());
+    // The same again, in a list of its own: nothing changed.
+    node.update(&mesh.iter().copied().collect::<Vec<_>>().into(), Some(&Arc::new(moved.clone())));
+    assert_eq!(node.words_version(), at);
+    moved[0].m[1][3] += 1.0;
+    node.update(&mesh, Some(&Arc::new(moved.clone())));
+    assert!(Arc::ptr_eq(&tree, &node.mesh.query().tree), "the mesh's tree was built again");
+    assert_ne!(node.words_version(), at);
+    let (since, all) = (node.words_since(at), node.words());
+    assert_eq!(since.iter().map(Option::is_some).collect::<Vec<_>>(), [false, false, false, true, true, true]);
+    assert!(since.iter().zip(&all).all(|(s, a)| s.as_ref().is_none_or(|s| s == a)) && since.len() == all.len());
+    let more: Value = [&mesh[..], &mesh[..1]].concat().into();
+    node.update(&more, Some(&Arc::new(moved)));
+    assert_eq!(node.words_since(at), node.words().into_iter().map(Some).collect::<Vec<_>>());
 }
