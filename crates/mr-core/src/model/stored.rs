@@ -51,6 +51,11 @@ pub trait Element: Sized + Send + Sync + 'static {
     /// order), naming the knob, if it cannot: refused at each writer of the type when the
     /// structure is compiled, not taken as another form. By default it can at any.
     const FORM_LACKS: fn(&[f64]) -> Option<String> = |_| None;
+    /// The most rounding steps, in the type's own measure ([`Element::MEASURE`]), a writer of the
+    /// type may state it loses ([`crate::Loss::Rounding`]) at the values of the form's knobs given
+    /// (in [`Element::FORM`]'s order): one stating more on a device it runs on is refused when the
+    /// structure is compiled. `None`, by default: any.
+    const FORM_LEAVES: fn(&[f64]) -> Option<u64> = |_| None;
     /// How values of the type landing on one index of a scatter combine, stated once with the
     /// type, naming no API (`None`: it states none): what a scatter combined as its element's
     /// type states ([`crate::Combine::Stated`]) does. The combine's code for each API stands in
@@ -122,6 +127,8 @@ pub struct Form {
     pub knobs: &'static [(&'static str, f64)],
     /// [`Element::FORM_LACKS`].
     pub lacks: fn(&[f64]) -> Option<String>,
+    /// [`Element::FORM_LEAVES`].
+    pub leaves: fn(&[f64]) -> Option<u64>,
 }
 
 impl Form {
@@ -130,6 +137,16 @@ impl Form {
     /// them recompiles.
     pub fn values(&self, k: &crate::Knobs) -> Vec<f64> {
         self.knobs.iter().map(|&(name, none)| k.recompiled(name).unwrap_or(none)).collect()
+    }
+    /// Why a writer stating `loss`, run on `devices`, loses more than the form leaves it at
+    /// `values` ([`Form::values`]), if so. One lossy by design states no rounding, so nothing is
+    /// held against it.
+    pub(crate) fn loses(&self, values: &[f64], loss: crate::Loss, devices: &[&str]) -> Option<String> {
+        let most = (self.leaves)(values)?;
+        let (device, lost) = devices.iter().map(|d| (d, loss.rounding_on(d))).find(|(_, lost)| *lost > most)?;
+        let asked: Vec<String> = self.knobs.iter().zip(values).map(|((name, _), v)| format!("`{name}` {v}")).collect();
+        let asked = asked.join(", ");
+        Some(format!("it states a loss of {lost} rounding steps on `{device}`, where its form ({asked}) leaves at most {most}"))
     }
     /// The code of it in `forms` (an API's extension, [`crate::ApiDecl::forms`]), if stated.
     pub fn in_api(&self, forms: &[(&'static str, FormCode)]) -> Option<FormCode> {

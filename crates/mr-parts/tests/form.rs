@@ -6,10 +6,12 @@
 //! for it, comes through every node the system makes to hand it on as it was written: a gate, two
 //! of them, an asynchronous edge (gated too), a producer's output or observed edge, a split
 //! and a join; and so does one open functions read, where they are made again behind a gate or an asynchronous edge.
+//! The precision its view asks is met or refused: a precision the numbers of the colour cannot
+//! hold at the headroom, and a writer whose stated rounding loss is more than half a step of it.
 use std::sync::Arc;
 
 use mr_core::structure::{Edge, Gate, Structure};
-use mr_core::{Access, BuiltStructure, Component, Domain, DynNode, Empty, FnDecl, Io, Library, Options, Out, Port, Program, Read, Stored, Write};
+use mr_core::{Access, BuiltStructure, Component, Domain, DynNode, Empty, FnDecl, Io, Library, Loss, Options, Out, Port, Program, Read, Stored, Write};
 use mr_parts::planted::{BRIGHT, bare};
 
 const SIZE: [u32; 2] = [64, 40];
@@ -117,7 +119,10 @@ fn a_change_of_headroom_leaves_stale_exactly_the_nodes_asking_it() {
     };
     assert_eq!(sharpened.incomplete("headroom", 2.0), ["post", "shade"], "every writer of colour");
     assert!(p.incomplete("headroom", 0.0).is_empty());
-    assert!(p.incomplete("precision", 12.0).is_empty(), "nothing asks the precision");
+    // Each is held against the precision too, so another is met only once each is compiled at it.
+    assert_eq!(p.incomplete("precision", 12.0), ["shade"]);
+    assert_eq!(sharpened.incomplete("precision", 12.0), ["post", "shade"], "every writer of colour");
+    assert!(p.incomplete("precision", 8.0).is_empty());
 }
 
 #[test]
@@ -128,6 +133,75 @@ fn a_headroom_above_the_highest_is_refused_by_the_form_by_name() {
     let Err(e) = made else { panic!("a headroom of {above} compiled") };
     let said = format!("{e:?}");
     assert!(said.contains("`headroom`") && said.contains("largest"), "{said}");
+}
+
+/// Why [`bare::ABOVE`], stating `loss`, is refused with a view asking `headroom` and
+/// `precision` (none: neither said); `None`: it compiles.
+fn refused(loss: Loss, asked: Option<(u32, u32)>) -> Option<String> {
+    let mut lib = bare::library();
+    lib.components_mut().retain(|(n, _)| *n != bare::ABOVE);
+    lib.components_mut().push((bare::ABOVE, mr_core::component_maker(move || Component { loss, ..bare::bright() })));
+    let g = mr_testing::built(|s| {
+        let mut view = s.input(&bare::found().input).named("view").field("w", 8).field("h", 4);
+        if let Some((headroom, precision)) = asked {
+            view = view.field("headroom", f64::from(headroom)).field("precision", f64::from(precision));
+        }
+        let b = s.node(bare::ABOVE).named("b");
+        b.read("view", view);
+        s.output(b.out("colour")).named("o");
+    });
+    Program::compile_with(&g, &lib, Options::default()).err().map(|e| mr_core::compile::said(&e))
+}
+
+/// Just below 2^headroom an f32 holds 24 - headroom bits after the point: a precision of more is
+/// refused at the writer, naming both numbers asked, whatever loss the writer states.
+#[test]
+fn a_precision_the_colour_cannot_hold_is_refused() {
+    for (headroom, most) in [(0, 24), (4, 20)] {
+        assert_eq!(refused(Loss::None, Some((headroom, most))), None);
+        for loss in [Loss::None, Loss::Design] {
+            let said = refused(loss, Some((headroom, most + 1))).expect("held by no f32");
+            let asked = [format!("`headroom` {headroom}"), format!("`precision` {}", most + 1)];
+            assert!(said.contains("b: ") && asked.iter().all(|a| said.contains(a)), "{said}");
+        }
+    }
+}
+
+/// A writer's stated rounding loss is at most half a step of the precision asked, 2^-precision,
+/// at 2^headroom, where a rounding step is 2^(headroom - 23): one step more is refused, naming
+/// both and the device; on a device it states no loss for, the largest it states counts.
+#[test]
+fn a_writer_losing_more_than_the_precision_asked_is_refused() {
+    let on_cpu = |n: u64| Loss::Rounding(vec![("cpu", n)].leak());
+    for (asked, most) in [(None, 1 << 14), (Some((4, 8)), 1 << 10), (Some((0, 12)), 1 << 10), (Some((4, 18)), 1), (Some((4, 19)), 0)] {
+        assert_eq!(refused(on_cpu(most), asked), None, "{asked:?}");
+        let said = refused(on_cpu(most + 1), asked).unwrap_or_else(|| panic!("{asked:?}: a loss of {} compiled", most + 1));
+        let numbers = [format!("{} rounding steps on `cpu`", most + 1), format!("at most {most}")];
+        assert!(said.contains("b: ") && numbers.iter().all(|n| said.contains(n)), "{said}");
+    }
+    let elsewhere = Loss::Rounding(&[("elsewhere", 1025)]);
+    assert!(refused(elsewhere, Some((4, 8))).is_some(), "a loss stated for another device alone");
+}
+
+/// Every writer of colour in the library meets the default precision at the highest headroom,
+/// by the loss it states.
+#[test]
+fn every_writer_of_the_library_meets_the_default_precision() {
+    let lib = mr_parts::library();
+    let made = lib.made();
+    let mut held = 0;
+    for p in &made.parts {
+        let Loss::Rounding(stated) = p.component.loss else { continue };
+        for form in p.component.outputs.iter().filter_map(|o| o.stored?.form) {
+            assert!(form.knobs.iter().map(|k| k.0).eq(["headroom", "precision"]));
+            let most = (form.leaves)(&[f64::from(mr_parts::image::HIGHEST), mr_parts::image::ASKED]).expect("a bound");
+            for (device, steps) in stated {
+                assert!(*steps <= most, "{}: {steps} steps on {device}, at most {most}", p.name);
+                held += 1;
+            }
+        }
+    }
+    assert!(held > 0, "no writer of colour states a rounding loss");
 }
 
 /// Numbers, one word each.

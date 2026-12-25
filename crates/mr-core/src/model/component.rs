@@ -72,6 +72,13 @@ impl Loss {
         let Loss::Rounding(bounds) = self else { return None };
         bounds.iter().find(|(d, _)| *d == device).map(|(_, n)| *n)
     }
+    /// The most rounding steps it may lose on `device`, as far as it states: its bound there
+    /// ([`Loss::bound_on`]); where it states rounding but no bound there, the largest it states
+    /// anywhere; 0 where it states no rounding.
+    pub(crate) fn rounding_on(&self, device: &str) -> u64 {
+        let Loss::Rounding(bounds) = self else { return 0 };
+        self.bound_on(device).or_else(|| bounds.iter().map(|(_, n)| *n).max()).unwrap_or(0)
+    }
 }
 
 /// Corner cases (= edge cases): inputs on which several answers are each right by some policy

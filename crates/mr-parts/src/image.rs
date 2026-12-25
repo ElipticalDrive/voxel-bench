@@ -92,18 +92,30 @@ impl mr_core::Element for Rgb {
             .collect()
     });
     // Written in a form: light saturated at 2^headroom, the knob needing recompilation
-    // `headroom` reaching the writer (none: 0, full white); each API's code of it stands in
+    // `headroom` reaching the writer (none: 0, full white), and asked right to `precision` bits
+    // after the point, which changes none of its code; each API's code of it stands in
     // that API's extension.
-    const FORM: Option<&'static [(&'static str, f64)]> = Some(&[("headroom", 0.0)]);
+    const FORM: Option<&'static [(&'static str, f64)]> = Some(&[("headroom", 0.0), ("precision", ASKED)]);
     const FORM_LACKS: fn(&[f64]) -> Option<String> = |k| {
-        let above = k[0] > f64::from(HIGHEST);
-        above.then(|| format!("`headroom` is {}, above the largest a colour is written with, {HIGHEST}", k[0]))
+        let (headroom, precision) = (k[0], k[1]);
+        if headroom > f64::from(HIGHEST) {
+            return Some(format!("`headroom` is {headroom}, above the largest a colour is written with, {HIGHEST}"));
+        }
+        // The values just below 2^headroom are 2^(headroom - 24) apart.
+        let held = f64::from(f32::MANTISSA_DIGITS) - headroom;
+        (precision > held).then(|| format!("`precision` {precision} is above the {held} bits after the point a colour holds at `headroom` {headroom}"))
     };
+    /// Half a step of the precision, 2^-(precision + 1), in the steps [`last_bit`] gives at the
+    /// largest value, 2^headroom: 2^(headroom - 23).
+    const FORM_LEAVES: fn(&[f64]) -> Option<u64> = |k| Some((f64::from(f32::MANTISSA_DIGITS) - 2.0 - k[0] - k[1]).exp2() as u64);
 }
 
 /// The largest headroom, in bits, code is compiled for : 16 times full white. A
 /// view stating more is refused when its structure is compiled, by the form of the colour.
 pub const HIGHEST: u32 = 4;
+
+/// The precision, in bits after the point, asked where nothing else is said.
+pub const ASKED: f64 = 8.0;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Image {

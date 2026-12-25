@@ -220,7 +220,7 @@ const HEADROOM: InputKnob = InputKnob {
 pub(crate) const PRECISION: InputKnob = InputKnob {
     knob: KnobDecl {
         name: "precision",
-        default: 8.0,
+        default: crate::image::ASKED,
         doc: "The bits after the point the colour given out holds at least.",
         range: Some((8.0, 24.0)),
         step: 1.0,

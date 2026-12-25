@@ -254,7 +254,8 @@ pub(crate) fn plan_nodes(
         }
         match made_of(structure, lib, given, &units, &devices, spec, &mut errors) {
             Ok((decl, own, left_out, chosen)) => {
-                let knobs = Knobs { left_out, ..knobs_of(lib, structure, spec, &decl, &mut errors) };
+                let on: Vec<&str> = chosen.iter().map(|&(d, _)| devices.slots[d].name).collect();
+                let knobs = Knobs { left_out, ..knobs_of(lib, structure, spec, &decl, &on, &mut errors) };
                 planned.push(Some(Planned { decl, own, chosen, knobs }));
             }
             Err(e) => {
@@ -372,8 +373,16 @@ fn made_of(
 }
 
 /// The knobs of node `spec`, declared as `decl`: each it sets checked (a knob it declares) and
-/// taken to its steps ([`crate::model::as_read`]), and the forms of the types it writes.
-fn knobs_of(lib: &Library, structure: &BuiltStructure, spec: &NodeSpec, decl: &Component, errors: &mut Vec<Invalid>) -> Knobs {
+/// taken to its steps ([`crate::model::as_read`]), and the forms of the types it writes, the
+/// precision asked of them held against the loss it states on `devices`, those it runs on.
+fn knobs_of(
+    lib: &Library,
+    structure: &BuiltStructure,
+    spec: &NodeSpec,
+    decl: &Component,
+    devices: &[&str],
+    errors: &mut Vec<Invalid>,
+) -> Knobs {
     let mut knobs = crate::parts::knobs(
         Knobs { without: structure.without(&spec.id), ..default_knobs(decl) },
         decl,
@@ -389,8 +398,11 @@ fn knobs_of(lib: &Library, structure: &BuiltStructure, spec: &NodeSpec, decl: &C
     // recompiles every writer of the type.
     // Refused in an API it has code in whose extension states no code of the form.
     for (port, form) in decl.outputs.iter().filter_map(|p| Some((p.name, p.form_asked()?))) {
-        if let Some(why) = (form.lacks)(&form.values(&knobs)) {
+        let values = form.values(&knobs);
+        if let Some(why) = (form.lacks)(&values) {
             errors.push(invalid(&spec.id, format!("`{port}` is of `{}`, whose form cannot be made: {why}", form.name)));
+        } else if let Some(why) = form.loses(&values, decl.loss, devices) {
+            errors.push(invalid(&spec.id, format!("`{port}` is of `{}`, and {why}", form.name)));
         }
         for (api, a) in lib.apis() {
             if lib.has_code(decl, api) && form.in_api(a.forms).is_none() {
