@@ -878,6 +878,8 @@ Q11g o:12-09 must all n: Node | "component(n) is no generator" and "a generator 
 Q11a p must   all c: Component | lossy_by_design(c) => "c scores lower against its type's reference" and not fails(c)
               -- a top surface filling overhangs, a coarser level of detail
 Q11c o:12-07 must "a component whose loss is rounding states per device the largest difference it was seen at, in rounding steps; a score beyond it, or on a device with no bound stated, is said beside the score and fails nothing (o:12-23)"
+Q11v o:12-25 must "a stated precision is no line of failure: whether a result is out of all proportion is for the developer to look at and judge"
+Q11w o:12-25 must "a component whose precision depends on a value it is given (a setting or an input that chooses it) states its precision for each such value"
 Q11k o:12-23 must "a check is its name: the component, its reference, the API and device it runs on, its setting; what fed it is not recorded; its inputs are a sequence derived deterministically from that name and the node type's declared inputs (or stated by the type), so the generators and procedures are the same for a given name, and adding, changing or removing a generator renames no check and adds none"
 Q11s o:12-23 must "an edge type's simple reference generator is a set of cases picked by hand; in a check every input is fed by its type's reference generator while one input at a time is tried against the type's other generators; inputs a node type states to be of the same data vary together, then each alone among those that agree (o:12-24)"   -- a sum, never a product
 Q11t p  must   "a fault seen only in a mix of two inputs' generators is found by adding the case to a type's picked cases"

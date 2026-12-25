@@ -28,7 +28,12 @@
 - A component whose loss is rounding states, per device, the largest difference it was seen
   at, in rounding steps (proposal accepted by the owner, 2026-12-07); a score beyond it, or on
   a device with no bound stated, is said beside the score and fails nothing: tests measure
-  (owner, 2026-12-23).
+  (owner, 2026-12-23). The bound is a statement of precision and no line of failure, which
+  would be an artificial one; whether a result is out of all proportion is for the developer
+  to look at and judge (owner, 2026-12-25).
+- Where a component's precision depends on a value it is given (a setting or an input that
+  chooses the precision), it states its precision for each such value, so that what to expect
+  of a node is known for the situation it stands in (owner, 2026-12-25).
 - A component's rounding bound is its own loss given equal inputs, as its component check
   measures it (owner, 2026-12-10, 2026-12-13). **◇** No rule says how bounds combine: a
   component may enlarge what it is fed (a point light's inverse-square term enlarges the hit
