@@ -327,7 +327,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("add-node", "ID COMPONENT", "add a node"),
     ("remove-node", "ID", "remove a node with its edges"),
     ("rename-node", "ID NEW", "rename a node"),
-    ("duplicate-node", "ID NEW", "a copy of a node under another id (refused: edited in the source)"),
+    ("duplicate-node", "ID NEW", "a copy of a node under another id"),
     ("component", "ID COMPONENT", "change a node's component"),
     ("unit", "ID UNIT or -", "put a node in a unit (`-`: the default one)"),
     ("api", "ID API or -", "state a node's API (`-`: none)"),

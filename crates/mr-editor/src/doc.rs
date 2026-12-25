@@ -866,13 +866,31 @@ pub fn line_in(at: &str, file: &Path) -> Option<u32> {
     in_file(path, file).then_some(line)
 }
 
-/// `edit` as the edits it makes in order, none several.
-fn flat(edit: &Edit) -> Vec<Edit> {
-    match edit {
-        Edit::Several(all) => all.iter().flat_map(flat).collect(),
-        Edit::Insert(g) if plain(g) => made_by(g),
-        e => vec![e.clone()],
+/// `edit` as the edits it makes in order, none several, a node duplicated written out as a node
+/// added and what is set on it, by `c` as the edits before each leave it (made in it here). Of a
+/// node no edit of those makes anew (its component the program's own, or split), the node and why.
+fn flat(c: &mut Content, edit: &Edit) -> Result<Vec<Edit>, (String, String)> {
+    if let Edit::Several(all) = edit {
+        let all = all.iter().map(|e| flat(c, e)).collect::<Result<Vec<_>, _>>()?;
+        return Ok(all.concat());
     }
+    let parts = match edit {
+        Edit::Insert(g) if plain(g) => made_by(g),
+        Edit::DuplicateNode { id, to } => {
+            let spec = node(&mut c.graph, id).map_err(|e| (id.clone(), e))?.clone();
+            if mr_parts::library().component(&spec.component).is_none() {
+                return Err((id.clone(), format!("`{}` is the program's own component: duplicated in the source", spec.component)));
+            }
+            if spec.by.is_some() {
+                return Err((id.clone(), "a split node: duplicated in the source".into()));
+            }
+            let nodes = vec![NodeSpec { id: to.clone(), ..spec }];
+            made_by(&BuiltStructure { nodes, ..BuiltStructure::default() })
+        }
+        e => vec![e.clone()],
+    };
+    make(c, edit).map_err(|e| (String::new(), e))?;
+    Ok(parts)
 }
 
 /// Whether the canvas's edits make all of `g`: no groups, no split naming how it divides, and
@@ -1259,7 +1277,12 @@ impl Document {
         let mut code = self.code.clone().ok_or("a program run by its host without its source")?;
         code.said = None;
         let mut cut = vec![];
-        for e in &flat(edit) {
+        let all = flat(&mut self.content.clone(), edit).map_err(|(id, why)| {
+            let made = self.content.graph.nodes.iter().find(|n| n.id == id).and_then(|n| n.places.made);
+            let at = made.and_then(|p| code.here(p, file)).map(|at| format!(":{}", code.text[..at].matches('\n').count() + 1));
+            format!("{}{}: {why}", file.display(), at.unwrap_or_default())
+        })?;
+        for e in &all {
             let knob = match e {
                 Edit::SetKnob { id, knob, value } => Some((id, knob, value.map(Value::Number))),
                 Edit::SetKnobMode { id, knob, mode } => Some((id, knob, Some(Value::Word(mode.clone())))),

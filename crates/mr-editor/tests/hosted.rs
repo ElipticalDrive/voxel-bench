@@ -623,12 +623,23 @@ fn a_canvas_edit_is_an_edit_of_the_source() {
     assert!(app.editor.refused.as_ref().is_some_and(|r| r.starts_with("line 2 of what is pasted: `nowhere`")), "{:?}", app.editor.refused);
     assert_eq!(text(&app), removed);
 
+    // A node duplicated: added with its knobs; one of the program's own component refused at
+    // the line making it.
     let undone = |app: &mut App, to: &str| {
         while text(app) != to {
             app.editor.push(Command::Undo);
             app.logic(&ctx);
         }
     };
+    edit(&mut app, Edit::DuplicateNode { id: "raster".into(), to: "raster2".into() });
+    let copy = "let raster2 = s.node(\"face_raster\").named(\"raster2\").knob(\"tmax\", 250.5);";
+    assert_eq!(text(&app), last(&removed, copy), "{:?}", app.editor.refused);
+    undone(&mut app, &removed);
+    edit(&mut app, Edit::DuplicateNode { id: "levels".into(), to: "levels2".into() });
+    let own_at = format!(":{}: ", line(&removed, "s.own_node("));
+    assert!(app.editor.refused.as_ref().is_some_and(|r| r.contains(&own_at)), "{:?}", app.editor.refused);
+    assert_eq!(text(&app), removed);
+
     // A unit renamed, also one added since it was built: its `named`, the nodes' text as it
     // is. Removed while used: refused at the line using it.
     edit(&mut app, Edit::AddUnit { name: "gpu".into(), devices: vec!["gpu".into()] });
