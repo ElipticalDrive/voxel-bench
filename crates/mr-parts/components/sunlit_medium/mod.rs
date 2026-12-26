@@ -172,9 +172,12 @@ pub fn component() -> Component {
         // NVIDIA; at the fewest steps 65 on NVIDIA, 50 on llvmpipe. On the CPU 15, 21 at the fewest:
         // the inverse-square term magnifying the f32 rounding of the march's point, and the depth's
         // own rounding (within 5 steps of its integral) moving exp(-tau) by tau times that. At the
-        // most steps none is stated: one pixel is up to 14957 steps off (on the CPU, NVIDIA and
-        // llvmpipe), the others below 64: one part of its ray, its middle rounded otherwise than
-        // the reference's, sees a light past an edge the other's does not.
+        // most steps none is stated: one pixel is 14957 steps off (on the CPU and NVIDIA), the
+        // others below 64, more than a colour's form lets a writer state. It is no rounding of the
+        // sum: the middle of one part of its ray is at y = 2.243013, the reference's a rounding step
+        // on at 2.2430131, and between the two runs the edge of an area light's shadow, so that part
+        // (1/32 of the light scattered in) is dark in the one and lit in the other. Any count of parts
+        // can meet an edge so; the more parts, the likelier.
         loss: mr_core::Loss::RoundingAt(
             &[("cpu", 15), ("gpu", 45)],
             &[(mr_core::Departs::Knob("steps", 1.0), &[("cpu", 21), ("gpu", 65)])],
