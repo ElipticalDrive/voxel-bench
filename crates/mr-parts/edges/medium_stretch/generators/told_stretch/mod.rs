@@ -5,16 +5,19 @@
 //! 1), it keeps 1 less l times (1/2, 1/4, 3/4) less 1/64 of the medium's index, and adds l/8, plus
 //! by the axes x, y and z 1/16 of the direction's size there, 1/32 of how far the origin lies there
 //! from the middle of its cell, plus s/16, plus the pixel's column's last two bits in 64ths. It
-//! moves slowly with the ray, which a device rounds otherwise.
+//! moves slowly with the ray, which a device rounds otherwise. It tells the same lit and unlit.
 use crate::edges::{
     light_share,
     medium_stretch::{self, Seen, Stretches},
     the_world,
 };
+use crate::featured::LIGHTING;
 use crate::nodes::medium_stretches;
 use mr_core::{Component, DynNode, FnDecl, Io, Ray};
 
 const WGSL: &str = "
+$with lighting
+$end
 fn $self.stretch.seen(ray: Ray, start: f32, length: f32, which: u32, px: vec2<u32>) -> MediumSeen {
     if (which >= 8u || !(length > 0.0)) { return MediumSeen(vec3<f32>(1.0), vec3<f32>(0.0)); }
     let l = min(length, 128.0) * 0.0078125;
@@ -63,16 +66,16 @@ pub type Is<'s> = crate::nodes::medium_stretches::MediumStretches<'s>;
 pub fn component() -> Component {
     let told = medium_stretches::function(vec!["scalar", "wgsl"], &[]);
     let mut inputs = medium_stretches::ports(the_world::port("sky").reads("lighting.sky"));
-    inputs.push(light_share::port("share"));
-    Component {
+    inputs.push(light_share::port("share").only_with(LIGHTING));
+    crate::featured::by_view(Component {
         inputs,
         outputs: vec![medium_stretches::stretch().carries("share")],
         functions: vec![FnDecl { reads: vec![], ..told }],
-        code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{stretch}"))],
+        code: vec![("wgsl", WGSL), ("scalar", concat!("$with lighting\n$end\n", module_path!(), "::{stretch}"))],
         meta: &[("is", "generator"), ("scattering", "told")],
         ..Component::new(
             "What media do to the light over a stretch of a ray, told by a plain function of the ray, the stretch, the medium and the pixel, for the checks of its readers.",
             mr_core::node_maker(|_| Box::new(Node)),
         )
-    }
+    })
 }

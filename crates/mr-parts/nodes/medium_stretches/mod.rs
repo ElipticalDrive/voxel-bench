@@ -3,7 +3,9 @@
 //! medium's optical depth there (`Medium::depth`, the world's description's), and the light
 //! scattered in, by the subtype `scattering`, from the sky or from the world's lights. How much of
 //! each light is seen from a point of the stretch it takes from another node (`edges::light_share`),
-//! as `nodes::lit_shading` does, so any technique finding shares goes with it. Which stretches
+//! as `nodes::lit_shading` does, so any technique finding shares goes with it. All of that light is
+//! read with the feature lighting alone: without it a medium keeps of the light what its extinction
+//! leaves and adds none ([`unlit`]), and nothing is asked of another node for its light. Which stretches
 //! are asked, and what the light then meets, is another node's (`nodes::medium`), so any medium goes
 //! with any walk.
 //!
@@ -21,7 +23,7 @@ use crate::edges::{
 };
 #[cfg(test)]
 use crate::edges::ray_query::{RayQuery, Set};
-use crate::featured::{COLOURED_SHADOWS, EXTENT, TRANSPARENCY};
+use crate::featured::{COLOURED_SHADOWS, EXTENT, LIGHTING, TRANSPARENCY};
 use mr_core::{Access, Domain, FnDecl, MetaField, Out, Port, Ray, Read, Write};
 
 /// The subtype: how the light is taken away and scattered in.
@@ -33,7 +35,7 @@ const SCATTERING: MetaField = MetaField {
 };
 
 mr_core::node_type! {
-    MediumStretches: "What the world's media do to the light over a stretch of a ray, lit by its lights and sky, the share of each light seen from a point taken from another node: how much of the light is kept and what is scattered in.";
+    MediumStretches: "What the world's media do to the light over a stretch of a ray, lit by its lights and sky, the share of each light seen from a point taken from another node: how much of the light is kept and what is scattered in, nothing without lighting.";
     takes {
         media: media::Value,
         view: camera_data::View,
@@ -56,9 +58,10 @@ pub(crate) const SHARE: usize = 5;
 
 /// The inputs of a component scattering the light of the sky alone, read by `sky`, in this order:
 /// the media, the view, the camera (for techniques working once a frame on what it sees), the
-/// sky's light and the lights.
+/// sky's light and the lights, both only with lighting.
 pub(crate) fn ports(sky: Port) -> Vec<Port> {
-    vec![media::reading("media"), camera_data::port("view"), camera::port("camera"), sky, lights::reading("lights")]
+    let lit = [sky, lights::reading("lights")].map(|port| port.only_with(LIGHTING));
+    [media::reading("media"), camera_data::port("view"), camera::port("camera")].into_iter().chain(lit).collect()
 }
 
 /// The sky's light as a medium scattering it alone reads it: the same with lights of a size and
@@ -68,10 +71,10 @@ pub(crate) fn unshadowed() -> Port {
 }
 
 /// The inputs of a component scattering the lights' light: [`ports`], and the shares of the lights,
-/// per colour with coloured shadows.
+/// only with lighting too, per colour with coloured shadows.
 pub(crate) fn ports_lit() -> Vec<Port> {
     let mut inputs = ports(the_world::port("sky").reads("lighting.sky"));
-    inputs.push(light_share::port("share").reads_with(COLOUR, COLOURED_SHADOWS));
+    inputs.push(light_share::port("share").reads_with(COLOUR, COLOURED_SHADOWS).only_with(LIGHTING));
     inputs
 }
 
@@ -148,6 +151,13 @@ pub(crate) fn sees<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, light: &Light, p:
     if met.is_none() { [1.0; 3] } else { [0.0; 3] }
 }
 
+/// What the medium `m` does over the stretch of `ray` from `from` on of `length` without lighting: of
+/// the light it keeps exp(-its depth there), and adds none.
+#[inline]
+pub fn unlit(m: &Medium, ray: &Ray, from: f32, length: f32) -> Seen {
+    Seen { kept: m.depth(ray, from, length).map(|d| (-d).exp()), ..Seen::CLEAR }
+}
+
 /// What the medium `m` lit by `ls` does over the stretch of `ray` from `from` on of `length` (above
 /// 0): of the light it keeps exp(-its depth there), and adds per light counting at the stretch's
 /// middle its strength there times the medium's scattering share times the sum, over `steps` equal
@@ -160,7 +170,6 @@ pub fn through(
     shared: impl Fn(usize, f32, [f32; 3]) -> [f32; 3],
 ) -> Seen {
     let n = steps as f32;
-    let kept = m.depth(ray, from, length).map(|d| (-d).exp());
     let added = lights::summed([0.0; 3], m.scattering, ls, sun::at(ray, from + length * 0.5), faintest, |light, _| {
         let mut parts = [crate::mean::Exact::default(); 3];
         for i in 0..steps {
@@ -174,5 +183,5 @@ pub fn through(
         }
         parts.map(|e| e.sum())
     });
-    Seen { kept, added }
+    Seen { added, ..unlit(m, ray, from, length) }
 }

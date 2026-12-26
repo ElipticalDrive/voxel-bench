@@ -65,8 +65,8 @@ fn shared(tile: u32, steps: u32, over: (f32, f32), ls: &[Light], share: &impl Sh
     let (ls, ms): (lights::Value, media::Value) = (Arc::new(ls.to_vec()), Arc::new(vec![MEDIUM]));
     let view = View { w: extent[0], h: extent[1], ..View::EMPTY };
     let features = node.features;
-    inject(&mut node, &view, &cam, &ls, share, features);
-    let made = stretch(&node, &ms, &ls, share);
+    inject(&mut node, &view, &cam, Some(&ls), Some(share), features);
+    let made = stretch(&node, &ms, Some(&ls), Some(share));
     pixels(extent).map(|px| Rgb(made.seen(&cam.ray(px, extent), over.0, over.1, 0, px).of(*COLOUR))).collect()
 }
 

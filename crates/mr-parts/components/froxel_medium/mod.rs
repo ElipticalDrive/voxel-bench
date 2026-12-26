@@ -18,7 +18,9 @@
 //! boxes, and a box whose point lies inside a surface is dark in front of it too.
 //!
 //! Two functions: `inject`, once a frame, asks the boxes' shares and keeps them as the node's
-//! state; `stretch`, asked over any stretch, reads it. Scalar.
+//! state; `stretch`, asked over any stretch, reads it. Without the feature `lighting` nothing is
+//! scattered in: the lights and their shares are then no inputs, `inject` asks and keeps nothing.
+//! Scalar.
 #[cfg(test)]
 mod tests;
 
@@ -30,7 +32,7 @@ use crate::edges::{
     light_share::{self, Coloured, Shares},
     medium_stretch::{self, Seen, Stretches},
     ray_query::bodies,
-    the_world::lighting::{lights, media, sky::{self, sun}},
+    the_world::lighting::{lights, media, sky::{self, sun, Lighted}},
 };
 use crate::nodes::medium_stretches::{self, CAMERA, LIGHTS, LIT, MEDIA, SHARE, VIEW};
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Members, Ray, Read, Spacing, Write};
@@ -113,21 +115,21 @@ pub struct Node {
     boxes: Arc<Boxes>,
 }
 
-/// Finds how much of each light the frame's boxes see, for scalar code built together and its node's
+/// Finds how much of each light the frame's boxes see (nothing without lighting), for scalar code built together and its node's
 /// own `call` alike.
 #[inline]
-pub fn inject<C: Camera + ?Sized, L: Shares + ?Sized, F: Members>(node: &mut Node, view: &View, cam: &C, ls: &lights::Value, share: &L, f: F) {
+pub fn inject<C: Camera + ?Sized, L: Shares + ?Sized, F: Members>(node: &mut Node, view: &View, cam: &C, ls: Option<&lights::Value>, share: Option<&L>, f: F) {
+    let Some((ls, share)) = ls.zip(share) else { return };
     let mut boxes = Boxes::new(node.tile, node.slices, node.boxes.far, f.holds::<Coloured>());
     boxes.ask([view.w, view.h], ls.len(), cam, share);
     node.boxes = Arc::new(boxes);
 }
 
-/// Its media lit by the world's lights, of a light the share the frame's boxes say, beyond them
-/// `share`, asked over any stretch.
+/// Its media lit by the world's lights (only with lighting), of a light the share the frame's boxes
+/// say, beyond them the share given beside the lights, asked over any stretch.
 pub struct Boxed<L> {
     media: media::Value,
-    lights: lights::Value,
-    share: L,
+    lit: Option<(lights::Value, L)>,
     steps: u32,
     faintest: f32,
     boxes: Arc<Boxes>,
@@ -137,8 +139,9 @@ impl<L: Shares> Stretches for Boxed<L> {
     #[inline]
     fn seen(&self, ray: &Ray, from: f32, length: f32, which: usize, px: [u32; 2]) -> Seen {
         let Some(m) = medium_stretches::found(&self.media, which, length) else { return Seen::CLEAR };
-        let own = |light, p| light_share::per_colour(&self.share, self.boxes.coloured, p, light, px);
-        medium_stretches::through(m, ray, from, length, self.steps, &self.lights, self.faintest, |light, t, p| {
+        let Some((ls, share)) = &self.lit else { return medium_stretches::unlit(m, ray, from, length) };
+        let own = |light, p| light_share::per_colour(share, self.boxes.coloured, p, light, px);
+        medium_stretches::through(m, ray, from, length, self.steps, ls, self.faintest, |light, t, p| {
             self.boxes.sees(px, t, light).unwrap_or_else(|| own(light, p))
         })
     }
@@ -147,21 +150,21 @@ impl<L: Shares> Stretches for Boxed<L> {
 /// Its media, for scalar code built together (the shares compiled in where the build gives them as
 /// their provider's own value) and its node's own `call` alike.
 #[inline]
-pub fn stretch<L: Shares>(node: &Node, media: &media::Value, ls: &lights::Value, share: L) -> Boxed<L> {
-    Boxed { media: Arc::clone(media), lights: Arc::clone(ls), share, steps: node.steps, faintest: node.faintest, boxes: Arc::clone(&node.boxes) }
+pub fn stretch<L: Shares>(node: &Node, media: &media::Value, ls: Option<&lights::Value>, share: Option<L>) -> Boxed<L> {
+    Boxed { media: Arc::clone(media), lit: ls.cloned().zip(share), steps: node.steps, faintest: node.faintest, boxes: Arc::clone(&node.boxes) }
 }
-crate::featured::featured!(inject<C: Camera, L: Shares>(node: &mut Node, view: &View, cam: &C, ls: &lights::Value, share: &L);
-    [coloured_shadows: Coloured]);
+crate::featured::featured!(inject<C: Camera, L: Shares>(node: &mut Node, view: &View, cam: &C, ls: Option<&lights::Value>, share: Option<&L>);
+    [coloured_shadows: Coloured, lighting: Lighted]);
 
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
         if f == 0 {
             let cam: &camera::Value = io.input(CAMERA);
-            let share = light_share::open(io.input::<light_share::Value>(SHARE));
-            inject(self, io.input(VIEW), &**cam, io.input(LIGHTS), share, self.features);
+            let share = io.input_if::<light_share::Value>(SHARE).map(light_share::open);
+            inject(self, io.input(VIEW), &**cam, io.input_if(LIGHTS), share, self.features);
         } else {
-            let share = io.input::<light_share::Value>(SHARE).clone();
-            let boxed = stretch(self, io.input(MEDIA), io.input(LIGHTS), share);
+            let share = io.input_if::<light_share::Value>(SHARE).cloned();
+            let boxed = stretch(self, io.input(MEDIA), io.input_if(LIGHTS), share);
             medium_stretch::put(io, 0, boxed);
         }
     }
@@ -194,11 +197,11 @@ pub fn component() -> Component {
         outputs: vec![medium_stretches::stretch().carries("share")],
         knobs,
         functions: vec![inject, stretch],
-        code: vec![("scalar", crate::featured::featured_code!("inject, stretch"; [coloured_shadows]))],
+        code: vec![("scalar", crate::featured::featured_code!("inject, stretch"; [coloured_shadows, lighting]))],
         meta: &[("is", "technique"), ("scattering", "seen_through")],
         loss: mr_core::Loss::Design,
         ..Component::new(
-            "The world's media lit by its lights over a stretch of a pixel's ray: exp(-optical depth) of the light kept, and each light's strength times the medium's scattering share times the shares of 1 - exp(-optical depth) of the stretch's parts scattered in, each times the share of the light seen by the box of the view's volume (a tile of pixels by a slice of depth) it lies in, asked once a frame per box of the node giving the shares (lossy: a box's one point for all it holds).",
+            "The world's media lit by its lights over a stretch of a pixel's ray: exp(-optical depth) of the light kept, and each light's strength times the medium's scattering share times the shares of 1 - exp(-optical depth) of the stretch's parts scattered in, each times the share of the light seen by the box of the view's volume (a tile of pixels by a slice of depth) it lies in, asked once a frame per box of the node giving the shares (lossy: a box's one point for all it holds); without lighting nothing is scattered in.",
             mr_core::node_maker(|k| {
                 let whole = |name| k.get(name).max(1.0) as u32;
                 let features = mr_core::made_with::<holds::Features>(k);

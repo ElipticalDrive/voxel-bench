@@ -184,9 +184,81 @@ fn unlit_the_world_s_lights_leave_no_trace() {
             let (want, _, plain) = rendered_of(&plain, "the spine by side").expect("a device opened just now");
             assert_eq!(done(&p), done(&plain), "{lit}: functions called, run, values stored");
             assert!(image == want, "{lit}: the picture is not that shaded by side");
-            let named = |s: &&String| s.split("::features::lighting").collect::<String>().contains("ights");
-            assert!(!sources.is_empty() && !sources.iter().any(|s| named(&s)), "{lit}: {sources:?}");
+            assert!(!sources.is_empty() && !sources.iter().any(|s| names_a_light(s)), "{lit}: {sources:?}");
         }
+    }
+}
+
+/// Whether the source `s` names the lights: not by the share of light a medium's depth takes away
+/// (`lights_share`), which is no light of the world's.
+fn names_a_light(s: &str) -> bool {
+    let s = s.replace("lights_share", "");
+    s.contains("lights") || s.contains("Lights")
+}
+
+/// A medium not lit takes light away by its own extinction and scatters none in: with media asked
+/// and lighting not, every technique and every reference of a medium shows the surface's colour times
+/// exp(-extinction t), t the hit's, of an even medium scattering all it takes (worked by hand);
+/// nothing hands it the sky's light, the lights or their shares, no share is found or stored for it, and no
+/// source built names a light; the media themselves are still read. On the CPU and on the GPU.
+#[test]
+fn an_unlit_medium_takes_light_away_and_adds_none() {
+    const EXTINCTION: [f32; 3] = [0.25, 0.09375, 0.0625];
+    fn feed(path: &str) -> Option<mr_parts::NewFeed> {
+        if path == "lighting.media" {
+            return Some(|_| {
+                let numbers = EXTINCTION.into_iter().chain([1.0; 3]).chain([0.0; 6]).chain([1.0]);
+                let words: Vec<u32> = numbers.map(f32::to_bits).collect();
+                Box::new(move || words.clone())
+            });
+        }
+        let worlds = mr_parts::worlds();
+        (worlds.iter().find(|w| w.0 == mr_testing::tests_world()).expect("the world").1.feed)(path)
+    }
+    let picture = |technique: &str, media: i32, gpu: bool| {
+        let mut g = mr_testing::structure(&format!("spine-sunlit-medium view.lighting=0 view.media={media}"));
+        mr_testing::node_mut(&mut g, "shafts").component = technique.into();
+        show(&mut g, "hits", "prim.hits");
+        if gpu {
+            mr_testing::all_on_gpu(&mut g);
+        }
+        let seen = Arc::<Seen>::default();
+        let p = match reached(&g, &library(&seen), technique) {
+            Ok(p) => p,
+            Err(None) => return None,
+            Err(Some(e)) => panic!("{technique}: {e}"),
+        };
+        let mut all = mr_parts::worlds();
+        all.retain(|w| w.0 == mr_testing::tests_world());
+        all[0].1.feed = feed;
+        let chosen: Vec<_> = p.inputs().iter().map(|i| (i.0.clone(), all[0].0.to_string())).collect();
+        let feeder = mr_parts::Feeder::among(&all, &p.inputs(), &chosen).unwrap_or_else(|e| panic!("{e}"));
+        let mut fed = mr_parts::Fed::of(p, feeder);
+        let out: Vec<(String, Vec<u32>)> = mr_testing::words(mr_testing::frame_stored(&mut fed, SIZE).unwrap());
+        let of = |name: &str| out.iter().find(|o| o.0 == name).expect("shown").1.clone();
+        let colours: Vec<f32> = of("image").into_iter().map(f32::from_bits).collect();
+        let hits = mr_testing::hits8(&of("hits"), (SIZE[0] * SIZE[1]) as usize);
+        Some((colours, hits, seen.recorded(), fed.program))
+    };
+    let techniques = [("fog", true), ("sunlit_medium", true), ("froxel_medium", false), ("fog_reference", false), ("sunlit_medium_reference", false)];
+    for (technique, gpu) in techniques.into_iter().flat_map(|(t, wgsl)| [(t, false), (t, true)].into_iter().filter(move |p| wgsl || !p.1)) {
+        let (Some((clear, hits, ..)), Some((got, _, sources, p))) = (picture(technique, 0, gpu), picture(technique, 1, gpu)) else { continue };
+        let at = format!("{technique}, gpu {gpu}");
+        let mut dimmed = 0;
+        for (i, ((c, got), h)) in clear.as_chunks::<3>().0.iter().zip(got.as_chunks::<3>().0).zip(&hits).enumerate() {
+            let t = f32::from_bits(h[0]);
+            // A miss is black, whatever lies before it.
+            let want = [0, 1, 2].map(|k| if h[7] == 0 { 0.0 } else { c[k] * (-EXTINCTION[k] * t).exp() });
+            assert!((0..3).all(|k| (got[k] - want[k]).abs() < 1.0e-5), "{at}, pixel {i} at {t}: {got:?}, not {want:?}");
+            dimmed += usize::from((0..3).any(|k| c[k] - want[k] > 0.25));
+        }
+        assert!(dimmed > 100, "{at}: {dimmed} pixels dimmed");
+        let lights = |s: &String| s.contains("lighting.sky") || s.contains("lighting.lights") || s.split([' ', '.']).any(|n| n == "share");
+        for done in done(&p) {
+            assert!(!done.iter().any(lights), "{at}: {done:?}");
+        }
+        assert!(p.inputs().iter().any(|(n, _)| n == "world.lighting.media"), "{at}: {:?}", p.inputs());
+        assert!(!sources.is_empty() && !sources.iter().any(|s| names_a_light(s)), "{at}: {sources:?}");
     }
 }
 

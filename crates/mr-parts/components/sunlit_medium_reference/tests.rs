@@ -41,13 +41,16 @@ fn in_the_open_the_closed_form() {
     }
 }
 
-/// Made without coloured shadows the node asks a share of one number, and gives the answers of that.
+/// Made without coloured shadows the node asks a share of one number, without lighting none at all,
+/// and gives the answers of that.
 #[test]
-fn without_coloured_shadows_a_share_is_one_number() {
-    let c = component();
-    let new = c.new.clone();
-    let c = Component { new: mr_core::node_maker(move |k| new(&mr_core::Knobs { without: vec!["coloured_shadows"], ..k.clone() })), ..c };
-    for k in known::grey() {
-        mr_core::known::run(&c, &k).unwrap_or_else(|e| panic!("{e}"));
+fn each_feature_left_out_gives_its_answers() {
+    for (without, answers) in [("coloured_shadows", known::grey()), ("lighting", medium_stretches::known::unlit(3))] {
+        let c = component();
+        let new = c.new.clone();
+        let c = Component { new: mr_core::node_maker(move |k| new(&mr_core::Knobs { without: vec![without], ..k.clone() })), ..c };
+        for k in answers {
+            mr_core::known::run(&c, &k).unwrap_or_else(|e| panic!("without {without}: {e}"));
+        }
     }
 }

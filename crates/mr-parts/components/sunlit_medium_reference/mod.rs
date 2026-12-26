@@ -2,7 +2,8 @@
 //! `medium_stretches`, subtype `scattering` `seen_through`), its own march in f64: of the medium asked,
 //! over the stretch from a of length S, per channel the light kept exp(-tau) (tau the medium's
 //! optical depth over it, `Medium::depth_exact`, the world's description's: density S where it is
-//! even), and the light added per light its strength (at the stretch's middle) times the medium's
+//! even), and with the feature `lighting` alone (else none, the lights and their shares then no
+//! inputs) the light added per light its strength (at the stretch's middle) times the medium's
 //! scattering share times the sum, over the parts i of `steps` equal parts of the stretch, of
 //! exp(-tau_i) - exp(-tau_(i + 1)), tau_i the depth from a over S i / steps, times the share of the
 //! light seen from the part's middle, every term in f64, each number rounded to f32 once. A part's
@@ -22,7 +23,7 @@ use std::sync::Arc;
 use crate::edges::{
     light_share::{self, Coloured, Shares},
     medium_stretch::{self, Seen, Stretches},
-    the_world::lighting::{lights::{self, Light}, media::{self, Medium}},
+    the_world::lighting::{lights::{self, Light}, media::{self, Medium}, sky::Lighted},
 };
 use crate::nodes::medium_stretches::{self, LIGHTS, LIT, MEDIA, SHARE};
 use mr_core::{Component, DynNode, Io, Members, Ray};
@@ -51,6 +52,12 @@ fn scattered(ray: &Ray, a: f64, s: f64, m: &Medium, steps: u32, shared: impl Fn(
     sum
 }
 
+/// What the medium `m` does over the stretch of `ray` from `a` of length `s` without lighting: of the
+/// light it keeps exp(-its depth), and adds none.
+fn unlit(ray: &Ray, a: f64, s: f64, m: &Medium) -> Seen {
+    Seen { kept: m.depth_exact(ray, a, s).map(|d| (-d).exp() as f32), ..Seen::CLEAR }
+}
+
 /// What the medium `m` lit by `ls` does over the stretch of `ray` from `a` of length `s`, of light
 /// i of them the share `shared(i, point)` seen from a point.
 #[allow(clippy::too_many_arguments)]
@@ -60,7 +67,7 @@ fn through(ray: &Ray, a: f64, s: f64, m: &Medium, steps: u32, ls: &[Light], fain
         let lit = scattered(ray, a, s, m, steps, |p| shared(i, p));
         (0..3).for_each(|k| added[k] += f64::from(strength[k]) * f64::from(m.scattering[k]) * lit[k]);
     }
-    Seen { kept: m.depth_exact(ray, a, s).map(|d| (-d).exp() as f32), added: added.map(|x| x as f32) }
+    Seen { added: added.map(|x| x as f32), ..unlit(ray, a, s, m) }
 }
 
 /// The node: the parts of a stretch, how strong a light counts (`lights::faintest`) and the
@@ -71,11 +78,11 @@ pub struct Node {
     features: mr_core::Chosen<holds::Features>,
 }
 
-/// Its media lit by the world's lights, asked over any stretch.
+/// Its media lit by the world's lights and the shares seen of them (only with lighting), asked over
+/// any stretch.
 pub struct Marched<L, F> {
     media: media::Value,
-    lights: lights::Value,
-    share: L,
+    lit: Option<(lights::Value, L)>,
     steps: u32,
     faintest: f32,
     features: F,
@@ -84,23 +91,25 @@ pub struct Marched<L, F> {
 impl<L: Shares, F: Members> Stretches for Marched<L, F> {
     fn seen(&self, ray: &Ray, from: f32, length: f32, which: usize, px: [u32; 2]) -> Seen {
         let Some(m) = medium_stretches::rendered(&self.media, which, length) else { return Seen::CLEAR };
-        let shared = |light, p| light_share::per_colour(&self.share, self.features.holds::<Coloured>(), p, light, px);
-        through(ray, f64::from(from), f64::from(length), m, self.steps, &self.lights, self.faintest, shared)
+        let (from, length) = (f64::from(from), f64::from(length));
+        let Some((ls, share)) = &self.lit else { return unlit(ray, from, length, m) };
+        let shared = |light, p| light_share::per_colour(share, self.features.holds::<Coloured>(), p, light, px);
+        through(ray, from, length, m, self.steps, ls, self.faintest, shared)
     }
 }
 
 /// Its media, for scalar code built together and its node's own `call` alike.
 #[inline]
-pub fn stretch<L: Shares, F: Members>(node: &Node, media: &media::Value, ls: &lights::Value, share: L, features: F) -> Marched<L, F> {
-    Marched { media: Arc::clone(media), lights: Arc::clone(ls), share, steps: node.steps, faintest: node.faintest, features }
+pub fn stretch<L: Shares, F: Members>(node: &Node, media: &media::Value, ls: Option<&lights::Value>, share: Option<L>, features: F) -> Marched<L, F> {
+    Marched { media: Arc::clone(media), lit: ls.cloned().zip(share), steps: node.steps, faintest: node.faintest, features }
 }
-crate::featured::featured!(stretch<L: Shares>(node: &Node, media: &media::Value, ls: &lights::Value, share: L) -> Marched<L, F>;
-    [coloured_shadows: Coloured]; open);
+crate::featured::featured!(stretch<L: Shares>(node: &Node, media: &media::Value, ls: Option<&lights::Value>, share: Option<L>) -> Marched<L, F>;
+    [coloured_shadows: Coloured, lighting: Lighted]; open);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let share = io.input::<light_share::Value>(SHARE).clone();
-        let marched = stretch(self, io.input(MEDIA), io.input(LIGHTS), share, self.features);
+        let share = io.input_if::<light_share::Value>(SHARE).cloned();
+        let marched = stretch(self, io.input(MEDIA), io.input_if(LIGHTS), share, self.features);
         medium_stretch::put(io, 0, marched);
     }
 }
@@ -113,11 +122,11 @@ pub fn component() -> Component {
         outputs: vec![medium_stretches::stretch().carries("share")],
         knobs: crate::edges::the_world::lighting::sky::knobs::SUNLIT_MEDIUM.to_vec(),
         functions: vec![medium_stretches::function(vec!["scalar"], LIT)],
-        code: vec![("scalar", crate::featured::featured_code!("stretch"; [coloured_shadows]))],
+        code: vec![("scalar", crate::featured::featured_code!("stretch"; [coloured_shadows, lighting]))],
         meta: &[("is", "reference"), ("scattering", "seen_through")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(
-            "Reference, its own march in f64: the world's media lit by its lights over a stretch of a ray: exp(-optical depth) of the light kept, and each light's strength times the medium's scattering share times the shares of 1 - exp(-optical depth) of the stretch's parts scattered in, each times the share of the light seen from its middle, as the node giving the shares says.",
+            "Reference, its own march in f64: the world's media lit by its lights over a stretch of a ray: exp(-optical depth) of the light kept, and each light's strength times the medium's scattering share times the shares of 1 - exp(-optical depth) of the stretch's parts scattered in, each times the share of the light seen from its middle, as the node giving the shares says; without lighting nothing is scattered in.",
             mr_core::node_maker(|k| {
                 let steps = (k.get("steps") as u32).clamp(1, MOST);
                 Box::new(Node { steps, faintest: lights::faintest(k), features: mr_core::made_with::<holds::Features>(k) })
