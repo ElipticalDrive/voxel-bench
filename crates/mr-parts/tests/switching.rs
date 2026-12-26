@@ -743,6 +743,10 @@ fn planted_library() -> Library {
         ("trails", mr_core::component_maker(|| handing(&["x", "last"], || Box::new(Trailing)))),
         ("trails_later", mr_core::component_maker(|| later(handing(&["x", "last"], || Box::new(Trailing))))),
         ("adds_later", mr_core::component_maker(|| later(adding(true)))),
+        ("adds_by", mr_core::component_maker(|| Component {
+            knobs: vec![mr_core::KnobDecl { name: "by", default: Some(0.0), doc: "read by nothing", ..mr_core::KnobDecl::NONE }],
+            ..later(adding(true))
+        })),
         ("refuses", mr_core::component_maker(|| handing(&["x"], || Box::new(Refusing)))),
         ("pairs", mr_core::component_maker(pairing)),
         ("adds", mr_core::component_maker(|| adding(false))),
@@ -1222,6 +1226,71 @@ fn an_input_behind_another_section_fills_what_a_switch_started_over_there() {
     p.set_input("k", &element, vec![1; 3]).unwrap();
     let after = (0..6).map(|_| run(&mut p)).last().unwrap();
     assert_eq!(after[0], 3);
+}
+
+/// State begun again at the caller's word, by a knob or as such, names the input filling it over
+/// asynchronous edges too, read as it is or through a node handing it on, wherever the state is:
+/// in the caller's part, also where a producer reads what it gives, or in a producer. Given whole
+/// it is full again.
+#[test]
+fn state_begun_again_names_the_input_filling_it_over_an_asynchronous_edge() {
+    let lib = planted_library();
+    let element = mr_core::InputElement::of("Steps", &[]);
+    for through in [false, true] {
+        for shown in ["stays.out", "both.out", "after.out"] {
+            let mut edges = vec![("k", "q.x", ' '), (if through { "q.out" } else { "k" }, "stays.c", '~'), ("one.out", "stays.x", '~')];
+            edges.push(("stays.out", "after.x", '~'));
+            edges.extend([("stays.out", "both.x", ' '), ("after.out", "both.last", ' ')]);
+            let mut g = behind_shine(&[("q", "relays"), ("stays", "adds_by"), ("after", "hands_later"), ("both", "trails")], &edges, shown);
+            g.inputs.push(mr_testing::input_node("k", "Steps", &[]));
+            for by_knob in [true, false] {
+                let at = format!("through a node: {through}, shown {shown}, by a knob: {by_knob}");
+                let mut p = in_turns(&g, &lib);
+                let last = |p: &mut Program| (0..8).map(|_| first_word(p)).last().unwrap();
+                p.set_input("k", &element, vec![1; 3]).unwrap();
+                let held = last(&mut p);
+                assert!(held >= 3, "{at}: {held}");
+                assert_eq!(p.restarted(), Vec::<String>::new(), "{at}");
+                match by_knob {
+                    true => p.set_knob("stays", "by", 1.0).unwrap(),
+                    false => p.start_over("stays").unwrap_or_else(|e| panic!("{at}: {e}")),
+                }
+                assert_eq!(p.restarted(), ["k"], "{at}");
+                p.set_input("k", &element, vec![1; 3]).unwrap();
+                assert_eq!(last(&mut p), held, "{at}");
+            }
+        }
+    }
+}
+
+/// So it does over a late edge, and one through a gate, read as it is or through a node handing it
+/// on.
+#[test]
+fn state_begun_again_names_the_input_filling_it_over_a_late_edge() {
+    let lib = planted_library();
+    let element = mr_core::InputElement::of("Steps", &[]);
+    for (through, late) in [(false, true), (true, true), (false, false), (true, false)] {
+        let g = built(|s| {
+            let stays = s.node("adds_by").named("stays");
+            let k = s.input("Steps").named("k");
+            let relays = s.node("relays").named("q");
+            relays.read("x", k);
+            let from = if through { relays.out("out") } else { k.into() };
+            let e = stays.read("c", from);
+            _ = if late { e.late() } else { e.gate(Gate::default().knob("latency", 0)) };
+            stays.read("x", s.node("one").named("one").out("out"));
+            s.output(stays.out("out")).named("out");
+        });
+        let at = format!("through a node: {through}, late: {late}");
+        let mut p = compiled(&g, &lib).unwrap_or_else(|e| panic!("{at}: {e}"));
+        p.set_input("k", &element, vec![1; 3]).unwrap();
+        assert_eq!((0..4).map(|_| first_word(&mut p)).last(), Some(3), "{at}");
+        assert_eq!(p.restarted(), Vec::<String>::new(), "{at}");
+        p.set_knob("stays", "by", 1.0).unwrap();
+        assert_eq!(p.restarted(), ["k"], "{at}");
+        p.set_input("k", &element, vec![1; 3]).unwrap();
+        assert_eq!((0..4).map(|_| first_word(&mut p)).last(), Some(3), "{at}");
+    }
 }
 
 /// A producer's node starts over by its name though the caller's part reads what it gives, a node
