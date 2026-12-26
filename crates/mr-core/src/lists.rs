@@ -122,8 +122,8 @@ pub(crate) fn listed<'a>(structure: Cow<'a, BuiltStructure>, lib: &'a Library) -
 }
 
 /// Why component `c` declares a list wrongly, if so: a function runs over one value, so none
-/// runs over a list or over a grid it states; and a list has no one value to start as another's,
-/// nor to be started as.
+/// runs over a list or over a grid it states, nor writes one it states the size of; and a list has
+/// no one value to start as another's, nor to be started as.
 pub(crate) fn misfit(c: &Component) -> Option<String> {
     let list = |i: usize| c.inputs.get(i).filter(|p| p.list).map(|p| p.name);
     let over = |f: &crate::FnDecl| match f.domain {
@@ -132,7 +132,11 @@ pub(crate) fn misfit(c: &Component) -> Option<String> {
         _ => None,
     };
     let runs = c.functions.iter().find_map(|f| Some(format!("`{}` runs over its input `{}`, a list, which has several values and no one size", f.name, over(f)?)));
-    runs.or_else(|| {
+    let sized = || c.functions.iter().find_map(|f| {
+        let of = f.extents().find_map(|size| list(size.input()?))?;
+        Some(format!("`{}` states the size of a grid from its input `{of}`, a list, which has several values and no one size", f.name))
+    });
+    runs.or_else(sized).or_else(|| {
         let named = |p: &Port| p.starts_as.and_then(|s| list(c.inputs.iter().position(|q| q.name == s)?));
         c.inputs.iter().find_map(|p| match (p.list && p.starts_as.is_some(), named(p)) {
             (true, _) => Some(format!("its input `{}` is a list and states what it starts as: a member is empty where no value came before", p.name)),

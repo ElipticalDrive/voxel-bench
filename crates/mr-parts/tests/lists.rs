@@ -369,6 +369,14 @@ fn a_list_declared_as_one_value_is_refused() {
         let why = over(domain);
         assert!(why.contains("`give` runs over its input `in`, a list, which has several values and no one size"), "{why}");
     }
+    // Nor is a grid it writes, not running over it, sized by one.
+    let size = Extent { input: 0, shape: &planted::FLAT };
+    for how in [Out::Whole(size), Out::Scatter(mr_core::Combine::Unique, size)] {
+        let mut c = merge();
+        c.functions[0].writes = vec![Write::Output { port: 0, how }];
+        let why = said(c);
+        assert!(why.contains("`give` states the size of a grid from its input `in`, a list, which has several values and no one size"), "{how:?}: {why}");
+    }
     let mut c = merge();
     c.inputs.push(words("more").starts_as("in").optional());
     let why = said(c);

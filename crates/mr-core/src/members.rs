@@ -63,12 +63,20 @@ pub(crate) fn expand(decl: &mut Component, held: &Held) {
         let p = &mut decl.inputs[i];
         (p.need, p.stored) = (Need::Optional, None);
         for f in &mut decl.functions {
-            // A domain over the port is over its one member asked (the items or the extent of
-            // that member).
+            // A domain over the port is over its one member asked (the items of that member), and
+            // the size of a grid stated from the port, run over or written, is stated from it.
             if let [m] = asked[..] {
-                match &mut f.domain {
-                    crate::Domain::Items { input } | crate::Domain::Grid(crate::Extent { input, .. }) if *input == i => *input = m,
-                    _ => {}
+                if let crate::Domain::Items { input } = &mut f.domain
+                    && *input == i
+                {
+                    *input = m;
+                }
+                for size in f.extents_mut() {
+                    if let crate::Extent { input, .. } = size
+                        && *input == i
+                    {
+                        *input = m;
+                    }
                 }
             }
             let reads = std::mem::take(&mut f.reads);

@@ -354,6 +354,20 @@ impl FnDecl {
             _ => None,
         }))
     }
+    /// Its [`FnDecl::extents`], to state otherwise.
+    pub(crate) fn extents_mut(&mut self) -> impl Iterator<Item = &mut GridSize> {
+        let own = match &mut self.domain {
+            Domain::Grid(e) => Some(e),
+            _ => None,
+        };
+        own.into_iter().chain(self.writes.iter_mut().filter_map(|w| match w {
+            Write::Output { how, .. } | Write::Unread { how, .. } => match how {
+                Out::Scatter(_, e) | Out::Whole(e) => Some(e),
+                _ => None,
+            },
+            Write::State => None,
+        }))
+    }
     /// The extent of the grid a call knows ([`Io::extent`]): its own grid's, else that of
     /// the first grid it scatters into or writes whole.
     pub(crate) fn known_extent(&self) -> Option<GridSize> {

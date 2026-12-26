@@ -606,3 +606,53 @@ fn knobs_a_type_of_members_states_act_on_the_member_they_name_seeing_every_knob_
     p.set_input("n.plain", &InputElement::of("nest plain", &[]), vec![6]).unwrap();
     assert_eq!(shown(&mut p, "r"), 106);
 }
+
+/// The grid of one row as wide as the first word of what states it.
+static ROW: crate::Shape = crate::Shape::new(|w| [w.first().copied().unwrap_or(0), 1]);
+
+/// Its set of sevens, one per index of the grid its call knows, written as `how`.
+fn row(how: Out) -> Component {
+    struct Row;
+    impl DynNode for Row {
+        fn call(&mut self, _: usize, io: &mut Io) {
+            io.put::<Set>(0, vec![7; io.extent[0] as usize]);
+        }
+    }
+    let mut c = Component { inputs: vec![num("beside"), pair("p").reads("a")], outputs: vec![set_port("out")], ..read("a") };
+    c.functions[0].reads = vec![Read::Input { input: 0, how: Access::AtAny }, Read::Input { input: 1, how: Access::AtAny }];
+    c.functions[0].writes = vec![Write::Output { port: 0, how }];
+    Component { new: crate::node_maker(|_| Box::new(Row)), ..c }
+}
+
+/// The size of a grid written whole or scattered into, stated from an input of a type of members,
+/// is stated from the member read, as that of a grid a function runs over is: known to the call,
+/// and to whoever reads the grid late.
+#[test]
+fn a_grid_written_is_sized_by_the_one_member_read() {
+    let size = crate::Extent { input: 1, shape: &ROW };
+    for how in [Out::Whole(size), Out::Scatter(crate::Combine::Unique, size)] {
+        let mut lib = lib();
+        lib.components_mut().push(("row", crate::component_maker(move || row(how))));
+        lib.components_mut().push(("source", crate::component_maker(|| component(false, num("out")))));
+        lib.components_mut().push(("length", crate::component_maker(length)));
+        let structure = built(|s| {
+            let p = s.input("pair").named("p");
+            let row = s.node("row").named("row");
+            row.read("beside", s.node("source").named("beside").out("out"));
+            row.read("p", p);
+            let now = s.node("length").named("now");
+            now.read("in", row.out("out"));
+            let before = s.node("length").named("before");
+            before.read("in", row.out("out")).late();
+            s.output(now.out("out")).named("now");
+            s.output(before.out("out")).named("before");
+        });
+        let mut p = Program::compile(&structure, &lib).unwrap_or_else(|e| panic!("{e:?}"));
+        for (wide, lengths) in [(3, [3, 3]), (5, [5, 5]), (5, [5, 5])] {
+            p.set_input("p.a", &InputElement::of("pair a", &[]), vec![wide]).unwrap();
+            let out = p.next_values().unwrap();
+            let of = |name: &str| out.iter().find(|o| o.name == name).unwrap().words[0];
+            assert_eq!([of("now"), of("before")], lengths, "{how:?}, {wide} wide");
+        }
+    }
+}
