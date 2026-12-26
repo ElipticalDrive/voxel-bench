@@ -1268,7 +1268,8 @@ fn a_state_choosing_among_samplings_scores_alike_for_its_values() {
 
 /// Planted: a node of a technique whose counter shifts the image, so that a statement that its
 /// state only chooses among equally good samplings is false: until its counter passes 1 it is
-/// the technique's node `a`, from then on another, `b`, made with every knob at zero.
+/// the technique's node `a`, from then on another, `b`, made with every knob at zero,
+/// the view's it is made by among them (how far it sees).
 struct Shifting {
     a: Box<dyn DynNode>,
     b: Box<dyn DynNode>,
@@ -1307,6 +1308,7 @@ fn a_state_said_to_choose_among_samplings_that_shifts_the_image_is_caught() {
                 new: mr_core::node_maker(move |k| {
                     let mut zero = k.clone();
                     zero.values.iter_mut().for_each(|v| v.1 = 0.0);
+                    zero.recompiling.iter_mut().for_each(|v| v.1 = 0.0);
                     Box::new(Shifting { a: new(k), b: new(&zero), function, counter: 0 })
                 }),
                 ..c
