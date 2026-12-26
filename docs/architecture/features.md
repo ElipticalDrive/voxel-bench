@@ -3,6 +3,7 @@
 - A feature is a property of what the renderer is meant to give, or a technique that directly
   alters it (shadows, transparency, a picture on a face); it is no thing in the code. What
   exists there is its implementation in the nodes that support it (owner, 2026-12-24).
+- Whatever is a property of the picture and costs more to give is a feature (owner, 2026-12-26).
 - Features (lighting, textures, meshes, levels of detail, transparency, animation, world
   edits, debug views, HDR (a headroom above none, requested like any feature) and later ones)
   need not be universal. Post effects are no feature of a renderer (owner, 2026-12-09): they

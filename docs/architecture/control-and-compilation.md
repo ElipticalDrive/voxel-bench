@@ -8,8 +8,8 @@
 **Compile-time options.**
 
 - Any technique that does not significantly affect the deterministic functions of a structure's
-  execution (fusion, when and how code is built, caching, the order and placement of work the
-  system chooses, and the like) is taken during compilation as an optional feature that the
+  execution (fusion, when and how code is built, caching, the order of work the system
+  chooses, and the like) is taken during compilation as an optional feature that the
   user can control if they wish (owner, 2026-11-29). **◇** Each such option has a default, and
   turning it off still runs every valid structure.
 

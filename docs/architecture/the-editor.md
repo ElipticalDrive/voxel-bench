@@ -7,6 +7,9 @@
   its component (a click swaps it), its knobs, its time and errors, and what it reads and who
   reads it; an edge is observed from there. Editing is always allowed; diagnostics sit on
   the line of the node or edge at fault, with the reason. A choice that cannot work says why.
+- The editor shows the structure as built, so a knob that changes what is built changes what is
+  shown. Nodes that one line made several times stand side by side at that line (owner,
+  2026-12-26). **◇** More than a few are folded into one group with their count.
 - Knobs and API are beside the node's line, devices beside its kernel's; changes apply live where they can.
 - **◇** A knob changed live remakes its node from its knobs (its state starts over, as at the
   first frame) and rebuilds only code that holds knob values. The core states which input nodes

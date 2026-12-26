@@ -3,9 +3,8 @@
 - A renderer is set up by a program: plain Rust calling the library through a formal API. It
   creates objects (parts, values, units) and gives each references to the objects it reads or
   contains, so the system sees the structure as the code describes it (owner, 2026-12-21).
-- The Rust program is the primary way to describe a whole pipeline. A graph is a tool of the
-  editor, a view of a program, and no concept of the architecture or of the APIs (owner,
-  2026-12-24).
+- The Rust program is the primary way to describe a whole pipeline. A graph is no
+  concept of the architecture or of the APIs (owner, 2026-12-24).
 - The API is the description, not a graph format. Being Rust, the program is never limited
   by what a graph can say, and problems such as worlds larger than memory are solved in it as
   in any Rust program (owner, 2026-12-21). Graph files and graph text are retired (owner,
@@ -17,8 +16,9 @@
 - A hard-compiled program of the system runs on the CPU of each machine in the topology and
   manages the renderer there: setting programs up and running them, compiling, swapping
   built code, logging failures (owner, 2026-12-21).
-- What calls the renderer is in charge. The system may place work inside what it is given,
-  never beyond it (owner, 2026-12-21).
+- What calls the renderer is in charge. The system may place work inside a unit it is
+  given, never beyond it (owner, 2026-12-21; on moving work:
+  [Devices, APIs and kernels](devices-apis-and-kernels.md)).
 - A program may define components of its own: the structure takes a component the program
   defines, a value of the form the library's components have, which the host adds to the library
   it compiles with; it meets the same checks as a library component (owner, 2026-12-22).
@@ -27,7 +27,7 @@
   then shown as unchecked, never as correct.
 - **◇** Rust the system cannot see into (streaming from disk, talking to a server) stands
   among the parts as such a node, an opaque part, joined to them by edges like any other: it is scheduled
-  but not looked into, so it is neither fused, nor checked part by part, nor moved to another
+  but not looked into, so it is neither fused nor checked part by part, and can stand on no other
   device.
 - One program stands for one structure; which component a node runs and where it runs are named
   settings given to the program (on a command line, `share=light_rays walk.place=gpu`), not

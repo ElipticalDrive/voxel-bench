@@ -11,6 +11,9 @@
   than memory may be queried and serialised by nodes and by the program's code (owner,
   2026-12-23). A program's own supplier gives what changes and, to a reader made anew, all that
   is held now, as a shipped world's does.
+- The renderer knows of no server: the parts of a world arrive as changes of the world input,
+  wherever they come from (owner, 2026-12-26). Which parts are requested, and how, is an [open
+  question](open-questions.md).
 - Saving a world is an operation in the contract of the world's storage: it gives out what the
   storage holds in a raw form, to memory or straight to a file in a format others can read. So
   what is saved is what that storage holds (owner, 2026-12-26). **◇** It leaves by an output
@@ -48,13 +51,22 @@
   where the feature is requested, so both exist and what is not requested costs nothing.
   **◇** The feature concerns the share, not the shading's colour, and a share technique that
   does not support it is refused where it is requested, as with any feature.
-  The part holds a list of lights; a sun is a direction light with an angular size in it, and
-  sunlight is no concept within the structure.
-  A light's size is one feature, extent, stated by the view beside lighting and read only by
-  the lights input of a shading that casts rays across a light (owner, 2026-12-13). Without
-  it every light is seen at its centre, one ray along the one reduction of a light to a
-  point. A view asking it is refused for a structure holding any reader that sees lights only at
-  their centre.
+  The part holds a list of lights, each stating its colour and its intensity, of four kinds
+  (owner, 2026-12-26):
+  - *direction*: parallel and uniform, with a softness, its angular size;
+  - *point*: with a diameter;
+  - *ambient*: uniform and without direction;
+  - *area*: shining from a surface.
+
+  A sun is a direction light, and sunlight is no concept within the structure.
+  A light may carry a texture where its kind allows one, as if on a sphere around it: the light
+  leaving in a direction is changed by the texture's transparency there (owner, 2026-12-26).
+  **◇** That is a feature, by the rule of [Features](features.md).
+  A light's size (a softness, a diameter, an area) is one feature, extent, stated by the view
+  beside lighting and read only by the lights input of a shading that casts rays across a light
+  (owner, 2026-12-13). Without it every light that has a size is seen at its centre, one ray along
+  the one reduction of a light to a point. A view asking it is refused for a structure holding any
+  reader that sees lights only at their centre.
   Bounced light and ambient occlusion are features of the one shading by the world's lights,
   as a light's size is, with no shading type of their own; where both are asked, only the
   bounces are rendered (owner, 2026-12-23).

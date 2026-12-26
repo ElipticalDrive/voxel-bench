@@ -64,7 +64,7 @@ V5  o  must   goal(Project, "understanding how techniques behave") and not goal(
 V6  o  must   all r: Result | useful(r)                      -- a slow technique, a negative result
 V7  o  must   in_scope(Voxels) and in_scope(Meshes)          -- very large, mostly static worlds; fair amounts of mesh animation
 V8  o  must   all t: RendererTrait | in_scope(t)             -- OutOfCore: needs the disk or the network
-V8b o:12-13 must in_scope(WorldsBeyondMemory)                -- held whole by no renderer and no one machine; how it arrives: open
+V8b o:12-13 must in_scope(WorldsBeyondMemory)                -- held whole by no renderer and no one machine; how its parts arrive: [G23]
 V9  o  never  in_scope(Splats) or in_scope(DistanceFields) or in_scope(NeuralFields)   -- as the world
 V10 o  must   all p: Platform | supported(p)
 V11 o  never  some c | knows(c, IntelIntegrated)             -- it runs through the standard APIs
@@ -193,13 +193,13 @@ sort BackEnd
 ## The program
 R1  o:12-21 must "a renderer is set up by a program: plain Rust calling the library through a formal API; the system sees the structure as the code describes it"
 R2  o:12-21 is "the API is the description, not a graph format; the program is never limited by what a graph can say; graph files and graph text are retired"
-R2a o:12-24 is "the Rust program is the primary way to describe a whole pipeline; a graph is a tool of the editor, a view of a program, no concept of the architecture or of the APIs"
+R2a o:12-24 is "the Rust program is the primary way to describe a whole pipeline; a graph is no concept of the architecture or of the APIs"
 R3  o:12-21 may "a program is written by hand or generated"
 R4  o:12-21 never "a program needs a shape: a renderer function with fixed steps"
 R4a p  never  "the library names a camera, an image or rays as a step"
 R5  o:12-21 must "a hard-compiled program of the system on each machine's CPU sets programs up, runs them, compiles, swaps built code and logs failures"
-R6  o:12-21 must "what calls the renderer is in charge; the system places work inside what it is given, never beyond it"
-R7  p  may    "an opaque part: Rust the system schedules but does not look into, neither fused, checked part by part, nor moved"
+R6  o:12-21 must "what calls the renderer is in charge; the system places work inside a unit it is given, never beyond it"   -- [D24]
+R7  p  may    "an opaque part: Rust the system schedules but does not look into, neither fused nor checked part by part; it can stand on no other device"
 R7a o:12-22 may "a program defines components of its own: the structure takes such a component value, which the host adds to the library it compiles with; it meets the same checks as a library component"
 R7b o:12-24 may    "a program defines a node type of its own, as a struct in its Rust, and uses its nodes like any other"
 R7f p  may    "a program's own node type comes without a reference; its nodes are shown as unchecked, never as correct"
@@ -324,6 +324,7 @@ G7h o:12-09 never "the structure chooses when a part of a world is loaded" -- at
 G8w o:12-24 must   "every technique is agnostic to whether it reads part of a world or all of it, and is never told that something is missing"
 G8x o:12-24 must   "what stands in the place of an absent part of a world is decided by what supplies the world, written in the program's Rust"
 G8y o:12-23 may    "worlds larger than memory are queried and serialised by nodes and by the program's code"
+G23 o:12-26 must "the renderer knows of no server; the parts of a world arrive as changes of the world input, wherever they come from"   -- which are requested, and how: [X5]
 G22 o:12-26 must "saving a world is an operation in the contract of the world's storage: it gives out what the storage holds in a raw form, to memory or straight to a file in a format others can read; what is saved is what that storage holds"
 G22a p  must   "what is saved leaves by an output node and the program writes the file, so the renderer still changes no world; materials and lights are saved by the world's other parts"
 G8z o:12-24 may    "only what supplies an authoritative world gives a measure of completeness, and only where that world may be compared with another"
@@ -341,8 +342,11 @@ G20 o:12-24 must "coloured shadows are a feature: a light's share is one number,
 G20a p must   "a share technique not supporting coloured shadows is refused where they are requested, as with any feature; the feature concerns the share, not the shading's colour"
 G20b o:12-24 must "ambient occlusion is a share of its own, how open the sky is at a point, from 0 to 1, with its own node type and reference; it is no part of the light arriving from other surfaces"
 G8q o:12-23 must "the world is the only distributor of lights; a node may stand as a filter taking the lights and giving a new, pruned version of them, or the list of the ids of the lights taken into account"
-G8l o:12-08 is  "the lighting part holds a list of lights; a sun is a direction light with an angular size in it; sunlight is no concept within the structure"
-G8m o:12-13 is  "a light's size is one feature (extent), stated by the view beside lighting, read only by the lights input of a shading casting rays across a light; without it every light is seen at its centre by one reduction; a view asking it is refused for a structure holding a reader that sees lights only at their centre" -- [G8l]
+G8l o:12-08 is  "the lighting part holds a list of lights; a sun is a direction light; sunlight is no concept within the structure"
+G24 o:12-26 is  "a light states its colour and its intensity and is of one of four kinds: direction (parallel, uniform; a softness, its angular size), point (a diameter), ambient (uniform, without direction), area (shining from a surface)"
+G24a o:12-26 may "a light carries a texture where its kind allows one, as if on a sphere around it: the light leaving in a direction is changed by the texture's transparency there"
+G24b p is  "a light's texture is a feature [F1c]"
+G8m o:12-13 is  "a light's size (a softness, a diameter, an area) is one feature (extent), stated by the view beside lighting, read only by the lights input of a shading casting rays across a light; without it every light that has a size is seen at its centre by one reduction; a view asking it is refused for a structure holding a reader that sees lights only at their centre" -- [G8l]
 G8n o:12-23 is  "bounced light and ambient occlusion are features of the one shading by the world's lights, as a light's size is, with no shading type of their own; where both are asked only the bounces are rendered"
 G8r o:12-23 must "the picture, the reference too, always follows the threshold of faint lights, with no toggle for it; the view requests the threshold, a tunable number on a logarithmic knob"
 G8s p is  "the threshold's unit is stops below the view's white"
@@ -656,6 +660,9 @@ D23b o:12-25 may  "a machine names a fallback, a unit of the machine the program
 D23c p  must   "every node on a machine naming a fallback has code for the fallback; judged at every compile, the machine answering or not, and refused by the node's name"
 D23d o:12-25 must "the sections of a machine lost start fresh on its fallback, and what was made of them starts over; everything else keeps its state"
 D23e p  must   all p: Program | diverted(p) => (diverted(p) unless compiled_anew(p))   -- no return by itself; a restart tries the machine first
+D24 o:12-26 never "the system moves work from one device to another by itself"   -- it runs what the program states
+D24a o:12-26 may "the system shows a suggestion of a placement with the gain expected of it"
+D24b o:12-26 may "a program holds code that moves work between devices"
 
 # Devices
 D1  o  must   all d: Device, e: Device | same_rules(d, e) and "d and e are told apart only by" (apis(d), apis(e))
@@ -749,7 +756,7 @@ C1a p  must   decides(System, "what is called, when, in what order, and where re
 # Compile-time options
 C3  o:11-29 must all x | not affects_result(x) => x in Option and setting(x)
               -- anything not significantly affecting the deterministic functions of a structure's execution: fusion,
-              -- when and how code is built, caching, the order and placement of work the system chooses
+              -- when and how code is built, caching, the order of work the system chooses
 C3a p  must   all o: Option | has_setting_default(o)
 C3b p  must   all o: Option, g: Structure | valid(g) => runs(System, g) when "o is off"
 
@@ -1071,6 +1078,7 @@ F1  o  may    all f: Feature | not universal(f)
               -- Hdr: a headroom above none, requested like any feature [G9n]
 F1a o:12-09 is "post effects are no feature of a renderer: library components the program runs after its structure [G7c], kept supported as such"
 F1b o:12-24 is "a feature is a property of what the renderer is meant to give, or a technique that directly alters it; no thing in the code, where only its implementation in the nodes supporting it exists"
+F1c o:12-26 is "whatever is a property of the picture and costs more to give is a feature"
 F2  o  must   all f: FeatureSet | keeps_supported(f)
               -- with animated non-voxel instances integrated with the world, lighting integrated with meshes,
               -- transparent meshes and voxels among them
@@ -1150,6 +1158,8 @@ E1d o:12-25 must "beside each line that makes a node stand its component (a clic
 E1a o  must   editing_allowed("the document")                        -- always
 E1b o  must   all x | at_fault(x) => diagnostic_on(x, reason(x))   -- on the line of the node or edge at fault
 E1c o  must   all x | "x is a choice that cannot work" => shows(Editor, reason(x))
+E1g o:12-26 must "the editor shows the structure as built: a knob that changes what is built changes what is shown; nodes one line made several times stand side by side at that line"
+E1h p  must   "more than a few nodes made by one line are folded into one group with their count"
 E2  o  must   [G6a]                                           -- the editor owns everything beyond the boundary
 E3  o  must   "knobs and API are beside the node's line, devices beside its kernel's" and all x | "x can" => applies_live(x)
 E4  p  must   all k: Knob, n: Node | "k of n changed live" => remade(n) and "state(n) starts over, as at the first frame"
@@ -1189,6 +1199,5 @@ K6  p  never  counted_by_cases("progress")                    -- never by cases 
 
 ## Open questions
 X2  o:12-21 open "how the API exposes data types"
-X3  p  open   "how a topology is written through the API, and how much placement the system proposes"
-X4  p  open   "how the editor shows and edits a structure built by a Rust program"
-X1  o:12-08 open "the form of the world's lighting part: the kinds of light in its list beside direction lights (point and area lights, for one)"   -- [G8g]
+X3  p  open   "how a topology is written through the API"
+X5  o:12-26 open "which parts of a world larger than memory are requested, and how"

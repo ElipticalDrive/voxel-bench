@@ -4,6 +4,9 @@
 
 - A topology states which specific machines and devices are used, how they are connected and
   what data is transferred; it is described through the API (owner, 2026-12-21).
+- The system runs what the program states and never moves work from one device to another by
+  itself. It may show a suggestion with the gain expected of it. A program is free to hold code
+  that does move work (owner, 2026-12-26).
 - Its items are units of two kinds, CPUs and GPUs. A CPU unit is one CPU, or a group of CPUs
   standing in its place (a work group, under Splitting in [Edge types](edge-types.md)) (owner,
   2026-12-21). **◇** How many cores a unit owns is the program's choice.
