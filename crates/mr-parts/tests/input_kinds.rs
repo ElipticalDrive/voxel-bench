@@ -15,7 +15,7 @@ use mr_core::check::{Sampling, Score, check};
 use mr_core::known::{Expect, Frame, Known, given};
 use mr_core::structure::{Settings, Structure};
 use mr_core::{Access, BuiltStructure, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Library, MetaField, Out, Port, Program, Read, Write, component_of};
-use mr_testing::{built, stored_words};
+use mr_testing::{built, ports::{retain_inputs, retain_outputs}, stored_words};
 
 mod adds {
     type Words = Vec<u32>;
@@ -187,7 +187,7 @@ fn a_component_states_what_its_type_allows() {
         change(&mut c);
         mr_core::meta::refusal(&lib, "odd", &c)
     };
-    let without = |name: &'static str| move |c: &mut Component| c.inputs.retain(|p| p.name != name);
+    let without = |name: &'static str| move |c: &mut Component| retain_inputs(c, |p| p.name != name);
     let spared = |name: &'static str| move |c: &mut Component| c.inputs.iter_mut().filter(|p| p.name == name).for_each(|p| *p = p.clone().optional());
     let of_group = |name: &'static str| move |c: &mut Component| c.inputs.iter_mut().filter(|p| p.name == name).for_each(|p| *p = p.clone().one_of("either"));
     let needed = |name: &'static str| move |c: &mut Component| c.inputs.iter_mut().filter(|p| p.name == name).for_each(|p| *p = list(p.name));
@@ -213,8 +213,12 @@ fn a_component_states_what_its_type_allows() {
     assert_eq!(said(bare, &|c| c.inputs.push(list("fifth").optional())), odd(format!("its input `fifth` ({words}) is none its type names: {names}")));
     assert_eq!(said(whole, &|c| c.inputs.push(list("fourth"))), odd(format!("it has the input `fourth` ({words}) of its type 2 times, not once")));
     // Outputs: one every component gives, one some give, one the type does not name.
-    assert_eq!(said(whole, &|c| c.outputs.clear()), odd(format!("it has the output `sum` ({words}) of its type 0 times, not once")));
-    assert_eq!(said(whole, &|c| c.outputs.push(list("next"))), None);
+    assert_eq!(said(whole, &|c| retain_outputs(c, |_| false)), odd(format!("it has the output `sum` ({words}) of its type 0 times, not once")));
+    let given_too = |c: &mut Component| {
+        c.outputs.push(list("next"));
+        c.functions[0].writes.push(Write::Output { port: 1, how: Out::One });
+    };
+    assert_eq!(said(whole, &given_too), None);
     let gives = format!("`sum` ({words}); `next` ({words}), given by some components");
     assert_eq!(said(whole, &|c| c.outputs.push(list("more"))), odd(format!("its output `more` ({words}) is none its type names: {gives}")));
 }

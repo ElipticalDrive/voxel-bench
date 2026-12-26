@@ -16,13 +16,13 @@
 //! on: what gives it (a generator, an input, a producer, open functions, a node whose state is
 //! the GPU's) and reads it goes on; where making a node anew crashes, in the frame or in any
 //! producer, nothing changes anywhere.
-use mr_testing::{recorded, sorted_words};
+use mr_testing::{ports::retain_inputs, recorded, sorted_words};
 use mr_core::compile::said;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use mr_core::{
-    Access, ApiType, Builds, Component, Domain, DynNode, EdgeHow, Extent, Feature, FnDecl, GridSize,
+    Access, ApiType, Builds, Component, Domain, DynNode, EdgeHow, Extent, Feature, FnDecl,
     BuiltStructure, InputElement, Io,
     Library, Options, Out, Parts, Port, Program, Read, Stored, TypePart, Value, Write,
 };
@@ -2260,38 +2260,6 @@ fn reading_with(change: impl FnOnce(&mut Component)) -> Component {
     let mut c = technique(|c| c.inputs.iter().any(with)).expect("a part read only with a feature");
     change(&mut c);
     c
-}
-
-/// Takes from `c` the inputs `keep` refuses: its functions' reads of them go, and whatever
-/// names an input left by its index (a read, a domain, a grid's size, the input probed) names it
-/// where it now stands.
-fn retain_inputs(c: &mut Component, keep: impl Fn(&Port) -> bool) {
-    let kept: Vec<usize> = (0..c.inputs.len()).filter(|&i| keep(&c.inputs[i])).collect();
-    let now = |i: usize| kept.iter().position(|&k| k == i);
-    let moved = |i: &mut usize| *i = now(*i).expect("an input a domain, size or probe names stays");
-    let sized = |e: &mut GridSize| {
-        if let GridSize::Extent { input, .. } = e {
-            moved(input)
-        }
-    };
-    c.inputs.retain(|p| keep(p));
-    c.probes.iter_mut().for_each(moved);
-    for f in &mut c.functions {
-        f.reads.retain_mut(|r| match r {
-            Read::Input { input, .. } => now(*input).map(|i| *input = i).is_some(),
-            Read::State => true,
-        });
-        match &mut f.domain {
-            Domain::Items { input } => moved(input),
-            Domain::Grid(e) => sized(e),
-            Domain::Once | Domain::Open => {}
-        }
-        for w in &mut f.writes {
-            if let Write::Output { how: Out::Scatter(_, e) | Out::Whole(e), .. } = w {
-                sized(e)
-            }
-        }
-    }
 }
 
 /// A part its providers give on demand, read only with a feature, declares that feature, as a

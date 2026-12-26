@@ -28,6 +28,7 @@ use std::any::{Any, TypeId};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
+use mr_testing::ports::retain_inputs;
 use mr_core::check::{Sampling, Score, check, policy};
 use mr_core::known::{Expect, Frame, Known, given};
 use mr_core::picked::{OwnCases, give};
@@ -979,7 +980,7 @@ fn a_component_has_the_ports_of_the_type_it_states() {
     type Change = fn(&mut Component);
     let odd: [(Change, &str); 6] = [
         (|c| c.inputs.push(list("hint").optional()), "its input `hint` (Vec<u32>) is none its type names: `v` (Vec<u32>)"),
-        (|c| c.inputs.clear(), "it has the input `v` (Vec<u32>) of its type 0 times, not once"),
+        (|c| retain_inputs(c, |_| false), "it has the input `v` (Vec<u32>) of its type 0 times, not once"),
         (|c| c.inputs.push(list("v")), "it has the input `v` (Vec<u32>) of its type 2 times, not once"),
         (|c| c.outputs[0].name = "index", "its output `index` (Vec<u32>) is none its type names: `at` (Vec<u32>)"),
         (|c| c.inputs.push(list("more")), "its input `more` (Vec<u32>) is none its type names: `v` (Vec<u32>)"),
