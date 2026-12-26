@@ -263,6 +263,16 @@ impl<'a> Shown<'a> {
         Some((if self.fractional { f.corners[k] } else { f.coordinates(place) }, f.id))
     }
 
+    /// How far the coordinates of `f` go at `place` on `side` across the face and down it (its
+    /// picture whole: which of the two goes which way, not towards which end).
+    pub(crate) fn steps(&self, f: &Face, side: usize, place: [f32; 2]) -> ([f32; 2], [f32; 2]) {
+        match (self.fractional, f.turn & 1) {
+            (true, _) => f.steps(side, place),
+            (false, 0) => ([1.0, 0.0], [0.0, 1.0]),
+            (false, _) => ([0.0, 1.0], [1.0, 0.0]),
+        }
+    }
+
     /// How many texels of its texture, of size `[w, h]`, `f` shows at `place` on `side` across one
     /// side of a block, of columns and rows the more: with its corners' own coordinates how far they
     /// go there, both ways across the face at once; its picture whole, its larger side.

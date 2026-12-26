@@ -18,6 +18,19 @@ pub fn side(n: [f32; 3]) -> usize {
     2 * axis + usize::from(n[axis] < 0.0)
 }
 
+/// How far the way `w` in the world goes across `side` of a cell and down it, as seen from outside
+/// (what `ray_query::place` measures a place by). The same in WGSL: `levels_across`, of the levels.
+pub fn across(side: usize, [x, y, z]: [f64; 3]) -> [f64; 2] {
+    match side {
+        0 => [-z, -y],
+        1 => [z, -y],
+        2 => [x, z],
+        3 => [x, -z],
+        4 => [x, -y],
+        _ => [-x, -y],
+    }
+}
+
 /// [`side`] in WGSL, `ray_query_side(n)`: declared by every ray query port (its WGSL draws on
 /// it) and by any other port whose readers need it (a picture per side).
 pub const WGSL: &str = "

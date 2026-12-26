@@ -12,7 +12,9 @@
 //!
 //! The read chooses the filter by the features the node is made with: with mip levels (levels
 //! fed on the port `levels`) the texel of the level the ray's footprint at the hit chooses
-//! ([`levels`]); without, the nearest texel. A hit holding no footprint, or one of zero width (a
+//! ([`levels`]), or the mean of as many samples along the footprint's long side as the view's knob
+//! `anisotropy` lets it take (the value of the feature's member, a constant of built code); without,
+//! the nearest texel. A hit holding no footprint, or one of zero width (a
 //! hit along a ray no camera made: a shadow or bounce ray, or no feature footprint), is read at
 //! a point, level 0. So no shader names a filter: a filter added later is its feature, its ports
 //! and its arm of the read here, in Rust and in WGSL, and a shader added later reads through
@@ -52,22 +54,22 @@ pub(crate) type Features<R> = Has<Textured, Has<Fractional, Has<Mipped, R>>>;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Seen<'a> {
     pictures: Option<Shown<'a>>,
-    levels: Option<&'a Levels>,
+    levels: Option<(&'a Levels, i64)>,
 }
 
 impl<'a> Seen<'a> {
     /// Of the values of [`seen_ports`], each where its feature is on (the scalar code built together),
-    /// `fractional` with fractional coordinates.
+    /// `fractional` with fractional coordinates, the levels beside the most samples a read takes.
     #[inline]
-    pub fn of(pictures: Option<&'a pictures::Value>, fractional: bool, levels: Option<&'a levels::Value>) -> Seen<'a> {
-        Seen { pictures: pictures.map(|p| Shown::of(p, fractional)), levels: levels.map(|l| &**l) }
+    pub fn of(pictures: Option<&'a pictures::Value>, fractional: bool, levels: Option<(&'a levels::Value, i64)>) -> Seen<'a> {
+        Seen { pictures: pictures.map(|p| Shown::of(p, fractional)), levels: levels.map(|(l, most)| (&**l, most)) }
     }
 
     /// Of the inputs of [`seen_ports`] of `io`, the first at `first`, each read where the node is
     /// made with its feature (`f`).
     pub fn read(io: &'a Io, f: &impl Members, first: usize) -> Seen<'a> {
         let pictures = f.holds::<Textured>().then(|| io.input::<pictures::Value>(first));
-        let levels = f.holds::<Mipped>().then(|| io.input_if::<levels::Value>(first + 1)).flatten();
+        let levels = f.get::<Mipped>().and_then(|most| Some((io.input_if::<levels::Value>(first + 1)?, most)));
         Seen::of(pictures, f.holds::<Fractional>(), levels)
     }
 
@@ -81,20 +83,27 @@ impl<'a> Seen<'a> {
     /// it has a picture at the place on the side met, the texel the filter in force reads there; of
     /// a hit stating its own place in the map ([`crate::spot::InPicture`]) the texel there, filtered alike.
     /// With levels: the texel of the level the ray's footprint there chooses (the footprint in
-    /// `f64` by its definition, [`levels::footprint64`]; zero width, level 0); else the nearest
-    /// texel.
+    /// `f64` by its definition, [`levels::footprint64`]; zero width, level 0), or on a block's face
+    /// the mean of the samples along it the view lets the read take ([`Levels::along`]); else the
+    /// nearest texel.
     #[inline]
     pub fn surface(&self, at: impl Into<Spot>, list: &[super::Material]) -> Vec3 {
         let s: Spot = at.into();
         let levels = self.levels.filter(|_| s.cone != Cone::POINT);
         let foot = |texels| levels::footprint64(texels, f64::from(s.t), s.dir.map(f64::from), s.n.map(f64::from), s.cone);
         if let (Some(p), stated @ 1..) = (self.pictures, s.mapped.picture) {
-            let texel = stated.checked_sub(2).and_then(|n| levels.map_or_else(|| p.at(n, s.mapped.at), |l| l.at(p, n, &s.mapped, foot)));
+            let texel = stated.checked_sub(2).and_then(|n| levels.map_or_else(|| p.at(n, s.mapped.at), |(l, _)| l.at(p, n, &s.mapped, foot)));
             return texel.unwrap_or_else(|| super::colour(list, s.material));
         }
         match (self.pictures, levels) {
-            (Some(p), Some(l)) => {
-                l.texel(p, s.material, s.side, s.place, foot).unwrap_or_else(|| super::colour(list, s.material))
+            (Some(p), Some((l, most))) => {
+                let seen = if most > 1 {
+                    let axes = levels::axes(s.side, f64::from(s.t), s.dir.map(f64::from), s.n.map(f64::from), s.cone);
+                    l.along(p, s.material, s.side, s.place, axes, most)
+                } else {
+                    l.texel(p, s.material, s.side, s.place, foot)
+                };
+                seen.unwrap_or_else(|| super::colour(list, s.material))
             }
             _ => pictures::surface(list, self.pictures, s.material, || (s.side, s.place)),
         }
@@ -149,7 +158,7 @@ macro_rules! seen_holdings {
                     => pics: Option<&$crate::edges::the_world::materials::pictures::Value>,
                 fractional_coordinates: $crate::edges::the_world::materials::pictures::Fractional,
                 mip_levels: $crate::edges::the_world::materials::levels::Mipped
-                    => mips: Option<&$crate::edges::the_world::materials::levels::Value>
+                    => with mips: Option<&$crate::edges::the_world::materials::levels::Value>
             }
             $($post)*]);
     };
@@ -161,7 +170,7 @@ pub(crate) use seen_holdings;
 /// `[ray_query::holdings_code]`; `HEAD` as it takes it before its features).
 macro_rules! seen_code {
     ([$($m:tt)*] ($($head:tt)*); [$($pre:ident),*] $(; [$($post:ident),*])?) => {
-        $($m)*!($($head)*; [$($pre,)* textures, fractional_coordinates, mip_levels $($(, $post)*)?])
+        $($m)*!($($head)*; [$($pre,)* textures, fractional_coordinates, mip_levels(anisotropy) $($(, $post)*)?])
     };
 }
 pub(crate) use seen_code;
@@ -262,7 +271,9 @@ pub(crate) use seen_wgsl;
 /// The level read of [`seen_wgsl!`], its levels on the port `levels` (in the stored form
 /// [`levels`] states): `$self.level_texel(m, side, place, t, dir, n, cone, c)`, as
 /// [`Levels::texel`] reads with the footprint [`levels::footprint64`] states (in `f32`); a cone
-/// of zero width, level 0: `$self.texel(m, side, place, c)`; `c` where it has no texture there.
+/// of zero width, level 0: `$self.texel(m, side, place, c)`; `c` where it has no texture there. With
+/// the view's `anisotropy` above 1 (a constant of the code, nothing of it left at 1) as
+/// [`Levels::along`] reads; `$self.sampled(m, f, id, side, place, l, c)` one sample, of level `l`.
 /// `$self.level(id, foot)` the level the footprint `foot` chooses of the texture of number plus one
 /// `id`, `$self.nearest(id, l, p, c)` the texel of its level `l` nearest the coordinates `p`.
 macro_rules! level_texel_wgsl {
@@ -278,9 +289,37 @@ $with fractional_coordinates
     let s = $self.face_steps(f, side, place);
     let texels = max(f32(r.z) * length(s.xz), f32(r.w) * length(s.yw));
 $else
+    let s = select(vec4<f32>(1.0, 0.0, 0.0, 1.0), vec4<f32>(0.0, 1.0, 1.0, 0.0), ($any.pictures(f + 1u).w & 1u) != 0u);
     let texels = f32(max(r.z, r.w));
 $end
-    let l = $self.level(id, levels_footprint(texels, t, dir, n, cone));
+    var foot = levels_footprint(texels, t, dir, n, cone);
+    if ($knob.anisotropy > 1) {
+        let way = levels_way(side, dir);
+        let long = levels_footprint(1.0, t, dir, n, cone) * way;
+        let wide = (cone.x + cone.y * t * length(dir)) * vec2<f32>(-way.y, way.x);
+        let size = vec2<f32>(f32(r.z), f32(r.w));
+        let a = length(size * (long.x * s.xy + long.y * s.zw));
+        let b = length(size * (wide.x * s.xy + wide.y * s.zw));
+        let axis = select(long, wide, b > a);
+        foot = max(a, b);
+        let short = min(a, b);
+        if (foot > short) {
+            var taps = i32($knob.anisotropy);
+            if (foot < short * f32($knob.anisotropy)) { taps = i32(ceil(foot / short)); }
+            let l = $self.level(id, foot / f32(taps));
+            let on = levels_within(levels_within(vec2<f32>(-0.5, 0.5), place.x, axis.x), place.y, axis.y);
+            var sum = vec3<f32>(0.0);
+            for (var i = 0; i < $knob.anisotropy; i++) {
+                if (i >= taps) { break; }
+                let at = place + (on.x + (on.y - on.x) * (f32(i) + 0.5) / f32(taps)) * axis;
+                sum += $self.sampled(m, f, id, side, clamp(at, vec2<f32>(0.0), vec2<f32>(1.0)), l, c);
+            }
+            return sum / f32(taps);
+        }
+    }
+    return $self.sampled(m, f, id, side, place, $self.level(id, foot), c);
+}
+fn $self.sampled(m: u32, f: u32, id: u32, side: u32, place: vec2<f32>, l: u32, c: vec3<f32>) -> vec3<f32> {
     if (l == 0u) { return $self.texel(m, side, place, c); }
     return $self.nearest(id, l, $self.coordinates(f, side, place), c);
 }

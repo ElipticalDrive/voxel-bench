@@ -16,6 +16,17 @@
 //! stating its own place in the map says how far its coordinates go per unit
 //! ([`crate::spot::InPicture`]). Of columns and rows the more texels count.
 //!
+//! Where the view lets a read take more than one sample (its knob `anisotropy`, the value of
+//! [`Mipped`]), a block's face seen aslant is read along the long side of the ray's footprint: an
+//! ellipse on the face, as wide as the ray across the way the ray goes over it and longer along that
+//! way by the slope ([`axes`]). Of its two sides, each in texels, `n` is how many times the longer
+//! holds the shorter, rounded up, at most the knob's ([`samples`]); the mean of `n` samples evenly
+//! along the longer, each of the level a footprint an `n`th of it chooses ([`Levels::along`]; the
+//! rule of `EXT_texture_filter_anisotropic`, with the ray's footprint in place of a pixel's
+//! derivatives). What lies past the face's edge is left out, the samples spread over what is on it
+//! ([`within`]). A place in the map a hit states says how far its coordinates go and not which way,
+//! so it is read by one sample.
+//!
 //! Levels exist only with the feature [`MIP_LEVELS`] (read only where textures are): a port
 //! reading them exists only with it, and is optional (unconnected: the nearest texel, as
 //! without; the feature is then not supported).
@@ -39,13 +50,17 @@ mod tests;
 pub use crate::featured::MIP_LEVELS;
 
 /// [`MIP_LEVELS`] as a member of the set of features a node is made with (`crate::featured`):
-/// the levels are passed beside the set, by reference.
+/// the levels are passed beside the set, by reference; its value the most samples a read takes, the
+/// knob `anisotropy` of the view.
 pub struct Mipped;
 
 impl ElementPart for Mipped {
     const PART: TypePart = crate::featured::part(MIP_LEVELS);
-    type Value = ();
-    const NONE: () = ();
+    type Value = i64;
+    const NONE: i64 = 1;
+    fn made(k: &mr_core::Knobs) -> i64 {
+        k.recompiled("anisotropy").expect("a view reaches every node reading levels") as i64
+    }
 }
 
 /// The levels of every texture, by its number: of each, levels 1 and up.
@@ -140,6 +155,39 @@ pub(crate) fn footprint64(texels: f64, t: f64, dir: [f64; 3], n: [f64; 3], cone:
     texels * cone.at(t * len) / cos.max(1e-6)
 }
 
+/// The two sides of the ellipse a ray covers at a hit ([`footprint64`]'s) on `side` of a cell, whole,
+/// as ways across the face and down it, in units of the world: along the way the ray goes over the
+/// face, and across it. A ray straight on covers a circle, any way as good.
+pub(crate) fn axes(side: usize, t: f64, dir: [f64; 3], n: [f64; 3], cone: Cone) -> [[f64; 2]; 2] {
+    let [u, v] = crate::side::across(side, dir);
+    let len = u.hypot(v);
+    let [u, v] = if len > 0.0 { [u / len, v / len] } else { [1.0, 0.0] };
+    let long = footprint64(1.0, t, dir, n, cone);
+    let wide = cone.at(t * (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt());
+    [[long * u, long * v], [-wide * v, wide * u]]
+}
+
+/// How many samples a footprint `long` by `short` texels takes, at most `most`: as many as the
+/// longer side holds the shorter, rounded up; 1 of no footprint.
+pub(crate) fn samples(long: f64, short: f64, most: i64) -> i64 {
+    if most <= 1 || long.is_nan() || long <= short {
+        1
+    } else if long >= short * most as f64 {
+        most
+    } else {
+        (long / short).ceil() as i64
+    }
+}
+
+/// The part of the way `axis` centred at `place` that lies on the face, from its start to its end in
+/// lengths of it from its middle: -1/2 to 1/2 where all does.
+pub(crate) fn within(place: [f64; 2], axis: [f64; 2]) -> [f64; 2] {
+    (0..2).filter(|&i| axis[i] != 0.0).fold([-0.5, 0.5], |[from, to], i| {
+        let [a, b] = [0.0, 1.0].map(|edge| (edge - place[i]) / axis[i]);
+        [from.max(a.min(b)), to.min(a.max(b))]
+    })
+}
+
 /// The level a footprint `f` chooses among `count` levels past the picture: `floor(log2 f)`, 0
 /// where `f` is 1 or less (or not a number), at most `count`.
 pub fn level(f: f64, count: usize) -> usize {
@@ -158,6 +206,31 @@ impl Levels {
             0 => shown.texel(material, side, place),
             l => nearest(&levels[l - 1], shown.coordinates(f, side, place)),
         }
+    }
+
+    /// The colour of `material` on `side` at `place` seen with the footprint of sides `axes`
+    /// ([`axes`]), by at most `most` samples along the longer (see the module): their mean, summed in
+    /// `f64`; `None` where the material has no texture there.
+    pub(crate) fn along(&self, shown: Shown, material: u16, side: usize, place: [f32; 2], axes: [[f64; 2]; 2], most: i64) -> Option<Vec3> {
+        let (f, r) = shown.textures().mapped(material, side)?;
+        let (right, down) = shown.steps(f, side, place);
+        let gone = |a: [f64; 2], i: usize| f64::from(r.size[i]) * (a[0] * f64::from(right[i]) + a[1] * f64::from(down[i]));
+        let texels = axes.map(|a| gone(a, 0).hypot(gone(a, 1)));
+        let longer = usize::from(texels[1] > texels[0]);
+        let n = samples(texels[longer], texels[1 - longer], most);
+        let sample = |at| self.texel(shown, material, side, at, |_| texels[longer] / n as f64);
+        if n == 1 {
+            return sample(place);
+        }
+        let (axis, middle) = (axes[longer], place.map(f64::from));
+        let [from, to] = within(middle, axis);
+        let mut sum = [0.0; 3];
+        for i in 0..n {
+            let s = from + (to - from) * (i as f64 + 0.5) / n as f64;
+            let c = sample([0, 1].map(|k| (middle[k] + s * axis[k]).clamp(0.0, 1.0) as f32))?;
+            sum = [0, 1, 2].map(|k| sum[k] + f64::from(c[k]));
+        }
+        Some(sum.map(|c| (c / n as f64) as f32))
     }
 
     /// The texel at the place `s` a hit states, seen with the footprint `footprint` as
@@ -215,12 +288,34 @@ impl Levels {
     }
 }
 
-/// [`footprint`] in WGSL, `levels_footprint(texels, t, dir, n, cone)` (`cone`: width, spread).
+/// [`footprint`] in WGSL, `levels_footprint(texels, t, dir, n, cone)` (`cone`: width, spread);
+/// `levels_way(side, dir)` the way a ray goes over a side, of length 1 ([`axes`]), and
+/// `levels_within(s, p, a)` the part `s` of a way left by one of its two numbers ([`within`]).
 const FOOTPRINT_WGSL: &str = "
 fn levels_footprint(texels: f32, t: f32, dir: vec3<f32>, n: vec3<f32>, cone: vec2<f32>) -> f32 {
     let len = length(dir);
     let cos = abs(dot(dir, n)) / len;
     return texels * (cone.x + cone.y * t * len) / max(cos, 1e-6);
+}
+fn levels_across(side: u32, w: vec3<f32>) -> vec2<f32> {
+    if (side == 0u) { return vec2<f32>(-w.z, -w.y); }
+    if (side == 1u) { return vec2<f32>(w.z, -w.y); }
+    if (side == 2u) { return vec2<f32>(w.x, w.z); }
+    if (side == 3u) { return vec2<f32>(w.x, -w.z); }
+    if (side == 4u) { return vec2<f32>(w.x, -w.y); }
+    return vec2<f32>(-w.x, -w.y);
+}
+fn levels_way(side: u32, dir: vec3<f32>) -> vec2<f32> {
+    let w = levels_across(side, dir);
+    let len = length(w);
+    if (len > 0.0) { return w / len; }
+    return vec2<f32>(1.0, 0.0);
+}
+fn levels_within(s: vec2<f32>, p: f32, a: f32) -> vec2<f32> {
+    if (a == 0.0) { return s; }
+    let from_ = -p / a;
+    let to = (1.0 - p) / a;
+    return vec2<f32>(max(s.x, min(from_, to)), min(s.y, max(from_, to)));
 }
 ";
 

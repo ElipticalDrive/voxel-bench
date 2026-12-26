@@ -196,8 +196,9 @@ fn variant(held: u32) -> Port {
 /// lets a component accepting only level views be used on any view through it; `headroom` and
 /// `precision` state the form of the colour the structure gives out and need recompilation;
 /// `white` is the user's offset from the default white point, read by the program's mapping;
-/// `faintest_light`, needing recompilation, is how faint a light still counts.
-const KNOBS: &[InputKnob] = &[LEVEL, HEADROOM, PRECISION, WHITE, FAINTEST_LIGHT];
+/// `faintest_light`, needing recompilation, is how faint a light still counts,
+/// `anisotropy`, needing it too, how many samples a texture read takes at most.
+const KNOBS: &[InputKnob] = &[LEVEL, HEADROOM, PRECISION, WHITE, FAINTEST_LIGHT, ANISOTROPY];
 
 /// The headroom of the colour form above full white, in whole bits; 0 (none): SDR. More than the
 /// highest the colour's form holds is refused by it ([`HIGHEST`](crate::image::HIGHEST)).
@@ -264,6 +265,24 @@ pub(crate) const FAINTEST_LIGHT: InputKnob = InputKnob {
     member: "",
     recompiles: true,
     widens: true,
+};
+
+/// The most samples a texture read takes along the long side of its footprint, 1 one sample: read by
+/// the one read of pictures by their levels (`materials::levels`), the references' too.
+pub(crate) const ANISOTROPY: InputKnob = InputKnob {
+    knob: KnobDecl {
+        name: "anisotropy",
+        default: Some(1.0),
+        doc: "The most samples a texture read by mip levels takes along the long side of its footprint; 1: one sample.",
+        range: Some((1.0, 16.0)),
+        step: 1.0,
+        spacing: mr_core::Spacing::Logarithmic,
+        ..KnobDecl::NONE
+    },
+    apply: |_, _, _| {},
+    member: "",
+    recompiles: true,
+    widens: false,
 };
 
 /// Level views: the eye kept, the target lifted or lowered to the eye's height, the looking up

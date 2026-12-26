@@ -169,6 +169,9 @@ macro_rules! features {
     ([$n:ident: $x:ty => ref $fa:ident: $ft:ty $(, $($rest:tt)*)?]) => {
         mr_core::Has<$x, $crate::featured::features!([$($($rest)*)?])>
     };
+    ([$n:ident: $x:ty => with $fa:ident: $ft:ty $(, $($rest:tt)*)?]) => {
+        mr_core::Has<$x, $crate::featured::features!([$($($rest)*)?])>
+    };
     ([$n:ident: $x:ty $(=> $fa:ident: $ft:ty)? $(, $($rest:tt)*)?]) => {
         mr_core::Has<$x, $crate::featured::features!([$($($rest)*)?])>
     };
@@ -216,13 +219,20 @@ pub(crate) use featured;
 /// A group `group CTOR { NAME: TYPE => ARG: T, .. }` is its features in turn, each argument
 /// taken as stated, and passes the component's generic one value in their place, `CTOR(ARG, ..)`
 /// (each `None` where the node is made without its feature: the input it reads is then not
-/// given; of a feature stated without an argument, `NAME: TYPE`, whether it is on): a statement shared by components gives them a group, so a feature added to it
+/// given; of a feature stated without an argument, `NAME: TYPE`, whether it is on; of one stated
+/// `NAME: TYPE => with ARG: Option<T>`, the argument beside the feature's value): a statement shared by components gives them a group, so a feature added to it
 /// changes none of them.
 macro_rules! featured_set {
     (@level [group $c:path { $($g:tt)* } $(, $($rest:tt)*)?] [$($fargs:tt)*] [$($v:tt)*] [$($rf:tt)*]
         [$($nm:tt)*] [$($cont:tt)*] $sig:tt) => {
         $crate::featured::featured_set!(@group [$($g)*] [] [$c] [$($($rest)*)?] [$($fargs)*] [$($v)*] [$($rf)*]
             [$($nm)*] [$($cont)*] $sig);
+    };
+    (@group [$n:ident: $x:ty => with $fa:ident: $ft:ty $(, $($more:tt)*)?] [$($ga:tt)*] [$c:path] [$($rest:tt)*]
+        [$($fargs:tt)*] [$($v:tt)*] [$($rf:tt)*] [$($nm:tt)*] [$($cont:tt)*] $sig:tt) => {
+        $crate::featured::featured_set!(@group [$($($more)*)?]
+            [$($ga)* $fa.zip(mr_core::Members::get::<$x>(&<F as mr_core::Set>::NONE)),] [$c] [$($rest)*]
+            [$($fargs)*, $fa: $ft] [$($v)*] [$($rf)*] [$($nm)* ($n, $x)] [$($cont)*] $sig);
     };
     (@group [$n:ident: $x:ty => $fa:ident: $ft:ty $(, $($more:tt)*)?] [$($ga:tt)*] [$c:path] [$($rest:tt)*]
         [$($fargs:tt)*] [$($v:tt)*] [$($rf:tt)*] [$($nm:tt)*] [$($cont:tt)*] $sig:tt) => {
@@ -309,19 +319,22 @@ pub(crate) use featured_open;
 /// [`featured`] makes, `NAME` of the `Featured` the node's features choose: `featured_code!("NAME";
 /// [FEATURE NAMES])`, in the order stated.
 macro_rules! featured_code {
-    ($f:literal; [$($n:ident),*]) => {
-        concat!(module_path!(), "::holds::{Featured::<\n", $crate::featured::featured_lines!([$($n),*]), ">::", $f, "}\n")
+    ($f:literal; [$($n:tt)*]) => {
+        concat!(module_path!(), "::holds::{Featured::<\n", $crate::featured::featured_lines!([$($n)*]), ">::", $f, "}\n")
     };
 }
 pub(crate) use featured_code;
 
 /// The lines choosing the set of the features named, in order: each `Has` its type where the
-/// node is made with it (`$with NAME`), else `Not`; each feature once.
+/// node is made with it (`$with NAME`), else `Not`; each feature once. One written `NAME(KNOB)` is
+/// held at the value of that knob needing recompilation ([`mr_core::Valued`]).
 macro_rules! featured_lines {
     (@close $n:ident) => { ">" };
-    ([$($n:ident),*]) => {
+    (@open $k:ident) => { "::mr_core::Valued<" };
+    ([$($n:ident $(($k:ident))?),*]) => {
         concat!(
-            $("$with ", stringify!($n), "\n::mr_core::Has<::", module_path!(), "::holds::features::", stringify!($n),
+            $("$with ", stringify!($n), "\n::mr_core::Has<", $($crate::featured::featured_lines!(@open $k),)?
+                "::", module_path!(), "::holds::features::", stringify!($n), $(", $knob.", stringify!($k), ">",)?
                 ",\n$else\n::mr_core::Not<::", module_path!(), "::holds::features::", stringify!($n), ",\n$end\n",)*
             "::mr_core::Nil", $($crate::featured::featured_lines!(@close $n),)* "\n"
         )

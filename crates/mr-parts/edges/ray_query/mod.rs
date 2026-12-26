@@ -1366,9 +1366,9 @@ macro_rules! holdings_code {
     ($f:literal, [$($m:literal),* $(; $($of:literal),+)?], $hits:literal $(, $q:literal)? $(; const [$($k:ident),*])?) => {
         $crate::edges::ray_query::declared!(holdings_lines, [[$f $($(, $of)+)?] [$($m),*] [$($($k),*)?] []], $hits $(, $q)?)
     };
-    ($f:literal, [$($m:literal),* $(; $($of:literal),+)?], $hits:literal $(, $q:literal)?; [$($n:ident),*]
+    ($f:literal, [$($m:literal),* $(; $($of:literal),+)?], $hits:literal $(, $q:literal)?; [$($n:tt)*]
         $(; const [$($k:ident),*])?) => {
-        $crate::edges::ray_query::declared!(holdings_lines, [[$f $($(, $of)+)?] [$($m),*] [$($($k),*)?] [$($n),*]], $hits $(, $q)?)
+        $crate::edges::ray_query::declared!(holdings_lines, [[$f $($(, $of)+)?] [$($m),*] [$($($k),*)?] [$($n)*]], $hits $(, $q)?)
     };
     ($f:literal, $hits:literal $(, $q:literal)?; const $knobs:tt) => {
         $crate::edges::ray_query::holdings_code!($f, [], $hits $(, $q)?; const $knobs)
@@ -1418,7 +1418,7 @@ macro_rules! holdings_lines {
     };
     (@close $id:ident) => { ">" };
     (@features []) => { "" };
-    (@features [$($feat:ident),+]) => { concat!(",\n", $crate::featured::featured_lines!([$($feat),+])) };
+    (@features [$($feat:tt)+]) => { concat!(",\n", $crate::featured::featured_lines!([$($feat)+])) };
 }
 pub(crate) use holdings_lines;
 
@@ -2159,6 +2159,18 @@ mod tests {
         ];
         for (origin, dir, cell, exit) in cases {
             assert_eq!(exit_of(&Ray { origin, dir }, cell), exit, "from {origin:?} along {dir:?} out of {cell:?}");
+        }
+    }
+
+    /// A place on a side goes as [`crate::side::across`] says of the way gone in the world.
+    #[test]
+    fn a_place_goes_across_its_side_as_stated() {
+        for (axis, sign) in [0, 1, 2].iter().flat_map(|&a| [(a, 1.0), (a, -1.0)]) {
+            let mut n = [0.0; 3];
+            n[axis] = sign;
+            let at = |p: [f32; 3]| place(&Ray { origin: p, dir: [0.0; 3] }, 0.0, [0; 3], n).map(f64::from);
+            let (from, to) = (at([0.25, 0.5, 0.125]), at([0.5, 0.625, 0.75]));
+            assert_eq!([to[0] - from[0], to[1] - from[1]], crate::side::across(side(n), [0.25, 0.125, 0.625]), "{n:?}");
         }
     }
 
