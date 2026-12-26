@@ -2326,7 +2326,7 @@ fn a_feature_read_with_is_supported_only_where_what_exists_with_it_is_fed() {
     // A component, an output, the input reading a part on demand with a feature, the feature.
     let found = lib.components().iter().map(|(_, c)| c()).find_map(|c| {
         let (i, f) = c.inputs.iter().enumerate().find_map(|(i, input)| {
-            let needed = |f: &Feature| c.inputs.iter().any(|o| o.need == mr_core::Need::Optional && o.exists_with().contains(f));
+            let needed = |f: &Feature| c.inputs.iter().any(|o| o.need == mr_core::Need::Optional && o.exists_with() == [*f]);
             input.read_with().into_iter().find(needed).filter(|_| input.need != mr_core::Need::Optional).map(|f| (i, f))
         })?;
         let p = (0..c.outputs.len()).find(|&p| c.functions.iter().any(|g| g.writes_output(p) && g.reads_input(i)))?;
@@ -2337,6 +2337,32 @@ fn a_feature_read_with_is_supported_only_where_what_exists_with_it_is_fed() {
     assert!(supported_by(&c, p, |_| true).contains(f.name), "{}: every input bound", f.name);
     c.inputs[i].reads.iter_mut().filter(|(_, g)| *g == Some(f)).for_each(|(_, g)| *g = Some(SHINE));
     assert!(supported_by(&c, p, |_| false).contains(SHINE.name), "a feature nothing exists only with");
+}
+
+/// An optional input existing with two features together, left unbound, takes away the one it adds
+/// to the other: where another input exists with the first alone, the node does that one all the
+/// same; where each has an input of its own, or neither, both are lost.
+#[test]
+fn an_input_of_two_features_left_unbound_loses_the_one_it_adds() {
+    use mr_core::{Port, features::supported_by};
+    const OTHER: Feature = Feature { name: "other", ..SHINE };
+    let word = |name| Port::of::<u32>(name);
+    let supports = |more: Vec<Port>, bound: bool| {
+        let both = word("both").only_with(SHINE).only_with(OTHER).optional();
+        let inputs: Vec<Port> = more.into_iter().chain([both]).collect();
+        let reads = (0..inputs.len()).map(|input| Read::Input { input, how: Access::AtAny }).collect();
+        let writes = vec![Write::Output { port: 0, how: mr_core::Out::One }];
+        let functions = vec![FnDecl { reads, writes, ..FnDecl::new("f", Domain::Once) }];
+        let c = Component { inputs, outputs: vec![word("out")], functions, ..mr_parts::library().component("face_shade").unwrap() };
+        Vec::from_iter(supported_by(&c, 0, |_| bound))
+    };
+    let [shine, other] = [SHINE, OTHER].map(|f| move || word(f.name).only_with(f));
+    assert_eq!(supports(vec![shine()], false), [SHINE.name], "the first has an input alone");
+    assert!(supports(vec![shine(), other()], false).is_empty(), "each has an input alone");
+    assert!(supports(vec![], false).is_empty(), "neither has");
+    for more in [vec![shine()], vec![shine(), other()], vec![]] {
+        assert_eq!(supports(more, true), [OTHER.name, SHINE.name], "bound");
+    }
 }
 
 /// Hits are one type for every set of their parts, and so is every node object reading or

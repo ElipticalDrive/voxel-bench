@@ -11,7 +11,8 @@
 //! reads an input that declares it ([`Port::features`]: exists only with it, or reads a part
 //! given on demand only with it; an optional one only where it is bound: left unconnected, the
 //! structure does not use the feature) while no optional input of its node existing only with it is
-//! left unbound ([`supported_by`]), or when it carries an input whose bound value supports it, again
+//! left unbound ([`supported_by`]; of one existing with several features together, the feature it
+//! adds to the others is so lost, not one the node does without it), or when it carries an input whose bound value supports it, again
 //! while no optional input of its node existing only with it is left unbound: as if the type of the
 //! value it gives held a flag per feature. A feature read through a part its type gives by itself
 //! ([`crate::Follows`]) is supported only where something on the path gives that part, wherever
@@ -149,7 +150,8 @@ fn writers<'g>(structure: &'g BuiltStructure, comps: &[Option<Component>], n: us
 /// says (by name): those it exists only with, and those the inputs a function writing it reads
 /// declare ([`Port::features`]; an optional one only where it is bound), but none for which an
 /// input existing only with it ([`Port::exists_with`]) is optional and not bound: a feature is
-/// supported only where everything existing only with it is fed.
+/// supported only where everything existing only with it is fed (of an input existing with several
+/// together, the feature it adds to the others).
 pub fn supported_by(c: &Component, p: usize, bound: impl Fn(&str) -> bool) -> BTreeSet<&'static str> {
     let fed = |input: &Port| input.need != Need::Optional || bound(input.name);
     let unfed = unfed(c, &bound);
@@ -162,10 +164,18 @@ pub fn supported_by(c: &Component, p: usize, bound: impl Fn(&str) -> bool) -> BT
 }
 
 /// The features an optional input of `c` exists only with, left unbound (`bound`, by name): its
-/// node would do them in part at most.
+/// node would do them in part at most. Of one existing with several, those it adds to the others:
+/// not one that another input exists with while asking fewer of them, which the node does without
+/// it (light alone, where the input is of a feature refining it); all of them where none is so.
 fn unfed(c: &Component, bound: impl Fn(&str) -> bool) -> BTreeSet<&'static str> {
-    let left = c.inputs.iter().filter(|i| i.need == Need::Optional && !bound(i.name));
-    left.flat_map(|i| i.exists_with()).map(|f| f.name).collect()
+    let with = |i: &Port| i.exists_with().into_iter().map(|f| f.name).collect::<BTreeSet<_>>();
+    let each: Vec<BTreeSet<&'static str>> = c.inputs.iter().map(with).collect();
+    let left = c.inputs.iter().zip(&each).filter(|(i, _)| i.need == Need::Optional && !bound(i.name));
+    left.flat_map(|(_, all)| {
+        let without = |f: &&&'static str| each.iter().any(|e| e.contains(**f) && e.len() < all.len() && e.is_subset(all));
+        let adds: Vec<&'static str> = all.iter().filter(|f| !without(f)).copied().collect();
+        if adds.is_empty() { all.iter().copied().collect() } else { adds }
+    }).collect()
 }
 
 /// The features of `ungiven` lost at node `n`: it does none of them ([`ungiven`]).

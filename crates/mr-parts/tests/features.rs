@@ -87,9 +87,13 @@ type Rendered = (Vec<u32>, Vec<String>, Program);
 /// `name` with lighting set (or not) run for two frames: the image's words and the sources
 /// built; `None` where a device does not open here.
 fn rendered(name: &str, lighting: Option<f64>) -> Option<Rendered> {
-    let g = spine(name, lighting);
+    rendered_of(&spine(name, lighting), name)
+}
+
+/// [`rendered`] of the structure `g`, called `name`.
+fn rendered_of(g: &BuiltStructure, name: &str) -> Option<Rendered> {
     let seen = Arc::<Seen>::default();
-    let program = match reached(&g, &library(&seen), name) {
+    let program = match reached(g, &library(&seen), name) {
         Ok(p) => p,
         Err(None) => return None,
         Err(Some(e)) => panic!("{name}: {e}"),
@@ -127,6 +131,63 @@ fn the_spine_lit_and_unlit_are_alike_on_cpu_and_gpu() {
     assert_eq!((gpu_lit, gpu_unlit), (lit, unlit), "GPU = CPU");
     assert!(gpu_lit_src.iter().any(|s| s.contains("ights")), "the lights in the lit shader");
     assert!(!gpu_unlit_src.is_empty() && gpu_unlit_src.iter().all(|s| !s.contains("ights")), "{gpu_unlit_src:?}");
+}
+
+/// The spine shaded by the sky's light by side alone: a camera, a storage, a walk, primary rays
+/// and `face_shade`, no light of the world's lights; the last three on the GPU where `gpu`.
+fn by_side(s: &Structure, gpu: bool) {
+    let unit = gpu.then(|| s.unit(&["gpu"]).named("gpu"));
+    let view = s.input("camera data").named("view").field("w", 320).field("h", 200);
+    let world = s.input("world").named("world");
+    let cam = s.node("pinhole_camera").named("cam");
+    let store = s.node("dense_grid").named("store");
+    let walk = placed(s.node("dda").named("walk"), unit);
+    let prim = placed(s.node("primary").named("prim"), unit);
+    let shade = placed(s.node("face_shade").named("shade"), unit);
+    cam.read("view", view);
+    store.read("changes", world);
+    walk.read("volume", store.out("volume"));
+    prim.read("camera", cam.out("camera"));
+    prim.read("query", walk.out("query"));
+    prim.read("view", view);
+    shade.read("hits", prim.out("hits"));
+    shade.read("materials", world);
+    shade.read("sky", world);
+    shade.read("view", view);
+    s.output(shade.out("colour")).named("image");
+}
+
+/// What a program does: the functions it calls, those handing it an input's value among them, those
+/// its last run ran, and the values it stores for a node it runs, by edge.
+fn done(p: &Program) -> [Vec<String>; 3] {
+    let calls = p.calls();
+    let runs = |edge: &str| {
+        let reader = edge.split(" -> ").nth(1).and_then(|to| to.split('.').next()).expect("an edge into a node");
+        calls.iter().any(|c| c.split('.').next() == Some(reader))
+    };
+    let stored = p.edges().iter().filter(|e| matches!(e.how, mr_core::EdgeHow::Stored(_)) && runs(&e.edge)).map(|e| e.edge.clone());
+    [calls.clone(), p.ran(), stored.collect()]
+}
+
+/// Lit by the world's lights only where the view asks for lighting: without it the spine with
+/// shadow rays, bounces and occlusion gives the picture of the spine shaded by side, unlit as
+/// well, to the bit, calls the same functions (none handing it the lights) and stores the same
+/// values; no source built for it names a light. On the CPU and on the GPU.
+#[test]
+fn unlit_the_world_s_lights_leave_no_trace() {
+    for places in ["", " walk.place=gpu prim.place=gpu shade.place=gpu"] {
+        for asked in ["", " view.occlusion=1", " view.bounces=1 view.coloured_shadows=1 view.extent=1"] {
+            let lit = format!("spine-sunlit{asked}{places}");
+            let Some((image, sources, p)) = rendered(&lit, Some(0.0)) else { continue };
+            let mut plain = built(|s| by_side(s, !places.is_empty()));
+            set_field(&mut plain, "view", "lighting", Some(0.0));
+            let (want, _, plain) = rendered_of(&plain, "the spine by side").expect("a device opened just now");
+            assert_eq!(done(&p), done(&plain), "{lit}: functions called, run, values stored");
+            assert!(image == want, "{lit}: the picture is not that shaded by side");
+            let named = |s: &&String| s.split("::features::lighting").collect::<String>().contains("ights");
+            assert!(!sources.is_empty() && !sources.iter().any(|s| named(&s)), "{lit}: {sources:?}");
+        }
+    }
 }
 
 /// `multirenderer show` lists each output's supported and left-out features. The binary is the

@@ -11,7 +11,7 @@
 //! behind the first passes the media between it and the one before, as the node giving them says
 //! (`lit_shading::Behind::arrives`). With the feature `textures` (pictures fed on the port `pictures`) the
 //! material's colour is the texel at the place on the side hit where its material has a picture
-//! there.
+//! there. Without the feature `lighting` a surface is its material's colour, a miss black.
 mod known;
 
 use crate::edges::{
@@ -21,7 +21,7 @@ use crate::edges::{
     medium_stretch::{Between, Stretches},
     ray_query::{self, Behind, Full, Hit, Orientation, RayQuery, Set, panes::{layers, layers_knob, through}},
     sky_openness::{Occluded, Openness},
-    the_world::lighting::{lights::{self, Light}, sky::{sun, Lighted, Lights}},
+    the_world::lighting::{lights, sky::{sun, Lighted, Lights}},
     the_world::materials::{self, transmission::{self, Transparent}},
 };
 use crate::image::Rgb;
@@ -39,14 +39,12 @@ pub struct Node {
     features: mr_core::Chosen<holds::Features>,
 }
 
-/// What every surface of a pixel is shaded from: the pixel, the world's materials and lights,
-/// what is asked of other nodes there and the textures.
+/// What every surface of a pixel is shaded from: the pixel, the world's materials, what lights it
+/// (only with lighting) and the textures.
 struct Around<'a, 'b, L: ?Sized, O: ?Sized, A: ?Sized> {
     px: [u32; 2],
     list: &'a [materials::Material],
-    l: &'a Lights,
-    ls: &'a [Light],
-    asks: &'b Asks<'a, L, O, A>,
+    asks: Option<&'b Asks<'a, L, O, A>>,
     seen: materials::Seen<'a>,
 }
 
@@ -54,14 +52,18 @@ impl Node {
     /// The colour of one surface, hit `h` met along `ray`: a miss shows the sky; else the light of
     /// the sky's side, as far as the sky is open there, and of each light, its share seen from the
     /// hit point; and the light arriving there from other surfaces, the sky then taken as open.
+    /// Without lighting, its material's colour, a miss black.
     fn surface<L: Shares + ?Sized, O: Openness + ?Sized, A: Arriving + ?Sized>(&self, h: &Hit<Full>, ray: &Ray, a: &Around<L, O, A>) -> Rgb {
+        let Some(asks) = a.asks else {
+            return Rgb(if h.material == 0 { [0.0; 3] } else { a.seen.surface(h, a.list) });
+        };
         if h.material == 0 {
-            return Rgb(a.l.sky);
+            return Rgb(asks.sky.sky);
         }
         let (n, c) = (h.part::<Orientation>(), a.seen.surface(h, a.list));
         let p = sun::point(sun::at(ray, h.t), n);
-        let lit = |open| sun::lit(c, n, a.l, open, a.ls, p, self.faintest, |which, _, _| light_share::per_colour(a.asks.share, a.asks.coloured, p, which, a.px));
-        match (a.asks.arriving, a.asks.openness) {
+        let lit = |open| sun::lit(c, n, asks.sky, open, asks.lights, p, self.faintest, |which, _, _| light_share::per_colour(asks.share, asks.coloured, p, which, a.px));
+        match (asks.arriving, asks.openness) {
             (Some(others), _) => {
                 let (own, brought) = (lit(1.0), others.arriving(p, n, a.px));
                 Rgb([0, 1, 2].map(|k| own[k] + c[k] * brought[k]))
@@ -73,8 +75,9 @@ impl Node {
 }
 
 /// `colour` per pixel, for scalar code built together (one function per holding of its hits and of
-/// the query it calls, so the build names the types: [`holds`]). How open the sky is is given only
-/// with occlusion, the light arriving only with bounces, the query and the light let through only
+/// the query it calls, so the build names the types: [`holds`]). The sky's light, the lights and
+/// their shares are given only with lighting, how open the sky is with occlusion too, the light
+/// arriving with bounces too, the query and the light let through only
 /// with transparency.
 #[allow(clippy::too_many_arguments)]
 #[inline]
@@ -87,10 +90,10 @@ pub fn colour<
     extent: [u32; 2],
     h: &Hit<O>,
     list: &materials::Value,
-    l: &Lights,
-    ls: &lights::Value,
+    l: Option<&Lights>,
+    ls: Option<&lights::Value>,
     cam: &C,
-    share: &L,
+    share: Option<&L>,
     openness: Option<&N>,
     arriving: Option<&A>,
     stretch: Option<&M>,
@@ -100,14 +103,14 @@ pub fn colour<
     transmission: Option<&transmission::Value>,
 ) -> Rgb {
     let panes = query.and_then(|q| lit_shading::panes(q, transmission, seen.textures(), node.layers));
-    let asks = Asks { share, coloured: f.holds::<Coloured>(), openness, arriving };
-    let a = Around { px, list, l, ls, asks: &asks, seen };
+    let asks = Asks::of(l, ls, share, f.holds::<Coloured>(), openness, arriving);
+    let a = Around { px, list, asks: asks.as_ref(), seen };
     let first: &Ray = &cam.ray(px, extent);
     let media = lit_shading::between(stretch, node.media, first, px);
     through(h, first, panes.as_ref(), |gone| node.far - gone, |met, i, c| media.as_ref().map_or(c, |m| m.arrives(met, i, c)), |h, ray| node.surface(h, ray, &a))
 }
 materials::seen_holdings!([ray_query::holdings] colour<C: Camera, L: Shares, N: Openness, A: Arriving, M: Stretches, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
-    h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, share: &L,
+    h: &Hit<O>, list: &materials::Value, l: Option<&Lights>, ls: Option<&lights::Value>, cam: &C, share: Option<&L>,
     openness: Option<&N>, arriving: Option<&A>, stretch: Option<&M>, query: Option<&Q>) -> Rgb;
     []; [lighting: Lighted, occlusion: Occluded, bounces: Bounced, coloured_shadows: Coloured, transparency: Transparent => ref transmission: &transmission::Value,
     media_between_surfaces: Between]);
@@ -115,7 +118,7 @@ materials::seen_holdings!([ray_query::holdings] colour<C: Camera, L: Shares, N: 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         lit_shading::run(io, self.features, |px, h, ray, i: &Inputs| {
-            let a = Around { px, list: i.list, l: &i.sky, ls: i.lights, asks: &i.asks, seen: i.seen };
+            let a = Around { px, list: i.list, asks: i.asks.as_ref(), seen: i.seen };
             let media = i.media(self.media, ray, px);
             let arrives = |met: &[_], i, c| media.as_ref().map_or(c, |m| m.arrives(met, i, c));
             through::<_, Behind, _, _>(h, ray, i.panes(self.layers).as_ref(), |gone| self.far - gone, arrives, |h, ray| self.surface(h, ray, &a))
@@ -135,7 +138,7 @@ pub fn component() -> Component {
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(
-            "Reference: per surface the material's colour times the side's light, plus per light times its strength, n . toward and the share of it seen from the hit point, as the node giving the shares says, plus (with bounces) times the light arriving there from other surfaces, else (with occlusion) the side's light dimmed by how open the sky is there, as the nodes giving them say; sky on a miss; with transparency the surfaces met composited back to front in f64.",
+            "Reference: per surface the material's colour times the side's light, plus per light times its strength, n . toward and the share of it seen from the hit point, as the node giving the shares says, plus (with bounces) times the light arriving there from other surfaces, else (with occlusion) the side's light dimmed by how open the sky is there, as the nodes giving them say; sky on a miss; without lighting the material's colour, black on a miss; with transparency the surfaces met composited back to front in f64.",
             mr_core::node_maker(|k| {
                 let features = mr_core::made_with::<holds::Features>(k);
                 Box::new(Node { layers: layers(k), far: lit_shading::far(k, features), faintest: lights::faintest(k), media: lit_shading::media(k, features), features })
@@ -149,7 +152,11 @@ pub fn component() -> Component {
 #[cfg(test)]
 #[test]
 fn each_feature_left_out_gives_its_answers() {
-    for (without, answers) in [("transparency", known::opaque()), ("coloured_shadows", known::grey()), ("media_between_surfaces", known::clear())] {
+    let without = [
+        ("transparency", known::opaque()), ("coloured_shadows", known::grey()), ("lighting", known::unlit()),
+        ("media_between_surfaces", known::clear()),
+    ];
+    for (without, answers) in without {
         let c = component();
         let new = c.new.clone();
         let c = Component { new: mr_core::node_maker(move |k| new(&mr_core::Knobs { without: vec![without], ..k.clone() })), ..c };

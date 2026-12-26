@@ -94,11 +94,6 @@ pub fn port(name: &'static str) -> Port {
     crate::edges::the_world::port(name).reads("lighting.sky").code("wgsl", WGSL)
 }
 
-/// [`port`] of a shader lighting always: it supports lighting, and is the same not asked for it.
-pub(crate) fn always(name: &'static str) -> Port {
-    port(name).reads_with("lighting.sky", super::LIGHTING)
-}
-
 /// The same as [`Lights::side`] in WGSL: `lights_side(l, n)` the light of `l` on the side a
 /// surface of orientation `n` looks most towards.
 pub const WGSL: &str = "

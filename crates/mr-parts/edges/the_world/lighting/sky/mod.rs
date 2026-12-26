@@ -21,8 +21,8 @@ impl ElementPart for Lit {
     const NONE: Lights = Lights { sky: [0.0; 3], sides: [0.0; 6] };
 }
 
-/// [`LIGHTING`] as a member of the set of a node lighting always, asked for or not
-/// ([`lit::always`]).
+/// [`LIGHTING`] as a member of the set of a node taking what lights it as inputs of its own, given
+/// only with it.
 pub struct Lighted;
 
 impl ElementPart for Lighted {

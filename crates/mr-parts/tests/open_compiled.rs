@@ -97,7 +97,7 @@ fn every_native_component_with_open_functions_states_its_element_functions() {
 /// holding the orientation the maps read; `plain` another, holding no part).
 fn shadowed(query: &str) -> BuiltStructure {
     built(|s| {
-        let view = s.input("camera data").named("view").field("w", 320).field("h", 200);
+        let view = s.input("camera data").named("view").field("w", 320).field("h", 200).field("lighting", 1);
         let cam = s.node("pinhole_camera").named("cam");
         cam.read("view", view);
         let world = s.input("world").named("world");

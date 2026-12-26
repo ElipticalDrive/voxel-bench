@@ -85,7 +85,7 @@ fn walk_of<'s>(s: &'s Structure, walk: &str, reads: Reads, world: Input<'s>) -> 
 fn through(walk: &str, reads: Reads, gpu: bool, transparency: bool) -> BuiltStructure {
     built(|s| {
         let view = s.input("camera data").named("view").field("w", f64::from(SIZE[0])).field("h", f64::from(SIZE[1])).field("textures", 1);
-        let view = view.field("transparency", if transparency { 1 } else { 0 });
+        let view = view.field("lighting", 1).field("transparency", if transparency { 1 } else { 0 });
         let world = s.input("world").named("world");
         let unit = gpu.then(|| s.unit(&["gpu"]));
         let cam = s.node("pinhole_camera").named("cam");

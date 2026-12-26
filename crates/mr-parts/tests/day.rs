@@ -11,7 +11,7 @@ const SCREEN: [u32; 2] = [64, 40];
 /// The third frame's image of the spine shaded by shadow rays at `hour`, 45 degrees north.
 fn at(hour: f64) -> Image {
     let text = |s: &Structure| {
-        let view = s.input("camera data").named("view").field("w", 320).field("h", 200);
+        let view = s.input("camera data").named("view").field("w", 320).field("h", 200).field("lighting", 1);
         let cam = s.node("pinhole_camera").named("cam");
         cam.read("view", view);
         let world = s.input("world");

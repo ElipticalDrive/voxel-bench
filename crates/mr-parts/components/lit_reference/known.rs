@@ -315,6 +315,23 @@ pub fn grey() -> Vec<Known> {
     answers_of(true, false, true)
 }
 
+/// Those of a node made without lighting: a face its colour, a miss black, and through a pane (0.5,
+/// 0.25, 0.75) of the colour (1, 0.5, 0.25) behind it plus what it keeps of its own white; what a
+/// share, the sky and light arriving would tell is not there to be asked.
+#[cfg(test)]
+pub fn unlit() -> Vec<Known> {
+    let look = Look {
+        hits: vec![slab(4.0, 5), slab(1.0, 2), Hit::MISS],
+        slabs: vec![slab(1.0, 2), slab(5.0, 4)],
+        suns: &SUNS,
+        told: |_, _| NEVER,
+        openness: Some(Arc::new(PartlyOpen)),
+        media: NONE,
+    };
+    let colours = vec![[0.5, 0.25, 1.0], [1.0, 0.875, 0.4375], [0.0; 3]];
+    case(["faces, a pane and a miss unlit", "faces, a pane and a miss unlit, light arriving"], look, colours.clone(), colours).into()
+}
+
 /// Those of a node made without transparency: every surface opaque.
 #[cfg(test)]
 pub fn opaque() -> Vec<Known> {

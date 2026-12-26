@@ -45,6 +45,7 @@ fn scene(eye: [f32; 3], at: [f32; 3], parts: [&str; 4], gpu: bool, textures: boo
         let pose = ["x", "y", "z", "tx", "ty", "tz"].into_iter().zip(eye.into_iter().chain(at).map(f64::from));
         let side = f64::from(SIDE);
         let view = pose.fold(s.input("camera data").named("view").field("w", side).field("h", side), |v, (name, x)| v.field(name, x));
+        view.field("lighting", 1);
         if textures {
             view.field("textures", 1);
         }
@@ -180,7 +181,7 @@ impl Meshed<'_> {
             let pose = ["x", "y", "z", "tx", "ty", "tz"].into_iter().zip(self.eye.into_iter().chain(self.at).map(f64::from));
             let side = f64::from(SIDE);
             let view = pose.fold(s.input("camera data").named("view").field("w", side).field("h", side), |v, (name, x)| v.field(name, x));
-            view.field("textures", 1).field("mesh_textures", i32::from(self.asked));
+            view.field("lighting", 1).field("textures", 1).field("mesh_textures", i32::from(self.asked));
             if !self.also.is_empty() {
                 view.field(self.also, 1);
             }

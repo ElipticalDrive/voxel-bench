@@ -158,7 +158,7 @@ fn what_feeds_a_shading_s_feature_is_not_made_without_it() {
     let shading = |on: i32| {
         built(|s| {
             let view = s.input("camera data").named("view").field("w", 64).field("h", 40).field("textures", 1);
-            let view = view.field("mip_levels", on).field("footprint", on);
+            let view = view.field("lighting", 1).field("mip_levels", on).field("footprint", on);
             let world = s.input("world").named("world");
             let of = [("pinhole_camera", "cam"), ("dense_grid", "store"), ("dda", "walk"), ("primary", "prim")];
             let [cam, store, walk, prim] = of.map(|(c, id)| s.node(c).named(id));
