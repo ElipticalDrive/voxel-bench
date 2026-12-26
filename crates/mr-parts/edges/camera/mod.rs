@@ -298,8 +298,7 @@ impl Camera for Pinhole {
 
 /// A pinhole camera in WGSL (the code of a component giving a [`Pinhole`] as its words, see
 /// [`Pinhole::words`]); its one binding holds eye, forward, right, up, tan(fov / 2) and the shift.
-/// Its footprint's spread divided correctly rounded ([`crate::divide`]), as the CPU divides.
-pub const PINHOLE_WGSL: &str = concat!("
+pub const PINHOLE_WGSL: &str = "
 @group(0) @binding($bind.0) var<storage, read_write> $self.p: array<f32, 14>;
 fn $self.camera.ray(px: vec2<u32>, screen: vec2<u32>) -> Ray {
     let eye = vec3<f32>($self.p[0], $self.p[1], $self.p[2]);
@@ -307,15 +306,15 @@ fn $self.camera.ray(px: vec2<u32>, screen: vec2<u32>) -> Ray {
     let right = vec3<f32>($self.p[6], $self.p[7], $self.p[8]);
     let up = vec3<f32>($self.p[9], $self.p[10], $self.p[11]);
     let half = $self.p[12];
-    // From the frame's middle, divided last: a division may round here where the CPU's is exact,
-    // and the middle (0) must stay it.
+    // From the frame's middle, exact, and divided last: however a division rounds, the middle
+    // stays 0.
     let u = (f32(px.x) * 2.0 + 1.0 - f32(screen.x)) / f32(screen.y) * half;
     let v = ((f32(screen.y) - 1.0 - f32(px.y) * 2.0) / f32(screen.y) + $self.p[13]) * half;
     let dir = forward + (right * u + up * v);
     return Ray(eye, dir * (1.0 / sqrt(dot(dir, dir))));
 }
 fn $self.camera.cone(screen: vec2<u32>) -> vec2<f32> {
-    return vec2<f32>(0.0, $self.divide(2.0 * $self.p[12], f32(max(screen.y, 1u))));
+    return vec2<f32>(0.0, 2.0 * $self.p[12] / f32(max(screen.y, 1u)));
 }
 fn $self.camera.bounds(lo: vec3<f32>, hi: vec3<f32>, screen: vec2<u32>) -> vec4<u32> {
     let eye = vec3<f32>($self.p[0], $self.p[1], $self.p[2]);
@@ -345,14 +344,15 @@ fn $self.camera.bounds(lo: vec3<f32>, hi: vec3<f32>, screen: vec2<u32>) -> vec4<
     let hi_px = clamp(ceil(b) + 2.0, vec2<f32>(0.0), size);
     return vec4<u32>(vec2<u32>(lo_px), vec2<u32>(hi_px));
 }
-", crate::divide::divide_wgsl!());
+";
 
 impl Pinhole {
-    /// The ray through the centre of pixel `px` of a frame `screen` wide and high.
+    /// The ray through the centre of pixel `px` of a frame `screen` wide and high, by the formula
+    /// of [`PINHOLE_WGSL`]: from the frame's middle, exact, and divided last.
     fn through(&self, px: [u32; 2], screen: [u32; 2]) -> Ray {
-        let aspect = screen[0] as f32 / screen[1] as f32;
-        let u = ((px[0] as f32 + 0.5) / screen[0] as f32 * 2.0 - 1.0) * self.half * aspect;
-        let v = (1.0 - (px[1] as f32 + 0.5) / screen[1] as f32 * 2.0 + self.shift) * self.half;
+        let (w, h) = (screen[0] as f32, screen[1] as f32);
+        let u = (px[0] as f32 * 2.0 + 1.0 - w) / h * self.half;
+        let v = ((h - 1.0 - px[1] as f32 * 2.0) / h + self.shift) * self.half;
         let dir = math::add(self.forward, math::add(math::scale(self.right, u), math::scale(self.up, v)));
         Ray { origin: self.eye, dir: math::normalize(dir) }
     }
@@ -550,15 +550,6 @@ mod tests {
         assert_eq!(steps([4.0, 0.0, 1.0], [4.0, 0.0, 1.0]), None);
     }
 
-    /// The WGSL's form of a pinhole's direction in Rust (`PINHOLE_WGSL`, operation by operation).
-    fn wgsl_form(c: &Pinhole, px: [u32; 2], screen: [u32; 2]) -> Vec3 {
-        let (w, h) = (screen[0] as f32, screen[1] as f32);
-        let u = (px[0] as f32 * 2.0 + 1.0 - w) / h * c.half;
-        let v = ((h - 1.0 - px[1] as f32 * 2.0) / h + c.shift) * c.half;
-        let dir = math::add(c.forward, math::add(math::scale(c.right, u), math::scale(c.up, v)));
-        math::scale(dir, 1.0 / math::dot(dir, dir).sqrt())
-    }
-
     /// The direction in `f64` from the same `f32` axes, rounded once to `f32`.
     fn exact_direction(c: &Pinhole, px: [u32; 2], screen: [u32; 2]) -> Vec3 {
         let (w, h) = (f64::from(screen[0]), f64::from(screen[1]));
@@ -572,12 +563,13 @@ mod tests {
         [(d[0] / n) as f32, (d[1] / n) as f32, (d[2] / n) as f32]
     }
 
-    /// The largest rounding distance per element of each form from the exact direction, over a
-    /// spread of pixels, sizes and fields of view (printed with `--nocapture`).
+    /// The largest rounding distance per element of the ray's direction (one formula in Rust and
+    /// WGSL) from the exact one, over a spread of pixels, sizes and fields of view (printed with
+    /// `--nocapture`).
     #[test]
     fn ray_direction_forms_against_f64() {
-        let mut worst = [[0u64; 3]; 2];
-        let mut absolute = [0.0f64; 2];
+        let mut worst = [0u64; 3];
+        let mut absolute = 0.0f64;
         for (eye, target) in [([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]), ([3.7, 1.2, -5.3], [0.0, 0.0, 0.0]), ([1.0, 9.0, 2.0], [1.5, 0.0, 2.2])] {
             for fov in [20.0, 60.0, 90.0, 120.0] {
                 for shift in [0.0, 0.3] {
@@ -586,22 +578,19 @@ mod tests {
                         for k in 0..4000u32 {
                             let px = [k.wrapping_mul(2_654_435_761) % screen[0], k.wrapping_mul(40_503) % screen[1]];
                             let want = exact_direction(&c, px, screen);
-                            let forms = [c.ray(px, screen).dir, wgsl_form(&c, px, screen)];
-                            for (f, got) in forms.iter().enumerate() {
-                                for e in 0..3 {
-                                    worst[f][e] = worst[f][e].max(math::rounding_steps(got[e], want[e]));
-                                    let d = (f64::from(got[e]) - f64::from(want[e])).abs();
-                                    absolute[f] = absolute[f].max(d / math::UNIT_STEP);
-                                }
+                            let got = c.ray(px, screen).dir;
+                            for e in 0..3 {
+                                worst[e] = worst[e].max(math::rounding_steps(got[e], want[e]));
+                                let d = (f64::from(got[e]) - f64::from(want[e])).abs();
+                                absolute = absolute.max(d / math::UNIT_STEP);
                             }
                         }
                     }
                 }
             }
         }
-        eprintln!("ulp of the element itself from f64: cpu form {:?}, wgsl form {:?}", worst[0], worst[1]);
-        assert!(absolute[0] <= 4.0 && absolute[1] <= 3.0, "{absolute:?}");
-        eprintln!("steps of 2^-24 from f64: cpu form {:.1}, wgsl form {:.1}", absolute[0], absolute[1]);
+        eprintln!("ulp of the element itself from f64: {worst:?}; steps of 2^-24: {absolute:.1}");
+        assert!(absolute <= 3.0, "{absolute}");
     }
 }
 
