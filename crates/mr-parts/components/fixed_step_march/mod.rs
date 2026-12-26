@@ -3,8 +3,9 @@
 //! Lossy by design: a cell the ray crosses between two samples is missed, the distance of a hit
 //! is the sample's (up to a step past the face), and the face (the hit's orientation) is
 //! guessed from the last step, the one of the axes whose cell index changed that was crossed
-//! last (from the point of entry for a first sample). It scores below 100 % against the
-//! references, by the cells it misses; a step far below the cells' size scores nearer to it.
+//! last (from the point of entry for a first sample); and at most [`MOST`] samples of a ray are
+//! taken, so what stands farther than that many steps is missed, however long the ray. It scores below 100 %
+//! against the references, by the cells it misses; a step far below the cells' size scores nearer to it.
 use crate::edges::{
     ray_query::{self, Finds, Hit, Members},
     voxel_volume::{self, VoxelVolume, stepping},

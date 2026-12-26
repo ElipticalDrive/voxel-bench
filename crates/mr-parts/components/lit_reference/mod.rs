@@ -29,11 +29,12 @@ use crate::nodes::lit_shading::{self, Asks, Inputs};
 use mr_core::{Component, DynNode, Io, Members, Ray};
 
 /// The node: the most surfaces met along one ray, how strong a light counts (`lights::faintest`),
-/// whether its view asks for media and the features it is made with.
+/// how far media between surfaces are gathered (where its view asks for them) and the features it is
+/// made with.
 pub struct Node {
     layers: u32,
     faintest: f32,
-    media: bool,
+    media: Option<f32>,
     features: mr_core::Chosen<holds::Features>,
 }
 
@@ -134,7 +135,10 @@ pub fn component() -> Component {
         known: mr_core::known_maker(known::answers),
         ..Component::new(
             "Reference: per surface the material's colour times the side's light, plus per light times its strength, n . toward and the share of it seen from the hit point, as the node giving the shares says, plus (with bounces) times the light arriving there from other surfaces, else (with occlusion) the side's light dimmed by how open the sky is there, as the nodes giving them say; sky on a miss; with transparency the surfaces met composited back to front in f64.",
-            mr_core::node_maker(|k| Box::new(Node { layers: layers(k), faintest: lights::faintest(k), media: lit_shading::media(k), features: mr_core::made_with::<holds::Features>(k) })),
+            mr_core::node_maker(|k| {
+                let features = mr_core::made_with::<holds::Features>(k);
+                Box::new(Node { layers: layers(k), faintest: lights::faintest(k), media: lit_shading::media(k, features), features })
+            }),
         )
     })
 }

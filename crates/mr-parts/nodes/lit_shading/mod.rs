@@ -29,7 +29,7 @@ use crate::edges::{
     field::{self, Field},
     light_share::{self, COLOUR, Coloured},
     medium_stretch::{self, Between, Gathered, Stretches, exact},
-    ray_query::{self, Asked, Full, Held, Hit, RayQuery, Set, laid, bodies::{Walk, cells, stretches}, panes::{BEHIND, Lets, Met, Panes, Passes, Way, on}},
+    ray_query::{self, Asked, Full, Held, Hit, RayQuery, Set, laid, bodies::{self, Walk, cells, stretches}, panes::{BEHIND, Lets, Met, Panes, Passes, Way, on}},
     sky_openness::{self, Openness},
     the_world::{self, lighting::{lights::{self, Light}, sky::{self, Lights}}, materials::{self, Seen, levels, pictures, transmission::{self, Transparent}}},
 };
@@ -133,10 +133,10 @@ pub fn panes<'a, Q: ?Sized>(
     })
 }
 
-/// Whether the view of a node of this type made with `k` asks for media: without them, what they do
-/// between surfaces is nothing.
-pub fn media(k: &mr_core::Knobs) -> bool {
-    k.input_holds(1, MEDIA.name)
+/// How far the media between surfaces are gathered by a node of this type made with `k` and the
+/// features `f` (`bodies::far`): only where they hold them and its view asks for media.
+pub fn media(k: &mr_core::Knobs, f: impl Members) -> Option<f32> {
+    (f.holds::<Between>() && k.input_holds(1, MEDIA.name)).then(|| bodies::far(k))
 }
 
 /// The media behind the first surface a pixel's ray meets, for a shading going on through surfaces:
@@ -145,6 +145,8 @@ pub struct Behind<'a, M: ?Sized> {
     pub stretch: &'a M,
     pub ray: &'a Ray,
     pub px: [u32; 2],
+    /// How far along it they are gathered.
+    pub far: f32,
 }
 
 impl<M: Stretches + ?Sized> Behind<'_, M> {
@@ -159,7 +161,7 @@ impl<M: Stretches + ?Sized> Behind<'_, M> {
     /// the one before it, for the references: through the stretches between them ([`stretches`]),
     /// the farthest first, each asked for its bounds rounded to f32 once, in f64.
     pub fn arrives(&self, met: &[Met], i: usize, c: [f64; 3]) -> [f64; 3] {
-        let cells = cells(met.iter().flat_map(|m| m.crossed.iter().chain([&m.way])).map(|way| &way.h));
+        let cells = cells(met.iter().flat_map(|m| m.crossed.iter().chain([&m.way])).map(|way| &way.h), self.far);
         let at = |i: usize| met[..=i].iter().map(|m| m.crossed.len() + 1).sum::<usize>() - 1;
         let between = stretches(&cells[at(i - 1)..at(i)], cells[at(i)].from);
         between.iter().rev().fold(c, |c, s| exact(self.stretch, self.ray, [s.from, s.to], s.which, self.px, c))
@@ -167,10 +169,10 @@ impl<M: Stretches + ?Sized> Behind<'_, M> {
 }
 
 /// The media behind the first surface along `ray`, pixel `px`'s, as `stretch` says they do: only
-/// where it is given and the view asks for `media`.
+/// where it is given and the view asks for them, as far as `media` says ([`media()`]).
 #[inline]
-pub fn between<'a, M: Stretches + ?Sized>(stretch: Option<&'a M>, media: bool, ray: &'a Ray, px: [u32; 2]) -> Option<Behind<'a, M>> {
-    stretch.filter(|_| media).map(|stretch| Behind { stretch, ray, px })
+pub fn between<'a, M: Stretches + ?Sized>(stretch: Option<&'a M>, media: Option<f32>, ray: &'a Ray, px: [u32; 2]) -> Option<Behind<'a, M>> {
+    stretch.zip(media).map(|(stretch, far)| Behind { stretch, ray, px, far })
 }
 
 /// What a shading asks of other nodes at a hit: the shares of the lights, each colour's where
@@ -203,8 +205,8 @@ pub struct Inputs<'a> {
 
 impl<'a> Inputs<'a> {
     /// The media behind the first surface along `ray`, pixel `px`'s: only with media between
-    /// surfaces, and where the view asks for `media`.
-    pub fn media<'r>(&'r self, media: bool, ray: &'r Ray, px: [u32; 2]) -> Option<Behind<'r, dyn Stretches + Send + Sync + 'a>> {
+    /// surfaces, and where the view asks for them, as far as `media` says ([`media()`]).
+    pub fn media<'r>(&'r self, media: Option<f32>, ray: &'r Ray, px: [u32; 2]) -> Option<Behind<'r, dyn Stretches + Send + Sync + 'a>> {
         between(self.stretch, media, ray, px)
     }
 
@@ -250,15 +252,15 @@ pub fn through<O: Members, I: Set, Q: RayQuery<I> + ?Sized, S: Passes, M: Stretc
 ) -> Rgb {
     let mut way = Way::first(h.kept_in(Full::NONE), ray);
     let Some(panes) = panes else { return shade(&way.h, ray) };
-    let (mut walk, mut light) = (Walk::behind(&way.h), Gathered::EYE);
+    let (mut walk, mut light) = (media.map(|m| (m, Walk::behind(&way.h, m.far))), Gathered::EYE);
     for k in 1..=panes.layers {
         light.surface(*shade(&way.h, &way.ray), panes.share(&way.h));
         if way.h.material == 0 || light.left == [0.0; 3] || k == panes.layers {
             break;
         }
         let mut on = |way: &Way| {
-            if let Some(media) = media {
-                media.on(&mut walk, way, &mut light);
+            if let Some((media, walk)) = &mut walk {
+                media.on(walk, way, &mut light);
             }
         };
         way = panes.behind(&way, |_| BEHIND, &mut on);

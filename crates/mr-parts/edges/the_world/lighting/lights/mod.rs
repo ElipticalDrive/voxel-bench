@@ -34,9 +34,6 @@ impl ElementPart for Extended {
     const NONE: () = ();
 }
 
-/// How far a shadow ray towards a direction light goes, in units of its direction.
-pub(crate) const FAR: f32 = 1000.0;
-
 /// A light's kind, its first word.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u32)]
@@ -110,10 +107,10 @@ pub(crate) fn toward(l: &Light, p: [f32; 3]) -> Vec3 {
 }
 
 /// Where a shadow ray from `p` along `toward` (plus the extent) meets the light, in units of
-/// its direction: [`FAR`] for a direction light, else the distance to it.
-pub fn reach(l: &Light, p: [f32; 3]) -> f32 {
+/// its direction: `far` ([`far()`]) for a direction light, else the distance to it.
+pub fn reach(l: &Light, p: [f32; 3], far: f32) -> f32 {
     match l.kind {
-        Kind::Direction => FAR,
+        Kind::Direction => far,
         _ => offset(l, p).1,
     }
 }
@@ -128,6 +125,12 @@ pub fn strength(l: &Light, p: [f32; 3]) -> Vec3 {
             l.strength.map(|c| c / sq)
         }
     }
+}
+
+/// How far a ray towards a direction light goes, in units of its direction: the view's knob
+/// `light_reach` reaching a node made with `k` (WGSL: `$knob.light_reach`).
+pub fn far(k: &mr_core::Knobs) -> f32 {
+    k.recompiled("light_reach").expect("a view reaches every node casting rays towards the lights") as f32
 }
 
 /// The strength from which on a light counts at a point: 2^-n, n the view's knob
@@ -290,8 +293,8 @@ fn light_toward(l: Light, p: vec3<f32>) -> vec3<f32> {
     let o = light_offset(l, p);
     return light_over(o, light_length(o));
 }
-fn light_reach(l: Light, p: vec3<f32>) -> f32 {
-    if (l.kind == 1u) { return 1000.0; }
+fn light_reach(l: Light, p: vec3<f32>, far: f32) -> f32 {
+    if (l.kind == 1u) { return far; }
     return light_length(light_offset(l, p));
 }
 fn light_strength(l: Light, p: vec3<f32>) -> vec3<f32> {
@@ -530,9 +533,9 @@ mod tests {
     fn each_kind_states_its_direction_reach_strength_and_extent_from_a_point() {
         let p = [1.0, 0.0, 0.0];
         let d = Light::direction([0.0, 1.0, 0.0], [0.5; 3], 0.0);
-        assert_eq!((toward(&d, p), reach(&d, p), strength(&d, p), extent(&d, p)), ([0.0, 1.0, 0.0], FAR, [0.5; 3], ([0.0; 3], [0.0; 3])));
+        assert_eq!((toward(&d, p), reach(&d, p, 7.0), strength(&d, p), extent(&d, p)), ([0.0, 1.0, 0.0], 7.0, [0.5; 3], ([0.0; 3], [0.0; 3])));
         let s = Light::point([1.0, 2.0, 0.0], [4.0; 3]);
-        assert_eq!((toward(&s, p), reach(&s, p), strength(&s, p), extent(&s, p)), ([0.0, 1.0, 0.0], 2.0, [1.0; 3], ([0.0; 3], [0.0; 3])));
+        assert_eq!((toward(&s, p), reach(&s, p, 1.0), strength(&s, p), extent(&s, p)), ([0.0, 1.0, 0.0], 2.0, [1.0; 3], ([0.0; 3], [0.0; 3])));
         let a = Light { kind: Kind::Area, u: [0.5, 0.0, 0.0], v: [0.0, 0.0, 1.0], ..s };
         assert_eq!(extent(&a, p), ([0.25, 0.0, 0.0], [0.0, 0.0, 0.5]));
         let wide = Light { size: 0.5, ..d };

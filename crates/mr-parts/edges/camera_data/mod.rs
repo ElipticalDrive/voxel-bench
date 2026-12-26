@@ -198,7 +198,7 @@ fn variant(held: u32) -> Port {
 /// `white` is the user's offset from the default white point, read by the program's mapping;
 /// `faintest_light`, needing recompilation, is how faint a light still counts,
 /// `anisotropy`, needing it too, how many samples a texture read takes at most.
-const KNOBS: &[InputKnob] = &[LEVEL, HEADROOM, PRECISION, WHITE, FAINTEST_LIGHT, ANISOTROPY];
+const KNOBS: &[InputKnob] = &[LEVEL, HEADROOM, PRECISION, WHITE, FAINTEST_LIGHT, LIGHT_REACH, MEDIA_REACH, ANISOTROPY];
 
 /// The headroom of the colour form above full white, in whole bits; 0 (none): SDR. More than the
 /// highest the colour's form holds is refused by it ([`HIGHEST`](crate::image::HIGHEST)).
@@ -266,6 +266,34 @@ pub(crate) const FAINTEST_LIGHT: InputKnob = InputKnob {
     recompiles: true,
     widens: true,
 };
+
+/// How far a thing may stand from a point and still hide a light with a direction from it, in units of
+/// distance: read by every node casting rays towards the world's lights (`lights::far`), the
+/// references too. A light with a place hides behind what stands before it, however far.
+pub(crate) const LIGHT_REACH: InputKnob = reach(
+    "light_reach",
+    1000.0,
+    "How far from a point a thing may stand and still shadow it from a light that has a direction alone, as the sun.",
+);
+
+/// How far along the camera's ray the world's media are gathered, in units of distance: read by
+/// every node following a ray through them (`ray_query::bodies::far`), the references too.
+pub(crate) const MEDIA_REACH: InputKnob = reach(
+    "media_reach",
+    128.0,
+    "How far from the eye the world's media are seen; beyond it they take away and add no light.",
+);
+
+/// A knob of a distance, by its ratio, up to one no world made reaches.
+const fn reach(name: &'static str, default: f64, doc: &'static str) -> InputKnob {
+    InputKnob {
+        knob: KnobDecl { name, default: Some(default), doc, range: Some((1.0, 65536.0)), spacing: mr_core::Spacing::Logarithmic, ..KnobDecl::NONE },
+        apply: |_, _, _| {},
+        member: "",
+        recompiles: true,
+        widens: false,
+    }
+}
 
 /// The most samples a texture read takes along the long side of its footprint, 1 one sample: read by
 /// the one read of pictures by their levels (`materials::levels`), the references' too.

@@ -7,12 +7,13 @@
 //! strength read at the middle of the stretch.
 //!
 //! The boxes: `tile` by `tile` pixels of the view (fewer at its right and bottom ends) by
-//! `slices` slices in t along the rays, slice k from [`FAR`] (k / slices)^2 to [`FAR`]
-//! ((k + 1) / slices)^2, so thinner near the eye. Per box and light one share, asked of the node
+//! `slices` slices in t along the rays, slice k from f (k / slices)^2 to
+//! f ((k + 1) / slices)^2, f how far media are gathered (`bodies::far`), so thinner near the eye.
+//! Per box and light one share, asked of the node
 //! giving them for the point at the middle of the slice's t on the ray of the tile's middle pixel
 //! (one number, or per colour with the feature `coloured_shadows`). A part of a stretch of a
 //! pixel's ray sees of a light the share the box holding the part's middle does. A part beyond the
-//! last slice (a surface farther than [`FAR`]) is in no box: the share is asked for its own middle.
+//! last slice (a stretch asked for beyond f) is in no box: the share is asked for its own middle.
 //! Lossy by design: a box's one point stands for all of it, so a shaft's edge is as coarse as the
 //! boxes, and a box whose point lies inside a surface is dark in front of it too.
 //!
@@ -28,13 +29,11 @@ use crate::edges::{
     camera_data::View,
     light_share::{self, Coloured, Shares},
     medium_stretch::{self, Seen, Stretches},
+    ray_query::bodies,
     the_world::lighting::{lights, media, sky::{self, sun}},
 };
 use crate::nodes::medium_stretches::{self, CAMERA, LIGHTS, LIT, MEDIA, SHARE, VIEW};
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Members, Ray, Read, Spacing, Write};
-
-/// How far from the eye the boxes reach.
-const FAR: f32 = 128.0;
 
 /// The boxes of the view's volume and which lights each sees.
 struct Boxes {
@@ -42,6 +41,8 @@ struct Boxes {
     tile: u32,
     /// The slices of a tile.
     slices: u32,
+    /// How far from the eye they reach.
+    far: f32,
     /// The tiles in a row of the view.
     across: u32,
     /// The lights of the list.
@@ -53,15 +54,15 @@ struct Boxes {
 }
 
 impl Boxes {
-    /// The boxes of a tile's side and a number of slices, holding nothing yet; a share of each
-    /// colour where `coloured`.
-    fn new(tile: u32, slices: u32, coloured: bool) -> Self {
-        Boxes { tile, slices, across: 0, lights: 0, seen: vec![], coloured }
+    /// The boxes of a tile's side and a number of slices up to `far`, holding nothing yet; a share
+    /// of each colour where `coloured`.
+    fn new(tile: u32, slices: u32, far: f32, coloured: bool) -> Self {
+        Boxes { tile, slices, far, across: 0, lights: 0, seen: vec![], coloured }
     }
 
     /// The middle of slice `k` in t.
     fn middle(&self, k: u32) -> f32 {
-        FAR * (k * k + (k + 1) * (k + 1)) as f32 / (2 * self.slices * self.slices) as f32
+        self.far * (k * k + (k + 1) * (k + 1)) as f32 / (2 * self.slices * self.slices) as f32
     }
 
     /// Asks `share` of every box how much of each of `lights` lights it sees, for a view of `extent`
@@ -92,7 +93,7 @@ impl Boxes {
     /// `px` sees; `None` beyond the last slice.
     #[inline]
     fn sees(&self, px: [u32; 2], t: f32, i: usize) -> Option<[f32; 3]> {
-        let k = (self.slices as f32 * (t / FAR).sqrt()) as u32;
+        let k = (self.slices as f32 * (t / self.far).sqrt()) as u32;
         let tile = px[1] / self.tile * self.across + px[0] / self.tile;
         (k < self.slices).then(|| {
             let at = (tile * self.slices + k) as usize * self.lights + i;
@@ -116,7 +117,7 @@ pub struct Node {
 /// own `call` alike.
 #[inline]
 pub fn inject<C: Camera + ?Sized, L: Shares + ?Sized, F: Members>(node: &mut Node, view: &View, cam: &C, ls: &lights::Value, share: &L, f: F) {
-    let mut boxes = Boxes::new(node.tile, node.slices, f.holds::<Coloured>());
+    let mut boxes = Boxes::new(node.tile, node.slices, node.boxes.far, f.holds::<Coloured>());
     boxes.ask([view.w, view.h], ls.len(), cam, share);
     node.boxes = Arc::new(boxes);
 }
@@ -202,7 +203,7 @@ pub fn component() -> Component {
                 let whole = |name| k.get(name).max(1.0) as u32;
                 let features = mr_core::made_with::<holds::Features>(k);
                 let (tile, slices) = (whole("tile"), whole("slices"));
-                Box::new(Node { steps: medium_stretches::steps(k), faintest: lights::faintest(k), features, tile, slices, boxes: Arc::new(Boxes::new(tile, slices, false)) })
+                Box::new(Node { steps: medium_stretches::steps(k), faintest: lights::faintest(k), features, tile, slices, boxes: Arc::new(Boxes::new(tile, slices, bodies::far(k), false)) })
             }),
         )
     })

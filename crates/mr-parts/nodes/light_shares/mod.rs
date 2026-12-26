@@ -95,16 +95,19 @@ pub struct Around<Q, F> {
     pictures: Kept,
     transmission: Option<transmission::Value>,
     layers: u32,
+    /// How far a light with a direction alone reaches ([`lights::far`]).
+    pub far: f32,
 }
 
 impl<Q: Finds, F: Members> Around<Q, F> {
     /// Of the inputs of [`ports_through`] its function reads, those existing only with a feature
-    /// given with it.
+    /// given with it; its rays meeting at most `layers` surfaces and going as `far` as its lights
+    /// reach.
     #[inline]
     pub fn of(
-        lights: &lights::Value, query: Q, features: F, pictures: Kept, transmission: Option<&transmission::Value>, layers: u32,
+        lights: &lights::Value, query: Q, features: F, pictures: Kept, transmission: Option<&transmission::Value>, (layers, far): (u32, f32),
     ) -> Around<Q, F> {
-        Around { lights: lights.clone(), query, features, pictures, transmission: transmission.cloned(), layers }
+        Around { lights: lights.clone(), query, features, pictures, transmission: transmission.cloned(), layers, far }
     }
 
     /// Light `which` of the world's list; past it, none.

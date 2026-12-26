@@ -34,15 +34,16 @@ fn passing<I: Set, Q: RayQuery<I> + ?Sized, S: Passes, const N: usize>(
 }
 
 /// The share of `light` seen from `origin`, in `N` numbers ([`light_share::numbers`]): the mean over
-/// `rays` rays, ray `i` along `dir(i)` up to the light ([`lights::reach`]), of what goes along
-/// each: without `panes` (transparency off) all or nothing, every surface stopping it; with them
+/// `rays` rays, ray `i` along `dir(i)` up to the light ([`lights::reach`], a direction light's
+/// `far`), of what goes along each: without `panes` (transparency off) all or nothing, every surface stopping it; with them
 /// the light the surfaces met let through (the product of their shares, summed exactly over the
 /// rays). The one statement of it for a technique casting rays towards the lights.
+#[allow(clippy::too_many_arguments)]
 #[inline]
 pub fn seen<I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?Sized, S: Passes, const N: usize>(
-    query: &Q, panes: Option<&Panes<B, S>>, origin: [f32; 3], light: &Light, rays: u32, dir: impl Fn(u32) -> [f32; 3],
+    query: &Q, panes: Option<&Panes<B, S>>, origin: [f32; 3], light: &Light, far: f32, rays: u32, dir: impl Fn(u32) -> [f32; 3],
 ) -> [f32; N] {
-    let reach = lights::reach(light, origin);
+    let reach = lights::reach(light, origin, far);
     let ray = |i| Ray { origin, dir: dir(i) };
     let Some(panes) = panes else {
         let free = (0..rays).filter(|&i| query.cast(&ray(i), reach).is_none()).count();
@@ -64,9 +65,9 @@ pub fn seen<I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?Sized, S:
 #[allow(clippy::too_many_arguments)]
 #[inline]
 pub fn across<I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?Sized, S: Passes, const N: usize>(
-    query: &Q, panes: Option<&Panes<B, S>>, origin: [f32; 3], light: &Light, d: [f32; 3], px: [u32; 2], rays: u32, across: bool,
+    query: &Q, panes: Option<&Panes<B, S>>, origin: [f32; 3], light: &Light, far: f32, d: [f32; 3], px: [u32; 2], rays: u32, across: bool,
 ) -> [f32; N] {
-    let one = || seen(query, panes, origin, light, 1, |_| d);
+    let one = || seen(query, panes, origin, light, far, 1, |_| d);
     if !across {
         return one();
     }
@@ -74,7 +75,7 @@ pub fn across<I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?Sized, 
     if u.iter().chain(&v).all(|&c| c == 0.0) {
         return one();
     }
-    seen(query, panes, origin, light, rays, |i| {
+    seen(query, panes, origin, light, far, rays, |i| {
         let [a, b] = lights::shape(light).place(px, i);
         let (x, y) = (a as f32 * (1.0 / sun::HALF as f32), b as f32 * (1.0 / sun::HALF as f32));
         [0, 1, 2].map(|k| d[k] + (x * u[k] + y * v[k]))
@@ -100,7 +101,7 @@ $with extent
 $else
     let none = true;
 $end
-    let reach = light_reach(l, origin);
+    let reach = light_reach(l, origin, $knob.light_reach);
     let rays = select(clamp(u32($knob.rays), 1u, 16u), 1u, none);
     var free = 0;
     for (var i = 0u; i < rays; i++) {
@@ -123,6 +124,9 @@ mod tests {
     use super::*;
     use crate::edges::ray_query::{Hit, Plain};
 
+    /// As far as a light reaches here.
+    const FAR: f32 = 1000.0;
+
     /// A roof: the plane y = 1 over x from `from` to `to` (every z), met within tmax.
     struct Roof {
         from: f32,
@@ -143,7 +147,7 @@ mod tests {
     /// The share of `sun` seen at `p` under `roof` by `rays` rays across it at pixel `px`.
     fn share(roof: &Roof, p: [f32; 3], sun: &Light, px: [u32; 2], rays: u32) -> f32 {
         let dir = lights::toward(sun, p);
-        let [s] = across::<Plain, _, Plain, Roof, _, 1>(roof, None::<&Panes<Roof>>, p, sun, dir, px, rays, true);
+        let [s] = across::<Plain, _, Plain, Roof, _, 1>(roof, None::<&Panes<Roof>>, p, sun, FAR, dir, px, rays, true);
         s
     }
 
@@ -179,7 +183,7 @@ mod tests {
             let from = f() * 4.0 - 2.0;
             let roof = Roof { from, to: from + f() * 8.0 };
             let origin = [f() * 4.0 - 2.0, f() * 0.5, f()];
-            let one = if roof.cast(&Ray { origin, dir: d }, lights::FAR).is_none() { 1.0 } else { 0.0 };
+            let one = if roof.cast(&Ray { origin, dir: d }, FAR).is_none() { 1.0 } else { 0.0 };
             hidden += u32::from(one == 0.0);
             assert_eq!(share(&roof, origin, &sun, [i % 320, i % 200], 1 + i % 16), one, "case {i}");
         }

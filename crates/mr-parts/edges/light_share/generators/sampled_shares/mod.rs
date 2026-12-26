@@ -36,6 +36,8 @@ const TRUTH: u32 = 16;
 pub struct Node {
     rays: u32,
     layers: u32,
+    /// How far a light with a direction alone reaches.
+    far: f32,
     features: mr_core::Chosen<holds::Features>,
 }
 
@@ -51,9 +53,9 @@ impl<Q: Finds, F: Members> Shares for Sampled<Q, F> {
         let shares: [f64; N] = match *rays {
             Some(rays) => {
                 let places = (0..rays).map(|i| exact::drawn(lights::shape(&light).place(px, i)));
-                exact::sampled::<Plain, Q, Exiting, Q, _, N>(&a.query, panes.as_ref(), p, &light, across, places)
+                exact::sampled::<Plain, Q, Exiting, Q, _, N>(&a.query, panes.as_ref(), p, &light, a.far, across, places)
             }
-            None => exact::seen_fraction::<Plain, Q, Exiting, Q, _, N>(&a.query, panes.as_ref(), p, &light, across, TRUTH),
+            None => exact::seen_fraction::<Plain, Q, Exiting, Q, _, N>(&a.query, panes.as_ref(), p, &light, a.far, across, TRUTH),
         };
         shares.map(|s| s as f32)
     }
@@ -65,7 +67,7 @@ impl<Q: Finds, F: Members> Shares for Sampled<Q, F> {
 pub fn share<Q: Finds, F: Members>(
     node: &Node, lights: &lights::Value, query: Q, f: F, pictures: Kept, transmission: Option<&transmission::Value>,
 ) -> Sampled<Q, F> {
-    Sampled(Around::of(lights, query, f, pictures, transmission, node.layers), Some(node.rays))
+    Sampled(Around::of(lights, query, f, pictures, transmission, (node.layers, node.far)), Some(node.rays))
 }
 
 /// The truth of [`share`], alike.
@@ -73,7 +75,7 @@ pub fn share<Q: Finds, F: Members>(
 pub fn truth<Q: Finds, F: Members>(
     node: &Node, lights: &lights::Value, query: Q, f: F, pictures: Kept, transmission: Option<&transmission::Value>,
 ) -> Sampled<Q, F> {
-    Sampled(Around::of(lights, query, f, pictures, transmission, node.layers), None)
+    Sampled(Around::of(lights, query, f, pictures, transmission, (node.layers, node.far)), None)
 }
 materials::kept_featured!(share, truth<Q: Finds>(node: &Node, lights: &lights::Value, query: Q) -> Sampled<Q, F>;
     [extent: Extended]; [transparency: Transparent => ref transmission: &transmission::Value, coloured_shadows: Coloured]);
@@ -121,6 +123,7 @@ pub fn component() -> Component {
                 Box::new(Node {
                     rays: (k.get("rays") as u32).clamp(1, MOST),
                     layers: layers(k),
+                    far: lights::far(k),
                     features: mr_core::made_with::<holds::Features>(k),
                 })
             }),
@@ -131,6 +134,20 @@ pub fn component() -> Component {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What stands 1200 away shadows a point where the view's lights reach 2000.
+    #[test]
+    fn a_light_reaches_as_far_as_the_view_says() {
+        let c = reference();
+        let new = c.new.clone();
+        let farther = move |k: &mr_core::Knobs| {
+            let recompiling = k.recompiling.iter().map(|&(n, v)| (n, if n == "light_reach" { 2000.0 } else { v })).collect();
+            new(&mr_core::Knobs { recompiling, ..k.clone() })
+        };
+        let c = Component { new: mr_core::node_maker(farther), ..c };
+        mr_core::known::run(&c, &known::far(0.0)).unwrap_or_else(|e| panic!("{e}"));
+        assert!(mr_core::known::run(&c, &known::far(1.0)).is_err());
+    }
 
     /// Made without some of its features, the node gives the answers of the rest: each set's its
     /// own (those with every feature are the ones it is trusted by).

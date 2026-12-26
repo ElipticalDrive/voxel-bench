@@ -21,7 +21,8 @@ fn narrow(light: &Light, origin: [f32; 3]) -> bool {
     u.iter().chain(&v).all(|&c| c == 0.0)
 }
 
-/// The share of the whole of `light` seen from `origin` ([`sampled`]), independent of any
+/// The share of the whole of `light` seen from `origin` ([`sampled`], a direction light reaching as
+/// `far`), independent of any
 /// technique's places: one ray in f64 at the middle of each of its shape's equal-area cells
 /// (`lights::Shape::cells`, `side` squared of them), so where every surface stops a ray the answer is off the true
 /// fraction only by the cells the shadow's outline crosses, within `lights::Shape::bound` per
@@ -29,11 +30,11 @@ fn narrow(light: &Light, origin: [f32; 3]) -> bool {
 /// 127 / 4096).
 #[allow(clippy::too_many_arguments)]
 pub fn seen_fraction<I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?Sized, S: Passes, const N: usize>(
-    query: &Q, panes: Option<&Panes<B, S>>, origin: [f32; 3], light: &Light, across: bool, side: u32,
+    query: &Q, panes: Option<&Panes<B, S>>, origin: [f32; 3], light: &Light, far: f32, across: bool, side: u32,
 ) -> [f64; N] {
     // Its places made only where there is more than one ray.
     let cells = if across && !narrow(light, origin) { lights::shape(light).cells(side) } else { vec![] };
-    sampled(query, panes, origin, light, across, cells.into_iter())
+    sampled(query, panes, origin, light, far, across, cells.into_iter())
 }
 
 /// The share `c` of light let through, per colour, in `N` numbers as
@@ -66,15 +67,15 @@ pub fn drawn([x, y]: [i32; 2]) -> [f64; 2] {
     [x, y].map(|c| f64::from(c) / f64::from(sun::HALF))
 }
 
-/// The share of `light` seen from `origin`, in `N` numbers: the mean over rays towards the
-/// `places` on its shape of what goes along each, all where it meets nothing of `query` and else
+/// The share of `light` seen from `origin`, in `N` numbers: the mean over rays up to it
+/// (`lights::reach`, a direction light's `far`) towards the `places` on its shape of what goes along each, all where it meets nothing of `query` and else
 /// nothing, or with `panes` what goes [`passing`] through them; each ray's
 /// direction in f64 ([`towards`]), the share in f64; no extent, or not `across`: one ray along d.
 #[allow(clippy::too_many_arguments)]
 pub fn sampled<I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?Sized, S: Passes, const N: usize>(
-    query: &Q, panes: Option<&Panes<B, S>>, origin: [f32; 3], light: &Light, across: bool, places: impl Iterator<Item = [f64; 2]>,
+    query: &Q, panes: Option<&Panes<B, S>>, origin: [f32; 3], light: &Light, far: f32, across: bool, places: impl Iterator<Item = [f64; 2]>,
 ) -> [f64; N] {
-    let reach = lights::reach(light, origin);
+    let reach = lights::reach(light, origin, far);
     let along = |dir: [f32; 3]| -> [f64; N] {
         let ray = Ray { origin, dir };
         match panes {
@@ -101,8 +102,8 @@ mod tests {
     use crate::edges::ray_query::{Hit, Plain};
 
     /// [`super::seen_fraction`] where every surface stops a ray, in one number.
-    fn seen_fraction<Q: RayQuery<Plain>>(query: &Q, origin: [f32; 3], light: &Light) -> f64 {
-        super::seen_fraction::<_, _, _, _, _, 1>(query, None::<&Panes<Q>>, origin, light, true, 64)[0]
+    fn seen_fraction<Q: RayQuery<Plain>>(query: &Q, origin: [f32; 3], light: &Light, far: f32) -> f64 {
+        super::seen_fraction::<_, _, _, _, _, 1>(query, None::<&Panes<Q>>, origin, light, far, true, 64)[0]
     }
 
     /// A roof: the plane y = 1 where x is at least `edge` (every z), met within tmax. Seen from the
@@ -123,6 +124,8 @@ mod tests {
         }
     }
 
+    /// As far as a light reaches here.
+    const FAR: f32 = 1000.0;
     const UP: [f32; 3] = [0.0, 1.0, 0.0];
     const RADIUS: f32 = 0.0625;
 
@@ -143,17 +146,17 @@ mod tests {
     /// centre 1/2, and at edges anywhere across it the analytic fraction, each within the bound.
     #[test]
     fn the_true_fraction_knows_its_answers() {
-        assert_eq!(seen_fraction(&Roof { edge: 1.0e9 }, [0.0; 3], &light(RADIUS)), 1.0);
-        assert_eq!(seen_fraction(&Roof { edge: -1.0e9 }, [0.0; 3], &light(RADIUS)), 0.0);
-        let half = seen_fraction(&Roof { edge: 0.0 }, [0.0; 3], &light(RADIUS));
+        assert_eq!(seen_fraction(&Roof { edge: 1.0e9 }, [0.0; 3], &light(RADIUS), FAR), 1.0);
+        assert_eq!(seen_fraction(&Roof { edge: -1.0e9 }, [0.0; 3], &light(RADIUS), FAR), 0.0);
+        let half = seen_fraction(&Roof { edge: 0.0 }, [0.0; 3], &light(RADIUS), FAR);
         assert!((half - 0.5).abs() <= BOUND, "through the centre: {half}");
         for i in -20..=20 {
             let e = f64::from(i) / 16.0;
-            let got = seen_fraction(&Roof { edge: (e * f64::from(RADIUS)) as f32 }, [0.0; 3], &light(RADIUS));
+            let got = seen_fraction(&Roof { edge: (e * f64::from(RADIUS)) as f32 }, [0.0; 3], &light(RADIUS), FAR);
             assert!((got - seen_beyond(e)).abs() <= BOUND, "edge at {e}: {got} against {}", seen_beyond(e));
         }
-        assert_eq!(seen_fraction(&Roof { edge: 0.0 }, [0.0; 3], &light(0.0)), 0.0);
-        assert_eq!(seen_fraction(&Roof { edge: 1.0e-3 }, [0.0; 3], &light(0.0)), 1.0);
+        assert_eq!(seen_fraction(&Roof { edge: 0.0 }, [0.0; 3], &light(0.0), FAR), 0.0);
+        assert_eq!(seen_fraction(&Roof { edge: 1.0e-3 }, [0.0; 3], &light(0.0), FAR), 1.0);
     }
 
     /// The places' share against the true fraction over 4096 pixels at a roof's edge half the
@@ -166,10 +169,10 @@ mod tests {
     fn places_drawn_wrongly_are_caught_against_the_true_fraction() {
         let (rays, m) = (8u32, 4096u32);
         let roof = Roof { edge: RADIUS * 0.5 };
-        let truth = seen_fraction(&roof, [0.0; 3], &light(RADIUS));
+        let truth = seen_fraction(&roof, [0.0; 3], &light(RADIUS), FAR);
         let limit = 4.0 * 0.5 / f64::from(rays * m).sqrt() + BOUND;
         let mean = |place: &dyn Fn([u32; 2], u32) -> [i32; 2]| {
-            let sum: f64 = (0..m).map(|i| sampled::<_, _, _, _, _, 1>(&roof, None::<&Panes<Roof>>, [0.0; 3], &light(RADIUS), true, (0..rays).map(|k| drawn(place([i % 64, i / 64], k))))[0]).sum();
+            let sum: f64 = (0..m).map(|i| sampled::<_, _, _, _, _, 1>(&roof, None::<&Panes<Roof>>, [0.0; 3], &light(RADIUS), FAR, true, (0..rays).map(|k| drawn(place([i % 64, i / 64], k))))[0]).sum();
             sum / f64::from(m)
         };
         let right = mean(&sun::place);
@@ -221,16 +224,16 @@ mod tests {
         assert_eq!(lights::shape(&square()), lights::Shape::Square);
         assert_eq!(lights::Shape::Square.bound(64), SQUARE);
         let roof = Corner { edge: 0.375 };
-        let got = seen_fraction(&roof, [0.0; 3], &square());
+        let got = seen_fraction(&roof, [0.0; 3], &square(), FAR);
         assert!((got - 63.0 / 64.0).abs() <= 2.0 * SQUARE, "the corner beyond 0.75: {got}");
         let on_disc = lights::Shape::Disc.cells(64).iter().filter(|&&[x, y]| x >= 0.75 && y >= 0.75).count();
         assert_eq!(on_disc, 0, "the disc has places in the corner");
         let (rays, m) = (8u32, 4096u32);
         let roof = Corner { edge: 0.25 };
-        let truth = seen_fraction(&roof, [0.0; 3], &square());
+        let truth = seen_fraction(&roof, [0.0; 3], &square(), FAR);
         assert!((truth - 0.9375).abs() <= 2.0 * SQUARE, "the corner beyond 0.5: {truth}");
         let limit = 4.0 * 0.5 / f64::from(rays * m).sqrt() + 2.0 * SQUARE;
-        let sum: f64 = (0..m).map(|i| sampled::<_, _, _, _, _, 1>(&roof, None::<&Panes<Corner>>, [0.0; 3], &square(), true, (0..rays).map(|k| drawn(lights::Shape::Square.place([i % 64, i / 64], k))))[0]).sum();
+        let sum: f64 = (0..m).map(|i| sampled::<_, _, _, _, _, 1>(&roof, None::<&Panes<Corner>>, [0.0; 3], &square(), FAR, true, (0..rays).map(|k| drawn(lights::Shape::Square.place([i % 64, i / 64], k))))[0]).sum();
         let mean = sum / f64::from(m);
         assert!((mean - truth).abs() <= limit, "the square's places: mean {mean}, true {truth}, limit {limit}");
     }

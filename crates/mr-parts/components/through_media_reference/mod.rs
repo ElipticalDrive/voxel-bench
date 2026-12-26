@@ -11,11 +11,11 @@ mod known;
 use crate::edges::{
     camera::Camera,
     medium_stretch::{Stretches, exact},
-    ray_query::{Finds, Full, Hit, RayQuery, bodies::{Stretch, cells, stretches}, panes::{from, leaving}},
+    ray_query::{Finds, Full, Hit, bodies::{Stretch, cells, stretches}, panes::leaving},
     the_world::materials::transmission::{self, Transmission},
 };
 use crate::image::Rgb;
-use crate::nodes::medium::{self, Follows, TMAX};
+use crate::nodes::medium::{self, Follows};
 use mr_core::{Component, DynNode, Io, Members, Ray};
 
 /// The node: how it follows a ray, and the features it is made with.
@@ -30,7 +30,7 @@ impl Node {
     fn met<Q: Finds + ?Sized>(&self, ray: &Ray, query: &Q, list: &[Transmission]) -> (Vec<Hit<Full>>, bool) {
         let (mut gone, mut met) = (0.0, vec![]);
         for _ in 0..self.follows.cells {
-            let h = RayQuery::<Full>::cast(query, &from(ray, gone), TMAX).unwrap_or(Hit::MISS);
+            let h = self.follows.met(query, ray, gone);
             met.push(h);
             if !self.follows.goes_on(list, h.material) {
                 return (met, true);
@@ -45,7 +45,7 @@ impl Node {
     fn walked<Q: Finds + ?Sized, M: Stretches + ?Sized>(&self, px: [u32; 2], c: Rgb, ray: &Ray, query: &Q, stretch: &M, list: &[Transmission]) -> Rgb {
         let (met, ends) = self.met(ray, query, list);
         let eye = Stretch { from: 0.0, to: 0.0, which: 0 };
-        let mut crossed: Vec<Stretch> = [eye].into_iter().chain(cells(&met)).collect();
+        let mut crossed: Vec<Stretch> = [eye].into_iter().chain(cells(&met, self.follows.far)).collect();
         let last = crossed[crossed.len() - 1];
         if ends {
             crossed.pop();
@@ -89,10 +89,27 @@ pub fn component() -> Component {
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(
-            "Reference, in f64: the colour given seen through the world's media: the cells the camera's ray meets listed up to the first letting no light through (the first at all without transparency or with media between surfaces) or a far distance, the space around them and each body of touching cells of one material a stretch of its own medium, from the farthest the light times what it keeps plus what it adds.",
+            "Reference, in f64: the colour given seen through the world's media: the cells the camera's ray meets listed up to the first letting no light through (the first at all without transparency or with media between surfaces) or the end of the media's reach, the space around them and each body of touching cells of one material a stretch of its own medium, from the farthest the light times what it keeps plus what it adds.",
             mr_core::node_maker(|k| Box::new(Node { follows: Follows::of(k), features: mr_core::made_with::<holds::Features>(k) })),
         )
     })
+}
+
+/// Media are gathered as far as the view says: up to 4 from the eye.
+#[cfg(test)]
+#[test]
+fn media_end_where_the_view_says() {
+    let c = component();
+    let new = c.new.clone();
+    let nearer = move |k: &mr_core::Knobs| {
+        let recompiling = k.recompiling.iter().map(|&(n, v)| (n, if n == "media_reach" { 4.0 } else { v })).collect();
+        let held_in = k.held_in.iter().copied().filter(|(_, held)| *held != "media_between_surfaces").collect();
+        new(&mr_core::Knobs { recompiling, held_in, ..k.clone() })
+    };
+    let c = Component { new: mr_core::node_maker(nearer), ..c };
+    for k in known::near() {
+        mr_core::known::run(&c, &k).unwrap_or_else(|e| panic!("{e}"));
+    }
 }
 
 /// Made for a view asking for less, the node gives the answers of the rest: without media between

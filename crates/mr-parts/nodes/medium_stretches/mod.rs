@@ -144,7 +144,7 @@ pub fn steps(k: &mr_core::Knobs) -> u32 {
 /// for the unit tests of the marches.
 #[cfg(test)]
 pub(crate) fn sees<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, light: &Light, p: [f32; 3]) -> [f32; 3] {
-    let met = query.cast(&Ray { origin: p, dir: lights::toward(light, p) }, lights::reach(light, p));
+    let met = query.cast(&Ray { origin: p, dir: lights::toward(light, p) }, lights::reach(light, p, 1000.0));
     if met.is_none() { [1.0; 3] } else { [0.0; 3] }
 }
 

@@ -33,6 +33,7 @@
 #[path = "extent.rs"] mod extent;
 #[path = "failure.rs"] mod failure;
 #[path = "faintest_light.rs"] mod faintest_light;
+#[path = "reaches.rs"] mod reaches;
 #[path = "far.rs"] mod far;
 #[path = "features.rs"] mod features;
 #[path = "first_frame_rounds.rs"] mod first_frame_rounds;

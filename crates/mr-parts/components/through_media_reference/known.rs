@@ -107,3 +107,16 @@ pub fn through() -> Vec<Known> {
         case("water touching glass", EYE, &[(0, 2), (1, 3), (3, 1)], 3.0 / 8.0 + 1.0 / 4.0),
     ]
 }
+
+/// Those of a node going on through water, media gathered up to 4 from the eye.
+#[cfg(test)]
+pub fn near() -> Vec<Known> {
+    vec![
+        case("a wall beyond the reach", EYE, &[(3, 1)], 4.0 / 8.0),
+        case("a wall within it", EYE, &[(1, 1)], 3.0 / 8.0),
+        case("past every cell", [-2.0, 1.0, 0.5], &[(0, 1)], 4.0 / 8.0),
+        // 2 around the cells and 2 of the 3 of water.
+        case("water across it", EYE, &[(0, 2), (1, 2), (2, 2), (3, 1)], 2.0 / 8.0 + 2.0 / 4.0),
+        case("water beyond it", EYE, &[(0, 2), (4, 2)], 3.0 / 8.0 + 1.0 / 4.0),
+    ]
+}

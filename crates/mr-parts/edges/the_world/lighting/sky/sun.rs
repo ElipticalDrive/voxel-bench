@@ -17,9 +17,6 @@ use crate::random::hash;
 
 /// How far the hit point is moved off the face, along its orientation.
 pub(crate) const OFFSET: f32 = 1.0 / 1024.0;
-/// How far a shadow ray towards a direction light goes.
-#[cfg(test)]
-pub(crate) const TMAX: f32 = lights::FAR;
 
 /// The point `t` along `ray`, each step an f32 one.
 #[inline]

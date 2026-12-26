@@ -11,14 +11,14 @@
 //! shading's.
 //!
 //! Its components share their inputs ([`ports`]), their element function ([`function`]), how a ray
-//! is followed ([`Follows`], [`cells_knob`]) and how far it is asked ([`TMAX`]).
+//! is followed ([`Follows`], [`cells_knob`]).
 use std::sync::Arc;
 
 use crate::edges::{
     camera, camera_data,
     field::{self, Field},
     medium_stretch,
-    ray_query::{self, Asked},
+    ray_query::{self, Asked, Finds, Full, Hit, RayQuery, bodies, panes::from},
     the_world::{self, materials::transmission::{self, Transmission}},
 };
 use crate::featured::{MEDIA, MEDIA_BETWEEN_SURFACES, TRANSPARENCY};
@@ -88,9 +88,6 @@ impl ElementPart for Mediated {
     const NONE: () = ();
 }
 
-/// How far the camera's rays are asked of the query.
-pub(crate) const TMAX: f32 = 1000.0;
-
 /// The knob `cells` of a component of this type ([`Follows`]); its technique and its reference state
 /// it alike.
 pub(crate) fn cells_knob() -> mr_core::KnobDecl {
@@ -105,12 +102,13 @@ pub(crate) fn cells_knob() -> mr_core::KnobDecl {
     }
 }
 
-/// How a node follows a ray through the cells letting light through: up to `cells` of them, and
-/// only where it goes `on` behind the first, the view asking for transparency and not for media
-/// between surfaces.
+/// How a node follows a ray through the cells letting light through: up to `cells` of them, as
+/// `far` as media are gathered (`bodies::far`), and only where it goes `on` behind the first, the
+/// view asking for transparency and not for media between surfaces.
 #[derive(Clone, Copy)]
 pub struct Follows {
     pub cells: u32,
+    pub far: f32,
     on: bool,
 }
 
@@ -118,7 +116,16 @@ impl Follows {
     /// As a node of this type made with `k` does.
     pub fn of(k: &mr_core::Knobs) -> Follows {
         let asks = |f: mr_core::Feature| k.input_holds(VIEW, f.name);
-        Follows { cells: (k.get("cells") as u32).max(1), on: asks(TRANSPARENCY) && !asks(MEDIA_BETWEEN_SURFACES) }
+        Follows { cells: (k.get("cells") as u32).max(1), far: bodies::far(k), on: asks(TRANSPARENCY) && !asks(MEDIA_BETWEEN_SURFACES) }
+    }
+
+    /// What `ray` meets of `query` from `gone` along it on; a miss where that is nothing before the
+    /// media end.
+    #[inline]
+    pub fn met<Q: Finds + ?Sized>(&self, query: &Q, ray: &Ray, gone: f32) -> Hit<Full> {
+        let ahead = self.far - gone;
+        let met = if ahead < 0.0 { None } else { RayQuery::<Full>::cast(query, &from(ray, gone), ahead) };
+        met.unwrap_or(Hit::MISS)
     }
 
     /// Whether the ray goes on behind a cell of `material` (0: none, nothing met), of which `list`

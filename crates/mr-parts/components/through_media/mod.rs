@@ -9,11 +9,11 @@
 use crate::edges::{
     camera::Camera,
     medium_stretch::{Gathered, Stretches},
-    ray_query::{Finds, Full, Hit, RayQuery, bodies::Walk, panes::{from, leaving}},
+    ray_query::{Finds, bodies::Walk, panes::leaving},
     the_world::materials::transmission::{self, Transmission},
 };
 use crate::image::Rgb;
-use crate::nodes::medium::{self, Follows, TMAX};
+use crate::nodes::medium::{self, Follows};
 use mr_core::{Component, DynNode, Io, Members, Ray};
 
 const WGSL: &str = "
@@ -38,6 +38,7 @@ fn $self.through(px: vec2<u32>, screen: vec2<u32>, c: Rgb) -> Rgb {
 $with media
     let ray = $camera.ray(px, screen);
     let cells = max(u32($knob.cells), 1u);
+    let reach = f32($knob.media_reach);
     var left = vec3<f32>(1.0);
     var gathered = vec3<f32>(0.0);
     // Where the body the ray is in began, the medium inside it, where the last cell was left and
@@ -49,13 +50,15 @@ $with media
     for (var k = 0u; k <= cells; k++) {
         // The cells counted out: what is met now is not seen, the body ends at its last cell.
         let ended = k == cells;
-        let h = $query.cast(Ray(ray.origin + ray.dir * gone, ray.dir), 1000.0);
-        let start = select(select(last, gone + h.t, h.t > 0.0), max(128.0, last), h.material == 0u);
+        // Nothing met before the media end is as nothing met at all.
+        var h = $query.cast(Ray(ray.origin + ray.dir * gone, ray.dir), max(reach - gone, 0.0));
+        if (gone > reach) { h.material = 0u; }
+        let start = select(select(last, gone + h.t, h.t > 0.0), max(reach, last), h.material == 0u);
         if (ended || h.material == 0u || h.t > 0.0 || h.material != within) {
             // The body, then the space behind it.
             for (var i = 0u; i < 2u && !(ended && i == 1u); i++) {
                 let near = select(open, last, i == 1u);
-                let far = select(last, start, i == 1u);
+                let far = min(select(last, start, i == 1u), reach);
                 if (far > near) {
                     let seen = $stretch.seen(ray, near, far - near, select(within, 0u, i == 1u), px);
                     gathered += left * seen.added;
@@ -86,11 +89,11 @@ impl Node {
     /// thing `query` meets that `list` says lets no light through.
     #[inline]
     fn walked<Q: Finds + ?Sized, M: Stretches + ?Sized>(&self, px: [u32; 2], c: Rgb, ray: &Ray, query: &Q, stretch: &M, list: &[Transmission]) -> Rgb {
-        let (mut walk, mut light, mut gone) = (Walk::START, Gathered::EYE, 0.0);
+        let (mut walk, mut light, mut gone) = (Walk::start(self.follows.far), Gathered::EYE, 0.0);
         let mut on = |from, length, which| light.through(&stretch.seen(ray, from, length, which, px));
         let mut whole = false;
         for _ in 0..self.follows.cells {
-            let h = RayQuery::<Full>::cast(query, &from(ray, gone), TMAX).unwrap_or(Hit::MISS);
+            let h = self.follows.met(query, ray, gone);
             walk.meets(gone, &h, &mut on);
             whole = !self.follows.goes_on(list, h.material);
             if whole {
@@ -140,7 +143,7 @@ pub fn component() -> Component {
         meta: &[("is", "technique")],
         loss: mr_core::Loss::Rounding(&[("cpu", 4), ("gpu", 5)]),
         ..Component::new(
-            "The colour given seen through the world's media: along the camera's ray, up to the first cell letting no light through (the first at all without transparency or with media between surfaces) or a far distance, the space around the cells and each body of touching cells of one material a stretch of its own medium, the light times what it keeps plus what it adds.",
+            "The colour given seen through the world's media: along the camera's ray, up to the first cell letting no light through (the first at all without transparency or with media between surfaces) or the end of the media's reach, the space around the cells and each body of touching cells of one material a stretch of its own medium, the light times what it keeps plus what it adds.",
             mr_core::node_maker(|k| Box::new(Node { follows: Follows::of(k), features: mr_core::made_with::<holds::Features>(k) })),
         )
     })

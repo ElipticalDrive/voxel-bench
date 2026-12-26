@@ -107,8 +107,10 @@ fn on_cube(w: [f32; 3]) -> (usize, [f32; 2]) {
 }
 
 impl Map {
-    /// The map of `light` for `points`, seen across its extent where `extent`.
-    pub fn cast<I: Set, Q: RayQuery<I> + ?Sized>(light: &Light, extent: bool, points: &[[f32; 3]], query: &Q, k: &Knobs) -> Map {
+    /// The map of `light` for `points`, seen across its extent where `extent`, its rays from as
+    /// `far` before the nearest point as the light reaches (a light with a place: from
+    /// there to whatever stands farthest, a point being asked at any distance from it).
+    pub fn cast<I: Set, Q: RayQuery<I> + ?Sized>(light: &Light, extent: bool, far: f32, points: &[[f32; 3]], query: &Q, k: &Knobs) -> Map {
         let radius = if extent { radius(light) } else { 0.0 };
         let n = k.size;
         let met = |origin, dir, tmax| query.cast(&Ray { origin, dir }, tmax).map_or(f32::MAX, |h| h.t);
@@ -125,7 +127,7 @@ impl Map {
                 let pad = 1 + if radius > 0.0 { k.search } else { k.filter };
                 let side = ((u1 - u0).max(v1 - v0) / (n - 2 * pad).max(1) as f32).max(LEAST);
                 let low = [u0, v0].map(|c| c - pad as f32 * side);
-                let top = d1 + lights::FAR;
+                let top = d1 + far;
                 let from = |[x, y]: [f32; 2]| {
                     let (a, b) = (low[0] + x * side, low[1] + y * side);
                     [0, 1, 2].map(|k| u[k] * a + v[k] * b + d[k] * top)
@@ -148,7 +150,7 @@ impl Map {
                         let mut w = [0.0; 3];
                         w[a] = if face % 2 == 1 { -1.0 } else { 1.0 };
                         (0..2).for_each(|k| w[(a + 1 + k) % 3] = t[k] * 2.0 / n as f32 - 1.0);
-                        met(at, lights::unit(w), lights::FAR)
+                        met(at, lights::unit(w), f32::MAX)
                     })
                 });
                 (Laid::Cube { at, shown }, faces.collect())

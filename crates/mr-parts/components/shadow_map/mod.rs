@@ -34,6 +34,8 @@ use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Members,
 /// the frame's map per light in the list's order.
 pub struct Node {
     knobs: Knobs,
+    /// How far a light with a direction alone reaches.
+    far: f32,
     features: mr_core::Chosen<holds::Features>,
     maps: Arc<Vec<Map>>,
 }
@@ -52,7 +54,7 @@ pub fn maps<S: Members, H: laid::Indexed<S> + ?Sized, C: Camera + ?Sized, Q: Fin
         .map(|(i, h)| sun::point(sun::at(&cam.ray(place(i), [view.w, view.h]), h.t), h.part::<Orientation>()))
         .collect();
     let across = f.holds::<Extended>();
-    let cast = |l: &Light| Map::cast::<Plain, _>(l, across, &points, query, &node.knobs);
+    let cast = |l: &Light| Map::cast::<Plain, _>(l, across, node.far, &points, query, &node.knobs);
     node.maps = Arc::new(ls.iter().map(cast).collect());
 }
 ray_query::holdings!(maps<C: Camera, Q: Finds>(node: &mut Node, hits: &[Hit<O>], view: &View, cam: &C, ls: &lights::Value, query: &Q); [extent: Extended]);
@@ -71,7 +73,7 @@ impl<Q: Finds> Shares for Mapped<Q> {
         if let Some(share) = self.maps.get(which).and_then(|m| m.share(p, &self.knobs)) {
             return [share; N];
         }
-        panes::seen::<Plain, Q, Exiting, Q, _, N>(&self.around.query, None::<&Panes<Q>>, p, &light, 1, |_| lights::toward(&light, p))
+        panes::seen::<Plain, Q, Exiting, Q, _, N>(&self.around.query, None::<&Panes<Q>>, p, &light, self.around.far, 1, |_| lights::toward(&light, p))
     }
 }
 
@@ -79,7 +81,7 @@ impl<Q: Finds> Shares for Mapped<Q> {
 /// its provider's own value) and its node's own `call` alike.
 #[inline]
 pub fn share<Q: Finds>(node: &Node, lights: &lights::Value, query: Q) -> Mapped<Q> {
-    Mapped { maps: node.maps.clone(), knobs: node.knobs, around: Around::of(lights, query, Nil, Default::default(), None, 1) }
+    Mapped { maps: node.maps.clone(), knobs: node.knobs, around: Around::of(lights, query, Nil, Default::default(), None, (1, node.far)) }
 }
 
 impl DynNode for Node {
@@ -134,7 +136,7 @@ pub fn component() -> Component {
             mr_core::node_maker(|k| {
                 let whole = |name| k.get(name).max(0.0) as i32;
                 let knobs = Knobs { size: whole("size").max(1), filter: whole("filter"), bias: k.get("bias") as f32, search: whole("search") };
-                Box::new(Node { knobs, features: mr_core::made_with::<holds::Features>(k), maps: Arc::default() })
+                Box::new(Node { knobs, far: lights::far(k), features: mr_core::made_with::<holds::Features>(k), maps: Arc::default() })
             }),
         )
     })

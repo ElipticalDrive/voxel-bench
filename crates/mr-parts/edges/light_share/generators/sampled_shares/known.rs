@@ -85,7 +85,14 @@ pub fn answers() -> Vec<Known> {
         case("one material with empty space between", &[(1.0, 2), (3.0, 2)], both(4.5, 0.25, [0.25, 0.0625, 0.5625]).collect()),
         // The point light at z 2.5 from behind pane 3: pane 2, beyond the light, stops nothing.
         case("a pane beyond the light", FOUR, vec![(4.5, 2, 0.25, [0.125, 0.25, 0.375])]),
+        // A solid 1200 away, the lights reaching 1000: nothing stops them.
+        far(1.0),
     ]
+}
+
+/// The one number and the colours' `seen` of the direction lights 1200 before a solid.
+pub fn far(seen: f32) -> Known {
+    case("a solid 1200 away", &[(5.0, 1)], vec![(1206.0, 0, seen, [seen; 3]), (1206.0, 1, seen, [seen; 3])])
 }
 
 /// Those of a node made without textures: a pane lets through its number alone.

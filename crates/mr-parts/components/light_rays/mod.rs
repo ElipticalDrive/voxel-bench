@@ -53,6 +53,8 @@ $end
 pub struct Node {
     rays: u32,
     layers: u32,
+    /// How far a light with a direction alone reaches.
+    far: f32,
     features: mr_core::Chosen<holds::Features>,
 }
 
@@ -65,7 +67,7 @@ impl<Q: Finds, F: Members> Shares for Cast<Q, F> {
         let Cast(a, rays) = self;
         let Some(light) = a.light(which) else { return [0.0; N] };
         let (panes, across) = (a.panes(), a.features.holds::<Extended>());
-        panes::across::<Plain, Q, Exiting, Q, _, N>(&a.query, panes.as_ref(), p, &light, lights::toward(&light, p), px, *rays, across)
+        panes::across::<Plain, Q, Exiting, Q, _, N>(&a.query, panes.as_ref(), p, &light, a.far, lights::toward(&light, p), px, *rays, across)
     }
 }
 
@@ -75,7 +77,7 @@ impl<Q: Finds, F: Members> Shares for Cast<Q, F> {
 pub fn share<Q: Finds, F: Members>(
     node: &Node, lights: &lights::Value, query: Q, f: F, pictures: Kept, transmission: Option<&transmission::Value>,
 ) -> Cast<Q, F> {
-    Cast(Around::of(lights, query, f, pictures, transmission, node.layers), node.rays)
+    Cast(Around::of(lights, query, f, pictures, transmission, (node.layers, node.far)), node.rays)
 }
 materials::kept_featured!(share<Q: Finds>(node: &Node, lights: &lights::Value, query: Q) -> Cast<Q, F>;
     [extent: Extended]; [transparency: Transparent => ref transmission: &transmission::Value, coloured_shadows: Coloured]);
@@ -120,6 +122,7 @@ pub fn component() -> Component {
                 Box::new(Node {
                     rays: (k.get("rays") as u32).clamp(1, MOST),
                     layers: layers(k),
+                    far: lights::far(k),
                     features: mr_core::made_with::<holds::Features>(k),
                 })
             }),

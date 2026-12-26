@@ -4,7 +4,9 @@
 //! first point inside a column's solid span, then a binary search (`refine` halvings) between
 //! it and the step before. Cheap per step, no column-by-column stepping.
 //! Lossy by design: a feature thinner than a step is missed, the distance of a hit is the
-//! search's (within a step's `2^-refine` of the surface), and the orientation is derived from the cells of the last two points. It scores
+//! search's (within a step's `2^-refine` of the surface), and the orientation is derived from the
+//! cells of the last two points; and at most [`MOST`] points of a ray are searched, so what stands
+//! farther than that many steps is missed, however long the ray. It scores
 //! below 100 % against the references.
 use crate::edges::{
     heightfield::{self, Heightfield},

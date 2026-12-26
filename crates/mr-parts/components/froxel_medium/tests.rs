@@ -60,7 +60,7 @@ fn picture(tile: u32, steps: u32, over: (f32, f32), ls: &[Light], query: &Roof) 
 /// The same, the shares as `share` says, per colour where `coloured`.
 fn shared(tile: u32, steps: u32, over: (f32, f32), ls: &[Light], share: &impl Shares, coloured: bool) -> Vec<Rgb> {
     let (cam, extent) = looks();
-    let boxes = Arc::new(Boxes::new(tile, SLICES, coloured));
+    let boxes = Arc::new(Boxes::new(tile, SLICES, 128.0, coloured));
     let mut node = Node { steps, faintest: 0.0, features: mr_core::Chosen::new(u32::from(coloured)), tile, slices: SLICES, boxes };
     let (ls, ms): (lights::Value, media::Value) = (Arc::new(ls.to_vec()), Arc::new(vec![MEDIUM]));
     let view = View { w: extent[0], h: extent[1], ..View::EMPTY };
