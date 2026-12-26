@@ -360,13 +360,22 @@ G21g p is  "media between surfaces are a feature: with it a surface's light is d
 # Loading a world in parts
 G25 o:12-26 must "every world can be loaded in parts while the renderer runs: this holds for every world edge, always, and is no mode and no kind of world"
 G26 o:12-26 must "what is asked for is that a region, any region and not necessarily a chunk, be part of the world: the wish goes back along the world edge until something can provide the region, by generating or retrieving it, and the region goes forward into the storage that lacks it; where nothing can provide it, the answer that comes back is that the region failed"
-G27 o:12-26 must "the storages, the nodes that take a world edge directly as their input, coordinate through that edge; it carries both ways, also where it is serialized: one pipe"
+G27 o:12-26 must "whatever takes a world edge directly as its input, the storages foremost, coordinates through that edge; it carries both ways, also where it is serialized: one pipe"
 G27a p must   "what travels is a state, never a single message: back, the regions wanted, each with its detail and its priority; between the storages, what each holds; the newest state counts"
 G27b p must   "a region stays while it is wanted; any other may go when space is needed"
 G27c p default "everything is wanted"                        -- where nobody states a wish; this costs nothing
 G27d p may    "a storage provides a region to another storage on the same edge, only at the detail asked for"
 G27e p is     "the providers behind the source (memory, disk, a generator, a server) are a chain, each passing on what it cannot give"
 G27f p must   "a region that cannot be given is marked cannot ever or not now, the second asked for again; empty space is a region given, no failure; the mark reaches whoever stated the wish, never a technique [G8w]"
+G30 o:12-26 must "whatever takes a world edge directly either implements some way of communicating over it or states that it is a passive reader; there is no default"
+G30a p must   "one stating neither is refused before code is made, by name"
+G30b p is     "a passive reader takes what arrives, asks for nothing and provides nothing"
+G31 o:12-26 may "each side of the world edge has a strategy of its own for how it talks: a loading algorithm can be smart, using inside knowledge of the world's storage"
+G31a p may    "a side states what it knows as optional hints in terms common to all: the unit it takes in cheapest, the room left, what a region costs to give, take or drop"
+              -- a side stating none loses nothing but speed
+G31b p never  "a hint says which component a side is"         -- any loader works with any storage, one using the hints does better; nothing is written per pair [P3]
+G32 o:12-26 may "whatever takes a world edge directly implements any number of such strategies; which one it uses is a knob of that node"
+G32a p must   "the knob's values are the strategies the node states, with parameters as an edge type's ways have them [T23a]"
 G28 o:12-26 must "the program's loader decides what is loaded; the renderer gives it a heuristic, computed from the view approximately and without rendering: what is visible and what affects the image"
               -- so that whoever writes a loader need not find out what matters
 G28a p must   "the wish is stated by a replaceable node over the view and the world, or by the program; a storage knows no view"

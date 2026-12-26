@@ -6,8 +6,8 @@
   The wish goes back along the world edge until something can provide the region, by generating or
   by retrieving it, and the region goes forward into the storage that lacks it. Where nothing can
   provide it, the answer that comes back is that the region failed (owner, 2026-12-26).
-- The storages, the nodes that take a world edge directly as their input, coordinate through that
-  edge. It carries both ways, also where it is serialized: one pipe (owner, 2026-12-26).
+- Whatever takes a world edge directly as its input, the storages foremost, coordinates through
+  that edge. It carries both ways, also where it is serialized: one pipe (owner, 2026-12-26).
   - **◇** What travels is a state, never a single message: back, the regions wanted, each with its
     detail and its priority; between the storages, what each of them holds. The newest state counts.
   - **◇** A region stays while it is wanted; any other may go when space is needed.
@@ -18,6 +18,21 @@
   - **◇** A region that cannot be given is marked *cannot ever* or *not now*; the second is asked
     for again. Empty space is a region given, no failure. The mark reaches whoever stated the wish,
     never a technique.
+- Whatever takes a world edge directly either implements some way of communicating over it or
+  states that it is a passive reader. There is no default (owner, 2026-12-26).
+  - **◇** One stating neither is refused before code is made, by name.
+  - **◇** A passive reader takes what arrives, asks for nothing and provides nothing.
+- Because both sides of the world edge talk, each may have a strategy of its own for how it does
+  so: a loading algorithm can be smart, using inside knowledge of the world's storage (owner,
+  2026-12-26).
+  - **◇** A side states what it knows as optional hints in terms common to all: the unit it takes in
+    cheapest, the room left, what a region costs to give, take or drop; never which component it
+    is. So any loader works with any storage, one using the hints does better, and nothing is
+    written per pair. A side stating none loses nothing but speed.
+- Whatever takes a world edge directly may implement any number of such strategies; which one it
+  uses is a knob of that node (owner, 2026-12-26). **◇** The knob's values are the strategies the
+  node states, with parameters as an edge type's ways have them ([Edge types](edge-types.md),
+  Serialization).
 - The program's loader decides what is loaded. The renderer gives it a heuristic, so that whoever
   writes a loader need not find out what matters: from the view it can be computed approximately,
   without rendering, what is visible and what affects the image (owner, 2026-12-26).
