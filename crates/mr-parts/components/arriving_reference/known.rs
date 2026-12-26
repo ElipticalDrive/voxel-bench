@@ -53,6 +53,9 @@ enum Shape {
     Open,
     Side,
     Lid,
+    /// A lid 4 above the origin, facing down, met by rays reaching 8 where at most 60 degrees from
+    /// straight up.
+    Low,
 }
 
 impl RayQuery<Full> for Shape {
@@ -61,6 +64,7 @@ impl RayQuery<Full> for Shape {
             Shape::Open => (false, FLOOR),
             Shape::Side => (ray.dir[0] > 0.0, ray_query::axis_hit(0.0, [0; 3], [-1, 0, 0], 1)),
             Shape::Lid => (ray.dir[1] > 0.0, ray_query::axis_hit(100.0, [0, 100, 0], [0, -1, 0], 1)),
+            Shape::Low => (ray.dir[1] > 0.0, ray_query::axis_hit(4.0 / ray.dir[1].max(1e-6), [0, 4, 0], [0, -1, 0], 1)),
         };
         (met && hit.t <= tmax).then_some(hit)
     }
@@ -73,6 +77,25 @@ impl Shares for Half {
     fn share<const N: usize>(&self, _: [f32; 3], _: usize, _: [u32; 2]) -> [f32; N] {
         [0.5; N]
     }
+}
+
+/// The one direction's light under the low lid: its mean over 4096 pixels is, within four
+/// deviations of so many draws, 3/4 of the lid's light and 1/4 of the sky's, the light of all
+/// directions reaching so far. Of directions drawn otherwise dense it is another.
+fn low(up: [f32; 3], [lid, sky]: [[f32; 3]; 2]) -> Known {
+    let mut known = truly("many bounces under a low lid", || Shape::Low, vec![]);
+    for frame in &mut known.frames {
+        frame.expect = vec![Some(Expect::asked(move |v: &Value| {
+            let sum = (0..4096).map(|i| v.arriving([0.0; 3], up, [i % 64, i / 64])).fold([0.0f64; 3], |s, c| [0, 1, 2].map(|k| s[k] + f64::from(c[k])));
+            let wrong = |k: usize| {
+                let (a, b) = (f64::from(lid[k]), f64::from(sky[k]));
+                let (got, want) = (sum[k] / 4096.0, 0.75 * a + 0.25 * b);
+                ((got - want).abs() > 4.0 * 0.433 / 64.0 * (a - b).abs()).then(|| format!("colour {k}: {got} in the mean, expected {want}"))
+            };
+            (0..3).filter_map(wrong).collect()
+        })), None];
+    }
+    known
 }
 
 /// The truth among `shape`, of a surface at the origin facing so, to within 1/128, the same
@@ -156,6 +179,7 @@ fn answers_of(coloured: bool) -> Vec<Known> {
         truly("an open plane, truly", || Shape::Open, vec![(up, SKY.sky), (none, SKY.sky)]),
         truly("a wall over half the hemisphere and half the sphere, truly", || Shape::Side, vec![(up, half), (none, half)]),
         self::lid(true),
+        low(up, [LID, SKY.sky]),
     ]
 }
 

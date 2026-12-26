@@ -61,7 +61,7 @@ pub(crate) const BOUNCES: [KnobDecl; 2] = [
     KnobDecl {
         name: "reach",
         default: Some(8.0),
-        doc: "how far a bounce ray goes, in lengths of its direction (drawn within a cube of half-edge 1)",
+        doc: "how far a bounce ray goes, in lengths of its direction, one long",
         range: Some((1.0, 1024.0)),
         spacing: mr_core::Spacing::Logarithmic,
         ..KnobDecl::NONE

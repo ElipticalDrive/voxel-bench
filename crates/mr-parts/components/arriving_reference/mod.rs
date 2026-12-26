@@ -1,6 +1,6 @@
 //! The reference of the light arriving from other surfaces, as plainly as it is stated ([`Brought`]'s
-//! `arriving`): from the point along the direction [`drawn`] for the pixel and frame, negated where
-//! it points behind the surface (n . d < 0), up to the knob `reach` times it: the sky where it
+//! `arriving`): from the point along the direction drawn for the pixel and frame as densely as the
+//! cosine to its orientation ([`arriving_lights::drawn`]), up to the knob `reach`: the sky where it
 //! meets nothing, else what it meets, oriented as the hit states, lit as `sky::sun::lit` states it
 //! at p + d t moved off the face, each light by its share asked there, one number or
 //! with the feature `coloured_shadows` one per colour,
@@ -20,20 +20,7 @@ use crate::edges::{
 };
 use crate::directions;
 use crate::nodes::arriving_lights::{self, Around};
-use crate::random::hash;
 use mr_core::{Component, DynNode, FnDecl, Io, Members, Out, Port, Ray, Read, Write};
-
-/// The direction drawn for pixel `px` in frame `frame`: s = hash(seed ^ hash(x ^ hash(y ^
-/// hash(frame)))), then per component s = hash(s) and the component (s >> 8) / 2^23 - 1.
-fn drawn(seed: u32, px: [u32; 2], frame: u32) -> [f32; 3] {
-    let mut s = hash(seed ^ hash(px[0] ^ hash(px[1] ^ hash(frame))));
-    let mut d = [0.0; 3];
-    for c in &mut d {
-        s = hash(s);
-        *c = (s >> 8) as f32 / 8_388_608.0 - 1.0;
-    }
-    d
-}
 
 /// The node: its seed, how far its rays go, the frame's number (how many frames `advance` began),
 /// how strong a light counts (`lights::faintest`) and the features it is made with.
@@ -75,8 +62,7 @@ impl<Q: Finds, L: Shares, F: Members> Arriving for Brought<Q, L, F> {
         let back = |dir, reach, px| back(&self.around, &Ray { origin: p, dir }, reach, self.faintest, px);
         match self.along {
             Along::Drawn { seed, reach, frame } => {
-                let d = drawn(seed, px, frame);
-                back(if n[0] * d[0] + n[1] * d[1] + n[2] * d[2] < 0.0 { d.map(|v| -v) } else { d }, reach, px)
+                back(arriving_lights::drawn(seed, px, frame, n), reach, px)
             }
             Along::All { far } => {
                 let ways = directions::about(n);
@@ -195,21 +181,4 @@ fn without_coloured_shadows_a_share_is_one_number() {
     for k in known::grey() {
         mr_core::known::run(&c, &k).unwrap_or_else(|e| panic!("{e}"));
     }
-}
-
-/// Before a wall over the half of the hemisphere towards +x the mean of the one direction's light
-/// over 4096 pixels is the truth within four deviations of so many draws; of directions drawn
-/// towards +x alone it is far off: what a contract drawing the same cannot show.
-#[cfg(test)]
-#[test]
-fn directions_drawn_wrongly_are_far_from_the_truth() {
-    let wall = |d: [f32; 3]| f64::from(u8::from(d[0] > 0.0));
-    let up = [0.0, 1.0, 0.0];
-    let truth = directions::about(up).map(wall).sum::<f64>() / directions::about(up).len() as f64;
-    let pixels = 4096;
-    let mean = |of: &dyn Fn([f32; 3]) -> [f32; 3]| (0..pixels).map(|i| wall(of(drawn(1, [i % 64, i / 64], 0)))).sum::<f64>() / f64::from(pixels);
-    let limit = 4.0 * 0.5 / f64::from(pixels).sqrt();
-    let (right, wrong) = (mean(&|d| d), mean(&|d| [d[0].abs(), d[1], d[2]]));
-    assert!((right - truth).abs() <= limit, "drawn {right}, truly {truth}");
-    assert!((wrong - truth).abs() > 10.0 * limit, "drawn to one side {wrong}, truly {truth}");
 }

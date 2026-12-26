@@ -1,6 +1,6 @@
 //! The light arriving from other surfaces by one bounce ray: it leaves the point along a direction
-//! drawn per pixel and frame from `seed` (each component in [-1, 1), turned to the surface's side),
-//! as far as the knob `reach` says in units of it, and brings the shaded colour of what it meets:
+//! drawn per pixel and frame from `seed`, as densely as the cosine of its angle to the surface's
+//! orientation (`arriving_lights::drawn`), as far as the knob `reach` says, and brings the shaded colour of what it meets:
 //! the sky on a miss, else the material's colour times the light on the face's side plus, per light,
 //! times its strength, n . toward and the share of it seen from there, asked of the node giving the
 //! shares. What it meets is oriented as the hit states: a cell's face, a triangle's plane. With the
@@ -15,18 +15,7 @@ use crate::edges::{
     the_world::{lighting::{lights, sky::{knobs, sun, Lights}}, materials::{self, Kept}},
 };
 use crate::nodes::arriving_lights::{self, Around};
-use crate::random::hash;
 use mr_core::{Component, DynNode, Io, Members, Ray};
-
-/// The bounce direction of pixel `px` in frame `frame`, before it is turned: each component a
-/// multiple of 2^-23 in [-1, 1).
-fn drawn(seed: u32, px: [u32; 2], frame: u32) -> [f32; 3] {
-    let mut s = hash(seed ^ hash(px[0] ^ hash(px[1] ^ hash(frame))));
-    [0, 1, 2].map(|_| {
-        s = hash(s);
-        (s >> 8) as f32 / 8_388_608.0 - 1.0
-    })
-}
 
 /// The node: its seed, how far its rays go, the frame's number (how many frames `advance` began),
 /// how strong a light counts (`lights::faintest`) and the features it is made with.
@@ -57,9 +46,7 @@ impl<Q: Finds, L: Shares, F: Members> Arriving for Bounce<Q, L, F> {
     #[inline]
     fn arriving(&self, p: [f32; 3], n: [f32; 3], px: [u32; 2]) -> [f32; 3] {
         let a = &self.around;
-        let e = drawn(self.seed, px, self.frame);
-        let dir = if n[0] * e[0] + n[1] * e[1] + n[2] * e[2] < 0.0 { e.map(|x| -x) } else { e };
-        let ray = Ray { origin: p, dir };
+        let ray = Ray { origin: p, dir: arriving_lights::drawn(self.seed, px, self.frame, n) };
         let Some(b) = a.met(&ray, self.reach) else { return a.sky.sky };
         let at = sun::at(&ray, b.t);
         let m = b.part::<Orientation>();
