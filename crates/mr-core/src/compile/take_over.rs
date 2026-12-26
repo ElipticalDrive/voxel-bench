@@ -394,6 +394,7 @@ impl Program {
         let slot = |o: &usize| slot_back.get(o).copied();
         self.emit_room = old.emit_room.iter().filter_map(|((o, k), &r)| Some(((slot(o)?, *k), r))).collect();
         self.empty_now = old.empty_now.iter().filter_map(slot).collect();
+        self.emptied = old.emptied.iter().filter_map(slot).collect();
         // Open functions `old` had not, or holding other parts than before: called late, the empty
         // value.
         let outputs = self.plan.nodes.iter().flat_map(|n| &n.slots);
@@ -410,8 +411,7 @@ impl Program {
         self.caller.switched |= !map.fresh.is_empty();
         // What fills the state starting over, or of a node `old` had not, is given again.
         let begins = |&n: &usize| map.fresh.contains(&n) || map.nodes[n].is_none() && self.made_again_for(n).is_none();
-        let filling = self.inputs_read(&(0..map.nodes.len()).filter(begins).collect::<Vec<_>>());
-        filling.into_iter().for_each(|i| self.restart(i));
+        self.filled_again(&(0..map.nodes.len()).filter(begins).collect::<Vec<_>>());
         let known = |n: &String| self.outputs.iter().any(|o| o.0 == *n);
         self.caller.wanted.iter_mut().for_each(|w| w.retain(known));
         self.caller.formats.retain(|n, _| known(n));

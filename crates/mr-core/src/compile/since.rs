@@ -58,6 +58,8 @@ pub(crate) struct Known {
     /// Per arriving node, the input nodes of other sections its values are made of through nodes
     /// holding no state ([`Arrival::fills`]).
     fills: HashMap<usize, Vec<String>>,
+    /// The arriving nodes whose values are made of those alone ([`Arrival::again`]).
+    again: HashSet<usize>,
 }
 
 impl Known {
@@ -70,6 +72,7 @@ impl Known {
             known.back.extend(a.back.iter().filter_map(|s| Some((at(s)?, n))));
             known.fills.insert(n, a.fills.clone());
             known.behind.insert(n, a.behind.clone());
+            known.again.extend(a.again.then_some(n));
         }
         known
     }
@@ -88,6 +91,12 @@ impl Known {
     /// `n` is no such node.
     pub(super) fn fills(&self, n: usize) -> Option<&[String]> {
         self.fills.get(&n).map(Vec::as_slice)
+    }
+
+    /// Whether the input nodes filling what is made of arriving node `n`, given again, make again
+    /// all its values.
+    pub(super) fn given_again(&self, n: usize) -> bool {
+        self.again.contains(&n)
     }
 
     /// The switches what node `id` gives now was made since.

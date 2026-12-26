@@ -294,11 +294,13 @@ impl PartProgram {
             return false;
         }
         let values = self.finished.take().expect("finished");
+        // The run that finished them: none begins before they are given.
+        let run = line.begun;
         for Given { node, readers, .. } in &self.sources {
             let Some((_, words, since)) = values.iter().find(|(n, ..)| n == node) else { continue };
             for r in readers {
                 let queue = line.queues.get_mut(&(node.clone(), r.clone())).expect("made with the producer");
-                queue.put(words.clone(), since.clone(), false);
+                queue.put(queue.finished(words.clone(), run), since.clone(), false);
             }
         }
         drop(line);
@@ -416,6 +418,18 @@ impl Feed {
         }
     }
 
+    /// The changes waiting for arriving node `node`, or being made for it, change nothing
+    /// ([`Queue::empty`]).
+    pub(crate) fn empty(&self, node: &str) {
+        let mut line = self.0.lock();
+        let begun = line.begun;
+        for key in self.1.iter().filter(|k| k.0 == node) {
+            if let Some(queue) = line.queues.get_mut(key) {
+                queue.empty(begun);
+            }
+        }
+    }
+
     /// Before a run of a reader run only on a value arriving: tells the producer its reader
     /// runs, taking nothing; the producer's failure, if it failed.
     pub(crate) fn start(&self) -> Option<Failure> {
@@ -473,6 +487,8 @@ pub(crate) struct Arrival {
     /// The input nodes its values are made of through nodes holding no state, of whatever parts:
     /// given again, they fill again the state made of it.
     pub(crate) fills: Vec<String>,
+    /// Its values are made of those input nodes alone: given again, they make again all of them.
+    pub(crate) again: bool,
 }
 
 /// Made only by the system, from an [`Arrival`].

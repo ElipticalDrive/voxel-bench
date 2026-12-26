@@ -155,6 +155,9 @@ pub(super) struct Queue {
     /// taken again by the next one after a run left.
     pub(super) kept: Option<(Vec<Words>, Since)>,
     pub(super) again: Option<(Vec<Words>, Since)>,
+    /// The number of the producer's run last begun as what waited was emptied ([`Queue::empty`]):
+    /// what that run and those before it finish later is emptied too.
+    pub(super) emptied: Option<u64>,
     /// The part reading it started a run (on a cycle, its first run reads the empty value).
     pub(super) started: bool,
     /// Nothing that runs reads what waits here ([`super::producer::mark_read`]): no run of the
@@ -203,6 +206,7 @@ impl Queue {
             held: None,
             kept: None,
             again: None,
+            emptied: None,
             started: false,
             unread: false,
             by,
@@ -291,11 +295,39 @@ impl Queue {
         Some((join_all(&self.changes, all)?, since))
     }
 
+    /// The changes that wait change nothing, nor will those of the producer's runs up to number
+    /// `begun`, finished later: they are given again whole, what reads them having started over.
+    /// Outputs of any other type, and how many values wait, are as they were.
+    pub(super) fn empty(&mut self, begun: u64) {
+        self.emptied = Some(begun);
+        for place in &mut self.values {
+            place.values.iter_mut().for_each(|v| no_change(&self.changes, v));
+            place.pile = None;
+        }
+        for (value, _) in self.kept.iter_mut().chain(&mut self.again) {
+            no_change(&self.changes, value);
+        }
+    }
+
+    /// `value`, finished by the producer's run number `run`, as it is to wait here
+    /// ([`Queue::empty`]).
+    pub(super) fn finished(&self, mut value: Vec<Words>, run: u64) -> Vec<Words> {
+        if self.emptied.is_some_and(|e| run <= e) {
+            no_change(&self.changes, &mut value);
+        }
+        value
+    }
+
     /// No value waits.
     pub(super) fn clear(&mut self) {
         self.values.clear();
         (self.kept, self.again) = (None, None);
     }
+}
+
+/// Each output of `value` of a type of changes (`changes`) changes nothing.
+fn no_change(changes: &[Option<crate::ChangesJoin>], value: &mut [Words]) {
+    value.iter_mut().zip(changes).filter(|(_, c)| c.is_some()).for_each(|(w, _)| *w = (Arc::from([]), None));
 }
 
 /// The words of a value: its outputs' together.

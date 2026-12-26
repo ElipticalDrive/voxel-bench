@@ -322,6 +322,9 @@ pub struct Program {
     shadow_copy: HashSet<(usize, usize)>,
     /// The slots of [`Plan::empty`] holding their type's empty value this run.
     empty_now: HashSet<usize>,
+    /// The late slots that hold no change in the next run whatever their source held
+    /// ([`Program::filled_again`]).
+    emptied: HashSet<usize>,
     /// Open functions arriving from another program: where their words arrive, the slot they
     /// are read from and the nodes made again for them (`arrived_shadows`).
     arriving: Vec<Arriving>,

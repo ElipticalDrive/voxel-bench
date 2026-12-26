@@ -206,6 +206,7 @@ impl Program {
     /// one left standing is taken in by no second run. A state it filled that starts over later
     /// is given what is held then by the program around ([`Program::restarted`]).
     pub(super) fn changes_received(&mut self) {
+        self.emptied.clear();
         let compared = self.unchanged.counts();
         for n in 0..self.plan.nodes.len() {
             let Some(giver) = self.dynamic[n].as_any_mut().downcast_mut::<crate::input::Giver>() else { continue };
@@ -276,7 +277,7 @@ impl Program {
     /// started over (a switch, a structure taken over, [`Program::start_over`]), since this was last asked, each once: their readers' state started
     /// over, as at the first run, so the program around gives each what is held now: of a world's
     /// changes, the whole world with every change since joined into it, which replaces what waits
-    /// there. Asking takes them.
+    /// there; what waited on the edges from there to that state alone is dropped. Asking takes them.
     pub fn restarted(&mut self) -> Vec<String> {
         // Those filling state a far machine started over, by the values entering it.
         for n in 0..self.plan.nodes.len() {
@@ -422,9 +423,8 @@ impl Program {
             let old = self.words_knobs(m);
             self.given_knobs.insert(m, old);
         }
-        let read = self.inputs_read(&now);
-        self.make_anew(self.with_knob(now, knob, value)).map_err(refused)?;
-        read.into_iter().for_each(|i| self.restart(i));
+        self.make_anew(self.with_knob(now.clone(), knob, value)).map_err(refused)?;
+        self.filled_again(&now);
         self.state_from_object(n);
         Ok(())
     }
@@ -477,8 +477,79 @@ impl Program {
     pub(super) fn begin_again(&mut self, nodes: &[usize]) {
         nodes.iter().for_each(|&m| self.state_from_object(m));
         self.empty_values(nodes);
-        self.inputs_read(nodes).into_iter().for_each(|i| self.restart(i));
+        self.filled_again(nodes);
         self.unchanged.run_anew();
+    }
+
+    /// The state of `nodes` started over: the input nodes filling it are named, to be given whole
+    /// ([`Program::restarted`]), and the changes of theirs that still wait for it, on late and
+    /// asynchronous edges, are dropped, being among what is given. Those another state, an output
+    /// or another part is made of too stay, as do those made of more than those inputs, which
+    /// nothing gives again.
+    pub(super) fn filled_again(&mut self, nodes: &[usize]) {
+        self.inputs_read(nodes).into_iter().for_each(|i| self.restart(i));
+        // Per value read on the way from the inputs, its reader and its slot.
+        let read = |p: &Program, n: usize| p.slots_read(n).into_iter().map(move |s| (n, s)).collect::<Vec<_>>();
+        let mut todo: Vec<(usize, usize)> = nodes.iter().filter(|&&n| self.holds_state(n)).flat_map(|&n| read(self, n)).collect();
+        let mut i = 0;
+        while i < todo.len() {
+            let (reader, slot) = todo[i];
+            i += 1;
+            let Some(&(w, _)) = self.plan.writer.get(&slot) else { continue };
+            let dropped = self.plan.ports[slot].changes.is_some() && self.given_again(slot);
+            if dropped && self.plan.late.contains_key(&slot) && self.fills_alone(reader, nodes) {
+                self.emptied.insert(slot);
+            }
+            if self.known.arrives(w) {
+                if dropped && self.fills_alone(w, nodes) {
+                    self.feeds.iter().for_each(|f| f.empty(&self.plan.nodes[w].id));
+                }
+            } else if !self.holds_state(w) {
+                let more = read(self, w).into_iter().filter(|r| !todo.contains(r)).collect::<Vec<_>>();
+                todo.extend(more);
+            }
+        }
+    }
+
+    /// Whether the value of `slot` is made of input nodes alone, through nodes holding no state:
+    /// given again, they make all of it again.
+    fn given_again(&self, slot: usize) -> bool {
+        let (mut slots, mut i) = (vec![slot], 0);
+        while i < slots.len() {
+            let Some(&(w, _)) = self.plan.writer.get(&slots[i]) else { return false };
+            i += 1;
+            if self.own_input(&self.plan.nodes[w].id).is_some() || self.known.given_again(w) {
+                continue;
+            }
+            let read = self.slots_read(w);
+            if read.is_empty() || self.known.arrives(w) || self.holds_state(w) || self.far_run(w).is_some() {
+                return false;
+            }
+            slots.extend(read.into_iter().filter(|s| !slots.contains(s)).collect::<Vec<_>>());
+        }
+        true
+    }
+
+    /// Whether what node `n` reads goes into the state of `nodes` and nowhere else: into no other
+    /// state, no output and no other part.
+    fn fills_alone(&self, n: usize, nodes: &[usize]) -> bool {
+        let given = self.gives.iter().flat_map(|g| &g.1);
+        let shown: HashSet<usize> = self.outputs.iter().chain(given).map(|o| o.1).collect();
+        let (mut made, mut i) = (vec![n], 0);
+        while i < made.len() {
+            let m = made[i];
+            i += 1;
+            if self.holds_state(m) && nodes.contains(&m) {
+                continue;
+            }
+            let slots = &self.plan.nodes[m].slots;
+            if self.holds_state(m) || self.far_run(m).is_some() || slots.iter().any(|s| shown.contains(s)) {
+                return false;
+            }
+            let reads = |r: &usize| self.plan.nodes[*r].bound.iter().flatten().any(|&s| slots.contains(&self.plan.late_source(s)));
+            made.extend((0..self.plan.nodes.len()).filter(|r| reads(r) && !made.contains(r)).collect::<Vec<_>>());
+        }
+        true
     }
 
     /// Empties what late edges carry of the outputs of `nodes`, which start over: what the next

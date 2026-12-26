@@ -827,6 +827,7 @@ impl Program {
                 shadow_engines,
                 shadow_copy,
                 empty_now: HashSet::new(),
+                emptied: HashSet::new(),
                 own_fn: arriving.iter().flat_map(|a| a.own.iter().copied()).chain(crossed_own).chain(feature_own).collect(),
                 over_gates,
                 far_open,

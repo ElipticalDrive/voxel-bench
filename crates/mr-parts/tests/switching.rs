@@ -1293,6 +1293,74 @@ fn state_begun_again_names_the_input_filling_it_over_a_late_edge() {
     }
 }
 
+/// State begun again while changes still wait on the edge into its node (late, asynchronous, or a
+/// gate's; from the input as it is, or through a node handing it on; the node in the caller's part or
+/// in a producer) holds each change once: the input given whole after, it counts as many as a
+/// program begun new does.
+#[test]
+fn state_begun_again_takes_no_change_that_waited_beside_the_input_given_whole() {
+    let lib = planted_library();
+    let element = mr_core::InputElement::of("Steps", &[]);
+    let mut wrong = vec![];
+    for (how, through, shown) in [
+        ('<', false, "stays.out"), ('<', true, "stays.out"), ('~', false, "stays.out"), ('~', true, "stays.out"),
+        ('<', false, "after.out"), ('<', true, "after.out"), ('~', false, "after.out"), ('~', true, "after.out"),
+    ] {
+        let edges = [("k", "q.x", ' '), (if through { "q.out" } else { "k" }, "stays.c", how), ("one.out", "stays.x", ' '), ("stays.out", "after.x", '~')];
+        let mut g = behind_shine(&[("q", "relays"), ("stays", "adds_by"), ("after", "hands_later")], &edges, shown);
+        g.inputs.push(mr_testing::input_node("k", "Steps", &[]));
+        for runs in 0..4 {
+            let mut p = in_turns(&g, &lib);
+            let set = |p: &mut Program, steps: usize| p.set_input("k", &element, vec![1; steps]).unwrap();
+            let last = |p: &mut Program, runs: usize| (0..runs).map(|_| first_word(p)).last();
+            set(&mut p, 3);
+            assert_eq!(last(&mut p, 10), Some(3));
+            set(&mut p, 2);
+            last(&mut p, runs);
+            p.set_knob("stays", "by", 1.0).unwrap();
+            assert_eq!(p.restarted(), ["k"]);
+            set(&mut p, 6);
+            let got = last(&mut p, 10);
+            if got != Some(6) {
+                wrong.push(format!("edge {how}, through a node: {through}, {shown}, set {runs} runs after a change: {got:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "not 6:\n{}", wrong.join("\n"));
+}
+
+/// A state that goes on beside the one begun again loses no change that waited for both: it takes
+/// them, then what is given whole.
+#[test]
+fn state_going_on_beside_one_begun_again_takes_every_change_that_waited() {
+    let lib = planted_library();
+    let element = mr_core::InputElement::of("Steps", &[]);
+    for (how, through) in [('<', false), ('<', true), ('~', false), ('~', true)] {
+        let from = if through { "q.out" } else { "k" };
+        let edges = [
+            ("k", "q.x", ' '), (from, "stays.c", how), ("one.out", "stays.x", ' '), (from, "goes.c", how), ("one.out", "goes.x", ' '),
+        ];
+        let mut g = behind_shine(&[("q", "relays"), ("stays", "adds_by"), ("goes", "adds_by")], &edges, "goes.out");
+        g.inputs.push(mr_testing::input_node("k", "Steps", &[]));
+        g.outputs.push(("stays".into(), mr_testing::end("stays.out")));
+        for runs in 0..4 {
+            let at = format!("edge {how}, through a node: {through}, set {runs} runs after a change");
+            let mut p = in_turns(&g, &lib);
+            let set = |p: &mut Program, steps: usize| p.set_input("k", &element, vec![1; steps]).unwrap();
+            set(&mut p, 3);
+            assert_eq!((0..10).map(|_| first_word(&mut p)).last(), Some(3), "{at}");
+            set(&mut p, 2);
+            (0..runs).for_each(|_| _ = first_word(&mut p));
+            p.set_knob("stays", "by", 1.0).unwrap();
+            assert_eq!(p.restarted(), ["k"], "{at}");
+            set(&mut p, 6);
+            // Not run between, the input holds what is given whole in place of the change.
+            let want = if runs == 0 { 3 + 6 } else { 3 + 2 + 6 };
+            assert_eq!((0..10).map(|_| first_word(&mut p)).last(), Some(want), "{at}");
+        }
+    }
+}
+
 /// A producer's node starts over by its name though the caller's part reads what it gives, a node
 /// of that name standing there for what arrives.
 #[test]

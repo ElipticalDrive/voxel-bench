@@ -608,6 +608,7 @@ impl Split {
                     back: vec![],
                     behind: vec![],
                     fills: vec![],
+                    again: false,
                 };
                 let by = ReadBy::Edge { to_gates: reader.is_some_and(gates_only), in_cycle };
                 self.arrive(reader, arrival, most, shown.clone(), by);
@@ -672,6 +673,7 @@ impl Split {
             back: vec![],
             behind: vec![],
             fills: vec![],
+            again: false,
         }, ReadBy::Observation);
         Ok(())
     }
@@ -704,6 +706,7 @@ impl Split {
                 back: vec![],
                 behind: vec![],
                 fills: vec![],
+                again: false,
             }, ReadBy::Output);
         }
     }
@@ -717,7 +720,7 @@ impl Split {
     }
 
     /// Says of everything arriving what it is made of through the whole structure
-    /// ([`Arrival::back`], [`Arrival::fills`]).
+    /// ([`Arrival::back`], [`Arrival::fills`], [`Arrival::again`]).
     fn follow(&mut self, whole: &Whole) {
         let nodes = &whole.structure.nodes;
         // Per node, those it reads; and those its functions read where it holds no state.
@@ -754,8 +757,9 @@ impl Split {
                 let Some(n) = whole.node(&a.node) else { continue };
                 a.behind = behind(n, &before).into_iter().map(|m| nodes[m].id.clone()).collect();
                 a.back = given.iter().filter(|s| a.behind.contains(s)).cloned().collect();
-                let fills = behind(n, &handed).into_iter().filter(|&m| whole.is_input(m));
-                a.fills = fills.map(|m| nodes[m].id.clone()).collect();
+                let handed_by = behind(n, &handed);
+                a.again = handed_by.iter().all(|&m| whole.is_input(m) || !handed[m].is_empty());
+                a.fills = handed_by.into_iter().filter(|&m| whole.is_input(m)).map(|m| nodes[m].id.clone()).collect();
             }
         }
     }
