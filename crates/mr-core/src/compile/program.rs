@@ -8,6 +8,7 @@ use crate::{
     backend::Plan,
     gate,
     structure::BuiltStructure,
+    far::{Fault, Lost},
     of_system::Requests,
     renderer::Knob,
     scheduler::{Placed, Scheduler},
@@ -168,6 +169,17 @@ pub(super) struct Running {
     pub(super) traffic: Arc<gate::Traffic>,
     /// What its views request of the system: the new program's too.
     pub(super) requests: Arc<Requests>,
+    /// The far machines lost that it runs without: the new program too ([`super::diverted`]).
+    pub(super) diverted: Vec<Lost>,
+}
+
+/// What gathering a structure's refusals came to, where it has none ([`Program::gathered_on`]).
+enum Gathered {
+    /// Nothing made, as asked.
+    Judged,
+    Made(Box<Beside>),
+    /// Far machines naming a fallback do not answer: what is to run without them, from this.
+    Without(Box<Running>),
 }
 
 /// A program made that does not run yet: its producers are neither started nor taken over.
@@ -190,9 +202,10 @@ struct Unstarted {
 
 impl Beside {
     /// Whether it can take over from the program `now` runs in: compiled beside it, or beside one
-    /// whose producers' lines are the same ones.
+    /// whose producers' lines are the same ones, and without every machine that one runs without.
     pub(super) fn goes_on(&self, now: &Running) -> bool {
-        self.unstarted.lines.are(&now.lines)
+        let without = |lost: &Lost| self.program.diverted.iter().any(|l| l.machine == lost.machine);
+        self.unstarted.lines.are(&now.lines) && now.diverted.iter().all(without)
     }
 
     /// The program, its producers started.
@@ -305,14 +318,36 @@ impl Program {
     /// made, those of each fallback its machines name among them ([`Program::on_fallbacks`]); with
     /// none, its program made if `to` make it (nothing made else): compiled anew from the
     /// program `running` where one is given. The nodes of `outer` refused where they are generators.
+    /// What stands on the machines that one runs without stands on the fallbacks they name, and so
+    /// does what stands on one that does not answer now, gathered again so: at most once a machine.
     fn gathered(
+        structure: &BuiltStructure,
+        lib: &Library,
+        options: Options,
+        mut running: Option<Running>,
+        outer: Option<&BuiltStructure>,
+        to: To,
+    ) -> Result<Option<Beside>, Vec<Invalid>> {
+        loop {
+            let lost: Vec<String> = running.iter().flat_map(|r| &r.diverted).map(|l| l.machine.clone()).collect();
+            let on = (!lost.is_empty()).then(|| crate::far::diverted(structure, lost.iter().map(String::as_str)));
+            running = match Program::gathered_on(on.as_ref().unwrap_or(structure), lib, options, running, outer, to)? {
+                Gathered::Judged => return Ok(None),
+                Gathered::Made(made) => return Ok(Some(*made)),
+                Gathered::Without(without) => Some(*without),
+            };
+        }
+    }
+
+    /// [`Program::gathered`] of `structure` as it stands, what a program runs without left out.
+    fn gathered_on(
         structure: &BuiltStructure,
         lib: &Library,
         options: Options,
         running: Option<Running>,
         outer: Option<&BuiltStructure>,
         to: To,
-    ) -> Result<Option<Beside>, Vec<Invalid>> {
+    ) -> Result<Gathered, Vec<Invalid>> {
         let mut refused = Refusals::default();
         refused.add(outer.map(|g| no_generator(g, lib)).and_then(Result::err).into_iter().flatten());
         let (asked_of_system, wrong) = Requests::of(structure, lib);
@@ -328,11 +363,11 @@ impl Program {
             let scheduler = Scheduler::new(driven, units, options.deterministic).sharing(machine.group());
             let lines = Lines::of(&[], None, Arc::new(scheduler));
             let (traffic, requests) = (Arc::default(), Arc::new(asked_of_system));
-            Running { engines: vec![], producers: vec![], lines, knobs: vec![], computes: None, traffic, requests }
+            Running { engines: vec![], producers: vec![], lines, knobs: vec![], computes: None, traffic, requests, diverted: vec![] }
         });
         refused.add(units_refused(structure, lib));
         refused.add(wrong);
-        let Running { engines, producers, lines, knobs, computes, traffic, requests } = running;
+        let Running { engines, producers, lines, knobs, computes, traffic, requests, mut diverted } = running;
         // The generic parts made for the types bound to them; the structure as given is kept.
         let (given_structure, given_lib) = (structure, lib);
         // What it puts on each far machine it names, as that machine is asked.
@@ -371,16 +406,33 @@ impl Program {
         refused.done()?;
         let Ok(make_callers) = make_callers else { unreachable!("not made only where something is refused") };
         if to != To::Make {
-            return Ok(None);
+            return Ok(Gathered::Judged);
         }
         // What fails from here on is no validity fault of the structure: a machine not reached, a
         // build, what the machine gives, what the running program can take over.
-        let mut faults = vec![];
+        let (mut faults, mut lost): (Vec<Invalid>, Vec<Lost>) = (vec![], vec![]);
         for run in gated.gates.iter_mut().filter_map(gate::Gate::far_mut) {
-            faults.extend(run.connect(options.machine_wait).err().map(|f| invalid(run.node(), f)));
+            match run.connect(options.machine_wait) {
+                Ok(()) => {}
+                Err(Fault::Lost(l)) if l.fallback.is_some() => {
+                    if !lost.iter().any(|m| m.machine == l.machine) {
+                        lost.push(l);
+                    }
+                }
+                Err(fault) => faults.push(invalid(run.node(), fault)),
+            }
         }
         if !faults.is_empty() {
             return Err(faults);
+        }
+        if !lost.is_empty() {
+            lost.iter().for_each(|l| eprintln!("{}", l.warning()));
+            // The nodes there are of this machine from now on.
+            let on = crate::far::diverted(given_structure, lost.iter().map(|l| l.machine.as_str()));
+            requests.hold_too(Requests::of(&on, given_lib).0, &knobs);
+            diverted.extend(lost);
+            let without = Running { engines, producers, lines, knobs, computes, traffic, requests, diverted };
+            return Ok(Gathered::Without(Box::new(without)));
         }
         let given = (&split.arrivals[..], &gated.gates[..], &inputs[..]);
         let mut program = (make_callers.make)(&split.callers, lib, given)?;
@@ -388,8 +440,9 @@ impl Program {
         program.edge_of = origins;
         program.source = Source::BuiltStructure(Box::new(given_structure.clone()));
         program.features = features;
+        program.diverted = diverted;
         let unstarted = Unstarted { split, gated, inputs: inputs.clone(), lib: lib.clone(), joined, lines };
-        Ok(Some(Beside { program, unstarted }))
+        Ok(Gathered::Made(Box::new(Beside { program, unstarted })))
     }
 
     /// The refusals of `structure` with each far machine naming a fallback lost, one at a time (a
@@ -488,6 +541,7 @@ impl Program {
             computes: self.computes.clone(),
             traffic: self.counted.traffic.clone(),
             requests: self.requests.clone(),
+            diverted: self.diverted.clone(),
         }
     }
 
@@ -822,6 +876,7 @@ impl Program {
                 switch: None,
                 computes,
                 asking: Default::default(),
+                diverted: vec![],
             };
             if let Some((form, keys)) = pending {
                 program.build_later(form, keys);

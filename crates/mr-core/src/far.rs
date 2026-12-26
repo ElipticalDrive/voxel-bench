@@ -213,6 +213,18 @@ impl std::fmt::Display for Lost {
     }
 }
 
+impl Lost {
+    /// What is said where its fallback stands in for it.
+    pub fn warning(&self) -> String {
+        let Lost { machine, address, why, fallback } = self;
+        let unit = fallback.as_deref().unwrap_or("none");
+        format!(
+            "machine `{machine}` at {address} does not answer ({why}): what stood on it runs on unit `{unit}` of this \
+             machine, started fresh; a restart tries `{machine}` again"
+        )
+    }
+}
+
 /// Why a far machine gives nothing.
 pub(crate) enum Fault {
     /// It is lost.

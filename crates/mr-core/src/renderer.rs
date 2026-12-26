@@ -200,6 +200,8 @@ crate::wire::wired! {
         /// Where its units together own more cores than the machine has: those they own, and
         /// those it has ([`Program::cores_over`]).
         pub cores_over: Option<(usize, usize)>,
+        /// Per far machine lost that it runs without, the warning ([`Program::diverted`]).
+        pub diverted: Vec<String>,
     }
 }
 
@@ -238,6 +240,7 @@ impl Status {
             relayed: program.traffic().relayed(),
             dropped: program.traffic().dropped(),
             cores_over: program.cores_over(),
+            diverted: program.diverted(),
             ..Status::unmade(None, vec![])
         }
     }
@@ -305,6 +308,7 @@ impl Status {
             relayed: 0,
             dropped: 0,
             cores_over: None,
+            diverted: vec![],
         }
     }
 }

@@ -161,7 +161,10 @@ impl Program {
         }
         let structure = self.as_switched(structure);
         let there = |g: &BuiltStructure, m: &str| crate::far::cut(g, &self.lib, m).ok();
-        if let Some(m) = present.topology.far_machines().into_iter().find(|m| there(present, m) != there(&structure, m)) {
+        // What it runs without runs here, whatever the structure puts there.
+        let runs = |m: &&str| !self.diverted.iter().any(|l| l.machine == *m);
+        let mut machines = present.topology.far_machines().into_iter().filter(runs);
+        if let Some(m) = machines.find(|m| there(present, m) != there(&structure, m)) {
             return Err(format!("it runs something else on far machine `{m}`, whose state stays with its program there"));
         }
         let (lib, options) = (self.lib.clone(), self.options);

@@ -128,6 +128,18 @@ impl Requests {
         self.join();
     }
 
+    /// The nodes of `other` held here too, those not yet, with what `knobs` sets at them.
+    pub(crate) fn hold_too(&self, other: Requests, knobs: &[crate::Knob]) {
+        for (node, knob, value) in knobs.iter().filter(|k| k.1 == TIME_LIMIT.name) {
+            // One of another node is not its.
+            let _ = other.set(node, knob, *value);
+        }
+        let mut limits = self.limits();
+        for (node, limit) in std::mem::take(&mut *other.limits()) {
+            limits.entry(node).or_insert(limit);
+        }
+    }
+
     /// Requested is what any view requests.
     fn join(&self) {
         let views = self.views();

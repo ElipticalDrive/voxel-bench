@@ -187,6 +187,7 @@ fn told(status: &Status, graph: &BuiltStructure, library: &Described, out: &mut 
         relayed,
         dropped,
         cores_over,
+        diverted,
     } = status;
 
     let counts: [(&str, u64, &str); 5] = [
@@ -238,10 +239,9 @@ fn told(status: &Status, graph: &BuiltStructure, library: &Described, out: &mut 
     };
     const PLACED: &[Column] = &[("node", false), ("component", false), ("unit", false), ("runs in", false)];
     let placed = Group::new("placement", "placement", PLACED, placement.iter().map(placed).collect());
-    out.push(match cores_over {
-        Some((owned, there)) => placed.said(format!("its units own {owned} cores together, and the machine has {there}: they share them")),
-        None => placed,
-    });
+    let over = cores_over.map(|(owned, there)| format!("its units own {owned} cores together, and the machine has {there}: they share them"));
+    let said: Vec<String> = diverted.iter().cloned().chain(over).collect();
+    out.push(if said.is_empty() { placed } else { placed.said(said.join("; ")) });
 
     let mut rows: Vec<Vec<Cell>> = vec![];
     for b in builds {

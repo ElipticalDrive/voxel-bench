@@ -90,6 +90,7 @@ mod asked;
 mod bind;
 mod builds;
 mod carry;
+mod diverted;
 mod edges;
 mod engines;
 mod extents;
@@ -475,6 +476,8 @@ pub struct Program {
     computes: asked::Asked,
     /// The programs compiled for other outputs asked for ([`asked`]).
     asking: asked::Asks,
+    /// The far machines lost that it runs without ([`diverted`]).
+    diverted: Vec<crate::far::Lost>,
 }
 
 /// `calls` in order, each once.

@@ -1669,6 +1669,34 @@ fn a_listener_that_never_answers_is_lost_after_the_wait_set() {
     let took = start.elapsed();
     assert!(refused[0].reason.contains("machine `far-waited` at ") && refused[0].reason.ends_with("did not answer within 1 s"), "{refused:?}");
     assert!((1..20).contains(&took.as_secs()), "{took:?}");
+    // Naming a fallback, what was to run there runs on that.
+    let a = falling_back("far-waited", "cpu");
+    let mut p = Program::compile_with(&a.structure, &a.library, options).unwrap();
+    assert_eq!(values(&mut p).unwrap(), [1001, 1002, 1007]);
+    assert!(p.diverted()[0].contains("(did not answer within 1 s)"), "{:?}", p.diverted());
+}
+
+/// A machine that does not answer as the program is compiled is run without where it names a
+/// fallback: what was to run there runs on that, with a warning naming both, and gives what the
+/// program with it written here gives. With none, it is refused.
+#[test]
+fn a_machine_silent_at_compile_runs_on_its_fallback_with_a_warning() {
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    far::reach("far-closed", closed, key("k"));
+    let refused = compile(&program(Some("far-closed"), "counter", "plus")).err().expect("nothing serves the machine");
+    assert!(refused.contains("machine `far-closed` at "), "{refused}");
+    let mut one = compile(&program(None, "counter", "plus")).unwrap();
+    let mut two = compile(&falling_back("far-closed", "cpu")).unwrap();
+    for run in 1..=3 {
+        assert_eq!(values(&mut one).unwrap(), values(&mut two).unwrap(), "run {run}");
+    }
+    let said = two.diverted();
+    let [warning] = &said[..] else { panic!("one machine: {said:?}") };
+    assert!(warning.starts_with(&format!("machine `far-closed` at {closed} does not answer (")), "{warning}");
+    let rest = "): what stood on it runs on unit `spare` of this machine, started fresh; a restart tries `far-closed` again";
+    assert!(warning.ends_with(rest), "{warning}");
+    assert_eq!(mr_core::Status::of(&two).diverted, said);
+    assert_eq!(one.diverted(), Vec::<String>::new());
 }
 
 /// [`program`] on far machine `machine`, its fallback a unit here living on `device`.
