@@ -1,8 +1,8 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
-distance_step vs brute_walk (scalar on cpu; case contact step; case crossing xyz)	query.hits	36828/36828
-distance_step vs brute_walk (scalar on cpu; case contact step; case crossing xyz; volume offers no empty)	query.hits	12276/12276
-distance_step vs brute_walk (scalar on cpu; query contacts; case contact step; case crossing xyz)	query.hits	36828/36828
-distance_step vs brute_walk (scalar on cpu; query contacts; case contact step; case crossing xyz; volume offers no empty)	query.hits	12276/12276
-distance_step vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case contact step; case crossing any)	query.hits	44337/49104	t=4767 largest 2 by 0,4761,6
-distance_step vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; case contact step; case crossing any)	query.hits	45296/49104	t=3808 largest 2 by 0,3804,4
+distance_step vs brute_walk (scalar on cpu; case contact step; case tie held; case crossing xyz)	query.hits	36828/36828
+distance_step vs brute_walk (scalar on cpu; case contact step; case tie held; case crossing xyz; volume offers no empty)	query.hits	12276/12276
+distance_step vs brute_walk (scalar on cpu; query contacts; case contact step; case tie held; case crossing xyz)	query.hits	36828/36828
+distance_step vs brute_walk (scalar on cpu; query contacts; case contact step; case tie held; case crossing xyz; volume offers no empty)	query.hits	12276/12276
+distance_step vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case contact step; case tie held; case crossing any)	query.hits	44337/49104	t=4767 largest 2 by 0,4761,6
+distance_step vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; case contact step; case tie held; case crossing any)	query.hits	45296/49104	t=3808 largest 2 by 0,3804,4

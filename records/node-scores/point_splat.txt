@@ -1,4 +1,6 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
-point_splat vs pixel_points (scalar on cpu)	hits	61380/61380
-point_splat vs pixel_points (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	hits	35458/61380	place=17551 largest 448 by 0,2403,4093,6148,3980,830,78,8,6,5	t=16483 largest 304 by 0,10888,5119,410,36,16,9,3,1,1	direction=16249 largest 5 by 0,1203,15005,41	footprint=6800 largest 1 by 0,6800
+point_splat vs pixel_points (scalar on cpu; camera between; view odd; case tie first)	hits	65340/65340
+point_splat vs pixel_points (scalar on cpu; case tie first)	hits	61380/61380
+point_splat vs pixel_points (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; camera between; view odd; case tie any)	hits	33384/65340	place=24312 largest 88 by 0,1487,4631,8011,8522,1554,100,7	t=19192 largest 5 by 0,13219,5734,239	direction=31051 largest 4 by 0,12792,18216,43	footprint=2270 largest 1 by 0,2270
+point_splat vs pixel_points (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case tie any)	hits	35608/61380	place=17443 largest 364 by 0,2400,4013,6152,3986,806,65,10,5,6	t=16482 largest 462 by 0,10845,5126,446,33,14,12,2,2,2	direction=16071 largest 5 by 0,1087,14955,29	footprint=6800 largest 1 by 0,6800

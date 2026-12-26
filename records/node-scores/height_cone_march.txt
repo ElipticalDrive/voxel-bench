@@ -1,9 +1,9 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
 # at=VALUE: the score of an end of a knob's range (`KNOB lowest`, `KNOB highest` in its key), the knob at VALUE; one at another VALUE is no record of it.
-height_cone_march vs height_walk (scalar on cpu; case contact step; case crossing xyz)	query.hits	36828/36828
-height_cone_march vs height_walk (scalar on cpu; query contacts; case contact step; case crossing xyz)	query.hits	36828/36828
-height_cone_march vs height_walk (scalar on cpu; reach highest; case contact step; case crossing xyz)	query.hits	36828/36828	at=64
-height_cone_march vs height_walk (scalar on cpu; reach highest; query contacts; case contact step; case crossing xyz)	query.hits	36828/36828	at=64
-height_cone_march vs height_walk (scalar on cpu; reach lowest; case contact step; case crossing xyz)	query.hits	36828/36828	at=2
-height_cone_march vs height_walk (scalar on cpu; reach lowest; query contacts; case contact step; case crossing xyz)	query.hits	36828/36828	at=2
+height_cone_march vs height_walk (scalar on cpu; case contact step; case tie held; case crossing xyz)	query.hits	36828/36828
+height_cone_march vs height_walk (scalar on cpu; query contacts; case contact step; case tie held; case crossing xyz)	query.hits	36828/36828
+height_cone_march vs height_walk (scalar on cpu; reach highest; case contact step; case tie held; case crossing xyz)	query.hits	36828/36828	at=64
+height_cone_march vs height_walk (scalar on cpu; reach highest; query contacts; case contact step; case tie held; case crossing xyz)	query.hits	36828/36828	at=64
+height_cone_march vs height_walk (scalar on cpu; reach lowest; case contact step; case tie held; case crossing xyz)	query.hits	36828/36828	at=2
+height_cone_march vs height_walk (scalar on cpu; reach lowest; query contacts; case contact step; case tie held; case crossing xyz)	query.hits	36828/36828	at=2

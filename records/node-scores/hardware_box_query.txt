@@ -1,4 +1,4 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
-hardware_box_query vs block_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case contact any; case crossing any)	query.hits	32869/36828	t=3959 largest 2 by 0,3953,6
-hardware_box_query vs block_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; case contact any; case crossing any)	query.hits	33775/36828	t=3053 largest 2 by 0,3049,4
+hardware_box_query vs block_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case contact any; case crossing any; case tie held)	query.hits	32869/36828	t=3959 largest 2 by 0,3953,6
+hardware_box_query vs block_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; case contact any; case crossing any; case tie held)	query.hits	33775/36828	t=3053 largest 2 by 0,3049,4

@@ -1,4 +1,4 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
 orthographic_camera vs orthographic_reference (scalar on cpu)	camera.rays	7656/24552	origin=16896 largest 2 by 0,16596,300
-orthographic_camera vs orthographic_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	camera.rays	2552/24552	origin=19126 largest 3 by 0,17174,1952	direction=16368 largest 1 by 0,16368
+orthographic_camera vs orthographic_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	camera.rays	5208/24552	direction=13299 largest 1 by 0,13299	origin=17683 largest 2 by 0,17233,450

@@ -1,4 +1,4 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
-pinhole_camera vs pinhole_reference (scalar on cpu)	camera.rays	1898/24552	direction=22654 largest 3 by 0,20259,2395
-pinhole_camera vs pinhole_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	camera.rays	763/24552	direction=23789 largest 7 by 0,12319,8733,2737
+pinhole_camera vs pinhole_reference (scalar on cpu)	camera.rays	2613/24552	direction=21939 largest 2 by 0,20981,958
+pinhole_camera vs pinhole_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	camera.rays	894/24552	direction=23658 largest 6 by 0,12095,9449,2114

@@ -2,13 +2,13 @@
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
 # at=VALUE: the score of an end of a knob's range (`KNOB lowest`, `KNOB highest` in its key), the knob at VALUE; one at another VALUE is no record of it.
 # changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
-screen_space_ao vs screen_space_ao_reference (scalar on cpu)	colour	159588/159588	changed=19810/159588 of colour
-screen_space_ao vs screen_space_ao_reference (scalar on cpu; reach highest)	colour	159588/159588	at=4	changed=25506/159588 of colour
+screen_space_ao vs screen_space_ao_reference (scalar on cpu)	colour	159588/159588	changed=19811/159588 of colour
+screen_space_ao vs screen_space_ao_reference (scalar on cpu; reach highest)	colour	159588/159588	at=4	changed=25507/159588 of colour
 screen_space_ao vs screen_space_ao_reference (scalar on cpu; reach lowest)	colour	159588/159588	at=0	changed=0/159588 of colour
-screen_space_ao vs screen_space_ao_reference (scalar on cpu; strength highest)	colour	159588/159588	at=1	changed=19810/159588 of colour
+screen_space_ao vs screen_space_ao_reference (scalar on cpu; strength highest)	colour	159588/159588	at=1	changed=19811/159588 of colour
 screen_space_ao vs screen_space_ao_reference (scalar on cpu; strength lowest)	colour	159588/159588	at=0	changed=0/159588 of colour
-screen_space_ao vs screen_space_ao_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	colour	159588/159588	changed=19810/159588 of colour
-screen_space_ao vs screen_space_ao_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; reach highest)	colour	159588/159588	at=4	changed=25506/159588 of colour
+screen_space_ao vs screen_space_ao_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	colour	159588/159588	changed=19811/159588 of colour
+screen_space_ao vs screen_space_ao_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; reach highest)	colour	159588/159588	at=4	changed=25507/159588 of colour
 screen_space_ao vs screen_space_ao_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; reach lowest)	colour	159588/159588	at=0	changed=0/159588 of colour
-screen_space_ao vs screen_space_ao_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; strength highest)	colour	159588/159588	at=1	changed=19810/159588 of colour
+screen_space_ao vs screen_space_ao_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; strength highest)	colour	159588/159588	at=1	changed=19811/159588 of colour
 screen_space_ao vs screen_space_ao_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; strength lowest)	colour	159588/159588	at=0	changed=0/159588 of colour

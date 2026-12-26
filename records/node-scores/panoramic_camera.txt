@@ -1,4 +1,4 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
 panoramic_camera vs panoramic_reference (scalar on cpu)	camera.rays	485/24552	direction=24067 largest 5 by 0,9050,14196,821
-panoramic_camera vs panoramic_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	camera.rays	73/24552	direction=24479 largest 11 by 0,3494,13400,7147,438
+panoramic_camera vs panoramic_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	camera.rays	69/24552	direction=24483 largest 11 by 0,3696,13403,6973,411

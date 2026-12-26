@@ -1,3 +1,4 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
-tile_binned_triangles vs triangle_rays (scalar on cpu; case tie any; case plane miss)	hits	37791/49104	weights=10759 largest 81 by 0,7750,2582,335,63,20,6,3	orientation=6401 largest 2 by 0,6358,43	place=6210 largest 512 by 0,399,676,1377,1731,1592,376,40,9,6,4	t=7535 largest 82 by 0,4397,2103,327,43,11,465,189
+tile_binned_triangles vs triangle_rays (scalar on cpu; case edge closed; case tie any; case plane miss)	hits	37793/49104	weights=10751 largest 127 by 0,7736,2600,318,70,15,11,1	orientation=6401 largest 2 by 0,6358,43	place=6217 largest 1600 by 0,393,704,1439,1683,1559,376,45,7,6,4,1	t=7489 largest 121 by 0,4362,2114,298,52,8,462,193
+tile_binned_triangles vs triangle_rays (scalar on cpu; triangles touching; camera between; view odd; case edge closed; case tie any; case plane miss)	hits	49091/52272	weights=3126 largest 44 by 0,1555,1188,329,46,7,1	place=764 largest 32 by 0,4,70,53,379,235,23	t=853 largest 3 by 0,834,19

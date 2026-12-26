@@ -1,7 +1,7 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
 # at=VALUE: the score of an end of a knob's range (`KNOB lowest`, `KNOB highest` in its key), the knob at VALUE; one at another VALUE is no record of it.
-linear_screen_trace vs screen_walk (scalar on cpu)	query.hits	129978/135036	t=4064 largest 1020198970 by 0,153,211,249,279,338,319,265,293,307,359,158,105,57,61,104,160,249,141,118,67,44,10,2,2,0,0,0,0,0,13	wrong cell=994
-linear_screen_trace vs screen_walk (scalar on cpu; stride highest)	query.hits	126795/135036	at=8	wrong cell=6400	t=1841 largest 1029878993 by 0,22,37,26,30,36,21,25,29,35,24,19,26,30,56,75,173,201,282,273,179,102,58,15,5,1,5,0,0,0,56
-linear_screen_trace vs screen_walk (scalar on cpu; thickness highest)	query.hits	109502/135036	at=4	t=23364 largest 1025271138 by 0,1107,1534,1693,1697,1698,1878,2088,2264,2208,2294,1326,619,194,172,183,337,443,612,441,240,139,74,41,8,2,2,0,0,0,70	wrong cell=2170
-linear_screen_trace vs screen_walk (scalar on cpu; thickness lowest)	query.hits	133617/135036	at=-4	t=766 largest 946167 by 0,39,40,35,46,46,49,44,46,42,61,27,17,16,32,37,48,77,32,25,7	wrong cell=653
+linear_screen_trace vs screen_walk (scalar on cpu)	query.hits	129957/135036	t=4079 largest 1020198698 by 0,165,200,253,244,369,324,264,305,305,327,177,99,64,67,109,160,249,141,119,67,44,10,2,2,0,0,0,0,0,13	wrong cell=1000
+linear_screen_trace vs screen_walk (scalar on cpu; stride highest)	query.hits	126786/135036	at=8	wrong cell=6385	t=1865 largest 1029878993 by 0,28,37,23,22,36,30,33,24,24,25,21,23,30,59,78,174,203,285,284,186,100,58,15,5,1,5,0,0,0,56
+linear_screen_trace vs screen_walk (scalar on cpu; thickness highest)	query.hits	109507/135036	at=4	t=23352 largest 1025271353 by 0,1126,1521,1721,1623,1791,1881,2023,2207,2266,2246,1370,597,202,173,190,340,447,609,443,240,139,74,41,8,2,2,0,0,0,70	wrong cell=2177
+linear_screen_trace vs screen_walk (scalar on cpu; thickness lowest)	query.hits	133623/135036	at=-4	t=760 largest 946168 by 0,26,43,31,37,57,58,44,51,37,50,36,12,18,32,37,49,77,32,26,7	wrong cell=653
