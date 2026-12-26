@@ -68,6 +68,17 @@ fn truly(name: &'static str, shape: Shape, asked: Vec<([f32; 3], f32)>) -> Known
     Known { name, at: vec![], frames: vec![Frame { inputs, expect: vec![None, Some(expect)] }] }
 }
 
+/// With eight rays off a surface facing `up` below the lid: their heights are the roots of 1/16,
+/// 3/16, .. 15/16, and the two below 1/2 pass the lid by.
+fn eight(up: [f32; 3]) -> Known {
+    let expect = Expect::asked(move |v: &Value| {
+        let got = v.open([0.0; 3], up, [3, 5]);
+        (got != 0.25).then(|| format!("eight rays under a lid: {got}, expected 0.25")).into_iter().collect()
+    });
+    let inputs = vec![given(View::EMPTY), given(Arc::new(ray_query::Kept(Shape::Lid)) as ray_query::Value)];
+    Known { name: "a lid reached by six rays of eight", at: vec![("occlusion_rays", "8")], frames: vec![Frame { inputs, expect: vec![Some(expect), None] }] }
+}
+
 pub fn answers() -> Vec<Known> {
     let (near, far) = ([0.5, 0.5, 4.0], [1.5, 0.5, 4.0]);
     let (back, up, none) = ([0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [0.0; 3]);
@@ -86,5 +97,6 @@ pub fn answers() -> Vec<Known> {
         // up: 1 - cos^2 60 = 3/4 of the cosine's weight. Rays as long as their direction's length
         // times 2 alone would reach another part.
         truly("a lid reached by the steeper rays, truly", Shape::Lid, vec![(up, 0.25), ([0.0, -1.0, 0.0], 1.0)]),
+        eight(up),
     ]
 }
