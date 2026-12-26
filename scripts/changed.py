@@ -172,7 +172,7 @@ def self_check():
     lines = [("guard: alpha vs ref (cpu): no record yet; now 1/1", True),
              ("guard: alpha vs alpha (cpu): no record yet; now 1/1", False),
              ("guard: beta vs ref (cpu): no record yet; now 1/1", False),
-             ("guard: alpha vs ref (cpu): within its stated loss (rounding); now 1/1", False)]
+             ("guard: alpha vs ref (cpu): equal to the record", False)]
     bad += [f"unrecorded {line!r}: not {want}" for line, want in lines if unrecorded("alpha", line) != want]
     print(f"changed --self-check: {'ok' if not bad else 'FAILED'} ({len(cases) + len(lines)} cases)")
     for b in bad:

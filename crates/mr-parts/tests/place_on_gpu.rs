@@ -195,10 +195,10 @@ fn stated(producer: &str, output: &str, api: &str) -> Vec<(String, Option<u64>)>
 /// the largest steps.
 fn recorded(producer: &str, output: &str, on: impl Fn(&str) -> bool) -> Vec<(String, Option<u64>)> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(mr_core::guard::NODE_SCORES);
-    let records = mr_core::guard::Records::load(&path).unwrap().of(producer);
+    let records = mr_core::guard::Records::load(&path).unwrap();
     let mut allowed: Vec<(String, Option<u64>)> = vec![];
-    let there = records.scores.iter().filter(|(k, _)| on(mr_core::guard::placement_of(k).split(' ').next().unwrap_or_default()));
-    for o in there.flat_map(|(_, r)| r).filter(|o| o.name == output) {
+    let there = records.but_ends(producer).filter(|(k, _)| on(mr_core::guard::placement_of(k).split(' ').next().unwrap_or_default()));
+    for (_, o) in there.filter(|(_, o)| o.name == output) {
         for k in &o.kinds {
             let steps = k.steps.as_ref().map(|s| s.0);
             match allowed.iter_mut().find(|a| a.0 == k.name) {

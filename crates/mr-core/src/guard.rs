@@ -33,12 +33,13 @@
 //! its reference both did nothing where checked, and the record would read as exact while
 //! comparing the identity with the identity (but at an end of a knob's range, where the
 //! identity may be what the setting means, and but of a reference against itself, which may be
-//! the identity by its type's meaning: [`verdict`]). Two scores are judged by a rule,
-//! never against a record: one at an end of a knob's range ([`crate::check::Score::extreme`])
-//! by the loss its component states alone ([`within`]: exact where it states none, no wrong
-//! element where it states rounding), its key never recorded; and any whose check found what
-//! remains changed where a part of an output was withheld ([`crate::check::Ideal::withheld`])
-//! fails, recorded or not. It is written only when asked
+//! the identity by its type's meaning: [`verdict`]). A score at an end of a knob's range
+//! ([`crate::check::Score::extreme`]) says the knob's value there, `at=VALUE` after EQUAL/TOTAL
+//! (a file holding one says so in its head): one recorded at another value, the range having
+//! changed, is no record of it. It fails beyond the loss its component states
+//! ([`beyond_loss`]: exact where it states none, no wrong element where it states rounding),
+//! and any score fails whose check found what remains changed where a part of an output was
+//! withheld ([`crate::check::Ideal::withheld`]), recorded or not. It is written only when asked
 //! ([`Records::take`], then [`Records::write`] of the components asked); judging never writes.
 //!
 //! Worse, per output: fewer elements equal; a kind of difference not recorded; a kind in steps
@@ -62,7 +63,7 @@ pub const NODE_SCORES: &str = "records/node-scores";
 
 /// One output's score as recorded: equal elements of all, and each kind of difference with
 /// how many elements differ so and, for a kind in steps, the largest.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Output {
     /// The output's name.
     pub name: String,
@@ -70,6 +71,9 @@ pub struct Output {
     pub equal: usize,
     /// The elements compared.
     pub total: usize,
+    /// Of a score at an end of a knob's range, the knob's value there
+    /// ([`crate::check::Score::extreme`]).
+    pub at: Option<f64>,
     /// The kinds of difference of the others.
     pub kinds: Vec<Kind>,
     /// Per input of the output's type and item count: (input, elements differing bit for bit
@@ -136,9 +140,6 @@ pub enum Verdict {
     Failed(String),
     /// Recorded, and its component ran but no longer gives it: a failure until recorded anew.
     Gone,
-    /// Judged by the loss its component states alone, within it (a score at an end of a knob's
-    /// range, [`within`]): never recorded, a record of its key void.
-    Within(String),
 }
 
 /// One score judged.
@@ -178,7 +179,6 @@ impl std::fmt::Display for Judged {
             Verdict::Unchecked(why) => format!("{}: not checked: {why}", self.key),
             Verdict::Failed(why) => format!("{}: failed: {why}", self.key),
             Verdict::Gone => format!("{}: gone: {} ran and no longer gives this key: record anew; recorded {}", self.key, component_of(&self.key), shown(&self.was)),
-            Verdict::Within(why) => format!("{}: within its stated loss ({why}); now {}", self.key, shown(&self.now)),
         };
         write!(f, "{said}")?;
         match (&self.beyond, &self.stated) {
@@ -363,32 +363,27 @@ pub fn verdict(was: Option<&Recorded>, outcome: &Result<Ideal, crate::check::Uns
     }
 }
 
-/// Score `s`, at an end of a knob's range ([`crate::check::Score::extreme`]), judged by the loss
-/// its component states against its reference at that value alone, as recorded (never kept):
-/// stating none ([`crate::Loss::None`]), every element equal; stating rounding, no difference of
-/// a kind without steps (a difference beyond its bound is said, never failed: [`beyond`]);
-/// lossy by design, any score.
-/// An output giving its input back stands, as at an end ([`verdict`]).
-pub fn within(lib: &crate::Library, s: &Score) -> (Option<Recorded>, Verdict) {
-    let (now, verdict) = verdict(None, &s.outcome, true);
-    let (Some(scored), Verdict::New) = (&now, &verdict) else { return (now, verdict) };
+/// Why score `s` fails by the loss its component states against its reference alone, whatever is
+/// recorded, if it does (so an end of a knob's range fails, [`crate::check::Score::extreme`]):
+/// stating none ([`crate::Loss::None`]), every element is to be equal; stating rounding, none to
+/// differ by a kind without steps (a difference beyond its bound is said, never failed:
+/// [`beyond`]); lossy by design, none fails. A check failing otherwise fails here too, but that an
+/// output may give its input back ([`verdict`]).
+pub fn beyond_loss(lib: &crate::Library, s: &Score) -> Option<String> {
+    let scored = match verdict(None, &s.outcome, true) {
+        (_, Verdict::Failed(why)) => return Some(why),
+        (scored, _) => scored?,
+    };
     let loss = lib.component(&s.component).map_or(crate::Loss::None, |c| c.loss);
-    let off: Vec<String> = match loss {
-        crate::Loss::None => scored.iter().filter(|o| o.equal < o.total).map(|o| format!("{} {}/{} equal", o.name, o.equal, o.total)).collect(),
-        crate::Loss::Rounding(_) | crate::Loss::RoundingAt(..) => scored
-            .iter()
-            .flat_map(|o| o.kinds.iter().filter(|k| k.name != TRUTH && k.steps.is_none()).map(move |k| format!("{} `{}` {}", o.name, k.name, k.count)))
-            .collect(),
-        crate::Loss::Design => vec![],
+    let (stated, off): (_, Vec<String>) = match loss {
+        crate::Loss::None => ("none", scored.iter().filter(|o| o.equal < o.total).map(|o| format!("{} {}/{} equal", o.name, o.equal, o.total)).collect()),
+        crate::Loss::Rounding(_) | crate::Loss::RoundingAt(..) => {
+            let wrong = |o: &Output| o.kinds.iter().filter(|k| k.name != TRUTH && k.steps.is_none()).map(|k| format!("{} `{}` {}", o.name, k.name, k.count)).collect::<Vec<_>>();
+            ("rounding", scored.iter().flat_map(wrong).collect())
+        }
+        crate::Loss::Design => return None,
     };
-    let verdict = match (off.is_empty(), loss) {
-        (false, crate::Loss::None) => Verdict::Failed(format!("beyond its stated loss, none: {}", off.join(", "))),
-        (false, _) => Verdict::Failed(format!("beyond its stated loss, rounding: {}", off.join(", "))),
-        (true, crate::Loss::None) => Verdict::Within("none: exact".into()),
-        (true, crate::Loss::Rounding(_) | crate::Loss::RoundingAt(..)) => Verdict::Within("rounding".into()),
-        (true, crate::Loss::Design) => Verdict::Within("lossy by design".into()),
-    };
-    (now, verdict)
+    (!off.is_empty()).then(|| format!("beyond its stated loss, {stated}: {}", off.join(", ")))
 }
 
 /// Why score `now` may not stand, if an output of it changed none of an input's elements of
@@ -411,7 +406,7 @@ pub fn unchanged(now: &Recorded) -> Option<String> {
     (!said.is_empty()).then(|| said.join("; "))
 }
 
-/// An ideal-ness as recorded.
+/// An ideal-ness as recorded (at an end of a knob's range, without the value there).
 pub fn recorded(i: &Ideal) -> Recorded {
     i.outputs
         .iter()
@@ -419,6 +414,7 @@ pub fn recorded(i: &Ideal) -> Recorded {
             name: c.output.clone(),
             equal: c.equal,
             total: c.total,
+            at: None,
             kinds: c.kinds.iter().map(|k| Kind { name: k.name.to_string(), count: k.count, steps: k.largest.map(|l| (l, k.steps.clone())) }).collect(),
             changed: c.changed.iter().map(|d| (d.input.clone(), d.count, d.total)).collect(),
         })
@@ -485,7 +481,7 @@ pub fn judge(was: Option<&Recorded>, now: &Recorded) -> Verdict {
 }
 
 /// The record: the last score kept per key.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Records {
     /// Per key, its score.
     pub scores: BTreeMap<String, Recorded>,
@@ -557,6 +553,9 @@ pub(crate) fn read_per_component<T: Default>(
 /// An output's line without its key.
 pub fn line(o: &Output) -> String {
     let mut s = format!("{}\t{}/{}", o.name, o.equal, o.total);
+    if let Some(at) = o.at {
+        s += &format!("\t{AT}{at}");
+    }
     for d in &o.kinds {
         s += &format!("\t{}={}", d.name, d.count);
         if let Some((largest, by)) = &d.steps {
@@ -569,6 +568,12 @@ pub fn line(o: &Output) -> String {
     }
     s
 }
+
+/// What starts the field of the value of the knob whose end a score is of ([`Output::at`]).
+const AT: &str = "at=";
+
+/// The comment line a record holding a field of [`AT`] adds to its head.
+const AT_HEAD: &str = "# at=VALUE: the score of an end of a knob's range (`KNOB lowest`, `KNOB highest` in its key), the knob at VALUE; one at another VALUE is no record of it.\n";
 
 /// What starts a field of the elements changed from an input ([`Output::changed`]).
 const CHANGED: &str = "changed=";
@@ -589,8 +594,13 @@ impl Records {
             let [key, name, share, kinds @ ..] = fields.as_slice() else { return Err(bad("fewer than three fields")) };
             let (equal, total) = share.split_once('/').ok_or_else(|| bad("no EQUAL/TOTAL"))?;
             let number = |s: &str| s.trim().parse::<usize>().map_err(|_| bad("not a number"));
-            let mut out = Output { name: name.to_string(), equal: number(equal)?, total: number(total)?, kinds: vec![], changed: vec![] };
+            let mut out = Output { name: name.to_string(), equal: number(equal)?, total: number(total)?, at: None, kinds: vec![], changed: vec![] };
             for k in kinds {
+                if let Some(value) = k.strip_prefix(AT) {
+                    let value = value.parse::<f64>().ok().filter(|v| v.is_finite());
+                    out.at = Some(value.ok_or_else(|| bad("not a knob's value"))?);
+                    continue;
+                }
                 if let Some(rest) = k.strip_prefix(CHANGED) {
                     let (share, input) = rest.split_once(" of ").ok_or_else(|| bad("a change without `of`"))?;
                     let (n, total) = share.split_once('/').ok_or_else(|| bad("a change without N/TOTAL"))?;
@@ -626,6 +636,13 @@ impl Records {
         Records { scores: self.scores.iter().filter(|(k, _)| mine(k)).map(|(k, v)| (k.clone(), v.clone())).collect() }
     }
 
+    /// The outputs recorded of `component` with their keys, but for those at the ends of its
+    /// knobs' ranges ([`Output::at`]): how far off it is as it is mostly set.
+    pub fn but_ends<'a>(&'a self, component: &'a str) -> impl Iterator<Item = (&'a String, &'a Output)> + 'a {
+        let mine = self.scores.iter().filter(move |(k, _)| component_of(k) == component);
+        mine.flat_map(|(k, r)| r.iter().map(move |o| (k, o))).filter(|(_, o)| o.at.is_none())
+    }
+
     /// Writes the record into directory `dir`, a file per component ([`Records::text`] of its
     /// keys), of the components in `only` (all when none; [`write_per_component`]).
     pub fn write(&self, dir: &Path, only: Option<&[&str]>) -> Result<(), String> {
@@ -637,6 +654,9 @@ impl Records {
     /// The record as text, keys sorted.
     pub fn text(&self) -> String {
         let mut s = String::from("# Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.\n# Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.\n");
+        if self.scores.values().flatten().any(|o| o.at.is_some()) {
+            s += AT_HEAD;
+        }
         if self.scores.values().flatten().any(|o| !o.changed.is_empty()) {
             s += CHANGED_HEAD;
         }
@@ -668,8 +688,11 @@ impl Records {
             .iter()
             .map(|s| {
                 let key = key(s);
-                let was = self.scores.get(&key).cloned();
-                let (now, verdict) = if s.extreme { within(lib, s) } else { verdict(was.as_ref(), &s.outcome, s.end || s.component == s.reference) };
+                // One recorded at another value of the knob is of another range: no record of it.
+                let was = self.scores.get(&key).filter(|w| w.iter().all(|o| o.at == s.extreme)).cloned();
+                let (now, verdict) = verdict(was.as_ref(), &s.outcome, s.end || s.component == s.reference);
+                let now = now.map(|r| r.into_iter().map(|o| Output { at: s.extreme, ..o }).collect());
+                let verdict = s.extreme.and_then(|_| beyond_loss(lib, s)).map_or(verdict, Verdict::Failed);
                 let unfed = s.unfed.iter().map(|(i, r)| format!("{i} inside {r}")).collect::<Vec<_>>();
                 let uncompared = s.uncompared.iter().map(|o| format!("`{o}`")).collect::<Vec<_>>();
                 let listed = |all: Vec<String>| (!all.is_empty()).then(|| all.join(", "));
@@ -701,16 +724,15 @@ impl Records {
     }
 
     /// Records the scores judged, the worse and those comparing less among them; a failed one
-    /// leaves its record as it was; a gone key is dropped,
-    /// as is one judged by its stated loss ([`Verdict::Within`]) (recorded anew: its component's keys now are new); keys
-    /// not judged now (a device not reached here, a component not run) stay.
+    /// leaves its record as it was; a gone key is dropped (recorded anew: its component's keys
+    /// now are new); keys not judged now (a device not reached here, a component not run) stay.
     pub fn take(&mut self, judged: &[Judged]) {
         for j in judged {
             match (&j.verdict, &j.now) {
                 (Verdict::New | Verdict::Better(_) | Verdict::Equal | Verdict::Worse(_) | Verdict::Lost(_), Some(now)) => {
                     self.scores.insert(j.key.clone(), now.clone());
                 }
-                (Verdict::Gone | Verdict::Within(_), _) => {
+                (Verdict::Gone, _) => {
                     self.scores.remove(&j.key);
                 }
                 _ => {}
@@ -760,7 +782,7 @@ pub fn stated(lib: &crate::Library, s: &Score) -> Option<String> {
 pub fn beyond(lib: &crate::Library, s: &Score) -> Option<String> {
     let bound = stated_steps(lib, s)?.1.steps;
     let Ok(ideal) = &s.outcome else { return None };
-    // A kind without steps is beyond any bound; [`within`] says it apart, a score counts it.
+    // A kind without steps is beyond any bound; [`beyond_loss`] says it apart, a score counts it.
     let far: Vec<String> = ideal
         .outputs
         .iter()
@@ -831,7 +853,7 @@ mod tests {
     fn a_score_that_compared_nothing_is_no_score() {
         let stored = crate::Stored::new(1, |_| vec![], |_, _, _| Box::new(()));
         let none = Ideal { outputs: vec![Compared::new("out", &stored)], ..Default::default() };
-        let was = vec![Output { name: "out".into(), equal: 3, total: 3, kinds: vec![], changed: vec![] }];
+        let was = vec![Output { name: "out".into(), equal: 3, total: 3, at: None, kinds: vec![], changed: vec![] }];
         for w in [None, Some(&was)] {
             let (now, v) = verdict(w, &Ok(none.clone()), false);
             assert!(now.is_none() && matches!(&v, Verdict::Unchecked(why) if why == NO_SCORE), "{v:?}");
@@ -857,6 +879,25 @@ mod tests {
         assert_eq!(Records::parse(&r.text()).unwrap(), r);
     }
 
+    /// The value of a knob at the end of its range stands on the line and reads back, only a file
+    /// holding one having the head line saying what it is; one that is no number is refused. Who
+    /// asks what a component gives but at its knobs' ends is not told it.
+    #[test]
+    fn the_value_at_a_knobs_end_stands_on_the_line() {
+        let plain = "a vs b (x)\tout\t4/4\n";
+        let r = Records::parse(plain).unwrap();
+        assert!(r.text().ends_with(plain) && !r.text().contains(AT_HEAD), "{}", r.text());
+        let end = "a vs b (x; reach highest)\tout\t3/4\tat=0.1\twrong=1\n";
+        let r = Records::parse(&format!("{plain}{end}")).unwrap();
+        assert!(r.text().ends_with(&format!("{plain}{end}")) && r.text().contains(AT_HEAD), "{}", r.text());
+        assert_eq!(Records::parse(&r.text()).unwrap(), r);
+        for refused in ["at=x", "at=", "at=NaN"] {
+            assert!(Records::parse(&end.replace("at=0.1", refused)).is_err_and(|e| e.contains("not a knob's value")), "{refused}");
+        }
+        let told: Vec<(&str, usize)> = r.but_ends("a").map(|(k, o)| (k.as_str(), o.equal)).collect();
+        assert_eq!(told, [("a vs b (x)", 4)]);
+    }
+
     /// An output that changed none of an input's elements fails, recorded or not, with what it
     /// means and what to do: the technique and its reference are both the identity there.
     #[test]
@@ -880,7 +921,7 @@ mod tests {
     /// more elements, all equal, are equal to the record.
     #[test]
     fn fewer_elements_compared_than_recorded_fails() {
-        let out = |equal, total| vec![Output { name: "out".into(), equal, total, kinds: vec![], changed: vec![] }];
+        let out = |equal, total| vec![Output { name: "out".into(), equal, total, at: None, kinds: vec![], changed: vec![] }];
         let v = judge(Some(&out(4, 4)), &out(2, 2));
         assert!(matches!(&v, Verdict::Lost(why) if why.contains("2 elements compared, was 4")), "{v:?}");
         let both = judge(Some(&out(4, 4)), &out(1, 2));
@@ -903,7 +944,7 @@ mod tests {
             let mut by = vec![0; (u64::BITS - largest.leading_zeros()) as usize + 1];
             *by.last_mut().unwrap() = count;
             let truth = Kind { name: crate::check::TRUTH.into(), count, steps: Some((largest, by)) };
-            vec![Output { name: "out".into(), equal: 4, total: 4, kinds: vec![truth], changed: vec![] }]
+            vec![Output { name: "out".into(), equal: 4, total: 4, at: None, kinds: vec![truth], changed: vec![] }]
         };
         assert_eq!(judge(Some(&out(2, 1)), &out(2, 4)), Verdict::Equal);
         assert!(matches!(&judge(Some(&out(2, 4)), &out(3, 4)), Verdict::Worse(why) if why.contains("`truth` largest 3 steps, was 2")));

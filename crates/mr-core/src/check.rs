@@ -29,11 +29,11 @@
 //! fed is the sequence of inputs this module derives from that name and the type's declared
 //! inputs, the same for the same library, every way of one variant of its code counted into one
 //! score: the providers are said with the score, never in its key ([`crate::guard::key`]).
-//! A knob of numbers the component and its reference both declare is also checked at each end
-//! of its declared range ([`crate::KnobDecl::range`]) that is not its default, one knob at a
-//! time from the defaults, the reference set to the same value; the score's key names the end
-//! (`lowest`, `highest`), and it is judged by the loss the component states against its
-//! reference alone ([`Score::extreme`]), never recorded.
+//! A knob of numbers the component declares is also checked at each end of its declared range
+//! ([`crate::KnobDecl::range`]) that is not its default, one knob at a time from the defaults,
+//! the reference set to the same value where it declares the knob, else at its defaults; the
+//! score's key names the end (`lowest`, `highest`), and it is recorded with the knob's value
+//! there ([`Score::extreme`]), so the records hold how the error depends on the knob.
 use std::any::TypeId;
 use std::collections::{HashMap, HashSet};
 
@@ -148,10 +148,10 @@ pub struct Score {
     /// named among its modes) or leaving out a feature (mode `without`): an output giving its
     /// input back is then no failure, its reference at the same setting judging it.
     pub end: bool,
-    /// Whether it was made at an end of a knob's declared range: judged by the loss the
-    /// component states ([`crate::Loss`]) against its reference at that value alone, never
-    /// against a record nor recorded ([`crate::guard::within`]), a key per end not one to keep.
-    pub extreme: bool,
+    /// The knob's value where it was made at an end of its declared range: recorded with the
+    /// score, which is judged against a record at that value alone; and it fails beyond the loss
+    /// the component states ([`crate::Loss`], [`crate::guard::beyond_loss`]).
+    pub extreme: Option<f64>,
     /// Its ideal-ness, or why none was made there ([`Unscored`]).
     pub outcome: Result<Ideal, Unscored>,
 }
@@ -2236,7 +2236,7 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
     let c = lib.component(name).unwrap_or_else(|| panic!("no component `{name}`"));
     // Its many programs find their devices open.
     let _keep = crate::Keep::new();
-    let unscored = |reference: &str, e: String| Score { component: name.into(), reference: reference.into(), placement: "-".into(), modes: vec![], departs: vec![], regions: vec![], cases: vec![], free: vec![], uncovered: vec![], unfed: vec![], uncompared: vec![], variant: vec![], end: false, extreme: false, outcome: Err(Unscored::failed(e)) };
+    let unscored = |reference: &str, e: String| Score { component: name.into(), reference: reference.into(), placement: "-".into(), modes: vec![], departs: vec![], regions: vec![], cases: vec![], free: vec![], uncovered: vec![], unfed: vec![], uncompared: vec![], variant: vec![], end: false, extreme: None, outcome: Err(Unscored::failed(e)) };
     if let Some(why) = crate::meta::refusal(lib, name, &c) {
         return vec![unscored("-", why)];
     }
@@ -2296,7 +2296,7 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
         }
     }
     let ended = work.len();
-    // Then each end of a shared knob's range, at every placement and policy judged.
+    // Then each end of a knob's range, at every placement and policy judged.
     for (place, policy) in places.iter().flat_map(|p| policies(lib, &c, Some(p.api)).into_iter().map(move |q| (p.clone(), q))) {
         if trusted.iter().any(|(n, ok)| *n == policy.reference && *ok) {
             let r = decl(lib, policy.reference).expect("listed");
@@ -2366,7 +2366,7 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
                         uncompared: uncompared(lib, &c, &r),
                         variant,
                         end: at_end,
-                        extreme: *i >= ended,
+                        extreme: at_value(&c, modes).filter(|_| *i >= ended),
                         outcome,
                     });
                 }
@@ -2493,16 +2493,22 @@ fn followed(c: &Component, r: &Component, modes: &[(&'static str, Mode)]) -> Vec
 /// The names of the ends of a knob's declared range, as a score's key shows them.
 const ENDS: [&str; 2] = ["lowest", "highest"];
 
-/// The settings of the knobs of numbers `c` and its reference `r` both declare (same name,
-/// neither with modes, no corner case): each end of the range `c` declares that is not its
-/// default, one knob at a time, every other knob at its default (a knob with modes at the mode
-/// of its default value, else its first) and no feature left out.
+/// The value of the knob of numbers `modes` sets of `c` ([`ends`]), if they set one.
+fn at_value(c: &Component, modes: &[(&'static str, Mode)]) -> Option<f64> {
+    let numbers = |k: &str| c.knobs.iter().any(|d| d.name == k && d.modes.is_empty());
+    modes.iter().find(|(k, _)| numbers(k)).map(|(_, m)| m.value)
+}
+
+/// The settings of the knobs of numbers `c` declares (without modes, no corner case, none its
+/// reference `r` declares with modes): each end of its range that is not its default, one knob
+/// at a time, every other knob at its default (a knob with modes at the mode of its default
+/// value, else its first) and no feature left out.
 fn ends(c: &Component, r: &Component) -> Vec<Vec<(&'static str, Mode)>> {
     let case = |k: &crate::KnobDecl| c.cases.decides.iter().any(|d| d.knob == k.name);
     let base = defaults(c);
-    let shared = |k: &&crate::KnobDecl| k.modes.is_empty() && !case(k) && r.knobs.iter().any(|d| d.name == k.name && d.modes.is_empty());
+    let numbers = |k: &&crate::KnobDecl| k.modes.is_empty() && !case(k) && !r.knobs.iter().any(|d| d.name == k.name && !d.modes.is_empty());
     let mut sets = vec![];
-    for k in c.knobs.iter().filter(shared) {
+    for k in c.knobs.iter().filter(numbers) {
         let Some((lo, hi)) = k.range else { continue };
         for (value, name) in [lo, hi].into_iter().zip(ENDS).filter(|(v, _)| *v != k.default_value()) {
             sets.push(base.iter().copied().chain([(k.name, Mode { value, name })]).collect());
@@ -3317,6 +3323,28 @@ mod tests {
         let (was, _) = crate::guard::verdict(None, &Ok(score(100, None)), true);
         let (_, v) = crate::guard::verdict(was.as_ref(), &Ok(score(90, Some(3))), as_an_end(&c, &left_out, false));
         assert!(matches!(v, crate::guard::Verdict::Worse(_)), "{v:?}");
+    }
+
+    /// Each end of a knob's range that is not its default is a setting of its own, whether or not
+    /// the reference declares the knob, two knobs giving four and never their products; none of
+    /// a knob the reference declares with modes, of one with modes, of a corner case's, nor of one
+    /// with no range.
+    #[test]
+    fn each_end_of_a_knobs_range_is_a_setting_of_its_own() {
+        const MODES: &[Mode] = &[Mode { value: 0.0, name: "off" }, Mode { value: 1.0, name: "on" }];
+        let knob = |name, range| crate::KnobDecl { name, default: Some(1.0), range, ..Default::default() };
+        let with = |knobs: Vec<crate::KnobDecl>| Component { knobs, ..Component::new("", crate::node_maker(|_| unreachable!())) };
+        let of = |c: &Component, r: &Component| ends(c, r).into_iter().map(|s| (s.last().map(|(k, m)| (*k, m.name, m.value)).unwrap(), at_value(c, &s))).collect::<Vec<_>>();
+        let (none, alone) = (with(vec![]), with(vec![knob("reach", Some((0.0, 4.0)))]));
+        let both = [(("reach", "lowest", 0.0), Some(0.0)), (("reach", "highest", 4.0), Some(4.0))];
+        assert_eq!(of(&alone, &none), both);
+        assert_eq!(of(&alone, &alone), both);
+        assert_eq!(of(&alone, &with(vec![crate::KnobDecl { modes: MODES, ..knob("reach", None) }])), []);
+        assert_eq!(of(&with(vec![knob("reach", Some((1.0, 4.0)))]), &none), [(("reach", "highest", 4.0), Some(4.0))]);
+        assert_eq!(of(&with(vec![knob("reach", None)]), &none), []);
+        let two = with(vec![crate::KnobDecl { modes: MODES, ..knob("way", None) }, knob("reach", Some((0.0, 4.0))), knob("size", Some((0.0, 2.0)))]);
+        assert_eq!(of(&two, &none).len(), 4);
+        assert!(ends(&two, &none).iter().all(|s| s.len() == 2 && s[0].0 == "way"), "one knob at a time beside the modes");
     }
 
     /// A score of `equal` of 100 elements equal, the others differing by `steps` steps each

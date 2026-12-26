@@ -575,7 +575,7 @@ fn exact(name: &str, c: &Component) -> bool {
         mr_core::Loss::Design => false,
         rounding => rounding.stated().all(|(_, steps)| steps == 0),
     };
-    stated && records.of(name).scores.values().flatten().all(|o| o.equal == o.total)
+    stated && records.but_ends(name).all(|(_, o)| o.equal == o.total)
 }
 
 /// `g` with each node on a unit of a device beside the host, whose functions `lib` has code of the

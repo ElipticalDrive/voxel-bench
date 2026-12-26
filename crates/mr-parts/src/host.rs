@@ -45,7 +45,7 @@ use mr_core::{
     model::unstated,
     BuiltStructure, Library, Options, Program, Worker,
     check::{self, Sampling},
-    guard::{self, Verdict},
+    guard,
     known::StateReads,
     meta,
     structure::{self, Assembled, Build, RENDERER, Settings},
@@ -474,7 +474,7 @@ const FAILED: &str = "failed: ";
 /// ([`check::never_on`]), what is warned of its knobs is said ([`unstated`]), it declares the state it reads
 /// ([`check::state_reads`]), and, where some reference of its type judges it, its check against
 /// that reference at every placement its code offers ([`check::check`], over `sampling`), each
-/// score judged by the loss the component states alone ([`guard::within`]: one not reachable on
+/// score judged by the loss the component states alone ([`guard::beyond_loss`]: one not reachable on
 /// this machine is no failure). One no reference judges meets the first three. The library's own
 /// components are not checked again, nor scores held against the records (the library's).
 pub fn checks(a: &Assembled, sampling: &Sampling) -> Checked {
@@ -499,9 +499,9 @@ pub fn checks(a: &Assembled, sampling: &Sampling) -> Checked {
             continue;
         }
         for s in check::check(lib, name, sampling) {
-            match guard::within(lib, &s).1 {
-                Verdict::Failed(why) => out.failures.push(format!("{s}: {why}")),
-                _ => out.lines.push(s.to_string()),
+            match guard::beyond_loss(lib, &s) {
+                Some(why) => out.failures.push(format!("{s}: {why}")),
+                None => out.lines.push(s.to_string()),
             }
         }
     }

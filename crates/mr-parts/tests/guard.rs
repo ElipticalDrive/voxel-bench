@@ -5,8 +5,9 @@
 //! its new keys below 100 % shown only while it states no loss, then is said worse only once it
 //! gets worse, and may be recorded so; a component rounding otherwise than its
 //! reference beyond the bound it states is
-//! measured, the excess said, never failed, against the precision stated for the values it ran at; a score at an end of a knob's range is judged by the loss its component
-//! states alone and never recorded, and one whose check found what remains changed where a part
+//! measured, the excess said, never failed, against the precision stated for the values it ran at; a
+//! score at an end of a knob's range fails by the loss its component states alone and is recorded
+//! with the knob's value there, and one whose check found what remains changed where a part
 //! was withheld fails, recorded or not; a library gaining a provider renames no key and adds none
 //! (a key names no provider), and a key recorded that a component checked no longer gives fails
 //! until recorded anew. Records here are made in the test, never written to the
@@ -14,7 +15,7 @@
 //! library changes what is checked here, or its cost.
 
 use mr_core::check::{Sampling, check};
-use mr_core::guard::{Judged, Records, Verdict, WORSE, beyond, failures, key, tell_worse, unstated, within, worse};
+use mr_core::guard::{Judged, Records, Verdict, WORSE, beyond, beyond_loss, failures, key, tell_worse, unstated, worse};
 use mr_core::{Component, Departs, Library, Loss};
 use mr_parts::planted::changing::{self, GROWING, KEPT, ROUNDED, STATED, UNSTATED, losing};
 
@@ -545,8 +546,9 @@ fn a_device_that_cannot_be_opened_is_unchecked_unless_required() {
 }
 
 /// A score of `name` (scalar on cpu) of 10 elements, `equal` of them equal, the others of kind
-/// `kind`, `steps` steps off where it has steps; at an end of a knob's range where `extreme`.
-fn made(name: &str, equal: usize, kind: &'static str, steps: Option<u64>, extreme: bool) -> mr_core::check::Score {
+/// `kind`, `steps` steps off where it has steps; where `extreme`, at an end of a
+/// knob's range, the knob at that value.
+fn made(name: &str, equal: usize, kind: &'static str, steps: Option<u64>, extreme: Option<f64>) -> mr_core::check::Score {
     let mut out = mr_core::check::Compared::new("out", &mr_core::Stored::new(1, |_| vec![], |_, _, _| Box::new(())));
     out.equal = equal;
     out.total = 10;
@@ -558,7 +560,7 @@ fn made(name: &str, equal: usize, kind: &'static str, steps: Option<u64>, extrem
         component: name.into(),
         reference: "r".into(),
         placement: "scalar on cpu".into(),
-        modes: vec![("level", if extreme { "highest" } else { "two" })],
+        modes: vec![("level", if extreme.is_some() { "highest" } else { "two" })],
         departs: vec![],
         regions: vec![],
         cases: vec![],
@@ -567,7 +569,7 @@ fn made(name: &str, equal: usize, kind: &'static str, steps: Option<u64>, extrem
         unfed: vec![],
         uncompared: vec![],
         variant: vec![],
-        end: extreme,
+        end: extreme.is_some(),
         extreme,
         outcome: Ok(ideal),
     }
@@ -579,7 +581,7 @@ fn made(name: &str, equal: usize, kind: &'static str, steps: Option<u64>, extrem
 fn only_a_reference_against_itself_may_give_its_input_back() {
     let lib = changing::library();
     let name = KEPT;
-    let mut s = made(name, 10, "", None, false);
+    let mut s = made(name, 10, "", None, None);
     let same = mr_core::check::Changed { input: "in".into(), count: 0, total: 10 };
     s.outcome.as_mut().unwrap().outputs[0].changed.push(same);
     let verdict = |s: &mr_core::check::Score| Records::default().judge(&lib, std::slice::from_ref(s)).remove(0).verdict;
@@ -588,19 +590,15 @@ fn only_a_reference_against_itself_may_give_its_input_back() {
     assert_eq!(verdict(&s), Verdict::New);
 }
 
-/// At an end of a knob's range a score is judged by the loss its component states alone: exact
-/// where it states none, no wrong element where it states rounding (a difference beyond its
-/// bound is said, never failed), anything where it is lossy by design; never against a record,
-/// and recording drops a record of its key rather than keeping one.
+/// At an end of a knob's range a score fails by the loss its component states alone: where it
+/// states none, unless exact; where it states rounding, for a wrong element (a difference beyond its
+/// bound is said, never failed); never where it is lossy by design. One failing is not recorded.
 #[test]
 fn a_score_at_a_knobs_end_is_judged_by_its_stated_loss_alone() {
     let name = KEPT;
-    let judged = |loss: Loss, s: &mr_core::check::Score| within(&stating(changing::library(), name, loss), s).1;
-    let within_ = |v: &Verdict| matches!(v, Verdict::Within(_));
-    let failed = |v: &Verdict| matches!(v, Verdict::Failed(_));
-    let exact = made(name, 10, "", None, true);
-    let wrong = made(name, 9, "wrong", None, true);
-    let rounded = made(name, 9, "rounding", Some(2), true);
+    let exact = made(name, 10, "", None, Some(4.0));
+    let wrong = made(name, 9, "wrong", None, Some(4.0));
+    let rounded = made(name, 9, "rounding", Some(2), Some(4.0));
     for (loss, s, ok) in [
         (Loss::None, &exact, true),
         (Loss::None, &rounded, false),
@@ -609,20 +607,44 @@ fn a_score_at_a_knobs_end_is_judged_by_its_stated_loss_alone() {
         (Loss::Rounding(&[("cpu", 2)]), &wrong, false),
         (Loss::Design, &wrong, true),
     ] {
-        let v = judged(loss, s);
-        assert!(if ok { within_(&v) } else { failed(&v) }, "{loss:?} {s}: {v:?}");
+        let lib = stating(changing::library(), name, loss);
+        assert_eq!(beyond_loss(&lib, s).is_none(), ok, "{loss:?} {s}");
+        let mut records = Records::default();
+        let j = records.judge(&lib, std::slice::from_ref(s));
+        assert!(if ok { j[0].verdict == Verdict::New } else { matches!(j[0].verdict, Verdict::Failed(_)) }, "{loss:?} {s}: {j:?}");
+        records.take(&j);
+        assert_eq!(records.scores.len(), usize::from(ok), "{loss:?} {s}");
+        // At no end, no loss fails a score judged against the record.
+        let elsewhere = mr_core::check::Score { extreme: None, ..s.clone() };
+        assert_eq!(Records::default().judge(&lib, &[elsewhere])[0].verdict, Verdict::New);
     }
-    // Against a record of its key, worse than it, still by its loss alone; recording drops it.
+}
+
+/// A score at an end of a knob's range is recorded with the knob's value there and reads back;
+/// one worse than it is said and fails nothing. Recorded at another value (the range has changed)
+/// it is no record: the score is new, not worse, and recorded in its place.
+#[test]
+fn a_score_at_a_knobs_end_is_recorded_with_the_knobs_value() {
+    let name = KEPT;
     let lib = stating(changing::library(), name, Loss::Design);
+    let (exact, wrong) = (made(name, 10, "", None, Some(4.0)), made(name, 9, "wrong", None, Some(4.0)));
     let mut records = Records::default();
-    records.scores.insert(key(&wrong), mr_core::guard::recorded(exact.outcome.as_ref().unwrap()));
-    let j = records.judge(&lib, std::slice::from_ref(&wrong));
-    assert!(j.len() == 1 && within_(&j[0].verdict) && failures(&j).is_empty(), "{j:?}");
-    records.take(&j);
-    assert!(records.scores.is_empty());
-    let j = records.judge(&lib, std::slice::from_ref(&wrong));
-    records.take(&j);
-    assert!(records.scores.is_empty(), "a score at a knob's end was recorded");
+    let judged = records.judge(&lib, std::slice::from_ref(&exact));
+    records.take(&judged);
+    let mut records = Records::parse(&records.text()).unwrap();
+    assert_eq!(records.scores[&key(&exact)][0].at, Some(4.0));
+    let one = |records: &Records, s: &mr_core::check::Score| {
+        let mut judged = records.judge(&lib, std::slice::from_ref(s));
+        assert!(judged.len() == 1 && failures(&judged).is_empty(), "{judged:?}");
+        judged.remove(0)
+    };
+    assert_eq!(one(&records, &exact).verdict, Verdict::Equal);
+    assert!(matches!(one(&records, &wrong).verdict, Verdict::Worse(_)));
+    let moved = mr_core::check::Score { extreme: Some(8.0), ..wrong };
+    let new = one(&records, &moved);
+    assert_eq!((&new.verdict, &new.was), (&Verdict::New, &None));
+    records.take(&[new]);
+    assert_eq!(records.scores[&key(&moved)][0].at, Some(8.0));
 }
 
 /// What remains changed where a part was withheld fails, against a record equal to it or none.
@@ -630,7 +652,7 @@ fn a_score_at_a_knobs_end_is_judged_by_its_stated_loss_alone() {
 fn what_remains_changed_where_a_part_was_withheld_fails() {
     let name = KEPT;
     let lib = changing::library();
-    let mut s = made(name, 10, "", None, false);
+    let mut s = made(name, 10, "", None, None);
     let mut records = Records::default();
     records.scores.insert(key(&s), mr_core::guard::recorded(s.outcome.as_ref().unwrap()));
     assert!(failures(&records.judge(&lib, std::slice::from_ref(&s))).is_empty());

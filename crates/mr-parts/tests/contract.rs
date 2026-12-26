@@ -329,8 +329,7 @@ const KNOB: Kind = Kind {
         rule("Q13b", Core, Test("references::every_technique_scores_against_its_reference")),
         rule("Q13g", Core, Test("references::one_feature_more_adds_one_check_and_no_reference")),
         rule("Q13e", Core, Test("guard::a_score_at_a_knobs_end_is_judged_by_its_stated_loss_alone")),
-        // The records hold no score at the ends of a knob's range.
-        rule("Q13h", Core, Untrue),
+        rule("Q13h", Core, Test("guard::a_score_at_a_knobs_end_is_recorded_with_the_knobs_value")),
         says("set while the program runs, it shows as if compiled so", Core, Test("refed::a_knob_set_live_shows_as_compiled")),
         rule("F6n", Core, Test("recompiling::a_change_of_the_knob_leaves_stale_only_the_nodes_asking_it")),
     ],

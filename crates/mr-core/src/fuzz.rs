@@ -428,15 +428,18 @@ pub fn run(f: &Fuzz, limit: Limit, say: &mut dyn FnMut(&str)) -> Result<Ran, Str
         let scores = check(f.lib, component, &Sampling { seeds: vec![seed], frames: f.frames, ways: Sampling::WAYS });
         checked.add(&scores);
         for s in &scores {
-            // One judged by a rule (at an end of a knob's range, or with what remains changed
-            // where a part was withheld) has no distribution: a failure is a finding, else nothing.
+            // One with what remains changed where a part was withheld, and one at an end of a
+            // knob's range, has no distribution: a failure is a finding, else nothing.
             let ruled = match &s.outcome {
-                Ok(_) if s.extreme => Some(crate::guard::within(f.lib, s).1),
-                Ok(i) if !i.withheld.is_empty() => Some(crate::guard::verdict(None, &s.outcome, s.end).1),
+                Ok(i) if !i.withheld.is_empty() => match crate::guard::verdict(None, &s.outcome, s.end).1 {
+                    crate::guard::Verdict::Failed(why) => Some(Some(why)),
+                    _ => Some(None),
+                },
+                Ok(_) if s.extreme.is_some() => Some(crate::guard::beyond_loss(f.lib, s)),
                 _ => None,
             };
-            if let Some(v) = ruled {
-                if let crate::guard::Verdict::Failed(why) = v {
+            if let Some(failure) = ruled {
+                if let Some(why) = failure {
                     let x = failed.entry(key(s)).or_insert_with(|| Finding { component: component.into(), seeds: BTreeSet::new(), frames: f.frames, key: key(s), why: format!("failed: {why}"), recorded: "-".into(), now: "-".into() });
                     x.seeds.insert(seed);
                 }

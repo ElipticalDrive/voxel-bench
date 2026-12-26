@@ -87,9 +87,10 @@
     setting; it is not a clamp: a value outside it is still accepted and nothing is clamped.
   - Every setting of a technique is compared with its reference at the same setting, within
     a bounded test time (owner, 2026-12-10). **◇** The settings checked are those the knob's
-    own declaration gives: each of its modes, and for a knob of numbers declared by both
-    technique and reference under the same name, each end of its declared range that is not
-    its default, the reference fed the same value. Knobs are varied one at a time from the
+    own declaration gives: each of its modes, and for a knob of numbers, each end of
+    its declared range that is not its default, the reference fed the same value where it
+    declares the knob under the same name (one the technique alone has says how it works, so
+    its reference stays as it is). Knobs are varied one at a time from the
     defaults, a knob's modes alike (each mode alone, every other knob at its default) and a
     feature left out alone, never as a product: a component gains at most two settings per
     such knob, one per other mode, one per feature. **◇** Each end is judged against the loss the
