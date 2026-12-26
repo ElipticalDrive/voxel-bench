@@ -1185,12 +1185,8 @@ impl Document {
         other.then(|| "the source builds another structure than the edits made: the one it builds is shown".into())
     }
 
-    /// Read from a file as a copy: of no file, saving it as that file refused.
-    pub(crate) fn copy_of(path: impl Into<PathBuf>) -> Result<Document, String> {
-        Ok(Document::open(path)?.into_copy())
-    }
-
-    /// This one as a copy of what it was read from: of no file of its own.
+    /// This one as a copy of what it was read from: of no file of its own, saving it as that file
+    /// refused.
     pub(crate) fn into_copy(mut self) -> Document {
         self.from = self.path.take().or(self.from);
         self

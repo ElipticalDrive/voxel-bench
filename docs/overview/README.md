@@ -83,6 +83,7 @@ To see it run, [install it or build it](../../README.md#install), then follow th
 [tour of the editor](editor-tour.md).
 
 - [Writing a renderer](writing-a-renderer.md) and running it
+- [Graphs kept as source](graphs.md): renderers of many structures, to open and build upon
 - [Combinations](combinations.md): one program, many pictures
 - [Writing a technique](writing-a-technique.md): what its author writes, and what comes with it
 - [Checking](checking.md): how a technique is held against its reference

@@ -233,3 +233,20 @@ fn what_a_world_uses_is_asked_for_and_said() {
     let (ok, _, why) = bare(&given);
     assert!(ok && lacking.iter().all(|f| why.contains(&format!("left out: {f}"))), "{why}");
 }
+
+/// The graphs kept as source are listed by the words the editor's picker finds them by, each with
+/// what it says of itself.
+#[test]
+fn the_graphs_kept_as_source_are_listed_by_their_words() {
+    let names = |out: &str| out.lines().filter(|l| !l.starts_with(' ')).count();
+    let set = mr_editor::graphs::set();
+    let (ok, out, why) = bare(&["graphs"]);
+    assert!(ok && names(&out) == set.graphs().len(), "{why}{out}");
+    let one = &set.listed("")[0];
+    assert!(one.description.lines().chain([one.text.as_str()]).all(|l| out.contains(l)), "{out}");
+    let (_, component) = one.facts.iter().find(|f| f.0 == "components").unwrap();
+    let (ok, out, _) = bare(&["graphs", "list", component]);
+    assert!(ok && names(&out) == set.listed(component).len() && out.contains(&one.text), "{out}");
+    let (ok, _, why) = bare(&["graphs", "lst"]);
+    assert!(!ok && why.contains("list [WORDS...]"), "{why}");
+}

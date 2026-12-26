@@ -568,7 +568,7 @@ fn outputs(o: &Offer, now: Option<&End>) -> Vec<Group> {
 fn paths(o: &Offer, copies: bool) -> (Option<PathBuf>, Vec<PathBuf>) {
     let typed = Path::new(o.typed.trim());
     let shipped = shipped();
-    let listed = |p: &Path| o.recent.iter().any(|r| same_file(r, p)) || !copies && shipped.iter().any(|s| same_file(s, p));
+    let listed = |p: &Path| o.recent.iter().any(|r| same_file(r, p)) || graphs::set().holds(p) || !copies && shipped.iter().any(|s| same_file(s, p));
     let typed = (typed.is_file() && !listed(typed)).then(|| typed.to_path_buf());
     (typed, shipped.into_iter().filter(|p| copies || !o.recent.iter().any(|r| same_file(r, p))).collect())
 }
@@ -586,11 +586,15 @@ pub fn listed(o: &Offer, choice: &Choice) -> Vec<PathBuf> {
         _ => return vec![],
     };
     let (typed, rest) = paths(o, copies);
-    typed.into_iter().chain(o.recent.iter().cloned()).chain(rest).collect()
+    let mut all: Vec<PathBuf> = typed.into_iter().chain(o.recent.iter().cloned()).chain(rest).collect();
+    let kept: Vec<PathBuf> = graphs::set().graphs().into_iter().filter(|p| !all.contains(p)).collect();
+    all.extend(kept);
+    all
 }
 
-/// The programs: the one typed, those opened last, those shipped. `copies`: the shipped
-/// ones, the basic programs, are opened as copies (their keys say so), every one of them listed.
+/// The programs: the one typed, those opened last, those shipped, the graphs kept as source.
+/// `copies`: the shipped ones, the basic programs, and the graphs are opened as copies (their
+/// keys say so), every one of them listed.
 fn files(o: &Offer, copies: bool) -> Vec<Group> {
     let mut out = vec![];
     let (typed, rest) = paths(o, copies);
@@ -604,6 +608,8 @@ fn files(o: &Offer, copies: bool) -> Vec<Group> {
     };
     let doc = "the renderers shipped, Rust programs, each opened as a copy of the structure it builds: the first edit makes your own, a `.rs` file";
     out.push(Group { name: "shipped".into(), doc: doc.into(), entries: rest.iter().map(entry).collect() });
+    let doc = "the graphs kept as source (`graphs/`), each opened as a copy, and built only then";
+    out.push(Group { name: "graphs".into(), doc: doc.into(), entries: graphs::set().graphs().iter().map(entry).collect() });
     out
 }
 

@@ -804,7 +804,9 @@ impl Editor {
     fn read_with(&mut self, path: PathBuf, copy: bool, settings: Settings) {
         let work = path.clone();
         self.files.put(&path, Way::Read, move || {
-            let read = if copy { Document::copy_of(&work) } else { Document::open_with(&work, &settings) };
+            // A graph kept as source is only ever opened as a copy, as a shipped program is.
+            let copy = copy || crate::graphs::set().holds(&work);
+            let read = Document::open_with(&work, &settings).map(|d| if copy { d.into_copy() } else { d });
             Box::new(move |e: &mut Editor| {
                 e.add(read?, Around::default());
                 Ok(())

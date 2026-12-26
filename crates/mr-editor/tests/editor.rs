@@ -2325,7 +2325,7 @@ fn the_chooser_lists_its_files_at_once_and_what_each_says_as_it_is_read() {
     assert!(refused.is_empty(), "{refused:?}");
     assert_eq!(shown, ((String::new(), None), (String::new(), None)));
     assert!(words.is_empty(), "the chooser's reads are not said: {words:?}");
-    assert_eq!(given as usize, 2 + shipped().len(), "every file listed is read once");
+    assert_eq!(given as usize, 2 + shipped().len() + mr_editor::graphs::set().graphs().len(), "every file listed is read once");
     assert!(e.settle().is_empty());
     let description = "Held.";
     let (doc, no) = entry(&e, &held);
@@ -2335,7 +2335,7 @@ fn the_chooser_lists_its_files_at_once_and_what_each_says_as_it_is_read() {
     for _ in 0..3 {
         e.frame();
     }
-    assert_eq!(e.files.given as usize, 2 + shipped().len());
+    assert_eq!(e.files.given as usize, 2 + shipped().len() + mr_editor::graphs::set().graphs().len());
 }
 
 #[cfg(unix)]
@@ -2430,7 +2430,8 @@ fn the_open_picker_says_what_each_program_is_made_of() {
     let offer = Offer { library: &library, graph: &g, recent: &recent, around: &Around::default(), asked: None, typed: "", heads: &heads, open: &[] };
     let groups = choose::groups(&offer, &Choice::File { beside: false });
     let entries: Vec<&choose::Entry> = groups.iter().flat_map(|g| &g.entries).filter(|e| e.key != "New").collect();
-    assert_eq!(entries.len(), shipped().len() + 1);
+    let graphs = mr_editor::graphs::set().graphs();
+    assert_eq!(entries.len(), shipped().len() + graphs.len() + 1);
     let of = |key: &str| entries.iter().find(|e| e.key.ends_with(key)).unwrap();
     // No comment: what it is made of comes first, each component and node type named.
     let doc = &of(&bare_name).doc;
@@ -2562,12 +2563,12 @@ fn the_open_picker_keeps_what_it_read_and_reads_again_only_a_changed_file() {
     };
     let first = open(&mut e);
     let read = e.files.given;
-    assert_eq!(read as usize, 2 + shipped().len(), "every file listed is read once");
+    assert_eq!(read as usize, 2 + shipped().len() + mr_editor::graphs::set().graphs().len(), "every file listed is read once");
     assert_eq!(e.heads[&changed].as_ref().unwrap().description, "A new program.");
     // Opened again: no file unchanged is read again, what was read is still there.
     let second = open(&mut e);
     assert_eq!(e.files.given, read);
-    assert_eq!(e.heads.len(), 2 + shipped().len());
+    assert_eq!(e.heads.len(), 2 + shipped().len() + mr_editor::graphs::set().graphs().len());
     eprintln!("opening the picker over the shipped programs: {first:?} first, {second:?} again");
     // A file changed (here its size) is read again, alone.
     fs::write(&changed, format!("//! Changed since.\n{spine}")).unwrap();
@@ -2693,7 +2694,7 @@ fn the_programs_shipped_classify_into_a_tree_of_kinds_no_branch_holding_all_and_
     let g = structure("spine");
     let (_, groups) = open_picker(&library, &g);
     let files: Vec<&choose::Entry> = groups.iter().flat_map(|g| &g.entries).filter(|e| e.key != "New").collect();
-    assert_eq!(files.len(), shipped().len());
+    assert_eq!(files.len(), shipped().len() + mr_editor::graphs::set().graphs().len());
     for e in &files {
         assert_eq!(e.kinds.len(), choose::RANKS.len(), "{} is unclassified", e.key);
         assert!(e.kinds.iter().all(|k| !k.is_empty()), "{}: {:?}", e.key, e.kinds);
@@ -2718,7 +2719,7 @@ fn the_programs_shipped_classify_into_a_tree_of_kinds_no_branch_holding_all_and_
     let folded = choose::tree(&groups, &opened, false);
     assert!(folded.iter().all(|t| matches!(t, choose::Twig::Branch { depth: 0, open: false, .. }) || matches!(t, choose::Twig::Leaf { depth: 0, .. })));
     // Typed words narrow it: branches of no match are gone, those of a match open.
-    let narrowed = choose::filtered(&groups, "discover");
+    let narrowed = choose::filtered(&groups, "discover shipped");
     let some = choose::tree(&narrowed, &opened, true);
     let shown: Vec<&choose::Entry> = some.iter().filter_map(|t| match t {
         choose::Twig::Leaf { entry, .. } => Some(*entry),

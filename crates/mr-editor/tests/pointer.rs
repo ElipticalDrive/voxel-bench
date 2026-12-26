@@ -795,7 +795,8 @@ fn the_open_picker_opens_the_first_program_typed_for() {
     let mut h = Hand::new("spine", "");
     h.click(h.find("📂 Open").center());
     assert!(matches!(h.asked(), Some(Asked::Pick(Choice::File { .. }))));
-    h.write(&ty);
+    // Of the group of the shipped: the graphs kept as source are listed too.
+    h.write(&format!("{ty} shipped"));
     for _ in 0..200 {
         if h.app.editor.heads.len() >= shipped.len() {
             break;

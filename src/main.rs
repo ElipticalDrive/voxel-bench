@@ -24,6 +24,10 @@ const USAGE: &str = "usage (RENDERER: a shipped renderer's name, as spine; edit 
   multirenderer parts                          list the library's parts, a component with its metadata;
                                                fails on a refused part or a component reading its
                                                state unsaid, names what that check cannot cover
+  multirenderer graphs [list [WORDS...]]       the graphs kept as source (graphs/): each with what it
+                                               says of itself and its kind, those having every
+                                               word, as the editor's picker filters them; nothing
+                                               is built (edit graphs/NAME.rs opens one, as a copy)
   multirenderer graphs index                   build them all, in one build, and write the index
                                                the list and the picker read (graphs/index.txt)
   multirenderer run RENDERER... [WxH] [OUT_DIR] [OUTPUT=SINK...]
@@ -795,7 +799,14 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         Some("graphs") => match args.get(1).map(String::as_str) {
             Some("index") if args.len() == 2 => println!("indexed {} graphs", mr_editor::graphs::set().write()?),
-            _ => return Err("graphs: index".into()),
+            None | Some("list") => {
+                for e in mr_editor::graphs::set().listed(&args.get(2..).unwrap_or_default().join(" ")) {
+                    println!("{}", e.text);
+                    let said = e.description.lines().map(str::to_string).chain(e.no).chain([e.kinds.join(" · ")]);
+                    said.filter(|l| !l.is_empty()).for_each(|l| println!("    {l}"));
+                }
+            }
+            Some(_) => return Err("graphs: list [WORDS...], or index".into()),
         },
         Some("scores") => {
             let record = args.get(1).is_some_and(|a| a == "record");

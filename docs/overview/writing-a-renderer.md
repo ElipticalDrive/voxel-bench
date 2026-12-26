@@ -26,6 +26,9 @@ target/release/multirenderer run spine --world=forest \
 at. The knobs of nodes are set the same way, as `NODE.KNOB=VALUE`. `target/release/multirenderer
 --help` lists the rest.
 
+Renderers of many other structures are kept as source, to open, change and build upon: [Graphs kept
+as source](graphs.md).
+
 ## Making your own
 
 Copy `spine-lit.rs`, which is `spine` with a shading lit by the world's lights and a node casting

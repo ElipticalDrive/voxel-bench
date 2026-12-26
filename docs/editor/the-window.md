@@ -68,9 +68,12 @@ before (it stays until the program changes), `leave` closes it. The tour is a fi
   nothing) holding `New` (a new program's source, written as a
   `new.rs` file, not built yet), the file typed if there is one, the recent files
   and the shipped renderers, by name, every one of them listed there and opened as a copy of
-  the structure its program builds. The
+  the structure its program builds, then the [graphs kept as source](../overview/graphs.md), by
+  path, each opened as a copy. The
   repository records no program as verified correct (its scores are per component), so the list
-  marks none. Each file says what it is: a shipped program from what is built in; a source
+  marks none. Each file says what it is: a shipped program from what is built in; a graph
+  kept as source from its file and the index beside it, nothing built (one the index is not of says
+  so in place of what it is made of); a source
   of your own is built with cargo and run to be listed, as opening it does: its leading comment, then what it
   is made of (node types, components, input types, devices and APIs it states; with no comment,
   that first); the words typed narrow the list over the path, the comment and what it is made
@@ -101,7 +104,8 @@ before (it stays until the program changes), `leave` closes it. The tour is a fi
   `(copy)`, its tip the file read); 💾 Save is off for it, Ctrl+S and Save as ask for a place,
   and the file read is refused there: a copy never writes it. A shipped renderer is only ever
   opened as a copy; its first edit makes the user's own program of it ([Editing](editing.md)), as Save
-  as onto a `.rs` file (the Text pane's `open as my own copy`) does under the name given. A program's source not built in is opened as its
+  as onto a `.rs` file (the Text pane's `open as my own copy`) does under the name given. A graph kept as source is only ever
+  opened as a copy too, built as it is opened; Save as makes an edit of it a program of your own. Any other source not built in is opened as its
   file: 💾 Save writes its text. Its picker is the same window. The list takes the window's
   room; a path too long even so loses its beginning (`…` in its place), not its end. 💾 Save
   writes the program's source into its file; Save as asks for a path (relative to where the editor
