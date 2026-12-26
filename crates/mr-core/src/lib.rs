@@ -56,7 +56,7 @@ pub use model::{
     Variant, chosen, chosen_code, code_item, component_maker, component_of, known_maker, measure_of, Combining, CombineCode, NativeCombine, Form, FormCode, NativeForm, node_maker, variant,
 };
 pub use model::{AtRun, Choices, No, Off, On, offers_chosen};
-pub use model::{Chosen, ElementPart, Has, Laid, Members, Nil, Not, Set, made_with, named};
+pub use model::{Chosen, ElementPart, Has, Laid, Members, Nil, Not, Set, Valued, made_with, named};
 pub use asynchronous::AskedInRuns;
 pub use input::InputElement;
 pub use renderer::{InputValue, Isolated, Knob, NodeTime, Renderer, Reply, Restarted, Shot, Status, Unmade};

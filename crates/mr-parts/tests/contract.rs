@@ -343,7 +343,7 @@ const EDGE_TYPE: Kind = Kind {
     made_of: &[
         "Category", "Kind", "Stored", "ApiType", "Element", "Form", "Combining", "Difference", "Field", "Empty",
         "TypeFn", "Region", "Within", "Cursor", "CursorValue", "Parts", "TypePart", "Follows", "Family",
-        "ElementPart", "Members", "Set", "Laid", "Nil", "Has", "Not", "Chosen",
+        "ElementPart", "Members", "Set", "Laid", "Nil", "Has", "Not", "Valued", "Chosen",
     ],
     all: |seen| edge_types(seen).into_iter().map(|p| Thing::new(p.category_name(), p)).collect(),
     promises: &[

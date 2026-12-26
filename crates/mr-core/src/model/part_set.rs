@@ -22,6 +22,11 @@ pub trait ElementPart: Send + Sync + 'static {
     type Value: Copy + Default + Debug + PartialEq + Send + Sync + 'static;
     /// Its value where nothing gave it.
     const NONE: Self::Value;
+    /// Its value in a node made with `k` holding it, a feature's that a knob needing recompilation
+    /// says more of ([`Knobs::recompiled`]); by default [`ElementPart::NONE`]. In built code: [`Valued`].
+    fn made(_: &Knobs) -> Self::Value {
+        Self::NONE
+    }
     /// Its numbers, each one word, in the order written; by default none (a feature).
     const FIELDS: &'static [(&'static str, Number)] = &[];
     /// Writes its words (as many as its fields); by default none.
@@ -67,6 +72,9 @@ pub trait Set: Members + Default {
     const WORDS: usize;
     /// Every part held at its value [`ElementPart::NONE`].
     const NONE: Self;
+    /// Each part set in `bits` (bit 0 its first) at its value in a node made with `k`
+    /// ([`ElementPart::made`]), the others at none: a knob is asked by the parts held alone.
+    fn made(bits: u32, k: &Knobs) -> Self;
     /// The bit of part `X` in its shape, if it lists it.
     fn position<X: ElementPart>() -> Option<u32>;
     /// `to` with each part held here whose bit is set in `bits` (bit 0 this one's first) set to
@@ -137,6 +145,16 @@ pub struct Nil;
 #[repr(C)]
 pub struct Has<X: ElementPart, R>(pub X::Value, pub R);
 
+/// Part `X`, a whole number, at value `V` where nothing gave it: how built code, which names its set
+/// as a type, holds a feature's number a knob says ([`ElementPart::made`]), a constant of the code.
+pub struct Valued<X, const V: i64>(PhantomData<fn() -> X>);
+
+impl<X: ElementPart<Value = i64>, const V: i64> ElementPart for Valued<X, V> {
+    const PART: TypePart = X::PART;
+    type Value = i64;
+    const NONE: i64 = V;
+}
+
 /// Part `X` not held; the parts after it `.1`.
 #[repr(C)]
 pub struct Not<X, R>(pub PhantomData<X>, pub R);
@@ -190,10 +208,11 @@ impl<Shape: Set> Members for Chosen<Shape> {
 }
 
 /// The members of shape `Shape` the node is made with, as features by their names
-/// ([`Knobs::with`]), known at run time: its node object is one instance of its code for every
-/// set of features.
+/// ([`Knobs::with`]), each at its value there ([`ElementPart::made`]), known at run time: its node
+/// object is one instance of its code for every set of features.
 pub fn made_with<Shape: Set>(k: &Knobs) -> Chosen<Shape> {
-    Chosen::new(with_bits::<Shape>(k))
+    let bits = with_bits::<Shape>(k);
+    Chosen { bits, values: Shape::made(bits, k) }
 }
 
 /// Whether parts `X` and `Y` are one part (their names: a constant).
@@ -246,6 +265,9 @@ impl Set for Nil {
     const BITS: u32 = 0;
     const WORDS: usize = 0;
     const NONE: Nil = Nil;
+    fn made(_: u32, _: &Knobs) -> Nil {
+        Nil
+    }
     #[inline]
     fn position<X: ElementPart>() -> Option<u32> {
         None
@@ -299,6 +321,9 @@ impl<X: ElementPart, R: Set> Set for Has<X, R> {
     const BITS: u32 = R::BITS << 1 | 1;
     const WORDS: usize = X::FIELDS.len() + R::WORDS;
     const NONE: Self = Has(X::NONE, R::NONE);
+    fn made(bits: u32, k: &Knobs) -> Self {
+        Has(if bits & 1 == 1 { X::made(k) } else { X::NONE }, R::made(bits >> 1, k))
+    }
     #[inline]
     fn position<Y: ElementPart>() -> Option<u32> {
         if same::<X, Y>() { Some(0) } else { R::position::<Y>().map(|b| b + 1) }
@@ -391,6 +416,9 @@ impl<X: ElementPart, R: Set> Set for Not<X, R> {
     const BITS: u32 = R::BITS << 1;
     const WORDS: usize = R::WORDS;
     const NONE: Self = Not(PhantomData, R::NONE);
+    fn made(bits: u32, k: &Knobs) -> Self {
+        Not(PhantomData, R::made(bits >> 1, k))
+    }
     #[inline]
     fn position<Y: ElementPart>() -> Option<u32> {
         if same::<X, Y>() { Some(0) } else { R::position::<Y>().map(|b| b + 1) }
@@ -488,6 +516,32 @@ mod tests {
 
     struct A;
     struct B;
+
+    /// A feature whose value the knob `most` says.
+    struct Most;
+
+    impl ElementPart for Most {
+        const PART: TypePart = TypePart { name: "most", doc: "", needs: &[] };
+        type Value = i64;
+        const NONE: i64 = 1;
+        fn made(k: &Knobs) -> i64 {
+            k.recompiled("most").expect("it reaches the node") as i64
+        }
+    }
+
+    /// A node made with a feature holds the value a knob gives it, built code the same as a
+    /// constant of its set; a node made without it asks no knob, so a change leaves it as it is.
+    #[test]
+    fn a_feature_s_value_is_its_knob_s_where_held() {
+        type Shape = Has<B, Has<Most, Nil>>;
+        let without = |f| Knobs { without: vec![f], recompiling: vec![("most", 4.0)], ..Knobs::default() };
+        let (on, off) = (without("b"), without("most"));
+        assert_eq!(made_with::<Shape>(&on).get::<Most>(), Some(4));
+        assert_eq!(made_with::<Shape>(&off).get::<Most>(), None);
+        assert_eq!((on.asked_recompiling(), off.asked_recompiling()), (vec![("most", 4.0)], vec![]));
+        assert_eq!(<Not<B, Has<Valued<Most, 4>, Nil>> as Set>::NONE.get::<Most>(), Some(4));
+        assert_eq!(Chosen::<Shape>::new(0b10).get::<Most>(), Some(1));
+    }
 
     impl ElementPart for A {
         const PART: TypePart = TypePart { name: "a", doc: "", needs: &[] };
