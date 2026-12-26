@@ -53,8 +53,12 @@ fn clip(t: &Tile, r: [u32; 4]) -> Option<Tile> {
 
 /// The face of `hit` (met along `ray`): of the sides of its cell the ray can cross going in, the
 /// one whose plane the point met lies nearest, among those exposed in the volume (the cell
-/// beside it empty); none where no such side is exposed.
+/// beside it empty); none where no such side is exposed, nor where the ray starts inside the
+/// cell, crossing none.
 fn face_of<S: Members, V: VoxelVolume + ?Sized>(volume: &V, ray: &Ray, hit: &Hit<S>) -> Option<Face> {
+    if ray.origin.map(|o| o.floor() as i32) == hit.cell {
+        return None;
+    }
     let p = [0, 1, 2].map(|a| ray.origin[a] + ray.dir[a] * hit.t);
     let mut sides: Vec<(f32, usize)> = (0..3)
         .filter(|&a| ray.dir[a] != 0.0)
@@ -114,8 +118,10 @@ fn $self.sight() {
     $self.seen[2] = seen.z;
     $self.seen[3] = seen.w;
 }
-// The face of a hit at t in `cell` along `ray`: its normal and 1, or 0 for none.
+// The face of a hit at t in `cell` along `ray`: its normal and 1, or 0 for none (one
+// it starts inside too).
 fn $self.face_of(ray: Ray, t: f32, cell: vec3<i32>) -> vec4<i32> {
+    if (all(vec3<i32>(floor(ray.origin)) == cell)) { return vec4<i32>(0); }
     var d = vec3<f32>(FAR);
     for (var a = 0u; a < 3u; a++) {
         if (ray.dir[a] != 0.0) {
@@ -510,5 +516,17 @@ mod tests {
         assert_eq!(face_of(&volume, &ray, &hit).map(|f| f.normal), Some([-1, 0, 0]));
         let hidden = Given { bounds: ([-8; 3], [8; 3]), cells: vec![([0, 0, 0], 1), ([-1, 0, 0], 1)] };
         assert_eq!(face_of(&hidden, &ray, &hit).map(|f| f.normal), Some([0, 0, 1]));
+    }
+
+    /// A ray starting inside a cell meets it through none of its faces, also from a point on its
+    /// lower side, which is the cell's; from its upper side, outside it, through that side.
+    #[test]
+    fn a_ray_starting_inside_a_cell_meets_no_face() {
+        let volume = Given { bounds: ([-8; 3], [8; 3]), cells: vec![([0, 0, 0], 1)] };
+        let from = |x: f32, along: f32| {
+            let hit = Hit::<Full>::new(0.0, [0, 0, 0], 1);
+            face_of(&volume, &Ray { origin: [x, 0.5, 0.5], dir: [along, 0.0, 0.0] }, &hit).map(|f| f.normal)
+        };
+        assert_eq!([from(0.5, 1.0), from(0.0, 1.0), from(1.0, -1.0)], [None, None, Some([1, 0, 0])]);
     }
 }
