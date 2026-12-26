@@ -338,6 +338,11 @@ fn the_components_mr_check_one_names() {
     for s in &scores {
         println!("{s}");
     }
+    for &name in &names {
+        if let Some(mark) = mr_core::check::not_fully_tested(&mr_core::check::untested(&lib, name, &lib.component(name).unwrap())) {
+            println!("{name}: {mark}");
+        }
+    }
     for (name, _) in through.iter().filter(|(_, by)| scores.iter().any(|s| s.component == *by && s.outcome.is_ok())) {
         println!("scored: {name}");
     }

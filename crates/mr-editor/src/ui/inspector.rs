@@ -173,6 +173,8 @@ impl Inspector {
                         c.meta.iter().for_each(|(field, value)| line(ui, field, *value));
                         if c.unchecked {
                             line(ui, "correctness", "unchecked");
+                        } else if let Some(mark) = mr_core::check::not_fully_tested(&c.untested) {
+                            line(ui, "correctness", mark);
                         }
                     }
                     None => said(ui, &[format!("the library has no component `{}`", n.component)]),

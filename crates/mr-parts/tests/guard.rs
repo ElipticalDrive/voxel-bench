@@ -566,7 +566,7 @@ fn made(name: &str, equal: usize, kind: &'static str, steps: Option<u64>, extrem
         made: None,
         cases: vec![],
         free: vec![],
-        uncovered: vec![],
+        untested: vec![],
         unfed: vec![],
         uncompared: vec![],
         variant: vec![],

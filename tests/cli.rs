@@ -250,3 +250,24 @@ fn the_graphs_kept_as_source_are_listed_by_their_words() {
     let (ok, _, why) = bare(&["graphs", "lst"]);
     assert!(!ok && why.contains("list [WORDS...]"), "{why}");
 }
+
+/// `parts` ends the line of each component whose checks leave corner cases of its node type
+/// untested with those cases, named; no other line says so.
+#[test]
+fn parts_names_the_corner_cases_a_component_is_not_tested_at() {
+    let (ok, said, why) = multirenderer(&["parts"]);
+    assert!(ok, "{why}");
+    let lib = mr_parts::library();
+    let mut marked = 0;
+    for line in said.lines().filter(|l| l.starts_with("Component ")) {
+        let name = line.split(' ').nth(1).unwrap();
+        match mr_core::check::not_fully_tested(&mr_core::check::untested(&lib, name, &lib.component(name).unwrap())) {
+            Some(mark) => {
+                marked += 1;
+                assert!(line.ends_with(&format!(" ({mark})")), "{line}");
+            }
+            None => assert!(!line.contains("not fully tested"), "{line}"),
+        }
+    }
+    assert!(marked > 0);
+}

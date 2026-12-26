@@ -6,6 +6,7 @@ use std::{
 
 use mr_core::of_system::{OF_SYSTEM, SystemFeature};
 use mr_core::{
+    check,
     Component, Feature, BuiltStructure, KnobDecl, Library, Meaning, MetaField, Mode, Need, Number, Port, Stored, TypeFn, ApiDecl, ApiFacts, Cache, NodeType,
     compile::Output,
     structure::{CONVERSION_FORM, EdgeSpec, End, InputSpec, NodeSpec},
@@ -81,6 +82,8 @@ pub struct About {
     pub reference: bool,
     /// Whether it is stated unchecked: what it is within its node type says nothing to the checks.
     pub unchecked: bool,
+    /// The corner cases of its type its checks leave untested, in words ([`check::untested`]).
+    pub untested: Vec<String>,
     /// The APIs it has code in.
     pub apis: Vec<&'static str>,
     /// Why the library refuses its description, if it does ([`meta::refusal`]).
@@ -392,6 +395,7 @@ fn about(lib: &Library, names: &mut HashMap<TypeId, String>, name: &str, c: Comp
         meta: c.meta,
         reference: meta::meaning(lib, &c) == Some(Meaning::Reference),
         unchecked: meta::type_of(lib, &c).is_some_and(|(_, t)| unchecked(t.form, c.meta)),
+        untested: check::untested(lib, name, &c),
         refused: meta::refusal(lib, name, &c),
         knobs: lib.node_knobs(&c),
         apis,

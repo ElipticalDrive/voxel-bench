@@ -2730,6 +2730,27 @@ fn the_programs_shipped_classify_into_a_tree_of_kinds_no_branch_holding_all_and_
     assert!(some.iter().all(|t| !matches!(t, choose::Twig::Branch { open: false, .. })));
 }
 
+/// The inspector says of a node whether its component is fully tested, naming each corner case of
+/// its type that is not, where it says a node is unchecked; of one that is, nothing.
+#[test]
+fn the_inspector_names_the_corner_cases_a_component_is_not_tested_at() {
+    let lib = mr_parts::library();
+    let mut h = Hand::new("spine", "wait compiled\nshow inspector");
+    h.settle();
+    let mut marked = 0;
+    let nodes = h.graph().nodes.clone();
+    for n in &nodes {
+        let c = lib.component(&n.component).expect("listed");
+        let mark = mr_core::check::not_fully_tested(&mr_core::check::untested(&lib, &n.component, &c));
+        h.app.editor.push(Command::Pick { items: vec![Item::Node(n.id.clone())], add: false });
+        h.settle();
+        let said: Vec<&String> = h.texts.iter().map(|t| &t.0).filter(|t| t.starts_with("not fully tested")).collect();
+        assert_eq!(said, mark.iter().collect::<Vec<_>>(), "{}", n.id);
+        marked += said.len();
+    }
+    assert!(marked > 0 && marked < nodes.len(), "{marked} of {} marked", nodes.len());
+}
+
 #[test]
 fn the_inputs_pane_lists_the_inputs_and_sets_a_field_as_the_inspector_does() {
     let ctx = egui::Context::default();

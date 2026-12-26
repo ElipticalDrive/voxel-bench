@@ -10,7 +10,7 @@
 //! reference gives each by its rank) and the score names the case. With a second reference of the
 //! type, `pick_ref_empty`, covering case `empty`, a technique stating it is checked against it, and
 //! one stating a case neither decides is refused, nothing saying which judges it; one stating a mode
-//! its one reference does not decide is flagged, not failed. `land` scatters item indices,
+//! its one reference does not give is marked not fully tested, not failed. `land` scatters item indices,
 //! nearest value wins, and states nothing: its tie is its API's (first on the CPU, any on the
 //! GPU), read from the API it is placed on, and scores 100 % on made ties either way.
 //!
@@ -29,7 +29,7 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use mr_testing::ports::retain_inputs;
-use mr_core::check::{Sampling, Score, check, policy};
+use mr_core::check::{Sampling, Score, Untested, check, policy};
 use mr_core::known::{Expect, Frame, Known, given};
 use mr_core::picked::{OwnCases, give};
 use mr_core::{
@@ -631,7 +631,7 @@ fn an_unstated_case_is_checked_under_the_reference_default() {
     let lib = library();
     let s = scores(&lib, "pick_unstated_first");
     let (plain, made) = pair(&s);
-    assert!(made.cases.is_empty() && made.free.is_empty() && made.uncovered.is_empty(), "{made}");
+    assert!(made.cases.is_empty() && made.free.is_empty() && made.untested == vec![Untested { case: "tie", answer: None, covered: true }], "{made}");
     assert_eq!((fraction(plain), fraction(made)), (1.0, 1.0));
     let s = scores(&lib, "pick_unstated_last");
     let (plain, made) = pair(&s);
@@ -886,14 +886,13 @@ fn a_technique_of_a_reference_with_a_mode_uncovered_is_not_scored() {
 }
 
 #[test]
-fn a_case_no_reference_decides_is_flagged_not_failed() {
+fn an_answer_no_reference_gives_is_marked_not_failed() {
     let lib = library();
     let s = scores(&lib, "pick_middle");
     let (plain, made) = pair(&s);
     for s in [plain, made] {
-        assert_eq!(s.uncovered, vec![("tie", "middle")]);
+        assert_eq!(s.untested, vec![Untested { case: "tie", answer: Some("middle"), covered: true }]);
         assert!(s.cases.is_empty());
-        assert!(s.to_string().contains("flagged: no reference of its type decides tie middle"), "{s}");
     }
     assert_eq!(fraction(plain), 1.0, "scored as measured under the default");
     assert_eq!(fraction(made), 1.0, "it keeps the first, the default");
@@ -915,6 +914,43 @@ fn a_case_or_an_answer_its_type_does_not_describe_is_refused() {
     let mut other = pick_ref();
     other.knobs[0].modes = &[Mode { value: 0.0, name: "last" }];
     refused(other, "by the mode `last` (0) of its knob `tie`, which is none of the answers its type describes");
+}
+
+/// A case of its node type its reference does not cover, or that it says nothing of, marks a
+/// component as not fully tested, the case named with its score and with its verdict; it is refused
+/// nothing, scored as measured and failed by nothing. One stating every case, or giving each of its
+/// answers by a knob its reference follows, is not marked. A reference is, by a case it does not cover.
+#[test]
+fn a_case_not_covered_or_not_stated_marks_the_component_and_refuses_nothing() {
+    let knobbed = || Component {
+        knobs: vec![KnobDecl { modes: &TIE.answers[..2], ..TIE.knob() }],
+        ..pick(|k| Box::new(Pick { last: k.get("tie") == 1.0, nothing: false }), vec![])
+    };
+    let mut one = library();
+    one.components_mut().push(("pick_knobbed", mr_core::component_maker(knobbed)));
+    for (lib, name, marks) in [
+        (&one, "pick_first", None),
+        (&one, "pick_knobbed", None),
+        (&one, "pick_unstated_first", Some("case tie (it states no answer)")),
+        (&one, "pick_middle", Some("case tie (its reference does not give the answer `middle`)")),
+        (&two_references(), "pick_first", Some("case empty (its reference does not cover it)")),
+    ] {
+        assert_eq!(mr_core::meta::refusal(lib, name, &lib.component(name).unwrap()), None);
+        let s = scores(lib, name);
+        assert!(s.iter().all(|s| fraction(s) == 1.0), "scored as measured");
+        assert_eq!(mr_core::check::untested(lib, name, &lib.component(name).unwrap()), marks.map(str::to_string).into_iter().collect::<Vec<_>>());
+        let judged = mr_core::guard::Records::default().judge(lib, &s);
+        assert!(!judged.is_empty() && mr_core::guard::failures(&judged).is_empty());
+        for said in s.iter().map(ToString::to_string).chain(judged.iter().map(ToString::to_string)) {
+            assert_eq!(said.contains("not fully tested: "), marks.is_some(), "{said}");
+            assert!(marks.is_none_or(|m| said.contains(&format!("not fully tested: {m}"))), "{said}");
+        }
+    }
+    let two = two_references();
+    for (name, marks) in [("pick_ref", "empty"), ("pick_ref_empty", "tie")] {
+        let said = format!("case {marks} (its reference does not cover it)");
+        assert_eq!(mr_core::check::untested(&two, name, &two.component(name).unwrap()), [said]);
+    }
 }
 
 #[test]

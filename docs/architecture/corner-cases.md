@@ -19,6 +19,10 @@
   - **◇** Each case is described in one place: adding one touches the node type, the
     references covering it and the techniques stating it. A case or an answer a component
     names that its type does not describe is refused.
+  - A case no reference covers refuses no node: the node is marked as not fully tested, the
+    case named, wherever its score or its description is shown. A score counts as official
+    only where a reference exists that does the same work (owner, 2026-12-25). **◇** One a
+    technique says nothing of marks it alike.
   - A policy may leave a case free ("any of the tied"): the reference then gives every
     answer the case allows, and a result that is one of them scores equal. The score names
     the cases left free; a technique that wants the case decided pays for it and states

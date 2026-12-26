@@ -814,7 +814,7 @@ def one(names, alone=True, record=False, judged=False):
         # Its unstated losses are said last, by `component`.
         lines = [l for l in text.splitlines() if not l.startswith(("unstated loss: ", "scored: "))
                  and not (l.startswith("guard: ") and SCANNED["worse"] in l)]
-        plain = re.compile(r": 100\.0000 % |^guard: .*: (equal to the record|no record yet; now [^;]*?(\d+)/\2)$"
+        plain = re.compile(r": 100\.0000 % |^guard: .*: (equal to the record|no record yet; now [^;]*?(\d+)/\2)(; not fully tested: [^;]*)?$"
                            r"|^cores: |^test \S+ has been running for over"
                            + (r"|^\w+ vs \w+ \(|^\w+: \d+ known answers passed$" if judged else ""))
         shown = [l[:300] for l in lines if not plain.search(l)]
@@ -901,7 +901,7 @@ def scan_self_check():
         "e vs e_ref (scalar): compares less than recorded (colour: no longer compared); recorded colour 1/1; now -",
         WORSE + "b vs b_ref (scalar): worse (fewer equal); recorded colour 4/4; now colour 3/4",
         OTHERWISE + "b vs b_ref (scalar): equal to the record; answers case x otherwise than stated (y): colour 1 wrong",
-        "flagged: d vs d_ref (scalar): no reference of its type decides case x y",
+        "d vs d_ref (scalar): equal to the record; not fully tested: case x (it states no answer)",
         "recorded in records/node-scores",
     ])
     got = {c: dict(w) for c, w in scanned(made).items()}

@@ -253,6 +253,7 @@ const REFERENCE: Kind = Kind {
         rule("Q15b", Author, Test("cases::a_case_stated_right_scores_all_and_wrong_lower_on_the_made_inputs_only")),
         says("every case it covers is met by what is made to check it", Author, Test("cases::every_decided_case_the_library_states_is_exercised")),
         rule("Q15g", Core, Test("references::a_case_answered_otherwise_than_stated_is_said_and_fails_nothing")),
+        rule("Q15j", Core, Test("cases::a_case_not_covered_or_not_stated_marks_the_component_and_refuses_nothing")),
         rule("Q15c", Core, Test("cases::a_free_case_scores_equal_for_each_allowed_answer_and_is_named")),
         rule("Q15f", Author, Refusal {
             when: Listed, by: "mr_core::meta::misfit_in_type", ask: refused, said: "can be left free, and it declares no rank",

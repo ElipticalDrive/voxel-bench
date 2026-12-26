@@ -163,7 +163,8 @@ pub struct Judged {
     /// ([`Score::otherwise`]): said with the verdict and told as a worse score is
     /// ([`tell_worse`]), never failing it.
     pub otherwise: Option<String>,
-    /// What else is said with the verdict, no key of its own: the inputs not fed inside a region
+    /// What else is said with the verdict, no key of its own: the corner cases left untested
+    /// ([`Score::untested`]), the inputs not fed inside a region
     /// at its placement ([`Score::unfed`]), the outputs compared with nothing
     /// ([`Score::uncompared`]).
     pub beside: Vec<String>,
@@ -693,6 +694,7 @@ impl Records {
                 let uncompared = s.uncompared.iter().map(|o| format!("`{o}`")).collect::<Vec<_>>();
                 let listed = |what: &str, all: Vec<String>| (!all.is_empty()).then(|| format!("{what}: {}", all.join(", ")));
                 let beside = [
+                    crate::check::not_fully_tested(&s.untested),
                     listed("not fed here, no way making it having code here", unfed),
                     listed("compared with nothing, the reference not giving it", uncompared),
                 ];

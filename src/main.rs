@@ -676,12 +676,6 @@ fn scores(record: bool, names: &[String]) -> Result<(), String> {
     for j in &judged {
         println!("{j}");
     }
-    // What a technique keeps that no reference decides: flagged, so what has references is
-    // tracked (neither scored nor failed).
-    for s in scores.iter().filter(|s| !s.uncovered.is_empty()) {
-        let u: Vec<String> = s.uncovered.iter().map(|(c, m)| format!("case {c} {m}")).collect();
-        println!("flagged: {}: no reference of its type decides {}", mr_core::guard::key(s), u.join(", "));
-    }
     // A key below 100 % of a component stating no loss: shown.
     for u in mr_core::guard::unstated(&lib, &judged) {
         println!("{u}");
@@ -788,11 +782,15 @@ fn run(args: &[String]) -> Result<(), String> {
         None => mr_editor::run(&[])?,
         Some("edit") => mr_editor::run(&args[1..])?,
         Some("parts") => {
-            // A component's line ends with its metadata as stated (`is=technique ...`).
+            // A component's line ends with its metadata as stated (`is=technique ...`), then the
+            // corner cases of its type its checks leave untested.
             let lib = mr_parts::library();
             for p in mr_parts::PARTS {
-                let meta: String = lib.component(p.name).map_or(String::new(), |c| c.meta.iter().map(|(k, v)| format!(" {k}={v}")).collect());
-                println!("{:?} {}{meta}", p.kind, p.name);
+                let c = lib.component(p.name);
+                let meta: String = c.iter().flat_map(|c| c.meta).map(|(k, v)| format!(" {k}={v}")).collect();
+                let untested = c.map_or(vec![], |c| mr_core::check::untested(&lib, p.name, &c));
+                let mark = mr_core::check::not_fully_tested(&untested).map_or(String::new(), |m| format!(" ({m})"));
+                println!("{:?} {}{meta}{mark}", p.kind, p.name);
             }
             refused()?;
             state_reads()?;

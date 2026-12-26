@@ -53,7 +53,8 @@
   2026-12-01). A source's reference: below.
 - Corner cases and edge cases are the same thing, and may be the domain of any reference.
   Whatever of a node no reference covers is flagged, so that what has references can be
-  tracked; references may be a little behind (owner, 2026-12-01).
+  tracked; references may be a little behind (owner, 2026-12-01). How:
+  [Corner cases](corner-cases.md).
 - **◇** A node whose type only its own technique has (a discovery round) is checked the same
   way: its reference is the simplest node of that type, and where one round's choices are
   the node's own, what the rounds leave when run to the end is compared. Corner cases such
