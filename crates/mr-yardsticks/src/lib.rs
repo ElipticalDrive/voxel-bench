@@ -56,9 +56,13 @@ struct Cam {
 
 impl Cam {
     fn of(p: Pose) -> Cam {
-        let forward = math::normalize(math::sub(p.target, p.eye));
-        let right = math::normalize(math::cross(forward, [0.0, 1.0, 0.0]));
-        let up = math::cross(right, forward);
+        // In f64 and rounded once, as the spine's camera finds them.
+        let unit = |a: [f64; 3]| a.map(|x| x / (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt());
+        let [x, y, z] = unit([0, 1, 2].map(|k| f64::from(p.target[k]) - f64::from(p.eye[k])));
+        // forward x (0, 1, 0), then right x forward.
+        let [a, _, c] = unit([-z, 0.0, x]);
+        let axes = [[x, y, z], [a, 0.0, c], [-c * y, c * x - a * z, a * y]];
+        let [forward, right, up] = axes.map(|v| v.map(|x| x as f32));
         let half = ((p.fov as f64).to_radians() as f32 / 2.0).tan();
         Cam {
             eye: p.eye,

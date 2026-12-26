@@ -118,9 +118,10 @@ pub fn component() -> Component {
         },
         // Its `t` from the reciprocal of its determinant in f32 and its orientation in f32, the
         // reference's in f64; on a GPU the camera's ray rounds otherwise too. The place within a cell
-        // is what is left of a point as far off as the eye is: the most seen, 0.00004 cells, is two
-        // to three rounding steps of a point met 286 cells from the eye.
-        loss: mr_core::Loss::Rounding(&[("cpu", 544), ("gpu", 616)]),
+        // is what is left of a point as far off as the eye is, two to three rounding steps of one met
+        // 286 cells from the eye (0.00004 cells), and is off by more the more edge-on the triangle is
+        // met: the most seen, 0.0001 cells, 14 from the eye at a cosine of 0.007.
+        loss: mr_core::Loss::Rounding(&[("cpu", 1600), ("gpu", 744)]),
         ..Component::new(
             "The nearest triangle hit through each pixel, triangles scattered into the screen.",
             mr_core::node_maker(|k| Box::new(Node { tmax: camera_data::far(k), held: ray_query::held_out(k, 0) })),

@@ -133,7 +133,6 @@ fn $self.camera.cone(screen: vec2<u32>) -> vec2<f32> {
     return vec2<f32>(0.0, $self.divide(3.14159265358979, f32(max(screen.y, 1u))));
 }
 ",
-    crate::divide::divide_wgsl!(),
     camera::whole_frame_wgsl!(),
     camera::aim_wgsl!(""),
 );

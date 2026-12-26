@@ -122,7 +122,6 @@ fn $self.camera.cone(screen: vec2<u32>) -> vec2<f32> {
     return vec2<f32>($self.divide(2.0 * $self.p[12], f32(max(screen.y, 1u))), 0.0);
 }
 ",
-    crate::divide::divide_wgsl!(),
     camera::whole_frame_wgsl!(),
     camera::aim_wgsl!("    $self.p[12] = pose.height / 2.0; $self.p[13] = pose.shift;\n"),
 );

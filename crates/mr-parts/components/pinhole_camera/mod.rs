@@ -53,7 +53,8 @@ fn new(_: &mr_core::Knobs) -> Box<dyn DynNode> {
     Box::new(Node { camera: Arc::new(Pinhole::looking(p.eye, p.target, p.fov, p.shift)), version: 0 })
 }
 
-/// `aim` in WGSL: the camera data made a camera as [`Pinhole::looking`] does, step by step the same.
+/// `aim` in WGSL: the camera data made a camera as [`Pinhole::looking`] does, its axes as
+/// `camera::aim_wgsl` finds them.
 const AIM_WGSL: &str = camera::aim_wgsl!("    $self.p[12] = tan(radians(pose.fov) / 2.0); $self.p[13] = pose.shift;\n");
 
 static CODE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| format!("{PINHOLE_WGSL}{AIM_WGSL}"));

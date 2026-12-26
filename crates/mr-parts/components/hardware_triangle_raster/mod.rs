@@ -59,8 +59,9 @@ pub fn component() -> Component {
         },
         // Its `t` from the reciprocal of its determinant and its orientation in f32, the
         // reference's in f64, the camera's ray rounding otherwise on a GPU; its place in the cell the
-        // farther off the farther the eye is, as `triangle_raster`'s.
-        loss: mr_core::Loss::Rounding(&[("gpu", 616)]),
+        // farther off the farther the eye is and the more edge-on the triangle is met, as
+        // `triangle_raster`'s.
+        loss: mr_core::Loss::Rounding(&[("gpu", 744)]),
         ..Component::new(
             "The nearest triangle hit through each pixel, triangles drawn by the GPU's rasteriser.",
             mr_core::node_maker(|k| {

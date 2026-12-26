@@ -385,9 +385,7 @@ impl Pinhole {
     /// Looking from `eye` at `target` (y up), the vertical field of view `fov` in degrees,
     /// the image moved up by `shift` half-heights.
     pub fn looking(eye: Vec3, target: Vec3, fov: f32, shift: f32) -> Pinhole {
-        let forward = math::normalize(math::sub(target, eye));
-        let right = math::normalize(math::cross(forward, [0.0, 1.0, 0.0]));
-        let up = math::cross(right, forward);
+        let [forward, right, up] = axes(eye, target);
         Pinhole { eye, forward, right, up, half: (fov.to_radians() / 2.0).tan(), shift }
     }
     /// What [`PINHOLE_WGSL`]'s binding holds.
@@ -404,7 +402,8 @@ impl Pinhole {
 }
 
 /// The axes of a camera looking from `eye` at `target` (y up): forward, right and up, found in
-/// `f64` and rounded once (once a frame; the rays stay `f32`).
+/// `f64` and rounded once (once a frame; the rays stay `f32`). Looking along an axis of the cells
+/// they are unit vectors exactly.
 pub fn axes(eye: Vec3, target: Vec3) -> [Vec3; 3] {
     type V = [f64; 3];
     let unit = |a: V| a.map(|x| x / (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt());
@@ -416,15 +415,35 @@ pub fn axes(eye: Vec3, target: Vec3) -> [Vec3; 3] {
 }
 
 /// The WGSL of a component's `aim` of the camera data (its input `view`) into its binding
-/// `$self.p`: eye, forward, right and up in `p[0..12]`, the axes as the pinhole's
-/// [`Pinhole::looking`] finds them, step by step the same; then `$rest`, WGSL of `pose` (the
-/// camera data) storing the camera's own words. Holds `fn $self.unit(v)` (`v` made length 1).
+/// `$self.p`: eye, forward, right and up in `p[0..12]`, the axes by the formula of [`axes`] in
+/// `f32`, WGSL having no `f64`; then `$rest`, WGSL of `pose` (the camera data) storing the camera's
+/// own words. Once a frame. Holds `fn $self.unit(v)` (`v`, not 0, made length 1) and the functions
+/// of `divide_wgsl!()` and `root_wgsl!("$self.")` ([`crate::divide`]).
+///
+/// Looking along an axis of the cells they are the unit vectors [`axes`] gives, exactly, on every
+/// device. WGSL's `+`, `-` and `*` give a result `f32` holds as it is, and one it does not as
+/// either neighbour; its `/` and `sqrt` promise not even the first, so `divide` and `root`, made
+/// of integers, stand for them. Of one component alone that is not 0, `v` over its largest is
+/// 0s and a 1 of its sign, the sum of squares 1, its root 1: `f32` holds every step, however the
+/// difference of target and eye was rounded. (Squared as it is, that difference would be rounded,
+/// and its root might be its neighbour.)
+///
+/// For every other pose they are those of [`axes`] but for rounding: a component is off by a few
+/// roundings of its own size (the difference, the quotients by the largest and by the length, and
+/// half of the squares' and their sum's), as no step subtracts numbers near each other once the
+/// eye is subtracted. A camera's stated loss holds this together with its rays' own rounding.
 macro_rules! aim_wgsl {
     ($rest:literal) => {
         concat!(
+            $crate::divide::divide_wgsl!(),
+            $crate::divide::root_wgsl!("$self."),
             "
+fn $self.over(v: vec3<f32>, d: f32) -> vec3<f32> {
+    return vec3<f32>($self.divide(v.x, d), $self.divide(v.y, d), $self.divide(v.z, d));
+}
 fn $self.unit(v: vec3<f32>) -> vec3<f32> {
-    return v * (1.0 / sqrt(v.x * v.x + v.y * v.y + v.z * v.z));
+    let w = $self.over(v, max(max(abs(v.x), abs(v.y)), abs(v.z)));
+    return $self.over(w, $self.root(w.x * w.x + w.y * w.y + w.z * w.z));
 }
 fn $self.aim() {
     let pose = $any.view(0u);
@@ -527,6 +546,32 @@ mod tests {
         let pinhole = Pinhole::looking([-30.0, 12.0, -40.0], [2.5, 0.5, 0.5], 60.0, 0.25);
         pixel_holds(&pinhole);
         assert_eq!(pinhole.pixel([-62.5, 23.5, -80.5], [33, 33]), None);
+    }
+
+    /// Looking along an axis of the cells, from the middle of a cell and however far the target:
+    /// the axes are unit vectors exactly, and the rays on the frame's diagonals, as far across as
+    /// up, meet the edges of cells the diagonals pass through without rounding.
+    #[test]
+    fn a_pinhole_looking_along_an_axis_has_unit_axes_and_meets_edges_exactly() {
+        let eye = [0.5, 1.5, -12.5];
+        for k in 0..400 {
+            for (a, sign) in [(0, 1.0), (0, -1.0), (2, 1.0), (2, -1.0)] {
+                let mut target = eye;
+                target[a] += sign * (0.37 + k as f32 * 1.93);
+                let c = Pinhole::looking(eye, target, 60.0, 0.0);
+                let mut forward = [0.0; 3];
+                forward[a] = sign;
+                let right = [-forward[2], 0.0, forward[0]];
+                assert_eq!([c.forward, c.right, c.up], [forward, right, [0.0, 1.0, 0.0]], "at {target:?}");
+                let across = 2 - a;
+                for px in [[0, 0], [3, 3], [12, 4], [16, 16], [2, 14]] {
+                    let ray = c.exact(px, [17, 17]).expect("a pinhole's ray, unrounded");
+                    // The middle of a cell is half a cell from the planes either way.
+                    let plane = |k: usize| (k, (eye[k] + 0.5 * f32::from(ray.sign(k))) as i32);
+                    assert!(ray.meets_line(plane(across), plane(1)), "pixel {px:?} at {target:?}");
+                }
+            }
+        }
     }
 
     /// Given rays have no inverse of their own: the default finds the pixel.
