@@ -728,20 +728,24 @@ def lead(t):
 
 
 # What leads a worse score's line, said by the guard past the test harness's capture (mr-core
-# guard.rs `WORSE`).
+# guard.rs `WORSE`), and that of a corner case answered otherwise than stated (`OTHERWISE`).
 WORSE = "worse than recorded: "
+OTHERWISE = "otherwise than stated: "
+TOLD = (WORSE, OTHERWISE)
 
 
-def worse_in(t):
-    """The scores worse than their records said in `t`, each once, whole."""
-    return list(dict.fromkeys(l.removeprefix(WORSE) for l in t.splitlines() if l.startswith(WORSE)))
+def told_in(t, lead):
+    """The scores said in `t` on lines led by `lead`, each once, whole."""
+    return list(dict.fromkeys(l.removeprefix(lead) for l in t.splitlines() if l.startswith(lead)))
 
 
 def say_worse(t):
-    """Prints the worse scores said in `t` under their own heading, if any: they fail nothing."""
-    if found := worse_in(t):
-        print(f"WORSE THAN RECORDED, failing nothing: {len(found)}")
-        print("  " + "\n  ".join(found))
+    """Prints the worse scores said in `t`, and those of a corner case answered otherwise than
+    stated, each kind under its own heading, if any: they fail nothing."""
+    for lead in TOLD:
+        if found := told_in(t, lead):
+            print(f"{lead.removesuffix(': ').upper()}, failing nothing: {len(found)}")
+            print("  " + "\n  ".join(found))
 
 
 def tests(name, s, t):
@@ -804,7 +808,7 @@ def one(names, alone=True, record=False, judged=False):
     printed = re.search(r"^running 1 test\n(.*?)^test result", t, re.M | re.S)
     text = re.sub(r"\n?[.F]$", "", printed[1].rstrip()) if printed else t[-3000:]
     # Its worse scores are said under their heading, by `tests`.
-    text = "\n".join(l for l in text.splitlines() if not l.startswith(WORSE))
+    text = "\n".join(l for l in text.splitlines() if not l.startswith(TOLD))
     said = text
     if not alone and printed:
         # Its unstated losses are said last, by `component`.
@@ -874,7 +878,7 @@ def scanned(text):
     out = collections.defaultdict(lambda: collections.defaultdict(list))
     for l in text.splitlines():
         for word, said in SCANNED.items():
-            if " vs " in l and said in l and not l.startswith(WORSE):
+            if " vs " in l and said in l and not l.startswith(TOLD):
                 key = l.split(said, 1)[0]
                 out[key.split(" vs ", 1)[0]][word].append(key)
                 break
@@ -884,7 +888,7 @@ def scanned(text):
 def compared(text):
     """How many keys the binary's lines (`multirenderer scores`) judge: each `COMPONENT vs REF
     (PLACEMENT): VERDICT` line, so that no component differing is not read as nothing scanned."""
-    return sum(1 for l in text.splitlines() if " vs " in l and "): " in l and not l.startswith(WORSE))
+    return sum(1 for l in text.splitlines() if " vs " in l and "): " in l and not l.startswith(TOLD))
 
 
 def scan_self_check():
@@ -896,6 +900,7 @@ def scan_self_check():
         "c vs c_ref (scalar): gone: c ran and no longer gives this key: record anew; recorded colour 1/1",
         "e vs e_ref (scalar): compares less than recorded (colour: no longer compared); recorded colour 1/1; now -",
         WORSE + "b vs b_ref (scalar): worse (fewer equal); recorded colour 4/4; now colour 3/4",
+        OTHERWISE + "b vs b_ref (scalar): equal to the record; answers case x otherwise than stated (y): colour 1 wrong",
         "flagged: d vs d_ref (scalar): no reference of its type decides case x y",
         "recorded in records/node-scores",
     ])
@@ -904,7 +909,7 @@ def scan_self_check():
             "b": {"worse": ["b vs b_ref (scalar)"]}, "c": {"gone": ["c vs c_ref (scalar)"]},
             "e": {"comparing less": ["e vs e_ref (scalar)"]}}
     counted = compared(made)
-    worse = worse_in(made)
+    worse = told_in(made, WORSE)
     ok = got == want and counted == 6 and worse == ["b vs b_ref (scalar): worse (fewer equal); recorded colour 4/4; now colour 3/4"]
     print(f"records --self-check: {'ok' if ok else 'FAILED'}")
     if not ok:

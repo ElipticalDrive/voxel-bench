@@ -204,10 +204,10 @@ fn every_technique_scores_against_its_reference() {
 /// somewhere, not only refused; every declared mode of every knob of it is tried, and the score
 /// names it (but a corner case the component decides: never swept, its modes its known answers'); a reference against itself is 100 % wherever it runs ([`matches_itself`]); on values
 /// made inside the regions a reference states for a corner case, a technique compared with that
-/// reference is scored, and one stating the case gives there an answer it allows, its numbers
-/// off by steps of the type's measure at most: no other answer, no element missing. (That the
+/// reference is scored (what it answers there otherwise than it states is measured and said,
+/// [`Score::otherwise`], and breaks no rule). (That the
 /// values made meet the case: values_made_for_a_case_meet_it.) The modes tried and the scores on
-/// made values judged, or what broke a rule.
+/// made values of a case stated, or what broke a rule.
 fn its_rules(lib: &Library, checked: &[&str], name: &str, scores: &[Score]) -> Result<(usize, usize), Vec<String>> {
     let c = lib.component(name).unwrap();
     let of: Vec<&Score> = scores.iter().filter(|s| s.component == name).collect();
@@ -236,18 +236,9 @@ fn its_rules(lib: &Library, checked: &[&str], name: &str, scores: &[Score]) -> R
         for reference in against {
             let Some(r) = lib.component(reference) else { continue };
             for case in r.cases.decides.iter().filter(|d| !d.made.is_empty()) {
-                let made = case.made_for(&r, &c);
-                let on_made = |s: &&&Score| s.reference == reference && made.iter().all(|m| s.regions.iter().any(|r| r.1 == m.name));
-                for s in of.iter().filter(on_made).filter(|s| s.cases.iter().any(|(c, _)| *c == case.knob)) {
-                    let Ok(ideal) = &s.outcome else { continue };
-                    for o in &ideal.outputs {
-                        let other: Vec<_> = o.kinds.iter().filter(|k| k.largest.is_none()).collect();
-                        if !other.is_empty() {
-                            broken.push(format!("{s}: answers {} does not allow: {other:?}", case.knob));
-                        }
-                    }
-                    stated += 1;
-                }
+                let on_made = |s: &&&Score| s.reference == reference && s.made == Some(case.knob);
+                let states = |s: &&&Score| s.outcome.is_ok() && s.cases.iter().any(|(c, _)| *c == case.knob);
+                stated += of.iter().filter(on_made).filter(states).count();
                 if !of.iter().filter(on_made).any(|s| s.outcome.is_ok()) {
                     broken.push(format!("{name}: not scored on made {}", case.knob));
                 }
@@ -255,6 +246,29 @@ fn its_rules(lib: &Library, checked: &[&str], name: &str, scores: &[Score]) -> R
         }
     }
     if broken.is_empty() { Ok((modes, stated)) } else { Err(broken) }
+}
+
+/// A technique giving another answer to a corner case than the one it states, on values made for
+/// that case, breaks no rule: it is said beside the score and with its verdict, naming the case, as
+/// a score worse than its record is; stating the answer it gives, nothing is.
+#[test]
+fn a_case_answered_otherwise_than_stated_is_said_and_fails_nothing() {
+    for (stated, other) in [("second", true), ("first", false)] {
+        let mut lib = mr_parts::library();
+        let mut c = lib.component("query_join").expect("listed");
+        assert_eq!((c.cases.keeps[0].case, c.cases.keeps[0].mode), ("join", "first"));
+        c.cases.keeps[0].mode = stated;
+        lib.components_mut().push(("planted", mr_core::component_maker(move || c.clone())));
+        let scores = check(&lib, "planted", &Sampling { seeds: vec![1, 2], frames: 3, ways: 1 });
+        let broken = its_rules(&lib, &["planted"], "planted", &scores).err().unwrap_or_default();
+        assert!(broken.is_empty(), "{}", broken.join("\n"));
+        let said = format!("answers case join otherwise than stated ({stated})");
+        assert_eq!(scores.iter().any(|s| s.to_string().contains(&said)), other, "{:?}", scores.iter().map(ToString::to_string).collect::<Vec<_>>());
+        assert!(scores.iter().filter(|s| s.otherwise().is_some()).all(|s| s.made == Some("join")));
+        let judged = mr_core::guard::Records::default().judge(&lib, &scores);
+        assert_eq!(mr_core::guard::failures(&judged), Vec::<String>::new());
+        assert_eq!(mr_core::guard::otherwise(&judged).iter().any(|l| l.contains(&said)), other);
+    }
 }
 
 /// Whether score `s` of a reference against itself is 100 %, having compared something.
@@ -2687,7 +2701,7 @@ fn set(name: &'static str, case: &'static str, mode: Mode, stated: &'static str)
 /// Values made inside the regions a reference states for a corner case meet it: there each of the
 /// case's modes gives other answers than another does; and some case is met there only, its
 /// modes alike on values sampled as usual. (That every technique compared with the reference is
-/// scored there too, one stating the case with no answer there but those the case allows, is
+/// scored there too is
 /// judged on the scores of [`every_technique_scores_against_its_reference`].)
 #[test]
 fn values_made_for_a_case_meet_it() {

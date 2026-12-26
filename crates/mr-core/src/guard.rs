@@ -159,12 +159,14 @@ pub struct Judged {
     /// The precision its component states for the values it ran at, where that is of rounding
     /// ([`stated`]): said with the verdict.
     pub stated: Option<String>,
-    /// The inputs not fed inside a region at its placement ([`Score::unfed`]), in words: said
-    /// with the verdict, no key of their own.
-    pub unfed: Option<String>,
-    /// The outputs compared with nothing ([`Score::uncompared`]), in words: said with the
-    /// verdict, no key of their own.
-    pub uncompared: Option<String>,
+    /// The answers its component gives to a corner case otherwise than it states
+    /// ([`Score::otherwise`]): said with the verdict and told as a worse score is
+    /// ([`tell_worse`]), never failing it.
+    pub otherwise: Option<String>,
+    /// What else is said with the verdict, no key of its own: the inputs not fed inside a region
+    /// at its placement ([`Score::unfed`]), the outputs compared with nothing
+    /// ([`Score::uncompared`]).
+    pub beside: Vec<String>,
 }
 
 impl std::fmt::Display for Judged {
@@ -186,13 +188,7 @@ impl std::fmt::Display for Judged {
             (None, Some(stated)) => write!(f, "; {stated}")?,
             (None, None) => {}
         }
-        if let Some(which) = &self.unfed {
-            write!(f, "; not fed here, no way making it having code here: {which}")?;
-        }
-        match &self.uncompared {
-            Some(which) => write!(f, "; compared with nothing, the reference not giving it: {which}"),
-            None => Ok(()),
-        }
+        self.otherwise.iter().chain(&self.beside).try_for_each(|what| write!(f, "; {what}"))
     }
 }
 
@@ -695,8 +691,13 @@ impl Records {
                 let verdict = s.extreme.and_then(|_| beyond_loss(lib, s)).map_or(verdict, Verdict::Failed);
                 let unfed = s.unfed.iter().map(|(i, r)| format!("{i} inside {r}")).collect::<Vec<_>>();
                 let uncompared = s.uncompared.iter().map(|o| format!("`{o}`")).collect::<Vec<_>>();
-                let listed = |all: Vec<String>| (!all.is_empty()).then(|| all.join(", "));
-                Judged { key, now, was, verdict, beyond: beyond(lib, s), stated: stated(lib, s), unfed: listed(unfed), uncompared: listed(uncompared) }
+                let listed = |what: &str, all: Vec<String>| (!all.is_empty()).then(|| format!("{what}: {}", all.join(", ")));
+                let beside = [
+                    listed("not fed here, no way making it having code here", unfed),
+                    listed("compared with nothing, the reference not giving it", uncompared),
+                ];
+                let beside = beside.into_iter().flatten().collect();
+                Judged { key, now, was, verdict, beyond: beyond(lib, s), stated: stated(lib, s), otherwise: s.otherwise(), beside }
             })
             .collect();
         let mut checked = Checked::of(scores).knowing(lib);
@@ -705,7 +706,7 @@ impl Records {
         }
         let given: BTreeSet<String> = judged.iter().map(|j| j.key.clone()).collect();
         for (key, was) in self.scores.iter().filter(|(k, _)| !given.contains(*k) && checked.judges(k)) {
-            judged.push(Judged { key: key.clone(), now: None, was: Some(was.clone()), verdict: Verdict::Gone, beyond: None, stated: None, unfed: None, uncompared: None });
+            judged.push(Judged { key: key.clone(), now: None, was: Some(was.clone()), verdict: Verdict::Gone, beyond: None, stated: None, otherwise: None, beside: vec![] });
         }
         judged
     }
@@ -822,8 +823,12 @@ pub fn failures(judged: &[Judged]) -> Vec<String> {
     judged.iter().filter(|j| failing(&j.verdict)).map(ToString::to_string).collect()
 }
 
-/// What leads each line of [`tell_worse`] (`scripts/check.py` gathers them by it).
+/// What leads each worse score's line of [`tell_worse`] (`scripts/check.py` gathers them by it).
 pub const WORSE: &str = "worse than recorded: ";
+
+/// What leads its line of each score whose component answers a corner case otherwise than it states
+/// ([`Judged::otherwise`]), gathered alike.
+pub const OTHERWISE: &str = "otherwise than stated: ";
 
 /// The worse among scores judged, a line each: the key, what is worse, the score recorded and
 /// the one now. They fail nothing.
@@ -831,12 +836,19 @@ pub fn worse(judged: &[Judged]) -> Vec<String> {
     judged.iter().filter(|j| matches!(j.verdict, Verdict::Worse(_))).map(|j| format!("{WORSE}{j}")).collect()
 }
 
-/// Says the worse among scores judged ([`worse`]) out of the test that judged them: written to
+/// The scores judged whose component answers a corner case otherwise than it states, a line each.
+/// They fail nothing.
+pub fn otherwise(judged: &[Judged]) -> Vec<String> {
+    judged.iter().filter(|j| j.otherwise.is_some()).map(|j| format!("{OTHERWISE}{j}")).collect()
+}
+
+/// Says the worse among scores judged ([`worse`]) and those of a corner case answered otherwise
+/// than stated ([`otherwise`]) out of the test that judged them: written to
 /// the standard output itself, which the test harness does not capture as it does what `println!`
 /// says, so it is seen though the test passes.
 pub fn tell_worse(judged: &[Judged]) {
     use std::io::Write;
-    let lines = worse(judged);
+    let lines = [worse(judged), otherwise(judged)].concat();
     if !lines.is_empty() {
         // From a line of its own: the harness may stand within one.
         let _ = std::io::stdout().lock().write_all(format!("\n{}\n", lines.join("\n")).as_bytes());
@@ -930,7 +942,7 @@ mod tests {
         assert!(matches!(&none, Verdict::Lost(why) if why.contains("out: no longer compared")), "{none:?}");
         let lower = judge(Some(&out(4, 4)), &out(3, 4));
         assert!(matches!(lower, Verdict::Worse(_)), "{lower:?}");
-        let failing = |verdict| failures(&[Judged { key: "a vs b (x)".into(), now: None, was: None, verdict, beyond: None, stated: None, unfed: None, uncompared: None }]).len();
+        let failing = |verdict| failures(&[Judged { key: "a vs b (x)".into(), now: None, was: None, verdict, beyond: None, stated: None, otherwise: None, beside: vec![] }]).len();
         assert_eq!([v, both, none, lower].map(failing), [1, 1, 1, 0]);
         assert_eq!(judge(Some(&out(4, 4)), &out(4, 4)), Verdict::Equal);
         assert_eq!(judge(Some(&out(4, 4)), &out(8, 8)), Verdict::Equal);

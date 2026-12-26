@@ -123,6 +123,9 @@ pub struct Score {
     /// output whose probe asks inside it, or an input made from values inside it); any other
     /// input sampled anywhere.
     pub regions: Vec<(&'static str, &'static str)>,
+    /// The corner case of the reference, by name, whose made values its inputs were sampled
+    /// inside ([`crate::Case::made`]); none: sampled as usual.
+    pub made: Option<&'static str>,
     /// The corner cases the reference was set to as the component keeps them where it runs
     /// (case, mode), its own statement or its API's ([`crate::Cases`]); every other case of
     /// the reference at its default.
@@ -523,6 +526,19 @@ impl std::fmt::Display for Compared {
     }
 }
 
+impl Score {
+    /// On values made for a corner case the component states an answer to, the answers that one
+    /// does not allow (an element differing by a kind without steps), with the case, in words:
+    /// said beside the score and with its verdict, never a failure, a score being a measurement.
+    pub fn otherwise(&self) -> Option<String> {
+        let (case, mode) = self.cases.iter().find(|(c, _)| Some(*c) == self.made)?;
+        let outputs = self.outcome.as_ref().ok()?.outputs.iter();
+        let other = outputs.flat_map(|o| o.kinds.iter().filter(|k| k.largest.is_none()).map(move |k| format!("{} {} {}", o.output, k.count, k.name)));
+        let other: Vec<String> = other.collect();
+        (!other.is_empty()).then(|| format!("answers case {case} otherwise than stated ({mode}): {}", other.join(", ")))
+    }
+}
+
 impl std::fmt::Display for Score {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         write!(f, "{} vs {} ({}", self.component, self.reference, self.placement)?;
@@ -550,6 +566,9 @@ impl std::fmt::Display for Score {
         if !self.uncompared.is_empty() {
             let u: Vec<String> = self.uncompared.iter().map(|o| format!("`{o}`")).collect();
             write!(f, "[compared with nothing, the reference not giving it: {}] ", u.join(", "))?;
+        }
+        if let Some(why) = self.otherwise() {
+            write!(f, "[{why}] ")?;
         }
         match &self.outcome {
             Ok(i) => {
@@ -2236,7 +2255,7 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
     let c = lib.component(name).unwrap_or_else(|| panic!("no component `{name}`"));
     // Its many programs find their devices open.
     let _keep = crate::Keep::new();
-    let unscored = |reference: &str, e: String| Score { component: name.into(), reference: reference.into(), placement: "-".into(), modes: vec![], departs: vec![], regions: vec![], cases: vec![], free: vec![], uncovered: vec![], unfed: vec![], uncompared: vec![], variant: vec![], end: false, extreme: None, outcome: Err(Unscored::failed(e)) };
+    let unscored = |reference: &str, e: String| Score { component: name.into(), reference: reference.into(), placement: "-".into(), modes: vec![], departs: vec![], regions: vec![], made: None, cases: vec![], free: vec![], uncovered: vec![], unfed: vec![], uncompared: vec![], variant: vec![], end: false, extreme: None, outcome: Err(Unscored::failed(e)) };
     if let Some(why) = crate::meta::refusal(lib, name, &c) {
         return vec![unscored("-", why)];
     }
@@ -2319,8 +2338,8 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
             let own: Vec<(&'static str, &'static str)> = c.inputs.iter().enumerate().flat_map(|(i, p)| regions(&c, modes, i).into_iter().map(|r| (p.name, r.name))).collect();
             // The regions of its made values, their numbers the reference's own.
             let numbered = |m: &[Region]| m.iter().map(|m| m.at(|k| default(&r, k))).collect::<Vec<_>>();
-            let made = std::iter::once(vec![]).chain(r.cases.decides.iter().filter(|d| !d.made.is_empty()).map(|d| numbered(&d.made_for(&r, &c))));
-            for made in made {
+            let cases = r.cases.decides.iter().filter(|d| !d.made.is_empty()).map(|d| (Some(d.knob), numbered(&d.made_for(&r, &c))));
+            for (case, made) in std::iter::once((None, vec![])).chain(cases) {
                 let mut regions = own.clone();
                 for m in &made {
                     let probed = |p: &&crate::Port| probe_of(&probes, p.typed()).is_some();
@@ -2359,6 +2378,7 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
                         modes: modes.iter().map(|(k, m)| (*k, m.name)).collect(),
                         departs: departing(&c, modes),
                         regions: regions.clone(),
+                        made: case,
                         cases: policy.kept.clone(),
                         free: policy.free.clone(),
                         uncovered: policy.uncovered.clone(),

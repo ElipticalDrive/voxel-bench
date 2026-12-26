@@ -308,7 +308,7 @@ fn a_record_is_a_file_per_component() {
         files += 1;
     }
     assert!(files > 1 && all.scores.len() >= files);
-    let kept = all.scores.iter().map(|(key, was)| Judged { key: key.clone(), now: Some(was.clone()), was: None, verdict: Verdict::Equal, beyond: None, stated: None, unfed: None, uncompared: None });
+    let kept = all.scores.iter().map(|(key, was)| Judged { key: key.clone(), now: Some(was.clone()), was: None, verdict: Verdict::Equal, beyond: None, stated: None, otherwise: None, beside: vec![] });
     let unsaid = unstated(&mr_parts::library(), &kept.collect::<Vec<_>>());
     assert!(unsaid.is_empty(), "{}", unsaid.join("\n"));
     let text = "a vs b (x)\thits\t3/4\na vs c (x)\thits\t4/4\nb vs c (y)\thits\t1/4\n";
@@ -451,7 +451,7 @@ fn a_worse_score_is_said_out_of_a_passing_test() {
         let (was, now) = (recorded(4), recorded(3));
         let verdict = mr_core::guard::judge(Some(&was), &now);
         println!("a captured line");
-        return tell_worse(&[Judged { key: "a vs b (x)".into(), now: Some(now), was: Some(was), verdict, beyond: None, stated: None, unfed: None, uncompared: None }]);
+        return tell_worse(&[Judged { key: "a vs b (x)".into(), now: Some(now), was: Some(was), verdict, beyond: None, stated: None, otherwise: None, beside: vec![] }]);
     }
     let this = mr_testing::test_name(module_path!(), "a_worse_score_is_said_out_of_a_passing_test");
     let out = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", this.as_str()]).env_remove("RUST_TEST_NOCAPTURE").env(WORSE_CHILD, "1").output().unwrap();
@@ -563,6 +563,7 @@ fn made(name: &str, equal: usize, kind: &'static str, steps: Option<u64>, extrem
         modes: vec![("level", if extreme.is_some() { "highest" } else { "two" })],
         departs: vec![],
         regions: vec![],
+        made: None,
         cases: vec![],
         free: vec![],
         uncovered: vec![],

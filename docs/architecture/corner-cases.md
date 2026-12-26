@@ -23,6 +23,9 @@
     gives of an element, else it is refused naming its node type; one still giving new
     answers past that many is refused, saying so. It stays a node of the same type, its
     outputs no sets (owner, 2026-12-02).
+  - The score stays a measurement here as everywhere, never pass or fail (owner, 2026-12-25): a
+    technique giving another answer to a case than the one it states fails nothing. It is said
+    beside its score, naming the case, as a score worse than its record is.
   - How a scatter's combine decides a tie is a fact of the API that implements the
     combine (the first value, or any), stated by the API; a component scattering through
     it inherits that for the case, and the check reads it from the API the component is
