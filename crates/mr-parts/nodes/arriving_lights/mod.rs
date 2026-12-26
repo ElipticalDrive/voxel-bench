@@ -99,13 +99,14 @@ impl<Q: Finds, L, F: Members> Around<Q, L, F> {
 }
 
 /// The run of the function `arriving` of a node made with the features `f`: what `arriving` (its
-/// element function) makes of the inputs [`ports`], handed over as its dynamic form.
+/// element function) makes of the inputs [`ports`], handed over on output
+/// `port` as its dynamic form.
 pub fn run<F: Members, S: Arriving + Send + Sync + 'static>(
-    io: &mut Io, f: F,
+    io: &mut Io, port: usize, f: F,
     arriving: impl Fn(&materials::Value, &Lights, &lights::Value, Asked, light_share::Value, Kept) -> S,
 ) {
     let pictures = Kept::read(io, &f, PICTURES);
     let share = io.input::<light_share::Value>(SHARE).clone();
     let made = arriving(io.input(1), io.input(2), io.input(3), ray_query::input(io, QUERY), share, pictures);
-    arriving_light::put(io, 0, made);
+    arriving_light::put(io, port, made);
 }

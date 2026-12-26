@@ -13,7 +13,7 @@
 use std::sync::{Arc, atomic::{AtomicU64, Ordering}};
 
 use mr_core::check::{Sampling, TRUTH, Score, check};
-use mr_core::{BuiltStructure, Component, DynNode, Io, Library, Options, Out, Stored, Write};
+use mr_core::{BuiltStructure, Component, Domain, DynNode, Io, Library, Options, Out, Stored, Write};
 use mr_parts::planted::changing::{self, KEPT, WHOLE};
 use mr_testing::{behind_the_output, end, made, structure};
 
@@ -141,7 +141,7 @@ fn a_truth_is_written_by_a_function_of_its_own() {
 fn a_truth_nothing_reads_is_not_worked_out() {
     let (lib, spine) = (mr_parts::library(), structure("spine"));
     let mut ran = vec![];
-    for (name, c, truth, f) in truths(&lib).into_iter().filter(|(_, c, ..)| !c.outputs[0].carries.is_empty()) {
+    for (name, c, truth, f) in truths(&lib).into_iter().filter(|(_, c, _, f)| c.functions[*f].domain != Domain::Open) {
         let mut g = behind_the_output(&lib, &spine, name);
         let call = format!("post.{}", c.functions[f].name);
         let calls = |g: &BuiltStructure| made(g, &lib, Options::default()).expect("the CPU").calls();

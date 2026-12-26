@@ -88,7 +88,7 @@ impl DynNode for Node {
         if f == 0 {
             return advance(self);
         }
-        arriving_lights::run(io, self.features, |list, sky, ls, query, share, pics| arriving(self, list, sky, ls, query, share, self.features, pics));
+        arriving_lights::run(io, 0, self.features, |list, sky, ls, query, share, pics| arriving(self, list, sky, ls, query, share, self.features, pics));
     }
 }
 

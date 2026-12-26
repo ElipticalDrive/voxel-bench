@@ -47,6 +47,69 @@ impl Shares for Told {
 const SKY: Lights = Lights { sky: [0.5, 0.25, 0.125], sides: [0.5, 0.25, 1.0, 0.125, 0.75, 0.375] };
 const LIGHT: Light = Light::direction([0.0, 0.0, 1.0], [0.5, 0.25, 1.0], 0.0);
 
+/// What is met by the rays asked for the truth: nothing; all heading to +x, a wall facing -x; all
+/// heading up, a lid 100 away, past the reach of the one ray drawn, facing down.
+enum Shape {
+    Open,
+    Side,
+    Lid,
+}
+
+impl RayQuery<Full> for Shape {
+    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<Full>> {
+        let (met, hit) = match self {
+            Shape::Open => (false, FLOOR),
+            Shape::Side => (ray.dir[0] > 0.0, ray_query::axis_hit(0.0, [0; 3], [-1, 0, 0], 1)),
+            Shape::Lid => (ray.dir[1] > 0.0, ray_query::axis_hit(100.0, [0, 100, 0], [0, -1, 0], 1)),
+        };
+        (met && hit.t <= tmax).then_some(hit)
+    }
+}
+
+/// Half of every light, wherever asked.
+struct Half;
+
+impl Shares for Half {
+    fn share<const N: usize>(&self, _: [f32; 3], _: usize, _: [u32; 2]) -> [f32; N] {
+        [0.5; N]
+    }
+}
+
+/// The truth among `shape`, of a surface at the origin facing so, to within 1/128, the same
+/// whatever the pixel and in each of three frames.
+fn truly(name: &'static str, shape: fn() -> Shape, asked: Vec<([f32; 3], [f32; 3])>) -> Known {
+    let frame = |asked: Vec<([f32; 3], [f32; 3])>| Frame {
+        inputs: vec![
+            given(View::EMPTY),
+            given(Arc::new(vec![Material { colour: [0.5, 0.25, 1.0] }]) as materials::Value),
+            given(SKY),
+            given(Arc::new(vec![Light::direction([0.0, -1.0, 0.0], [0.5, 0.25, 1.0], 0.0)]) as lights::Value),
+            given(Arc::new(ray_query::Kept(shape())) as ray_query::Value),
+            given(Arc::new(Half) as light_share::Value),
+            given(Arc::new(Textures::default()) as pictures::Value),
+        ],
+        expect: vec![None, Some(Expect::asked(move |v: &Value| {
+            let wrong = |&(n, want): &([f32; 3], [f32; 3])| {
+                let got = v.arriving([0.0; 3], n, [3, 5]);
+                let near = got.iter().zip(want).all(|(g, w)| (g - w).abs() <= 1.0 / 128.0) && got == v.arriving([0.0; 3], n, [8, 1]);
+                (!near).then(|| format!("facing {n:?}: truly {got:?}, expected {want:?}"))
+            };
+            asked.iter().filter_map(wrong).collect()
+        }))],
+    };
+    Known { name, at: vec![], frames: (0..3).map(|_| frame(asked.clone())).collect() }
+}
+
+/// The lid's light: its colour (0.5, 0.25, 1) times its side's 0.125, plus half the light straight
+/// on it, (0.125, 0.03125, 0.5).
+const LID: [f32; 3] = [0.1875, 0.0625, 0.625];
+
+/// The truth of a floor under the lid 100 away: the lid's light where it is `met`, else the sky's.
+pub fn lid(met: bool) -> Known {
+    let above = if met { LID } else { SKY.sky };
+    truly("a floor under a lid, truly", || Shape::Lid, vec![([0.0, 1.0, 0.0], above), ([0.0, -1.0, 0.0], SKY.sky)])
+}
+
 /// The answers, a light's share seen per colour where `coloured`.
 fn answers_of(coloured: bool) -> Vec<Known> {
     let before = 4.0 - 1.0 / 1024.0;
@@ -82,10 +145,17 @@ fn answers_of(coloured: bool) -> Vec<Known> {
         ],
         expect: vec![Some(Expect::asked(move |v| asked(v, wants)))],
     };
+    let (up, none) = ([0.0, 1.0, 0.0], [0.0; 3]);
+    // The wall gives its colour (0.5, 0.25, 1) times its side's 0.25, the light along it nothing:
+    // (0.125, 0.0625, 0.25), and over half the hemisphere the sky.
+    let half = [0.3125, 0.15625, 0.1875];
     let three = |there, wants| [0; 3].map(|_| frame(there, wants)).into();
     vec![
         Known { name: "a bounce meeting a face out of the light and in it, one meeting nothing", at: vec![], frames: three(true, [dark, lit]) },
         Known { name: "every bounce meeting nothing", at: vec![], frames: three(false, [SKY.sky; 2]) },
+        truly("an open plane, truly", || Shape::Open, vec![(up, SKY.sky), (none, SKY.sky)]),
+        truly("a wall over half the hemisphere and half the sphere, truly", || Shape::Side, vec![(up, half), (none, half)]),
+        self::lid(true),
     ]
 }
 
