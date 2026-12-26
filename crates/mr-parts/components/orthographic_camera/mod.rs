@@ -23,11 +23,13 @@ pub struct Orthographic {
 
 impl Camera for Orthographic {
     /// Its footprint: a pixel's height wide (the view's height over the frame's in pixels),
-    /// spreading not at all.
+    /// spreading not at all. One formula with [`WGSL`]'s, from the frame's middle, exact, and
+    /// divided last, as the pinhole's: another rounds a column in the plane between two layers of
+    /// cells to one side of it.
     fn ray(&self, px: [u32; 2], screen: [u32; 2]) -> Cast {
-        let aspect = screen[0] as f32 / screen[1] as f32;
-        let u = ((px[0] as f32 + 0.5) / screen[0] as f32 * 2.0 - 1.0) * self.half * aspect;
-        let v = (1.0 - (px[1] as f32 + 0.5) / screen[1] as f32 * 2.0 + self.shift) * self.half;
+        let (w, h) = (screen[0] as f32, screen[1] as f32);
+        let u = (px[0] as f32 * 2.0 + 1.0 - w) / h * self.half;
+        let v = ((h - 1.0 - px[1] as f32 * 2.0) / h + self.shift) * self.half;
         let ray = Ray { origin: math::add(self.eye, math::add(math::scale(self.right, u), math::scale(self.up, v))), dir: self.forward };
         Cast { ray, cone: Cone { width: 2.0 * self.half / screen[1].max(1) as f32, spread: 0.0 } }
     }
@@ -147,7 +149,7 @@ pub fn component() -> Component {
         ],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{camera}"))],
         meta: &[("is", "technique"), ("projection", "orthographic")],
-        loss: mr_core::Loss::Rounding(&[("cpu", 7), ("gpu", 4)]),
+        loss: mr_core::Loss::Rounding(&[("cpu", 2), ("gpu", 4)]),
         ..Component::new(
             "An orthographic camera as the camera data gives it (pose, lens shift, the view's height); y is up.",
             mr_core::node_maker(|_| {
@@ -173,6 +175,21 @@ mod tests {
         let cam = Orthographic::looking([-30.0, 12.0, -40.0], [2.5, 0.5, 0.5], 20.0, 0.25);
         camera::pixel_holds(&cam);
         assert_eq!(cam.pixel([-62.5, 23.5, -80.5], [33, 33]), None);
+    }
+
+    /// A column of pixels whose rays start exactly in the plane between two layers of cells starts
+    /// there, not a rounding step beside it, where its rays would meet the cells of one side alone.
+    #[test]
+    fn a_column_exactly_between_cells_stays_there() {
+        for ([w, h], height) in [([9, 24], 12.0), ([9, 24], 24.0), ([33, 33], 33.0), ([7, 3], 3.0)] {
+            let cam = Orthographic::looking([-6.0, 2.5, -9.0], [-6.0, 2.5, 4.0], height, 0.0);
+            for x in 0..w {
+                let across = (f64::from(x) * 2.0 + 1.0 - f64::from(w)) / f64::from(h) * f64::from(height) / 2.0;
+                if across.fract() == 0.0 {
+                    assert_eq!(f64::from(cam.ray([x, 0], [w, h]).ray.origin[0]), -6.0 - across, "column {x} of {w}x{h}, {height} high");
+                }
+            }
+        }
     }
 
     #[test]
