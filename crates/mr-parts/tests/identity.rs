@@ -140,7 +140,8 @@ fn what_meets_is_told_by_its_lines_alone() {
         assert_eq!(told(b, a), vec![], "{why}, the other way round");
     }
     // Which inputs, what each is of, where they part.
-    let apart: [(&str, &str, &[&str], &[&str], &[&str], &str); 7] = [
+    type Case<'a> = (&'a str, &'a str, &'a [&'a str], &'a [&'a str], &'a [&'a str], &'a str);
+    let apart: [Case; 7] = [
         ("one.x", "two.x", &["one"], &["two"], &["world"], "two storages of one world"),
         ("far.out", "two.y", &["one"], &["two"], &["world"], "a walk over one storage, and another storage"),
         ("joined.out", "one.x", &["mesh", "one"], &["one"], &["one"], "one holding more"),
