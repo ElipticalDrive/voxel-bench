@@ -117,6 +117,6 @@ mod whole;
 pub(crate) use open::{Called, Gift, HandedClosure, empties, handed, stored_beside, values};
 pub(crate) use parts::{AsyncEdge, Split, Together, split};
 pub use producer::AskedInRuns;
-pub(crate) use producer::{Lines, Producer, asked_in_runs, mark_read, round, settled};
+pub(crate) use producer::{Lines, Instead, Producer, asked_in_runs, mark_read, round, settled, stand_in, standing};
 pub(crate) use queue::{KNOBS, PartId, Words, waiting};
 pub(crate) use run::{Arrival, Feed, Gives, Tap, arrive_as, feeds};

@@ -53,6 +53,7 @@ impl Program {
     ///
     /// One of a node on a far machine is set there, by the same rules ([`crate::far`]).
     pub fn set_knob(&mut self, node: &str, knob: &str, value: f64) -> Result<(), String> {
+        self.follow_lost(None, true);
         if let Some(asked) = self.requests.set(node, knob, value) {
             asked?;
             self.keep_knob(node, knob, value);
@@ -437,6 +438,7 @@ impl Program {
     /// no such node, where it is the system's own (an input node, a gate) or made again for
     /// another, and by a failed program.
     pub fn start_over(&mut self, node: &str) -> Result<(), String> {
+        self.follow_lost(None, true);
         if let Some(f) = &self.failed {
             return Err(f.to_string());
         }

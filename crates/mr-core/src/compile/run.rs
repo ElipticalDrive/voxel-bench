@@ -5,7 +5,7 @@
 use std::{collections::HashMap, sync::Arc};
 
 use crate::{Backend, Cells, DynNode, Io, Value, asynchronous, model::{Access, Combine, Domain, Out, Read, Write}, scheduler::{self, Placed}};
-use super::{Program, Slot, bind::written, failure::Failure, native::{give_adapted, io_of}, share::{Format, Shared}};
+use super::{Program, Slot, Source, bind::written, failure::Failure, native::{give_adapted, io_of}, share::{Format, Shared}};
 
 /// One output of a run: the output node's name, its type ([`crate::Port::category_name`]), its
 /// value in its stored form and, when its writer wrote it over a grid, that grid's width and
@@ -130,12 +130,32 @@ impl Program {
     /// One run of its part: takes what arrived from the producers it reads, runs the schedule,
     /// gives the producers reading it theirs, and gives each output asked for as `of` says it
     /// (its name and slot). Where the schedule is deterministic, its producers run after it.
+    ///
+    /// A far machine naming a fallback lost before it or in it is run without from then on
+    /// ([`super::diverted`]), and the run made again.
     fn next_as<T>(&mut self, mut of: impl FnMut(&mut Program, String, usize) -> T) -> Result<Vec<T>, Failure> {
+        if matches!(self.source, Source::Part) {
+            // Left, where a machine is lost, by the program holding the run.
+            return self.run_as(&mut of);
+        }
+        let mut found = None;
+        loop {
+            self.follow_lost(found.take(), false);
+            let out = self.run_as(&mut of);
+            found = self.leave_lost();
+            if found.is_none() {
+                return out;
+            }
+        }
+    }
+
+    /// [`Program::next_as`], once.
+    fn run_as<T>(&mut self, of: &mut impl FnMut(&mut Program, String, usize) -> T) -> Result<Vec<T>, Failure> {
         // The structure handed taking over where it is ready, then a program computing the
         // outputs asked for.
         self.follow_handed();
         self.follow_asked(false);
-        if self.switch.is_some() {
+        if self.switch.is_some() && self.diverting.is_none() {
             // A switch waiting for its program, made between two runs; one refused is said
             // there (`Program::switching`) and the program runs on.
             let _ = self.switch_waiting();
@@ -292,14 +312,20 @@ impl Program {
             return;
         }
         let mut taken = vec![];
-        self.failed = self.feeds.iter().find_map(|f| f.next(&self.known, &mut taken));
+        // One with no far machine to do without is made to its end, or fails.
+        let kept = !self.feeds.is_empty() && self.far_runs().any(crate::far::Running::falls_back);
+        self.failed = self.feeds.iter().find_map(|f| f.next(&self.known, &mut taken, kept));
         if self.failed.is_some() || taken.is_empty() {
             return;
         }
         // Made otherwise since the value before, what is made of it starts over.
         match self.contained(|p| p.arrived_since(taken)) {
             Ok(Ok(stale)) => self.feeds.iter().for_each(|f| f.forget(&stale)),
-            Ok(Err(reason)) => self.failed = Some(Failure::new("what arrived made otherwise", reason)),
+            Ok(Err(reason)) => {
+                // Where a machine lost is why, it may be run without.
+                let lost = self.far_runs().find_map(crate::far::Running::lost).map(Box::new);
+                self.failed = Some(Failure { lost, ..Failure::new("what arrived made otherwise", reason) });
+            }
             Err(_) => {}
         }
     }

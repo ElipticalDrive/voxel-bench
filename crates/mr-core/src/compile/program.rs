@@ -9,6 +9,7 @@ use crate::{
     gate,
     structure::BuiltStructure,
     far::{Fault, Lost},
+    input::InputSet,
     of_system::Requests,
     renderer::Knob,
     scheduler::{Placed, Scheduler},
@@ -480,6 +481,7 @@ impl Program {
         let in_callers = std::mem::take(&mut split.edges);
         match over {
             Some((old, map)) => {
+                let ran: Vec<_> = old.producers.iter().map(|p| p.runs_on().0).collect();
                 let switch = super::another();
                 let mut producers = std::mem::take(&mut old.producers);
                 let remade = split.remake(&mut producers, lib, &gated.gates, inputs, (&*old, switch));
@@ -488,6 +490,17 @@ impl Program {
                 self.take_over(old, map, switch);
                 self.given_as_said(old, inputs);
                 taken.restarted.iter().for_each(|i| self.restart(i.clone()));
+                // A producer begun now holds what the caller set before it was (at an input node
+                // new here or holding other parts, it was given with the rest), and is given what
+                // fills its state.
+                let held = |set: &&InputSet| map.held.iter().any(|(n, e)| *n == set.name && self.input_element(n).ok() == Some(e));
+                let set: Vec<InputSet> = self.caller.inputs.iter().filter(held).cloned().collect();
+                for p in self.producers.iter_mut().filter(|p| !ran.contains(&p.runs_on().0)) {
+                    set.iter().for_each(|set| p.given_before(set));
+                }
+                let begun = self.producers.iter().filter(|p| !ran.contains(&p.runs_on().0));
+                let filling: Vec<String> = begun.flat_map(|p| p.state_inputs.clone()).collect();
+                filling.into_iter().for_each(|i| self.restart(i));
                 split.prune();
                 asynchronous::mark_read(&self.feeds, &self.producers, gives.as_ref());
                 taken.end(self, switch);
@@ -877,6 +890,7 @@ impl Program {
                 computes,
                 asking: Default::default(),
                 diverted: vec![],
+                diverting: None,
             };
             if let Some((form, keys)) = pending {
                 program.build_later(form, keys);

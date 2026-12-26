@@ -6,7 +6,7 @@ use std::{
     sync::Arc,
 };
 
-use crate::{Port, compile::{Failure, Since}, structure::EdgeSpec, input::InputSet, model::{KnobDecl, Spacing}};
+use crate::{Port, compile::{Failure, Since}, far::Lost, structure::EdgeSpec, input::InputSet, model::{KnobDecl, Spacing}};
 use super::open::HandedClosure;
 
 /// The knobs an asynchronous edge has.
@@ -73,6 +73,18 @@ pub(super) struct Line {
 }
 
 impl Line {
+    /// The far machine lost that it failed by, where that names a fallback: the program holding
+    /// the run sees to it ([`crate::compile`]).
+    pub(super) fn lost(&self) -> Option<&Lost> {
+        self.failed.as_ref()?.lost.as_deref().filter(|l| l.fallback.is_some())
+    }
+
+    /// The failure the parts reading it take: none of a machine lost that is seen to
+    /// ([`Line::lost`]), of which they see no more than that nothing arrives.
+    pub(super) fn fails(&self) -> Option<&Failure> {
+        self.failed.as_ref().filter(|_| self.lost().is_none())
+    }
+
     /// Whether the producer is to start nothing now: it stops with its program, a change waits
     /// for it, or programs are being compiled anew.
     pub(super) fn held(&self) -> bool {
@@ -139,6 +151,10 @@ pub(super) struct Queue {
     pub(super) replaced: u64,
     /// The value the part took when its run started, until its arriving node hands it on.
     pub(super) held: Option<Vec<Words>>,
+    /// Where the reader's run may be left ([`super::Feed::next`]): what it took as its run started,
+    /// taken again by the next one after a run left.
+    pub(super) kept: Option<(Vec<Words>, Since)>,
+    pub(super) again: Option<(Vec<Words>, Since)>,
     /// The part reading it started a run (on a cycle, its first run reads the empty value).
     pub(super) started: bool,
     /// Nothing that runs reads what waits here ([`super::producer::mark_read`]): no run of the
@@ -185,6 +201,8 @@ impl Queue {
             taken: 0,
             replaced: 0,
             held: None,
+            kept: None,
+            again: None,
             started: false,
             unread: false,
             by,
@@ -276,6 +294,7 @@ impl Queue {
     /// No value waits.
     pub(super) fn clear(&mut self) {
         self.values.clear();
+        (self.kept, self.again) = (None, None);
     }
 }
 

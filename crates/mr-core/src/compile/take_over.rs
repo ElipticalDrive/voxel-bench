@@ -139,6 +139,11 @@ impl Program {
         [others, changed]
     }
 
+    /// The far machines' runs among its nodes.
+    pub(super) fn far_runs(&self) -> impl Iterator<Item = &crate::far::Running> {
+        (0..self.plan.nodes.len()).filter_map(|n| self.far_run(n))
+    }
+
     /// Of this program taking over from `old`, `nodes` its nodes' ones there: the nodes made
     /// otherwise themselves (of another component, without other features, of those they declare, or
     /// reading something else), and those starting over with them: made of one of those, in either

@@ -373,21 +373,36 @@ impl Feed {
     /// oldest value waiting in each of the reader's queues (of changes, every one:
     /// [`Queue::take`]), of those made since what the reader awaits (`known`); per arriving node a
     /// value was taken for, the switches it was made since, in `taken`; the producer's failure, if
-    /// it failed.
-    pub(crate) fn next(&self, known: &Known, taken: &mut Vec<(String, Since)>) -> Option<Failure> {
+    /// it failed. `kept`: the run may be left, what it took to be taken again ([`Feed::left`]).
+    pub(crate) fn next(&self, known: &Known, taken: &mut Vec<(String, Since)>, kept: bool) -> Option<Failure> {
         let mut line = self.0.lock();
         line.started = true;
         for key in &self.1 {
             let queue = line.queues.get_mut(key).expect("made with the arriving node");
             let first = !std::mem::replace(&mut queue.started, true);
-            let took = if first && queue.in_cycle() { None } else { queue.take(|since| known.takes(&key.0, since)) };
+            let takes = |since: &Since| known.takes(&key.0, since);
+            let took = match queue.again.take().filter(|(_, since)| takes(since)) {
+                None if first && queue.in_cycle() => None,
+                None => queue.take(takes),
+                again => again,
+            };
+            queue.kept = took.clone().filter(|_| kept);
             queue.held = took.map(|(words, since)| {
                 taken.push((key.0.clone(), since));
                 words
             });
         }
         self.0.rouse(&line);
-        line.failed.clone()
+        line.fails().cloned()
+    }
+
+    /// The run of its reader is left: the next takes what it took.
+    pub(crate) fn left(&self) {
+        let mut line = self.0.lock();
+        for key in &self.1 {
+            let queue = line.queues.get_mut(key).expect("made with the arriving node");
+            queue.again = queue.kept.take();
+        }
     }
 
     /// What was taken for the arriving nodes `nodes` is none any more: never handed on.
@@ -409,14 +424,14 @@ impl Feed {
             line.started = true;
             self.0.rouse(&line);
         }
-        line.failed.clone()
+        line.fails().cloned()
     }
 
     /// Whether a value waits in any of its reader's queues, or the producer failed (its reader
     /// runs to take the failure).
     pub(crate) fn waiting(&self) -> bool {
         let line = self.0.lock();
-        line.failed.is_some() || self.1.iter().any(|key| !line.queues[key].values.is_empty())
+        line.fails().is_some() || self.1.iter().map(|key| &line.queues[key]).any(|q| q.again.is_some() || !q.values.is_empty())
     }
 }
 

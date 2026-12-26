@@ -478,6 +478,8 @@ pub struct Program {
     asking: asked::Asks,
     /// The far machines lost that it runs without ([`diverted`]).
     diverted: Vec<crate::far::Lost>,
+    /// What is compiled to run without those lost since.
+    diverting: Option<diverted::Diverting>,
 }
 
 /// `calls` in order, each once.

@@ -35,17 +35,17 @@ pub(super) struct Handed {
 }
 
 /// What a structure handed is compiled with: where the switches lead, the knobs set on nodes.
-type With = (Option<Combination>, Vec<Knob>);
+pub(super) type With = (Option<Combination>, Vec<Knob>);
 
 /// The program of a structure handed and the switchable set it states, or why there is none.
-type Made = Result<(Beside, Vec<Member>), Vec<Invalid>>;
+pub(super) type Made = Result<(Beside, Vec<Member>), Vec<Invalid>>;
 
 /// A structure handed being compiled in the background.
-struct Compiling {
-    with: With,
+pub(super) struct Compiling {
+    pub(super) with: With,
     /// The structure, its features requested as switched.
-    structure: BuiltStructure,
-    arrive: Receiver<Made>,
+    pub(super) structure: BuiltStructure,
+    pub(super) arrive: Receiver<Made>,
 }
 
 /// The program of `structure` compiled beside one running, with the switchable set it states; its
@@ -74,6 +74,7 @@ impl Program {
     pub fn take_structure(&mut self, structure: &BuiltStructure) {
         self.caller.took = None;
         self.caller.handed = Some(Handed { structure: Box::new(structure.clone()), compiling: None });
+        self.follow_lost(None, false);
         self.follow_handed();
     }
 
@@ -101,8 +102,12 @@ impl Program {
     }
 
     /// Follows the structure handed (module doc): taken over where it is ready, compiled where it
-    /// is not being, or no longer with what is set.
+    /// is not being, or no longer with what is set. After what is to run without a machine lost,
+    /// where that is compiled.
     pub(super) fn follow_handed(&mut self) {
+        if self.diverting.is_some() {
+            return;
+        }
         let Some(mut handed) = self.caller.handed.take() else { return };
         if let Some(f) = &self.failed {
             return self.caller.took = Some(Err(format!("the program failed: {f}")));
@@ -144,7 +149,7 @@ impl Program {
 
     /// What a structure handed is compiled with now. A knob of an input node is its value's, set
     /// on it as it runs, but for those switched.
-    fn compiled_with(&self) -> With {
+    pub(super) fn compiled_with(&self) -> With {
         let of_input = |node: &str| self.input_element(node).is_ok() || self.switched_away(node);
         let knobs = self.caller.knobs.iter().filter(|k| !of_input(&k.0)).cloned().collect();
         (self.switch.as_ref().map(|s| s.heading()), knobs)
@@ -167,13 +172,18 @@ impl Program {
         if let Some(m) = machines.find(|m| there(present, m) != there(&structure, m)) {
             return Err(format!("it runs something else on far machine `{m}`, whose state stays with its program there"));
         }
+        self.compile_aside(structure, with, Running { computes: self.asked(), ..self.running() }, true)
+    }
+
+    /// Compiles `structure`, its features requested as switched, in the background with `running`;
+    /// `own`: a structure of the caller's, whose nodes are refused where they are generators.
+    pub(super) fn compile_aside(&self, structure: BuiltStructure, with: With, running: Running, own: bool) -> Result<Compiling, String> {
         let (lib, options) = (self.lib.clone(), self.options);
-        let running = Running { computes: self.asked(), ..self.running() };
         let (send, arrive) = channel();
         let given = structure.clone();
         let thread = std::thread::Builder::new().name("a structure handed compiled".into());
         let spawned = thread.spawn(move || {
-            let _ = send.send(beside(&given, &lib, options, running, Some(&given)));
+            let _ = send.send(beside(&given, &lib, options, running, own.then_some(&given)));
         });
         spawned.map_err(|e| format!("no thread to compile it on: {e}"))?;
         Ok(Compiling { with, structure, arrive })
@@ -182,6 +192,7 @@ impl Program {
     /// Takes `structure` over at once, waiting for its compile: the one it runs, but for what is
     /// observed or told of its input nodes. A structure handed goes on being awaited.
     pub(super) fn take_now(&mut self, structure: &BuiltStructure) -> Result<(), String> {
+        self.follow_lost(None, true);
         let structure = self.as_switched(structure);
         let running = Running { computes: self.asked(), ..self.running() };
         let (new, set) = beside(&structure, &self.lib, self.options, running, None).map_err(|e| super::said(&e))?;
@@ -190,13 +201,15 @@ impl Program {
 
     /// Becomes `new`, compiled of `structure` stating the switchable set `set`, which takes over
     /// what runs; refused where it cannot, this program unchanged.
-    fn become_handed(&mut self, new: Beside, set: Vec<Member>, structure: &BuiltStructure) -> Result<(), String> {
+    pub(super) fn become_handed(&mut self, new: Beside, set: Vec<Member>, structure: &BuiltStructure) -> Result<(), String> {
         let mut new = new.takes_over(self).map_err(|e| super::said(&e))?;
         // What was compiled for other outputs asked for is of the structure before.
         std::mem::swap(&mut new.asking, &mut self.asking);
         new.asking.forget();
         new.caller.knobs.retain(|k| has(structure, &k.0));
-        new.requests.follow(Requests::of(structure, &new.lib).0);
+        // The nodes of a machine it runs without are of this one.
+        let Source::BuiltStructure(made) = &new.source else { unreachable!("made of a structure") };
+        new.requests.follow(Requests::of(made, &new.lib).0);
         for (node, knob, value) in &new.caller.knobs {
             // One of a view the structure has not is requested by nothing.
             let _ = new.requests.set(node, knob, *value);

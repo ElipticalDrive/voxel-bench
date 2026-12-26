@@ -42,7 +42,7 @@ use std::{
 };
 
 use mr_core::structure::Structure;
-use mr_core::{Category, Component, Domain, DynNode, FnDecl, Io, Library, Options, Out, Parts, Port, Program, Read, Access, Stored, TypePart, Write};
+use mr_core::{Category, Component, Domain, DynNode, FnDecl, Io, Isolated as _, Library, Options, Out, Parts, Port, Program, Read, Access, Stored, TypePart, Write};
 use mr_core::far::{self, Key};
 use mr_parts::planted::bare;
 
@@ -75,6 +75,29 @@ impl DynNode for Counter {
     fn call(&mut self, _: usize, io: &mut Io) {
         self.0 += 1;
         io.put_value(0, Box::new(Arc::new(vec![self.0, 2 * self.0, 7]) as Numbers));
+    }
+}
+
+/// [`Counter`], the far side it runs on ended as it is to give its third number.
+struct Ending(Counter);
+
+impl DynNode for Ending {
+    fn call(&mut self, f: usize, io: &mut Io) {
+        ends_at(self.0.0 + 1);
+        self.0.call(f, io);
+    }
+}
+
+/// [`Counter`], which cannot be made but by a far side: what no compile judges before.
+fn elsewhere() -> Counter {
+    assert!(env::var(CHILD).is_ok(), "made only on a far machine");
+    Counter::default()
+}
+
+/// Ends the process where it serves as a far machine and `run` is the third.
+fn ends_at(run: u32) {
+    if run == 3 && env::var(CHILD).is_ok() {
+        std::process::exit(1);
     }
 }
 
@@ -439,6 +462,8 @@ fn library() -> Library {
         functions: vec![f(vec![], false)],
         ..Component::new("A number more each run, a second a run.", mr_core::node_maker(|_| Box::new(Slow(0))))
     };
+    let ending = Component { new: mr_core::node_maker(|_| Box::new(Ending(Counter::default()))), ..counter.clone() };
+    let elsewhere = Component { new: mr_core::node_maker(|_| Box::new(elsewhere())), ..counter.clone() };
     // A type with no stored form.
     let loose = Component { outputs: vec![Port::of::<Vec<f32>>("loose")], ..counter.clone() };
     let tight = Component { inputs: vec![Port::of::<Vec<f32>>("loose")], ..plus.clone() };
@@ -578,6 +603,7 @@ fn library() -> Library {
         ("wide", mr_core::component_maker(move || wide.clone())),
         ("counter", mr_core::component_maker(move || counter.clone())),
         ("still", mr_core::component_maker(move || still.clone())),
+        ("ending", mr_core::component_maker(move || ending.clone())),
         ("plus", mr_core::component_maker(move || plus.clone())),
         ("loose", mr_core::component_maker(move || loose.clone())),
         ("tight", mr_core::component_maker(move || tight.clone())),
@@ -586,8 +612,10 @@ fn library() -> Library {
         ("opens", mr_core::component_maker(opens_node)),
         ("asks", mr_core::component_maker(asks_node)),
         ("rays_kept", mr_core::component_maker(rays_kept)),
+        ("rays_ending", mr_core::component_maker(rays_ending)),
+        ("elsewhere", mr_core::component_maker(move || elsewhere.clone())),
     ]);
-    let planted = ["sevens", "rowed", "spread", "cells", "passing", "summed", "dueted", "duet", "half_a", "half_b", "since", "seen", "dull", "glinting", "framed", "piecewise", "shining", "paired", "narrow", "wide", "counter", "still", "plus", "loose", "tight", "far_view", "rays_kept", "opens", "asks", "slow", bare::ABOVE, bare::HALVED];
+    let planted = ["sevens", "rowed", "spread", "cells", "passing", "summed", "dueted", "duet", "half_a", "half_b", "since", "seen", "dull", "glinting", "framed", "piecewise", "shining", "paired", "narrow", "wide", "counter", "still", "ending", "plus", "loose", "tight", "far_view", "rays_kept", "rays_ending", "elsewhere", "opens", "asks", "slow", bare::ABOVE, bare::HALVED];
     derived(lib, &planted)
 }
 
@@ -613,6 +641,22 @@ impl DynNode for RaysKept {
         let words = (self.0.upload)(io.value(0).expect("rays"));
         io.put_value(0, (self.0.download)(&words, None, self.0.held));
     }
+}
+
+/// [`RaysKept`], the far side it runs on ended as it is to give its third.
+struct RaysEnding(RaysKept, u32);
+
+impl DynNode for RaysEnding {
+    fn call(&mut self, f: usize, io: &mut Io) {
+        self.1 += 1;
+        ends_at(self.1);
+        self.0.call(f, io);
+    }
+}
+
+fn rays_ending() -> Component {
+    let stored = rays().stored.expect("a stored form");
+    Component { new: mr_core::node_maker(move |_| Box::new(RaysEnding(RaysKept(stored), 0))), ..rays_kept() }
 }
 
 /// The port of the rays the library's camera probe gives.
@@ -675,6 +719,96 @@ fn program(machine: Option<&str>, source: &str, reader: &str) -> mr_core::struct
     s.output(more.out("more")).named("o");
     // What a program requests of the system is asked by a view, read by nothing.
     s.input("Vec<Sight<0>>").named("asks");
+    s.assembled(library()).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// A program by name with a node on machine `machine`, which names a unit here its fallback
+/// (`None`: all of it here); one output. `counter`, `ending` and `elsewhere`: that component there, what it gives
+/// plus 1000, then summed here, then a counter here and the numbers that gave the run before.
+/// `slow`: a counter here, then that there read at its own pace; `both`: that counter there too.
+/// `mixed`: a counter here and one there, joined, read at its own pace. `input`: the words of an
+/// input given there, read at its own pace. `rays`: a camera's rays made on a device here, passed
+/// on there.
+fn resting(case: &str, machine: Option<&str>) -> mr_core::structure::Assembled {
+    let s = Structure::default();
+    let mut there = s.unit(&["cpu"]).named("there");
+    let spare = s.unit(&["cpu"]).named("spare");
+    if let Some(m) = machine {
+        let m = m.trim_end_matches("-b");
+        there = there.on_machine(m);
+        s.fallback(m, spare);
+    }
+    let paced = |out: mr_core::structure::Output| {
+        let lazy = s.node("passing").named("lazy");
+        lazy.read("numbers", out).asynchronous();
+        lazy.out("more")
+    };
+    // The numbers of the one, then those of the other.
+    let joined = |name: &str, one: mr_core::structure::Output, other: mr_core::structure::Output| {
+        let both = s.node("since").named(name);
+        both.read("now", one);
+        both.read("before", other);
+        both.out("more")
+    };
+    let shown = match case {
+        "counter" | "ending" | "elsewhere" => {
+            let counted = s.node(case).named("counted").within(there).out("numbers");
+            let read = |component: &str| {
+                let read = s.node(component).named(component);
+                read.read("numbers", counted.clone());
+                read.out("more")
+            };
+            let own = s.node("counter").named("own").out("numbers");
+            let held = s.node("since").named("held");
+            held.read("now", own.clone());
+            held.read("before", own).late();
+            joined("all", joined("made", read("plus"), read("summed")), held.out("more"))
+        }
+        "slow" | "both" => {
+            let own = s.node("counter").named("own");
+            let own = if case == "both" { own.within(there) } else { own };
+            joined("both", own.out("numbers"), paced(s.node("slow").named("slow").within(there).out("numbers")))
+        }
+        "mixed" => {
+            let own = s.node("counter").named("own").out("numbers");
+            paced(joined("both", own, s.node("counter").named("counted").within(there).out("numbers")))
+        }
+        // A counter there summed on another machine, naming the same fallback.
+        "two" => {
+            let mut other = s.unit(&["cpu"]).named("other");
+            if let Some(m) = machine {
+                let m = format!("{}-b", m.trim_end_matches("-b"));
+                other = other.on_machine(&m);
+                s.fallback(&m, spare);
+            }
+            let summed = s.node("summed").named("summed").within(other);
+            summed.read("numbers", s.node("counter").named("counted").within(there).out("numbers"));
+            let more = s.node("plus").named("more");
+            more.read("numbers", summed.out("more"));
+            more.out("more")
+        }
+        "input" => {
+            let seen = s.node("seen").named("seen").within(there);
+            seen.read("camera", s.input("camera data").named("cam").field("x", 2.0));
+            paced(seen.out("more"))
+        }
+        "rays" => {
+            let device = s.unit(&["gpu"]).named("device");
+            let view = s.node("far_view").named("given");
+            let cam = s.node("pinhole_camera").named("cam").within(device);
+            cam.read("view", view.out("view"));
+            let probe = s.node("ray_probe").named("probe").within(device);
+            probe.read("camera", cam.out("camera"));
+            probe.read("view", view.out("view"));
+            let passed = s.node("rays_ending").named("passed").within(there);
+            passed.read("rays", probe.out("rays"));
+            let kept = s.node("rays_kept").named("kept");
+            kept.read("rays", passed.out("rays"));
+            kept.out("rays")
+        }
+        _ => panic!("no program `{case}`"),
+    };
+    s.output(shown).named("o");
     s.assembled(library()).unwrap_or_else(|e| panic!("{e}"))
 }
 
@@ -1074,6 +1208,7 @@ fn child() {
     let build = move || {
         let mut built = match built.split_once(' ').filter(|_| !built.starts_with("rays")) {
             Some(("crossing", case)) => crossing(case, true),
+            Some(("resting", case)) => resting(case, Some(&machine)),
             Some((source, reader)) => program(Some(&machine), source, reader),
             None if built == "grouped" => grouped(Some(&machine)),
             None if built.starts_with("rays") => {
@@ -1728,6 +1863,242 @@ fn a_node_with_no_code_for_the_fallback_is_refused_while_the_machine_answers() {
     wrong.structure.edges.clear();
     assert_eq!(refused(&wrong), ["more: needs input `numbers`, which is not connected"]);
     drop(side);
+}
+
+/// A far side serving [`resting`] `case` as machine `machine`, reached.
+fn rested(case: &str, machine: &str) -> FarSide {
+    let side = start_built(machine, "k", &format!("resting {case}"));
+    far::reach(machine, side.1, key("k"));
+    side
+}
+
+/// What a run gives; nothing yet, where what is read at its own pace has not arrived.
+fn shown(p: &mut Program) -> Vec<u32> {
+    values(p).unwrap_or_else(|f| panic!("{f}"))
+}
+
+/// The machine lost between two runs: the next gives its values all the same. What stood on it and
+/// what is made of that starts over; a counter here goes on, and what it gave last is held.
+#[test]
+fn a_machine_lost_between_runs_is_diverted_and_only_its_sections_start_fresh() {
+    let side = rested("counter", "far-rest");
+    let mut p = waited(&resting("counter", Some("far-rest"))).unwrap();
+    // The counter there gives `n`, summed to `sum`; the one here `own`.
+    let mut run = |n: u32, sum: u32, own: u32| {
+        let given = shown(&mut p);
+        let last = (own - 1).max(1);
+        assert_eq!(given, [1000 + n, 1000 + 2 * n, 1007, sum, 2 * sum, 7 * n, own, 2 * own, 7, last, 2 * last, 7]);
+        p.diverted()
+    };
+    for (n, sum) in [(1, 1), (2, 3), (3, 6)] {
+        assert_eq!(run(n, sum, n), Vec::<String>::new());
+    }
+    drop(side);
+    let said = run(1, 1, 4);
+    assert!(said.len() == 1 && said[0].starts_with("machine `far-rest` at "), "{said:?}");
+    assert_eq!(run(2, 3, 5), said);
+}
+
+/// The same, the machine lost while a run asks it: the run is made again, and its caller sees no
+/// failure. A counter here that ran before the machine was asked has run once more, and what it gave
+/// last is what is held of it.
+#[test]
+fn a_machine_lost_in_a_run_is_diverted_and_only_its_sections_start_fresh() {
+    let _side = rested("ending", "far-ending");
+    let mut p = waited(&resting("ending", Some("far-ending"))).unwrap();
+    for run in 1..=2 {
+        assert_eq!(shown(&mut p)[..3], [1000 + run, 1000 + 2 * run, 1007]);
+    }
+    assert_eq!(p.diverted(), Vec::<String>::new());
+    let mut own = 0;
+    for (n, sum) in [(1, 1), (2, 3), (3, 6), (4, 10)] {
+        let given = shown(&mut p);
+        assert_eq!(given[..6], [1000 + n, 1000 + 2 * n, 1007, sum, 2 * sum, 7 * n]);
+        let now = given[6];
+        assert!(if n == 1 { (3..=4).contains(&now) } else { now == own + 1 }, "{now} after {own}");
+        assert_eq!(given[9], now - 1);
+        own = now;
+    }
+    assert_eq!(p.diverted().len(), 1);
+}
+
+/// A program running without its machine stays so, through an edge observed and a structure handed,
+/// though the machine can be reached again; restarted, it runs on the machine.
+#[test]
+fn a_diverted_program_stays_so_until_restarted() {
+    let side = rested("counter", "far-stays");
+    let given = || resting("counter", Some("far-stays"));
+    let mut r = mr_core::Renderer::start("stays", move || waited(&given()));
+    assert_eq!(r.ask(|p| shown(p)[0]).wait(), Ok(1001));
+    drop(side);
+    let asked = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    asked.set_nonblocking(true).unwrap();
+    far::reach("far-stays", asked.local_addr().unwrap(), key("k"));
+    let stayed = r.ask(move |p| {
+        assert_eq!((shown(p)[0], p.diverted().len()), (1001, 1));
+        p.observe(0, Some("seen")).unwrap();
+        assert_eq!((shown(p)[0], p.diverted().len()), (1002, 1));
+        p.take_structure(&given().structure);
+        p.took_structure().expect("builds are waited for").unwrap();
+        assert_eq!((shown(p)[0], p.diverted().len()), (1003, 1));
+    });
+    stayed.wait().unwrap();
+    let nobody = asked.accept().expect_err("the machine was asked again");
+    assert_eq!(nobody.kind(), std::io::ErrorKind::WouldBlock);
+    let _side = rested("counter", "far-stays");
+    assert_eq!(r.restart().wait().map(|r| r.refused), Ok(vec![]));
+    assert_eq!(r.ask(|p| (shown(p)[0], p.diverted())).wait(), Ok((1001, vec![])));
+}
+
+/// A section read at its own pace, its machine lost: what is to run without it is compiled
+/// beside the program, whose runs go on meanwhile, each its own counter's next number.
+#[test]
+fn a_far_section_read_at_its_own_pace_is_diverted_and_holds_up_no_run() {
+    let side = rested("slow", "far-slow");
+    let mut p = compile(&resting("slow", Some("far-slow"))).unwrap();
+    let start = std::time::Instant::now();
+    let (mut own, mut longest) = (0, std::time::Duration::ZERO);
+    let mut run = |p: &mut Program| {
+        assert!(start.elapsed() < std::time::Duration::from_secs(60), "never shown");
+        let began = std::time::Instant::now();
+        let given = shown(p);
+        longest = longest.max(began.elapsed());
+        own += 1;
+        assert_eq!(given[0], own);
+        given.get(3).copied().unwrap_or(0)
+    };
+    // Its second number, so that one begun anew is told from it.
+    while run(&mut p) < 1002 {}
+    drop(side);
+    while run(&mut p) != 1001 {}
+    assert_eq!(p.diverted().len(), 1);
+    while run(&mut p) != 1002 {}
+    assert!(longest < std::time::Duration::from_secs(1), "a run took {longest:?}: it waited for the slow node");
+}
+
+/// All sections of a lost machine go together: one the runs themselves need, and one read at its own
+/// pace.
+#[test]
+fn both_sections_of_a_lost_machine_are_diverted_together() {
+    let side = rested("both", "far-both");
+    let mut p = waited(&resting("both", Some("far-both"))).unwrap();
+    while shown(&mut p).get(3) != Some(&1002) {}
+    drop(side);
+    let given: Vec<(u32, u32)> = (0..5).map(|_| shown(&mut p)).map(|g| (g[0], g.get(3).copied().unwrap_or(0))).collect();
+    assert_eq!(p.diverted().len(), 1);
+    // Nothing arrives of the slow one until its new first number does.
+    assert_eq!(given, [(1, 0), (2, 1001), (3, 1002), (4, 1003), (5, 1004)]);
+}
+
+/// A part read at its own pace with a node on the lost machine and one here: the one here goes on,
+/// the other starts fresh, and no number of either is seen twice.
+#[test]
+fn a_part_partly_on_a_lost_machine_keeps_what_runs_here() {
+    let side = rested("mixed", "far-mixed");
+    let mut p = waited(&resting("mixed", Some("far-mixed"))).unwrap();
+    // The number of the counter here, and of the one there.
+    let mut run = || {
+        let given = shown(&mut p);
+        given.first().map(|own| (own - 1000, given[3] - 1000))
+    };
+    let before: Vec<(u32, u32)> = (0..4).filter_map(|_| run()).collect();
+    assert!(before.iter().all(|(own, there)| own == there) && before.len() > 1, "{before:?}");
+    drop(side);
+    let mut after: Vec<(u32, u32)> = (0..6).filter_map(|_| run()).collect();
+    after.dedup();
+    let fresh = after.iter().position(|&(_, there)| there == 1).unwrap_or_else(|| panic!("it never started fresh: {after:?}"));
+    let (arriving, after) = after.split_at(fresh);
+    // One run may have been left by the loss, its number of the counter here seen by none.
+    let last = arriving.last().or(before.last()).unwrap().0;
+    assert!((last + 1..=last + 2).contains(&after[0].0), "{before:?}, {arriving:?}, then {after:?}");
+    assert!(after.windows(2).all(|w| w[1] == (w[0].0 + 1, w[0].1 + 1)) && after.len() > 2, "{after:?}");
+    assert_eq!(p.diverted().len(), 1);
+}
+
+/// Two machines lost one after the other: each is run without as it is lost, what is made of it on
+/// the other starting over there, and a knob set there is held by the node standing in, set before
+/// the machine was lost or after.
+#[test]
+fn a_second_machine_lost_is_diverted_too_and_its_knobs_stay_set() {
+    let sides = ["far-two", "far-two-b"].map(|m| rested("two", m));
+    let mut p = waited(&resting("two", Some("far-two"))).unwrap();
+    p.set_knob("summed", "scale", 3.0).unwrap();
+    let run = |p: &mut Program| (shown(p)[0] - 1000, p.diverted().len());
+    assert_eq!([run(&mut p), run(&mut p)], [(3, 0), (9, 0)]);
+    let [one, other] = sides;
+    drop(one);
+    assert_eq!([run(&mut p), run(&mut p)], [(3, 1), (9, 1)]);
+    drop(other);
+    // The counter goes on, summed anew.
+    assert_eq!([run(&mut p), run(&mut p)], [(9, 2), (21, 2)]);
+    let sides = ["far-two", "far-two-b"].map(|m| rested("two", m));
+    let mut p = waited(&resting("two", Some("far-two"))).unwrap();
+    assert_eq!([run(&mut p), run(&mut p)], [(1, 0), (3, 0)]);
+    drop(sides);
+    p.set_knob("summed", "scale", 2.0).unwrap();
+    assert_eq!([run(&mut p), run(&mut p)], [(2, 2), (6, 2)]);
+}
+
+/// Where what is to run without the machine cannot be made after all, the loss is the program's
+/// failure, as where the machine names no fallback, and says why.
+#[test]
+fn a_machine_lost_whose_fallback_fails_is_a_failure_saying_both() {
+    let side = rested("elsewhere", "far-elsewhere");
+    let mut p = waited(&resting("elsewhere", Some("far-elsewhere"))).unwrap();
+    assert_eq!(shown(&mut p)[0], 1001);
+    drop(side);
+    let failed = values(&mut p).expect_err("its counter is made only there");
+    for said in ["machine `far-elsewhere` at ", "cannot run on its fallback, unit `spare`: ", "made only on a far machine"] {
+        assert!(failed.contains(said), "{failed}");
+    }
+    assert_eq!(values(&mut p), Err(failed));
+    assert_eq!(p.diverted(), Vec::<String>::new());
+}
+
+/// What the caller set at an input that only the lost machine read is given to the nodes standing in.
+#[test]
+fn an_input_set_before_a_machine_was_lost_is_held_by_what_stands_in() {
+    let side = rested("input", "far-input");
+    let mut one = waited(&resting("input", None)).unwrap();
+    let mut two = waited(&resting("input", Some("far-input"))).unwrap();
+    // By its fourth run what was set has arrived.
+    let settled = |p: &mut Program| (0..4).fold(vec![], |_, _| shown(p));
+    let first = settled(&mut one);
+    assert_eq!(settled(&mut two), first);
+    for p in [&mut one, &mut two] {
+        p.set_input_field("cam", "x", 5.0).unwrap();
+    }
+    let set = settled(&mut one);
+    assert_eq!(settled(&mut two), set);
+    assert_ne!(set, first);
+    drop(side);
+    assert_eq!(settled(&mut two), set);
+    assert_eq!(two.diverted().len(), 1);
+}
+
+/// Nodes on a device here, run before the machine lost in the same run is asked: the run made
+/// again gives what it gives with all of it here, each run's own view.
+#[test]
+fn a_run_made_again_after_nodes_on_a_device_gives_what_it_gives_here() {
+    let here = resting("rays", None);
+    let mut one = match Program::compile_with(&here.structure, &here.library, Options::default()) {
+        Ok(p) => p,
+        Err(e) if mr_core::compile::unreachable(&e) => return eprintln!("no device here: {e:?}"),
+        Err(e) => panic!("{e:?}"),
+    };
+    let _side = rested("rays", "far-rays-ending");
+    let mut two = compile(&resting("rays", Some("far-rays-ending"))).unwrap();
+    let mut seen = vec![];
+    for run in 1..=5 {
+        for p in [&mut one, &mut two] {
+            p.set_knob("given", "x", f64::from(run)).unwrap();
+        }
+        let given = shown(&mut one);
+        assert_eq!(shown(&mut two), given, "run {run}");
+        assert_eq!(two.diverted().len(), usize::from(run >= 3), "run {run}");
+        assert!(!seen.contains(&given), "run {run} shows another's view");
+        seen.push(given);
+    }
 }
 
 fn count(p: &mut Program) -> u32 {

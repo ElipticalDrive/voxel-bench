@@ -607,6 +607,17 @@ impl Session {
         }
     }
 
+    /// Why the connection is lost, where it is as far as [`Session::lives`] can tell.
+    fn lost(&self) -> Option<Lost> {
+        let mut state = match self.state.try_lock() {
+            Ok(state) => state,
+            Err(TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(TryLockError::WouldBlock) => return None,
+        };
+        state.lives(&self.at);
+        state.stream.as_ref().err().cloned()
+    }
+
     /// Connects to far machine `machine`, as the run says where it is, shows it the key, names
     /// the section of its nodes it is to run, tells it `told`, and checks it runs what this program puts there (`identity`).
     fn open(machine: &str, section: usize, identity: &str, told: &Told, wait: u32) -> Result<Session, Fault> {

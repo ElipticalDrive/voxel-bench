@@ -171,8 +171,9 @@ impl Program {
     /// unless this one computes them and they have not been asked for long enough yet.
     /// Nothing for a producer's program.
     pub(super) fn follow_asked(&mut self, changed: bool) {
-        // A structure handed is compiled for the outputs asked for.
-        if matches!(self.source, Source::Part) || self.awaits_structure() {
+        // A structure handed is compiled for the outputs asked for, and so is what is to run without a
+        // machine lost.
+        if matches!(self.source, Source::Part) || self.awaits_structure() || self.diverting.is_some() {
             return;
         }
         let cap = self.options.kept_paths as usize;

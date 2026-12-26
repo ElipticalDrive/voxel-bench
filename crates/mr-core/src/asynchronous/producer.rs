@@ -7,13 +7,14 @@ use std::{
 
 use crate::{
     Library, Port,
-    compile::{Checked, EdgeShown, Engine, Invalid, Mapping, Program, Since, panic_text},
+    compile::{Checked, EdgeShown, Engine, Failure, Invalid, Mapping, Program, Since, panic_text},
     gate::Gate,
     structure::{EdgeSpec, End, BuiltStructure, NodeSpec},
+    far::Lost,
     input::{InputElement, InputSet},
     scheduler::{Scheduler, Work},
 };
-use super::{open::Gift, parts::{Part, invalid}, run::{Arrival, Feed, Given, Gives, PartProgram, Shared, Stopped, drop_contained}};
+use super::{open::Gift, parts::{Part, invalid}, queue::Reader, run::{Arrival, Feed, Given, Gives, PartProgram, Shared, Stopped, drop_contained}};
 
 /// The producers of a program ([`Program::asked_in_runs`]).
 pub struct AskedInRuns(Vec<Arc<Shared>>);
@@ -50,6 +51,65 @@ impl Drop for Paused {
             s.rouse(&line);
         }
     }
+}
+
+/// Per far machine's run a program is to do without, by its node, the nodes there: they stand in
+/// its place in the program compiled anew.
+pub(crate) type Instead = HashMap<String, Vec<String>>;
+
+/// A part's `nodes` with those standing in for its far runs.
+pub(crate) fn standing(nodes: &Arc<BTreeSet<String>>, instead: &Instead) -> Arc<BTreeSet<String>> {
+    if !nodes.iter().any(|n| instead.contains_key(n)) {
+        return nodes.clone();
+    }
+    Arc::new(nodes.iter().flat_map(|n| instead.get(n).cloned().unwrap_or_else(|| vec![n.clone()])).collect())
+}
+
+/// Producers whose parts have other nodes in place of far runs from now on ([`stand_in`]): all of
+/// the program wait until it is dropped.
+pub(crate) struct StoodIn {
+    _paused: Paused,
+    /// The lines that had failed by a machine lost, and that failure.
+    failed: Vec<(Arc<Shared>, Failure)>,
+}
+
+impl StoodIn {
+    /// No program with those nodes took over: what had failed has.
+    pub(crate) fn refused(self) {
+        self.failed.into_iter().for_each(|(line, f)| line.lock().failed = Some(f));
+    }
+}
+
+/// Each of `producers` holding a far run of `instead` is the producer of the nodes standing in for
+/// it, the queues it reads and gives (the caller's part's too, `gives`) its still; one that failed
+/// by the machine lost has not, its run left ([`Program::leave_lost`]): a program compiled anew
+/// with those nodes takes over what else runs there.
+pub(crate) fn stand_in(producers: &mut [Producer], mut gives: Option<&mut Gives>, instead: &Instead) -> StoodIn {
+    let mut out = StoodIn { _paused: Paused::new(producers), failed: vec![] };
+    for p in producers.iter_mut().filter(|p| p.nodes.iter().any(|n| instead.contains_key(n))) {
+        if let Some(r) = p.shared.program().as_mut() {
+            r.program.leave_lost();
+        }
+        let mut line = p.shared.lock();
+        if line.lost().is_some() {
+            out.failed.extend(line.failed.take().map(|f| (p.shared.clone(), f)));
+        }
+        p.nodes = standing(&p.nodes, instead);
+    }
+    let named = |r: &Reader| r.as_ref().map(|nodes| standing(nodes, instead));
+    let read = |sources: &mut [Given]| sources.iter_mut().flat_map(|s| &mut s.readers).for_each(|r| *r = named(r));
+    for p in producers.iter_mut() {
+        read(&mut p.sources);
+        if let Some(r) = p.shared.program().as_mut() {
+            read(&mut r.sources);
+        }
+    }
+    gives.iter_mut().for_each(|g| read(&mut g.sources));
+    for shared in producers.iter().map(|p| &p.shared).chain(gives.iter().map(|g| &g.shared)) {
+        let mut line = shared.lock();
+        line.queues = std::mem::take(&mut line.queues).into_iter().map(|((node, r), q)| ((node, named(&r)), q)).collect();
+    }
+    out
 }
 
 /// A part of the structure run by the scheduler, producing values for asynchronous edges.
@@ -189,6 +249,12 @@ impl Lines {
     pub(crate) fn scheduler(&self) -> &Arc<Scheduler> {
         &self.scheduler
     }
+
+    /// The lines with, in place of far runs, the nodes standing in for them.
+    pub(crate) fn standing(mut self, instead: &Instead) -> Lines {
+        self.parts.iter_mut().for_each(|(nodes, _)| *nodes = standing(nodes, instead));
+        self
+    }
 }
 
 /// Whether every one of `producers` runs nothing until something changes for it: each waits
@@ -237,6 +303,27 @@ impl Producer {
         let begun = self.shared.lock().begun;
         let inside = self.inside.iter().map(|n| (n.clone(), begun));
         self.shared.arrived().into_iter().chain(inside).collect()
+    }
+
+    /// The far machine lost that it failed by, where that names a fallback.
+    pub(crate) fn lost(&self) -> Option<Lost> {
+        self.shared.lock().lost().cloned()
+    }
+
+    /// Given what the caller set at one of its input nodes, as a producer begun since: whole, then
+    /// its fields. Changes are not: what they changed is given whole ([`Program::restarted`]).
+    pub(crate) fn given_before(&mut self, set: &InputSet) {
+        if self.ports.get(&set.name).is_none_or(|p| p.changes.is_some()) {
+            return;
+        }
+        if let Some((element, words)) = &set.words
+            && let Ok(words) = self.takes(&set.name, element, &words.one())
+        {
+            let _ = self.set_input(&set.name, words, true);
+        }
+        for (field, value) in &set.fields {
+            let _ = self.set_input_field(&set.name, field, *value);
+        }
     }
 
     /// Whether the scheduler runs it: not a part made only of input nodes.

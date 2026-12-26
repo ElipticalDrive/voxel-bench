@@ -258,13 +258,14 @@ impl Program {
     /// section does what it makes otherwise.
     fn start_over_of(&mut self, seeds: &[usize]) -> Result<(), String> {
         let of = self.made_of(seeds);
+        let mut told = Ok(());
         for n in 0..self.plan.nodes.len() {
             let Some(run) = self.far_run(n) else { continue };
             let bound = self.plan.nodes[n].bound.iter().enumerate();
             let other = |s: usize| self.plan.writer.get(&self.plan.late_source(s)).is_some_and(|w| of.contains(&w.0) || seeds.contains(&w.0));
             let inputs: Vec<usize> = bound.filter(|(_, s)| s.is_some_and(other)).map(|(k, _)| k).collect();
             if !inputs.is_empty() {
-                run.tell(&inputs)?;
+                told = told.and(run.tell(&inputs));
             }
         }
         // Never a gate, its state its link; what arrived is itself the state of a node made again
@@ -280,6 +281,7 @@ impl Program {
         self.begin_again(&fresh);
         // What keeps histories of the outputs outside starts them over too.
         self.caller.switched = true;
-        Ok(())
+        // What is here started over all the same: run without the machine, it is not asked again.
+        told
     }
 }

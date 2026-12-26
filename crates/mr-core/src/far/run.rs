@@ -376,6 +376,11 @@ impl There {
         on(&self.nodes, node)
     }
 
+    /// Its section's nodes.
+    pub(crate) fn nodes(&self) -> &[String] {
+        &self.nodes
+    }
+
     /// The id of the node here running it.
     pub(crate) fn label(&self) -> &'static str {
         wire::kept(&node_of(&self.machine, self.section))
@@ -788,6 +793,23 @@ pub(crate) struct Running {
 }
 
 impl Running {
+    /// The machine whose nodes it runs.
+    pub(crate) fn machine(&self) -> &str {
+        &self.run.machine
+    }
+
+    /// Whether its machine names a fallback.
+    pub(crate) fn falls_back(&self) -> bool {
+        self.run.fallback.is_some()
+    }
+
+    /// Its machine, where that names a fallback and is lost as far as this side can tell without
+    /// asking it or waiting ([`Session::lost`]).
+    pub(crate) fn lost(&self) -> Option<Lost> {
+        let fallback = self.run.fallback.clone()?;
+        self.session.lost().map(|lost| Lost { fallback: Some(fallback), ..lost })
+    }
+
     /// Whether a node there, of those both have, is made without other features than in `other`.
     pub(crate) fn made_otherwise(&self, other: &Running) -> bool {
         let was = |id: &String| other.run.nodes.iter().find(|n| n.0 == *id);
