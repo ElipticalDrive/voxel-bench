@@ -141,6 +141,7 @@ pub fn component() -> Component {
         }],
         code: vec![("scalar", ray_query::holdings_code!("hits", ["bin"], "hits"))],
         meta: &[("is", "technique")],
+        cases: mr_core::Cases { keeps: vec![ray_query::ORDERED, camera::AS_CAST], ..Default::default() },
         known: mr_core::known_maker(known::answers),
         ..Component::new(
             "The nearest front face hit through each pixel, faces binned into screen tiles.",

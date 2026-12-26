@@ -101,6 +101,7 @@ pub fn component() -> Component {
         }],
         code: vec![("scalar", ray_query::holdings_code!("hits", "hits", "query"))],
         meta: &[("is", "technique")],
+        cases: mr_core::Cases { keeps: vec![camera::AS_CAST], ..Default::default() },
         loss: mr_core::Loss::Design,
         ..Component::new(
             "The first hit along the camera's ray through each pixel, the ray started a little before the distance a hint holds (lossy: a nearer surface the hint does not hold is missed).",

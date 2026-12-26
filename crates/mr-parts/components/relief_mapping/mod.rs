@@ -247,6 +247,8 @@ pub fn component() -> Component {
         }],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{cast}"))],
         meta: &[("is", "technique")],
+        // It decides no corner case: which cell of those met at once it reports, if any, is where
+        // its samples fall.
         loss: mr_core::Loss::Design,
         ..Component::new(
             "Searches along the ray in fixed steps for the first point inside a column, then halves: lossy, thin features missed.",

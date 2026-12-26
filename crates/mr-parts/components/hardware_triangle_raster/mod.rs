@@ -51,10 +51,8 @@ pub fn component() -> Component {
         meta: &[("is", "technique")],
         cases: mr_core::Cases {
             // Of triangles met at one distance the one whose computed t rounds lower wins (the
-            // scatter states its tie: of equal t any on the GPU). Edges are its own (closed), not
-            // stated as kept: camera rays meet edges too rarely for the check to tell closed from
-            // open.
-            keeps: [("plane", "miss")].map(|(case, mode)| mr_core::Keeps { case, mode, ..Default::default() }).to_vec(),
+            // scatter states its tie: of equal t any on the GPU).
+            keeps: [&triangles::reference::CLOSED[..], &[mr_core::Keeps { case: "plane", mode: "miss", apis: &[] }]].concat(),
             ..Default::default()
         },
         // Its `t` from the reciprocal of its determinant and its orientation in f32, the

@@ -150,6 +150,8 @@ pub fn component() -> Component {
         }],
         code: vec![("wgsl", WGSL), ("scalar", SCALAR)],
         meta: &[("is", "technique")],
+        // It decides no corner case: which cell of those met at once it reports, if any, is where
+        // its samples fall.
         loss: mr_core::Loss::Design,
         ..Component::new(
             "Samples the ray at a fixed step and reports the first non-empty cell: lossy, thin cells missed.",

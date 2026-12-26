@@ -1389,9 +1389,31 @@ fn otherwise(name: &'static str, case: &'static str, mode: &'static str) -> Comp
     c
 }
 
+/// Whether all that is right in mode `mode` of case `case` is right in mode `other` as well, for a
+/// technique keeping `keeps` of reference `r`: each answer worked by hand for `mode`, at modes of the
+/// other cases that the technique's leave right, is one `r` allows (at some rank) set to the
+/// technique's and to `other`. No answer worked so: not told, so no.
+fn within(r: &Component, keeps: &[mr_core::Keeps], api: &str, case: &str, mode: &'static str, other: &'static str) -> bool {
+    let kept = |c: &str| keeps.iter().find(|k| k.case == c && (k.apis.is_empty() || k.apis.contains(&api))).map(|k| k.mode);
+    let free = |c: &str, m: &str| r.cases.covers.iter().any(|d| d.case.name == c && d.case.any.is_some_and(|a| a.name == m));
+    let mut worked = (r.known)();
+    worked.retain(|w| w.at.contains(&(case, mode)) && w.at.iter().all(|&(c, m)| c == case || kept(c).is_some_and(|k| k == m || free(c, k))));
+    let allowed = |w: &mut mr_core::known::Known| {
+        w.at.iter_mut().for_each(|(c, m)| *m = if *c == case { other } else { kept(c).expect("kept") });
+        (0..=r.cases.rank.as_ref().map_or(0, |k| k.most)).any(|rank| {
+            let mut at = r.clone();
+            let knob = at.cases.rank.as_ref().map(|k| k.knob);
+            at.knobs.iter_mut().filter(|k| Some(k.name) == knob).for_each(|k| k.default = Some(rank as f64));
+            mr_core::known::run(&at, w).is_ok()
+        })
+    };
+    !worked.is_empty() && worked.iter_mut().all(allowed)
+}
+
 /// Every case the library's techniques state decided is exercised by the check's inputs at every
 /// placement: stated in any other mode of the reference, the technique scores lower there than
-/// as it states it.
+/// as it states it; as high only where its answers to other cases leave all right that is right as
+/// it states it ([`within`]), as a walk stepping does of `tie`: its cells are half-open either way.
 #[test]
 fn every_decided_case_the_library_states_is_exercised() {
     // Finds the APIs.
@@ -1452,7 +1474,8 @@ fn every_decided_case_the_library_states_is_exercised() {
                     for (placement, &stated) in as_stated.iter().filter(|(p, _)| p.starts_with(api)) {
                         let other = other[placement];
                         println!("{name} ({placement}): {} {} {stated} equal, stated {} {other}", k.case, k.mode, m.name);
-                        assert!(other < stated, "{name} ({placement}): {} {} scores as {} does", k.case, m.name, k.mode);
+                        let one = || within(&r, &c.cases.keeps, api, k.case, k.mode, m.name);
+                        assert!(other < stated || other == stated && one(), "{name} ({placement}): {} {} scores as {} does", k.case, m.name, k.mode);
                         tried += 1;
                     }
                 }

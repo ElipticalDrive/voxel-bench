@@ -1628,6 +1628,9 @@ pub const fn any(value: f64) -> Option<mr_core::Mode> {
     Some(mr_core::Mode { value, name: "any" })
 }
 
+/// Of things met at equal t the first by the shared order, whatever tree or grid finds them.
+pub(crate) const ORDERED: mr_core::Keeps = mr_core::Keeps { case: "tie", mode: "ordered", apis: &[] };
+
 /// The rank of a reference of hits ([`rank_knob`]).
 pub(crate) const RANK: mr_core::Rank = mr_core::Rank { knob: "rank", most: 64 };
 
@@ -1696,13 +1699,21 @@ impl Rules {
         mr_core::Cases { covers: Rules::CASES.map(mr_core::Covers::of).to_vec(), rank: Some(RANK), ..Default::default() }
     }
 
-    /// For a technique whose walk steps ([`Contact::Step`]): crossing in the axes' order in
+    /// For a technique meeting boxes by distances the device's division rounds: closed along the
+    /// axes the ray moves on, so a cell only touched is met or not and of faces met at once any is
+    /// crossed first; half-open along one it does not ([`Tie::Held`]).
+    pub(crate) fn boxes() -> mr_core::Cases {
+        let keeps = [("contact", "any"), ("crossing", "any"), ("tie", "held")].map(|(case, mode)| mr_core::Keeps { case, mode, apis: &[] });
+        mr_core::Cases { keeps: keeps.to_vec(), ..Default::default() }
+    }
+
+    /// For a technique whose walk steps ([`Contact::Step`]): cells half-open, crossing in the axes' order in
     /// scalar, where its distances round as the reference's, in any in WGSL (whose division is
     /// exact to a few rounding steps, so which of two faces met at once is nearer is the
     /// device's rounding).
     pub(crate) fn stepping() -> mr_core::Cases {
         let keeps = |case, mode, apis| mr_core::Keeps { case, mode, apis };
-        mr_core::Cases { keeps: vec![keeps("contact", "step", &[]), keeps("crossing", "xyz", &["scalar"]), keeps("crossing", "any", &["wgsl"])], ..Default::default() }
+        mr_core::Cases { keeps: vec![keeps("contact", "step", &[]), keeps("tie", "held", &[]), keeps("crossing", "xyz", &["scalar"]), keeps("crossing", "any", &["wgsl"])], ..Default::default() }
     }
 }
 

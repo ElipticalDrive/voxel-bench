@@ -165,6 +165,7 @@ pub fn component() -> Component {
         ],
         code: vec![("scalar", ray_query::holdings_code!("hits", ["advance", "camera"], "hits", "query"))],
         meta: &[("is", "technique")],
+        cases: mr_core::Cases { keeps: vec![camera::AS_CAST], ..Default::default() },
         loss: mr_core::Loss::Design,
         ..Component::new(
             "The first hit along a camera ray through each pixel, moved inside it by a jitter drawn per frame; with the camera whose rays they are.",

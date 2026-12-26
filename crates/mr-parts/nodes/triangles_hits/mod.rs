@@ -2,6 +2,11 @@
 use crate::edges::{camera, camera_data, ray_query, triangles::{self, reference}};
 use mr_core::{Case, MetaField};
 
+/// A point on an edge or corner of a triangle ([`reference::EDGE`]), met where a camera's rays run
+/// in a plane of the grid: triangles touching at edges in such planes, seen from a camera between
+/// cells in a frame with a middle column.
+pub const EDGE: Case = Case { made: &[triangles::TOUCHING, camera::BETWEEN, camera_data::ODD], ..reference::EDGE };
+
 /// Which of equally near triangles is hit ([`reference::OVERLAP`]), named as a nearest-wins
 /// scatter's tie.
 pub const TIE: Case = Case { name: "tie", ..reference::OVERLAP };
@@ -50,8 +55,6 @@ mr_core::node_type! {
     takes { triangles: triangles::Value, camera: camera::Value, view: camera_data::View }
     gives { hits: ray_query::laid::Value }
     of { hits: [triangles] }
-    // No values are made for `edge`: no camera of the library is known to send its rays
-    // through triangles' edges (touching triangles and a camera between cells do not).
-    cases { reference::EDGE, TIE, reference::PLANE }
+    cases { EDGE, TIE, reference::PLANE }
     form: &[MetaField::IS_COMPARED],
 }

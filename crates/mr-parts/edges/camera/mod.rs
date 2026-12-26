@@ -209,6 +209,9 @@ fn is_level(v: &mr_core::Value, in_plane: f64) -> bool {
 /// falls on either side of it.
 pub(crate) const AS_ROUNDED: [Keeps; 2] = [Keeps { case: "edge", mode: "cast", apis: &["scalar"] }, Keeps { case: "edge", mode: "any", apis: &["wgsl"] }];
 
+/// The same of a technique with scalar code alone.
+pub(crate) const AS_CAST: Keeps = Keeps { case: "edge", mode: "cast", apis: &[] };
+
 /// Cameras whose middle column of a frame of odd width runs exactly in the plane between two
 /// layers of cells along x: its rays meet faces on edges they share.
 pub(crate) const BETWEEN: Region = Region { name: "between", ty: std::any::TypeId::of::<Value>, takes: Takes::Nothing, test: between };

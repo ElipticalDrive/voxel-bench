@@ -120,6 +120,7 @@ pub fn component() -> Component {
         ],
         code: vec![("scalar", ray_query::holdings_code!("hits", ["advance"], "hits", "query"))],
         meta: &[("is", "technique")],
+        cases: mr_core::Cases { keeps: vec![camera::AS_CAST], ..Default::default() },
         loss: mr_core::Loss::Design,
         ..Component::new(
             "The first hit along the camera's ray through half the pixels, a checkerboard alternating by frame, each other pixel given its cast neighbour's.",

@@ -4,7 +4,7 @@
 //! all three edges, decided exactly, [`triangles::sides`]); the nearest kept; a miss where none
 //! is met. Seen from both sides; a hit names the cell just behind its point along the ray and
 //! the triangle's orientation turned towards the ray. Slow by design and simple enough to trust.
-//! It covers its type's corner cases ([`reference::EDGE`], [`triangles_hits::TIE`],
+//! It covers its type's corner cases ([`triangles_hits::EDGE`], [`triangles_hits::TIE`],
 //! [`reference::PLANE`]) by knobs of their names; of the answers a free case allows it gives the one
 //! of knob `rank`.
 mod known;
@@ -60,7 +60,7 @@ pub fn component() -> Component {
         inputs: vec![triangles::port("triangles"), camera::port("camera"), camera_data::port("view")],
         outputs: vec![ray_query::casting(field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION)).gives(ray_query::WEIGHTS)],
         knobs: vec![
-            reference::EDGE.knob(),
+            triangles_hits::EDGE.knob(),
             triangles_hits::TIE.knob(),
             reference::PLANE.knob(),
             ray_query::rank_knob(),
@@ -75,7 +75,7 @@ pub fn component() -> Component {
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),
         cases: mr_core::Cases {
-            covers: [reference::EDGE, triangles_hits::TIE, reference::PLANE].map(Covers::of).to_vec(),
+            covers: [triangles_hits::EDGE, triangles_hits::TIE, reference::PLANE].map(Covers::of).to_vec(),
             rank: Some(ray_query::RANK),
             ..Default::default()
         },

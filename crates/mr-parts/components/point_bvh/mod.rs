@@ -118,6 +118,7 @@ pub fn component() -> Component {
         ],
         code: vec![("scalar", ray_query::holdings_code!("hits", ["build"], "hits"))],
         meta: &[("is", "technique")],
+        cases: mr_core::Cases { keeps: vec![ray_query::ORDERED], ..Default::default() },
         known: mr_core::known_maker(known::answers),
         ..Component::new(
             "The nearest point whose cube the closest approach of the pixel's ray lies in, through a bounding volume hierarchy.",

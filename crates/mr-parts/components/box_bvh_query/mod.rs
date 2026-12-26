@@ -209,10 +209,7 @@ pub fn component() -> Component {
         meta: &[("is", "technique")],
         // Blocks met as closed boxes, faces met at once crossed in the axes' order; which cell of
         // a block a ray through a line between them meets is decided by its rounded point.
-        cases: mr_core::Cases {
-            keeps: ["contact", "crossing"].map(|case| mr_core::Keeps { case, mode: "any", ..Default::default() }).to_vec(),
-            ..Default::default()
-        },
+        cases: ray_query::Rules::boxes(),
         loss: ray_query::DIVIDED,
         ..Component::new(
             "Ray queries over blocks through a bounding volume hierarchy built over them.",

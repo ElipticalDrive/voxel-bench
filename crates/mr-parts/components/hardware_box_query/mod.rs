@@ -139,10 +139,7 @@ pub fn component() -> Component {
         meta: &[("is", "technique")],
         // It meets blocks as closed boxes by distances the device's division rounds, so a cell
         // only touched is met or not, and of faces met at once any is crossed first.
-        cases: mr_core::Cases {
-            keeps: ["contact", "crossing"].map(|case| mr_core::Keeps { case, mode: "any", ..Default::default() }).to_vec(),
-            ..Default::default()
-        },
+        cases: ray_query::Rules::boxes(),
         loss: ray_query::DIVIDED,
         ..Component::new(
             "Ray queries over blocks answered by the GPU's hardware over one box per block.",

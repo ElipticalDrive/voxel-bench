@@ -2762,7 +2762,10 @@ fn the_programs_shipped_classify_into_a_tree_of_kinds_no_branch_holding_all_and_
 #[test]
 fn the_inspector_names_the_corner_cases_a_component_is_not_tested_at() {
     let lib = mr_parts::library();
-    let mut h = Hand::new("spine", "wait compiled\nshow inspector");
+    // The program, and one node of a component not fully tested.
+    let untested = |c: &mr_core::Component, name| !mr_core::check::untested(&lib, name, c).is_empty();
+    let some = lib.made().parts.iter().find(|p| lib.component(p.name).is_some_and(|c| untested(&c, p.name))).expect("one").name;
+    let mut h = Hand::new("spine", &format!("wait compiled\nadd-node marked {some}\nshow inspector"));
     h.settle();
     let mut marked = 0;
     let nodes = h.graph().nodes.clone();

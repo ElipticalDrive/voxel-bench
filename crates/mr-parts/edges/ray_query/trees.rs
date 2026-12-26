@@ -121,7 +121,7 @@ pub fn declared(
         cases: mr_core::Cases {
             // Of items met at one distance the one whose computed t rounds lower is hit (of
             // equal ones the first listed).
-            keeps: [("edge", "closed"), ("overlap", "any"), ("plane", "miss")]
+            keeps: [("edge", "closed"), ("overlap", "any"), ("plane", "miss"), ("start", "met")]
                 .map(|(case, mode)| mr_core::Keeps { case, mode, ..Default::default() })
                 .to_vec(),
             ..Default::default()

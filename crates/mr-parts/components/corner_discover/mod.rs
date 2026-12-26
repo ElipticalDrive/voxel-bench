@@ -426,6 +426,7 @@ pub fn component() -> Component {
         }],
         code: vec![("wgsl", WGSL), ("scalar", ray_query::holdings_code!("discover", ["sight"], "hits", "query"))],
         meta: &[("is", "technique")],
+        cases: mr_core::Cases { keeps: camera::AS_ROUNDED.to_vec(), ..Default::default() },
         known: mr_core::known_maker(known::answers),
         loss: mr_core::Loss::Design,
         ..Component::new(

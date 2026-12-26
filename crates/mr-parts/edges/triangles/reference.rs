@@ -3,7 +3,7 @@
 //! the ray passes on the inner side of all three edges, decided exactly, [`super::sides`]), and
 //! the nearest kept with the corner cases decided by knobs ([`Rules`], [`nearest`]).
 use super::Triangle;
-use mr_core::{Case, Mode, Ray};
+use mr_core::{Case, Keeps, Mode, Ray};
 
 /// A point on an edge or corner of a triangle: a corner case of the node types meeting triangles.
 pub const EDGE: Case = Case {
@@ -13,6 +13,10 @@ pub const EDGE: Case = Case {
     any: Some(Mode { value: 2.0, name: "any" }),
     made: &[],
 };
+
+/// The answers to [`EDGE`] of a raster of closed triangles: on a GPU, which rounds the camera's
+/// ray otherwise, one through an edge may pass beside the triangle.
+pub(crate) const CLOSED: [Keeps; 2] = [Keeps { case: "edge", mode: "closed", apis: &["scalar"] }, Keeps { case: "edge", mode: "any", apis: &["wgsl"] }];
 
 /// Which of equally near triangles is hit: a corner case of the same types.
 pub const OVERLAP: Case = Case {
