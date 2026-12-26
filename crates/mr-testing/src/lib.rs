@@ -908,10 +908,10 @@ pub fn refused_beside_each_other(lib: &Library, faults: &[(BuiltStructure, &[&st
 struct Formless;
 
 /// Planted: a node type `planted_formless` giving [`Formless`], its form left as `Default` gives
-/// it (empty), and a component `planted_unformed` of it stating no metadata, beside `lib`'s: the
-/// type's name, the component's, the library planted, and the library with the type's form
-/// stated (a field `is` offering `technique` and `unchecked`, the latter carrying no meaning)
-/// and the component stating `unchecked`.
+/// it (empty), and a component `planted_unformed` of it, sound but for stating no metadata,
+/// beside `lib`'s: the type's name, the component's, the library planted, and the library with
+/// the type's form stated (a field `is` offering `technique` and `unchecked`, the latter carrying
+/// no meaning) and the component stating `unchecked`.
 pub fn formless(lib: &Library) -> (&'static str, &'static str, Library, Library) {
     const IS: mr_core::MetaField = mr_core::MetaField {
         name: "is",
@@ -929,9 +929,16 @@ pub fn formless(lib: &Library) -> (&'static str, &'static str, Library, Library)
     fn stated() -> mr_core::NodeType {
         mr_core::NodeType { form: &[IS], ..ty() }
     }
+    let native = lib.apis().iter().find(|(_, d)| d.facts.native).expect("a native API").0;
     let component = |meta: &'static [(&'static str, &'static str)]| {
         let new = mr_core::node_maker(|_| -> Box<dyn mr_core::DynNode> { panic!("planted: never made") });
-        let c = mr_core::Component { outputs: vec![mr_core::Port::of::<Formless>("out")], meta, ..mr_core::Component::new("planted", new) };
+        let give = mr_core::FnDecl {
+            writes: vec![mr_core::Write::Output { port: 0, how: mr_core::Out::One }],
+            apis: vec![native],
+            ..mr_core::FnDecl::new("give", mr_core::Domain::Once)
+        };
+        let outputs = vec![mr_core::Port::of::<Formless>("out")];
+        let c = mr_core::Component { outputs, functions: vec![give], meta, ..mr_core::Component::new("planted", new) };
         mr_core::component_of::<Formless>(move || c.clone())
     };
     let with = |t: mr_core::MakeNodeType, c: mr_core::MakeComponent| {
