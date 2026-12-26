@@ -12,7 +12,7 @@ use crate::edges::{
     field,
     ray_query::{self, Finds, Held, Hit, Members, laid},
 };
-use mr_core::{Access, Combine, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Read, Write};
+use mr_core::{Access, Combine, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
 
 pub struct Node {
     tmax: f32,
@@ -83,7 +83,6 @@ pub fn component() -> Component {
     Component {
         inputs: vec![camera::port("camera"), ray_query::port("query"), camera_data::port("view")],
         outputs: vec![ray_query::casting(field::parted::<ray_query::Hits>("hits").carries("query"))],
-        knobs: vec![KnobDecl { name: "tmax", default: Some(1000.0), doc: "how far rays go", ..Default::default() }],
         functions: vec![FnDecl {
             reads: vec![
                 Read::Input { input: 0, how: Access::Calls },
@@ -99,7 +98,7 @@ pub fn component() -> Component {
         loss: mr_core::Loss::Design,
         ..Component::new(
             "The first hit along the camera's ray through the top left pixel of each block of 2 x 2, given to the block.",
-            mr_core::node_maker(|k| Box::new(Node { tmax: k.get("tmax") as f32, held: ray_query::held_out(k, 0) })),
+            mr_core::node_maker(|k| Box::new(Node { tmax: camera_data::far(k), held: ray_query::held_out(k, 0) })),
         )
     }
 }

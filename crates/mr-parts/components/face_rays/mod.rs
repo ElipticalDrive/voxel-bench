@@ -1,5 +1,5 @@
 //! The reference of faces seen through a camera: each pixel's camera ray met with every face
-//! of the set from its front, up to 1000 along it; the nearest kept; a miss where none is met.
+//! of the set from its front, up to `view_reach` along it; the nearest kept; a miss where none is met.
 //! Of faces met at equal t (the corner case `tie`, a nearest-wins scatter's): knob `tie` 0 the
 //! first by the faces' shared order ([`faces::tie_key`]), 1 the first in the set as given, 2 the
 //! last; free mode `any`, each by `rank` in the order of the set.
@@ -14,9 +14,15 @@ use crate::edges::{
 };
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
-/// How a tie is decided: 0 by the shared order, 1 the first given, 2 the last given, else free:
-/// the answer of the rank. The tie knob, the rank, and the parts its hits hold.
-pub struct Node(u8, usize, u32);
+pub struct Node {
+    tmax: f32,
+    /// How a tie is decided: 0 by the shared order, 1 the first given, 2 the last given, else
+    /// free: the answer of the rank.
+    tie: u8,
+    rank: usize,
+    /// The parts its hits hold.
+    held: u32,
+}
 
 /// The modes of the knob `tie`.
 const TIE: &[mr_core::Mode] = &[mr_core::Mode { value: 0.0, name: "ordered" }, mr_core::Mode { value: 1.0, name: "first" }, mr_core::Mode { value: 2.0, name: "last" }];
@@ -25,7 +31,7 @@ impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let cam = io.input::<camera::Value>(0).clone();
         let set = io.input::<faces::Value>(1).clone();
-        laid::run(io, self.2, |px, screen, held| hits(self, px, screen, &*cam, &set, (held, held)));
+        laid::run(io, self.held, |px, screen, held| hits(self, px, screen, &*cam, &set, (held, held)));
     }
 }
 
@@ -47,12 +53,12 @@ pub fn hits<I: Members, O: Members, C: Camera + ?Sized>(
     let mut tied: Vec<Hit<O>> = vec![];
     let hit = |t: f32, f: &Face| Hit::of(gives, t, f.cell, f.material).orientation(|| f.normal.map(f32::from)).placed(&ray);
     for f in set.iter() {
-        let Some(t) = faces::meet(f, ray.origin, ray.dir).filter(|&t| t <= 1000.0) else { continue };
-        if node.0 > 2 {
+        let Some(t) = faces::meet(f, ray.origin, ray.dir).filter(|&t| t <= node.tmax) else { continue };
+        if node.tie > 2 {
             ray_query::tied(&mut tied, hit(t, f));
             continue;
         }
-        let wins = |bf: &Face| match node.0 {
+        let wins = |bf: &Face| match node.tie {
             0 => faces::tie_key(f) < faces::tie_key(bf),
             1 => false,
             _ => true,
@@ -61,8 +67,8 @@ pub fn hits<I: Members, O: Members, C: Camera + ?Sized>(
             best = Some((t, f));
         }
     }
-    if node.0 > 2 {
-        return ray_query::ranked(&tied, node.1).unwrap_or(Hit::miss(gives));
+    if node.tie > 2 {
+        return ray_query::ranked(&tied, node.rank).unwrap_or(Hit::miss(gives));
     }
     best.map_or(Hit::miss(gives), |(t, f)| hit(t, f))
 }
@@ -95,7 +101,7 @@ pub fn component() -> Component {
         },
         ..Component::new(
             "Reference: the nearest front face along each pixel's camera ray.",
-            mr_core::node_maker(|k| Box::new(Node(k.get("tie") as u8, k.get("rank") as usize, ray_query::held_out(k, 0)))),
+            mr_core::node_maker(|k| Box::new(Node { tmax: camera_data::far(k), tie: k.get("tie") as u8, rank: k.get("rank") as usize, held: ray_query::held_out(k, 0) })),
         )
     }
 }

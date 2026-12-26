@@ -152,7 +152,7 @@ fn $self.meet(ray: Ray, cell: vec3<i32>, n: vec3<i32>) -> f32 {
     if (da * s >= 0.0) { return -1.0; }
     let plane = f32(cell[a] + select(0, 1, s > 0.0));
     let t = (plane - ray.origin[a]) / da;
-    if (!(t >= 0.0 && t <= f32($knob.tmax))) { return -1.0; }
+    if (!(t >= 0.0 && t <= f32($knob.view_reach))) { return -1.0; }
     let w = plane - ray.origin[a];
     let sg = sign(da);
     for (var k = 1u; k < 3u; k++) {
@@ -187,7 +187,7 @@ $end
 // A pixel cast: its hit, its face's normal and 1 in w (0 for none).
 fn $self.cast(px: vec2<u32>, screen: vec2<u32>, hit: ptr<function, $type.query>) -> vec4<i32> {
     let ray = $camera.ray(px, screen);
-    *hit = $query.cast(ray, f32($knob.tmax));
+    *hit = $query.cast(ray, f32($knob.view_reach));
     if ((*hit).material == 0u) { return vec4<i32>(0); }
     return $self.face_of(ray, (*hit).t, vec3<i32>((*hit).cx, (*hit).cy, (*hit).cz));
 }
@@ -398,7 +398,6 @@ pub fn component() -> Component {
         inputs: vec![camera::port("camera"), voxel_volume::port("volume"), ray_query::port("query"), tiles::port("tiles").starts_as("first"), camera_data::port("view"), tiles::port("first").optional()],
         outputs: vec![tiles::port("children"), ray_query::casting(field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION))],
         knobs: vec![
-            KnobDecl { name: "tmax", default: Some(1000.0), doc: "how far rays go", ..Default::default() },
             KnobDecl { name: "sky", default: Some(4.0), doc: "the largest side (pixels) of a tile whose corners all miss accepted as empty", step: 1.0, ..Default::default() },
         ],
         functions: vec![FnDecl {
@@ -433,7 +432,7 @@ pub fn component() -> Component {
             "Lossy: tiles accepted where their corner rays meet one face (each pixel then meets that face's square) or all miss (small tiles), else split; small tiles cast.",
             mr_core::node_maker(|k| {
                 let held = ray_query::held_out(k, 1);
-                Box::new(Node { tmax: k.get("tmax") as f32, sky: k.get("sky") as u32, held, seen: [0; 4], version: 0 })
+                Box::new(Node { tmax: camera_data::far(k), sky: k.get("sky") as u32, held, seen: [0; 4], version: 0 })
             }),
         )
     }

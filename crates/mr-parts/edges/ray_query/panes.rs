@@ -38,9 +38,6 @@ pub fn layers(k: &mr_core::Knobs) -> u32 {
 /// How far a ray goes on behind the place it leaves a surface, in units of its direction.
 pub(crate) const OFFSET: f32 = 1.0 / 1024.0;
 
-/// How far a query behind a surface along the camera's ray reaches, in units of its direction.
-pub(crate) const BEHIND: f32 = 1000.0;
-
 /// What light the things a ray meets let through, as a reader finds it.
 pub trait Passes {
     /// The share of light, per colour, the surface `h` lets through (none on a miss).
@@ -235,10 +232,10 @@ pub(crate) fn from(ray: &Ray, t: f32) -> Ray {
 }
 
 /// The mean over `rays` rays, `ray(i)` the i-th, of the share of light going along each up to
-/// `reach`, in the `N` numbers `numbers` makes of a surface's: without `panes` (transparency off) all or
-/// nothing, every surface stopping it; with them what the surfaces met let through (the product of
-/// their shares, summed exactly over the rays). The one statement of it for a technique casting
-/// rays towards the lights or the open sky.
+/// `reach`, in the `N` numbers `numbers` makes of a surface's: without `panes` (transparency off)
+/// all or nothing, every surface stopping it; with them what the surfaces met let through (the
+/// product of their shares, summed exactly over the rays). The one statement of it for a technique
+/// casting rays towards the lights or the open sky.
 #[inline]
 pub fn seen<I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?Sized, S: Passes, const N: usize>(
     query: &Q, panes: Option<&Panes<B, S>>, reach: f32, rays: u32, ray: impl Fn(u32) -> Ray, numbers: impl Fn([f32; 3]) -> [f32; N],

@@ -29,7 +29,7 @@ use crate::edges::{
     field::{self, Field},
     light_share::{self, COLOUR, Coloured},
     medium_stretch::{self, Between, Gathered, Stretches, exact},
-    ray_query::{self, Asked, Full, Held, Hit, RayQuery, Set, laid, bodies::{self, Walk, cells, stretches}, panes::{BEHIND, Lets, Met, Panes, Passes, Way, on}},
+    ray_query::{self, Asked, Full, Held, Hit, RayQuery, Set, laid, bodies::{self, Walk, cells, stretches}, panes::{Lets, Met, Panes, Passes, Way, on}},
     sky_openness::{self, Openness},
     the_world::{self, lighting::{lights::{self, Light}, sky::{self, Lights}}, materials::{self, Seen, levels, pictures, transmission::{self, Transparent}}},
 };
@@ -131,6 +131,13 @@ pub fn panes<'a, Q: ?Sized>(
         let share = move |h: &Hit<Full>| transmission::share(list, pics, h.material, || on(h));
         Panes::new(query, layers, Lets { share, clear: |material| transmission::number(list, material) > 0.0 })
     })
+}
+
+/// How far a node of this type made with `k` and the features `f` follows the camera's ray behind
+/// what lets light through (`camera_data::far`): only with transparency; without it it asks no
+/// query, and 0.
+pub fn far(k: &mr_core::Knobs, f: impl Members) -> f32 {
+    if f.holds::<Transparent>() { camera_data::far(k) } else { 0.0 }
 }
 
 /// How far the media between surfaces are gathered by a node of this type made with `k` and the
@@ -243,18 +250,19 @@ pub fn run(io: &mut Io, f: impl Members, shade: impl Fn([u32; 2], &Hit<Held>, &R
 /// Front to back along the camera's ray: the colour `shade(hit, ray)` gives each surface met
 /// (the sky on a miss), each weighted by the share of light let through by the surfaces before
 /// it and by the share it does not let through itself ([`Panes::share`]), the next found behind each
-/// letting light through ([`Panes::each`]), until a surface lets nothing through, the sky, or
-/// `panes.layers` surfaces were met; the light let through the last of those is lost. With `media`
-/// what lies behind the first surface is seen through the media between it and the first. Each step
-/// an f32 one ([`Gathered`]). Without `panes` (transparency off): `shade(h, ray)` alone.
+/// letting light through ([`Panes::each`]) as far as `far` along the ray ([`far()`]), until a
+/// surface lets nothing through, the sky, or `panes.layers` surfaces were met; the light let
+/// through the last of those is lost. With `media` what lies behind the first surface is seen
+/// through the media between it and the first. Each step an f32 one ([`Gathered`]). Without `panes`
+/// (transparency off): `shade(h, ray)` alone.
 pub fn through<O: Members, I: Set, Q: RayQuery<I> + ?Sized, S: Passes, M: Stretches + ?Sized>(
-    h: &Hit<O>, ray: &Ray, panes: Option<&Panes<Q, S>>, media: Option<&Behind<M>>, shade: impl Fn(&Hit<Full>, &Ray) -> Rgb,
+    h: &Hit<O>, ray: &Ray, far: f32, panes: Option<&Panes<Q, S>>, media: Option<&Behind<M>>, shade: impl Fn(&Hit<Full>, &Ray) -> Rgb,
 ) -> Rgb {
     let way = Way::first(h.kept_in(Full::NONE), ray);
     let Some(panes) = panes else { return shade(&way.h, ray) };
     let (mut walk, mut light) = (media.map(|m| (m, Walk::behind(&way.h, m.far))), Gathered::EYE);
     let mut first = true;
-    panes.each(way, |_| BEHIND, |way, surface| {
+    panes.each(way, |gone| far - gone, |way, surface| {
         if let Some((media, walk)) = walk.as_mut().filter(|_| !std::mem::take(&mut first)) {
             media.on(walk, way, &mut light);
         }

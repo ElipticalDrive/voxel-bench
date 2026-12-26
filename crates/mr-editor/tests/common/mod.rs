@@ -108,15 +108,17 @@ impl Hand {
         Hand::of(source(graph).into(), graph, script)
     }
 
-    /// The same with a file of the test's own ([`own_source`]): one it saves.
-    pub fn own(graph: &str, script: &str) -> Hand {
-        Hand::of(own_source(graph).into(), graph, script)
-    }
-
     /// [`Hand::new`], the source changed first (shared too: [`shared`]).
     pub fn changed(graph: &str, change: impl Fn(String) -> String, script: &str) -> Hand {
         let file = shared(&format!("{graph}-changed-"), &change(program_text(graph).into()));
         Hand::of(file.into(), graph, script)
+    }
+
+    /// [`Hand::changed`], in a file of the test's own ([`own_dir`]).
+    pub fn own_changed(graph: &str, change: impl Fn(String) -> String, script: &str) -> Hand {
+        let file = own_dir().join(format!("{graph}.rs"));
+        fs::write(&file, change(program_text(graph).into())).unwrap();
+        Hand::of(file, graph, script)
     }
 
     fn of(file: PathBuf, graph: &str, script: &str) -> Hand {
@@ -381,11 +383,10 @@ fn own_dir() -> PathBuf {
     dir
 }
 
-/// The source of the shipped program `name` in a file of the test's own ([`own_dir`]).
-pub fn own_source(name: &str) -> String {
-    let file = own_dir().join(format!("{name}.rs"));
-    fs::write(&file, program_text(name)).unwrap();
-    file.to_string_lossy().into_owned()
+/// The source `text` with its rays cast by `jittered_rays` instead: rays with knobs to set, among them
+/// `seed`, 1 by default, of no range.
+pub fn keyed(text: String) -> String {
+    text.replace("Primary", "JitteredRays")
 }
 
 /// The text of the shipped program `name`'s source.

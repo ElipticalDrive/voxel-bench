@@ -118,7 +118,6 @@ pub fn component() -> Component {
         inputs: vec![camera::port("camera"), faces::port("faces"), camera_data::port("view")],
         outputs: vec![ray_query::casting(field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION))],
         knobs: vec![
-            KnobDecl { name: "tmax", default: Some(1000.0), doc: "how far rays go", ..Default::default() },
             KnobDecl { name: "size", default: Some(16.0), doc: "the tiles' side in pixels", step: 1.0, ..Default::default() },
         ],
         functions: vec![FnDecl {
@@ -148,7 +147,7 @@ pub fn component() -> Component {
             mr_core::node_maker(|k| {
                 let size = (k.get("size") as u32).max(1);
                 let held = ray_query::held_out(k, 0);
-                Box::new(Node { tmax: k.get("tmax") as f32, size, held, across: 0, bins: vec![] })
+                Box::new(Node { tmax: camera_data::far(k), size, held, across: 0, bins: vec![] })
             }),
         )
     }

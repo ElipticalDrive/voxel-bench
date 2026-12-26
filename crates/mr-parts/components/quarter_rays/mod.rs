@@ -1,6 +1,6 @@
 //! The reference of tile discovery (camera + volume + query + tiles -> children + hits): no
 //! culling. Each tile is cut to the frame; a single pixel asks the query along its camera ray,
-//! up to 1000 along it (a miss where nothing is met); any larger tile is quartered (halved
+//! up to `view_reach` along it (a miss where nothing is met); any larger tile is quartered (halved
 //! where one pixel wide or high) and its quarters given back as children. Run round by round
 //! until no child is left, every pixel of the tiles first given has been cast once. The volume
 //! is not read: without culling nothing needs its bounds.
@@ -18,8 +18,11 @@ use crate::edges::{
 };
 use mr_core::{Access, Combine, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
 
-/// The parts its hits hold.
-pub struct Node(u32);
+pub struct Node {
+    tmax: f32,
+    /// The parts its hits hold.
+    held: u32,
+}
 
 /// Tile `tile` cut to the `screen`: a pixel cast (its hit scattered there), a larger tile
 /// quartered into `children`; for scalar code built together (camera and query compiled in
@@ -27,7 +30,7 @@ pub struct Node(u32);
 #[inline]
 #[allow(clippy::too_many_arguments)]
 pub fn quarter<I: Members, O: Members, C: Camera + ?Sized, Q: Finds + ?Sized>(
-    _: &Node,
+    node: &Node,
     _: u32,
     _: u32,
     screen: [u32; 2],
@@ -43,7 +46,7 @@ pub fn quarter<I: Members, O: Members, C: Camera + ?Sized, Q: Finds + ?Sized>(
         return;
     }
     if t.size() == [1, 1] {
-        let hit = ray_query::cast_placed(query, &cam.ray([t.x0, t.y0], screen), 1000.0, sets);
+        let hit = ray_query::cast_placed(query, &cam.ray([t.x0, t.y0], screen), node.tmax, sets);
         hits.push((t.y0 * screen[0] + t.x0, 0.0, hit));
     } else {
         children.extend(t.quarters());
@@ -60,7 +63,7 @@ impl DynNode for Node {
 }
 
 fn run(node: &Node, io: &mut Io) {
-    let held = Held::new(node.0);
+    let held = Held::new(node.held);
     let cam: &camera::Value = io.input(0);
     let query = ray_query::input(io, 2);
     let tiles: &tiles::Value = io.input(3);
@@ -96,7 +99,7 @@ pub fn component() -> Component {
         known: mr_core::known_maker(known::answers),
         ..Component::new(
             "Reference: tiles quartered down to pixels, every pixel cast; no culling.",
-            mr_core::node_maker(|k| Box::new(Node(ray_query::held_out(k, 1)))),
+            mr_core::node_maker(|k| Box::new(Node { tmax: camera_data::far(k), held: ray_query::held_out(k, 1) })),
         )
     }
 }

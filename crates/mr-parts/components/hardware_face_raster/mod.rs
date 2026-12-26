@@ -2,7 +2,7 @@
 //! camera bounds it to, every pixel's ray is met with the face exactly, and the nearest hit per
 //! pixel wins (a scatter). Back faces are skipped. Nothing hit: `Hit::MISS`.
 use crate::edges::{camera, faces, camera_data, field, ray_query};
-use mr_core::{Extent, Access, Combine, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
+use mr_core::{Extent, Access, Combine, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
 struct Node;
 
@@ -39,7 +39,7 @@ fn $self.hits_at(i: u32, count: u32, screen: vec2<u32>, face: Face, px: vec2<u32
     let d = ray.dir[a];
     if (d * n >= 0.0) { return; }
     let t = (plane - ray.origin[a]) / d;
-    if (!(t >= 0.0 && t <= f32($knob.tmax))) { return; }
+    if (!(t >= 0.0 && t <= f32($knob.view_reach))) { return; }
     // Within the square, by products (the edge type's test, its sign known: -n).
     let w = -n * (plane - ray.origin[a]);
     let pb = w * ray.dir[b];
@@ -69,7 +69,6 @@ pub fn component() -> Component {
     Component {
         inputs: vec![camera::port("camera"), faces::port("faces"), camera_data::port("view")],
         outputs: vec![ray_query::casting(field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION))],
-        knobs: vec![KnobDecl { name: "tmax", default: Some(1000.0), doc: "how far rays go", ..Default::default() }],
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::Calls }, Read::Input { input: 1, how: Access::AtOwn }],
             writes: vec![Write::Output { port: 0, how: Out::Scatter(Combine::Nearest, Extent { input: 2, shape: &camera_data::PIXELS }) }],
@@ -81,7 +80,11 @@ pub fn component() -> Component {
         loss: ray_query::CAST_ON_DEVICE,
         ..Component::new(
             "The nearest front face hit through each pixel, faces drawn by the GPU's rasteriser.",
-            mr_core::node_maker(|_| Box::new(Node)),
+            mr_core::node_maker(|k| {
+                // Read by its text: asked here, so that a change of it makes the node anew.
+                camera_data::far(k);
+                Box::new(Node)
+            }),
         )
     }
 }

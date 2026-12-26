@@ -1,7 +1,7 @@
 //! The reference of a heightfield seen through a camera: each pixel's camera ray through the
-//! shared reference walk over every cell of every column (in (z, y, x) order), up to 1000
-//! along it; a miss where nothing is met. The cells are listed once a frame (`list`), as its
-//! state, which each pixel reads.
+//! shared reference walk over every cell of every column (in (z, y, x) order), up to
+//! `view_reach` along it; a miss where nothing is met. The cells are listed once a frame (`list`),
+//! as its state, which each pixel reads.
 mod known;
 
 use crate::edges::{
@@ -14,6 +14,7 @@ use crate::edges::{
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
 pub struct Node {
+    tmax: f32,
     /// The parts its hits hold.
     held: u32,
     /// The heightfield's cells (`list`).
@@ -34,7 +35,7 @@ pub fn list<H: Heightfield + ?Sized>(node: &mut Node, h: &H) {
 #[inline]
 pub fn hits<I: Members, O: Members, C: Camera + ?Sized>(node: &Node, px: [u32; 2], extent: [u32; 2], cam: &C, (_, gives): (I, O)) -> Hit<O> {
     let ray = cam.ray(px, extent);
-    ray_query::nearest_cell(&node.cells, &ray, 1000.0, gives).map_or(Hit::miss(gives), |h| h.placed(&ray))
+    ray_query::nearest_cell(&node.cells, &ray, node.tmax, gives).map_or(Hit::miss(gives), |h| h.placed(&ray))
 }
 ray_query::holdings!(hits<C: Camera>(node: &Node, px: [u32; 2], extent: [u32; 2], cam: &C) -> Hit<O>; sets);
 
@@ -74,7 +75,7 @@ pub fn component() -> Component {
         known: mr_core::known_maker(known::answers),
         ..Component::new(
             "Reference: the nearest column cell along each pixel's camera ray.",
-            mr_core::node_maker(|k| Box::new(Node { held: ray_query::held_out(k, 0), cells: vec![] })),
+            mr_core::node_maker(|k| Box::new(Node { tmax: camera_data::far(k), held: ray_query::held_out(k, 0), cells: vec![] })),
         )
     }
 }

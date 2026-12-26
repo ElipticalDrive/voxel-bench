@@ -12,7 +12,7 @@ use crate::edges::{
     points::{self, Point},
     ray_query::{self, Held, Hit, Members, laid},
 };
-use mr_core::{Access, Combine, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Read, Write};
+use mr_core::{Access, Combine, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
 
 pub struct Node {
     tmax: f32,
@@ -31,7 +31,7 @@ const WGSL: &str = concat!("
 fn $self.hits(i: u32, count: u32, screen: vec2<u32>, p: Point) {
     let centre = vec3<f32>(p.cx, p.cy, p.cz);
     let h = p.size / 2.0;
-    let tmax = f32($knob.tmax);
+    let tmax = f32($knob.view_reach);
     let r = $camera.bounds(centre - vec3<f32>(h), centre + vec3<f32>(h), screen);
     for (var y = r.y; y < r.w; y++) {
         for (var x = r.x; x < r.z; x++) {
@@ -116,7 +116,6 @@ pub fn component() -> Component {
     Component {
         inputs: vec![camera::port("camera"), points::port("points"), camera_data::port("view")],
         outputs: vec![ray_query::casting(field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION))],
-        knobs: vec![KnobDecl { name: "tmax", default: Some(1000.0), doc: "how far rays go", ..Default::default() }],
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::Calls }, Read::Input { input: 1, how: Access::AtOwn }],
             writes: vec![Write::Output { port: 0, how: Out::Scatter(Combine::Nearest, Extent { input: 2, shape: &camera_data::PIXELS }) }],
@@ -128,7 +127,7 @@ pub fn component() -> Component {
         loss: mr_core::Loss::Design,
         ..Component::new(
             "The nearest point covering each pixel, points splatted into the screen.",
-            mr_core::node_maker(|k| Box::new(Node { tmax: k.get("tmax") as f32, held: ray_query::held_out(k, 0) })),
+            mr_core::node_maker(|k| Box::new(Node { tmax: camera_data::far(k), held: ray_query::held_out(k, 0) })),
         )
     }
 }

@@ -226,7 +226,8 @@ fn edited(g: &BuiltStructure, e: &str) -> BuiltStructure {
 #[test]
 fn a_session_follows_its_program() {
     let drive = Drive { launch: Launch::TestThread, ..Drive::default() };
-    let g = structure("spine");
+    // The rays into the open have a knob, and the picture shows it.
+    let g = structure("spine-sunlit view.occlusion=1");
     let (prim, _, camera_edge, hits) = spine_ids();
     let mut s = Session::start("spine", &g, &chosen(&g), &drive, Leaving::default());
     s.shown_at([64, 40]);
@@ -238,7 +239,7 @@ fn a_session_follows_its_program() {
 
     // A knob set live: no new program, another frame.
     let before = s.outputs()[0].words.clone();
-    let near = edited(&g, &format!("knob {prim} tmax 1"));
+    let near = edited(&g, "knob openness reach 1");
     s.follow(&near, &drive);
     until(&mut s, &drive, "the knob's frame", |s| s.outputs()[0].words != before);
     assert_eq!(s.counts().0, 1);
@@ -257,7 +258,7 @@ fn a_session_follows_its_program() {
     another(&mut s, &drive);
     assert_eq!((s.counts().0, &s.outputs()[0].words), (2, &before));
     // A knob then compiles anew, what runs being another program's.
-    let broken = edited(&broken, &format!("knob {prim} tmax 5"));
+    let broken = edited(&broken, "knob openness reach 5");
     s.follow(&broken, &drive);
     assert_eq!((s.counts().0, s.state()), (3, State::Compiling { runs: true }));
 
@@ -288,7 +289,7 @@ fn a_session_follows_its_program() {
 fn an_output_not_shown_keeps_its_last_value() {
     let drive = Drive { launch: Launch::TestThread, ..Drive::default() };
     let (prim, ..) = spine_ids();
-    let mut g = structure("spine");
+    let mut g = structure("spine prim=jittered_rays");
     mr_testing::show(&mut g, "hits", &format!("{prim}.hits"));
     let mut s = Session::start("two", &g, &chosen(&g), &drive, Leaving::default());
     s.shown_at([64, 40]);
@@ -299,7 +300,7 @@ fn an_output_not_shown_keeps_its_last_value() {
     s.show(Some(vec!["image".into()]));
     another(&mut s, &drive);
     let (image, hits) = (value(&s, "image").unwrap(), value(&s, "hits").unwrap());
-    s.follow(&edited(&g, &format!("knob {prim} tmax 1")), &drive);
+    s.follow(&edited(&g, &format!("knob {prim} grid 1")), &drive);
     until(&mut s, &drive, "the knob's frame", |s| value(s, "image").unwrap() != image);
     another(&mut s, &drive);
     assert_eq!(value(&s, "hits").unwrap(), hits, "an output not shown is read back");
@@ -488,7 +489,7 @@ fn a_member_first_held_while_a_session_runs_is_fed() {
 /// The spine with its picture gone into a history `trail`, shown as `image`, the picture itself
 /// as `present`.
 fn trailing_spine() -> BuiltStructure {
-    let mut g = structure("spine");
+    let mut g = structure("spine prim=jittered_rays");
     let picture = g.outputs[0].1.clone();
     let mut trail = mr_testing::node_of("trail", "temporal_accumulate");
     trail.knobs.push(("weight".into(), 0.01));
@@ -519,7 +520,7 @@ fn an_effect_added_keeps_what_the_renderer_holds() {
     until(&mut s, &paused, "the first frame, at rest", |s| value(s, "image").is_some() && !s.busy());
     assert!(value(&s, "image") == value(&s, "present"), "the first frame is not the present picture");
     let (prim, ..) = spine_ids();
-    let near = edited(&g, &format!("knob {prim} tmax 4"));
+    let near = edited(&g, &format!("knob {prim} grid 1"));
     s.follow(&near, &paused);
     until(&mut s, &paused, "the knob's frame", |s| !s.busy());
     let present = value(&s, "present");
@@ -856,26 +857,38 @@ fn click(at: egui::Pos2, pressed: bool) -> egui::Event {
 #[test]
 fn a_knob_typed_beside_its_line_is_set_live_and_a_refused_one_shown() {
     let ctx = egui::Context::default();
-    let (prim, ..) = spine_ids();
-    let steps = script::parse(&format!("{}front status\npick node {prim}\nwait compiled", world_lines("spine"))).unwrap();
-    let mut app = App::new(&[source("spine")], Some(Script::new(steps)), Launch::TestThread);
+    // One whose picture shows it: how far the rays into the open go, asked for.
+    let node = "openness";
+    let steps = script::parse(&format!("{}front status\npick node {node}\nwait compiled", world_lines("spine-sunlit"))).unwrap();
+    let text = common::program_text("spine-sunlit").replacen(".field(\"h\", 200)", ".field(\"h\", 200).field(\"occlusion\", 1)", 1);
+    let mut app = App::new(&[common::shared("spine-occluded-", &text)], Some(Script::new(steps)), Launch::TestThread);
     let t = Instant::now();
     let mut frame = frames(&ctx);
-    // Where a text is drawn, the value of the knob left of its name.
-    let find = |texts: &[(String, egui::Rect)], text: &str| texts.iter().find(|t| t.0 == text).map(|t| t.1);
-    let value = loop {
-        let texts = frame(&mut app, vec![]);
-        if let Some(name) = find(&texts, "tmax")
-            && app.editor.compiled()
-            && !app.editor.shown().unwrap().session.outputs().is_empty()
-            && app.editor.shown().unwrap().session.size().is_some()
-        {
-            break find(&texts, "1000").unwrap_or(name).center();
-        }
+    // Where the knob's value is drawn, or what was typed there: left of its name.
+    let place = |texts: &[(String, egui::Rect)]| {
+        let name = texts.iter().find(|t| t.0 == "reach")?.1.center();
+        let beside = |t: &&(String, egui::Rect)| (t.1.center().y - name.y).abs() < 4.0 && t.1.center().x < name.x;
+        texts.iter().find(beside).map(|t| t.1.center())
     };
+    loop {
+        let shown = place(&frame(&mut app, vec![])).is_some();
+        let session = &app.editor.shown().unwrap().session;
+        if shown && app.editor.compiled() && !session.outputs().is_empty() && session.size().is_some() {
+            break;
+        }
+    }
     let words = |app: &App| app.editor.shown().unwrap().session.outputs()[0].words.clone();
     let key = |key, pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Default::default() };
     let mut typed = |app: &mut App, text: &str, end: egui::Key| {
+        // Once two frames draw it at one place: what a program says of itself moves the lines.
+        let mut was = None;
+        let value = loop {
+            let now = place(&frame(app, vec![]));
+            if let Some(now) = now.filter(|_| now == was) {
+                break now;
+            }
+            was = now;
+        };
         frame(app, vec![egui::Event::PointerMoved(value)]);
         frame(app, vec![click(value, true)]);
         frame(app, vec![click(value, false)]);
@@ -899,7 +912,7 @@ fn a_knob_typed_beside_its_line_is_set_live_and_a_refused_one_shown() {
     // after opening made one more).
     let programs = app.editor.shown().unwrap().session.counts().0;
     typed(&mut app, "1", egui::Key::Enter);
-    assert!(text(&app).contains("\"tmax\", 1"), "{}", text(&app));
+    assert!(text(&app).contains("\"reach\", 1"), "{}", text(&app));
     while words(&app) == before {
         app.logic(&ctx);
         std::thread::sleep(Duration::from_millis(1));
@@ -907,7 +920,7 @@ fn a_knob_typed_beside_its_line_is_set_live_and_a_refused_one_shown() {
     }
     assert_eq!(app.editor.shown().unwrap().session.counts().0, programs);
     // One the program refuses: the reason beside its line, the program as typed.
-    app.editor.push(Command::parse(&format!("knob {prim} some_knob 3")).unwrap());
+    app.editor.push(Command::parse(&format!("knob {node} some_knob 3")).unwrap());
     let texts = loop {
         app.logic(&ctx);
         if app.editor.compiled() && !app.editor.shown().unwrap().session.reasons().is_empty() {
@@ -916,7 +929,7 @@ fn a_knob_typed_beside_its_line_is_set_live_and_a_refused_one_shown() {
         std::thread::sleep(Duration::from_millis(1));
         assert!(t.elapsed() < Duration::from_secs(900)); // a guard against never ending, not a statement of speed
     };
-    assert!(texts.iter().any(|t| t.0 == "`primary` has no knob `some_knob`"), "{texts:?}");
+    assert!(texts.iter().any(|t| t.0 == "`ambient_occlusion` has no knob `some_knob`"), "{texts:?}");
     assert!(text(&app).contains("\"some_knob\", 3"), "{}", text(&app));
 }
 
@@ -1497,7 +1510,7 @@ fn drafts_are_offered_after_an_improper_end_alone() {
     let dir = config("drafts");
     let file = dir.join("mine.rs");
     fs::create_dir_all(&dir).unwrap();
-    fs::write(&file, common::program_text("spine")).unwrap();
+    fs::write(&file, common::keyed(common::program_text("spine").into())).unwrap();
     let was = fs::read_to_string(&file).unwrap();
     let start = |paths: &[String]| {
         let mut app = App::kept(paths, None, dir.clone(), Launch::TestThread);
@@ -1508,7 +1521,7 @@ fn drafts_are_offered_after_an_improper_end_alone() {
     let mut app = start(&[file.to_string_lossy().into_owned()]);
     assert_eq!(drafts(), 0);
     let prim = spine_ids().0;
-    run(&mut app, &ctx, &[format!("knob {prim} tmax 3").as_str(), "new", "add-node only some_component"]);
+    run(&mut app, &ctx, &[format!("knob {prim} seed 3").as_str(), "new", "add-node only some_component"]);
     // A program's source is its text.
     let texts = |app: &App| app.editor.graphs.iter().map(|o| o.doc.code().map_or(o.doc.text(), |c| c.text.clone())).collect::<Vec<_>>();
     let edited = texts(&app);
@@ -1552,7 +1565,7 @@ fn drafts_are_offered_after_an_improper_end_alone() {
         frame(&mut app, vec![e]);
     }
     frame(&mut app, vec![]);
-    assert!(fs::read_to_string(&file).unwrap().contains("\"tmax\", 3"));
+    assert!(fs::read_to_string(&file).unwrap().contains("\"seed\", 3"));
     assert_eq!((app.editor.graphs.len(), app.editor.asking), (1, None));
     // A proper end, what is unsaved dropped: nothing is offered.
     app.editor.push(Command::Quit);
@@ -1785,14 +1798,14 @@ fn a_node_placed_as_a_rust_value_is_edited_as_one() {
     assert_eq!(s.argument(shade, "primary").map_err(|r| (r.0, r.1.contains("`hits`"))), Err((7, true)));
     let few = |rest: &str| format!("fn f(s: &Structure) {{\n    let view = s.input(\"sight\");\n    let a = s.add(Primary).view(view);\n    {rest}\n}}\n");
     let to = |text: &str| Source::read(text).unwrap().argument(at(text, "add(", 0), "face_shade");
-    let plain = few("a.knob(\"tmax\", 5);");
+    let plain = few("a.knob(\"some_knob\", 5);");
     assert_eq!(made(&plain, to(&plain).unwrap()).0, plain.replacen("add(Primary)", "add(mr_parts::parts::FaceShade)", 1));
     for handed in ["other(a);", "let b = a;", "a.view(view)", "let b = a.view(view);"] {
         assert_eq!(to(&few(handed)).unwrap_err().0, 4, "{handed}");
     }
     assert_eq!(s.argument(prim, "tint_maker").unwrap_err().0, 5);
     // A knob on the node, not on what it reads.
-    assert_eq!(after(s.set(prim, None, Api::Knob, Some("tmax"), Some(&Value::Number(5.0)))), change(".view(view);", ".view(view).knob(\"tmax\", 5);"));
+    assert_eq!(after(s.set(prim, None, Api::Knob, Some("some_knob"), Some(&Value::Number(5.0)))), change(".view(view);", ".view(view).knob(\"some_knob\", 5);"));
     // Removed with its edges: its own statement, the statement of its reads, the call reading it.
     let own = at(TYPED, "view(view);", 0);
     let gone = change("        let prim = s.add(Primary).named(\"prim\").view(view);\n", "");
@@ -2888,7 +2901,7 @@ fn the_view_input_lists_its_knobs_with_their_hints() {
     let fields = library.fields(view);
     let level = fields.iter().find(|f| f.name == "level").expect("the knob `level`");
     assert_eq!((level.value, level.decl.map(|d| d.default_value())), (0.0, Some(0.0)));
-    let knobs = ["level", "headroom", "precision", "white", "faintest_light", "light_reach", "media_reach", "anisotropy"];
+    let knobs = ["level", "headroom", "precision", "white", "faintest_light", "view_reach", "light_reach", "media_reach", "anisotropy"];
     for f in &fields {
         let doc = f.decl.expect("declared").doc;
         if knobs.contains(&f.name.as_str()) {

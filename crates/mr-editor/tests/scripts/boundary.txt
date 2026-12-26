@@ -28,7 +28,7 @@ wait 0.5 s
 shot target/editor/i-output.png
 dismiss
 goes image view
-knob prim tmax 40
+input-field view view_reach 40
 option swap_checks 2
 wait compiled
 pick -

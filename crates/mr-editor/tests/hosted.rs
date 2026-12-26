@@ -580,23 +580,23 @@ fn an_edit_of_the_structure_is_an_edit_of_the_source() {
     let set = |node: &str, knob: &str, value: f64| Edit::SetKnob { id: node.into(), knob: knob.into(), value: Some(value) };
 
     // A knob no call states: set live, and a call added after those naming its node.
-    edit(&mut app, set("raster", "tmax", 500.0));
-    let raster = "s.node(\"face_raster\").named(\"raster\")";
-    let added = first.replacen(raster, &format!("{raster}.knob(\"tmax\", 500)"), 1);
-    assert_eq!((text(&app), shown_knob(&app, &file, "raster", "tmax")), (added, Some(500.0)), "{:?}", app.editor.refused);
+    edit(&mut app, set("raster", "density", 500.0));
+    let raster = "s.node(\"face_grid\").named(\"raster\")";
+    let added = first.replacen(raster, &format!("{raster}.knob(\"density\", 500)"), 1);
+    assert_eq!((text(&app), shown_knob(&app, &file, "raster", "density")), (added, Some(500.0)), "{:?}", app.editor.refused);
     assert_eq!(of(&app, &file).running(), Some(Running::Live));
     assert!(frame(&mut app, &ctx).iter().any(|t| t == "runs as shown, the knobs set live; not saved"));
     // Its literal replaced; a mode by its name.
-    edit(&mut app, set("raster", "tmax", 250.5));
+    edit(&mut app, set("raster", "density", 250.5));
     let exposed = "s.node(\"exposed_faces\").named(\"exposed\")";
     edit(&mut app, Edit::SetKnobMode { id: "exposed".into(), knob: "update".into(), mode: "rebuild".into() });
-    let written = first.replacen(raster, &format!("{raster}.knob(\"tmax\", 250.5)"), 1).replacen(exposed, &format!("{exposed}.knob(\"update\", \"rebuild\")"), 1);
+    let written = first.replacen(raster, &format!("{raster}.knob(\"density\", 250.5)"), 1).replacen(exposed, &format!("{exposed}.knob(\"update\", \"rebuild\")"), 1);
     assert_eq!(text(&app), written);
     assert_eq!(shown_knob(&app, &file, "exposed", "update"), Some(0.0));
     // Taken back: the text and the value.
     app.editor.push(Command::Undo);
     app.logic(&ctx);
-    assert_eq!(text(&app), first.replacen(raster, &format!("{raster}.knob(\"tmax\", 250.5)"), 1));
+    assert_eq!(text(&app), first.replacen(raster, &format!("{raster}.knob(\"density\", 250.5)"), 1));
     assert_eq!(shown_knob(&app, &file, "exposed", "update"), None);
     app.editor.push(Command::Redo);
     app.logic(&ctx);
@@ -620,7 +620,7 @@ fn an_edit_of_the_structure_is_an_edit_of_the_source() {
     killed(app, &dir);
     let mut app = App::kept(&[], None, dir.clone(), Launch::TestThread);
     settle(&mut app, &ctx, "opened again", |a| a.editor.graphs.len() == 1);
-    let values = [("raster", "tmax"), ("exposed", "update"), ("levels", "levels")].map(|(n, k)| shown_knob(&app, &file, n, k));
+    let values = [("raster", "density"), ("exposed", "update"), ("levels", "levels")].map(|(n, k)| shown_knob(&app, &file, n, k));
     assert_eq!(values, [Some(250.5), Some(0.0), Some(own::LEVELS as f64)]);
 
     // A node added, bound, renamed; an edge rebound, taken out and bound again: each statement
@@ -695,7 +695,7 @@ fn an_edit_of_the_structure_is_an_edit_of_the_source() {
         }
     };
     edit(&mut app, Edit::DuplicateNode { id: "raster".into(), to: "raster2".into() });
-    let copy = "let raster2 = s.node(\"face_raster\").named(\"raster2\").knob(\"tmax\", 250.5);";
+    let copy = "let raster2 = s.node(\"face_grid\").named(\"raster2\").knob(\"density\", 250.5);";
     assert_eq!(text(&app), last(&removed, copy), "{:?}", app.editor.refused);
     undone(&mut app, &removed);
     edit(&mut app, Edit::DuplicateNode { id: "levels".into(), to: "levels2".into() });
@@ -744,7 +744,7 @@ fn an_edit_of_the_structure_is_an_edit_of_the_source() {
     // Typing and edits by commands on one history, undone and made again in the order made.
     let typed = removed.replacen(".field(\"w\", 320)", ".field(\"w\", 321)", 1);
     app.editor.push(Command::Code(Which::Shown, Typing::Text(typed.clone())));
-    edit(&mut app, set("raster", "tmax", 9.0));
+    edit(&mut app, set("raster", "density", 9.0));
     let knobbed = typed.replacen("250.5", "9.0", 1);
     assert_eq!(text(&app), knobbed, "{:?}", app.editor.refused);
     for want in [&typed, &removed] {
@@ -752,7 +752,7 @@ fn an_edit_of_the_structure_is_an_edit_of_the_source() {
         app.logic(&ctx);
         assert_eq!(text(&app), *want);
     }
-    assert_eq!(shown_knob(&app, &file, "raster", "tmax"), Some(250.5));
+    assert_eq!(shown_knob(&app, &file, "raster", "density"), Some(250.5));
     for want in [&typed, &knobbed] {
         app.editor.push(Command::Redo);
         app.logic(&ctx);
@@ -780,7 +780,7 @@ fn an_edit_of_the_structure_is_an_edit_of_the_source() {
         hand.hold(egui::Key::Z, 1);
         assert_eq!(text(&hand.app), *want);
     }
-    assert_eq!(shown_knob(&hand.app, &file, "raster", "tmax"), Some(250.5));
+    assert_eq!(shown_knob(&hand.app, &file, "raster", "density"), Some(250.5));
     hand.mods = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
     for want in [&knobbed, &lettered] {
         hand.hold(egui::Key::Z, 1);
@@ -847,7 +847,7 @@ fn beside_each_line_stands_what_it_makes() {
     let change = |text: String| {
         let text = text.replacen("/// The renderer.", &format!("#[path = {extra:?}]\nmod extra;\n\n/// The renderer."), 1);
         let more = "        for name in [\"one\", \"two\"] {\n            s.add(PinholeCamera).named(name).read(\"view\", view);\n        }\n        extra::extra(s, view);\n";
-        text.replacen("        s.output(", &format!("{more}        s.output("), 1)
+        common::keyed(text.replacen("        s.output(", &format!("{more}        s.output("), 1))
     };
     let mut h = Hand::changed("spine", change, "collapse left on\ncollapse right on\ncollapse bottom on");
     h.size = egui::vec2(2000.0, 900.0);
@@ -919,14 +919,14 @@ fn beside_each_line_stands_what_it_makes() {
 
     // A knob set in its row is written into the line.
     let knob = h.graph().nodes.iter().find(|n| n.id == "prim").map(|n| n.component.clone()).unwrap();
-    assert!(h.app.editor.library.component(&knob).unwrap().knobs.iter().any(|k| k.name == "tmax"));
-    h.click(h.beside(prim, "1000").center());
+    assert!(h.app.editor.library.component(&knob).unwrap().knobs.iter().any(|k| k.name == "seed"));
+    h.click(h.beside(prim, "1").center());
     h.ctrl(egui::Key::A);
-    h.write("77");
+    h.write("7");
     h.key(egui::Key::Enter);
     h.settle();
     let now = h.app.editor.shown().unwrap().doc.code().unwrap().text.clone();
-    assert!(now.lines().nth(prim as usize - 1).unwrap().contains(".knob(\"tmax\", 77"), "{now}");
+    assert!(now.lines().nth(prim as usize - 1).unwrap().contains(".knob(\"seed\", 7"), "{now}");
 
     // Named anew from its menu, in place.
     h.menu(h.beside(prim, "prim").center());

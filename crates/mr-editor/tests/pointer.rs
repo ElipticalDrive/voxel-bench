@@ -356,11 +356,11 @@ fn copied_pasted_duplicated_and_deleted_by_keys() {
 
 #[test]
 fn a_value_is_typed_taken_and_put_back() {
-    let mut h = Hand::new("spine", &format!("pick node {}\n{LINES}", prim_id()));
+    let mut h = Hand::changed("spine", keyed, &format!("pick node {}\n{LINES}", prim_id()));
     h.settle();
     let value = |h: &Hand| {
         // The value left of its name.
-        let name = h.under(&prim_id(), "tmax");
+        let name = h.under(&prim_id(), "seed");
         pos2(name.min.x - 40.0, name.center().y)
     };
     let knobs = |h: &Hand| h.graph().nodes.iter().find(|n| n.id == prim_id()).unwrap().knobs.clone();
@@ -371,22 +371,22 @@ fn a_value_is_typed_taken_and_put_back() {
     };
     typed(&mut h, "7");
     h.key(Key::Enter);
-    assert_eq!(knobs(&h), [("tmax".to_string(), 7.0)]);
-    typed(&mut h, "9");
+    assert_eq!(knobs(&h), [("seed".to_string(), 7.0)]);
+    typed(&mut h, "6");
     h.key(Key::Escape);
-    assert_eq!(knobs(&h), [("tmax".to_string(), 7.0)]);
+    assert_eq!(knobs(&h), [("seed".to_string(), 7.0)]);
     // A click elsewhere takes it.
-    typed(&mut h, "9");
+    typed(&mut h, "6");
     h.click(EMPTY);
-    assert_eq!(knobs(&h), [("tmax".to_string(), 9.0)]);
+    assert_eq!(knobs(&h), [("seed".to_string(), 6.0)]);
     // Back to its default, by the value and by its name.
     let p = value(&h);
     h.menu(p);
     h.press("back to default");
     assert!(knobs(&h).is_empty(), "{}", h.text());
-    typed(&mut h, "9");
+    typed(&mut h, "6");
     h.key(Key::Enter);
-    let p = h.under(&prim_id(), "tmax").center();
+    let p = h.under(&prim_id(), "seed").center();
     h.menu(p);
     h.press("back to default");
     assert!(knobs(&h).is_empty());
@@ -473,35 +473,35 @@ fn a_tile_is_flown_by_every_key() {
 
 #[test]
 fn saving_is_by_ctrl_s_unless_a_tile_has_the_keyboard() {
-    let mut h = Hand::own("spine", "wait compiled");
+    let mut h = Hand::own_changed("spine", keyed, "wait compiled");
     h.settle();
     let file = h.file.clone();
     let disk = || fs::read_to_string(&file).unwrap();
     let was = disk();
-    h.run(&format!("knob {} tmax 5", prim_id()));
+    h.run(&format!("knob {} seed 5", prim_id()));
     h.ctrl(Key::S);
-    assert!(disk().contains("\"tmax\", 5") && !h.app.editor.shown().unwrap().doc.dirty());
-    h.run(&format!("knob {} tmax 6", prim_id()));
+    assert!(disk().contains("\"seed\", 5") && !h.app.editor.shown().unwrap().doc.dirty());
+    h.run(&format!("knob {} seed 6", prim_id()));
     let eye = h.app.editor.pose.unwrap().eye;
     h.click(pos2(1000.0, 300.0));
     h.mods = CTRL;
     h.hold(Key::S, 4);
     h.mods = Modifiers::NONE;
     h.frames(2);
-    assert!(disk().contains("\"tmax\", 5") && h.app.editor.pose.unwrap().eye != eye);
+    assert!(disk().contains("\"seed\", 5") && h.app.editor.pose.unwrap().eye != eye);
     h.key(Key::Escape);
     h.ctrl(Key::S);
-    assert!(disk().contains("\"tmax\", 6") && disk() != was);
+    assert!(disk().contains("\"seed\", 6") && disk() != was);
 }
 
 #[test]
 fn unsaved_edits_are_asked_about() {
-    let mut h = Hand::own("spine", "wait compiled");
+    let mut h = Hand::own_changed("spine", keyed, "wait compiled");
     h.settle();
     let file = h.file.clone();
     let disk = || fs::read_to_string(&file).unwrap();
     let was = disk();
-    h.run(&format!("knob {} tmax 5", prim_id()));
+    h.run(&format!("knob {} seed 5", prim_id()));
     // Cancelled, and by Escape: still open, unsaved.
     let close = |h: &mut Hand| {
         let p = h.find("✖").center();
@@ -516,19 +516,19 @@ fn unsaved_edits_are_asked_about() {
     assert!(h.seen("Unsaved edits").is_none() && h.app.editor.graphs.len() == 1 && disk() == was);
     close(&mut h);
     h.press("Save");
-    assert!(h.app.editor.graphs.is_empty() && disk().contains("\"tmax\", 5"));
+    assert!(h.app.editor.graphs.is_empty() && disk().contains("\"seed\", 5"));
     // Discarded.
     h.app.editor.push(Command::Open { path: file.to_string_lossy().into_owned(), beside: false });
     h.frames(3);
     h.settle();
-    h.run(&format!("knob {} tmax 6", prim_id()));
+    h.run(&format!("knob {} seed 6", prim_id()));
     close(&mut h);
     h.press("Discard");
-    assert!(h.app.editor.graphs.is_empty() && disk().contains("\"tmax\", 5"));
+    assert!(h.app.editor.graphs.is_empty() && disk().contains("\"seed\", 5"));
     // Quitting asks the same.
     h.app.editor.push(Command::Open { path: file.to_string_lossy().into_owned(), beside: false });
     h.frames(3);
-    h.run(&format!("knob {} tmax 6", prim_id()));
+    h.run(&format!("knob {} seed 6", prim_id()));
     h.app.editor.push(Command::Quit);
     h.frames(5);
     assert!(h.seen("Unsaved edits").is_some() && !h.app.editor.leave);
@@ -537,7 +537,7 @@ fn unsaved_edits_are_asked_about() {
     h.app.editor.push(Command::Quit);
     h.frames(5);
     h.press("Discard");
-    assert!(h.app.editor.leave && disk().contains("\"tmax\", 5"));
+    assert!(h.app.editor.leave && disk().contains("\"seed\", 5"));
 }
 
 #[test]
@@ -720,7 +720,7 @@ fn a_source_opens_as_its_host_reports_it() {
 /// beside its line (undone alike), and the filter keeps what has its words.
 #[test]
 fn every_knob_is_in_the_knobs_pane() {
-    let mut h = Hand::new("spine", "wait compiled\nshow knobs");
+    let mut h = Hand::changed("spine", keyed, "wait compiled\nshow knobs");
     h.settle();
     // The texts painted together under the pane's filter: the pane.
     let f = h.find("filter: node, component or knob");
@@ -735,11 +735,11 @@ fn every_knob_is_in_the_knobs_pane() {
         assert_eq!(has(&h, &n.id) && has(&h, &n.component), knobs > 0, "{}", n.id);
     }
     let knobs = |h: &Hand| h.graph().nodes.iter().find(|n| n.id == prim_id()).unwrap().knobs.clone();
-    let name = pane(&h).into_iter().find(|t| t.0 == "tmax").unwrap().1;
+    let name = pane(&h).into_iter().find(|t| t.0 == "seed").unwrap().1;
     h.click(pos2(name.min.x - 40.0, name.center().y));
     h.write("7");
     h.key(Key::Enter);
-    assert_eq!(knobs(&h), [("tmax".to_string(), 7.0)]);
+    assert_eq!(knobs(&h), [("seed".to_string(), 7.0)]);
     h.ctrl(Key::Z);
     assert!(knobs(&h).is_empty(), "{}", h.text());
     // A filter none has: nothing; the knob's name: it alone.
@@ -812,7 +812,7 @@ fn the_open_picker_opens_the_first_program_typed_for() {
 #[test]
 fn the_hint_line_says_what_can_be_done_where_the_pointer_is() {
     use mr_editor::ui::keys::{self, At, On};
-    let mut h = Hand::new("spine", LINES);
+    let mut h = Hand::changed("spine", keyed, LINES);
     h.settle();
     // The line painted that starts with `what`.
     let line = |h: &Hand, what: &str| h.texts.iter().map(|t| t.0.clone()).find(|t| t.starts_with(what)).unwrap_or_else(|| panic!("no line of `{what}` in {:?}", h.texts.iter().map(|t| &t.0).collect::<Vec<_>>()));
@@ -861,10 +861,10 @@ fn the_hint_line_says_what_can_be_done_where_the_pointer_is() {
     h.run("collapse right off");
     h.run("front knobs");
     h.frames(2);
-    let knob = h.texts.iter().find(|t| t.0 == "tmax").map(|t| t.1).unwrap();
+    let knob = h.texts.iter().find(|t| t.0 == "seed").map(|t| t.1).unwrap();
     h.at(knob.center());
     h.frames(2);
-    let row = line(&h, "the row of tmax");
+    let row = line(&h, "the row of seed");
     assert!(row.contains(keys::TYPE.doc) && row.contains(keys::DEFAULT.doc) && !row.contains(keys::TAKE.doc), "{row}");
     h.run("collapse right on");
     // A picker's entry: the table's gestures of a picker.
@@ -903,7 +903,7 @@ fn the_hint_line_says_what_can_be_done_where_the_pointer_is() {
 #[test]
 fn the_explain_pane_says_what_the_pointer_is_over() {
     let prim = prim_id();
-    let mut h = Hand::new("spine", &format!("show explain\npick node {prim}\nwait compiled"));
+    let mut h = Hand::changed("spine", keyed, &format!("show explain\npick node {prim}\nwait compiled"));
     h.settle();
     let says = |h: &Hand, what: &str| h.texts.iter().any(|t| t.0.starts_with(what));
     let shown = |h: &Hand| h.texts.iter().map(|t| t.0.clone()).collect::<Vec<_>>();
@@ -924,10 +924,10 @@ fn the_explain_pane_says_what_the_pointer_is_over() {
     h.at(h.under(&prim, &to.to_string()).center());
     h.frames(2);
     assert!(says(&h, "The edge from"), "{:?}", shown(&h));
-    let name = h.under(&prim, "tmax");
+    let name = h.under(&prim, "seed");
     h.at(pos2(name.min.x - 40.0, name.center().y));
     h.frames(2);
-    assert!(says(&h, "Value `tmax` =") && !says(&h, &selected), "{:?}", shown(&h));
+    assert!(says(&h, "Value `seed` =") && !says(&h, &selected), "{:?}", shown(&h));
     h.at(EMPTY);
     h.frames(2);
     assert!(says(&h, &selected), "{:?}", shown(&h));
@@ -1069,7 +1069,7 @@ fn every_mark_is_painted_as_its_row_says() {
         (&[Mark::KnobDefault, Mark::Choose, Mark::Reads, Mark::Readers], &[], "prim", row),
         (&[Mark::Picked], &["pick node prim"], "prim", row),
         (&[Mark::LinePicked], &["pick node prim"], "prim", line),
-        (&[Mark::KnobChanged], &["knob prim tmax 500"], "prim", row),
+        (&[Mark::KnobChanged], &["knob prim seed 5"], "prim", row),
         (&[Mark::Unknown], &["add-node extra some_component"], "extra", row),
         (&[Mark::Observed], &["observe cam.camera prim.camera seen", "pick node prim"], "prim", under),
         (&[Mark::Typed, Mark::Wrong], &["bind cam.nowhere prim.nothing", "save", "pick node prim"], "prim", under),
@@ -1079,7 +1079,7 @@ fn every_mark_is_painted_as_its_row_says() {
     for (keys, lines, of, on) in by_script {
         // What is wrong is said by the build of the source saved, in a file of the test's own.
         let saved = lines.contains(&"save");
-        let mut h = if saved { Hand::own("spine", LINES) } else { Hand::new("spine", LINES) };
+        let mut h = if saved { Hand::own_changed("spine", keyed, LINES) } else { Hand::changed("spine", keyed, LINES) };
         h.settle();
         lines.iter().for_each(|l| h.run(l));
         h.settle();
@@ -1100,10 +1100,10 @@ fn every_mark_is_painted_as_its_row_says() {
     check(&h, "a node made in a loop", &[Mark::ByHand], row(&h, "one"));
     // A value typed into a knob's row that is no number: clicked, typed and taken, as a user does.
     let prim = prim_id();
-    let mut h = Hand::new("spine", LINES);
+    let mut h = Hand::changed("spine", keyed, LINES);
     h.settle();
     h.run(&format!("pick node {prim}"));
-    let name = h.under(&prim, "tmax");
+    let name = h.under(&prim, "seed");
     h.click(pos2(name.min.x - 40.0, name.center().y));
     h.write("nonsense");
     h.key(Key::Enter);
@@ -1242,7 +1242,7 @@ fn the_programs_are_a_window_of_their_own() {
 /// as typed. The sentences explaining a row say the range where one is declared, else none.
 #[test]
 fn a_knob_with_a_declared_range_offers_a_slider_over_it() {
-    let mut h = Hand::new("spine", "wait compiled\nshow knobs");
+    let mut h = Hand::changed("spine", keyed, "wait compiled\nshow knobs");
     let lib = &h.app.editor.library;
     let ranged = |n: &str| lib.component(n).and_then(|c| c.knobs.iter().find(|k| k.range.is_some()).cloned());
     let (component, knob) = lib.components().iter().find_map(|(n, _)| ranged(n).map(|k| (n.to_string(), k))).expect("a knob declaring a range");

@@ -1,7 +1,8 @@
-//! How far a light reaches a point and how far a ray gathers media, the view's knobs
-//! `light_reach` and `media_reach`: what stands beyond the one shadows nothing, beyond the other no
-//! medium is seen, in every technique as in its reference; at the upper end of the one every
-//! storage and walk of cells still answers rightly and its rays end; and a change of either leaves
+//! How far the camera's ray goes, a light reaches a point and a ray gathers media, the view's knobs
+//! `view_reach`, `light_reach` and `media_reach`: what stands beyond the first is not seen, behind
+//! what lets light through either, beyond the second it shadows nothing, beyond the third no medium is
+//! seen, in every technique as in its reference; at the upper end of the second every
+//! storage and walk of cells still answers rightly and its rays end; and a change of one leaves
 //! stale the nodes reading it alone.
 use mr_core::{Builds, Options, Program};
 use mr_testing::{all_on_gpu, built, compiled, frame_stored, link, on_gpu, set_field, structure, unopened};
@@ -199,6 +200,135 @@ fn media_beyond_their_reach_are_not_seen() {
     }
 }
 
+/// The cells of a wall across the x axis 1200 from the origin, and behind the eye a cell; with `PANE` a
+/// pane right before the eye letting all light through.
+fn wall_behind<const PANE: bool>(path: &str) -> Option<mr_parts::NewFeed> {
+    match path {
+        "geometry" => Some(|_| {
+            let wall = (-16..16).flat_map(|y| (-24..24).map(move |z| ([1200, y, z], 1)));
+            let pane = (-2..2).flat_map(|y| (-2..2).map(move |z| ([2, y, z], 2))).filter(|_| PANE);
+            let mut cells = Some(wall.chain(pane).chain([([-20, 0, 0], 1)]).collect::<Vec<([i32; 3], u32)>>());
+            Box::new(move || cells.take().unwrap_or_default().into_iter().flat_map(|([x, y, z], m)| [x as u32, y as u32, z as u32, m]).collect())
+        }),
+        "materials.transmission" => Some(|_| Box::new(|| [0.0, 1.0f32].map(f32::to_bits).to_vec())),
+        _ => {
+            let worlds = mr_parts::worlds();
+            (worlds.iter().find(|w| w.0 == mr_testing::tests_world()).expect("the world").1.feed)(path)
+        }
+    }
+}
+
+/// The picture of the program `g`, the camera at the origin looking along x at the wall alone, its rays
+/// reaching `reach`; none where no device opens.
+fn along_x(g: &mr_core::BuiltStructure, reach: f64, feed: fn(&str) -> Option<mr_parts::NewFeed>) -> Option<Vec<[f32; 3]>> {
+    let mut g = g.clone();
+    for (field, value) in [("x", 0.0), ("y", 0.5), ("z", 0.5), ("tx", 1200.0), ("ty", 0.5), ("tz", 0.5), ("fov", 1.0), ("shift", 0.0), ("view_reach", reach)] {
+        set_field(&mut g, "view", field, Some(value));
+    }
+    let options = Options { builds: Builds::Wait, swap_checks: 0, ..Options::default() };
+    let p = compiled(&g, &mr_parts::library(), options)?.unwrap_or_else(|e| panic!("{e:?}"));
+    let mut all = mr_parts::worlds();
+    all.retain(|w| w.0 == mr_testing::tests_world());
+    all[0].1.feed = feed;
+    let chosen: Vec<_> = p.inputs().iter().map(|i| (i.0.clone(), all[0].0.to_string())).collect();
+    let feeder = mr_parts::Feeder::among(&all, &p.inputs(), &chosen).unwrap_or_else(|e| panic!("{e}"));
+    let mut p = mr_parts::Fed::of(p, feeder);
+    let words = mr_testing::words::<Vec<(String, Vec<u32>)>>(frame_stored(&mut p, SCREEN).unwrap()).swap_remove(0).1;
+    Some(words.as_chunks::<3>().0.iter().map(|c| c.map(f32::from_bits)).collect())
+}
+
+/// Behind a pane letting all light through a wall 1200 away is seen by rays reaching 2000 as with no
+/// pane, and not by rays reaching 1000: the sky alone.
+#[test]
+fn a_wall_behind_a_pane_is_seen_as_far_as_the_view_reaches() {
+    let _keep = mr_core::Keep::new();
+    for shade in ["lit_reference", "lit_shade"] {
+        let mut g = structure("spine-transparency view.transparency=1");
+        mr_testing::node_mut(&mut g, "shade").component = shade.into();
+        let of = |reach, feed| along_x(&g, reach, feed).expect("the CPU");
+        let sky = of(1000.0, wall_behind::<false>);
+        assert!(sky.iter().all(|c| *c == sky[0]), "{shade}: the sky alone");
+        let near = of(1000.0, wall_behind::<true>);
+        assert!(near == sky, "{shade}: seen from beyond the reach: {:?}, not {:?}", near[0], sky[0]);
+        let (bare, through) = (of(2000.0, wall_behind::<false>), of(2000.0, wall_behind::<true>));
+        assert!(bare.iter().all(|c| *c != sky[0]), "{shade}: the wall fills the picture");
+        let off = bare.iter().zip(&through).filter(|(a, b)| (0..3).any(|k| (a[k] - b[k]).abs() > 1.0e-3)).count();
+        assert_eq!(off, 0, "{shade}: not seen through the pane as without it");
+    }
+}
+
+/// A structure whose `hits` meet what `made` makes of the world's cells one after another, each a
+/// component and the port it gives (the port the next reads); on the GPU where `gpu`.
+fn hits_of(made: &[(&str, &'static str)], hits: &str, gpu: bool) -> mr_core::BuiltStructure {
+    let mut g = built(|s| {
+        let view = s.input("camera data").named("view").field("w", 64).field("h", 40);
+        let world = s.input("world").named("world");
+        let [cam, hits, shade] = [("pinhole_camera", "cam"), (hits, "hits"), ("face_shade", "shade")].map(|(c, id)| s.node(c).named(id));
+        cam.read("view", view);
+        let mut last: Option<(mr_core::structure::Node, &'static str)> = None;
+        for &(component, port) in made {
+            let node = s.node(component).named(component);
+            match last {
+                Some((before, given)) => {
+                    node.read(given, before.out(given));
+                    node.read("view", view);
+                }
+                None => _ = node.read("changes", world),
+            }
+            last = Some((node, port));
+        }
+        let (of, port) = last.expect("made of something");
+        hits.read(port, of.out(port));
+        hits.read("camera", cam.out("camera"));
+        hits.read("view", view);
+        shade.read("hits", hits.out("hits"));
+        shade.read("materials", world);
+        shade.read("sky", world);
+        shade.read("view", view);
+        s.output(shade.out("colour")).named("image");
+    });
+    if gpu {
+        on_gpu(&mut g, |n| n.id == "hits");
+    }
+    g
+}
+
+/// How far the camera's rays go is one knob for every way of finding what a pixel sees: a wall 1200
+/// away is not there at 1000 and fills the picture at 2000.
+#[test]
+fn a_wall_is_seen_as_far_as_the_view_reaches_by_every_way_of_hits() {
+    let _keep = mr_core::Keep::new();
+    let mut ways: Vec<String> = ["reference", "faces", "blocks", "heights", "cells-hardware", "columns", "columns-filled-gpu", "discover"].map(String::from).to_vec();
+    ways.extend(["half_rays", "checkerboard_rays", "jittered_rays", "last_distance_rays"].map(|c| format!("spine prim={c}")));
+    ways.extend(["face_rays", "face_bvh", "face_grid", "tile_binned_faces", "hardware_face_raster raster.place=gpu", "face_raster raster.place=gpu"].map(|c| format!("faces raster={c}")));
+    ways.push("spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu".into());
+    ways.extend(["corner_discover", "quarter_rays"].map(|c| format!("discover disc={c}")));
+    let mut all: Vec<_> = ways.iter().map(|way| (way.clone(), structure(way))).collect();
+    let (points, blocks) = (&[("point_list", "points")][..], &[("box_list", "blocks")][..]);
+    let triangles = &[("exposed_faces", "faces"), ("faces_to_triangles", "triangles")][..];
+    let sets = [
+        (points, &["pixel_points", "point_bvh", "point_splat"][..], &["point_splat"][..]),
+        (blocks, &["box_rays", "box_bvh", "box_raster"], &["box_raster"]),
+        (triangles, &["triangle_rays", "tile_binned_triangles", "triangle_raster"], &["triangle_raster", "hardware_triangle_raster"]),
+    ];
+    for (made, cpu, gpu) in sets {
+        for (hits, on) in cpu.iter().map(|h| (h, false)).chain(gpu.iter().map(|h| (h, true))) {
+            all.push((format!("{hits}, gpu {on}"), hits_of(made, hits, on)));
+        }
+    }
+    let mut wrong = vec![];
+    for (way, g) in &all {
+        let [Some(near), Some(far)] = [1000.0, 2000.0].map(|reach| along_x(g, reach, wall_behind::<false>)) else { continue };
+        let sky = near[0];
+        // One casting half its rays a frame leaves the rest as they were.
+        let found = far.iter().filter(|c| **c != sky).count();
+        if near.iter().any(|c| *c != sky) || found * 3 < far.len() {
+            wrong.push(format!("{way}: {} of {} seen at 1000, {found} at 2000", near.iter().filter(|c| **c != sky).count(), far.len()));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 #[test]
 fn a_change_of_a_reach_leaves_stale_the_nodes_reading_it_alone() {
     let stale = |name: &str, knob: &str| {
@@ -210,5 +340,8 @@ fn a_change_of_a_reach_leaves_stale_the_nodes_reading_it_alone() {
     assert_eq!(stale("spine-sunlit-medium view.media=1", "media_reach"), ["seen"]);
     for knob in ["light_reach", "media_reach"] {
         assert!(stale("spine", knob).is_empty(), "{knob}");
+    }
+    for (name, reading) in [("spine", &["prim"][..]), ("spine-sunlit-medium view.media=1", &["prim"]), ("faces", &["raster"]), ("spine-transparency", &["rays"]), ("spine-transparency view.transparency=1", &["rays", "shade"])] {
+        assert_eq!(stale(name, "view_reach"), reading, "{name}");
     }
 }

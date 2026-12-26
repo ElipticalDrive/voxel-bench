@@ -15,7 +15,7 @@ use crate::edges::{
     field,
     ray_query::{self, Hit, Members, laid},
 };
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Read, Write};
+use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
 
 pub struct Node {
     tmax: f32,
@@ -96,7 +96,6 @@ pub fn component() -> Component {
     Component {
         inputs: vec![camera::port("camera"), faces::port("faces"), camera_data::port("view")],
         outputs: vec![ray_query::casting(field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION))],
-        knobs: vec![KnobDecl { name: "tmax", default: Some(1000.0), doc: "how far rays go", ..Default::default() }],
         functions: vec![
             FnDecl {
                 reads: vec![Read::Input { input: 1, how: Access::AtAny }],
@@ -122,7 +121,7 @@ pub fn component() -> Component {
             "The nearest front face hit through each pixel, through a bounding volume hierarchy.",
             mr_core::node_maker(|k| {
                 let held = ray_query::held_out(k, 0);
-                Box::new(Node { tmax: k.get("tmax") as f32, held, faces: None, tree: tree::Tree::default() })
+                Box::new(Node { tmax: camera_data::far(k), held, faces: None, tree: tree::Tree::default() })
             }),
         )
     }

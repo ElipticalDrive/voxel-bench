@@ -146,7 +146,7 @@ fn one_failing_leaves_the_others_going_on() {
 struct Steer {
     /// Set: the failing node panics when called.
     call_panics: AtomicBool,
-    /// Set: the failing node panics when made with its `tmax` knob lowered (as a restart sets it).
+    /// Set: the failing node panics when made with its `grid` knob lowered (as a restart sets it).
     knob_panics: AtomicBool,
     /// What the next making of the restarted renderer's program meets ([`SOUND`] and on).
     making: AtomicU8,
@@ -169,7 +169,7 @@ fn failing(make: MakeComponent, steer: Arc<Steer>) -> MakeComponent {
         Component {
             new: mr_core::node_maker(move |k| {
                 assert!(
-                    !(steer.knob_panics.load(Ordering::SeqCst) && k.get("tmax") < 100.0),
+                    !(steer.knob_panics.load(Ordering::SeqCst) && k.get("grid") < 4.0),
                     "injected crash in a knob change"
                 );
                 let steer = steer.clone();
@@ -181,12 +181,12 @@ fn failing(make: MakeComponent, steer: Arc<Steer>) -> MakeComponent {
 }
 
 /// spine-sunlit-medium (the spine shaded through a medium: primary rays and shading, two
-/// nodes with knobs) with its node `prim` failing when told to, compiled unfused as `steer.making`
-/// says.
+/// nodes with knobs) with its node `prim`, rays with knobs, failing when told to, compiled unfused
+/// as `steer.making` says.
 fn failing_spine(steer: &Arc<Steer>) -> Result<Program, String> {
     let (mut g, mut lib) = (structure(MEDIUM), mr_parts::library());
     let at = g.nodes.iter().position(|n| n.id == "prim").unwrap();
-    let make = lib.listed(&g.nodes[at].component).unwrap().1.clone();
+    let make = lib.listed("jittered_rays").unwrap().1.clone();
     lib.components_mut().push(("failing", failing(make, steer.clone())));
     g.nodes[at].component = "failing".into();
     match steer.making.load(Ordering::SeqCst) {
@@ -246,9 +246,9 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
             assert_eq!(got, expected[i], "{name}, frame {i}");
         }
     };
-    let (shade, rays) = ("steps", "tmax");
+    let (shade, rays) = ("steps", "grid");
     let (rays_id, shade_id) = ("prim".to_string(), SHAFTS.to_string());
-    let knobs: Vec<Knob> = vec![(rays_id, rays.into(), 35.0), (shade_id.clone(), shade.into(), 2.0)];
+    let knobs: Vec<Knob> = vec![(rays_id, rays.into(), 2.0), (shade_id.clone(), shade.into(), 2.0)];
     let (expected, plain) = {
         let mut p = failing_spine(&steer).unwrap();
         let plain: Vec<Frame> = (0..FRAMES).map(|_| outputs_at(&mut p, SCREEN).unwrap()).collect();

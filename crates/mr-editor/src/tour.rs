@@ -8,7 +8,7 @@
 //!
 //! ```text
 //! say Words shown, `{doc COMPONENT}` the first sentence of its documentation,
-//! say `{knob COMPONENT.KNOB}` a knob's, `{type COMPONENT.PORT}` the type a port carries with
+//! say `{knob COMPONENT.KNOB}` a knob's (`{knob TYPE.KNOB}` an input node's), `{type COMPONENT.PORT}` the type a port carries with
 //! say its sentence, `{world WORLD}` the first sentence of a world's, `{menu KEY}` the label of
 //! say the button over the text that adds (`add`) and of its menu's entries (`node`, `input`,
 //! say `output`).
@@ -18,7 +18,7 @@
 //! done edge FROM TO
 //! done output COMPONENT.PORT
 //! done world TYPE
-//! done knob COMPONENT.KNOB
+//! done knob COMPONENT.KNOB (or TYPE.KNOB)
 //! done runs
 //! done picture
 //! ```
@@ -26,7 +26,7 @@
 //! `node`: a node of the component is there; `input`: an input node of the type; `edge`: an
 //! edge joins the ends, each `COMPONENT.PORT` or a bare type (an input node's); `output`: an
 //! output node shows the port; `world`: a world feeds the input of the type; `knob`: a node of
-//! the component has the knob away from its default; `runs`: the program runs as the structure
+//! the component, or an input node of the type, has the knob away from its default; `runs`: the program runs as the structure
 //! is; `picture`: an output gave a picture.
 use mr_core::structure::{End, BuiltStructure};
 
@@ -55,7 +55,8 @@ pub enum Done {
     Edge(Side, Side),
     Output { component: String, port: String },
     World(String),
-    Knob { component: String, knob: String },
+    /// Of a component's node, or of an input node of a type.
+    Knob { of: String, knob: String },
     Runs,
     Picture,
 }
@@ -111,7 +112,7 @@ impl Done {
             ["edge", a @ .., b] if !a.is_empty() => Done::Edge(side(&a.join(" "))?, side(b)?),
             ["output", p] => dotted(p).map(|(component, port)| Done::Output { component, port })?,
             ["world", t @ ..] if !t.is_empty() => Done::World(t.join(" ")),
-            ["knob", k] => dotted(k).map(|(component, knob)| Done::Knob { component, knob })?,
+            ["knob", k @ ..] if !k.is_empty() => dotted(&k.join(" ")).map(|(of, knob)| Done::Knob { of, knob })?,
             ["runs"] => Done::Runs,
             ["picture"] => Done::Picture,
             _ => return Err(format!("`{line}` is no condition of a step")),
@@ -132,10 +133,15 @@ impl Done {
             Done::Edge(a, b) => g.edges.iter().any(|e| at(a, &e.from) && at(b, &e.to)),
             Done::Output { component, port } => g.outputs.iter().any(|(_, e)| e.port == *port && of(component, e)),
             Done::World(t) => g.inputs.iter().any(|i| i.ty == *t && open.around.world(library, i).is_some()),
-            Done::Knob { component, knob } => g.nodes.iter().any(|n| {
-                let default = library.component(component).and_then(|a| a.knobs.iter().find(|k| k.name == *knob)).map(|k| k.default_value());
-                n.component == *component && n.knobs.iter().any(|(k, v)| k == knob && Some(*v) != default)
-            }),
+            Done::Knob { of, knob } => {
+                // With what the editor sets of its input nodes beside the program's source.
+                let mut g = g.clone();
+                open.around.over(&mut g);
+                let default = library.knob(of, knob).map(|k| k.default_value());
+                let nodes = g.nodes.iter().filter(|n| n.component == *of).flat_map(|n| &n.knobs);
+                let inputs = g.inputs.iter().filter(|i| i.ty == *of).flat_map(|i| &i.fields);
+                nodes.chain(inputs).any(|(k, v)| k == knob && Some(*v) != default)
+            }
             Done::Runs => matches!(open.session.state(), State::Runs { .. }),
             Done::Picture => open.session.outputs().iter().any(|o| o.extent.is_some()),
         }
@@ -161,10 +167,9 @@ impl Done {
             Done::Input(t) | Done::World(t) => ty(t),
             Done::Edge(a, b) => [end(a, true), end(b, false)].concat(),
             Done::Output { component, port: p } => port(component, p, true),
-            Done::Knob { component: c, knob } => match library.component(c) {
-                Some(a) if a.knobs.iter().any(|k| k.name == knob) => vec![],
-                Some(_) => vec![format!("knob {c}.{knob}")],
-                None => vec![format!("component {c}")],
+            Done::Knob { of, knob } => match library.knob(of, knob) {
+                Some(_) => vec![],
+                None => vec![format!("knob {of}.{knob}")],
             },
             Done::Runs | Done::Picture => vec![],
         }
@@ -234,8 +239,8 @@ fn put(inner: &str, library: &Described) -> Option<String> {
     match what {
         "doc" => library.component(name).map(|a| sentence(a.doc)),
         "knob" => {
-            let (c, k) = name.split_once('.')?;
-            library.component(c)?.knobs.iter().find(|x| x.name == k).map(|x| x.doc.to_string())
+            let (of, k) = name.split_once('.')?;
+            library.knob(of, k).map(|x| x.doc.to_string())
         }
         "type" => {
             let (c, p) = name.split_once('.')?;

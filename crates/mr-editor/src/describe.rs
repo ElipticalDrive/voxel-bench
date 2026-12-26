@@ -634,6 +634,14 @@ impl Described {
         NodeAbout { component, inputs, outputs }
     }
 
+    /// The knob `name` of the component `of`, or of an input node of the type `of`.
+    pub fn knob(&self, of: &str, name: &str) -> Option<KnobDecl> {
+        let nodes = self.component(of).into_iter().flat_map(|a| a.knobs.iter().copied());
+        let ports = self.types.iter().filter(|(n, _)| n == of).map(|(_, port)| port);
+        let inputs = ports.flat_map(|port| input::declared(port).map(|k| k.knob));
+        nodes.chain(inputs).find(|k| k.name == name)
+    }
+
     /// The fields of input node `i` with their values as the structure gives them (the type's
     /// empty value where it does not); those the type has not are shown too.
     pub fn fields(&self, i: &InputSpec) -> Vec<FieldAbout> {

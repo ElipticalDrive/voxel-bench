@@ -1,15 +1,15 @@
 //! The reference of points seen through a camera, the plainest splat: each pixel's camera ray
 //! (origin `o`, direction `d`) is tested against every point in turn. A point covers the pixel
 //! when the ray's point of closest approach to its centre, `o + t d` with `t = (centre - o) . d
-//! / d . d`, has `0 <= t <= 1000` and lies within the cube of side `size` about the centre (each
-//! coordinate within `size / 2` of it, edges included). The nearest `t` wins, of equal ones the
-//! point whose cell is least by (z, y, x). The hit is that `t`, the point's cell and material,
-//! and the orientation of the face of the cube the ray's largest direction component runs
-//! against (the first axis of equal ones: x, y, z).
-//! Against `face_rays` it is lossy by design: a point is a square facing along the ray, not the
-//! cube's silhouette, so a pixel through a cube's corner or edge may be missed or covered by
-//! the point of a cell that is not the one entered; `t` is the closest approach, up to a cell
-//! nearer than the entry; the face is that of the ray's main axis, not the plane entered.
+//! / d . d`, has `0 <= t <=` the view's `view_reach` and lies within the cube of side `size` about
+//! the centre (each coordinate within `size / 2` of it, edges included). The nearest `t` wins, of
+//! equal ones the point whose cell is least by (z, y, x). The hit is that `t`, the point's cell and
+//! material, and the orientation of the face of the cube the ray's largest direction component runs
+//! against (the first axis of equal ones: x, y, z). Against `face_rays` it is lossy by design: a
+//! point is a square facing along the ray, not the cube's silhouette, so a pixel through a cube's
+//! corner or edge may be missed or covered by the point of a cell that is not the one entered; `t`
+//! is the closest approach, up to a cell nearer than the entry; the face is that of the ray's main
+//! axis, not the plane entered.
 use crate::nodes::points_hits::known;
 
 use crate::edges::{
@@ -21,21 +21,24 @@ use crate::edges::{
 };
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
 
-/// The parts its hits hold.
-pub struct Node(u32);
+pub struct Node {
+    tmax: f32,
+    /// The parts its hits hold.
+    held: u32,
+}
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let cam = io.input::<camera::Value>(0).clone();
         let set = io.input::<points::Value>(1).clone();
-        laid::run(io, self.0, |px, screen, held| hits(self, px, screen, &*cam, &set, (held, held)));
+        laid::run(io, self.held, |px, screen, held| hits(self, px, screen, &*cam, &set, (held, held)));
     }
 }
 
 /// The nearest point along pixel `px`'s ray, for scalar code built together (the camera compiled
 /// in where the build gives it as its provider's own value) and its node's own `call` alike.
 #[inline]
-pub fn hits<I: Members, O: Members, C: Camera + ?Sized>(_: &Node, px: [u32; 2], screen: [u32; 2], cam: &C, set: &points::Value, (_, gives): (I, O)) -> Hit<O> {
+pub fn hits<I: Members, O: Members, C: Camera + ?Sized>(node: &Node, px: [u32; 2], screen: [u32; 2], cam: &C, set: &points::Value, (_, gives): (I, O)) -> Hit<O> {
     let ray = cam.ray(px, screen);
     let order = |p: &Point| {
         let c = p.cell();
@@ -43,7 +46,7 @@ pub fn hits<I: Members, O: Members, C: Camera + ?Sized>(_: &Node, px: [u32; 2], 
     };
     let mut best: Option<(f32, &Point, [i8; 3])> = None;
     for p in set.iter() {
-        let Some((t, n)) = points::cover(p, ray.origin, ray.dir, 1000.0) else { continue };
+        let Some((t, n)) = points::cover(p, ray.origin, ray.dir, node.tmax) else { continue };
         if best.is_none_or(|(bt, bp, _)| t < bt || (t == bt && order(p) < order(bp))) {
             best = Some((t, p, n));
         }
@@ -71,7 +74,7 @@ pub fn component() -> Component {
         loss: mr_core::Loss::Design,
         ..Component::new(
             "Reference: the nearest point whose cube the closest approach of the pixel's camera ray lies in.",
-            mr_core::node_maker(|k| Box::new(Node(ray_query::held_out(k, 0)))),
+            mr_core::node_maker(|k| Box::new(Node { tmax: camera_data::far(k), held: ray_query::held_out(k, 0) })),
         )
     }
 }

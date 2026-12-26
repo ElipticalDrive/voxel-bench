@@ -86,11 +86,12 @@ $end
 "
 );
 
-/// The node: the most surfaces met along one ray, how strong a light counts (`lights::faintest`),
-/// how far media between surfaces are gathered (where its view asks for them) and the features it is
-/// made with.
+/// The node: the most surfaces met along one ray, how far the camera's is followed, how strong a
+/// light counts (`lights::faintest`), how far media between surfaces are gathered (where its view
+/// asks for them) and the features it is made with.
 pub struct Node {
     layers: u32,
+    far: f32,
     faintest: f32,
     media: Option<f32>,
     features: mr_core::Chosen<holds::Features>,
@@ -128,7 +129,7 @@ pub fn colour<
     let asks = Asks { share, coloured: f.holds::<Coloured>(), openness, arriving };
     let first: &Ray = &cam.ray(px, extent);
     let media = lit_shading::between(stretch, node.media, first, px);
-    lit_shading::through(h, first, panes.as_ref(), media.as_ref(), |h, ray| {
+    lit_shading::through(h, first, node.far, panes.as_ref(), media.as_ref(), |h, ray| {
         shade(h, ray, px, list, l, ls, node.faintest, &asks, seen)
     })
 }
@@ -142,7 +143,7 @@ impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         lit_shading::run(io, self.features, |px, h, ray, i: &Inputs| {
             let media = i.media(self.media, ray, px);
-            lit_shading::through::<_, Behind, _, _, _>(h, ray, i.panes(self.layers).as_ref(), media.as_ref(), |h, ray| {
+            lit_shading::through::<_, Behind, _, _, _>(h, ray, self.far, i.panes(self.layers).as_ref(), media.as_ref(), |h, ray| {
                 shade(h, ray, px, i.list, &i.sky, i.lights, self.faintest, &i.asks, i.seen)
             })
         });
@@ -180,7 +181,7 @@ pub fn component() -> Component {
             "The material's colour times the side's light, plus per light times its strength, n . toward and the share of it seen from the hit point, as the node giving the shares says; with bounces plus the light arriving from other surfaces, else with occlusion the side's light dimmed by how open the sky is, as the nodes giving them say; sky on a miss.",
             mr_core::node_maker(|k| {
                 let features = mr_core::made_with::<holds::Features>(k);
-                Box::new(Node { layers: layers(k), faintest: lights::faintest(k), media: lit_shading::media(k, features), features })
+                Box::new(Node { layers: layers(k), far: lit_shading::far(k, features), faintest: lights::faintest(k), media: lit_shading::media(k, features), features })
             }),
         )
     })

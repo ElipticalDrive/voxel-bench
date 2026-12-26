@@ -490,15 +490,17 @@ fn a_producer_crashing_fails_the_program_and_its_knobs_change_on_its_thread() {
     within(Duration::from_secs(60), move || free.let_all(), move || {
         slow.delay.store(0, Ordering::SeqCst);
         slow.armed.store(false, Ordering::SeqCst);
-        let (g, lib) = wrapped_spine(&slow);
-        let mut p = compile(&g, &lib).unwrap().unwrap();
+        let (mut g, lib) = wrapped_spine(&slow);
         let prim = mr_testing::rays(&g).id.clone();
+        // Rays with a knob.
+        mr_testing::node_mut(&mut g, &prim).component = "last_distance_rays".into();
+        let mut p = compile(&g, &lib).unwrap().unwrap();
         while arrived(&p) < 2 {
             frame(&mut p, SCREEN).unwrap();
         }
         p.set_knob("world", "edits", 3.0).unwrap();
         assert!(p.set_knob("world", "nothing", 1.0).is_err());
-        p.set_knob(&prim, "tmax", 50.0).unwrap();
+        p.set_knob(&prim, "back", 2.0).unwrap();
         slow.armed.store(true, Ordering::SeqCst);
         let start = Instant::now();
         let failure = loop {
@@ -514,7 +516,7 @@ fn a_producer_crashing_fails_the_program_and_its_knobs_change_on_its_thread() {
         assert!(failure.at.starts_with("world."), "{failure}");
         assert!(failure.reason.contains("injected crash"), "{failure}");
         assert_eq!(frame(&mut p, SCREEN).unwrap_err(), failure);
-        assert!(p.set_knob(&prim, "tmax", 40.0).is_err());
+        assert!(p.set_knob(&prim, "back", 3.0).is_err());
         // Compiled anew, it runs.
         let mut p = compile(&g, &lib).unwrap().unwrap();
         while arrived(&p) < 1 {

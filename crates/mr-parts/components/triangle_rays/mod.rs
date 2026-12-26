@@ -1,5 +1,5 @@
 //! The reference of triangles seen through a camera: each pixel's camera ray met with every
-//! triangle in turn, in `f64`, up to 1000 along it (the plane met where the ray's distance to
+//! triangle in turn, in `f64`, up to `view_reach` along it (the plane met where the ray's distance to
 //! it along the plane's normal runs out, the point kept if the ray passes on the inner side of
 //! all three edges, decided exactly, [`triangles::sides`]); the nearest kept; a miss where none
 //! is met. Seen from both sides; a hit names the cell just behind its point along the ray and
@@ -20,8 +20,9 @@ use crate::edges::{
 };
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
 
-/// How corner cases are decided, and the parts its hits hold.
+/// How far its rays go, how corner cases are decided, and the parts its hits hold.
 pub struct Node {
+    tmax: f32,
     rules: Rules,
     held: u32,
 }
@@ -38,7 +39,7 @@ pub fn hits<I: Members, O: Members, C: Camera + ?Sized>(node: &Node, px: [u32; 2
         let hit = hit.orientation(|| triangles::orientation(n, facing)).placed(&ray);
         hit.with::<ray_query::Weights>(|| reference::weights_of(tri, i, o, d, t).into())
     };
-    reference::nearest(set.iter().copied(), &ray, 1000.0, &node.rules, hit, ray_query::allow_all).unwrap_or(Hit::miss(gives))
+    reference::nearest(set.iter().copied(), &ray, f64::from(node.tmax), &node.rules, hit, ray_query::allow_all).unwrap_or(Hit::miss(gives))
 }
 ray_query::holdings!(hits<C: Camera>(node: &Node, px: [u32; 2], screen: [u32; 2],
     set: &triangles::Value, cam: &C) -> Hit<O>; sets);
@@ -99,7 +100,7 @@ pub fn component() -> Component {
         },
         ..Component::new(
             "Reference: the nearest triangle along each pixel's camera ray, each tried exactly in f64.",
-            mr_core::node_maker(|k| Box::new(Node { rules: Rules::of(k, "tie", ray_query::RANK.knob), held: ray_query::held_out(k, 0) })),
+            mr_core::node_maker(|k| Box::new(Node { tmax: camera_data::far(k), rules: Rules::of(k, "tie", ray_query::RANK.knob), held: ray_query::held_out(k, 0) })),
         )
     }
 }

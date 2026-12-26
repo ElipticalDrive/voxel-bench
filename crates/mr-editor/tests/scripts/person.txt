@@ -90,7 +90,8 @@ shot target/editor/q-11-saved.png
 save-as target/editor/q-mine.rs
 wait 1 s
 shot target/editor/q-12-saved.png
-knob prim tmax 50
+component prim jittered_rays
+knob prim grid 2
 wait compiled
 close
 wait 1 s

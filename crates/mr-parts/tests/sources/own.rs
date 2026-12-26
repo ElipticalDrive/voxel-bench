@@ -1,6 +1,7 @@
 //! A renderer built through its host in the tests with a component of its own: the world's
-//! exposed faces scattered, nearest wins, shaded, then posterized by `own_levels`, a component
-//! this program defines (the nearest level found among two, as the library's techniques do not).
+//! exposed faces met by each pixel's ray through a grid, the nearest wins, shaded, then posterized
+//! by `own_levels`, a component this program defines (the nearest level found among two, as the
+//! library's techniques do not).
 use std::any::TypeId;
 
 use mr_core::{
@@ -87,7 +88,7 @@ impl Build for Renderer {
         let world = s.input("world").named("world");
         let cam = s.node("pinhole_camera").named("cam");
         let exposed = s.node("exposed_faces").named("exposed");
-        let raster = s.node("face_raster").named("raster");
+        let raster = s.node("face_grid").named("raster");
         let shade = s.node("face_shade").named("shade");
         let levels = s.own_node("own_levels", component).named("levels").knob("levels", LEVELS as f64);
         cam.read("view", view);

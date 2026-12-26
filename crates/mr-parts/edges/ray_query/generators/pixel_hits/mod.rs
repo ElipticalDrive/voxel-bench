@@ -1,6 +1,6 @@
-//! The reference of primary rays: each pixel's camera ray asked of the query, up to 1000
-//! along it; a miss where nothing is met. Its hits give the place on the face themselves, as
-//! primary rays' do.
+//! The reference of primary rays: each pixel's camera ray asked of the query, up to the
+//! view's `view_reach` along it; a miss where nothing is met. Its hits give the place on the face
+//! themselves, as primary rays' do.
 mod known;
 
 use crate::edges::{
@@ -11,22 +11,25 @@ use crate::edges::{
 };
 use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
-/// The parts its hits hold.
-pub struct Node(u32);
+pub struct Node {
+    tmax: f32,
+    /// The parts its hits hold.
+    held: u32,
+}
 
 /// The query's answer along pixel `px`'s ray, for scalar code built together (camera and query
 /// compiled in where the build gives them as their providers' own values) and its node's own
 /// `call` alike.
 #[inline]
 pub fn hits<I: Members, O: Members, C: Camera + ?Sized, Q: Finds + ?Sized>(
-    _: &Node,
+    node: &Node,
     px: [u32; 2],
     extent: [u32; 2],
     cam: &C,
     query: &Q,
     (asks, gives): (I, O),
 ) -> Hit<O> {
-    ray_query::cast_placed(query, &cam.ray(px, extent), 1000.0, (asks, gives))
+    ray_query::cast_placed(query, &cam.ray(px, extent), node.tmax, (asks, gives))
 }
 ray_query::holdings!(hits<C: Camera, Q: Finds>(
     node: &Node, px: [u32; 2], extent: [u32; 2], cam: &C, query: &Q) -> Hit<O>; sets);
@@ -35,7 +38,7 @@ impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let cam = io.input::<camera::Value>(0).clone();
         let query = ray_query::input(io, 1);
-        laid::run(io, self.0, |px, screen, held| {
+        laid::run(io, self.held, |px, screen, held| {
             hits(self, px, screen, &*cam, &query, (held, held))
         });
     }
@@ -57,7 +60,7 @@ pub fn reference() -> Component {
         known: mr_core::known_maker(known::answers),
         ..Component::new(
             "Reference: the query's answer along each pixel's camera ray.",
-            mr_core::node_maker(|k| Box::new(Node(ray_query::held_out(k, 0)))),
+            mr_core::node_maker(|k| Box::new(Node { tmax: camera_data::far(k), held: ray_query::held_out(k, 0) })),
         )
     }
 }

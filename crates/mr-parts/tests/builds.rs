@@ -29,6 +29,8 @@ const SCREEN: [u32; 2] = [64, 48];
 /// The CPU structure whose fused build the cache is tested with, and one on the GPU.
 const CPU: &str = "spine";
 const GPU: &str = "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu";
+/// The spine lit, for a knob its shaders hold.
+const LIT: &str = "spine-sunlit view.occlusion=1 cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu share.place=gpu openness.place=gpu shade.place=gpu";
 /// Set in a child process: what it is to do.
 const CHILD: &str = "MR_BUILDS_CHILD";
 
@@ -122,13 +124,13 @@ fn every_build_is_listed_with_its_cost() {
 
     // An API that is not native builds every function at compilation, and code holding a
     // knob's value again when it changes.
-    let Ok(mut p) = compile(&structure(GPU), options(false, Builds::Wait)) else {
+    let Ok(mut p) = compile(&structure(LIT), options(false, Builds::Wait)) else {
         eprintln!("{GPU} does not compile here (no GPU?): skipped");
         return;
     };
     let at_compile = p.builds().len();
     assert!(at_compile > 0 && p.builds().iter().all(|b| b.when == BuildWhen::Compile && b.how.is_ok()));
-    p.set_knob("prim", "tmax", 500.0).unwrap();
+    p.set_knob("openness", "reach", 4.0).unwrap();
     let knob: Vec<_> = p.builds()[at_compile..].iter().collect();
     assert!(!knob.is_empty() && knob.iter().all(|b| b.when == BuildWhen::Knob && b.how.is_ok()), "{knob:?}");
     frame(&mut p, SCREEN).unwrap();

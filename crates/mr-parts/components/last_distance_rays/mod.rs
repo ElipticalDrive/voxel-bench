@@ -81,7 +81,6 @@ pub fn component() -> Component {
         ],
         outputs: vec![ray_query::casting(field::parted::<ray_query::Hits>("hits").carries("query"))],
         knobs: vec![
-            KnobDecl { name: "tmax", default: Some(1000.0), doc: "how far rays go", ..Default::default() },
             KnobDecl {
                 name: "back",
                 default: Some(1.0),
@@ -106,7 +105,7 @@ pub fn component() -> Component {
         ..Component::new(
             "The first hit along the camera's ray through each pixel, the ray started a little before the distance a hint holds (lossy: a nearer surface the hint does not hold is missed).",
             mr_core::node_maker(|k| {
-                Box::new(Node { tmax: k.get("tmax") as f32, back: k.get("back") as f32, held: ray_query::held_out(k, 0) })
+                Box::new(Node { tmax: camera_data::far(k), back: k.get("back") as f32, held: ray_query::held_out(k, 0) })
             }),
         )
     }

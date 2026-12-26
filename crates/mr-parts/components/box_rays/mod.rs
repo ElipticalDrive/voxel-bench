@@ -1,6 +1,6 @@
 //! The reference of boxes seen through a camera: each pixel's camera ray met with every box of
 //! the set from outside by the slab method (the ray's span inside each pair of parallel planes
-//! of the box, their overlap the span inside the box), up to 1000 along it; the nearest entry
+//! of the box, their overlap the span inside the box), up to `view_reach` along it; the nearest entry
 //! kept; a miss where none is met. A hit is the one `face_rays` gives for the same cells: the
 //! face the ray enters the box through, of the cell of the box that face belongs to; a ray
 //! through the line between two cells of that face takes the lesser cell (by z, y, x) as the
@@ -21,25 +21,28 @@ use crate::edges::{
 };
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
 
-/// The parts its hits hold.
-pub struct Node(u32);
+pub struct Node {
+    tmax: f32,
+    /// The parts its hits hold.
+    held: u32,
+}
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let cam = io.input::<camera::Value>(0).clone();
         let set = io.input::<blocks::Value>(1).clone();
-        laid::run(io, self.0, |px, screen, held| hits(self, px, screen, &*cam, &set, (held, held)));
+        laid::run(io, self.held, |px, screen, held| hits(self, px, screen, &*cam, &set, (held, held)));
     }
 }
 
 /// The nearest box along pixel `px`'s ray, for scalar code built together (the camera compiled
 /// in where the build gives it as its provider's own value) and its node's own `call` alike.
 #[inline]
-pub fn hits<I: Members, O: Members, C: Camera + ?Sized>(_: &Node, px: [u32; 2], screen: [u32; 2], cam: &C, set: &blocks::Value, (_, gives): (I, O)) -> Hit<O> {
+pub fn hits<I: Members, O: Members, C: Camera + ?Sized>(node: &Node, px: [u32; 2], screen: [u32; 2], cam: &C, set: &blocks::Value, (_, gives): (I, O)) -> Hit<O> {
     let ray = cam.ray(px, screen);
     let mut best: Option<(f32, Face)> = None;
     for b in set.iter() {
-        let Some((t, f)) = b.enter(ray.origin, ray.dir, 1000.0).map(|(t, cell, normal)| (t, Face { cell, normal, material: b.material })) else { continue };
+        let Some((t, f)) = b.enter(ray.origin, ray.dir, node.tmax).map(|(t, cell, normal)| (t, Face { cell, normal, material: b.material })) else { continue };
         if best.is_none_or(|(bt, bf)| t < bt || (t == bt && faces::tie_key(&f) < faces::tie_key(&bf))) {
             best = Some((t, f));
         }
@@ -66,7 +69,7 @@ pub fn component() -> Component {
         known: mr_core::known_maker(known::answers),
         ..Component::new(
             "Reference: the nearest box entered along each pixel's camera ray, by the slab method.",
-            mr_core::node_maker(|k| Box::new(Node(ray_query::held_out(k, 0)))),
+            mr_core::node_maker(|k| Box::new(Node { tmax: camera_data::far(k), held: ray_query::held_out(k, 0) })),
         )
     }
 }

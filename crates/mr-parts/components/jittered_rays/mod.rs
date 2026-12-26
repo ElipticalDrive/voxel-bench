@@ -89,7 +89,6 @@ pub fn component() -> Component {
         knobs: vec![
             whole("seed", 1.0, "which jitters"),
             whole("grid", 4.0, "sub-pixels along each axis a jitter chooses among (below 1 taken as 1: the centres, no jitter)"),
-            knob("tmax", 1000.0, "how far rays go"),
         ],
         functions: vec![
             FnDecl {
@@ -113,7 +112,7 @@ pub fn component() -> Component {
             "The first hit along a camera ray through each pixel, moved inside it by a jitter drawn per frame.",
             mr_core::node_maker(|k| {
                 let grid = (k.get("grid") as u32).max(1);
-                Box::new(Node { seed: k.get("seed") as u32, grid, tmax: k.get("tmax") as f32, frame: 0, held: ray_query::held_out(k, 0) })
+                Box::new(Node { seed: k.get("seed") as u32, grid, tmax: camera_data::far(k), frame: 0, held: ray_query::held_out(k, 0) })
             }),
         )
     }

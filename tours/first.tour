@@ -84,7 +84,8 @@ do save
 done runs
 done picture
 
-say Turn a knob and watch the picture: click the primary rays' name beside their line, set tmax
-say ({knob primary.tmax}) to 20 and press Enter. The program follows at once.
-do knob prim tmax 20
-done knob primary.tmax
+say Turn a knob and watch the picture: click the view input's name beside its line, set view_reach
+say ({knob camera data.view_reach}) to 20 and press Enter. The program follows.
+do input-field data view_reach 20
+done knob camera data.view_reach
+done runs

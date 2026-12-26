@@ -16,7 +16,7 @@ use crate::edges::{
     voxel_volume::{self, VoxelVolume},
 };
 use crate::edges::camera_data::{self, View};
-use mr_core::{Extent, Access, Combine, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
+use mr_core::{Extent, Access, Combine, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
 pub struct Node {
     tmax: f32,
@@ -61,7 +61,7 @@ fn $self.discover(i: u32, count: u32, screen: vec2<u32>, t: Tile) {
     if (c.x0 >= c.x1 || c.y0 >= c.y1) { return; }
     if (c.x1 - c.x0 == 1u && c.y1 - c.y0 == 1u) {
         let ray = $camera.ray(vec2<u32>(c.x0, c.y0), screen);
-        let h = $query.cast(ray, f32($knob.tmax));
+        let h = $query.cast(ray, f32($knob.view_reach));
         var out = $as.hits.query(h);
 ", ray_query::placed_wgsl!(), "
         $scatter.hits(c.y0 * screen.x + c.x0, 0.0, out);
@@ -177,7 +177,6 @@ pub fn component() -> Component {
     Component {
         inputs: vec![camera::port("camera"), voxel_volume::port("volume"), ray_query::port("query"), tiles::port("tiles").starts_as("first"), camera_data::port("view"), tiles::port("first").optional()],
         outputs: vec![tiles::port("children"), ray_query::casting(field::parted::<ray_query::Hits>("hits").carries("query"))],
-        knobs: vec![KnobDecl { name: "tmax", default: Some(1000.0), doc: "how far rays go", ..Default::default() }],
         functions: vec![FnDecl {
             reads: vec![
                 Read::Input { input: 0, how: Access::Calls },
@@ -212,7 +211,7 @@ pub fn component() -> Component {
             "Tiles split until a pixel or out of the volume's sight; single pixels cast.",
             mr_core::node_maker(|k| {
                 let held = ray_query::held_out(k, 1);
-                Box::new(Node { tmax: k.get("tmax") as f32, held, seen: [0; 4], version: 0 })
+                Box::new(Node { tmax: camera_data::far(k), held, seen: [0; 4], version: 0 })
             }),
         )
     }

@@ -2633,7 +2633,7 @@ fn what_is_set_stays_set_over_a_structure_handed() {
     assert_eq!((p.switching().unwrap().waiting, value(&mut p)), (None, 101));
 
     let lib = mr_parts::library();
-    let (mut g, options) = (mr_testing::structure("spine"), options());
+    let (mut g, options) = (mr_testing::structure("spine prim=jittered_rays"), options());
     let mut cam = Program::compile_with(&g, &lib, options).unwrap_or_else(|e| panic!("{e:?}"));
     let size = |p: &mut Program| p.next_values().unwrap()[0].extent.unwrap();
     assert_eq!(size(&mut cam), [320, 200]);
@@ -2641,7 +2641,7 @@ fn what_is_set_stays_set_over_a_structure_handed() {
     hand(&mut cam, &g).unwrap();
     assert_eq!(size(&mut cam), [48, 200], "as the structure says now");
     cam.set_input_field("view", "h", 20.0).unwrap();
-    cam.set_knob("prim", "tmax", 0.5).unwrap();
+    cam.set_knob("prim", "grid", 1.0).unwrap();
     let before = cam.next_values().unwrap();
     set_field(&mut g, "view", "h", Some(30.0));
     set_field(&mut g, "view", "w", Some(40.0));
@@ -2770,6 +2770,8 @@ fn a_history_of_the_picture_is_put_behind_a_running_spine() {
     let lib = mr_parts::library();
     for gpu in [false, true] {
         let mut g = spine(1.0, false);
+        // Another picture each frame, so a history kept shows in it.
+        mr_testing::node_mut(&mut g, "prim").component = "jittered_rays".into();
         if gpu {
             // The unit is there, nothing on it.
             mr_testing::on_gpu(&mut g, |n| n.id == "shade");
@@ -2802,10 +2804,6 @@ fn a_history_of_the_picture_is_put_behind_a_running_spine() {
             if over {
                 p.program.start_over("history").unwrap();
                 assert_eq!(p.program.restarted(), Vec::<String>::new());
-            }
-            // Another picture each frame, so a history kept shows in it.
-            for q in [&mut p.program, &mut plain.program] {
-                q.set_knob("prim", "tmax", [30.0, 4.0][k % 2]).unwrap();
             }
             let (out, bare) = (p.frame().unwrap(), plain.frame().unwrap());
             assert!(out[1].words == bare[0].words, "gpu {gpu}, frame {k}: the spine did not go on");

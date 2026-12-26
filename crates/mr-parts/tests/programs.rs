@@ -450,11 +450,12 @@ fn a_time_limit_is_the_node_s_whatever_it_runs_and_wherever() {
 #[test]
 fn a_component_chosen_by_a_setting_drops_the_program_s_knobs_it_lacks() {
     let disc = |g: &BuiltStructure| g.nodes.iter().find(|n| n.id == "disc").unwrap().clone();
-    let first = given("discover-incremental", &["disc=quadtree_discover", "disc.tmax=50"]).unwrap();
-    let later = given("discover-incremental", &["disc.tmax=50", "disc=quadtree_discover"]).unwrap();
+    let first = given("discover-incremental", &["disc=quadtree_discover", "raster=face_grid", "raster.density=4"]).unwrap();
+    let later = given("discover-incremental", &["raster.density=4", "raster=face_grid", "disc=quadtree_discover"]).unwrap();
     assert_eq!(first, later);
     let d = disc(&first);
-    assert_eq!((d.component.as_str(), &d.knobs[..]), ("quadtree_discover", &[("tmax".to_string(), 50.0)][..]));
+    assert_eq!((d.component.as_str(), &d.knobs[..]), ("quadtree_discover", &[][..]));
+    assert_eq!(first.nodes.iter().find(|n| n.id == "raster").unwrap().knobs, [("density".to_string(), 4.0)]);
     assert!(disc(&given("discover-incremental", &[]).unwrap()).knobs.iter().any(|(k, _)| k == "sky"));
     for words in [["disc=quadtree_discover", "disc.sky=2"], ["disc.sky=2", "disc=quadtree_discover"]] {
         let e = given("discover-incremental", &words).unwrap_err();

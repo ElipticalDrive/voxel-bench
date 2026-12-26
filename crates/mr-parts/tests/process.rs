@@ -268,7 +268,7 @@ fn shared_outputs_are_given_on_after_another_structure_is_taken() {
         return eprintln!("SKIPPED: no device opens");
     }
     let shown = structure(ON_GPU).outputs[0].0.clone();
-    let mut other = structure(&format!("{ON_GPU} prim.tmax=4"));
+    let mut other = structure(&format!("{ON_GPU} view.view_reach=4"));
     mr_testing::show(&mut other, "hits", "prim.hits");
     let on_thread = || -> Box<dyn Isolated> { Box::new(Renderer::start(ON_GPU, || make(ON_GPU, Some("wait")))) };
     let shot = |r: &dyn Isolated| r.shoot_with(vec![], sized(&structure("spine"), SCREEN), true).wait().unwrap();
@@ -433,8 +433,8 @@ fn frames(r: &dyn Isolated) -> Frames {
 
 #[test]
 fn a_restarted_worker_starts_over_with_its_knobs() {
-    // The spine shaded through a medium: primary rays and shading, two nodes with knobs.
-    let name = MEDIUM;
+    // The spine shaded through a medium: shadow maps and shafts, two nodes with knobs.
+    let name = "spine-sunlit-medium share=shadow_map";
     if compiled(&structure(name), &mr_parts::library(), Options::default()).is_none() {
         return;
     }
@@ -455,7 +455,7 @@ fn a_restarted_worker_starts_over_with_its_knobs() {
         }
         (0..FRAMES).map(|_| outputs_at(&mut p, SCREEN).unwrap()).collect()
     };
-    let first: Knob = ("prim".into(), "tmax".into(), 35.0);
+    let first: Knob = ("share".into(), "size".into(), 64.0);
     let second: Knob = ("shafts".to_string(), "steps".into(), 2.0);
     let one = fresh(std::slice::from_ref(&first));
     let both = fresh(&[first.clone(), second.clone()]);
@@ -707,22 +707,22 @@ fn a_running_renderer_takes_another_structure() {
     let [mut thread, mut worker]: [Box<dyn Isolated>; 2] = [Box::new(thread), Box::new(worker)];
     let given = sized(&structure(MEDIUM), SCREEN);
     let view = mr_testing::input_of(&structure(MEDIUM), "camera data").to_string();
-    let run = |r: &dyn Isolated, tmax: f64| -> Shot {
-        r.shoot_with(vec![("prim".into(), "tmax".into(), tmax)], vec![], true).wait().unwrap()
+    let run = |r: &dyn Isolated, steps: f64| -> Shot {
+        r.shoot_with(vec![("shafts".into(), "steps".into(), steps)], vec![], true).wait().unwrap()
     };
     let mut all = vec![];
     for r in [&mut thread, &mut worker] {
         r.shoot_with(vec![], given.clone(), true).wait().unwrap();
         let mut shots = vec![];
         r.take_structure(&with_history()).wait().unwrap().unwrap();
-        let first = run(&**r, 30.0);
+        let first = run(&**r, 8.0);
         assert_eq!(first.took, Some(Ok(())));
         assert!(!first.restarted.contains(&view), "{:?}", first.restarted);
         shots.push(first);
         // Another picture: the history shows in it; started over, it does not.
-        shots.push(run(&**r, 4.0));
+        shots.push(run(&**r, 1.0));
         r.start_over(vec!["history".into()]).wait().unwrap().unwrap();
-        shots.push(run(&**r, 30.0));
+        shots.push(run(&**r, 8.0));
         let outputs = |s: &Shot| s.outputs.clone().unwrap();
         let bare = |s: &Shot| outputs(s)[0].words == outputs(s)[1].words;
         assert_eq!(shots.iter().map(bare).collect::<Vec<_>>(), [true, false, true]);
@@ -731,7 +731,7 @@ fn a_running_renderer_takes_another_structure() {
         let mut wrong = with_history();
         wrong.nodes[0].component = "no_such_component".into();
         r.take_structure(&wrong).wait().unwrap().unwrap();
-        let refused = run(&**r, 4.0);
+        let refused = run(&**r, 1.0);
         assert!(refused.took.as_ref().unwrap().as_ref().unwrap_err().contains("no_such_component"), "{:?}", refused.took);
         assert!(!bare(&refused), "the history went on");
         shots.push(refused);

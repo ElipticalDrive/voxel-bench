@@ -7,7 +7,7 @@ use crate::edges::{
     field,
     ray_query::{self, Finds, Hit, Members, laid},
 };
-use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Out, Read, Write};
+use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
 /// The function per pixel.
 #[inline]
@@ -25,7 +25,7 @@ fn hit<C: Camera + ?Sized, I: Members, O: Members, Q: Finds + ?Sized>(
 const WGSL: &str = concat!("
 fn $self.hits(px: vec2<u32>, screen: vec2<u32>) -> $type.hits {
     let ray = $camera.ray(px, screen);
-    let h = $query.cast(ray, f32($knob.tmax));
+    let h = $query.cast(ray, f32($knob.view_reach));
     var out = $as.hits.query(h);
 ", ray_query::placed_wgsl!(), "
     return out;
@@ -71,7 +71,6 @@ pub fn component() -> Component {
     Component {
         inputs: vec![camera::port("camera"), ray_query::port("query"), camera_data::port("view")],
         outputs: vec![ray_query::casting(field::parted::<ray_query::Hits>("hits").carries("query"))],
-        knobs: vec![KnobDecl { name: "tmax", default: Some(1000.0), doc: "how far rays go", ..Default::default() }],
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::Calls }, Read::Input { input: 1, how: Access::Calls }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
@@ -88,7 +87,7 @@ pub fn component() -> Component {
         loss: mr_core::Loss::Rounding(&[("gpu", 832)]),
         ..Component::new(
             "The first hit along the camera's ray through each pixel.",
-            mr_core::node_maker(|k| Box::new(Node { tmax: k.get("tmax") as f32, held: ray_query::held_out(k, 0) })),
+            mr_core::node_maker(|k| Box::new(Node { tmax: camera_data::far(k), held: ray_query::held_out(k, 0) })),
         )
     }
 }

@@ -514,13 +514,22 @@ fn knobs_change_live() {
             .unwrap()
             .1;
         assert_eq!(image.matching(held), 1.0, "{what}: camera moved live");
-        // A knob whose value the rays' code holds: rebuilt, and the program still runs.
         let s = Spine::of(&g);
-        let prim = g.nodes.iter().find(|n| n.id == s.prim).unwrap();
-        let knob = *lib.component(&prim.component).unwrap().knobs.iter().find(|k| k.name == "tmax").unwrap();
-        p.set_knob(&s.prim, knob.name, knob.default_value() + 1.0).unwrap();
-        frame(&mut p, SCREEN).unwrap();
         assert!(p.set_knob(&s.cam, "nope", 1.0).is_err() && p.set_knob("nobody", "x", 1.0).is_err());
+    }
+    // A knob whose value the code of the rays into the open holds: rebuilt, and the picture is that
+    // of the program compiled with it.
+    for place in ["cpu", "gpu"] {
+        let of = |reach| structure(&format!("spine-sunlit view.occlusion=1 openness.place={place} openness.reach={reach}"));
+        let [mut p, mut want] = match [2, 8].map(|reach| Program::compile(&of(reach), &lib).map(mr_testing::fed)) {
+            [Ok(p), Ok(want)] => [p, want],
+            [Err(e), _] if unopened(&e) => continue,
+            [p, _] => panic!("{place}: {:?}", p.err()),
+        };
+        let was = frame(&mut p, SCREEN).unwrap();
+        p.set_knob("openness", "reach", 8.0).unwrap();
+        let now = frame(&mut p, SCREEN).unwrap();
+        assert!(now != was && now == frame(&mut want, SCREEN).unwrap(), "{place}");
     }
 }
 
@@ -539,6 +548,7 @@ fn fusion_off_and_on_agree() {
     // rays too).
     let cases = [
         ("spine", structure("spine"), true, 4),
+        ("spine, its rays with a knob", structure("spine prim=last_distance_rays"), true, 4),
         ("spine walk.place=gpu prim.place=gpu shade.place=gpu", structure("spine walk.place=gpu prim.place=gpu shade.place=gpu"), true, 1),
         ("all on the GPU", all_gpu, true, 1),
     ];
@@ -576,6 +586,7 @@ fn fusion_off_and_on_agree() {
         // meanwhile builds it again with the new value. With no check it swaps at once.
         let low = &views(&plain(&g))[1];
         let low_held = frames_with(low, no_fusion());
+        let knobs = &lib.component(&g.nodes.iter().find(|n| n.id == s.prim).unwrap().component).unwrap().knobs;
         let mut images = vec![];
         for checks in [1, 0] {
             let options = Options {
@@ -593,9 +604,10 @@ fn fusion_off_and_on_agree() {
                     p.set_input_field("view", k, *v).unwrap();
                 }
                 // A knob changed meanwhile, and back: built again with the value it ends at.
-                let knob = *lib.component(&g.nodes.iter().find(|n| n.id == s.prim).unwrap().component).unwrap().knobs.iter().find(|k| k.name == "tmax").unwrap();
-                p.set_knob(&s.prim, knob.name, knob.default_value() + 1.0).unwrap();
-                p.set_knob(&s.prim, knob.name, knob.default_value()).unwrap();
+                for knob in knobs {
+                    p.set_knob(&s.prim, knob.name, knob.default_value() + 1.0).unwrap();
+                    p.set_knob(&s.prim, knob.name, knob.default_value()).unwrap();
+                }
                 if f == 1 {
                     p.finish_builds();
                     let swapped = if checks == 0 {
@@ -603,7 +615,9 @@ fn fusion_off_and_on_agree() {
                     } else {
                         unfused.clone()
                     };
-                    assert_eq!(p.calls(), swapped, "{what}, {checks} checks");
+                    // With no knob nothing was built again: it may have been compared the frame before.
+                    let compared = knobs.is_empty() && p.calls() == fused;
+                    assert!(compared || p.calls() == swapped, "{what}, {checks} checks: {:?}", p.calls());
                     assert!(
                         p.build_failures().is_empty(),
                         "{what}: {:?}",

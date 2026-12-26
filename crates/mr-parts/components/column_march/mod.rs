@@ -280,7 +280,7 @@ fn $self.hits(px: vec2<u32>, extent: vec2<u32>) {
     let view = $any.view(0u);
     let screen = vec2<u32>(view.w, view.h);
     let h = screen.y;
-    let tmax = f32($knob.tmax);
+    let tmax = f32($knob.view_reach);
     // The ground direction of the column's plane: that of its most horizontal ray.
     var widest = vec3<f32>(0.0);
     var flat = -1.0;
@@ -496,7 +496,6 @@ pub fn component() -> Component {
     let knob = |name, default, doc| KnobDecl { name, default: Some(default), doc, ..Default::default() };
     Component {
         knobs: vec![
-            knob("tmax", 1000.0, "how far rays go"),
             knob("chunk", 32.0, "pixels of a screen column walked together on the GPU (at least 1; the image is the same, the call's memory and the walks' number differ)"),
             knob("in_plane", camera::IN_PLANE as f64, "how far a ray may stray from the vertical plane of its screen column and count as in it, in units of its direction and of the world (tilt 0)"),
             KnobDecl {
@@ -515,7 +514,7 @@ pub fn component() -> Component {
         ..Component::declared(
             "The nearest heightfield column hit through each pixel, marched once per screen column front to back.",
             Ports::declare,
-            |k, p| Box::new(Node { p, tmax: k.get("tmax") as f32, project: k.get("tilt") >= 0.5, in_plane: k.get("in_plane") as f32, held: ray_query::held_out(k, p.hits.index()) }),
+            |k, p| Box::new(Node { p, tmax: camera_data::far(k), project: k.get("tilt") >= 0.5, in_plane: k.get("in_plane") as f32, held: ray_query::held_out(k, p.hits.index()) }),
         )
     }
 }

@@ -99,7 +99,6 @@ pub fn component() -> Component {
         inputs: vec![camera::port("camera"), faces::port("faces"), camera_data::port("view")],
         outputs: vec![ray_query::casting(field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION))],
         knobs: vec![
-            KnobDecl { name: "tmax", default: Some(1000.0), doc: "how far rays go", ..Default::default() },
             KnobDecl { name: "density", default: Some(2.0), doc: "about how many grid cells per face (at most 64 along an axis)", ..Default::default() },
         ],
         functions: vec![
@@ -127,7 +126,7 @@ pub fn component() -> Component {
             "The nearest front face hit through each pixel, through a uniform grid.",
             mr_core::node_maker(|k| {
                 let held = ray_query::held_out(k, 0);
-                Box::new(Node { tmax: k.get("tmax") as f32, held, faces: None, density: k.get("density") as f32, grid: grid::Grid::default() })
+                Box::new(Node { tmax: camera_data::far(k), held, faces: None, density: k.get("density") as f32, grid: grid::Grid::default() })
             }),
         )
     }
