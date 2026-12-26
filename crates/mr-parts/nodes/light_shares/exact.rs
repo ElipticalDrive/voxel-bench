@@ -21,22 +21,19 @@ fn narrow(light: &Light, origin: [f32; 3]) -> bool {
     u.iter().chain(&v).all(|&c| c == 0.0)
 }
 
-/// The fraction of `light`'s shape (directions d + x u + y v of [`towards`], (x, y) on its
-/// `lights::shape`) seen from `origin`, its rays meeting nothing of `query` up to its
-/// `lights::reach`, independent of any technique's places: one ray in f64 at the middle of each
-/// of the shape's equal-area cells (`lights::Shape::cells`), so the answer is off the true
+/// The share of the whole of `light` seen from `origin` ([`sampled`]), independent of any
+/// technique's places: one ray in f64 at the middle of each of its shape's equal-area cells
+/// (`lights::Shape::cells`, `side` squared of them), so where every surface stops a ray the answer is off the true
 /// fraction only by the cells the shadow's outline crosses, within `lights::Shape::bound` per
-/// straight edge of the outline crossing the shape (the disc 130 / 4096, the square 127 / 4096).
-/// No extent: one ray along d.
-#[cfg(test)]
-pub(crate) fn seen_fraction<I: Set, Q: RayQuery<I> + ?Sized>(query: &Q, origin: [f32; 3], light: &Light) -> f64 {
-    if narrow(light, origin) {
-        return f64::from(query.cast(&Ray { origin, dir: lights::toward(light, origin) }, lights::reach(light, origin)).is_none() as u8);
-    }
-    let reach = lights::reach(light, origin);
-    let cells = lights::shape(light).cells();
-    let free = cells.iter().filter(|&&[x, y]| query.cast(&Ray { origin, dir: towards(light, origin, x, y) }, reach).is_none()).count();
-    free as f64 / cells.len() as f64
+/// straight edge of the outline crossing the shape (at 64 a side the disc 130 / 4096, the square
+/// 127 / 4096).
+#[allow(clippy::too_many_arguments)]
+pub fn seen_fraction<I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?Sized, S: Passes, const N: usize>(
+    query: &Q, panes: Option<&Panes<B, S>>, origin: [f32; 3], light: &Light, across: bool, side: u32,
+) -> [f64; N] {
+    // Its places made only where there is more than one ray.
+    let cells = if across && !narrow(light, origin) { lights::shape(light).cells(side) } else { vec![] };
+    sampled(query, panes, origin, light, across, cells.into_iter())
 }
 
 /// The share `c` of light let through, per colour, in `N` numbers as
@@ -64,33 +61,36 @@ fn passing<J: Set, B: RayQuery<J> + ?Sized, S: Passes, const N: usize>(
     })
 }
 
-/// The share of `light` seen from `origin`, in `N` numbers: the mean over `rays` rays towards its
-/// shape of what goes along each, all where it meets nothing of `query` and else nothing, or
-/// with `panes` what goes [`passing`] through them; ray i at `place(i)` (on the shape in units of
-/// 1 / `sky::sun::HALF`), its
+/// Place `(x, y)` on a light's shape as the techniques draw it, in units of 1 / `sky::sun::HALF`.
+pub fn drawn([x, y]: [i32; 2]) -> [f64; 2] {
+    [x, y].map(|c| f64::from(c) / f64::from(sun::HALF))
+}
+
+/// The share of `light` seen from `origin`, in `N` numbers: the mean over rays towards the
+/// `places` on its shape of what goes along each, all where it meets nothing of `query` and else
+/// nothing, or with `panes` what goes [`passing`] through them; each ray's
 /// direction in f64 ([`towards`]), the share in f64; no extent, or not `across`: one ray along d.
 #[allow(clippy::too_many_arguments)]
 pub fn sampled<I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?Sized, S: Passes, const N: usize>(
-    query: &Q, panes: Option<&Panes<B, S>>, origin: [f32; 3], light: &Light, rays: u32, across: bool, place: impl Fn(u32) -> [i32; 2],
+    query: &Q, panes: Option<&Panes<B, S>>, origin: [f32; 3], light: &Light, across: bool, places: impl Iterator<Item = [f64; 2]>,
 ) -> [f64; N] {
-    let one = !across || narrow(light, origin);
-    let rays = if one { 1 } else { rays };
     let reach = lights::reach(light, origin);
-    let mut sum = [0.0; N];
-    for i in 0..rays {
-        let dir = if one {
-            lights::toward(light, origin)
-        } else {
-            let [a, b] = place(i);
-            towards(light, origin, f64::from(a) / f64::from(sun::HALF), f64::from(b) / f64::from(sun::HALF))
-        };
+    let along = |dir: [f32; 3]| -> [f64; N] {
         let ray = Ray { origin, dir };
-        let share = match panes {
+        match panes {
             Some(panes) => passing(panes, &ray, reach),
             None if query.cast(&ray, reach).is_none() => [1.0; N],
             None => [0.0; N],
-        };
+        }
+    };
+    if !across || narrow(light, origin) {
+        return along(lights::toward(light, origin));
+    }
+    let (mut sum, mut rays) = ([0.0; N], 0u32);
+    for [x, y] in places {
+        let share = along(towards(light, origin, x, y));
         (0..N).for_each(|k| sum[k] += share[k]);
+        rays += 1;
     }
     sum.map(|s| s / f64::from(rays))
 }
@@ -99,6 +99,11 @@ pub fn sampled<I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?Sized,
 mod tests {
     use super::*;
     use crate::edges::ray_query::{Hit, Plain};
+
+    /// [`super::seen_fraction`] where every surface stops a ray, in one number.
+    fn seen_fraction<Q: RayQuery<Plain>>(query: &Q, origin: [f32; 3], light: &Light) -> f64 {
+        super::seen_fraction::<_, _, _, _, _, 1>(query, None::<&Panes<Q>>, origin, light, true, 64)[0]
+    }
 
     /// A roof: the plane y = 1 where x is at least `edge` (every z), met within tmax. Seen from the
     /// origin with the sun straight up (u = +x, v = -z), it blocks the disc of radius r where its x
@@ -164,7 +169,7 @@ mod tests {
         let truth = seen_fraction(&roof, [0.0; 3], &light(RADIUS));
         let limit = 4.0 * 0.5 / f64::from(rays * m).sqrt() + BOUND;
         let mean = |place: &dyn Fn([u32; 2], u32) -> [i32; 2]| {
-            let sum: f64 = (0..m).map(|i| sampled::<_, _, _, _, _, 1>(&roof, None::<&Panes<Roof>>, [0.0; 3], &light(RADIUS), rays, true, |k| place([i % 64, i / 64], k))[0]).sum();
+            let sum: f64 = (0..m).map(|i| sampled::<_, _, _, _, _, 1>(&roof, None::<&Panes<Roof>>, [0.0; 3], &light(RADIUS), true, (0..rays).map(|k| drawn(place([i % 64, i / 64], k))))[0]).sum();
             sum / f64::from(m)
         };
         let right = mean(&sun::place);
@@ -214,18 +219,18 @@ mod tests {
     #[test]
     fn an_area_light_is_seen_across_its_square() {
         assert_eq!(lights::shape(&square()), lights::Shape::Square);
-        assert_eq!(lights::Shape::Square.bound(), SQUARE);
+        assert_eq!(lights::Shape::Square.bound(64), SQUARE);
         let roof = Corner { edge: 0.375 };
         let got = seen_fraction(&roof, [0.0; 3], &square());
         assert!((got - 63.0 / 64.0).abs() <= 2.0 * SQUARE, "the corner beyond 0.75: {got}");
-        let on_disc = lights::Shape::Disc.cells().iter().filter(|&&[x, y]| x >= 0.75 && y >= 0.75).count();
+        let on_disc = lights::Shape::Disc.cells(64).iter().filter(|&&[x, y]| x >= 0.75 && y >= 0.75).count();
         assert_eq!(on_disc, 0, "the disc has places in the corner");
         let (rays, m) = (8u32, 4096u32);
         let roof = Corner { edge: 0.25 };
         let truth = seen_fraction(&roof, [0.0; 3], &square());
         assert!((truth - 0.9375).abs() <= 2.0 * SQUARE, "the corner beyond 0.5: {truth}");
         let limit = 4.0 * 0.5 / f64::from(rays * m).sqrt() + 2.0 * SQUARE;
-        let sum: f64 = (0..m).map(|i| sampled::<_, _, _, _, _, 1>(&roof, None::<&Panes<Corner>>, [0.0; 3], &square(), rays, true, |k| lights::Shape::Square.place([i % 64, i / 64], k))[0]).sum();
+        let sum: f64 = (0..m).map(|i| sampled::<_, _, _, _, _, 1>(&roof, None::<&Panes<Corner>>, [0.0; 3], &square(), true, (0..rays).map(|k| drawn(lights::Shape::Square.place([i % 64, i / 64], k))))[0]).sum();
         let mean = sum / f64::from(m);
         assert!((mean - truth).abs() <= limit, "the square's places: mean {mean}, true {truth}, limit {limit}");
     }

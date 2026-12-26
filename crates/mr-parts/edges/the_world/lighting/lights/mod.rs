@@ -207,13 +207,6 @@ pub fn shape(l: &Light) -> Shape {
     }
 }
 
-/// Rings of the disc's quadrature ([`Shape::cells`]).
-const RINGS: u32 = 32;
-/// Spokes of the disc's quadrature.
-const SPOKES: u32 = 128;
-/// Cells along each side of the square's quadrature.
-pub const SIDE: u32 = 64;
-
 impl Shape {
     /// Place `i` of pixel `px` on the shape, in units of 1 / `sky::sun::HALF`: the disc's
     /// `sky::sun::place`, the square's `sky::sun::square`, the point's (0, 0).
@@ -227,26 +220,27 @@ impl Shape {
     }
 
     /// An equal-area quadrature of the shape in f64: the middles of its cells, each the same
-    /// share of it. The disc: [`RINGS`] x [`SPOKES`] cells (ring j between radii sqrt(j / R) and
+    /// share of it, `side` squared of them (`side` even). The disc: R = `side` / 2 rings by S = 2
+    /// `side` spokes (ring j between radii sqrt(j / R) and
     /// sqrt((j + 1) / R), spoke k between angles 2 pi k / S and 2 pi (k + 1) / S; the middle at
-    /// radius sqrt((j + 1/2) / R), angle 2 pi (k + 1/2) / S), ring by ring. The square: [`SIDE`]
-    /// x [`SIDE`] squares of side 2 / N, the middle of square (i, j) at x = -1 + (i + 1/2) 2 / N,
+    /// radius sqrt((j + 1/2) / R), angle 2 pi (k + 1/2) / S), ring by ring. The square: N x N
+    /// squares of side 2 / N, N = `side`, the middle of square (i, j) at x = -1 + (i + 1/2) 2 / N,
     /// y = -1 + (j + 1/2) 2 / N, row by row. The point: (0, 0).
-    pub fn cells(self) -> Vec<[f64; 2]> {
+    pub fn cells(self, side: u32) -> Vec<[f64; 2]> {
         match self {
             Shape::Point => vec![[0.0, 0.0]],
-            Shape::Disc => (0..RINGS)
+            Shape::Disc => (0..side / 2)
                 .flat_map(|j| {
-                    let r = ((f64::from(j) + 0.5) / f64::from(RINGS)).sqrt();
-                    (0..SPOKES).map(move |k| {
-                        let a = std::f64::consts::TAU * (f64::from(k) + 0.5) / f64::from(SPOKES);
+                    let r = ((f64::from(j) + 0.5) / f64::from(side / 2)).sqrt();
+                    (0..2 * side).map(move |k| {
+                        let a = std::f64::consts::TAU * (f64::from(k) + 0.5) / f64::from(2 * side);
                         [r * a.cos(), r * a.sin()]
                     })
                 })
                 .collect(),
             Shape::Square => {
-                let at = |i: u32| -1.0 + (f64::from(i) + 0.5) * 2.0 / f64::from(SIDE);
-                (0..SIDE).flat_map(|j| (0..SIDE).map(move |i| [at(i), at(j)])).collect()
+                let at = |i: u32| -1.0 + (f64::from(i) + 0.5) * 2.0 / f64::from(side);
+                (0..side).flat_map(|j| (0..side).map(move |i| [at(i), at(j)])).collect()
             }
         }
     }
@@ -254,13 +248,14 @@ impl Shape {
     /// How far the share of [`Shape::cells`] on one side of a straight line may be off the share
     /// of the shape there: the most cells the line crosses over all cells. The disc: a line meets
     /// each ring's circles at most twice and at most half the spokes plus one, at most
-    /// 2 R + S / 2 + 2 cells, (2 R + S / 2 + 2) / (R S) = 130 / 4096; the square: at most
-    /// 2 N - 1 of N^2 squares, 127 / 4096; the point: 0.
-    pub fn bound(self) -> f64 {
+    /// 2 R + S / 2 + 2 cells, (2 R + S / 2 + 2) / (R S) = 130 / 4096 at 64 a side; the square: at
+    /// most 2 N - 1 of N^2 squares, 127 / 4096; the point: 0.
+    #[cfg(test)]
+    pub fn bound(self, side: u32) -> f64 {
         match self {
             Shape::Point => 0.0,
-            Shape::Disc => f64::from(2 * RINGS + SPOKES / 2 + 2) / f64::from(RINGS * SPOKES),
-            Shape::Square => f64::from(2 * SIDE - 1) / f64::from(SIDE * SIDE),
+            Shape::Disc => f64::from(2 * side + 2) / f64::from(side * side),
+            Shape::Square => f64::from(2 * side - 1) / f64::from(side * side),
         }
     }
 }

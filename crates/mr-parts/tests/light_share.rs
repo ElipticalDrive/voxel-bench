@@ -5,6 +5,7 @@
 //! out. A medium asks the shares of the points of the rays through it as a shading does of its hits.
 //! So of how open the sky is and of the light arriving from other surfaces, asked of nodes of
 //! their own too: a technique for one of the three goes with those standing for the others, unchanged.
+use mr_core::check::{Sampling, TRUTH, check};
 use mr_core::structure::BuiltStructure;
 use mr_core::{Builds, Component, Library, Options};
 use mr_testing::{built, edge_mut, end, frame_stored, link, on_gpu, unopened};
@@ -339,4 +340,39 @@ fn a_medium_told_no_shares_is_refused() {
     assert!(made(0).is_ok(), "{:?}", made(0).err());
     let e: Vec<String> = made(1).err().expect("refused").iter().map(ToString::to_string).collect();
     assert!(e.iter().any(|e| e.contains("media")), "{e:?}");
+}
+
+/// A technique for shares is scored against the share itself beside its rounding: where a light has
+/// an extent its few rays are off the truth its reference gives, and with the extent left out, one
+/// ray showing the whole light, off it by rounding alone. Without that truth a technique drawing
+/// its places wrongly scored as one drawing them rightly wherever its reference drew the same.
+#[test]
+fn a_technique_for_shares_is_scored_against_the_share_itself() {
+    let sampling = Sampling { seeds: vec![1], ..Sampling::default() };
+    let scores = check(&mr_parts::library(), "light_rays", &sampling);
+    let scored = scores.iter().filter_map(|s| s.outcome.as_ref().ok().map(|i| (s, i)));
+    let mut seen = [0; 2];
+    for (score, ideal) in scored {
+        let one = score.departs.contains(&mr_core::Departs::Without("extent"));
+        for o in &ideal.outputs {
+            let off = o.kind(TRUTH).map_or(0, |k| k.largest.expect("in steps"));
+            assert!(if one { off < 64 } else { off > 1 << 16 }, "{}, {}: {off} steps off the truth", score.placement, o.output);
+            seen[usize::from(one)] += 1;
+        }
+    }
+    assert!(seen[0] > 0 && seen[1] > 0, "scores with the extent and without it: {seen:?}");
+}
+
+/// The truth of a reference's shares is worked out by a function of its own, not run where nothing
+/// reads it.
+#[test]
+fn a_truth_of_shares_nothing_reads_is_not_worked_out() {
+    let lib = mr_parts::library();
+    let calls = |g: &BuiltStructure| mr_testing::compile_feeding(g, &lib, Options::default()).unwrap_or_else(|e| panic!("{e:?}")).calls();
+    let mut g = asking("share_reference", &[]);
+    let contract = calls(&g);
+    assert!(contract.contains(&"share.share".into()) && !contract.contains(&"share.truth".into()), "{contract:?}");
+    edge_mut(&mut g, "share.share", "read.share").from = end("share.truth");
+    let truth = calls(&g);
+    assert!(truth.contains(&"share.truth".into()), "{truth:?}");
 }

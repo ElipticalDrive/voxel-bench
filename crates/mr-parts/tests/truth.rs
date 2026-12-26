@@ -135,13 +135,13 @@ fn a_truth_is_written_by_a_function_of_its_own() {
     assert!(shared.is_empty(), "functions writing a truth and more: {shared:?}");
 }
 
-/// Each behind a structure's colour: its contract alone read, the truth's function is not run;
+/// Each that maps a colour, behind a structure's (`tests/light_share.rs` shows it of an open one): its contract alone read, the truth's function is not run;
 /// the truth alone read, it is.
 #[test]
 fn a_truth_nothing_reads_is_not_worked_out() {
     let (lib, spine) = (mr_parts::library(), structure("spine"));
     let mut ran = vec![];
-    for (name, c, truth, f) in truths(&lib) {
+    for (name, c, truth, f) in truths(&lib).into_iter().filter(|(_, c, ..)| !c.outputs[0].carries.is_empty()) {
         let mut g = behind_the_output(&lib, &spine, name);
         let call = format!("post.{}", c.functions[f].name);
         let calls = |g: &BuiltStructure| made(g, &lib, Options::default()).expect("the CPU").calls();

@@ -130,9 +130,16 @@ impl<Q: Finds, F: Members> Around<Q, F> {
 pub fn run<F: Members, S: light_share::Shares + Send + Sync + 'static>(
     io: &mut Io, f: F, share: impl Fn(&lights::Value, ray_query::Asked, Kept, Option<&transmission::Value>) -> S,
 ) {
+    run_into(io, 0, f, share);
+}
+
+/// [`run`], handed over on the output `port`.
+pub fn run_into<F: Members, S: light_share::Shares + Send + Sync + 'static>(
+    io: &mut Io, port: usize, f: F, share: impl Fn(&lights::Value, ray_query::Asked, Kept, Option<&transmission::Value>) -> S,
+) {
     let query = ray_query::input(io, QUERY);
     let pictures = Kept::read(io, &f, PICTURES);
     let transmission = f.holds::<Transparent>().then(|| io.input_if::<transmission::Value>(TRANSMISSION)).flatten();
     let made = share(io.input(LIGHTS), query, pictures, transmission);
-    light_share::put(io, 0, made);
+    light_share::put(io, port, made);
 }

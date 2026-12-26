@@ -1769,15 +1769,19 @@ fn structures(lib: &Library, name: &str, c: &Component, reference: &str, r: &Com
         // The probe asks inside the regions of a corner case made of what it asks.
         let made: Vec<Region> = setup.made.iter().filter(|m| (m.ty)() == port.typed()).copied().collect();
         let stay = staying(&pc.inputs[probed], &made).ok_or_else(|| format!("the probe {probe} cannot ask inside {}", made.iter().map(|m| m.name).collect::<Vec<_>>().join(", ")))?;
-        let whos = std::iter::once(("c".to_string(), port.name, unit, Some(place.api))).chain(refs.iter().map(|id| (id.clone(), ro, None, None)));
+        // Asked of the checked node, of the reference per rank and, where that gives one, of the
+        // truth of its contract (no rank).
+        let truth = r.outputs.iter().find(|t| t.truth_of == Some(ro)).zip(refs.first());
+        let whos = std::iter::once(("c", port.name, unit, Some(place.api))).chain(refs.iter().map(|id| (id.as_str(), ro, None, None)));
+        let whos = whos.enumerate().map(|(k, w)| (Some(k), w)).chain(truth.map(|(t, id)| (None, (id.as_str(), t.name, None, None))));
         let mut names = vec![];
-        for (k, (who, from, unit, api)) in whos.enumerate() {
-            let who = who.as_str();
+        for (k, (node_id, from, unit, api)) in whos {
+            let who = if k.is_some() { node_id.to_string() } else { truth_output(node_id) };
             let id = format!("probe_{who}_{o}");
             let mut n = node(&id, probe, &pc, unit, api, seed);
             n.knobs.extend(stay.iter().cloned());
             base.node(n, generator(lib, probe));
-            base.edge(lib, edge((who, from), (&id, pc.inputs[probed].name)));
+            base.edge(lib, edge((node_id, from), (&id, pc.inputs[probed].name)));
             for (i, input) in pc.inputs.iter().enumerate().filter(|&(i, _)| i != probed) {
                 let Some(((way, at, port), _)) = providers(lib, input, &[], &[], place, seed, cap).into_iter().next() else {
                     if input.need == Need::Always {
@@ -1789,7 +1793,12 @@ fn structures(lib: &Library, name: &str, c: &Component, reference: &str, r: &Com
                 base.edge(lib, edge((&from, port), (&id, input.name)));
             }
             for out in &pc.outputs {
-                let shown = if k == 0 { format!("{}.{}", port.name, out.name) } else { ref_output(&format!("{}.{}", port.name, out.name), k - 1) };
+                let name = format!("{}.{}", port.name, out.name);
+                let shown = match k {
+                    Some(0) => name,
+                    Some(k) => ref_output(&name, k - 1),
+                    None => truth_output(&name),
+                };
                 names.push((shown.clone(), parts(out)));
                 base.output(lib, shown, End { node: id.clone(), port: out.name.into() });
             }

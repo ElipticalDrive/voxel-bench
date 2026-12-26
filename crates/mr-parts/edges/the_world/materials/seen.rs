@@ -179,8 +179,8 @@ pub(crate) use seen_code;
 /// `featured!(..; open)` for a component keeping pictures for its open function, the read's
 /// features between the two lists, its generic `NAME` taking one [`Kept`] in their place.
 macro_rules! kept_featured {
-    ($f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),* $(,)?) -> $r:ty; [$($($pre:tt)+)?]; [$($($post:tt)+)?]) => {
-        $crate::featured::featured!($f<$($g: $b),*>($($a: $t),*) -> $r; [$($($pre)+,)?
+    ($($f:ident),+ <$($g:ident: $b:path),*> ($($a:ident: $t:ty),* $(,)?) -> $r:ty; [$($($pre:tt)+)?]; [$($($post:tt)+)?]) => {
+        $crate::featured::featured!($($f),+ <$($g: $b),*>($($a: $t),*) -> $r; [$($($pre)+,)?
             group $crate::edges::the_world::materials::Kept::of {
                 textures: $crate::edges::the_world::materials::pictures::Textured
                     => pics: Option<&$crate::edges::the_world::materials::pictures::Value>,
@@ -192,10 +192,10 @@ macro_rules! kept_featured {
 pub(crate) use kept_featured;
 
 /// `kept_code!("NAMES"; [FEATURES BEFORE]; [FEATURES AFTER])`: the code naming the module of
-/// [`kept_featured!`] (`featured_code!`).
+/// [`kept_featured!`] (`featured_code!`, its names as there).
 macro_rules! kept_code {
-    ($f:literal; [$($pre:ident),*]; [$($post:ident),*]) => {
-        $crate::featured::featured_code!($f; [$($pre,)* textures, fractional_coordinates $(, $post)*])
+    ($f:literal $(and $more:literal)*; [$($pre:ident),*]; [$($post:ident),*]) => {
+        $crate::featured::featured_code!($f $(and $more)*; [$($pre,)* textures, fractional_coordinates $(, $post)*])
     };
 }
 pub(crate) use kept_code;

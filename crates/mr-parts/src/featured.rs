@@ -187,16 +187,17 @@ pub(crate) use features;
 /// (ARGS, R and the bounds of GENERICS may name `F`): one function however many features are
 /// stated. [`featured_code`] names the one the node's features choose.
 /// `featured!(..; [FEATURES]; open)`: of a component giving open functions, which takes the open
-/// functions it calls by value, so its GENERICS are sized.
+/// functions it calls by value, so its GENERICS are sized; of several of one signature
+/// (`NAME, OTHER<GENERICS>(ARGS) -> R`), `Featured<F>` has each.
 macro_rules! featured {
-    ($f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),* $(,)?) $(-> $r:ty)?; [$($feat:tt)*]; open) => {
+    ($($f:ident),+ <$($g:ident: $b:path),*> ($($a:ident: $t:ty),* $(,)?) $(-> $r:ty)?; [$($feat:tt)*]; open) => {
         pub mod holds {
             #[allow(unused_imports)]
             pub use super::*;
             /// The features stated, every one held.
             pub(crate) type Features = $crate::featured::features!([$($feat)*]);
             $crate::featured::featured_set!(@level [$($feat)*] [] [] [] [] [$crate::featured::featured_open]
-                { $f <$($g: $b),*> ($($a: $t),*) $(-> $r)? });
+                { [$($f)+] (<$($g: $b),*> ($($a: $t),*) $(-> $r)?) });
         }
     };
     ($f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),* $(,)?) $(-> $r:ty)?; [$($feat:tt)*]) => {
@@ -296,14 +297,17 @@ macro_rules! featured_leaf {
 }
 pub(crate) use featured_leaf;
 
-/// The type `Featured<F>` of [`featured`] giving open functions: [`featured_leaf`]'s, the open
-/// functions called taken by value.
+/// The type `Featured<F>` of [`featured`] giving open functions: [`featured_leaf`]'s, one per
+/// name, the open functions called taken by value.
 macro_rules! featured_open {
-    (@features [$($fargs:tt)*] [$($v:tt)*] [$($rf:tt)*]
-        { $f:ident <$($g:ident: $b:path),*> ($($a:ident: $t:ty),*) $(-> $r:ty)? }) => {
-        /// The element function made with the features `F`.
+    (@features $fargs:tt $v:tt $rf:tt { [$($f:ident)+] $sig:tt }) => {
+        /// The element functions made with the features `F`.
         #[allow(dead_code)]
         pub struct Featured<F>(std::marker::PhantomData<F>);
+        $($crate::featured::featured_open!(@one $fargs $v $rf $f $sig);)+
+    };
+    (@one [$($fargs:tt)*] [$($v:tt)*] [$($rf:tt)*] $f:ident
+        (<$($g:ident: $b:path),*> ($($a:ident: $t:ty),*) $(-> $r:ty)?)) => {
         impl<F: mr_core::Set> Featured<F> {
             #[inline]
             #[allow(clippy::too_many_arguments)]
@@ -317,10 +321,11 @@ pub(crate) use featured_open;
 
 /// The scalar code naming element functions `f` (`"NAME"` or `"NAME, OTHER"`) of the module
 /// [`featured`] makes, `NAME` of the `Featured` the node's features choose: `featured_code!("NAME";
-/// [FEATURE NAMES])`, in the order stated.
+/// [FEATURE NAMES])`, in the order stated. `"NAME" and "OTHER"`: both of `Featured`.
 macro_rules! featured_code {
-    ($f:literal; [$($n:tt)*]) => {
-        concat!(module_path!(), "::holds::{Featured::<\n", $crate::featured::featured_lines!([$($n)*]), ">::", $f, "}\n")
+    ($f:literal $(and $more:literal)*; $n:tt) => {
+        concat!(module_path!(), "::holds::{Featured::<\n", $crate::featured::featured_lines!($n), ">::", $f,
+            $(", Featured::<\n", $crate::featured::featured_lines!($n), ">::", $more,)* "}\n")
     };
 }
 pub(crate) use featured_code;

@@ -4,8 +4,10 @@
 //! `lights::extent`, (x, y) the pixel's place i on the light's shape (`lights::Shape::place` over
 //! 2048), the direction computed in f64, rounded to f32 only as the ray is cast; the share in f64,
 //! rounded to f32. A light of no extent, or without the feature: one ray along d. It takes the
-//! technique's own places, so its score shows f32 rounding alone; that the places sample the shape
-//! rightly is shown against the seen fraction of the shape itself (`exact`'s unit tests). With the
+//! technique's own places, so a score against it shows f32 rounding alone. Beside it the reference
+//! gives the truth the places sample ([`exact::seen_fraction`]: rays across the whole shape,
+//! whatever `rays` says), so a score also says how far a technique is from the share itself: a
+//! technique drawing its places wrongly is far from it at any rounding. With the
 //! feature `transparency` the surfaces a ray meets are listed, up to `layers` of them, and the
 //! ray brings the product in f64 of the shares they let through, refined by their textures with
 //! the feature `textures`; without it every surface stops a ray.
@@ -20,10 +22,14 @@ use crate::edges::{
     },
 };
 use crate::nodes::light_shares::{self, Around, exact};
-use mr_core::{Component, DynNode, Io, Members};
+use mr_core::{Component, DynNode, FnDecl, Io, Members, Out, Write};
 
 /// The most rays per point and light.
 const MOST: u32 = 16;
+
+/// The cells along each side of the shape the truth is told by, a ray each: 256 rays, 16 times the
+/// most a technique casts, for the shares of a check by the ten thousand.
+const TRUTH: u32 = 16;
 
 /// The node: its rays per point and light, the most surfaces met along one, and the features it is
 /// made with.
@@ -33,16 +39,23 @@ pub struct Node {
     features: mr_core::Chosen<holds::Features>,
 }
 
-/// Its shares, asked at any point.
-pub struct Sampled<Q, F>(Around<Q, F>, u32);
+/// Its shares, asked at any point: by so many rays to the technique's places, or none said, the
+/// truth: across the whole of a light.
+pub struct Sampled<Q, F>(Around<Q, F>, Option<u32>);
 
 impl<Q: Finds, F: Members> Shares for Sampled<Q, F> {
     fn share<const N: usize>(&self, p: [f32; 3], which: usize, px: [u32; 2]) -> [f32; N] {
         let Sampled(a, rays) = self;
         let Some(light) = a.light(which) else { return [0.0; N] };
         let (panes, across) = (a.panes(), a.features.holds::<Extended>());
-        let place = |i| lights::shape(&light).place(px, i);
-        exact::sampled::<Plain, Q, Exiting, Q, _, N>(&a.query, panes.as_ref(), p, &light, *rays, across, place).map(|s| s as f32)
+        let shares: [f64; N] = match *rays {
+            Some(rays) => {
+                let places = (0..rays).map(|i| exact::drawn(lights::shape(&light).place(px, i)));
+                exact::sampled::<Plain, Q, Exiting, Q, _, N>(&a.query, panes.as_ref(), p, &light, across, places)
+            }
+            None => exact::seen_fraction::<Plain, Q, Exiting, Q, _, N>(&a.query, panes.as_ref(), p, &light, across, TRUTH),
+        };
+        shares.map(|s| s as f32)
     }
 }
 
@@ -52,29 +65,58 @@ impl<Q: Finds, F: Members> Shares for Sampled<Q, F> {
 pub fn share<Q: Finds, F: Members>(
     node: &Node, lights: &lights::Value, query: Q, f: F, pictures: Kept, transmission: Option<&transmission::Value>,
 ) -> Sampled<Q, F> {
-    Sampled(Around::of(lights, query, f, pictures, transmission, node.layers), node.rays)
+    Sampled(Around::of(lights, query, f, pictures, transmission, node.layers), Some(node.rays))
 }
-materials::kept_featured!(share<Q: Finds>(node: &Node, lights: &lights::Value, query: Q) -> Sampled<Q, F>;
+
+/// The truth of [`share`], alike.
+#[inline]
+pub fn truth<Q: Finds, F: Members>(
+    node: &Node, lights: &lights::Value, query: Q, f: F, pictures: Kept, transmission: Option<&transmission::Value>,
+) -> Sampled<Q, F> {
+    Sampled(Around::of(lights, query, f, pictures, transmission, node.layers), None)
+}
+materials::kept_featured!(share, truth<Q: Finds>(node: &Node, lights: &lights::Value, query: Q) -> Sampled<Q, F>;
     [extent: Extended]; [transparency: Transparent => ref transmission: &transmission::Value, coloured_shadows: Coloured]);
 
 impl DynNode for Node {
-    fn call(&mut self, _: usize, io: &mut Io) {
-        light_shares::run(io, self.features, |ls, q, pics, through| share(self, ls, q, self.features, pics, through));
+    fn call(&mut self, function: usize, io: &mut Io) {
+        light_shares::run_into(io, function, self.features, |ls, q, pics, through| match function {
+            0 => share(self, ls, q, self.features, pics, through),
+            _ => truth(self, ls, q, self.features, pics, through),
+        });
     }
 }
 
-/// The reference, as the component of its node type declares it.
+/// The reference, as the component of its node type declares it: the contract and its truth, each
+/// by a function of its own.
 pub fn reference() -> Component {
+    let contract = component();
+    let share = contract.functions[0].clone();
+    let truth = FnDecl { name: "truth", writes: vec![Write::Output { port: 1, how: Out::Callable }], ..share.clone() };
+    Component {
+        outputs: vec![contract.outputs[0].clone(), light_share::port("truth").gives(light_share::COLOUR).truth_of("share")],
+        functions: vec![share, truth],
+        code: vec![("scalar", materials::kept_code!("share" and "truth"; [extent]; [transparency, coloured_shadows]))],
+        meta: &[("is", "reference")],
+        ..contract
+    }
+}
+
+pub type Is<'s> = crate::nodes::light_shares::LightShares<'s>;
+
+/// The generator the type lists: the reference's contract, so that its known answers vouch for
+/// what it feeds.
+pub fn component() -> Component {
     crate::featured::by_view(Component {
         inputs: light_shares::ports_through(),
         outputs: vec![light_share::port("share").gives(light_share::COLOUR)],
         knobs: knobs::SOFT_SHADOWS.into_iter().chain([layers_knob()]).collect(),
         functions: vec![light_shares::function_through(vec!["scalar"])],
         code: vec![("scalar", materials::kept_code!("share"; [extent]; [transparency, coloured_shadows]))],
-        meta: &[("is", "reference")],
+        meta: &[("is", "generator")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(
-            "Reference: rounding only (the technique's own places); the share of rays towards places across the light (with extent) meeting nothing before it, or with transparency the mean of the products of the shares the surfaces each meets let through, in f64.",
+            "Reference: rounding only (the technique's own places); the share of rays towards places across the light (with extent) meeting nothing before it, or with transparency the mean of the products of the shares the surfaces each meets let through, in f64; its truth by rays across the whole of the light.",
             mr_core::node_maker(|k| {
                 Box::new(Node {
                     rays: (k.get("rays") as u32).clamp(1, MOST),
@@ -84,14 +126,6 @@ pub fn reference() -> Component {
             }),
         )
     })
-}
-
-pub type Is<'s> = crate::nodes::light_shares::LightShares<'s>;
-
-/// The generator the type lists: the reference itself, so that its known answers vouch for what
-/// it feeds.
-pub fn component() -> Component {
-    Component { meta: &[("is", "generator")], ..reference() }
 }
 
 #[cfg(test)]
