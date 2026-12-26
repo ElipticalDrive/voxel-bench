@@ -2,7 +2,8 @@
 //! input node asked by a triangle query, the two queries joined, nearest wins) on the GPU as on
 //! the CPU; a mesh in front of, behind
 //! and inside the voxels resolved by the nearest hit, pixel by pixel; a mesh moved through its
-//! input between frames moving in the image. These name no part: the structures do. Two crowded
+//! input between frames moving in the image; a mesh alone asked by the device's hardware ray
+//! queries. These name no part: the structures do. Two crowded
 //! meshes' queries joined: where the CPU and the GPU differ, the triangles are met, exactly, at
 //! one distance.
 
@@ -100,6 +101,25 @@ fn the_mesh_structure_gives_the_same_image_on_cpu_and_gpu() {
             for (f, ((a, _), (b, _))) in there.iter().zip(&here).enumerate() {
                 let share = a.matching(b);
                 assert_eq!(share, 1.0, "mesh {m}, view {view:?}, frame {f}: {:.3} % equal", 100.0 * share);
+            }
+        }
+    }
+}
+
+/// The mesh alone asked by the device's own ray queries, the rays and the shading there, gives the
+/// image and the hits' cells, orientations and materials that every triangle tried on the CPU does,
+/// for boxes near and far, two views; skipped only where no device offers such queries.
+#[test]
+fn a_mesh_met_by_hardware_ray_queries_gives_the_same_image() {
+    let meshes = [around([9.3, 10.2, 8.6], 1.7), [around([23.4, 9.1, 24.2], 3.1), around([12.1, 5.3, 9.7], 2.3)].concat()];
+    for (m, mesh) in meshes.iter().enumerate() {
+        for view in [&[][..], LOW] {
+            let Some(there) = frames("mesh tris=hardware_triangle_query prim.place=gpu shade.place=gpu", false, mesh, view) else { return };
+            let here = frames("mesh", false, mesh, view).unwrap();
+            for (f, ((a, hits), (b, known))) in there.iter().zip(&here).enumerate() {
+                assert!(known.iter().any(|h| h[7] == MESH), "mesh {m}, view {view:?}: nothing met");
+                let other = hits.iter().zip(known).filter(|(h, k)| h[1..] != k[1..]).count();
+                assert_eq!((a.matching(b), other), (1.0, 0), "mesh {m}, view {view:?}, frame {f}: the image's share equal, the hits not");
             }
         }
     }
