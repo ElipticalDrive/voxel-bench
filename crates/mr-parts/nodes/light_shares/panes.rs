@@ -89,8 +89,7 @@ pub fn across<I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?Sized, 
 macro_rules! seen_wgsl {
     () => {
         "
-// A light of no extent: one ray along d (one cast site only: a second one beside the loop's
-// kept the GPU from ending).
+// A light of no extent: one ray along d, by the loop casting across the others.
 // Made without the feature extent: the same, every light of no extent.
 fn $self.seen(px: vec2<u32>, origin: vec3<f32>, l: Light, d: vec3<f32>) -> f32 {
     let e = light_extent(l, origin);

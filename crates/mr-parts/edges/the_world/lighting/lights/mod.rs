@@ -354,8 +354,7 @@ macro_rules! sum_wgsl {
             "
 // One channel after another: three exact sums live at once came out 1-2 steps high on some
 // pixels on the GPU (NVIDIA, as pointers or by value; the CPU equal). A light's share is asked
-// with the first channel and kept (the first 8; any further one asked again per channel), at
-// one place in the code: rays cast at two kept the GPU from ending.
+// with the first channel and kept (the first 8; any further one asked again per channel).
 fn $self.light_sum(p: vec3<f32>, first: vec3<f32>, weight: vec3<f32>", $params, ") -> vec3<f32> {
     var shares: array<vec3<f32>, 8>;
     var out = vec3<f32>(0.0);
