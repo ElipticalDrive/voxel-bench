@@ -968,6 +968,7 @@ L4  p  must   all g: Structure | not valid(g) <=> count(invalid(g)) > 0
               -- place cannot keep [N6h]; each refusal names the place and the reason
 L4c o:12-08 must all g: Structure, n: Node | "component(n) is a generator" => GeneratorNode in invalid(g) and shows(System, reason(n))
               -- by its meaning alone; the reason names the node and says it belongs outside the structure, feeding an input node
+L4d p  must   "a group made only of input nodes, read asynchronously, is refused by name"   -- until a program needs it: then built [L2a]
 L4b o:12-01 must "late edges whose open functions call each other in a cycle are a self-reference error, of its own kind, not a type mismatch: each call around the cycle asks for a frame further back, without end"
 L4a p  never  some c: Component, x | refuses(c, x) and x in "a named partner, a pairing, a position, a count"
 L5  o  must   all x | fails(x) => shows(System, x) and lives_on("the program")

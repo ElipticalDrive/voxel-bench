@@ -24,6 +24,8 @@
 - A structure naming a generator as one of its nodes is invalid, by the generator's meaning alone:
   the refusal names the node and says it belongs outside the structure, feeding an input node
   (owner, 2026-12-08).
+- **◇** A group made only of input nodes, read asynchronously, is refused by name; to be built
+  when a program needs it.
 - Failure is defined behaviour: a build that errors, a device limit or a crash is shown, and the
   program lives on.
 - A node may refuse an input outside the region it states, while running: the refusal is a
