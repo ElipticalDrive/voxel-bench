@@ -146,6 +146,7 @@ impl GpuSpine {
         if std::env::var_os("WGPU_BACKEND").is_none() {
             desc.backends = wgpu::Backends::VULKAN;
         }
+        let one = mr_core::backend::opening();
         let instance = wgpu::Instance::new(desc);
         let adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
         let first = |l: String| l.split(',').next().map(|f| f.trim().to_lowercase());
@@ -178,6 +179,7 @@ impl GpuSpine {
             ..Default::default()
         }))
         .map_err(|e| e.to_string())?;
+        drop(one);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: None,
             source: wgpu::ShaderSource::Wgsl(SHADER.into()),

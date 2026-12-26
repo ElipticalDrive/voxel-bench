@@ -150,11 +150,13 @@ mod tests {
             Ok(shared) => shared,
             Err(e) => return eprintln!("SKIPPED: {e}"),
         };
+        let one = mr_core::backend::opening();
         let instance = gpu::instance();
         let adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
         let adapter = &adapters[crate::paint::adapter(&adapters, &|_| true).unwrap()];
         assert_eq!(adapter.get_info().name, run.name, "a window is drawn by the GPU programs run on");
         let (device, queue) = pollster::block_on(adapter.request_device(&crate::paint::descriptor(adapter, Default::default()))).unwrap();
+        drop(one);
         assert!(on(&device, &queue, &adapter.get_info()).is_some());
         let window = Arc::new(Gpu::over(&device, &queue, &adapter.get_info()));
         let opened = Held::new(&window, shared::open(&window, &text, count).unwrap(), count);

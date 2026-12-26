@@ -9,7 +9,7 @@
 //! the system gives and state grows by readback).
 use std::any::Any;
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use crate::{
@@ -17,6 +17,14 @@ use crate::{
     compile::Shared,
     model::{Combine, Out},
 };
+
+/// Held by who looks for a device and opens it, until it is open: one at a time in a process, as a
+/// driver may crash where two threads list its devices at once (NVIDIA's did). It stands here and
+/// not in the API, as a process may hold the library of parts twice but this one once.
+pub fn opening() -> MutexGuard<'static, ()> {
+    static OPENING: Mutex<()> = Mutex::new(());
+    OPENING.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// A buffer of words on a back end's device; only that back end looks inside.
 pub type Buf = Arc<dyn Any + Send + Sync>;

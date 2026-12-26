@@ -315,6 +315,7 @@ impl Gpu {
     }
 
     pub(crate) fn open(wanted: &[&str]) -> Result<Gpu, String> {
+        let _one = mr_core::backend::opening();
         let instance = instance();
         let mut adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
         let named: Vec<_> = adapters.iter().map(|a| a.get_info()).map(|i| (i.name, i.device_type)).collect();
@@ -1164,6 +1165,22 @@ mod tests {
         let second = Gpu::shared(&slot, &[""]).unwrap();
         assert!(!Arc::ptr_eq(&first, &second));
         assert_eq!(read(&second).unwrap(), [7]);
+    }
+
+    /// GPUs opened on many threads at once, each its own, are opened one after the other: the
+    /// driver is never asked for its devices by two at once, where it may crash the process.
+    #[test]
+    fn gpus_are_opened_on_many_threads_at_once() {
+        // Each round begins with none open, as the driver is least ready then.
+        for _ in 0..6 {
+            let opened = std::thread::scope(|s| {
+                let all: Vec<_> = (0..4).map(|_| s.spawn(|| Gpu::open(&[""]))).collect();
+                all.into_iter().map(|t| t.join().unwrap()).collect::<Result<Vec<_>, _>>()
+            });
+            if let Err(e) = opened {
+                return eprintln!("SKIPPED: {e}");
+            }
+        }
     }
 
     /// A call the device finished long before anything asked is no late one, however short its limit
