@@ -459,9 +459,9 @@ impl Program {
             }
             let on = crate::far::diverted(structure, [machine]);
             let wrong = Program::gathered(&on, lib, options, None, outer, To::JudgeDiverted).err().unwrap_or_default();
-            refused.extend(wrong.into_iter().filter(|e| !own.contains(e)).map(|e| Invalid {
-                reason: format!("with machine `{machine}` lost, on its fallback unit `{}`: {}", unit.name, e.reason),
-                ..e
+            refused.extend(wrong.into_iter().filter(|e| !own.contains(e)).map(|mut e| {
+                e.reason = format!("with machine `{machine}` lost, on its fallback unit `{}`: {}", unit.name, e.reason);
+                e
             }));
         }
         refused
