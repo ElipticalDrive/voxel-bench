@@ -1,7 +1,7 @@
 //! Known answers, derived by hand. A ray meets a triangle's plane at
 //! `t = n . (a - o) / n . d` (`n = (b - a) x (c - a)`); the hit's orientation is `n / |n|`,
 //! turned back towards the ray's side; its cell is the cell holding the point 1/1024 past the hit
-//! along the ray (`ray_query::cell_behind`). Its weights `[w1, w2]` are those of corners b and c
+//! along the ray, or deeper where it grazes (`ray_query::cell_behind`). Its weights `[w1, w2]` are those of corners b and c
 //! at the point met, `p = a + w1 (b - a) + w2 (c - a)`: on the right triangle T below (corners
 //! (0, 0), (4, 0), (0, 4)) the point (x, y) weighs `[x / 4, y / 4]`; its id is the index of the
 //! triangle met in the list plus one.
@@ -124,6 +124,24 @@ fn own() -> Vec<Known> {
                     (ray([1.0, 1.0, 20010.0], [0.0, 0.0, -1.0]), 100.0, hit(10.0, [1, 1, 19999], UP, 2, on_t(1.0, 1.0), 1)),
                 ],
             )],
+        },
+        Known {
+            name: "far from the origin a triangle grazed, 1 across in 1024 along: the cell behind it",
+            at: vec![],
+            // T at z = 20000 from 1/512 under it along (1, 0, 1/1024): t = 2, at (3, 0.5). The point
+            // past it along the ray by 2^-20 of its size, some 1/50, lies 1/50000 above T, which
+            // rounds to 20000; as deep as 1/50 it is in the cell above. From 1/512 above T, down:
+            // the cell below.
+            frames: {
+                let graze = |side: f32| ray([1.0, 0.5, 20000.0 - side / 512.0], [1.0, 0.0, side / 1024.0]);
+                vec![frame(
+                    vec![t(19995.0, 2)],
+                    vec![
+                        (graze(1.0), 100.0, hit(2.0, [3, 0, 20000], DOWN, 2, on_t(3.0, 0.5), 1)),
+                        (graze(-1.0), 100.0, hit(2.0, [3, 0, 19999], UP, 2, on_t(3.0, 0.5), 1)),
+                    ],
+                )]
+            },
         },
         Known {
             name: "a slanted triangle: its real orientation",

@@ -112,5 +112,5 @@ impl<S, H: Deref<Target: laid::Indexed<S>>, C: Camera> Slabs<S, H, C> {
 /// The hit `s` along `line` in a slab of `material`.
 #[inline]
 pub fn met<O: Members>(none: O, line: &Line, (s, material): (f64, u16)) -> Hit<O> {
-    Hit::of(none, s as f32, ray_query::cell_behind64(line.o, line.d, s), material)
+    Hit::of(none, s as f32, ray_query::cell_behind64(line.o, line.d, s, line.d), material)
 }

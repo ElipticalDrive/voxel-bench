@@ -33,7 +33,7 @@ impl Finds for Mesh {
     fn find<O: Members>(&self, ray: &Ray, tmax: f32, none: O) -> Option<Hit<O>> {
         let (o, d) = (ray.origin.map(f64::from), ray.dir.map(f64::from));
         let hit = |t, n, facing, i, tri: &Triangle| {
-            let hit = Hit::of(none, t as f32, ray_query::cell_behind64(o, d, t), tri.material);
+            let hit = Hit::of(none, t as f32, ray_query::cell_behind64(o, d, t, reference::into(n, facing)), tri.material);
             hit.orientation(|| triangles::orientation(n, facing))
                 .with::<ray_query::Weights>(|| reference::weights_of(tri, i, o, d, t).into())
                 .with::<ray_query::Exit>(|| t as f32)

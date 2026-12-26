@@ -35,8 +35,8 @@ pub fn hit<I: Meets, O: Members>(
     none: O,
 ) -> Option<Hit<O>> {
     let (t, i, facing) = met?;
-    let hit = Hit::of(none, t, cell_behind(ray, t, behind), items.material(i));
-    let hit = hit.orientation(|| items.orientation(i, facing));
+    let n = items.orientation(i, facing);
+    let hit = Hit::of(none, t, cell_behind(ray, t, n, behind), items.material(i)).orientation(|| n);
     Some(hit.with::<Weights>(|| items.weights(i, ray.origin, ray.dir).into()))
 }
 

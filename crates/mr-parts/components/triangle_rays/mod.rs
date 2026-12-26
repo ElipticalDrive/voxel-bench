@@ -34,7 +34,7 @@ pub fn hits<I: Members, O: Members, C: Camera + ?Sized>(node: &Node, px: [u32; 2
     let ray = cam.ray(px, screen);
     let (o, d) = (ray.origin.map(f64::from), ray.dir.map(f64::from));
     let hit = |t, n, facing, i, tri: &triangles::Triangle| {
-        let hit = Hit::of(gives, t as f32, ray_query::cell_behind64(o, d, t), tri.material);
+        let hit = Hit::of(gives, t as f32, ray_query::cell_behind64(o, d, t, reference::into(n, facing)), tri.material);
         let hit = hit.orientation(|| triangles::orientation(n, facing)).placed(&ray);
         hit.with::<ray_query::Weights>(|| reference::weights_of(tri, i, o, d, t).into())
     };

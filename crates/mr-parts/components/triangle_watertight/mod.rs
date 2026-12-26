@@ -102,8 +102,9 @@ impl Finds for Mesh {
             }
         }
         best.map(|(t, tri, facing, i)| {
-            Hit::of(none, t, ray_query::cell_behind(ray, t, self.1), tri.material)
-                .orientation(|| tri.orientation(facing))
+            let n = tri.orientation(facing);
+            Hit::of(none, t, ray_query::cell_behind(ray, t, n, self.1), tri.material)
+                .orientation(|| n)
                 .with::<ray_query::Weights>(|| (triangles::weights(tri.corners, o, d), i + 1).into())
                 .with::<ray_query::Exit>(|| t)
         })

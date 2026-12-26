@@ -50,7 +50,7 @@ impl Finds for Plane {
         if !(0.0..=tmax).contains(&t) {
             return None;
         }
-        let hit = Hit::of(none, t, super::cell_behind(ray, t, super::BEHIND), 1).orientation(|| [0.0, 1.0, 0.0]);
+        let hit = Hit::of(none, t, super::cell_behind(ray, t, [0.0, 1.0, 0.0], super::BEHIND), 1).orientation(|| [0.0, 1.0, 0.0]);
         Some(hit.with::<Mark>(|| {
             MARKS.fetch_add(1, Ordering::Relaxed);
             GIVEN
@@ -79,7 +79,7 @@ fn $self.query.cast(ray: Ray, tmax: f32) -> $type.query {
     if (!(ray.dir.y < 0.0 && ray.origin.y > 0.0)) { return h; }
     let t = -ray.origin.y / ray.dir.y;
     if (!(t <= tmax)) { return h; }
-    let cell = ray_query_cell_behind(ray, t, 1.0 / 1024.0);
+    let cell = ray_query_cell_behind(ray, t, vec3<f32>(0.0, 1.0, 0.0), 1.0 / 1024.0);
     h.t = t; h.cx = cell.x; h.cy = cell.y; h.cz = cell.z; h.material = 1u;
 $holds query.orientation
     h.nx = 0.0; h.ny = 1.0; h.nz = 0.0;

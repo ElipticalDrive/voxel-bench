@@ -65,8 +65,9 @@ pub fn hits<I: Members, O: Members, C: Camera + ?Sized>(
             let ray = cam.ray([x, y], screen);
             let met = meet::meet_prepared(&prepared, ray.origin, ray.dir, node.tmax);
             if let Some((t, facing)) = met {
-                let cell = ray_query::cell_behind(&ray, t, ray_query::BEHIND);
-                let hit = Hit::of(gives, t, cell, tri.material).orientation(|| tri.orientation(facing))
+                let n = tri.orientation(facing);
+                let cell = ray_query::cell_behind(&ray, t, n, ray_query::BEHIND);
+                let hit = Hit::of(gives, t, cell, tri.material).orientation(|| n)
                 .placed(&ray)
                 .with::<ray_query::Weights>(|| {
                     (triangles::weights(tri.corners, ray.origin, ray.dir), i + 1).into()

@@ -74,6 +74,12 @@ fn plane(tri: &Triangle, ray: &Ray, tmax: f64) -> Option<(f64, V)> {
     (t >= 0.0 && f64::from(t as f32) <= tmax).then_some((t, n))
 }
 
+/// The way into a triangle of normal `n` from the side a ray met it on (`facing`: the side `n`
+/// points to), as long as `n`: behind the triangle, for that ray.
+pub fn into(n: V, facing: bool) -> V {
+    if facing { n.map(|c| -c) } else { n }
+}
+
 /// Which of equally near triangles is hit.
 #[derive(Clone, Copy)]
 enum Overlap {

@@ -19,13 +19,13 @@ fn $self.pixel_hit(i: u32, tri: Triangle, prepared: TrianglePrepared, px: vec2<u
     let met = triangle_meet_prepared(prepared, o, d, tmax);
     if (met.x < 0.0) { return h; }
     let t = met.x;
-    // The edge type's cell of a hit (ray_query::BEHIND).
-    let cell = ray_query_cell_behind(ray, t, 1.0 / 1024.0);
-    h.t = t; h.cx = cell.x; h.cy = cell.y; h.cz = cell.z; h.material = tri.material;
-$holds hits.orientation
     let n = triangle_cross(prepared.e1, prepared.e2);
     let l = sqrt(n.x * n.x + n.y * n.y + n.z * n.z);
     let m = n / select(-l, l, met.y > 0.0);
+    // The edge type's cell of a hit (ray_query::BEHIND).
+    let cell = ray_query_cell_behind(ray, t, m, 1.0 / 1024.0);
+    h.t = t; h.cx = cell.x; h.cy = cell.y; h.cz = cell.z; h.material = tri.material;
+$holds hits.orientation
     h.nx = m.x; h.ny = m.y; h.nz = m.z;
 $end
 $holds hits.weights
