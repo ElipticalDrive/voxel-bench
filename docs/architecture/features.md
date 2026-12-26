@@ -17,7 +17,8 @@
   of refraction, and every other particular effect of light are each a feature (owner,
   2026-11-30). So are bloom, the emulation of light's interaction with fluids (haze and fog,
   the cyan tint under water) and every other interaction of light with a surface (owner,
-  2026-12-01).
+  2026-12-01). **◇** The media between the surfaces a ray passes, each surface's light dimmed only
+  by those before it, are a feature beside the media themselves, and mean nothing without them.
 - Textures are a feature and one the bench cannot be without: every block must be able to
   have a texture, a picture on its faces in place of one flat colour (owner, 2026-12-07).
   Textures are two layers (owner, 2026-12-07): one texture map per world, a single picture
@@ -47,7 +48,8 @@
   material lets through is a plain number of the material, which a texture may refine, so
   transparency needs no textures (owner, 2026-12-23).
   **◇** What passes is the number times the texture's share, per colour, so a coloured pane
-  colours the light; where no texture is mapped it is the number. A ray towards a light is
+  colours the light; where no texture is mapped it is the number. Touching cells that let light
+  through have no surface between them ([The world's input](world-input.md)). A ray towards a light is
   reduced by what each surface it meets lets through, as the eye's is; whether the light's share
   keeps that per colour is the feature of coloured shadows ([The world's input](world-input.md)).
   Every mesh states coordinates into the same map for each corner of its triangles, never

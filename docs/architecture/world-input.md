@@ -63,16 +63,39 @@
   out lights that nowhere reach it changes nothing in the picture.
   Media are a job of their own (owner, 2026-12-10): the lighting part also describes the
   world's media, as data of the world beside its lights: each a participating medium fully
-  described, where it lies (a box), what it takes away of the light per unit of distance and
+  described, what it takes away of the light per unit of distance and
   which share of that it scatters (each per colour channel), the light it gives of its own,
   its phase's anisotropy, the height over which it halves and the height that is stated at,
   and its index of refraction (owner, 2026-12-11: widened to all a medium may later need),
   each field with a value meaning nothing; whether a frame shows media is a feature
-  requested with the view, a knob of the view input as lighting and textures are; and a
-  medium node type realises it, taking the shaded colour, the camera's rays, the query and
-  the world's lighting part, and giving the colour seen through the media, in the form. So media combine with any surface technique,
-  and no surface technique has a medium variant of its own. **◇** A technique is of the
-  medium type only where its meaning is the colour behind it changed along the ray to the
+  requested with the view, a knob of the view input as lighting and textures are. So media
+  combine with any surface technique, and no surface technique has a medium variant of its own.
+  Where a medium lies is said by the world's cells, by material. **◇** The media are a list by
+  material: the first is the one around the cells, filling the space no cell fills, and the one
+  at number m fills the cells of material m; past the end of the list there is none.
+  Two touching cells that let light through and are of one material have no border: they are one
+  continuous body, whose inner faces dim, colour and count as nothing. Of different materials they
+  have a border and no surface: no face of its own dims or colours the light there, but what
+  changes from one medium to the next acts, so refraction at the border stays possible. Towards
+  empty space each has its surface (owner, 2026-12-25). **◇** Whether a cell lets light through is
+  said by its material's number, not by a texture on a face, as such a border has no face. It is
+  decided in one place, for the eye's rays and those towards a light alike, which tells
+  whoever asks where along the ray the medium changes.
+  **◇** The media are met along a ray in the order of their distance, each over the stretch of the
+  ray inside it: the space before the first cell, a body of touching cells of one material as one
+  stretch, the space behind it.
+  **◇** Two node types realise them. One gives, asked over any stretch of a ray, what one medium
+  does to the light there: the share of it kept, and the light added; it takes the media, the
+  sky, the lights and their shares. The other takes the shaded colour, the camera's rays, the
+  query, the light the materials let through and the first's answers, walks each ray up to the
+  surface that stops it, and gives the colour seen through the media, in the form. So a technique
+  for a medium is written once, whoever walks the ray.
+  **◇** Media between surfaces are a feature of their own: with it the light of each surface a ray
+  passes is dimmed by the media before that surface alone, the shading that goes on through
+  surfaces asking the same node over the stretches behind the first. Without it the media of the
+  whole ray are applied to the finished colour, so any shading goes with them.
+  **◇** A technique is of the
+  medium type only where its meaning is what a medium does to the light on its way to the
   eye; one that fits only by a special case stays of the type it is of. **◇** The world
   describes more than its techniques render: a technique reads only the fields it uses, and a
   reference of a technique (or of the medium type) meeting a medium whose field it does not
@@ -80,9 +103,8 @@
   the emission, the anisotropy and the index of refraction are described by the world and
   rendered by no technique.
   **◇** A medium's shapes compose within its one description, the same for every world: its
-  box, and its extinction stated at the height `base`, halving over `halving` of height going
-  up (going down where negative; even where 0); the media of a list are met along a ray in the
-  list's order, each taking the colour the one before gave. What a ray meets of a medium, its
+  extinction stated at the height `base`, halving over `halving` of height going
+  up (going down where negative; even where 0). What a ray meets of a medium, its
   optical depth over a stretch, is written once with the description (and once exactly, for
   references), and every reader of media takes it, so a new shape is a field of the
   description and a factor of that depth: never a technique, a reference, a program or a
