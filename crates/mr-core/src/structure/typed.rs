@@ -202,7 +202,8 @@ impl<'s> Node<'s> {
 /// ([`NodeType::before`](crate::NodeType::before)), `of` per output the inputs its data comes
 /// from, as `output: [inputs]` ([`NodeType::of`](field@crate::NodeType::of)),
 /// `checked_by` the node types checking a source's
-/// contract ([`CheckedBy`](crate::CheckedBy)), each as `(what it takes) -> (what it gives)`.
+/// contract ([`CheckedBy`](crate::CheckedBy)), each as `(what it takes) -> (what it gives)`,
+/// `cases` its corner cases ([`Case`](crate::Case)).
 #[macro_export]
 macro_rules! node_type {
     (
@@ -218,6 +219,7 @@ macro_rules! node_type {
         $(may_give { $($extra:ident: $given:ty),* $(,)? })?
         $(of { $($made:ident: [$($source:ident),* $(,)?]),* $(,)? })?
         $(checked_by { $(($($checks:ty),*) -> ($($finds:ty),*)),* $(,)? })?
+        $(cases { $($case:expr),* $(,)? })?
         form: $form:expr $(,)?
     ) => {
         #[doc = $doc]
@@ -242,6 +244,7 @@ macro_rules! node_type {
                     inputs: vec![$($crate::EdgeOf::of::<$checks>()),*],
                     outputs: vec![$($crate::EdgeOf::of::<$finds>()),*],
                 }),*)?],
+                cases: vec![$($($case),*)?],
                 form: $form,
             }
         }

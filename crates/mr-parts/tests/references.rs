@@ -202,7 +202,7 @@ fn every_technique_scores_against_its_reference() {
 /// this one place for the whole run and for one component alone
 /// ([`the_components_mr_check_one_names`]): what [`mr_core::check::checked`] lists is scored
 /// somewhere, not only refused; every declared mode of every knob of it is tried, and the score
-/// names it (but a corner case the component decides: never swept, its modes its known answers'); a reference against itself is 100 % wherever it runs ([`matches_itself`]); on values
+/// names it (but a corner case the component covers: never swept, its modes its known answers'); a reference against itself is 100 % wherever it runs ([`matches_itself`]); on values
 /// made inside the regions a reference states for a corner case, a technique compared with that
 /// reference is scored (what it answers there otherwise than it states is measured and said,
 /// [`Score::otherwise`], and breaks no rule). (That the
@@ -217,7 +217,7 @@ fn its_rules(lib: &Library, checked: &[&str], name: &str, scores: &[Score]) -> R
         broken.push(format!("{name} was not scored anywhere: {:?}", said()));
     }
     let mut modes = 0;
-    let decided = |knob: &str| c.cases.decides.iter().any(|d| d.knob == knob);
+    let decided = |knob: &str| c.cases.covers.iter().any(|d| d.knob == knob);
     for k in c.knobs.iter().filter(|k| !decided(k.name)) {
         for m in k.modes {
             modes += 1;
@@ -235,12 +235,12 @@ fn its_rules(lib: &Library, checked: &[&str], name: &str, scores: &[Score]) -> R
         against.dedup();
         for reference in against {
             let Some(r) = lib.component(reference) else { continue };
-            for case in r.cases.decides.iter().filter(|d| !d.made.is_empty()) {
-                let on_made = |s: &&&Score| s.reference == reference && s.made == Some(case.knob);
-                let states = |s: &&&Score| s.outcome.is_ok() && s.cases.iter().any(|(c, _)| *c == case.knob);
+            for case in r.cases.covers.iter().filter(|d| !d.case.made.is_empty()) {
+                let on_made = |s: &&&Score| s.reference == reference && s.made == Some(case.case.name);
+                let states = |s: &&&Score| s.outcome.is_ok() && s.cases.iter().any(|(c, _)| *c == case.case.name);
                 stated += of.iter().filter(on_made).filter(states).count();
                 if !of.iter().filter(on_made).any(|s| s.outcome.is_ok()) {
-                    broken.push(format!("{name}: not scored on made {}", case.knob));
+                    broken.push(format!("{name}: not scored on made {}", case.case.name));
                 }
             }
         }
@@ -2688,7 +2688,7 @@ fn set(name: &'static str, case: &'static str, mode: Mode, stated: &'static str)
     let lib = mr_parts::library();
     let mut c = lib.component(name).expect("listed");
     c.meta = compared(&lib, &c);
-    c.cases = Cases { decides: vec![], rank: None, keeps: vec![Keeps { case, mode: stated, apis: &[] }], ..Default::default() };
+    c.cases = Cases { covers: vec![], rank: None, keeps: vec![Keeps { case, mode: stated, apis: &[] }], ..Default::default() };
     for k in &mut c.knobs {
         k.modes = &[];
         if k.name == case {
@@ -2714,10 +2714,10 @@ fn values_made_for_a_case_meet_it() {
     let mut jobs: Vec<(Group, (&'static str, SetAs))> = vec![];
     for name in references(&lib) {
         let r = lib.component(name).unwrap();
-        for case in r.cases.decides.iter().filter(|d| !d.made.is_empty()) {
+        for case in r.cases.covers.iter().filter(|d| !d.case.made.is_empty()) {
             let knob = r.knobs.iter().find(|k| k.name == case.knob).expect("the case's knob");
             let modes: Vec<Mode> =
-                knob.modes.iter().filter(|m| case.any.is_none_or(|a| a.name != m.name)).copied().collect();
+                knob.modes.iter().filter(|m| case.case.any.is_none_or(|a| a.name != m.name)).copied().collect();
             for planted in &modes {
                 for stated in modes.iter().filter(|m| m.name != planted.name) {
                     jobs.push(((name, case.knob, planted.name), (name, Some((case.knob, *planted, stated.name)))));
@@ -2738,12 +2738,12 @@ fn values_made_for_a_case_meet_it() {
     let (mut tried, mut met_only_there) = (0, 0);
     for name in references(&lib) {
         let r = lib.component(name).unwrap();
-        for case in r.cases.decides.iter().filter(|d| !d.made.is_empty()) {
+        for case in r.cases.covers.iter().filter(|d| !d.case.made.is_empty()) {
             let on_made =
-                |s: &Score| case.made.iter().all(|m| s.regions.iter().any(|r| r.1 == m.name));
+                |s: &Score| case.case.made.iter().all(|m| s.regions.iter().any(|r| r.1 == m.name));
             let knob = r.knobs.iter().find(|k| k.name == case.knob).expect("the case's knob");
             let modes: Vec<Mode> =
-                knob.modes.iter().filter(|m| case.any.is_none_or(|a| a.name != m.name)).copied().collect();
+                knob.modes.iter().filter(|m| case.case.any.is_none_or(|a| a.name != m.name)).copied().collect();
             let mut usual_alike = true;
             let mut case_held = false;
             for planted in &modes {
@@ -2801,7 +2801,7 @@ enum Wrong {
 fn on_edges(wrong: Wrong, planted: Arc<Mutex<BTreeSet<Vec<u32>>>>) -> Component {
     let lib = mr_parts::library();
     let mut c = lib.component("face_rays").expect("listed");
-    let any = c.cases.decides.iter().find(|d| d.knob == "edge").and_then(|d| d.any).expect("a case left free");
+    let any = c.cases.covers.iter().find(|d| d.knob == "edge").and_then(|d| d.case.any).expect("a case left free");
     let form = c.outputs[0].stored_form().expect("hits are stored");
     let cell = ["cx", "cy", "cz"].map(|n| form.fields.iter().find(|f| f.name == n).expect("a field of the cell").word);
     c.meta = compared(&lib, &c);

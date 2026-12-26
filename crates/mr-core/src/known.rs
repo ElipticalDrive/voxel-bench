@@ -186,7 +186,7 @@ fn set(c: &Component, known: &Known) -> Result<Component, String> {
     let mut c = c.clone();
     for &(knob, word) in &known.at {
         let refused = |why: String| format!("{}: stated at `{knob}` `{word}`: {why}", known.name);
-        let free = c.cases.decides.iter().find(|d| d.knob == knob).and_then(|d| d.any);
+        let free = c.cases.covers.iter().find(|d| d.knob == knob).and_then(|d| d.case.any);
         let Some(k) = c.knobs.iter_mut().find(|k| k.name == knob) else {
             return Err(refused(format!("the component declares no knob `{knob}`")));
         };
@@ -477,8 +477,8 @@ fn passed(c: &Component) -> Result<Vec<Known>, String> {
 pub const FEWEST: usize = 2;
 
 /// [`trust`] for a reference, which something is scored against: it needs [`FEWEST`] known
-/// answers at least, and one covering each mode of each corner case it decides
-/// ([`crate::Cases::decides`]), else techniques stating that mode would be held to something
+/// answers at least, and one covering each mode of each corner case it covers
+/// ([`crate::Cases::covers`]), else techniques stating that mode would be held to something
 /// unproved. The one rule, for the check of every component as for the library's tests.
 pub fn trust_reference(c: &Component) -> Result<usize, String> {
     let all = passed(c)?;
@@ -486,15 +486,15 @@ pub fn trust_reference(c: &Component) -> Result<usize, String> {
     if n < FEWEST {
         return Err(format!("{n} known answer(s): a reference needs {FEWEST} at least, so that one planted in another's place is caught"));
     }
-    for case in &c.cases.decides {
-        let Some(k) = c.knobs.iter().position(|k| k.name == case.knob) else {
-            return Err(format!("it decides case `{}`, which is no knob of it", case.knob));
+    for crate::Covers { case, knob } in &c.cases.covers {
+        let Some(k) = c.knobs.iter().position(|k| k.name == *knob) else {
+            return Err(format!("it covers case `{}` by `{knob}`, which is no knob of it", case.name));
         };
         let free = case.any.map(|a| a.value);
         let modes: Vec<crate::Mode> = c.knobs[k].modes.iter().copied().filter(|m| Some(m.value) != free).collect();
         for mode in &modes {
             if !covered(c, &all, k, *mode, &modes)? {
-                let (case, mode) = (case.knob, mode.name);
+                let (case, mode) = (case.name, mode.name);
                 return Err(match modes.len() {
                     1 => format!("case `{case}`, mode `{mode}`: no known answer states it (its only mode, so no answer can be shown to differ in another)"),
                     _ => format!("case `{case}`, mode `{mode}`: no known answer at it differs from what another mode of the case gives"),

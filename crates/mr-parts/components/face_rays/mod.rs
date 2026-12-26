@@ -1,13 +1,8 @@
 //! The reference of faces seen through a camera: each pixel's camera ray met with every face
 //! of the set from its front, up to `view_reach` along it; the nearest kept; a miss where none is met.
-//! Of faces met at equal t (the corner case `tie`, a nearest-wins scatter's): knob `tie` 0 the
-//! first by the faces' shared order ([`faces::tie_key`]), 1 the first in the set as given, 2 the
-//! last; free mode `any`, each by `rank` in the order of the set.
-//! Of a ray that without rounding ([`Camera::exact`]) meets an edge of faces exactly (the corner
-//! case `edge`): knob `edge` 0 the side the ray falls on as it is cast (rounded); free mode
-//! `any`, by rank that and then what a ray sees that passes the edge on each side of it: the
-//! face there, or past an outer edge what lies behind. A ray beside an edge, however little, is no
-//! such ray.
+//! It covers its type's corner cases ([`face_hits::TIE`], [`face_hits::EDGE`]) by knobs of their
+//! names; left free, those met at equal t by `rank` in the order of the set, and at an edge first
+//! the side the ray falls on as it is cast.
 mod known;
 
 use crate::edges::{
@@ -17,7 +12,8 @@ use crate::edges::{
     field,
     ray_query::{self, Hit, Members, laid},
 };
-use mr_core::{Extent, Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
+use crate::nodes::face_hits;
+use mr_core::{Extent, Access, Component, Covers, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
 
 pub struct Node {
     tmax: f32,
@@ -32,8 +28,6 @@ pub struct Node {
 }
 
 /// The modes of the knob `tie`.
-const TIE: &[mr_core::Mode] = &[mr_core::Mode { value: 0.0, name: "ordered" }, mr_core::Mode { value: 1.0, name: "first" }, mr_core::Mode { value: 2.0, name: "last" }];
-
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let cam = io.input::<camera::Value>(0).clone();
@@ -163,21 +157,15 @@ pub fn hits<I: Members, O: Members, C: Camera + ?Sized>(
 ray_query::holdings!(hits<C: Camera>(node: &Node, px: [u32; 2], screen: [u32; 2], cam: &C,
     set: &faces::Value) -> Hit<O>; sets);
 
-pub type Is<'s> = crate::nodes::face_hits::FaceHits<'s>;
+pub type Is<'s> = face_hits::FaceHits<'s>;
 
 pub fn component() -> Component {
     Component {
         inputs: vec![camera::port("camera"), faces::port("faces"), camera_data::port("view")],
         outputs: vec![ray_query::casting(field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION))],
         knobs: vec![
-            mr_core::KnobDecl { name: "tie", default: Some(0.0), doc: "of faces met at equal t: 0 by the shared order, 1 the first given, 2 the last given, 3 any (the one of `rank`)", modes: TIE, ..Default::default() },
-            mr_core::KnobDecl {
-                name: "edge",
-                default: Some(0.0),
-                doc: "of a ray meeting an edge of faces exactly: 0 the side it falls on as cast, 1 any side (the one of `rank`)",
-                modes: &[mr_core::Mode { value: 0.0, name: "cast" }],
-                ..Default::default()
-            },
+            face_hits::TIE.knob(),
+            face_hits::EDGE.knob(),
             ray_query::rank_knob(),
         ],
         functions: vec![FnDecl {
@@ -190,11 +178,7 @@ pub fn component() -> Component {
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),
         cases: mr_core::Cases {
-            decides: vec![
-                mr_core::Case { knob: "tie", any: ray_query::any(3.0), made: &[camera::BETWEEN, camera_data::ODD] },
-                // Met by the values made for `tie`: those cameras send rays along edges too.
-                mr_core::Case { knob: "edge", any: ray_query::any(1.0), ..Default::default() },
-            ],
+            covers: vec![Covers::of(face_hits::TIE), Covers::of(face_hits::EDGE)],
             rank: Some(ray_query::RANK),
             ..Default::default()
         },

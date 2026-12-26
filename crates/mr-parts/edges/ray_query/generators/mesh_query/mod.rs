@@ -2,13 +2,9 @@
 //! ray's distance to it along the plane's normal runs out, the point kept if the ray passes on
 //! the inner side of all three edges (decided exactly, [`triangles::sides`]); the nearest
 //! kept. Slow by design and simple enough to trust.
-//! Corner cases: `edge`, whether a point on an edge or corner is the triangle's (`closed`, the
-//! default, or `open`; free `any`: the answers of either); `overlap`, which of equally near triangles is hit (the `first`
-//! listed, the default, or the `last`; free `any`: each of them); `plane`, a ray in a triangle's plane: it meets
-//! it nowhere (`miss`, as the edge type says); `start`, a triangle the ray starts on, so that its
-//! `t` is 0: met there (`met`, the default) or left out, what lies behind it hit (`missed`; free
-//! `any`: the answers of either). Of the answers a free case allows it gives the one of knob
-//! `rank`.
+//! It covers its type's corner cases ([`triangles_query::EDGE`], [`reference::OVERLAP`],
+//! [`reference::PLANE`], [`triangles_query::START`]) by knobs of their names; of the answers a free
+//! case allows it gives the one of knob `rank`.
 //! As the reference it may be given instances: it then tries each triangle of each copy, placed as
 //! it is reached ([`instances::each`]). The generator takes none.
 mod known;
@@ -20,7 +16,8 @@ use crate::edges::{
     ray_query::{self, Finds, Hit, Members},
     triangles::{self, Triangle, reference::{self, Rules}},
 };
-use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
+use crate::nodes::triangles_query;
+use mr_core::{Access, Case, Component, Covers, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
 
 pub struct Mesh {
     triangles: triangles::Value,
@@ -89,41 +86,15 @@ pub fn reference() -> Component {
     }
 }
 
-/// Where rays meet edges and corners: a mesh whose triangles touch, asked along faces and through
-/// edges; and copies of one, placed so that they touch as well.
-const TOUCHING: &[mr_core::Region] = &[triangles::TOUCHING, ray_query::CONTACTS];
-const TOUCHING_COPIES: &[mr_core::Region] = &[triangles::TOUCHING, instances::WHOLE, ray_query::CONTACTS];
+/// The cases it covers.
+const CASES: [Case; 4] = [triangles_query::EDGE, reference::OVERLAP, reference::PLANE, triangles_query::START];
 
 /// The query over a mesh in place; `placing`: reading instances on its second input.
 fn declared(placing: bool) -> Component {
     Component {
         inputs: vec![triangles::port("triangles")],
         outputs: vec![ray_query::port("query").gives(ray_query::ORIENTATION).gives(ray_query::WEIGHTS).gives(ray_query::EXIT)],
-        knobs: vec![
-            mr_core::KnobDecl {
-                name: "edge",
-                default: Some(0.0),
-                doc: "a point on an edge or corner: 0 closed (the triangle's), 1 open (not), 2 any",
-                modes: &[mr_core::Mode { value: 0.0, name: "closed" }, mr_core::Mode { value: 1.0, name: "open" }],
-                ..Default::default()
-            },
-            mr_core::KnobDecl {
-                name: "overlap",
-                default: Some(0.0),
-                doc: "of equally near triangles: 0 the first listed, 1 the last, 2 any",
-                modes: &[mr_core::Mode { value: 0.0, name: "first" }, mr_core::Mode { value: 1.0, name: "last" }],
-                ..Default::default()
-            },
-            mr_core::KnobDecl { name: "plane", default: Some(0.0), doc: "a ray in a triangle's plane: 0 misses it", modes: &[mr_core::Mode { value: 0.0, name: "miss" }], ..Default::default() },
-            mr_core::KnobDecl {
-                name: "start",
-                default: Some(0.0),
-                doc: "a triangle the ray starts on (t = 0): 0 met, 1 missed (what is behind it hit), 2 any",
-                modes: &[mr_core::Mode { value: 0.0, name: "met" }, mr_core::Mode { value: 1.0, name: "missed" }],
-                ..Default::default()
-            },
-            ray_query::rank_knob(),
-        ],
+        knobs: CASES.iter().map(Case::knob).chain([ray_query::rank_knob()]).collect(),
         functions: vec![FnDecl {
             reads: (0..=usize::from(placing)).map(|input| Read::Input { input, how: Access::AtAny }).collect(),
             writes: vec![Write::Output { port: 0, how: Out::Callable }],
@@ -134,13 +105,7 @@ fn declared(placing: bool) -> Component {
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),
         cases: mr_core::Cases {
-            decides: vec![
-                mr_core::Case { knob: "edge", any: ray_query::any(2.0), made: if placing { TOUCHING_COPIES } else { TOUCHING } },
-                mr_core::Case { knob: "overlap", any: ray_query::any(2.0), ..Default::default() },
-                mr_core::Case { knob: "plane", ..Default::default() },
-                // The rays made for `edge` start on triangles too: none are made for it again.
-                mr_core::Case { knob: "start", any: ray_query::any(2.0), ..Default::default() },
-            ],
+            covers: CASES.map(Covers::of).to_vec(),
             rank: Some(ray_query::RANK),
             ..Default::default()
         },
@@ -151,7 +116,7 @@ fn declared(placing: bool) -> Component {
     }
 }
 
-pub type Is<'s> = crate::nodes::triangles_query::TrianglesQuery<'s>;
+pub type Is<'s> = triangles_query::TrianglesQuery<'s>;
 
 /// The generator the type lists: the reference itself (of a mesh in place), so that its known
 /// answers vouch for what it feeds.

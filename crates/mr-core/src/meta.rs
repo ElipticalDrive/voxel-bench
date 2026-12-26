@@ -778,6 +778,30 @@ fn start_misfit(made: &Made, t: &str, name: &str, c: &Component) -> Option<Strin
     })
 }
 
+/// Why what component `name` (`c`) states of corner cases is none its node type `t` (`ty`)
+/// describes ([`NodeType::cases`]), if so, naming the case: an answer it states, or a case it covers
+/// as a reference, whose knob gives none but the case's answers.
+fn case_misfit(t: &str, ty: &NodeType, name: &str, c: &Component) -> Option<String> {
+    let said = |why: String| Some(format!("component `{name}` of node type `{t}`: {why}"));
+    let quoted = |all: Vec<&str>| if all.is_empty() { "none".to_string() } else { all.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ") };
+    let described = |case: &str| ty.cases.iter().find(|k| k.name == case);
+    let undescribed = |case: &str| format!("the corner case `{case}`, which its type does not describe (described: {})", quoted(ty.cases.iter().map(|k| k.name).collect()));
+    for k in &c.cases.keeps {
+        let Some(case) = described(k.case) else { return said(format!("it states an answer to {}", undescribed(k.case))) };
+        if !case.answered().any(|a| a == k.mode) {
+            return said(format!("it states the answer `{}` to the corner case `{}`, whose answers are {}", k.mode, k.case, quoted(case.answered().collect())));
+        }
+    }
+    for crate::Covers { case, knob } in &c.cases.covers {
+        let Some(own) = described(case.name) else { return said(format!("it covers {}", undescribed(case.name))) };
+        let given = c.knobs.iter().filter(|k| k.name == *knob).flat_map(|k| k.modes);
+        if let Some(m) = given.chain(case.any.as_ref()).find(|m| !own.answers.iter().chain(own.any.as_ref()).any(|a| a == *m)) {
+            return said(format!("it covers the corner case `{}` by the mode `{}` ({}) of its knob `{knob}`, which is none of the answers its type describes", case.name, m.name, m.value));
+        }
+    }
+    None
+}
+
 /// [`misfit`] within its node type.
 fn misfit_in_type(made: &Made, name: &str, c: &Component) -> Option<String> {
     match made.type_at(c).map(|t| &made.types[t]) {
@@ -790,7 +814,7 @@ fn misfit_in_type(made: &Made, name: &str, c: &Component) -> Option<String> {
             (!offers_meaning(ty)).then(|| {
                 format!("component `{name}` of node type `{t}`: the form of its type offers no value carrying a meaning to the checks, so no node of it is compared, nor stated unchecked by a value of the form")
             })
-        }).or_else(|| port_misfit(made, t, ty, name, c)).or_else(|| start_misfit(made, t, name, c)).or_else(|| {
+        }).or_else(|| port_misfit(made, t, ty, name, c)).or_else(|| start_misfit(made, t, name, c)).or_else(|| case_misfit(t, ty, name, c)).or_else(|| {
             let probe = fit(ty, c.meta).ok().flatten() == Some(Meaning::Probe);
             match c.probes {
                 None if probe => Some(format!("component `{name}`: a probe stating no input it probes (`probes`)")),
@@ -800,16 +824,16 @@ fn misfit_in_type(made: &Made, name: &str, c: &Component) -> Option<String> {
             }
         }).or_else(|| {
             let stated = c.inputs.iter().chain(&c.outputs).flat_map(|p| p.within.iter().map(|w| w.region));
-            stated.chain(c.cases.decides.iter().flat_map(|d| d.made.iter().copied())).find_map(|r| match r.takes {
+            stated.chain(c.cases.covers.iter().flat_map(|d| d.case.made.iter().copied())).find_map(|r| match r.takes {
                 Takes::Knob(k) if !c.knobs.iter().any(|d| d.name == k) => {
                     Some(format!("component `{name}`: its region `{}` takes the value of knob `{k}`, which it does not declare", r.name))
                 }
                 _ => None,
             })
         }).or_else(|| {
-            let free = c.cases.decides.iter().find(|d| d.any.is_some())?;
+            let free = c.cases.covers.iter().find(|d| d.case.any.is_some())?;
             match c.cases.rank {
-                None => Some(format!("component `{name}` of node type `{t}`: its case `{}` can be left free, and it declares no rank giving the answers allowed", free.knob)),
+                None => Some(format!("component `{name}` of node type `{t}`: its case `{}` can be left free, and it declares no rank giving the answers allowed", free.case.name)),
                 Some(r) if !c.knobs.iter().any(|d| d.name == r.knob) => {
                     Some(format!("component `{name}` of node type `{t}`: its rank is knob `{}`, which it does not declare", r.knob))
                 }

@@ -78,7 +78,7 @@ fn a_declaration_of_only_the_required_fields_equals_the_one_written_in_full() {
         meta: &[("is", "technique")],
         probes: None,
         known: known_maker(known::none),
-        cases: Cases { decides: vec![], rank: None, keeps: vec![], own: vec![] },
+        cases: Cases { covers: vec![], rank: None, keeps: vec![], own: vec![] },
         loss: Loss::None,
     };
     assert!(same(&short, &full));
@@ -87,7 +87,7 @@ fn a_declaration_of_only_the_required_fields_equals_the_one_written_in_full() {
     let g = FnDecl { name: "f", domain: Domain::Once, reads: vec![read], writes: vec![], pure: true, apis: vec![], chooses: None, band: 1 };
     assert_eq!(format!("{f:?}"), format!("{g:?}"));
     let t = NodeType { doc: "A type.", form: &[MetaField::IS_COMPARED], ..Default::default() };
-    let u = NodeType { doc: "A type.", is: None, inputs: vec![], same: vec![], of: vec![], before: vec![], outputs: vec![], checked_by: vec![], form: &[MetaField::IS_COMPARED] };
+    let u = NodeType { doc: "A type.", is: None, inputs: vec![], same: vec![], of: vec![], before: vec![], outputs: vec![], checked_by: vec![], cases: vec![], form: &[MetaField::IS_COMPARED] };
     assert_eq!(format!("{t:?}"), format!("{u:?}"));
     let s = Stored { fields: &[], ..Stored::new(2, upload, download) };
     let full = Stored { words: 2, types: &[], shared: None, upload, download, held: 0, measure: None, fields: &[], input_knobs: &[], form: None, combine: None };

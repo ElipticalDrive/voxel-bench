@@ -51,7 +51,7 @@ pub use split::{Across, Cells, Joins, Split, Splitting, joining};
 pub use structure::{BuiltStructure, Structure};
 pub use math::{Ray, Vec3};
 pub use model::{
-    Access, Among, ApiType, AsAny, Case, Cases, Category, CheckedBy, Choice, Combine, Component, Cursor, CursorValue, Declare, Difference, Domain, DynNode, EdgeOf, Element, Empty, Family, Feature, FnDecl, Func, GridSize, GridSize::Extent, Group, InPort, InputOf, Io, Kind, NodeRef,
+    Access, Among, ApiType, AsAny, Case, Cases, Category, CheckedBy, Choice, Combine, Component, Covers, Cursor, CursorValue, Declare, Difference, Domain, DynNode, EdgeOf, Element, Empty, Family, Feature, FnDecl, Func, GridSize, GridSize::Extent, Group, InPort, InputOf, Io, Kind, NodeRef,
     Field, Follows, Keeps, KnobDecl, Knobs, Library, Loss, Departs, StatedSteps, Steps, MakeComponent, MakeKnown, MakeNode, MakeNodeType, Meaning, Measure, MetaField, MetaValue, Mode, NodeType, Need, Number, Out, OutPort, OutputOf, in_steps, Parts, Port, ChangesJoin, PILE_FLOOR, end_to_end, Rank, Read, Region, InputKnob, KnobShape, Samplings, Shape, Spacing, Stored, Takes, Tested, TypeFn, TypePart, Use, Value, Within, Write,
     Variant, chosen, chosen_code, code_item, component_maker, component_of, known_maker, measure_of, Combining, CombineCode, NativeCombine, Form, FormCode, NativeForm, node_maker, variant,
 };

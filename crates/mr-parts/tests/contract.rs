@@ -7,8 +7,8 @@ use std::any::TypeId;
 
 use mr_core::known::{self, Expect, Frame, Known};
 use mr_core::{
-    Access, ApiDecl, ApiFacts, Case, CheckedBy, Combine, Component, Departs, Domain, DynNode, EdgeOf, Extent, Feature, FnDecl,
-    InputOf, Io, KnobDecl, Library, Loss, MakeNodeType, Meaning, MetaField, MetaValue, Mode, Need, NodeType, Options, Out,
+    Access, ApiDecl, ApiFacts, Case, CheckedBy, Combine, Component, Covers, Departs, Domain, DynNode, EdgeOf, Extent, Feature, FnDecl,
+    InputOf, Io, Keeps, KnobDecl, Library, Loss, MakeNodeType, Meaning, MetaField, MetaValue, Mode, Need, NodeType, Options, Out,
     OutputOf, Parts, Port, Program, Rank, Read, Region, Shape, Stored, Takes, TypePart, Value, Write, component_maker, guard,
     known_maker, meta, node_maker, variant,
 };
@@ -225,7 +225,7 @@ const REFERENCE: Kind = Kind {
     name: "reference",
     ty: "mr_core::Meaning::Reference",
     dir: "",
-    made_of: &["Cases", "Rank", "Case", "Keeps"],
+    made_of: &["Cases", "Rank", "Covers", "Keeps"],
     all: |seen| meaning(seen, Meaning::Reference),
     promises: &[
         rule("Q9a", Author, Review),
@@ -240,30 +240,34 @@ const REFERENCE: Kind = Kind {
             when: Checked, by: "mr_core::known::trust_reference", ask: untrusted, said: "no known answer at it differs",
             planted: || answering(
                 |c| {
-                    c.knobs = vec![KnobDecl { name: "side", default: Some(0.0), modes: &[Mode { value: 0.0, name: "left" }, Mode { value: 1.0, name: "right" }], ..KnobDecl::NONE }];
-                    c.cases.decides = vec![Case { knob: "side", any: None, made: &[] }];
+                    c.knobs = vec![SIDE.knob()];
+                    c.cases.covers = vec![Covers::of(SIDE)];
                 },
                 || vec![answer("one"), answer("two")],
             ),
         }),
-        says("a case it decides is a knob of it", Author, Refusal {
-            when: Checked, by: "mr_core::known::trust_reference", ask: untrusted, said: "it decides case `side`, which is no knob of it",
-            planted: || answering(|c| c.cases.decides = vec![Case { knob: "side", any: None, made: &[] }], || vec![answer("one"), answer("two")]),
+        says("a case it covers is decided by a knob of it", Author, Refusal {
+            when: Checked, by: "mr_core::known::trust_reference", ask: untrusted, said: "it covers case `side` by `side`, which is no knob of it",
+            planted: || answering(|c| c.cases.covers = vec![Covers::of(SIDE)], || vec![answer("one"), answer("two")]),
         }),
         rule("Q15b", Author, Test("cases::a_case_stated_right_scores_all_and_wrong_lower_on_the_made_inputs_only")),
-        says("every case it decides is met by what is made to check it", Author, Test("cases::every_decided_case_the_library_states_is_exercised")),
+        says("every case it covers is met by what is made to check it", Author, Test("cases::every_decided_case_the_library_states_is_exercised")),
         rule("Q15g", Core, Test("references::a_case_answered_otherwise_than_stated_is_said_and_fails_nothing")),
         rule("Q15c", Core, Test("cases::a_free_case_scores_equal_for_each_allowed_answer_and_is_named")),
         rule("Q15f", Author, Refusal {
             when: Listed, by: "mr_core::meta::misfit_in_type", ask: refused, said: "can be left free, and it declares no rank",
-            planted: || passing(|c| c.cases.decides = vec![Case { knob: "side", any: Some(Mode { value: 2.0, name: "any" }), made: &[] }]),
+            planted: || sided(|c| c.cases.covers = vec![Covers::of(SIDE)]),
         }),
         says("the knob its rank is given by is one it declares", Author, Refusal {
             when: Listed, by: "mr_core::meta::misfit_in_type", ask: refused, said: "its rank is knob `absent`, which it does not declare",
-            planted: || passing(|c| {
-                c.cases.decides = vec![Case { knob: "side", any: Some(Mode { value: 2.0, name: "any" }), made: &[] }];
+            planted: || sided(|c| {
+                c.cases.covers = vec![Covers::of(SIDE)];
                 c.cases.rank = Some(Rank { knob: "absent", most: 2 });
             }),
+        }),
+        says("a case it covers is one its type describes, its knob giving that one's answers", Author, Refusal {
+            when: Listed, by: "mr_core::meta::case_misfit", ask: refused, said: "it covers the corner case `side`, which its type does not describe",
+            planted: || passing(|c| c.cases.covers = vec![Covers::of(SIDE)]),
         }),
         says("no other of its type judges the same components equally", Author, Refusal {
             when: Listed, by: "mr_core::meta::undecided", ask: refused, said: "nothing says which judges it",
@@ -464,7 +468,7 @@ const NODE_TYPE: Kind = Kind {
     name: "node type",
     ty: "mr_core::NodeType",
     dir: "nodes",
-    made_of: &["MetaValue", "MetaField", "EdgeOf", "InputOf", "OutputOf", "CheckedBy"],
+    made_of: &["MetaValue", "MetaField", "EdgeOf", "InputOf", "OutputOf", "CheckedBy", "Case"],
     all: |seen| seen.library.made().types.iter().map(|(n, t)| Thing::new(n, t.clone())).collect(),
     promises: &[
         says("it has an identity its components state it by", Author, Refusal {
@@ -521,6 +525,11 @@ const NODE_TYPE: Kind = Kind {
                 const TWO: fn() -> Vec<InputOf> = || ["a", "b"].map(|i| InputOf::new(i, EdgeOf::of::<u32>())).to_vec();
                 library(vec![], || NodeType { inputs: TWO(), same: vec![vec!["a", "b"]], ..passes() }, vec![])
             },
+        }),
+        rule("Q15h", Author, Type("mr_core::NodeType::cases")),
+        rule("Q15i", Author, Refusal {
+            when: Listed, by: "mr_core::meta::case_misfit", ask: refused, said: "whose answers are `left`, `right`, `any`",
+            planted: || sided(|c| c.cases.keeps = vec![Keeps { case: "side", mode: "up", apis: &[] }]),
         }),
         rule("Q14a", Author, Test("references::the_declared_checks_of_every_source_are_the_contracts_of_its_outputs")),
         rule("Q14b", Author, Refusal {
@@ -871,6 +880,22 @@ fn passing(fault: impl FnOnce(&mut Component)) -> Seen {
     let mut c = passer();
     fault(&mut c);
     library(vec![c], passes, vec![])
+}
+
+/// A corner case of the planted.
+const SIDE: Case = Case {
+    name: "side",
+    doc: "Which side.",
+    answers: &[Mode { value: 0.0, name: "left" }, Mode { value: 1.0, name: "right" }],
+    any: Some(Mode { value: 2.0, name: "any" }),
+    made: &[],
+};
+
+/// A component of a type describing [`SIDE`], with `fault` put in.
+fn sided(fault: impl FnOnce(&mut Component)) -> Seen {
+    let mut c = passer();
+    fault(&mut c);
+    library(vec![c], || NodeType { cases: vec![SIDE], ..passes() }, vec![])
 }
 
 /// One whose function runs in an API of `facts`, with `fault` put in.

@@ -778,11 +778,11 @@ pub struct Policy {
     pub uncovered: Vec<(&'static str, &'static str)>,
 }
 
-/// The mode named `mode` of reference `r`'s case `case`, if `r` decides that case in that mode.
-fn decided(r: &Component, case: &str, mode: &str) -> Option<(crate::Case, Mode)> {
-    let decl = *r.cases.decides.iter().find(|d| d.knob == case)?;
-    let knob = r.knobs.iter().find(|k| k.name == case)?;
-    if let Some(any) = decl.any.filter(|a| a.name == mode) {
+/// How reference `r` covers case `case` and the mode of its knob giving the answer `mode`, if it does.
+fn decided(r: &Component, case: &str, mode: &str) -> Option<(crate::Covers, Mode)> {
+    let decl = *r.cases.covers.iter().find(|d| d.case.name == case)?;
+    let knob = r.knobs.iter().find(|k| k.name == decl.knob)?;
+    if let Some(any) = decl.case.any.filter(|a| a.name == mode) {
         return Some((decl, any));
     }
     knob.modes.iter().find(|m| m.name == mode).map(|m| (decl, *m))
@@ -849,8 +849,8 @@ fn pick(lib: &Library, c: &Component, api: Option<&str>, among: Vec<&'static str
     for &(case, mode) in &kept {
         match decided(&r, case, mode) {
             Some((decl, m)) => {
-                setting.push((case, m.value));
-                if decl.any == Some(m) {
+                setting.push((decl.knob, m.value));
+                if decl.case.any == Some(m) {
                     free.push(case);
                 }
             }
@@ -2338,7 +2338,7 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
             let own: Vec<(&'static str, &'static str)> = c.inputs.iter().enumerate().flat_map(|(i, p)| regions(&c, modes, i).into_iter().map(|r| (p.name, r.name))).collect();
             // The regions of its made values, their numbers the reference's own.
             let numbered = |m: &[Region]| m.iter().map(|m| m.at(|k| default(&r, k))).collect::<Vec<_>>();
-            let cases = r.cases.decides.iter().filter(|d| !d.made.is_empty()).map(|d| (Some(d.knob), numbered(&d.made_for(&r, &c))));
+            let cases = r.cases.covers.iter().map(|d| d.case).filter(|d| !d.made.is_empty()).map(|d| (Some(d.name), numbered(&d.made_for(&r, &c))));
             for (case, made) in std::iter::once((None, vec![])).chain(cases) {
                 let mut regions = own.clone();
                 for m in &made {
@@ -2476,7 +2476,7 @@ fn lacking_left_out(c: &Component, modes: &[(&'static str, Mode)], api: &str) ->
 /// Each knob of `c` declaring modes but a corner case's (set as a technique keeps it, not
 /// swept) at the mode of its default value, else its first, in their declared order.
 fn defaults(c: &Component) -> Vec<(&'static str, Mode)> {
-    let case = |k: &crate::KnobDecl| c.cases.decides.iter().any(|d| d.knob == k.name);
+    let case = |k: &crate::KnobDecl| c.cases.covers.iter().any(|d| d.knob == k.name);
     let at = |k: &crate::KnobDecl| *k.modes.iter().find(|m| m.value == k.default_value()).unwrap_or(&k.modes[0]);
     c.knobs.iter().filter(|k| !k.modes.is_empty() && !case(k)).map(|k| (k.name, at(k))).collect()
 }
@@ -2524,7 +2524,7 @@ fn at_value(c: &Component, modes: &[(&'static str, Mode)]) -> Option<f64> {
 /// at a time, every other knob at its default (a knob with modes at the mode of its default
 /// value, else its first) and no feature left out.
 fn ends(c: &Component, r: &Component) -> Vec<Vec<(&'static str, Mode)>> {
-    let case = |k: &crate::KnobDecl| c.cases.decides.iter().any(|d| d.knob == k.name);
+    let case = |k: &crate::KnobDecl| c.cases.covers.iter().any(|d| d.knob == k.name);
     let base = defaults(c);
     let numbers = |k: &&crate::KnobDecl| k.modes.is_empty() && !case(k) && !r.knobs.iter().any(|d| d.name == k.name && !d.modes.is_empty());
     let mut sets = vec![];

@@ -37,8 +37,8 @@ pub struct Component {
     /// Hand-checked cases with known answers ([`crate::known`]): a reference is trusted
     /// through them; others give [`crate::known::none`].
     pub known: MakeKnown,
-    /// Its corner cases ([`Cases`]): on a reference, the ones it decides; on a technique, the
-    /// mode it keeps of each.
+    /// Its corner cases ([`Cases`]): on a reference, the ones it covers; on a technique, the
+    /// answer it gives to each.
     pub cases: Cases,
     /// Whether it may score below 100 % against its type's reference, and why ([`Loss`]): read
     /// by the guard ([`crate::guard::unstated`]), never searched for in its doc.
@@ -191,26 +191,26 @@ impl Loss {
     }
 }
 
-/// Corner cases (= edge cases): inputs on which several answers are each right by some policy
-/// (a ray starting on a face two cells share, two hits of equal distance). A technique decides
-/// its own policy and states it; a reference of its type decides every policy stated, and the
-/// checks set it to the technique's ([`crate::check`]).
+/// What a component states of the corner cases its node type describes ([`Case`]). A technique
+/// decides its own policy and states the answer it gives to each; a reference of its type says
+/// which it covers and by which knob, and the checks set it to the technique's answers
+/// ([`crate::check`]).
 #[derive(Clone, Debug, Default)]
 pub struct Cases {
-    /// On a reference: each case it can decide, a knob of its own whose modes are the
-    /// policies; the checks do not try them as ordinary modes.
-    pub decides: Vec<Case>,
-    /// On a reference with a case that has a free mode: which of the allowed answers it gives
-    /// where cases are free.
+    /// On a reference: each case it covers; the checks do not try their knobs' modes as
+    /// ordinary ones.
+    pub covers: Vec<Covers>,
+    /// On a reference covering a case that can be left free: which of the allowed answers it
+    /// gives where cases are free.
     pub rank: Option<Rank>,
-    /// On a technique: the mode it keeps of each case it states, by the case's name.
+    /// On a technique: the answer it gives to each case it states, by the case's name.
     pub keeps: Vec<Keeps>,
     /// Cases of its own for its inputs, one list an input at most: what its check feeds it beside
     /// what its inputs' types list, and no other component's does ([`crate::picked::OwnCases`]).
     pub own: Vec<crate::picked::OwnCases>,
 }
 
-/// A reference's rank: with the cases left free set to their free modes ([`Case::any`]), it
+/// A reference's rank: with the cases left free set to their free answers ([`Case::any`]), it
 /// gives of each element the answer of this rank among the distinct answers those cases allow
 /// (the last of them where there are fewer); with no case free the rank changes nothing.
 #[derive(Clone, Copy, Debug)]
@@ -221,14 +221,21 @@ pub struct Rank {
     pub most: usize,
 }
 
-/// A corner case a reference decides: knob `knob`, its modes the policies.
+/// A corner case (= edge case) that can arise in a node type, described once by the type
+/// ([`crate::NodeType::cases`]): inputs on which several answers are each right by some policy (a
+/// ray starting on a face two cells share, two hits of equal distance).
 #[derive(Clone, Copy, Debug)]
 pub struct Case {
-    /// The knob of the reference deciding the case; its modes are the policies.
-    pub knob: &'static str,
-    /// Its free mode, if it has one: any of the answers the case allows. A value of the knob
-    /// beside its modes (each of which decides the case): the reference gives them by rank
-    /// ([`Cases::rank`]); an element equal to one of them is equal.
+    /// Its name, one to a node type.
+    pub name: &'static str,
+    /// What it is, and what each of its answers says.
+    pub doc: &'static str,
+    /// Its possible answers, each a policy deciding it: a mode of the knob of a reference
+    /// covering it.
+    pub answers: &'static [Mode],
+    /// Its free answer, if it may be left free: any of those the case allows. A value of that
+    /// knob beside its modes, a reference giving the allowed ones by rank ([`Cases::rank`]); an
+    /// element equal to one of them is equal.
     pub any: Option<Mode>,
     /// Regions of values that exercise it, each of the type of a value the check makes (an
     /// input of the node, what a probe asks of an open output, or what an input is made from):
@@ -237,11 +244,22 @@ pub struct Case {
 }
 
 impl Case {
-    /// A case stating nothing: no knob, no free mode, no regions (a declaration states what
+    /// A case stating nothing: no name, answers or regions (a declaration states what
     /// differs: `..Case::NONE`, or `..Default::default()` outside a constant).
-    pub const NONE: Case = Case { knob: "", any: None, made: &[] };
+    pub const NONE: Case = Case { name: "", doc: "", answers: &[], any: None, made: &[] };
 
-    /// The regions of [`Case::made`] in which `c` is compared with `reference`, which states the
+    /// The knob of a reference covering it, named as it is: its modes the answers, the first the
+    /// default.
+    pub fn knob(&self) -> KnobDecl {
+        KnobDecl { name: self.name, default: self.answers.first().map(|a| a.value), doc: self.doc, modes: self.answers, ..KnobDecl::NONE }
+    }
+
+    /// Its answers by name, the free one last.
+    pub fn answered(&self) -> impl Iterator<Item = &'static str> {
+        self.answers.iter().chain(self.any.as_ref()).map(|a| a.name).collect::<Vec<_>>().into_iter()
+    }
+
+    /// The regions of [`Case::made`] in which `c` is compared with `reference`, which covers the
     /// case: all but those of an input the reference takes and `c` does not, there being
     /// no such value.
     pub fn made_for(&self, reference: &Component, c: &Component) -> Vec<Region> {
@@ -256,13 +274,31 @@ impl Default for Case {
     }
 }
 
-/// The mode a technique keeps of a case: the reference's knob `case` set to its mode `mode`
-/// when the technique runs on one of `apis` (empty: every API).
+/// A corner case a reference covers: its knob `knob` decides the case, the modes the answers it
+/// gives (of those the case has, all but where the reference lags behind).
+#[derive(Clone, Copy, Debug)]
+pub struct Covers {
+    /// The case, as the node type describes it.
+    pub case: Case,
+    /// The knob of the reference deciding it.
+    pub knob: &'static str,
+}
+
+impl Covers {
+    /// `case`, covered by the knob of its name ([`Case::knob`]).
+    pub fn of(case: Case) -> Covers {
+        Covers { case, knob: case.name }
+    }
+}
+
+/// The answer a technique gives to a case: the reference's knob covering `case` is set to its mode
+/// `mode` when the technique runs on one of `apis` (empty: every API). A case, or an answer, its
+/// node type does not describe is refused ([`crate::meta::refused`]).
 #[derive(Clone, Copy, Debug)]
 pub struct Keeps {
-    /// The case, by the name of the reference's knob.
+    /// The case, by its name.
     pub case: &'static str,
-    /// The mode of that case the technique keeps.
+    /// The answer to it the technique gives.
     pub mode: &'static str,
     /// The APIs it keeps that mode on; empty: every API.
     pub apis: &'static [&'static str],

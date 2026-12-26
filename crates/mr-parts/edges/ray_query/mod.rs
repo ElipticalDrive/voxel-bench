@@ -1535,7 +1535,7 @@ pub(crate) fn nearest_cell<O: Members>(cells: &[([i32; 3], u16)], ray: &Ray, tma
 
 /// How a ray meets cells where it touches their faces, edges or corners (it starts on a face
 /// two cells share, passes exactly through an edge or corner between cells): the corner case
-/// `contact` the walk references decide, a knob of theirs with these modes; free mode `any`.
+/// [`CONTACT`]'s answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Contact {
     /// Cells are closed boxes along every axis the ray moves on: a cell it only touches is hit
@@ -1550,10 +1550,42 @@ pub enum Contact {
     Step,
 }
 
-impl Contact {
-    /// The modes of the knob `contact`, in its values' order.
-    const MODES: &'static [mr_core::Mode] = &[mr_core::Mode { value: 0.0, name: "touch" }, mr_core::Mode { value: 1.0, name: "step" }];
+/// How a ray meets faces, edges and corners of cells ([`Contact`]): a corner case of every node type
+/// giving a ray query over cells, exercised by [`CONTACTS`].
+pub const CONTACT: mr_core::Case = mr_core::Case {
+    name: "contact",
+    doc: "how a ray meets faces, edges and corners: 0 touch, 1 step (Contact), 2 any",
+    answers: &[mr_core::Mode { value: 0.0, name: "touch" }, mr_core::Mode { value: 1.0, name: "step" }],
+    any: any(2.0),
+    made: &[CONTACTS],
+};
 
+/// The order faces met at once are crossed in ([`Rules::crossing`]): a corner case of the same types.
+pub const CROSSING: mr_core::Case = mr_core::Case {
+    name: "crossing",
+    doc: "the order faces met at once are crossed in: 0 xyz, 1 xzy, 2 yxz, 3 yzx, 4 zxy, 5 zyx, 6 any",
+    answers: &[
+        mr_core::Mode { value: 0.0, name: "xyz" },
+        mr_core::Mode { value: 1.0, name: "xzy" },
+        mr_core::Mode { value: 2.0, name: "yxz" },
+        mr_core::Mode { value: 3.0, name: "yzx" },
+        mr_core::Mode { value: 4.0, name: "zxy" },
+        mr_core::Mode { value: 5.0, name: "zyx" },
+    ],
+    any: any(6.0),
+    made: &[],
+};
+
+/// Which of the cells touched at equal `t` is hit ([`Tie`]): a corner case of the same types.
+pub const TIE: mr_core::Case = mr_core::Case {
+    name: "tie",
+    doc: "of cells touched at equal t: 0 held (half-open, the first listed), 1 the first by (x, y, z) of the closed cells (Tie), 2 any of those touched",
+    answers: &[mr_core::Mode { value: 0.0, name: "held" }, mr_core::Mode { value: 1.0, name: "first" }],
+    any: any(2.0),
+    made: &[],
+};
+
+impl Contact {
     /// The mode the knob's value picks.
     pub fn of(value: f64) -> Contact {
         if value == 1.0 { Contact::Step } else { Contact::Touch }
@@ -1561,7 +1593,7 @@ impl Contact {
 }
 
 /// Which of several cells touched at equal `t` is hit ([`Contact::Touch`]; a walk stepping
-/// visits one at a time): the corner case `tie`, a nearest-wins scatter's; free mode `any`.
+/// visits one at a time): the answers of the corner case [`TIE`], a nearest-wins scatter's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tie {
     /// Along an axis the ray does not move on a cell holds `[lo, lo + 1)`, so of the cells
@@ -1591,16 +1623,7 @@ impl Default for Rules {
 /// The orders of [`Rules::crossing`], in the values' order of the knob `crossing`.
 const CROSSINGS: [[usize; 3]; 6] = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
 
-const CROSSING_MODES: &[mr_core::Mode] = &[
-    mr_core::Mode { value: 0.0, name: "xyz" },
-    mr_core::Mode { value: 1.0, name: "xzy" },
-    mr_core::Mode { value: 2.0, name: "yxz" },
-    mr_core::Mode { value: 3.0, name: "yzx" },
-    mr_core::Mode { value: 4.0, name: "zxy" },
-    mr_core::Mode { value: 5.0, name: "zyx" },
-];
-
-/// The free mode of a case of the references here: the value `value` of its knob.
+/// The free answer of a case of hits: the value `value` of the knob covering it.
 pub const fn any(value: f64) -> Option<mr_core::Mode> {
     Some(mr_core::Mode { value, name: "any" })
 }
@@ -1652,8 +1675,6 @@ impl Allowed {
     }
 }
 
-const TIE_MODES: &[mr_core::Mode] = &[mr_core::Mode { value: 0.0, name: "held" }, mr_core::Mode { value: 1.0, name: "first" }];
-
 /// The rays asked of a ray query that exercise [`Contact`]: from points on faces, through edges
 /// and corners between cells, along faces; and the ends of what a hit may be at, a share of them
 /// asked up to exactly the `t` of a hit, a share from exactly where something is met. A region of
@@ -1662,21 +1683,17 @@ const TIE_MODES: &[mr_core::Mode] = &[mr_core::Mode { value: 0.0, name: "held" }
 pub(crate) const CONTACTS: mr_core::Region = mr_core::Region { name: "contacts", ty: std::any::TypeId::of::<Value>, takes: mr_core::Takes::Nothing, test: |_, _| true };
 
 impl Rules {
+    /// The corner cases the walk references cover.
+    const CASES: [mr_core::Case; 3] = [CONTACT, CROSSING, TIE];
+
     /// The walk references' knobs, at their defaults [`Rules::default`].
     pub fn knobs() -> Vec<mr_core::KnobDecl> {
-        let knob = |name, doc, modes| mr_core::KnobDecl { name, default: Some(0.0), doc, modes, ..Default::default() };
-        vec![
-            knob("contact", "how a ray meets faces, edges and corners: 0 touch, 1 step (Contact), 2 any", Contact::MODES),
-            knob("crossing", "the order faces met at once are crossed in: 0 xyz, 1 xzy, 2 yxz, 3 yzx, 4 zxy, 5 zyx, 6 any", CROSSING_MODES),
-            knob("tie", "of cells touched at equal t: 0 held (half-open, the first listed), 1 the first by (x, y, z) of the closed cells (Tie), 2 any of those touched", TIE_MODES),
-            rank_knob(),
-        ]
+        Rules::CASES.iter().map(mr_core::Case::knob).chain([rank_knob()]).collect()
     }
 
-    /// The walk references' cases, exercised by [`CONTACTS`].
+    /// The walk references' cases, by those knobs.
     pub(crate) fn cases() -> mr_core::Cases {
-        let case = |knob, any, made| mr_core::Case { knob, any, made };
-        mr_core::Cases { decides: vec![case("contact", any(2.0), &[CONTACTS]), case("crossing", any(6.0), &[]), case("tie", any(2.0), &[])], rank: Some(RANK), ..Default::default() }
+        mr_core::Cases { covers: Rules::CASES.map(mr_core::Covers::of).to_vec(), rank: Some(RANK), ..Default::default() }
     }
 
     /// For a technique whose walk steps ([`Contact::Step`]): crossing in the axes' order in
@@ -2148,8 +2165,8 @@ pub(crate) mod worked {
     pub fn answers(given: fn(&[Cell]) -> Option<mr_core::Value>) -> Vec<Known> {
         const WORLDS: [&str; 8] = ["world 1", "world 2", "world 3", "world 4", "world 5", "world 6", "world 7", "world 8"];
         let mut all = vec![];
-        for way in Contact::MODES {
-            for (case, modes) in [("contact", std::slice::from_ref(way)), ("crossing", CROSSING_MODES), ("tie", TIE_MODES)] {
+        for way in CONTACT.answers {
+            for (case, modes) in [("contact", std::slice::from_ref(way)), ("crossing", CROSSING.answers), ("tie", TIE.answers)] {
                 for m in modes {
                     let mut at = vec![("contact", way.name)];
                     if case != "contact" {

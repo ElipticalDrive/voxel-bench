@@ -5,13 +5,20 @@
   dictates how it handles such situations. The reference emulates the policy of the technique it
   checks, so future techniques with other policies are each verified against their own. This is no
   change of architecture (owner, 2026-11-30).
-  - A technique states its policy, and the reference implements every policy stated: the
-    reference of a node type declares each corner case it can decide as a knob with named
-    modes; a technique states, as a fact of its own, the mode it keeps for each case (per
-    API where its implementations differ); the check sets the reference's knobs to what
-    the technique states and compares. A case a technique does not state is checked under
-    the reference's default and scores as measured (proposal accepted by the owner,
-    2026-12-01).
+  - The definition of a node type describes each corner case that can arise in it, with the
+    list of its possible answers and whether it may be left free. It is not fixed for ever:
+    a case is added when a technique brings it up. That only known cases are listed is a
+    known limit (owner, 2026-12-25).
+  - A technique states which answer it gives to each case, as a property of itself (per API
+    where its implementations differ); it may offer a knob to give another. That sets the
+    reference, so that both do the same work, and only then is a score fair (owner,
+    2026-12-25). The reference says which cases of its type it covers and by which knob, whose
+    modes are the answers; the check sets those knobs to what the technique states and
+    compares. A case a technique does not state is checked under the reference's default
+    and scores as measured (proposal accepted by the owner, 2026-12-01).
+  - **◇** Each case is described in one place: adding one touches the node type, the
+    references covering it and the techniques stating it. A case or an answer a component
+    names that its type does not describe is refused.
   - A policy may leave a case free ("any of the tied"): the reference then gives every
     answer the case allows, and a result that is one of them scores equal. The score names
     the cases left free; a technique that wants the case decided pays for it and states

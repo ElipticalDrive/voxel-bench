@@ -1,14 +1,14 @@
 //! Corner-case policies in the checks of components, with planted components: a technique
-//! states the mode it keeps of each case and its type's reference, deciding the case as a knob,
-//! is set to it; inputs made to exercise the case show a wrong statement, and nothing else does.
+//! states the answer it gives to each case its node type describes and its type's reference, covering
+//! the case by a knob, is set to it; inputs made to exercise the case show a wrong statement, and nothing else does.
 //!
 //! `pick` (the index of a list's largest value) keeps the first or the last of tied largest
-//! values; `pick_ref` decides case `tie` (modes first and last, free mode any) and makes ties by
+//! values; `pick_ref` covers case `tie` (answers first and last, free any; not the middle) and makes ties by
 //! the region `ties`, which the generator `values` can stay inside. Stated right scores 100 %,
 //! stated wrong lower on the made inputs only, unstated is checked under the default; stated
 //! free scores 100 % whichever it keeps (of three tied the first, the middle or the last: the
 //! reference gives each by its rank) and the score names the case. With a second reference of the
-//! type, `pick_ref_empty`, deciding case `empty`, a technique stating it is checked against it, and
+//! type, `pick_ref_empty`, covering case `empty`, a technique stating it is checked against it, and
 //! one stating a case neither decides is refused, nothing saying which judges it; one stating a mode
 //! its one reference does not decide is flagged, not failed. `land` scatters item indices,
 //! nearest value wins, and states nothing: its tie is its API's (first on the CPU, any on the
@@ -33,7 +33,7 @@ use mr_core::check::{Sampling, Score, check, policy};
 use mr_core::known::{Expect, Frame, Known, given};
 use mr_core::picked::{OwnCases, give};
 use mr_core::{
-    Access, ApiType, Case, Combine, Component, Domain, DynNode, Extent, FnDecl, Io, Keeps, KnobDecl, Mode, Out, Port, Rank, Read, Region,
+    Access, ApiType, Case, Combine, Component, Covers, Domain, DynNode, Extent, FnDecl, Io, Keeps, KnobDecl, Mode, Out, Port, Rank, Read, Region,
     Stored, Value, Write, CheckedBy, EdgeOf, InputOf, Meaning, MetaField, MetaValue, NodeType, OutputOf,
 };
 
@@ -361,13 +361,33 @@ fn pick_nothing() -> Component {
     pick(|_| Box::new(Pick { last: false, nothing: true }), vec![keeps("empty", "nothing")])
 }
 
-const TIE_MODES: &[Mode] = &[Mode { value: 0.0, name: "first" }, Mode { value: 1.0, name: "last" }];
+/// The case of tied values, as the planted types describe it, made by `ties`.
+const TIE: Case = Case {
+    name: "tie",
+    doc: "of tied values, 0 the first, 1 the last, 3 the middle one, 2 any",
+    answers: &[Mode { value: 0.0, name: "first" }, Mode { value: 1.0, name: "last" }, Mode { value: 3.0, name: "middle" }],
+    any: Some(Mode { value: 2.0, name: "any" }),
+    made: &[TIES],
+};
 
-/// The tie knob and its case, made by `ties`.
+/// What an empty list gives.
+const EMPTY: Case = Case {
+    name: "empty",
+    doc: "an empty list gives 0 index 0, 1 nothing",
+    answers: &[Mode { value: 0.0, name: "zero" }, Mode { value: 1.0, name: "nothing" }],
+    ..Case::NONE
+};
+
+/// The planted type of picks, describing the cases `cases`.
+fn picks(cases: &[Case]) -> NodeType {
+    NodeType { cases: cases.to_vec(), ..planted_type::<Pick>(&[words("v")], &[words("at")]) }
+}
+
+/// The case of ties covered, but for its answer `middle`.
 fn tie(c: &mut Component) {
-    c.knobs.push(KnobDecl { name: "tie", doc: "of tied values, 0 the first, 1 the last, 2 any", modes: TIE_MODES, ..Default::default() });
+    c.knobs.push(KnobDecl { modes: &TIE.answers[..2], ..TIE.knob() });
     c.knobs.push(KnobDecl { name: "rank", doc: "which of the tied where any", ..Default::default() });
-    c.cases.decides.push(Case { knob: "tie", any: Some(Mode { value: 2.0, name: "any" }), made: &[TIES] });
+    c.cases.covers.push(Covers::of(TIE));
     c.cases.rank = Some(Rank { knob: "rank", most: 16 });
 }
 
@@ -385,8 +405,8 @@ fn empty_answers() -> Vec<Known> {
     let frame = |v: Vec<u32>, at: Vec<u32>| Frame { inputs: vec![given(v)], expect: vec![Some(Expect::stored(at))] };
     vec![
         Known { name: "largest third", at: vec![], frames: vec![frame(vec![1, 5, 9, 2], vec![2])] },
-        Known { name: "empty: 0", at: vec![("empty", "zero")], frames: vec![frame(vec![], vec![0])] },
-        Known { name: "empty: nothing", at: vec![("empty", "nothing")], frames: vec![frame(vec![], vec![])] },
+        Known { name: "empty: 0", at: vec![("of_empty", "zero")], frames: vec![frame(vec![], vec![0])] },
+        Known { name: "empty: nothing", at: vec![("of_empty", "nothing")], frames: vec![frame(vec![], vec![])] },
     ]
 }
 
@@ -412,12 +432,13 @@ fn pick_ref_empty() -> Component {
         vec![list("v")],
         vec![list("at")],
         vec![once("pick", 1, vec![ONE])],
-        |k| Box::new(Pick { last: false, nothing: k.get("empty") == 1.0 }),
+        |k| Box::new(Pick { last: false, nothing: k.get("of_empty") == 1.0 }),
         REFERENCE,
     );
     c.is = is::<Pick>();
-    c.knobs.push(KnobDecl { name: "empty", doc: "an empty list gives 0 index 0, 1 nothing", modes: &[Mode { value: 0.0, name: "zero" }, Mode { value: 1.0, name: "nothing" }], ..Default::default() });
-    c.cases.decides.push(Case { knob: "empty", ..Default::default() });
+    // By a knob of another name than the case's.
+    c.knobs.push(KnobDecl { name: "of_empty", ..EMPTY.knob() });
+    c.cases.covers.push(Covers { case: EMPTY, knob: "of_empty" });
     c.known = mr_core::known_maker(empty_answers);
     c
 }
@@ -526,7 +547,7 @@ fn library() -> mr_core::Library {
     let mut lib = mr_parts::library();
     lib.types_mut().extend([
         ("planted_values", values_type as fn() -> NodeType),
-        ("planted_pick", || planted_type::<Pick>(&[words("v")], &[words("at")])),
+        ("planted_pick", || picks(&[TIE])),
         ("planted_land", land_type),
         ("planted_total", total_type),
     ]);
@@ -556,6 +577,7 @@ fn library() -> mr_core::Library {
 /// [`library`] with a second reference of pick's type and a technique keeping the case it decides.
 fn two_references() -> mr_core::Library {
     let mut lib = library();
+    lib.types_mut().iter_mut().find(|(n, _)| *n == "planted_pick").unwrap().1 = || picks(&[TIE, EMPTY]);
     lib.components_mut().extend([("pick_ref_empty", mr_core::component_maker(pick_ref_empty)), ("pick_nothing", mr_core::component_maker(pick_nothing))]);
     lib
 }
@@ -792,7 +814,7 @@ fn trusted_by(answers: &'static [Answer]) -> Result<usize, String> {
     let mut c = component("Planted reference of three cases.", vec![list("v")], vec![list("out")], vec![once("give", 1, vec![ONE])], new, REFERENCE);
     for (name, modes) in [("add", ADD), ("end", END), ("only", &ADD[..1])] {
         c.knobs.push(KnobDecl { name, doc: "a corner case", modes, ..Default::default() });
-        c.cases.decides.push(Case { knob: name, ..Default::default() });
+        c.cases.covers.push(Covers::of(Case { name, answers: modes, ..Case::NONE }));
     }
     c.known = mr_core::known_maker(move || {
         let known = |&(at, v, out): &Answer| Known {
@@ -877,6 +899,24 @@ fn a_case_no_reference_decides_is_flagged_not_failed() {
     assert_eq!(fraction(made), 1.0, "it keeps the first, the default");
 }
 
+/// What a component states of a case, an answer or one covered, is of those its node type
+/// describes: anything else is refused, naming it and what the type describes.
+#[test]
+fn a_case_or_an_answer_its_type_does_not_describe_is_refused() {
+    let refused = |c: Component, said: &str| {
+        let mut lib = library();
+        lib.components_mut().push(("astray", mr_core::component_maker(move || c.clone())));
+        let refused = mr_core::meta::refused(&lib);
+        assert!(refused.iter().any(|r| r.contains("component `astray` of node type `planted_pick`") && r.contains(said)), "{said}: {refused:?}");
+    };
+    refused(pick(first, vec![keeps("empty", "zero")]), "states an answer to the corner case `empty`, which its type does not describe (described: `tie`)");
+    refused(pick(first, vec![keeps("tie", "second")]), "states the answer `second` to the corner case `tie`, whose answers are `first`, `last`, `middle`, `any`");
+    refused(pick_ref_empty(), "covers the corner case `empty`, which its type does not describe");
+    let mut other = pick_ref();
+    other.knobs[0].modes = &[Mode { value: 0.0, name: "last" }];
+    refused(other, "by the mode `last` (0) of its knob `tie`, which is none of the answers its type describes");
+}
+
 #[test]
 fn a_scatter_tie_is_the_api_fact_where_the_component_is_placed() {
     let lib = library();
@@ -957,7 +997,7 @@ fn metadata_not_fitting_its_form_and_ports_of_no_type_are_refused() {
 fn node_types_of_equal_ports_stand_side_by_side() {
     struct Twin;
     let mut lib = library();
-    lib.types_mut().push(("planted_twin", || planted_type::<Twin>(&[words("v")], &[words("at")])));
+    lib.types_mut().push(("planted_twin", || NodeType { cases: vec![TIE], ..planted_type::<Twin>(&[words("v")], &[words("at")]) }));
     lib.components_mut().extend([("twin_ref", mr_core::component_of::<Twin>(pick_ref)), ("twin_last", mr_core::component_of::<Twin>(pick_last))]);
     assert_eq!(mr_core::meta::refused(&lib), Vec::<String>::new());
     for (name, ty, reference) in [("pick_last", "planted_pick", "pick_ref"), ("twin_last", "planted_twin", "twin_ref")] {
@@ -1006,7 +1046,7 @@ fn an_input_starts_as_one_that_can_give_it_its_value() {
     };
     let mut lib = library();
     mr_testing::retyped(&mut lib, "planted_pick", || {
-        let mut ty = planted_type::<Pick>(&[words("v")], &[words("at")]);
+        let mut ty = picks(&[TIE]);
         ty.inputs.extend(["hint", "more"].map(|name| InputOf::new(name, EdgeOf::of::<Vec<u32>>()).had_by_some().needed_by_some()));
         ty
     });
@@ -1039,7 +1079,7 @@ fn values_checked_by<T: 'static, G: 'static>() -> NodeType {
 
 /// The planted type of what [`land`] does.
 fn land_type() -> NodeType {
-    planted_type::<Land>(&[words("v")], &[("near", EdgeOf::of::<Near>())])
+    NodeType { cases: vec![TIE], ..planted_type::<Land>(&[words("v")], &[("near", EdgeOf::of::<Near>())]) }
 }
 
 /// A type with inputs declaring checks.
@@ -1341,7 +1381,7 @@ fn every_decided_case_the_library_states_is_exercised() {
             let apis: Vec<&str> = apis.filter(|a| c.functions.iter().any(|f| f.apis.contains(a))).collect();
             for api in apis {
                 let r = lib.component(policy(&lib, c, Some(api)).expect("a reference").reference).expect("listed");
-                let free = r.cases.decides.iter().any(|d| d.knob == k.case && d.any.is_some_and(|a| a.name == k.mode));
+                let free = r.cases.covers.iter().any(|d| d.case.name == k.case && d.case.any.is_some_and(|a| a.name == k.mode));
                 for m in r.knobs.iter().filter(|d| d.name == k.case && !free).flat_map(|d| d.modes).filter(|m| m.name != k.mode) {
                     for job in [(*name, None), (*name, Some((k.case, m.name)))] {
                         if !jobs.contains(&job) {
@@ -1370,7 +1410,7 @@ fn every_decided_case_the_library_states_is_exercised() {
             let apis: Vec<&str> = apis.filter(|a| c.functions.iter().any(|f| f.apis.contains(a))).collect();
             for api in apis {
                 let r = lib.component(policy(&lib, &c, Some(api)).expect("a reference").reference).expect("listed");
-                let free = r.cases.decides.iter().any(|d| d.knob == k.case && d.any.is_some_and(|a| a.name == k.mode));
+                let free = r.cases.covers.iter().any(|d| d.case.name == k.case && d.case.any.is_some_and(|a| a.name == k.mode));
                 for m in r.knobs.iter().filter(|d| d.name == k.case && !free).flat_map(|d| d.modes).filter(|m| m.name != k.mode) {
                     let (as_stated, other) = (equal_of((name, None)), equal_of((name, Some((k.case, m.name)))));
                     for (placement, &stated) in as_stated.iter().filter(|(p, _)| p.starts_with(api)) {

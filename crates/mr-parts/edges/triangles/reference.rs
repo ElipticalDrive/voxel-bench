@@ -3,7 +3,29 @@
 //! the ray passes on the inner side of all three edges, decided exactly, [`super::sides`]), and
 //! the nearest kept with the corner cases decided by knobs ([`Rules`], [`nearest`]).
 use super::Triangle;
-use mr_core::Ray;
+use mr_core::{Case, Mode, Ray};
+
+/// A point on an edge or corner of a triangle: a corner case of the node types meeting triangles.
+pub const EDGE: Case = Case {
+    name: "edge",
+    doc: "a point on an edge or corner: 0 closed (the triangle's), 1 open (not), 2 any",
+    answers: &[Mode { value: 0.0, name: "closed" }, Mode { value: 1.0, name: "open" }],
+    any: Some(Mode { value: 2.0, name: "any" }),
+    made: &[],
+};
+
+/// Which of equally near triangles is hit: a corner case of the same types.
+pub const OVERLAP: Case = Case {
+    name: "overlap",
+    doc: "of equally near triangles: 0 the first listed, 1 the last, 2 any",
+    answers: &[Mode { value: 0.0, name: "first" }, Mode { value: 1.0, name: "last" }],
+    any: Some(Mode { value: 2.0, name: "any" }),
+    made: &[],
+};
+
+/// A ray in a triangle's plane, which meets it nowhere, as the edge type says: a corner case of the
+/// same types.
+pub const PLANE: Case = Case { name: "plane", doc: "a ray in a triangle's plane: 0 misses it", answers: &[Mode { value: 0.0, name: "miss" }], any: None, made: &[] };
 
 /// A point or vector in `f64`.
 pub type V = [f64; 3];

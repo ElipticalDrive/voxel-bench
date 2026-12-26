@@ -267,6 +267,9 @@ pub struct NodeType {
     /// On a source's type (no inputs): the node types whose references check that its outputs
     /// keep their contract; empty where none does, and on every other type.
     pub checked_by: Vec<CheckedBy>,
+    /// Each corner case known to arise in it, with its possible answers: described here alone. One
+    /// is added as a technique brings it up; that only known ones are listed is a known limit.
+    pub cases: Vec<crate::Case>,
     /// The form of the metadata every node of the type states; it offers a value carrying a
     /// meaning to the checks ([`crate::meta::offers_meaning`]).
     pub form: &'static [MetaField],

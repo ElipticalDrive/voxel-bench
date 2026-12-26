@@ -4,11 +4,9 @@
 //! all three edges, decided exactly, [`triangles::sides`]); the nearest kept; a miss where none
 //! is met. Seen from both sides; a hit names the cell just behind its point along the ray and
 //! the triangle's orientation turned towards the ray. Slow by design and simple enough to trust.
-//! Corner cases (the edge type's, as its ray query's reference states them, the edge type's
-//! `overlap` named `tie` as a nearest-wins scatter's): `edge`, whether a point on an edge or
-//! corner is the triangle's (`closed`, the default, or `open`; free `any`); `tie`, which of
-//! equally near triangles is hit (the `first` listed, the default, or the `last`; free `any`:
-//! each of them); `plane`, a ray in a triangle's plane meets it nowhere (`miss`). Of the answers a free case allows it gives the one of knob `rank`.
+//! It covers its type's corner cases ([`reference::EDGE`], [`triangles_hits::TIE`],
+//! [`reference::PLANE`]) by knobs of their names; of the answers a free case allows it gives the one
+//! of knob `rank`.
 mod known;
 
 use crate::edges::{
@@ -18,7 +16,8 @@ use crate::edges::{
     ray_query::{self, Hit, Members, laid},
     triangles::{self, reference::{self, Rules}},
 };
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
+use crate::nodes::triangles_hits;
+use mr_core::{Access, Component, Covers, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
 
 /// How far its rays go, how corner cases are decided, and the parts its hits hold.
 pub struct Node {
@@ -54,28 +53,16 @@ impl DynNode for Node {
     }
 }
 
-pub type Is<'s> = crate::nodes::triangles_hits::TrianglesHits<'s>;
+pub type Is<'s> = triangles_hits::TrianglesHits<'s>;
 
 pub fn component() -> Component {
     Component {
         inputs: vec![triangles::port("triangles"), camera::port("camera"), camera_data::port("view")],
         outputs: vec![ray_query::casting(field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION)).gives(ray_query::WEIGHTS)],
         knobs: vec![
-            mr_core::KnobDecl {
-                name: "edge",
-                default: Some(0.0),
-                doc: "a point on an edge or corner: 0 closed (the triangle's), 1 open (not), 2 any",
-                modes: &[mr_core::Mode { value: 0.0, name: "closed" }, mr_core::Mode { value: 1.0, name: "open" }],
-                ..Default::default()
-            },
-            mr_core::KnobDecl {
-                name: "tie",
-                default: Some(0.0),
-                doc: "of equally near triangles: 0 the first listed, 1 the last, 2 any",
-                modes: &[mr_core::Mode { value: 0.0, name: "first" }, mr_core::Mode { value: 1.0, name: "last" }],
-                ..Default::default()
-            },
-            mr_core::KnobDecl { name: "plane", default: Some(0.0), doc: "a ray in a triangle's plane: 0 misses it", modes: &[mr_core::Mode { value: 0.0, name: "miss" }], ..Default::default() },
+            reference::EDGE.knob(),
+            triangles_hits::TIE.knob(),
+            reference::PLANE.knob(),
             ray_query::rank_knob(),
         ],
         functions: vec![FnDecl {
@@ -88,13 +75,7 @@ pub fn component() -> Component {
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),
         cases: mr_core::Cases {
-            decides: vec![
-                // No values are made for `edge`: no camera of the library is known to send its rays
-                // through triangles' edges (touching triangles and a camera between cells do not).
-                mr_core::Case { knob: "edge", any: ray_query::any(2.0), ..Default::default() },
-                mr_core::Case { knob: "tie", any: ray_query::any(2.0), ..Default::default() },
-                mr_core::Case { knob: "plane", ..Default::default() },
-            ],
+            covers: [reference::EDGE, triangles_hits::TIE, reference::PLANE].map(Covers::of).to_vec(),
             rank: Some(ray_query::RANK),
             ..Default::default()
         },
