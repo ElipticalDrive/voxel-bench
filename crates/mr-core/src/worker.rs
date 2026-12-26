@@ -58,10 +58,11 @@ const WANT: u32 = 2;
 const STRUCTURE: u32 = 3;
 const TAKE: u32 = 4;
 const START_OVER: u32 = 5;
-/// What a far machine alone is asked besides ([`crate::far`]): to run as told anew, and to set
-/// a knob.
+/// What a far machine alone is asked besides ([`crate::far`]): to run as told anew, to set a knob,
+/// and to start one node over.
 pub(crate) const TOLD: u32 = 6;
 pub(crate) const KNOB: u32 = 7;
+pub(crate) const OVER: u32 = 9;
 /// Its program made anew was set as the one before: the inputs filling its state are given
 /// whole next ([`crate::Program::begun`]).
 const BEGUN: u32 = 8;
@@ -490,14 +491,8 @@ fn told(link: &mut Link, process: &Mutex<Process>, asked: Out) -> Result<Result<
     done(&mut m).map_err(|e| failure(format!("answered wrongly: {e}")))?
 }
 
-/// What is sent to have the nodes `nodes` of a served program start over; answered as [`done`]
-/// reads.
-pub(crate) fn starting_over(nodes: &[String]) -> Out {
-    strings_out(Out::new().u32(START_OVER), nodes)
-}
-
 /// The answer to a change asked of a served program: done, why it is refused, or its failure.
-pub(crate) fn done(m: &mut In) -> io::Result<Result<Result<(), String>, Failure>> {
+fn done(m: &mut In) -> io::Result<Result<Result<(), String>, Failure>> {
     results(m, |m| results(m, |_| Ok(()), |m| m.str()), Failure::take)
 }
 

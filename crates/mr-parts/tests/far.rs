@@ -93,6 +93,16 @@ impl DynNode for Ending {
     }
 }
 
+/// [`Counter`], which panics on a far side as it is to give its third number.
+struct Failing(Counter);
+
+impl DynNode for Failing {
+    fn call(&mut self, f: usize, io: &mut Io) {
+        assert!(self.0.0 < 2 || env::var(CHILD).is_err(), "planted: no third number");
+        self.0.call(f, io);
+    }
+}
+
 /// [`Counter`], which cannot be made but by a far side: what no compile judges before.
 fn elsewhere() -> Counter {
     assert!(env::var(CHILD).is_ok(), "made only on a far machine");
@@ -468,6 +478,14 @@ fn library() -> Library {
         ..Component::new("A number more each run, a second a run.", mr_core::node_maker(|_| Box::new(Slow(0))))
     };
     let ending = Component { new: mr_core::node_maker(|_| Box::new(Ending(Counter::default()))), ..counter.clone() };
+    let failing = Component {
+        knobs: vec![mr_core::KnobDecl { name: "made", default: Some(1.0), doc: "0: a panic on a far side", ..Default::default() }],
+        new: mr_core::node_maker(|k| {
+            assert!(k.get("made") > 0.0 || env::var(CHILD).is_err(), "planted: not made");
+            Box::new(Failing(Counter::default()))
+        }),
+        ..counter.clone()
+    };
     let elsewhere = Component { new: mr_core::node_maker(|_| Box::new(elsewhere())), ..counter.clone() };
     // A type with no stored form.
     let loose = Component { outputs: vec![Port::of::<Vec<f32>>("loose")], ..counter.clone() };
@@ -609,6 +627,7 @@ fn library() -> Library {
         ("counter", mr_core::component_maker(move || counter.clone())),
         ("still", mr_core::component_maker(move || still.clone())),
         ("ending", mr_core::component_maker(move || ending.clone())),
+        ("failing", mr_core::component_maker(move || failing.clone())),
         ("plus", mr_core::component_maker(move || plus.clone())),
         ("loose", mr_core::component_maker(move || loose.clone())),
         ("tight", mr_core::component_maker(move || tight.clone())),
@@ -620,7 +639,7 @@ fn library() -> Library {
         ("rays_ending", mr_core::component_maker(rays_ending)),
         ("elsewhere", mr_core::component_maker(move || elsewhere.clone())),
     ]);
-    let planted = ["sevens", "rowed", "spread", "cells", "passing", "summed", "dueted", "duet", "half_a", "half_b", "since", "seen", "dull", "glinting", "framed", "piecewise", "shining", "paired", "narrow", "wide", "counter", "still", "ending", "plus", "loose", "tight", "far_view", "rays_kept", "rays_ending", "elsewhere", "opens", "asks", "slow", bare::ABOVE, bare::HALVED];
+    let planted = ["sevens", "rowed", "spread", "cells", "passing", "summed", "dueted", "duet", "half_a", "half_b", "since", "seen", "dull", "glinting", "framed", "piecewise", "shining", "paired", "narrow", "wide", "counter", "still", "ending", "failing", "plus", "loose", "tight", "far_view", "rays_kept", "rays_ending", "elsewhere", "opens", "asks", "slow", bare::ABOVE, bare::HALVED];
     derived(lib, &planted)
 }
 
@@ -1744,6 +1763,39 @@ fn a_connection_lost_is_handed_to_no_program_compiled_after() {
     assert_eq!(values(&mut one).unwrap()[0], 1001);
     values(&mut two).expect_err("its far side is gone");
     drop(side);
+}
+
+/// A connection whose program over there failed, the machine answering still, is handed to no
+/// program compiled from then on, also while another program holds it: each runs one of its own,
+/// begun afresh. The one that held it fails by the same failure, no machine lost.
+#[test]
+fn a_far_program_that_failed_is_handed_to_no_program_compiled_after() {
+    let there = program(Some("far-failed"), "failing", "plus");
+    let side = start_built("far-failed", "k", "failing plus");
+    far::reach("far-failed", side.1, key("k"));
+    let (mut one, mut two) = (compile(&there).unwrap(), compile(&there).unwrap());
+    assert_eq!((values(&mut one).unwrap()[0], values(&mut two).unwrap()[0]), (1001, 1002));
+    let failed = values(&mut one).expect_err("the third number");
+    assert!(failed.contains("machine `far-failed` at ") && failed.contains("planted: no third number"), "{failed}");
+    assert!(one.failure().unwrap().lost.is_none(), "{failed}");
+    drop(one);
+    let mut one = compile(&there).unwrap();
+    assert_eq!(values(&mut one).unwrap()[0], 1001);
+    let failed = values(&mut two).expect_err("its far program failed");
+    assert!(failed.contains("planted: no third number"), "{failed}");
+    // Those compiled since share the one begun since; a knob failing it is a failure too, one
+    // refused is none.
+    let mut three = compile(&there).unwrap();
+    assert_eq!(values(&mut three).unwrap()[0], 1002);
+    three.set_knob("counted", "none", 0.0).expect_err("no such knob");
+    assert_eq!(values(&mut one).unwrap_err().matches("planted: no third number").count(), 1);
+    let (mut one, mut two) = (compile(&there).unwrap(), compile(&there).unwrap());
+    assert_eq!(values(&mut one).unwrap()[0], 1001);
+    one.set_knob("counted", "none", 0.0).expect_err("no such knob");
+    assert_eq!(values(&mut two).unwrap()[0], 1002);
+    let failed = one.set_knob("counted", "made", 0.0).expect_err("it is not made");
+    assert!(failed.contains("planted: not made"), "{failed}");
+    assert_eq!(values(&mut compile(&there).unwrap()).unwrap()[0], 1001);
 }
 
 /// A structure handed to a program whose far side ended and runs again is refused, naming the

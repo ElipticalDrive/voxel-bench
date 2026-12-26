@@ -76,8 +76,10 @@
 //! nothing is waited for, as it is connected to and at each answer, is a setting
 //! ([`crate::Options::machine_wait`]). A connection lost is given to no
 //! program compiled from then on: that is said once, naming the machine, and the program connects
-//! anew, or is refused where nothing answers there. It takes over from no program whose nodes ran
-//! over the one lost: their state is gone, which is that program's failure.
+//! anew, or is refused where nothing answers there. So is one whose program over there failed, the
+//! machine answering still: a program compiled from then on has one begun afresh there. It takes
+//! over from no program whose nodes ran over such a one: their state is gone, which is that
+//! program's failure.
 //!
 //! A machine may name a fallback ([`crate::Fallback`]), a unit of this machine that every node there
 //! has code for (judged at every compile, the machine answering or not). Lost, as the program is
@@ -547,6 +549,8 @@ fn failed(e: &io::Error) -> String {
 struct State {
     /// The connection; why there is none, once it failed.
     stream: Result<TcpStream, Lost>,
+    /// Whether the program there failed: it runs nothing any more.
+    failed: bool,
     /// What it runs as.
     holds: Told,
     /// The input nodes there filling state that started over, not yet asked
@@ -592,35 +596,41 @@ impl Session {
     }
 
     /// The one of `key` in `open`, where a program holds it and it goes on. Those that do not are
-    /// taken out, each one lost said with its machine.
+    /// taken out, each said with its machine.
     fn held(open: &mut Open, key: &(String, String)) -> Option<Arc<Session>> {
         open.retain(|(_, s)| s.upgrade().is_some_and(|s| {
-            let lives = s.lives();
-            if !lives {
-                eprintln!("{}: the connection is lost: what is compiled from now on connects anew", s.at);
+            let ended = s.ended();
+            if let Some(why) = ended {
+                eprintln!("{}: {why}: what is compiled from now on connects anew", s.at);
             }
-            lives
+            ended.is_none()
         }));
         open.iter().find(|(k, _)| k == key).and_then(|(_, s)| s.upgrade())
     }
 
-    /// Whether the connection goes on, as far as this side can tell without asking the far one
-    /// or waiting: one in the middle of a shot is not known to be lost.
-    fn lives(&self) -> bool {
+    /// Its state as it is now, without waiting: none in the middle of a shot.
+    fn state_now(&self) -> Option<std::sync::MutexGuard<'_, State>> {
         match self.state.try_lock() {
-            Ok(mut state) => state.lives(&self.at),
-            Err(TryLockError::Poisoned(e)) => e.into_inner().lives(&self.at),
-            Err(TryLockError::WouldBlock) => true,
+            Ok(state) => Some(state),
+            Err(TryLockError::Poisoned(e)) => Some(e.into_inner()),
+            Err(TryLockError::WouldBlock) => None,
         }
     }
 
-    /// Why the connection is lost, where it is as far as [`Session::lives`] can tell.
+    /// Why no program compiled from now on is given it, if so, as far as this side can tell
+    /// without asking the far one or waiting: one in the middle of a shot is not known to have
+    /// ended.
+    fn ended(&self) -> Option<&'static str> {
+        let mut state = self.state_now()?;
+        match state.lives(&self.at) {
+            false => Some("the connection is lost"),
+            true => state.failed.then_some("the program there failed"),
+        }
+    }
+
+    /// Why the connection is lost, where it is as far as [`Session::ended`] can tell.
     fn lost(&self) -> Option<Lost> {
-        let mut state = match self.state.try_lock() {
-            Ok(state) => state,
-            Err(TryLockError::Poisoned(e)) => e.into_inner(),
-            Err(TryLockError::WouldBlock) => return None,
-        };
+        let mut state = self.state_now()?;
         state.lives(&self.at);
         state.stream.as_ref().err().cloned()
     }
@@ -652,7 +662,8 @@ impl Session {
         if runs != identity {
             return Err(Fault::Refused(format!("{at}: {}", differs(machine, &runs, identity))));
         }
-        let state = State { stream: Ok(stream), holds: told.clone(), restarted: vec![], given: HashMap::new(), told: vec![] };
+        let holds = told.clone();
+        let state = State { stream: Ok(stream), failed: false, holds, restarted: vec![], given: HashMap::new(), told: vec![] };
         Ok(Session { at, state: Mutex::new(state) })
     }
 
@@ -681,17 +692,10 @@ impl Session {
     }
 
     /// Has node `node` there start over ([`Program::start_over`]), answered at once: no run is
-    /// made for it. Refused in the far side's words; the input nodes filling its state are named
-    /// with the next run.
+    /// made for it. Refused in the far side's words.
     fn start_over(&self, node: &str) -> Result<(), String> {
-        let at = &self.at;
-        let asked = worker::starting_over(&[node.to_string()]);
-        let answer = self.state().asking(at, |stream| {
-            asked.send(stream)?;
-            worker::done(&mut In::receive(stream)?)
-        });
-        let answer = answer.map_err(|lost| lost.to_string())?;
-        answer.map_err(|f| format!("{at}: {}: {}", f.at, f.reason))?.map_err(|e| format!("{at}: {e}"))
+        let change = Out::new().u32(worker::OVER).str(node);
+        self.state().change(&self.at, change).map_err(|f| f.to_string())
     }
 
     /// The input nodes there filling state that started over since this was last asked
@@ -715,11 +719,17 @@ impl Session {
         let values: Vec<InputValue> = values.into_iter().filter(other).map(|v| v.0).collect();
         let shot = state.asking(at, |stream| shoot(stream, &news, &values))?;
         let failed = |f: Failure| Fault::Refused(format!("{at}: {}: {}", f.at, f.reason));
-        let shot = shot.map_err(failed)?;
-        let outputs = shot.outputs.map_err(failed)?;
+        let shot = shot.and_then(|shot| {
+            let refused = (!shot.refused.is_empty()).then(|| Failure::new("what it is given", shot.refused.join("; ")));
+            Ok((shot.outputs?, shot.restarted, refused))
+        });
+        // A value refused is no failure of the program there.
+        state.failed |= shot.is_err();
+        let (outputs, restarted, refused) = shot.map_err(failed)?;
+        refused.map_or(Ok(()), |f| Err(failed(f)))?;
         state.told = knobs;
         state.given.extend(values.into_iter().map(|(name, _, words)| (name, words)));
-        state.restart(shot.restarted);
+        state.restart(restarted);
         Ok(outputs)
     }
 }
@@ -738,8 +748,8 @@ impl State {
         lost
     }
 
-    /// [`Session::lives`]. The far side speaks only when asked, so between two askings there is
-    /// nothing to read of a connection that goes on; one that ended reads as its end.
+    /// Whether the connection goes on. The far side speaks only when asked, so between two askings
+    /// there is nothing to read of a connection that goes on; one that ended reads as its end.
     fn lives(&mut self, at: &At) -> bool {
         let Ok(stream) = &self.stream else { return false };
         let read = stream.set_nonblocking(true).and_then(|()| stream.peek(&mut [0]));
@@ -756,14 +766,15 @@ impl State {
     /// `change` asked of the far side's program, between two of its runs, which may start state
     /// over ([`changed`]); refused in its words.
     fn change(&mut self, at: &At, change: Out) -> Result<(), Fault> {
-        let answer = self.asking(at, |stream| {
+        let (answer, failed) = self.asking(at, |stream| {
             change.send(stream)?;
             let mut m = In::receive(stream)?;
             Ok(match m.u32()? {
-                0 => Err(m.str()?),
-                _ => Ok(worker::list(&mut m, In::str)?),
+                1 => (Ok(worker::list(&mut m, In::str)?), false),
+                refused => (Err(m.str()?), refused == 2),
             })
         })?;
+        self.failed |= failed;
         self.restart(answer.map_err(|e| Fault::Refused(format!("{at}: {e}")))?);
         Ok(())
     }
@@ -798,17 +809,19 @@ fn bounded(stream: &TcpStream, at: &At) -> io::Result<()> {
 }
 
 /// The far side's answer to a change of its program ([`State::change`]): the input nodes filling
-/// state it started over, or why it is refused.
+/// state it started over, or why it is refused (0) or fails the program (2).
 fn changed(renderer: &Renderer, change: impl FnOnce(&mut Program) -> Result<(), String> + Send + 'static) -> Out {
-    let out = renderer.ask(move |p| change(p).map(|()| p.restarted())).wait();
-    match out.unwrap_or_else(|f| Err(format!("{}: {}", f.at, f.reason))) {
+    let out = renderer.ask(move |p| Ok((change(p).map(|()| p.restarted()), p.failure().is_some()))).wait();
+    let said = |f: Failure| format!("{}: {}", f.at, f.reason);
+    let (out, failed) = out.map_or_else(|f| (Err(said(f)), true), |out| out.unwrap_or_else(|e| (Err(e), false)));
+    match out {
         Ok(restarted) => restarted.iter().fold(Out::new().u32(1).u64(restarted.len() as u64), |m, i| m.str(i)),
-        Err(e) => Out::new().u32(0).str(&e),
+        Err(e) => Out::new().u32(if failed { 2 } else { 0 }).str(&e),
     }
 }
 
-/// One shot asked of a far side, `knobs` and `values` set first: its shot, or its failure, a
-/// knob or a value it refuses one.
+/// One shot asked of a far side, `knobs` and `values` set first: its shot, saying those it
+/// refuses, or its failure.
 fn shoot(stream: &mut TcpStream, knobs: &[Knob], values: &[InputValue]) -> io::Result<Result<Shot, Failure>> {
     worker::asking(knobs, values, true, &[]).send(stream)?;
     // What it set first, then the shot.
@@ -818,10 +831,7 @@ fn shoot(stream: &mut TcpStream, knobs: &[Knob], values: &[InputValue]) -> io::R
         worker::list(&mut set, In::u32)?;
     }
     let mut m = In::receive(stream)?;
-    Ok(worker::answered(&mut m)?.and_then(|shot| match shot.refused.is_empty() {
-        true => Ok(shot),
-        false => Err(Failure::new("what it is given", shot.refused.join("; "))),
-    }))
+    worker::answered(&mut m)
 }
 
 /// Serves as far machine for callers of the same program: listens on `address` (127.0.0.1 and a
@@ -907,6 +917,10 @@ fn caller(
         worker::KNOB => {
             let (node, knob, value) = (m.str().ok()?, m.str().ok()?, m.f64().ok()?);
             Some(changed(renderer, move |p| p.set_knob(&node, &knob, value)))
+        }
+        worker::OVER => {
+            let node = m.str().ok()?;
+            Some(changed(renderer, move |p| p.start_over(&node)))
         }
         _ => None,
     };
