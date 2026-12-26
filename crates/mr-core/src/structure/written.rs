@@ -157,7 +157,8 @@ pub fn written(structure: &BuiltStructure, description: &str, typed: impl Fn(&st
     // A unit driven by one stated later is given it once every unit is there.
     for UnitSpec { name, machine, devices, cores, driver, .. } in topology.units.iter().filter(|u| !u.is_group()) {
         let refers = nodes.iter().map(|n| &n.unit).chain(topology.units.iter().map(|u| &u.driver)).chain([&topology.default]);
-        let used = refers.flatten().chain(topology.units.iter().flat_map(|u| &u.members)).any(|u| u == name) || driver.is_some();
+        let refers = refers.flatten().chain(topology.fallbacks.iter().map(|f| &f.unit));
+        let used = refers.chain(topology.units.iter().flat_map(|u| &u.members)).any(|u| u == name) || driver.is_some();
         let lead = format!("{}s.unit({})", bound(used, of(&units, "unit", name)?), list(devices));
         let calls = [format!(".named({name:?})")].into_iter().chain(cores.map(|n| format!(".cores({n})")));
         statement(&mut out, &lead, &calls.chain(machine.far().map(|m| format!(".on_machine({m:?})"))).collect::<Vec<_>>());
@@ -174,6 +175,9 @@ pub fn written(structure: &BuiltStructure, description: &str, typed: impl Fn(&st
     }
     if let Some(name) = &topology.default {
         statement(&mut out, &format!("s.default_unit({})", of(&units, "unit", name)?), &[]);
+    }
+    for f in &topology.fallbacks {
+        statement(&mut out, &format!("s.fallback({:?}, {})", f.machine, of(&units, "unit", &f.unit)?), &[]);
     }
     for i in inputs {
         let variable = bound(used.contains(i.name.as_str()), of(&objects, "input node", &i.name)?);

@@ -111,7 +111,7 @@ fn set(values: &[(&str, f64)]) -> Vec<(String, f64)> {
 
 /// The topology of the one unit `dev_dev1`.
 fn on_both() -> Topology {
-    Topology { units: vec![UnitSpec::on("dev_dev1", &["dev", "dev1"])], default: None }
+    Topology { units: vec![UnitSpec::on("dev_dev1", &["dev", "dev1"])], ..Topology::default() }
 }
 
 /// The example of the module's documentation.

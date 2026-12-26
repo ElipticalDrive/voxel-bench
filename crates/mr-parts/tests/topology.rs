@@ -505,7 +505,7 @@ fn what_is_no_topology_is_refused_saying_why() {
     };
     assert_eq!(refused(&|s| { s.unit(&[HOST]).cores(1).named("u"); }), Vec::<String>::new());
     let machine = mr_core::cores::Pool::machine().size();
-    let cases: [Case; 7] = [
+    let cases: [Case; 11] = [
         (&|s| { s.unit(&[HOST]).cores(0).named("u"); }, "u: a unit owns one core at least".into()),
         (&|s| { s.unit(&[HOST]).cores(1 << 20).named("u"); }, format!("u: it is given {} cores, and there are {machine}", 1 << 20)),
         (
@@ -527,6 +527,33 @@ fn what_is_no_topology_is_refused_saying_why() {
                 s.work_group(&[here, there]).named("u");
             },
             "u: a work group's units are on one machine: `here` is on this machine, and `there` on machine `far`".into(),
+        ),
+        // What a far machine's fallback cannot be, said at the machine.
+        (
+            &|s| s.fallback("u", s.unit(&[HOST]).named("here")),
+            "u: its fallback is unit `here`, and no unit is on a machine of this name".into(),
+        ),
+        (
+            &|s| {
+                s.unit(&[HOST]).named("there").on_machine("u");
+                s.fallback("u", s.unit(&[HOST]).named("one"));
+                s.fallback("u", s.unit(&[HOST]).named("other"));
+            },
+            "u: its fallback is unit `other`, and unit `one` is it already: a machine names one".into(),
+        ),
+        (
+            &|s| {
+                s.unit(&[HOST]).named("there").on_machine("u");
+                s.fallback("u", s.work_group(&[s.unit(&[HOST]).cores(1)]).named("all"));
+            },
+            "u: its fallback is unit `all`, which is a work group: a fallback is one unit".into(),
+        ),
+        (
+            &|s| {
+                s.unit(&[HOST]).named("there").on_machine("u");
+                s.fallback("u", s.unit(&[HOST]).named("away").on_machine("elsewhere"));
+            },
+            "u: its fallback is unit `away` on machine `elsewhere`: not built: a fallback stands on this machine".into(),
         ),
         // What is placed there, in a program of its own, is said nothing of.
         (&|s| producers(s, Some(s.unit(&["nowhere"]).named("u")), "p", 0, 1), "u: no device `nowhere` in this run (there are: ".into()),

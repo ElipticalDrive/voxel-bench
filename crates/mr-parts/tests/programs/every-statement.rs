@@ -15,6 +15,7 @@ impl Build for Renderer {
         idle.driven_by(k);
         let all = s.work_group(&[k, both_of]).named("all");
         s.default_unit(k);
+        s.fallback("elsewhere", k);
         let view = s.input("some category")
             .named("view")
             .field("x", 1)

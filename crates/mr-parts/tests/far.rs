@@ -1654,6 +1654,37 @@ fn a_silent_machine_holds_up_no_program_that_does_not_name_it() {
     assert!(refused.contains("machine `far-silent` at "), "{refused}");
 }
 
+/// [`program`] on far machine `machine`, its fallback a unit here living on `device`.
+fn falling_back(machine: &str, device: &str) -> mr_core::structure::Assembled {
+    let mut a = program(Some(machine), "counter", "plus");
+    a.structure.topology.units.push(mr_core::UnitSpec::on("spare", &[device]));
+    a.structure.topology.fallbacks.push(mr_core::Fallback { machine: machine.into(), unit: "spare".into(), ..Default::default() });
+    a
+}
+
+/// A machine names a fallback only where every node there has code for it: one that has not is
+/// refused by its name, the machine answering or not.
+#[test]
+fn a_node_with_no_code_for_the_fallback_is_refused_while_the_machine_answers() {
+    let side = start("far-codeless", "k");
+    let a = falling_back("far-codeless", "gpu");
+    let refused = |a: &mr_core::structure::Assembled| -> Vec<String> {
+        Program::refused(&a.structure, &a.library, Options::default()).iter().map(ToString::to_string).collect()
+    };
+    let unanswered = refused(&a);
+    let [said] = &unanswered[..] else { panic!("one refusal: {unanswered:?}") };
+    assert!(said.starts_with("counted.f: with machine `far-codeless` lost, on its fallback unit `spare`: "), "{said}");
+    far::reach("far-codeless", side.1, key("k"));
+    assert_eq!(refused(&a), unanswered);
+    assert!(compile(&a).err().expect("refused").contains("on its fallback unit `spare`"));
+    // What is wrong of the program anyway is said once.
+    let mut wrong = falling_back("far-codeless", "cpu");
+    assert_eq!(refused(&wrong), Vec::<String>::new());
+    wrong.structure.edges.clear();
+    assert_eq!(refused(&wrong), ["more: needs input `numbers`, which is not connected"]);
+    drop(side);
+}
+
 fn count(p: &mut Program) -> u32 {
     let v = values(p).unwrap();
     v[1] - v[0]

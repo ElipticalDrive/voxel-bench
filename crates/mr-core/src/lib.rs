@@ -59,7 +59,7 @@ pub use model::{Chosen, ElementPart, Has, Laid, Members, Nil, Not, Set, made_wit
 pub use asynchronous::AskedInRuns;
 pub use input::InputElement;
 pub use renderer::{InputValue, Isolated, Knob, NodeTime, Renderer, Reply, Restarted, Shot, Status, Unmade};
-pub use topology::{Machine, RanOn, Topology, UnitSpec};
+pub use topology::{Fallback, Machine, RanOn, Topology, UnitSpec};
 pub use worker::Worker;
 
 /// What a part of the library is. Roles (storage, shading, walk, ...) are not kinds: they only

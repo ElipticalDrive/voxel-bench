@@ -296,7 +296,9 @@ struct Made {
     units: Vec<MadeUnit>,
     /// The unit of the nodes put on none.
     default: Option<usize>,
-    /// Where that was said.
+    /// Per far machine naming one, its fallback.
+    fallbacks: Vec<(String, usize, Places)>,
+    /// Where the default unit was said.
     places: Places,
     inputs: Vec<MadeInput>,
     nodes: Vec<MadeNode>,
@@ -448,6 +450,18 @@ impl Structure {
         made.places.say(Call::DefaultUnit, "", Place::of_caller());
     }
 
+    /// Names `unit` the fallback of far machine `machine` ([`Unit::on_machine`]): where that does
+    /// not answer, as the program is compiled or in the middle of a run, what stands on it runs on
+    /// `unit` instead ([`crate::far`]). Every node there needs code for it, or the structure is
+    /// refused, whether the machine answers or not.
+    #[track_caller]
+    pub fn fallback(&self, machine: &str, unit: Unit) {
+        self.own(unit.of, "a machine's fallback is");
+        let mut places = Places::made_at(Place::of_caller());
+        places.say(Call::Fallback, machine, Place::of_caller());
+        self.made.borrow_mut().fallbacks.push((machine.into(), unit.at, places));
+    }
+
     /// An input node of the type named `ty` ([`crate::Port::category_name`]).
     #[track_caller]
     pub fn input(&self, ty: &str) -> Input<'_> {
@@ -596,6 +610,8 @@ impl Structure {
             g.topology.units.push(UnitSpec { name: name.clone(), machine: k.machine.clone(), devices: k.devices.clone(), cores: k.cores, driver, members, places: k.places.clone() });
         }
         g.topology.default = made.default.map(|d| units[d].clone());
+        let fallback = |(machine, unit, places): &(String, usize, Places)| crate::Fallback { machine: machine.clone(), unit: units[*unit].clone(), places: places.clone() };
+        g.topology.fallbacks = made.fallbacks.iter().map(fallback).collect();
         g.places = made.places.clone();
         for (i, name) in made.inputs.iter().zip(&inputs) {
             let fields = numbers(&i.fields, &[]).map_err(|e| format!("input node `{name}`: {e}"))?;

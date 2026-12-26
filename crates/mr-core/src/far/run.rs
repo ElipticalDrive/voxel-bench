@@ -28,6 +28,19 @@ pub(crate) fn machine_of<'g>(structure: &'g BuiltStructure, node: &str) -> &'g c
     }
 }
 
+/// `structure` with what stands on its far machines `lost` on the fallbacks they name
+/// ([`crate::Fallback`]), else as it is: each node there on that unit, the topology the same. A
+/// machine of `lost` naming none keeps its nodes.
+pub(crate) fn diverted<'a>(structure: &BuiltStructure, lost: impl IntoIterator<Item = &'a str>) -> BuiltStructure {
+    let mut out = structure.clone();
+    for machine in lost {
+        let Some(unit) = structure.topology.fallback(machine) else { continue };
+        let there = structure.nodes.iter().map(|n| structure.topology.machine_of(n).far() == Some(machine));
+        out.nodes.iter_mut().zip(there).filter(|n| n.1).for_each(|(n, _)| n.unit = Some(unit.name.clone()));
+    }
+    out
+}
+
 /// The id of the node here running section `section` of machine `machine`'s nodes
 /// ([`sections`]; those after the first told apart by number): no name of a structure's, which
 /// are words.
@@ -195,6 +208,8 @@ fn cut_of(structure: &BuiltStructure, lib: &Library, machine: &str, nodes: &[Str
         return Err(format!("the program has no unit on machine `{machine}`"));
     }
     topology.units.iter_mut().for_each(|u| u.machine = crate::Machine::This);
+    // Where it does not answer is its caller's to see to.
+    topology.fallbacks.clear();
     if topology.default.as_deref().is_some_and(|d| topology.unit(d).is_none()) {
         topology.default = None;
     }
@@ -937,5 +952,46 @@ pub(crate) fn again<'g>(
              made of that goes back to it): not built; mark an edge late or asynchronous"
         )));
         dropped.extend(closing.iter().map(|(k, ..)| *k));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Structure, structure::BuiltStructure};
+
+    /// A program of two far machines, each naming a fallback here: two nodes on the one (one of
+    /// them by the default unit), one on the other, one here; `lost`, on which unit what stood on
+    /// that machine is written instead.
+    fn program(lost: [bool; 2]) -> BuiltStructure {
+        let s = Structure::default();
+        let (here, spare) = (s.unit(&["dev"]).named("here"), s.unit(&["dev"]).named("spare"));
+        let (a, b) = (s.unit(&["dev"]).named("a").on_machine("one"), s.unit(&["dev"]).named("b").on_machine("other"));
+        s.default_unit(a);
+        s.fallback("one", here);
+        s.fallback("other", spare);
+        let stood = |name: &str, on, instead, lost: bool| s.node("some").named(name).within(if lost { instead } else { on });
+        let first = stood("first", a, here, lost[0]);
+        // Placed nowhere, so on the default unit.
+        let second = s.node("some").named("second");
+        let second = if lost[0] { second.within(here) } else { second };
+        second.read("in", first.out("out")).late();
+        let third = stood("third", b, spare, lost[1]);
+        third.read("in", second.out("out")).asynchronous();
+        let fourth = s.node("some").named("fourth").within(spare);
+        fourth.read("in", third.out("out"));
+        s.output(fourth.out("out")).named("o");
+        s.built().unwrap()
+    }
+
+    /// What stood on a machine lost stands on its fallback, as if written there; nothing else is
+    /// another.
+    #[test]
+    fn a_structure_diverted_is_the_one_written_on_the_fallback() {
+        let stated = program([false, false]);
+        for lost in [[false, false], [true, false], [false, true], [true, true]] {
+            let names = ["one", "other"].into_iter().zip(lost).filter(|l| l.1).map(|l| l.0);
+            assert_eq!(super::diverted(&stated, names), program(lost), "{lost:?}");
+        }
+        assert_eq!(super::diverted(&stated, ["a machine naming none"]), stated);
     }
 }

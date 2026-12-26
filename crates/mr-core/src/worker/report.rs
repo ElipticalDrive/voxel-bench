@@ -42,6 +42,7 @@ pub(super) fn built_out(m: Out, structure: &BuiltStructure) -> Result<Out, Strin
         places_out(strings_out(option(m, driver, |m, d| m.str(d)), members), places)
     });
     let m = option(m, &topology.default, |m, d| m.str(d));
+    let m = count(m, &topology.fallbacks, |m, f| places_out(m.str(&f.machine).str(&f.unit), &f.places));
     let m = count(m, inputs, |m, i| places_out(numbers_out(m.str(&i.name).str(&i.ty), &i.fields), &i.places));
     let m = count(m, nodes, |m, n| {
         let m = numbers_out(m.str(&n.id).str(&n.component), &n.knobs);
@@ -74,6 +75,7 @@ pub(super) fn built_in(m: &mut In) -> io::Result<BuiltStructure> {
         Ok(UnitSpec { name, machine, devices, cores, driver, members, places: places_in(m)? })
     })?;
     g.topology.default = optional(m, |m| m.str())?;
+    g.topology.fallbacks = list(m, |m| Ok(crate::Fallback { machine: m.str()?, unit: m.str()?, places: places_in(m)? }))?;
     g.inputs = list(m, |m| {
         let (name, ty, fields) = (m.str()?, m.str()?, numbers_in(m)?);
         Ok(InputSpec { name, ty, fields, knobs: vec![], places: places_in(m)? })
@@ -320,7 +322,7 @@ mod tests {
     use super::*;
     use crate::{NodeType, Structure};
 
-    /// A structure stating units, one of another machine, a group of units, the default unit, an input node, a node of
+    /// A structure stating units, one of another machine and its fallback, a group of units, the default unit, an input node, a node of
     /// every call, a group, an edge of every mark and gate, and an output comes back equal,
     /// with the place of every call.
     #[test]
@@ -329,6 +331,7 @@ mod tests {
         let k = s.unit(&["dev"]).named("k").cores(2);
         let both = s.unit(&["dev", "dev1"]);
         s.unit(&["dev"]).named("away").on_machine("elsewhere");
+        s.fallback("elsewhere", k);
         k.driven_by(both);
         let all = s.work_group(&[k, both]);
         s.default_unit(k);
@@ -350,6 +353,7 @@ mod tests {
             p.extend(g.groups.iter().map(|x| &x.places).chain(g.edges.iter().map(|e| &e.places)));
             p.extend(g.edges.iter().flat_map(|e| &e.gates).map(|x| &x.places));
             p.push(&g.places);
+            p.extend(g.topology.fallbacks.iter().map(|f| &f.places));
             p.into_iter().map(|p| (p.made, p.calls().map(|(c, o, at)| (c, o.to_string(), at)).collect::<Vec<_>>())).collect::<Vec<_>>()
         };
         assert_eq!(all_places(&back), all_places(&structure));

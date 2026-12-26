@@ -83,11 +83,13 @@ pub enum Call {
     DefaultUnit,
     /// [`Unit::on_machine`].
     Machine,
+    /// [`Structure::fallback`].
+    Fallback,
 }
 
 impl Call {
     /// Every call, each at its number (as a worker reports them).
-    pub(crate) const ALL: [Call; 20] = [
+    pub(crate) const ALL: [Call; 21] = [
         Call::Named,
         Call::Cores,
         Call::DrivenBy,
@@ -108,6 +110,7 @@ impl Call {
         Call::Output,
         Call::DefaultUnit,
         Call::Machine,
+        Call::Fallback,
     ];
 }
 

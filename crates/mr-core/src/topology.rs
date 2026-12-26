@@ -26,7 +26,9 @@
 //!
 //! A unit is part of a machine: this one, or a far one the program names
 //! ([`Machine::Far`]), whose address the run gives ([`crate::far`]). Units on one machine share
-//! its memory; an edge between units on different machines is a gate with a real far end.
+//! its memory; an edge between units on different machines is a gate with a real far end. A far
+//! one may name a fallback ([`Fallback`]), a unit of this machine its nodes run on where it does
+//! not answer.
 use crate::{Invalid, Library, source::Places};
 
 /// A machine a unit is part of.
@@ -92,6 +94,18 @@ impl UnitSpec {
     }
 }
 
+/// The unit of this machine that what stands on a far machine runs on where that does not answer
+/// ([`crate::far`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Fallback {
+    /// The far machine, by its name in the program.
+    pub machine: String,
+    /// The unit, by its name in the structure.
+    pub unit: String,
+    /// Where the program said it.
+    pub places: Places,
+}
+
 /// The units a program uses.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Topology {
@@ -99,6 +113,8 @@ pub struct Topology {
     pub units: Vec<UnitSpec>,
     /// The unit of the nodes placed nowhere (`None`: the whole CPU).
     pub default: Option<String>,
+    /// The fallbacks its far machines name, one at most each.
+    pub fallbacks: Vec<Fallback>,
 }
 
 impl Topology {
@@ -128,6 +144,36 @@ impl Topology {
         for m in self.units.iter().filter_map(|u| u.machine.far()) {
             if !out.contains(&m) {
                 out.push(m);
+            }
+        }
+        out
+    }
+
+    /// The unit what stands on far machine `machine` runs on where that does not answer; none where
+    /// it names none, or one that is refused.
+    pub fn fallback(&self, machine: &str) -> Option<&UnitSpec> {
+        let named = self.fallbacks.iter().find(|f| f.machine == machine)?;
+        self.unit(&named.unit).filter(|u| !u.is_group() && u.machine == Machine::This)
+    }
+
+    /// The refusals of its fallbacks, each at its machine.
+    fn no_fallbacks(&self) -> Vec<Invalid> {
+        let mut out = vec![];
+        for (k, Fallback { machine, unit, .. }) in self.fallbacks.iter().enumerate() {
+            let mut refuse = |why: String| out.push(Invalid::new(machine, format!("its fallback is unit `{unit}`{why}")));
+            if !self.far_machines().contains(&machine.as_str()) {
+                refuse(", and no unit is on a machine of this name".into());
+            }
+            if let Some(first) = self.fallbacks[..k].iter().find(|f| f.machine == *machine) {
+                refuse(format!(", and unit `{}` is it already: a machine names one", first.unit));
+            }
+            match self.unit(unit) {
+                None => refuse(", which is not there".into()),
+                Some(u) if u.is_group() => refuse(", which is a work group: a fallback is one unit".into()),
+                Some(u) if u.machine != Machine::This => {
+                    refuse(format!(" on {}: not built: a fallback stands on this machine", u.machine));
+                }
+                Some(_) => {}
             }
         }
         out
@@ -214,6 +260,7 @@ impl Topology {
                 },
             };
         }
+        out.refused.extend(self.no_fallbacks());
         // A default unit owning no cores is driven as it states.
         if let Some(k) = self.default.as_deref().and_then(at) {
             out.default = out.of[k];

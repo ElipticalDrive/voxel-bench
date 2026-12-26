@@ -141,6 +141,17 @@ pub(crate) fn stages<'a>(structure: &'a BuiltStructure, lib: &'a Library, knobs:
     Staged { lib, featured, features, origins, traced, split_of, refused, lacking: count }
 }
 
+/// What the refusals of a structure are gathered for ([`Program::gathered`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum To {
+    /// To say them.
+    Judge,
+    /// To say those of a structure on a fallback, its other fallbacks judged apart.
+    JudgeDiverted,
+    /// To make its program where there is none.
+    Make,
+}
+
 /// What a program compiled anew from a running one takes of it as it is compiled
 /// ([`Program::running`]).
 pub(super) struct Running {
@@ -236,7 +247,7 @@ impl Program {
 
     /// [`Program::refused`], the nodes of `outer` refused where they are generators.
     fn refused_in(structure: &BuiltStructure, lib: &Library, options: Options, outer: Option<&BuiltStructure>) -> Vec<Invalid> {
-        compiling(structure, || Program::gathered(structure, lib, options, None, outer, false)).err().unwrap_or_default()
+        compiling(structure, || Program::gathered(structure, lib, options, None, outer, To::Judge)).err().unwrap_or_default()
     }
 
     /// A structure fed from outside ([`crate::feed::Generated`]): it and the generators feeding its
@@ -256,7 +267,7 @@ impl Program {
     ) -> Result<Program, Vec<Invalid>> {
         let (set, mut refused) = super::switch::stated(structure, lib);
         let made = || {
-            compiling(structure, || Program::gathered(structure, lib, options, None, outer, true)?.expect("made").starts())
+            compiling(structure, || Program::gathered(structure, lib, options, None, outer, To::Make)?.expect("made").starts())
         };
         if set.is_empty() && refused.is_empty() {
             return made();
@@ -286,12 +297,13 @@ impl Program {
         running: Running,
         outer: Option<&BuiltStructure>,
     ) -> Result<Beside, Vec<Invalid>> {
-        let made = || Program::gathered(structure, lib, options, Some(running), outer, true);
+        let made = || Program::gathered(structure, lib, options, Some(running), outer, To::Make);
         compiling(structure, made).map(|p| p.expect("made"))
     }
 
     /// Every refusal of `structure` gathered ([`Refusals`]), directly before any code of it is
-    /// made; with none, its program made if `make` (nothing made else): compiled anew from the
+    /// made, those of each fallback its machines name among them ([`Program::on_fallbacks`]); with
+    /// none, its program made if `to` make it (nothing made else): compiled anew from the
     /// program `running` where one is given. The nodes of `outer` refused where they are generators.
     fn gathered(
         structure: &BuiltStructure,
@@ -299,7 +311,7 @@ impl Program {
         options: Options,
         running: Option<Running>,
         outer: Option<&BuiltStructure>,
-        make: bool,
+        to: To,
     ) -> Result<Option<Beside>, Vec<Invalid>> {
         let mut refused = Refusals::default();
         refused.add(outer.map(|g| no_generator(g, lib)).and_then(Result::err).into_iter().flatten());
@@ -322,7 +334,7 @@ impl Program {
         refused.add(wrong);
         let Running { engines, producers, lines, knobs, computes, traffic, requests } = running;
         // The generic parts made for the types bound to them; the structure as given is kept.
-        let given_structure = structure;
+        let (given_structure, given_lib) = (structure, lib);
         // What it puts on each far machine it names, as that machine is asked.
         let there = crate::far::there(structure, lib);
         refused.add(crate::far::underived(structure, lib));
@@ -351,10 +363,14 @@ impl Program {
         let caller = (lines.scheduler(), &requests, &gives[..], Some(computes.as_deref()));
         let callers = Program::checked(&split.callers, lib, options, given, &engines, &planned, caller);
         let make_callers = callers.map_err(|e| refused.add(e));
+        if to != To::JudgeDiverted {
+            let own = refused.found().to_vec();
+            refused.add(Program::on_fallbacks(given_structure, given_lib, options, outer, &own));
+        }
         // Directly before any code is made: every refusal of the structure, or none.
         refused.done()?;
         let Ok(make_callers) = make_callers else { unreachable!("not made only where something is refused") };
-        if !make {
+        if to != To::Make {
             return Ok(None);
         }
         // What fails from here on is no validity fault of the structure: a build, what the
@@ -366,6 +382,27 @@ impl Program {
         program.features = features;
         let unstarted = Unstarted { split, gated, inputs: inputs.clone(), lib: lib.clone(), joined, lines };
         Ok(Some(Beside { program, unstarted }))
+    }
+
+    /// The refusals of `structure` with each far machine naming a fallback lost, one at a time (a
+    /// node's place depends on its own unit alone), its nodes on that ([`crate::far::diverted`]):
+    /// each saying so, but for those it has anyway (`own`). Whether a machine answers changes none.
+    fn on_fallbacks(structure: &BuiltStructure, lib: &Library, options: Options, outer: Option<&BuiltStructure>, own: &[Invalid]) -> Vec<Invalid> {
+        let mut refused = vec![];
+        for machine in structure.topology.far_machines() {
+            let Some(unit) = structure.topology.fallback(machine) else { continue };
+            let there = |n: &crate::structure::NodeSpec| structure.topology.machine_of(n).far() == Some(machine);
+            if !structure.nodes.iter().any(there) {
+                continue;
+            }
+            let on = crate::far::diverted(structure, [machine]);
+            let wrong = Program::gathered(&on, lib, options, None, outer, To::JudgeDiverted).err().unwrap_or_default();
+            refused.extend(wrong.into_iter().filter(|e| !own.contains(e)).map(|e| Invalid {
+                reason: format!("with machine `{machine}` lost, on its fallback unit `{}`: {}", unit.name, e.reason),
+                ..e
+            }));
+        }
+        refused
     }
 
     /// Does what `unstarted` says is still to do ([`Unstarted`]): over `over` (the running program

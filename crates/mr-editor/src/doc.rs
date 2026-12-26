@@ -560,6 +560,8 @@ fn make(c: &mut Content, edit: &Edit) -> Result<(), String> {
                 for n in g.nodes.iter_mut().filter(|n| n.unit.as_ref() == Some(name)) {
                     n.unit = Some(to.clone());
                 }
+                let named = g.topology.fallbacks.iter_mut().map(|f| &mut f.unit).chain(&mut g.topology.default);
+                named.filter(|u| *u == name).for_each(|u| u.clone_from(to));
             }
         }
         Edit::SetUnitDevices { name, devices } => unit(g, name)?.devices = devices.clone(),
@@ -862,10 +864,10 @@ fn flat(c: &mut Content, edit: &Edit) -> Result<Vec<Edit>, (String, String)> {
 }
 
 /// Whether the edits of a structure make all of `g`: no groups, no split naming how it divides, and
-/// units of devices alone.
+/// units of devices alone, no fallback of a machine.
 fn plain(g: &BuiltStructure) -> bool {
     let unit = |u: &UnitSpec| u.cores.is_none() && u.driver.is_none() && u.members.is_empty() && u.machine == mr_core::Machine::This;
-    g.groups.is_empty() && g.nodes.iter().all(|n| n.by.is_none()) && g.topology.units.iter().all(unit)
+    g.groups.is_empty() && g.nodes.iter().all(|n| n.by.is_none()) && g.topology.units.iter().all(unit) && g.topology.fallbacks.is_empty()
 }
 
 /// The edits that make `g` ([`plain`]) beside what is there, in an order each finds

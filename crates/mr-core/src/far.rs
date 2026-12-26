@@ -99,7 +99,7 @@
 mod run;
 
 pub use run::cut;
-pub(crate) use run::{Run, Running, StatedBy, There, Written, again, machine_of, made_over, run_with, there};
+pub(crate) use run::{Run, Running, StatedBy, There, Written, again, diverted, machine_of, made_over, run_with, there};
 
 use run::Told;
 use std::{

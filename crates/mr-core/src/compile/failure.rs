@@ -68,6 +68,11 @@ impl Refusals {
         made
     }
 
+    /// Every refusal found so far.
+    pub(crate) fn found(&self) -> &[Invalid] {
+        &self.0
+    }
+
     /// Every refusal found, if one was.
     pub(crate) fn done(self) -> Result<(), Vec<Invalid>> {
         if self.0.is_empty() { Ok(()) } else { Err(self.0) }

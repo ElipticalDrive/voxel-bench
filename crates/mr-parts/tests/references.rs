@@ -647,7 +647,7 @@ fn fed_whole(g: &mut BuiltStructure, lib: &Library, into: &str, c: &Component) {
 
 /// A structure of the one unit `k`, on the device `device`.
 fn on_device(device: &str) -> BuiltStructure {
-    BuiltStructure { topology: Topology { units: vec![UnitSpec::on("k", &[device])], default: None }, ..BuiltStructure::default() }
+    BuiltStructure { topology: Topology { units: vec![UnitSpec::on("k", &[device])], ..Topology::default() }, ..BuiltStructure::default() }
 }
 
 /// The node `id` of `component`, in the unit `k`.
@@ -1318,7 +1318,7 @@ impl<'a> Wiring<'a> {
     fn new(lib: &'a Library, parts: &'a [Part], places: &'a [Place], sharing: bool) -> Wiring<'a> {
         let unit = |(i, p): (usize, &Place)| UnitSpec::on(&format!("k{i}"), &[p.device]);
         let units = places.iter().enumerate().map(unit).collect();
-        let structure = BuiltStructure { topology: Topology { units, default: None }, ..BuiltStructure::default() };
+        let structure = BuiltStructure { topology: Topology { units, ..Topology::default() }, ..BuiltStructure::default() };
         Wiring { lib, parts, places, sharing, structure, nodes: 0, made: vec![] }
     }
     /// What is kept to undo the nodes made since.
