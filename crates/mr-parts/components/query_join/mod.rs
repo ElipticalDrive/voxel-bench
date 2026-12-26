@@ -58,7 +58,9 @@ pub fn component() -> Component {
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{cast}"))],
         meta: &[("is", "technique")],
         cases: mr_core::Cases { keeps: vec![mr_core::Keeps { case: "join", mode: "first", ..Default::default() }], ..Default::default() },
-        loss: ray_query::DIVIDED,
+        // The queries it asks round on a GPU, itself nothing: over cells by 2 steps, over
+        // triangles the distance by 2931 where the ray grazes one, seen on NVIDIA.
+        loss: mr_core::Loss::Rounding(&[("gpu", 2931)]),
         ..Component::new(
             "Two ray queries asked as one: the nearer hit, the first's of equally near ones.",
             mr_core::node_maker(|_| Box::new(Node)),

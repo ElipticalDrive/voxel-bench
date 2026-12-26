@@ -83,7 +83,9 @@ pub fn component() -> Component {
             ("scalar", ray_query::holdings_code!("hits", "hits", "query")),
         ],
         meta: &[("is", "technique")],
-        loss: ray_query::CAST_ON_DEVICE,
+        // More than casters meeting cells alone (`ray_query::CAST_ON_DEVICE`): over triangles the
+        // query's distance rounds further, and the hit's place with it.
+        loss: mr_core::Loss::Rounding(&[("gpu", 832)]),
         ..Component::new(
             "The first hit along the camera's ray through each pixel.",
             mr_core::node_maker(|k| Box::new(Node { tmax: k.get("tmax") as f32, held: ray_query::held_out(k, 0) })),
