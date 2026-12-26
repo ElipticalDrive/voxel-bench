@@ -7,5 +7,6 @@ mr_core::node_type! {
     takes { camera: camera::Value, query: ray_query::Value, view: camera_data::View }
     may_take { hint: ray_query::laid::Value }
     gives { hits: ray_query::laid::Value }
+    of { hits: [query] }
     form: &[MetaField::IS_COMPARED],
 }

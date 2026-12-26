@@ -17,6 +17,7 @@ pub mod fuzz;
 pub mod gate;
 pub mod groups;
 pub mod guard;
+pub mod identity;
 pub mod input;
 pub mod known;
 pub mod lists;

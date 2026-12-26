@@ -10,5 +10,6 @@ mr_core::node_type! {
     takes { triangles: triangles::Value }
     may_take { instances: instances::Value }
     gives { query: ray_query::Value }
+    of { query: [triangles] }
     form: &[MetaField::IS_COMPARED],
 }

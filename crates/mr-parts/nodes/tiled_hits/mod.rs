@@ -14,5 +14,6 @@ mr_core::node_type! {
     may_take { first: tiles::Value }
     same { [query, volume] }
     gives { children: tiles::Value, hits: ray_query::laid::Value }
+    of { hits: [query] }
     form: &[MetaField::IS_COMPARED],
 }

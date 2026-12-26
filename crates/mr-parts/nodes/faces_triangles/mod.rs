@@ -8,5 +8,6 @@ mr_core::node_type! {
     takes { faces: faces::Value, view: camera_data::View }
     may_take { pictures: materials::pictures::Value }
     gives { triangles: triangles::Value }
+    of { triangles: [faces] }
     form: &[MetaField::IS_COMPARED],
 }

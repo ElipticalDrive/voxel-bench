@@ -19,6 +19,7 @@ mr_core::node_type! {
     HitsQuery: "A ray query answered from a view's hits. For ray o + s d, s in [0, tmax]: the least s whose point q falls in a pixel k (the camera's `pixel`, floor(x + 0.5): a point on a pixel's edge is the higher index's) whose hit is not a miss, with (q - o_k) . d_k / (d_k . d_k) in [t_k, t_k + 2^thickness], both ends included; (o_k, d_k) is k's camera ray, t_k its hit's t. The hit has t = s rounded once, the cell just behind q along the ray and k's material; a ray starting inside a slab hits at 0. The camera must be the one that cast the hits.";
     takes { hits: laid::Value, camera: camera::Value, view: camera_data::View }
     gives { query: ray_query::Value }
+    of { query: [hits] }
     form: &[MetaField::IS_COMPARED],
 }
 

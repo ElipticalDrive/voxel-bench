@@ -253,6 +253,10 @@ pub struct NodeType {
     /// asked of): a check feeds the inputs of a group from one source ([`crate::check`]). An
     /// input stands in one group at most; one a component lacks is none of its own.
     pub same: Vec<Vec<&'static str>>,
+    /// Per output, by name, the inputs its data comes from, by theirs (of hits, the query they were
+    /// asked of, not the camera): what its identity is followed back through
+    /// ([`crate::identity`]). Asked by [`NodeType::data_of`], which says where none need be stated.
+    pub of: Vec<(&'static str, Vec<&'static str>)>,
     /// Inputs that are the value another input had in the run before, by name, each with that
     /// other one's (the hits of the frame before, of the hits): a check feeds the first what the
     /// second was fed the run before ([`crate::check`]). One a component has without the other is
@@ -266,6 +270,17 @@ pub struct NodeType {
     /// The form of the metadata every node of the type states; it offers a value carrying a
     /// meaning to the checks ([`crate::meta::offers_meaning`]).
     pub form: &'static [MetaField],
+}
+
+impl NodeType {
+    /// The inputs the data of its output `output` comes from: those it states
+    /// ([`NodeType::of`](field@NodeType::of)), else its only input, or none where it has none.
+    /// `None`: it has several and states nothing, refused where that output's data is asked for by a group of
+    /// [`NodeType::same`](field@NodeType::same) ([`crate::meta::refused`]).
+    pub fn data_of(&self, output: &str) -> Option<Vec<&'static str>> {
+        let stated = self.of.iter().find(|(o, _)| *o == output).map(|(_, inputs)| inputs.clone());
+        stated.or_else(|| (self.inputs.len() < 2).then(|| self.inputs.iter().map(|i| i.name).collect()))
+    }
 }
 
 /// A node type whose references check the contract of a source, named by the edge types alone:

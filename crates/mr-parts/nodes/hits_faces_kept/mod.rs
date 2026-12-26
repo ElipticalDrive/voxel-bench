@@ -14,5 +14,6 @@ mr_core::node_type! {
     }
     same { [hits, volume] }
     gives { faces: faces::Value }
+    of { faces: [hits, last, volume] }
     form: &[MetaField::IS_COMPARED],
 }

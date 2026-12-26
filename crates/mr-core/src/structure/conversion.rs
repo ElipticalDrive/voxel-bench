@@ -128,19 +128,21 @@ fn of_its_type(like: &Port, name: &'static str) -> Port {
 
 /// Declares the node type of a program's own conversions ([`Conversion`]), as
 /// [`node_type!`](crate::node_type) declares a library's, and what a run of one takes and gives:
-/// `Takes`, a reference per input, and `Gives`, a value per output, by their names. One to a
-/// module.
+/// `Takes`, a reference per input, and `Gives`, a value per output, by their names; `of` states
+/// what each output's data comes from, as there. One to a module.
 #[macro_export]
 macro_rules! conversion {
     (
         $name:ident: $doc:literal;
         takes { $($input:ident: $takes:ty),+ $(,)? }
         gives { $($output:ident: $gives:ty),+ $(,)? }
+        $(of { $($of:tt)* })?
     ) => {
         $crate::node_type! {
             $name: $doc;
             takes { $($input: $takes),+ }
             gives { $($output: $gives),+ }
+            $(of { $($of)* })?
             form: $crate::structure::CONVERSION_FORM,
         }
 

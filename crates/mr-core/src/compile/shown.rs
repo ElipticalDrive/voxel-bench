@@ -88,6 +88,12 @@ impl Program {
         &self.features
     }
 
+    /// The inputs expected to be of the same data that nothing guarantees to be, in the order of
+    /// their nodes ([`crate::identity`]): information, nothing refused or done otherwise for it.
+    pub fn apart(&self) -> &[crate::identity::Apart] {
+        &self.apart
+    }
+
     /// The output nodes: name and type ([`crate::Port::category_name`]).
     pub fn outputs(&self) -> Vec<(String, String)> {
         self.outputs.iter().map(|(name, slot)| (name.clone(), self.plan.ports[*slot].category_name())).collect()

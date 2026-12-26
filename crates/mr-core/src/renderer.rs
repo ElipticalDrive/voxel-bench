@@ -202,6 +202,9 @@ crate::wire::wired! {
         pub cores_over: Option<(usize, usize)>,
         /// Per far machine lost that it runs without, the warning ([`Program::diverted`]).
         pub diverted: Vec<String>,
+        /// The inputs expected to be of the same data that nothing guarantees to be
+        /// ([`Program::apart`]).
+        pub apart: Vec<crate::identity::Apart>,
     }
 }
 
@@ -241,6 +244,7 @@ impl Status {
             dropped: program.traffic().dropped(),
             cores_over: program.cores_over(),
             diverted: program.diverted(),
+            apart: program.apart().to_vec(),
             ..Status::unmade(None, vec![])
         }
     }
@@ -309,6 +313,7 @@ impl Status {
             dropped: 0,
             cores_over: None,
             diverted: vec![],
+            apart: vec![],
         }
     }
 }

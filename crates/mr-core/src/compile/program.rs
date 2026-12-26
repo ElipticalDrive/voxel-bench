@@ -379,6 +379,7 @@ impl Program {
         refused.add(wrong);
         let lib = &*made_with;
         let joined = crate::groups::joins(&featured, &traced, &split_of);
+        let apart = if to == To::Make { crate::identity::apart_in((given_structure, given_lib), &traced, lib) } else { vec![] };
         let mut featured = traced;
         // The system's own knobs are read as it runs: no part is compiled for them.
         for n in featured.nodes.iter_mut().filter(|n| asked_at.contains(&n.id)) {
@@ -441,6 +442,7 @@ impl Program {
         program.edge_of = origins;
         program.source = Source::BuiltStructure(Box::new(given_structure.clone()));
         program.features = features;
+        program.apart = apart;
         program.diverted = diverted;
         let unstarted = Unstarted { split, gated, inputs: inputs.clone(), lib: lib.clone(), joined, lines };
         Ok(Gathered::Made(Box::new(Beside { program, unstarted })))
@@ -849,6 +851,7 @@ impl Program {
                 handles,
                 source: Source::Part,
                 features: vec![],
+                apart: vec![],
                 edge_of: vec![],
                 joins: vec![],
                 built,

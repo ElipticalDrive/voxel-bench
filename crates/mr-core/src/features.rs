@@ -195,6 +195,33 @@ fn supports(structure: &BuiltStructure, comps: &[Option<Component>]) -> HashMap<
     supports
 }
 
+/// Says of each of `apart`, two inputs of a node of the structure given, the features concerning
+/// what each carries that the other's value supports and its own does not
+/// ([`crate::identity::Given::lacks`]), requested or not; none where an input node gives either,
+/// which holds whatever is requested of it.
+pub(crate) fn told_lacking((structure, lib): (&BuiltStructure, &Library), apart: &mut [crate::identity::Apart]) {
+    // With no feature left out yet: what is not requested is supported all the same.
+    let (structure, _) = crate::meta::taken(structure, lib);
+    let (structure, listed, _) = crate::lists::listed(structure, lib);
+    let ((structure, lib), _) = crate::split::typed(&structure, &listed);
+    let structure = &*crate::groups::direct(&structure);
+    let comps: Vec<Option<Component>> = structure.nodes.iter().map(|n| lib.component(&n.component)).collect();
+    let (supports, library) = (supports(structure, &comps), declared(&lib));
+    let given = |node: &str, input: &str| {
+        let into = structure.edges.iter().filter(|e| e.to.node == node && e.to.port == input);
+        let mut from = into.flat_map(|e| structure.sources(&e.from)).map(|e| supports.get(&port_at(structure, &comps, &e)?));
+        from.next().flatten()
+    };
+    for a in apart {
+        let at = structure.nodes.iter().position(|n| n.id == a.node).and_then(|n| comps[n].as_ref());
+        let (Some(c), Some(one), Some(other)) = (at, given(&a.node, &a.one.input), given(&a.node, &a.other.input)) else { continue };
+        for (side, own, others) in [(&mut a.one, one, other), (&mut a.other, other, one)] {
+            let port = c.inputs.iter().find(|p| p.name == side.input);
+            side.lacks = others.difference(own).filter(|f| port.is_some_and(|p| asked_of(&library, p, f))).copied().collect();
+        }
+    }
+}
+
 /// An input asking a feature of an output that does not support it (see the module's text).
 struct Unanswered<'g> {
     edge: &'g EdgeSpec,

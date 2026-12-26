@@ -8,5 +8,6 @@ mr_core::node_type! {
     BlocksHits: "Blocks seen through a camera: the hit of each sample of a view.";
     takes { blocks: blocks::Value, camera: camera::Value, view: camera_data::View }
     gives { hits: ray_query::laid::Value }
+    of { hits: [blocks] }
     form: &[MetaField::IS_COMPARED],
 }

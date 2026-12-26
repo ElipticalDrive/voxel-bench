@@ -87,7 +87,7 @@ fn a_declaration_of_only_the_required_fields_equals_the_one_written_in_full() {
     let g = FnDecl { name: "f", domain: Domain::Once, reads: vec![read], writes: vec![], pure: true, apis: vec![], chooses: None, band: 1 };
     assert_eq!(format!("{f:?}"), format!("{g:?}"));
     let t = NodeType { doc: "A type.", form: &[MetaField::IS_COMPARED], ..Default::default() };
-    let u = NodeType { doc: "A type.", is: None, inputs: vec![], same: vec![], before: vec![], outputs: vec![], checked_by: vec![], form: &[MetaField::IS_COMPARED] };
+    let u = NodeType { doc: "A type.", is: None, inputs: vec![], same: vec![], of: vec![], before: vec![], outputs: vec![], checked_by: vec![], form: &[MetaField::IS_COMPARED] };
     assert_eq!(format!("{t:?}"), format!("{u:?}"));
     let s = Stored { fields: &[], ..Stored::new(2, upload, download) };
     let full = Stored { words: 2, types: &[], shared: None, upload, download, held: 0, measure: None, fields: &[], input_knobs: &[], form: None, combine: None };
@@ -400,7 +400,7 @@ fn inputs_of_the_same_data_are_two_or_more_the_type_has() {
         *SAME.lock().unwrap() = same;
         fn taking() -> NodeType {
             let same = SAME.lock().unwrap().iter().map(|g| g.to_vec()).collect();
-            NodeType { inputs: vec![InputOf::new("a", EdgeOf::of::<u32>()), InputOf::new("b", EdgeOf::of::<u32>()).had_by_some()], same, ..typed() }
+            NodeType { inputs: vec![InputOf::new("a", EdgeOf::of::<u32>()), InputOf::new("b", EdgeOf::of::<u32>()).had_by_some()], same, of: vec![("out", vec!["a"])], ..typed() }
         }
         meta::refused(&Library::new(vec![], vec![("number", taking)], vec![]))
     }
@@ -409,6 +409,45 @@ fn inputs_of_the_same_data_are_two_or_more_the_type_has() {
     assert_eq!(refused(&[&["a"]]), said("`a`", ": that takes two inputs at least"));
     assert_eq!(refused(&[&["a", "c"]]), said("`a`, `c`", ", but it has no input `c`"));
     assert_eq!(refused(&[&["a", "a"]]), said("`a`, `a`", ", but names `a` twice: an input stands in one group, once"));
+}
+
+/// What an output's data comes from is stated of outputs and inputs the type has, each once, and
+/// where a group of inputs of the same data asks it, at once or through another type, of every
+/// type with several inputs: anything else is refused, naming the type and the output.
+#[test]
+fn what_an_outputs_data_comes_from_is_stated_where_it_is_asked() {
+    type Stated = &'static [(&'static str, &'static [&'static str])];
+    static OF: std::sync::Mutex<Stated> = std::sync::Mutex::new(&[]);
+    fn port<T: 'static>(name: &'static str) -> InputOf {
+        InputOf::new(name, EdgeOf::of::<T>())
+    }
+    // Two numbers into a wide one; the wide one, with a view, into what a group asks for.
+    fn first() -> NodeType {
+        let of = OF.lock().unwrap().iter().map(|(o, i)| (*o, i.to_vec())).collect();
+        NodeType { inputs: vec![port::<u32>("a"), port::<u32>("b")], outputs: vec![OutputOf::new("wide", EdgeOf::of::<u64>())], of, ..typed() }
+    }
+    fn second() -> NodeType {
+        let of = vec![("hit", vec!["wide"])];
+        NodeType { is: Some(std::any::TypeId::of::<u8>()), inputs: vec![port::<u64>("wide"), port::<f32>("view")], outputs: vec![OutputOf::new("hit", EdgeOf::of::<i64>())], of, ..typed() }
+    }
+    fn asking() -> NodeType {
+        NodeType { is: Some(std::any::TypeId::of::<u16>()), inputs: vec![port::<i64>("x"), port::<i64>("y")], outputs: vec![OutputOf::new("shown", EdgeOf::of::<f64>())], same: vec![vec!["x", "y"]], ..typed() }
+    }
+    let refused = |of: Stated, asked: bool| {
+        *OF.lock().unwrap() = of;
+        let mut types: Vec<(&'static str, mr_core::MakeNodeType)> = vec![("first", first), ("second", second)];
+        types.extend(asked.then_some(("asking", asking as mr_core::MakeNodeType)));
+        meta::refused(&Library::new(vec![], types, vec![]))
+    };
+    let unsaid = "node type `first` has several inputs and states not which of them the data of its output `wide` comes from, which inputs expected to be of the same data ask";
+    assert_eq!(refused(&[], true), [unsaid]);
+    assert_eq!(refused(&[], false), Vec::<String>::new(), "asked by nothing");
+    assert_eq!(refused(&[("wide", &["a", "b"])], true), Vec::<String>::new());
+    let said = |output: &str, why: &str| format!("node type `first` states what the data of its output `{output}` comes from{why}");
+    assert_eq!(refused(&[("wide", &["a", "c"])], false), [said("wide", ", but it has no input `c`")]);
+    assert_eq!(refused(&[("wide", &["a", "a"])], false), [said("wide", ", but names `a` twice")]);
+    assert_eq!(refused(&[("narrow", &["a"])], false), [said("narrow", ", but it has no output `narrow`")]);
+    assert_eq!(refused(&[("wide", &["a"]), ("wide", &["b"])], false), [said("wide", " twice")]);
 }
 
 /// An input a node type states to be another's value of the run before names another input of the
@@ -424,6 +463,7 @@ fn a_value_of_the_run_before_is_of_another_input_of_its_type() {
             NodeType {
                 inputs: vec![words("a"), words("b"), words("c"), words("d"), InputOf::new("x", EdgeOf::of::<f32>()), words("l").list()],
                 same: vec![vec!["a", "d"]],
+                of: vec![("out", vec!["a"])],
                 before: BEFORE.lock().unwrap().to_vec(),
                 ..typed()
             }

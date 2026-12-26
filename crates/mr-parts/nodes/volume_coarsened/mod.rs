@@ -20,6 +20,7 @@ mr_core::node_type! {
     VolumeCoarsened: "Each cell answers its type's rule over the aligned cube of side 2^k that holds it, k = clamp(floor(log2 f + coarseness), 0, levels) with f the footprint at the cell's centre of the ray through the view's middle pixel (k = 0 where f = 0); the bounds are the input's, rounded outward to multiples of 2^levels.";
     takes { volume: voxel_volume::Value, camera: camera::Value, view: View }
     gives { volume: voxel_volume::Value }
+    of { volume: [volume] }
     form: &[MetaField::IS_COMPARED, RULE],
 }
 

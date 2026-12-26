@@ -45,5 +45,6 @@ mr_core::node_type! {
     TrianglesHits: "Triangles seen through a camera: the hit of each sample of a view.";
     takes { triangles: triangles::Value, camera: camera::Value, view: camera_data::View }
     gives { hits: ray_query::laid::Value }
+    of { hits: [triangles] }
     form: &[MetaField::IS_COMPARED],
 }

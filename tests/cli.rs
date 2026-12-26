@@ -153,6 +153,28 @@ fn show_prints_the_program_and_each_edge_with_what_came_of_it() {
     assert!(line(&said, "view.value -> prim.view").contains("`prim` reads it") && !said.contains("holds lighting"), "{said}");
 }
 
+/// Where a node is given two storages of one world, `show` tells of it for information, naming the
+/// node, both inputs, what each is of and where they part, and still shows the program; of one with
+/// one storage it tells nothing.
+#[test]
+fn a_node_given_two_storages_is_told_of_for_information() {
+    let told = |name: &str| {
+        let (ok, said, why) = multirenderer(&["show", name]);
+        // Its devices may not be opened on this machine.
+        if !ok && why.contains("cannot be opened for") {
+            return None;
+        }
+        assert!(ok, "{name}: {why}");
+        Some(said.lines().filter_map(|l| l.strip_prefix("// information: ")).map(String::from).collect::<Vec<_>>())
+    };
+    assert_eq!(told("discover-incremental"), Some(vec![]));
+    let Some(lines) = told("discover-incremental-gpu") else { return };
+    let [line] = &lines[..] else { panic!("one node: {lines:?}") };
+    for named in ["`kept`", "`hits` is of `store`", "`volume` of `kept_store`", "part at `world.geometry`"] {
+        assert!(line.contains(named), "{named}: {line}");
+    }
+}
+
 /// Every command takes a renderer by its name alone: a file is refused, saying so, and a name
 /// that is none names those there are.
 #[test]

@@ -13,6 +13,7 @@ mr_core::node_type! {
     HitsFilled: "Hits of a view at every pixel, from hits of which those at the pixels of odd x + y (one colour of a checkerboard) count as not cast: a technique must not read them, whatever they hold. Ideal: at every pixel the hit cast there.";
     takes { hits: ray_query::laid::Value, view: camera_data::View }
     gives { hits: ray_query::laid::Value }
+    of { hits: [hits] }
     form: &[MetaField::IS_COMPARED],
 }
 

@@ -480,14 +480,20 @@ fn sized_program(mut program: Program, size: Option<[u32; 2]>) -> Result<Fed, St
     Ok(Fed::of(program, feeder))
 }
 
-/// Says why fused code could not be built, if it could not (the program runs on unfused).
+/// Says why fused code could not be built, if it could not (the program runs on unfused), and what
+/// else there is to tell of the program for information.
 fn failures(program: &Program) {
     for f in program.build_failures() {
         eprintln!("fused build failed, running unfused: {f}");
     }
-    for n in program.features().iter().filter_map(|f| f.notice()) {
-        eprintln!("{n}");
-    }
+    notices(program.features(), program.apart());
+}
+
+/// Tells what a program is made without, and which of its nodes' inputs expected to be of the same
+/// data are not known to be: information, nothing wrong.
+fn notices(features: &[mr_core::features::Supported], apart: &[mr_core::identity::Apart]) {
+    features.iter().filter_map(|f| f.notice()).for_each(|n| eprintln!("{n}"));
+    apart.iter().for_each(|a| eprintln!("information: {a}"));
 }
 
 /// Prints every build made for the program and what it cost, each line after `lead`.
@@ -819,9 +825,8 @@ fn run(args: &[String]) -> Result<(), String> {
                     Ok(outputs) => {
                         let dir = if one { out.to_path_buf() } else { out.join(stem) };
                         let shown = deliver(&dir, &outputs, !one)?;
-                        for n in r.status().wait().map_err(|f| f.to_string())?.features.iter().filter_map(|f| f.notice()) {
-                            eprintln!("{n}");
-                        }
+                        let status = r.status().wait().map_err(|f| f.to_string())?;
+                        notices(&status.features, &status.apart);
                         if !shown.is_empty() {
                             let structure = structure(path)?;
                             let fed = feeder(&mr_parts::inputs_of(&structure))?;
@@ -932,6 +937,9 @@ fn run(args: &[String]) -> Result<(), String> {
                     list(&f.does_not_apply),
                     list(&f.unsupported)
                 );
+            }
+            for a in program.apart() {
+                println!("// information: {a}");
             }
             program.finish_builds();
             builds(&program, "// ");

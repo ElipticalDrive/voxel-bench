@@ -270,7 +270,8 @@ pub(crate) fn checks(made: &Made, name: &str, t: &NodeType) -> (Vec<Vec<&'static
 /// form, one of a type whose form offers no value carrying a meaning ([`offers_meaning`]), one
 /// reading a part only with a feature that is none of its own, a technique whose subtype no
 /// reference of its type states ([`subtype`]), a node type without an identity, one stating wrongly
-/// which of its inputs are of the same data or another's value of before (`same_misfit`, `before_misfit`), one listed twice, a
+/// which of its inputs are of the same data or another's value of before (`same_misfit`, `before_misfit`),
+/// one stating wrongly which inputs an output's data comes from or not at all where that is asked (`of_misfit`, `of_unstated`), one listed twice, a
 /// declared check of a source's type that is none ([`checks`]), an input starting as none that can
 /// give it its value, or as another of its type's components does not
 /// ([`Port::starts_as`](fn@Port::starts_as)), a component compared that two
@@ -294,6 +295,8 @@ pub fn refused(lib: &Library) -> Vec<String> {
     out.extend(types.iter().flat_map(|(n, t)| checks(&made, n, t).1));
     out.extend(types.iter().flat_map(|(n, t)| same_misfit(n, t)));
     out.extend(types.iter().flat_map(|(n, t)| before_misfit(n, t)));
+    out.extend(types.iter().flat_map(|(n, t)| of_misfit(n, t)));
+    out.extend(of_unstated(types));
     out.extend(made.parts.iter().filter_map(|p| misfit(&made, lib, p.name, &p.component).or_else(|| undecided(lib, &made, p.name, &p.component))));
     out.extend(carried(&made).iter().filter_map(|p| named_twice(&edge_type(p), crate::input::settable(p))));
     out.extend(core_knobs().iter().filter_map(|(of, knobs)| declared_twice(of, knobs)));
@@ -409,6 +412,57 @@ fn before_misfit(name: &str, t: &NodeType) -> Vec<String> {
         if t.same.iter().flatten().any(|i| i == then) {
             wrong.push(format!("{said}, and to be of the same data as others: it is of the data `{now}` is"));
         }
+    }
+    wrong
+}
+
+/// What is wrong with what node type `t` (named `name`) states its outputs' data to come from
+/// ([`NodeType::of`](field@NodeType::of)): an output or an input it has not, either named twice.
+fn of_misfit(name: &str, t: &NodeType) -> Vec<String> {
+    let mut wrong = vec![];
+    for (k, (output, inputs)) in t.of.iter().enumerate() {
+        let said = format!("node type `{name}` states what the data of its output `{output}` comes from");
+        if !t.outputs.iter().any(|o| o.name == *output) {
+            wrong.push(format!("{said}, but it has no output `{output}`"));
+        }
+        if t.of[..k].iter().any(|(o, _)| o == output) {
+            wrong.push(format!("{said} twice"));
+        }
+        for (j, i) in inputs.iter().enumerate() {
+            if !t.inputs.iter().any(|n| n.name == *i) {
+                wrong.push(format!("{said}, but it has no input `{i}`"));
+            }
+            if inputs[..j].contains(i) {
+                wrong.push(format!("{said}, but names `{i}` twice"));
+            }
+        }
+    }
+    wrong
+}
+
+/// The outputs of `types` whose data may enter a group of inputs expected to be of the same
+/// ([`NodeType::same`]), at once or through other types' outputs, of a type with several inputs that
+/// states not which of them it comes from ([`NodeType::data_of`]).
+fn of_unstated(types: &[(&'static str, NodeType)]) -> Vec<String> {
+    let input = |t: &NodeType, n: &str| t.inputs.iter().find(|i| i.name == n).map(|i| i.edge.ty);
+    // The edge types asked: those of the groups, then those what gives them is made from.
+    let mut asked: Vec<TypeId> = types.iter().flat_map(|(_, t)| t.same.iter().flatten().filter_map(|i| input(t, i))).collect();
+    let (mut wrong, mut k) = (vec![], 0);
+    while let Some(&ty) = asked.get(k) {
+        if !asked[..k].contains(&ty) {
+            for (name, t) in types {
+                for o in t.outputs.iter().filter(|o| o.edge.ty == ty) {
+                    match t.data_of(o.name) {
+                        Some(of) => asked.extend(of.iter().filter_map(|i| input(t, i))),
+                        None => wrong.push(format!(
+                            "node type `{name}` has several inputs and states not which of them the data of its output `{}` comes from, which inputs expected to be of the same data ask",
+                            o.name
+                        )),
+                    }
+                }
+            }
+        }
+        k += 1;
     }
     wrong
 }

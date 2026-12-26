@@ -20,6 +20,7 @@ mr_core::node_type! {
     may_take { triangles: triangles::Value, instances: instances::Value }
     same { [inner, triangles] }
     gives { query: ray_query::Value }
+    of { query: [inner] }
     form: &[MetaField::IS_COMPARED],
 }
 

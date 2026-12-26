@@ -499,6 +499,17 @@ const NODE_TYPE: Kind = Kind {
             when: Listed, by: "mr_core::meta::same_misfit", ask: refused, said: "that takes two inputs at least",
             planted: || library(vec![], || NodeType { same: vec![vec!["a"]], ..passes() }, vec![]),
         }),
+        says("what it states an output's data to come from are inputs it has", Core, Refusal {
+            when: Listed, by: "mr_core::meta::of_misfit", ask: refused, said: "but it has no input `b`",
+            planted: || library(vec![], || NodeType { of: vec![("out", vec!["b"])], ..passes() }, vec![]),
+        }),
+        says("one with several inputs states which an output's data comes from, where inputs of the same data ask", Core, Refusal {
+            when: Listed, by: "mr_core::meta::of_unstated", ask: refused, said: "states not which of them the data of its output `out` comes from",
+            planted: || {
+                const TWO: fn() -> Vec<InputOf> = || ["a", "b"].map(|i| InputOf::new(i, EdgeOf::of::<u32>())).to_vec();
+                library(vec![], || NodeType { inputs: TWO(), same: vec![vec!["a", "b"]], ..passes() }, vec![])
+            },
+        }),
         rule("Q14a", Author, Test("references::the_declared_checks_of_every_source_are_the_contracts_of_its_outputs")),
         rule("Q14b", Author, Refusal {
             when: Listed, by: "mr_core::meta::checks", ask: refused, said: "the library has no reference taking and giving that",
