@@ -57,6 +57,7 @@
 //! log-kind compiled off
 //! copy-log
 //! clear-builds
+//! clear-data
 //! ask node
 //! ask node from a.out filter some words
 //! ask node into b.in
@@ -184,7 +185,7 @@
 //! (`status/graph NAME`, `status/builds`) or the library (`library/type NAME`,
 //! `library/component NAME`, `library/edge types`); `filter` says the words the library's entries
 //! shown have, `log-kind` whether the log shows lines of a kind, `copy-log` copies the lines
-//! shown; `clear-builds` removes every build kept on disk.
+//! shown; `clear-builds` removes every build kept on disk, `clear-data` all data nodes keep there.
 //!
 //! The panes are text, view, inspector, knobs, chain, status, keys, library, log, cost, inputs and
 //! explain; their places the groups of tabs
@@ -280,6 +281,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("log-kind", "KIND on/off", "show the log's lines of a kind, or not"),
     ("copy-log", "", "copy the log's lines shown"),
     ("clear-builds", "", "remove every build kept on disk"),
+    ("clear-data", "", "remove all data nodes keep on disk"),
     ("ask", "WHAT [filter WORDS]", "open a picker (component, input, unit, api, world, ...)"),
     ("choose", "KEY", "pick an entry of the open picker by its key (`-`: none stated)"),
     ("menu", "WHERE", "open a menu: add, node, input, output, edge, out A.out, in B.in"),

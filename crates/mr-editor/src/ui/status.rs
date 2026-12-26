@@ -140,6 +140,9 @@ pub fn pane(editor: &mut Editor, ui: &mut egui::Ui) {
                                 "kept" if ui.button("clear").tip("removes every build kept on disk: the next that is needed is built anew").clicked() => {
                                     pushed.push(Command::ClearBuilds);
                                 }
+                                "data" if ui.button("clear").tip("removes all data nodes keep on disk, and no build: what is needed again is made anew").clicked() => {
+                                    pushed.push(Command::ClearData);
+                                }
                                 _ => {}
                             }
                             if let Some((item, _)) = table::draw(ui, g.key, g.columns, &g.rows) {

@@ -421,6 +421,8 @@ def cargo_now(args, log, env):
     SHADERS.mkdir(parents=True, exist_ok=True)
     cache = {"__GL_SHADER_DISK_CACHE_PATH": str(SHADERS),
              "__GL_SHADER_DISK_CACHE_SIZE": str(4 << 30),
+             # What nodes of a test's program keep on disk is not among the user's.
+             "MR_DATA_DIR": str(ROOT / "target" / "kept-data"),
              # glibc keeps one arena per thread and does not give freed memory back; tests
              # spawning hundreds of short-lived threads held 11.5 GB where 4.6 GB was in use.
              # With four, 32 test threads waited for the allocator's lock (2 to 5 times the time).

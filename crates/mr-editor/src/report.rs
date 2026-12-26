@@ -144,7 +144,7 @@ pub fn groups(open: &Open, library: &Described, disk: Option<&Disk>) -> Vec<Grou
     if let Some(status) = session.status() {
         told(status, graph, library, &mut out);
     }
-    out.extend(disk.map(kept));
+    out.extend(disk.into_iter().flat_map(kept));
     out
 }
 
@@ -315,17 +315,22 @@ fn told(status: &Status, graph: &BuiltStructure, library: &Described, out: &mut 
     out.push(Group::new("edges", "edges", &[("edge", false), ("how it came out", false)], rows.collect()).folded());
 }
 
-/// The builds kept on disk.
-fn kept(disk: &Disk) -> Group {
-    let row = |(api, keeps): &(&'static str, Keeps)| match keeps {
-        Keeps::None(why) => vec![Cell::new(*api), Cell::weak("-"), Cell::weak("-"), Cell::weak(format!("keeps none: {why}"))],
-        Keeps::Builds { builds, bytes, at } => vec![Cell::new(*api), Cell::new(builds.to_string()), Cell::new(size(*bytes)), Cell::new(at)],
-        Keeps::Unknown(why) => vec![Cell::new(*api), Cell::weak("-"), Cell::weak("-"), Cell::bad(why)],
+/// The builds kept on disk, and the data.
+fn kept(disk: &Disk) -> [Group; 2] {
+    let row = |name: &str, keeps: &Keeps| match keeps {
+        Keeps::None(why) => vec![Cell::new(name), Cell::weak("-"), Cell::weak("-"), Cell::weak(format!("keeps none: {why}"))],
+        Keeps::Files { files, bytes, at } => vec![Cell::new(name), Cell::new(files.to_string()), Cell::new(size(*bytes)), Cell::new(at)],
+        Keeps::Unknown(why) => vec![Cell::new(name), Cell::weak("-"), Cell::weak("-"), Cell::bad(why)],
     };
-    let limit = match &disk.limit {
-        Ok(limit) => format!("{} of at most {}", size(disk.bytes()), size(*limit)),
-        Err(why) => format!("{}; {why}", size(disk.bytes())),
+    let of = |bytes: u64, limit: &Result<u64, String>| match limit {
+        Ok(limit) => format!("{} of at most {}", size(bytes), size(*limit)),
+        Err(why) => format!("{}; {why}", size(bytes)),
     };
-    let rows = disk.apis.iter().map(row).collect();
-    Group::new("kept", "builds kept on disk", &[("API", false), ("builds", true), ("size", true), ("where", false)], rows).said(limit)
+    const BUILDS: &[Column] = &[("API", false), ("builds", true), ("size", true), ("where", false)];
+    const DATA: &[Column] = &[("of", false), ("files", true), ("size", true), ("where", false)];
+    let builds = disk.apis.iter().map(|(api, keeps)| row(api, keeps)).collect();
+    [
+        Group::new("kept", "builds kept on disk", BUILDS, builds).said(of(disk.bytes(), &disk.limit)),
+        Group::new("data", "data kept on disk", DATA, vec![row("nodes", &disk.data)]).said(of(disk.data.bytes(), &disk.data_limit)),
+    ]
 }

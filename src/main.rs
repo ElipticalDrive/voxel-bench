@@ -10,8 +10,8 @@ mod window;
 use std::{fs, path::Path, process::ExitCode, time::Instant};
 
 use mr_core::{
-    Cache, EdgeHow, BuiltStructure, Isolated, KEPT_LIMIT, Library, Options, Program, Unmade, Worker, compile::Output, kept_limit,
-    remove_kept,
+    BUILDS_LIMIT, Cache, DATA_LIMIT, EdgeHow, BuiltStructure, Isolated, Library, Options, Program, Unmade, Worker, compile::Output, kept_limit,
+    on_disk, remove_kept,
     structure::Settings, worker,
 };
 use mr_parts::{
@@ -133,9 +133,13 @@ const USAGE: &str = "usage (RENDERER: a shipped renderer's name, as spine; edit 
   multirenderer builds                         every build each API keeps on disk: its key, size,
                                                last use and what it is of; all together are kept
                                                under MR_BUILDS_LIMIT (bytes, or e.g. 500MB, 2GB;
-                                               default 4GB), least recently used removed first
-  multirenderer builds clear [KEY...]          removes the builds of these keys only (an unknown
-                                               key: nothing is removed); no key: removes all
+                                               default 4GB), least recently used removed first;
+                                               beside them the data nodes keep (in the user's
+                                               cache directory, or the one MR_DATA_DIR names),
+                                               under MR_DATA_LIMIT (default 4GB) alike
+  multirenderer builds clear [KEY...]          removes what these keys name only (an unknown
+                                               key: nothing is removed); no key: all builds
+  multirenderer builds clear data              removes all data nodes keep, and no build
   NODE.KNOB=VALUE (anywhere)                   set a knob before running (yardstick: world.size);
                                                a knob with named modes takes a mode's name for its
                                                number (an unknown name is refused naming the
@@ -261,20 +265,31 @@ fn isolated(name: &str) -> Result<Box<dyn Isolated>, String> {
     Ok(Box::new(Worker::start(name, command, name)))
 }
 
-/// Lists what each API of the library keeps of its builds, removing it all first if `clear`.
-fn kept_builds(clear: bool) -> Result<(), String> {
-    let limit = kept_limit()?;
+/// The name under which `builds` lists the data nodes keep, beside the APIs keeping builds.
+const DATA_KEPT: &str = "data";
+
+/// What is kept on disk: each API's builds under its name, and nodes' data.
+fn caches() -> Vec<(&'static str, Cache)> {
+    let builds = mr_parts::library().apis().iter().map(|(api, decl)| (*api, decl.cache)).collect::<Vec<_>>();
+    builds.into_iter().chain([(DATA_KEPT, on_disk::DATA)]).collect()
+}
+
+/// Lists what each API of the library keeps of its builds and what nodes keep of their data,
+/// removing first all builds if `builds`, all data if `data`.
+fn kept(builds: bool, data: bool) -> Result<(), String> {
+    let (limit, data_limit) = (kept_limit(BUILDS_LIMIT)?, kept_limit(DATA_LIMIT)?);
     let mut failed = vec![];
-    for (api, decl) in mr_parts::library().apis() {
-        let (list, remove) = match decl.cache {
+    for (name, cache) in caches() {
+        let (what, clear) = if name == DATA_KEPT { ("files", data) } else { ("builds", builds) };
+        let (list, remove) = match cache {
             Cache::None(why) => {
-                println!("{api}: keeps no builds ({why})");
+                println!("{name}: keeps no builds ({why})");
                 continue;
             }
             Cache::Kept { list, clear, .. } => (list, clear),
         };
-        let say = |what: &str, k: &mr_core::Kept| {
-            println!("{api}: {what} {} builds, {} bytes, in {}", k.builds.len(), k.bytes(), k.at.display());
+        let say = |did: &str, k: &mr_core::Kept| {
+            println!("{name}: {did} {} {what}, {} bytes, in {}", k.files.len(), k.bytes(), k.at.display());
         };
         let done = (|| {
             if clear {
@@ -282,34 +297,34 @@ fn kept_builds(clear: bool) -> Result<(), String> {
             }
             let mut kept = list()?;
             say("keeps", &kept);
-            kept.builds.sort_by_key(|b| b.used);
-            for b in kept.builds {
-                let ago = b.used.elapsed().map_or(0, |d| d.as_secs());
+            kept.files.sort_by_key(|f| f.used);
+            for f in kept.files {
+                let ago = f.used.elapsed().map_or(0, |d| d.as_secs());
                 let (n, unit) = [(86_400, "d"), (3600, "h"), (60, "min")]
                     .iter()
                     .find_map(|&(s, unit)| (ago >= s).then_some((ago / s, unit)))
                     .unwrap_or((ago, "s"));
-                println!("  {api}/{}  {} bytes, used {n} {unit} ago: {}", b.key, b.bytes, b.of);
+                println!("  {name}/{}  {} bytes, used {n} {unit} ago: {}", f.key, f.bytes, f.of);
             }
             Ok::<_, String>(())
         })();
         if let Err(e) = done {
-            eprintln!("{api}: {e}");
-            failed.push(*api);
+            eprintln!("{name}: {e}");
+            failed.push(name);
         }
     }
-    println!("size limit: {limit} bytes for all together ({KEPT_LIMIT})");
+    println!("size limit: {limit} bytes for all builds together ({BUILDS_LIMIT}), {data_limit} for all data ({DATA_LIMIT})");
     match failed.is_empty() {
         true => Ok(()),
         false => Err(format!("failed: {}", failed.join(", "))),
     }
 }
 
-/// Removes the kept builds of `keys` (as [`kept_builds`] lists them).
-fn remove_builds(keys: &[String]) -> Result<(), String> {
+/// Removes the kept files of `keys` (as [`kept`] lists them).
+fn remove(keys: &[String]) -> Result<(), String> {
     let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
     let mut refused = 0;
-    for (key, bytes, done) in remove_kept(mr_parts::library().apis(), &keys)? {
+    for (key, bytes, done) in remove_kept(&caches(), &keys)? {
         match done {
             Ok(()) => println!("removed {key}, {bytes} bytes"),
             Err(e) => {
@@ -320,7 +335,7 @@ fn remove_builds(keys: &[String]) -> Result<(), String> {
     }
     match refused {
         0 => Ok(()),
-        n => Err(format!("{n} builds not removed")),
+        n => Err(format!("{n} not removed")),
     }
 }
 
@@ -821,9 +836,10 @@ fn run(args: &[String]) -> Result<(), String> {
             scores(record, &names)?
         }
         Some("fuzz") => fuzz(&args[1..])?,
-        Some("builds") if args.len() == 1 => kept_builds(false)?,
-        Some("builds") if args.len() == 2 && args[1] == "clear" => kept_builds(true)?,
-        Some("builds") if args.len() > 2 && args[1] == "clear" => remove_builds(&args[2..])?,
+        Some("builds") if args.len() == 1 => kept(false, false)?,
+        Some("builds") if args.len() == 2 && args[1] == "clear" => kept(true, false)?,
+        Some("builds") if args.len() == 3 && args[1] == "clear" && args[2] == DATA_KEPT => kept(false, true)?,
+        Some("builds") if args.len() > 2 && args[1] == "clear" => remove(&args[2..])?,
         Some("run") if args.len() >= 2 => {
             let (paths, rest) = renderers(&args[1..]);
             let s = size(rest.first())?;

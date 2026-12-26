@@ -13,7 +13,7 @@ inputs are expected to be of the same data and not known to be, what each is of 
 part; where there are any);
 `joining parts` (of the program's groups, where there are any); `features` (per output: supported, left out,
 unsupported); `edges` (how each came out; folded at first); `builds kept on disk` (per
-API, with the limit, and `clear`). A node's or edge's name in a table selects it.
+API, with the limit, and `clear`); `data kept on disk` (what nodes keep, the same, cleared apart). A node's or edge's name in a table selects it.
 
 **Library.** What there is, filtered by words typed (each anywhere): components by node type
 with their form, ports, knobs (default, modes, documentation), APIs they have code for and

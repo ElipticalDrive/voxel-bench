@@ -142,6 +142,8 @@ pub enum Command {
     CopyLog,
     /// Removes every build the APIs keep on disk.
     ClearBuilds,
+    /// Removes all data nodes keep on disk.
+    ClearData,
     /// Removes what is selected, as one edit.
     Delete,
     /// Opens a picker or a menu.
@@ -537,6 +539,7 @@ impl Command {
             }
             ["copy-log"] => Command::CopyLog,
             ["clear-builds"] => Command::ClearBuilds,
+            ["clear-data"] => Command::ClearData,
             ["delete"] => Command::Delete,
             ["ask", w @ ..] => Command::Ask(ask(w)?),
             ["menu", "out", e] => Command::Ask(Ask::menu(Of::Port { end: end(e)?, output: true })),

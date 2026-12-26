@@ -26,6 +26,7 @@ pub mod math;
 pub mod members;
 pub mod meta;
 pub mod model;
+pub mod on_disk;
 mod open_calls;
 pub mod parts;
 pub mod picked;
@@ -43,10 +44,11 @@ pub mod wire;
 pub mod worker;
 
 pub use backend::{
-    ApiDecl, ApiFacts, Backend, OpenApi, opener, Join, Tie, Bind, Buf, Built, Cache, Calls, KEPT_LIMIT, Kept, KeptBuild, Plan, PlanNode, Reach, Removal,
-    kept_limit, nearest_key, remove_kept, trim_kept,
+    ApiDecl, ApiFacts, Backend, OpenApi, opener, Join, Tie, Bind, Buf, Built, Calls, Plan, PlanNode, Reach,
+    nearest_key,
 };
 pub use compile::{Asking, BuildCost, BuildWhen, Builds, EdgeHow, EdgeShown, FnGiven, Failure, Given, Invalid, Keep, Merge, Options, Program, REPLACES, SwapCheck, refuse, unfinished};
+pub use on_disk::{BUILDS_LIMIT, Cache, DATA_LIMIT, Kept, KeptFile, Removal, kept_limit, remove_kept, trim_kept};
 pub use open_calls::OpenCalls;
 pub use split::{Across, Cells, Joins, Split, Splitting, joining};
 pub use stream::{Stream, Streaming, Way};

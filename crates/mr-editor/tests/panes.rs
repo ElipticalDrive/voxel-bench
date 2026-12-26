@@ -622,3 +622,24 @@ fn every_value_taken_out_goes_everywhere_and_is_in_one_place() {
         }
     }
 }
+
+/// The data nodes keep on disk stands beside the builds, each with its own size and limit.
+#[test]
+fn the_data_kept_on_disk_is_listed_beside_the_builds() {
+    use mr_editor::kept::{Disk, Keeps};
+    let e = editor("spine", &[]);
+    let files = |files, bytes, at: &str| Keeps::Files { files, bytes, at: at.into() };
+    let disk = Disk {
+        limit: Ok(4_000_000_000),
+        apis: vec![("one", files(2, 3_000, "/builds")), ("other", Keeps::None("a reason"))],
+        data_limit: Ok(5_000_000),
+        data: files(7, 2_000_000, "/data"),
+    };
+    let groups = report::groups(open(&e), &e.library, Some(&disk));
+    let of = |key: &str| groups.iter().find(|g| g.key == key).unwrap();
+    let texts = |key: &str| of(key).rows.iter().map(|r| r.iter().map(|c| c.text.clone()).collect::<Vec<_>>()).collect::<Vec<_>>();
+    assert_eq!((of("kept").summary.as_str(), of("data").summary.as_str()), ("3.0 kB of at most 4.0 GB", "2.0 MB of at most 5.0 MB"));
+    assert_eq!(texts("kept")[0], ["one", "2", "3.0 kB", "/builds"]);
+    assert_eq!(texts("data"), [["nodes", "7", "2.0 MB", "/data"]]);
+    assert!(matches!(Command::parse("clear-data"), Ok(Command::ClearData)));
+}

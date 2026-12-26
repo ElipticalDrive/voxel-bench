@@ -60,6 +60,7 @@ copy, its first edit making your own).
 | `log-kind` | `KIND on/off` | show the log's lines of a kind, or not |
 | `copy-log` |  | copy the log's lines shown |
 | `clear-builds` |  | remove every build kept on disk |
+| `clear-data` |  | remove all data nodes keep on disk |
 | `ask` | `WHAT [filter WORDS]` | open a picker (component, input, unit, api, world, ...) |
 | `choose` | `KEY` | pick an entry of the open picker by its key (`-`: none stated) |
 | `menu` | `WHERE` | open a menu: add, node, input, output, edge, out A.out, in B.in |

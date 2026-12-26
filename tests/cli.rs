@@ -274,3 +274,31 @@ fn parts_names_the_corner_cases_a_component_is_not_tested_at() {
     }
     assert!(marked > 0);
 }
+
+/// `builds` lists the data nodes keep beside the builds, each with its limit; `builds clear data`
+/// removes the data and no build, `builds clear data/LABEL` one node's alone.
+#[test]
+fn the_data_kept_is_listed_beside_the_builds_and_cleared_alone() {
+    let dir = std::env::temp_dir().join(format!("mr-cli-data-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let data = mr_core::on_disk::Data::at(&dir, 1 << 20);
+    for label in ["a1", "a2", "a3"] {
+        data.write(label, "planted_maker", &[1], &[1, 2, 3]).unwrap();
+    }
+    let builds = |args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_multirenderer"));
+        let out = command.arg("builds").args(args).env("MR_DATA_DIR", &dir).env("MR_DATA_LIMIT", "3MB").output().unwrap();
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let said = builds(&[]);
+    assert!(said.contains("data: keeps 3 files") && said.contains("3000000 for all data (MR_DATA_LIMIT)"), "{said}");
+    assert!(said.contains("data/a2") && said.contains("made by `planted_maker`"), "{said}");
+    assert!(said.lines().any(|l| l.contains(": keeps") && l.contains(" builds, ")), "{said}");
+    assert!(builds(&["clear", "data/a2"]).contains("removed data/a2"));
+    assert_eq!(data.list().files.len(), 2);
+    let said = builds(&["clear", "data"]);
+    assert!(said.contains("data: removed 2 files") && said.contains("data: keeps 0 files"), "{said}");
+    assert_eq!(said.matches(": removed").count(), 1, "more than the data removed: {said}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -920,7 +920,7 @@ mod tests {
     use std::cell::Cell;
 
     use super::use_misfit;
-    use crate::{ApiDecl, ApiFacts, Component, Domain, FnDecl, backend::Cache};
+    use crate::{ApiDecl, ApiFacts, Cache, Component, Domain, FnDecl};
 
     thread_local! {
         /// The codes [`super::element_lacking`] made on this thread.

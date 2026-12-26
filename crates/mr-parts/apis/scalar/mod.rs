@@ -13,7 +13,7 @@
 //! was replaced on disk. The first build of a process removes the builds of other libraries,
 //! which nothing that may still build can load. Each is listed under its key with what it is
 //! of (a file beside it) and can be removed alone, unless this process has loaded it. All
-//! APIs' kept builds stay under the user's one size limit (`mr_core::kept_limit`): adding one
+//! APIs' kept builds stay under the user's one size limit (`mr_core::BUILDS_LIMIT`): adding one
 //! removes the least recently used of them (`mr_core::trim_kept`).
 //!
 //! What parts state for it, as their `scalar` code (`MODULE::{name, ...}`, the module by
@@ -86,11 +86,12 @@ use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-use std::time::SystemTime;
 
 use mr_core::{
-    Access, ApiDecl, ApiFacts, Backend, Bind, Built, Cache, Combine, Domain, DynNode, Group, Invalid, Io, Kept,
-    KeptBuild, Need, Out, Plan, Reach, Read, Tie, Write, kept_limit, trim_kept,
+    Access, ApiDecl, ApiFacts, BUILDS_LIMIT, Backend, Bind, Built, Cache, Combine, Domain, DynNode, Group, Invalid, Io,
+    Need, Out, Plan, Reach, Read, Tie, Write, kept_limit,
+    on_disk::{Files, beside, of_file, place, touch},
+    trim_kept,
 };
 
 struct Scalar;
@@ -877,96 +878,26 @@ fn machine(rustc: &Path) -> Result<&'static [u8], String> {
     .map_err(Clone::clone)
 }
 
-/// A finished build in the cache: its file, size and when it was last asked for.
-struct Cached {
-    path: PathBuf,
-    bytes: u64,
-    used: SystemTime,
-}
-
-/// The finished builds under the cache `root` (in its directories, one per toolchain key).
-fn cached(root: &Path) -> Vec<Cached> {
-    let read = |d: &Path| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).collect::<Vec<_>>();
-    read(root)
-        .iter()
-        .flat_map(|d| if d.is_dir() { read(d) } else { vec![d.clone()] })
-        .filter(|p| p.extension().is_some_and(|x| x == "so"))
-        .filter_map(|path| {
-            let m = std::fs::metadata(&path).ok()?;
-            Some(Cached { bytes: m.len(), used: m.modified().ok()?, path })
-        })
-        .collect()
-}
-
-/// Marks the build at `lib` as used now (its modification time, which orders removal). One
-/// that cannot be marked keeps its place.
-fn touch(lib: &Path) {
-    let _ = std::fs::File::options().append(true).open(lib).and_then(|f| f.set_modified(SystemTime::now()));
-}
-
 /// The builds this process has loaded, by key, each with its file in the cache.
 static LOADED: Mutex<Option<HashMap<u64, (Entry, PathBuf)>>> = Mutex::new(None);
 
-/// The start of a build's file name; its key follows.
-const FILE_PREFIX: &str = "mr_built_";
-
-/// The key by which the build at `lib` is listed and removed.
-fn listed_key(lib: &Path) -> String {
-    let stem = lib.file_stem().unwrap_or_default().to_string_lossy();
-    stem.strip_prefix(FILE_PREFIX).unwrap_or(&stem).to_string()
+/// The builds kept under the directory `root`, in directories of it, one per toolchain key; the
+/// file beside each says what it is of.
+fn builds(root: PathBuf) -> Files {
+    let of = |lib: &Path| std::fs::read_to_string(of_file(lib)).unwrap_or_else(|_| "not recorded".into());
+    Files { at: root, prefix: "mr_built_", ending: "so", of }
 }
 
-/// The file beside the build at `lib` saying what it is of.
-fn of_file(lib: &Path) -> PathBuf {
-    lib.with_extension("of")
-}
-
-/// The directory of the builds kept next to this process's library of parts.
-fn kept_root() -> Result<PathBuf, String> {
-    Ok(builds_root(&one("libmr_parts.")?.path))
-}
-
-/// The builds kept there.
-fn kept() -> Result<Kept, String> {
-    let at = kept_root()?;
-    let builds = cached(&at)
-        .into_iter()
-        .map(|c| KeptBuild {
-            key: listed_key(&c.path),
-            of: std::fs::read_to_string(of_file(&c.path)).unwrap_or_else(|_| "not recorded".into()),
-            bytes: c.bytes,
-            used: c.used,
-        })
-        .collect();
-    Ok(Kept { at, builds })
+/// The builds kept next to this process's library of parts.
+fn kept() -> Result<Files, String> {
+    Ok(builds(builds_root(&one("libmr_parts.")?.path)))
 }
 
 /// Removes the build of `key`, unless this process has loaded it.
 fn remove(key: &str) -> Result<(), String> {
-    let at = kept_root()?;
     // Held while removing, so the file is not loaded meanwhile.
     let loaded = LOADED.lock().unwrap();
-    let build = cached(&at)
-        .into_iter()
-        .filter(|c| listed_key(&c.path) == key)
-        .min_by_key(|c| c.used)
-        .ok_or(format!("no build of key {key} is kept in {}", at.display()))?;
-    if loaded.iter().flatten().any(|(_, (_, lib))| *lib == build.path) {
-        return Err(format!("{} stays: this process has loaded it", build.path.display()));
-    }
-    std::fs::remove_file(&build.path).map_err(|e| format!("{}: {e}", build.path.display()))?;
-    let _ = std::fs::remove_file(of_file(&build.path));
-    Ok(())
-}
-
-/// Removes the cache with all it holds. A build being made in it at the same time fails,
-/// as shown by its program.
-fn clear() -> Result<Kept, String> {
-    let kept = kept()?;
-    match std::fs::remove_dir_all(&kept.at) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{}: {e}", kept.at.display())),
-        _ => Ok(kept),
-    }
+    kept()?.remove(key, |lib| loaded.iter().flatten().any(|(_, (_, l))| l == lib))
 }
 
 /// How a build was found or made, for its cost as shown.
@@ -1033,7 +964,7 @@ fn build_and_load_untallied(text: &str, for_machine: bool, of: &str, caches: &[C
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     static PRUNED: std::sync::Once = std::sync::Once::new();
     PRUNED.call_once(|| prune(&root, &dir));
-    let lib = dir.join(format!("{FILE_PREFIX}{key:016x}.so"));
+    let lib = dir.join(builds(root.clone()).name(&format!("{key:016x}")));
     let why = {
         // Held from loading to recording it, so no build added meanwhile removes the file.
         let mut loaded = LOADED.lock().unwrap();
@@ -1046,15 +977,15 @@ fn build_and_load_untallied(text: &str, for_machine: bool, of: &str, caches: &[C
             not => not.and_then(Result::err),
         }
     };
-    let limit = kept_limit()?;
-    let made = mr_core::tally::time("scalar.rustc", Some(key), || compile(t, text, for_machine, &dir, key))?;
+    let limit = kept_limit(BUILDS_LIMIT)?;
+    let made = mr_core::tally::time("scalar.rustc", Some(key), || compile(t, text, for_machine, &lib, key))?;
     let entry = {
         let mut loaded = LOADED.lock().unwrap();
         // Loaded before it takes its place, so a build in the cache is one that loads.
         let entry = load(&made, key).and_then(|entry| {
             // Only for the listing: one that cannot be written is shown as not recorded.
             let _ = std::fs::write(of_file(&lib), of);
-            std::fs::rename(&made, &lib).map_err(|e| format!("{}: {e}", lib.display()))?;
+            place(&made, &lib)?;
             Ok(entry)
         });
         let entry = entry.inspect_err(|_| {
@@ -1082,13 +1013,12 @@ fn prune(root: &Path, kept: &Path) {
     }
 }
 
-/// Compiles `text` into a library in `dir` exporting `key`, and returns it: a file of its
-/// own, to be renamed into place when done, so builds running at once never see each other's
+/// Compiles `text` into a library exporting `key`, and returns it: a file of its own beside
+/// `lib`, to be renamed into place there when done, so builds running at once never see each other's
 /// halves.
-fn compile(t: &Toolchain, text: &str, for_machine: bool, dir: &Path, key: u64) -> Result<PathBuf, String> {
-    let tag = format!("{key:016x}.{}.{:?}", std::process::id(), std::thread::current().id()).replace(['(', ')'], "");
-    let src = dir.join(format!("mr_built_{tag}.rs"));
-    let tmp = dir.join(format!("mr_built_{tag}.so.part"));
+fn compile(t: &Toolchain, text: &str, for_machine: bool, lib: &Path, key: u64) -> Result<PathBuf, String> {
+    let tmp = beside(lib);
+    let src = tmp.with_extension("rs");
     let full = format!("{text}\n#[unsafe(no_mangle)]\npub static mr_built_key: u64 = 0x{key:016x};\n");
     std::fs::write(&src, &full).map_err(|e| format!("{}: {e}", src.display()))?;
     let mut cmd = std::process::Command::new(&t.rustc);
@@ -1201,7 +1131,7 @@ pub fn api() -> ApiDecl {
             }]
         },
         open: mr_core::opener(|_| Ok(Box::new(Scalar))),
-        cache: Cache::Kept { list: kept, remove, clear },
+        cache: Cache::Kept { list: || Ok(kept()?.list()), remove, clear: || kept()?.clear() },
         forms: extension::FORMS,
         combines: extension::COMBINES,
     }

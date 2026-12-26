@@ -21,8 +21,8 @@ use std::process::Command;
 use std::time::{Duration, SystemTime};
 
 use mr_core::{
-    Access, ApiDecl, ApiFacts, BuildWhen, Builds, Cache, BuiltStructure, Component, Domain, DynNode, FnDecl, Io, KEPT_LIMIT, Kept,
-    KeptBuild, KnobDecl, Library, Options, Out, Port, Program, Read, Write, remove_kept,
+    Access, ApiDecl, ApiFacts, BuildWhen, Builds, Cache, BuiltStructure, Component, Domain, DynNode, FnDecl, Io, BUILDS_LIMIT, Kept,
+    KeptFile, KnobDecl, Library, Options, Out, Port, Program, Read, Write, remove_kept,
 };
 
 const SCREEN: [u32; 2] = [64, 48];
@@ -42,17 +42,17 @@ const PLANTED_AT: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/builds-planted")
 const HELD: &str = "held";
 
 fn planted_list() -> Result<Kept, String> {
-    let builds = fs::read_dir(PLANTED_AT)
+    let files = fs::read_dir(PLANTED_AT)
         .into_iter()
         .flatten()
         .map(|e| {
             let e = e.unwrap();
             let m = e.metadata().unwrap();
             let key = e.file_name().into_string().unwrap();
-            KeptBuild { of: "planted".into(), key, bytes: m.len(), used: m.modified().unwrap() }
+            KeptFile { of: "planted".into(), key, bytes: m.len(), used: m.modified().unwrap() }
         })
         .collect();
-    Ok(Kept { at: PLANTED_AT.into(), builds })
+    Ok(Kept { at: PLANTED_AT.into(), files })
 }
 
 fn planted_remove(key: &str) -> Result<(), String> {
@@ -290,11 +290,11 @@ fn child_limited(what: &str, limit: Option<u64>) -> String {
     command
         .args(["--exact", mr_testing::test_name(module_path!(), "builds_listed_cached_and_checked").as_str(), "--nocapture", "--test-threads=1"])
         .env(CHILD, what)
-        .env_remove(KEPT_LIMIT)
+        .env_remove(BUILDS_LIMIT)
         .env_remove(PLANTED);
     // A limited child's library holds the planted API too.
     if let Some(limit) = limit {
-        command.env(KEPT_LIMIT, limit.to_string()).env(PLANTED, "1");
+        command.env(BUILDS_LIMIT, limit.to_string()).env(PLANTED, "1");
     }
     let out = command.output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
@@ -545,7 +545,7 @@ fn the_cache_stays_under_its_limit_and_is_cleared(lib: &Path) {
     let all = files(root);
     let size: u64 = all.iter().map(|p| fs::metadata(p).unwrap().len()).sum();
     let listed = kept(false);
-    assert_eq!(listed.iter().map(|k| (k.builds.len(), k.bytes())).collect::<Vec<_>>(), [(all.len(), size)], "{listed:?}");
+    assert_eq!(listed.iter().map(|k| (k.files.len(), k.bytes())).collect::<Vec<_>>(), [(all.len(), size)], "{listed:?}");
     fs::remove_file(lib).unwrap();
     let out = child_limited("builds", Some(size + 3_000_000 - 1_500_000));
     assert!(notes(&out).iter().any(|n| n.contains("compiled by rustc")), "{out}");
@@ -563,9 +563,9 @@ fn the_cache_stays_under_its_limit_and_is_cleared(lib: &Path) {
     assert!(held.is_file() && !third.exists());
     planted_clear().unwrap();
     // Cleared: nothing kept, and the next run builds anew.
-    assert!(kept(false).iter().all(|k| !k.builds.is_empty()));
+    assert!(kept(false).iter().all(|k| !k.files.is_empty()));
     let cleared = kept(true);
-    assert!(!cleared.is_empty() && cleared.iter().all(|k| k.builds.is_empty()), "{cleared:?}");
+    assert!(!cleared.is_empty() && cleared.iter().all(|k| k.files.is_empty()), "{cleared:?}");
     assert!(!root.exists());
     let out = child("builds");
     assert!(notes(&out).iter().all(|n| n.contains("compiled by rustc") && !n.contains("unusable")), "{out}");
@@ -576,15 +576,16 @@ fn the_cache_stays_under_its_limit_and_is_cleared(lib: &Path) {
 /// builds alone; an unknown key removes nothing; a build this process loaded (`lib`, by the
 /// first step) is refused.
 fn single_builds_are_listed_and_removed(lib: &Path) {
-    let apis = mr_parts::library().apis().to_vec();
+    let caches: Vec<(&str, Cache)> = mr_parts::library().apis().iter().map(|(name, api)| (*name, api.cache)).collect();
     // Every build of every API that keeps some: the key to type, and the build.
-    let listed = || -> Vec<(String, KeptBuild)> {
-        apis.iter()
-            .filter_map(|(name, api)| match api.cache {
+    let listed = || -> Vec<(String, KeptFile)> {
+        caches
+            .iter()
+            .filter_map(|(name, cache)| match cache {
                 Cache::None(_) => None,
                 Cache::Kept { list, .. } => Some((name, list().unwrap())),
             })
-            .flat_map(|(name, k)| k.builds.into_iter().map(move |b| (format!("{name}/{}", b.key), b)))
+            .flat_map(|(name, k)| k.files.into_iter().map(move |b| (format!("{name}/{}", b.key), b)))
             .collect()
     };
     let keys = || {
@@ -617,17 +618,17 @@ fn single_builds_are_listed_and_removed(lib: &Path) {
     // Unknown keys (of no build, of no API) beside a known one: all said, nothing removed.
     let (api, _) = a_key.split_once('/').unwrap();
     let unknown = [format!("{api}/ffff"), "nothing/ffff".to_string()];
-    let Err(said) = remove_kept(&apis, &[&a_key, &unknown[0], &unknown[1]]) else { panic!("removed an unknown key") };
+    let Err(said) = remove_kept(&caches, &[&a_key, &unknown[0], &unknown[1]]) else { panic!("removed an unknown key") };
     assert!(unknown.iter().all(|k| said.contains(k.as_str())) && !said.contains(&a_key), "{said}");
     assert_eq!(keys(), before);
     // A loaded build is refused with the reason; the other named with it goes, and it alone.
-    let done = remove_kept(&apis, &[&loaded, &a_key]).unwrap();
+    let done = remove_kept(&caches, &[&loaded, &a_key]).unwrap();
     let [(first, _, refused), (second, 3, Ok(()))] = &done[..] else { panic!("{done:?}") };
     assert_eq!((first, second), (&loaded, &a_key));
     assert!(refused.as_ref().is_err_and(|e| e.contains("this process has loaded it")), "{done:?}");
     assert!(!a.exists() && b.is_file() && lib.is_file());
     assert_eq!(keys(), before.iter().filter(|k| **k != a_key).cloned().collect::<Vec<_>>());
-    let done = remove_kept(&apis, &[&b_key]).unwrap();
+    let done = remove_kept(&caches, &[&b_key]).unwrap();
     assert!(matches!(done[..], [(_, 4, Ok(()))]) && !b.exists(), "{done:?}");
 }
 

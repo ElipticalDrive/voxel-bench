@@ -7,6 +7,7 @@
 
 #[path = "cores.rs"] mod cores;
 #[path = "declarations.rs"] mod declarations;
+#[path = "on_disk.rs"] mod on_disk;
 #[path = "requested.rs"] mod requested;
 #[path = "shares.rs"] mod shares;
 #[path = "unreachable.rs"] mod unreachable;

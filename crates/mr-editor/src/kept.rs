@@ -1,11 +1,11 @@
-//! What is asked of the library's APIs on a thread of its own: the builds they keep on disk,
-//! and the names of the devices they reach.
+//! What is asked of the library's APIs on a thread of its own: the builds they keep on disk
+//! (with them the data nodes keep), and the names of the devices they reach.
 use std::{
     sync::mpsc::{Receiver, TryRecvError, channel},
     time::{Duration, Instant},
 };
 
-use mr_core::{Cache, Library, kept_limit};
+use mr_core::{BUILDS_LIMIT, Cache, DATA_LIMIT, Library, kept_limit, on_disk::DATA};
 
 use crate::session::Leaving;
 
@@ -62,52 +62,75 @@ impl<T: Send + 'static> Asked<T> {
     }
 }
 
-/// What one API keeps on disk.
+/// What one API, or the system of nodes' data, keeps on disk.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Keeps {
     /// It keeps none; why.
     None(&'static str),
-    Builds { builds: usize, bytes: u64, at: String },
+    Files { files: usize, bytes: u64, at: String },
     /// Why it could not be looked at.
     Unknown(String),
 }
 
-/// What every API keeps on disk, and the most all may take together, in bytes.
+impl Keeps {
+    fn of(cache: &Cache) -> Keeps {
+        match cache {
+            Cache::None(why) => Keeps::None(why),
+            Cache::Kept { list, .. } => match list() {
+                Ok(k) => Keeps::Files { files: k.files.len(), bytes: k.bytes(), at: k.at.display().to_string() },
+                Err(e) => Keeps::Unknown(e),
+            },
+        }
+    }
+
+    pub fn bytes(&self) -> u64 {
+        if let Keeps::Files { bytes, .. } = self { *bytes } else { 0 }
+    }
+}
+
+/// What every API keeps on disk of its builds, and nodes of their data, each with the most all of
+/// it may take together, in bytes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Disk {
     pub limit: Result<u64, String>,
     pub apis: Vec<(&'static str, Keeps)>,
+    pub data_limit: Result<u64, String>,
+    pub data: Keeps,
 }
 
 impl Disk {
     pub fn of(lib: &Library) -> Disk {
-        let keeps = |cache: &Cache| match cache {
-            Cache::None(why) => Keeps::None(why),
-            Cache::Kept { list, .. } => match list() {
-                Ok(k) => Keeps::Builds { builds: k.builds.len(), bytes: k.bytes(), at: k.at.display().to_string() },
-                Err(e) => Keeps::Unknown(e),
-            },
-        };
-        Disk { limit: kept_limit(), apis: lib.apis().iter().map(|(n, d)| (*n, keeps(&d.cache))).collect() }
+        Disk {
+            limit: kept_limit(BUILDS_LIMIT),
+            apis: lib.apis().iter().map(|(n, d)| (*n, Keeps::of(&d.cache))).collect(),
+            data_limit: kept_limit(DATA_LIMIT),
+            data: Keeps::of(&DATA),
+        }
     }
 
-    /// All of them together.
+    /// All builds together.
     pub fn bytes(&self) -> u64 {
-        let of = |k: &Keeps| if let Keeps::Builds { bytes, .. } = k { *bytes } else { 0 };
-        self.apis.iter().map(|a| of(&a.1)).sum()
+        self.apis.iter().map(|a| a.1.bytes()).sum()
     }
 }
 
 /// Removes every build kept on disk; what is said of each API that keeps some.
 pub fn clear(lib: &Library) -> Vec<String> {
-    let removed = |(api, decl): &(&'static str, mr_core::ApiDecl)| match decl.cache {
-        Cache::None(_) => None,
-        Cache::Kept { clear, .. } => Some(match clear() {
-            Ok(k) => format!("{api}: removed {} kept builds, {}", k.builds.len(), size(k.bytes())),
-            Err(e) => format!("{api}: the kept builds are not removed: {e}"),
-        }),
-    };
-    lib.apis().iter().filter_map(removed).collect()
+    lib.apis().iter().filter_map(|(api, decl)| cleared(api, "builds", &decl.cache)).collect()
+}
+
+/// Removes all data nodes keep on disk; what is said of it.
+pub fn clear_data() -> Vec<String> {
+    cleared("data", "files", &DATA).into_iter().collect()
+}
+
+/// Removes all `cache` keeps, `what` of `name`; what is said of it, if it keeps any.
+fn cleared(name: &str, what: &str, cache: &Cache) -> Option<String> {
+    let Cache::Kept { clear, .. } = cache else { return None };
+    Some(match clear() {
+        Ok(k) => format!("{name}: removed {} kept {what}, {}", k.files.len(), size(k.bytes())),
+        Err(e) => format!("{name}: the kept {what} are not removed: {e}"),
+    })
 }
 
 /// Per device slot an API reaches here, the device's own name (empty: it has none) or why its

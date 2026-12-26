@@ -284,6 +284,8 @@ pub struct Editor {
     pub wanted: Wanted,
     /// What a removal of kept builds says, to come.
     cleared: kept::Asked<Vec<String>>,
+    /// The same of kept data.
+    cleared_data: kept::Asked<Vec<String>>,
     /// The last thing said of a command that was refused.
     pub refused: Option<String>,
     /// Files opened last, newest first.
@@ -376,6 +378,7 @@ impl Default for Editor {
             names: kept::Asked::default(),
             wanted: Wanted::default(),
             cleared: kept::Asked::default(),
+            cleared_data: kept::Asked::default(),
             refused: None,
             recent: vec![],
             queue: Queue::default(),
@@ -550,7 +553,7 @@ impl Editor {
         }
         self.disk.take();
         self.names.take();
-        if let Some(lines) = self.cleared.once() {
+        for lines in [self.cleared.once(), self.cleared_data.once()].into_iter().flatten() {
             self.disk.stale();
             lines.into_iter().for_each(|l| self.note("", Said::new(Kind::Build, "", l)));
         }
@@ -1314,6 +1317,10 @@ impl Editor {
             Command::ClearBuilds => {
                 self.cleared.stale();
                 self.cleared.ask(None, &self.leaving, || kept::clear(&mr_parts::library()));
+            }
+            Command::ClearData => {
+                self.cleared_data.stale();
+                self.cleared_data.ask(None, &self.leaving, kept::clear_data);
             }
             Command::Cap(fps) => self.cap = rate(fps)?,
             Command::Want(fps) => self.want = rate(fps)?,
