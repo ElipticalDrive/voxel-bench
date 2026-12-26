@@ -316,11 +316,19 @@ fn builds(c: &Component) -> Vec<usize> {
     (0..c.functions.len()).filter(|&f| fits(&c.functions[f])).collect()
 }
 
+/// Whether `c` gives other values from run to run while its inputs stand still, as it declares: a
+/// function not pure, or one changing its state by what it was (it reads the state it writes) and
+/// reading no changes, as one drawing a jitter anew each frame does.
+fn moves(c: &Component) -> bool {
+    let changes = |f: &FnDecl| (0..c.inputs.len()).any(|i| f.reads_input(i) && stood(&c.inputs[i]).changes.is_some());
+    c.functions.iter().any(|f| !f.pure || f.writes_state() && f.reads.contains(&Read::State) && !changes(f))
+}
+
 /// Adds node `id` of component `name` to `g`, each of its inputs (but one `given` an output)
 /// read from what stands still: a stored value from an input node, open functions from the
-/// first component giving them that can itself be fed so. Refused, naming the type, where an
-/// input it needs has only makers fed by changes; with `changing`, an input of changes is read
-/// from an input node too.
+/// first component giving them that stands still itself ([`moves`]) and can be fed so. Refused,
+/// naming the type, where an input it needs has no such maker that is not fed by changes; with
+/// `changing`, an input of changes is read from an input node too.
 fn fed_still(lib: &Library, g: &mut BuiltStructure, id: &str, name: &str, given: Option<(usize, &str)>, path: &[&str], changing: bool) -> Result<(), String> {
     let c = lib.component(name).expect("a component of the library");
     g.nodes.push(mr_testing::node_of(id, name));
@@ -336,7 +344,8 @@ fn fed_still(lib: &Library, g: &mut BuiltStructure, id: &str, name: &str, given:
             _ => {
                 let gives = |c: &Component| c.outputs.iter().find(|o| o.typed() == port.typed()).map(|o| o.name);
                 let made = lib.components().iter().filter(|(n, _)| port.stored.is_none() && *n != name && !path.contains(n)).find_map(|(maker, make)| {
-                    let out = gives(&make())?;
+                    let make = make();
+                    let out = gives(&make).filter(|_| !moves(&make))?;
                     let mut tried = g.clone();
                     fed_still(lib, &mut tried, &own, maker, None, &[path, &[name]].concat(), changing).ok()?;
                     *g = tried;

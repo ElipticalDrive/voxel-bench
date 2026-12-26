@@ -723,9 +723,9 @@ fn changed(lib: &Library, g: &BuiltStructure, seed: u64, sizes: &[Size], plain: 
 const ASKED: [&str; 2] = ["lighting", "media"];
 
 /// `g` with the views of each of its nodes asking for lighting where the node reads the world's
-/// lights only with it, and for media where it reads what they do only with them; not where an output
-/// the view feeds lacks that, which would refuse `g`. A shading by the sky's side alone stays as
-/// drawn, unlit.
+/// lights only with it, and for media where it reads what they do only with them; not where that
+/// would refuse `g`: an output the view feeds lacks it, or a provider does not give the parts read
+/// with it. A shading by the sky's side alone stays as drawn, unlit.
 fn asking(g: &BuiltStructure, lib: &Library) -> BuiltStructure {
     let mut made = g.clone();
     let Ok((_, outputs)) = mr_core::features::apply(g, lib) else { return made };
@@ -741,11 +741,15 @@ fn asking(g: &BuiltStructure, lib: &Library) -> BuiltStructure {
         let views = c.inputs.iter().filter(|p| p.parts.as_ref().is_some_and(|q| !q.stated.is_empty()));
         let views: Vec<&str> = views.filter_map(|p| into(p.name)).map(|e| e.from.node.as_str()).collect();
         for f in ASKED.into_iter().filter(|f| wants(f)) {
-            for i in made.inputs.iter_mut().filter(|i| views.contains(&i.name.as_str())) {
+            let mut asked = made.clone();
+            for i in asked.inputs.iter_mut().filter(|i| views.contains(&i.name.as_str())) {
                 let lacks = outputs.iter().any(|o| o.views.contains(&i.name) && o.unsupported.contains(&f));
                 if !lacks && !i.fields.iter().any(|(name, _)| name == f) {
                     i.fields.push((f.into(), 1.0));
                 }
+            }
+            if !mr_core::members::as_compiled(&asked, lib).is_err_and(|e| e.iter().any(|e| e.parts_not_given)) {
+                made = asked;
             }
         }
     }
@@ -1283,6 +1287,14 @@ fn a_structure_drawn_asks_for_the_light_and_the_media_it_holds() {
     refused.edges.retain(|e| e.to != end("seen.stretch"));
     assert!(of(&refused).1.iter().all(|(f, _)| f == "lighting"));
     assert_eq!(of(&bare("spine")).1, []);
+    // The sky's light read of a giver of cells alone, which gives none on demand.
+    let mut unlit = bare("spine-lit");
+    let cells = lib.component("conservative_voxels").expect("a component of the library");
+    unlit.nodes.push(node_of("cells", "conservative_voxels"));
+    unlit.inputs.push(mr_testing::input_node("mesh", &cells.inputs[0].category_name(), &[]));
+    unlit.edges.retain(|e| e.to != end("shade.sky"));
+    unlit.edges.extend([link("mesh", "cells.triangles"), link("cells.changes", "shade.sky")]);
+    assert_eq!(of(&unlit).1, []);
 }
 
 /// Valid sampled structures grown from one component a check of it alone runs.
