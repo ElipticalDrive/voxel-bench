@@ -30,4 +30,6 @@
   failure like any other, shown with the node and its reason, and reads the same from every
   API (owner, 2026-11-30).
 - A failed program stays failed until it is compiled anew (its state may be half-written);
-  restarting it is offered (owner, 2026-11-30).
+  restarting it is offered (owner, 2026-11-30). A machine lost in a run is such a failure where
+  it names no fallback; where it names one, only the sections that stood on it are made anew
+  (owner, 2026-12-25).

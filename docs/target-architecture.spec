@@ -626,6 +626,10 @@ D22a o:12-21 must "GPU code with a domain of control of its own runs as a specia
 D22b o:12-21 never "persistent GPU kernels relied on everywhere"
 D23 p  is     "units on one machine share its memory; across machines an edge is a gate with a real far end; purposes of machines are no concepts of the system"
 D23a p  must   "the two ends of an edge between machines compare what each runs: the cut (each unit, node and edge), and per component its declared ports and functions and the digest of each part of code it runs; a component whose code is not known stands on no far machine; a difference is named by the part that differs, both values said"
+D23b o:12-25 may  "a machine names a fallback, a unit of the machine the program runs on: where it does not answer, at compile or in a run, what stood on it runs there, with a warning naming both"
+D23c p  must   "every node on a machine naming a fallback has code for the fallback; judged at every compile, the machine answering or not, and refused by the node's name"
+D23d o:12-25 must "the sections of a machine lost start fresh on its fallback, and what was made of them starts over; everything else keeps its state"
+D23e p  must   all p: Program | diverted(p) => (diverted(p) unless compiled_anew(p))   -- no return by itself; a restart tries the machine first
 
 # Devices
 D1  o  must   all d: Device, e: Device | same_rules(d, e) and "d and e are told apart only by" (apis(d), apis(e))
@@ -944,6 +948,7 @@ Q21 o  must   sampled(Structure)                              -- not every struc
 enum Invalid = TypeMismatch | MissingInput | NoImplementation | FeatureNotOffered | UntimedCycle | SelfReference | GeneratorNode
 rel compiles(Structure), executes(Structure), intended_image(Structure), not_yet(Any), gap_in_system(Any)
 rel lives_on(Any), compiled_anew(Program), restart_offered(Program)
+rel diverted(Program)      -- runs without a machine lost, on the fallback that names
 fn reason : Any -> Any
 fn invalid : Structure -> {Invalid}
 
@@ -969,7 +974,8 @@ L5  o  must   all x | fails(x) => shows(System, x) and lives_on("the program")
               -- defined behaviour: a build that errors, a device limit, a crash
 L5a o:11-30 may  all n: Node, x | "x is an input outside region(n), met while running" => refuses(n, x) and fails(compiled(g)) and shows(System, reason(x))
               -- a failure like any other, reading the same from every API
-L6  o:11-30 must all p: Program | fails(p) => (fails(p) unless compiled_anew(p)) and restart_offered(p)   -- its state may be half-written
+L6  o:11-30 must all p: Program | fails(p) => (fails(p) unless (compiled_anew(p) or diverted(p))) and restart_offered(p)   -- its state may be half-written
+L6a o:12-25 must "a machine lost in the middle of a run is a live divert of its work, where it names a fallback, or an error that stops the run"
 
 ## Gates and isolation
 enum Isolation = WorkerProcess
@@ -1007,6 +1013,7 @@ I6a o:11-30 may  setting("a limit for a hanging worker") and not builtin("a limi
 I6b o:12-24 must "a call of a function run on a GPU under the CPU's management (a draw or a dispatch the host submits, no kernel of the GPU's own in charge) has a time limit as a knob, in milliseconds, enforced: a call exceeding it fails the program, naming the call; 0 is no limit"
 I6c p  default "the knob's default is far beyond any honest call; calls submitted together may take the sum of their limits, and have none if one has none"
 I6d p  is     "a device computed on the processor is no GPU: it is slow without being stuck, so its calls have no limit"
+I6e p  may  setting("how long a far machine is waited for") and not builtin("how long a far machine is waited for")   -- no limit by default
 
 ## Features
 sort Feature

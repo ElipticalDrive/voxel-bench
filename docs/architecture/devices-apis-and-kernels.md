@@ -21,6 +21,15 @@
   network, an edge between them a gate with a real far end. The purposes a machine serves
   (server, client, a farm) are no concepts of the system: they are programs and where their
   parts are placed.
+- A machine may name a fallback, a unit of the machine the program runs on: where the machine
+  does not answer, at compile or in the middle of a run, what stood on it runs there instead,
+  with a warning naming both. It is allowed only where every node there has code for the
+  fallback, and refused by the node's name otherwise. What the lost machine held is gone: its
+  sections start fresh, as a section made anew does, and what was made of them starts over;
+  everything else keeps its state. How long a silent machine is waited for is a setting with no
+  limit by default (owner, 2026-12-25).
+- **◇** Whether every node has code for the fallback is judged at every compile, the machine
+  answering or not. A program diverted stays so until it is restarted.
 - **◇** A structure names device slots only, each GPU of a machine a slot of its own; the run
   says which hardware each slot is. A slot the run does not give is refused by name: no other
   device stands in for it.

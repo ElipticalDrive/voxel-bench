@@ -32,6 +32,11 @@
 //! observed as here, a node there starts over, and a knob set there outlives a switch. (What an
 //! input node holds, as the editor asks it, is held beside a work group to what the compiled
 //! program holds.)
+//! A machine naming a fallback here is run without where it does not answer, as the program is
+//! compiled (said nothing by, for as long as is set) or lost between two runs or in one, by what a
+//! run needs or what is read at its own pace: its nodes start fresh here, everything else goes on, the
+//! caller sees no failure, and the machine is tried again by a restart alone. A node there with no
+//! code for the fallback is refused though the machine answers.
 use std::{
     env,
     io::{BufRead, BufReader},

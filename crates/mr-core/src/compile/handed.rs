@@ -19,7 +19,8 @@
 //! What cannot be taken over is refused, saying why, and the program runs on as it was
 //! ([`Program::took_structure`]): a structure refused itself, one of other units (what runs is
 //! placed on them) or with something else on a far machine (which runs what its own source puts
-//! there, held to it by both ends, [`crate::far`]: it is handed no structure), and what keeps its state where it cannot be copied from and would have to be made anew. A renderer
+//! there, held to it by both ends, [`crate::far`]: it is handed no structure; what stands on a machine
+//! lost runs here, [`super::diverted`], and may be anything), and what keeps its state where it cannot be copied from and would have to be made anew. A renderer
 //! made of the structure can still run it, its state lost.
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 

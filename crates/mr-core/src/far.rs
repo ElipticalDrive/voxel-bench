@@ -79,6 +79,13 @@
 //! anew, or is refused where nothing answers there. It takes over from no program whose nodes ran
 //! over the one lost: their state is gone, which is that program's failure.
 //!
+//! A machine may name a fallback ([`crate::Fallback`]), a unit of this machine that every node there
+//! has code for (judged at every compile, the machine answering or not). Lost, as the program is
+//! compiled or in the middle of a run, it is then no failure: what stood on it runs on that unit
+//! instead, started fresh, all of its sections together, and the program says so
+//! ([`Program::diverted`]) until it is restarted, which tries the machine first. A far side that
+//! answers and refuses (another key, other nodes, other code) is refused as ever: it is not lost.
+//!
 //! The connection is not encrypted: what crosses can be read on the way, the key included.
 //! Hiding it is a tunnel's work.
 //!
