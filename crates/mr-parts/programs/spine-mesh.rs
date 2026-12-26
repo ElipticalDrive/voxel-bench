@@ -3,7 +3,9 @@
 //! in the texture map (where the view asks for textures on meshes), and its query is joined
 //! with the voxel walk's, nearest hit wins; primary rays and shading ask the joined query.
 use mr_core::structure::{Build, Structure};
-use mr_parts::parts::{Dda, DenseGrid, FaceShade, MappedByWeights, PinholeCamera, Primary, QueryJoin, TriangleQuery};
+use mr_parts::parts::{
+    Dda, DenseGrid, FaceShade, MappedByWeights, PinholeCamera, Primary, QueryJoin, TriangleQuery,
+};
 
 /// The renderer.
 #[derive(Default)]
