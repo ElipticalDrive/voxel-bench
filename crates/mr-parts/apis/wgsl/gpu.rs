@@ -2,6 +2,7 @@
 //! who use it, compute and render pipelines built from WGSL, dispatches, draws, and transfers.
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
@@ -28,7 +29,7 @@ pub(crate) struct Gpu {
     /// have no limit.
     software: bool,
     /// The calls given to the device that may not be finished, of every program on it.
-    owed: Mutex<Owed<wgpu::SubmissionIndex>>,
+    owed: Mutex<Owed<Given>>,
     /// Why nothing more is submitted to the device or read from it, once it did not finish in
     /// time or was lost.
     gone: Arc<OnceLock<String>>,
@@ -46,6 +47,24 @@ pub(crate) struct Submitted {
     /// The calls submitted whole before it ([`Owed::ahead`]).
     calls: u64,
     last: wgpu::SubmissionIndex,
+}
+
+/// What tells whether a call is finished.
+struct Given {
+    last: wgpu::SubmissionIndex,
+    /// Set by a poll of any thread that finds it so, or finds so the last submitted by then, which
+    /// may be another program's, given between it and the word asked for.
+    finished: Arc<AtomicBool>,
+}
+
+/// Held by the word wgpu gives of finished work, and let go with it: set also where a poll that
+/// took the word crashed before giving it ([`Gpu::finished`]). No lock: it runs inside a poll.
+struct Told(Arc<AtomicBool>);
+
+impl Drop for Told {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
 }
 
 /// What a pipeline is built from: shader text, bindings, raster or not, folded or not
@@ -500,16 +519,22 @@ impl Gpu {
     /// waits for nothing.
     pub(crate) fn call(&self, limit: Option<Duration>, submit: impl FnOnce() -> wgpu::SubmissionIndex) {
         /// What a call submitted is known by, once it is; a crash while it submits takes it back.
-        struct Giving<'a>(&'a Gpu, u64, Option<wgpu::SubmissionIndex>);
+        struct Giving<'a>(&'a Gpu, u64, Option<Given>);
         impl Drop for Giving<'_> {
             fn drop(&mut self) {
                 self.0.owed().given(self.1, self.2.take());
             }
         }
         self.there();
+        self.poll(wgpu::PollType::Poll);
         let late = {
             let mut owed = self.owed();
-            owed.settle(Instant::now(), |last| self.finished(last, Some(Duration::ZERO)));
+            owed.settle(Instant::now(), |given| given.finished.load(Ordering::Acquire));
+            // Late by the word given, which may have come to wait for later work: the device is
+            // asked of the call itself.
+            if owed.late(Instant::now()).is_some() {
+                owed.settle(Instant::now(), |given| self.finished(&given.last, Some(Duration::ZERO)));
+            }
             owed.late(Instant::now())
         };
         if let Some(limit) = late {
@@ -517,11 +542,15 @@ impl Gpu {
         }
         let number = self.owed().give(limit.filter(|_| !self.software), Instant::now());
         let mut giving = Giving(self, number, None);
-        giving.2 = Some(submit());
+        let last = submit();
+        let finished = Arc::new(AtomicBool::new(false));
+        let told = Told(finished.clone());
+        self.queue.on_submitted_work_done(move || drop(told));
+        giving.2 = Some(Given { last, finished });
     }
 
     /// The calls it was given and may not have finished.
-    fn owed(&self) -> std::sync::MutexGuard<'_, Owed<wgpu::SubmissionIndex>> {
+    fn owed(&self) -> std::sync::MutexGuard<'_, Owed<Given>> {
         self.owed.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -540,10 +569,30 @@ impl Gpu {
 
     /// Whether the device finished `last` and all before it, waiting for it no longer than
     /// `timeout`, if one is given; fails the run where the device was lost.
+    ///
+    /// At its end a wait with a timeout may meet a race of wgpu's: it reads how far the device is,
+    /// another thread's poll takes the work finished since off the queue, and the wait, finding
+    /// the queue empty and what it read too old, panics. All is finished then, and that poll took
+    /// it whole, so asked once more the device says so, having no older answer to give; where it
+    /// does not, the panic was another and goes on. What the wait took before it crashed is at
+    /// most a [`Told`], which is let go. So this is for ends hardly ever met: whether a call is
+    /// finished is learnt by polling without a wait ([`Given::finished`]).
     fn finished(&self, last: &wgpu::SubmissionIndex, timeout: Option<Duration>) -> bool {
+        let wait = |timeout| self.poll(wgpu::PollType::Wait { submission_index: Some(last.clone()), timeout });
+        match timeout {
+            None => wait(None),
+            Some(_) => catch_unwind(AssertUnwindSafe(|| wait(timeout))).unwrap_or_else(|panic| {
+                self.there();
+                if wait(Some(Duration::ZERO)) { true } else { resume_unwind(panic) }
+            }),
+        }
+    }
+
+    /// Polls the device: whether what `how` waits for is finished; fails the run where the device
+    /// was lost.
+    fn poll(&self, how: wgpu::PollType) -> bool {
         // wgpu panics where the device is lost while it waits, having said why (`gone`).
-        let wait = wgpu::PollType::Wait { submission_index: Some(last.clone()), timeout };
-        match catch_unwind(AssertUnwindSafe(|| self.device.poll(wait))) {
+        match catch_unwind(AssertUnwindSafe(|| self.device.poll(how))) {
             Ok(Err(wgpu::PollError::Timeout)) => false,
             Ok(done) => done.map(|_| true).expect("waiting for the GPU"),
             Err(panic) if self.gone.get().is_none() => resume_unwind(panic),
@@ -1139,6 +1188,65 @@ mod tests {
         assert!(catch_unwind(AssertUnwindSafe(|| gpu.call(None, || resume_unwind(Box::new("crashed"))))).is_err());
         gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         gpu.call(None, copied);
+        assert_eq!(gpu.gone.get(), None);
+    }
+
+    /// Many threads giving one device small calls at once, some waiting for theirs: every one is
+    /// made, none late.
+    #[test]
+    fn calls_of_many_threads_at_once_are_all_made() {
+        let gpu = match Gpu::open(&[""]) {
+            Ok(g) => g,
+            Err(e) => return eprintln!("SKIPPED: {e}"),
+        };
+        let clearing = |buf: &wgpu::Buffer| {
+            let mut enc = gpu.device.create_command_encoder(&Default::default());
+            enc.clear_buffer(buf, 0, None);
+            enc.finish()
+        };
+        std::thread::scope(|s| {
+            for thread in 0..8 {
+                let (gpu, clearing) = (&gpu, &clearing);
+                s.spawn(move || {
+                    let buf = gpu.output(1);
+                    for k in 0..2000 {
+                        gpu.call(Some(Duration::from_secs(20)), || gpu.queue.submit([clearing(&buf)]));
+                        if thread % 2 == 0 && k % 8 == 0 {
+                            gpu.wait(gpu.submitted([clearing(&buf)]));
+                        }
+                    }
+                });
+            }
+        });
+        assert_eq!(gpu.gone.get(), None);
+    }
+
+    /// A call finished in time is not late where work given right behind it, before the word of its
+    /// end was asked for, takes longer than its limit.
+    #[test]
+    fn a_call_is_not_late_for_the_work_behind_it() {
+        let gpu = match Gpu::open(&[""]) {
+            Ok(g) => g,
+            Err(e) => return eprintln!("SKIPPED: {e}"),
+        };
+        let words = 16 << 20;
+        let (from, to, small) = (gpu.output(words), gpu.output(words), gpu.output(1));
+        let mut call = None;
+        gpu.call(Some(Duration::from_millis(1)), || {
+            let mut enc = gpu.device.create_command_encoder(&Default::default());
+            enc.clear_buffer(&small, 0, None);
+            let last = gpu.queue.submit([enc.finish()]);
+            let mut long = gpu.device.create_command_encoder(&Default::default());
+            for _ in 0..400 {
+                long.copy_buffer_to_buffer(&from, 0, &to, 0, 4 * words as u64);
+            }
+            gpu.queue.submit([long.finish()]);
+            call = Some(last.clone());
+            last
+        });
+        assert!(gpu.finished(&call.unwrap(), None));
+        std::thread::sleep(Duration::from_millis(5));
+        gpu.call(None, || gpu.queue.submit([]));
         assert_eq!(gpu.gone.get(), None);
     }
 
