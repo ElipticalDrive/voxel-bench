@@ -190,9 +190,7 @@ impl Meshed<'_> {
             let stage = |c: &str, id: &str| placed(s.node(c).named(id), unit);
             let (walk, map, join) = (stage(parts[0], "walk"), stage(mapped, "map"), stage("query_join", "join"));
             let tris = s.node(tris).named("tris");
-            // The rays of the view are cast on the CPU in every way: NVIDIA's compiler makes a shader
-            // casting them and those to the light at a walk and a mesh joined run without end.
-            let (prim, shade) = (s.node(parts[1]).named("prim"), stage(parts[3], "shade"));
+            let (prim, shade) = (stage(parts[1], "prim"), stage(parts[3], "shade"));
             cam.read("view", view);
             store.read("changes", cells);
             walk.read("volume", store.out("volume"));

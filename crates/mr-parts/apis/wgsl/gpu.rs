@@ -655,18 +655,18 @@ impl Gpu {
         Ok(made)
     }
 
-    /// Folded (`fold`), the module goes to the device as naga's module; a text that does not
-    /// parse or validate goes as text, for the device's build to tell why.
+    /// It goes to the device as naga's module ([`super::places::module`]), folded where `fold` says
+    /// so; a text that does not parse or validate goes as text, for the device's build to tell why.
     fn build_anew(&self, src: &str, bindings: &[Binding], render: bool, fold: bool) -> Result<Pipeline, String> {
         if !self.ray_query && bindings.iter().any(|b| matches!(b, Binding::Structure(_))) {
             return Err("this device offers no hardware ray queries".into());
         }
-        let source = match fold.then(|| super::fold::folded(src)) {
-            Some(Ok((module, removed))) => {
+        let source = match super::places::module(src, fold) {
+            Ok((module, removed)) => {
                 crate::folding::add(removed);
                 wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(module))
             }
-            Some(Err(e)) if e.starts_with("folded") => return Err(format!("folding broke the shader: {e}")),
+            Err(e) if e.starts_with("folded") => return Err(format!("folding broke the shader: {e}")),
             _ => wgpu::ShaderSource::Wgsl(src.into()),
         };
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);

@@ -140,6 +140,7 @@ mod fold_planted;
 #[cfg(test)]
 mod naga_patches;
 mod owed;
+mod places;
 pub mod extension;
 
 use std::collections::HashSet;

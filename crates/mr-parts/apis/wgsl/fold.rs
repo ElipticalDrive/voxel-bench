@@ -93,7 +93,7 @@ fn named(f: &mut Function) {
 }
 
 /// `visit` called on every statement of `b`, those inside others among them.
-fn walk(b: &Block, visit: &mut impl FnMut(&S)) {
+pub(super) fn walk(b: &Block, visit: &mut impl FnMut(&S)) {
     for s in b.iter() {
         visit(s);
         match s {
