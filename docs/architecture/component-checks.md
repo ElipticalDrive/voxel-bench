@@ -16,9 +16,10 @@
   the same data (hits, and the query they were asked of) are fed from one source: they vary
   together, then each alone among those that agree (owner, 2026-12-24). **◇** An input a node
   type states to be another input's value of the frame before (the last camera, of the camera)
-  is fed what that other one was fed in the run before; the first run, which has none before
-  it, is not scored. **◇** A fault seen only in a mix of two inputs' generators is found by adding the case to a type's picked cases where the
-  type's contract needs it, and else to the component's own.
+  is fed what that other one was fed in the run before; in the first run, which has none
+  before it, what that other one is fed then, so that run is scored too. **◇** A fault seen
+  only in a mix of two inputs' generators is found by adding the case to a type's picked cases
+  where the type's contract needs it, and else to the component's own.
 - A technique may have test cases of its own, as long as they raise no annoying false alarms
   (owner, 2026-12-24). **◇** A component states them for an input of its own, each with its reason.
   They are fed after what the input's type lists, once, in that component's check alone, the

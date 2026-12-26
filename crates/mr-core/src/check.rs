@@ -1938,7 +1938,8 @@ struct Feed {
     /// Of one that is another's value of before, one that stands for whichever that other is fed by.
     ways: Vec<Way>,
     /// The input whose value of the run before this one is ([`before`]): fed what feeds that one,
-    /// a run behind ([`crate::structure::GateSpec::behind`]).
+    /// a run behind ([`crate::structure::GateSpec::behind`]), in the first run the same as that one,
+    /// so that run is scored as any other and no case of a list goes unmet.
     before: Option<usize>,
     /// Per way, whether it is a case of its own ([`Provided`]): a run of its own wherever it
     /// compiles, not only where its variant is new.
@@ -2043,12 +2044,6 @@ impl Candidates {
     /// The name of the input `at` leaves unconnected, if it leaves one.
     fn left(&self, at: At) -> Option<&'static str> {
         at.without.map(|f| self.sets[self.locate(at.k).0].1[f].c)
-    }
-
-    /// Whether an input of the structure `at` is fed the value another had the run before: its
-    /// first run, which has none, is not scored.
-    fn behind(&self, at: At) -> bool {
-        self.sets[self.locate(at.k).0].1.iter().any(|f| f.before.is_some())
     }
 
     /// The structures whose inputs of the same data agree ([`Together::agree`]).
@@ -3005,9 +3000,8 @@ fn run_way(c: &Component, contract: bool, mut way: Run, sampling: &Sampling, set
         let alternative = |out: &str| out.rsplit_once("~reference~").is_some_and(|(_, k)| k.parse::<usize>().is_ok());
         // The case of its own a frame feeds, said with what is found there.
         let stated = candidates.stated(way.at.k);
-        let behind = candidates.behind(way.at);
         let case = |frame: usize| {
-            stated.map_or(String::new(), |(input, whys)| format!(" (its own case of `{input}`: {})", whys[crate::picked::which(seed, frame as u32 + u32::from(behind), whys.len())]))
+            stated.map_or(String::new(), |(input, whys)| format!(" (its own case of `{input}`: {})", whys[crate::picked::which(seed, frame as u32, whys.len())]))
         };
         // Providers' ids start with their input's prefix, `i`.
         ideal.fed = vec![
@@ -3024,11 +3018,6 @@ fn run_way(c: &Component, contract: bool, mut way: Run, sampling: &Sampling, set
         ];
         ideal.open_only = way.at.k >= whole;
         ideal.devices = p.device_names();
-        if behind {
-            for q in std::iter::once(&mut p).chain(held.iter_mut().map(|(_, q)| q)) {
-                q.next_stored().map_err(|f| Unscored::failed(format!("seed {seed}, the run before frame 0: a run failed: {f}")))?;
-            }
-        }
         for frame in 0..sampling.frames {
             let outputs = p
                 .next_stored()

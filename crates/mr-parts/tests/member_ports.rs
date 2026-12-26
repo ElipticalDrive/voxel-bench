@@ -1111,17 +1111,17 @@ fn since_scored(lib: &Library) -> (usize, usize, Vec<Vec<String>>) {
     })
 }
 
-/// A node always saying one run has passed from `before` to `now` is right in every run scored, one
-/// always saying they are of two seeds in none.
+/// A node always saying one run has passed from `before` to `now` is right in every run but the
+/// first of each seed, where none has; one always saying they are of two seeds in none.
 fn one_run_passes<const OPEN: bool>() {
     let (equal, total, _) = since_scored(&since_library::<OPEN>(false, (Some(1), None)));
-    assert_eq!(equal, total, "one run passed");
+    assert_eq!(equal * 3, total * 2, "one run passed, in two runs of three");
     let (equal, _, _) = since_scored(&since_library::<OPEN>(false, (Some(1000), None)));
     assert_eq!(equal, 0, "of two seeds");
 }
 
 /// An input that is another's value of the run before is fed what that one was fed one run
-/// earlier, in every run scored.
+/// earlier, in the first run what it is fed then.
 #[test]
 fn a_stored_input_that_is_anothers_value_of_before_is_fed_it_a_run_later() {
     one_run_passes::<false>();
@@ -1143,21 +1143,88 @@ fn a_value_of_before_is_fed_where_the_input_it_is_of_is_not_connected() {
     assert_eq!(equal * 3, total * 2);
 }
 
-/// A case the checked component states of its own is named by the run it is fed in, the one not
-/// scored counted: the difference is found in the second case, a run after the first.
-#[test]
-fn a_case_of_its_own_is_named_where_another_input_has_the_value_of_before() {
-    let mut lib = since_library::<false>(false, (None, None));
-    lib.components_mut().retain(|(name, _)| *name != "since");
-    let technique = || {
-        let mut c = since::<false>(TECHNIQUE, false, (Some(1), None));
-        let give = FnDecl { apis: vec![apis().0], ..picked::give(Out::Emit) };
-        c.cases.own = vec![picked::OwnCases::of("now", counted::<false>("out"), give, vec![("the first", vec![7u32, 1]), ("eight runs on", vec![7, 9])])];
-        c
+/// Its inputs `now`, `before` and `beside` as three words, the last of them 1 more where `now` or
+/// `beside` holds the case it is made with (0: right everywhere).
+struct Beside(u32);
+
+impl DynNode for Beside {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let [now, before] = [0, 1].map(|i| io.input::<Vec<u32>>(i)[0]);
+        let beside = io.input::<Listed>(2).0[0];
+        let wrong = self.0 > 0 && [now, beside].contains(&self.0);
+        io.put(0, vec![now, before, beside + u32::from(wrong)]);
+    }
+}
+
+fn beside(is: &'static [(&'static str, &'static str)], wrong_at: u32) -> Component {
+    let read = |input| Read::Input { input, how: Access::AtAny };
+    let f = FnDecl {
+        reads: vec![read(0), read(1), read(2)],
+        writes: vec![Write::Output { port: 0, how: Out::Emit }],
+        apis: vec![apis().0],
+        ..FnDecl::new("beside", Domain::Once)
     };
-    lib.components_mut().push(("since", mr_core::component_of::<Since<false>>(technique)));
-    let scores = check(&lib, "since", &Sampling { seeds: vec![1], frames: 1, ways: Sampling::WAYS });
-    let ideal = scores[0].outcome.as_ref().unwrap_or_else(|e| panic!("{}: {e}", scores[0]));
-    let found = ideal.first_difference.as_deref().unwrap_or("none");
-    assert!(found.contains("eight runs on") && found.ends_with("[1] vs [8]"), "{found}");
+    let known = || {
+        let answer = |name, now: u32, before: u32, beside: u32| Known {
+            name,
+            at: vec![],
+            frames: vec![Frame {
+                inputs: vec![given(vec![now]), given(vec![before]), given(Listed(vec![beside]))],
+                expect: vec![Some(Expect::stored(vec![now, before, beside]))],
+            }],
+        };
+        vec![answer("one", 1, 2, 3), answer("two", 6, 5, 4)]
+    };
+    let words = |name| list(name).generators(&["picked_words"]);
+    Component {
+        meta: is,
+        known: mr_core::known_maker(if is == REFERENCE { known } else { mr_core::known::none }),
+        ..component(vec![words("now"), words("before"), listed("beside").generators(&["picked_listed"])], vec![list("out")], f, move |_| Box::new(Beside(wrong_at)), "")
+    }
+}
+
+/// As many cases as a check has places, numbered from `first`, each giving what `of` makes of its number.
+fn numbered<V>(first: u32, of: fn(u32) -> V) -> picked::Cases<V> {
+    (first..).take(picked::places()).map(|k| (&*String::leak(format!("case {k}")), of(k))).collect()
+}
+
+/// Every case of a list is met by a run that is scored where an input is another's value of the
+/// run before: of the list of that other's type, of a third input's, and of the component's own,
+/// each as long as a list may be. A node wrong at one case alone scores less, whichever it is.
+#[test]
+fn every_picked_case_is_scored_where_an_input_is_anothers_value_of_before() {
+    let give = || FnDecl { apis: vec![apis().0], ..picked::give(Out::Emit) };
+    let scored = |wrong_at: u32| {
+        let mut lib = mr_parts::library();
+        lib.types_mut().extend([
+            ("planted_words", (|| planted_type::<Counting<false>>(vec![], vec![("out", EdgeOf::of::<Vec<u32>>())], &[MetaField::IS_SOURCE])) as fn() -> NodeType),
+            ("planted_listed", || planted_type::<Duo>(vec![], vec![("out", EdgeOf::of::<Listed>())], &[MetaField::IS_SOURCE])),
+            ("planted_beside", || {
+                let words = |name| (name, EdgeOf::of::<Vec<u32>>());
+                let inputs = vec![words("now"), words("before"), ("beside", EdgeOf::of::<Listed>())];
+                NodeType { before: vec![("before", "now")], ..planted_type::<Beside>(inputs, vec![words("out")], &[MetaField::IS_COMPARED]) }
+            }),
+        ]);
+        let words = |name| list(name).generators(&["picked_words"]);
+        lib.components_mut().extend([
+            ("picked_words", mr_core::component_of::<Counting<false>>(move || picked::component("Picked words.", words("out"), give(), vec![], |_| numbered(1, |k| vec![k])))),
+            ("picked_listed", mr_core::component_of::<Duo>(move || picked::component("Picked lists.", listed("out"), give(), vec![], |_| numbered(101, |k| Listed(vec![k]))))),
+            ("beside_reference", mr_core::component_of::<Beside>(|| beside(REFERENCE, 0))),
+            ("beside", mr_core::component_of::<Beside>(move || {
+                let mut c = beside(TECHNIQUE, wrong_at);
+                c.cases.own = vec![picked::OwnCases::of("now", words("out"), give(), numbered(201, |k| vec![k]))];
+                c
+            })),
+        ]);
+        let scores = check(&lib, "beside", &Sampling::default());
+        assert!(!scores.is_empty(), "no score");
+        scores.iter().fold((0, 0), |(equal, total), s| {
+            let ideal = s.outcome.as_ref().unwrap_or_else(|e| panic!("{s}: {e}"));
+            (equal + ideal.equal, total + ideal.total)
+        })
+    };
+    let (equal, total) = scored(0);
+    assert!(total > 0 && equal == total, "{equal} of {total}");
+    let unmet = |first: u32| (first..).take(picked::places()).filter(|&k| scored(k).0 == total).collect::<Vec<u32>>();
+    assert_eq!([1, 101, 201].map(unmet), [const { Vec::<u32>::new() }; 3], "cases no scored run meets, per list");
 }
