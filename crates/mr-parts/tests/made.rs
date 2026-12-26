@@ -25,12 +25,12 @@ fn the_checker_makes_each_component_once() {
     let again = lib.components_made() - before;
     println!("{n} components: made {n} times, then {again} more while every one was asked about");
     assert_eq!(again, 0, "asking about every component made components again");
-    // A copy, or the list changed, makes them anew.
+    // A copy holds them, also once its list changed: only what the list no longer has is gone.
     let mut copy = lib.clone();
     copy.components_mut().pop();
     let before = copy.components_made();
     assert_eq!(copy.made().parts.len(), n - 1);
-    assert_eq!(copy.components_made() - before, n - 1);
+    assert_eq!(copy.components_made() - before, 0);
 }
 
 /// A library of more components than a fixed table could hold, each that judges none copied twice

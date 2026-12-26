@@ -50,9 +50,12 @@ impl Written {
     pub fn assembled(&self) -> Result<mr_core::structure::Assembled, String> {
         let mut a = assembled(self.program)?;
         let runs = PROGRAMS_RUN.iter().find(|(n, _)| *n == self.name).map_or(&[][..], |(_, r)| *r);
-        let code = a.library.code_mut();
-        let runs: Vec<String> = runs.iter().map(|r| r.to_string()).collect();
-        a.own.iter().for_each(|own| code.runs.push((own.clone(), runs.clone())));
+        // A program defining no component leaves the library's code as it is, shared.
+        if !a.own.is_empty() {
+            let code = a.library.code_mut();
+            let runs: Vec<String> = runs.iter().map(|r| r.to_string()).collect();
+            a.own.iter().for_each(|own| code.runs.push((own.clone(), runs.clone())));
+        }
         Ok(a)
     }
 

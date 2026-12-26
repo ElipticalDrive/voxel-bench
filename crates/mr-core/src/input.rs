@@ -42,9 +42,20 @@ pub(crate) fn shortened(ty_name: &str) -> String {
 /// ([`Port::category_name`]), as the port of an input node of that type: the same whichever
 /// component carries it first.
 pub fn stored_types(lib: &Library) -> Vec<(String, Port)> {
+    found(&lib.made()).to_vec()
+}
+
+/// The stored types of the declarations `made`, found once and kept with them: asking for one
+/// goes over no component again.
+fn found(made: &crate::meta::Made) -> &[(String, Port)] {
+    made.stored.get_or_init(|| find(made))
+}
+
+/// [`stored_types`] of the declarations `made`.
+fn find(made: &crate::meta::Made) -> Vec<(String, Port)> {
     let mut seen: Vec<TypeId> = vec![];
     let mut out: Vec<(String, Port)> = vec![];
-    for c in lib.made().parts.iter().map(|p| &p.component) {
+    for c in made.parts.iter().map(|p| &p.component) {
         for p in c.inputs.iter().chain(&c.outputs) {
             let members = p.parts.as_ref().filter(|m| m.members).map_or(0, |m| m.parts.len());
             // Its members, and theirs, to any depth.
@@ -94,7 +105,8 @@ pub fn stored_types(lib: &Library) -> Vec<(String, Port)> {
 
 /// The stored type named `name` in a structure, as the port of an input node of it.
 pub fn stored_type(lib: &Library, name: &str) -> Result<Port, String> {
-    let types = stored_types(lib);
+    let made = lib.made();
+    let types = found(&made);
     types.iter().find(|(n, _)| n == name).map(|(_, p)| p.clone()).ok_or_else(|| {
         let names: Vec<&str> = types.iter().map(|(n, _)| n.as_str()).collect();
         format!("no stored type `{name}` in the library (there are: {})", names.join(", "))

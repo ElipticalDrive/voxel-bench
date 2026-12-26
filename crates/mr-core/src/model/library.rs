@@ -48,20 +48,26 @@ pub struct Library {
     pub(crate) made: std::sync::Mutex<Option<std::sync::Arc<crate::meta::Made>>>,
     /// Each component's declaration as made, with the function it was made by: handed out
     /// while the library lists that function under that name ([`Library::component`]).
-    pub(crate) declared: std::sync::Mutex<Vec<(&'static str, MakeComponent, Component)>>,
+    pub(crate) declared:
+        std::sync::Mutex<Vec<(&'static str, MakeComponent, std::sync::Arc<Component>)>>,
     /// How many declarations this library has made so far ([`Library::components_made`]).
     pub(crate) made_count: std::sync::atomic::AtomicUsize,
-    /// What the code of its parts is, as the build derived it ([`Library::code`]).
-    code: crate::far::Code,
+    /// What the code of its parts is, as the build derived it ([`Library::code`]): shared with
+    /// its copies until one changes it.
+    code: std::sync::Arc<crate::far::Code>,
 }
 
-/// A copy keeps the identity (its lists are the same) and makes its declarations anew when
-/// asked: what a component's function gives may have changed since (a test planting one).
+/// A copy keeps the identity (its lists are the same) and with it every declaration made so
+/// far, each shared, not made again: a program compiled anew from a running one compiles with a
+/// copy of its library, and makes no declaration the first compile made (a function gives the
+/// same declaration each time while it is listed under the same name).
 impl Clone for Library {
     fn clone(&self) -> Library {
         let mut copy = Library::new(self.components.clone(), self.types.clone(), self.apis.clone());
         copy.identity = self.identity;
         copy.code = self.code.clone();
+        copy.made = self.made.lock().unwrap_or_else(|e| e.into_inner()).clone().into();
+        copy.declared = self.declared.lock().unwrap_or_else(|e| e.into_inner()).clone().into();
         copy
     }
 }
@@ -81,8 +87,8 @@ impl Library {
     }
 
     /// It, its parts' code being `code` ([`Library::code`]).
-    pub fn with_code(mut self, code: crate::far::Code) -> Library {
-        self.code = code;
+    pub fn with_code(mut self, code: impl Into<std::sync::Arc<crate::far::Code>>) -> Library {
+        self.code = code.into();
         self
     }
 
@@ -95,7 +101,7 @@ impl Library {
     /// Its parts' code to change in place (a program's own components added): which lists it
     /// has is not changed by it.
     pub fn code_mut(&mut self) -> &mut crate::far::Code {
-        &mut self.code
+        std::sync::Arc::make_mut(&mut self.code)
     }
 
     /// Which lists this library has: a number drawn process-wide when it was made and anew at
@@ -138,7 +144,8 @@ impl Library {
         &mut self.apis
     }
 
-    /// How many component declarations this library has made so far (a copy starts at zero).
+    /// How many component declarations this library has made so far (a copy starts at zero:
+    /// what it was copied with is not counted).
     pub fn components_made(&self) -> usize {
         self.made_count.load(std::sync::atomic::Ordering::Relaxed)
     }
@@ -158,14 +165,14 @@ impl Library {
         let lock = || self.declared.lock().unwrap_or_else(|e| e.into_inner());
         let kept = lock().iter().find(|(n, g, _)| *n == name && std::sync::Arc::ptr_eq(g, f)).map(|e| e.2.clone());
         if let Some(c) = kept {
-            return c;
+            return (*c).clone();
         }
         // Made outside the lock: a maker may ask the library itself.
         self.made_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let c = f();
         let mut declared = lock();
         declared.retain(|(n, _, _)| *n != name);
-        declared.push((name, f.clone(), c.clone()));
+        declared.push((name, f.clone(), std::sync::Arc::new(c.clone())));
         c
     }
 

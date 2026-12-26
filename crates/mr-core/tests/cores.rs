@@ -171,7 +171,7 @@ fn a_chain_of_pieces_waits_a_few_turns_however_many_threads_of_another_pool_wait
     let piece = || std::thread::sleep(Duration::from_millis(3));
     let ended = AtomicUsize::new(0);
     let done = std::sync::atomic::AtomicBool::new(false);
-    let waited = std::thread::scope(|s| {
+    let (waited, longest) = std::thread::scope(|s| {
         for _ in 0..CROWD {
             s.spawn(|| {
                 while !done.load(Ordering::SeqCst) {
@@ -185,7 +185,7 @@ fn a_chain_of_pieces_waits_a_few_turns_however_many_threads_of_another_pool_wait
         while ended.load(Ordering::SeqCst) < CROWD {
             piece();
         }
-        let mut waited = 0;
+        let (mut waited, mut longest) = (0, 0);
         // A crowd that never lets the chain in is stopped, the count saying so.
         for _ in 0..CHAIN {
             let asked = ended.load(Ordering::SeqCst);
@@ -206,12 +206,18 @@ fn a_chain_of_pieces_waits_a_few_turns_however_many_threads_of_another_pool_wait
                 }
             };
             waited += got - asked;
+            longest = longest.max(got - asked);
             if done.load(Ordering::SeqCst) || waited > 20 * CHAIN {
                 break;
             }
         }
         done.store(true, Ordering::SeqCst);
-        waited
+        (waited, longest)
     });
-    assert!(waited <= 20 * CHAIN, "the chain's {CHAIN} pieces waited {waited} turns of the crowd");
+    // One long wait and many short ones are told apart by the longest.
+    println!("the chain's {CHAIN} pieces waited {waited} turns of the crowd, one {longest}");
+    assert!(
+        waited <= 20 * CHAIN,
+        "the chain's {CHAIN} pieces waited {waited} turns of the crowd, one of them {longest}"
+    );
 }

@@ -36,6 +36,9 @@ pub struct Made {
     pub types: Vec<(&'static str, NodeType)>,
     /// The components in the library's order.
     pub parts: Vec<Part>,
+    /// The stored types they carry, found once when first asked
+    /// ([`crate::input::stored_types`]).
+    pub(crate) stored: std::sync::OnceLock<Vec<(String, crate::Port)>>,
 }
 
 
@@ -100,7 +103,7 @@ impl Library {
         }
         let types: Vec<(&'static str, NodeType)> =
             self.types().iter().map(|(n, f)| (*n, f())).collect();
-        let mut made = Made { identity, types, parts: vec![] };
+        let mut made = Made { identity, types, parts: vec![], stored: Default::default() };
         made.parts = self
             .components()
             .iter()
