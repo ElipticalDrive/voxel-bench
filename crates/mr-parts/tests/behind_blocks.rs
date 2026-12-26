@@ -47,7 +47,7 @@ fn picture(lib: &mr_core::Library, store: Option<&str>, port: &'static str, part
         let pose = [("x", -4.0), ("y", 4.0), ("z", -3.0), ("tx", 1.25), ("ty", 0.25), ("tz", 0.75)];
         let side = f64::from(SIDE);
         let view = pose.into_iter().fold(s.input("camera data").named("view").field("w", side).field("h", side), |v, (name, x)| v.field(name, x));
-        let view = view.field("textures", 1).field("transparency", 1);
+        let view = view.field("lighting", 1).field("textures", 1).field("transparency", 1);
         let world = s.input("world").named("world");
         let ids = [("pinhole_camera", "cam"), (parts[0], "walk"), ("primary", "prim"), (parts[1], "share"), (parts[2], "shade")];
         let [cam, walk, prim, share, shade] = ids.map(|(c, id)| s.node(c).named(id));

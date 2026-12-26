@@ -7,7 +7,9 @@
 //! an input stating one sometimes of its own: [`mr_core::sample::sizes`]; its input nodes fed
 //! values the library's generators make, [`mr_core::sample::Feeds`]), where a node refusing an
 //! input outside the region it states is a defined failure (counted) and any other failure is a
-//! finding. Then it is compiled fused (builds waited for) and runs the same frames, both on a
+//! finding. A structure is drawn asking for no feature, so what the world's lights light and the
+//! media are asked for where it holds them ([`asking`]), else nothing of them would run. Then it is
+//! compiled fused (builds waited for) and runs the same frames, both on a
 //! deterministic schedule ([`compared`]); each output is compared with the unfused one
 //! in its type's own measure ([`Compared`]) and the ideal-ness printed per structure and in total,
 //! no tolerance asserted, with how many structures fused an edge (at least [`FUSING`] in a full
@@ -517,6 +519,8 @@ struct Tally {
     fused: usize,
     fusing: usize,
     builds: usize,
+    /// Structures run that ask for a feature, by feature ([`asking`]).
+    asked: BTreeMap<&'static str, usize>,
     /// Structures held to themselves under each [`Change`].
     changed: BTreeMap<Change, usize>,
     /// Edges sampled, by timing.
@@ -715,21 +719,55 @@ fn changed(lib: &Library, g: &BuiltStructure, seed: u64, sizes: &[Size], plain: 
     all
 }
 
-/// Structure `g` run unfused and fused over `sizes`, its inputs fed values of seed `seed`: tallied
-/// in `t`, what differs a finding.
-fn one_structure(t: &mut Tally, seed: u64, g: BuiltStructure, sizes: Vec<Size>) {
+/// The features [`asking`] asks for.
+const ASKED: [&str; 2] = ["lighting", "media"];
+
+/// `g` with the views of each of its nodes asking for lighting where the node reads the world's
+/// lights only with it, and for media where it reads what they do only with them; not where an output
+/// the view feeds lacks that, which would refuse `g`. A shading by the sky's side alone stays as
+/// drawn, unlit.
+fn asking(g: &BuiltStructure, lib: &Library) -> BuiltStructure {
+    let mut made = g.clone();
+    let Ok((_, outputs)) = mr_core::features::apply(g, lib) else { return made };
+    for n in &g.nodes {
+        let Some(c) = lib.component(&n.component) else { continue };
+        let into = |port: &str| g.edges.iter().find(|e| e.to.node == n.id && e.to.port == port);
+        let bound = |p: &&Port| into(p.name).is_some();
+        let only = |p: &Port, f: &str| p.only_with.iter().any(|w| w.name == f);
+        let wants = |f: &str| match f {
+            "lighting" => c.inputs.iter().filter(bound).any(|p| only(p, f) && p.reads.iter().any(|(r, _)| *r == "lighting.lights")),
+            _ => c.inputs.iter().filter(bound).any(|p| only(p, f)),
+        };
+        let views = c.inputs.iter().filter(|p| p.parts.as_ref().is_some_and(|q| !q.stated.is_empty()));
+        let views: Vec<&str> = views.filter_map(|p| into(p.name)).map(|e| e.from.node.as_str()).collect();
+        for f in ASKED.into_iter().filter(|f| wants(f)) {
+            for i in made.inputs.iter_mut().filter(|i| views.contains(&i.name.as_str())) {
+                let lacks = outputs.iter().any(|o| o.views.contains(&i.name) && o.unsupported.contains(&f));
+                if !lacks && !i.fields.iter().any(|(name, _)| name == f) {
+                    i.fields.push((f.into(), 1.0));
+                }
+            }
+        }
+    }
+    made
+}
+
+/// Structure `drawn` run unfused and fused over `sizes`, asking for what it shows ([`asking`]), its
+/// inputs fed values of seed `seed`: tallied in `t`, what differs a finding.
+fn one_structure(t: &mut Tally, seed: u64, drawn: BuiltStructure, sizes: Vec<Size>) {
     let lib = mr_parts::library();
+    let g = asking(&drawn, &lib);
     t.sampled += 1;
     for e in &g.edges {
         *t.timings.entry(e.timing()).or_default() += 1;
     }
     if let Err(why) = written(&g, "", |_| None) {
-        return finding(t, seed, &g, &sizes, format!("no program builds it: {why}"));
+        return finding(t, seed, &drawn, &sizes, format!("no program builds it: {why}"));
     }
     let fed = |t: &mut Tally, p: &Program| match Feeds::new(&lib, p, seed) {
         Ok(f) => Some(f),
         Err(e) => {
-            finding(t, seed, &g, &sizes, format!("its inputs cannot be fed: {e}"));
+            finding(t, seed, &drawn, &sizes, format!("its inputs cannot be fed: {e}"));
             None
         }
     };
@@ -739,7 +777,7 @@ fn one_structure(t: &mut Tally, seed: u64, g: BuiltStructure, sizes: Vec<Size>) 
             for i in &invalid {
                 match classify(&i.reason) {
                     Some(r) => *t.lasting.entry(r).or_default() += 1,
-                    None => finding(t, seed, &g, &sizes, format!("refused for a reason the document does not list (a gap stated as \"not yet\" is a finding): {i}")),
+                    None => finding(t, seed, &drawn, &sizes, format!("refused for a reason the document does not list (a gap stated as \"not yet\" is a finding): {i}")),
                 }
             }
             println!("seed {seed}: invalid: {}", invalid.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "));
@@ -747,7 +785,7 @@ fn one_structure(t: &mut Tally, seed: u64, g: BuiltStructure, sizes: Vec<Size>) 
         }
     };
     t.valid += 1;
-    let finding = |t: &mut Tally, what: String| finding(t, seed, &g, &sizes, what);
+    let finding = |t: &mut Tally, what: String| finding(t, seed, &drawn, &sizes, what);
     let Some(mut feeds) = fed(t, &p) else { return };
     let plain = match run(&mut p, &mut feeds, &sizes) {
         Ok(frames) => frames,
@@ -760,6 +798,9 @@ fn one_structure(t: &mut Tally, seed: u64, g: BuiltStructure, sizes: Vec<Size>) 
     };
     drop(p);
     t.ran += 1;
+    for f in ASKED {
+        *t.asked.entry(f).or_default() += usize::from(g.inputs.iter().any(|i| i.fields.iter().any(|(name, _)| name == f)));
+    }
     for (change, how) in changed(&lib, &g, seed, &sizes, &plain) {
         *t.changed.entry(change).or_default() += 1;
         if let Some(how) = how {
@@ -1202,12 +1243,46 @@ fn sampled_valid_structures_run_and_fused_is_measured() {
         t.fusing,
         t.builds,
     );
-    println!("held to themselves: {:?}", t.changed);
+    println!("held to themselves: {:?}; asking for {:?}", t.changed, t.asked);
     assert!(t.findings.is_empty(), "{} findings:\n{}", t.findings.len(), t.findings.join("\n"));
     let mut each = [Change::Plainly, Change::Home, Change::Split].iter();
     assert!(!full || each.all(|c| t.changed.get(c) >= Some(&FUSING)), "{:?}", t.changed);
     let fusing = t.fusing;
     assert!(!full || fusing >= FUSING, "{fusing} of {} structures run fused an edge, seeds to {FURTHEST}", t.ran);
+}
+
+/// A structure stated with no feature asks for lighting where the world's lights are read only with
+/// it and for media where a medium stands in it, and is then lit and seen through them; one shaded by
+/// the sky's side alone, or one a view of which would be refused, asks for nothing more.
+#[test]
+fn a_structure_drawn_asks_for_the_light_and_the_media_it_holds() {
+    let lib = mr_parts::library();
+    let of = |g: &BuiltStructure| {
+        let made = asking(g, &lib);
+        let fields = made.inputs.iter().flat_map(|i| i.fields.iter().filter(|(f, _)| ASKED.contains(&f.as_str())).map(|(f, v)| (f.clone(), *v)));
+        let mut fields: Vec<_> = fields.collect();
+        fields.sort_by(|a, b| a.0.cmp(&b.0));
+        (made, fields)
+    };
+    let bare = |name: &str| {
+        let mut g = mr_testing::unasked(name);
+        g.inputs.iter_mut().for_each(|i| i.fields.retain(|(f, _)| !ASKED.contains(&f.as_str())));
+        g
+    };
+    let (lit, media) = (("lighting".to_string(), 1.0), ("media".to_string(), 1.0));
+    let calls = |g: &BuiltStructure| mr_testing::compile_feeding(g, &lib, compared(false)).unwrap_or_else(|e| panic!("{e:?}")).calls();
+    let finds = |g: &BuiltStructure, node: &str| calls(g).iter().any(|c| c.split('.').next() == Some(node));
+    let drawn = bare("spine-sunlit-medium");
+    let (made, fields) = of(&drawn);
+    assert_eq!(fields, [lit.clone(), media]);
+    for node in ["share", "shafts"] {
+        assert!(finds(&made, node) && !finds(&drawn, node), "{node}: {:?}, drawn {:?}", calls(&made), calls(&drawn));
+    }
+    assert_eq!(of(&bare("spine-sunlit")).1, [lit]);
+    let mut refused = drawn;
+    refused.edges.retain(|e| e.to != end("seen.stretch"));
+    assert!(of(&refused).1.iter().all(|(f, _)| f == "lighting"));
+    assert_eq!(of(&bare("spine")).1, []);
 }
 
 /// Valid sampled structures grown from one component a check of it alone runs.
