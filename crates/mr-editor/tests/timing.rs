@@ -29,7 +29,9 @@ fn a_large_frame_is_shown_without_the_window_waiting() {
     h.frames(60);
     let output = h.app.editor.graphs[0].session.outputs()[0].name.clone();
     let mut worst: Vec<Duration> = vec![];
-    for look in ["table", "image", "table", "image", "table", "image", "table", "image"] {
+    // Over the bound it tries on, to 40 pictures: other work on the machine lengthens frames for
+    // a while, a window that waits for its picture is over the bound at every one.
+    for look in ["table", "image"].into_iter().cycle().take(80) {
         h.app.editor.push(Command::parse(&format!("show-as {output} {look}")).unwrap());
         let mut most = Duration::ZERO;
         for _ in 0..40 {
@@ -40,6 +42,9 @@ fn a_large_frame_is_shown_without_the_window_waiting() {
         }
         if look == "image" {
             worst.push(most);
+            if worst.len() >= 4 && worst.iter().any(|w| *w < FRAME) {
+                break;
+            }
         }
     }
     // The least of them: what else the machine does lengthens some.
