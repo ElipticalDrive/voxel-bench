@@ -455,9 +455,8 @@ fn a_restarted_worker_starts_over_with_its_knobs() {
         }
         (0..FRAMES).map(|_| outputs_at(&mut p, SCREEN).unwrap()).collect()
     };
-    let medium = structure(name);
     let first: Knob = ("prim".into(), "tmax".into(), 35.0);
-    let second: Knob = (mr_testing::shown(&medium).id.clone(), "steps".into(), 2.0);
+    let second: Knob = ("shafts".to_string(), "steps".into(), 2.0);
     let one = fresh(std::slice::from_ref(&first));
     let both = fresh(&[first.clone(), second.clone()]);
     assert_ne!(one[0], both[0], "the second knob does not show");

@@ -1,6 +1,6 @@
-//! A list of media for the checks of the readers of a world's media: one medium filling all of
-//! space ([`Medium::everywhere`]) of density `density` per unit of distance (by default 0.02),
-//! scattering all it takes away; the same each frame.
+//! A list of media for the checks of the readers of a world's media: one medium around the
+//! cells ([`Medium::everywhere`]), of density `density` per unit of distance (by default 0.02),
+//! scattering all it takes away, none in any cell; the same each frame.
 use std::sync::Arc;
 
 use crate::edges::the_world::lighting::media::{self, Medium};
@@ -28,7 +28,7 @@ pub fn component() -> Component {
         }],
         meta: &[("is", "generator")],
         ..Component::new(
-            "One medium filling all of space, of a density, scattering all it takes away: the media for the checks of their readers.",
+            "One medium around the cells, of a density, scattering all it takes away: the media for the checks of their readers.",
             mr_core::node_maker(|k| Box::new(Node(Medium::everywhere(k.get("density") as f32)))),
         )
     }

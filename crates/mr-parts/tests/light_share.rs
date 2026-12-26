@@ -307,7 +307,7 @@ fn a_shadow_technique_reaches_the_points_of_a_medium() {
             e.to.node = "beams".into();
             e
         }));
-        edge_mut(&mut g, "share.share", "seen.share").from = end("beams.share");
+        edge_mut(&mut g, "share.share", "shafts.share").from = end("beams.share");
         if !cells {
             let mut none = mr_testing::node_of("none", "no_cells");
             none.knobs = vec![("a_material".into(), 0.0), ("b_material".into(), 0.0)];
@@ -327,19 +327,23 @@ fn a_shadow_technique_reaches_the_points_of_a_medium() {
     assert!(off(&whole) > 0.0 && off(&maps) * 10.0 < off(&whole), "by maps {}, seen whole {}", off(&maps), off(&whole));
 }
 
-/// A medium told no shares is refused where media are asked, not lit as if nothing cast a shadow;
-/// where they are not it needs none.
+/// A medium told no shares is refused, not lit as if nothing cast a shadow; so is a view asking media
+/// of a walk no medium is given to, which one not asking them needs none of.
 #[test]
 fn a_medium_told_no_shares_is_refused() {
     let lib = mr_parts::library();
-    let made = |media: i32| {
+    let made = |media: i32, without: &str| {
         let mut g = mr_testing::structure(&format!("spine-sunlit-medium view.media={media}"));
-        g.edges.retain(|e| e.to != end("seen.share"));
+        g.edges.retain(|e| e.to != end(without));
         mr_testing::compile_feeding(&g, &lib, Options { fuse: false, ..Options::default() })
     };
-    assert!(made(0).is_ok(), "{:?}", made(0).err());
-    let e: Vec<String> = made(1).err().expect("refused").iter().map(ToString::to_string).collect();
-    assert!(e.iter().any(|e| e.contains("media")), "{e:?}");
+    let refused = |media, without, why: &str| {
+        let e: Vec<String> = made(media, without).err().expect("refused").iter().map(ToString::to_string).collect();
+        assert!(e.iter().any(|e| e.contains(why)), "{e:?}");
+    };
+    refused(1, "shafts.share", "share");
+    refused(1, "seen.stretch", "media");
+    assert!(made(0, "seen.stretch").is_ok(), "{:?}", made(0, "seen.stretch").err());
 }
 
 /// A technique for shares is scored against the share itself beside its rounding: where a light has

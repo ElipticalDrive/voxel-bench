@@ -1,18 +1,19 @@
 //! A world's media, as the world ideally looks, once a frame: a list of any number of media,
-//! each a participating medium fully described: a box of space (`lo` to `hi`, each axis; a side
-//! of either infinite reaching as far as the world), what it takes away of the light per unit
+//! each a participating medium fully described: what it takes away of the light per unit
 //! of distance per colour channel (`extinction`, thinning with height where `halving` is not 0),
 //! which share of that it scatters (`scattering`), with which phase (`anisotropy`), the light it
 //! gives of its own (`emission`) and its index of refraction (`ior`). Each field has a value
 //! meaning nothing ([`Medium::everywhere`] holds them), so a technique reads only what it uses.
 //! The description is data of the world; whether a frame shows it is the feature [`MEDIA`]
-//! requested with the view, and a medium node reads it.
+//! requested with the view.
 //!
-//! Its shapes compose: a medium is its box times its extinction at the height `base`, halving
-//! over `halving` of height going up (0: even, the constant shape); the media of a list are
-//! met in turn. What a ray meets of one, its optical depth over a stretch, is written here once
-//! for every reader ([`Medium::depth`], in WGSL [`depth_wgsl!`], in f64 [`Medium::depth_exact`]),
-//! so a new shape is one more field and one more factor here, never a component of its own.
+//! Where a medium is, the cells say: medium 0 of the list lies around them, wherever no cell is,
+//! medium m inside those of material m; a material past the end of the list has none. A
+//! medium's extinction is that at the height `base`, halving over `halving` of height going up
+//! (0: even, the constant shape). What a ray meets of one, its optical depth over a stretch, is
+//! written here once for every reader ([`Medium::depth`], in WGSL [`depth_wgsl!`], in f64
+//! [`Medium::depth_exact`]), so a new shape is one more field and one more factor here, never a
+//! component of its own.
 use mr_core::{ApiType, Category, Difference, Element, Field, Number, Port, Vec3};
 
 use crate::double::{self, Double};
@@ -58,7 +59,7 @@ macro_rules! medium {
         }
 
         impl Medium {
-            /// A medium filling all of space, taking away `extinction` of the light per unit
+            /// A medium alike everywhere, taking away `extinction` of the light per unit
             /// of distance in each channel and scattering all of it, evenly; nothing else.
             pub const fn everywhere(extinction: f32) -> Medium {
                 Medium { $($field: $none,)* }.with_extinction(extinction)
@@ -82,13 +83,7 @@ macro_rules! medium {
     };
 }
 
-const INF: f32 = f32::INFINITY;
-
 medium! {
-    /// The box's least corner, each axis (nothing: as far as the world reaches).
-    lo: Vec3 = [-INF; 3], [lx, ly, lz];
-    /// The box's greatest corner, each axis.
-    hi: Vec3 = [INF; 3], [hx, hy, hz];
     /// How much of the light it takes away per unit of distance, per colour channel, at the
     /// height `base` (0: none).
     extinction: Vec3 = [0.0; 3], [extinction_r, extinction_g, extinction_b];
@@ -150,7 +145,7 @@ impl Medium {
     /// `s` (the ray's direction a unit one): the integral of its extinction there, each
     /// channel's extinction (0 where it or `s` is not above 0) times `s` times [`thickness`]; for an
     /// even medium bit for bit the extinction times `s`. Of the medium it reads the
-    /// extinction, the halving and the base; whether the stretch lies in its box is the
+    /// extinction, the halving and the base; whether the stretch lies in it is the
     /// caller's. Within 5 steps of [`Medium::depth_exact`] wherever that is below 104 (beyond,
     /// exp(-depth) is 0 in f32: any depth there keeps nothing): `tests::depth_within_steps`.
     #[inline]
@@ -174,9 +169,8 @@ impl Medium {
 }
 
 /// [`Medium::depth`] in WGSL, statement for statement: `$self.media_depth(me: Medium, r: Ray,
-/// t0: f32, s: f32) -> vec3<f32>` where the node is made with media (else no `Medium` is
-/// declared), and `$self.media_thickness` and the double-f32 functions of `crate::double`;
-/// reads `lights_share` (`sky::seen_through::WGSL`, declared by a sky port).
+/// t0: f32, s: f32) -> vec3<f32>`, `$self.media_thickness` and the double-f32 functions of
+/// `crate::double`; reads `lights_share` (`sky::seen_through::WGSL`, declared by [`reading`]).
 macro_rules! depth_wgsl {
     () => {
         concat!(
@@ -196,14 +190,12 @@ fn $self.media_thickness(halving: f32, base: f32, y: f32, dy: f32, t0: f32, s: f
     return g;
 }
 
-$with media
 fn $self.media_depth(me: Medium, r: Ray, t0: f32, s: f32) -> vec3<f32> {
     if (!(s > 0.0)) { return vec3<f32>(0.0); }
     let g = $self.media_thickness(me.halving, me.base, r.origin.y, r.dir.y, t0, s);
     let e = vec3<f32>(me.extinction_r, me.extinction_g, me.extinction_b);
     return select(vec3<f32>(0.0), e * s * g, e > vec3<f32>(0.0));
 }
-$end
 "
         )
     };
@@ -233,7 +225,7 @@ const FIELDS: [Field; N] = {
 };
 
 impl Element for Medium {
-    const CATEGORY: Category = Category::new("media list", "One participating medium: the box it fills, its extinction, scattering, emission and phase per channel, how it thins with height and its index of refraction.");
+    const CATEGORY: Category = Category::new("media list", "One participating medium: its extinction, scattering, emission and phase per channel, how it thins with height and its index of refraction.");
     const WORDS: usize = N;
     const TYPES: &'static [ApiType] = &[ApiType { api: "wgsl", name: "Medium", decls: DECL }];
     #[inline]
@@ -264,7 +256,7 @@ impl Element for Medium {
 pub type Value = list::Value<Medium>;
 
 /// What a media edge is called and is.
-pub const CATEGORY: Category = Category::new("media list", "A world's media: boxes of space filled with matter taking light away, scattering it and giving its own.");
+pub const CATEGORY: Category = Category::new("media list", "A world's media by where they lie, the first around the cells, medium m inside those of material m: matter taking light away, scattering it and giving its own.");
 
 /// A port carrying media; stored, one `Medium` per item.
 pub fn port(name: &'static str) -> Port {
@@ -276,9 +268,9 @@ pub(crate) fn uses() -> crate::Uses {
     crate::Uses { ty: port("").ty, features: |words| (!words.is_empty()).then_some(MEDIA.name).into_iter().collect() }
 }
 
-/// A port reading the world's media (`lighting.media`).
+/// A port reading the world's media (`lighting.media`), declaring the WGSL [`depth_wgsl!`] reads.
 pub fn reading(name: &'static str) -> Port {
-    crate::edges::the_world::port(name).reads("lighting.media")
+    crate::edges::the_world::port(name).reads("lighting.media").code("wgsl", super::sky::seen_through::WGSL)
 }
 
 /// The media a world stating `W` of its own describes ([`crate::edges::the_world::Own::MEDIA`]),
@@ -296,8 +288,6 @@ mod tests {
     #[test]
     fn a_medium_is_read_back_from_its_stored_form() {
         let m = Medium {
-            lo: [1.0, f32::NEG_INFINITY, 3.0],
-            hi: [4.0, 5.0, f32::INFINITY],
             scattering: [1.0, 0.5, 0.0],
             emission: [0.0, 0.25, 2.0],
             anisotropy: 0.75,

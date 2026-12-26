@@ -1,7 +1,7 @@
 //! The spine shaded by face direction, seen through the world's media towards the sky: fog of
 //! whatever shape the world describes, by fog along the camera's rays through the same walk.
 use mr_core::structure::{Build, Structure};
-use mr_parts::parts::{Dda, DenseGrid, FaceShade, Fog, PinholeCamera, Primary};
+use mr_parts::parts::{Dda, DenseGrid, FaceShade, Fog, PinholeCamera, Primary, ThroughMedia};
 
 /// The renderer.
 #[derive(Default)]
@@ -17,7 +17,8 @@ impl Build for Renderer {
         let walk = s.add(Dda).named("walk");
         let prim = s.add(Primary).named("prim");
         let shade = s.add(FaceShade).named("shade");
-        let seen = s.add(Fog).named("seen");
+        let fog = s.add(Fog).named("fog");
+        let seen = s.add(ThroughMedia).named("seen");
         cam.view(view);
         store.changes(world);
         walk.volume(store.volume);
@@ -28,13 +29,16 @@ impl Build for Renderer {
         shade.sky(world);
         prim.view(view);
         shade.view(view);
+        fog.media(world);
+        fog.view(view);
+        fog.camera(cam.camera);
+        fog.sky(world);
+        fog.lights(world);
         seen.colour(shade.colour);
         seen.view(view);
-        seen.sky(world);
-        seen.lights(world);
-        seen.media(world);
         seen.camera(cam.camera);
         seen.query(walk.query);
+        seen.stretch(fog.stretch);
         s.output(seen.colour).named("image");
     }
 }

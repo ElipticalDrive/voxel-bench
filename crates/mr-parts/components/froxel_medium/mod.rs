@@ -1,36 +1,40 @@
-//! The view's colours seen through the world's media lit by its lights (node type `medium`,
-//! subtype `medium` `seen_through`, light shafts), how much of a light is seen being found once per
-//! box of the view's volume rather than once per part of each pixel's ray (Wronski, "Volumetric
-//! fog: unified, compute shader based solution to atmospheric scattering", SIGGRAPH 2014). The
-//! sum over the parts of a ray is the one its type shares ([`medium::through`]): each part's
-//! share of light by the medium's own depth, a light's strength read at the middle of the span.
+//! What the world's media do to the light over a stretch of a ray, lit by the world's lights (node
+//! type `medium_stretches`, subtype `scattering` `seen_through`, light shafts), how much of a light is
+//! seen being found once per box of the view's volume rather than once per part of each stretch
+//! (Wronski, "Volumetric fog: unified, compute shader based solution to atmospheric scattering",
+//! SIGGRAPH 2014). The sum over the parts of a stretch is the one its type shares
+//! ([`medium_stretches::through`]): each part's share of light by the medium's own depth, a light's
+//! strength read at the middle of the stretch.
 //!
 //! The boxes: `tile` by `tile` pixels of the view (fewer at its right and bottom ends) by
-//! `slices` slices in t along the rays, slice k from [`medium::FAR`] (k / slices)^2 to
-//! [`medium::FAR`] ((k + 1) / slices)^2, so thinner near the eye. Per box and light one share,
-//! asked of the node giving them for the point at the middle of the slice's t on the ray of the
-//! tile's middle pixel (one number, or per colour with the feature `coloured_shadows`).
-//! A part of a pixel's ray sees of a light the share the box holding the part's middle does. A part
-//! beyond the last slice (a surface farther than [`medium::FAR`]) is in no box: the share is asked
-//! for its own middle. Lossy by design: a box's one point stands for all of it, so a shaft's edge is
-//! as coarse as the boxes, and a box whose point lies inside a surface is dark in front of it too.
+//! `slices` slices in t along the rays, slice k from [`FAR`] (k / slices)^2 to [`FAR`]
+//! ((k + 1) / slices)^2, so thinner near the eye. Per box and light one share, asked of the node
+//! giving them for the point at the middle of the slice's t on the ray of the tile's middle pixel
+//! (one number, or per colour with the feature `coloured_shadows`). A part of a stretch of a
+//! pixel's ray sees of a light the share the box holding the part's middle does. A part beyond the
+//! last slice (a surface farther than [`FAR`]) is in no box: the share is asked for its own middle.
+//! Lossy by design: a box's one point stands for all of it, so a shaft's edge is as coarse as the
+//! boxes, and a box whose point lies inside a surface is dark in front of it too.
 //!
-//! Two functions: `inject`, once a frame, asks the boxes' shares and keeps them as the node's state, nothing without the feature `media`; `shafts`, per pixel, reads it. Scalar, by
-//! its node object and built together by its element functions.
+//! Two functions: `inject`, once a frame, asks the boxes' shares and keeps them as the node's
+//! state; `stretch`, asked over any stretch, reads it. Scalar.
 #[cfg(test)]
 mod tests;
+
+use std::sync::Arc;
 
 use crate::edges::{
     camera::{self, Camera},
     camera_data::View,
-    field,
     light_share::{self, Coloured, Shares},
-    ray_query::{Plain, RayQuery},
+    medium_stretch::{self, Seen, Stretches},
     the_world::lighting::{lights, media, sky::{self, sun}},
 };
-use crate::image::Rgb;
-use crate::nodes::medium::{self, FAR};
+use crate::nodes::medium_stretches::{self, CAMERA, LIGHTS, LIT, MEDIA, SHARE, VIEW};
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Members, Ray, Read, Spacing, Write};
+
+/// How far from the eye the boxes reach.
+const FAR: f32 = 128.0;
 
 /// The boxes of the view's volume and which lights each sees.
 struct Boxes {
@@ -62,7 +66,7 @@ impl Boxes {
 
     /// Asks `share` of every box how much of each of `lights` lights it sees, for a view of `extent`
     /// pixels.
-    fn ask<C: Camera + ?Sized, L: Shares + ?Sized>(&mut self, extent: [u32; 2], lights: usize, cam: &C, share: Option<&L>) {
+    fn ask<C: Camera + ?Sized, L: Shares + ?Sized>(&mut self, extent: [u32; 2], lights: usize, cam: &C, share: &L) {
         let tiles = extent.map(|n| n.div_ceil(self.tile));
         // The middle pixel of the tile `at` along an axis of `n` pixels.
         let pixel = |at: u32, n: u32| (at * self.tile + ((at + 1) * self.tile).min(n)) / 2;
@@ -75,7 +79,7 @@ impl Boxes {
                 for k in 0..self.slices {
                     let p = sun::at(ray, self.middle(k));
                     for which in 0..lights {
-                        let share = medium::share(share, self.coloured, px, which, p);
+                        let share = light_share::per_colour(share, self.coloured, p, which, px);
                         seen.extend(&share[..if self.coloured { 3 } else { 1 }]);
                     }
                 }
@@ -97,61 +101,67 @@ impl Boxes {
     }
 }
 
-/// The node: the parts of a ray, how strong a light counts (`lights::faintest`), the features it
-/// is made with and its state, the frame's boxes.
+/// The node: the parts of a stretch, how strong a light counts (`lights::faintest`), the features
+/// it is made with, the side of a tile and the slices, and its state, the frame's boxes.
 pub struct Node {
     steps: u32,
     faintest: f32,
     features: mr_core::Chosen<holds::Features>,
-    boxes: Boxes,
+    tile: u32,
+    slices: u32,
+    boxes: Arc<Boxes>,
 }
 
 /// Finds how much of each light the frame's boxes see, for scalar code built together and its node's
-/// own `call` alike; nothing where the node is made without media.
+/// own `call` alike.
 #[inline]
-pub fn inject<C: Camera + ?Sized, L: Shares + ?Sized>(
-    node: &mut Node, view: &View, ls: &lights::Value, cam: &C, share: Option<&L>, ms: Option<&media::Value>,
-) {
-    if ms.is_some() {
-        node.boxes.ask([view.w, view.h], ls.len(), cam, share);
+pub fn inject<C: Camera + ?Sized, L: Shares + ?Sized, F: Members>(node: &mut Node, view: &View, cam: &C, ls: &lights::Value, share: &L, f: F) {
+    let mut boxes = Boxes::new(node.tile, node.slices, f.holds::<Coloured>());
+    boxes.ask([view.w, view.h], ls.len(), cam, share);
+    node.boxes = Arc::new(boxes);
+}
+
+/// Its media lit by the world's lights, of a light the share the frame's boxes say, beyond them
+/// `share`, asked over any stretch.
+pub struct Boxed<L> {
+    media: media::Value,
+    lights: lights::Value,
+    share: L,
+    steps: u32,
+    faintest: f32,
+    boxes: Arc<Boxes>,
+}
+
+impl<L: Shares> Stretches for Boxed<L> {
+    #[inline]
+    fn seen(&self, ray: &Ray, from: f32, length: f32, which: usize, px: [u32; 2]) -> Seen {
+        let Some(m) = medium_stretches::found(&self.media, which, length) else { return Seen::CLEAR };
+        let own = |light, p| light_share::per_colour(&self.share, self.boxes.coloured, p, light, px);
+        medium_stretches::through(m, ray, from, length, self.steps, &self.lights, self.faintest, |light, t, p| {
+            self.boxes.sees(px, t, light).unwrap_or_else(|| own(light, p))
+        })
     }
 }
 
-/// The colour `c` of pixel `px` seen along `ray` through every medium of `ms` in turn, of a light
-/// the share the boxes say, beyond them `share`.
-#[allow(clippy::too_many_arguments)]
-fn seen<Q: RayQuery<Plain> + ?Sized, L: Shares + ?Sized>(
-    node: &Node, px: [u32; 2], c: Rgb, ray: &Ray, ms: &[media::Medium], ls: &[lights::Light], query: &Q, share: Option<&L>,
-) -> Rgb {
-    let boxes = &node.boxes;
-    medium::seen(c, ray, ms, node.steps, ls, node.faintest, query, |which, t, p| {
-        boxes.sees(px, t, which).unwrap_or_else(|| medium::share(share, boxes.coloured, px, which, p))
-    })
-}
-
-/// `shafts` per pixel, for scalar code built together: the colour given seen along the camera's
-/// ray through the world's media where the node is made with them, else as it is; generic over
-/// the camera, the query and the shares, each compiled in where the build gives it as its provider's
-/// own value. The shares are given only with media.
-#[allow(clippy::too_many_arguments)]
+/// Its media, for scalar code built together (the shares compiled in where the build gives them as
+/// their provider's own value) and its node's own `call` alike.
 #[inline]
-pub fn shafts<C: Camera + ?Sized, Q: RayQuery<Plain> + ?Sized, L: Shares + ?Sized, F: Members>(
-    node: &Node, px: [u32; 2], extent: [u32; 2], c: &Rgb, ls: &lights::Value, cam: &C, query: &Q, share: Option<&L>, _: F,
-    ms: Option<&media::Value>,
-) -> Rgb {
-    ms.map_or(*c, |ms| seen(node, px, *c, &cam.ray(px, extent), ms, ls, query, share))
+pub fn stretch<L: Shares>(node: &Node, media: &media::Value, ls: &lights::Value, share: L) -> Boxed<L> {
+    Boxed { media: Arc::clone(media), lights: Arc::clone(ls), share, steps: node.steps, faintest: node.faintest, boxes: Arc::clone(&node.boxes) }
 }
-crate::featured::featured!(shafts<C: Camera, Q: RayQuery<Plain>, L: Shares>(node: &Node, px: [u32; 2], extent: [u32; 2], c: &Rgb,
-    ls: &lights::Value, cam: &C, query: &Q, share: Option<&L>) -> Rgb; [media: medium::Mediated => ref ms: &media::Value, coloured_shadows: Coloured]);
+crate::featured::featured!(inject<C: Camera, L: Shares>(node: &mut Node, view: &View, cam: &C, ls: &lights::Value, share: &L);
+    [coloured_shadows: Coloured]);
 
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
         if f == 0 {
-            let cam: &camera::Value = io.input(4);
-            let share = io.input_if::<light_share::Value>(medium::SHARE).map(light_share::open);
-            inject(self, io.input(1), io.input(3), &**cam, share, io.input_if(medium::SHARE + 1));
+            let cam: &camera::Value = io.input(CAMERA);
+            let share = light_share::open(io.input::<light_share::Value>(SHARE));
+            inject(self, io.input(VIEW), &**cam, io.input(LIGHTS), share, self.features);
         } else {
-            medium::run_lit(io, self.features, |c, ray, i| seen(self, i.px, c, ray, i.media, i.lights, i.query, i.share));
+            let share = io.input::<light_share::Value>(SHARE).clone();
+            let boxed = stretch(self, io.input(MEDIA), io.input(LIGHTS), share);
+            medium_stretch::put(io, 0, boxed);
         }
     }
 }
@@ -161,12 +171,12 @@ const fn knob(name: &'static str, default: f64, range: (f64, f64), doc: &'static
     KnobDecl { name, default: Some(default), doc, range: Some(range), step: 1.0, spacing: Spacing::Logarithmic, ..KnobDecl::NONE }
 }
 
-pub type Is<'s> = crate::nodes::medium::Medium<'s>;
+pub type Is<'s> = crate::nodes::medium_stretches::MediumStretches<'s>;
 
 pub fn component() -> Component {
-    let mut shafts = medium::function("shafts", vec!["scalar"]);
-    shafts.reads.insert(0, Read::State);
-    let reads = [(1, Access::AtAny), (3, Access::AtAny), (4, Access::Calls), (medium::SHARE, Access::Calls), (medium::SHARE + 1, Access::AtAny)];
+    let mut stretch = medium_stretches::function(vec!["scalar"], LIT);
+    stretch.reads.insert(0, Read::State);
+    let reads = [(VIEW, Access::AtAny), (CAMERA, Access::Calls), (LIGHTS, Access::AtAny), (SHARE, Access::Calls)];
     let inject = FnDecl {
         reads: reads.map(|(input, how)| Read::Input { input, how }).to_vec(),
         writes: vec![Write::State],
@@ -179,20 +189,20 @@ pub fn component() -> Component {
         knob("slices", 32.0, (8.0, 64.0), "how many boxes one behind another, thinner near the eye"),
     ]);
     crate::featured::by_view(Component {
-        inputs: medium::ports_lit(sky::seen_through::port("sky")),
-        outputs: vec![field::port::<Rgb>("colour").carries("colour")],
+        inputs: medium_stretches::ports_lit(),
+        outputs: vec![medium_stretches::stretch().carries("share")],
         knobs,
-        functions: vec![inject, shafts],
-        code: vec![("scalar", crate::featured::featured_code!("shafts, inject"; [media, coloured_shadows]))],
-        meta: &[("is", "technique"), ("medium", "seen_through")],
+        functions: vec![inject, stretch],
+        code: vec![("scalar", crate::featured::featured_code!("inject, stretch"; [coloured_shadows]))],
+        meta: &[("is", "technique"), ("scattering", "seen_through")],
         loss: mr_core::Loss::Design,
         ..Component::new(
-            "The colour given seen through the world's media, each over the span of the camera's ray its box holds: times exp(-optical depth), plus each light's strength times the medium's scattering share times the shares of 1 - exp(-optical depth) of the span's parts, each times the share of the light seen by the box of the view's volume (a tile of pixels by a slice of depth) it lies in, asked once a frame per box of the node giving the shares (lossy: a box's one point for all it holds); up to what the query meets, a far distance on a miss.",
+            "The world's media lit by its lights over a stretch of a pixel's ray: exp(-optical depth) of the light kept, and each light's strength times the medium's scattering share times the shares of 1 - exp(-optical depth) of the stretch's parts scattered in, each times the share of the light seen by the box of the view's volume (a tile of pixels by a slice of depth) it lies in, asked once a frame per box of the node giving the shares (lossy: a box's one point for all it holds).",
             mr_core::node_maker(|k| {
                 let whole = |name| k.get(name).max(1.0) as u32;
                 let features = mr_core::made_with::<holds::Features>(k);
-                let boxes = Boxes::new(whole("tile"), whole("slices"), features.holds::<Coloured>());
-                Box::new(Node { steps: medium::steps(k), faintest: lights::faintest(k), features, boxes })
+                let (tile, slices) = (whole("tile"), whole("slices"));
+                Box::new(Node { steps: medium_stretches::steps(k), faintest: lights::faintest(k), features, tile, slices, boxes: Arc::new(Boxes::new(tile, slices, false)) })
             }),
         )
     })

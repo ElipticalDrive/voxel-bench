@@ -1,13 +1,7 @@
-//! A uniform medium between the eye and a surface, written once for the shaders seen through
-//! one: per channel c, of the surface's colour what the medium leaves, exp(-density_c * t) along
-//! the distance t (Beer-Lambert), and of the light scattered into the ray (the sky's, the
-//! sun's, as the shader says) the rest; in Rust ([`seen`]) and in WGSL ([`WGSL`], declared by a shader's lights port through
-//! [`port`]). And the share of a stretch, 1 - exp(-x), without cancellation ([`share`]). A
-//! medium's optical depth along a ray is the world's description's
-//! (`crate::edges::the_world::lighting::media::Medium::depth`).
-use mr_core::Port;
-
-use mr_core::Vec3;
+//! The share of the light a stretch of a medium takes away, 1 - exp(-x) of its optical depth x,
+//! without cancellation, written once for whatever sees through one, in Rust ([`share`]) and in WGSL
+//! ([`WGSL`], declared by a port reading the media). A medium's optical depth along a ray is the
+//! world's description's (`crate::edges::the_world::lighting::media::Medium::depth`).
 
 /// The last term of [`share`]'s series: below 1/2 the terms past x^8 / 8! are below 2^-27 of
 /// the first.
@@ -32,33 +26,7 @@ pub fn share(x: f32) -> f32 {
     }
 }
 
-/// Colour `c` seen through optical depth `tau` (at least 0) towards `sky`, per channel, without
-/// cancellation: below 1/2 c + (sky - c) [`share`](tau), from 1/2 on sky + (c - sky) exp(-tau),
-/// the factor always the smaller of the share taken and the part kept (at most 0.61), so a
-/// colour or a sky of 0 leaves the other's product within a few steps; each step an f32 one, as
-/// [`WGSL`]'s `lights_seen`.
-#[inline]
-pub fn seen(tau: Vec3, c: Vec3, sky: Vec3) -> Vec3 {
-    [0, 1, 2].map(|i| seen_channel(tau[i], c[i], sky[i]))
-}
-
-/// One channel of [`seen`].
-#[inline]
-fn seen_channel(tau: f32, c: f32, sky: f32) -> f32 {
-    if tau < 0.5 {
-        c + (sky - c) * share(tau)
-    } else {
-        sky + (c - sky) * (-tau).exp()
-    }
-}
-
-/// A lights port of a shader seen through a medium: [`super::lit::port`] declaring [`WGSL`].
-pub fn port(name: &'static str) -> Port {
-    super::lit::port(name).code("wgsl", WGSL)
-}
-
-/// The same as [`share`] in WGSL, `lights_share(x)`; and [`seen`], `lights_seen(c, sky, tau)`,
-/// `c` seen through the optical depths `tau` (per channel) towards the in-scattered colour `sky`.
+/// The same as [`share`] in WGSL, `lights_share(x)`.
 pub const WGSL: &str = "
 fn lights_share(x: f32) -> f32 {
     if (x < 0.5) {
@@ -69,20 +37,6 @@ fn lights_share(x: f32) -> f32 {
         return x * s;
     }
     return 1.0 - exp(-x);
-}
-
-fn lights_seen_channel(c: f32, sky: f32, tau: f32) -> f32 {
-    if (tau < 0.5) {
-        return c + (sky - c) * lights_share(tau);
-    }
-    return sky + (c - sky) * exp(-tau);
-}
-
-fn lights_seen(c: vec3<f32>, sky: vec3<f32>, tau: vec3<f32>) -> vec3<f32> {
-    return vec3<f32>(
-        lights_seen_channel(c.x, sky.x, tau.x),
-        lights_seen_channel(c.y, sky.y, tau.y),
-        lights_seen_channel(c.z, sky.z, tau.z));
 }
 ";
 
@@ -115,34 +69,5 @@ mod tests {
             }
         }
         assert!(worst.0 <= 3, "{worst:?}");
-    }
-
-    /// [`seen`] against c + (sky - c) (1 - exp(-tau)) in f64 (by `exp_m1`, or sky + (c - sky)
-    /// exp(-tau) where that is smaller) over 100000 made depths from 2^-40 to 60, colours and
-    /// skies of 0 among them: within 6 steps everywhere (share's 3 or exp's, the product and the
-    /// sum), however small the result.
-    #[test]
-    fn seen_within_steps_where_colour_or_sky_is_0() {
-        let mut s = 11u64;
-        let mut worst = (0, 0.0f32);
-        for i in 0..100_000 {
-            let r = mr_seeded::next(&mut s);
-            let tau = f32::from_bits(0x2b80_0000 + r % (0x4270_0000 - 0x2b80_0000));
-            let v = (mr_seeded::next(&mut s) >> 8) as f32 / 16_777_216.0;
-            let (a, b) = ([0.0, v, 1.0], [v, 0.0, 0.5]);
-            let (c, sky) = if i % 2 == 0 { (a, b) } else { (b, a) };
-            let got = seen([tau; 3], c, sky);
-            let (share, kept) = (-(-f64::from(tau)).exp_m1(), (-f64::from(tau)).exp());
-            for k in 0..3 {
-                let (c, sky) = (f64::from(c[k]), f64::from(sky[k]));
-                let want =
-                    if share < kept { c + (sky - c) * share } else { sky + (c - sky) * kept };
-                let d = steps(got[k], want);
-                if d > worst.0 {
-                    worst = (d, tau);
-                }
-            }
-        }
-        assert!(worst.0 <= 6, "{worst:?}");
     }
 }

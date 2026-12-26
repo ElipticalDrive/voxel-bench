@@ -245,8 +245,8 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
             assert_eq!(got, expected[i], "{name}, frame {i}");
         }
     };
-    let (medium, shade, rays) = (structure(MEDIUM), "steps", "tmax");
-    let (rays_id, shade_id) = ("prim".to_string(), mr_testing::shown(&medium).id.clone());
+    let (shade, rays) = ("steps", "tmax");
+    let (rays_id, shade_id) = ("prim".to_string(), "shafts".to_string());
     let knobs: Vec<Knob> = vec![(rays_id, rays.into(), 35.0), (shade_id.clone(), shade.into(), 2.0)];
     let (expected, plain) = {
         let mut p = failing_spine(&steer).unwrap();

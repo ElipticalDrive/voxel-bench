@@ -69,7 +69,7 @@ fn a_medium_leaves_out_a_faint_light_alike_on_cpu_and_gpu() {
 
 #[test]
 fn a_change_of_the_knob_leaves_stale_the_nodes_lit_by_the_lights_alone() {
-    for (name, lit) in [("spine-sunlit-medium", vec!["seen", "shade"]), ("spine", vec![])] {
+    for (name, lit) in [("spine-sunlit-medium", vec!["shade", "shafts"]), ("spine", vec![])] {
         let p = program(name, 16, false).expect("the CPU");
         assert_eq!(p.incomplete("faintest_light", 8.0), lit, "{name}");
         assert!(p.incomplete("faintest_light", 16.0).is_empty(), "{name}");

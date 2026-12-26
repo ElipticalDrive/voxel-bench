@@ -111,8 +111,8 @@ fn a_view_asking_the_extent_is_refused_for_a_structure_holding_a_hard_reader() {
         e.to.node = "beams".into();
         e
     }));
-    edge_mut(&mut medium, "share.share", "seen.share").from = end("beams.share");
-    let structures = [("one ray towards each light", "image, view", hard), ("a medium by one ray towards each light", "seen.share", medium)];
+    edge_mut(&mut medium, "share.share", "shafts.share").from = end("beams.share");
+    let structures = [("one ray towards each light", "image, view", hard), ("a medium by one ray towards each light", "seen.stretch", medium)];
     for (holding, asked, g) in structures {
         let g = asking(&g, true);
         let Some(made) = mr_testing::compiled(&g, &lib, Options::default()) else { continue };

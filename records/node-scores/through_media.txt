@@ -1,0 +1,7 @@
+# Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
+# Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
+# changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
+through_media vs through_media_reference (scalar on cpu)	colour	146551/220968	x=25028 largest 1 by 0,25028	y=35295 largest 1 by 0,35295	z=27155 largest 1 by 0,27155	changed=220968/220968 of colour
+through_media vs through_media_reference (scalar on cpu; media without)	colour	220968/220968	changed=0/220968 of colour
+through_media vs through_media_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	colour	150704/184140	z=16210 largest 3 by 0,16132,78	x=11789 largest 3 by 0,11735,54	y=8534 largest 1 by 0,8534	changed=184140/184140 of colour
+through_media vs through_media_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; media without)	colour	184140/184140	changed=0/184140 of colour

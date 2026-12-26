@@ -1,7 +1,8 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
-# changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
-fog vs fog_reference (scalar on cpu)	colour	65551/122760	y=28261 largest 3 by 0,27628,633	z=27463 largest 4 by 0,27061,397,5	x=24989 largest 3 by 0,24393,596	changed=122760/122760 of colour
-fog vs fog_reference (scalar on cpu; media without)	colour	122760/122760	changed=0/122760 of colour
-fog vs fog_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	colour	40010/85932	y=24772 largest 39 by 0,23176,1463,113,15,2,3	z=25220 largest 28 by 0,23836,1257,113,9,5	x=23931 largest 17 by 0,21827,1959,138,6,1	changed=85932/85932 of colour
-fog vs fog_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; media without)	colour	85932/85932	changed=0/85932 of colour
+fog vs fog_reference (scalar on cpu)	stretch.samples	44581/61380	kept=6848 largest 141 by 0,4904,1028,444,276,68,84,36,8	added=14166 largest 4 by 0,12984,1173,9
+fog vs fog_reference (scalar on cpu; extent without)	stretch.samples	44581/61380	kept=6848 largest 141 by 0,4904,1028,444,276,68,84,36,8	added=14166 largest 4 by 0,12984,1173,9
+fog vs fog_reference (scalar on cpu; transparency without)	stretch.samples	44581/61380	kept=6848 largest 141 by 0,4904,1028,444,276,68,84,36,8	added=14166 largest 4 by 0,12984,1173,9
+fog vs fog_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	stretch.samples	40017/61380	kept=17580 largest 127055 by 0,11416,4060,1244,360,208,100,68,60,12,32,4,4,0,0,4,0,8	added=15392 largest 12 by 0,12498,2342,510,42
+fog vs fog_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; extent without)	stretch.samples	40017/61380	kept=17580 largest 127055 by 0,11416,4060,1244,360,208,100,68,60,12,32,4,4,0,0,4,0,8	added=15392 largest 12 by 0,12498,2342,510,42
+fog vs fog_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; transparency without)	stretch.samples	40017/61380	kept=17580 largest 127055 by 0,11416,4060,1244,360,208,100,68,60,12,32,4,4,0,0,4,0,8	added=15392 largest 12 by 0,12498,2342,510,42

@@ -1,8 +1,13 @@
 use super::*;
-use crate::edges::ray_query::{self, Full, Hit, Orientation, Plain};
+use crate::edges::ray_query::{self, Full, Hit, Orientation, Plain, RayQuery};
 use crate::edges::the_world::lighting::sky::{Lights, sun};
+use crate::edges::the_world::lighting::{lights::Light, media::Medium};
 use crate::edges::the_world::materials;
-use crate::nodes::medium::{FAR, MOST};
+use crate::image::Rgb;
+use crate::nodes::medium_stretches::MOST;
+
+/// How far a ray meeting nothing is followed.
+const FAR: f32 = 128.0;
 
 /// A roof: the plane y = 1 over x from `from` to `to` (every z), met within tmax.
 struct Roof {
@@ -49,12 +54,13 @@ fn one_ray<Q: RayQuery<Plain>>(h: &Hit<Full>, ray: &Ray, sun: &Light, query: &Q)
     sun::shade(c, n, h.t, ray, &LIGHTS, &[*sun], 0.0, |origin, _, _, dir| if query.cast(&Ray { origin, dir }, sun::TMAX).is_none() { [1.0; 3] } else { [0.0; 3] })
 }
 
-/// The surface as one shadow ray shows it ([`one_ray`]) seen through a medium of `density`
-/// filling all of space, in `steps` parts, up to the hit's t (`FAR` on a miss).
+/// The surface as one shadow ray shows it ([`one_ray`]) seen through a medium of `density`, in
+/// `steps` parts, up to the hit's t (`FAR` on a miss).
 fn shade<Q: RayQuery<Plain>>(h: &Hit<Full>, ray: &Ray, density: f32, steps: u32, sun: &Light, query: &Q) -> Rgb {
     let length = if h.material == 0 { FAR } else { h.t };
-    let sees = |_, _, p| medium::sees(query, sun, p);
-    medium::through(one_ray(h, ray, sun, query), ray, length, &Medium::everywhere(density), steps, &[*sun], 0.0, &sees)
+    let sees = |_, _, p| medium_stretches::sees(query, sun, p);
+    let seen = medium_stretches::through(&Medium::everywhere(density), ray, 0.0, length, steps, &[*sun], 0.0, sees);
+    Rgb(seen.of(*one_ray(h, ray, sun, query)))
 }
 
 /// Density 0 is the colour given bit for bit (here one shadow ray's shading), whatever `steps` says: random suns,
@@ -71,7 +77,7 @@ fn density_0_is_one_shadow_ray() {
 }
 
 /// In the open (nothing shadows the medium nor the surface) the shares telescope: the pixel is
-/// `sky::seen_through::seen` of the surface towards the sun's strength, the closed form of a
+/// c exp(-tau) + strength (1 - exp(-tau)) of the surface's colour c, the closed form of a
 /// medium scattering the sun in, whatever the number of parts, within 4e-6 (each of up to 33
 /// exponentials off by half an ulp of 1 below 1, 33 * 6e-8 = 2e-6, times strengths below 1,
 /// plus the sums' rounding), at densities to 0.2, distances to 100 and on misses.
@@ -86,9 +92,10 @@ fn in_the_open_the_closed_form() {
         let density = (next() % 2001) as f32 * 1.0e-4;
         let got = shade(&h, &ray, density, 1 + next() % MOST, &sun, &open);
         let length = if h.material == 0 { FAR } else { h.t };
-        let want = sky::seen_through::seen([density * length; 3], *one_ray(&h, &ray, &sun, &open), sun.strength);
+        let (c, left) = (one_ray(&h, &ray, &sun, &open), (-f64::from(density) * f64::from(length)).exp());
         for k in 0..3 {
-            worst = worst.max((got[k] - want[k]).abs());
+            let want = f64::from(c[k]) * left + f64::from(sun.strength[k]) * (1.0 - left);
+            worst = worst.max((f64::from(got[k]) - want).abs() as f32);
         }
     }
     assert!(worst < 4.0e-6, "{worst}");
