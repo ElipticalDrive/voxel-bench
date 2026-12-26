@@ -307,8 +307,8 @@ pub struct Program {
     schedule: Vec<(usize, usize)>,
     /// The cycles run in rounds; their bodies are blocks of the schedule.
     rounds: Vec<Rounds>,
-    /// The keys of the nearest-wins scatters the rounds join, by slot, as the last run of its
-    /// writer handed them.
+    /// The keys of the nearest-wins scatters whose grids are joined, by slot, as the last run of
+    /// its writer handed them.
     keys: HashMap<usize, Keys>,
     /// Open functions whose callable value a native caller reads, with the caller's engine;
     /// the others are only compiled into callers.

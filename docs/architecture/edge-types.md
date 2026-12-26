@@ -133,9 +133,9 @@ needed so far.
   the scatter's own combine, where that combine does not depend on the order of what lands; an
   ordered one is refused, naming it (owner, 2026-12-23).
 - **◇** Rounds, the members of a work group and the devices a node is split across share that
-  join: one join per combine, through the stored form, whatever the grids come from. A grid
-  whose extent is read in pieces is refused by name (each member must size the same grid),
-  and so is a nearest-wins scatter in pieces until the members hand their keys.
+  join: one join per combine, through the stored form, whatever the grids come from; of a
+  nearest-wins scatter by the keys each hands, of equally near values the earlier grid's. A grid
+  whose extent is read in pieces is refused by name (each member must size the same grid).
 - **◇** Splitting and joining are generic parts over any type that states its split; the
   automatic split of work that depends on its own index alone (Kernels of several devices,
   below) stays as a compile option.

@@ -168,8 +168,7 @@ fn choose_among(
 /// group and across devices alike, a function may scatter: each share writes the whole grid, and
 /// the shares join by the scatter's combine through the stored form
 /// ([`crate::Combine::join_words`]); refused, by name, where that combine depends on the order
-/// values land in, or needs keys the shares do not hand (nearest wins), or the output has no stored
-/// form.
+/// values land in, or the output has no stored form.
 pub(super) fn splits(c: &crate::Component, group: bool) -> Result<(), String> {
     let how = if group { "is put on a work group" } else { "is split across devices" };
     let over = if group { "a grid or a set" } else { "a grid" };
@@ -196,11 +195,10 @@ pub(super) fn splits(c: &crate::Component, group: bool) -> Result<(), String> {
             let (into, stored) = (c.outputs[port].name, c.outputs[port].stored);
             let why = match (combine, stored.and_then(|s| s.combine)) {
                 _ if stored.is_none() => format!("its output `{into}` has no stored form, through which the shares of a scatter join"),
-                (Combine::Nearest, _) => format!("`{}` scatters into `{into}` nearest-wins, whose keys its shares do not hand", f.name),
                 (Combine::Stated, Some(s)) if s.ordered => {
                     format!("`{}` scatters into `{into}` by `{}`, which depends on the order values land in", f.name, s.name)
                 }
-                (Combine::Unique | Combine::Stated, _) => continue,
+                (Combine::Nearest | Combine::Unique | Combine::Stated, _) => continue,
             };
             return Err(format!("{how}, and {why}"));
         }

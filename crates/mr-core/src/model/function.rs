@@ -171,7 +171,8 @@ impl Out {
 pub enum Combine {
     /// Each value comes with a distance; the nearest wins (ties: any of them). An index
     /// nothing lands on holds what the function states as empty. Where the system asks
-    /// ([`Io::wants_keys`], [`Group::wants_keys`]: the scatter is read after rounds it joins),
+    /// ([`Io::wants_keys`], [`Group::wants_keys`]: the scatter's grids are joined, those of the
+    /// rounds it is read after or those of the shares its node is split into),
     /// the function also hands it the distance that won at each index ([`Io::put_keys`]), as
     /// the built code of every API does ([`crate::Bind::Keys`]).
     Nearest,
@@ -186,7 +187,7 @@ pub enum Combine {
 
 impl Combine {
     /// Whether a scatter of it hands the key that won at each index where the system asks
-    /// ([`crate::Io::wants_keys`]): the rounds it is read after join by those keys.
+    /// ([`crate::Io::wants_keys`]): the grids of rounds and of shares join by those keys.
     pub fn keyed(self) -> bool {
         match self {
             Combine::Nearest => true,

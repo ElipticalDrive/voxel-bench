@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::{backend::{Buf, Join, Plan}, model::{Combine, Out, Write}};
+use crate::{Value, backend::{Buf, Join, Plan}, model::{Combine, Out, Write}};
 use super::{Program, failure::{Invalid, invalid}, order::Block};
 
 /// An edge marked `iterated`, while compiling: the input it binds (node, input), the input of that
@@ -32,6 +32,10 @@ pub(super) enum Keys {
     Handed(Vec<u32>),
     Held(usize, Buf, usize),
 }
+
+/// The grids of a scatter joined so far, in the output's stored form: their words and, of a
+/// keyed combine, the key each index holds.
+type Joint = (Vec<u32>, Vec<u32>);
 
 /// A value read after the rounds, joined over them on the device of engine `e`: its buffer, its
 /// number of elements and the room for them, and a nearest-wins scatter's keys.
@@ -155,8 +159,7 @@ impl Program {
     pub(super) fn run_rounds(&mut self, k: usize, span: std::ops::Range<usize>) {
         let mut joined: HashMap<usize, Vec<u32>> = HashMap::new();
         let mut on_device: HashMap<usize, OnDevice> = HashMap::new();
-        // Per scatter: the values joined and, where keyed, the key each index holds.
-        let mut grids: HashMap<usize, (Vec<u32>, Vec<u32>)> = HashMap::new();
+        let mut grids: HashMap<usize, Option<Joint>> = HashMap::new();
         for f in self.rounds[k].fed.clone() {
             if let Some(source) = f.copy {
                 self.copy_slot(source, f.first);
@@ -174,24 +177,11 @@ impl Program {
                 }
                 // Read back at the round's end check where held as words (a host read).
                 let words = self.host_words(slot);
-                let size = self.plan.ports[slot].stored.expect("checked: a stored form").words;
                 match how {
                     Out::Emit | Out::Work => joined.entry(slot).or_default().extend(words),
                     Out::Scatter(combine, _) => {
-                        let mut keys = if combine.keyed() { self.host_keys(slot) } else { vec![] };
-                        keys.resize(if combine.keyed() { words.len() / size } else { 0 }, 0);
-                        let stated = (combine == Combine::Stated).then(|| self.native_combine(slot));
-                        match grids.entry(slot) {
-                            // The first round's grid is the join so far.
-                            std::collections::hash_map::Entry::Vacant(v) => {
-                                v.insert((words, keys));
-                            }
-                            std::collections::hash_map::Entry::Occupied(mut o) => {
-                                let (acc, best) = o.get_mut();
-                                let keys = combine.keyed().then_some((&keys[..], &mut best[..]));
-                                combine.join_words(size, acc, &words, keys, stated);
-                            }
-                        }
+                        let keys = if combine.keyed() { self.host_keys(slot) } else { vec![] };
+                        self.join_grid(slot, combine, grids.entry(slot).or_default(), words, keys);
                     }
                     Out::One | Out::Whole(_) | Out::Callable => unreachable!("not joined"),
                 }
@@ -213,12 +203,43 @@ impl Program {
             let extent = self.slots[slot].extent;
             self.slots[slot] = super::Slot { native: None, held: vec![(d.e, d.buf, d.len)], extent };
         }
-        joined.extend(grids.into_iter().map(|(slot, (words, _))| (slot, words)));
+        joined.extend(grids.into_iter().filter_map(|(slot, joint)| Some((slot, joint?.0))));
         for (slot, words) in joined {
             // The joined value replaces every form of the last round's.
             self.slots[slot].held.clear();
             self.host_value(slot, words);
         }
+    }
+
+    /// Joins the grid `words` a scatter wrote into `slot`, its `keys` where its `combine` is keyed,
+    /// into `joint`, the join of the grids before it (none: it is the join so far), by the combine
+    /// through the slot's stored form: the one join of a scatter's grids on the host, whether
+    /// rounds or the shares of a split wrote them ([`Combine::join_words`]).
+    fn join_grid(&self, slot: usize, combine: Combine, joint: &mut Option<Joint>, words: Vec<u32>, mut keys: Vec<u32>) {
+        let size = self.plan.ports[slot].stored.expect("checked: a scatter joined has a stored form").words;
+        // Handed for fewer indices than the grid has: nothing landed on the rest.
+        keys.resize(if combine.keyed() { words.len() / size } else { 0 }, 0);
+        let Some((joined, best)) = joint else {
+            *joint = Some((words, keys));
+            return;
+        };
+        let stated = (combine == Combine::Stated).then(|| self.native_combine(slot));
+        combine.join_words(size, joined, &words, combine.keyed().then_some((&keys[..], &mut best[..])), stated);
+    }
+
+    /// `slot` the join of `grids`, the whole grids the shares of its writer scattered into, in
+    /// order, each with its keys where they are asked for ([`Program::keyed`]).
+    pub(super) fn joined_by_combine(&mut self, slot: usize, combine: Combine, grids: Vec<(Value, Vec<u32>)>) {
+        let stored = self.plan.ports[slot].stored.expect("checked: a scatter in shares has a stored form");
+        let mut joint = None;
+        for (grid, keys) in grids {
+            self.join_grid(slot, combine, &mut joint, (stored.upload)(&grid), keys);
+        }
+        let (words, keys) = joint.expect("a share at least");
+        if self.keyed_in_rounds(slot) {
+            self.keys.insert(slot, Keys::Handed(keys));
+        }
+        self.host_value(slot, words);
     }
 
     /// Joins this round's value of `slot` into `on_device` on the device that holds it, where
@@ -303,9 +324,36 @@ impl Program {
         code.unwrap_or_else(|| panic!("no engine's extension holds native code of the combine `{}`, which the rounds join on the host", c.name))
     }
 
-    /// Whether the rounds ask for the keys of the nearest-wins scatter into `slot`.
+    /// Whether the keys of the nearest-wins scatter into `slot` are asked for: its grids are
+    /// joined, those of the rounds or those of the shares its writer runs in.
     pub(super) fn keyed(&self, slot: usize) -> bool {
+        let in_shares = |&(n, f): &(usize, usize)| {
+            self.exec[n].len() > 1 && self.scatters(n, f).iter().any(|&(s, c)| s == slot && c.keyed())
+        };
+        self.keyed_in_rounds(slot) || self.plan.writer.get(&slot).is_some_and(in_shares)
+    }
+
+    /// Whether the rounds ask for the keys of the nearest-wins scatter into `slot`.
+    fn keyed_in_rounds(&self, slot: usize) -> bool {
         self.rounds.iter().any(|r| r.collect.iter().any(|&(s, how)| s == slot && matches!(how, Out::Scatter(c, _) if c.keyed())))
+    }
+
+    /// Per output of node `n`, whether function `f` hands the keys of its nearest-wins scatter
+    /// there.
+    pub(super) fn keys_wanted(&self, (n, f): (usize, usize)) -> Vec<bool> {
+        let asked: Vec<usize> = self.scatters(n, f).into_iter().filter(|&(s, c)| c.keyed() && self.keyed(s)).map(|s| s.0).collect();
+        self.plan.nodes[n].slots.iter().map(|s| asked.contains(s)).collect()
+    }
+
+    /// The keys a native call of node `n` handed, by slot, of `keys` per output: those `wanted`.
+    /// One not handed fails the call.
+    pub(super) fn handed(&self, n: usize, wanted: &[bool], keys: Vec<Option<Vec<u32>>>) -> HashMap<usize, Vec<u32>> {
+        let node = &self.plan.nodes[n];
+        let taken = |(p, keys): (usize, Option<Vec<u32>>)| {
+            let keys = keys.unwrap_or_else(|| panic!("{} did not hand the keys of its nearest-wins scatter `{}`", node.id, node.decl.outputs[p].name));
+            (node.slots[p], keys)
+        };
+        keys.into_iter().enumerate().filter(|k| wanted[k.0]).map(taken).collect()
     }
 
     /// The keys the last run of `slot`'s writer handed or holds, one per index of its grid.
@@ -313,12 +361,12 @@ impl Program {
         let (n, f) = self.plan.writer[&slot];
         match self.keys.remove(&slot) {
             Some(keys) => keys,
-            None => panic!("{} handed no keys of its nearest-wins scatter, which rounds join", self.plan.name(n, f)),
+            None => panic!("{} handed no keys of its nearest-wins scatter, whose grids are joined", self.plan.name(n, f)),
         }
     }
 
     /// The keys the last run of `slot`'s writer handed, as words on the host.
-    fn host_keys(&mut self, slot: usize) -> Vec<u32> {
+    pub(super) fn host_keys(&mut self, slot: usize) -> Vec<u32> {
         match self.take_keys(slot) {
             Keys::Handed(keys) => keys,
             Keys::Held(e, buf, words) => self.download(e, &buf, words),

@@ -474,7 +474,7 @@ pub fn spot_of(v: u32) -> (u32, f32) {
 }
 
 /// Over a grid, `v` read at its own index: each nonzero v into `near` at [`spot_of`], nearest
-/// wins; its keys handed where the system asks.
+/// wins, over the cells it covers; its keys handed where the system asks.
 pub struct Spot;
 
 pub const SPOT: &str = concat!(module_path!(), "::{spot}");
@@ -492,7 +492,7 @@ impl DynNode for Spot {
         let v: &Vec<u32> = io.input(0);
         let count = count(io.extent);
         let (mut near, mut best) = (vec![0; count], vec![None; count]);
-        for &v in v.iter().take(count).filter(|&&v| v != 0) {
+        for &v in io.indices().filter_map(|i| v.get(i as usize)).filter(|&&v| v != 0) {
             let (i, d) = spot_of(v);
             if best[i as usize].is_none_or(|b| d < b) {
                 best[i as usize] = Some(d);

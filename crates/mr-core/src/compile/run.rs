@@ -7,6 +7,13 @@ use std::{collections::HashMap, sync::Arc};
 use crate::{Backend, Cells, DynNode, Io, Value, asynchronous, model::{Access, Combine, Domain, Out, Read, Write}, scheduler::{self, Placed}};
 use super::{Program, Slot, Source, bind::written, failure::Failure, native::{give_adapted, io_of}, share::{Format, Shared}};
 
+/// What a share of a split call wrote, in the order of the outputs, and by slot the keys of its
+/// nearest-wins scatters.
+type Share = (Vec<Value>, HashMap<usize, Vec<u32>>);
+
+/// What a member's native call left in its [`Io`], per output: the values, and the keys handed.
+type Left = (Vec<Option<Value>>, Vec<Option<Vec<u32>>>);
+
 /// One output of a run: the output node's name, its type ([`crate::Port::category_name`]), its
 /// value in its stored form and, when its writer wrote it over a grid, that grid's width and
 /// height. The program outside decides how to show or save it. Its words are shared with the
@@ -674,7 +681,7 @@ impl Program {
             (None, Some(by)) => by.shares(extent, engines.len()).unwrap_or_else(|why| super::refuse(why)),
             (None, None) => Cells::even(extent, engines.len()),
         };
-        let mut pieces: Vec<Vec<Value>> = vec![];
+        let mut pieces: Vec<Share> = vec![];
         if !members.is_empty() && engines.iter().all(|&e| self.engines[e].facts.native) {
             pieces = self.at_once(n, f, &shares, &members);
         } else {
@@ -687,9 +694,13 @@ impl Program {
                     self.bring_native(slot);
                     std::mem::take(&mut self.slots[slot]).native.expect("a share was not produced")
                 };
-                pieces.push(outs.iter().map(piece).collect());
+                let values = outs.iter().map(piece).collect();
+                // Before the next share's take their place.
+                let asked = scattered.iter().map(|s| s.0).filter(|&s| self.keyed(s)).collect::<Vec<_>>();
+                pieces.push((values, asked.into_iter().map(|s| (s, self.host_keys(s))).collect()));
             }
         }
+        let (pieces, mut keys): (Vec<_>, Vec<_>) = pieces.into_iter().unzip();
         let mut pieces: Vec<_> = pieces.into_iter().map(Vec::into_iter).collect();
         for slot in outs {
             let own = pieces.iter_mut().map(|p| p.next().expect("a piece of every output"));
@@ -697,7 +708,8 @@ impl Program {
             // Each share's grid whole, joined by the scatter's combine; of a type stating no
             // split, nothing but the join the bundle carries joins them.
             if let Some(&(_, combine)) = scattered.iter().find(|(s, _)| *s == slot) {
-                self.joined_by_combine(slot, combine, own.collect());
+                let keys = keys.iter_mut().map(|k| k.remove(&slot).unwrap_or_default());
+                self.joined_by_combine(slot, combine, own.zip(keys).collect());
             } else if self.joined_by_a_part(slot) || self.plan.ports[slot].splittings.is_empty() {
                 self.pieces.insert(slot, shares.iter().cloned().zip(own).collect());
             } else {
@@ -708,27 +720,13 @@ impl Program {
     }
 
     /// The slots function `f` of node `n` scatters into, each with its combine.
-    fn scatters(&self, n: usize, f: usize) -> Vec<(usize, Combine)> {
+    pub(super) fn scatters(&self, n: usize, f: usize) -> Vec<(usize, Combine)> {
         let node = &self.plan.nodes[n];
         let into = |w: &Write| match *w {
             Write::Output { port, how: Out::Scatter(c, _) } => Some((node.slots[port], c)),
             _ => None,
         };
         node.decl.functions[f].writes.iter().filter_map(into).collect()
-    }
-
-    /// `slot` the join of `grids`, the whole grids the shares of its writer scattered into, in
-    /// order, by their `combine` through the slot's stored form: the one join of a scatter's
-    /// grids ([`Combine::join_words`]), the rounds' too.
-    fn joined_by_combine(&mut self, slot: usize, combine: Combine, grids: Vec<Value>) {
-        let stored = self.plan.ports[slot].stored.expect("checked: a scatter in shares has a stored form");
-        let stated = (combine == Combine::Stated).then(|| self.native_combine(slot));
-        let mut grids = grids.iter().map(|g| (stored.upload)(g));
-        let mut joined = grids.next().expect("a share at least");
-        for words in grids {
-            combine.join_words(stored.words, &mut joined, &words, None, stated);
-        }
-        self.host_value(slot, joined);
     }
 
     /// The value of `slot` whose pieces, each with the cells it holds, are `pieces`.
@@ -804,9 +802,8 @@ impl Program {
 
     /// Function `f` of node `n`, on a work group whose members all run native code: each member's
     /// call over its share of `shares`, all at once, each with an object of its own on a core of
-    /// its own (`members`); deterministic, one after the other. Per member, what it wrote, in the
-    /// order of the outputs.
-    fn at_once(&mut self, n: usize, f: usize, shares: &[Cells], members: &[Placed]) -> Vec<Vec<Value>> {
+    /// its own (`members`); deterministic, one after the other. Per member, what it wrote.
+    fn at_once(&mut self, n: usize, f: usize, shares: &[Cells], members: &[Placed]) -> Vec<Share> {
         self.bring_read(n, f);
         let extent = self.known_extent(n, f);
         let fitted = self.fitted(n, f, extent);
@@ -830,12 +827,14 @@ impl Program {
         let function = self.own_fn.get(&(n, f)).copied().unwrap_or(f);
         // The shares hold together each item of the set once.
         let items = shares.iter().map(Cells::len).sum::<usize>() as u32;
+        let wanted = self.keys_wanted((n, f));
         let mut ios = vec![];
         for k in 0..members.len() {
             let given = if own.is_empty() { &fitted } else { &cut[k] };
             let cells = matches!(decl.domain, Domain::Grid(_)).then(|| &shares[k]);
             let mut io = io_of(&self.plan, &self.slots, (n, f), (extent, cells), given, (&self.counted.open_calls, &self.feeds));
             io.share = matches!(decl.domain, Domain::Items { .. }).then(|| (shares[k].clone(), items));
+            io.keys_wanted = wanted.clone();
             for (i, slot) in node.bound.iter().enumerate() {
                 let piece = slot.and_then(|s| self.pieces.get(&s)).filter(|p| p.len() == members.len());
                 if let Some(piece) = piece.map(|p| &p[k].1) {
@@ -853,14 +852,14 @@ impl Program {
         }
         let run = |(member, backend, mate, mut io): (&Placed, &dyn Backend, &mut Box<dyn DynNode>, Io)| {
             member.run(1, || backend.call(mate.as_mut(), function, &mut io));
-            io.outputs
+            (io.outputs, io.keys)
         };
-        let gave: Vec<Vec<Option<Value>>> = scheduler::at_once(calls, usize::MAX, run);
+        let gave: Vec<Left> = scheduler::at_once(calls, usize::MAX, run);
         self.mates.insert(n, mates);
-        let own = |(k, gave): (usize, Vec<Option<Value>>)| {
+        let own = |(k, (gave, keys)): (usize, Left)| {
             let read = |p: usize| !self.plan.nodes[n].decl.functions[f].leaves_unread(p);
             let gave = gave.into_iter().enumerate().filter(|g| read(g.0)).filter_map(|(p, v)| Some(self.checked_output((n, f), self.exec[n][k], p, v?)));
-            gave.collect()
+            (gave.collect(), self.handed(n, &wanted, keys))
         };
         gave.into_iter().enumerate().map(own).collect()
     }

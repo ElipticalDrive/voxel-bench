@@ -62,8 +62,8 @@
 //!   index nothing lands on holds the element's zero value. The function runs three times per
 //!   call (keeping the nearest distance, then the lowest item, then writing), so it must be
 //!   pure and scatter the same values each time. The nearest key per index is kept where the
-//!   system asks for it (`Bind::Keys`, `mr_core::nearest_key`), so rounds can join the
-//!   scatter. From a function that declares it scatters
+//!   system asks for it (`Bind::Keys`, `mr_core::nearest_key`), so the grids of
+//!   rounds and of shares can be joined. From a function that declares it scatters
 //!   there uniquely (each index written by at most one call, once), it writes the value at
 //!   once and `distance` is ignored (beside a nearest-wins scatter, in the last of its runs).
 //!   From one that declares it scatters as the element's type states, the value lands on the

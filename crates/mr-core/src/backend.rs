@@ -293,8 +293,9 @@ pub enum Bind {
     Length(usize),
     /// The keys of a nearest-wins scatter into a slot: one word per index of its grid,
     /// [`nearest_key`] of the distance that won there, 0 where nothing landed. Bound (filled
-    /// by the code, from zero) only where the system asks for them (the scatter read after
-    /// rounds it joins); otherwise unbound (`None`) and the back end keeps its own.
+    /// by the code, from zero) only where the system asks for them (the scatter's grids are
+    /// joined: read after rounds, or written in shares); otherwise unbound (`None`) and the back
+    /// end keeps its own.
     Keys(usize),
     /// Whether a slot of [`Plan::empty`] holds its type's empty value this run (one word,
     /// read: 1 if it does, else 0).

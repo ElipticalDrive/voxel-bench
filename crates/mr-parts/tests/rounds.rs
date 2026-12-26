@@ -7,7 +7,8 @@
 //! children while they fit the grid). A nearest-wins scatter read after the rounds keeps the
 //! nearest over all rounds, through the keys its writer hands (`spot`, planted with scalar
 //! code: unfused, built by the scalar API, and in wgsl, each equal to a loop by hand); a node
-//! that does not hand them when asked fails the frame saying so.
+//! that does not hand them when asked fails the frame saying so. Its writer split, across the
+//! CPU and the GPU or over a work group, in every round or outside any, the grid is the same.
 //!
 //! A scatter combined as its element's type states (`sum`: planted types summing as `u32` and
 //! as `f32`), alone and read after the rounds, unfused and built by the scalar API, equals a
@@ -318,7 +319,7 @@ fn $self.spot(px: vec2<u32>, extent: vec2<u32>, v: u32) {
 /// Over the planted grid: `v` = (5 i + 2) % 53, its scalar code [`planted::ramp_grid`].
 fn ramp() -> Component {
     let f = decl("ramp_grid", Domain::Grid(flat(0)), vec![], vec![out(0, Out::One)]);
-    let mut c = component(vec![list("size")], vec![list("v")], vec![f], |_| Box::new(planted::RampGrid), RAMP);
+    let mut c = component(vec![list("size")], vec![planted::divided::<planted::EveryNth>(list("v"))], vec![f], |_| Box::new(planted::RampGrid), RAMP);
     c.code.push((apis().0, planted::RAMP_GRID));
     c
 }
@@ -479,7 +480,7 @@ fn ask() -> Component {
 fn library() -> mr_core::Library {
     let mut lib = mr_parts::library();
     lib.components_mut().extend([("seed", mr_core::component_maker(seed)), ("tree", mr_core::component_maker(tree)), ("tree_near", mr_core::component_maker(tree_near)), ("step", mr_core::component_maker(step)), ("lift", mr_core::component_maker(lift)), ("spot", mr_core::component_maker(spot)), ("pass", mr_core::component_maker(pass)), ("filter", mr_core::component_maker(filter)), ("tally", mr_core::component_maker(tally)), ("ask", mr_core::component_maker(ask)), ("step_bare_a", mr_core::component_maker(step_bare::<0>)), ("step_bare_seen", mr_core::component_maker(step_bare::<2>))]);
-    lib.components_mut().extend([("ramp", mr_core::component_maker(ramp)), ("sum", mr_core::component_maker(sum)), ("stray", mr_core::component_maker(stray)), ("ordered_sum", mr_core::component_maker(ordered_sum)), ("square", mr_core::component_maker(square)), ("ramp_frame", mr_core::component_maker(|| over_frame(ramp(), 0))), ("sum_frame", mr_core::component_maker(|| over_frame(sum(), 1))), ("pass_counts", mr_core::component_maker(pass_counts))]);
+    lib.components_mut().extend([("ramp", mr_core::component_maker(ramp)), ("sum", mr_core::component_maker(sum)), ("stray", mr_core::component_maker(stray)), ("ordered_sum", mr_core::component_maker(ordered_sum)), ("square", mr_core::component_maker(square)), ("ramp_frame", mr_core::component_maker(|| over_frame(ramp(), 0))), ("sum_frame", mr_core::component_maker(|| over_frame(sum(), 1))), ("spot_frame", mr_core::component_maker(|| over_frame(spot(), 1))), ("pass_counts", mr_core::component_maker(pass_counts))]);
     lib
 }
 
@@ -607,29 +608,28 @@ fn each_write_read_after_the_rounds_joins_by_its_combine() {
     assert!(failure.contains("t did not hand the keys of its nearest-wins scatter `near`"), "{failure}");
 }
 
-#[test]
-fn a_nearest_wins_scatter_read_after_the_rounds_keeps_the_nearest_over_all_rounds() {
-    // Each round's marks lifted into a grid, spotted nearest-wins into `near`, which the
-    // work fed on reads: `spot` lies in the cycle.
-    // The edge from the lifted grid fused or apart.
-    let lifted = |fuse: bool| {
-        built(|s| {
-            let (seed, t, l) = (named(s, "s", "seed"), named(s, "t", "tree"), named(s, "l", "lift"));
-            let (p, g) = (named(s, "p", "spot"), named(s, "g", "pass"));
-            t.read("first", seed.out("root"));
-            for node in [t, l, p] {
-                node.read("size", seed.out("size"));
-            }
-            l.read("m", t.out("mark"));
-            let v = p.read("v", l.out("v"));
-            if fuse { v.fuse() } else { v.apart() };
-            g.read("in", t.out("next"));
-            g.read("grid", p.out("near"));
-            t.read("in", g.out("out")).iterated();
-            shows(s, "near", p, "near");
-        })
-    };
-    // By hand: every round's marks, the nearest at each index over all of them.
+/// Each round's marks of the tree, lifted into a grid, spotted nearest-wins into `near`, which the
+/// work fed on reads: `spot` lies in the cycle; the edge from the lifted grid fused or apart.
+fn spotted_rounds(fuse: bool) -> BuiltStructure {
+    built(|s| {
+        let (seed, t, l) = (named(s, "s", "seed"), named(s, "t", "tree"), named(s, "l", "lift"));
+        let (p, g) = (named(s, "p", "spot"), named(s, "g", "pass"));
+        t.read("first", seed.out("root"));
+        for node in [t, l, p] {
+            node.read("size", seed.out("size"));
+        }
+        l.read("m", t.out("mark"));
+        let v = p.read("v", l.out("v"));
+        if fuse { v.fuse() } else { v.apart() };
+        g.read("in", t.out("next"));
+        g.read("grid", p.out("near"));
+        t.read("in", g.out("out")).iterated();
+        shows(s, "near", p, "near");
+    })
+}
+
+/// By hand: every round's marks of [`spotted_rounds`], the nearest at each index over all of them.
+fn nearest_by_hand() -> Vec<u32> {
     let (mut items, mut best, mut near) = (vec![2u32], vec![None::<f32>; N as usize], vec![0u32; N as usize]);
     let mut rounds = 0;
     while !items.is_empty() {
@@ -647,11 +647,17 @@ fn a_nearest_wins_scatter_read_after_the_rounds_keeps_the_nearest_over_all_round
         items = next;
     }
     assert!(rounds > 3);
-    assert_eq!(run(&lifted(false), 2), vec![HashMap::from([("near".to_string(), near.clone())]); 2], "unfused");
+    near
+}
+
+#[test]
+fn a_nearest_wins_scatter_read_after_the_rounds_keeps_the_nearest_over_all_rounds() {
+    let near = nearest_by_hand();
+    assert_eq!(run(&spotted_rounds(false), 2), vec![HashMap::from([("near".to_string(), near.clone())]); 2], "unfused");
     let wait = Options { builds: mr_core::Builds::Wait, ..Options::default() };
-    let fused = Program::compile_with(&structure(&lifted(true), false), &library(), wait).unwrap_or_else(|e| panic!("{e:?}"));
+    let fused = Program::compile_with(&structure(&spotted_rounds(true), false), &library(), wait).unwrap_or_else(|e| panic!("{e:?}"));
     assert!(fused.edges().iter().any(|e| e.edge.starts_with("l.v") && e.how == mr_core::EdgeHow::Fused), "{:?}", fused.edges());
-    assert_eq!(run_with(&lifted(true), 2, wait), vec![HashMap::from([("near".to_string(), near)]); 2], "built");
+    assert_eq!(run_with(&spotted_rounds(true), 2, wait), vec![HashMap::from([("near".to_string(), near)]); 2], "built");
 }
 
 /// Each v of a ramp summed by `c` (`sum` or a variant), the edge fused or apart.
@@ -816,6 +822,33 @@ fn a_scatter_split_across_devices_joins_the_shares_grids_by_its_combine() {
     }
 }
 
+/// `g` with its node `node` split over `devices`: across them, or where they are one, over a work
+/// group of a unit on it for each, what the node reads by the edge `read` (from, to) split before it.
+fn shared_out(g: &BuiltStructure, node: &str, read: [&str; 2], devices: [&str; 2]) -> BuiltStructure {
+    let mut g = g.clone();
+    if devices[0] == devices[1] {
+        g.topology.units.extend(devices.iter().enumerate().map(|(k, d)| mr_core::UnitSpec::on(&format!("u{k}"), &[*d])));
+        let members = vec!["u0".into(), "u1".into()];
+        g.topology.units.push(mr_core::UnitSpec { members, ..mr_core::UnitSpec::on("both", &[]) });
+        mr_testing::edge_mut(&mut g, read[0], read[1]).from = mr_testing::end("cut.pieces");
+        g.nodes.push(mr_testing::node_of("cut", "split"));
+        g.edges.push(mr_testing::link(read[0], "cut.whole"));
+    } else {
+        g.topology.units.push(mr_core::UnitSpec::on("both", &devices));
+        mr_testing::node_mut(&mut g, node).on = devices.iter().map(|d| d.to_string()).collect();
+    }
+    mr_testing::node_mut(&mut g, node).unit = Some("both".into());
+    g
+}
+
+/// The program of `g`; none where a device it names does not open.
+fn on_devices(g: &BuiltStructure, lib: &mr_core::Library) -> Option<Program> {
+    match Program::compile(g, lib) {
+        Err(e) if unopened(&e) => None,
+        made => Some(made.unwrap_or_else(|e| panic!("{e:?}\n{g}"))),
+    }
+}
+
 #[test]
 fn a_node_split_by_cells_far_apart_in_every_round_gives_what_the_loop_does() {
     let [_, (expected, _)] = sums_by_hand();
@@ -823,29 +856,48 @@ fn a_node_split_by_cells_far_apart_in_every_round_gives_what_the_loop_does() {
     let mut ran = 0;
     for devices in [["cpu", "cpu"], ["cpu", "gpu"], ["gpu", "gpu"]] {
         // The grid each round's marks are lifted into, a share of it each device's or member's.
-        let mut across = summed_rounds(false);
+        let mut across = shared_out(&summed_rounds(false), "l", ["t.mark", "l.m"], devices);
         if devices[0] == devices[1] {
-            across.topology.units.extend(devices.iter().enumerate().map(|(k, d)| mr_core::UnitSpec::on(&format!("u{k}"), &[*d])));
-            let members = vec!["u0".into(), "u1".into()];
-            across.topology.units.push(mr_core::UnitSpec { members, ..mr_core::UnitSpec::on("both", &[]) });
-            mr_testing::edge_mut(&mut across, "t.mark", "l.m").from = mr_testing::end("cut.pieces");
             mr_testing::edge_mut(&mut across, "l.v", "p.v").from = mr_testing::end("joined.whole");
-            across.nodes.extend([mr_testing::node_of("cut", "split"), mr_testing::node_of("joined", "join")]);
-            across.edges.extend([mr_testing::link("t.mark", "cut.whole"), mr_testing::link("l.v", "joined.pieces")]);
-        } else {
-            across.topology.units.push(mr_core::UnitSpec::on("both", &devices));
-            mr_testing::node_mut(&mut across, "l").on = devices.iter().map(|d| d.to_string()).collect();
+            across.nodes.push(mr_testing::node_of("joined", "join"));
+            across.edges.push(mr_testing::link("l.v", "joined.pieces"));
         }
-        mr_testing::node_mut(&mut across, "l").unit = Some("both".into());
-        let mut p = match Program::compile(&across, &lib) {
-            Err(e) if unopened(&e) => continue,
-            made => made.unwrap_or_else(|e| panic!("{devices:?}: {e:?}\n{across}")),
-        };
+        let Some(mut p) = on_devices(&across, &lib) else { continue };
         for _ in 0..2 {
             assert_eq!(next_words(&mut p), expected, "{devices:?}");
             assert!(p.rounds() > 3, "{devices:?}: {} rounds", p.rounds());
         }
         ran += 1;
+    }
+    assert!(ran > 0, "the host's group runs everywhere");
+}
+
+/// A nearest-wins scatter written in shares, across devices or over a work group: read after
+/// rounds, which join the joined grids by the keys that won there, and with no round at all.
+#[test]
+fn a_nearest_wins_scatter_written_in_shares_joins_them_and_the_rounds() {
+    let lib = library();
+    let once = built(|s| {
+        let (seed, r, p) = (named(s, "s", "square"), named(s, "r", "ramp_frame"), named(s, "p", "spot_frame"));
+        for node in [r, p] {
+            node.read("size", seed.out("size"));
+        }
+        p.read("v", r.out("v")).apart();
+        shows(s, "near", p, "near");
+    });
+    let one = next_words(&mut Program::compile(&once, &lib).unwrap_or_else(|e| panic!("{e:?}")));
+    assert!(one["near"][..8].iter().all(|&v| v > 0), "{one:?}");
+    let in_rounds = HashMap::from([("near".to_string(), nearest_by_hand())]);
+    let mut ran = 0;
+    for devices in [["cpu", "cpu"], ["cpu", "gpu"], ["gpu", "gpu"]] {
+        for (g, from, want, least) in [(&once, "r.v", &one, 0), (&spotted_rounds(false), "l.v", &in_rounds, 4)] {
+            let Some(mut p) = on_devices(&shared_out(g, "p", [from, "p.v"], devices), &lib) else { continue };
+            for _ in 0..2 {
+                assert_eq!(&next_words(&mut p), want, "{devices:?}, {from}");
+                assert!(p.rounds() >= least, "{devices:?}: {} rounds", p.rounds());
+            }
+            ran += 1;
+        }
     }
     assert!(ran > 0, "the host's group runs everywhere");
 }

@@ -9,12 +9,13 @@
 //! of rays, the other type splitting, is held to the same beside its type.)
 //!
 //! A node over items scattering on a work group of two and of three (planted sums of whole
-//! numbers and of floats, and a unique scatter) gives the grid it gives on one unit: each member
-//! writes the grid whole and the grids join by the scatter's combine. An ordered combine there
+//! numbers and of floats, a unique scatter, a nearest-wins one) gives the grid it gives on one
+//! unit: each member writes the grid whole and the grids join by the scatter's combine, the
+//! nearest by the keys the members hand; so does a shipped raster. An ordered combine there
 //! is refused by name, and so is a grid whose extent is read in pieces. An item keeps its index
 //! in the whole set, and the set's count, on whichever member it runs.
 use mr_core::structure::{Node, Structure, Unit};
-use mr_core::{Access, Cells, Combine, Component, Domain, DynNode, FnDecl, BuiltStructure, Io, Library, Options, Out, Program, Read, UnitSpec, Write};
+use mr_core::{Access, Cells, Combine, Component, Domain, DynNode, FnDecl, BuiltStructure, Io, Library, Options, Out, Program, Read, Write};
 use mr_testing::{built, end, frame_stored, structure, link, node_of};
 
 /// The device slot the system itself runs on.
@@ -417,7 +418,7 @@ fn library() -> Library {
         ("items_mark", mr_core::component_maker(items_mark)),
         ("numbered", mr_core::component_maker(numbered)),
         ("items_nearest", mr_core::component_maker(items_nearest)),
-        ("grid_nearest", mr_core::component_maker(grid_nearest)),
+        ("items_unkeyed", mr_core::component_maker(items_unkeyed)),
         ("crashing", planted(&colour, Access::AtOwn, view.1)),
         ("unsplit", planted(&unsplit, Access::AtOwn, Domain::Items { input: 0 })),
         ("once", planted(&colour, Access::AtAny, Domain::Once)),
@@ -777,28 +778,45 @@ fn items_ordered() -> Component {
     c
 }
 
-/// `items_mark` scattering nearest-wins, whose keys the shares of a split do not hand.
-fn items_nearest() -> Component {
+/// `items_mark` stating nearest-wins and handing no keys.
+fn items_unkeyed() -> Component {
     over_items(vec![words("mark", false)], Combine::Nearest, |_| Box::new(Mark))
 }
 
-/// A function over a grid scattering nearest-wins into `mark`, with code for the host's API and
-/// the device's, so it may be asked to run on both devices of a unit.
-fn grid_nearest() -> Component {
-    let extent = mr_core::Extent { input: 1, shape: &mr_parts::planted::FLAT };
-    let (host, device) = apis();
-    let f = FnDecl {
-        writes: vec![Write::Output { port: 0, how: Out::Scatter(Combine::Nearest, extent) }],
-        pure: true,
-        apis: vec![host, device],
-        ..FnDecl::new("scatter", Domain::Grid(extent))
+/// Item `i` of the set, `v`: the index it lands on and its distance. On indices 0 to 2 the last
+/// item is nearest, on 3 to 5 all are equally near, on 6 and 7 the distances are mixed.
+fn near_of(i: u32, v: u32) -> (u32, f32) {
+    let k = v % 8;
+    let far = match k {
+        0..=2 => ITEMS - i,
+        3..=5 => 1,
+        _ => (v * 37) % 61,
     };
-    Component {
-        inputs: vec![words("in", true), words("size", false)],
-        outputs: vec![words("mark", false)],
-        functions: vec![f],
-        code: vec![(device, "")],
-        ..Component::new("A planted scatter over a grid.", mr_core::node_maker(|_| Box::new(Mark)))
+    (k, far as f32)
+}
+
+/// Each item at [`near_of`] into `mark`, one more than its index in the whole set, nearest wins.
+fn items_nearest() -> Component {
+    over_items(vec![words("mark", false)], Combine::Nearest, |_| Box::new(Near))
+}
+
+struct Near;
+
+impl DynNode for Near {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let mut mark = vec![0u32; (io.extent[0] * io.extent[1]) as usize];
+        // The indices past the eighth have none, which the keys handed need not say.
+        let mut best = [None; 8];
+        for (i, &v) in io.items(io.input::<Vec<u32>>(0).iter()).1 {
+            let (k, t) = near_of(i, v);
+            if best[k as usize].is_none_or(|b| t < b) {
+                (best[k as usize], mark[k as usize]) = (Some(t), i + 1);
+            }
+        }
+        io.put(0, mark);
+        if io.wants_keys(0) {
+            io.put_keys(0, &best);
+        }
     }
 }
 
@@ -873,19 +891,115 @@ fn a_scatter_on_a_work_group_joins_the_members_grids_by_its_combine() {
     assert!(cut.iter().any(|r| r.contains(why)), "{cut:?}");
 }
 
-/// A nearest-wins scatter is refused by name where its shares would join, on a work group and
-/// across devices alike, before any code runs: the keys it needs are not handed to the shares.
+/// The items landing on one index at different distances, the nearest in the first share, in the
+/// last or equally near in several: on a work group the grid is that of one unit, the first of
+/// equally near ones winning. A node handing no keys fails the run, named.
 #[test]
-fn a_nearest_wins_scatter_is_refused_where_its_shares_would_join() {
+fn a_nearest_wins_scatter_on_a_work_group_joins_by_the_keys_its_members_hand() {
     let lib = library();
-    let why = "scatters into `mark` nearest-wins, whose keys its shares do not hand";
-    let group = said(&scattering("items_nearest", &["mark"], 2, false), &lib);
-    assert!(group.iter().any(|r| r.contains("is put on a work group, and") && r.contains(why)), "{group:?}");
-    let mut across = scattering("grid_nearest", &["mark"], 0, false);
-    across.topology.units.push(UnitSpec::on("both", &["cpu", "gpu"]));
-    let node = mr_testing::node_mut(&mut across, "p");
-    node.unit = Some("both".into());
-    node.on = vec!["cpu".into(), "gpu".into()];
-    let devices = said(&across, &lib);
-    assert!(devices.iter().any(|r| r.contains("is split across devices, and") && r.contains(why)), "{devices:?}");
+    let mut want = vec![0u32; GRID[0] as usize];
+    let mut best = [f32::INFINITY; 8];
+    for i in 0..ITEMS {
+        let (k, t) = near_of(i, (i * 37) % ITEMS);
+        if t < best[k as usize] {
+            (best[k as usize], want[k as usize]) = (t, i + 1);
+        }
+    }
+    assert!(want[..3].iter().all(|&w| w > ITEMS * 2 / 3) && want[3..6].iter().all(|&w| (1..=8).contains(&w)), "{want:?}");
+    for members in [0, 2, 3] {
+        for deterministic in [false, true] {
+            let mut p = made(&scattering("items_nearest", &["mark"], members, false), &lib, deterministic);
+            for _ in 0..2 {
+                let got: std::collections::HashMap<_, _> = mr_testing::stored_words(&mut p);
+                assert_eq!(got["mark"], want, "{members} members, deterministic {deterministic}");
+            }
+        }
+    }
+    for deterministic in [false, true] {
+        let mut p = made(&scattering("items_unkeyed", &["mark"], 2, false), &lib, deterministic);
+        let failure = p.next_values().expect_err("no keys handed").to_string();
+        assert!(failure.contains("p did not hand the keys of its nearest-wins scatter `mark`"), "{failure}");
+    }
+}
+
+/// Triangles drawn on a work group: the hits of one unit, word for word, the weights in the
+/// triangle met and its number among them; neighbours share edges, where both are equally near.
+#[test]
+fn triangles_drawn_on_a_work_group_give_the_hits_of_one_unit() {
+    let lib = mr_parts::library();
+    // Three sheets one behind another, each a row of squares of two triangles, the nearest and
+    // lowest last.
+    let mut mesh = vec![];
+    for (z, material) in [(9.0f32, 1), (8.0, 2), (7.0, 3)] {
+        for x in 0..8 {
+            let at = |dx: i32, y: f32| [(x + dx) as f32 * 0.7 - 2.8 - z * 0.1, y, z];
+            let top = 1.3 * z - 9.7;
+            let (a, b, c, d) = (at(0, -2.0), at(1, -2.0), at(1, top), at(0, top));
+            for corners in [[a, b, c], [a, c, d]] {
+                mesh.extend(corners.as_flattened().iter().map(|x| x.to_bits()));
+                mesh.push(material);
+            }
+        }
+    }
+    let count = mesh.len() as u32 / 10;
+    let hits = |members: usize, deterministic: bool| {
+        let g = built(|s| {
+            let view = s.input("camera data").named("view");
+            for (field, v) in [("w", SIZE[0]), ("h", SIZE[1])] {
+                view.field(field, f64::from(v));
+            }
+            for (field, v) in [("x", 0.0), ("y", 0.0), ("z", 0.0), ("tx", 0.0), ("ty", 0.0), ("tz", 1.0)] {
+                view.field(field, v);
+            }
+            let given = s.input("triangles").named("mesh");
+            let cam = s.node("pinhole_camera").named("cam");
+            cam.read("view", view);
+            let mut drawn = s.node("triangle_raster").named("drawn");
+            if members > 0 {
+                drawn = drawn.within(all(s, members));
+                let cut = s.node("split").named("cut");
+                cut.read("whole", given);
+                drawn.read("triangles", cut.out("pieces"));
+            } else {
+                drawn.read("triangles", given);
+            }
+            drawn.read("camera", cam.out("camera"));
+            drawn.read("view", view);
+            s.output(drawn.out("hits")).named("hits");
+        });
+        let mut p = made(&g, &lib, deterministic);
+        let element = p.input_element("mesh").unwrap().clone();
+        p.set_input("mesh", &element, mesh.clone()).unwrap();
+        let (_, words, form) = p.next_stored().unwrap_or_else(|f| panic!("{f}")).remove(0);
+        let id = form.fields.iter().find(|f| f.name == "id").expect("the number of the triangle met").word;
+        let ids: std::collections::BTreeSet<u32> = words.chunks(form.words).map(|h| h[id]).filter(|&i| i > 0).collect();
+        (words.to_vec(), ids)
+    };
+    let (want, ids) = hits(0, false);
+    // Triangles of the first share seen and of the last.
+    assert!(ids.iter().any(|&i| i <= count / 3) && ids.iter().any(|&i| i > count * 2 / 3), "{ids:?}");
+    for members in [2, 3] {
+        for deterministic in [false, true] {
+            assert!(hits(members, deterministic).0 == want, "{members} members, deterministic {deterministic}: other hits");
+        }
+    }
+}
+
+/// A piece of triangles holding parts holds its triangles' parts.
+#[test]
+fn a_piece_of_triangles_keeps_the_parts_they_hold() {
+    let lib = mr_parts::library();
+    let plain = lib.component("triangle_raster").unwrap().inputs[0].clone();
+    let port = plain.holding(u32::MAX);
+    let (form, plain) = (port.stored.unwrap(), plain.stored.unwrap());
+    assert!(form.words > plain.words);
+    let words: Vec<u32> = (0..12 * form.words as u32).map(|i| (i as f32).to_bits()).collect();
+    let whole = (form.download)(&words, None, form.held);
+    // As the triangles hold them: a material is a smaller number.
+    let words = (form.upload)(&whole);
+    let split = &port.splittings[0];
+    for cells in split.shares([split.count(&whole) as u32, 1], 3).unwrap() {
+        let want: Vec<u32> = cells.of(&words, form.words).flatten().copied().collect();
+        assert_eq!((form.upload)(&split.piece(&whole, &cells)), want, "{cells:?}");
+    }
 }

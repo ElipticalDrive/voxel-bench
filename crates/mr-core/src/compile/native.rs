@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::{Access, Cells, DynNode, GridSize, Group, Io, Read, Value, backend::{Bind, Plan}, model::{Bound, Out, Write}};
+use crate::{Access, Cells, DynNode, GridSize, Group, Io, Read, Value, backend::{Bind, Plan}, model::Bound};
 use super::{Call, Program, Slot, rounds::Keys};
 
 impl Program {
@@ -95,10 +95,7 @@ impl Program {
         let fitted = self.fitted(n, f, extent);
         let adapted;
         let mut io = io_of(&self.plan, &self.slots, (n, f), (extent, cells), &fitted, (&self.counted.open_calls, &self.feeds));
-        io.keys_wanted = self.plan.nodes[n].slots.iter().enumerate().map(|(p, &s)| {
-            matches!(self.plan.nodes[n].decl.functions[f].writes.iter().find(|w| matches!(w, Write::Output { port, .. } if *port == p)),
-                Some(Write::Output { how: Out::Scatter(c, _), .. }) if c.keyed()) && self.keyed(s)
-        }).collect();
+        io.keys_wanted = self.keys_wanted((n, f));
         let node = &self.plan.nodes[n];
         adapted = self.adapted((n, f), &io);
         give_adapted(&mut io, node, &adapted);
@@ -111,12 +108,8 @@ impl Program {
             }
         }
         let wanted = std::mem::take(&mut io.keys_wanted);
-        for (p, keys) in std::mem::take(&mut io.keys).into_iter().enumerate() {
-            if wanted[p] {
-                let keys = keys.unwrap_or_else(|| panic!("{} did not hand the keys of its nearest-wins scatter `{}`", node.id, node.decl.outputs[p].name));
-                self.keys.insert(node.slots[p], Keys::Handed(keys));
-            }
-        }
+        let handed = self.handed(n, &wanted, std::mem::take(&mut io.keys));
+        self.keys.extend(handed.into_iter().map(|(slot, keys)| (slot, Keys::Handed(keys))));
         for (p, v) in io.outputs.into_iter().enumerate() {
             if let Some(v) = v
                 && !self.plan.nodes[n].decl.functions[f].leaves_unread(p)
