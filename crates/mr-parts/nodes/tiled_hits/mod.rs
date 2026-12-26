@@ -11,6 +11,7 @@ mr_core::node_type! {
         volume: voxel_volume::Value,
         view: camera_data::View,
     }
+    may_take { first: tiles::Value }
     same { [query, volume] }
     gives { children: tiles::Value, hits: ray_query::laid::Value }
     form: &[MetaField::IS_COMPARED],

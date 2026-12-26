@@ -7,6 +7,7 @@ In files of their own: [The boundary](boundary.md) · [Post-processing](post-pro
 
 - Any output of a type may be bound to any input accepting that type. The user adds nodes and
   wires them freely; nothing is dropped, rewritten or filled in behind their back.
+- An input takes one edge (owner, 2026-12-25).
 - Every place rays are cast (primary, discovery, shadow, bounce, mesh shadows, later others)
   chooses its own method and data structure, independently or shared.
 - Alternative mechanisms for one job are components that fit the same node. Several ways of

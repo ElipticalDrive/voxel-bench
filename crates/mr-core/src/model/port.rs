@@ -43,9 +43,9 @@ pub struct Port {
     /// For an input: whether it takes an asynchronous edge (a value arriving at a time not
     /// known in advance; see [`crate::Program`]). An input that does not declare it refuses one.
     pub asynchronous: bool,
-    /// For an input: the input (by name) whose value of the same run it holds over a late edge
-    /// where no value came before ([`Port::starts_as`](fn@Port::starts_as)); none: the empty
-    /// value of its type.
+    /// For an input: the input (by name) whose value of the same run it holds where no value came
+    /// before, over a late edge or an iterated one ([`Port::starts_as`](fn@Port::starts_as));
+    /// none: over a late edge the empty value of its type, and no iterated edge feeds it.
     pub starts_as: Option<&'static str>,
     /// Regions of its type's values ([`Region`]): on an input, the node accepts only values
     /// inside each region whose knob setting it is made with; on an output, it gives only
@@ -462,6 +462,7 @@ impl Port {
             reads: self.reads.iter().filter_map(|&(p, f)| Some((sub(p)?, f))).collect(),
             gives: self.gives.iter().filter_map(|&p| sub(p)).collect(),
             carries: self.carries.iter().map(|c| crate::members::name(c, own)).collect(),
+            starts_as: self.starts_as.map(|s| crate::members::name(s, own)),
             name: crate::members::name(self.name, parts.parts[part].name),
             ty: v.ty,
             ty_name: v.ty_name,
@@ -606,10 +607,12 @@ impl Port {
         self.asynchronous = true;
         self
     }
-    /// An input that, over a late edge, where no value came before (the first run, the first
-    /// after its state started over or its grid changed size), holds this run's value of the
-    /// input `input`, of the same type (the empty value where that one is not connected). What
-    /// such an input may name is checked ([`crate::meta::refused`]).
+    /// An input that, where no value came before, holds this run's value of the input `input`, of
+    /// the same type: over a late edge in the first run and the first after its state started over
+    /// or its grid changed size (the empty value where that one is not connected), over an
+    /// iterated edge in the first round (refused where that one is not connected). A function
+    /// reading such an input reads the value it starts as, and need not say so. What such an input
+    /// may name is checked ([`crate::meta::refused`]).
     pub fn starts_as(mut self, input: &'static str) -> Port {
         self.starts_as = Some(input);
         self

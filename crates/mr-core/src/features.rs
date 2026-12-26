@@ -165,7 +165,10 @@ fn supports(structure: &BuiltStructure, comps: &[Option<Component>]) -> HashMap<
             let sources = out
                 .carries
                 .iter()
-                .flat_map(|input| structure.edges.iter().filter(move |e| e.to.node == structure.nodes[n].id && e.to.port == *input))
+                // With an input, the one it starts as: it holds that one's value in some run or round.
+                .flat_map(|&input| [Some(input), c.inputs.iter().find(|i| i.name == input).and_then(|i| i.starts_as)])
+                .flatten()
+                .flat_map(|input| structure.edges.iter().filter(move |e| e.to.node == structure.nodes[n].id && e.to.port == input))
                 .flat_map(|e| structure.sources(&e.from))
                 .filter_map(|from| port_at(structure, comps, &from))
                 .collect();

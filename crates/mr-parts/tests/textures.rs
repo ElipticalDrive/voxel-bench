@@ -235,7 +235,7 @@ fn cornered(scene: Scene<'_>) -> Node<'_> {
     prim.read("camera", scene.cam.out("camera"));
     prim.read("query", walk.out("query"));
     seed.read("view", scene.view);
-    prim.read("tiles", seed.out("tiles"));
+    prim.read("first", seed.out("tiles"));
     prim.read("tiles", prim.out("children")).iterated();
     prim.read("view", scene.view);
     shade.read("hits", prim.out("hits"));

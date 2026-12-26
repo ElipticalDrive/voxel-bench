@@ -82,10 +82,10 @@ One that has to run regardless states itself not pure, or reads something that m
 decides whether to call again.
 
 - **◇** In a structure: the node emits the new work into an output bound back to its input by an
-  edge marked `iterated`; that input takes its other edge's value in the first round and the
-  value the round before wrote in each round after. The system repeats the functions of the
-  cycle (those on a path from the input's readers to the value's writer) as one block until
-  the iterated edge carries no items.
+  edge marked `iterated`. That input states another input of its node it starts as: it holds
+  that one's value in the first round, and the value the round before wrote in each round
+  after. The system repeats the functions of the cycle (those on a path from the input's
+  readers to the value's writer) as one block until the iterated edge carries no items.
 - **◇** A node states, on the write, that the items it emits are work that ends when fed back
   (tiles that shrink to a pixel), apart from items merely emitted. An iterated edge carries
   only such work: from items merely emitted it is a type mismatch, so a node whose output

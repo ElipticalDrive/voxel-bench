@@ -108,8 +108,8 @@ gestures is under [Keys and gestures](keys-and-gestures.md):
   `show in the view`; on any port, a new node of a component with a port it fits, bound there, and
   each edge there moved to another port it fits, or unbound.
 - *Binding two nodes there are* is typed as its line, or the command `connect A.out B.in`: one edge
-  per input, what is bound there giving way, except that an edge which closes a cycle is bound beside
-  the first as an iterated edge.
+  per input, what is bound there giving way; where the edge closes a cycle and the input states one
+  it starts as, what is bound there goes to that one, if it is free.
 - *Selecting.* A click on a name selects, Shift+click adds or takes away; the caret in a line
   selects what it makes.
 - *Copy, paste, duplicate, delete.* Ctrl+C copies the lines of the program's source that made

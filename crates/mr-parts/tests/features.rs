@@ -380,7 +380,7 @@ fn shiny() -> Component {
     planted(inputs, vec![words("out")], vec![once("paint", &[0, 1], &[0])], |k| Box::new(Shiny(k.with(SHINE.name))))
 }
 fn pass() -> Component {
-    planted(vec![words("x")], vec![words("out").carries("x")], vec![once("pass", &[0], &[0])], |_| Box::new(Same))
+    planted(vec![words("x").starts_as("first"), words("first").optional()], vec![words("out").carries("x")], vec![once("pass", &[0], &[0])], |_| Box::new(Same))
 }
 fn block() -> Component {
     planted(vec![words("x")], vec![words("out")], vec![once("block", &[0], &[0])], |_| Box::new(Same))
@@ -763,6 +763,13 @@ fn based<'s>(f: Faulty<'s>, component: &str) -> (Node<'s>, Node<'s>) {
     (u, ub)
 }
 
+/// A node `u` of `tied` reading `o.f`, its `x` starting as what the node `ub` of `base` gives.
+fn looped(f: Faulty<'_>) -> Node<'_> {
+    let u = reading(f, "u", "tied");
+    u.read("first", f.s.node("base").named("ub").out("out"));
+    u
+}
+
 /// [`based`] of `tied` and beside it `r`, a node of `component` reading `o.f`.
 fn relayed<'s>(f: Faulty<'s>, component: &str) -> Node<'s> {
     based(f, "tied");
@@ -867,7 +874,7 @@ fn a_fault_of_each_check_is_refused_beside_every_other() {
         ),
         (
             wired(&[("ya", "base"), ("yp", "pass")], &[("ya.out", "yp.x"), ("ya.out", "yp.x")], |_| {}),
-            &["ya.out -> yp.x: yp.x is already bound"],
+            &["ya.out -> yp.x: `yp.x` takes one edge and `ya.out -> yp.x` binds it already"],
         ),
         (
             wired(&[("lw", "wordless"), ("lr", "relay"), ("lk", "asks")], &[("lw.f", "lr.f"), ("lr.g", "lr.h"), ("lr.g", "lk.f")], |g| g.edges[1].late = true),
@@ -892,7 +899,7 @@ fn a_fault_of_each_check_is_refused_beside_every_other() {
             &["ca.pass, cb.pass: a cycle with no timing to break it"],
         ),
         (
-            wired(&[("rb", "base"), ("rp", "pass")], &[("rb.out", "rp.x"), ("rp.out", "rp.x")], |g| g.edges[1].iterated = true),
+            wired(&[("rb", "base"), ("rp", "pass")], &[("rb.out", "rp.first"), ("rp.out", "rp.x")], |g| g.edges[1].iterated = true),
             &["rp.out -> rp.x: mismatched types: an iterated edge carries a set of items"],
         ),
         (
@@ -910,20 +917,20 @@ fn a_fault_of_each_check_is_refused_beside_every_other() {
             &["en: no component `nothing` in the library"],
         ),
         (
-            wired(&[("ha", "base"), ("hp", "pass"), ("hq", "pass")], &[("ha.out", "hp.x"), ("hp.out", "hq.x"), ("hq.out", "hp.x")], |g| {
+            wired(&[("ha", "base"), ("hp", "pass"), ("hq", "pass")], &[("ha.out", "hp.first"), ("hp.out", "hq.x"), ("hq.out", "hp.x")], |g| {
                 g.edges[1].gates.push(gated(&[("loss", 2.0)]));
                 g.edges[2].iterated = true;
             }),
             &["hp.out -> hq.x: a gate's `loss` is a share from 0 to 1"],
         ),
-        // An input fed in rounds whose first value is an open function that did not cross a gate.
+        // An input fed in rounds that starts as an open function that did not cross a gate.
         (
-            wired(&[("jw", "wordless"), ("jr", "relay"), ("jk", "asks"), ("jo", "relay")], &[("jw.f", "jr.f"), ("jr.g", "jr.h"), ("jr.g", "jo.f"), ("jr.g", "jo.h"), ("jo.g", "jo.h"), ("jo.g", "jk.f")], |g| {
+            wired(&[("jw", "wordless"), ("jr", "relay"), ("jk", "asks"), ("jo", "relay")], &[("jw.f", "jr.f"), ("jr.g", "jr.h"), ("jr.g", "jo.f"), ("jr.g", "jo.first"), ("jo.g", "jo.h"), ("jo.g", "jk.f")], |g| {
                 g.edges[1].gates.push(gated(&[]));
                 g.edges[3].gates.push(gated(&[]));
                 g.edges[4].iterated = true;
             }),
-            &["gate 1 of jr.g -> jr.h: its open functions call themselves", "gate 1 of jr.g -> jo.h: its open functions call themselves"],
+            &["gate 1 of jr.g -> jr.h: its open functions call themselves", "gate 1 of jr.g -> jo.first: its open functions call themselves"],
         ),
         // One in a program of its own.
         (
@@ -971,12 +978,12 @@ fn a_producers_fault_is_refused_beside_another() {
     // the input a mismatched edge leaves unbound).
     let faults: [(Plant, &str, usize); 18] = [
         (|f| { f.o.knob("zz", 1); }, "o: `opens` has no knob `zz`", 2),
-        (|f| { f.o.read("view", f.v); }, "v.value -> o.view: o.view is already bound", 2),
+        (|f| { f.o.read("view", f.v); }, "`o.view` takes one edge and `v.value -> o.view` binds it already", 2),
         (|f| { f.bound.fuse(); }, "v.value -> o.view: marked `fuse`, and it cannot be: `o` reads it other than at its own index", 2),
         (|f| { based(f, "tied_nowhere"); }, "cannot be opened for `unopenable`: planted: no such device", 2),
         (|f| { based(f, "tied_stored"); }, "u.f: is read as stored, and what is bound to it is open", 2),
         (|f| { let u = reading(f, "u", "tied"); u.read("x", u.out("out")); }, "a cycle with no timing to break it", 2),
-        (|f| { let u = based(f, "tied").0; u.read("x", u.out("out")).iterated(); }, "an iterated edge carries a set of items, and u.out", 2),
+        (|f| { let u = looped(f); u.read("x", u.out("out")).iterated(); }, "an iterated edge carries a set of items, and u.out", 2),
         (|f| { based(f, "tied_requires"); }, "requires `top` of u.f, which its provider does not offer", 2),
         (|f| { reading(f, "u", "tied"); }, "u: needs input `x`, which is not connected", 2),
         (|f| {
@@ -986,10 +993,10 @@ fn a_producers_fault_is_refused_beside_another() {
             w.read("x", base.out("out"));
         }, "mismatched types", 3),
         (|f| {
-            let u = based(f, "tied").0;
+            let u = looped(f);
             u.read("x", u.out("out")).iterated();
             u.read("x", u.out("out")).iterated();
-        }, "already has an iterated edge", 2),
+        }, "`u.x` takes one edge and `u.out -> u.x` binds it already", 2),
         (|f| { let r = relayed(f, "relay"); r.read("h", r.out("g")).late(); }, "a self-reference", 2),
         (|f| { let r = relayed(f, "relay"); r.read("h", r.out("g")).gate(Gate::default()); }, "call themselves across gates", 2),
         (|f| { let r = relayed(f, "relay_stored"); r.read("h", r.out("g")).gate(Gate::default()); }, "open functions carried across a gate read", 2),
@@ -999,7 +1006,7 @@ fn a_producers_fault_is_refused_beside_another() {
             based(f, "tied");
             let u = reading(f, "u2", "tied");
             u.read("x", u.out("out")).iterated();
-        }, "has no value for the first round", 3),
+        }, "`u2.x` is fed back, and `u2.first`, which it starts as, is not connected", 2),
         // What only a node's object says: whether it takes the words of a state that arrives.
         (|f| {
             let u = f.s.node("asks").named("u");
@@ -1356,7 +1363,7 @@ fn tied(how: Access, requires: bool, apis: Option<&'static str>) -> Component {
     if let Some(api) = apis {
         tie.apis = vec![api];
     }
-    let c = planted(vec![f, words("x")], vec![words("out")], vec![tie], |_| Box::new(Tied));
+    let c = planted(vec![f, words("x").starts_as("first"), words("first").optional()], vec![words("out")], vec![tie], |_| Box::new(Tied));
     Component { code: apis.map(|api| (api, "")).into_iter().collect(), ..c }
 }
 
@@ -1365,7 +1372,7 @@ fn tied(how: Access, requires: bool, apis: Option<&'static str>) -> Component {
 fn relay(how: Access) -> Component {
     let mut g = FnDecl { domain: Domain::Open, writes: vec![Write::Output { port: 0, how: Out::Callable }], ..once("relay", &[], &[]) };
     g.reads = vec![Read::Input { input: 0, how: Access::Calls }, Read::Input { input: 1, how }];
-    planted(vec![opened("f"), opened("h")], vec![opened("g")], vec![g], |_| Box::new(Opens))
+    planted(vec![opened("f"), opened("h").starts_as("first"), opened("first").optional()], vec![opened("g")], vec![g], |_| Box::new(Opens))
 }
 
 /// How a table's row marks an edge.

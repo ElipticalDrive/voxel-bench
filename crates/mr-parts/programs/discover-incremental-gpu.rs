@@ -38,7 +38,7 @@ impl Build for Renderer {
         disc.camera(cam.camera);
         raster.camera(cam.camera);
         disc.query(walk.query);
-        disc.tiles(holes.tiles);
+        disc.first(holes.tiles);
         holes.hits(raster.hits.late());
         holes.changes(world);
         holes.camera(cam.camera);

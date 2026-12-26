@@ -203,7 +203,7 @@ impl DynNode for Halve {
 
 fn halve() -> Component {
     Component {
-        inputs: vec![set_port("in")],
+        inputs: vec![set_port("in").starts_as("first"), set_port("first").optional()],
         outputs: vec![set_port("next"), set_port("done")],
         functions: vec![FnDecl {
             reads: vec![Read::Input {
@@ -461,8 +461,17 @@ fn a_chain_runs_in_dependency_order_whatever_the_file_order() {
 
 /// Seeds `s`, halved by `h`, whose done are counted by `c`.
 fn halved(s: &Structure) -> (Node<'_>, Node<'_>, Node<'_>) {
+    halved_at(s, "in")
+}
+
+/// [`halved`], the seeds being what `h`'s input starts as: it is still to be bound.
+fn begun(s: &Structure) -> (Node<'_>, Node<'_>, Node<'_>) {
+    halved_at(s, "first")
+}
+
+fn halved_at<'s>(s: &'s Structure, port: &str) -> (Node<'s>, Node<'s>, Node<'s>) {
     let (seeds, h, c) = (s.node("seeds").named("s"), s.node("halve").named("h"), s.node("count").named("c"));
-    h.read("in", seeds.out("out"));
+    h.read(port, seeds.out("out"));
     c.read("in", h.out("done"));
     (seeds, h, c)
 }
@@ -470,7 +479,7 @@ fn halved(s: &Structure) -> (Node<'_>, Node<'_>, Node<'_>) {
 #[test]
 fn an_iterated_edge_runs_its_cycle_in_rounds_until_it_carries_nothing() {
     let rounds = |s: &Structure| {
-        let (_, h, _) = halved(s);
+        let (_, h, _) = begun(s);
         h.read("in", h.out("next")).iterated();
     };
     // 5 and 3 split down to ones: eight, gathered over the rounds.
@@ -479,7 +488,7 @@ fn an_iterated_edge_runs_its_cycle_in_rounds_until_it_carries_nothing() {
     assert_eq!(run(|s| { halved(s); }, "c"), 0);
     // Read after the rounds, the fed value joins them too (the last round's is empty).
     let fed = |s: &Structure| {
-        let (_, h, _) = halved(s);
+        let (_, h, _) = begun(s);
         h.read("in", h.out("next")).iterated();
         s.node("count").named("d").read("in", h.out("next"));
     };
@@ -491,13 +500,10 @@ fn an_iterated_edge_runs_its_cycle_in_rounds_until_it_carries_nothing() {
             c.read("in", h.out("done"));
             h.read("in", h.out("next")).iterated();
         }),
-        [
-            "h.next -> h.in: h.in has no value for the first round: bind it by an edge that is not iterated too",
-            "h: needs input `in`, which is not connected"
-        ]
+        ["h.next -> h.in: `h.in` is fed back, and `h.first`, which it starts as, is not connected: the rounds have nothing to begin with"]
     );
     let r = reasons(|s| {
-        let (_, h, _) = halved(s);
+        let h = begun(s).1;
         h.read("in", s.node("seeds").named("t").out("out")).iterated();
     });
     assert_eq!(r, ["t.out -> h.in: mismatched types: an iterated edge closes a cycle of the run, and `f` reads the input without leading to `t.f`, which writes the value"]);
@@ -506,20 +512,37 @@ fn an_iterated_edge_runs_its_cycle_in_rounds_until_it_carries_nothing() {
         let s_2 = s.node("seeds").named("s");
         let t = s.node("halve").named("t");
         let h = s.node("halve").named("h");
-        t.read("in", s_2.out("out"));
+        t.read("first", s_2.out("out"));
         h.read("in", t.out("next")).late();
         t.read("in", h.out("next")).iterated();
     };
     let r = reasons(late);
     assert_eq!(r.len(), 1, "{r:?}");
     assert!(r[0].starts_with("h.next -> t.in: mismatched types: an iterated edge closes a cycle of the run"), "{r:?}");
+    // (That an iterated edge carries items is refused of a planted type that states a start:
+    // `an_iterated_edge_of_other_than_items_is_a_type_mismatch`.)
     let r = reasons(|s: &Structure| {
-        let a = s.node("source").named("a");
         let b = s.node("double").named("b");
-        b.read("in", a.out("out"));
         b.read("in", b.out("out")).iterated();
     });
-    assert!(r[0].starts_with("b.out -> b.in: mismatched types: an iterated edge carries a set of items"), "{r:?}");
+    assert_eq!(r, ["b.out -> b.in: `b.in` is fed back by an iterated edge and its type states no input it starts as"]);
+}
+
+/// Whatever the timings of the two, a second edge into an input is refused, naming the first.
+#[test]
+fn a_second_edge_into_an_input_is_refused_naming_both() {
+    let marks: [fn(crate::structure::Edge<'_>); 3] = [|_| {}, |e| _ = e.late(), |e| _ = e.iterated()];
+    for first in marks {
+        for second in marks {
+            let r = reasons(|s| {
+                let (seeds, h, _) = begun(s);
+                first(h.read("in", seeds.out("out")));
+                second(h.read("in", h.out("next")));
+            });
+            let said = "h.next -> h.in: `h.in` takes one edge and `s.out -> h.in` binds it already; several edges enter a node only as members of a list input (`in.0`, `in.1`) where its type declares one";
+            assert_eq!(r, [said]);
+        }
+    }
 }
 
 /// That nothing reads an output is found by the compiler, of the program: no component states it.

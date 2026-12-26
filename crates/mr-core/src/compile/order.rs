@@ -148,14 +148,12 @@ fn dependencies(plan: &Plan, index: &HashMap<Call, usize>) -> Links {
     for (n, node) in plan.nodes.iter().enumerate() {
         for (f, decl) in node.decl.functions.iter().enumerate() {
             let me = index[&(n, f)];
-            for (i, slot) in node.bound.iter().enumerate() {
+            for (_, slot) in plan.slots_read(n, f) {
                 // A late slot's value was written the run before: no wait for its writer (nor
                 // for a copy of one).
-                if let Some(slot) = slot
-                    && decl.reads_input(i)
-                    && !plan.late.contains_key(plan.copies.get(slot).unwrap_or(slot))
+                if !plan.late.contains_key(plan.copies.get(&slot).unwrap_or(&slot))
                     // (One of an edge refused has none.)
-                    && let Some(writer) = plan.writer.get(slot)
+                    && let Some(writer) = plan.writer.get(&slot)
                 {
                     after[me].push(index[writer]);
                 }

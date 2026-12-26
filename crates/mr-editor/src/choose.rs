@@ -858,7 +858,7 @@ pub fn pick(o: &Offer, choice: &Choice, key: &str) -> Result<Picked, String> {
                 }
                 Some(Loose::Into(to)) => {
                     let p = about.and_then(|a| port(&a.outputs, ty(to, false).as_ref()));
-                    edits.extend(p.map(|p| gesture::connect(o.graph, EdgeId { from: new(p), to: to.clone() })));
+                    edits.extend(p.map(|p| gesture::connect(o.library, o.graph, EdgeId { from: new(p), to: to.clone() })));
                 }
                 None => {}
             }

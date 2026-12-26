@@ -71,7 +71,7 @@ fn frame(cam: camera::Value, volume: voxel_volume::Value, tiles: Vec<Tile>, chil
     let hits: Vec<Hit<Full>> = hits.map(placed).to_vec();
     let hits = crate::edges::ray_query::laid::of(&hits);
     Frame {
-        inputs: vec![given(cam), given(volume), given(query), given(tiles), given(SIZE)],
+        inputs: vec![given(cam), given(volume), given(query), given(tiles), given(SIZE), None],
         expect: vec![Some(Expect::stored(children)), Some(Expect::stored(hits))],
     }
 }

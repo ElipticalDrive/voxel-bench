@@ -1255,9 +1255,9 @@ impl Editor {
             Command::Dismiss => self.asked = None,
             Command::Choose(key) => self.choose(&key)?,
             Command::Connect(id) => {
-                let open = self.get(&Which::Shown)?;
-                let edit = gesture::connect(open.doc.graph(), id);
-                open.doc.edit(&edit)?;
+                let graph = self.get(&Which::Shown)?.doc.graph().clone();
+                let edit = gesture::connect(&self.library, &graph, id);
+                self.get(&Which::Shown)?.doc.edit(&edit)?;
                 self.steer();
             }
             Command::Rewire { edge, to } => {

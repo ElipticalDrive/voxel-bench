@@ -203,7 +203,7 @@ fn refused(
     if plan.late.contains_key(&slot) {
         Some("late: its value is the previous run's".to_string())
     } else if plan.copies.contains_key(&slot) {
-        Some("fed by an iterated edge: its first value is a copy".to_string())
+        Some("fed by an iterated edge: what it starts as is a copy".to_string())
     } else if !on {
         Some("fusion is off".to_string())
     } else if let Some(i) = (0..plan.nodes[n].bound.len()).find(|&i| plan.start_of(n, i) == Some(slot)) {
@@ -440,17 +440,14 @@ impl Followed<'_> {
 
     /// Follows what `(n, f)` reads: a fused read to its writer, compiled in; any other stored.
     fn reads_of(&mut self, (n, f): Call) {
-        let node = &self.plan.nodes[n];
-        let decl = &node.decl.functions[f];
-        if decl.reads_state() {
+        let plan = self.plan;
+        if plan.nodes[n].decl.functions[f].reads_state() {
             self.state(n);
         }
-        for (i, slot) in node.bound.iter().enumerate() {
-            let Some(slot) = *slot else { continue };
-            if self.inline.contains(&(n, f, i)) {
-                self.reads(self.plan.writer[&slot]);
-            } else if decl.reads_input(i) {
-                self.slot(slot);
+        for (i, slot) in plan.slots_read(n, f) {
+            match self.inline.contains(&(n, f, i)) {
+                true => self.reads(plan.writer[&slot]),
+                false => self.slot(slot),
             }
         }
     }

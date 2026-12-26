@@ -642,17 +642,15 @@ pub(crate) fn given_by_all(made: &Made, c: &Component) -> Vec<usize> {
 
 /// Why an input of component `name` (`c`) of node type `t` cannot start as the input it names
 /// ([`Port::starts_as`](fn@Port::starts_as)), if so: that is no other input of its type starting as
-/// none itself, their type has no stored form or gives parts on demand (which the two may hold
-/// differently), a function reads the one and not the other, or another component of the type
-/// states otherwise.
+/// none itself, their type has no stored form, or another component of the type states otherwise.
 fn start_misfit(made: &Made, t: &str, name: &str, c: &Component) -> Option<String> {
-    c.inputs.iter().enumerate().find_map(|(i, p)| {
+    c.inputs.iter().find_map(|p| {
         let said = |why: String| Some(format!("component `{name}` of node type `{t}`: its input `{}` {why}", p.name));
         let of_type = made.parts.iter().filter(|q| same_type(&q.component, c));
         let other = of_type.flat_map(|q| q.component.inputs.iter().map(move |o| (q.name, o))).find(|(_, o)| o.name == p.name && o.starts_as != p.starts_as);
         if let Some((q, o)) = other {
             let as_said = |s: Option<&str>| s.map_or("empty".to_string(), |s| format!("as `{s}`"));
-            return said(format!("starts {} over a late edge, and that of `{q}` starts {}", as_said(p.starts_as), as_said(o.starts_as)));
+            return said(format!("starts {}, and that of `{q}` starts {}", as_said(p.starts_as), as_said(o.starts_as)));
         }
         let start = p.starts_as?;
         let Some(k) = c.inputs.iter().position(|q| q.name == start && q.typed() == p.typed() && q.name != p.name) else {
@@ -661,11 +659,10 @@ fn start_misfit(made: &Made, t: &str, name: &str, c: &Component) -> Option<Strin
         if c.inputs[k].starts_as.is_some() {
             return said(format!("starts as `{start}`, which starts as another itself"));
         }
-        if p.stored_form().is_none() || p.parts.is_some() {
-            return said(format!("starts as `{start}`, and values of its type cannot be handed from one input to another: it has no stored form, or gives parts on demand"));
+        if p.stored_form().is_none() && !p.has_members() {
+            return said(format!("starts as `{start}`, and values of its type cannot be handed from one input to another: it has no stored form"));
         }
-        let f = c.functions.iter().find(|f| f.reads_input(i) && !f.reads_input(k))?;
-        said(format!("starts as `{start}`, which the function `{}` reading it does not read", f.name))
+        None
     })
 }
 

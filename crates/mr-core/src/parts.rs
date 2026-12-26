@@ -14,9 +14,9 @@
 //! type's value of none, and a reader reading it (itself or through carrying nodes) bound to an
 //! output not giving it is refused. An input node gives on demand as any component: its
 //! caller's value is of the element held. A value read by several readers is one value: its
-//! output is asked what any of them reads, and its edges all hold that. Several values bound to
-//! one input (an iterated edge beside the first value) are asked alike, so the input has one
-//! element. Edges late, asynchronous, iterated or gated carry the demand as any other: it is
+//! output is asked what any of them reads, and its edges all hold that. An input starting as
+//! another ([`Port::starts_as`](fn@Port::starts_as)) and that one are asked alike, both being
+//! bound, so what the one starts as is of its element. Edges late, asynchronous, iterated or gated carry the demand as any other: it is
 //! traced over the structure's edges before anything is cut or stood on them.
 //!
 //! Each port of such a type is then declared as the type holding the parts its value holds
@@ -208,6 +208,12 @@ impl<'g> Table<'g> {
         }
         out
     }
+    /// Of the inputs `edges` ([`Table::edges`]) bind, those starting as another they bind too, each
+    /// with that other: it holds that one's value in some run or round.
+    fn starting(&self, edges: &[(At, At)]) -> Vec<(At, At)> {
+        let bound = |n: usize, name: &str| edges.iter().map(|e| e.1).find(|i| i.0 == n && self.in_port(*i).name == name);
+        edges.iter().filter_map(|&(_, i)| Some((i, bound(i.0, self.in_port(i).starts_as?)?))).collect()
+    }
     /// The parts its input nodes state ([`Parts::stated`](field@Parts::stated)), per output
     /// holding some: from each input node, along every edge and through every output carrying
     /// an input holding them; and the refusals of what they state. A part stated that no
@@ -217,6 +223,7 @@ impl<'g> Table<'g> {
     fn stated(&self) -> (HashMap<At, u32>, Vec<Invalid>) {
         let mask = |p: &Port| p.parts.as_ref().map_or(0, Parts::stated_bits);
         let (edges, carried) = (self.edges(), self.carried());
+        let starting = self.starting(&edges);
         let mut errors = vec![];
         let mut out: HashMap<At, u32> = HashMap::new();
         let first = self.structure.nodes.len();
@@ -257,6 +264,10 @@ impl<'g> Table<'g> {
             for &(o, i) in &edges {
                 *held_in.entry(i).or_default() |= out.get(&o).copied().unwrap_or(0) & mask(self.in_port(i));
                 *read_out.entry(o).or_default() |= read_in.get(&i).copied().unwrap_or(0);
+            }
+            for &(i, start) in &starting {
+                *held_in.entry(i).or_default() |= held_in.get(&start).copied().unwrap_or(0);
+                *read_in.entry(start).or_default() |= read_in.get(&i).copied().unwrap_or(0);
             }
             for &(o, i) in &carried {
                 let (from, to) = (self.in_port(i), self.out_port(o));
@@ -319,6 +330,7 @@ impl Table<'_> {
     fn recompiling(&self) -> (HashMap<usize, Values>, Vec<Invalid>) {
         let own = |p: &Port, name: &str| p.stored.is_some_and(|s| s.input_knobs.iter().any(|k| k.recompiles && k.knob.name == name));
         let (edges, carried) = (self.edges(), self.carried());
+        let starting = self.starting(&edges);
         let first = self.structure.nodes.len();
         let mut out: HashMap<At, Values> = HashMap::new();
         for (k, spec) in self.structure.inputs.iter().enumerate() {
@@ -359,6 +371,10 @@ impl Table<'_> {
             for &(o, i) in &edges {
                 let from = out.get(&o).cloned().unwrap_or_default();
                 add(held_in.entry(i).or_default(), &from, Some(self.in_port(i)), i.0, &mut twice);
+            }
+            for &(i, start) in &starting {
+                let from = held_in.get(&start).cloned().unwrap_or_default();
+                add(held_in.entry(i).or_default(), &from, None, i.0, &mut twice);
             }
             for &(o, i) in &carried {
                 let from = held_in.get(&i).cloned().unwrap_or_default();
@@ -456,7 +472,7 @@ pub(crate) fn gathered(structure: &BuiltStructure, lib: &Library) -> (BuiltStruc
             *asked_out.entry(o).or_default() |= all(out_port(o)) & !stated(out_port(o));
         }
     }
-    let carried = t.carried();
+    let (carried, starting) = (t.carried(), t.starting(&edges));
     // What must be given (read, beside what is only shown), traced alike.
     let mut need_in = reads.clone();
     let mut need_out: HashMap<(usize, usize), u32> = HashMap::new();
@@ -484,13 +500,20 @@ pub(crate) fn gathered(structure: &BuiltStructure, lib: &Library) -> (BuiltStruc
             let need = need_out.get(&o).copied().unwrap_or(0) & !own;
             *need_in.entry(i).or_default() |= by_name(out_port(o), in_port(i), need);
         }
-        // Several values bound to one input are asked alike: one element there.
-        let mut bound: HashMap<(usize, usize), u32> = HashMap::new();
-        for &(o, i) in &edges {
-            *bound.entry(i).or_default() |= asked_out.get(&o).copied().unwrap_or(0);
-        }
-        for &(o, i) in &edges {
-            *asked_out.entry(o).or_default() |= bound[&i];
+        // An input and what it starts as are asked alike, and hold alike: one element there.
+        let writer = |i: At| edges.iter().find(|e| e.1 == i).expect("bound").0;
+        for &(i, start) in &starting {
+            let need = need_in.get(&i).copied().unwrap_or(0);
+            *need_in.entry(start).or_default() |= need;
+            let (a, b) = (writer(i), writer(start));
+            let both = [a, b].iter().fold(0, |m, o| m | asked_out.get(o).copied().unwrap_or(0));
+            for o in [a, b] {
+                *asked_out.entry(o).or_default() |= both;
+            }
+            let both = [i, start].iter().fold(0, |m, i| m | asked_in.get(i).copied().unwrap_or(0));
+            for i in [i, start] {
+                *asked_in.entry(i).or_default() |= both;
+            }
         }
         // A part asked asks the parts it needs, on every edge.
         for m in [&mut asked_in, &mut need_in] {

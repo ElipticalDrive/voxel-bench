@@ -653,13 +653,14 @@ pub fn never_on(name: &str, c: &Component) -> Result<(), String> {
 
 /// The iterated edges `c`'s type lets it close on itself, as (output, input) pairs: an output one
 /// of its functions writes as emitted items, bound back to an input of the same carried type
-/// that one of its functions runs over as items (the k-th such output with the k-th such input
-/// of its type). Declared facts alone decide it; a check runs the node with each closed, to the
-/// end of the rounds: such an output is the node's own choice of each round's work and is not
-/// compared, its other outputs are compared as the rounds leave them.
+/// that one of its functions runs over as items and that states what it starts as (the k-th such
+/// output with the k-th such input of its type). Declared facts alone decide it; a check runs the
+/// node with each closed, what the input starts as fed in its stead, to the end of the rounds:
+/// such an output is the node's own choice of each round's work and is not compared, its other
+/// outputs are compared as the rounds leave them.
 fn iterations(c: &Component) -> Vec<(usize, usize)> {
     let emitted = |o: usize| c.functions.iter().any(|f| f.writes.iter().any(|w| matches!(w, Write::Output { port, how: Out::Work } if *port == o)));
-    let over = |i: usize| c.functions.iter().any(|f| f.domain == Domain::Items { input: i });
+    let over = |i: usize| c.inputs[i].starts_as.is_some() && c.functions.iter().any(|f| f.domain == Domain::Items { input: i });
     let mut used = vec![];
     let mut pairs = vec![];
     for o in (0..c.outputs.len()).filter(|&o| emitted(o)) {
@@ -1784,7 +1785,9 @@ fn structures(lib: &Library, name: &str, c: &Component, reference: &str, r: &Com
     let c = &Component { inputs: c.inputs.iter().chain(lacked).cloned().collect(), ..c.clone() };
     let same = same_data(lib, c);
     let group = |i: usize| same.iter().position(|g| g.contains(&i));
-    for (i, input) in c.inputs.iter().enumerate() {
+    // An input an iterated edge feeds is fed by nothing else.
+    let closed = |i: &usize| ci.iter().any(|p| p.1 == *i);
+    for (i, input) in c.inputs.iter().enumerate().filter(|(i, _)| !closed(i)) {
         // None where the reference lacks it ([`unpaired`]).
         let ri = pairing(input, &r.inputs).map(|k| r.inputs[k].name);
         let mut inside = regions(c, modes, i);
@@ -1801,7 +1804,7 @@ fn structures(lib: &Library, name: &str, c: &Component, reference: &str, r: &Com
             (None, Some(_)) => {
                 let alike = |k: &usize| c.inputs[*k].typed() == input.typed();
                 let taken = if same.iter().flatten().any(alike) { same.len() } else { 0 };
-                taken + (0..i).filter(|k| group(*k).is_none()).filter(alike).count()
+                taken + (0..i).filter(|k| group(*k).is_none() && !closed(k)).filter(alike).count()
             }
             (None, None) => c.inputs.len() + i,
         } as u32;
@@ -1836,7 +1839,9 @@ fn structures(lib: &Library, name: &str, c: &Component, reference: &str, r: &Com
             own.push(true);
         }
         let needed = pairing(input, &r.inputs).is_some_and(|k| r.inputs[k].need != Need::Optional);
-        let spare = input.need == Need::Optional && input.exists_with().is_empty() && !needed;
+        // What an input fed from round to round starts as is needed with it.
+        let begins = ci.iter().any(|p| c.inputs[p.1].starts_as == Some(input.name));
+        let spare = input.need == Need::Optional && input.exists_with().is_empty() && !needed && !begins;
         let member = input.standing().map(|_| input.reads[0].0.to_string());
         feeds.push(Feed { input: i, member, c: input.name, refs: ri.map_or(vec![], |r| refs.iter().map(|id| (id.clone(), r)).collect()), ways, own, cases, spare, lacked: i >= own_inputs });
     }

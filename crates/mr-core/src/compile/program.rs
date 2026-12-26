@@ -502,7 +502,7 @@ impl Program {
         let mut outputs = outputs(&m, structure, &mut unsure, &mut errors);
         let observed = observed(&m, structure, &edges, &crossed_root, &arriving, &mut outputs, &mut unsure, &mut errors);
         let Edges { mut iterated, ends, .. } = edges;
-        // An input left with no first value starts no rounds.
+        // An input whose start is left unbound by what is refused starts no rounds.
         iterated.retain(|it| m.nodes[it.input.0].bound[it.input.1].is_some());
         let Making { nodes, mut objects, exec, engines, slot_count, empty, feature_own, mut misfits, homeless, .. } = m;
         // A gate on an edge hands on what it reads; a far machine's run makes what it gives.

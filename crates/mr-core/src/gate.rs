@@ -366,11 +366,10 @@ pub(crate) struct Expanded {
     away: Vec<(String, String)>,
 }
 
-/// A gated edge: its index in the structure given, as written, its gates as shown, whether it was
-/// forced asynchronous.
+/// A gated edge: its index in the structure given, its gates as shown, whether it was forced
+/// asynchronous.
 struct Gated {
     of: usize,
-    shown: String,
     gates: Vec<String>,
     forced: Option<Result<(), String>>,
 }
@@ -670,13 +669,8 @@ pub(crate) fn expand(
             Some(m) => run_of(&mut runs, m).leaves(&e.from, &port, written, over.clone()),
             None => e.from.clone(),
         };
-        let same = out.edges.iter().filter(|g| g.shown == shown).count();
         for (i, setting) in settings.iter().enumerate() {
-            let mut node = format!("gate {} of {shown}", i + 1);
-            // Of another edge between the same ports: told apart.
-            if same > 0 {
-                node += &format!(" ({})", same + 1);
-            }
+            let node = format!("gate {} of {shown}", i + 1);
             out.structure.nodes.push(NodeSpec::system(node.clone(), e.gates[i].places.clone()));
             out.gates.push(Gate {
                 node: node.clone(),
@@ -733,7 +727,6 @@ pub(crate) fn expand(
         let gates = settings.iter().map(Setting::to_string);
         out.edges.push(Gated {
             of,
-            shown,
             gates: end(from_far).into_iter().chain(gates).chain(end(to_far)).collect(),
             forced,
         });

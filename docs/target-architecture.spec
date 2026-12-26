@@ -231,6 +231,7 @@ fn value : (Any, Frame) -> Value          -- what a port holds in a frame
 fn at_end : (Output, Frame) -> Value
 rel states_start(Input)   -- it names another input of its node, whose value it starts as
 fn start : (Input) -> Input
+fn edges_into : Input -> {Edge}
 fn prev : Frame -> Frame
 fn empty : EdgeType -> Value              -- no items; a grid of empty elements
 fn producer : Edge -> {Node}
@@ -243,6 +244,7 @@ fn sinks : OutputNode -> {Any}
 G1  o  may    all o: Output, i: Input | accepts(i, type(o)) => bound(o, i)
 G2  o  must   all e: Edge | wired_by(e, User)                 -- the user adds nodes and wires them freely
 G2a o  never  some g: Structure | alters(System, g)            -- nothing dropped, rewritten or filled in behind their back
+G2b o:12-25 never some i: Input | count(edges_into(i)) > 1      -- an input takes one edge
 G3  o  must   all x | casts_rays(x) => decides(x, method(x))
               -- primary, discovery, shadow, bounce, mesh shadows, later others: each its own method and
               -- data structure, independently or shared
@@ -532,7 +534,6 @@ rel state_from_declared_reads(Function)  -- the state it writes is set from its 
 fn grid_size : (Function, Frame) -> Nat   -- the grid a scatter writes into, from a value it reads or its own knobs
 fn cycle : Edge -> {Function}            -- functions on a path from the input's readers to the value's writer
 fn round_value : (Input, Nat) -> Value
-fn other_edge : Input -> Edge
 fn written : (Edge, Nat) -> Value
 fn joined_value : (Output, Nat) -> Value -- every round's value joined
 
@@ -581,12 +582,13 @@ N7f p  must   all f: Function | combine(f) = Stated => "the rounds join it by th
 N8  o  must   all n: Node | emits_work(n) => "the work is returned to the caller, which decides whether to call again"
 N9  p  is     all e: Edge | timing(e) = Iterated => "node(src(e)) emits the new work into src(e), bound back to its input dst(e)"
 N9a p  must   all e: Edge, k: Nat | timing(e) = Iterated =>
-                round_value(dst(e), k) = (if k = 0 then value(other_edge(dst(e)), f) else written(e, k - 1))
+                round_value(dst(e), k) = (if k = 0 then value(start(dst(e)), f) else written(e, k - 1))
 N9b p  must   all e: Edge | timing(e) = Iterated => "the system repeats, as one block until e carries no items," cycle(e)
 N9c o:11-30 must all e: Edge | timing(e) = Iterated and "e carries other than a set of items" => refuses(Compiler, e)   -- TypeMismatch [L4]
 N9f p  must   all e: Edge | timing(e) = Iterated and "src(e) is items emitted without the statement that the work ends when fed back" => refuses(Compiler, e)   -- TypeMismatch [L4]
 N9d o:11-30 is "cycles of iterated edges sharing a function are one block, repeated until none of its iterated edges carries items; each fed input takes its own edge's value of the round before, empty when that round wrote none"
 N9e o:12-02 must all e: Edge | timing(e) = Iterated and "no path of edges neither late nor asynchronous leads from the reader of dst(e) to the writer of src(e)" => refuses(Compiler, e)   -- TypeMismatch [L4]
+N9g p  must   "an iterated edge into an input stating no start, or whose start is unconnected, is refused by the input's name"
 N10 o:11-30 must   all o: Output, k: Nat | "o is an output of the cycle read after it" => value(o, f) = joined_value(o, k)
               -- emitted items one after the other; a unique scatter: each index from the round that wrote it
 N10a o:12-01 must all e: Edge | timing(e) = Iterated and "type(src(e)) has no stored form" => refuses(Compiler, e)   -- TypeMismatch [L4]

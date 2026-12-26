@@ -5,13 +5,14 @@ use std::collections::{HashMap, HashSet};
 use crate::{backend::{Buf, Join, Plan}, model::{Combine, Out, Write}};
 use super::{Program, failure::{Invalid, invalid}, order::Block};
 
-/// An edge marked `iterated`, while compiling: the input it binds (node, input) and the slot
-/// it carries.
+/// An edge marked `iterated`, while compiling: the input it binds (node, input), the input of that
+/// node it starts as and the slot it carries.
 pub(super) struct Iterated {
     pub(super) at: String,
     /// The output it carries, as the structure names it.
     pub(super) from: String,
     pub(super) input: (usize, usize),
+    pub(super) start: usize,
     pub(super) slot: usize,
 }
 
@@ -107,18 +108,8 @@ pub(super) fn rounds_of(
         // The body's outputs read after its rounds: by functions outside it, or the system.
         let mut read_after: HashSet<usize> = outputs.iter().map(|o| o.1).collect();
         for (m, node) in plan.nodes.iter().enumerate() {
-            for (g, decl) in node.decl.functions.iter().enumerate() {
-                if body.contains(&(m, g)) {
-                    continue;
-                }
-                read_after.extend(
-                    node.bound
-                        .iter()
-                        .enumerate()
-                        .filter(|&(i, _)| decl.reads_input(i))
-                        .filter_map(|(_, s)| *s),
-                );
-            }
+            let outside = (0..node.decl.functions.len()).filter(|&g| !body.contains(&(m, g)));
+            read_after.extend(outside.flat_map(|g| plan.slots_read(m, g)).map(|(_, s)| s));
         }
         let mut collect = vec![];
         let mut written: Vec<&(usize, usize)> = body.iter().collect();

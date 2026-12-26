@@ -35,6 +35,8 @@ pub struct PortAbout {
     pub need: Need,
     /// Whether it takes an asynchronous edge.
     pub asynchronous: bool,
+    /// Of an input, the one it starts as ([`mr_core::Port::starts_as`](field@mr_core::Port::starts_as)).
+    pub starts_as: Option<&'static str>,
     /// Whether its type, or the one member it stands as, has a stored form (a value an output node can hand out).
     pub stored: bool,
     /// Whether its component declares it, or does without it ([`Described::unread`]).
@@ -258,7 +260,7 @@ fn port(p: &Port, name: String) -> PortAbout {
         notes.push("takes an async edge".into());
     }
     if let Some(input) = p.starts_as {
-        notes.push(format!("late, starts as this run's `{input}`"));
+        notes.push(format!("fed late or iterated, starts as this run's `{input}`"));
     }
     if !p.only_with.is_empty() {
         notes.push(format!("exists only with {}", mr_core::features::named(p.only_with.iter().map(|f| f.name))));
@@ -280,7 +282,7 @@ fn port(p: &Port, name: String) -> PortAbout {
     if !stored && !p.has_members() {
         notes.push("an open value: functions, not stored".into());
     }
-    PortAbout { name: p.name.into(), ty: Some(name), ty_doc: p.category.map(|k| k.sentence()), need: p.need, asynchronous: p.asynchronous, stored, declared: true, notes }
+    PortAbout { name: p.name.into(), ty: Some(name), ty_doc: p.category.map(|k| k.sentence()), need: p.need, asynchronous: p.asynchronous, starts_as: p.starts_as, stored, declared: true, notes }
 }
 
 /// The types ports of `lib` carry, by name.
@@ -573,7 +575,7 @@ impl Described {
         let (mut inputs, mut outputs) = component.as_ref().map_or((vec![], vec![]), |c| (c.inputs.clone(), c.outputs.clone()));
         let named = |list: &mut Vec<PortAbout>, end: &End, ty: Option<String>| {
             if end.node == node.id && !list.iter().any(|p| p.name == end.port) {
-                list.push(PortAbout { name: end.port.clone(), ty, ty_doc: None, need: Need::Optional, asynchronous: false, stored: true, declared: false, notes: vec!["no such port is declared".into()] });
+                list.push(PortAbout { name: end.port.clone(), ty, ty_doc: None, need: Need::Optional, asynchronous: false, starts_as: None, stored: true, declared: false, notes: vec!["no such port is declared".into()] });
             }
         };
         for e in graph.edges.iter().filter(|e| e.to.node == node.id) {

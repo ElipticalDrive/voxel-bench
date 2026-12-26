@@ -12,9 +12,9 @@
 //! declaring modes; a new node feeding an input that accepts only a region is mostly set to
 //! stay inside it where it states how. An edge closing a cycle is mostly marked `late`, one not
 //! closing one sometimes `late`, or `async` where its input takes that; an input carrying
-//! emitted items is sometimes bound a second time by an `iterated` edge closing a cycle through
-//! its node within the run (an iterated edge closing none is refused as a type mismatch). A
-//! generator is never a node: one with nothing to read, giving a stored value, is an input node
+//! emitted items and stating what it starts as is sometimes bound by an `iterated` edge closing a
+//! cycle through its node within the run, what bound it given to the input it starts as (an
+//! iterated edge closing none is refused as a type mismatch). A generator is never a node: one with nothing to read, giving a stored value, is an input node
 //! instead, fed values of its kind by the caller ([`Feeds`]); any other is not drawn. The structure shows
 //! some of its stored outputs, unread ones first.
 //!
@@ -381,13 +381,15 @@ fn draw(lib: &Library, seed: u64, nodes: usize, attempt: u64, from: Option<usize
         pending.insert(0, (k, i, Some((n, o))));
     }
 
-    // Inputs carrying items, sometimes bound again by an iterated edge closing a cycle.
+    // Inputs stating what they start as, sometimes bound by an iterated edge closing a cycle, what
+    // bound them given to the input they start as, if nothing is.
     for k in 0..made.len() {
         let c = &parts[made[k].part].1;
-        for input in &c.inputs {
+        for (input, start) in c.inputs.iter().filter_map(|i| Some((i, i.starts_as?))) {
             let dst = format!("n{k}");
-            let bound = g.edges.iter().any(|e| e.to.node == dst && e.to.port == input.name && !e.late && !e.asynchronous);
-            if !bound || !rng.one_in(2) {
+            let at = |port: &str| g.edges.iter().position(|e| e.to.node == dst && e.to.port == port);
+            let (bound, begun) = (at(input.name), at(start));
+            if !bound.is_some_and(|e| !g.edges[e].late && !g.edges[e].asynchronous) || !rng.one_in(2) {
                 continue;
             }
             let back: Vec<(usize, usize)> = made
@@ -399,6 +401,11 @@ fn draw(lib: &Library, seed: u64, nodes: usize, attempt: u64, from: Option<usize
             if let Some(&(n, o)) = rng.pick(&back) {
                 let mut e = edge((&format!("n{n}"), parts[made[n].part].1.outputs[o].name), (&dst, input.name));
                 e.iterated = true;
+                match (bound, begun) {
+                    (Some(b), None) => g.edges[b].to.port = start.into(),
+                    (Some(b), Some(_)) => _ = g.edges.remove(b),
+                    (None, _) => {}
+                }
                 g.edges.push(e);
             }
         }

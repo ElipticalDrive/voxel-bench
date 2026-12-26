@@ -63,7 +63,7 @@ fn frame(step: f32, dir: [f32; 3], tiles: Vec<Tile>, children: Vec<Tile>, hits: 
     let hits: Vec<Hit<Full>> = ray_query::placed_along(hits.to_vec(), &rays);
     let hits = crate::edges::ray_query::laid::of(&hits);
     Frame {
-        inputs: vec![given(cam), given(volume), given(query), given(tiles), given(SIZE)],
+        inputs: vec![given(cam), given(volume), given(query), given(tiles), given(SIZE), None],
         expect: vec![Some(Expect::stored(children)), Some(Expect::stored(hits))],
     }
 }

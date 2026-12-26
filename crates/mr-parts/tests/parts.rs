@@ -768,7 +768,7 @@ fn halve(c: Counts) -> Component {
     let new = move |k: &mr_core::Knobs| -> Box<dyn DynNode> {
         Box::new(Halve { counts: c.clone(), read: k.input_holds(0, "twice"), next: k.output_holds(0, "twice"), seen: k.output_holds(1, "twice") })
     };
-    component(vec![one("in")], vec![one("next").gives("twice"), one("seen").carries("in")], over_items("halve", vec![Write::Output { port: 0, how: Out::Work }, emit(1)]), new, "", HALVE)
+    component(vec![one("in").starts_as("first"), one("first").optional()], vec![one("next").gives("twice"), one("seen").carries("in")], over_items("halve", vec![Write::Output { port: 0, how: Out::Work }, emit(1)]), new, "", HALVE)
 }
 
 /// Its items again, carried.
@@ -1464,7 +1464,7 @@ fn the_demand_crosses_an_iterated_edge() {
     // A cycle of one function and of two; what is read after the rounds carried round by round,
     // or computed in each (`next` itself, which the cycle reads too).
     // `two`: `a`, carrying, is in the cycle.
-    let cycles = [(false, &["r.out -> t.in", "t.next -> t.in"][..]), (true, &["r.out -> t.in", "t.next -> a.x", "a.out -> t.in"])];
+    let cycles = [(false, &["r.out -> t.first", "t.next -> t.in"][..]), (true, &["r.out -> t.first", "t.next -> a.x", "a.out -> t.in"])];
     for (two, edges) in cycles {
         let cycle = if two { "through `a`, " } else { "" };
         for (port, items) in [("seen", &seen), ("next", &next)] {
@@ -1474,11 +1474,11 @@ fn the_demand_crosses_an_iterated_edge() {
                         let [r, t] = nodes_of(s, [("r", "roots"), ("t", "halve")]);
                         if two {
                             let a = s.node("again").named("a");
-                            t.read("in", r.out("out"));
+                            t.read("first", r.out("out"));
                             a.read("x", t.out("next"));
                             t.read("in", a.out("out")).iterated();
                         } else {
-                            t.read("in", r.out("out"));
+                            t.read("first", r.out("out"));
                             t.read("in", t.out("next")).iterated();
                         }
                         for &c in readers {
@@ -1509,7 +1509,7 @@ fn the_demand_crosses_an_iterated_edge() {
                 assert!(!all.contains("One1") && !all.contains("twice"), "{what}:\n{all}");
                 for readers in [&["item_sum"][..], &["item_sum", "item_plain"]] {
                     let (held, computed, all, what) = ran(readers).expect("opened before");
-                    // On every edge of the cycle (what is bound beside an iterated edge is held
+                    // On every edge of the cycle (what the fed input starts as is held
                     // alike) and after it; but the passer narrows `next` again, its readers in
                     // the cycle reading no part.
                     let narrowed = port == "next" && two;

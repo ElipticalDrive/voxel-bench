@@ -29,7 +29,8 @@ use mr_testing::unopened;
 use std::collections::HashMap;
 
 use mr_core::{
-    Access, Combine, Component, Domain, DynNode, Extent, FnDecl, GridSize, BuiltStructure, Io, Options, Out, Port, Program, Read, Write,
+    Access, Combine, Component, Domain, DynNode, EdgeOf, Extent, FnDecl, GridSize, BuiltStructure, InputOf, Io, MetaField, NodeType, Options, Out, OutputOf,
+    Port, Program, Read, Write,
 };
 use mr_parts::planted;
 use mr_core::structure::{Gate, Node, Structure};
@@ -47,6 +48,11 @@ fn apis() -> (&'static str, &'static str) {
 /// A list of words: one `u32` per element.
 fn list(name: &'static str) -> Port {
     planted::list(name, apis())
+}
+
+/// A list the rounds feed, which starts as the input `start`.
+fn fed(name: &'static str, start: &'static str) -> Port {
+    list(name).starts_as(start)
 }
 
 fn component(inputs: Vec<Port>, outputs: Vec<Port>, functions: Vec<FnDecl>, new: fn(&mr_core::Knobs) -> Box<dyn DynNode>, wgsl: &'static str) -> Component {
@@ -176,7 +182,7 @@ fn tree_decls(nearest: bool) -> (Vec<Port>, Vec<FnDecl>) {
 
 fn tree() -> Component {
     let (outputs, functions) = tree_decls(false);
-    component(vec![list("in"), list("size")], outputs, functions, |_| Box::new(Tree { calls: 0, nearest: false }), TREE)
+    component(vec![fed("in", "first"), list("size"), list("first").optional()], outputs, functions, |_| Box::new(Tree { calls: 0, nearest: false }), TREE)
 }
 
 /// `tree` with a nearest-wins scatter `near` (v at v % 8, distance v), on the CPU only.
@@ -185,7 +191,7 @@ fn tree_near() -> Component {
     for f in &mut functions {
         f.apis = vec![apis().0];
     }
-    component(vec![list("in"), list("size")], outputs, functions, |_| Box::new(Tree { calls: 0, nearest: true }), "")
+    component(vec![fed("in", "first"), list("size"), list("first").optional()], outputs, functions, |_| Box::new(Tree { calls: 0, nearest: true }), "")
 }
 
 /// Items over `in`, `more` (optional) read at any index (its count m): `a` v / 2 for v >= 2,
@@ -234,12 +240,34 @@ fn step() -> Component {
         vec![out(3, Out::One), out(0, Out::Work), out(1, Out::Work), out(2, Out::Emit)],
     );
     component(
-        vec![list("in"), list("more").optional()],
+        vec![fed("in", "first"), fed("more", "more_first").optional(), list("first").optional(), list("more_first").optional()],
         vec![list("a"), list("b"), list("seen"), list("last")],
         vec![f],
         |_| Box::new(Step),
         STEP,
     )
+}
+
+/// The node type of `step` and `step_once`, for the test swapping them: `in` and what starts it
+/// are in some of its components.
+struct Steps;
+
+fn steps() -> NodeType {
+    let words = EdgeOf::of::<Vec<u32>>();
+    let some = |name| InputOf::new(name, words).had_by_some().needed_by_some();
+    NodeType {
+        doc: "Steps items.",
+        is: Some(std::any::TypeId::of::<Steps>()),
+        inputs: ["in", "more", "first", "more_first"].map(some).into(),
+        outputs: ["a", "b", "seen", "last"].map(|name| OutputOf::new(name, words)).into(),
+        form: &[MetaField::IS_COMPARED],
+        ..Default::default()
+    }
+}
+
+/// `step` of one round: it runs over `first` and has no input fed back.
+fn step_once() -> Component {
+    Component { inputs: vec![list("first"), list("more").optional()], ..step() }
 }
 
 /// `step` with one emitted output of no stored form (the same type, so it binds alike):
@@ -392,6 +420,8 @@ fn pass() -> Component {
 fn filter() -> Component {
     let mut c = pass();
     c.functions[0].writes = vec![out(0, Out::Emit)];
+    c.inputs[0].starts_as = Some("first");
+    c.inputs.push(list("first").optional());
     c
 }
 
@@ -427,7 +457,7 @@ fn tally() -> Component {
     for f in [&mut grow, &mut total, &mut count] {
         f.apis = vec![apis().0];
     }
-    component(vec![list("in")], vec![list("next"), list("total"), Port::of::<Counted>("count")], vec![grow, total, count], |_| Box::new(Tally(0)), "")
+    component(vec![fed("in", "first"), list("first").optional()], vec![list("next"), list("total"), Port::of::<Counted>("count")], vec![grow, total, count], |_| Box::new(Tally(0)), "")
 }
 
 /// Hands on what the open functions it takes give for 0.
@@ -475,7 +505,7 @@ fn shows<'s>(s: &'s Structure, name: &str, node: Node<'s>, port: &str) {
 /// The seed `s` and the tree `t` of `component` fed its root and size, its `next` fed back.
 fn seeded_tree<'s>(s: &'s Structure, component: &str) -> (Node<'s>, Node<'s>) {
     let (seed, t) = (named(s, "s", "seed"), named(s, "t", component));
-    t.read("in", seed.out("root"));
+    t.read("first", seed.out("root"));
     t.read("size", seed.out("size"));
     t.read("in", t.out("next")).iterated();
     (seed, t)
@@ -586,7 +616,7 @@ fn a_nearest_wins_scatter_read_after_the_rounds_keeps_the_nearest_over_all_round
         built(|s| {
             let (seed, t, l) = (named(s, "s", "seed"), named(s, "t", "tree"), named(s, "l", "lift"));
             let (p, g) = (named(s, "p", "spot"), named(s, "g", "pass"));
-            t.read("in", seed.out("root"));
+            t.read("first", seed.out("root"));
             for node in [t, l, p] {
                 node.read("size", seed.out("size"));
             }
@@ -643,7 +673,7 @@ fn summed_rounds(fuse: bool) -> BuiltStructure {
     built(|s| {
         let (seed, t, l) = (named(s, "s", "seed"), named(s, "t", "tree"), named(s, "l", "lift"));
         let (p, g) = (named(s, "p", "sum"), named(s, "g", "pass_counts"));
-        t.read("in", seed.out("root"));
+        t.read("first", seed.out("root"));
         for node in [t, l, p] {
             node.read("size", seed.out("size"));
         }
@@ -828,8 +858,8 @@ enum From {
     Node(usize, usize),
 }
 
-/// A node of the hand-rolled loop: its `in` and `more` (each a first value and, iterated, the
-/// value of the round before).
+/// A node of the hand-rolled loop: its `in` and `more` (each what it starts as, or is alone, and,
+/// iterated, the value of the round before).
 struct Hand {
     input: (From, Option<From>),
     more: Option<(From, Option<From>)>,
@@ -889,14 +919,14 @@ fn blocks_as_by_hand(mut g: BuiltStructure, ids: &[&str], hand: &[Hand]) {
 }
 
 #[test]
-fn two_edges_between_the_same_ports_are_told_apart() {
+fn a_late_start_and_its_iterated_edge_are_each_gated_and_observed() {
     use mr_core::EdgeHow::{Iterated, Late};
     // The first round's value of the frame before, the later rounds' of the round before.
     for (gates, gated) in [([None, None], false), ([Some(1), Some(2)], true)] {
         // A gate of `latency` ms on an edge, where one is asked.
         let g = built(|s| {
             let step = named(s, "s", "step");
-            let late = step.read("in", step.out("a")).late();
+            let late = step.read("first", step.out("a")).late();
             let iterated = step.read("in", step.out("a")).iterated();
             for (edge, latency) in [late, iterated].into_iter().zip(gates) {
                 if let Some(latency) = latency {
@@ -927,12 +957,12 @@ fn two_edges_between_the_same_ports_are_told_apart() {
 }
 
 #[test]
-fn a_fed_input_whose_first_value_another_input_reads_takes_its_own() {
+fn a_fed_input_starting_as_what_another_input_reads_takes_its_own() {
     // `in` and `more` both read the seed items; `in` is fed `a` from the second round on,
     // `more` keeps the seed items (m = 3) in every round.
     let structure = built(|s| {
         let (seed, step) = (named(s, "s0", "seed"), named(s, "s", "step"));
-        step.read("in", seed.out("out"));
+        step.read("first", seed.out("out"));
         step.read("more", seed.out("out"));
         step.read("in", step.out("a")).iterated();
         shows(s, "seen", step, "seen");
@@ -957,12 +987,35 @@ fn a_fed_input_whose_first_value_another_input_reads_takes_its_own() {
     }
 }
 
+/// A component lacking the fed input, put where one having it closed a cycle, runs once over
+/// what is bound: the iterated edge stands unread there, closes no rounds and is not refused.
+#[test]
+fn a_component_without_the_fed_input_leaves_the_iterated_edge_unread() {
+    let mut lib = library();
+    lib.types_mut().push(("steps", steps));
+    lib.components_mut().retain(|c| c.0 != "step");
+    lib.components_mut().extend([("step", mr_core::component_of::<Steps>(step)), ("step_once", mr_core::component_of::<Steps>(step_once))]);
+    let of = |component: &str| {
+        let g = built(|s| {
+            let (seed, x) = (named(s, "s", "seed"), named(s, "x", component));
+            x.read("first", seed.out("out"));
+            x.read("in", x.out("a")).iterated();
+            shows(s, "seen", x, "seen");
+        });
+        let mut p = Program::compile(&g, &lib).unwrap_or_else(|e| panic!("{e:?}"));
+        mr_testing::stored_words(&mut p).remove("seen").expect("shown")
+    };
+    let once: Vec<u32> = SEEDS.map(|v| step_of(v, 0).2).into();
+    assert!(of("step").len() > once.len() && of("step").starts_with(&once), "several rounds");
+    assert_eq!(of("step_once"), once);
+}
+
 /// A step `x` closing its function twice: `in` and `more` each iterated from its own output,
-/// `in` given its first value by a seed's `out`, `more` by the seed's output `more`.
+/// `in` starting as a seed's `out`, `more` as the seed's output `more`.
 fn closed_twice<'s>(s: &'s Structure, more: &str) -> Node<'s> {
     let (seed, x) = (named(s, "s", "seed"), named(s, "x", "step"));
-    x.read("in", seed.out("out"));
-    x.read("more", seed.out(more));
+    x.read("first", seed.out("out"));
+    x.read("more_first", seed.out(more));
     x.read("in", x.out("a")).iterated();
     x.read("more", x.out("b")).iterated();
     x
@@ -971,8 +1024,8 @@ fn closed_twice<'s>(s: &'s Structure, more: &str) -> Node<'s> {
 /// q's own cycle inside the cycle through p and q, p fed by a seed: p and q.
 fn nested_cycles(s: &Structure) -> (Node<'_>, Node<'_>) {
         let (seed, p, q) = (named(s, "s", "seed"), named(s, "p", "step"), named(s, "q", "step"));
-        p.read("in", seed.out("out"));
-        q.read("in", p.out("a"));
+        p.read("first", seed.out("out"));
+        q.read("first", p.out("a"));
         q.read("in", q.out("a")).iterated();
         p.read("in", q.out("b")).iterated();
     (p, q)
@@ -982,8 +1035,8 @@ fn nested_cycles(s: &Structure) -> (Node<'_>, Node<'_>) {
 fn overlapping_cycles(s: &Structure) -> (Node<'_>, Node<'_>, Node<'_>) {
     let (seed, p) = (named(s, "s", "seed"), named(s, "p", "step"));
     let (q, r) = (named(s, "q", "step"), named(s, "r", "step"));
-    p.read("in", seed.out("out"));
-    q.read("in", p.out("a"));
+    p.read("first", seed.out("out"));
+    q.read("first", p.out("a"));
     p.read("in", q.out("a")).iterated();
     r.read("in", q.out("b"));
     q.read("in", r.out("a")).iterated();
@@ -992,11 +1045,11 @@ fn overlapping_cycles(s: &Structure) -> (Node<'_>, Node<'_>, Node<'_>) {
 
 #[test]
 fn two_iterated_edges_closing_the_same_function_are_one_block() {
-    // `more` given its first value by the seed's `more`, or by the slot giving `in` its.
+    // `more` starting as the seed's `more`, or as the slot `in` starts as.
     let fed_both = |more: &str| built(|s| _ = closed_twice(s, more));
     let x = || Hand { input: (From::Seed, Some(From::Node(0, 0))), more: Some((From::Seed, Some(From::Node(0, 1)))) };
     blocks_as_by_hand(fed_both("more"), &["x"], &[x()]);
-    // One slot giving both inputs their first values (the seed items, as `s.more` gives):
+    // Both inputs starting as one slot (the seed items, as `s.more` gives):
     // each still takes its own edge's value from the second round on.
     blocks_as_by_hand(fed_both("out"), &["x"], &[x()]);
 }
@@ -1022,7 +1075,7 @@ fn partly_overlapping_cycles_are_one_block() {
 fn open_functions_read_after_the_rounds_run_over_the_last_rounds_state() {
     let tallied = built(|s| {
         let (seed, t, a) = (named(s, "s", "seed"), named(s, "t", "tally"), named(s, "a", "ask"));
-        t.read("in", seed.out("root"));
+        t.read("first", seed.out("root"));
         t.read("in", t.out("next")).iterated();
         a.read("f", t.out("count"));
         shows(s, "total", t, "total");
@@ -1047,7 +1100,7 @@ fn open_functions_read_after_the_rounds_run_over_the_last_rounds_state() {
 fn an_iterated_edge_of_other_than_items_is_a_type_mismatch() {
     let structure = built(|s| {
         let (seed, x) = (named(s, "s", "seed"), named(s, "x", "step"));
-        x.read("in", seed.out("out"));
+        x.read("first", seed.out("out"));
         x.read("in", x.out("last")).iterated();
         shows(s, "seen", x, "seen");
     });
@@ -1065,7 +1118,7 @@ fn an_iterated_edge_from_items_merely_emitted_is_a_type_mismatch() {
     let filtered = |fed_back: bool| {
         built(|s| {
             let (seed, x) = (named(s, "s", "seed"), named(s, "x", "filter"));
-            x.read("in", seed.out("out"));
+            x.read(if fed_back { "first" } else { "in" }, seed.out("out"));
             x.read("grid", seed.out("size"));
             if fed_back {
                 x.read("in", x.out("out")).iterated();
@@ -1092,7 +1145,7 @@ fn rounds_over_values_with_no_stored_form_are_type_mismatches() {
     let through = |component: &str| {
         built(|s| {
             let (seed, x) = (named(s, "s", "seed"), named(s, "x", component));
-            x.read("in", seed.out("out"));
+            x.read("first", seed.out("out"));
             x.read("in", x.out("a")).iterated();
             shows(s, "last", x, "last");
         })
@@ -1105,7 +1158,7 @@ fn rounds_over_values_with_no_stored_form_are_type_mismatches() {
     // Items emitted in the rounds and read after them, by another node.
     let read_after = built(|s| {
         let (seed, x, y) = (named(s, "s", "seed"), named(s, "x", "step_bare_seen"), named(s, "y", "pass"));
-        x.read("in", seed.out("out"));
+        x.read("first", seed.out("out"));
         x.read("in", x.out("a")).iterated();
         y.read("in", x.out("seen"));
         y.read("grid", seed.out("size"));

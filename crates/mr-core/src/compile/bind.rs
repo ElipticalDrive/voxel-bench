@@ -39,18 +39,22 @@ pub(super) fn bind_edges(m: &mut Making, structure: &BuiltStructure, arrivals: &
         edges.ends.push(end);
     }
     edges.late.done = vec![false; edges.late.open.len()];
+    // What an iterated edge feeds holds what the input it starts as holds until the first round
+    // ends: bound to that one's slot, it is read, written before and kept as that one is.
     for it in &edges.iterated {
-        let (n, i) = it.input;
-        let node = &m.nodes[n];
-        if node.bound[i].is_none() && !edges.refused.contains(&it.input) {
+        let ((n, i), node) = (it.input, &mut m.nodes[it.input.0]);
+        node.bound[i] = node.bound[it.start];
+        if node.bound[i].is_some() || edges.refused.contains(&it.input) {
+            continue;
+        }
+        if !edges.refused.contains(&(n, it.start)) {
+            let [fed, start] = [i, it.start].map(|i| format!("`{}.{}`", node.id, node.decl.inputs[i].name));
             errors.push(invalid(
                 &it.at,
-                format!(
-                    "{}.{} has no value for the first round: bind it by an edge that is not iterated too",
-                    node.id, node.decl.inputs[i].name
-                ),
+                format!("{fed} is fed back, and {start}, which it starts as, is not connected: the rounds have nothing to begin with"),
             ));
         }
+        edges.refused.insert(it.input);
     }
     for (n, node) in m.nodes.iter().enumerate() {
         let missing = missing_inputs(node, |i| edges.refused.contains(&(n, i)));
@@ -109,19 +113,25 @@ fn bind_edge(
         edges.unsure.insert(to.0);
         return None;
     }
-    if edge.iterated {
-        if edges.iterated.iter().any(|it| it.input == to) {
-            errors.push(invalid(&at, format!("{} already has an iterated edge", edge.to)));
-            edges.refused.insert(to);
-            return None;
-        }
-        edges.iterated.push(Iterated { at, from: structure.end_said(&edge.from), input: to, slot });
-        return Some(to);
-    }
-    if m.nodes[to.0].bound[to.1].is_some() {
-        errors.push(invalid(&at, format!("{} is already bound", edge.to)));
+    if let Some(k) = edges.ends.iter().position(|e| *e == Some(to)) {
+        let port = &edge.to.port;
+        errors.push(invalid(&at, format!(
+            "`{}` takes one edge and `{}` binds it already; several edges enter a node only as members of a list input (`{port}.0`, `{port}.1`) where its type declares one",
+            edge.to,
+            structure.edge_said(&structure.edges[k])
+        )));
         edges.refused.insert(to);
         return None;
+    }
+    if edge.iterated {
+        let inputs = &m.nodes[to.0].decl.inputs;
+        let Some(start) = inp.starts_as.and_then(|s| inputs.iter().position(|p| p.name == s && p.ty == inp.ty)) else {
+            errors.push(invalid(&at, format!("`{}` is fed back by an iterated edge and its type states no input it starts as", edge.to)));
+            edges.refused.insert(to);
+            return None;
+        };
+        edges.iterated.push(Iterated { at, from: structure.end_said(&edge.from), input: to, start, slot });
+        return Some(to);
     }
     let bound = if edge.late || (edge.asynchronous && !arrivals.iter().any(|a| a.node == edge.from.node)) {
         // Bound once every edge is: an open value to the node of the source's state as it ended
@@ -160,7 +170,7 @@ pub(super) struct Slots {
 
 /// Gives the late inputs `stored` and the fed inputs that need one slots of their own.
 pub(super) fn slots(m: &mut Making, stored: &[((usize, usize), LateOf)], iterated: &[Iterated]) -> Slots {
-    let late = late_slots(m, stored);
+    let late = late_slots(m, stored, iterated);
     let mut ports: Vec<Port> = m.nodes.iter().flat_map(|n| n.decl.outputs.iter().cloned()).collect();
     let mut writer = writers(&m.nodes);
     let mut lates: Vec<(usize, usize)> = late.iter().map(|(&l, &s)| (l, s)).collect();
@@ -169,14 +179,15 @@ pub(super) fn slots(m: &mut Making, stored: &[((usize, usize), LateOf)], iterate
         ports.push(ports[source].clone());
         writer.insert(l, writer[&source]);
     }
-    // A fed input whose node reads its first value's slot on another input too: a slot of its
-    // own, given that value before the first round.
+    // A fed input whose node reads its first value's slot on another input too (the one it starts
+    // as, where a function reads that): a slot of its own, given that value before the first round.
     let mut copies: HashMap<usize, usize> = HashMap::new();
     for it in iterated {
         let (n, i) = it.input;
-        let bound = &mut m.nodes[n].bound;
+        let Node { bound, decl, .. } = &mut m.nodes[n];
         let Some(first) = bound[i].filter(|&s| s < m.slot_count) else { continue };
-        if bound.iter().enumerate().any(|(j, b)| j != i && *b == Some(first)) {
+        let read = |j: usize| decl.functions.iter().any(|f| f.reads_input(j));
+        if bound.iter().enumerate().any(|(j, b)| j != i && *b == Some(first) && read(j)) {
             copies.insert(m.slot_count, first);
             ports.push(ports[first].clone());
             writer.insert(m.slot_count, writer[&first]);
@@ -187,8 +198,9 @@ pub(super) fn slots(m: &mut Making, stored: &[((usize, usize), LateOf)], iterate
     Slots { late, copies, ports, writer }
 }
 
-/// Binds the late inputs `stored` to slots of their own ([`Slots::late`]).
-fn late_slots(m: &mut Making, stored: &[((usize, usize), LateOf)]) -> HashMap<usize, usize> {
+/// Binds the late inputs `stored` to slots of their own ([`Slots::late`]), and with each the input
+/// fed from round to round that starts as it.
+fn late_slots(m: &mut Making, stored: &[((usize, usize), LateOf)], iterated: &[Iterated]) -> HashMap<usize, usize> {
     let mut late: HashMap<usize, usize> = HashMap::new();
     let mut todo = stored.to_vec();
     while !todo.is_empty() {
@@ -202,7 +214,10 @@ fn late_slots(m: &mut Making, stored: &[((usize, usize), LateOf)]) -> HashMap<us
                 },
             };
             late.insert(m.slot_count, source);
-            m.nodes[n].bound[i] = Some(m.slot_count);
+            let fed = iterated.iter().filter(|it| (it.input.0, it.start) == (n, i)).map(|it| it.input.1);
+            for i in fed.chain([i]) {
+                m.nodes[n].bound[i] = Some(m.slot_count);
+            }
             m.slot_count += 1;
             false
         });
@@ -297,10 +312,8 @@ pub(super) fn observed(
         };
         // Open functions that crossed a gate: those of the nodes made again past it.
         let (n, p) = crossed_root.get(&n).copied().unwrap_or((n, p));
-        let bound = match edges.iterated.iter().find(|it| it.input == to) {
-            Some(it) if edge.iterated => Some(it.slot),
-            _ => m.nodes[to.0].bound[to.1],
-        };
+        let fed = edges.iterated.iter().find(|it| it.input == to).map(|it| it.slot);
+        let bound = fed.or(m.nodes[to.0].bound[to.1]);
         // Bound to what is refused, it has no value to hand out.
         let Some(slot) = bound else { continue };
         // Those that arrived from another program: of the nodes made again for them.

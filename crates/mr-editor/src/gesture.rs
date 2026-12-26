@@ -1,6 +1,6 @@
 //! What a gesture or a command naming ends and items changes, as edits: edges connected and
 //! moved, a component changed, items copied and pasted. Each is one edit, so one step to undo.
-use mr_core::{BuiltStructure, structure::{EdgeSpec, End}};
+use mr_core::{BuiltStructure, structure::{EdgeSpec, End, NodeSpec}};
 
 use crate::{
     boundary::Change,
@@ -91,22 +91,28 @@ fn edge<'a>(graph: &'a BuiltStructure, id: &EdgeId) -> Option<&'a EdgeSpec> {
     graph.edges.iter().find(|e| EdgeId::of(e) == *id)
 }
 
-/// `from` bound to `to`. An input already bound takes it instead (the edge's marks kept),
-/// except an edge that closes a cycle: an iterated edge stands beside the first, so it is bound
-/// beside it.
-pub fn connect(graph: &BuiltStructure, id: EdgeId) -> Edit {
-    let first = graph.edges.iter().find(|e| e.to == id.to && Timing::of(e) != Timing::Iterated);
-    match first {
-        Some(e) if EdgeId::of(e) != id && !feeds(graph, &id.to.node, &id.from.node) && edge(graph, &id).is_none() => Edit::Rebind { edge: EdgeId::of(e), to: id },
-        _ => Edit::Bind(id),
+/// `from` bound to `to`. An input already bound takes it instead (the edge's marks kept), except
+/// an edge that closes a cycle: what is bound there goes to the input that one states it starts
+/// as, where nothing is bound. An iterated edge gives way with its mark to one closing no cycle.
+pub fn connect(library: &Described, graph: &BuiltStructure, id: EdgeId) -> Edit {
+    let Some(there) = graph.edges.iter().find(|e| e.to == id.to && EdgeId::of(e) != id) else {
+        return Edit::Bind(id);
+    };
+    let closes = feeds(graph, &id.to.node, &id.from.node);
+    let input = |n: &NodeSpec| library.component(&n.component)?.inputs.iter().find(|p| p.name == id.to.port);
+    let start = graph.nodes.iter().find(|n| n.id == id.to.node).and_then(input).and_then(|p| p.starts_as);
+    let start = start.map(|port| End { node: id.to.node.clone(), port: port.into() });
+    match start.filter(|s| closes && !there.iterated && !graph.edges.iter().any(|e| e.to == *s)) {
+        Some(to) => Edit::Several(vec![Edit::Rebind { edge: EdgeId::of(there), to: EdgeId { from: there.from.clone(), to } }, Edit::Bind(id)]),
+        None if there.iterated && !closes => Edit::Several(vec![Edit::Unbind(EdgeId::of(there)), Edit::Bind(id)]),
+        None => Edit::Rebind { edge: EdgeId::of(there), to: id },
     }
 }
 
 /// `id` moved to other ends, in place of what is bound there.
 pub fn rewire(graph: &BuiltStructure, id: &EdgeId, to: EdgeId) -> Edit {
     let moved = Edit::Rebind { edge: id.clone(), to: to.clone() };
-    let iterated = edge(graph, id).is_some_and(|e| e.iterated);
-    let there = graph.edges.iter().find(|e| id.to != to.to && e.to == to.to && e.iterated == iterated);
+    let there = graph.edges.iter().find(|e| id.to != to.to && e.to == to.to);
     match there {
         Some(e) => Edit::Several(vec![Edit::Unbind(EdgeId::of(e)), moved]),
         None => moved,

@@ -33,9 +33,10 @@
 //! marked `apart` never is, and an unmarked edge is fused where the rules allow. The compiled
 //! program shows how every edge came out and why ([`crate::Program::edges`]).
 //!
-//! Every edge carries its value within the run. An edge marked `iterated` closes a cycle
-//! within the run: the input it binds takes its other edge's value in the first round and
-//! this edge's value, written in the round before, in each round after; the system repeats the
+//! An input takes one edge. Every edge carries its value within the run. An edge marked `iterated` closes a cycle
+//! within the run: the input it binds takes the value of the input it states it starts as in
+//! the first round ([`crate::Port::starts_as`](fn@crate::Port::starts_as)) and this edge's value,
+//! written in the round before, in each round after; the system repeats the
 //! functions of the cycle until the edge carries nothing (see [`crate::Program`]). An edge
 //! marked `late` carries the value its output had at the end of the previous run, so a cycle
 //! it closes runs once per run; in the first run the input takes the empty value of its

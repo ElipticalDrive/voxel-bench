@@ -24,7 +24,7 @@ impl Build for Renderer {
         disc.volume(store.volume);
         disc.camera(cam.camera);
         disc.query(walk.query);
-        disc.tiles(seed.tiles);
+        disc.first(seed.tiles);
         disc.tiles(disc.children.iterated());
         shade.hits(disc.hits);
         shade.materials(world);

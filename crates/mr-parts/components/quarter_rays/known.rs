@@ -55,7 +55,7 @@ fn frame(tiles: Vec<Tile>, children: Vec<Tile>, hits: [Hit<Full>; 6]) -> Frame {
     let placed = |h: Hit<Full>| of(h).map_or(h, |(p, d)| h.with::<ray_query::Place>(|| p).with::<ray_query::Direction>(|| d));
     let hits: Vec<Hit<Full>> = hits.map(placed).to_vec();
     let hits = crate::edges::ray_query::laid::of(&hits);
-    Frame { inputs: vec![given(camera()), None, given(query), given(tiles), given(SIZE)], expect: vec![Some(Expect::stored(children)), Some(Expect::stored(hits))] }
+    Frame { inputs: vec![given(camera()), None, given(query), given(tiles), given(SIZE), None], expect: vec![Some(Expect::stored(children)), Some(Expect::stored(hits))] }
 }
 
 pub fn answers() -> Vec<Known> {

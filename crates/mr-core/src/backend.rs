@@ -565,7 +565,7 @@ pub struct Plan {
     /// run (its source): an output's, or another late slot's (a value two runs old).
     pub late: HashMap<usize, usize>,
     /// Slots given, before the first round of the rounds feeding them, the value another slot
-    /// (their source) holds then: the first value of an input fed by an iterated edge whose
+    /// (their source) holds then: what an input fed by an iterated edge starts as, where its
     /// node reads the same slot on another input, so rebinding it between rounds rebinds only
     /// that input (built code binds each slot once).
     pub copies: HashMap<usize, usize>,
@@ -637,14 +637,23 @@ impl Plan {
     }
     /// The slot whose value of this run input `i` of node `n`, bound late, holds where no value
     /// came before ([`Port::starts_as`](fn@Port::starts_as)); none where it states none, or
-    /// what it names is not bound or holds another type.
+    /// what it names is not bound, holds another type or is bound to the same slot (that of an
+    /// input an iterated edge feeds, starting as one bound late).
     pub(crate) fn start_of(&self, n: usize, i: usize) -> Option<usize> {
         let node = &self.nodes[n];
         let name = node.decl.inputs[i].starts_as?;
         let late = node.bound[i].filter(|l| self.late.contains_key(l))?;
         let from = node.bound[node.decl.inputs.iter().position(|p| p.name == name)?]?;
         let (a, b) = (&self.ports[from], &self.ports[late]);
-        ((a.ty, a.held) == (b.ty, b.held)).then_some(from)
+        (from != late && (a.ty, a.held) == (b.ty, b.held)).then_some(from)
+    }
+    /// What function `f` of node `n` reads the value of: each input it reads that is bound, with
+    /// its slot, and with one that starts as another's value ([`Plan::start_of`]) that other's slot
+    /// too. The one place that says so: what orders the run and finds what is read asks it.
+    pub(crate) fn slots_read(&self, n: usize, f: usize) -> impl Iterator<Item = (usize, usize)> + '_ {
+        let node = &self.nodes[n];
+        let read = (0..node.bound.len()).filter(move |&i| node.decl.functions[f].reads_input(i));
+        read.flat_map(move |i| [node.bound[i], self.start_of(n, i)].into_iter().flatten().map(move |s| (i, s)))
     }
     /// Which output of its node `slot` is (a late slot: its source).
     pub fn writer_port(&self, slot: usize) -> usize {

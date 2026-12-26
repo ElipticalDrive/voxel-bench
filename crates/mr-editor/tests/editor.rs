@@ -1155,16 +1155,25 @@ fn a_component_changed_keeps_what_both_have() {
 }
 
 #[test]
-fn edges_give_way_and_stand_beside() {
+fn edges_give_way_or_become_the_start() {
     let g = structure("discover");
     let iterated = g.edges.iter().find(|e| e.iterated).unwrap();
-    let first = g.edges.iter().find(|e| e.to == iterated.to && !e.iterated).unwrap();
-    let without = apply(&Content { header: String::new(), graph: g.clone() }, &Edit::Unbind(id(iterated))).unwrap().graph;
-    // The one closing a cycle stands beside the first; any other takes its place.
-    assert_eq!(gesture::connect(&without, id(iterated)), Edit::Bind(id(iterated)));
-    let other = End { node: without.inputs[0].name.clone(), port: mr_core::structure::INPUT_PORT.into() };
-    let to = EdgeId { from: other, to: first.to.clone() };
-    assert_eq!(gesture::connect(&g, to.clone()), Edit::Rebind { edge: id(first), to: to.clone() });
+    let first = g.edges.iter().find(|e| e.to.node == iterated.to.node && e.to.port == "first").unwrap();
+    let library = Described::new(&mr_parts::library());
+    let applied = |graph: &BuiltStructure, edit: &Edit| apply(&Content { header: String::new(), graph: graph.clone() }, edit).unwrap().graph;
+    // The one closing a cycle: what was bound there is then what the input starts as.
+    let plain = EdgeId { from: first.from.clone(), to: iterated.to.clone() };
+    let without = applied(&g, &Edit::Several(vec![Edit::Unbind(id(iterated)), Edit::Rebind { edge: id(first), to: plain.clone() }]));
+    let both = applied(&without, &gesture::connect(&library, &without, id(iterated)));
+    let marked = applied(&both, &Edit::SetTiming { edge: id(iterated), timing: Timing::Iterated });
+    assert_eq!(sorted(&marked), sorted(&g));
+    // Any other takes its place, with the mark of one closing a cycle gone.
+    let other = End { node: g.inputs[0].name.clone(), port: mr_core::structure::INPUT_PORT.into() };
+    let to = EdgeId { from: other.clone(), to: first.to.clone() };
+    assert_eq!(gesture::connect(&library, &g, to.clone()), Edit::Rebind { edge: id(first), to });
+    let given = applied(&g, &gesture::connect(&library, &g, EdgeId { from: other, to: iterated.to.clone() }));
+    let there: Vec<_> = given.edges.iter().filter(|e| e.to == iterated.to).map(Timing::of).collect();
+    assert_eq!(there, [Timing::InFrame]);
     // An edge moved to a bound input takes its place.
     let moved = gesture::rewire(&g, &id(iterated), EdgeId { from: iterated.from.clone(), to: g.edges[0].to.clone() });
     assert!(apply(&Content { header: String::new(), graph: g.clone() }, &moved).is_ok());

@@ -36,8 +36,9 @@
 //!
 //! Rounds: an edge marked `iterated` (carrying a set of emitted items) closes a cycle in the
 //! run. Its body (the functions on a path from a reader of the input it binds to the writer
-//! of its value) runs as one block, repeated: the input takes its first value from its other
-//! edge, then the value the round before wrote, until a round writes no items. Bodies sharing
+//! of its value) runs as one block, repeated: the input takes first the value of the input it
+//! starts as ([`crate::Port::starts_as`](fn@crate::Port::starts_as)), then the value the round
+//! before wrote, until a round writes no items. Bodies sharing
 //! a function are one block, repeated until none of its iterated edges carries items, each fed
 //! input taking its own edge's value. An output of the block read after it holds every
 //! round's value joined (emitted items one after the other, a unique scatter each index from
