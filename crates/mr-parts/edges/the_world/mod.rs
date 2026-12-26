@@ -47,19 +47,24 @@ pub fn port(name: &'static str) -> Port {
     Port { name, ..variant(0) }.parts(Parts { parts: PARTS, variant: mr_core::variant(variant), stated: &[], members: true, input_knobs: lighting::lights::day::INPUT_KNOBS }).generators(GENERATORS)
 }
 
-/// The world's generators ([`generators`]), each giving one member part; per part, the one
-/// covering most first: the geometry (random cells, growing and shrinking, before a world held
-/// in part, its parts arriving and leaving), the colours, the pictures, the light let through,
-/// the sky (a random one before a day's), the lights (a day's sun with a direction and a point
-/// light, before the sun alone and a random sun) and the media (of every shape, before one
+/// The world's generators ([`generators`]), each giving one member part; per part, its cases
+/// picked by hand first: the geometry (picked scripts, random cells growing and shrinking, a
+/// world held in part, its parts arriving and leaving), the colours, the pictures, the light let
+/// through, the sky (picked, random, a day's), the lights (a day's sun with a direction and a
+/// point light, before the sun alone and a random sun) and the media (of every shape, before one
 /// filling all of space). `stated_cells` is for tests planting a world by its knobs, no check's
 /// input.
 const GENERATORS: &[&str] = &[
+    "picked_changes",
     "random_changes",
     "passing_cells",
+    "picked_materials",
     "random_materials",
+    "picked_pictures",
     "random_pictures",
+    "picked_transmission",
     "random_transmission",
+    "picked_sky",
     "random_lights",
     "day_lights",
     "light_mix",

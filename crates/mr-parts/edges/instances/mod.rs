@@ -150,7 +150,7 @@ impl Element for Instance {
         Field { name: "m23", word: 11, number: Number::F32 },
     ];
     const TYPES: &'static [ApiType] = &[ApiType { api: "wgsl", name: "Instance", decls: WGSL }];
-    const GENERATORS: &'static [&'static str] = &["random_instances"];
+    const GENERATORS: &'static [&'static str] = &["picked_instances", "random_instances"];
     #[inline]
     fn write(&self, out: &mut Vec<u32>) {
         out.extend(self.m.iter().flatten().map(|v| v.to_bits()));

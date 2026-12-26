@@ -799,7 +799,7 @@ pub(crate) fn held_out(k: &mr_core::Knobs, output: usize) -> u32 {
 
 /// A port carrying triangles (as declared: holding no part); stored, one `Triangle` per item.
 pub fn port(name: &'static str) -> Port {
-    Port { name, ..variant(0) }.generators(&["random_triangles"])
+    Port { name, ..variant(0) }.generators(&["picked_triangles", "random_triangles"])
 }
 
 /// The mesh of `plain` holding the parts set in `held`: with the coordinates, triangle `k`'s from

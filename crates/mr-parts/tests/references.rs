@@ -657,13 +657,18 @@ fn in_k(id: &str, component: &str) -> NodeSpec {
 
 /// Three frames of the first output of `g`; `None` where the device does not open.
 fn three_frames(lib: &Library, g: &BuiltStructure) -> Option<Vec<Shown>> {
+    frames(lib, g, 3)
+}
+
+/// The first `n` frames of the first output of `g`; `None` where the device does not open.
+fn frames(lib: &Library, g: &BuiltStructure, n: usize) -> Option<Vec<Shown>> {
     let mut p = match mr_testing::compile_feeding(g, lib, Default::default()) {
         Ok(p) => p,
         Err(e) if unopened(&e) => return None,
         Err(e) => panic!("{g}{e:?}"),
     };
     let mut frame = || p.next_stored().unwrap_or_else(|f| panic!("{g}{f}")).remove(0);
-    Some((0..3).map(|_| frame()).map(|(_, words, stored)| (words.to_vec(), stored)).collect())
+    Some((0..n).map(|_| frame()).map(|(_, words, stored)| (words.to_vec(), stored)).collect())
 }
 
 fn probed(
@@ -730,6 +735,118 @@ fn a_generator_read_only_on_the_gpu_moves_as_natively() {
         }
     }
     assert!(found > 0, "no generator of open functions");
+}
+
+/// The elements generator `c`, named `name`, gives on its output `port` in a check's frames at each of `seeds`, as
+/// their words: of an open type, as its probe shows it, its other inputs fed as in a check.
+fn elements(lib: &Library, (name, c, port): (&str, &Component, &Port), seeds: impl Iterator<Item = u32>) -> BTreeSet<Vec<u32>> {
+    let made = lib.made();
+    let mut all = BTreeSet::new();
+    for seed in seeds {
+        let mut g = BuiltStructure::default();
+        g.nodes.push(node_of("g", name));
+        if c.knobs.iter().any(|k| k.name == "seed") {
+            g.nodes[0].knobs.push(("seed".into(), seed.into()));
+        }
+        fed_whole(&mut g, lib, "g", c);
+        if port.stored_form().is_some() {
+            show(&mut g, "out", &format!("g.{}", port.name));
+        } else {
+            let (probe, at) = mr_core::check::probe_of(&made, port.typed()).expect("a probe of an open type");
+            g.nodes.push(node_of("p", probe.name));
+            g.edges.push(link(&format!("g.{}", port.name), &format!("p.{}", probe.component.inputs[at].name)));
+            // What asks it is the same at every seed, but for the frame's number.
+            fed(&mut g, lib, "p", &probe.component, Some(at));
+            show(&mut g, "out", &format!("p.{}", probe.component.outputs[0].name));
+        }
+        for (words, stored) in frames(lib, &g, Sampling::FRAMES).expect("the CPU") {
+            all.extend(words.chunks(stored.words.max(1)).map(<[u32]>::to_vec));
+        }
+    }
+    all
+}
+
+/// The first generator a type lists, for each part its readers may read, gives cases picked by
+/// hand alone: what it gives at seeds a check does not use is all among what it gives at those
+/// it does. Asked of the generators reading no other type's value (what is made from others'
+/// gives as many as they do); some other generator of the library, drawing at random, is told
+/// so.
+#[test]
+fn the_first_generator_of_each_type_gives_picked_cases_alone() {
+    let _keep = mr_core::Keep::new();
+    let lib = mr_parts::library();
+    let made = lib.made();
+    // Each list once, whoever's port has it.
+    let lists: BTreeSet<&[&'static str]> = made.parts.iter().flat_map(|p| &p.component.inputs).map(|i| i.generators).collect();
+    let picked = |name: &str, c: &Component, port: &Port| {
+        let met = elements(&lib, (name, c, port), Sampling::default().seeds.into_iter());
+        assert!(!met.is_empty(), "{name} gives nothing");
+        elements(&lib, (name, c, port), 4..=12).is_subset(&met)
+    };
+    let (mut first, mut drawn) = (vec![], vec![]);
+    for list in lists {
+        let mut given: Vec<&str> = vec![];
+        for (k, p) in list.iter().filter_map(|g| made.part(g)).enumerate() {
+            let c = &p.component;
+            if p.meaning != Some(Meaning::Generator) || c.functions.iter().any(|f| f.reads.iter().any(|r| matches!(r, Read::Input { .. }))) {
+                continue;
+            }
+            let port = &c.outputs[0];
+            let leads = k == 0 || port.gives.iter().any(|g| !given.contains(g));
+            given.extend(&port.gives);
+            if picked(p.name, c, port) {
+                first.extend(leads.then_some(p.name));
+            } else {
+                assert!(!leads, "`{}`, listed first of {list:?} for {:?}, gives at other seeds what no check is fed: it lists no cases", p.name, port.gives);
+                drawn.push(p.name);
+            }
+        }
+    }
+    println!("picked, first of their type: {first:?}; drawn: {drawn:?}");
+    assert!(!first.is_empty() && !drawn.is_empty(), "{first:?} {drawn:?}");
+}
+
+/// Planted: a camera technique wrong only where the eye stands exactly on a corner of cells (it
+/// keeps the view of the frame before). Fed random views alone it scores as the technique does; fed as its type
+/// lists, the picked ones first, it scores worse.
+#[test]
+fn a_camera_wrong_only_on_a_corner_of_cells_scores_lower() {
+    use mr_parts::edges::camera_data::View;
+    let lib = mr_parts::library();
+    let made = lib.made();
+    let native = |a: &&str| lib.apis().iter().any(|(n, d)| n == a && d.facts.native);
+    let camera = lib.component("picked_camera").expect("a generator of cameras").outputs[0].typed();
+    let technique = made.parts.iter().find(|p| {
+        let c = &p.component;
+        let alone = |f: &FnDecl| f.writes.len() == 1 && f.writes_state();
+        p.meaning == Some(Meaning::Compared) && has_reference(&lib, c) && c.inputs.len() == 1 && c.inputs[0].typed() == TypeId::of::<View>()
+            && c.outputs[0].typed() == camera && c.functions.first().is_some_and(alone)
+    });
+    let mut right = technique.expect("a camera of a view alone").component.clone();
+    right.functions.iter_mut().for_each(|f| f.apis.retain(native));
+    right.code.retain(|(a, _)| native(a));
+    // Alike: the original in the same wrapping, dropping nothing.
+    let wrapped = |right: &Component, wrong: bool, random: bool| {
+        let (mut c, new) = (right.clone(), right.new.clone());
+        if random {
+            c.inputs[0].generators = &["random_pose"];
+        }
+        c.new = mr_core::node_maker(move |k| {
+            let on_corner = move |f: usize, io: &Io| wrong && f == 0 && io.input::<View>(0).eye.iter().all(|e| e.fract() == 0.0);
+            Box::new(Planted::dropping(new(k), on_corner))
+        });
+        c
+    };
+    let score = |wrong, random| {
+        let (mut planted, c) = (lib.clone(), wrapped(&right, wrong, random));
+        planted.components_mut().push(("planted", mr_core::component_maker(move || c.clone())));
+        check(&planted, "planted", &Sampling::default()).remove(0).outcome.expect("checked natively")
+    };
+    for (random, found) in [(true, false), (false, true)] {
+        let (good, bad) = (score(false, random), score(true, random));
+        println!("random alone {random}: {} of {} equal, planted {} of {}", good.equal, good.total, bad.equal, bad.total);
+        assert_eq!(bad.worse_than(&good), found, "random alone {random}");
+    }
 }
 
 /// Every generator's stored output written by a function with code on a native API and on

@@ -413,8 +413,20 @@ const GENERATOR: Kind = Kind {
     made_of: &[],
     all: |seen| meaning(seen, Meaning::Generator),
     promises: &[
-        // Those of picked cases are listed by no type yet, so no check is fed by them.
-        rule("T11e", Author, Untrue),
+        rule("T11e", Author, Walk {
+            ask: |seen, g| {
+                let made = seen.library.made();
+                let ports = made.parts.iter().flat_map(|p| p.component.inputs.iter().chain(&p.component.outputs));
+                let listed = ports.flat_map(|p| p.generators).any(|n| *n == g.name);
+                let said = g.of::<Component>().doc.contains("for tests that");
+                kept(listed != said, if listed { "a type lists it, and it says it is for tests alone" } else { "no type lists it, so no check is fed by it, and it does not say it is for tests alone" })
+            },
+            planted: || {
+                let unlisted = Component { meta: &[("is", "generator")], ..passer() };
+                (library(vec![unlisted.clone()], passes, vec![]), Thing::new("one", unlisted))
+            },
+        }),
+        rule("Q11s", Author, Test("references::the_first_generator_of_each_type_gives_picked_cases_alone")),
         rule("L4c", Program, Refusal {
             when: Compiled, by: "mr_core::compile::program::no_generator", ask: uncompiled, said: "belongs outside the structure",
             planted: || {

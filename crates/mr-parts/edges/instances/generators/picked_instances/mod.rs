@@ -1,10 +1,11 @@
 //! A generator of instances for the checks of components: each frame one of the lists of
-//! placements picked by hand below. `seed` chooses where among them it starts.
+//! placements picked by hand below. `seed` chooses where among them it starts. With `whole` 1 it
+//! gives those alone whose copies each place cells on cells ([`instances::WHOLE`]).
 use std::sync::Arc;
 
 use crate::edges::instances::{self, Instance};
 use crate::picked;
-use mr_core::{Component, FnDecl, Out};
+use mr_core::{Component, FnDecl, KnobDecl, Knobs, Out};
 
 /// The lists, each with why it is there.
 fn lists() -> picked::Cases<instances::Value> {
@@ -27,15 +28,20 @@ fn lists() -> picked::Cases<instances::Value> {
     .to_vec()
 }
 
+/// The lists the knobs keep.
+fn kept(k: &Knobs) -> picked::Cases<instances::Value> {
+    if k.get("whole") == 1.0 { picked::inside(lists(), &instances::WHOLE) } else { lists() }
+}
+
 pub type Is<'s> = crate::nodes::instances_source::InstancesSource<'s>;
 
 pub fn component() -> Component {
     picked::component(
         "Placements of copies of a mesh picked by hand, a list a frame.",
-        instances::port("instances"),
+        instances::port("instances").within(instances::WHOLE, &[("whole", 1.0)]),
         FnDecl { apis: vec!["scalar"], ..picked::give(Out::Emit) },
-        vec![],
-        |_| lists(),
+        vec![KnobDecl { name: "whole", default: Some(0.0), doc: "1: those alone whose copies each place cells on cells", step: 1.0, ..Default::default() }],
+        kept,
     )
 }
 
@@ -47,5 +53,13 @@ mod tests {
     fn a_check_meets_every_list_and_every_number_is_finite() {
         picked::holds(&lists());
         assert!(lists().iter().all(|(_, l)| l.iter().all(|i| i.m.iter().flatten().all(|v| v.is_finite()))));
+    }
+
+    /// Those whose copies place cells on cells, some with copies, are met whole within the region.
+    #[test]
+    fn a_check_meets_every_whole_list_of_the_region() {
+        let whole = picked::inside(lists(), &instances::WHOLE);
+        picked::holds(&whole);
+        assert!(whole.len() < lists().len() && whole.iter().any(|(_, l)| !l.is_empty()));
     }
 }

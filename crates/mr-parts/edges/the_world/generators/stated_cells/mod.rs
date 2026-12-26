@@ -63,7 +63,7 @@ pub fn component() -> Component {
         }],
         meta: &[("is", "generator")],
         ..Component::new(
-            "Two boxes of cells stated by its knobs, given once, for tests that plant a world.",
+            "Two boxes of cells stated by its knobs, given once: for tests that plant a world, which state what they want in it; no edge type lists it, so no check is fed by it.",
             mr_core::node_maker(|k: &Knobs| {
                 let boxed = |b: usize| {
                     let v = |i: usize| k.get(NAMES[b][i]) as i32;

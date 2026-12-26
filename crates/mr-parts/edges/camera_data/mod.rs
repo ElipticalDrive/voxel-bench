@@ -176,7 +176,7 @@ pub static COLUMNS: mr_core::Shape = mr_core::Shape::new(|words| {
 /// twelve words, the number last
 /// (field `frame`), in WGSL a `ViewNumbered`.
 pub fn port(name: &'static str) -> Port {
-    Port { name, ..variant(0) }.generators(&["random_pose"])
+    Port { name, ..variant(0) }.generators(&["picked_pose", "random_pose"])
 }
 
 /// The port of the type holding the parts `held` names (bit 0: [`FRAME`]; the features, bits 1

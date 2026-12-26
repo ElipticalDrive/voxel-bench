@@ -46,7 +46,7 @@ fn a_part_added_feeds_no_check_until_a_type_lists_it() {
     let lib = mr_parts::library();
     let made = lib.made();
     let consumer = lib.component(NAME).expect("listed");
-    let colours = consumer.inputs.iter().position(|i| i.generators.contains(&"random_colours")).expect("an input of colours");
+    let colours = consumer.inputs.iter().position(|i| i.generators.contains(&"picked_colours")).expect("an input of colours");
     assert!(consumer.inputs.iter().any(|i| i.generators.contains(&"pixel_hits")), "an input of hits");
 
     let mut planted = lib.clone();
@@ -62,7 +62,7 @@ fn a_part_added_feeds_no_check_until_a_type_lists_it() {
         let view = *of.inputs.iter().find(|i| i.name == "view").expect("the view");
         NodeType { is: Some(std::any::TypeId::of::<Planted>()), inputs: vec![view], outputs: of.outputs, form: &[MetaField::IS_COMPARED], ..Default::default() }
     }));
-    let colour = made.part("random_colours").expect("a generator").component.clone();
+    let colour = made.part("picked_colours").expect("a generator").component.clone();
     planted.components_mut().insert(0, ("a_planted_generator", component_maker(move || colour.clone())));
     assert_eq!(meta::meaning(&planted, &planted.component("a_planted_reference").unwrap()), Some(Meaning::Reference));
 
@@ -72,7 +72,7 @@ fn a_part_added_feeds_no_check_until_a_type_lists_it() {
 
     // Listed, it is fed: the planted library does differ where a type says so.
     let mut listing = consumer.clone();
-    listing.inputs[colours].generators = &["random_colours", "shaded_colours", "a_planted_generator"];
+    listing.inputs[colours].generators = &["picked_colours", "random_colours", "shaded_colours", "a_planted_generator"];
     planted.components_mut().iter_mut().find(|(n, _)| *n == NAME).unwrap().1 = component_maker(move || listing.clone());
     let listed = keyed(&planted, NAME);
     assert!(listed.keys().eq(before.keys()), "{listed:?} {before:?}");
