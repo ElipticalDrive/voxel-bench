@@ -79,18 +79,25 @@
   3 to 4; 5 to 8; and so on), each over that range's frames, eight ranges at most and so at most
   128 frames. It is coarse on purpose and shows how long settling takes; it is a measurement,
   never a pass or a fail (owner, 2026-12-26).
-  - **◇** This is a run of its own beside the ordinary check, which stays as it is: the view, the
-    world and every other input stand still while the frame's number goes on, so what changes is
-    the technique's own doing. An input that is the technique's own output of the frame before is
-    given that output by a late edge, and the reference's input the reference's own. Which input
-    that is follows from what the ports state: one that says what it starts as where no frame came
-    before, and that its node type does not call another input's value of before, takes the one
-    output of its type.
+  - **◇** This is a run of its own beside the ordinary check, which stays as it is. Frame 1 is fed
+    its generators' first values; from frame 2 on the view, the world and every other input stand
+    still at what the generators give at their next seed (one may give the same value every
+    frame), while the frame's number goes on, so there is something to settle
+    from and what changes after is the technique's own doing. An input that is the technique's own
+    output of the frame before is given that output by a late edge, and the reference's input the
+    reference's own. Which input that is follows from what the ports state: one that says what it
+    starts as where no frame came before, and that its node type does not call another input's
+    value of before, takes the one output of its type.
+  - **◇** Each frame is compared twice: with what the reference gives in the same frame, which
+    finds a fault that comes late, and with what it gives in the last frame, the settled result,
+    which shows how far there is still to go. Where the reference itself still changes, some frame
+    of each of its last two ranges differing from its last, the record says so.
   - **◇** It runs only at the default knobs and at the first place of each API, so the work grows
     by one run per API for a technique stating it, never per setting.
-  - **◇** The record holds it on one line per output, by the measure of the ordinary record: the
-    list of the share of elements differing and, for each kind of difference counted in steps, that
-    of the largest; beside each list its worst frame, which the mean over many frames would hide.
+  - **◇** The record holds it on one line per output, by the measure of the ordinary record: of each
+    comparison a list for the share of elements differing and one for the largest of each kind of
+    difference counted in steps, each of at most eight numbers; beside each list its worst frame,
+    which the mean over many frames would hide (against the settled result from frame 2 on).
 - **◇** A contract that leaves freedom (any box holding every cell, a set of faces in any order
   with hidden ones allowed) is judged by what it shows, so the freedoms allowed score fully.
   Likewise a component that gives the same result as another is accepted in its place as an

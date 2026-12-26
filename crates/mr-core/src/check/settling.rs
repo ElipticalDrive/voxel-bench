@@ -1,15 +1,23 @@
 //! How a component that needs time to settle comes to its result ([`Component::settles`]): beside
 //! its ordinary check, which stays as it is, it runs once per API over as many frames as it states,
 //! at its defaults, its first placement there and the first seed, fed as in the first way of its
-//! check. All it is fed stands still ([`Kept::Still`]), the frame's number going on, so that what
-//! changes is its own doing. An input that is its own earlier output is fed that output by a late
-//! edge, and the reference's its own ([`own_earlier`]).
+//! check. The first frame is fed its generators' first values; the second what they give at their
+//! next seed (one may give the same value every frame), which then stands still ([`Kept::Still`]),
+//! the frame's number going on: so there is something to settle from, and what changes after is its
+//! own doing. An input that is its own earlier output is fed that output by a late edge, and the
+//! reference's its own ([`own_earlier`]).
 //!
 //! Each frame is measured as the ordinary score is, output by output: the share of the elements
-//! differing from the reference's, and for each kind of difference counted in steps the largest.
-//! Of each the means over the ranges of frames between powers of two are kept (frame 1; 2; 3-4;
-//! 5-8; ...), coarse on purpose, and the worst frame, which a mean over many hides. It is a
-//! measurement, never judged.
+//! differing, and for each kind of difference counted in steps the largest. It is so compared
+//! twice: with what the reference gives in the same frame, which finds a fault of a late frame, and
+//! with what the reference gives in the last, the settled result, which says how far it still has
+//! to go ([`TO_GO`]). Where the reference itself still changed over the last two ranges, that is
+//! said: its last frame is then no settled result.
+//!
+//! Of each measure the means over the ranges of frames between powers of two are kept (frame 1; 2;
+//! 3-4; 5-8; ...), coarse on purpose, and the worst frame, which a mean over many hides (of what is
+//! to go from the second frame on, the first being of another value). It is a measurement, never
+//! judged.
 use super::*;
 
 /// The most frames a component states it needs to settle: eight ranges.
@@ -19,7 +27,13 @@ pub const MOST: u32 = 128;
 pub const SETTLING: &str = "settling=";
 
 /// The comment line a record holding a field of [`SETTLING`] adds to its head.
-pub const HEAD: &str = "# settling=N frames: over N frames of inputs standing still, the means over frame 1, 2, 3-4, 5-8, ... of the share of elements differing, and of the largest STEPS of each KIND counted in steps, each with its worst frame; a measurement, never judged.\n";
+pub const HEAD: &str = "# settling=N frames: fed one value in frame 1 and another, standing still, from frame 2 on, the means over frame 1, 2, 3-4, 5-8, ... of N of the share of elements differing from the reference's of the same frame, and of the largest STEPS of each KIND counted in steps, each with its worst frame; `to go`: the same against the reference's last frame, the settled result (its worst from frame 2 on), and `reference still changing` where that is none; a measurement, never judged.\n";
+
+/// What the name of a measure against the settled result starts with.
+pub const TO_GO: &str = "to go ";
+
+/// The field saying that the reference had not settled by the last frame.
+const CHANGING: &str = "reference still changing";
 
 /// What the share of elements differing is called among the measures of a [`Settled`].
 const DIFFERING: &str = "differing";
@@ -31,21 +45,32 @@ pub struct Settled {
     pub output: String,
     /// The frames it ran.
     pub frames: u32,
-    /// Per measure of a frame's score, how it went: first the share of the elements differing.
+    /// Whether the reference had not settled by the last frame: in each of the last two ranges some
+    /// frame of it differs from its last.
+    pub changing: bool,
+    /// Per measure of a frame's score, how it went: against the reference's same frame, then
+    /// against its last ([`TO_GO`]), of each first the share of the elements differing.
     pub measures: Vec<Course>,
 }
 
 /// How one measure of a frame's score went over the frames; its numbers of four digits.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Course {
-    /// `differing`, or the kind of difference whose largest steps it says.
+    /// `differing`, or the kind of difference whose largest steps it says; after [`TO_GO`] where
+    /// it is against the settled result.
     pub of: String,
     /// Its mean over each range of frames between powers of two: frame 1; 2; 3-4; 5-8; ...
     pub means: Vec<f64>,
-    /// Its largest value in a frame.
+    /// Its largest value in a frame (against the settled result: from the second on).
     pub worst: f64,
     /// The first frame of that value, counted from 1.
     pub at: usize,
+}
+
+/// The ranges between powers of two of `frames` frames (0 the first).
+fn ranges(frames: usize) -> impl DoubleEndedIterator<Item = std::ops::Range<usize>> {
+    let ends = (0..usize::BITS).map(|k| 1usize << k).take_while(move |&to| to < 2 * frames).collect::<Vec<_>>();
+    ends.into_iter().map(move |to| to / 2..to.min(frames))
 }
 
 /// `v` to four digits, as a record holds it.
@@ -54,18 +79,14 @@ fn short(v: f64) -> f64 {
 }
 
 impl Course {
-    /// Of measure `of`, `values` frame by frame.
-    fn new(of: &str, values: &[f64]) -> Course {
-        let mut means = vec![];
-        let (mut from, mut to) = (0, 1);
-        while from < values.len() {
-            let range = &values[from..to.min(values.len())];
-            means.push(short(range.iter().sum::<f64>() / range.len() as f64));
-            (from, to) = (to, 2 * to);
-        }
-        let worst = values.iter().copied().fold(0.0, f64::max);
-        let at = values.iter().position(|v| *v == worst).map_or(1, |k| k + 1);
-        Course { of: of.into(), means, worst: short(worst), at }
+    /// Of measure `of`, `values` frame by frame, its worst sought from frame `from` (0 the first,
+    /// where there are so many).
+    fn new(of: String, values: &[f64], from: usize) -> Course {
+        let means = ranges(values.len()).map(|r| short(values[r.clone()].iter().sum::<f64>() / r.len() as f64)).collect();
+        let from = from.min(values.len().saturating_sub(1));
+        let worst = values[from..].iter().copied().fold(0.0, f64::max);
+        let at = values[from..].iter().position(|v| *v == worst).map_or(1, |k| from + k + 1);
+        Course { of, means, worst: short(worst), at }
     }
 
     /// What [`Display`](std::fmt::Display) wrote.
@@ -91,8 +112,12 @@ impl Settled {
     pub(crate) fn read(output: &str, fields: &[&str]) -> Option<Settled> {
         let (head, measures) = fields.split_first()?;
         let frames = head.strip_prefix(SETTLING)?.strip_suffix(" frames")?.parse().ok()?;
+        let (changing, measures) = match measures {
+            [CHANGING, rest @ ..] => (true, rest),
+            _ => (false, measures),
+        };
         let measures = measures.iter().map(|m| Course::read(m)).collect::<Option<_>>()?;
-        Some(Settled { output: output.into(), frames, measures })
+        Some(Settled { output: output.into(), frames, changing, measures })
     }
 }
 
@@ -100,6 +125,9 @@ impl Settled {
 impl std::fmt::Display for Settled {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         write!(f, "{SETTLING}{} frames", self.frames)?;
+        if self.changing {
+            write!(f, "\t{CHANGING}")?;
+        }
         self.measures.iter().try_for_each(|m| write!(f, "\t{m}"))
     }
 }
@@ -161,27 +189,61 @@ impl Settling<'_> {
         let fed = self.standing_still(&candidates, &own, ranks);
         let mut p = Program::compile_fed(&fed, self.lib, self.options).map_err(|e| refused(&[e]))?;
         let contract = probes_contract(self.c, self.r);
-        let mut courses: Vec<Frames> = vec![];
-        for frame in 0..self.frames as usize {
-            let outputs = p.next_stored().map_err(|why| failed(&format!("frame {}", frame + 1), &why))?;
-            let outputs = candidates.as_asked(outputs);
-            for (out, words, stored) in &outputs {
-                let zeros = if contract { vec![0; words.len()] } else { vec![] };
-                let answer = |k| outputs.iter().find(|(n, ..)| *n == ref_output(out, k)).map(|(_, w, _)| &w[..]);
-                let answers: Vec<&[u32]> = if contract { vec![&zeros] } else { (0..ranks).map_while(answer).collect() };
-                if answers.is_empty() {
-                    continue;
-                }
+        // Every frame is kept, its words shared: the last says the settled result.
+        let mut run = vec![];
+        for frame in 1..=self.frames {
+            if frame == 2 {
+                self.next_seeds(&fed, &mut p).map_err(|why| failed("the values of frame 2", &why))?;
+            }
+            let outputs = p.next_stored().map_err(|why| failed(&format!("frame {frame}"), &why))?;
+            run.push(candidates.as_asked(outputs));
+        }
+        let words = |frame: usize, name: &str| run[frame].iter().find(|(n, ..)| n == name).map(|(_, w, _)| &w[..]);
+        let answers = |frame: usize, out: &str| (0..ranks).map_while(|k| words(frame, &ref_output(out, k))).collect::<Vec<_>>();
+        let (frames, last) = (run.len(), run.len() - 1);
+        let mut settled = vec![];
+        for (out, _, stored) in &run[last] {
+            let against = |name: &str, frame: usize, theirs: &[&[u32]]| {
                 let mut compared = Compared::new(out, stored);
-                compared.add_any(words, &answers);
-                let k = courses.iter().position(|c| c.output == *out).unwrap_or_else(|| {
-                    courses.push(Frames { output: out.clone(), measures: vec![(DIFFERING, vec![])], compared: 0 });
-                    courses.len() - 1
-                });
-                courses[k].add(frame, &compared);
+                compared.add_any(words(frame, name).unwrap_or_default(), theirs);
+                compared
+            };
+            let same_frame: Vec<Compared> = if contract {
+                let zeros = |f: usize| vec![0; words(f, out).map_or(0, <[u32]>::len)];
+                (0..frames).map(|f| against(out, f, &[&zeros(f)])).collect()
+            } else if answers(last, out).is_empty() {
+                continue;
+            } else {
+                (0..frames).map(|f| against(out, f, &answers(f, out))).collect()
+            };
+            if same_frame.iter().all(|c| c.total == 0) {
+                continue;
+            }
+            let mut measures = courses("", &same_frame, 0);
+            // A contract kept has no result to settle to.
+            let mut changing = false;
+            if !contract {
+                let end = answers(last, out);
+                measures.extend(courses(TO_GO, &(0..frames).map(|f| against(out, f, &end)).collect::<Vec<_>>(), 1));
+                let moved = |f: usize| against(&ref_output(out, 0), f, &end[..1]).equal < end[0].len() / stored.words.max(1);
+                changing = frames > 1 && ranges(frames).rev().take(2).all(|mut r| r.any(moved));
+            }
+            settled.push(Settled { output: out.clone(), frames: self.frames, changing, measures });
+        }
+        Ok(settled)
+    }
+
+    /// Sets each generator of `fed` declaring a knob `seed` to its next one in its program `p`:
+    /// one may give the same value every frame, and another only at another seed.
+    fn next_seeds(&self, fed: &Generated, p: &mut Program) -> Result<(), String> {
+        for (_, n) in &fed.generators {
+            let declared = self.lib.component(&n.component).and_then(|c| c.knobs.iter().find(|k| k.name == "seed").map(|k| k.default_value()));
+            if let Some(default) = declared {
+                let seed = n.knobs.iter().rev().find(|(k, _)| k == "seed").map_or(default, |(_, v)| *v);
+                p.set_knob(&n.id, "seed", seed + 1.0)?;
             }
         }
-        Ok(courses.into_iter().filter(|c| c.compared > 0).map(|c| c.settled(self.frames)).collect())
+        Ok(())
     }
 
     /// The structure of its check fed so: each value entering it stands still, and each input of
@@ -207,36 +269,22 @@ impl Settling<'_> {
     }
 }
 
-/// The measures of one output, frame by frame.
-struct Frames {
-    output: String,
-    /// Each by what it is of, its value per frame.
-    measures: Vec<(&'static str, Vec<f64>)>,
-    /// The elements compared in all.
-    compared: usize,
-}
-
-impl Frames {
-    /// Takes in frame `frame` (the first 0), compared so: a kind first met now was 0 before.
-    fn add(&mut self, frame: usize, c: &Compared) {
-        self.compared += c.total;
-        let steps = c.kinds.iter().filter_map(|k| Some((k.name, k.largest? as f64)));
-        let share = (c.total - c.equal) as f64 / c.total.max(1) as f64;
-        for (of, value) in std::iter::once((DIFFERING, share)).chain(steps) {
-            let k = self.measures.iter().position(|m| m.0 == of).unwrap_or_else(|| {
-                self.measures.push((of, vec![]));
-                self.measures.len() - 1
-            });
-            let values = &mut self.measures[k].1;
-            values.resize(frame, 0.0);
-            values.push(value);
+/// The measures of an output compared frame by frame so, their names after `prefix`, the worst of
+/// each sought from frame `from` (0 the first): the share of the elements differing, then per kind
+/// counted in steps the largest, 0 in a frame without it.
+fn courses(prefix: &str, frames: &[Compared], from: usize) -> Vec<Course> {
+    let share: Vec<f64> = frames.iter().map(|c| (c.total - c.equal) as f64 / c.total.max(1) as f64).collect();
+    let mut kinds: Vec<&str> = vec![];
+    for k in frames.iter().flat_map(|c| &c.kinds).filter(|k| k.largest.is_some()) {
+        if !kinds.contains(&k.name) {
+            kinds.push(k.name);
         }
     }
-
-    fn settled(mut self, frames: u32) -> Settled {
-        self.measures.iter_mut().for_each(|m| m.1.resize(frames as usize, 0.0));
-        Settled { output: self.output, frames, measures: self.measures.iter().map(|(of, values)| Course::new(of, values)).collect() }
-    }
+    let steps = kinds.into_iter().map(|name| {
+        let largest = |c: &Compared| c.kind(name).and_then(|k| k.largest).unwrap_or(0) as f64;
+        Course::new(format!("{prefix}{name}"), &frames.iter().map(largest).collect::<Vec<_>>(), from)
+    });
+    std::iter::once(Course::new(format!("{prefix}{DIFFERING}"), &share, from)).chain(steps).collect()
 }
 
 #[cfg(test)]
@@ -244,17 +292,17 @@ mod tests {
     use super::*;
 
     /// The means are over frame 1, 2, 3-4, 5-8, ...: at most eight; the worst frame is the first of
-    /// the largest value; the line reads back as it was, and no other does.
+    /// the largest value, of those from which it is sought; the line reads back as it was, and no other does.
     #[test]
     fn a_course_is_its_means_over_ranges_doubling() {
         let one_bad: Vec<f64> = (1..=128).map(|f| if f == 70 { 1.0 } else { 0.0 }).collect();
-        let c = Course::new("differing", &one_bad);
+        let c = Course::new("differing".into(), &one_bad, 0);
         assert_eq!((&c.means[..], c.worst, c.at), (&[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.01562][..], 1.0, 70));
-        let falling = Course::new("level", &[8.0, 4.0, 2.0, 1.0]);
-        assert_eq!((&falling.means[..], falling.worst, falling.at), (&[8.0, 4.0, 1.5][..], 8.0, 1));
-        let settled = Settled { output: "out".into(), frames: 128, measures: vec![c, falling] };
+        let falling = Course::new("to go level".into(), &[8.0, 4.0, 2.0, 1.0], 1);
+        assert_eq!((&falling.means[..], falling.worst, falling.at), (&[8.0, 4.0, 1.5][..], 4.0, 2));
+        let settled = Settled { output: "out".into(), frames: 128, changing: true, measures: vec![c, falling] };
         let line = settled.to_string();
-        assert_eq!(line, "settling=128 frames\tdiffering=0,0,0,0,0,0,0,0.01562 worst 1 at 70\tlevel=8,4,1.5 worst 8 at 1");
+        assert_eq!(line, "settling=128 frames\treference still changing\tdiffering=0,0,0,0,0,0,0,0.01562 worst 1 at 70\tto go level=8,4,1.5 worst 4 at 2");
         assert_eq!(Settled::read("out", &line.split('\t').collect::<Vec<_>>()), Some(settled));
         for wrong in ["settling=x frames", "settling=8 frames\tdiffering=0", "settling=8 frames\tdiffering=0,x worst 0 at 1"] {
             assert_eq!(Settled::read("out", &wrong.split('\t').collect::<Vec<_>>()), None, "{wrong}");

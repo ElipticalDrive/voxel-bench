@@ -2163,7 +2163,8 @@ fn types(api: &'static str, name: &'static str) -> &'static [ApiType] {
 /// frames' readings it misses, natively, the lower it scores), and the same giving each level
 /// [`OFF`](changing::OFF) rounding steps up, as it states ([`ROUNDED`](changing::ROUNDED)). For
 /// the measure of how a component settles, three that need time, native ([`TIRING`](changing::TIRING),
-/// [`CALMING`](changing::CALMING), [`SUMMED`](changing::SUMMED)).
+/// [`CALMING`](changing::CALMING), [`SUMMED`](changing::SUMMED)), and one going to its result by
+/// known steps ([`NEARING`](changing::NEARING)).
 pub mod changing {
     use std::any::TypeId;
 
@@ -2191,6 +2192,12 @@ pub mod changing {
     /// exactly; its reference adds them exactly.
     pub const SUMMED: &str = "planted_summed";
     const SUMS: &str = "planted_sums";
+    /// Goes an eighth of the way to its amounts each frame, as its reference does; its amounts
+    /// ([`AMOUNTS`]) are [`STEP`] more at the next seed, so all it does in eight frames is exact.
+    pub const NEARING: &str = "planted_nearing";
+    const NEARED: &str = "planted_neared";
+    const AMOUNTS: &str = "planted_amounts";
+    pub const STEP: u32 = 8u32.pow(7);
 
     /// The function of [`KEPT`] writing its state.
     pub const TAKE: usize = 0;
@@ -2224,6 +2231,15 @@ pub mod changing {
         const MEASURE: Option<fn(&Level, &Level) -> Vec<Difference>> = Some(|a, b| {
             let steps = mr_core::math::rounding_steps(a.0, b.0);
             if a.0.to_bits() == b.0.to_bits() { vec![] } else { vec![Difference { kind: "level", steps: Some(steps) }] }
+        }););
+
+    /// An amount, told from another by how much they differ.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Amount(pub u32);
+
+    one_word!(Amount, None, |v: u32| v, |w: u32| w, const GENERATORS: &'static [&'static str] = &[AMOUNTS];,
+        const MEASURE: Option<fn(&Amount, &Amount) -> Vec<Difference>> = Some(|a, b| {
+            if a == b { vec![] } else { vec![Difference { kind: "amount", steps: Some(a.0.abs_diff(b.0).into()) }] }
         }););
 
     /// The level of reading `r`, `off` rounding steps up.
@@ -2469,6 +2485,64 @@ fn $self.give(px: vec2<u32>, extent: vec2<u32>) -> f32 {
         if reference { Component { known: mr_core::known_maker(known), ..c } } else { Component { loss: Loss::Design, settles: Some(32), ..c } }
     }
 
+    fn amounts(name: &'static str) -> Port {
+        let mut port = elements::<Amount>("amounts", apis(&crate::library()), "u32");
+        port.name = name;
+        port
+    }
+
+    struct Rising(u32);
+
+    impl DynNode for Rising {
+        fn call(&mut self, _: usize, io: &mut Io) {
+            io.put(0, (0..4).map(|i| Amount(i + self.0 * STEP)).collect::<Vec<_>>());
+        }
+    }
+
+    /// The generator [`AMOUNTS`].
+    fn rising() -> Component {
+        Component {
+            outputs: vec![amounts("amounts")],
+            knobs: vec![KnobDecl { name: "seed", default: Some(1.0), doc: "how many steps high", ..Default::default() }],
+            functions: vec![once("rise", vec![], vec![ONE])],
+            meta: &[("is", "generator")],
+            ..Component::new(
+                "Planted: amounts, the same every frame, a step higher at the next seed.",
+                mr_core::node_maker(|k| Box::new(Rising(k.get("seed") as u32 % 64))),
+            )
+        }
+    }
+
+    struct Nearing;
+
+    impl DynNode for Nearing {
+        fn call(&mut self, _: usize, io: &mut Io) {
+            let near = |(a, l): (&Amount, &Amount)| Amount((i64::from(l.0) + (i64::from(a.0) - i64::from(l.0)) / 8) as u32);
+            let all: Vec<Amount> = io.input::<Vec<Amount>>(0).iter().zip(io.input::<Vec<Amount>>(1)).map(near).collect();
+            io.put(0, all);
+        }
+    }
+
+    /// The technique [`NEARING`], or its reference.
+    fn nearing(reference: bool) -> Component {
+        let known = || {
+            let two = |name, a: [u32; 2], last: [u32; 2], near: [u32; 2]| {
+                let inputs = [a, last].map(|v| given(v.map(Amount).to_vec())).into();
+                Known { name, at: vec![], frames: vec![Frame { inputs, expect: vec![Some(Expect::stored(near.map(Amount).to_vec()))] }] }
+            };
+            vec![two("up", [8, 80], [0, 0], [1, 10]), two("down", [0, 5], [64, 5], [56, 5])]
+        };
+        let last = Read::Input { input: 1, how: Access::AtAny };
+        let c = Component {
+            inputs: vec![amounts("amounts"), amounts("last").starts_as("amounts")],
+            outputs: vec![amounts("near")],
+            functions: vec![once("near", vec![ALL, last], vec![ONE])],
+            meta: if reference { &[("is", "reference")] } else { &[("is", "technique")] },
+            ..Component::new("Planted: an eighth of the way from its last amounts to those given.", mr_core::node_maker(|_| Box::new(Nearing)))
+        };
+        if reference { Component { known: mr_core::known_maker(known), ..c } } else { Component { settles: Some(8), ..c } }
+    }
+
     /// This crate's library with these node types and components, last.
     pub fn library() -> Library {
         let mut lib = crate::library();
@@ -2485,6 +2559,22 @@ fn $self.give(px: vec2<u32>, extent: vec2<u32>) -> f32 {
                 is: Some(TypeId::of::<Whole>()),
                 inputs: vec![InputOf::new("readings", EdgeOf::of::<Vec<Reading>>())],
                 outputs: vec![OutputOf::new("levels", EdgeOf::of::<Vec<Level>>())],
+                form: &[MetaField::IS_COMPARED],
+                ..Default::default()
+            }),
+            ("planted_rising", || NodeType {
+                doc: "Gives amounts.",
+                is: Some(TypeId::of::<Rising>()),
+                outputs: vec![OutputOf::new("amounts", EdgeOf::of::<Vec<Amount>>())],
+                form: &[MetaField::IS_SOURCE],
+                ..Default::default()
+            }),
+            ("planted_nears", || NodeType {
+                doc: "Goes from the amounts of the frame before towards those given.",
+                is: Some(TypeId::of::<Nearing>()),
+                inputs: ["amounts", "last"].map(|name| InputOf::new(name, EdgeOf::of::<Vec<Amount>>())).into(),
+                outputs: vec![OutputOf::new("near", EdgeOf::of::<Vec<Amount>>())],
+                of: vec![("near", vec!["amounts"])],
                 form: &[MetaField::IS_COMPARED],
                 ..Default::default()
             }),
@@ -2507,6 +2597,9 @@ fn $self.give(px: vec2<u32>, extent: vec2<u32>) -> f32 {
             (TIRING, mr_core::component_of::<Whole>(|| timed(true))),
             (CALMING, mr_core::component_of::<Whole>(|| timed(false))),
             (SUMS, mr_core::component_of::<Sums>(|| sums(true))),
+            (AMOUNTS, mr_core::component_of::<Rising>(rising)),
+            (NEARED, mr_core::component_of::<Nearing>(|| nearing(true))),
+            (NEARING, mr_core::component_of::<Nearing>(|| nearing(false))),
             (SUMMED, mr_core::component_of::<Sums>(|| sums(false))),
         ]);
         lib

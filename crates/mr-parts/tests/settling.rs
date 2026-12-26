@@ -8,7 +8,7 @@ use mr_core::check::settling::{Course, SETTLING, Settled};
 use mr_core::check::{Sampling, Score, check};
 use mr_core::guard::{Records, failures};
 use mr_core::{Component, Library, meta};
-use mr_parts::planted::changing::{self, CALMING, EXCITED, KEPT, SUMMED, TIRED, TIRING};
+use mr_parts::planted::changing::{self, CALMING, EXCITED, KEPT, NEARING, STEP, SUMMED, TIRED, TIRING};
 
 /// [`changing::library`], its component `name` stating that it settles within `frames`.
 fn stating(name: &str, frames: Option<u32>) -> Library {
@@ -52,15 +52,49 @@ fn a_fault_of_a_late_frame_shows_in_its_range() {
     assert_eq!((wrong.worst, wrong.at), (1.0, TIRED as usize));
 }
 
-/// Off by half as much each frame its readings stay: they do, so its steps fall to none. Were what
+/// Off by half as much each frame its readings stay: they do from the second, so its steps fall to none. Were what
 /// it is fed not standing still, they would never.
 #[test]
 fn a_result_settling_falls_from_range_to_range() {
     let s = settled(CALMING);
     let steps = course(&s, "level");
     assert_eq!((steps.means[0], steps.worst, steps.at), (EXCITED as f64, EXCITED as f64, 1));
-    assert!(steps.means.windows(2).all(|m| m[1] < m[0] || m == [0.0, 0.0]) && steps.means[7] == 0.0, "{s}");
-    assert_eq!(course(&s, "differing").means[..], [1.0, 1.0, 1.0, 0.75, 0.0, 0.0, 0.0, 0.0]);
+    assert_eq!(steps.means[..], [64.0, 64.0, 24.0, 3.75, 0.0, 0.0, 0.0, 0.0]);
+    assert_eq!(course(&s, "differing").means[..], [1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0]);
+    // Its reference keeps nothing, so it is settled from the second frame.
+    assert!(!s.changing && course(&s, "to go level").means[4..].iter().all(|m| *m == 0.0), "{s}");
+}
+
+/// Going an eighth of the way each frame from amounts given in the first frame to others given
+/// from the second: after k frames (7/8)^(k-1) of the step is left. Of a step of 8^7 that is
+/// 8^(8-k) 7^(k-1), and to the eighth frame, the last, 7^7 less: 1273609, 1011465, 782089, 581385,
+/// 405769, 252105, 117649, 0. It equals its reference in every frame, which has not settled by then.
+#[test]
+fn a_blend_of_an_eighth_nears_its_result_as_worked_by_hand() {
+    assert_eq!(STEP, 2_097_152);
+    let s = settled(NEARING);
+    assert_eq!((s.frames, s.changing), (8, true));
+    assert_eq!(course(&s, "differing").means[..], [0.0; 4]);
+    let left = course(&s, "to go amount");
+    // To four digits: 1273609; 1011465; (782089 + 581385) / 2; (405769 + 252105 + 117649) / 4.
+    assert_eq!(left.means[..], [1_274_000.0, 1_011_000.0, 681_700.0, 193_900.0]);
+    assert_eq!((left.worst, left.at), (1_011_000.0, 2));
+    assert_eq!(course(&s, "to go differing").means[..], [1.0, 1.0, 1.0, 0.75]);
+}
+
+/// The shipped blend with the frame before nears its settled result from range to range, equal to
+/// its reference in every frame.
+#[test]
+fn a_shipped_history_settles() {
+    let scores = checked(&mr_parts::library(), "temporal_accumulate");
+    let all: Vec<&Settled> = scores.iter().filter_map(|s| s.outcome.as_ref().ok()).flat_map(|i| &i.outputs).filter_map(|o| o.settled.as_ref()).collect();
+    assert!(!all.is_empty());
+    for s in all {
+        println!("{s}");
+        assert!(course(s, "differing").means.iter().all(|m| *m == 0.0), "{s}");
+        let left = course(s, "to go differing");
+        assert!(left.means[1] > 0.0 && left.means.windows(2).skip(1).all(|m| m[1] <= m[0]) && left.means[7] < left.means[1], "{s}");
+    }
 }
 
 /// Exact on any two inputs its check feeds it, and wrong once its own sums, fed back, have grown:
@@ -72,6 +106,7 @@ fn an_error_of_what_is_fed_back_shows() {
     let s = settled(SUMMED);
     let wrong = course(&s, "differing");
     assert_eq!((s.frames, wrong.means.len()), (32, 6));
+    assert!(s.changing, "sums never settle: {s}");
     assert!(wrong.means[..4].iter().all(|m| *m == 0.0) && wrong.means[5] > 0.0, "{s}");
 }
 

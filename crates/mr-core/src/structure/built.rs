@@ -149,8 +149,9 @@ pub enum Kept {
     /// Each run what reached it the run before, in the first run what reaches it then: on the edge
     /// into an input that is another's value of before ([`crate::NodeType::before`]).
     Behind,
-    /// Each run what reached it in the first: a value standing still, of a type whose values are
-    /// changes ([`crate::Port::changes`](fn@crate::Port::changes)) none after the first. The number
+    /// The first run what reaches it, each later one what reached it in the second: another value
+    /// first, then one standing still, of a type whose values are changes
+    /// ([`crate::Port::changes`](fn@crate::Port::changes)) none after the second. The number
     /// of its frame, where it holds one ([`crate::Port::numbered`](fn@crate::Port::numbered)), goes
     /// on by one a run.
     Still,

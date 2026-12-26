@@ -52,7 +52,7 @@
 //!
 //! In a check's structure a gate may instead be a run behind or stand still ([`GateSpec::holds`]): it
 //! has no link, and hands on what reached it the run before (in its first run what reaches it
-//! then), or in its first run, stored values and open functions alike.
+//! then), or in its second, stored values and open functions alike.
 //!
 //! What a far machine runs stands among the gates as one node of the system's own
 //! ([`crate::far`]): an edge from or to a node there is one from or to that node, the gates it
@@ -895,11 +895,11 @@ enum Over {
 /// What a gate standing still holds ([`Kept::Still`]).
 #[derive(Default)]
 struct Still {
-    /// The words and the header that reached it first; none before.
-    first: Option<(Vec<u32>, Vec<u32>)>,
-    /// The runs since.
-    since: u32,
-    /// Whether the words are changes: none after the first.
+    /// The words and the header it gave last, before what goes on in them went on.
+    held: (Vec<u32>, Vec<u32>),
+    /// The runs so far.
+    runs: u32,
+    /// Whether the words are changes: none after the second run.
     changes: bool,
     /// The word holding the number of the value's frame, if one does.
     number: Option<usize>,
@@ -908,13 +908,19 @@ struct Still {
 impl Still {
     /// What it gives where `now` reaches it.
     fn give(&mut self, now: (Vec<u32>, Vec<u32>)) -> (Vec<u32>, Vec<u32>) {
-        let Some((words, header)) = &self.first else { return self.first.insert(now).clone() };
-        self.since += 1;
-        let mut words = if self.changes { vec![] } else { words.clone() };
-        if let Some(n) = self.number.and_then(|n| words.get_mut(n)) {
-            *n = n.wrapping_add(self.since);
+        self.runs += 1;
+        let Some(since) = self.runs.checked_sub(2).filter(|&n| n > 0) else {
+            self.held = now;
+            return self.held.clone();
+        };
+        let (mut words, header) = self.held.clone();
+        if self.changes {
+            words.clear();
         }
-        (words, header.clone())
+        if let Some(n) = self.number.and_then(|n| words.get_mut(n)) {
+            *n = n.wrapping_add(since);
+        }
+        (words, header)
     }
 }
 
@@ -1359,18 +1365,19 @@ fn pass_back(from: TcpStream, to: TcpStream, setting: Setting, closing: &Closing
 mod tests {
     use super::*;
 
-    /// A gate standing still gives each run what reached it first, but for the number of its frame,
-    /// which goes on by one a run; of changes, none after the first.
+    /// A gate standing still gives the first run what reaches it, and each later one what reached it
+    /// in the second, but for the number of its frame, which goes on by one a run; of changes, none
+    /// after the second.
     #[test]
-    fn a_value_standing_still_is_the_first_its_frames_number_going_on() {
+    fn a_value_standing_still_is_the_second_its_frames_number_going_on() {
         let given = |still: Still| {
             let mut gate = Over::Still(Box::new(still));
-            [[5, 7], [6, 8], [9, 1]].map(|v| gate.cross(v.to_vec(), vec![v[0]]))
+            [[5, 7], [6, 8], [9, 1], [2, 2]].map(|v| gate.cross(v.to_vec(), vec![v[0]]))
         };
-        assert_eq!(given(Still::default()), [(vec![5, 7], vec![5]), (vec![5, 7], vec![5]), (vec![5, 7], vec![5])]);
+        assert_eq!(given(Still::default()), [(vec![5, 7], vec![5]), (vec![6, 8], vec![6]), (vec![6, 8], vec![6]), (vec![6, 8], vec![6])]);
         let numbered = given(Still { number: Some(1), ..Still::default() });
-        assert_eq!(numbered.map(|v| v.0), [vec![5, 7], vec![5, 8], vec![5, 9]]);
+        assert_eq!(numbered.map(|v| v.0), [vec![5, 7], vec![6, 8], vec![6, 9], vec![6, 10]]);
         let changes = given(Still { changes: true, ..Still::default() });
-        assert_eq!(changes.map(|v| v.0), [vec![5, 7], vec![], vec![]]);
+        assert_eq!(changes.map(|v| v.0), [vec![5, 7], vec![6, 8], vec![], vec![]]);
     }
 }

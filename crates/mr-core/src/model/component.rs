@@ -45,7 +45,7 @@ pub struct Component {
     pub loss: Loss,
     /// Of one that needs time to settle, building up its result from frame to frame: how many
     /// frames that takes at most, a power of two up to [`crate::check::settling::MOST`]. Its score
-    /// is then also measured over that many frames of inputs standing still
+    /// is then also measured over that many frames of inputs standing still from the second
     /// ([`crate::check::settling`]); none: it is not.
     pub settles: Option<u32>,
 }
