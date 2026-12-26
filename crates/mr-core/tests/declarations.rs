@@ -87,7 +87,7 @@ fn a_declaration_of_only_the_required_fields_equals_the_one_written_in_full() {
     let g = FnDecl { name: "f", domain: Domain::Once, reads: vec![read], writes: vec![], pure: true, apis: vec![], chooses: None, band: 1 };
     assert_eq!(format!("{f:?}"), format!("{g:?}"));
     let t = NodeType { doc: "A type.", form: &[MetaField::IS_COMPARED], ..Default::default() };
-    let u = NodeType { doc: "A type.", is: None, inputs: vec![], same: vec![], outputs: vec![], checked_by: vec![], form: &[MetaField::IS_COMPARED] };
+    let u = NodeType { doc: "A type.", is: None, inputs: vec![], same: vec![], before: vec![], outputs: vec![], checked_by: vec![], form: &[MetaField::IS_COMPARED] };
     assert_eq!(format!("{t:?}"), format!("{u:?}"));
     let s = Stored { fields: &[], ..Stored::new(2, upload, download) };
     let full = Stored { words: 2, types: &[], shared: None, upload, download, held: 0, measure: None, fields: &[], input_knobs: &[], form: None, combine: None };
@@ -409,4 +409,35 @@ fn inputs_of_the_same_data_are_two_or_more_the_type_has() {
     assert_eq!(refused(&[&["a"]]), said("`a`", ": that takes two inputs at least"));
     assert_eq!(refused(&[&["a", "c"]]), said("`a`, `c`", ", but it has no input `c`"));
     assert_eq!(refused(&[&["a", "a"]]), said("`a`, `a`", ", but names `a` twice: an input stands in one group, once"));
+}
+
+/// An input a node type states to be another's value of the run before names another input of the
+/// type, of its edge type and itself fed: anything else is refused, naming the type and both.
+#[test]
+fn a_value_of_the_run_before_is_of_another_input_of_its_type() {
+    type Stated = &'static [(&'static str, &'static str)];
+    fn refused(before: Stated) -> Vec<String> {
+        static BEFORE: std::sync::Mutex<Stated> = std::sync::Mutex::new(&[]);
+        *BEFORE.lock().unwrap() = before;
+        fn taking() -> NodeType {
+            let words = |name| InputOf::new(name, EdgeOf::of::<u32>());
+            NodeType {
+                inputs: vec![words("a"), words("b"), words("c"), words("d"), InputOf::new("x", EdgeOf::of::<f32>()), words("l").list()],
+                same: vec![vec!["a", "d"]],
+                before: BEFORE.lock().unwrap().to_vec(),
+                ..typed()
+            }
+        }
+        meta::refused(&Library::new(vec![], vec![("number", taking)], vec![]))
+    }
+    let said = |then: &str, now: &str, why: &str| format!("node type `number` states its input `{then}` to be the value of `{now}` of the run before{why}");
+    assert_eq!(refused(&[("b", "a"), ("c", "a")]), Vec::<String>::new());
+    assert_eq!(refused(&[("b", "e")]), [said("b", "e", ", but it has no input `e`")]);
+    assert_eq!(refused(&[("e", "a")]), [said("e", "a", ", but it has no input `e`")]);
+    assert_eq!(refused(&[("x", "a")]), [said("x", "a", ", but they are of edge types `f32` and `u32`")]);
+    assert_eq!(refused(&[("l", "a")]), [said("l", "a", ", but `l` is a list, whose members have no values of before one by one")]);
+    assert_eq!(refused(&[("b", "b")]), [said("b", "b", ": that is itself")]);
+    assert_eq!(refused(&[("b", "a"), ("c", "b")]), [said("c", "b", ", but `b` is a value of the run before itself")]);
+    assert_eq!(refused(&[("b", "a"), ("b", "c")]), [said("b", "c", ", but states what `b` is twice")]);
+    assert_eq!(refused(&[("d", "b")]), [said("d", "b", ", and to be of the same data as others: it is of the data `b` is")]);
 }

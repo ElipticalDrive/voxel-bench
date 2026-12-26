@@ -197,7 +197,9 @@ impl<'s> Node<'s> {
 /// output, `gives` those every component gives, `may_give` those some give. `lists` names the
 /// inputs that are lists ([`Port::list`](fn@crate::Port::list)): the method of one hands it a
 /// member more each time it is called. `same` lists the groups of inputs expected to be of the
-/// same data ([`NodeType::same`](crate::NodeType::same)), `checked_by` the node types checking a source's
+/// same data ([`NodeType::same`](crate::NodeType::same)), `before` each input that is another's
+/// value of the run before, as `input: that other`
+/// ([`NodeType::before`](crate::NodeType::before)), `checked_by` the node types checking a source's
 /// contract ([`CheckedBy`](crate::CheckedBy)), each as `(what it takes) -> (what it gives)`.
 #[macro_export]
 macro_rules! node_type {
@@ -209,6 +211,7 @@ macro_rules! node_type {
         $(may_take { $($more:ident: $may:ty),* $(,)? })?
         $(lists { $($list:ident),* $(,)? })?
         $(same { $([$($of:ident),* $(,)?]),* $(,)? })?
+        $(before { $($then:ident: $now:ident),* $(,)? })?
         gives { $($output:ident: $gives:ty),* $(,)? }
         $(may_give { $($extra:ident: $given:ty),* $(,)? })?
         $(checked_by { $(($($checks:ty),*) -> ($($finds:ty),*)),* $(,)? })?
@@ -226,6 +229,7 @@ macro_rules! node_type {
                     $($($crate::InputOf::new(stringify!($more), $crate::EdgeOf::of::<$may>()).had_by_some().needed_by_some(),)*)?
                 ].into_iter().map(|i: $crate::InputOf| if $name::LISTS.contains(&i.name) { i.list() } else { i }).collect(),
                 same: vec![$($(vec![$(stringify!($of)),*]),*)?],
+                before: vec![$($((stringify!($then), stringify!($now))),*)?],
                 outputs: vec![
                     $($crate::OutputOf::new(stringify!($output), $crate::EdgeOf::of::<$gives>()),)*
                     $($($crate::OutputOf::new(stringify!($extra), $crate::EdgeOf::of::<$given>()).given_by_some(),)*)?

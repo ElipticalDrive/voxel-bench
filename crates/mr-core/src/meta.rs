@@ -266,7 +266,8 @@ pub(crate) fn checks(made: &Made, name: &str, t: &NodeType) -> (Vec<Vec<&'static
 /// needed as the type says of it, [`crate::InputOf`], [`crate::OutputOf`]), one whose metadata does not fit its type's
 /// form, one of a type whose form offers no value carrying a meaning ([`offers_meaning`]), one
 /// reading a part only with a feature that is none of its own, a technique whose subtype no
-/// reference of its type states ([`subtype`]), a node type without an identity, one listed twice, a
+/// reference of its type states ([`subtype`]), a node type without an identity, one stating wrongly
+/// which of its inputs are of the same data or another's value of before (`same_misfit`, `before_misfit`), one listed twice, a
 /// declared check of a source's type that is none ([`checks`]), an input starting as none that can
 /// give it its value, or as another of its type's components does not
 /// ([`Port::starts_as`](fn@Port::starts_as)), a component compared that two
@@ -289,6 +290,7 @@ pub fn refused(lib: &Library) -> Vec<String> {
     }
     out.extend(types.iter().flat_map(|(n, t)| checks(&made, n, t).1));
     out.extend(types.iter().flat_map(|(n, t)| same_misfit(n, t)));
+    out.extend(types.iter().flat_map(|(n, t)| before_misfit(n, t)));
     out.extend(made.parts.iter().filter_map(|p| misfit(&made, lib, p.name, &p.component).or_else(|| undecided(lib, &made, p.name, &p.component))));
     out.extend(carried(&made).iter().filter_map(|p| named_twice(&edge_type(p), crate::input::settable(p))));
     out.extend(core_knobs().iter().filter_map(|(of, knobs)| declared_twice(of, knobs)));
@@ -368,6 +370,41 @@ fn same_misfit(name: &str, t: &NodeType) -> Vec<String> {
                 wrong.push(format!("{said}, but names `{i}` twice: an input stands in one group, once"));
             }
             named.push(i);
+        }
+    }
+    wrong
+}
+
+/// What is wrong with the inputs node type `t` (named `name`) states to be another's value of the
+/// run before ([`NodeType::before`]): a name that is no input of it, the other of another edge
+/// type, either a list, itself, or one that is a value of before too (nothing feeds that one to be held), an
+/// input stated twice, one also stated to be of the same data as others (it is of the other's).
+fn before_misfit(name: &str, t: &NodeType) -> Vec<String> {
+    let mut wrong = vec![];
+    let input = |n: &str| t.inputs.iter().find(|i| i.name == n);
+    for (k, (then, now)) in t.before.iter().enumerate() {
+        let said = format!("node type `{name}` states its input `{then}` to be the value of `{now}` of the run before");
+        for i in [then, now].into_iter().filter(|i| input(i).is_none()) {
+            wrong.push(format!("{said}, but it has no input `{i}`"));
+        }
+        if let (Some(a), Some(b)) = (input(then), input(now))
+            && a.edge.ty != b.edge.ty
+        {
+            wrong.push(format!("{said}, but they are of edge types `{}` and `{}`", a.edge.ty_name, b.edge.ty_name));
+        }
+        for i in [then, now].into_iter().filter(|i| input(i).is_some_and(|i| i.list)) {
+            wrong.push(format!("{said}, but `{i}` is a list, whose members have no values of before one by one"));
+        }
+        if then == now {
+            wrong.push(format!("{said}: that is itself"));
+        } else if t.before.iter().any(|(i, _)| i == now) {
+            wrong.push(format!("{said}, but `{now}` is a value of the run before itself"));
+        }
+        if t.before[..k].iter().any(|(i, _)| i == then) {
+            wrong.push(format!("{said}, but states what `{then}` is twice"));
+        }
+        if t.same.iter().flatten().any(|i| i == then) {
+            wrong.push(format!("{said}, and to be of the same data as others: it is of the data `{now}` is"));
         }
     }
     wrong

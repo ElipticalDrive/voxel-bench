@@ -253,6 +253,11 @@ pub struct NodeType {
     /// asked of): a check feeds the inputs of a group from one source ([`crate::check`]). An
     /// input stands in one group at most; one a component lacks is none of its own.
     pub same: Vec<Vec<&'static str>>,
+    /// Inputs that are the value another input had in the run before, by name, each with that
+    /// other one's (the hits of the frame before, of the hits): a check feeds the first what the
+    /// second was fed the run before ([`crate::check`]). One a component has without the other is
+    /// fed as any input.
+    pub before: Vec<(&'static str, &'static str)>,
     /// Every output a component of it can give.
     pub outputs: Vec<OutputOf>,
     /// On a source's type (no inputs): the node types whose references check that its outputs
