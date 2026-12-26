@@ -194,6 +194,7 @@ pub fn component() -> Component {
         }],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{blended}"))],
         meta: &[("is", "technique"), ("rejection", "clamp")],
+        settles: Some(128),
         ..Component::new(
             "Temporal accumulation with neighbourhood clamping: last frame's colour clamped into the 3x3 range of the colours in the space chosen, blended in by weight.",
             mr_core::node_maker(|k| Box::new(Node { w: k.get("weight") as f32, space: Space::of(k.get("space")) })),

@@ -97,6 +97,9 @@ pub struct Port {
     /// join: a part reading it less often than they are made receives every one, in order, none
     /// twice.
     pub changes: Option<ChangesJoin>,
+    /// The field of its type's stored form holding which frame a value is of
+    /// ([`Port::numbered`](fn@Port::numbered)).
+    pub numbered: Option<&'static str>,
     /// The generators its type supplies, by name (components meaning
     /// [`crate::Meaning::Generator`]), stated by the edge type and nowhere else: all that a
     /// check feeds an input of the type, so a part added to the library feeds nobody until a
@@ -269,6 +272,7 @@ impl Port {
             category: None,
             truth_of: None,
             changes: None,
+            numbered: None,
             generators: &[],
             follows: None,
             handed_on: false,
@@ -479,6 +483,7 @@ impl Port {
             empty: v.empty,
             category: v.category,
             changes: v.changes,
+            numbered: v.numbered,
             offers: vec![],
             uses: vec![],
             only_with: self.only_with.iter().chain(v.only_with.iter().filter(|f| !self.only_with.contains(f))).copied().collect(),
@@ -678,6 +683,13 @@ impl Port {
     pub fn changes(mut self, join: ChangesJoin) -> Port {
         assert!(self.stored.is_some(), "`{}`: a type whose values are changes states its stored form first", self.ty_name);
         self.changes = Some(join);
+        self
+    }
+    /// States the field of the type's stored form (for the edge type's constructor) holding which
+    /// frame a value is of, where the value holds it: it goes on from frame to frame though all
+    /// else of the value stands still ([`crate::structure::Kept::Still`]).
+    pub fn numbered(mut self, field: &'static str) -> Port {
+        self.numbered = Some(field);
         self
     }
     /// States the stored form of the elements the type's open functions answer with

@@ -41,6 +41,9 @@
 //! and any score fails whose check found what remains changed where a part of an output was
 //! withheld ([`crate::check::Ideal::withheld`]), recorded or not. It is written only when asked
 //! ([`Records::take`], then [`Records::write`] of the components asked); judging never writes.
+//! After an output of a component that needs time to settle comes a line of the same key and
+//! output, `settling=N frames` and the means over its ranges of frames
+//! ([`crate::check::settling`]): never judged, one other than recorded is said beside the verdict.
 //!
 //! Worse, per output: fewer elements equal; a kind of difference not recorded; a kind in steps
 //! reaching further; or more elements at least so far off, for any distance of one step or
@@ -55,7 +58,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use crate::check::{Ideal, Score, TRUTH};
+use crate::check::{Ideal, Score, TRUTH, settling::{self, Settled}};
 
 /// Where the record of node scores lives, from the repository's root: a directory holding a
 /// file per component.
@@ -79,6 +82,9 @@ pub struct Output {
     /// Per input of the output's type and item count: (input, elements differing bit for bit
     /// from the input's, elements compared) ([`crate::check::Changed`]).
     pub changed: Vec<(String, usize, usize)>,
+    /// Of a component that needs time to settle, how it came to it, on a line of its own beside
+    /// the output's; a measurement: never judged ([`crate::check::settling`]).
+    pub settled: Option<Settled>,
 }
 
 /// One kind of difference as recorded.
@@ -414,6 +420,7 @@ pub fn recorded(i: &Ideal) -> Recorded {
             at: None,
             kinds: c.kinds.iter().map(|k| Kind { name: k.name.to_string(), count: k.count, steps: k.largest.map(|l| (l, k.steps.clone())) }).collect(),
             changed: c.changed.iter().map(|d| (d.input.clone(), d.count, d.total)).collect(),
+            settled: c.settled.clone(),
         })
         .collect()
 }
@@ -588,10 +595,18 @@ impl Records {
             }
             let bad = |what: &str| format!("line {}: {what}: {l}", n + 1);
             let fields: Vec<&str> = l.split('\t').collect();
+            if let [key, name, said @ ..] = fields.as_slice()
+                && said.first().is_some_and(|s| s.starts_with(settling::SETTLING))
+            {
+                let of = records.scores.get_mut(*key).and_then(|r| r.iter_mut().rfind(|o| o.name == *name));
+                let of = of.ok_or_else(|| bad("how an output settled, without its score before it"))?;
+                of.settled = Some(Settled::read(name, said).ok_or_else(|| bad("not how an output settled"))?);
+                continue;
+            }
             let [key, name, share, kinds @ ..] = fields.as_slice() else { return Err(bad("fewer than three fields")) };
             let (equal, total) = share.split_once('/').ok_or_else(|| bad("no EQUAL/TOTAL"))?;
             let number = |s: &str| s.trim().parse::<usize>().map_err(|_| bad("not a number"));
-            let mut out = Output { name: name.to_string(), equal: number(equal)?, total: number(total)?, at: None, kinds: vec![], changed: vec![] };
+            let mut out = Output { name: name.to_string(), equal: number(equal)?, total: number(total)?, at: None, kinds: vec![], changed: vec![], settled: None };
             for k in kinds {
                 if let Some(value) = k.strip_prefix(AT) {
                     let value = value.parse::<f64>().ok().filter(|v| v.is_finite());
@@ -657,9 +672,15 @@ impl Records {
         if self.scores.values().flatten().any(|o| !o.changed.is_empty()) {
             s += CHANGED_HEAD;
         }
+        if self.scores.values().flatten().any(|o| o.settled.is_some()) {
+            s += settling::HEAD;
+        }
         for (key, outputs) in &self.scores {
             for o in outputs {
                 s += &format!("{key}\t{}\n", line(o));
+                if let Some(settled) = &o.settled {
+                    s += &format!("{key}\t{}\t{settled}\n", o.name);
+                }
             }
         }
         s
@@ -698,7 +719,7 @@ impl Records {
                     listed("not fed here, no way making it having code here", unfed),
                     listed("compared with nothing, the reference not giving it", uncompared),
                 ];
-                let beside = beside.into_iter().flatten().collect();
+                let beside = beside.into_iter().flatten().chain(settled_otherwise(was.as_ref(), now.as_ref())).collect();
                 Judged { key, now, was, verdict, beyond: beyond(lib, s), stated: stated(lib, s), otherwise: s.otherwise(), beside }
             })
             .collect();
@@ -742,6 +763,17 @@ impl Records {
             }
         }
     }
+}
+
+/// How each output of `now` settled, where the record `was` says otherwise or nothing: said beside
+/// the verdict, which it never changes.
+fn settled_otherwise(was: Option<&Recorded>, now: Option<&Recorded>) -> Vec<String> {
+    let said = |s: Option<&Settled>| s.map_or("nothing".to_string(), |s| s.to_string().replace('\t', " "));
+    let all = now.into_iter().flatten().filter_map(|o| {
+        let recorded = was.and_then(|w| w.iter().find(|w| w.name == o.name)).and_then(|w| w.settled.as_ref());
+        (recorded != o.settled.as_ref()).then(|| format!("{} {} (recorded: {})", o.name, said(o.settled.as_ref()), said(recorded)))
+    });
+    all.collect()
 }
 
 /// Of the components `names` asked to be recorded, those the whole run checks
@@ -867,7 +899,7 @@ mod tests {
     fn a_score_that_compared_nothing_is_no_score() {
         let stored = crate::Stored::new(1, |_| vec![], |_, _, _| Box::new(()));
         let none = Ideal { outputs: vec![Compared::new("out", &stored)], ..Default::default() };
-        let was = vec![Output { name: "out".into(), equal: 3, total: 3, at: None, kinds: vec![], changed: vec![] }];
+        let was = vec![Output { name: "out".into(), equal: 3, total: 3, at: None, kinds: vec![], changed: vec![], settled: None }];
         for w in [None, Some(&was)] {
             let (now, v) = verdict(w, &Ok(none.clone()), false);
             assert!(now.is_none() && matches!(&v, Verdict::Unchecked(why) if why == NO_SCORE), "{v:?}");
@@ -935,7 +967,7 @@ mod tests {
     /// more elements, all equal, are equal to the record.
     #[test]
     fn fewer_elements_compared_than_recorded_fails() {
-        let out = |equal, total| vec![Output { name: "out".into(), equal, total, at: None, kinds: vec![], changed: vec![] }];
+        let out = |equal, total| vec![Output { name: "out".into(), equal, total, at: None, kinds: vec![], changed: vec![], settled: None }];
         let v = judge(Some(&out(4, 4)), &out(2, 2));
         assert!(matches!(&v, Verdict::Lost(why) if why.contains("2 elements compared, was 4")), "{v:?}");
         let both = judge(Some(&out(4, 4)), &out(1, 2));
@@ -958,7 +990,7 @@ mod tests {
             let mut by = vec![0; (u64::BITS - largest.leading_zeros()) as usize + 1];
             *by.last_mut().unwrap() = count;
             let truth = Kind { name: crate::check::TRUTH.into(), count, steps: Some((largest, by)) };
-            vec![Output { name: "out".into(), equal: 4, total: 4, at: None, kinds: vec![truth], changed: vec![] }]
+            vec![Output { name: "out".into(), equal: 4, total: 4, at: None, kinds: vec![truth], changed: vec![], settled: None }]
         };
         assert_eq!(judge(Some(&out(2, 1)), &out(2, 4)), Verdict::Equal);
         assert!(matches!(&judge(Some(&out(2, 4)), &out(3, 4)), Verdict::Worse(why) if why.contains("`truth` largest 3 steps, was 2")));

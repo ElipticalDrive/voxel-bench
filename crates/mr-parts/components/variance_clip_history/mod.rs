@@ -153,6 +153,7 @@ pub fn component() -> Component {
         // Rounding: `h` in double-f32 lies about 2^-44 from the f64 one, a step off where that
         // straddles an f32 rounding boundary (every key equal on cpu and gpu when stated).
         loss: mr_core::Loss::Rounding(&[("cpu", 1), ("gpu", 1)]),
+        settles: Some(128),
         ..Component::new(
             "Temporal accumulation with variance clipping: last frame's colour clipped towards the 3x3 mean into mean +- gamma sigma in the space chosen, blended in by weight.",
             mr_core::node_maker(|k| Box::new(Node { w: k.get("weight") as f32, gamma: k.get("gamma") as f32, space: Space::of(k.get("space")) })),

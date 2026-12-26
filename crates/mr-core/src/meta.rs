@@ -531,7 +531,7 @@ pub fn refusal(lib: &Library, name: &str, c: &Component) -> Option<String> {
 /// meaning), or a region it states names a knob it does not declare, or a case it leaves free has
 /// no rank ([`crate::Cases::rank`]), or it reads a part only with a feature none of its ports
 /// declares, or it names an API wrongly ([`api_misfit`]), or it declares two knobs of one name, or
-/// states its rounding at a value it cannot depart by, or a fact of its functions that no compile
+/// states its rounding at a value it cannot depart by, or that it settles as no check can measure, or a fact of its functions that no compile
 /// takes ([`check_declaration`]), if so.
 fn misfit(made: &Made, lib: &Library, name: &str, c: &Component) -> Option<String> {
     let apis = lib.apis();
@@ -540,6 +540,7 @@ fn misfit(made: &Made, lib: &Library, name: &str, c: &Component) -> Option<Strin
         .or_else(|| use_misfit(apis, name, c))
         .or_else(|| declared_twice(&format!("component `{name}`"), &c.knobs))
         .or_else(|| c.loss.misfit(name, c))
+        .or_else(|| crate::check::settling::misfit(made, name, c))
         .or_else(|| misfit_in_type(made, name, c))
         .or_else(|| check_declaration(c, lib).err().map(|why| format!("component `{name}` declares itself wrongly: {why}")))
 }

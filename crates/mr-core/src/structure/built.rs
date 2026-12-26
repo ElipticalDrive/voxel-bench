@@ -137,15 +137,40 @@ pub struct EdgeSpec {
 pub struct GateSpec {
     /// The knobs set on the edge, by name.
     pub knobs: Vec<(String, f64)>,
-    /// No gap, but a run's delay: it gives each run what reached it the run before, in the first
-    /// run what reaches it then, over no connection. In a check's structure, on the edge into an
-    /// input that is another's value of before ([`crate::NodeType::before`]); set by the checks.
-    pub behind: bool,
+    /// No gap, over no connection, but what it holds ([`Kept`]); set by the checks alone.
+    pub holds: Option<Kept>,
     /// Where the program said it.
     pub places: Places,
 }
 
+/// What a gate of a check's structure gives instead of what reaches it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kept {
+    /// Each run what reached it the run before, in the first run what reaches it then: on the edge
+    /// into an input that is another's value of before ([`crate::NodeType::before`]).
+    Behind,
+    /// Each run what reached it in the first: a value standing still, of a type whose values are
+    /// changes ([`crate::Port::changes`](fn@crate::Port::changes)) none after the first. The number
+    /// of its frame, where it holds one ([`crate::Port::numbered`](fn@crate::Port::numbered)), goes
+    /// on by one a run.
+    Still,
+}
+
+impl std::fmt::Display for Kept {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(match self {
+            Kept::Behind => "a run behind",
+            Kept::Still => "standing still",
+        })
+    }
+}
+
 impl GateSpec {
+    /// A gate holding what `holds` says.
+    pub(crate) fn holding(holds: Kept) -> GateSpec {
+        GateSpec { holds: Some(holds), ..GateSpec::default() }
+    }
+
     /// The value of its knob `name`: as set (the last time) and on
     /// its steps, else the declared default;
     /// `None` where a gate has no such knob.

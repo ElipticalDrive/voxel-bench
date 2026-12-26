@@ -2,11 +2,14 @@
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
 # at=VALUE: the score of an end of a knob's range (`KNOB lowest`, `KNOB highest` in its key), the knob at VALUE; one at another VALUE is no record of it.
 # changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
+# settling=N frames: over N frames of inputs standing still, the means over frame 1, 2, 3-4, 5-8, ... of the share of elements differing, and of the largest STEPS of each KIND counted in steps, each with its worst frame; a measurement, never judged.
 variance_clip_history vs variance_clip_reference (scalar on cpu; space rgb)	colour	98208/98208	changed=61636/98208 of colour	changed=90940/98208 of last
+variance_clip_history vs variance_clip_reference (scalar on cpu; space rgb)	colour	settling=128 frames	differing=0,0,0,0,0,0,0,0 worst 0 at 1
 variance_clip_history vs variance_clip_reference (scalar on cpu; space rgb; weight highest)	colour	98208/98208	at=1	changed=0/98208 of colour	changed=91100/98208 of last
 variance_clip_history vs variance_clip_reference (scalar on cpu; space rgb; weight lowest)	colour	98208/98208	at=0	changed=61636/98208 of colour	changed=80452/98208 of last
 variance_clip_history vs variance_clip_reference (scalar on cpu; space ycocg)	colour	98208/98208	changed=60528/98208 of colour	changed=90944/98208 of last
 variance_clip_history vs variance_clip_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; space rgb)	colour	98208/98208	changed=61636/98208 of colour	changed=90940/98208 of last
+variance_clip_history vs variance_clip_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; space rgb)	colour	settling=128 frames	differing=0,0,0,0,0,0,0,0 worst 0 at 1
 variance_clip_history vs variance_clip_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; space rgb; weight highest)	colour	98208/98208	at=1	changed=0/98208 of colour	changed=91100/98208 of last
 variance_clip_history vs variance_clip_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; space rgb; weight lowest)	colour	98208/98208	at=0	changed=61636/98208 of colour	changed=80452/98208 of last
 variance_clip_history vs variance_clip_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; space ycocg)	colour	98208/98208	changed=60528/98208 of colour	changed=90944/98208 of last

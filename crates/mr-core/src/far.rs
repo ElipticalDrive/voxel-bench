@@ -407,8 +407,8 @@ fn cut_lines(cut: &BuiltStructure) -> Vec<String> {
         if !set.is_empty() {
             line.push_str(&format!(", knobs{}", knobs(set)));
         }
-        for crate::structure::GateSpec { knobs: k, behind, places: _ } in gates {
-            line.push_str(&format!(", a gate{} of knobs{}", if *behind { " a run behind" } else { "" }, knobs(k)));
+        for crate::structure::GateSpec { knobs: k, holds, places: _ } in gates {
+            line.push_str(&format!(", a gate{} of knobs{}", holds.map_or(String::new(), |h| format!(" {h}")), knobs(k)));
         }
         observe.iter().for_each(|o| line.push_str(&format!(", observed as {o}")));
         lines.push(line);

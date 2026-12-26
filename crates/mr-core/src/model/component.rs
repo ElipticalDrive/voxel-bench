@@ -43,6 +43,11 @@ pub struct Component {
     /// Whether it may score below 100 % against its type's reference, and why ([`Loss`]): read
     /// by the guard ([`crate::guard::unstated`]), never searched for in its doc.
     pub loss: Loss,
+    /// Of one that needs time to settle, building up its result from frame to frame: how many
+    /// frames that takes at most, a power of two up to [`crate::check::settling::MOST`]. Its score
+    /// is then also measured over that many frames of inputs standing still
+    /// ([`crate::check::settling`]); none: it is not.
+    pub settles: Option<u32>,
 }
 
 /// What a component states of its scores against its type's reference: a score below 100 % of
@@ -319,7 +324,7 @@ impl Default for Keeps {
 impl Component {
     /// A component described by `doc`, its nodes made by `new`, stating nothing else: no node
     /// type, ports, knobs, functions, code or metadata, no known answers ([`crate::known::none`]),
-    /// no cases, no loss. A declaration states what differs from it (`..Component::new(doc, new)`).
+    /// no cases, no loss, no time to settle. A declaration states what differs from it (`..Component::new(doc, new)`).
     pub fn new(doc: &'static str, new: MakeNode) -> Component {
         Component {
             doc,
@@ -335,6 +340,7 @@ impl Component {
             known: crate::known_maker(crate::known::none),
             cases: Cases::default(),
             loss: Loss::None,
+            settles: None,
         }
     }
     /// The code the component gives for API `api`, if any.

@@ -50,9 +50,9 @@
 //! leave zeros in those words as in any others. A gate on an edge carrying a type with no stored
 //! form is a type mismatch: nothing of such a value can be sent as bytes.
 //!
-//! In a check's structure a gate may instead be a run behind ([`GateSpec::behind`]): it has no
-//! link, and hands on what reached it the run before (in its first run what reaches it then),
-//! stored values and open functions alike.
+//! In a check's structure a gate may instead be a run behind or stand still ([`GateSpec::holds`]): it
+//! has no link, and hands on what reached it the run before (in its first run what reaches it
+//! then), or in its first run, stored values and open functions alike.
 //!
 //! What a far machine runs stands among the gates as one node of the system's own
 //! ([`crate::far`]): an edge from or to a node there is one from or to that node, the gates it
@@ -75,7 +75,7 @@ use crate::{
     Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Library, Mode, Port, Read, Spacing, Stored,
     compile::{EdgeShown, Invalid},
     far::{Run, StatedBy, There, Written, machine_of},
-    structure::{EdgeSpec, End, GateSpec, BuiltStructure, NodeSpec, Through},
+    structure::{EdgeSpec, End, GateSpec, Kept, BuiltStructure, NodeSpec, Through},
     model::{Out, Write},
     scheduler::waiting,
     wire,
@@ -161,13 +161,13 @@ impl Traffic {
 enum Does {
     /// It sends it over a link of this setting.
     Send(Setting),
-    /// It keeps it for a run ([`GateSpec::behind`]).
-    Hold,
+    /// It keeps it ([`GateSpec::holds`]).
+    Hold(Kept),
 }
 
 impl Does {
     fn of(gate: &GateSpec) -> Result<Does, String> {
-        if gate.behind { Ok(Does::Hold) } else { Setting::of(gate).map(Does::Send) }
+        gate.holds.map_or_else(|| Setting::of(gate).map(Does::Send), |h| Ok(Does::Hold(h)))
     }
 }
 
@@ -175,7 +175,7 @@ impl std::fmt::Display for Does {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
             Does::Send(setting) => setting.fmt(f),
-            Does::Hold => write!(f, "gate a run behind"),
+            Does::Hold(holds) => write!(f, "gate {holds}"),
         }
     }
 }
@@ -378,7 +378,12 @@ impl Gate {
             Does::Send(setting) => Over::Link(Box::new(
                 Link::open(setting, &self.traffic).map_err(|e| format!("its connections could not be opened: {e}"))?,
             )),
-            Does::Hold => Over::Run(None),
+            Does::Hold(Kept::Behind) => Over::Run(None),
+            Does::Hold(Kept::Still) => Over::Still(Box::new(Still {
+                changes: port.changes.is_some(),
+                number: port.numbered.and_then(|n| port.stored?.fields.iter().find(|f| f.name == n)).map(|f| f.word),
+                ..Still::default()
+            })),
         };
         if open {
             return Ok(Box::new(OpenGate { link, layout: vec![], words: vec![] }));
@@ -879,11 +884,38 @@ impl Expanded {
     }
 }
 
-/// What a gate's words cross: a link, or the time to the next run, holding the words and the
-/// header that reached it last (none before the first).
+/// What a gate's words cross: a link, the time to the next run, holding the words and the
+/// header that reached it last (none before the first), or all runs after the first.
 enum Over {
     Link(Box<Link>),
     Run(Option<(Vec<u32>, Vec<u32>)>),
+    Still(Box<Still>),
+}
+
+/// What a gate standing still holds ([`Kept::Still`]).
+#[derive(Default)]
+struct Still {
+    /// The words and the header that reached it first; none before.
+    first: Option<(Vec<u32>, Vec<u32>)>,
+    /// The runs since.
+    since: u32,
+    /// Whether the words are changes: none after the first.
+    changes: bool,
+    /// The word holding the number of the value's frame, if one does.
+    number: Option<usize>,
+}
+
+impl Still {
+    /// What it gives where `now` reaches it.
+    fn give(&mut self, now: (Vec<u32>, Vec<u32>)) -> (Vec<u32>, Vec<u32>) {
+        let Some((words, header)) = &self.first else { return self.first.insert(now).clone() };
+        self.since += 1;
+        let mut words = if self.changes { vec![] } else { words.clone() };
+        if let Some(n) = self.number.and_then(|n| words.get_mut(n)) {
+            *n = n.wrapping_add(self.since);
+        }
+        (words, header.clone())
+    }
 }
 
 impl Over {
@@ -895,6 +927,7 @@ impl Over {
                 let now = (words, header);
                 last.replace(now.clone()).unwrap_or(now)
             }
+            Over::Still(held) => held.give((words, header)),
         }
     }
 }
@@ -1319,5 +1352,25 @@ fn pass_back(from: TcpStream, to: TcpStream, setting: Setting, closing: &Closing
         if to.write_all(&notice).is_err() {
             return;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A gate standing still gives each run what reached it first, but for the number of its frame,
+    /// which goes on by one a run; of changes, none after the first.
+    #[test]
+    fn a_value_standing_still_is_the_first_its_frames_number_going_on() {
+        let given = |still: Still| {
+            let mut gate = Over::Still(Box::new(still));
+            [[5, 7], [6, 8], [9, 1]].map(|v| gate.cross(v.to_vec(), vec![v[0]]))
+        };
+        assert_eq!(given(Still::default()), [(vec![5, 7], vec![5]), (vec![5, 7], vec![5]), (vec![5, 7], vec![5])]);
+        let numbered = given(Still { number: Some(1), ..Still::default() });
+        assert_eq!(numbered.map(|v| v.0), [vec![5, 7], vec![5, 8], vec![5, 9]]);
+        let changes = given(Still { changes: true, ..Still::default() });
+        assert_eq!(changes.map(|v| v.0), [vec![5, 7], vec![], vec![]]);
     }
 }

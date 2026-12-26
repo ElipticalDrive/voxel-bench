@@ -80,6 +80,7 @@ fn a_declaration_of_only_the_required_fields_equals_the_one_written_in_full() {
         known: known_maker(known::none),
         cases: Cases { covers: vec![], rank: None, keeps: vec![], own: vec![] },
         loss: Loss::None,
+        settles: None,
     };
     assert!(same(&short, &full));
     let read = Read::Input { input: 0, how: Access::AtOwn };

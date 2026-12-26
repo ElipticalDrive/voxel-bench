@@ -2161,7 +2161,9 @@ fn types(api: &'static str, name: &'static str) -> &'static [ApiType] {
 /// of it, of the frame's readings alone), a technique giving them from its state, set once a
 /// frame by its function [`TAKE`](changing::TAKE) ([`KEPT`](changing::KEPT): exact; the more
 /// frames' readings it misses, natively, the lower it scores), and the same giving each level
-/// [`OFF`](changing::OFF) rounding steps up, as it states ([`ROUNDED`](changing::ROUNDED)).
+/// [`OFF`](changing::OFF) rounding steps up, as it states ([`ROUNDED`](changing::ROUNDED)). For
+/// the measure of how a component settles, three that need time, native ([`TIRING`](changing::TIRING),
+/// [`CALMING`](changing::CALMING), [`SUMMED`](changing::SUMMED)).
 pub mod changing {
     use std::any::TypeId;
 
@@ -2178,6 +2180,17 @@ pub mod changing {
     pub const KEPT: &str = "planted_kept";
     pub const ROUNDED: &str = "planted_rounded";
     pub const GROWING: &str = "planted_growing";
+    /// Gives the levels, all of them wrong from its frame [`TIRED`] on.
+    pub const TIRING: &str = "planted_tiring";
+    pub const TIRED: u32 = 10;
+    /// Gives the levels [`EXCITED`] rounding steps up in the first frame of new readings, and half as
+    /// many each frame they stay.
+    pub const CALMING: &str = "planted_calming";
+    pub const EXCITED: u32 = 64;
+    /// Adds the readings to its sums of the frame before, through a number holding none past 2^24
+    /// exactly; its reference adds them exactly.
+    pub const SUMMED: &str = "planted_summed";
+    const SUMS: &str = "planted_sums";
 
     /// The function of [`KEPT`] writing its state.
     pub const TAKE: usize = 0;
@@ -2374,6 +2387,88 @@ fn $self.give(px: vec2<u32>, extent: vec2<u32>) -> f32 {
         }
     }
 
+    /// Its frame's number, and the readings of the frame before with how many frames they stayed.
+    #[derive(Default)]
+    struct Timed {
+        tires: bool,
+        frame: u32,
+        last: Vec<Reading>,
+        stayed: u32,
+    }
+
+    impl DynNode for Timed {
+        fn call(&mut self, _: usize, io: &mut Io) {
+            let readings = io.input::<Vec<Reading>>(0).clone();
+            self.frame += 1;
+            self.stayed = if readings == self.last { self.stayed + 1 } else { 0 };
+            let off = match self.tires {
+                true => u32::from(self.frame >= TIRED),
+                false => EXCITED.checked_shr(self.stayed).unwrap_or(0),
+            };
+            io.put(0, readings.iter().map(|r| level(r.0, off)).collect::<Vec<_>>());
+            self.last = readings;
+        }
+    }
+
+    /// The technique [`TIRING`], or [`CALMING`].
+    fn timed(tires: bool) -> Component {
+        Component {
+            inputs: vec![readings()],
+            outputs: vec![levels()],
+            functions: vec![once("give", vec![Read::State, ALL], vec![Write::State, ONE])],
+            meta: &[("is", "technique")],
+            loss: Loss::Design,
+            settles: Some(128),
+            ..Component::new(
+                "Planted: levels as right as its frame, or the frames its readings stayed, let them be.",
+                mr_core::node_maker(move |_| Box::new(Timed { tires, ..Timed::default() })),
+            )
+        }
+    }
+
+    struct Sums(fn(u32, u32) -> u32);
+
+    impl DynNode for Sums {
+        fn call(&mut self, _: usize, io: &mut Io) {
+            let sums: Vec<Reading> = io.input::<Vec<Reading>>(0).iter().zip(io.input::<Vec<Reading>>(1)).map(|(r, s)| Reading(self.0(r.0, s.0))).collect();
+            io.put(0, sums);
+        }
+    }
+
+    impl Sums {
+        fn exact(r: u32, sum: u32) -> u32 {
+            r + sum
+        }
+        fn narrow(r: u32, sum: u32) -> u32 {
+            (r as f32 + sum as f32) as u32
+        }
+    }
+
+    /// The technique [`SUMMED`], or its reference.
+    fn sums(reference: bool) -> Component {
+        let known = || {
+            let three = |name, r: [u32; 3], last: [u32; 3], sum: [u32; 3]| {
+                let inputs = [r, last].map(|v| given(v.map(Reading).to_vec())).into();
+                Known { name, at: vec![], frames: vec![Frame { inputs, expect: vec![Some(Expect::stored(sum.map(Reading).to_vec()))] }] }
+            };
+            vec![three("small", [4, 6, 1], [1, 0, 9], [5, 6, 10]), three("past 2^24", [1, 2, 3], [1 << 24, 0, 1 << 25], [(1 << 24) + 1, 2, (1 << 25) + 3])]
+        };
+        let last = Read::Input { input: 1, how: Access::AtAny };
+        let mut sums = readings();
+        sums.name = "sums";
+        let c = Component {
+            inputs: vec![readings(), { let mut last = readings().starts_as("readings"); last.name = "last"; last }],
+            outputs: vec![sums],
+            functions: vec![once("add", vec![ALL, last], vec![ONE])],
+            meta: if reference { &[("is", "reference")] } else { &[("is", "technique")] },
+            ..Component::new(
+                "Planted: the readings added to the sums of the frame before.",
+                mr_core::node_maker(move |_| Box::new(Sums(if reference { Sums::exact } else { Sums::narrow }))),
+            )
+        };
+        if reference { Component { known: mr_core::known_maker(known), ..c } } else { Component { loss: Loss::Design, settles: Some(32), ..c } }
+    }
+
     /// This crate's library with these node types and components, last.
     pub fn library() -> Library {
         let mut lib = crate::library();
@@ -2393,6 +2488,15 @@ fn $self.give(px: vec2<u32>, extent: vec2<u32>) -> f32 {
                 form: &[MetaField::IS_COMPARED],
                 ..Default::default()
             }),
+            ("planted_summing", || NodeType {
+                doc: "Adds readings to those summed the frame before.",
+                is: Some(TypeId::of::<Sums>()),
+                inputs: ["readings", "last"].map(|name| InputOf::new(name, EdgeOf::of::<Vec<Reading>>())).into(),
+                outputs: vec![OutputOf::new("sums", EdgeOf::of::<Vec<Reading>>())],
+                of: vec![("sums", vec!["readings"])],
+                form: &[MetaField::IS_COMPARED],
+                ..Default::default()
+            }),
         ]);
         lib.components_mut().extend([
             (SOURCE, mr_core::component_of::<Source>(source)),
@@ -2400,6 +2504,10 @@ fn $self.give(px: vec2<u32>, extent: vec2<u32>) -> f32 {
             (KEPT, mr_core::component_of::<Whole>(|| kept(0, give!("0u"), Loss::None))),
             (ROUNDED, mr_core::component_of::<Whole>(|| kept(OFF, give!("3u"), Loss::Rounding(&[("cpu", OFF), ("gpu", OFF)])))),
             (GROWING, mr_core::component_of::<Whole>(growing)),
+            (TIRING, mr_core::component_of::<Whole>(|| timed(true))),
+            (CALMING, mr_core::component_of::<Whole>(|| timed(false))),
+            (SUMS, mr_core::component_of::<Sums>(|| sums(true))),
+            (SUMMED, mr_core::component_of::<Sums>(|| sums(false))),
         ]);
         lib
     }

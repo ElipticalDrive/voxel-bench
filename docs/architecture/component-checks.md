@@ -74,6 +74,23 @@
   demands that losing one lower a score. The statement is no free pass: the check runs the
   technique with that state at several values and requires their scores to agree within a
   spread the function states.
+- A technique that needs time to settle states so in its metadata. Its score is then also a short
+  list: the mean of the scores of the frames in each range between powers of two (frame 1; 2;
+  3 to 4; 5 to 8; and so on), each over that range's frames, eight ranges at most and so at most
+  128 frames. It is coarse on purpose and shows how long settling takes; it is a measurement,
+  never a pass or a fail (owner, 2026-12-26).
+  - **◇** This is a run of its own beside the ordinary check, which stays as it is: the view, the
+    world and every other input stand still while the frame's number goes on, so what changes is
+    the technique's own doing. An input that is the technique's own output of the frame before is
+    given that output by a late edge, and the reference's input the reference's own. Which input
+    that is follows from what the ports state: one that says what it starts as where no frame came
+    before, and that its node type does not call another input's value of before, takes the one
+    output of its type.
+  - **◇** It runs only at the default knobs and at the first place of each API, so the work grows
+    by one run per API for a technique stating it, never per setting.
+  - **◇** The record holds it on one line per output, by the measure of the ordinary record: the
+    list of the share of elements differing and, for each kind of difference counted in steps, that
+    of the largest; beside each list its worst frame, which the mean over many frames would hide.
 - **◇** A contract that leaves freedom (any box holding every cell, a set of faces in any order
   with hidden ones allowed) is judged by what it shows, so the freedoms allowed score fully.
   Likewise a component that gives the same result as another is accepted in its place as an

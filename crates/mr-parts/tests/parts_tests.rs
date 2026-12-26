@@ -91,6 +91,7 @@
 #[path = "scalar_calls.rs"] mod scalar_calls;
 #[path = "schedule.rs"] mod schedule;
 #[path = "settings.rs"] mod settings;
+#[path = "settling.rs"] mod settling;
 #[path = "shapes.rs"] mod shapes;
 #[path = "shares.rs"] mod shares;
 #[path = "side_by_side.rs"] mod side_by_side;

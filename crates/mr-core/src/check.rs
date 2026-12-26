@@ -34,6 +34,10 @@
 //! the reference set to the same value where it declares the knob, else at its defaults; the
 //! score's key names the end (`lowest`, `highest`), and it is recorded with the knob's value
 //! there ([`Score::extreme`]), so the records hold how the error depends on the knob.
+//! A component stating that it needs time to settle is also measured over a longer run
+//! ([`settling`]).
+pub mod settling;
+
 use std::any::TypeId;
 use std::collections::{HashMap, HashSet};
 
@@ -42,7 +46,7 @@ use crate::guard::Lacking;
 
 use crate::{
     ApiType, Cells, Component, Difference, Domain, Element, Library, Measure, Mode, Need, Out, Region, Options, Program, Stored, Takes, Write, Meaning, Rank, UnitSpec, Value,
-    structure::{EdgeSpec, End, BuiltStructure, GateSpec, NodeSpec},
+    structure::{EdgeSpec, End, BuiltStructure, GateSpec, Kept, NodeSpec},
 };
 
 /// What a check samples: each seed is set on every node declaring a knob `seed`, and the
@@ -311,6 +315,8 @@ pub struct Compared {
     /// Per input of the output's type and item count, how many of the output's elements
     /// differ bit for bit from the input's ([`Changed`]): what the node did to what it was fed.
     pub changed: Vec<Changed>,
+    /// Of a component that needs time to settle, how it came to it ([`settling`]).
+    pub settled: Option<settling::Settled>,
 }
 
 /// How many of an output's elements differ bit for bit from those of an input of its type, of
@@ -351,7 +357,7 @@ impl Compared {
 
     /// An output of the stored type `stored`, nothing compared yet.
     pub fn new(output: &str, stored: &Stored) -> Compared {
-        Compared { output: output.into(), measure: stored.measure, held: stored.held, words: stored.words.max(1), equal: 0, total: 0, kinds: vec![], changed: vec![] }
+        Compared { output: output.into(), measure: stored.measure, held: stored.held, words: stored.words.max(1), equal: 0, total: 0, kinds: vec![], changed: vec![], settled: None }
     }
 
     /// Whether its type states a measure.
@@ -448,6 +454,7 @@ impl Compared {
     fn absorb(&mut self, other: Compared) {
         self.equal += other.equal;
         self.total += other.total;
+        self.settled = self.settled.take().or(other.settled);
         for k in other.kinds {
             match self.kinds.iter_mut().find(|m| m.name == k.name) {
                 Some(m) => {
@@ -1554,7 +1561,11 @@ pub(crate) fn same_data(lib: &Library, c: &Component) -> Vec<Vec<usize>> {
 /// The inputs of `c` its node type states to be the value of another of the run before
 /// ([`crate::NodeType::before`]), each with that other, by index: those of which `c` has both.
 pub(crate) fn before(lib: &Library, c: &Component) -> Vec<(usize, usize)> {
-    let made = lib.made();
+    before_in(&lib.made(), c)
+}
+
+/// [`before`] by the types `made` holds.
+fn before_in(made: &crate::meta::Made, c: &Component) -> Vec<(usize, usize)> {
     let Some(t) = made.type_at(c) else { return vec![] };
     let at = |name: &str| c.inputs.iter().position(|i| i.name == name);
     made.types[t].1.before.iter().filter_map(|(then, now)| Some((at(then)?, at(now)?))).collect()
@@ -2034,7 +2045,7 @@ struct Feed {
     /// Of one that is another's value of before, one that stands for whichever that other is fed by.
     ways: Vec<Way>,
     /// The input whose value of the run before this one is ([`before`]): fed what feeds that one,
-    /// a run behind ([`crate::structure::GateSpec::behind`]), in the first run the same as that one,
+    /// a run behind ([`Kept::Behind`]), in the first run the same as that one,
     /// so that run is scored as any other and no case of a list goes unmet.
     before: Option<usize>,
     /// Per way, whether it is a case of its own ([`Provided`]): a run of its own wherever it
@@ -2223,13 +2234,19 @@ impl Candidates {
 
     /// The structure `at`.
     fn structure(&self, lib: &Library, at: At) -> Generated {
+        self.structure_but(lib, at, &[])
+    }
+
+    /// The structure `at`, the inputs `unfed` of the checked node (by index), and the reference's
+    /// paired with them, fed nothing.
+    fn structure_but(&self, lib: &Library, at: At, unfed: &[usize]) -> Generated {
         let (s, picks) = self.locate(at.k);
         let (base, feeds, _) = &self.sets[s];
         let mut g = base.clone();
         let list = |f: usize| crate::lists::member(feeds[f].c).map(|m| m.0);
         let left = |f: usize| at.without.is_some_and(|w| w == f || list(w).is_some() && list(w) == list(f));
         let connected = |f: &usize| !left(*f);
-        for (f, (feed, &w)) in feeds.iter().zip(&picks).enumerate().filter(|(_, (f, _))| f.before.is_none()) {
+        for (f, (feed, &w)) in feeds.iter().zip(&picks).enumerate().filter(|(_, (f, _))| f.before.is_none() && !unfed.contains(&f.input)) {
             let then: Vec<&Feed> = (0..feeds.len()).filter(connected).map(|t| &feeds[t]).filter(|t| t.before == Some(feed.input)).collect();
             if left(f) && then.is_empty() {
                 continue;
@@ -2239,8 +2256,7 @@ impl Candidates {
             for t in then {
                 let own = (!t.lacked).then_some(("c", t.c));
                 for to in own.into_iter().chain(t.refs.iter().map(|(id, r)| (id.as_str(), *r))) {
-                    let behind = GateSpec { behind: true, ..GateSpec::default() };
-                    g.edge(lib, EdgeSpec { gates: vec![behind], ..edge((&from, port), to) });
+                    g.edge(lib, EdgeSpec { gates: vec![GateSpec::holding(Kept::Behind)], ..edge((&from, port), to) });
                 }
             }
             if left(f) {
@@ -2315,8 +2331,9 @@ pub fn check(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score> {
     scores
 }
 
-/// One piece of a check's work: the modes, placement and policy it is scored at.
-type Judged = (Vec<(&'static str, Mode)>, Place, Policy);
+/// One piece of a check's work: the modes, placement and policy it is scored at, and over how
+/// many frames it is measured how the component settles there, if it is ([`settling`]).
+type Judged = (Vec<(&'static str, Mode)>, Place, Policy, Option<u32>);
 
 fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score> {
     // Made anew: a test may plant what its function gives between checks.
@@ -2354,6 +2371,9 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
     let mut work: Vec<Result<Score, Judged>> = vec![];
     // A set a placement's code lacks features of runs there with them left out: once.
     let mut placed: HashSet<(String, Vec<(&'static str, &'static str)>)> = HashSet::new();
+    // How it settles is measured once per API: where the API first comes, at the defaults (the
+    // first modes) at its first placement.
+    let mut settling: HashSet<&'static str> = HashSet::new();
     for modes in mode_sets(&c) {
         for (place, policy) in places.iter().flat_map(|p| policies(lib, &c, Some(p.api)).into_iter().map(move |q| (p.clone(), q))) {
             let modes = lacking_left_out(&c, &modes, place.api);
@@ -2378,7 +2398,8 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
                 }
             };
             if ok {
-                work.push(Err((modes.clone(), place, policy)));
+                let settles = c.settles.filter(|_| settling.insert(place.api));
+                work.push(Err((modes.clone(), place, policy, settles)));
             }
         }
     }
@@ -2388,12 +2409,12 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
         if trusted.iter().any(|(n, ok)| *n == policy.reference && *ok) {
             let r = decl(lib, policy.reference).expect("listed");
             for set in ends(&c, &r) {
-                work.push(Err((lacking_left_out(&c, &set, place.api), place.clone(), policy.clone())));
+                work.push(Err((lacking_left_out(&c, &set, place.api), place.clone(), policy.clone(), None)));
             }
         }
     }
     let scored = |(i, w): &(usize, Result<Score, Judged>)| -> Vec<Score> {
-        let (modes, place, policy) = match w {
+        let (modes, place, policy, settles) = match w {
             Ok(s) => return vec![s.clone()],
             Err(w) => w,
         };
@@ -2438,7 +2459,8 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
                     continue;
                 }
                 let setup = Setup { setting: &policy.setting, rank: policy.rank, ranks: 1, made: &made };
-                for (variant, outcome) in check_at(lib, name, &c, policy.reference, &r, place, sampling, modes, &setup) {
+                let settles = settles.filter(|_| case.is_none());
+                for (variant, outcome) in check_at(lib, name, &c, policy.reference, &r, place, sampling, modes, &setup, settles) {
                     scores.push(Score {
                         component: name.into(),
                         reference: policy.reference.into(),
@@ -3009,9 +3031,11 @@ fn variant(c: &Component, choices: &[(crate::Choice, bool)], all: &[&Choices]) -
 
 /// The check of `c` at `place` in `modes`: per variant of its code its ways of being fed and
 /// read give ([`ways`]), the variant in words ([`variant`]) and its score over every seed and
-/// frame and every way of that variant ([`joined`]); or one score saying why none ran.
+/// frame and every way of that variant ([`joined`]); or one score saying why none ran. With
+/// `settles`, how `c` settles over that many frames is measured too, fed as in its first way, and
+/// said with that way's score.
 #[allow(clippy::too_many_arguments)]
-fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, sampling: &Sampling, modes: &[(&'static str, Mode)], setup: &Setup) -> Vec<(Vec<String>, Result<Ideal, Unscored>)> {
+fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component, place: &Place, sampling: &Sampling, modes: &[(&'static str, Mode)], setup: &Setup, settles: Option<u32>) -> Vec<(Vec<String>, Result<Ideal, Unscored>)> {
     let options = Options { fuse: false, ..Options::default() };
     let compared = |o: &crate::Port| probes_contract(c, r) || pairing(o, &r.outputs).is_some();
     let open = c.outputs.iter().any(|o| o.stored_form().is_none() && compared(o));
@@ -3023,9 +3047,9 @@ fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compo
         }
         Ok((candidates, whole))
     };
-    let Some(&first) = sampling.seeds.first() else { return vec![] };
+    let Some(&first_seed) = sampling.seeds.first() else { return vec![] };
     let ranks = setup.rank.map_or(1, |r| (r.most + 1).min(2));
-    let chosen = candidates(first, &Setup { ranks, ..*setup }).and_then(|(cs, _)| ways(lib, c, modes, &cs, options));
+    let chosen = candidates(first_seed, &Setup { ranks, ..*setup }).and_then(|(cs, _)| ways(lib, c, modes, &cs, options));
     match chosen {
         Err(e) => vec![(vec![], Err(e))],
         Ok(ways) => {
@@ -3035,12 +3059,24 @@ fn check_at(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compo
             let words: Vec<Vec<String>> = ways.iter().map(|w| variant(c, w.hides.map_or(&w.choices, |(_, of)| &ways[of].choices), &all)).collect();
             // Each way run at once: a check's ways are as many as its placements' choices, the
             // longest check of a whole run otherwise its serial tail.
+            let at = ways.first().map(|w| w.at);
             let ways: Vec<std::sync::Mutex<Option<Run>>> = ways.into_iter().map(|w| std::sync::Mutex::new(Some(w))).collect();
             let run = |w: &std::sync::Mutex<Option<Run>>| {
                 let w = w.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take().expect("each way run once");
                 run_way(c, contract, w, sampling, setup, options, lib, modes, &candidates)
             };
-            joined(words.into_iter().zip(each_at_once(&ways, run)).collect())
+            let mut scored = joined(words.into_iter().zip(each_at_once(&ways, run)).collect());
+            // The first way's variant is the first score.
+            if let (Some(frames), Some(at), Some((_, first))) = (settles, at, scored.first_mut())
+                && let Ok(ideal) = first
+            {
+                let run = settling::Settling { lib, c, r, modes, at, seed: first_seed, frames, options };
+                match run.measured(setup, &candidates) {
+                    Ok(settled) => ideal.outputs.iter_mut().for_each(|o| o.settled = settled.iter().find(|s| s.output == o.output).cloned()),
+                    Err(why) => *first = Err(why),
+                }
+            }
+            scored
         }
     }
 }

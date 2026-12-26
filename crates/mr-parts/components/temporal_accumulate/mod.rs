@@ -59,6 +59,7 @@ pub fn component() -> Component {
         }],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{blended}"))],
         meta: &[("is", "technique"), ("rejection", "none")],
+        settles: Some(128),
         ..Component::new(
             "Temporal accumulation: each channel to last + weight · (colour - last), last the frame before's result over a late edge.",
             mr_core::node_maker(|k| Box::new(Node { w: k.get("weight") as f32 })),

@@ -161,7 +161,7 @@ mod conversion;
 mod settings;
 mod typed;
 mod written;
-pub use built::{BuiltStructure, EdgeSpec, End, GateSpec, GroupSpec, INPUT_PORT, InputSpec, NodeSpec, Opened, Through};
+pub use built::{BuiltStructure, EdgeSpec, End, GateSpec, GroupSpec, Kept, INPUT_PORT, InputSpec, NodeSpec, Opened, Through};
 pub use conversion::{CONVERSION_FORM, Conversion, Converted, GivesOf, TakesOf};
 pub use settings::{PLACE, Said, Settings};
 pub use typed::{Given, Holds, Marked, Part, Placed, Read, Reads};
@@ -643,7 +643,7 @@ impl Structure {
             }
             let is = |m: Mark| e.how.marks.contains(&m);
             let decls = if is(Mark::Async) { asynchronous::KNOBS } else { &[] };
-            let gate = |g: &Gate| Ok(GateSpec { knobs: numbers(&g.knobs, crate::gate::KNOBS)?, behind: false, places: g.places.clone() });
+            let gate = |g: &Gate| Ok(GateSpec { knobs: numbers(&g.knobs, crate::gate::KNOBS)?, holds: None, places: g.places.clone() });
             g.edges.push(EdgeSpec {
                 fuse: (is(Mark::Fuse) || is(Mark::Apart)).then(|| is(Mark::Fuse)),
                 iterated: is(Mark::Iterated),
