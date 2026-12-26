@@ -2785,7 +2785,9 @@ fn ways(lib: &Library, c: &Component, modes: &[(&'static str, Mode)], candidates
 /// types declare (an optional function of an input's type, a part of an input's or an output's
 /// type), each choice its code tests answered no here: what the type declares and not what
 /// the other ways run give, so a provider added, changed or removed renames no key and adds
-/// none (one offering what none did adds the variant with it). Of the rest (a knob reaching it,
+/// none (one offering what none did adds the variant with it). A part an output's type gives
+/// itself ([`crate::Follows`]) is no choice of the code, so a type giving one more renames no
+/// key either. Of the rest (a knob reaching it,
 /// a feature it is made with), each answered no here and yes in another variant run (`all`), so
 /// a choice answered alike in every variant changes no key.
 fn variant(c: &Component, choices: &[(crate::Choice, bool)], all: &[&Choices]) -> Vec<String> {
@@ -2795,10 +2797,14 @@ fn variant(c: &Component, choices: &[(crate::Choice, bool)], all: &[&Choices]) -
         let of = |t: &crate::Parts| t.parts.iter().any(|q| part == q.name || part.strip_prefix(q.name).is_some_and(|r| r.starts_with('.')));
         p.and_then(|p| p.parts.as_ref()).is_some_and(of)
     };
+    let follows = |o: usize, part: &str| {
+        let of = |p: &crate::Port| p.parts.as_ref().is_some_and(|t| p.given_bits(t.bits([part])) != 0);
+        c.outputs.get(o).is_some_and(of)
+    };
     let declared = |choice: &crate::Choice| match choice {
         Offered(i, name) => c.inputs.get(*i).is_some_and(|p| p.type_fns.iter().any(|f| f.name == name)),
         InputHolds(i, part) => states(c.inputs.get(*i), part),
-        OutputHolds(o, part) => states(c.outputs.get(*o), part),
+        OutputHolds(o, part) => states(c.outputs.get(*o), part) && !follows(*o, part),
         Recompiled(_) | With(_) => false,
     };
     choices
@@ -3173,7 +3179,7 @@ mod tests {
     /// A key's variant words are what the ports' types declare and the way lacks, whatever the
     /// other ways run: a function no provider offers is named alone (a provider offering it,
     /// added later, adds its own variant and renames none); a feature answered alike in every
-    /// variant names nothing.
+    /// variant names nothing, nor does a part an output's type gives itself.
     #[test]
     fn the_words_of_a_variant_are_of_what_its_type_declares() {
         use crate::Choice::{Offered, With};
@@ -3186,6 +3192,14 @@ mod tests {
         assert!(variant(&c, &offering, &[&lacking, &offering]).is_empty());
         let with: Choices = vec![(With("planted_feature".into()), true)];
         assert_eq!(variant(&c, &lacking[1..], &[&lacking[1..].to_vec(), &with]), ["without planted_feature"]);
+        const PARTS: &[crate::TypePart] = &[crate::TypePart { name: "near", doc: "", needs: &[] }, crate::TypePart { name: "far", doc: "", needs: &[] }];
+        let parts = crate::Parts { parts: PARTS, variant: crate::variant(|_| unreachable!()), stated: &[], members: false, input_knobs: &[] };
+        let follows = crate::Follows { parts: &["far"], native: |_, _| unreachable!(), code: &[] };
+        let out = crate::Port::of::<Vec<u32>>("out").parts(parts).follows(follows);
+        let asked: Choices = ["near", "far"].map(|p| (crate::Choice::OutputHolds(0, p.into()), false)).to_vec();
+        let of = |out: crate::Port| variant(&Component { outputs: vec![out], ..Component::new("", crate::node_maker(|_| unreachable!())) }, &asked, &[&asked]);
+        assert_eq!(of(out.clone()), ["out gives no near"], "its type gives the other");
+        assert_eq!(of(out.gives("far")), ["out gives no near", "out gives no far"], "it gives the other itself");
     }
 
     /// A setting leaving out a feature is judged as a knob's end: an output giving its input
