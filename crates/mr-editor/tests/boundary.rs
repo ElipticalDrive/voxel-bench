@@ -547,7 +547,7 @@ fn window() -> Result<std::sync::Arc<Window>, String> {
     let all = window::configuration();
     let instance = pollster::block_on(all.wgpu_setup.new_instance());
     let state = pollster::block_on(egui_wgpu::RenderState::create(&all, &instance, None, Default::default()));
-    state.map(Window::of).map_err(|e| e.to_string())
+    state.map(|s| Window::of(s, &Default::default())).map_err(|e| e.to_string())
 }
 
 /// A picture a worker process makes on the GPU reaches its tile without words: given in shared

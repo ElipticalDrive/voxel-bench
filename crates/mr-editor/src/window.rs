@@ -1,6 +1,7 @@
 //! The device the window is drawn by: how it is opened, so that what programs give in shared memory
 //! is opened there, and the pictures made on it ([`mr_parts::paint`]). Where there is no window,
 //! or its device opens no shared memory, every output is asked for as its words.
+use std::ops::{Deref, DerefMut};
 use std::sync::{
     Arc, Mutex, PoisonError,
     atomic::{AtomicBool, Ordering},
@@ -14,7 +15,7 @@ use eframe::{
 use egui::{TextureId, Vec2};
 use mr_core::compile::Output;
 use mr_parts::display::{Display, WHITE_POINT};
-use mr_parts::paint::{self, Painters};
+use mr_parts::paint::{self, Painters, Turn, Turns};
 use winit::{
     application::ApplicationHandler,
     event::{DeviceEvent, DeviceId, StartCause, WindowEvent},
@@ -45,6 +46,8 @@ const CLOSING: Duration = Duration::from_millis(50);
 /// or minimised, a window is given none on Wayland, and eframe hears of a close in a frame alone.
 struct Closed<'a> {
     app: eframe::EframeWinitApplication<'a>,
+    /// Of the window's device; eframe is reached by [`Closed::eframe`] alone.
+    turns: Turns,
     closing: Closing,
     /// The editor's own window: the first any event is of, the others being opened by its frames.
     own: Option<WindowId>,
@@ -52,56 +55,83 @@ struct Closed<'a> {
     made: Option<Instant>,
 }
 
+/// eframe while it handles an event, the turn its thread's.
+struct Handling<'a, 'b> {
+    app: &'a mut eframe::EframeWinitApplication<'b>,
+    _turn: Turn<'a>,
+}
+
+impl<'b> Deref for Handling<'_, 'b> {
+    type Target = eframe::EframeWinitApplication<'b>;
+    fn deref(&self) -> &Self::Target {
+        self.app
+    }
+}
+
+impl DerefMut for Handling<'_, '_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.app
+    }
+}
+
+impl<'b> Closed<'b> {
+    /// eframe, for one event: it configures a surface of the window's in any (a new size, a frame,
+    /// a window opened), so no other thread submits to the device until it is handled.
+    fn eframe(&mut self) -> Handling<'_, 'b> {
+        Handling { _turn: self.turns.take(), app: &mut self.app }
+    }
+}
+
 impl ApplicationHandler<eframe::UserEvent> for Closed<'_> {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         if *self.own.get_or_insert(id) == id && event == WindowEvent::CloseRequested {
             self.closing.set(true);
         }
-        self.app.window_event(event_loop, id, event);
+        self.eframe().window_event(event_loop, id, event);
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if let (Some(own), true) = (self.own, self.closing.asked()) {
             if self.made.is_none_or(|t| t.elapsed() >= CLOSING) {
-                self.app.window_event(event_loop, own, WindowEvent::RedrawRequested);
+                self.eframe().window_event(event_loop, own, WindowEvent::RedrawRequested);
                 self.made = Some(Instant::now());
             }
-            self.app.about_to_wait(event_loop);
+            self.eframe().about_to_wait(event_loop);
             let next = Instant::now() + CLOSING;
             if !matches!(event_loop.control_flow(), ControlFlow::WaitUntil(t) if t <= next) {
                 event_loop.set_control_flow(ControlFlow::WaitUntil(next));
             }
         } else {
-            self.app.about_to_wait(event_loop);
+            self.eframe().about_to_wait(event_loop);
         }
     }
 
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        self.app.resumed(event_loop);
+        self.eframe().resumed(event_loop);
     }
 
     fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
-        self.app.new_events(event_loop, cause);
+        self.eframe().new_events(event_loop, cause);
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: eframe::UserEvent) {
-        self.app.user_event(event_loop, event);
+        self.eframe().user_event(event_loop, event);
     }
 
     fn device_event(&mut self, event_loop: &ActiveEventLoop, id: DeviceId, event: DeviceEvent) {
-        self.app.device_event(event_loop, id, event);
+        self.eframe().device_event(event_loop, id, event);
     }
 
     fn suspended(&mut self, event_loop: &ActiveEventLoop) {
-        self.app.suspended(event_loop);
+        self.eframe().suspended(event_loop);
     }
 
     fn exiting(&mut self, event_loop: &ActiveEventLoop) {
-        self.app.exiting(event_loop);
+        self.eframe().exiting(event_loop);
     }
 
     fn memory_warning(&mut self, event_loop: &ActiveEventLoop) {
-        self.app.memory_warning(event_loop);
+        self.eframe().memory_warning(event_loop);
     }
 }
 
@@ -125,14 +155,15 @@ impl log::Log for Logged {
 }
 
 /// Opens the window named `name` as `options` say, what `made` makes in it; returns when it is
-/// closed, or with why it could not go on.
-pub fn open(name: &str, options: eframe::NativeOptions, made: eframe::AppCreator, closing: Closing) -> Result<(), String> {
+/// closed, or with why it could not go on. While it handles an event, its thread has the turn of
+/// `turns`, those of the window's device ([`Window::of`]).
+pub fn open(name: &str, options: eframe::NativeOptions, made: eframe::AppCreator, closing: Closing, turns: Turns) -> Result<(), String> {
     if log::set_logger(&LOGGED).is_ok() {
         log::set_max_level(log::LevelFilter::Error);
     }
     let events = EventLoop::with_user_event().build().map_err(|e| e.to_string())?;
     let app = eframe::create_native(name, options, made, &events);
-    events.run_app(&mut Closed { app, closing, own: None, made: None }).map_err(|e| e.to_string())?;
+    events.run_app(&mut Closed { app, turns, closing, own: None, made: None }).map_err(|e| e.to_string())?;
     let logged = LOGGED.0.lock().unwrap_or_else(PoisonError::into_inner).take();
     logged.map_or(Ok(()), Err)
 }
@@ -164,9 +195,9 @@ pub fn configuration() -> WgpuConfiguration {
 }
 
 impl Window {
-    /// The window drawn by `state`.
-    pub fn of(state: RenderState) -> Arc<Window> {
-        let painters = Painters::on(&state.device, &state.queue, &state.adapter.get_info());
+    /// The window drawn by `state`, its device submitted to in `turns`.
+    pub fn of(state: RenderState, turns: &Turns) -> Arc<Window> {
+        let painters = Painters::on(&state.device, &state.queue, &state.adapter.get_info(), turns);
         Arc::new(Window { state, painters })
     }
 

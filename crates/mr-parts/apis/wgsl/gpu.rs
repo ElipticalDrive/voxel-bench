@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use super::owed::Owed;
+use crate::paint::{Turn, Turns};
 
 /// An opened GPU: one at a time per slot and process, shared by every program placed on it. What is made
 /// on it (buffers, built functions) holds it, so it closes with the last of them: the driver
@@ -14,7 +15,7 @@ use super::owed::Owed;
 /// handlers crashes it; closing the device ends them.
 pub(crate) struct Gpu {
     pub device: wgpu::Device,
-    pub queue: wgpu::Queue,
+    pub queue: Queue,
     /// Turns a count on the device into the system words and workgroups of an items run.
     counts: OnceLock<Pipeline>,
     /// The joins of rounds by a shader ([`JOINS`]): unique, nearest wins.
@@ -40,9 +41,33 @@ pub(crate) struct Gpu {
     /// The instance it is of ([`instance`]), open while any GPU is; `None`: another's, of a device
     /// opened elsewhere ([`Gpu::over`]).
     _instance: Option<Arc<wgpu::Instance>>,
-    /// Whether it is another's device, who goes on using it while work is waited for here
-    /// ([`Gpu::over`]).
-    lent: bool,
+}
+
+/// A device's queue, reached by nothing here but this.
+pub(crate) struct Queue {
+    queue: wgpu::Queue,
+    /// Of a device lent, another's who goes on using it while work is waited for here
+    /// ([`Gpu::over`]): the turns it is submitted to in.
+    lent: Option<Turns>,
+}
+
+impl Queue {
+    /// Submits `commands`, on a device lent in a turn.
+    pub fn submit(&self, commands: impl IntoIterator<Item = wgpu::CommandBuffer>) -> wgpu::SubmissionIndex {
+        let _turn = self.turn();
+        self.queue.submit(commands)
+    }
+
+    /// The turn of a device lent, for several submissions in one; nobody else is waited for on
+    /// another.
+    pub fn turn(&self) -> Option<Turn<'_>> {
+        self.lent.as_ref().map(Turns::take)
+    }
+
+    /// Writes `bytes` into `buf` from byte `at` on, before the next submission's work.
+    fn write(&self, buf: &wgpu::Buffer, at: u64, bytes: &[u8]) {
+        self.queue.write_buffer(buf, at, bytes);
+    }
 }
 
 /// How often a device lent is asked whether it finished: a small part of a frame.
@@ -354,15 +379,16 @@ impl Gpu {
     }
 
     /// A device opened elsewhere, of the adapter `info` tells of, for what is done on it from here:
-    /// nothing of the device itself is changed.
-    pub(super) fn over(device: &wgpu::Device, queue: &wgpu::Queue, info: &wgpu::AdapterInfo) -> Gpu {
-        Gpu { lent: true, ..Gpu::made(device.clone(), queue.clone(), info.name.clone(), info.device_type) }
+    /// nothing of the device itself is changed, and it is submitted to in `turns`.
+    pub(super) fn over(device: &wgpu::Device, queue: &wgpu::Queue, info: &wgpu::AdapterInfo, turns: &Turns) -> Gpu {
+        let gpu = Gpu::made(device.clone(), queue.clone(), info.name.clone(), info.device_type);
+        Gpu { queue: Queue { queue: queue.clone(), lent: Some(turns.clone()) }, ..gpu }
     }
 
     fn made(device: wgpu::Device, queue: wgpu::Queue, name: String, kind: wgpu::DeviceType) -> Gpu {
         Gpu {
             device,
-            queue,
+            queue: Queue { queue, lent: None },
             counts: OnceLock::new(),
             joins: OnceLock::new(),
             target: Mutex::new(None),
@@ -373,7 +399,6 @@ impl Gpu {
             gone: Arc::default(),
             built: Mutex::default(),
             _instance: None,
-            lent: false,
         }
     }
 
@@ -382,7 +407,7 @@ impl Gpu {
         let buf = self.output(words.len());
         if !words.is_empty() {
             let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
-            self.queue.write_buffer(&buf, 0, &bytes);
+            self.queue.write(&buf, 0, &bytes);
         }
         buf
     }
@@ -391,7 +416,7 @@ impl Gpu {
     pub fn write(&self, buf: &wgpu::Buffer, at: usize, words: &[u32]) {
         if !words.is_empty() {
             let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
-            self.queue.write_buffer(buf, 4 * at as u64, &bytes);
+            self.queue.write(buf, 4 * at as u64, &bytes);
         }
     }
 
@@ -548,12 +573,14 @@ impl Gpu {
         if let Some(limit) = late {
             self.stuck(format!("the device did not finish a call within its limit of {} ms", limit.as_millis()));
         }
+        // Before its time runs: waiting for the turn is none of it.
+        let _turn = self.queue.turn();
         let number = self.owed().give(limit.filter(|_| !self.software), Instant::now());
         let mut giving = Giving(self, number, None);
         let last = submit();
         let finished = Arc::new(AtomicBool::new(false));
         let told = Told(finished.clone());
-        self.queue.on_submitted_work_done(move || drop(told));
+        self.queue.queue.on_submitted_work_done(move || drop(told));
         giving.2 = Some(Given { last, finished });
     }
 
@@ -592,7 +619,7 @@ impl Gpu {
     fn finished(&self, last: &wgpu::SubmissionIndex, timeout: Option<Duration>) -> bool {
         let wait = |timeout| self.poll(wgpu::PollType::Wait { submission_index: Some(last.clone()), timeout });
         match timeout {
-            _ if self.lent && timeout != Some(Duration::ZERO) => {
+            _ if self.queue.lent.is_some() && timeout != Some(Duration::ZERO) => {
                 let began = Instant::now();
                 loop {
                     if self.finished(last, Some(Duration::ZERO)) {
@@ -631,7 +658,7 @@ impl Gpu {
     fn stuck(&self, why: String) {
         if self.gone.set(why).is_ok() {
             // Never closed: wgpu waits without end for a queue's work as it drops it.
-            std::mem::forget((self.device.clone(), self.queue.clone()));
+            std::mem::forget((self.device.clone(), self.queue.queue.clone()));
         }
         self.there();
     }
@@ -1298,7 +1325,7 @@ mod tests {
             Ok(g) => g,
             Err(e) => return eprintln!("SKIPPED: {e}"),
         };
-        let lent = Gpu::over(&own.device, &own.queue, &own.device.adapter_info());
+        let lent = Gpu::over(&own.device, &own.queue.queue, &own.device.adapter_info(), &Turns::default());
         let words = 16 << 20;
         let (from, to, other) = (lent.output(words), lent.output(words), lent.output(1));
         let mut long = own.device.create_command_encoder(&Default::default());
@@ -1316,6 +1343,42 @@ mod tests {
             waits.join().unwrap();
         });
         assert!(own.finished(&last, Some(Duration::ZERO)));
+    }
+
+    /// While threads submit to a device lent, whoever has the turn finds nothing on it once all
+    /// submitted is finished: what wgpu asks as it configures a window's surface anew, panicking
+    /// where more came meanwhile.
+    #[test]
+    fn a_device_lent_is_idle_for_whom_has_the_turn() {
+        let own = match Gpu::open(&[""]) {
+            Ok(g) => g,
+            Err(e) => return eprintln!("SKIPPED: {e}"),
+        };
+        let turns = Turns::default();
+        let lent = Gpu::over(&own.device, &own.queue.queue, &own.device.adapter_info(), &turns);
+        let words = 1 << 20;
+        let (from, to, ended) = (lent.output(words), lent.output(words), AtomicBool::new(false));
+        std::thread::scope(|s| {
+            for _ in 0..2 {
+                s.spawn(|| {
+                    while !ended.load(Ordering::Relaxed) {
+                        lent.call(None, || {
+                            let mut enc = lent.device.create_command_encoder(&Default::default());
+                            enc.copy_buffer_to_buffer(&from, 0, &to, 0, 4 * words as u64);
+                            lent.queue.submit([enc.finish()])
+                        });
+                    }
+                });
+            }
+            let found: Vec<_> = (0..200).map(|_| {
+                std::thread::sleep(Duration::from_micros(200));
+                let _turn = turns.take();
+                own.device.poll(wgpu::PollType::wait_indefinitely())
+            }).collect();
+            ended.store(true, Ordering::Relaxed);
+            let busy = found.iter().filter(|f| !matches!(f, Ok(wgpu::PollStatus::QueueEmpty))).count();
+            assert_eq!(busy, 0, "of {} times", found.len());
+        });
     }
 
     /// A buffer of one device used on another is refused, saying so, though both hold one made as

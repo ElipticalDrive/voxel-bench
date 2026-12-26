@@ -54,6 +54,7 @@ pub mod tour;
 
 use command::Command;
 use editor::Editor;
+use mr_parts::paint::Turns;
 use prefs::Store;
 use said::{Kind, Said};
 use script::{Act, Script};
@@ -74,6 +75,8 @@ pub struct App {
     close_at: Option<Instant>,
     /// Whether the window waits for the editor's answer to a close.
     closing: window::Closing,
+    /// Whose turn it is to submit to the window's device.
+    turns: Turns,
     /// The window is to be sized from its screen once the screen's size is known (no size of it
     /// is kept).
     pub sized_from_screen: bool,
@@ -98,7 +101,7 @@ impl App {
         }
         // Before the window opens: its first frame has them.
         editor.settle();
-        App { editor, ui: ui::Ui::default(), script, store: None, close_at: None, closing: Default::default(), sized_from_screen: false }
+        App { editor, ui: ui::Ui::default(), script, store: None, close_at: None, closing: Default::default(), turns: Turns::default(), sized_from_screen: false }
     }
 
     /// As it was left, with the programs at `paths` open in place of those that were, if any are
@@ -169,7 +172,8 @@ impl App {
 
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
-        App::logic(self, ctx);
+        // Leaving waits for files written, which may be read back by the window's device first.
+        self.turns.clone().without(|| App::logic(self, ctx));
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
@@ -240,14 +244,14 @@ pub fn run(paths: &[String]) -> Result<(), String> {
     };
     let mut app = App { close_at, ..app };
     // The window goes at once, whatever its renderers are at.
-    let (leaving, closing) = (app.editor.hand_over(), app.closing.clone());
+    let (leaving, closing, turns) = (app.editor.hand_over(), app.closing.clone(), app.turns.clone());
     let made = Box::new(move |cc: &eframe::CreationContext| {
-        app.editor.window = cc.wgpu_render_state.clone().map(window::Window::of);
+        app.editor.window = cc.wgpu_render_state.clone().map(|state| window::Window::of(state, &app.turns));
         // A size kept wins; a script sizes its window itself.
         app.sized_from_screen = app.script.is_none() && cc.storage.is_none_or(|s| s.get_string(KEPT_WINDOW).is_none());
         Ok(Box::new(app) as Box<dyn eframe::App>)
     });
-    let ran = window::open("multirenderer", options, made, closing).map_err(|e| format!("cannot open a window: {e}"));
+    let ran = window::open("multirenderer", options, made, closing, turns).map_err(|e| format!("cannot open a window: {e}"));
     leaving.wait();
     ran
 }

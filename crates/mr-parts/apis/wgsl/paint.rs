@@ -1,6 +1,7 @@
 //! Pictures made on the device a window is drawn by ([`crate::paint`]): shared memory opened
 //! there ([`super::shared`]), one compute pass turning each element into the display's codes, and
 //! these copied into a texture.
+use std::borrow::Borrow;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
@@ -8,22 +9,22 @@ use mr_core::compile::Shared;
 
 use super::gpu::{self, Binding, Gpu, Groups, Held};
 use crate::display::{Curve, Display, HALF_MOST, LINEAR_ONE, PQ, PQ_FULL};
-use crate::paint::{Painter, Painting};
+use crate::paint::{Painter, Painting, Turns};
 
 pub(super) const PAINTING: Painting = Painting { adapter: gpu::for_a_window, features: gpu::shares_memory, on };
 
 /// This API on a window's device.
 struct OnWindow(Arc<Gpu>);
 
-fn on(device: &wgpu::Device, queue: &wgpu::Queue, info: &wgpu::AdapterInfo) -> Option<Box<dyn Painter>> {
-    let gpu = Gpu::over(device, queue, info);
+fn on(device: &wgpu::Device, queue: &wgpu::Queue, info: &wgpu::AdapterInfo, turns: &Turns) -> Option<Box<dyn Painter>> {
+    let gpu = Gpu::over(device, queue, info, turns);
     super::shared::opens(&gpu).then(|| Box::new(OnWindow(Arc::new(gpu))) as Box<dyn Painter>)
 }
 
 impl Painter for OnWindow {
     fn paint(&self, shared: &Shared, code: &str, stride: usize, extent: [u32; 2], on: (&Display, f64)) -> Result<wgpu::Texture, String> {
         // Held until the device has read it: its maker writes nothing else into it before.
-        self.contained(|gpu| picture(gpu, &Held::opened(gpu, shared)?, code, stride, extent, on))
+        self.contained(|gpu| picture(gpu, || Held::opened(gpu, shared), code, stride, extent, on))
     }
 
     fn words(&self, shared: &Shared) -> Result<Vec<u32>, String> {
@@ -122,21 +123,27 @@ fn encode(c: f32) -> u32 {{
     format!("{code}{encode}{PASS}").replace("$top", &format!("{:?}", display.top())).replace("$pack", pack)
 }
 
-/// The picture of `value`, elements of `stride` words over a grid of `extent`, each coloured by
-/// `code`, in the codes of a display, 1.0 being `white` cd/m2, there when this returns; or why
-/// there is none.
-fn picture(gpu: &Arc<Gpu>, value: &Held, code: &str, stride: usize, [w, h]: [u32; 2], (display, white): (&Display, f64)) -> Result<wgpu::Texture, String> {
+/// The picture of what `value` gives, elements of `stride` words over a grid of `extent`, each
+/// coloured by `code`, in the codes of a display, 1.0 being `white` cd/m2, there when this returns;
+/// or why there is none. All it submits goes in one turn ([`gpu::Queue::turn`]), the opening of the
+/// value with it: the window has a turn for each of its frames, and a picture waits for one of them.
+fn picture<V: Borrow<Held>>(
+    gpu: &Arc<Gpu>, value: impl FnOnce() -> Result<V, String>, code: &str, stride: usize, [w, h]: [u32; 2], (display, white): (&Display, f64),
+) -> Result<wgpu::Texture, String> {
     let (format, words, pack) = holding(display).ok_or_else(|| format!("no texture holds codes of {} bits", display.bits()))?;
     let (limits, row) = (gpu.device.limits(), w.next_multiple_of(ROW));
     let most = limits.max_texture_dimension_2d;
     if w.max(h) > most {
         return Err(format!("a picture of {w} x {h} is larger than {} takes, {most}", gpu.name));
     }
+    let made = gpu.pipeline(&pass(code, display, pack), &[Binding::Read, Binding::Write, Binding::Read])?;
+    let turn = gpu.queue.turn();
+    let value = value()?;
+    let value: &Held = value.borrow();
     let bytes = value.buf.size().max(4 * u64::from(words) * u64::from(row) * u64::from(h));
     if bytes > limits.max_storage_buffer_binding_size {
         return Err(format!("{bytes} bytes are more than {} binds", gpu.name));
     }
-    let made = gpu.pipeline(&pass(code, display, pack), &[Binding::Read, Binding::Write, Binding::Read])?;
     let codes = gpu.output(words as usize * row as usize * h as usize);
     let grid = gpu.upload(&[w, h, row, stride as u32, (white as f32).to_bits()]);
     gpu.dispatch(&made, &[&value.buf, &codes, &grid], &[], Groups::Fixed([w.div_ceil(8), h.div_ceil(8)]));
@@ -154,7 +161,9 @@ fn picture(gpu: &Arc<Gpu>, value: &Held, code: &str, stride: usize, [w, h]: [u32
     let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * words * row), rows_per_image: None };
     let mut copy = gpu.device.create_command_encoder(&Default::default());
     copy.copy_buffer_to_texture(wgpu::TexelCopyBufferInfo { buffer: &codes, layout }, texture.as_image_copy(), size);
-    gpu.wait(gpu.submitted([copy.finish()]));
+    let submitted = gpu.submitted([copy.finish()]);
+    drop(turn);
+    gpu.wait(submitted);
     Ok(texture)
 }
 
@@ -202,8 +211,9 @@ mod tests {
         assert_eq!(adapter.get_info().name, run.name, "a window is drawn by the GPU programs run on");
         let (device, queue) = pollster::block_on(adapter.request_device(&crate::paint::descriptor(adapter, Default::default()))).unwrap();
         drop(one);
-        assert!(on(&device, &queue, &adapter.get_info()).is_some());
-        let window = Arc::new(Gpu::over(&device, &queue, &adapter.get_info()));
+        let turns = Turns::default();
+        assert!(on(&device, &queue, &adapter.get_info(), &turns).is_some());
+        let window = Arc::new(Gpu::over(&device, &queue, &adapter.get_info(), &turns));
         let opened = Held::new(&window, shared::open(&window, &text, count).unwrap(), count);
 
         // Each with the words of a texel, and a texel's three codes and its opacity.
@@ -231,7 +241,7 @@ mod tests {
             for (display, words_each, codes, opaque) in &displays {
                 let seen = |words| (observer.seen)(words, extent).expect("words filling the grid");
                 let expected = seen(words).on::<u16>(display, white);
-                let picture = picture(&window, &opened, code, stride, extent, (display, white)).unwrap();
+                let picture = picture(&window, || Ok(&opened), code, stride, extent, (display, white)).unwrap();
                 let texels = texels(&window, &picture, *words_each);
                 assert_eq!(texels.len(), expected.rgb.len());
                 for (k, (t, e)) in texels.iter().zip(&expected.rgb).enumerate() {
@@ -249,10 +259,10 @@ mod tests {
             shown += 1;
         }
         assert!(shown > 0, "an observer has code of this API");
-        let large = picture(&window, &opened, "", 1, [1, u32::MAX], (&Display::SDR, white)).unwrap_err();
+        let large = picture(&window, || Ok(&opened), "", 1, [1, u32::MAX], (&Display::SDR, white)).unwrap_err();
         assert!(large.contains("larger than"), "{large}");
         let wide = Display { curve: Curve::Pq { bits: 12 }, headroom: 2 };
-        let unheld = picture(&window, &opened, "", 1, extent, (&wide, white)).unwrap_err();
+        let unheld = picture(&window, || Ok(&opened), "", 1, extent, (&wide, white)).unwrap_err();
         assert!(unheld.contains("codes of 12 bits"), "{unheld}");
     }
 }

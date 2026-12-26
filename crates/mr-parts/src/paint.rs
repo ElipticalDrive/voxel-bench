@@ -4,7 +4,12 @@
 //! colour in its language ([`Observer::code`](crate::Observer)), and the display's one mapping
 //! ([`crate::display`]) is applied there as [`crate::image::Seen::on`] applies it here. A window
 //! drawn by wgpu opens its device as [`adapter`] and [`descriptor`] say, and asks [`Painters`].
-use std::{collections::HashMap, sync::{Mutex, PoisonError}};
+use std::{
+    collections::HashMap,
+    marker::PhantomData,
+    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
+    thread::ThreadId,
+};
 
 use mr_core::compile::{Output, Shared};
 
@@ -12,6 +17,9 @@ use crate::display::Display;
 
 /// Whether a window can be drawn by an adapter.
 pub type Draws<'a> = dyn Fn(&wgpu::Adapter) -> bool + 'a;
+
+/// An API on a window's device, of the adapter told of, in the turns given.
+pub type On = fn(&wgpu::Device, &wgpu::Queue, &wgpu::AdapterInfo, &Turns) -> Option<Box<dyn Painter>>;
 
 /// How an API makes pictures on the device a window is drawn by.
 #[derive(Clone, Copy)]
@@ -21,8 +29,96 @@ pub struct Painting {
     pub adapter: fn(&[wgpu::Adapter], &Draws) -> Option<usize>,
     /// What a window's device of the adapter is to have on for it, where the adapter offers it.
     pub features: fn(&wgpu::Adapter) -> wgpu::Features,
-    /// It on a window's device, `None` where that opens no memory shared between processes.
-    pub on: fn(&wgpu::Device, &wgpu::Queue, &wgpu::AdapterInfo) -> Option<Box<dyn Painter>>,
+    /// It on a window's device, `None` where that opens no memory shared between processes. It
+    /// submits to the device in its turn alone.
+    pub on: On,
+}
+
+/// Whose turn it is to submit to a window's device: one thread's at a time, in the order asked.
+/// wgpu configures a window's surface anew (at each new size) once all submitted is finished, and
+/// panics where another thread submits meanwhile. So the window's thread has the turn whenever it
+/// may configure one, and pictures are submitted in turns of their own.
+#[derive(Clone, Default)]
+pub struct Turns(Arc<(Mutex<Line>, Condvar)>);
+
+/// Who has the turn and who waits for it.
+#[derive(Default)]
+struct Line {
+    /// The thread having the turn, and how many times over.
+    has: Option<(ThreadId, usize)>,
+    /// How many turns were asked for, and how many of them are over.
+    asked: u64,
+    over: u64,
+}
+
+/// A turn, over when dropped; of the thread that took it.
+pub struct Turn<'a>(&'a Turns, PhantomData<*const ()>);
+
+impl Turns {
+    /// The turn, waited for behind those who asked before; at once for a thread having it.
+    pub fn take(&self) -> Turn<'_> {
+        self.enter(1);
+        Turn(self, PhantomData)
+    }
+
+    /// Does `work` with the turn given up, if this thread has it, and takes it again after: for
+    /// work that may wait for a thread needing a turn.
+    pub fn without<T>(&self, work: impl FnOnce() -> T) -> T {
+        /// Takes the turn again so many times over, also where the work crashed.
+        struct Again<'a>(&'a Turns, usize);
+        impl Drop for Again<'_> {
+            fn drop(&mut self) {
+                if self.1 > 0 {
+                    self.0.enter(self.1);
+                }
+            }
+        }
+        let times = self.line().has.filter(|(who, _)| *who == std::thread::current().id()).map_or(0, |(_, times)| times);
+        self.leave(times);
+        let _again = Again(self, times);
+        work()
+    }
+
+    fn line(&self) -> MutexGuard<'_, Line> {
+        self.0.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn enter(&self, times: usize) {
+        let (me, mut line) = (std::thread::current().id(), self.line());
+        if let Some((who, had)) = &mut line.has
+            && *who == me
+        {
+            *had += times;
+            return;
+        }
+        let mine = line.asked;
+        line.asked += 1;
+        while line.over != mine {
+            line = self.0.1.wait(line).unwrap_or_else(PoisonError::into_inner);
+        }
+        line.has = Some((me, times));
+    }
+
+    /// Gives up `times` of the times over this thread has the turn.
+    fn leave(&self, times: usize) {
+        let mut line = self.line();
+        if let Some((_, had)) = &mut line.has
+            && times > 0
+        {
+            *had -= times;
+            if *had == 0 {
+                line.has = None;
+                line.over += 1;
+                self.0.1.notify_all();
+            }
+        }
+    }
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        self.0.leave(1);
+    }
 }
 
 /// An API on a window's device. Both wait for the device: for a thread that is not the window's.
@@ -64,10 +160,10 @@ pub struct Painters {
 }
 
 impl Painters {
-    /// Those on the window's `device`, of the adapter `info` tells of; none where it opens no
-    /// shared memory.
-    pub fn on(device: &wgpu::Device, queue: &wgpu::Queue, info: &wgpu::AdapterInfo) -> Painters {
-        let all = crate::paintings().into_iter().filter_map(|(api, p)| Some((api, (p.on)(device, queue, info)?)));
+    /// Those on the window's `device`, of the adapter `info` tells of, submitting in `turns`; none
+    /// where it opens no shared memory.
+    pub fn on(device: &wgpu::Device, queue: &wgpu::Queue, info: &wgpu::AdapterInfo, turns: &Turns) -> Painters {
+        let all = crate::paintings().into_iter().filter_map(|(api, p)| Some((api, (p.on)(device, queue, info, turns)?)));
         Painters { all: all.collect(), shown: Mutex::default() }
     }
 
@@ -111,5 +207,38 @@ impl Painters {
     pub fn words(&self, output: &Output) -> Result<Output, String> {
         let (painter, shared) = self.of(output)?;
         Ok(Output { words: painter.words(shared)?.into(), ..output.clone() })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+
+    /// A thread has its turn as many times over as it takes it, another waits until the last is
+    /// over; where the turn is given up for some work, that work may wait for the other's, and has
+    /// it again after, as a crash of it does.
+    #[test]
+    fn a_turn_is_one_threads_until_it_is_given_up() {
+        let (turns, came) = (Turns::default(), AtomicBool::new(false));
+        let mine = |turns: &Turns| turns.line().has == Some((std::thread::current().id(), 2));
+        std::thread::scope(|s| {
+            let (first, second) = (turns.take(), turns.take());
+            let other = s.spawn(|| {
+                let _turn = turns.take();
+                came.store(true, Ordering::Relaxed);
+            });
+            std::thread::sleep(Duration::from_millis(20));
+            assert!(!came.load(Ordering::Relaxed));
+            turns.without(|| other.join().unwrap());
+            assert!(came.load(Ordering::Relaxed) && mine(&turns));
+            let crashed = std::panic::AssertUnwindSafe(|| turns.without(|| std::panic::resume_unwind(Box::new("crashed"))));
+            assert!(std::panic::catch_unwind(crashed).is_err() && mine(&turns));
+            drop((first, second));
+            assert!(turns.line().has.is_none());
+        });
+        assert_eq!(turns.without(|| 7), 7);
+        assert!(turns.line().has.is_none());
     }
 }
