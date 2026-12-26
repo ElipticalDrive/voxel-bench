@@ -185,13 +185,13 @@ pub type Is<'s> = crate::nodes::tone::Tone<'s>;
 pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
-        outputs: vec![field::port::<Rgb>("colour").carries("colour")],
+        outputs: vec![field::port::<Rgb>("colour").carries("colour").towards("colour")],
         knobs: crate::edges::field::knobs::EDGE_SEARCH.to_vec(),
         functions: vec![field::window::function("smoothed", &camera_data::PIXELS, vec!["scalar", "wgsl"])],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{smoothed}"))],
         meta: &[("is", "technique"), ("effect", "antialiasing")],
-        // The blend's rounding; a comparison turned (the module's note) moves a pixel by far more.
-        loss: mr_core::Loss::Rounding(&[("cpu", 1), ("gpu", 1)]),
+        // A comparison turned (the module's note) moves a pixel by no number of rounding steps.
+        loss: mr_core::Loss::Design,
         ..Component::new(
             "Antialiasing after FXAA: where the luma range of a pixel and its neighbours passes the thresholds, a blend toward the side of the edge by the nearer end's distance.",
             mr_core::node_maker(|k| {

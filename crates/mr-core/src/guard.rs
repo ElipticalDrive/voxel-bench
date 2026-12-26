@@ -53,7 +53,10 @@
 //! no order is made. An output no longer compared, or with fewer elements compared, is lost,
 //! whatever its shares. The kind `truth` ([`crate::check::TRUTH`]: the distance from the truth a
 //! reference gives beside its contract) is judged by its largest steps alone, and is never a
-//! loss beyond a stated bound.
+//! loss beyond a stated bound. After those stands, for an output made to come nearer to an input's
+//! truth ([`crate::check::Towards`]), `towards=MEAN from BEFORE of INPUT`: its mean distance from that
+//! truth in steps, and the input's own; farther than recorded is worse, whatever is equal to the
+//! reference.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -82,6 +85,9 @@ pub struct Output {
     /// Per input of the output's type and item count: (input, elements differing bit for bit
     /// from the input's, elements compared) ([`crate::check::Changed`]).
     pub changed: Vec<(String, usize, usize)>,
+    /// Per input whose truth it is made to come nearer to: (input, its own mean distance from it in
+    /// steps, the input's) ([`crate::check::Towards`]).
+    pub towards: Vec<(String, u64, u64)>,
     /// Of a component that needs time to settle, how it came to it, on a line of its own beside
     /// the output's; a measurement: never judged ([`crate::check::settling`]).
     pub settled: Option<Settled>,
@@ -420,6 +426,7 @@ pub fn recorded(i: &Ideal) -> Recorded {
             at: None,
             kinds: c.kinds.iter().map(|k| Kind { name: k.name.to_string(), count: k.count, steps: k.largest.map(|l| (l, k.steps.clone())) }).collect(),
             changed: c.changed.iter().map(|d| (d.input.clone(), d.count, d.total)).collect(),
+            towards: c.towards.iter().map(|t| (t.input.clone(), t.means().0, t.means().1)).collect(),
             settled: c.settled.clone(),
         })
         .collect()
@@ -457,6 +464,19 @@ pub fn judge(was: Option<&Recorded>, now: &Recorded) -> Verdict {
                     _ => {}
                 },
             }
+        }
+        for (input, was, _) in &w.towards {
+            match n.towards.iter().find(|(i, ..)| i == input) {
+                None => lost.push(format!("{}: no longer measured against the truth of `{input}`", w.name)),
+                Some((_, now, _)) if now != was => {
+                    let said = format!("{}: {now} steps from the truth of `{input}` in the mean, was {was}", w.name);
+                    if now > was { worse.push(said) } else { better.push(said) }
+                }
+                Some(_) => {}
+            }
+        }
+        for (input, ..) in n.towards.iter().filter(|(i, ..)| !w.towards.iter().any(|(j, ..)| i == j)) {
+            better.push(format!("{}: newly measured against the truth of `{input}`", w.name));
         }
         for d in w.kinds.iter().filter(|k| !n.kinds.iter().any(|m| m.name == k.name)) {
             better.push(format!("{}: no `{}` left", w.name, d.name));
@@ -570,6 +590,9 @@ pub fn line(o: &Output) -> String {
     for (input, n, total) in &o.changed {
         s += &format!("\t{CHANGED}{n}/{total} of {input}");
     }
+    for (input, mean, before) in &o.towards {
+        s += &format!("\t{TOWARDS}{mean} from {before} of {input}");
+    }
     s
 }
 
@@ -584,6 +607,12 @@ const CHANGED: &str = "changed=";
 
 /// The comment line a record holding a field of [`CHANGED`] adds to its head.
 const CHANGED_HEAD: &str = "# changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.\n";
+
+/// What starts a field of the distance from an input's truth ([`Output::towards`]).
+const TOWARDS: &str = "towards=";
+
+/// The comment line a record holding a field of [`TOWARDS`] adds to its head.
+const TOWARDS_HEAD: &str = "# towards=MEAN from BEFORE of INPUT: the output is made to come nearer to the truth of its input INPUT; its mean distance from that truth in steps, and the input's own (doing nothing: the same; the truth: 0).\n";
 
 impl Records {
     /// Reads a record from its text.
@@ -606,7 +635,7 @@ impl Records {
             let [key, name, share, kinds @ ..] = fields.as_slice() else { return Err(bad("fewer than three fields")) };
             let (equal, total) = share.split_once('/').ok_or_else(|| bad("no EQUAL/TOTAL"))?;
             let number = |s: &str| s.trim().parse::<usize>().map_err(|_| bad("not a number"));
-            let mut out = Output { name: name.to_string(), equal: number(equal)?, total: number(total)?, at: None, kinds: vec![], changed: vec![], settled: None };
+            let mut out = Output { name: name.to_string(), equal: number(equal)?, total: number(total)?, at: None, kinds: vec![], changed: vec![], towards: vec![], settled: None };
             for k in kinds {
                 if let Some(value) = k.strip_prefix(AT) {
                     let value = value.parse::<f64>().ok().filter(|v| v.is_finite());
@@ -617,6 +646,13 @@ impl Records {
                     let (share, input) = rest.split_once(" of ").ok_or_else(|| bad("a change without `of`"))?;
                     let (n, total) = share.split_once('/').ok_or_else(|| bad("a change without N/TOTAL"))?;
                     out.changed.push((input.to_string(), number(n)?, number(total)?));
+                    continue;
+                }
+                if let Some(rest) = k.strip_prefix(TOWARDS) {
+                    let (means, input) = rest.split_once(" of ").ok_or_else(|| bad("a distance without `of`"))?;
+                    let (mean, before) = means.split_once(" from ").ok_or_else(|| bad("a distance without MEAN from BEFORE"))?;
+                    let steps = |s: &str| s.parse::<u64>().map_err(|_| bad("not a number"));
+                    out.towards.push((input.to_string(), steps(mean)?, steps(before)?));
                     continue;
                 }
                 let (kind, rest) = k.split_once('=').ok_or_else(|| bad("a kind without `=`"))?;
@@ -674,6 +710,9 @@ impl Records {
         }
         if self.scores.values().flatten().any(|o| o.settled.is_some()) {
             s += settling::HEAD;
+        }
+        if self.scores.values().flatten().any(|o| !o.towards.is_empty()) {
+            s += TOWARDS_HEAD;
         }
         for (key, outputs) in &self.scores {
             for o in outputs {
@@ -899,7 +938,7 @@ mod tests {
     fn a_score_that_compared_nothing_is_no_score() {
         let stored = crate::Stored::new(1, |_| vec![], |_, _, _| Box::new(()));
         let none = Ideal { outputs: vec![Compared::new("out", &stored)], ..Default::default() };
-        let was = vec![Output { name: "out".into(), equal: 3, total: 3, at: None, kinds: vec![], changed: vec![], settled: None }];
+        let was = vec![Output { name: "out".into(), equal: 3, total: 3, at: None, kinds: vec![], changed: vec![], towards: vec![], settled: None }];
         for w in [None, Some(&was)] {
             let (now, v) = verdict(w, &Ok(none.clone()), false);
             assert!(now.is_none() && matches!(&v, Verdict::Unchecked(why) if why == NO_SCORE), "{v:?}");
@@ -923,6 +962,25 @@ mod tests {
         assert_eq!(r.scores.values().next().unwrap()[0].changed, [("over".to_string(), 3, 4), ("under".to_string(), 0, 4)]);
         assert!(r.text().ends_with(changed) && r.text().contains(CHANGED_HEAD), "{}", r.text());
         assert_eq!(Records::parse(&r.text()).unwrap(), r);
+    }
+
+    /// The distance from an input's truth stands on the line and reads back, only a file holding one
+    /// having the head line saying what it is; farther than recorded is worse, nearer better, and
+    /// one measured no more is lost.
+    #[test]
+    fn the_distance_from_an_inputs_truth_stands_on_the_line_and_is_judged() {
+        let plain = "a vs b (x)\tvalues\t4/4\n";
+        let at = |mean: u64| format!("a vs b (x)\tvalues\t4/4\ttowards={mean} from 70 of over\n");
+        let read = |text: &str| Records::parse(text).unwrap().scores.into_values().next().unwrap();
+        let r = Records::parse(&at(50)).unwrap();
+        assert_eq!(read(&at(50))[0].towards, [("over".to_string(), 50, 70)]);
+        assert!(r.text().ends_with(&at(50)) && r.text().contains(TOWARDS_HEAD), "{}", r.text());
+        assert_eq!(Records::parse(&r.text()).unwrap(), r);
+        assert!(!Records::parse(plain).unwrap().text().contains(TOWARDS_HEAD));
+        assert_eq!(judge(Some(&read(&at(50))), &read(&at(50))), Verdict::Equal);
+        assert!(matches!(judge(Some(&read(&at(50))), &read(&at(51))), Verdict::Worse(why) if why.contains("51 steps from the truth of `over` in the mean, was 50")));
+        assert!(matches!(judge(Some(&read(&at(50))), &read(&at(49))), Verdict::Better(_)));
+        assert!(matches!(judge(Some(&read(&at(50))), &read(plain)), Verdict::Lost(_)));
     }
 
     /// The value of a knob at the end of its range stands on the line and reads back, only a file
@@ -967,7 +1025,7 @@ mod tests {
     /// more elements, all equal, are equal to the record.
     #[test]
     fn fewer_elements_compared_than_recorded_fails() {
-        let out = |equal, total| vec![Output { name: "out".into(), equal, total, at: None, kinds: vec![], changed: vec![], settled: None }];
+        let out = |equal, total| vec![Output { name: "out".into(), equal, total, at: None, kinds: vec![], changed: vec![], towards: vec![], settled: None }];
         let v = judge(Some(&out(4, 4)), &out(2, 2));
         assert!(matches!(&v, Verdict::Lost(why) if why.contains("2 elements compared, was 4")), "{v:?}");
         let both = judge(Some(&out(4, 4)), &out(1, 2));
@@ -990,7 +1048,7 @@ mod tests {
             let mut by = vec![0; (u64::BITS - largest.leading_zeros()) as usize + 1];
             *by.last_mut().unwrap() = count;
             let truth = Kind { name: crate::check::TRUTH.into(), count, steps: Some((largest, by)) };
-            vec![Output { name: "out".into(), equal: 4, total: 4, at: None, kinds: vec![truth], changed: vec![], settled: None }]
+            vec![Output { name: "out".into(), equal: 4, total: 4, at: None, kinds: vec![truth], changed: vec![], towards: vec![], settled: None }]
         };
         assert_eq!(judge(Some(&out(2, 1)), &out(2, 4)), Verdict::Equal);
         assert!(matches!(&judge(Some(&out(2, 4)), &out(3, 4)), Verdict::Worse(why) if why.contains("`truth` largest 3 steps, was 2")));

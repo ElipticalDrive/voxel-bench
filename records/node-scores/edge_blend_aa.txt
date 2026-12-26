@@ -2,9 +2,10 @@
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
 # at=VALUE: the score of an end of a knob's range (`KNOB lowest`, `KNOB highest` in its key), the knob at VALUE; one at another VALUE is no record of it.
 # changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
-edge_blend_aa vs edge_blend_aa_reference (scalar on cpu)	colour	61380/61380	changed=28308/61380 of colour
-edge_blend_aa vs edge_blend_aa_reference (scalar on cpu; strength highest)	colour	61380/61380	at=1	changed=28584/61380 of colour
-edge_blend_aa vs edge_blend_aa_reference (scalar on cpu; strength lowest)	colour	61380/61380	at=0	changed=0/61380 of colour
-edge_blend_aa vs edge_blend_aa_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	colour	61380/61380	changed=28308/61380 of colour
-edge_blend_aa vs edge_blend_aa_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; strength highest)	colour	61380/61380	at=1	changed=28584/61380 of colour
-edge_blend_aa vs edge_blend_aa_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; strength lowest)	colour	61380/61380	at=0	changed=0/61380 of colour
+# towards=MEAN from BEFORE of INPUT: the output is made to come nearer to the truth of its input INPUT; its mean distance from that truth in steps, and the input's own (doing nothing: the same; the truth: 0).
+edge_blend_aa vs edge_blend_aa_reference (scalar on cpu)	colour	73648/73656	x=8 largest 739763 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,7	y=8 largest 590755 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,2,5	z=8 largest 723266 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,2,5	changed=29558/73656 of colour	towards=179272 from 221617 of colour
+edge_blend_aa vs edge_blend_aa_reference (scalar on cpu; strength highest)	colour	73648/73656	at=1	x=8 largest 1479527 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,7	y=8 largest 1181509 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,2,5	z=8 largest 1446531 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,2,5	changed=29834/73656 of colour	towards=213083 from 221617 of colour
+edge_blend_aa vs edge_blend_aa_reference (scalar on cpu; strength lowest)	colour	73656/73656	at=0	changed=0/73656 of colour	towards=221617 from 221617 of colour
+edge_blend_aa vs edge_blend_aa_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	colour	73649/73656	x=7 largest 739763 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,6	y=7 largest 590755 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,0,5	z=7 largest 723266 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,5	changed=29558/73656 of colour	towards=179348 from 221617 of colour
+edge_blend_aa vs edge_blend_aa_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; strength highest)	colour	73649/73656	at=1	x=7 largest 1479527 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,6	y=7 largest 1181509 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,0,5	z=7 largest 1446531 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,5	changed=29834/73656 of colour	towards=213183 from 221617 of colour
+edge_blend_aa vs edge_blend_aa_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; strength lowest)	colour	73656/73656	at=0	changed=0/73656 of colour	towards=221617 from 221617 of colour

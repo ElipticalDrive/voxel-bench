@@ -217,6 +217,11 @@ const COMPONENT: Kind = Kind {
             when: Listed, by: "mr_core::meta::start_misfit", ask: refused, said: "starts as `absent`, which is no other input of its type",
             planted: || passing(|c| c.inputs[0].starts_as = Some("absent")),
         }),
+        says("an output made to come nearer to an input's truth names one of its type", Author, Refusal {
+            when: Listed, by: "mr_core::meta::towards_misfit", ask: refused, said: "comes nearer to the truth of `absent`, which is no input of its type",
+            planted: || passing(|c| c.outputs[0].towards = Some("absent")),
+        }),
+        rule("Q11m", Author, Test("truth::an_effect_is_measured_against_the_truth_of_what_it_is_fed")),
         rule("L5", Core, Test("failure::a_crash_in_any_node_leaves_the_program_running")),
     ],
 };

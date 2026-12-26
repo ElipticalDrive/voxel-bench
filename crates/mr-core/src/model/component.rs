@@ -71,7 +71,9 @@ pub enum Loss {
     /// named here that is neither its default nor listed, none is stated ([`Loss::stated_at`]).
     RoundingAt(Steps, &'static [(Departs, Steps)]),
     /// Lossy by design: a technique giving up exactness (fewer rays, fixed steps, another
-    /// filter or pattern than the reference's).
+    /// filter or pattern than the reference's, choices by rounded comparisons its reference
+    /// decides exactly: where nearly equal numbers turn one, it chooses otherwise, and differs by
+    /// what the choices differ by, which no number of rounding steps bounds).
     Design,
 }
 

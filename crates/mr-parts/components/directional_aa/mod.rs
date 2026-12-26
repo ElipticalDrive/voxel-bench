@@ -16,7 +16,8 @@
 //! exact 0 is +0) and channels not finite (outside the accepted inputs). The lumas and the
 //! high-passes are f32 in this order (2 centre exact); the reference's are exact, so a comparison
 //! whose operands lie within rounding steps of each other can turn (the threshold, or which way
-//! the edge runs): a rounding loss, none in the blur and the mix themselves.
+//! the edge runs): the pixel then stays or is blurred
+//! the other way, by no number of rounding steps; the blur and the mix themselves lose nothing.
 use crate::edges::{
     camera_data,
     field::{self, mean::Exact},
@@ -123,12 +124,13 @@ pub type Is<'s> = crate::nodes::tone::Tone<'s>;
 pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
-        outputs: vec![field::port::<Rgb>("colour").carries("colour")],
+        outputs: vec![field::port::<Rgb>("colour").carries("colour").towards("colour")],
         knobs: crate::edges::field::knobs::DIRECTIONAL_AA.to_vec(),
         functions: vec![field::window::function("smoothed", &camera_data::PIXELS, vec!["scalar", "wgsl"])],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{smoothed}"))],
         meta: &[("is", "technique"), ("effect", "directional")],
-        loss: mr_core::Loss::Rounding(&[("cpu", 0), ("gpu", 0)]),
+        // The blur and the mix lose nothing; a comparison turned (the module's note) chooses otherwise.
+        loss: mr_core::Loss::Design,
         ..Component::new(
             "Directionally localised antialiasing: where a pixel's luma high-pass along its column or row passes the threshold, the exact mean of the pixels along the edge, mixed with it by strength.",
             mr_core::node_maker(|k| {

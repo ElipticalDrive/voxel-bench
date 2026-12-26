@@ -12,7 +12,8 @@
 //! but for -0 (an exact 0 is +0) and channels not finite (outside the accepted inputs). The
 //! lumas and the gradient are f32 in this order; the reference's are exact, so a comparison whose
 //! operands lie within rounding steps of each other can turn (the threshold, or which pair is
-//! along the edge): a rounding loss, none in the blend itself.
+//! along the edge): the pixel then stays or is blended the
+//! other way, by no number of rounding steps; the blend itself loses nothing.
 use crate::edges::{
     camera_data,
     field::{self, mean::Exact},
@@ -105,12 +106,13 @@ pub type Is<'s> = crate::nodes::tone::Tone<'s>;
 pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
-        outputs: vec![field::port::<Rgb>("colour").carries("colour")],
+        outputs: vec![field::port::<Rgb>("colour").carries("colour").towards("colour")],
         knobs: crate::edges::field::knobs::EDGE_BLEND.to_vec(),
         functions: vec![field::window::function("smoothed", &camera_data::PIXELS, vec!["scalar", "wgsl"])],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{smoothed}"))],
         meta: &[("is", "technique"), ("effect", "blending")],
-        loss: mr_core::Loss::Rounding(&[("cpu", 0), ("gpu", 0)]),
+        // The blend loses nothing; a comparison turned (the module's note) chooses otherwise.
+        loss: mr_core::Loss::Design,
         ..Component::new(
             "Antialiasing by an edge blend: where a pixel's luma gradient passes the threshold, the exact weighted mean of it and its two neighbours along the edge.",
             mr_core::node_maker(|k| {

@@ -315,8 +315,35 @@ pub struct Compared {
     /// Per input of the output's type and item count, how many of the output's elements
     /// differ bit for bit from the input's ([`Changed`]): what the node did to what it was fed.
     pub changed: Vec<Changed>,
+    /// Where the output is made to come nearer to an input's truth: how near it came ([`Towards`]).
+    pub towards: Vec<Towards>,
     /// Of a component that needs time to settle, how it came to it ([`settling`]).
     pub settled: Option<settling::Settled>,
+}
+
+/// How far an output and the input whose truth it is made to come nearer to
+/// ([`crate::Port::towards`](field@crate::Port::towards)) each are from that truth, over every
+/// element of every run whose generator gives it: each element by its largest difference in the
+/// steps of its type's measure. The input's own distance is what the output's is read against: a
+/// node doing nothing has the same, one giving the truth 0. A measurement, no line of failure.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Towards {
+    /// The input's name.
+    pub input: String,
+    /// The elements measured.
+    pub total: usize,
+    /// The sum of the output's distances.
+    pub output: u64,
+    /// The sum of the input's.
+    pub before: u64,
+}
+
+impl Towards {
+    /// The mean distances of the output and of the input, in whole steps.
+    pub fn means(&self) -> (u64, u64) {
+        let n = self.total.max(1) as u64;
+        (self.output / n, self.before / n)
+    }
 }
 
 /// How many of an output's elements differ bit for bit from those of an input of its type, of
@@ -357,7 +384,7 @@ impl Compared {
 
     /// An output of the stored type `stored`, nothing compared yet.
     pub fn new(output: &str, stored: &Stored) -> Compared {
-        Compared { output: output.into(), measure: stored.measure, held: stored.held, words: stored.words.max(1), equal: 0, total: 0, kinds: vec![], changed: vec![], settled: None }
+        Compared { output: output.into(), measure: stored.measure, held: stored.held, words: stored.words.max(1), equal: 0, total: 0, kinds: vec![], changed: vec![], towards: vec![], settled: None }
     }
 
     /// Whether its type states a measure.
@@ -380,6 +407,43 @@ impl Compared {
         let (n, m) = (ours.len().div_ceil(self.words), fed.len().div_ceil(self.words));
         c.count += ours.chunks(self.words).zip(fed.chunks(self.words)).filter(|(x, y)| x != y).count() + n.abs_diff(m);
         c.total += n.max(m);
+    }
+
+    /// Counts one frame's distances from the truth of input `input`, `truth`: those of the output,
+    /// `ours`, and of the input as fed, `fed` ([`Towards`]).
+    fn add_towards(&mut self, input: &str, ours: &[u32], fed: &[u32], truth: &[u32]) {
+        let far = |v: &[u32]| {
+            let each = v.chunks(self.words).zip(truth.chunks(self.words)).filter_map(|(x, y)| self.apart(x, y));
+            each.fold(0u64, |sum, steps| sum.saturating_add(steps.unwrap_or(u64::MAX)))
+        };
+        let now = Towards { input: input.into(), total: truth.len().div_ceil(self.words), output: far(ours), before: far(fed) };
+        self.join_towards(now);
+    }
+
+    /// Counts `t` into the distances kept of its input.
+    fn join_towards(&mut self, t: Towards) {
+        match self.towards.iter_mut().find(|k| k.input == t.input) {
+            Some(k) => {
+                k.total += t.total;
+                k.output = k.output.saturating_add(t.output);
+                k.before = k.before.saturating_add(t.before);
+            }
+            None => self.towards.push(t),
+        }
+    }
+
+    /// How far elements `x` and `y` are apart in the type's measure (or in a word, a type stating
+    /// none), where they are: the largest steps where every difference is in steps, else none.
+    fn apart(&self, x: &[u32], y: &[u32]) -> Option<Option<u64>> {
+        let differences = match self.measure {
+            _ if x == y => return None,
+            Some(m) => m(x, y, self.held),
+            None => vec![Difference { kind: TRUTH, steps: None }],
+        };
+        if differences.is_empty() {
+            return None;
+        }
+        Some(differences.iter().map(|d| d.steps).collect::<Option<Vec<_>>>().and_then(|s| s.into_iter().max()))
     }
 
     /// The differences of kind `name` found, if any.
@@ -437,16 +501,9 @@ impl Compared {
     /// none) counts once, by its largest steps where every difference is in steps.
     fn add_truth(&mut self, ours: &[u32], truth: &[u32]) {
         for (x, y) in ours.chunks(self.words).zip(truth.chunks(self.words)) {
-            let differences = match self.measure {
-                _ if x == y => continue,
-                Some(m) => m(x, y, self.held),
-                None => vec![Difference { kind: TRUTH, steps: None }],
-            };
-            if differences.is_empty() {
-                continue;
+            if let Some(steps) = self.apart(x, y) {
+                self.note(Difference { kind: TRUTH, steps });
             }
-            let steps = differences.iter().map(|d| d.steps).collect::<Option<Vec<_>>>().and_then(|s| s.into_iter().max());
-            self.note(Difference { kind: TRUTH, steps });
         }
     }
 
@@ -478,6 +535,9 @@ impl Compared {
                 }
                 None => self.changed.push(c),
             }
+        }
+        for t in other.towards {
+            self.join_towards(t);
         }
     }
 
@@ -588,6 +648,10 @@ impl std::fmt::Display for Score {
                 }
                 for c in i.outputs.iter().filter(|c| c.equal < c.total || !c.measured()) {
                     write!(f, "; {c}")?;
+                }
+                for (c, t) in i.outputs.iter().flat_map(|c| c.towards.iter().map(move |t| (c, t))) {
+                    let (output, before) = t.means();
+                    write!(f, "; {}: {output} steps from the truth of `{}` in the mean, which is {before} from it itself", c.output, t.input)?;
                 }
                 if let Some(d) = &i.first_difference {
                     write!(f, "; first difference {d}")?;
@@ -1387,7 +1451,7 @@ type Valued = (String, Stored, Vec<u32>);
 /// a type nothing gives, those its stored form makes of drawn words, as those values hold them.
 fn values_of(lib: &Library, port: &crate::Port, place: &Place) -> Result<(Vec<Valued>, usize), String> {
     let stored = port.stored_form().ok_or("no stored form to compare its values by")?;
-    let ways = providers(lib, port, &[], &[], place, 0, 4);
+    let ways = providers(lib, port, &[], &[], place, 0, 4, false);
     let mut out = vec![];
     if ways.is_empty() {
         let drawn = |len: usize| -> Vec<u32> { (0..len * stored.words).map(|i| (i as u32).wrapping_mul(2_654_435_761) % 1000).collect() };
@@ -1511,10 +1575,10 @@ const DEPTH: usize = 5;
 
 /// Every way of providing a value to input `port` inside each of `inside` to a node at `place`,
 /// what its generators are fed inside the regions of their types among `made`, in the order to
-/// try ([`ways_of`]).
+/// try ([`ways_of`]); with `truth`, by those giving the truth of what they give too.
 #[allow(clippy::too_many_arguments)]
-fn providers(lib: &Library, port: &crate::Port, inside: &[Region], made: &[Region], place: &Place, seed: u32, cap: usize) -> Vec<Provided> {
-    ways_of(lib, port, inside, made, place, DEPTH, seed, cap, &mut HashMap::new())
+fn providers(lib: &Library, port: &crate::Port, inside: &[Region], made: &[Region], place: &Place, seed: u32, cap: usize, truth: bool) -> Vec<Provided> {
+    ways_of(lib, port, inside, made, place, DEPTH, seed, cap, truth, &mut HashMap::new())
 }
 
 /// A way of providing a value, and whether it is a case of its own (another generator of its
@@ -1544,7 +1608,8 @@ pub(crate) fn covers(out: &crate::Port, input: &crate::Port) -> bool {
 /// [`providers`], the ways found kept in `known`. The providers are the generators the input's
 /// type lists ([`crate::Port::generators`](field@crate::Port::generators)) giving what it reads
 /// and staying inside `inside`, in its order, and no other part of the library: adding one
-/// changes no check's inputs.
+/// changes no check's inputs. One giving the truth of what it gives too is there for that truth:
+/// it is among them only with `truth`, where that is asked.
 /// The ways, a sum and never a product: each generator's first way (its inputs at their first
 /// ways), left to the compiler, then at `place` where it has code there; then the first
 /// generator's inputs' other ways, one input at a time, the others at their first, those of the
@@ -1553,7 +1618,7 @@ pub(crate) fn covers(out: &crate::Port, input: &crate::Port) -> bool {
 /// way is the reference generator's; a generator's own inputs are made the same way, inside the
 /// regions of their type among `made`, else anywhere.
 #[allow(clippy::too_many_arguments)]
-fn ways_of(lib: &Library, port: &crate::Port, inside: &[Region], made: &[Region], place: &Place, depth: usize, seed: u32, cap: usize, known: &mut Found) -> Vec<Provided> {
+fn ways_of(lib: &Library, port: &crate::Port, inside: &[Region], made: &[Region], place: &Place, depth: usize, seed: u32, cap: usize, truth: bool, known: &mut Found) -> Vec<Provided> {
     if depth == 0 {
         return vec![];
     }
@@ -1570,7 +1635,10 @@ fn ways_of(lib: &Library, port: &crate::Port, inside: &[Region], made: &[Region]
     let mut generators: Vec<Giver> = vec![];
     for name in port.generators {
         let Some(p) = lib_made.part(name).filter(|p| p.meaning == Some(Meaning::Generator)) else { continue };
-        let Some(o) = p.component.outputs.iter().position(|o| o.typed() == ty && covers(o, port)) else { continue };
+        let Some(o) = p.component.outputs.iter().position(|o| o.typed() == ty && o.truth_of.is_none() && covers(o, port)) else { continue };
+        if !truth && truth_given(&p.component, p.component.outputs[o].name).is_some() {
+            continue;
+        }
         if let Some(stay) = staying(&p.component.outputs[o], inside) {
             generators.push((p, o, stay));
         }
@@ -1585,7 +1653,7 @@ fn ways_of(lib: &Library, port: &crate::Port, inside: &[Region], made: &[Region]
         let mut fed = true;
         for (i, input) in c.inputs.iter().enumerate().filter(|(_, p)| !p.list) {
             let within: Vec<Region> = made.iter().filter(|m| (m.ty)() == input.typed()).copied().collect();
-            let ways = ways_of(lib, input, &within, made, place, depth - 1, seed, cap, known);
+            let ways = ways_of(lib, input, &within, made, place, depth - 1, seed, cap, false, known);
             if !ways.is_empty() {
                 inputs.push((i, ways));
             } else if input.need == Need::Always {
@@ -1842,6 +1910,11 @@ fn fed_output(port: &str) -> String {
     format!("{port}~fed")
 }
 
+/// The output of `c` giving the truth of its output `output`, if one does.
+fn truth_given(c: &Component, output: &str) -> Option<&'static str> {
+    c.outputs.iter().find(|t| t.truth_of == Some(output)).map(|t| t.name)
+}
+
 /// The parts on demand reference output `theirs` gives itself that the checked output `ours`
 /// neither gives nor may carry from an input of its (`inputs`) whose type states a part of that
 /// name (none of one standing as a member, whose value that part is): a part on demand is asked only where a consumer wants it, and the check wants of a
@@ -1966,7 +2039,7 @@ fn structures(lib: &Library, name: &str, c: &Component, reference: &str, r: &Com
             base.node(n, generator(lib, probe));
             base.edge(lib, edge((node_id, from), (&id, pc.inputs[probed].name)));
             for (i, input) in pc.inputs.iter().enumerate().filter(|&(i, _)| i != probed) {
-                let Some(((way, at, port), _)) = providers(lib, input, &[], &[], place, seed, cap).into_iter().next() else {
+                let Some(((way, at, port), _)) = providers(lib, input, &[], &[], place, seed, cap, false).into_iter().next() else {
                     if input.need == Need::Always {
                         return Err(format!("nothing provides {} to the probe {probe}", input.category_name()));
                     }
@@ -2062,7 +2135,7 @@ fn structures(lib: &Library, name: &str, c: &Component, reference: &str, r: &Com
                 asked.reads.push(read);
             }
         }
-        let mut ways = providers(lib, &asked, &inside, &deep, place, seed.wrapping_add(like.wrapping_mul(0x1_0001)), cap);
+        let mut ways = providers(lib, &asked, &inside, &deep, place, seed.wrapping_add(like.wrapping_mul(0x1_0001)), cap, i < own_inputs && c.outputs.iter().any(|o| o.towards == Some(input.name)));
         // An input made from none of it is sampled as usual.
         if ways.iter().any(|(w, _)| makes(lib, w, &deep)) {
             ways.retain(|(w, _)| makes(lib, w, &deep));
@@ -2197,7 +2270,7 @@ impl Candidates {
     /// `outputs` by the names the structure asked them under: the output of a port standing as one
     /// member, asked as `NAME`, is given as that member's, `NAME.PATH` ([`crate::members`]).
     fn as_asked(&self, mut outputs: Vec<crate::compile::StoredOutput>) -> Vec<crate::compile::StoredOutput> {
-        let fed: Vec<String> = self.alike.iter().map(|(_, i)| fed_output(i)).collect();
+        let fed: Vec<String> = self.alike.iter().map(|(_, i)| fed_output(i)).flat_map(|n| [truth_output(&n), n]).collect();
         let asked: Vec<&String> = self.shown.iter().flat_map(|(_, names)| names.iter().map(|(n, _)| n)).chain(&fed).collect();
         for (name, ..) in &mut outputs {
             let of = asked.iter().find(|n| name.strip_prefix(n.as_str()).is_some_and(|path| path.starts_with('.')));
@@ -2355,6 +2428,13 @@ impl Candidates {
                 // (of a feed standing as one member, that member).
                 g.output(lib, fed_output(feed.c), End { node: from.clone(), port: port.to_string() });
                 g.structure.asked.push((fed_output(feed.c), feed.member.iter().cloned().collect()));
+                // The truth of it, where what feeds it gives that.
+                let made = lib.made();
+                let giver = g.joined().nodes.iter().find(|n| n.id == from).and_then(|n| made.part(&n.component));
+                if let Some(truth) = giver.and_then(|p| truth_given(&p.component, port)) {
+                    g.output(lib, truth_output(&fed_output(feed.c)), End { node: from.clone(), port: truth.to_string() });
+                    g.structure.asked.push((truth_output(&fed_output(feed.c)), feed.member.iter().cloned().collect()));
+                }
             }
             for (id, r) in &feed.refs {
                 g.edge(lib, edge((&from, port), (id, r)));
@@ -2529,7 +2609,7 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
                 let deep = deep(&c, &made);
                 let mut unfed = vec![];
                 for p in c.inputs.iter().filter(|_| !deep.is_empty()) {
-                    let ways = providers(lib, p, &[], &deep, place, 0, sampling.ways);
+                    let ways = providers(lib, p, &[], &deep, place, 0, sampling.ways, false);
                     let making: Vec<&Way> = ways.iter().map(|(w, _)| w).filter(|w| makes(lib, w, &deep)).collect();
                     if making.iter().any(|w| runs_at(lib, w, place)) {
                         regions.extend(deep.iter().map(|m| (p.name, m.name)));
@@ -3318,8 +3398,12 @@ fn run_way(c: &Component, contract: bool, mut way: Run, sampling: &Sampling, set
             let words = |name: &str| outputs.iter().find(|(n, ..)| n == name).map(|(_, w, _)| &w[..]);
             for &(out, input) in &candidates.alike {
                 let (Some(ours), Some(fed)) = (words(out), words(&fed_output(input))) else { continue };
+                let aims = c.outputs.iter().any(|o| o.name == out && o.towards == Some(input));
                 if let Some(c) = ideal.outputs.iter_mut().find(|c| c.output == out) {
                     c.add_changed(input, ours, fed);
+                    if let Some(truth) = words(&truth_output(&fed_output(input))).filter(|_| aims) {
+                        c.add_towards(input, ours, fed, truth);
+                    }
                 }
             }
         }

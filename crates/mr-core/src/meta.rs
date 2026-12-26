@@ -274,7 +274,8 @@ pub(crate) fn checks(made: &Made, name: &str, t: &NodeType) -> (Vec<Vec<&'static
 /// one stating wrongly which inputs an output's data comes from or not at all where that is asked (`of_misfit`, `of_unstated`), one listed twice, a
 /// declared check of a source's type that is none ([`checks`]), an input starting as none that can
 /// give it its value, or as another of its type's components does not
-/// ([`Port::starts_as`](fn@Port::starts_as)), a component compared that two
+/// ([`Port::starts_as`](fn@Port::starts_as)), an output coming nearer to the truth of none of its
+/// type ([`Port::towards`](field@Port::towards)), a component compared that two
 /// references judge equally, two probes of one edge type ([`undecided`]), two knobs of one name in
 /// one declaration, of a component, an edge's timing, a gate or the options
 /// ([`crate::model::declared_twice`]), one name for two of what is set at an input node of an edge
@@ -787,6 +788,23 @@ fn start_misfit(made: &Made, t: &str, name: &str, c: &Component) -> Option<Strin
     })
 }
 
+/// Why an output of component `name` (`c`) of node type `t` cannot be measured against the truth of
+/// the input it names ([`Port::towards`](field@Port::towards)), if so: that is no input of its type,
+/// or their type states no measure of a distance.
+fn towards_misfit(t: &str, name: &str, c: &Component) -> Option<String> {
+    c.outputs.iter().find_map(|p| {
+        let said = |why: String| Some(format!("component `{name}` of node type `{t}`: its output `{}` {why}", p.name));
+        let to = p.towards?;
+        if !c.inputs.iter().any(|q| q.name == to && q.typed() == p.typed()) {
+            return said(format!("comes nearer to the truth of `{to}`, which is no input of its type"));
+        }
+        if p.stored_form().is_none_or(|s| s.measure.is_none()) {
+            return said(format!("comes nearer to the truth of `{to}`, and their type states no measure to say how near"));
+        }
+        None
+    })
+}
+
 /// Why what component `name` (`c`) states of corner cases is none its node type `t` (`ty`)
 /// describes ([`NodeType::cases`]), if so, naming the case: an answer it states, or a case it covers
 /// as a reference, whose knob gives none but the case's answers.
@@ -823,7 +841,7 @@ fn misfit_in_type(made: &Made, name: &str, c: &Component) -> Option<String> {
             (!offers_meaning(ty)).then(|| {
                 format!("component `{name}` of node type `{t}`: the form of its type offers no value carrying a meaning to the checks, so no node of it is compared, nor stated unchecked by a value of the form")
             })
-        }).or_else(|| port_misfit(made, t, ty, name, c)).or_else(|| start_misfit(made, t, name, c)).or_else(|| case_misfit(t, ty, name, c)).or_else(|| {
+        }).or_else(|| port_misfit(made, t, ty, name, c)).or_else(|| start_misfit(made, t, name, c)).or_else(|| towards_misfit(t, name, c)).or_else(|| case_misfit(t, ty, name, c)).or_else(|| {
             let probe = fit(ty, c.meta).ok().flatten() == Some(Meaning::Probe);
             match c.probes {
                 None if probe => Some(format!("component `{name}`: a probe stating no input it probes (`probes`)")),

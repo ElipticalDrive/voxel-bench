@@ -94,8 +94,16 @@ pub struct Port {
     /// For an output of a reference: the output (by name) of the same type whose truth it
     /// gives: what that output's contract approximates, worked without the contract's rounding.
     /// It is no part of the node's type; a component compared with the reference is held to
-    /// the contract and scored against the truth beside it ([`crate::check::TRUTH`]).
+    /// the contract and scored against the truth beside it ([`crate::check::TRUTH`]). For an
+    /// output of a generator: the output whose value approximates it, so a check knows the truth of
+    /// what it feeds ([`Port::towards`](field@Port::towards)).
     pub truth_of: Option<&'static str>,
+    /// For an output: the input (by name) of its type whose truth it is made to come nearer to
+    /// than that input is. A check then feeds that input by the generators giving the truth of
+    /// what they give too ([`Port::truth_of`](field@Port::truth_of)), which feed no other input, and
+    /// measures how far the output and the input each are from it ([`crate::check::Towards`]):
+    /// a measurement beside the comparison with the reference, failing nothing.
+    pub towards: Option<&'static str>,
     /// Where its type's values are changes ([`Port::changes`](fn@Port::changes)), how they
     /// join: a part reading it less often than they are made receives every one, in order, none
     /// twice.
@@ -275,6 +283,7 @@ impl Port {
             gives: vec![],
             category: None,
             truth_of: None,
+            towards: None,
             changes: None,
             numbered: None,
             generators: &[],
@@ -367,9 +376,16 @@ impl Port {
         self.reads.push((part, feature));
         self
     }
-    /// An output of a reference giving the truth of its output `output` ([`Port::truth_of`](field@Port::truth_of)).
+    /// An output of a reference, or of a generator, giving the truth of its output `output`
+    /// ([`Port::truth_of`](field@Port::truth_of)).
     pub fn truth_of(mut self, output: &'static str) -> Port {
         self.truth_of = Some(output);
+        self
+    }
+    /// An output made to come nearer to the truth of input `input` than that is
+    /// ([`Port::towards`](field@Port::towards)).
+    pub fn towards(mut self, input: &'static str) -> Port {
+        self.towards = Some(input);
         self
     }
     /// An output whose node gives the part `part` of its type on demand.

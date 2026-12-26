@@ -67,8 +67,9 @@ impl mr_core::Element for Rgb {
             .carrying(&[COLOUR]);
     const FIELDS: &'static [mr_core::Field] = <mr_core::Vec3 as mr_core::Element>::FIELDS;
     /// A field of colours' generators (in the field type's own `generators/`): patterns
-    /// picked by hand, random channels, and those as shading leaves their low bits.
-    const GENERATORS: &'static [&'static str] = &["picked_colours", "random_colours", "shaded_colours"];
+    /// picked by hand, random channels, and those as shading leaves their low bits; and, for
+    /// what comes nearer to its truth alone, a scene seen by one ray per pixel with that truth.
+    const GENERATORS: &'static [&'static str] = &["picked_colours", "random_colours", "shaded_colours", "scene_colours"];
     #[inline]
     fn write(&self, out: &mut Vec<u32>) {
         self.0.write(out)
