@@ -685,7 +685,7 @@ fn probed(
 
 /// A generator of open functions moves each frame whoever calls them: read only by code on the
 /// GPU (skipped where it cannot be opened), each frame differs from the native one of its number
-/// in fewer of its numbers, in the type's measure, than from any other; no two native frames are
+/// in fewer of its elements, in the type's measure, than from any other; no two native frames are
 /// equal.
 #[test]
 fn a_generator_read_only_on_the_gpu_moves_as_natively() {
@@ -696,7 +696,9 @@ fn a_generator_read_only_on_the_gpu_moves_as_natively() {
         assert!(!x.is_empty() && x.len() == y.len());
         let mut compared = mr_core::check::Compared::new("out", stored);
         compared.add(x, y);
-        compared.kinds.iter().map(|k| k.count).sum::<usize>()
+        // Each element once, in however many of its parts it differs: one rounded in all of them
+        // is no further off than one wholly another.
+        compared.total - compared.equal
     };
     let mut found = 0;
     for (generator, c) in made.parts.iter().filter(|p| p.meaning == Some(Meaning::Generator)).map(|p| (p.name, &p.component)) {
