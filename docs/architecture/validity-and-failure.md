@@ -28,6 +28,9 @@
   of one world shows nothing by itself.
   - **◇** The line names the node, its two inputs, where their lines of descent part, and the
     features one side lacks. The command line and the editor both show it.
+  - **◇** Two inputs are of the same data where each line of either is a line of the other, or
+    that line gone on: what is made from a storage agrees with the storage and with the changes
+    the storage was made from.
 - A structure naming a generator as one of its nodes is invalid, by the generator's meaning alone:
   the refusal names the node and says it belongs outside the structure, feeding an input node
   (owner, 2026-12-08).

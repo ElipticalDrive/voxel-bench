@@ -494,6 +494,7 @@ T14j o:12-24 is "the identity of what crosses an edge is a line of descent: the 
 T14k o:12-24 is "what is too coarse for another edge type to own it (a world, a view) has no identity; a type of named members [T14g] has none, its members have, to any depth [T14h]"
 T14l o:12-24 is "two walks over one storage give the same data; two storages of one world are two copies of it, which nothing guarantees the same"
 T14m p  must   "which inputs the data of an output comes from is stated once per node type, never by a component; an output of a type with one input needs no statement"
+T14n p  is     "an output passes identity on where a function writing it reads one of the inputs its data is of [T14m] and does not itself write state; else its node begins a new one, the same for all its outputs that do"
 T15 p  may    all v: Value | cursor(v) => not looks_inside("the caller", v)
               -- handed back, kept and passed in again: walks through hierarchies do not restart at the top
 
@@ -977,6 +978,7 @@ L4b o:12-01 must "late edges whose open functions call each other in a cycle are
 L4a p  never  some c: Component, x | refuses(c, x) and x in "a named partner, a pairing, a position, a count"
 L7  o:12-24 must "inputs of one node expected to be of the same data [Q11s] but given different copies of it, or one holding more than another, are shown as information when the structure is built, no warning and never a refusal; the node handles nothing itself; having several storages of one world shows nothing by itself [T14j]"
 L7a p  must   "the line names the node, its two inputs, where their lines of descent part and the features one side lacks; the command line and the editor both show it"
+L7b p  is     "two inputs are of the same data where each line of either is a line of the other, or that line gone on [T14j]"
 L5  o  must   all x | fails(x) => shows(System, x) and lives_on("the program")
               -- defined behaviour: a build that errors, a device limit, a crash
 L5a o:11-30 may  all n: Node, x | "x is an input outside region(n), met while running" => refuses(n, x) and fails(compiled(g)) and shows(System, reason(x))

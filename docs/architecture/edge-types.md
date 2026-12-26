@@ -103,6 +103,10 @@ needed so far.
     nothing guarantees them the same.
   - **◇** Which inputs the data of an output comes from is stated once per node type, never by a
     component; an output of a type with one input needs no statement.
+  - **◇** An output passes identity on where a function writing it reads one of the inputs its data
+    is of and does not itself write state; else its node begins a new one, the same for all its
+    outputs that do. So a walk keeping a table and still asking its storage passes identity on,
+    and one keeping its own copy begins one.
   - What is shown where different identities meet in a node: [Validity and
     failure](validity-and-failure.md).
 
