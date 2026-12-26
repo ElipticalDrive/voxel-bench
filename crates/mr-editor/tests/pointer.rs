@@ -1247,7 +1247,8 @@ fn a_knob_with_a_declared_range_offers_a_slider_over_it() {
     let (low, high) = knob.range.unwrap();
     let g = h.graph();
     let prim = g.nodes.iter().find(|n| n.id == prim_id()).unwrap();
-    assert!(lib.node(&g, prim).component.unwrap().knobs.iter().all(|k| k.range.is_none()));
+    let knobs = lib.node(&g, prim).component.unwrap().knobs;
+    let bare = knobs.iter().find(|k| k.range.is_none()).expect("a knob declaring no range").name;
     // The explaining sentences.
     let said = |decl| {
         let row = mr_editor::ui::knobs::Row { mark: "", marked: "", switch: false, value: knob.default_value(), default: Some(knob.default_value()), name: knob.name, doc: knob.doc, modes: knob.modes, decl, refused: &[] };
@@ -1261,8 +1262,8 @@ fn a_knob_with_a_declared_range_offers_a_slider_over_it() {
     h.settle();
     let f = h.find("filter: node, component or knob");
     let name = |h: &Hand, text: &str| h.texts.iter().find(|t| t.0 == text && t.1.min.y > f.max.y && t.1.min.x >= f.min.x - 10.0).unwrap().1;
-    let tmax = name(&h, "tmax");
-    h.at(pos2(tmax.min.x - 20.0, tmax.center().y));
+    let at = name(&h, bare);
+    h.at(pos2(at.min.x - 20.0, at.center().y));
     h.frames(60);
     assert!(!tipped(&h));
     // A row with one: the slider between them.
