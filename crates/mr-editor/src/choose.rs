@@ -248,7 +248,7 @@ pub struct Head {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Of {
     /// The structure it builds.
-    Structure(BuiltStructure),
+    Structure(Box<BuiltStructure>),
     /// The index of the graphs kept as source ([`crate::graphs`]), nothing built.
     Index(MadeOf),
 }
@@ -304,7 +304,7 @@ pub fn head(path: &Path) -> Result<Head, String> {
     }
     let read = Content::read(path);
     let changed = std::fs::metadata(path).and_then(|m| m.modified()).ok();
-    read.map(|c| Head { changed, description: c.description(), of: Of::Structure(c.graph) })
+    read.map(|c| Head { changed, description: c.description(), of: Of::Structure(Box::new(c.graph)) })
 }
 
 /// What a program is made of, as the library knows its parts: the node types of its nodes, their

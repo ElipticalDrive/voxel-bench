@@ -586,9 +586,12 @@ pub fn main<R: Build>(own: Own) -> Result<(), String> {
     }
 }
 
+/// What a host's program runs for one of its renderers ([`main`] of it).
+pub type Main = fn() -> Result<(), String>;
+
 /// What a host's program of the renderers `all` (each by name, [`Host::renderer`]) runs:
 /// [`main`] of the one it is started for ([`command`]).
-pub fn main_of(all: &[(&str, fn() -> Result<(), String>)]) -> Result<(), String> {
+pub fn main_of(all: &[(&str, Main)]) -> Result<(), String> {
     let named = std::env::var(SERVED).ok();
     let one = match (&named, all) {
         (None, [one]) => Some(one),
