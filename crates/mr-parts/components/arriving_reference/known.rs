@@ -1,6 +1,6 @@
 //! Known answers, derived by hand from a look given here (not any world's): a query answering only
-//! bounce rays (t up to 8) from points at x < 1, each with a hit at t = 0 in cell (0, 0, 3), so the
-//! bounce brings the same whatever direction is drawn, in every frame, and its hit point is where
+//! bounce rays (t up to 8) from points at x < 1, each with a hit at t = 0 on cell (0, 0, 3)'s +z, so
+//! the bounce brings the same whatever direction is drawn, in every frame, and its hit point is where
 //! the bounce leaves; one light towards +z of strength (0.5, 0.25, 1), its share told by the point.
 //! Factors are powers of two and their sums, so every product is exact.
 use std::sync::Arc;
@@ -25,7 +25,7 @@ struct Floor {
     there: bool,
 }
 
-const FLOOR: Hit<Full> = ray_query::axis_hit(0.0, [0, 0, 3], [0, 0, 0], 1);
+const FLOOR: Hit<Full> = ray_query::axis_hit(0.0, [0, 0, 3], [0, 0, 1], 1);
 
 impl RayQuery<Full> for Floor {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<Full>> {
@@ -50,14 +50,14 @@ const LIGHT: Light = Light::direction([0.0, 0.0, 1.0], [0.5, 0.25, 1.0], 0.0);
 /// The answers, a light's share seen per colour where `coloured`.
 fn answers_of(coloured: bool) -> Vec<Known> {
     let before = 4.0 - 1.0 / 1024.0;
-    // The bounce leaves from z 4 - 1/1024 and meets cell (0, 0, 3) there, nearest its upper z
-    // bound: oriented +z, its side's 0.75, so its colour (0.5, 0.25, 1) times that; of the light
-    // nothing at y 0.5; at y 0.25 its colour times the strength (0.25, 0.0625, 1) times the share,
+    // The bounce leaves from z 4 - 1/1024 and meets cell (0, 0, 3) there, oriented +z: its side's
+    // 0.75, so its colour (0.5, 0.25, 1) times that; of the light nothing at y 0.5; at y 0.25 its
+    // colour times the strength (0.25, 0.0625, 1) times the share,
     // (0.125, 0.015625, 0.75), or by its one number 0.5 (0.125, 0.03125, 0.5).
     let dark = [0.375, 0.1875, 0.75];
     let lit = if coloured { [0.5, 0.203125, 1.5] } else { [0.5, 0.21875, 1.25] };
-    // Of no orientation the direction is not turned: the bounce leaves from z 4 itself, on the
-    // cell's upper z bound, so +z again.
+    // Of no orientation the direction is not turned: the bounce leaves from z 4 itself, what
+    // it meets oriented +z again.
     let asked = move |v: &Value, [first, second]: [[f32; 3]; 2]| {
         let back = [0.0, 0.0, -1.0];
         let asked = [

@@ -1,6 +1,7 @@
 //! The light arriving at any point of a surface from other surfaces and past them from the sky, one
 //! bounce of it. Its definition: along a direction drawn per pixel and frame into the side the
-//! surface looks to, the light the surface met there gives back (its material's colour times the
+//! surface looks to, up to a reach, the light the surface met there gives back (its material's
+//! colour times the
 //! sky's light on its side plus, per light, its strength there times max(0, n . toward) times the
 //! share of it seen from there), the sky where nothing is met. The shares are asked of another node
 //! (`edges::light_share`), so any technique finding shares goes with it.
@@ -11,7 +12,7 @@ use crate::edges::{
     arriving_light::{self, Arriving},
     camera_data,
     light_share::{self, COLOUR},
-    ray_query::{self, Asked, Finds, Hit, MeshTextured, Placed, Plain, RayQuery},
+    ray_query::{self, Asked, Finds, Hit, MeshTextured, Oriented, Placed, RayQuery},
     the_world::{self, lighting::{lights, sky::{self, Lights}}, materials::{self, Kept, pictures}},
 };
 use crate::featured::{COLOURED_SHADOWS, MESH_TEXTURES};
@@ -33,8 +34,8 @@ mr_core::node_type! {
 }
 
 /// The inputs of a component of this type, in this order: the view, the materials' colours, the
-/// sky's light, the lights, the query (its hits holding their place in the texture map with textures
-/// on meshes), the shares (per colour with coloured shadows) and the
+/// sky's light, the lights, the query (its hits holding their orientation, and with textures on
+/// meshes their place in the texture map), the shares (per colour with coloured shadows) and the
 /// pictures.
 pub(crate) fn ports() -> Vec<Port> {
     vec![
@@ -42,7 +43,7 @@ pub(crate) fn ports() -> Vec<Port> {
         the_world::port("materials").reads("materials.colours"),
         sky::lit::port("sky"),
         lights::reading("lights"),
-        ray_query::port("query").reads_with(ray_query::MAPPED, MESH_TEXTURES),
+        ray_query::port("query").reads(ray_query::ORIENTATION).reads_with(ray_query::MAPPED, MESH_TEXTURES),
         light_share::port("share").reads_with(COLOUR, COLOURED_SHADOWS),
         materials::pictures_port(),
     ]
@@ -85,13 +86,14 @@ pub struct Around<Q, L, F> {
 }
 
 impl<Q: Finds, L, F: Members> Around<Q, L, F> {
-    /// What `ray` meets up to `reach`, holding its place in the texture map with textures on meshes.
+    /// What `ray` meets up to `reach`, holding its orientation, on the side the ray came from, and
+    /// with textures on meshes its place in the texture map.
     #[inline]
     pub fn met(&self, ray: &Ray, reach: f32) -> Option<Hit<Placed>> {
         if self.features.holds::<MeshTextured>() {
             RayQuery::<Placed>::cast(&self.query, ray, reach)
         } else {
-            RayQuery::<Plain>::cast(&self.query, ray, reach).map(|h| h.to())
+            RayQuery::<Oriented>::cast(&self.query, ray, reach).map(|h| h.to())
         }
     }
 }

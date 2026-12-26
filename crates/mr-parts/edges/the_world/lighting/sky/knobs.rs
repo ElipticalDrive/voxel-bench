@@ -3,13 +3,21 @@
 use mr_core::KnobDecl;
 
 /// The knobs of occlusion rays.
-pub(crate) const OCCLUSION_RAYS: [KnobDecl; 1] = [
+pub(crate) const OCCLUSION_RAYS: [KnobDecl; 2] = [
     KnobDecl {
         name: "occlusion_rays",
         default: Some(4.0),
         doc: "how many occlusion rays per hit (1 to 8, whole)",
         range: Some((1.0, 8.0)),
         step: 1.0,
+        spacing: mr_core::Spacing::Logarithmic,
+        ..KnobDecl::NONE
+    },
+    KnobDecl {
+        name: "reach",
+        default: Some(2.0),
+        doc: "how far an occlusion ray goes, in lengths of its direction (a cube's diagonal, sqrt 3)",
+        range: Some((0.25, 64.0)),
         spacing: mr_core::Spacing::Logarithmic,
         ..KnobDecl::NONE
     },
@@ -42,12 +50,20 @@ pub(crate) const SUNLIT_MEDIUM: [KnobDecl; 1] = [
 ];
 
 /// The knobs of bounced rays.
-pub(crate) const BOUNCES: [KnobDecl; 1] = [
+pub(crate) const BOUNCES: [KnobDecl; 2] = [
     KnobDecl {
         name: "seed",
         default: Some(1.0),
         doc: "which bounces",
         step: 1.0,
+        ..KnobDecl::NONE
+    },
+    KnobDecl {
+        name: "reach",
+        default: Some(8.0),
+        doc: "how far a bounce ray goes, in lengths of its direction (drawn within a cube of half-edge 1)",
+        range: Some((1.0, 1024.0)),
+        spacing: mr_core::Spacing::Logarithmic,
         ..KnobDecl::NONE
     },
 ];

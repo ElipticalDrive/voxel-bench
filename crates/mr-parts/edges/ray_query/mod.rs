@@ -481,7 +481,7 @@ pub type Full = declared!(every, Has);
 pub type Plain = declared!(every, Not);
 
 /// `declared!(chosen, SET)`: the set of the parts `SET` names held, the others not ([`Exiting`],
-/// [`Behind`], [`Placed`]).
+/// [`Behind`], [`Oriented`], [`Placed`]).
 macro_rules! chosen {
     ([$(($x:ty, $n:literal, $id:ident)),*], $set:ident) => {
         $crate::edges::ray_query::chosen!(@ $set $(($x, $id)),*)
@@ -492,6 +492,8 @@ macro_rules! chosen {
     (@ Behind ($x:ty, Orientation) $(, $r:tt)*) => { mr_core::Has<$x, $crate::edges::ray_query::chosen!(@ Behind $($r),*)> };
     (@ Behind ($x:ty, Exit) $(, $r:tt)*) => { mr_core::Has<$x, $crate::edges::ray_query::chosen!(@ Behind $($r),*)> };
     (@ Behind ($x:ty, Mapped) $(, $r:tt)*) => { mr_core::Has<$x, $crate::edges::ray_query::chosen!(@ Behind $($r),*)> };
+    (@ Oriented ($x:ty, Orientation) $(, $r:tt)*) => { mr_core::Has<$x, $crate::edges::ray_query::chosen!(@ Oriented $($r),*)> };
+    (@ Placed ($x:ty, Orientation) $(, $r:tt)*) => { mr_core::Has<$x, $crate::edges::ray_query::chosen!(@ Placed $($r),*)> };
     (@ Placed ($x:ty, Mapped) $(, $r:tt)*) => { mr_core::Has<$x, $crate::edges::ray_query::chosen!(@ Placed $($r),*)> };
     (@ $set:ident ($x:ty, $id:ident) $(, $r:tt)*) => { mr_core::Not<$x, $crate::edges::ray_query::chosen!(@ $set $($r),*)> };
 }
@@ -505,8 +507,12 @@ pub type Exiting = declared!(chosen, Exiting);
 /// behind a surface is read as where the surface met is shaded.
 pub type Behind = declared!(chosen, Behind);
 
-/// Hits holding their place in the texture map alone: what a ray no camera made is cast for where
-/// the surface met shows its texture ([`spot_on`]).
+/// Hits holding their orientation alone: what a ray no camera made is cast for where the surface
+/// met is shaded.
+pub type Oriented = declared!(chosen, Oriented);
+
+/// Hits holding what [`Oriented`]'s do and their place in the texture map: the same where the
+/// surface met shows its texture ([`spot_on`]).
 pub type Placed = declared!(chosen, Placed);
 
 /// Where a ray first meets the world; `S`: the parts it holds ([`Set`]). Laid out as stated

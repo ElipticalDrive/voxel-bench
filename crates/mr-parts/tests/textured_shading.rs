@@ -341,6 +341,25 @@ fn the_light_a_free_triangle_gives_back_is_its_texels() {
     }
 }
 
+/// The light a slanted triangle gives back is that on the side it looks most to, whatever cell it is
+/// met in: as in [`the_light_a_free_triangle_gives_back_is_its_texels`], the triangle now in the
+/// plane 0.8 (y - 0.5) + 0.6 (z + 1) = 0, looking towards the block along (0, 0.8, 0.6), so most to
+/// +y, whose light is 1; the light, falling along +z, meets its back. The ray drawn for the middle
+/// pixel, (0.56, 0.05, -0.79), meets it at t 1.38 at (1.27, 0.57, -1.09), nearest the +z bound of the
+/// cell there, whose light is 0.9.
+#[test]
+fn a_slanted_triangle_gives_back_the_light_on_its_own_side() {
+    let _keep = mr_core::Keep::new();
+    let slanted = [[-5.0, -0.1, -0.2], [10.0, -0.1, -0.2], [-5.0, 2.3, -3.4]].map(|c| (c, [0.25, 0.75]));
+    let seen = Meshed { eye: [0.5, 0.5, -0.5], at: [0.5, 0.5, 0.5], corners: slanted, picture: 1, copies: &[], asked: true, also: "bounces" };
+    let ways = seen.ways();
+    assert_eq!(ways.len(), BRINGING.len());
+    for (name, img, _) in &ways {
+        let want = [0, 1, 2].map(|c| FIRST[c] * (0.6 + [0.0, 0.0, 1.0][c]));
+        assert!(close(img[MIDDLE], want), "{name}: {:?}, expected {want:?}", img[MIDDLE]);
+    }
+}
+
 /// A triangle seen through the block of material 1 shows its texel, blue: half the block's own
 /// colour, its side facing the light seen whole (0.6 and [`SUN`], 1), and half the triangle's, half
 /// the light held off it by the block.

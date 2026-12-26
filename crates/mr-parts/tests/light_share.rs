@@ -233,6 +233,60 @@ fn a_technique_goes_with_what_stands_for_the_rest_of_the_light() {
     }
 }
 
+/// How far the rays of occlusion and of a bounce go is a knob the technique and its reference both
+/// follow: at one value both give the same, at another both give something else, the same again.
+#[test]
+fn a_changed_reach_changes_a_technique_and_its_reference_alike() {
+    let lib = mr_parts::library();
+    let around = |component: &str, probe: &str, port: &'static str, reach: f64| {
+        let g = built(|s| {
+            let view = s.input("camera data").named("view").field("w", 64).field("h", 40);
+            let world = s.input("world").named("world");
+            let [cam, store, walk, prim] = [("pinhole_camera", "cam"), ("dense_grid", "store"), ("dda", "walk"), ("primary", "prim")].map(|(c, id)| s.node(c).named(id));
+            cam.read("view", view);
+            store.read("changes", world);
+            walk.read("volume", store.out("volume"));
+            prim.read("camera", cam.out("camera"));
+            prim.read("query", walk.out("query"));
+            prim.read("view", view);
+            let asked = s.node(component).named("asked").knob("reach", reach);
+            asked.read("view", view);
+            asked.read("query", walk.out("query"));
+            if port == "arriving" {
+                for of in ["materials", "sky", "lights"] {
+                    asked.read(of, world);
+                }
+                let share = s.node("light_rays").named("share");
+                share.read("hits", prim.out("hits"));
+                share.read("view", view);
+                share.read("camera", cam.out("camera"));
+                share.read("lights", world);
+                share.read("query", walk.out("query"));
+                asked.read("share", share.out("share"));
+            }
+            let read = s.node(probe).named("read");
+            read.read(port, asked.out(port));
+            read.read("view", view);
+            s.output(read.out("samples")).named("samples");
+        });
+        let made = mr_testing::compile_feeding(&g, &lib, Options { builds: Builds::Wait, ..Options::default() });
+        let mut p = made.map(mr_testing::fed).unwrap_or_else(|e| panic!("{component}: {e:?}"));
+        mr_testing::words::<Vec<(String, Vec<u32>)>>(frame_stored(&mut p, SCREEN).unwrap()).swap_remove(0).1
+    };
+    let types = [
+        (["ambient_occlusion", "openness_reference"], "openness_probe", "openness", 2.0),
+        (["bounce_rays", "arriving_reference"], "arriving_probe", "arriving", 8.0),
+    ];
+    for (both, probe, port, usual) in types {
+        let [near, far] = [usual / 4.0, usual].map(|reach| {
+            let [technique, reference] = both.map(|c| around(c, probe, port, reach));
+            assert!(technique == reference, "{port} at {reach}: the technique off its reference");
+            technique
+        });
+        assert!(near != far, "{port}: the reach changes nothing");
+    }
+}
+
 /// A technique for shadows reaches the points inside a medium too, no medium knowing which: the
 /// shafts by shadow maps, cast for the surfaces the frame shows alone, are near those by a ray
 /// per part, against how far those of lights seen whole (by the same rays among no cells) lie from

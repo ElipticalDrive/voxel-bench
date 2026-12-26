@@ -1,26 +1,22 @@
 //! The light arriving from other surfaces by one bounce ray: it leaves the point along a direction
 //! drawn per pixel and frame from `seed` (each component in [-1, 1), turned to the surface's side),
-//! reaching t = 8 in units of it, and brings the shaded colour of what it meets: the sky on a miss,
-//! else the material's colour times the light on the face's side plus, per light, times its
-//! strength, n . toward and the share of it seen from there, asked of the node giving the shares.
-//! The face of the hit it meets: the axis along which that hit's point lies nearest a bound of its
-//! cell (the first of equally near ones), pointing out of the cell. With the feature `textures`
-//! (pictures fed on the port `pictures`) the material's colour is the texel at the place on the side
-//! hit where it has a picture there (its place: where the bounce ray meets the face given it,
-//! `ray_query::place`), with the feature `mesh_textures` a triangle's at the place the hit states.
+//! as far as the knob `reach` says in units of it, and brings the shaded colour of what it meets:
+//! the sky on a miss, else the material's colour times the light on the face's side plus, per light,
+//! times its strength, n . toward and the share of it seen from there, asked of the node giving the
+//! shares. What it meets is oriented as the hit states: a cell's face, a triangle's plane. With the
+//! feature `textures` (pictures fed on the port `pictures`) the material's colour is the texel at the
+//! place on the side hit where it has a picture there (its place: where the bounce ray meets the
+//! face, `ray_query::place`), with the feature `mesh_textures` a triangle's at the place the hit states.
 
 use crate::edges::{
     arriving_light::Arriving,
     light_share::{self, Coloured, Shares},
-    ray_query::{self, Finds, MeshTextured},
+    ray_query::{self, Finds, MeshTextured, Orientation},
     the_world::{lighting::{lights, sky::{knobs, sun, Lights}}, materials::{self, Kept}},
 };
 use crate::nodes::arriving_lights::{self, Around};
 use crate::random::hash;
 use mr_core::{Component, DynNode, Io, Members, Ray};
-
-/// How far a bounce ray goes, in units of its direction.
-const BOUNCE: f32 = 8.0;
 
 /// The bounce direction of pixel `px` in frame `frame`, before it is turned: each component a
 /// multiple of 2^-23 in [-1, 1).
@@ -32,28 +28,11 @@ fn drawn(seed: u32, px: [u32; 2], frame: u32) -> [f32; 3] {
     })
 }
 
-/// The orientation of a hit at `p` in `cell`: along the axis where `p` is nearest a bound of
-/// the cell, pointing out of it.
-fn face(p: [f32; 3], cell: [i32; 3]) -> [f32; 3] {
-    let near = |a: usize| {
-        let (low, high) = (p[a] - cell[a] as f32, cell[a] as f32 + 1.0 - p[a]);
-        (low.abs().min(high.abs()), if high.abs() < low.abs() { 1.0 } else { -1.0 })
-    };
-    let mut axis = 0;
-    for a in 1..3 {
-        if near(a).0 < near(axis).0 {
-            axis = a;
-        }
-    }
-    let mut n = [0.0; 3];
-    n[axis] = near(axis).1;
-    n
-}
-
-/// The node: its seed, the frame's number (how many frames `advance` began), how strong a light
-/// counts (`lights::faintest`) and the features it is made with.
+/// The node: its seed, how far its rays go, the frame's number (how many frames `advance` began),
+/// how strong a light counts (`lights::faintest`) and the features it is made with.
 pub struct Node {
     seed: u32,
+    reach: f32,
     frame: u32,
     faintest: f32,
     features: mr_core::Chosen<holds::Features>,
@@ -69,6 +48,7 @@ pub fn advance(node: &mut Node) {
 pub struct Bounce<Q, L, F> {
     around: Around<Q, L, F>,
     seed: u32,
+    reach: f32,
     frame: u32,
     faintest: f32,
 }
@@ -80,9 +60,9 @@ impl<Q: Finds, L: Shares, F: Members> Arriving for Bounce<Q, L, F> {
         let e = drawn(self.seed, px, self.frame);
         let dir = if n[0] * e[0] + n[1] * e[1] + n[2] * e[2] < 0.0 { e.map(|x| -x) } else { e };
         let ray = Ray { origin: p, dir };
-        let Some(b) = a.met(&ray, BOUNCE) else { return a.sky.sky };
+        let Some(b) = a.met(&ray, self.reach) else { return a.sky.sky };
         let at = sun::at(&ray, b.t);
-        let m = face(at, b.cell);
+        let m = b.part::<Orientation>();
         // Along a bounce ray no camera made: read at a point.
         let spot = ray_query::spot_on(&b, &ray, m);
         let (c, from, coloured) = (a.pictures.seen().surface(spot, &a.list), sun::point(at, m), a.features.holds::<Coloured>());
@@ -98,7 +78,7 @@ pub fn arriving<Q: Finds, L: Shares, F: Members>(
     node: &Node, list: &materials::Value, sky: &Lights, lights: &lights::Value, query: Q, share: L, features: F, pictures: Kept,
 ) -> Bounce<Q, L, F> {
     let around = Around { list: list.clone(), sky: *sky, lights: lights.clone(), query, share, features, pictures };
-    Bounce { around, seed: node.seed, frame: node.frame, faintest: node.faintest }
+    Bounce { around, seed: node.seed, reach: node.reach, frame: node.frame, faintest: node.faintest }
 }
 materials::kept_featured!(arriving<Q: Finds, L: Shares>(node: &Node, list: &materials::Value, sky: &Lights, lights: &lights::Value, query: Q, share: L) -> Bounce<Q, L, F>;
     []; [coloured_shadows: Coloured, mesh_textures: MeshTextured]);
@@ -125,7 +105,13 @@ pub fn component() -> Component {
         ..Component::new(
             "The shaded colour of what a bounce ray drawn per pixel and frame meets, the sky where it meets nothing.",
             mr_core::node_maker(|k| {
-                Box::new(Node { seed: k.get("seed") as u32, frame: 0, faintest: lights::faintest(k), features: mr_core::made_with::<holds::Features>(k) })
+                Box::new(Node {
+                    seed: k.get("seed") as u32,
+                    reach: k.get("reach") as f32,
+                    frame: 0,
+                    faintest: lights::faintest(k),
+                    features: mr_core::made_with::<holds::Features>(k),
+                })
             }),
         )
     })
