@@ -13,7 +13,9 @@
 //! structure does not use the feature) while no optional input of its node existing only with it is
 //! left unbound ([`supported_by`]), or when it carries an input whose bound value supports it, again
 //! while no optional input of its node existing only with it is left unbound: as if the type of the
-//! value it gives held a flag per feature. An output node
+//! value it gives held a flag per feature. A feature read through a part its type gives by itself
+//! ([`crate::Follows`]) is supported only where something on the path gives that part, wherever
+//! something could ([`ungiven`]). An output node
 //! supports what the port it shows supports; two outputs of one structure may support different
 //! sets.
 //!
@@ -56,6 +58,9 @@
 //! A feature of the system itself concerns no value and is none of these: [`crate::of_system`].
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+mod ungiven;
+
+use ungiven::Ungiven;
 use crate::structure::{EdgeSpec, End, BuiltStructure, InputSpec};
 use crate::{Component, Feature, Invalid, Kind, Library, Need, Port, Read, Write};
 
@@ -131,6 +136,15 @@ fn is_bound(structure: &BuiltStructure, n: usize, input: &str) -> bool {
     structure.edges.iter().any(|e| e.to.node == structure.nodes[n].id && e.to.port == input)
 }
 
+/// The outputs writing input `input` of node `n`, each with the edge it comes by, and those writing
+/// the input it starts as: it holds that one's value in some run or round.
+fn writers<'g>(structure: &'g BuiltStructure, comps: &[Option<Component>], n: usize, input: &str) -> Vec<(&'g EdgeSpec, PortAt)> {
+    let starts_as = comps[n].as_ref().and_then(|c| c.inputs.iter().find(|i| i.name == input)).and_then(|i| i.starts_as);
+    let into = |input| structure.edges.iter().filter(move |e: &&EdgeSpec| e.to.node == structure.nodes[n].id && e.to.port == input);
+    let edges = std::iter::once(input).chain(starts_as).flat_map(into);
+    edges.flat_map(|e| structure.sources(&e.from).into_iter().filter_map(move |from| Some((e, port_at(structure, comps, &from)?)))).collect()
+}
+
 /// The features output `p` of component `c` supports by itself, its inputs bound where `bound`
 /// says (by name): those it exists only with, and those the inputs a function writing it reads
 /// declare ([`Port::features`]; an optional one only where it is bound), but none for which an
@@ -154,25 +168,23 @@ fn unfed(c: &Component, bound: impl Fn(&str) -> bool) -> BTreeSet<&'static str> 
     left.flat_map(|i| i.exists_with()).map(|f| f.name).collect()
 }
 
-/// Per (node, output) of `structure`, the features it supports (see the module's text).
-fn supports(structure: &BuiltStructure, comps: &[Option<Component>]) -> HashMap<PortAt, BTreeSet<&'static str>> {
+/// The features of `ungiven` lost at node `n`: it does none of them ([`ungiven`]).
+fn lost_at(ungiven: &[Ungiven], n: usize) -> BTreeSet<&'static str> {
+    ungiven.iter().filter(|u| u.node == n).map(|u| u.feature).collect()
+}
+
+/// Per (node, output) of `structure`, the features it supports (see the module's text), `ungiven`
+/// the reads of it no node gives the part of.
+fn supports(structure: &BuiltStructure, comps: &[Option<Component>], ungiven: &[Ungiven]) -> HashMap<PortAt, BTreeSet<&'static str>> {
     let mut supports: HashMap<PortAt, BTreeSet<&'static str>> = HashMap::new();
     let mut carried: HashMap<PortAt, Vec<PortAt>> = HashMap::new();
     for (n, c) in comps.iter().enumerate() {
         let Some(c) = c else { continue };
+        let lost = lost_at(ungiven, n);
         for (p, out) in c.outputs.iter().enumerate() {
-            supports.insert((n, p), supported_by(c, p, |input| is_bound(structure, n, input)));
-            let sources = out
-                .carries
-                .iter()
-                // With an input, the one it starts as: it holds that one's value in some run or round.
-                .flat_map(|&input| [Some(input), c.inputs.iter().find(|i| i.name == input).and_then(|i| i.starts_as)])
-                .flatten()
-                .flat_map(|input| structure.edges.iter().filter(move |e| e.to.node == structure.nodes[n].id && e.to.port == input))
-                .flat_map(|e| structure.sources(&e.from))
-                .filter_map(|from| port_at(structure, comps, &from))
-                .collect();
-            carried.insert((n, p), sources);
+            supports.insert((n, p), &supported_by(c, p, |input| is_bound(structure, n, input)) - &lost);
+            let sources = out.carries.iter().flat_map(|input| writers(structure, comps, n, input));
+            carried.insert((n, p), sources.map(|(_, writer)| writer).collect());
         }
     }
     // What a port carries, to a fixed point (cycles included).
@@ -180,7 +192,7 @@ fn supports(structure: &BuiltStructure, comps: &[Option<Component>]) -> HashMap<
         let mut changed = false;
         for (at, sources) in &carried {
             let c = comps[at.0].as_ref().expect("known");
-            let unfed = unfed(c, |input| is_bound(structure, at.0, input));
+            let unfed = &unfed(c, |input| is_bound(structure, at.0, input)) | &lost_at(ungiven, at.0);
             let carried = sources.iter().flat_map(|s| supports[s].iter().copied());
             let add: BTreeSet<&'static str> = carried.filter(|f| !unfed.contains(f)).collect();
             let set = supports.get_mut(at).expect("every port");
@@ -206,7 +218,7 @@ pub(crate) fn told_lacking((structure, lib): (&BuiltStructure, &Library), apart:
     let ((structure, lib), _) = crate::split::typed(&structure, &listed);
     let structure = &*crate::groups::direct(&structure);
     let comps: Vec<Option<Component>> = structure.nodes.iter().map(|n| lib.component(&n.component)).collect();
-    let (supports, library) = (supports(structure, &comps), declared(&lib));
+    let (supports, library) = (supports(structure, &comps, &ungiven::ungiven(structure, &comps, &lib)), declared(&lib));
     let given = |node: &str, input: &str| {
         let into = structure.edges.iter().filter(|e| e.to.node == node && e.to.port == input);
         let mut from = into.flat_map(|e| structure.sources(&e.from)).map(|e| supports.get(&port_at(structure, &comps, &e)?));
@@ -239,6 +251,8 @@ struct Asking<'g, 'a> {
     accounted: &'a HashMap<PortAt, BTreeSet<&'static str>>,
     /// The features each node is made with.
     on: &'a [HashSet<&'static str>],
+    /// The features read through a part nothing on the path gives.
+    ungiven: &'a [Ungiven],
 }
 
 impl<'g> Asking<'g, '_> {
@@ -258,7 +272,7 @@ impl<'g> Asking<'g, '_> {
             if !asked_of(self.library, given, feature) {
                 continue;
             }
-            let own = supported_by(c, p, |i| is_bound(self.structure, n, i)).contains(feature);
+            let own = supported_by(c, p, |i| is_bound(self.structure, n, i)).contains(feature) && !lost_at(self.ungiven, n).contains(feature);
             for edge in self.structure.edges.iter().filter(|e| e.to.node == *id) {
                 let Some(input) = c.inputs.iter().find(|i| i.name == edge.to.port) else { continue };
                 // Brought to kind `k` by the node's own work.
@@ -385,7 +399,8 @@ pub fn apply_with_origins(structure: &BuiltStructure, lib: &Library) -> Result<A
 pub(crate) fn gathered(structure: &BuiltStructure, lib: &Library) -> (Applied, Vec<Invalid>) {
     let structure = &*crate::groups::direct(structure);
     let comps: Vec<Option<Component>> = structure.nodes.iter().map(|n| lib.component(&n.component)).collect();
-    let supports = supports(structure, &comps);
+    let ungiven = ungiven::ungiven(structure, &comps, lib);
+    let supports = supports(structure, &comps, &ungiven);
     let mut errors = vec![];
     let library = declared(lib);
     let node_of = |e: &End| structure.nodes.iter().position(|s| s.id == e.node);
@@ -409,7 +424,7 @@ pub(crate) fn gathered(structure: &BuiltStructure, lib: &Library) -> (Applied, V
                 .collect()
         })
         .collect();
-    let asking = Asking { structure, comps: &comps, library: &library, accounted: &supports, on: &on };
+    let asking = Asking { structure, comps: &comps, library: &library, accounted: &supports, on: &on, ungiven: &ungiven };
     let outputs = crate::groups::outputs(structure);
     let report = outputs
         .iter()
@@ -515,7 +530,7 @@ fn asked_of(library: &BTreeMap<&'static str, Feature>, port: &Port, f: &str) -> 
 /// reader, of the output's type, as any input asks (see the module's text), and an input asking
 /// one its writer does not support ([`Asking::unanswered`]); of one loss, the first alone.
 fn lacking(asking: &Asking, lib: &Library) -> Vec<Invalid> {
-    let Asking { structure, comps, library, accounted, .. } = *asking;
+    let Asking { structure, comps, library, accounted, ungiven, .. } = *asking;
     // Whether a reader of `port`'s type asks for `f`: the type carries a kind `f` concerns.
     let asks = |port: &Port, f: &str| asked_of(library, port, f);
     let port_of = |e: &End| port_at(structure, comps, e);
@@ -523,10 +538,11 @@ fn lacking(asking: &Asking, lib: &Library) -> Vec<Invalid> {
         [view] => format!("view `{view}` requests"),
         _ => format!("views {} request", named(views.iter().map(String::as_str))),
     };
-    // The output where `at`'s support of `f` is lost, and the edges into its node, or the node, as
-    // said: followed back through a carried input asking for it whose writer the request reaches
+    // The output where `at`'s support of `f` is lost, the edges into its node, or the node, as
+    // said, and why where its node reads a part nothing gives (then the edge that part is not given
+    // on): followed back through a carried input asking for it whose writer the request reaches
     // and lacks it too.
-    let lost = |mut at: PortAt, f: &str| -> (PortAt, String) {
+    let lost = |mut at: PortAt, f: &str| -> (PortAt, String, Option<&str>) {
         let mut seen = HashSet::from([at]);
         'back: loop {
             let id = &structure.nodes[at.0].id;
@@ -547,8 +563,11 @@ fn lacking(asking: &Asking, lib: &Library) -> Vec<Invalid> {
                     }
                 }
             }
+            if let Some(u) = ungiven.iter().find(|u| u.node == at.0 && u.feature == f) {
+                return (at, format!("`{} -> {}`", u.edge.from, u.edge.to), Some(&u.why));
+            }
             let edges: Vec<String> = into(None).into_iter().map(|e| format!("`{} -> {}`", e.from, e.to)).collect();
-            return (at, if edges.is_empty() { format!("`{id}`") } else { edges.join(", ") });
+            return (at, if edges.is_empty() { format!("`{id}`") } else { edges.join(", ") }, None);
         }
     };
     let mut errors = vec![];
@@ -559,16 +578,17 @@ fn lacking(asking: &Asking, lib: &Library) -> Vec<Invalid> {
         let port = &comps[at.0].as_ref().expect("known").outputs[at.1];
         inner.extend(requested.iter().flat_map(|&f| asking.unanswered(at, f).into_iter().map(move |u| (u, f))));
         for f in requested.iter().filter(|f| asks(port, f) && !accounted[&at].contains(*f)) {
-            let (root, edges) = lost(at, f);
+            let (root, edges, why) = lost(at, f);
+            let why = why.unwrap_or("a reader neither supporting it nor carrying it on");
             said.insert((root, *f));
             // Said where the output is and where each view asks for it, which its knob takes back.
             let at = std::iter::once(name).chain(&views).map(String::as_str).collect::<Vec<_>>().join(", ");
             errors.push(Invalid::unfit(
                 at,
                 format!(
-                    "its {} `{f}`, which this output does not support: support is lost at {edges}, a reader \
-                     neither supporting it nor carrying it on (its reader, of the output's type, asks for it: the \
-                     type carries a kind of information the feature concerns)",
+                    "its {} `{f}`, which this output does not support: support is lost at {edges}, {why} \
+                     (its reader, of the output's type, asks for it: the type carries a kind of information the \
+                     feature concerns)",
                     request(&views),
                 ),
             ));
@@ -579,12 +599,13 @@ fn lacking(asking: &Asking, lib: &Library) -> Vec<Invalid> {
         if !requested.contains(f) {
             continue;
         }
-        let (root, edges) = lost(u.writer, f);
+        let (root, edges, why) = lost(u.writer, f);
+        let why = why.map_or(String::new(), |w| format!(", {w}"));
         if said.insert((root, f)) {
             errors.push(Invalid::unfit(
                 &u.edge.to,
                 format!(
-                    "reads `{}`, whose {} `{f}`, which that output does not support: support is lost at {edges} \
+                    "reads `{}`, whose {} `{f}`, which that output does not support: support is lost at {edges}{why} \
                      (this input asks for it: what its node gives is asked for it, and its type carries a kind of \
                      information the feature concerns, to which its own node does not bring it)",
                     u.edge.from,

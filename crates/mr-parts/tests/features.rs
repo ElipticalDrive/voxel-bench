@@ -8,6 +8,8 @@
 //! (`mr_parts::planted::sight`): two outputs of one structure support different sets, traced
 //! through a carrying node, one of a type no feature concerns asked nothing (else refused); an
 //! input asks its writer for a feature its own node supports in another kind of information alone;
+//! a feature read through a part nothing on the path gives, where something could, is refused, so a
+//! shipped mesh whose hits are given no place in the texture map;
 //! left out, an input existing only with a feature is not bound (its input node dropped); a
 //! function writing only an output existing with a feature is called only with it on, and a reader
 //! needing that output of a node made without it is refused naming the edge; a function writing
@@ -671,6 +673,131 @@ fn a_carried_feature_an_unbound_input_exists_only_with_is_not_supported() {
         let refused = said.iter().any(|e| e.starts_with("a, v: its view `v` requests `glint`, which this output does not support"));
         assert_eq!(refused, !bound, "{said:?}");
         assert_eq!(said.is_empty(), bound, "{said:?}");
+    }
+}
+
+/// A planted list of words whose type states two parts: `grain`, given by a node alone, and
+/// `finish`, which the type gives by itself where no node does.
+struct Layers(Vec<u32>);
+
+fn layers(name: &'static str) -> Port {
+    const PARTS: &[mr_core::TypePart] =
+        &[mr_core::TypePart { name: "grain", doc: "planted", needs: &[] }, mr_core::TypePart { name: "finish", doc: "planted", needs: &[] }];
+    fn holding(held: u32) -> Port {
+        let upload = |v: &Value| v.downcast_ref::<Layers>().expect("layers").0.clone();
+        let download = |w: &[u32], _: Option<Value>, _: u32| -> Value { Box::new(Layers(w.to_vec())) };
+        let native = |v: &Value, _: u32| -> Value { Box::new(Layers(v.downcast_ref::<Layers>().expect("layers").0.clone())) };
+        let parts = mr_core::Parts { parts: PARTS, variant: mr_core::variant(holding), stated: &[], members: false, input_knobs: &[] };
+        Port::of::<Layers>("")
+            .stored(Stored { held, ..Stored::new(1, upload, download) })
+            .category(Category::new("Layers", "A planted list of words in layers."))
+            .parts(parts)
+            .follows(mr_core::Follows { parts: &["finish"], native, code: &[] })
+    }
+    Port { name, ..holding(0) }
+}
+
+/// Gives the layers `[1]`.
+struct Layered;
+impl DynNode for Layered {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        io.put(0, Layers(vec![1]));
+    }
+}
+
+/// The first word of its layers, as words.
+struct Seeing;
+impl DynNode for Seeing {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let word = io.input::<Layers>(0).0[0];
+        io.put(0, Words(vec![word]));
+    }
+}
+
+/// A feature read through a part its type gives by itself is supported only where something on the
+/// path gives the part, wherever something could. `see` reads `finish` with `shine`; `finisher`
+/// gives it, reading `grain` for it. After `grained`, which gives `grain`, the finisher is asked for:
+/// left out, `shine` is not supported and refused where requested, naming the feature, the reader and
+/// the node giving none, through a node handing the layers on too. After `plain`, which gives no
+/// `grain`, nobody could give `finish`: supported without.
+#[test]
+fn a_feature_read_through_a_part_nothing_on_the_path_gives_is_not_supported() {
+    let mut lib = planted_library(&Arc::default());
+    let make = |out: Port| planted(vec![], vec![out], vec![once("make", &[], &[0])], |_| Box::new(Layered));
+    let grained = move || make(layers("out").gives("grain"));
+    let plain = move || make(layers("out"));
+    let hand = || planted(vec![layers("x")], vec![layers("out").carries("x")], vec![once("hand", &[0], &[0])], |_| Box::new(Layered));
+    let finisher = || {
+        let inputs = vec![layers("x").reads_with("grain", SHINE), view(&[SHINE])];
+        planted(inputs, vec![layers("out").carries("x").gives("finish")], vec![once("finish", &[0], &[0])], |_| Box::new(Layered))
+    };
+    let see = || planted(vec![layers("x").reads_with("finish", SHINE), view(&[SHINE])], vec![words("out")], vec![once("see", &[0], &[0])], |_| Box::new(Seeing));
+    lib.components_mut().extend([
+        ("grained", mr_core::component_maker(grained)),
+        ("plain", mr_core::component_maker(plain)),
+        ("hand", mr_core::component_maker(hand)),
+        ("finisher", mr_core::component_maker(finisher)),
+        ("see", mr_core::component_maker(see)),
+    ]);
+    // What writes the layers, and whether the finisher follows.
+    let structure = |from: &str, finished: bool, shine: i32| {
+        built(|s| {
+            let v = requesting(s, &[("shine", shine)]);
+            let from = s.node(from).named("from");
+            let hand = s.node("hand").named("hand");
+            hand.read("x", from.out("out"));
+            let mut last = hand;
+            if finished {
+                last = s.node("finisher").named("f");
+                last.read("x", hand.out("out"));
+                last.read("view", v);
+            }
+            let see = s.node("see").named("see");
+            see.read("x", last.out("out"));
+            see.read("view", v);
+            s.output(see.out("out")).named("a");
+        })
+    };
+    let bare = "support is lost at `from.out -> hand.x`, where `see` does it by the part `finish` of its input `x`: \
+                `from` gives none, though it gives `grain`, of which `finisher` placed after it gives it";
+    for (from, finished, lost) in [("grained", false, Some(bare)), ("grained", true, None), ("plain", false, None)] {
+        let p = compiled(&structure(from, finished, 0), &lib).unwrap_or_else(|e| panic!("{from}, finished {finished}: {e}"));
+        assert_eq!(p.features()[0].supported.contains(&"shine"), lost.is_none(), "{from}, finished {finished}: {:?}", p.features()[0]);
+        let options = Options { builds: Builds::Wait, ..Options::default() };
+        let said: Vec<String> = Program::refused(&structure(from, finished, 1), &lib, options).iter().map(|e| e.to_string()).collect();
+        assert_eq!(said.len(), usize::from(lost.is_some()), "{from}, finished {finished}: {said:?}");
+        if let Some(lost) = lost {
+            assert!(said[0].starts_with("a, v: its view `v` requests `shine`") && said[0].contains(lost), "{said:?}");
+        }
+    }
+}
+
+/// The shipped programs of a mesh, alone and beside voxels, do textures on meshes; with the node
+/// giving the mesh's hits their place in the texture map left out they do not, and are refused
+/// where the view requests it, naming the feature and the mesh's query, compiled where it does not.
+#[test]
+fn a_mesh_without_its_place_in_the_texture_map_is_refused_textures_on_meshes() {
+    let lib = mr_parts::library();
+    for name in ["mesh", "spine-mesh"] {
+        let shipped = |asked: f64| {
+            let mut g = mr_testing::structure(name);
+            set_field(&mut g, "view", "mesh_textures", Some(asked));
+            g
+        };
+        let bare = |asked: f64| {
+            let mut g = shipped(asked);
+            g.nodes.retain(|n| n.id != "mapped");
+            let query = g.edges.iter().find(|e| e.to.to_string() == "mapped.inner").expect("the mesh's query").from.clone();
+            g.edges.retain(|e| e.to.node != "mapped");
+            g.edges.iter_mut().filter(|e| e.from.node == "mapped").for_each(|e| e.from = query.clone());
+            g
+        };
+        compiled(&shipped(1.0), &lib).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let e = refused(&bare(1.0), &lib);
+        assert!(e.contains("requests `mesh_textures`") && e.contains("support is lost at `tris.query -> "), "{name}: {e}");
+        assert!(e.contains("`shade` does it by the part `mapped` of its input `hits`: `tris` gives none"), "{name}: {e}");
+        let p = compiled(&bare(0.0), &lib).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(p.features()[0].unsupported.contains(&"mesh_textures"), "{name}: {:?}", p.features()[0]);
     }
 }
 
