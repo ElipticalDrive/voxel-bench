@@ -3,26 +3,32 @@
 //! when the ray's point of closest approach to its centre, `o + t d` with `t = (centre - o) . d
 //! / d . d`, has `0 <= t <=` the view's `view_reach` and lies within the cube of side `size` about
 //! the centre (each coordinate within `size / 2` of it, edges included). The nearest `t` wins, of
-//! equal ones the point whose cell is least by (z, y, x). The hit is that `t`, the point's cell and
+//! equal ones by default the point whose cell is least by (z, y, x) (the corner case
+//! [`points_hits::TIE`], covered by the knob of its name). The hit is that `t`, the point's cell and
 //! material, and the orientation of the face of the cube the ray's largest direction component runs
 //! against (the first axis of equal ones: x, y, z). Against `face_rays` it is lossy by design: a
 //! point is a square facing along the ray, not the cube's silhouette, so a pixel through a cube's
 //! corner or edge may be missed or covered by the point of a cell that is not the one entered; `t`
 //! is the closest approach, up to a cell nearer than the entry; the face is that of the ray's main
 //! axis, not the plane entered.
-use crate::nodes::points_hits::known;
+mod known;
+
+use crate::nodes::points_hits;
 
 use crate::edges::{
     camera::{self, Camera},
     camera_data,
     field,
     points::{self, Point},
-    ray_query::{self, Hit, Members, laid},
+    ray_query::{self, Equal, Hit, Members, laid},
 };
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
+use mr_core::{Access, Component, Covers, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
 
 pub struct Node {
     tmax: f32,
+    /// How a tie is decided.
+    tie: Equal,
+    rank: usize,
     /// The parts its hits hold.
     held: u32,
 }
@@ -44,24 +50,22 @@ pub fn hits<I: Members, O: Members, C: Camera + ?Sized>(node: &Node, px: [u32; 2
         let c = p.cell();
         [c[2], c[1], c[0]]
     };
-    let mut best: Option<(f32, &Point, [i8; 3])> = None;
-    for p in set.iter() {
-        let Some((t, n)) = points::cover(p, ray.origin, ray.dir, node.tmax) else { continue };
-        if best.is_none_or(|(bt, bp, _)| t < bt || (t == bt && order(p) < order(bp))) {
-            best = Some((t, p, n));
-        }
-    }
-    best.map_or(Hit::miss(gives), |(t, p, n)| Hit::of(gives, t, p.cell(), p.material).orientation(|| n.map(f32::from)).placed(&ray))
+    let met = set.iter().filter_map(|p| points::cover(p, ray.origin, ray.dir, node.tmax).map(|(t, n)| (t, (p, n))));
+    let near = node.tie.nearest(met, |(p, _)| order(p)).into_iter();
+    let near = near.map(|(t, (p, n))| Hit::of(gives, t, p.cell(), p.material).orientation(|| n.map(f32::from)).placed(&ray));
+    let all = ray_query::allowed(ray_query::or_miss(near.collect()), std::iter::empty());
+    ray_query::ranked(&all, node.rank).flatten().unwrap_or(Hit::miss(gives))
 }
 ray_query::holdings!(hits<C: Camera>(node: &Node, px: [u32; 2], screen: [u32; 2], cam: &C,
     set: &points::Value) -> Hit<O>; sets);
 
-pub type Is<'s> = crate::nodes::points_hits::PointsHits<'s>;
+pub type Is<'s> = points_hits::PointsHits<'s>;
 
 pub fn component() -> Component {
     Component {
         inputs: vec![camera::port("camera"), points::port("points"), camera_data::port("view")],
         outputs: vec![ray_query::casting(field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION))],
+        knobs: vec![points_hits::TIE.knob(), ray_query::rank_knob()],
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::Calls }, Read::Input { input: 1, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
@@ -71,10 +75,14 @@ pub fn component() -> Component {
         code: vec![("scalar", ray_query::holdings_code!("hits", "hits"))],
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),
+        cases: mr_core::Cases { covers: vec![Covers::of(points_hits::TIE)], rank: Some(ray_query::RANK), ..Default::default() },
         loss: mr_core::Loss::Design,
         ..Component::new(
             "Reference: the nearest point whose cube the closest approach of the pixel's camera ray lies in.",
-            mr_core::node_maker(|k| Box::new(Node { tmax: camera_data::far(k), held: ray_query::held_out(k, 0) })),
+            mr_core::node_maker(|k| {
+                let tie = Equal::of(&points_hits::TIE, k.get("tie"));
+                Box::new(Node { tmax: camera_data::far(k), tie, rank: k.get("rank") as usize, held: ray_query::held_out(k, 0) })
+            }),
         )
     }
 }

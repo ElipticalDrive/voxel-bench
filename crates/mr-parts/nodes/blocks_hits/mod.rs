@@ -19,6 +19,6 @@ mr_core::node_type! {
     takes { blocks: blocks::Value, camera: camera::Value, view: camera_data::View }
     gives { hits: ray_query::laid::Value }
     of { hits: [blocks] }
-    cases { TIE }
+    cases { TIE, camera::EDGE }
     form: &[MetaField::IS_COMPARED],
 }

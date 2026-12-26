@@ -5,13 +5,13 @@ use crate::edges::{camera, camera_data, points, ray_query};
 use mr_core::{Case, MetaField, Mode};
 
 /// Points seen at equal t: the one whose cell is least by (z, y, x), the first of the set as
-/// given, or any of them.
+/// given, or any of them: met where a camera's rays run in the plane between two layers of cells.
 pub const TIE: Case = Case {
     name: "tie",
     doc: "of points seen at equal t: 0 the least cell by (z, y, x), 1 the first given, 2 any",
     answers: &[Mode { value: 0.0, name: "ordered" }, Mode { value: 1.0, name: "first" }],
     any: ray_query::any(2.0),
-    ..Case::NONE
+    made: &[camera::BETWEEN, camera_data::ODD],
 };
 
 mr_core::node_type! {

@@ -26,6 +26,11 @@ fn case(name: &'static str, screen: View, rays: Vec<Ray>, set: Vec<Point>, hits:
     Known { name, at: vec![], frames: vec![Frame { inputs: vec![given(cam), given(set), given(screen)], expect: vec![Some(Expect::stored(want))] }] }
 }
 
+/// One ray, asked at the settings `at` of the component's knobs.
+pub(crate) fn one(name: &'static str, at: Vec<(&'static str, &'static str)>, ray: Ray, set: Vec<Point>, hit: Hit<Full>) -> Known {
+    Known { at, ..case(name, View { w: 1, h: 1, ..View::EMPTY }, vec![ray], set, vec![hit]) }
+}
+
 pub(crate) fn answers() -> Vec<Known> {
     let point = |centre, size, material| Point { centre, size, material };
     let ray = |origin, dir| Ray { origin, dir };

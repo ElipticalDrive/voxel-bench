@@ -1,5 +1,6 @@
 //! The reference of a world's points: the centre of every solid cell with at least one side
-//! facing an empty cell, one point of size 1 each, by cell (z, y, x) order of the cells' map.
+//! facing an empty cell, one point of size 1 each, the last cell of the cells' map first: a set has
+//! no order, and of points seen at equal t the first so listed is another than the least cell.
 //! Cells with all six neighbours solid are left out: no ray from outside reaches them.
 mod known;
 
@@ -20,7 +21,7 @@ impl DynNode for Node {
         let changes: &geometry::Value = io.input(0);
         geometry::Cells::apply(&mut self.0, changes);
         let mut out = vec![];
-        for (&cell, &material) in &self.0 {
+        for (&cell, &material) in self.0.iter().rev() {
             if SIDES.iter().any(|&s| !self.0.contains_key(&beside(cell, s))) {
                 out.push(Point { centre: cell.map(|c| c as f32 + 0.5), size: 1.0, material });
             }

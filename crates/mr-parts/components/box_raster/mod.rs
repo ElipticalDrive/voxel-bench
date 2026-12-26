@@ -151,6 +151,7 @@ pub fn component() -> Component {
         }],
         code: vec![("wgsl", WGSL), ("scalar", ray_query::holdings_code!("hits", "hits"))],
         meta: &[("is", "technique")],
+        cases: mr_core::Cases { keeps: camera::AS_ROUNDED.to_vec(), ..Default::default() },
         loss: ray_query::CAST_ON_DEVICE,
         ..Component::new(
             "The nearest block hit through each pixel, blocks scattered into the screen.",

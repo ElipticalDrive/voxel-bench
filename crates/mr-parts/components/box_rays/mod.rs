@@ -4,25 +4,37 @@
 //! kept; a miss where none is met. A hit is the one `face_rays` gives for the same cells: the
 //! face the ray enters the box through, of the cell of the box that face belongs to; a ray
 //! through the line between two cells of that face takes the lesser cell (by z, y, x) as the
-//! faces' shared order does, and of equal entries the first by that order wins, the face's
-//! cell then its normal ([`faces::tie_key`]). A ray starting inside a box does not meet it.
+//! faces' shared order does. A ray starting inside a box does not meet it. It covers its type's
+//! corner cases by knobs of their names: of boxes entered at equal t ([`blocks_hits::TIE`]) by
+//! default the first by the shared order wins, the face's cell then its normal
+//! ([`faces::tie_key`]); a ray meeting an edge exactly ([`EDGE`]) falls by default on the side it
+//! is cast.
+//!
 //! It agrees with the faces of the same world only where the boxes leave no gap or overlap
 //! between them (no entry through a side another solid cell hides is nearer than the exposed
 //! one: true of every cut of the solid cells) and the ray is not within rounding of an edge.
-use crate::nodes::blocks_hits::known;
+mod known;
+
+use crate::nodes::blocks_hits;
+use crate::sides::Turned;
 
 use crate::edges::{
     blocks,
-    camera::{self, Camera},
+    camera::{self, Camera, EDGE},
     camera_data,
     faces::{self, Face},
     field,
-    ray_query::{self, Hit, Members, laid},
+    ray_query::{self, Equal, Hit, Members, laid},
 };
-use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
+use mr_core::{Access, Component, Covers, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
 
 pub struct Node {
     tmax: f32,
+    /// How a tie is decided.
+    tie: Equal,
+    /// Whether a ray meeting an edge exactly is answered on any side of it, else as it is cast.
+    any_side: bool,
+    rank: usize,
     /// The parts its hits hold.
     held: u32,
 }
@@ -40,24 +52,29 @@ impl DynNode for Node {
 #[inline]
 pub fn hits<I: Members, O: Members, C: Camera + ?Sized>(node: &Node, px: [u32; 2], screen: [u32; 2], cam: &C, set: &blocks::Value, (_, gives): (I, O)) -> Hit<O> {
     let ray = cam.ray(px, screen);
-    let mut best: Option<(f32, Face)> = None;
-    for b in set.iter() {
-        let Some((t, f)) = b.enter(ray.origin, ray.dir, node.tmax).map(|(t, cell, normal)| (t, Face { cell, normal, material: b.material })) else { continue };
-        if best.is_none_or(|(bt, bf)| t < bt || (t == bt && faces::tie_key(&f) < faces::tie_key(&bf))) {
-            best = Some((t, f));
-        }
-    }
-    best.map_or(Hit::miss(gives), |(t, f)| Hit::of(gives, t, f.cell, f.material).orientation(|| f.normal.map(f32::from)).placed(&ray))
+    let answers = |near: Vec<(f32, Face)>| {
+        let near = node.tie.nearest(near.into_iter(), faces::tie_key).into_iter();
+        ray_query::or_miss(near.map(|(t, f)| Hit::of(gives, t, f.cell, f.material).orientation(|| f.normal.map(f32::from)).placed(&ray)).collect())
+    };
+    let cast = set.iter().filter_map(|b| b.enter(ray.origin, ray.dir, node.tmax).map(|(t, cell, normal)| (t, Face { cell, normal, material: b.material })));
+    let through = cam.exact(px, screen).filter(|t| node.any_side && t.meets_an_edge(node.tmax));
+    let sides = through.iter().flat_map(Turned::each).map(|side| {
+        let met = set.iter().filter_map(|b| side.enters(b.cell, b.extent).map(|e| (Face { cell: e.cell, normal: e.normal, material: b.material }, e.plane)));
+        answers(side.nearest(met, &ray, node.tmax))
+    });
+    let all = ray_query::allowed(answers(cast.collect()), sides);
+    ray_query::ranked(&all, node.rank).flatten().unwrap_or(Hit::miss(gives))
 }
 ray_query::holdings!(hits<C: Camera>(node: &Node, px: [u32; 2], screen: [u32; 2], cam: &C,
     set: &blocks::Value) -> Hit<O>; sets);
 
-pub type Is<'s> = crate::nodes::blocks_hits::BlocksHits<'s>;
+pub type Is<'s> = blocks_hits::BlocksHits<'s>;
 
 pub fn component() -> Component {
     Component {
         inputs: vec![camera::port("camera"), blocks::port("blocks"), camera_data::port("view")],
         outputs: vec![ray_query::casting(field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION))],
+        knobs: vec![blocks_hits::TIE.knob(), EDGE.knob(), ray_query::rank_knob()],
         functions: vec![FnDecl {
             reads: vec![Read::Input { input: 0, how: Access::Calls }, Read::Input { input: 1, how: Access::AtAny }],
             writes: vec![Write::Output { port: 0, how: Out::One }],
@@ -67,9 +84,17 @@ pub fn component() -> Component {
         code: vec![("scalar", ray_query::holdings_code!("hits", "hits"))],
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),
+        cases: mr_core::Cases {
+            covers: vec![Covers::of(blocks_hits::TIE), Covers::of(EDGE)],
+            rank: Some(ray_query::RANK),
+            ..Default::default()
+        },
         ..Component::new(
             "Reference: the nearest box entered along each pixel's camera ray, by the slab method.",
-            mr_core::node_maker(|k| Box::new(Node { tmax: camera_data::far(k), held: ray_query::held_out(k, 0) })),
+            mr_core::node_maker(|k| {
+                let (tie, any_side) = (Equal::of(&blocks_hits::TIE, k.get("tie")), k.get("edge") > 0.0);
+                Box::new(Node { tmax: camera_data::far(k), tie, any_side, rank: k.get("rank") as usize, held: ray_query::held_out(k, 0) })
+            }),
         )
     }
 }
