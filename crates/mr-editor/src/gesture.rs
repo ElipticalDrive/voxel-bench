@@ -140,8 +140,10 @@ pub fn change_component(library: &Described, graph: &BuiltStructure, id: &str, c
         let ty = |list: &[crate::describe::PortAbout], port: &str| list.iter().find(|p| p.takes(port)).map(|p| p.ty.clone());
         let same = |of: fn(&crate::describe::About) -> &[crate::describe::PortAbout], e: &End| {
             let is = ty(of(about), &e.port);
-            // Of a port not described, the name alone tells.
-            let known = was.and_then(|w| ty(of(w), &e.port)).flatten();
+            // One the component there leaves unread is known by its node type; of a port not
+            // described, the name alone tells.
+            let unread = || library.unread(&node.component, &e.port).map(|p| p.ty.clone());
+            let known = was.and_then(|w| ty(of(w), &e.port)).or_else(unread).flatten();
             e.node != id || is.is_some_and(|is| known.is_none() || is.is_none() || is == known)
         };
         // Of another type a component does without nothing of what the one there takes.

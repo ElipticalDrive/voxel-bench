@@ -52,11 +52,11 @@ fn passing<J: Set, B: RayQuery<J> + ?Sized, S: Passes, const N: usize>(
 ) -> [f64; N] {
     let met = met(panes, panes.met(ray, reach), ray, |gone| reach - gone);
     let (last, before) = met.split_last().expect("the first");
-    if last.0.material != 0 {
+    if last.way.h.material != 0 {
         return [0.0; N];
     }
-    before.iter().fold([1.0; N], |out, (h, _)| {
-        let s: [f64; N] = numbers(panes.share(h));
+    before.iter().fold([1.0; N], |out, met| {
+        let s: [f64; N] = numbers(panes.share(&met.way.h));
         std::array::from_fn(|k| out[k] * s[k])
     })
 }

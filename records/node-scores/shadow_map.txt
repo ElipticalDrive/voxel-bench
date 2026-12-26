@@ -1,4 +1,4 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
-shadow_map vs share_reference (scalar on cpu)	share.samples	105858/110484	share=4626 largest 1065353216 by 0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,2,5,19,39,24,116,146,349,588,331,46,1,0,0,0,2959
-shadow_map vs share_reference (scalar on cpu; extent without)	share.samples	109030/110484	share=1454 largest 1065353216 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,62,63,369,51,1,0,0,0,0,908
+shadow_map vs share_reference (scalar on cpu)	share.samples	102208/110484	share=8276 largest 1065353216 by 0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,11,4,20,28,75,129,311,721,1071,716,251,30,0,0,0,4908
+shadow_map vs share_reference (scalar on cpu; extent without)	share.samples	109017/110484	share=1467 largest 1065353216 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,72,48,289,44,0,0,0,0,0,1014

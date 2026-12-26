@@ -79,6 +79,16 @@ pub const MEDIA: Feature = Feature {
     concerns: &[COLOUR],
 };
 
+/// Media between surfaces: where a view goes on through surfaces, the light of each dimmed by the
+/// media before that surface alone, the shading asking what they do over the stretches behind the
+/// first (`edges::medium_stretch`). Without it the media of the whole ray are applied to the
+/// finished colour, so any shading goes with them.
+pub(crate) const MEDIA_BETWEEN_SURFACES: Feature = Feature {
+    name: "media_between_surfaces",
+    doc: "with media, the light of each surface seen through others taken away and scattered in by the media before that surface alone; without it: by those of the whole ray, on the finished colour",
+    concerns: &[COLOUR],
+};
+
 /// Textures on meshes: each corner of a triangle holds the texture it shows and its coordinates
 /// there, in the picture's own units (the triangles' part `coordinates`), and a hit on one its
 /// place in the texture map (the hits' part `mapped`), a feature of its own beside [`TEXTURES`].
@@ -150,8 +160,8 @@ pub(crate) const COLOURED_SHADOWS: Feature = Feature {
 /// The features a view can request ([`crate::edges::camera_data`]), in the order its parts
 /// hold them: a feature requested by the view is declared above and listed here, nowhere else.
 pub(crate) const VIEWED: &[Feature] = &[
-    LIGHTING, EXTENT, TEXTURES, FRACTIONAL_COORDINATES, MIP_LEVELS, FOOTPRINT, TRANSPARENCY, MEDIA, BOUNCES, OCCLUSION, COLOURED_SHADOWS,
-    MESH_TEXTURES,
+    LIGHTING, EXTENT, TEXTURES, FRACTIONAL_COORDINATES, MIP_LEVELS, FOOTPRINT, TRANSPARENCY, MEDIA, MEDIA_BETWEEN_SURFACES, BOUNCES, OCCLUSION,
+    COLOURED_SHADOWS, MESH_TEXTURES,
 ];
 
 /// A feature as a part of a type holding it: of a node's set of features

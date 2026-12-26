@@ -1,13 +1,13 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
-light_rays vs share_reference (scalar on cpu)	share.samples	93180/110484	share=17304 largest 4 by 0,15857,1437,10
-light_rays vs share_reference (scalar on cpu; coloured_shadows without)	share.samples	99193/110484	share=11291 largest 4 by 0,10098,1183,10
-light_rays vs share_reference (scalar on cpu; extent without)	share.samples	96904/110484	share=13580 largest 4 by 0,12074,1496,10
-light_rays vs share_reference (scalar on cpu; fractional_coordinates without)	share.samples	93681/110484	share=16803 largest 4 by 0,15558,1234,11
-light_rays vs share_reference (scalar on cpu; textures without)	share.samples	104648/110484	share=5836 largest 2 by 0,5694,142
+light_rays vs share_reference (scalar on cpu)	share.samples	94033/110484	share=16451 largest 4 by 0,15319,1121,11
+light_rays vs share_reference (scalar on cpu; coloured_shadows without)	share.samples	99797/110484	share=10687 largest 4 by 0,9730,946,11
+light_rays vs share_reference (scalar on cpu; extent without)	share.samples	97797/110484	share=12687 largest 4 by 0,11487,1199,1
+light_rays vs share_reference (scalar on cpu; fractional_coordinates without)	share.samples	94373/110484	share=16111 largest 4 by 0,15164,941,6
+light_rays vs share_reference (scalar on cpu; textures without)	share.samples	105293/110484	share=5191 largest 2 by 0,5088,103
 light_rays vs share_reference (scalar on cpu; transparency without)	share.samples	110484/110484
-light_rays vs share_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; coloured_shadows without; transparency without)	share.samples	73656/73656
-light_rays vs share_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; extent without; transparency without)	share.samples	73656/73656
-light_rays vs share_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fractional_coordinates without; transparency without)	share.samples	73656/73656
-light_rays vs share_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; textures without; transparency without)	share.samples	73656/73656
-light_rays vs share_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; transparency without)	share.samples	73656/73656
+light_rays vs share_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; coloured_shadows without; transparency without)	share.samples	85932/85932
+light_rays vs share_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; extent without; transparency without)	share.samples	85932/85932
+light_rays vs share_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fractional_coordinates without; transparency without)	share.samples	85932/85932
+light_rays vs share_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; textures without; transparency without)	share.samples	85932/85932
+light_rays vs share_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; transparency without)	share.samples	85932/85932

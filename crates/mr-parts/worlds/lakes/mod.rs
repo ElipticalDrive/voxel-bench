@@ -6,18 +6,19 @@
 //! across the whole world (`level` 0 or 1: none, the dry hills). The world says only which cells
 //! hold which material, not what a material is. One large flat surface of a second material
 //! meeting sloped ground along a long ragged shoreline (merging: one huge face with a ragged
-//! edge; later the test bed for media and refraction at a flat surface), columns of two
+//! edge; media inside cells; later the test bed for refraction at a flat surface), columns of two
 //! materials.
 //! Its world changes: first the whole world as changes from an empty one; after that, `edits`
 //! cells a value, a run along x or z set to materials 0-5 (dug or built), chosen by `seed` and
 //! the value's number. How it ideally looks, the same every value: the colours of its
-//! materials and its lights and sky.
+//! materials and its lights and sky; the water lets all light through and takes some of it away,
+//! red first, scattering a little.
 
 use mr_core::KnobDecl;
 
 use crate::setting;
 use crate::edges::{
-    the_world::lighting::sky::{Lighting, Lights},
+    the_world::lighting::{media::Medium, sky::{Lighting, Lights}},
     the_world::materials::{Coloured},
     the_world::geometry::{self, Built, Change},
 };
@@ -130,7 +131,7 @@ const SETTINGS: &[KnobDecl] = &[
 /// The lakes as a world the program feeds input nodes with.
 pub fn world() -> crate::World {
     crate::edges::the_world::world::<Shape>(
-        "Lakes, a height field of hills with standing water: a ground of `size` by `size` columns 1 to `relief` high (material 1), hills of hashed values on a lattice `hill` cells apart and half that at half the weight, smoothed between (integer arithmetic alone); every column lower than `level` filled from its ground up to `level` with water (material 2), one flat surface across the world (`level` 0 or 1 = none, the dry hills). Stresses one large flat surface of a second material meeting sloped ground along a long ragged shoreline (merging: one huge face with a ragged edge; later the test bed for media and refraction at a flat surface) and columns of two materials. Then `edits` cells a value. Colours, a sky and side lights.",
+        "Lakes, a height field of hills with standing water: a ground of `size` by `size` columns 1 to `relief` high (material 1), hills of hashed values on a lattice `hill` cells apart and half that at half the weight, smoothed between (integer arithmetic alone); every column lower than `level` filled from its ground up to `level` with water (material 2), one flat surface across the world (`level` 0 or 1 = none, the dry hills). Stresses one large flat surface of a second material meeting sloped ground along a long ragged shoreline (merging: one huge face with a ragged edge; media inside cells; later the test bed for refraction at a flat surface) and columns of two materials. Then `edits` cells a value. Colours, a sky and side lights.",
         SETTINGS,
     )
 }
@@ -139,4 +140,11 @@ impl crate::edges::the_world::Own for Shape {
     const SMALL: &'static [(&'static str, f64)] =
         &[("size", 32.0), ("relief", 12.0), ("hill", 8.0), ("level", 6.0)];
     const GEOMETRY: crate::NewFeed = geometry::feed::<Shape>;
+    /// The water lets all light through.
+    const TRANSMISSION: &'static [f32] = &[0.0, 1.0];
+    /// No medium around the cells nor in the ground; in the water one that takes red away first.
+    const MEDIA: &'static [Medium] = &[
+        Medium::everywhere(0.0), Medium::everywhere(0.0),
+        Medium { extinction: [0.25, 0.09375, 0.0625], scattering: [0.0625, 0.25, 0.5], ..Medium::everywhere(0.0) },
+    ];
 }

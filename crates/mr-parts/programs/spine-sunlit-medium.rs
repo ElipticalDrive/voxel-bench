@@ -2,7 +2,9 @@
 //! shafts by sunlit_medium over the stretches of the camera's rays through_media walks. The share of each light a hit or a point of a medium sees is found by one
 //! node, by shadow rays through the same walk.
 use mr_core::structure::{Build, Structure};
-use mr_parts::parts::{Dda, DenseGrid, LightRays, LitShade, PinholeCamera, Primary, SunlitMedium, ThroughMedia};
+use mr_parts::parts::{
+    Dda, DenseGrid, LightRays, LitShade, PinholeCamera, Primary, SunlitMedium, ThroughMedia,
+};
 
 /// The renderer.
 #[derive(Default)]
@@ -50,6 +52,7 @@ impl Build for Renderer {
         seen.camera(cam.camera);
         seen.query(walk.query);
         seen.stretch(shafts.stretch);
+        seen.transmission(world);
         s.output(seen.colour).named("image");
     }
 }

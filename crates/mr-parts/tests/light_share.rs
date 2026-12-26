@@ -380,3 +380,42 @@ fn a_truth_of_shares_nothing_reads_is_not_worked_out() {
     let truth = calls(&g);
     assert!(truth.contains(&"share.truth".into()), "{truth:?}");
 }
+
+/// One node saying what the media do over a stretch serves both who asks: with media between
+/// surfaces the shading asks it behind the first surface and the walk before it, without them the
+/// walk alone, and either pair gives what the references of both give, of a world with water
+/// before its ground. A shading not told of the media is refused where they are asked for between
+/// surfaces.
+#[test]
+fn media_between_surfaces_are_asked_of_the_same_node() {
+    let _keep = mr_core::Keep::new();
+    let lib = mr_parts::library();
+    let made = |between: i32, media: i32, [shade, seen]: [&str; 2], told: bool| {
+        let mut g = mr_testing::structure(&format!("spine-sunlit-medium view.media={media}"));
+        g.inputs.iter_mut().find(|i| i.name == "view").expect("a view").fields.extend([("transparency".into(), 1.0), ("media_between_surfaces".into(), between.into())]);
+        g.edges.extend([link("walk.query", "shade.query"), link("world", "shade.transmission"), link("world", "share.transmission")]);
+        g.edges.extend(told.then(|| link("shafts.stretch", "shade.stretch")));
+        mr_testing::node_mut(&mut g, "shade").component = shade.into();
+        mr_testing::node_mut(&mut g, "seen").component = seen.into();
+        mr_testing::compile_feeding(&g, &lib, Options { fuse: false, swap_checks: 0, ..Options::default() })
+    };
+    let picture = |between, media, parts| {
+        let p = made(between, media, parts, true).unwrap_or_else(|e| panic!("{parts:?}: {e:?}"));
+        let mut p = mr_parts::Fed::with(p, "lakes").unwrap_or_else(|e| panic!("{e}"));
+        let words = mr_testing::words::<Vec<(String, Vec<u32>)>>(frame_stored(&mut p, SCREEN).unwrap()).swap_remove(0).1;
+        words.into_iter().map(f32::from_bits).collect::<Vec<_>>()
+    };
+    let techniques = ["lit_shade", "through_media"];
+    let [between, whole] = [1, 0].map(|on| {
+        let [a, b] = [techniques, ["lit_reference", "through_media_reference"]].map(|parts| picture(on, 1, parts));
+        let off = a.iter().zip(&b).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        println!("between surfaces {on}: at most {off} off the references");
+        assert!(off < 1.0 / 4096.0, "between surfaces {on}: {off} off the references");
+        a
+    });
+    let clear = picture(1, 0, techniques);
+    assert!(clear != whole && clear != between, "the media show either way");
+    assert_eq!(clear, picture(0, 0, techniques), "without media nothing lies between");
+    let e: Vec<String> = made(1, 1, techniques, false).err().expect("refused").iter().map(ToString::to_string).collect();
+    assert!(e.iter().any(|e| e.contains("media_between_surfaces")), "{e:?}");
+}

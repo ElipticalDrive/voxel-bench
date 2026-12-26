@@ -155,8 +155,10 @@ struct Steer {
 const SOUND: u8 = 0;
 const INVALID: u8 = 1;
 const PANICS: u8 = 2;
-/// The structure with its node `cam` renamed, so a knob of that node is refused.
+/// The structure with its node [`SHAFTS`] renamed, so a knob of that node is refused.
 const RENAMED: u8 = 3;
+/// The node whose knob `steps` is set.
+const SHAFTS: &str = "shafts";
 
 /// Component `make`, its nodes failing when told to.
 fn failing(make: MakeComponent, steer: Arc<Steer>) -> MakeComponent {
@@ -191,14 +193,13 @@ fn failing_spine(steer: &Arc<Steer>) -> Result<Program, String> {
         INVALID => g.nodes[at].component = "no_such_component".into(),
         PANICS => panic!("injected crash while making"),
         RENAMED => {
-            let shown = mr_testing::shown(&g).id.clone();
-            for n in g.nodes.iter_mut().filter(|n| n.id == shown) {
+            for n in g.nodes.iter_mut().filter(|n| n.id == SHAFTS) {
                 n.id = "renamed".into();
             }
-            for end in g.edges.iter_mut().flat_map(|e| [&mut e.from, &mut e.to]).filter(|end| end.node == shown) {
+            for end in g.edges.iter_mut().flat_map(|e| [&mut e.from, &mut e.to]).filter(|end| end.node == SHAFTS) {
                 end.node = "renamed".into();
             }
-            for (_, end) in g.outputs.iter_mut().filter(|(_, end)| end.node == shown) {
+            for (_, end) in g.outputs.iter_mut().filter(|(_, end)| end.node == SHAFTS) {
                 end.node = "renamed".into();
             }
         }
@@ -246,7 +247,7 @@ fn a_restart_compiles_anew_and_sets_the_knobs_again() {
         }
     };
     let (shade, rays) = ("steps", "tmax");
-    let (rays_id, shade_id) = ("prim".to_string(), "shafts".to_string());
+    let (rays_id, shade_id) = ("prim".to_string(), SHAFTS.to_string());
     let knobs: Vec<Knob> = vec![(rays_id, rays.into(), 35.0), (shade_id.clone(), shade.into(), 2.0)];
     let (expected, plain) = {
         let mut p = failing_spine(&steer).unwrap();

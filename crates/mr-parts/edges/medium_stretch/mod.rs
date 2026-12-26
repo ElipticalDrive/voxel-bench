@@ -11,9 +11,19 @@
 //! technique may keep what it finds once a frame by the pixel and the distance.
 use std::sync::Arc;
 
-use crate::featured::LIGHT_SEEN;
+use crate::featured::{LIGHT_SEEN, MEDIA_BETWEEN_SURFACES};
 use crate::indirect::Indirect;
-use mr_core::{ApiType, Category, Difference, Element, Field, Io, Number, Port, Ray, Vec3, math::rounding_steps};
+use mr_core::{ApiType, Category, Difference, Element, ElementPart, Field, Io, Number, Port, Ray, TypePart, Vec3, math::rounding_steps};
+
+/// [`MEDIA_BETWEEN_SURFACES`] as a member of the set of features a node is made with
+/// (`crate::featured`).
+pub struct Between;
+
+impl ElementPart for Between {
+    const PART: TypePart = crate::featured::part(MEDIA_BETWEEN_SURFACES);
+    type Value = ();
+    const NONE: () = ();
+}
 
 /// What a medium does to the light over a stretch, per colour.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -126,6 +136,45 @@ impl Element for Sample {
         };
         most("kept", a.0.kept, b.0.kept).into_iter().chain(most("added", a.0.added, b.0.added)).collect()
     });
+}
+
+/// Light on its way to the eye, from the nearest part of the way on: how much of what comes from
+/// farther is still seen, and the light gathered so far; each step an f32 one.
+#[derive(Clone, Copy, Debug)]
+pub struct Gathered {
+    pub left: Vec3,
+    pub out: Vec3,
+}
+
+impl Gathered {
+    /// At the eye: all seen, none gathered.
+    pub const EYE: Gathered = Gathered { left: [1.0; 3], out: [0.0; 3] };
+
+    /// Farther by what a medium does over the next stretch.
+    #[inline]
+    pub fn through(&mut self, seen: &Seen) {
+        for k in 0..3 {
+            self.out[k] += self.left[k] * seen.added[k];
+            self.left[k] *= seen.kept[k];
+        }
+    }
+
+    /// Farther by a surface of colour `c` letting through the share `s`.
+    #[inline]
+    pub fn surface(&mut self, c: Vec3, s: Vec3) {
+        for k in 0..3 {
+            self.out[k] += self.left[k] * (1.0 - s[k]) * c[k];
+            self.left[k] *= s[k];
+        }
+    }
+}
+
+/// The light `c` from the far end of the stretch of `ray`, pixel `px`'s, `from` one place `to`
+/// another in medium `which`, as seen from its near end, in f64: what `stretch` says of it, its
+/// bounds rounded to f32 once.
+pub fn exact<M: Stretches + ?Sized>(stretch: &M, ray: &Ray, [from, to]: [f64; 2], which: usize, px: [u32; 2], c: [f64; 3]) -> [f64; 3] {
+    let seen = stretch.seen(ray, from as f32, (to - from) as f32, which, px);
+    [0, 1, 2].map(|k| c[k] * f64::from(seen.kept[k]) + f64::from(seen.added[k]))
 }
 
 /// The generators this type supplies: components making its values for the checks of its

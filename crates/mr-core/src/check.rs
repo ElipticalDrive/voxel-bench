@@ -2399,7 +2399,8 @@ pub(crate) fn regions(c: &Component, modes: &[(&'static str, Mode)], i: usize) -
 /// The sets of modes `c` is checked at, linear in its knobs' modes and its features: first its
 /// defaults ([`defaults`]: every feature a port of `c` exists only with kept), then each other
 /// mode a knob declares, that knob alone so set, then each such feature left out alone (its
-/// name, mode `without`). One knob or feature more adds its own sets, never a product: no two
+/// name, mode `without`), and so each feature it reads of an input stating it without declaring
+/// it (a view's that says what another node does). One knob or feature more adds its own sets, never a product: no two
 /// are varied together.
 pub fn mode_sets(c: &Component) -> Vec<Vec<(&'static str, Mode)>> {
     let base = defaults(c);
@@ -2413,6 +2414,8 @@ pub fn mode_sets(c: &Component) -> Vec<Vec<(&'static str, Mode)>> {
         }
     }
     let mut features: Vec<&'static str> = c.inputs.iter().chain(&c.outputs).flat_map(crate::Port::features).map(|f| f.name).collect();
+    let said = |p: &crate::Port| p.parts.as_ref().map_or(&[][..], |t| t.stated).iter().copied().filter(|s| p.reads.iter().any(|(r, _)| r == s)).collect::<Vec<_>>();
+    features.extend(c.inputs.iter().flat_map(said));
     features.sort();
     features.dedup();
     for f in features {

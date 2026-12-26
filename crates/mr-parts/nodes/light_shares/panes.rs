@@ -4,7 +4,7 @@
 //! every surface stops a ray ([`seen_wgsl!`]).
 use crate::edges::{
     light_share,
-    ray_query::{RayQuery, Set, panes::{Panes, Passes, from, leaving}},
+    ray_query::{RayQuery, Set, panes::{Panes, Passes, Way}},
     the_world::lighting::{lights::{self, Light}, sky::sun},
 };
 use mr_core::Ray;
@@ -17,19 +17,18 @@ use mr_core::Ray;
 fn passing<I: Set, Q: RayQuery<I> + ?Sized, S: Passes, const N: usize>(
     panes: &Panes<Q, S>, ray: &Ray, reach: f32,
 ) -> [f32; N] {
-    let (mut ray, mut gone, mut left) = (*ray, 0.0, [1.0f32; N]);
-    for _ in 0..panes.layers {
-        let h = panes.met(&ray, reach - gone);
-        if h.material == 0 {
+    let mut left = [1.0f32; N];
+    let mut way = Way::first(panes.met(ray, reach), ray);
+    for k in 1..=panes.layers {
+        if way.h.material == 0 {
             return left;
         }
-        let s: [f32; N] = light_share::numbers(panes.share(&h));
+        let s: [f32; N] = light_share::numbers(panes.share(&way.h));
         (0..N).for_each(|k| left[k] *= s[k]);
-        if left == [0.0; N] {
+        if left == [0.0; N] || k == panes.layers {
             break;
         }
-        let t = leaving(&h);
-        (ray, gone) = (from(&ray, t), gone + t);
+        way = panes.behind(&way, |gone| reach - gone, |_| {});
     }
     [0.0; N]
 }

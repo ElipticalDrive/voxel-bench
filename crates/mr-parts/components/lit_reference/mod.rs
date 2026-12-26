@@ -7,7 +7,9 @@
 //! node; as the second approximates the first, with both only the bounces are done. With the feature `transparency` the surfaces the camera's ray
 //! meets through those letting light through are listed (`ray_query::panes::met`) and composited
 //! back to front in f64, each shaded as one surface (`ray_query::panes::through`); without it,
-//! the first surface alone. With the feature `textures` (pictures fed on the port `pictures`) the
+//! the first surface alone. With the feature `media_between_surfaces` the light leaving a surface
+//! behind the first passes the media between it and the one before, as the node giving them says
+//! (`lit_shading::Behind::arrives`). With the feature `textures` (pictures fed on the port `pictures`) the
 //! material's colour is the texel at the place on the side hit where its material has a picture
 //! there.
 mod known;
@@ -16,6 +18,7 @@ use crate::edges::{
     arriving_light::{Arriving, Bounced},
     camera::Camera,
     light_share::{self, Coloured, Shares},
+    medium_stretch::{Between, Stretches},
     ray_query::{self, Behind, Full, Hit, Orientation, RayQuery, Set, panes::{layers, layers_knob, through}},
     sky_openness::{Occluded, Openness},
     the_world::lighting::{lights::{self, Light}, sky::{sun, Lighted, Lights}},
@@ -25,11 +28,12 @@ use crate::image::Rgb;
 use crate::nodes::lit_shading::{self, Asks, Inputs};
 use mr_core::{Component, DynNode, Io, Members, Ray};
 
-/// The node: the most surfaces met along one ray, how strong a light counts (`lights::faintest`)
-/// and the features it is made with.
+/// The node: the most surfaces met along one ray, how strong a light counts (`lights::faintest`),
+/// whether its view asks for media and the features it is made with.
 pub struct Node {
     layers: u32,
     faintest: f32,
+    media: bool,
     features: mr_core::Chosen<holds::Features>,
 }
 
@@ -73,7 +77,8 @@ impl Node {
 #[allow(clippy::too_many_arguments)]
 #[inline]
 pub fn colour<
-    O: Members, I: Set, C: Camera + ?Sized, L: Shares + ?Sized, N: Openness + ?Sized, A: Arriving + ?Sized, Q: RayQuery<I> + ?Sized, F: Members,
+    O: Members, I: Set, C: Camera + ?Sized, L: Shares + ?Sized, N: Openness + ?Sized, A: Arriving + ?Sized, M: Stretches + ?Sized,
+    Q: RayQuery<I> + ?Sized, F: Members,
 >(
     node: &Node,
     px: [u32; 2],
@@ -86,6 +91,7 @@ pub fn colour<
     share: &L,
     openness: Option<&N>,
     arriving: Option<&A>,
+    stretch: Option<&M>,
     query: Option<&Q>,
     f: F,
     seen: materials::Seen,
@@ -94,18 +100,23 @@ pub fn colour<
     let panes = query.and_then(|q| lit_shading::panes(q, transmission, seen.textures(), node.layers));
     let asks = Asks { share, coloured: f.holds::<Coloured>(), openness, arriving };
     let a = Around { px, list, l, ls, asks: &asks, seen };
-    through(h, &cam.ray(px, extent), panes.as_ref(), |h, ray| node.surface(h, ray, &a))
+    let first: &Ray = &cam.ray(px, extent);
+    let media = lit_shading::between(stretch, node.media, first, px);
+    through(h, first, panes.as_ref(), |met, i, c| media.as_ref().map_or(c, |m| m.arrives(met, i, c)), |h, ray| node.surface(h, ray, &a))
 }
-materials::seen_holdings!([ray_query::holdings] colour<C: Camera, L: Shares, N: Openness, A: Arriving, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
+materials::seen_holdings!([ray_query::holdings] colour<C: Camera, L: Shares, N: Openness, A: Arriving, M: Stretches, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
     h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, share: &L,
-    openness: Option<&N>, arriving: Option<&A>, query: Option<&Q>) -> Rgb;
-    []; [lighting: Lighted, occlusion: Occluded, bounces: Bounced, coloured_shadows: Coloured, transparency: Transparent => ref transmission: &transmission::Value]);
+    openness: Option<&N>, arriving: Option<&A>, stretch: Option<&M>, query: Option<&Q>) -> Rgb;
+    []; [lighting: Lighted, occlusion: Occluded, bounces: Bounced, coloured_shadows: Coloured, transparency: Transparent => ref transmission: &transmission::Value,
+    media_between_surfaces: Between]);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         lit_shading::run(io, self.features, |px, h, ray, i: &Inputs| {
             let a = Around { px, list: i.list, l: &i.sky, ls: i.lights, asks: &i.asks, seen: i.seen };
-            through::<_, Behind, _, _>(h, ray, i.panes(self.layers).as_ref(), |h, ray| self.surface(h, ray, &a))
+            let media = i.media(self.media, ray, px);
+            let arrives = |met: &[_], i, c| media.as_ref().map_or(c, |m| m.arrives(met, i, c));
+            through::<_, Behind, _, _>(h, ray, i.panes(self.layers).as_ref(), arrives, |h, ray| self.surface(h, ray, &a))
         });
     }
 }
@@ -118,12 +129,12 @@ pub fn component() -> Component {
         outputs: vec![lit_shading::colour()],
         knobs: vec![layers_knob()],
         functions: vec![lit_shading::function(vec!["scalar"])],
-        code: vec![("scalar", materials::seen_code!([ray_query::holdings_code] ("colour", "hits", "query"); []; [lighting, occlusion, bounces, coloured_shadows, transparency]))],
+        code: vec![("scalar", materials::seen_code!([ray_query::holdings_code] ("colour", "hits", "query"); []; [lighting, occlusion, bounces, coloured_shadows, transparency, media_between_surfaces]))],
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(
             "Reference: per surface the material's colour times the side's light, plus per light times its strength, n . toward and the share of it seen from the hit point, as the node giving the shares says, plus (with bounces) times the light arriving there from other surfaces, else (with occlusion) the side's light dimmed by how open the sky is there, as the nodes giving them say; sky on a miss; with transparency the surfaces met composited back to front in f64.",
-            mr_core::node_maker(|k| Box::new(Node { layers: layers(k), faintest: lights::faintest(k), features: mr_core::made_with::<holds::Features>(k) })),
+            mr_core::node_maker(|k| Box::new(Node { layers: layers(k), faintest: lights::faintest(k), media: lit_shading::media(k), features: mr_core::made_with::<holds::Features>(k) })),
         )
     })
 }
@@ -133,7 +144,7 @@ pub fn component() -> Component {
 #[cfg(test)]
 #[test]
 fn each_feature_left_out_gives_its_answers() {
-    for (without, answers) in [("transparency", known::opaque()), ("coloured_shadows", known::grey())] {
+    for (without, answers) in [("transparency", known::opaque()), ("coloured_shadows", known::grey()), ("media_between_surfaces", known::clear())] {
         let c = component();
         let new = c.new.clone();
         let c = Component { new: mr_core::node_maker(move |k| new(&mr_core::Knobs { without: vec![without], ..k.clone() })), ..c };

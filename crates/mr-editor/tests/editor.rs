@@ -1182,9 +1182,14 @@ fn a_component_changed_keeps_what_both_have() {
                     let ty = |list: &[describe::PortAbout]| list.iter().find(|p| p.name == e.port).map(|p| p.ty.clone());
                     e.node != n.id || ty(is).is_some_and(|is| Some(is) == ty(was))
                 };
+                // One the component there left unread is read by a new one having that input.
+                let waited = |e: &End| {
+                    let was = library.unread(&n.component, &e.port).filter(|_| e.node == n.id);
+                    was.is_some_and(|was| to.inputs.iter().any(|p| p.name == e.port && p.ty == was.ty))
+                };
                 // Into an optional input of its type the new one does without, it stands unread.
                 let unread = |e: &End| e.node == n.id && ty(to) == ty(&about) && library.unread(other, &e.port).is_some();
-                let edges: Vec<_> = g.edges.iter().filter(|e| (has(&about.inputs, &to.inputs, &e.to) || unread(&e.to)) && has(&about.outputs, &to.outputs, &e.from)).cloned().collect();
+                let edges: Vec<_> = g.edges.iter().filter(|e| (has(&about.inputs, &to.inputs, &e.to) || waited(&e.to) || unread(&e.to)) && has(&about.outputs, &to.outputs, &e.from)).cloned().collect();
                 assert_eq!((&now.edges, &now.outputs, &now.inputs), (&edges, &g.outputs, &g.inputs));
                 // Each thing not kept is said, and nothing else.
                 assert_eq!(said.len(), n.knobs.len() - kept.len() + g.edges.len() - edges.len());

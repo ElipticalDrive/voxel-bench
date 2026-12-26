@@ -6,7 +6,11 @@
 //! by the axes x, y and z 1/16 of the direction's size there, 1/32 of how far the origin lies there
 //! from the middle of its cell, plus s/16, plus the pixel's column's last two bits in 64ths. It
 //! moves slowly with the ray, which a device rounds otherwise.
-use crate::edges::medium_stretch::{self, Seen, Stretches};
+use crate::edges::{
+    light_share,
+    medium_stretch::{self, Seen, Stretches},
+    the_world,
+};
 use crate::nodes::medium_stretches;
 use mr_core::{Component, DynNode, FnDecl, Io, Ray};
 
@@ -58,8 +62,10 @@ pub type Is<'s> = crate::nodes::medium_stretches::MediumStretches<'s>;
 
 pub fn component() -> Component {
     let told = medium_stretches::function(vec!["scalar", "wgsl"], &[]);
+    let mut inputs = medium_stretches::ports(the_world::port("sky").reads("lighting.sky"));
+    inputs.push(light_share::port("share"));
     Component {
-        inputs: medium_stretches::ports_lit(),
+        inputs,
         outputs: vec![medium_stretches::stretch().carries("share")],
         functions: vec![FnDecl { reads: vec![], ..told }],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{stretch}"))],

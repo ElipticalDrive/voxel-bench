@@ -5,8 +5,9 @@
 //! 1), 6 white; material 2 letting through (0.5, 0.25, 0.75) on every side (its number 1 times its
 //! texture of one texel named `transmission`), material 3 (0.25, 0.5, 0.5) (0.5 times (0.5, 1, 1)),
 //! material 6 0.5 (its number, no texture), the others nothing (their number 0, whatever 4's texture
-//! says); where a case tells it, how open the sky is, at the hit point alone; a query meeting the
-//! slabs a case lists. Each case is made without light arriving from other surfaces and with it, the
+//! says); where a case tells it, how open the sky is, at the hit point alone; what the media do
+//! over the stretches a case tells (nothing where it tells none); a query meeting the slabs a case
+//! lists, the one a ray starts within at t 0. Each case is made without light arriving from other surfaces and with it, the
 //! sky's colour at every hit point: each surface then gains its colour times that. Factors are sums of a
 //! few powers of two, so every step is exact.
 use std::sync::Arc;
@@ -17,6 +18,7 @@ use crate::edges::{
     camera_data::View,
     field::{self, Field},
     light_share::{self, Shares},
+    medium_stretch::{self, Seen, Stretches},
     ray_query::{self, Exit, Full, Hit, RayQuery},
     sky_openness::{self, Openness},
     the_world::lighting::{lights::{self, Light}, sky::Lights},
@@ -26,14 +28,16 @@ use crate::image::Rgb;
 use mr_core::known::{Expect, Frame, Known, given};
 use mr_core::Ray;
 
-/// Meets the first of its slabs, each from its `t` to its exit along z, ahead of a ray along +z.
+/// Meets the first of its slabs, each from its `t` to its exit along z, not behind a ray along +z;
+/// one it starts within at t 0, looking nowhere.
 struct Slabs(Vec<Hit<Full>>);
 
 impl RayQuery<Full> for Slabs {
     fn cast(&self, ray: &Ray, _: f32) -> Option<Hit<Full>> {
         let z = ray.origin[2];
-        let h = self.0.iter().find(|h| h.t > z)?;
-        Some(Hit { t: h.t - z, ..*h }.with::<Exit>(|| h.part::<Exit>() - z))
+        let h = self.0.iter().find(|h| h.part::<Exit>() > z)?;
+        let met = Hit { t: (h.t - z).max(0.0), ..*h }.with::<Exit>(|| h.part::<Exit>() - z);
+        Some(if h.t > z { met } else { met.orientation(|| [0.0; 3]) })
     }
 }
 
@@ -43,6 +47,15 @@ struct Told(fn([f32; 3], usize) -> [f32; 3]);
 impl Shares for Told {
     fn share<const N: usize>(&self, p: [f32; 3], which: usize, _: [u32; 2]) -> [f32; N] {
         light_share::numbers((self.0)(p, which))
+    }
+}
+
+/// What a medium does over a stretch, told by where it starts, its length and which it is.
+struct Around(fn(f32, f32, usize) -> Seen);
+
+impl Stretches for Around {
+    fn seen(&self, _: &Ray, from: f32, length: f32, which: usize, _: [u32; 2]) -> Seen {
+        (self.0)(from, length, which)
     }
 }
 
@@ -95,16 +108,21 @@ struct Look {
     suns: &'static [Light],
     told: fn([f32; 3], usize) -> [f32; 3],
     openness: Option<sky_openness::Value>,
+    media: fn(f32, f32, usize) -> Seen,
 }
+
+/// No medium anywhere.
+const NONE: fn(f32, f32, usize) -> Seen = |_, _, _| Seen::CLEAR;
 
 /// Pixel `i` looks along +z from (0.5 + i, 0.5, 0) and meets the hits' i-th first: the colours
 /// without light arriving, and with it.
 fn case([alone, gaining]: [&'static str; 2], look: Look, colours: Vec<[f32; 3]>, gained: Vec<[f32; 3]>) -> [Known; 2] {
-    let Look { hits, slabs, suns, told, openness } = look;
+    let Look { hits, slabs, suns, told, openness, media } = look;
     let w = hits.len() as u32;
     let cam: camera::Value = Arc::new(Rays((0..w).map(|i| Ray { origin: [0.5 + i as f32, 0.5, 0.0], dir: [0.0, 0.0, 1.0] }).collect()));
     let query: ray_query::Value = Arc::new(ray_query::Kept(Slabs(slabs)));
     let share: light_share::Value = Arc::new(Told(told));
+    let stretch: medium_stretch::Value = Arc::new(Around(media));
     let colours_of = [[1.0; 3], [1.0; 3], [0.5, 1.0, 0.5], [1.0, 0.5, 0.25], [0.5, 0.25, 1.0], [1.0; 3]];
     let list: materials::Value = Arc::new(colours_of.map(|colour| Material { colour }).to_vec());
     let shares = [[0.5, 0.25, 0.75], [0.5, 1.0, 1.0]].map(|t| Picture { size: [1, 1], texels: vec![t] });
@@ -116,7 +134,7 @@ fn case([alone, gaining]: [&'static str; 2], look: Look, colours: Vec<[f32; 3]>,
         let want: field::Value<Rgb> = Arc::new(Field { values: want.into_iter().map(Rgb).collect() });
         let inputs = vec![
             given(laid.clone()), given(View { w, h: 1, ..View::EMPTY }), given(list.clone()), given(SKY), given(Arc::new(suns.to_vec()) as lights::Value),
-            given(cam.clone()), given(share.clone()), openness.clone().and_then(given), arriving.and_then(given), given(query.clone()),
+            given(cam.clone()), given(share.clone()), openness.clone().and_then(given), arriving.and_then(given), given(stretch.clone()), given(query.clone()),
             given(pics.clone()), None, given(numbers.clone()),
         ];
         Known { name, at: vec![], frames: vec![Frame { inputs, expect: vec![Some(Expect::stored(want))] }] }
@@ -130,8 +148,8 @@ fn slab(z: f32, m: u16) -> Hit<Full> {
 }
 
 /// The answers of a node made with transparency where `through`, with coloured shadows where
-/// `coloured`.
-fn answers_of(through: bool, coloured: bool) -> Vec<Known> {
+/// `coloured`, with media between surfaces where `between`.
+fn answers_of(through: bool, coloured: bool, between: bool) -> Vec<Known> {
     fn of<T>(on: bool, a: T, b: T) -> T {
         if on { a } else { b }
     }
@@ -154,6 +172,7 @@ fn answers_of(through: bool, coloured: bool) -> Vec<Known> {
                 _ => [0.0; 3],
             },
             openness: None,
+            media: NONE,
         },
         vec![[0.1875, 0.09375, 0.375], [0.4375, 0.15625, 1.375], of(coloured, [0.4375, 0.171875, 1.25], [0.4375, 0.1875, 1.0]), SKY.sky],
         vec![[0.25, 0.15625, 0.875], [0.5, 0.21875, 1.875], of(coloured, [0.5, 0.234375, 1.75], [0.5, 0.25, 1.5]), SKY.sky],
@@ -163,7 +182,7 @@ fn answers_of(through: bool, coloured: bool) -> Vec<Known> {
     let face = |n| ray_query::axis_hit(4.0, [0, 0, 4], n, 5);
     let turned = case(
         ["faces turned from the suns", "faces turned from the suns, light arriving"],
-        Look { hits: vec![face([0, 1, 0]), face([0, 0, 1]), face([0, 0, 0])], slabs: vec![], suns: &SUNS, told: |_, _| NEVER, openness: None },
+        Look { hits: vec![face([0, 1, 0]), face([0, 0, 1]), face([0, 0, 0])], slabs: vec![], suns: &SUNS, told: |_, _| NEVER, openness: None, media: NONE },
         vec![[0.5, 0.25, 1.0], [0.375, 0.1875, 0.75], [0.5, 0.25, 1.0]],
         vec![[0.5625, 0.3125, 1.5], [0.4375, 0.25, 1.25], [0.5625, 0.3125, 1.5]],
     );
@@ -173,7 +192,7 @@ fn answers_of(through: bool, coloured: bool) -> Vec<Known> {
     let white = [0.5, 0.625, 0.875];
     let sky = case(
         ["panes before the sky, one of no texture", "panes before the sky, light arriving"],
-        Look { hits: vec![slab(1.0, 2), slab(1.0, 6)], slabs: vec![], suns: &[], told: |_, _| NEVER, openness: None },
+        Look { hits: vec![slab(1.0, 2), slab(1.0, 6)], slabs: vec![], suns: &[], told: |_, _| NEVER, openness: None, media: NONE },
         of(through, vec![[0.25, 0.34375, 0.46875], [0.25, 0.3125, 0.4375]], vec![[0.375; 3]; 2]),
         of(through, vec![[0.3125, 0.53125, 0.59375], [0.3125, 0.4375, 0.6875]], vec![white; 2]),
     );
@@ -186,7 +205,7 @@ fn answers_of(through: bool, coloured: bool) -> Vec<Known> {
     // 0.5859375, 0.46484375).
     let two = case(
         ["two panes of different shares before a coloured solid face", "two panes before a solid face, light arriving"],
-        Look { hits: vec![slab(1.0, 2)], slabs: vec![slab(1.0, 2), slab(3.0, 3), slab(5.0, 4)], suns: &[], told: |_, _| NEVER, openness: None },
+        Look { hits: vec![slab(1.0, 2)], slabs: vec![slab(1.0, 2), slab(3.0, 3), slab(5.0, 4)], suns: &[], told: |_, _| NEVER, openness: None, media: NONE },
         vec![of(through, [0.3046875, 0.3515625, 0.19921875], [0.375; 3])],
         vec![of(through, [0.40625, 0.5859375, 0.46484375], white)],
     );
@@ -203,6 +222,7 @@ fn answers_of(through: bool, coloured: bool) -> Vec<Known> {
             suns: &SUNS[..1],
             told: |p, _| if p[2] == before(1.0) { [1.0; 3] } else if p[2] > 4.99 && p[2] < 5.0 { [0.5, 0.25, 0.75] } else { NEVER },
             openness: None,
+            media: NONE,
         },
         vec![of(through, of(coloured, [0.75, 0.578125, 1.1875], [0.75, 0.59375, 1.0]), [0.875, 0.625, 1.375])],
         vec![of(through, of(coloured, [0.875, 0.828125, 1.6875], [0.875, 0.84375, 1.5]), [1.0, 0.875, 1.875])],
@@ -218,26 +238,77 @@ fn answers_of(through: bool, coloured: bool) -> Vec<Known> {
             suns: &SUNS[..1],
             told: |p, _| if p[2] == before(4.0) { [1.0; 3] } else { NEVER },
             openness: Some(Arc::new(PartlyOpen)),
+            media: NONE,
         },
         vec![[0.34375, 0.109375, 1.1875], [0.375, 0.1875, 0.75], [0.5, 0.25, 1.0]],
         vec![[0.5, 0.21875, 1.875], [0.5625, 0.3125, 1.5], [0.5625, 0.3125, 1.5]],
     );
-    [shares, turned, sky, two, behind, dimmed].into_iter().flatten().collect()
+    // Before a solid 4: touching cells letting light through are one surface, of one material
+    // however many (more than `layers`) as of two; with empty space between them each is one. One
+    // pane 2 before the solid: 0.375 * 0.5 + 0.375 * 0.5, 0.375 * 0.75 + 0.1875 * 0.25, 0.375 *
+    // 0.25 + 0.09375 * 0.75; light arriving, of (0.5, 0.625, 0.875) and (0.5, 0.3125, 0.21875).
+    // Another before it: that times what it lets through plus 0.375 times what it does not.
+    let row = |names, slabs: Vec<Hit<Full>>, alone, gained| {
+        let hits = vec![slabs[0]];
+        let look = Look { hits, slabs, suns: &[], told: |_, _| NEVER, openness: None, media: NONE };
+        case(names, look, vec![of(through, alone, [0.375; 3])], vec![of(through, gained, white)])
+    };
+    let one = ([0.375, 0.328125, 0.1640625], [0.5, 0.546875, 0.3828125]);
+    let body = row(
+        ["nine cells of one material deep, one surface", "nine cells of one material deep, light arriving"],
+        (1..10).map(|z| slab(z as f32, 2)).chain([slab(12.0, 4)]).collect(), one.0, one.1,
+    );
+    let border = row(
+        ["two materials side by side, one surface", "two materials side by side, light arriving"],
+        vec![slab(1.0, 2), slab(2.0, 3), slab(5.0, 4)], one.0, one.1,
+    );
+    let apart = row(
+        ["one material with empty space between, two surfaces", "one material with empty space between, light arriving"],
+        vec![slab(1.0, 2), slab(3.0, 2), slab(5.0, 4)], [0.375, 0.36328125, 111.0 / 512.0], [0.5, 0.60546875, 259.0 / 512.0],
+    );
+    // The solid's 0.375 through the space before it, times 0.25 plus 0.25, 0.34375, through the
+    // pane's inside, times 0.25, 0.0859375, and half of that let through beside the half of the
+    // pane's 0.375. The stretch before the pane is not asked. Light arriving, the solid (0.5, 0.625,
+    // 0.875): (0.375, 0.40625, 0.46875), (0.09375, 0.1015625, 0.1171875).
+    let media = case(
+        ["a solid behind a pane, media between", "a solid behind a pane, media between, light arriving"],
+        Look {
+            hits: vec![slab(1.0, 6)],
+            slabs: vec![slab(1.0, 6), slab(4.0, 1)],
+            suns: &[],
+            told: |_, _| NEVER,
+            openness: None,
+            media: |from, length, which| match (from, length, which) {
+                (1.0, 1.0, 6) => Seen { kept: [0.25; 3], added: [0.0; 3] },
+                (2.0, 2.0, 0) => Seen { kept: [0.25; 3], added: [0.25; 3] },
+                _ => Seen { kept: NEVER, added: NEVER },
+            },
+        },
+        vec![of(through && between, [0.23046875; 3], [0.375; 3])],
+        vec![of(through && between, [0.296875, 0.36328125, 0.49609375], white)],
+    );
+    [shares, turned, sky, two, behind, dimmed, body, border, apart, media].into_iter().flatten().collect()
 }
 
 /// The answers of a node made with every feature.
 pub fn answers() -> Vec<Known> {
-    answers_of(true, true)
+    answers_of(true, true, true)
 }
 
 /// Those of a node made without coloured shadows: a share is one number.
 #[cfg(test)]
 pub fn grey() -> Vec<Known> {
-    answers_of(true, false)
+    answers_of(true, false, true)
 }
 
 /// Those of a node made without transparency: every surface opaque.
 #[cfg(test)]
 pub fn opaque() -> Vec<Known> {
-    answers_of(false, true)
+    answers_of(false, true, true)
+}
+
+/// Those of a node made without media between surfaces: what lies there is not the shading's.
+#[cfg(test)]
+pub fn clear() -> Vec<Known> {
+    answers_of(true, true, false)
 }

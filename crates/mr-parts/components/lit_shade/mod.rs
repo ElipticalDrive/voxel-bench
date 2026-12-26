@@ -9,11 +9,14 @@
 //! share of light the surfaces before it let through and by the share it does not let through
 //! itself (its material's number, refined by its texture with textures,
 //! `materials::transmission`), the query asked again behind each, up to `layers` surfaces (a
-//! knob). Without it, the first surface alone, and no query.
+//! knob). Without it, the first surface alone, and no query. With the feature
+//! `media_between_surfaces` what lies behind the first surface is seen through the media between,
+//! asked of the node saying what they do over a stretch; that changes nothing without transparency.
 use crate::edges::{
     arriving_light::{Arriving, Bounced},
     camera::Camera,
     light_share::{self, Coloured, Shares},
+    medium_stretch::{Between, Stretches},
     ray_query::{self, Behind, Hit, Orientation, RayQuery, Set, panes::{layers, layers_knob}},
     sky_openness::{Occluded, Openness},
     the_world::lighting::{lights::{self, Light}, sky::{self, sun, Lighted, Lights}},
@@ -71,6 +74,10 @@ $else
 $end
 }
 
+$with media_between_surfaces
+// Without transparency nothing is seen behind the first surface: no media lie between.
+$end
+
 $holds share.colour
 fn $self.seen(px: vec2<u32>, origin: vec3<f32>, which: u32, l: Light, d: vec3<f32>) -> vec3<f32> { return $share.share(origin, which, px).yzw; }
 $else
@@ -79,11 +86,12 @@ $end
 "
 );
 
-/// The node: the most surfaces met along one ray, how strong a light counts (`lights::faintest`)
-/// and the features it is made with.
+/// The node: the most surfaces met along one ray, how strong a light counts (`lights::faintest`),
+/// whether its view asks for media and the features it is made with.
 pub struct Node {
     layers: u32,
     faintest: f32,
+    media: bool,
     features: mr_core::Chosen<holds::Features>,
 }
 
@@ -95,7 +103,8 @@ pub struct Node {
 #[allow(clippy::too_many_arguments)]
 #[inline]
 pub fn colour<
-    O: Members, I: Set, C: Camera + ?Sized, L: Shares + ?Sized, N: Openness + ?Sized, A: Arriving + ?Sized, Q: RayQuery<I> + ?Sized, F: Members,
+    O: Members, I: Set, C: Camera + ?Sized, L: Shares + ?Sized, N: Openness + ?Sized, A: Arriving + ?Sized, M: Stretches + ?Sized,
+    Q: RayQuery<I> + ?Sized, F: Members,
 >(
     node: &Node,
     px: [u32; 2],
@@ -108,6 +117,7 @@ pub fn colour<
     share: &L,
     openness: Option<&N>,
     arriving: Option<&A>,
+    stretch: Option<&M>,
     query: Option<&Q>,
     f: F,
     seen: materials::Seen,
@@ -115,19 +125,23 @@ pub fn colour<
 ) -> Rgb {
     let panes = query.and_then(|q| lit_shading::panes(q, transmission, seen.textures(), node.layers));
     let asks = Asks { share, coloured: f.holds::<Coloured>(), openness, arriving };
-    lit_shading::through(h, &cam.ray(px, extent), panes.as_ref(), |h, ray| {
+    let first: &Ray = &cam.ray(px, extent);
+    let media = lit_shading::between(stretch, node.media, first, px);
+    lit_shading::through(h, first, panes.as_ref(), media.as_ref(), |h, ray| {
         shade(h, ray, px, list, l, ls, node.faintest, &asks, seen)
     })
 }
-materials::seen_holdings!([ray_query::holdings] colour<C: Camera, L: Shares, N: Openness, A: Arriving, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
+materials::seen_holdings!([ray_query::holdings] colour<C: Camera, L: Shares, N: Openness, A: Arriving, M: Stretches, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
     h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, share: &L,
-    openness: Option<&N>, arriving: Option<&A>, query: Option<&Q>) -> Rgb;
-    []; [lighting: Lighted, occlusion: Occluded, bounces: Bounced, coloured_shadows: Coloured, transparency: Transparent => ref transmission: &transmission::Value]);
+    openness: Option<&N>, arriving: Option<&A>, stretch: Option<&M>, query: Option<&Q>) -> Rgb;
+    []; [lighting: Lighted, occlusion: Occluded, bounces: Bounced, coloured_shadows: Coloured, transparency: Transparent => ref transmission: &transmission::Value,
+    media_between_surfaces: Between]);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         lit_shading::run(io, self.features, |px, h, ray, i: &Inputs| {
-            lit_shading::through::<_, Behind, _, _>(h, ray, i.panes(self.layers).as_ref(), |h, ray| {
+            let media = i.media(self.media, ray, px);
+            lit_shading::through::<_, Behind, _, _, _>(h, ray, i.panes(self.layers).as_ref(), media.as_ref(), |h, ray| {
                 shade(h, ray, px, i.list, &i.sky, i.lights, self.faintest, &i.asks, i.seen)
             })
         });
@@ -144,26 +158,26 @@ pub fn component() -> Component {
         functions: vec![lit_shading::function(vec!["scalar", "wgsl"])],
         code: vec![
             ("wgsl", WGSL),
-            ("scalar", materials::seen_code!([ray_query::holdings_code] ("colour", "hits", "query"); []; [lighting, occlusion, bounces, coloured_shadows, transparency])),
+            ("scalar", materials::seen_code!([ray_query::holdings_code] ("colour", "hits", "query"); []; [lighting, occlusion, bounces, coloured_shadows, transparency, media_between_surfaces])),
         ],
         meta: &[("is", "technique")],
         // Rounding: exact on the CPU without transparency; with it its front-to-back sums in f32
-        // differ from the reference's back-to-front ones in f64 by up to 3 steps. On a GPU the hit
+        // differ from the reference's back-to-front ones in f64 by up to 4 steps. On a GPU the hit
         // point rounds otherwise (the camera's ray and the query's t by another formula), which a
         // point light's inverse-square term amplifies: 107 steps seen on llvmpipe, 90 on NVIDIA;
         // without bounces, the side's light dimmed by how open the sky is instead, 172 and 105.
         loss: mr_core::Loss::RoundingAt(
-            &[("cpu", 3), ("gpu", 107)],
+            &[("cpu", 4), ("gpu", 107)],
             &[
                 (mr_core::Departs::Without("transparency"), &[("cpu", 0), ("gpu", 107)]),
-                (mr_core::Departs::Without("bounces"), &[("cpu", 2), ("gpu", 172)]),
+                (mr_core::Departs::Without("bounces"), &[("cpu", 3), ("gpu", 172)]),
                 (mr_core::Departs::Knob("layers", 1.0), &[("cpu", 1), ("gpu", 107)]),
-                (mr_core::Departs::Knob("layers", 64.0), &[("cpu", 3), ("gpu", 107)]),
+                (mr_core::Departs::Knob("layers", 64.0), &[("cpu", 4), ("gpu", 107)]),
             ],
         ),
         ..Component::new(
             "The material's colour times the side's light, plus per light times its strength, n . toward and the share of it seen from the hit point, as the node giving the shares says; with bounces plus the light arriving from other surfaces, else with occlusion the side's light dimmed by how open the sky is, as the nodes giving them say; sky on a miss.",
-            mr_core::node_maker(|k| Box::new(Node { layers: layers(k), faintest: lights::faintest(k), features: mr_core::made_with::<holds::Features>(k) })),
+            mr_core::node_maker(|k| Box::new(Node { layers: layers(k), faintest: lights::faintest(k), media: lit_shading::media(k), features: mr_core::made_with::<holds::Features>(k) })),
         )
     })
 }

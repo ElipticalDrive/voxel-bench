@@ -1,45 +1,79 @@
 //! The reference of the view's colours seen through the world's media (node type `medium`): per
-//! pixel the colour c given, the camera's ray reaching what the query meets (`medium::FAR` on a
-//! miss), and in f64, rounded once, c times what the medium around the cells keeps over that
-//! stretch plus what it adds, as the node giving them says. Without the feature `media` the colour
-//! as it is.
+//! pixel the cells the camera's ray meets are listed, the query asked again behind each that lets
+//! light through (`medium::Follows`), up to `cells` of them (a knob); the stretches between the eye
+//! and the last of them stated from that list (`ray_query::bodies::stretches`: the space around
+//! the cells, each body of touching cells of one material), their bounds in f64; and the colour c
+//! given brought from the farthest to the eye, in f64, rounded once: at each stretch times what its
+//! medium keeps plus what it adds, as the node giving them says. Without the feature `media` the
+//! colour as it is.
 mod known;
 
 use crate::edges::{
     camera::Camera,
-    medium_stretch::Stretches,
-    ray_query::{Finds, Plain, RayQuery},
+    medium_stretch::{Stretches, exact},
+    ray_query::{Finds, Full, Hit, RayQuery, bodies::{Stretch, cells, stretches}, panes::{from, leaving}},
+    the_world::materials::transmission::{self, Transmission},
 };
 use crate::image::Rgb;
-use crate::nodes::medium::{self, FAR, TMAX};
+use crate::nodes::medium::{self, Follows, TMAX};
 use mr_core::{Component, DynNode, Io, Members, Ray};
 
-/// The colour `c` of pixel `px` seen along `ray` through the media met before what `query` meets.
-fn walked<Q: Finds + ?Sized, M: Stretches + ?Sized>(px: [u32; 2], c: Rgb, ray: &Ray, query: &Q, stretch: &M) -> Rgb {
-    let length = RayQuery::<Plain>::cast(query, ray, TMAX).map_or(FAR, |h| h.t);
-    let seen = stretch.seen(ray, 0.0, length, 0, px);
-    Rgb([0, 1, 2].map(|k| (f64::from(c[k]) * f64::from(seen.kept[k]) + f64::from(seen.added[k])) as f32))
+/// The node: how it follows a ray, and the features it is made with.
+pub struct Node {
+    follows: Follows,
+    features: mr_core::Chosen<holds::Features>,
 }
 
-/// The node, made with the features `F`.
-pub struct Node(mr_core::Chosen<holds::Features>);
+impl Node {
+    /// What the ray meets in turn, each letting light through but perhaps the last (a miss the end
+    /// of the media), and whether that one ends the ray (else the count did).
+    fn met<Q: Finds + ?Sized>(&self, ray: &Ray, query: &Q, list: &[Transmission]) -> (Vec<Hit<Full>>, bool) {
+        let (mut gone, mut met) = (0.0, vec![]);
+        for _ in 0..self.follows.cells {
+            let h = RayQuery::<Full>::cast(query, &from(ray, gone), TMAX).unwrap_or(Hit::MISS);
+            met.push(h);
+            if !self.follows.goes_on(list, h.material) {
+                return (met, true);
+            }
+            gone += leaving(&h);
+        }
+        (met, false)
+    }
+
+    /// The colour `c` of pixel `px` seen along `ray` through the media crossed before the first
+    /// thing `query` meets that `list` says lets no light through.
+    fn walked<Q: Finds + ?Sized, M: Stretches + ?Sized>(&self, px: [u32; 2], c: Rgb, ray: &Ray, query: &Q, stretch: &M, list: &[Transmission]) -> Rgb {
+        let (met, ends) = self.met(ray, query, list);
+        let eye = Stretch { from: 0.0, to: 0.0, which: 0 };
+        let mut crossed: Vec<Stretch> = [eye].into_iter().chain(cells(&met)).collect();
+        let last = crossed[crossed.len() - 1];
+        if ends {
+            crossed.pop();
+        }
+        let way = stretches(&crossed, if ends { last.from } else { last.to });
+        let seen = way.iter().rev().fold(c.map(f64::from), |c, s| exact(stretch, ray, [s.from, s.to], s.which, px, c));
+        Rgb(seen.map(|x| x as f32))
+    }
+}
 
 /// `through` per pixel, for scalar code built together: the colour given seen along the camera's
 /// ray through the world's media where the node is made with them (then what they do over a stretch
-/// is given), else as it is.
+/// is given, and the light the
+/// materials let through), else as it is.
 #[allow(clippy::too_many_arguments)]
 #[inline]
 pub fn through<C: Camera + ?Sized, Q: Finds + ?Sized, M: Stretches + ?Sized, F: Members>(
-    _: &Node, px: [u32; 2], extent: [u32; 2], c: &Rgb, cam: &C, query: &Q, stretch: Option<&M>, _: F,
+    node: &Node, px: [u32; 2], extent: [u32; 2], c: &Rgb, cam: &C, query: &Q, stretch: Option<&M>, _: F,
+    transmission: Option<&transmission::Value>,
 ) -> Rgb {
-    stretch.map_or(*c, |m| walked(px, *c, &cam.ray(px, extent), query, m))
+    stretch.zip(transmission).map_or(*c, |(m, list)| node.walked(px, *c, &cam.ray(px, extent), query, m, list))
 }
 crate::featured::featured!(through<C: Camera, Q: Finds, M: Stretches>(node: &Node, px: [u32; 2], extent: [u32; 2], c: &Rgb,
-    cam: &C, query: &Q, stretch: Option<&M>) -> Rgb; [media: medium::Mediated]);
+    cam: &C, query: &Q, stretch: Option<&M>) -> Rgb; [media: medium::Mediated => ref transmission: &transmission::Value]);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        medium::run(io, self.0, |px, c, ray, i| walked(px, c, ray, i.query, i.stretch));
+        medium::run(io, self.features, |px, c, ray, i| self.walked(px, c, ray, i.query, i.stretch, i.list));
     }
 }
 
@@ -49,13 +83,34 @@ pub fn component() -> Component {
     crate::featured::by_view(Component {
         inputs: medium::ports(),
         outputs: vec![medium::colour()],
+        knobs: vec![medium::cells_knob()],
         functions: vec![medium::function(vec!["scalar"])],
         code: vec![("scalar", crate::featured::featured_code!("through"; [media]))],
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(
-            "Reference, in f64: the colour given seen through the world's media along the camera's ray up to what the query meets, a far distance on a miss: times what the medium around the cells keeps over it, plus what it adds.",
-            mr_core::node_maker(|k| Box::new(Node(mr_core::made_with::<holds::Features>(k)))),
+            "Reference, in f64: the colour given seen through the world's media: the cells the camera's ray meets listed up to the first letting no light through (the first at all without transparency or with media between surfaces) or a far distance, the space around them and each body of touching cells of one material a stretch of its own medium, from the farthest the light times what it keeps plus what it adds.",
+            mr_core::node_maker(|k| Box::new(Node { follows: Follows::of(k), features: mr_core::made_with::<holds::Features>(k) })),
         )
     })
+}
+
+/// Made for a view asking for less, the node gives the answers of the rest: without media between
+/// surfaces it goes on through what lets light through, without transparency (whatever else is
+/// asked) up to the first thing met.
+#[cfg(test)]
+#[test]
+fn a_view_asking_for_less_is_answered_so() {
+    for (left_out, answers) in [(&["media_between_surfaces"][..], known::through()), (&["transparency"], known::answers()), (&["transparency", "media_between_surfaces"], known::answers())] {
+        let c = component();
+        let new = c.new.clone();
+        let asked = move |k: &mr_core::Knobs| {
+            let held_in = k.held_in.iter().copied().filter(|(_, held)| !left_out.contains(held)).collect();
+            new(&mr_core::Knobs { held_in, ..k.clone() })
+        };
+        let c = Component { new: mr_core::node_maker(asked), ..c };
+        for k in answers {
+            mr_core::known::run(&c, &k).unwrap_or_else(|e| panic!("without {left_out:?}: {e}"));
+        }
+    }
 }

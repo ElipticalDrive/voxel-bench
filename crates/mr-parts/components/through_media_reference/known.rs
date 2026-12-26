@@ -2,7 +2,8 @@
 //! (-2, 0.5, 0.5) along +x; the medium around the cells takes away 1/8 of the light per unit of
 //! distance, that in cells of material 2 1/4, those in the others nothing, none adding any. So a
 //! colour c is seen as c exp(-tau), tau the sum of the lengths crossed times what the medium there
-//! takes away; in f64, each number within 1e-6.
+//! takes away; in f64, each number within 1e-6. Cells of material 2 let all light through, those of
+//! 3 half of it, those of 1 none.
 use std::sync::Arc;
 
 use crate::edges::{
@@ -11,6 +12,7 @@ use crate::edges::{
     field::{self, Field},
     medium_stretch::{self, Seen, Stretches},
     ray_query::{self, Exit, Full, Hit, RayQuery},
+    the_world::materials::transmission::{self, Transmission},
 };
 use crate::image::Rgb;
 use mr_core::Ray;
@@ -60,18 +62,48 @@ fn case(name: &'static str, origin: [f32; 3], cells: &[(i32, u16)], tau: f64) ->
         if near { vec![] } else { vec![format!("{:?}, not {want:?} within 1e-6", got.values)] }
     });
     let stretch: medium_stretch::Value = Arc::new(Told);
-    let inputs = vec![given(colours), given(View { w: 1, h: 1, ..View::EMPTY }), given(camera), given(query), given(stretch)];
+    let list: transmission::Value = Arc::new([0.0, 1.0, 0.5].map(|share| Transmission { share }).to_vec());
+    let inputs = vec![given(colours), given(View { w: 1, h: 1, ..View::EMPTY }), given(camera), given(query), given(stretch), given(list)];
     Known { name, at: vec![], frames: vec![Frame { inputs, expect: vec![Some(expect)] }] }
 }
 
+/// The eye of every case but where one says another.
+const EYE: [f32; 3] = [-2.0, 0.5, 0.5];
+
+/// The answers of a node made for a view asking for media between surfaces (or for no
+/// transparency): the medium around the cells up to the first met, the rest the shading's.
 pub fn answers() -> Vec<Known> {
-    let eye = [-2.0, 0.5, 0.5];
     vec![
         // 5 of the medium around the cells: that of material 1, which stands behind, nothing.
-        case("a wall", eye, &[(3, 1)], 5.0 / 8.0),
+        case("a wall", EYE, &[(3, 1)], 5.0 / 8.0),
         // Nothing met: 128 of it.
         case("past every cell", [-2.0, 1.0, 0.5], &[(0, 1), (3, 1)], 16.0),
         // From where it starts, up to the wall.
         case("a wall nearer", [1.0, 0.5, 0.5], &[(3, 1)], 2.0 / 8.0),
+        case("up to the water", EYE, &[(0, 2), (1, 2), (3, 1)], 2.0 / 8.0),
+        case("from within the water", [0.5, 0.5, 0.5], &[(0, 2), (1, 2), (3, 1)], 0.0),
+    ]
+}
+
+/// Those of a node going on through what lets light through, water of material 2 before a wall.
+#[cfg(test)]
+pub fn through() -> Vec<Known> {
+    let water = [(0, 2), (1, 2), (2, 2), (3, 1)];
+    vec![
+        case("a wall", EYE, &[(3, 1)], 5.0 / 8.0),
+        case("past every cell", [-2.0, 1.0, 0.5], &water, 16.0),
+        // 2 around the cells, 3 of water, the wall touching it.
+        case("a wall under water", EYE, &water, 2.0 / 8.0 + 3.0 / 4.0),
+        // A ray just inside the water's face at y 1.
+        case("grazing the water's face", [-2.0, 1.0 - 1.0 / 16777216.0, 0.5], &water, 2.0 / 8.0 + 3.0 / 4.0),
+        case("from within the water", [0.5, 0.5, 0.5], &water, 2.5 / 4.0),
+        // 2 and 1 around the cells, 1 of water twice.
+        case("two waters apart", EYE, &[(0, 2), (2, 2), (3, 1)], 3.0 / 8.0 + 2.0 / 4.0),
+        // Behind it, up to 128 from the eye.
+        case("nothing behind the water", EYE, &water[..3], 125.0 / 8.0 + 3.0 / 4.0),
+        // Glass of material 3 holds no medium: 2 and 3 around it.
+        case("a wall behind glass", EYE, &[(0, 3), (4, 1)], 5.0 / 8.0),
+        // Two materials side by side: at the border the medium changes.
+        case("water touching glass", EYE, &[(0, 2), (1, 3), (3, 1)], 3.0 / 8.0 + 1.0 / 4.0),
     ]
 }

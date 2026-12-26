@@ -47,12 +47,18 @@ impl Element for Transmission {
 /// What a transmission edge carries.
 pub type Value = list::Value<Transmission>;
 
+/// The number of `material` (0: none) in `list`, kept within 0 to 1; past it 0.
+#[inline]
+pub fn number(list: &[Transmission], material: u16) -> f32 {
+    (material as usize).checked_sub(1).and_then(|k| list.get(k)).map_or(0.0, |t| t.share.clamp(0.0, 1.0))
+}
+
 /// The share of light, per colour, `material` (not 0) lets through: its number in `list`, times
 /// the texel of [`TRANSMISSION`] at the place on the side `at` gives (asked only with textures)
 /// where the material maps that texture there; the number and the texel each kept within 0 to 1.
 #[inline]
 pub fn share(list: &[Transmission], pics: Option<Shown>, material: u16, at: impl FnOnce() -> (usize, [f32; 2])) -> [f32; 3] {
-    let number = (material as usize).checked_sub(1).and_then(|k| list.get(k)).map_or(0.0, |t| t.share.clamp(0.0, 1.0));
+    let number = number(list, material);
     let texel = pics.filter(|_| number > 0.0).and_then(|p| {
         let (side, place) = at();
         p.datum(TRANSMISSION, material, side, place)
