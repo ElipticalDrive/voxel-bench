@@ -137,6 +137,10 @@ pub struct EdgeSpec {
 pub struct GateSpec {
     /// The knobs set on the edge, by name.
     pub knobs: Vec<(String, f64)>,
+    /// No gap, but a run's delay: it gives each run what reached it the run before, in the first
+    /// run what reaches it then, over no connection. In a check's structure, on the edge into an
+    /// input that is another's value of before ([`crate::NodeType::before`]); set by the checks.
+    pub behind: bool,
     /// Where the program said it.
     pub places: Places,
 }

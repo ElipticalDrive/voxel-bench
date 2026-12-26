@@ -95,7 +95,8 @@ pub fn written(structure: &BuiltStructure, description: &str, typed: impl Fn(&st
     // Every field named: one added is either written below or the system's.
     let BuiltStructure { topology, inputs, nodes, groups, edges, outputs, without, held, asked, given, opened, stated, gated, refused, checked, unoffered, places: _ } = structure;
     let set = [!without.is_empty(), !held.is_empty(), !asked.is_empty(), given.is_some(), !opened.is_empty(), !stated.is_empty(), !gated.is_empty(), !refused.is_empty(), *checked, !unoffered.is_empty()];
-    if set.contains(&true) || inputs.iter().any(|i| !i.knobs.is_empty()) {
+    let behind = edges.iter().flat_map(|e| &e.gates).any(|g| g.behind);
+    if set.contains(&true) || behind || inputs.iter().any(|i| !i.knobs.is_empty()) {
         return Err("it holds what only the system sets".into());
     }
     let mut taken = BTreeSet::new();

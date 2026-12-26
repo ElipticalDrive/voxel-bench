@@ -17,6 +17,7 @@ use std::sync::{
 
 use mr_core::check::{Sampling, Score, check};
 use mr_core::structure::Settings;
+use mr_core::picked;
 use mr_core::known::{self, Expect, Frame, Known, given};
 use mr_core::{
     Access, Builds, Category, Component, Domain, DynNode, EdgeOf, Extent, FnDecl, BuiltStructure, InputOf, Io, KnobDecl, Library, MetaField, NodeType, Options,
@@ -969,4 +970,194 @@ fn a_value_holding_two_of_three_parts_comes_back_from_its_split() {
     let tried = mr_core::check::split_round_trips(&lib);
     let (_, _, of) = tried.iter().find(|(n, ..)| *n == std::any::type_name::<Three>()).expect("the type's split tried");
     assert!(matches!(of, Ok(n) if *n > 0), "{of:?}");
+}
+
+/// Its seed and how many times it ran, as two words: a value, or (`OPEN`) functions by index over
+/// its state, of a type that states no empty value.
+struct Counting<const OPEN: bool> {
+    seed: u32,
+    ran: u32,
+}
+
+impl<const OPEN: bool> DynNode for Counting<OPEN> {
+    fn call(&mut self, f: usize, io: &mut Io) {
+        self.ran += u32::from(f == 0);
+        let v = [self.seed, self.ran];
+        match (OPEN, f) {
+            (false, _) => io.put(0, v.to_vec()),
+            (true, 0) => {}
+            (true, _) => io.put(0, A(Arc::new(move |k| v[k as usize]))),
+        }
+    }
+    fn words_version(&self) -> u64 {
+        u64::from(self.ran)
+    }
+    fn words(&self) -> Vec<Vec<u32>> {
+        vec![vec![self.seed, self.ran]]
+    }
+    fn takes_words(&self) -> bool {
+        true
+    }
+    fn take_words(&mut self, words: Vec<Vec<u32>>) {
+        (self.seed, self.ran) = (words[0][0], words[0][1]);
+    }
+}
+
+/// A port of what [`Counting`] gives, fed by it.
+fn counted<const OPEN: bool>(name: &'static str) -> Port {
+    match OPEN {
+        true => Port::of::<A>(name).category(Category::new("counted", "values by index")).generators(&["counting"]),
+        false => list(name).generators(&["counting"]),
+    }
+}
+
+fn counting<const OPEN: bool>() -> Component {
+    let f = FnDecl { reads: vec![Read::State], writes: vec![Write::State], apis: vec![apis().0], ..FnDecl::new("count", Domain::Once) };
+    let write = |how| Write::Output { port: 0, how };
+    let functions = match OPEN {
+        true => vec![f.clone(), FnDecl { writes: vec![write(Out::Callable)], ..FnDecl { name: "value", domain: Domain::Open, ..f } }],
+        false => vec![FnDecl { writes: vec![Write::State, write(Out::Emit)], ..f }],
+    };
+    Component {
+        meta: &[("is", "generator")],
+        knobs: vec![KnobDecl { name: "seed", default: Some(1.0), doc: "which values", ..Default::default() }],
+        functions,
+        outputs: vec![counted::<OPEN>("out")],
+        ..Component::new("A planted part.", mr_core::node_maker(|k| Box::new(Counting::<OPEN> { seed: k.get("seed") as u32, ran: 0 })))
+    }
+}
+
+/// By how many runs its input `now` is past its input `before`, or 1000 where the two are not of
+/// one seed, 2000 where only `before` is given, 3000 where it is not; the number it is made with
+/// in place of the first two, or (the second) of the third.
+struct Since<const OPEN: bool>(Option<u32>, Option<u32>);
+
+impl<const OPEN: bool> DynNode for Since<OPEN> {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let of = |i: usize| {
+            let v = io.value(i)?;
+            Some(if OPEN { [0, 1].map(|k| (v.downcast_ref::<A>().expect("functions").0)(k)) } else { v.downcast_ref::<Vec<u32>>().expect("words")[..].try_into().expect("two") })
+        };
+        let since = match (of(0), of(1)) {
+            (Some([s, now]), Some([t, before])) => self.0.unwrap_or(if s == t { now.wrapping_sub(before) } else { 1000 }),
+            (None, Some(_)) => self.1.unwrap_or(2000),
+            (_, None) => 3000,
+        };
+        io.put(0, Listed(vec![since]));
+    }
+}
+
+/// [`Since`], its inputs optional if `spared`.
+fn since<const OPEN: bool>(is: &'static [(&'static str, &'static str)], spared: bool, gives: (Option<u32>, Option<u32>)) -> Component {
+    let read = |input| Read::Input { input, how: if OPEN { Access::Calls } else { Access::AtAny } };
+    let f = FnDecl {
+        reads: vec![read(0), read(1)],
+        writes: vec![Write::Output { port: 0, how: Out::Emit }],
+        apis: vec![apis().0],
+        ..FnDecl::new("since", Domain::Once)
+    };
+    let port = |name| if spared { counted::<OPEN>(name).optional() } else { counted::<OPEN>(name) };
+    let known = || {
+        let value = |v: [u32; 2]| if OPEN { given(A(Arc::new(move |k| v[k as usize]))) } else { given(v.to_vec()) };
+        let answer = |name, now, before, out| Known {
+            name,
+            at: vec![],
+            frames: vec![Frame { inputs: vec![value(now), value(before)], expect: vec![Some(Expect::stored(Listed(vec![out])))] }],
+        };
+        vec![answer("one seed", [4, 9], [4, 7], 2), answer("two seeds", [4, 9], [5, 7], 1000)]
+    };
+    Component {
+        meta: is,
+        known: mr_core::known_maker(if is == REFERENCE { known } else { mr_core::known::none }),
+        ..component(vec![port("now"), port("before")], vec![listed("out")], f, move |_| Box::new(Since::<OPEN>(gives.0, gives.1)), "")
+    }
+}
+
+/// The library with the reference [`Since`] and the technique `since` giving as `gives` says, its
+/// type stating `before` to be the value of `now` of the run before.
+fn since_library<const OPEN: bool>(spared: bool, gives: (Option<u32>, Option<u32>)) -> Library {
+    fn edge<const OPEN: bool>() -> EdgeOf {
+        if OPEN { EdgeOf::of::<A>() } else { EdgeOf::of::<Vec<u32>>() }
+    }
+    fn ty<const OPEN: bool, const SPARED: bool>() -> NodeType {
+        let mut ty = planted_type::<Since<OPEN>>(vec![], vec![("out", EdgeOf::of::<Listed>())], &[MetaField::IS_COMPARED]);
+        let input = |name| InputOf::new(name, edge::<OPEN>());
+        ty.inputs = ["now", "before"].map(|n| if SPARED { input(n).needed_by_some() } else { input(n) }).to_vec();
+        ty.before = vec![("before", "now")];
+        ty
+    }
+    let mut lib = mr_parts::library();
+    lib.types_mut().extend([
+        ("planted_count", (|| planted_type::<Counting<OPEN>>(vec![], vec![("out", edge::<OPEN>())], &[MetaField::IS_SOURCE])) as fn() -> NodeType),
+        ("planted_since", if spared { ty::<OPEN, true> } else { ty::<OPEN, false> }),
+    ]);
+    lib.components_mut().extend([
+        ("counting", mr_core::component_of::<Counting<OPEN>>(counting::<OPEN>)),
+        ("since_reference", mr_core::component_of::<Since<OPEN>>(move || since::<OPEN>(REFERENCE, spared, (None, None)))),
+        ("since", mr_core::component_of::<Since<OPEN>>(move || since::<OPEN>(TECHNIQUE, spared, gives))),
+    ]);
+    lib
+}
+
+/// The equal values and all of them of the check of `since`, with what fed each way.
+fn since_scored(lib: &Library) -> (usize, usize, Vec<Vec<String>>) {
+    let scores = check(lib, "since", &Sampling { seeds: vec![1, 2], frames: 3, ways: Sampling::WAYS });
+    assert!(!scores.is_empty(), "no score");
+    scores.iter().fold((0, 0, vec![]), |(equal, total, mut fed), s| {
+        let ideal = s.outcome.as_ref().unwrap_or_else(|e| panic!("{s}: {e}"));
+        assert!(ideal.total > 0, "{s}");
+        fed.extend(ideal.fed.clone());
+        (equal + ideal.equal, total + ideal.total, fed)
+    })
+}
+
+/// A node always saying one run has passed from `before` to `now` is right in every run scored, one
+/// always saying they are of two seeds in none.
+fn one_run_passes<const OPEN: bool>() {
+    let (equal, total, _) = since_scored(&since_library::<OPEN>(false, (Some(1), None)));
+    assert_eq!(equal, total, "one run passed");
+    let (equal, _, _) = since_scored(&since_library::<OPEN>(false, (Some(1000), None)));
+    assert_eq!(equal, 0, "of two seeds");
+}
+
+/// An input that is another's value of the run before is fed what that one was fed one run
+/// earlier, in every run scored.
+#[test]
+fn a_stored_input_that_is_anothers_value_of_before_is_fed_it_a_run_later() {
+    one_run_passes::<false>();
+}
+
+/// So is one of open functions, whose type states no empty value.
+#[test]
+fn an_open_input_that_is_anothers_value_of_before_is_fed_it_a_run_later() {
+    one_run_passes::<true>();
+}
+
+/// Where the input it is the value of is left unconnected, it is fed as ever: a node wrong only
+/// there is found in that way alone, of the three.
+#[test]
+fn a_value_of_before_is_fed_where_the_input_it_is_of_is_not_connected() {
+    let (equal, total, fed) = since_scored(&since_library::<false>(true, (None, Some(5))));
+    let ways = |input: &str| fed.iter().filter(|f| f.iter().any(|p| *p == format!("{input}: not connected"))).count();
+    assert_eq!((fed.len(), ways("now"), ways("before")), (3, 1, 1), "{fed:?}");
+    assert_eq!(equal * 3, total * 2);
+}
+
+/// A case the checked component states of its own is named by the run it is fed in, the one not
+/// scored counted: the difference is found in the second case, a run after the first.
+#[test]
+fn a_case_of_its_own_is_named_where_another_input_has_the_value_of_before() {
+    let mut lib = since_library::<false>(false, (None, None));
+    lib.components_mut().retain(|(name, _)| *name != "since");
+    let technique = || {
+        let mut c = since::<false>(TECHNIQUE, false, (Some(1), None));
+        let give = FnDecl { apis: vec![apis().0], ..picked::give(Out::Emit) };
+        c.cases.own = vec![picked::OwnCases::of("now", counted::<false>("out"), give, vec![("the first", vec![7u32, 1]), ("eight runs on", vec![7, 9])])];
+        c
+    };
+    lib.components_mut().push(("since", mr_core::component_of::<Since<false>>(technique)));
+    let scores = check(&lib, "since", &Sampling { seeds: vec![1], frames: 1, ways: Sampling::WAYS });
+    let ideal = scores[0].outcome.as_ref().unwrap_or_else(|e| panic!("{}: {e}", scores[0]));
+    let found = ideal.first_difference.as_deref().unwrap_or("none");
+    assert!(found.contains("eight runs on") && found.ends_with("[1] vs [8]"), "{found}");
 }

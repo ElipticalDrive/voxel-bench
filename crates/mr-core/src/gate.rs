@@ -50,6 +50,10 @@
 //! leave zeros in those words as in any others. A gate on an edge carrying a type with no stored
 //! form is a type mismatch: nothing of such a value can be sent as bytes.
 //!
+//! In a check's structure a gate may instead be a run behind ([`GateSpec::behind`]): it has no
+//! link, and hands on what reached it the run before (in its first run what reaches it then),
+//! stored values and open functions alike.
+//!
 //! What a far machine runs stands among the gates as one node of the system's own
 //! ([`crate::far`]): an edge from or to a node there is one from or to that node, the gates it
 //! states on it as on any other.
@@ -152,6 +156,30 @@ impl Traffic {
     }
 }
 
+/// What a gate on an edge does to what crosses it.
+#[derive(Clone, Copy, Debug)]
+enum Does {
+    /// It sends it over a link of this setting.
+    Send(Setting),
+    /// It keeps it for a run ([`GateSpec::behind`]).
+    Hold,
+}
+
+impl Does {
+    fn of(gate: &GateSpec) -> Result<Does, String> {
+        if gate.behind { Ok(Does::Hold) } else { Setting::of(gate).map(Does::Send) }
+    }
+}
+
+impl std::fmt::Display for Does {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Does::Send(setting) => setting.fmt(f),
+            Does::Hold => write!(f, "gate a run behind"),
+        }
+    }
+}
+
 /// A gate's knobs, as what it acts on.
 #[derive(Clone, Copy, Debug)]
 struct Setting {
@@ -235,11 +263,11 @@ pub(crate) struct Gate {
 /// What a gate's node carries its values over.
 #[derive(Clone)]
 enum Crosses {
-    /// The bench's own relay, on one edge.
-    Relay {
+    /// Its one edge: the bench's own relay there, or what it holds.
+    Edge {
         port: Box<Port>,
         how: Out,
-        setting: Setting,
+        does: Does,
         /// It carries open functions: their state's words cross, made again past it.
         open: bool,
     },
@@ -261,14 +289,14 @@ fn made_by_the_system(_: &crate::Knobs) -> Box<dyn DynNode> {
 impl Gate {
     /// Whether it carries open functions.
     pub(crate) fn open(&self) -> bool {
-        matches!(self.crosses, Crosses::Relay { open: true, .. })
+        matches!(self.crosses, Crosses::Edge { open: true, .. })
     }
 
     /// What it runs on a far machine, where it is no gate on an edge.
     pub(crate) fn far(&self) -> Option<&Run> {
         match &self.crosses {
             Crosses::Far(run) => Some(run),
-            Crosses::Relay { .. } => None,
+            Crosses::Edge { .. } => None,
         }
     }
 
@@ -276,7 +304,7 @@ impl Gate {
     /// whole value and writing it whole, with no code of its own, so run by any native API.
     pub(crate) fn component(&self, lib: &Library) -> Component {
         let (port, how, open) = match &self.crosses {
-            Crosses::Relay { port, how, open, .. } => (port, *how, *open),
+            Crosses::Edge { port, how, open, .. } => (port, *how, *open),
             Crosses::Far(run) => return run.component(lib),
         };
         // Its input takes an asynchronous edge: a gate and the node it feeds are together an
@@ -334,12 +362,16 @@ impl Gate {
 
     /// Its node: the connections opened, the relay running.
     pub(crate) fn crossing(&self) -> Result<Box<dyn DynNode>, String> {
-        let (port, setting, open) = match &self.crosses {
-            Crosses::Relay { port, setting, open, .. } => (port, *setting, *open),
+        let (port, does, open) = match &self.crosses {
+            Crosses::Edge { port, does, open, .. } => (port, *does, *open),
             Crosses::Far(run) => return run.running(&self.requests),
         };
-        let link = Link::open(setting, &self.traffic)
-            .map_err(|e| format!("its connections could not be opened: {e}"))?;
+        let link = match does {
+            Does::Send(setting) => Over::Link(Box::new(
+                Link::open(setting, &self.traffic).map_err(|e| format!("its connections could not be opened: {e}"))?,
+            )),
+            Does::Hold => Over::Run(None),
+        };
         if open {
             return Ok(Box::new(OpenGate { link, layout: vec![], words: vec![] }));
         }
@@ -596,7 +628,7 @@ pub(crate) fn expand(
         let into = tc.inputs.iter().find(|p| p.name == e.to.port);
         let written = Written::of(&fc, o);
         let how = written.how;
-        let settings: Result<Vec<Setting>, String> = e.gates.iter().map(Setting::of).collect();
+        let settings: Result<Vec<Does>, String> = e.gates.iter().map(Does::of).collect();
         // Between two machines, said where it is refused.
         let machine = |m: Option<&str>| m.map_or(crate::Machine::This, |m| crate::Machine::Far(m.into()));
         let between = match crossing {
@@ -669,18 +701,18 @@ pub(crate) fn expand(
             Some(m) => run_of(&mut runs, m).leaves(&e.from, &port, written, over.clone()),
             None => e.from.clone(),
         };
-        for (i, setting) in settings.iter().enumerate() {
+        for (i, does) in settings.iter().enumerate() {
             let node = format!("gate {} of {shown}", i + 1);
             out.structure.nodes.push(NodeSpec::system(node.clone(), e.gates[i].places.clone()));
             out.gates.push(Gate {
                 node: node.clone(),
-                crosses: Crosses::Relay {
+                crosses: Crosses::Edge {
                     port: Box::new(port.clone()),
                     how: match how {
                         Some(o) if o.emits() => o,
                         _ => Out::One,
                     },
-                    setting: *setting,
+                    does: *does,
                     open: how == Some(Out::Callable),
                 },
                 traffic: Arc::default(),
@@ -724,7 +756,7 @@ pub(crate) fn expand(
             None => stay(&mut out, last),
         }
         let end = |m: Option<&str>| m.map(|m| format!("far end on machine `{}`", on(m)));
-        let gates = settings.iter().map(Setting::to_string);
+        let gates = settings.iter().map(Does::to_string);
         out.edges.push(Gated {
             of,
             gates: end(from_far).into_iter().chain(gates).chain(end(to_far)).collect(),
@@ -839,16 +871,36 @@ impl Expanded {
     }
 }
 
+/// What a gate's words cross: a link, or the time to the next run, holding the words and the
+/// header that reached it last (none before the first).
+enum Over {
+    Link(Box<Link>),
+    Run(Option<(Vec<u32>, Vec<u32>)>),
+}
+
+impl Over {
+    /// `words` and their `header` across: what arrives on the far side.
+    fn cross(&mut self, words: Vec<u32>, header: Vec<u32>) -> (Vec<u32>, Vec<u32>) {
+        match self {
+            Over::Link(link) => waiting(|| link.cross(&words, &header)).unwrap_or_else(|e| link.failed(e)),
+            Over::Run(last) => {
+                let now = (words, header);
+                last.replace(now.clone()).unwrap_or(now)
+            }
+        }
+    }
+}
+
 /// A gate's node: each value it is given, through its stored form, across the relay and back.
 struct ValueGate {
     stored: Stored,
-    link: Link,
+    link: Over,
 }
 
 impl DynNode for ValueGate {
     fn call(&mut self, _: usize, io: &mut Io) {
         let words = io.value(0).map(|v| (self.stored.upload)(v)).unwrap_or_default();
-        let (arrived, _) = waiting(|| self.link.cross(&words, &[])).unwrap_or_else(|e| self.link.failed(e));
+        let (arrived, _) = self.link.cross(words, vec![]);
         io.outputs[0] = Some((self.stored.download)(&arrived, None, self.stored.held));
     }
 }
@@ -857,14 +909,14 @@ impl DynNode for ValueGate {
 /// they are made over) and their layout ([`crate::compile`]'s), across the relay and back, the
 /// layout as a header; it holds what arrived.
 struct OpenGate {
-    link: Link,
+    link: Over,
     layout: Vec<u32>,
     words: Vec<u32>,
 }
 
 impl DynNode for OpenGate {
     fn call(&mut self, _: usize, _: &mut Io) {
-        (self.words, self.layout) = waiting(|| self.link.cross(&self.words, &self.layout)).unwrap_or_else(|e| self.link.failed(e));
+        (self.words, self.layout) = self.link.cross(std::mem::take(&mut self.words), std::mem::take(&mut self.layout));
     }
 
     fn takes_words(&self) -> bool {

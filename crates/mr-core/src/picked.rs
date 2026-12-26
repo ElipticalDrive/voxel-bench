@@ -146,6 +146,9 @@ impl OwnCases {
             return Some("it has no such input".into());
         };
         let input = &c.inputs[i];
+        if let Some((_, now)) = crate::check::before(lib, c).iter().find(|(then, _)| *then == i) {
+            return Some(format!("its node type states it to be the value of `{0}` of the run before, by which it is fed: state them for `{0}`", c.inputs[*now].name));
+        }
         if c.cases.own.iter().filter(|o| o.input == self.input).count() > 1 {
             return Some("stated twice".into());
         }

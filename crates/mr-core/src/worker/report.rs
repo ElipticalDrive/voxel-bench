@@ -28,6 +28,7 @@ pub(super) fn built_out(m: Out, structure: &BuiltStructure) -> Result<Out, Strin
         (!refused.is_empty(), "the inputs refused of it"),
         (*checked, "that it is made for a check"),
         (!unoffered.is_empty(), "the functions its inputs are not offered"),
+        (edges.iter().flat_map(|e| &e.gates).any(|g| g.behind), "the inputs given a value of the run before"),
         (inputs.iter().any(|i| !i.knobs.is_empty()), "the knobs its input nodes are handed as members"),
     ];
     let lost: Vec<&str> = set.iter().filter(|s| s.0).map(|s| s.1).collect();
@@ -92,7 +93,7 @@ pub(super) fn built_in(m: &mut In) -> io::Result<BuiltStructure> {
         let (from, to, fuse) = (end_in(m)?, end_in(m)?, optional(m, |m| m.u32().map(|f| f != 0))?);
         let (iterated, late, asynchronous) = (m.u32()? != 0, m.u32()? != 0, m.u32()? != 0);
         let knobs = numbers_in(m)?;
-        let gates = list(m, |m| Ok(GateSpec { knobs: numbers_in(m)?, places: places_in(m)? }))?;
+        let gates = list(m, |m| Ok(GateSpec { knobs: numbers_in(m)?, behind: false, places: places_in(m)? }))?;
         let observe = optional(m, |m| m.str())?;
         Ok(EdgeSpec { from, to, fuse, iterated, late, asynchronous, knobs, gates, observe, places: places_in(m)? })
     })?;

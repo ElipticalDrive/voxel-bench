@@ -42,7 +42,7 @@ use crate::guard::Lacking;
 
 use crate::{
     ApiType, Cells, Component, Difference, Domain, Element, Library, Measure, Mode, Need, Out, Region, Options, Program, Stored, Takes, Write, Meaning, Rank, UnitSpec, Value,
-    structure::{EdgeSpec, End, BuiltStructure, NodeSpec},
+    structure::{EdgeSpec, End, BuiltStructure, GateSpec, NodeSpec},
 };
 
 /// What a check samples: each seed is set on every node declaring a knob `seed`, and the
@@ -1464,6 +1464,15 @@ pub(crate) fn same_data(lib: &Library, c: &Component) -> Vec<Vec<usize>> {
     made.types[t].1.same.iter().map(|g| g.iter().filter_map(at).collect::<Vec<_>>()).filter(|g| g.len() > 1).collect()
 }
 
+/// The inputs of `c` its node type states to be the value of another of the run before
+/// ([`crate::NodeType::before`]), each with that other, by index: those of which `c` has both.
+pub(crate) fn before(lib: &Library, c: &Component) -> Vec<(usize, usize)> {
+    let made = lib.made();
+    let Some(t) = made.type_at(c) else { return vec![] };
+    let at = |name: &str| c.inputs.iter().position(|i| i.name == name);
+    made.types[t].1.before.iter().filter_map(|(then, now)| Some((at(then)?, at(now)?))).collect()
+}
+
 /// A node a way's value is made from in the end: its component and its knobs, by name.
 type Source = (String, Vec<(String, u64)>);
 
@@ -1713,6 +1722,11 @@ fn structures(lib: &Library, name: &str, c: &Component, reference: &str, r: &Com
     // order), stored ones without a probe directly.
     let mut shown: Vec<(usize, Shown)> = vec![];
     let mut alike = vec![];
+    // An input that is another's value of before is shown no feed of its own to count from.
+    let now: Vec<crate::Port> = {
+        let then = before(lib, c);
+        c.inputs.iter().enumerate().filter(|(i, _)| !then.iter().any(|(t, _)| t == i)).map(|(_, p)| p.clone()).collect()
+    };
     // Of a port standing as one member, that member alone.
     let parts = |p: &crate::Port| match p.standing() {
         Some(_) => p.gives[..1].to_vec(),
@@ -1748,7 +1762,7 @@ fn structures(lib: &Library, name: &str, c: &Component, reference: &str, r: &Com
                 base.structure.asked.extend(names.iter().cloned().map(|(n, q)| (n, q.into_iter().map(str::to_string).collect())));
             }
             shown.push((o, names));
-            alike.extend(alike_inputs(port, &c.inputs).map(|i| (port.name, i)));
+            alike.extend(alike_inputs(port, &now).map(|i| (port.name, i)));
             continue;
         }
         let (probe, pc, probed) = probe.ok_or(format!("no probe of {}", port.category_name()))?;
@@ -1794,13 +1808,45 @@ fn structures(lib: &Library, name: &str, c: &Component, reference: &str, r: &Com
     let lacked = r.inputs.iter().filter(|p| p.need != Need::Optional && pairing(p, &c.inputs).is_none());
     let c = &Component { inputs: c.inputs.iter().chain(lacked).cloned().collect(), ..c.clone() };
     let same = same_data(lib, c);
+    let mut before = before(lib, c);
     let group = |i: usize| same.iter().position(|g| g.contains(&i));
     // An input an iterated edge feeds is fed by nothing else, a list by its members.
     let closed = |i: &usize| c.inputs[*i].list || ci.iter().any(|p| p.1 == *i);
-    for (i, input) in c.inputs.iter().enumerate().filter(|(i, _)| !closed(i)) {
-        // None where the reference lacks it ([`unpaired`]).
-        let ri = pairing(input, &r.inputs).map(|k| r.inputs[k].name);
+    before.retain(|(then, now)| !closed(then) && !closed(now));
+    // What feeds input `i` by its ways `ways` (each with whether it is a case of its own), or by the
+    // value another input had the run before; the reference's port is none where it lacks it
+    // ([`unpaired`]).
+    let feed = |i: usize, (ways, own): (Vec<Way>, Vec<bool>), before: Option<usize>| {
+        let input = &c.inputs[i];
+        let paired = pairing(input, &r.inputs).map(|k| &r.inputs[k]);
+        let needed = paired.is_some_and(|p| p.need != Need::Optional);
+        // What an input fed from round to round starts as is needed with it.
+        let begins = ci.iter().any(|p| c.inputs[p.1].starts_as == Some(input.name));
+        // A list is left unconnected whole: by its first member.
+        let listed = crate::lists::member(input.name).is_some_and(|m| m.1 > 0);
+        Feed {
+            input: i,
+            member: input.standing().map(|_| input.reads[0].0.to_string()),
+            c: input.name,
+            refs: paired.map_or(vec![], |p| refs.iter().map(|id| (id.clone(), p.name)).collect()),
+            ways,
+            own,
+            cases: None,
+            spare: input.need == Need::Optional && input.exists_with().is_empty() && !needed && !begins && !listed,
+            lacked: i >= own_inputs,
+            before,
+        }
+    };
+    for (i, input) in c.inputs.iter().enumerate().filter(|(i, _)| !closed(i) && !before.iter().any(|(then, _)| then == i)) {
+        // Those that are its value of before read what it is fed too.
+        let then: Vec<usize> = before.iter().filter(|(_, now)| *now == i).map(|(then, _)| *then).collect();
+        let ri = pairing(input, &r.inputs);
         let mut inside = regions(c, modes, i);
+        for region in then.iter().flat_map(|&t| regions(c, modes, t)) {
+            if !inside.contains(&region) {
+                inside.push(region);
+            }
+        }
         for m in setup.made.iter().filter(|m| (m.ty)() == input.typed()) {
             if !inside.contains(m) {
                 inside.push(*m);
@@ -1818,7 +1864,12 @@ fn structures(lib: &Library, name: &str, c: &Component, reference: &str, r: &Com
             }
             (None, None) => c.inputs.len() + i,
         } as u32;
-        let asked = reads_kept(c, modes, input);
+        let mut asked = reads_kept(c, modes, input);
+        for read in then.iter().flat_map(|&t| reads_kept(c, modes, &c.inputs[t]).reads) {
+            if !asked.reads.iter().any(|(part, _)| *part == read.0) {
+                asked.reads.push(read);
+            }
+        }
         let mut ways = providers(lib, &asked, &inside, &deep, place, seed.wrapping_add(like.wrapping_mul(0x1_0001)), cap);
         // An input made from none of it is sampled as usual.
         if ways.iter().any(|(w, _)| makes(lib, w, &deep)) {
@@ -1848,14 +1899,16 @@ fn structures(lib: &Library, name: &str, c: &Component, reference: &str, r: &Com
             ways.push((g, "p".into(), giver.outputs[0].name));
             own.push(true);
         }
-        let needed = pairing(input, &r.inputs).is_some_and(|k| r.inputs[k].need != Need::Optional);
-        // What an input fed from round to round starts as is needed with it.
-        let begins = ci.iter().any(|p| c.inputs[p.1].starts_as == Some(input.name));
-        // A list is left unconnected whole: by its first member.
-        let listed = crate::lists::member(input.name).is_some_and(|m| m.1 > 0);
-        let spare = input.need == Need::Optional && input.exists_with().is_empty() && !needed && !begins && !listed;
-        let member = input.standing().map(|_| input.reads[0].0.to_string());
-        feeds.push(Feed { input: i, member, c: input.name, refs: ri.map_or(vec![], |r| refs.iter().map(|id| (id.clone(), r)).collect()), ways, own, cases, spare, lacked: i >= own_inputs });
+        feeds.push(Feed { cases, ..feed(i, (ways, own), None) });
+    }
+    for &(then, now) in &before {
+        match feeds.iter().find(|f| f.input == now) {
+            Some(of) => feeds.push(feed(then, (of.ways[..1].to_vec(), vec![false]), Some(now))),
+            None if c.inputs[then].need == Need::Always => {
+                return Err(format!("nothing provides `{}`, the value of `{}` of the run before: that one is fed nothing", c.inputs[then].name, c.inputs[now].name));
+            }
+            None => {}
+        }
     }
     // One a feature left out takes away is of no data: the others are fed as if it were not there.
     let off = |f: &str| left_without(c, modes, f);
@@ -1882,7 +1935,11 @@ struct Feed {
     lacked: bool,
     /// The reference's nodes reading it, each with its port; none where the reference lacks it.
     refs: Vec<(String, &'static str)>,
+    /// Of one that is another's value of before, one that stands for whichever that other is fed by.
     ways: Vec<Way>,
+    /// The input whose value of the run before this one is ([`before`]): fed what feeds that one,
+    /// a run behind ([`crate::structure::GateSpec::behind`]).
+    before: Option<usize>,
     /// Per way, whether it is a case of its own ([`Provided`]): a run of its own wherever it
     /// compiles, not only where its variant is new.
     own: Vec<bool>,
@@ -1988,6 +2045,12 @@ impl Candidates {
         at.without.map(|f| self.sets[self.locate(at.k).0].1[f].c)
     }
 
+    /// Whether an input of the structure `at` is fed the value another had the run before: its
+    /// first run, which has none, is not scored.
+    fn behind(&self, at: At) -> bool {
+        self.sets[self.locate(at.k).0].1.iter().any(|f| f.before.is_some())
+    }
+
     /// The structures whose inputs of the same data agree ([`Together::agree`]).
     fn agreeing(&self) -> impl Iterator<Item = usize> {
         (0..self.len()).filter(|&k| {
@@ -2074,9 +2137,24 @@ impl Candidates {
         let mut g = base.clone();
         let list = |f: usize| crate::lists::member(feeds[f].c).map(|m| m.0);
         let left = |f: usize| at.without.is_some_and(|w| w == f || list(w).is_some() && list(w) == list(f));
-        for (_, (feed, &w)) in feeds.iter().zip(&picks).enumerate().filter(|(f, _)| !left(*f)) {
+        let connected = |f: &usize| !left(*f);
+        for (f, (feed, &w)) in feeds.iter().zip(&picks).enumerate().filter(|(_, (f, _))| f.before.is_none()) {
+            let then: Vec<&Feed> = (0..feeds.len()).filter(connected).map(|t| &feeds[t]).filter(|t| t.before == Some(feed.input)).collect();
+            if left(f) && then.is_empty() {
+                continue;
+            }
             let (way, id, port) = &feed.ways[w];
             let from = g.splice(lib, way, &way_prefix(feed.input, w), id);
+            for t in then {
+                let own = (!t.lacked).then_some(("c", t.c));
+                for to in own.into_iter().chain(t.refs.iter().map(|(id, r)| (id.as_str(), *r))) {
+                    let behind = GateSpec { behind: true, ..GateSpec::default() };
+                    g.edge(lib, EdgeSpec { gates: vec![behind], ..edge((&from, port), to) });
+                }
+            }
+            if left(f) {
+                continue;
+            }
             if !feed.lacked {
                 g.edge(lib, edge((&from, port), ("c", feed.c)));
             }
@@ -2927,8 +3005,9 @@ fn run_way(c: &Component, contract: bool, mut way: Run, sampling: &Sampling, set
         let alternative = |out: &str| out.rsplit_once("~reference~").is_some_and(|(_, k)| k.parse::<usize>().is_ok());
         // The case of its own a frame feeds, said with what is found there.
         let stated = candidates.stated(way.at.k);
+        let behind = candidates.behind(way.at);
         let case = |frame: usize| {
-            stated.map_or(String::new(), |(input, whys)| format!(" (its own case of `{input}`: {})", whys[crate::picked::which(seed, frame as u32, whys.len())]))
+            stated.map_or(String::new(), |(input, whys)| format!(" (its own case of `{input}`: {})", whys[crate::picked::which(seed, frame as u32 + u32::from(behind), whys.len())]))
         };
         // Providers' ids start with their input's prefix, `i`.
         ideal.fed = vec![
@@ -2945,6 +3024,11 @@ fn run_way(c: &Component, contract: bool, mut way: Run, sampling: &Sampling, set
         ];
         ideal.open_only = way.at.k >= whole;
         ideal.devices = p.device_names();
+        if behind {
+            for q in std::iter::once(&mut p).chain(held.iter_mut().map(|(_, q)| q)) {
+                q.next_stored().map_err(|f| Unscored::failed(format!("seed {seed}, the run before frame 0: a run failed: {f}")))?;
+            }
+        }
         for frame in 0..sampling.frames {
             let outputs = p
                 .next_stored()

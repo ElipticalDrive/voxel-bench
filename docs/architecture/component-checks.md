@@ -14,8 +14,10 @@
   reference generator, while one input at a time is tried against the type's other generators
   (owner, 2026-12-23): inputs add up, they never multiply. Inputs a node type states to be of
   the same data (hits, and the query they were asked of) are fed from one source: they vary
-  together, then each alone among those that agree (owner, 2026-12-24). **◇** A fault seen only in a mix of
-  two inputs' generators is found by adding the case to a type's picked cases where the
+  together, then each alone among those that agree (owner, 2026-12-24). **◇** An input a node
+  type states to be another input's value of the frame before (the last camera, of the camera)
+  is fed what that other one was fed in the run before; the first run, which has none before
+  it, is not scored. **◇** A fault seen only in a mix of two inputs' generators is found by adding the case to a type's picked cases where the
   type's contract needs it, and else to the component's own.
 - A technique may have test cases of its own, as long as they raise no annoying false alarms
   (owner, 2026-12-24). **◇** A component states them for an input of its own, each with its reason.

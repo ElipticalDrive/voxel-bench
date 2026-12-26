@@ -627,7 +627,7 @@ impl Structure {
             }
             let is = |m: Mark| e.how.marks.contains(&m);
             let decls = if is(Mark::Async) { asynchronous::KNOBS } else { &[] };
-            let gate = |g: &Gate| Ok(GateSpec { knobs: numbers(&g.knobs, crate::gate::KNOBS)?, places: g.places.clone() });
+            let gate = |g: &Gate| Ok(GateSpec { knobs: numbers(&g.knobs, crate::gate::KNOBS)?, behind: false, places: g.places.clone() });
             g.edges.push(EdgeSpec {
                 fuse: (is(Mark::Fuse) || is(Mark::Apart)).then(|| is(Mark::Fuse)),
                 iterated: is(Mark::Iterated),
