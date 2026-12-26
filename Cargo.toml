@@ -55,6 +55,12 @@ softbuffer = "0.4"
 wgpu.workspace = true
 winit.workspace = true
 
+# What a Wayland compositor says of its displays' light and is told of a window's: the crates winit
+# itself speaks to it by.
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+wayland-client = { version = "0.31", features = ["system"] }
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+
 [dev-dependencies]
 mr-testing.workspace = true
 

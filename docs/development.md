@@ -23,10 +23,10 @@ GUI, tools and documents) is kept under the git tag `old-tree`.
   `time` and `fly` take a shipped renderer's name (`spine`; `fly` opens a window to fly in, its speeds and limits
   options: `--speed`, `--fast`, `--look`, `--mouse`, `--pitch-limit`; its window
   is HDR where the system offers it, `--headroom=BITS` saying how far above white the display goes
-  where the system does not; the compile options are
-  given as `--option=NAME=VALUE`, e.g. `--option=fuse=off`, listed with `multirenderer --help`); `builds` lists the
-  builds kept on disk, `builds clear` removes them (`MR_BUILDS_LIMIT` sets their size limit,
-  4 GB by default). `MR_GPU` says which GPUs a run has: a list separated by commas, an entry per
+  where the system does not, a display the system says is in SDR staying so; the compile options are
+  given as `--option=NAME=VALUE`, e.g. `--option=fuse=off`, listed with `multirenderer --help`); `pattern` shows a
+  test pattern to judge a display by eye; `builds` lists the builds kept on disk,
+  `builds clear` removes them (`MR_BUILDS_LIMIT` sets their size limit, 4 GB by default). `MR_GPU` says which GPUs a run has: a list separated by commas, an entry per
   device slot (`gpu`, `gpu2`, ..), each part of a GPU's name, or empty for the best not taken yet
   (`MR_GPU=nvidia,intel`; `MR_GPU=,` for the two best; not set: `gpu` alone, the best).
 

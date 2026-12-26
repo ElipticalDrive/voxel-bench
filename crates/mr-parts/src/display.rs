@@ -41,7 +41,7 @@ pub enum Curve {
 }
 
 /// The light of 1.0 in the codes of [`Curve::Linear`], in cd/m2.
-pub(crate) const LINEAR_ONE: f32 = 80.0;
+pub const LINEAR_ONE: f32 = 80.0;
 
 /// The largest number a half float holds.
 pub(crate) const HALF_MOST: f32 = 65504.0;

@@ -1,7 +1,10 @@
 //! The bench's command line.
 mod paced;
+mod pattern;
 mod readback;
 mod surface;
+#[cfg(all(unix, not(target_os = "macos")))]
+mod wayland;
 mod window;
 
 use std::{fs, path::Path, process::ExitCode, time::Instant};
@@ -58,6 +61,10 @@ const USAGE: &str = "usage (RENDERER: a shipped renderer's name, as spine; edit 
                                                together, Tab cycles through every output; R
                                                restarts the shown one: compiled anew, the knobs
                                                set again, as a failed one needs)
+  multirenderer pattern                        a window with a test pattern, by which an eye judges
+                                               the display: words and steps below and above white,
+                                               drawn as any picture is; what to look for is printed
+                                               (--headroom=BITS as fly's)
   multirenderer time RENDERER [WxH] [FRAMES]   steady frame time (after 3 frames): median and best;
                                                what each build cost; with --want=FPS the run judged
                                                against that rate (one frame every period): speed,
@@ -163,10 +170,11 @@ const USAGE: &str = "usage (RENDERER: a shipped renderer's name, as spine; edit 
                                                (default 1.5)
   --speed=LENGTH (anywhere)                    fly: moved per second a move key is held (default 10)
   --fast=LENGTH (anywhere)                     fly: the same with Shift held (default 40)
-  --headroom=BITS (anywhere)                   run and fly: how far above white the display goes,
-                                               in whole bits (2: four times white), for a window
-                                               shown in HDR where the system offers it; needed
-                                               where the system does not say it, 0 for SDR.
+  --headroom=BITS (anywhere)                   run, fly and pattern: how far above white the
+                                               display goes, in whole bits (2: four times white),
+                                               for a window shown in HDR where the system offers
+                                               it; needed where the system does not say it, 0 for
+                                               SDR; a display the system says is in SDR stays so.
                                                view.headroom=BITS has the renderer give light
                                                above white, view.white=OFFSET moves white from
                                                203 cd/m2";
@@ -184,7 +192,7 @@ const OPTIONS: &[(&str, &[&str])] = &[
     ("--look=RADIANS", &["fly", "worker"]),
     ("--speed=LENGTH", &["fly", "worker"]),
     ("--fast=LENGTH", &["fly", "worker"]),
-    ("--headroom=BITS", &["run", "fly", "worker"]),
+    ("--headroom=BITS", &["run", "fly", "pattern", "worker"]),
     ("--judge", &["time"]),
     ("--record", &["time"]),
     ("--frames=N", &["readback"]),
@@ -995,6 +1003,7 @@ fn run(args: &[String]) -> Result<(), String> {
             eprintln!("{}", window::KEYS);
             window::fly(flown, size(rest.first())?, rest.get(1).map(String::as_str), None)?;
         }
+        Some("pattern") if args.len() == 1 => pattern::show(surface::setting()?)?,
         Some("time") if args.len() >= 2 => {
             let mut program = compile_sized(&args[1], size(args.get(2))?)?;
             program.finish_builds();
