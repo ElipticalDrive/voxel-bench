@@ -14,7 +14,7 @@
 //! share, in steps of 1/16384), rounded once again; so the same words in scalar code and in WGSL.
 //! `strength` 0 gives the input back bit for bit through the same arithmetic, but for -0 (an
 //! exact 0 is +0) and channels not finite (outside the accepted inputs). The lumas and the
-//! high-passes are f32 in this order (2 centre exact); the reference's are f64, so a comparison
+//! high-passes are f32 in this order (2 centre exact); the reference's are exact, so a comparison
 //! whose operands lie within rounding steps of each other can turn (the threshold, or which way
 //! the edge runs): a rounding loss, none in the blur and the mix themselves.
 use crate::edges::{

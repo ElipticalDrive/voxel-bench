@@ -8,7 +8,9 @@
 //! 1/2 0 + 1/4 0 + 1/4 k = k/4. The lit corner (pixel 1 of the lower row): north 0, south
 //! itself, west 0, east k: both L, the pair west and east again: 1/2 k + 1/4 0 + 1/4 k = 3k/4.
 //! The other pixels have a gradient along one axis only, and their pair along the other axis
-//! is their own colour (or the frame's border), so they stay. Every value is exact in f32.
+//! is their own colour (or the frame's border), so they stay. A tie of greys: the middle pixel 0,
+//! west 0, east 5/8, north 1, south 3/8: both components are 5/8 in size, so the pair is west and
+//! east, 1/4 5/8 = 5/32 (north and south would give 11/32). Every value is exact in f32.
 use crate::edges::camera_data::View;
 use crate::edges::field;
 use crate::image::Rgb;
@@ -28,5 +30,6 @@ pub fn answers() -> Vec<Known> {
         case("a flat field", 3, 2, vec![g; 6], vec![g; 6]),
         case("a straight vertical step", 4, 2, vec![z, z, k, k, z, z, k, k], vec![z, z, k, k, z, z, k, k]),
         case("a one-pixel stair", 4, 2, vec![z, z, k, k, z, k, k, k], vec![z, dark, k, k, z, lit, k, k]),
+        field::map::greys("a tie of its row and its column", View { w: 3, h: 3, ..View::EMPTY }, &[0.0, 1.0, 0.0, 0.0, 0.0, 0.625, 0.0, 0.375, 0.0], 4, 0.15625),
     ]
 }

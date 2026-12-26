@@ -1,17 +1,16 @@
 //! The reference of directionally localised antialiasing on one finished image, its lumas
-//! (0.299 r + 0.587 g + 0.114 b) worked in f64 over each pixel's 3 x 3 window
+//! (0.299 r + 0.587 g + 0.114 b) held exactly ([`exactly`]) over each pixel's 3 x 3 window
 //! ([`field::window::square`]: a pixel beyond the frame's edge the edge's own, one past the
 //! colours' end black). The second differences of the lumas along the row ((west + east) - 2
-//! centre) and along the column ((north + south) - 2 centre), in size, in this order (in another
-//! order f64 can turn a tie of the two that f32 keeps, as where a pixel's row and column hold
-//! the same lumas in another arrangement): where the column's exceeds
+//! centre) and along the column ((north + south) - 2 centre), in size, compared as the real
+//! numbers they are, so that a tie falls as stated here: where the column's exceeds
 //! `threshold` and is at least the row's, the pixel's row is its edge; where the row's exceeds
 //! it and the column's, its column; else the pixel stays. Along the edge the window of reach r
 //! (the knob's whole part held to 1 ..= 4) gives the 2 r + 1 pixels centred on it, their mean
 //! per channel exact by f64 expansions and rounded once ([`field::mean::rounded`]), then the mean
 //! of the pixel weighted 16384 - q and that mean weighted q, q = 16384 `strength` (its steps)
 //! (`strength` held to 0 ..= 1 in f32, as the knob is stated), rounded once again. Its loss
-//! against an f32 technique: only the comparisons of the second differences, which rounding can
+//! against an f32 technique: only the comparisons of the second differences, which its rounding can
 //! turn where the operands lie within rounding steps of each other.
 mod known;
 
@@ -19,13 +18,14 @@ use std::sync::Arc;
 
 use crate::edges::{
     camera_data,
-    field::{self, Field},
+    field::{self, Field, exactly::{self, Exactly}},
 };
 use crate::image::Rgb;
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
 
 struct Node {
-    threshold: f64,
+    /// In thousandths, as the lumas are.
+    threshold: Exactly,
     /// The half length of the line along the edge.
     reach: i64,
     /// The line's weight of 16384.
@@ -35,13 +35,9 @@ struct Node {
 impl Node {
     /// The colour of pixel `x`, `y` of `colours` in a frame `size` large.
     fn pixel(&self, colours: &[Rgb], size: [i64; 2], x: i64, y: i64) -> Rgb {
-        let luma = |c: &Rgb| {
-            let [r, g, b] = c.map(f64::from);
-            0.299 * r + 0.587 * g + 0.114 * b
-        };
-        let l: Vec<f64> = field::window::square(colours, size, x, y, 1).iter().map(luma).collect();
-        let along_row = (l[3] + l[5] - 2.0 * l[4]).abs();
-        let along_column = (l[1] + l[7] - 2.0 * l[4]).abs();
+        let l: Vec<Exactly> = field::window::square(colours, size, x, y, 1).into_iter().map(exactly::luma).collect();
+        let bend = |a: usize, b: usize| (&(&l[a] + &l[b]) - &l[4].times(2.0)).abs();
+        let (along_row, along_column) = (bend(3, 5), bend(1, 7));
         let (r, n) = (self.reach as usize, 2 * self.reach as usize + 1);
         let window = field::window::square(colours, size, x, y, self.reach);
         let c = window[r * n + r];
@@ -85,12 +81,12 @@ pub fn component() -> Component {
         meta: &[("is", "reference"), ("effect", "directional")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(
-            "Reference: directionally localised antialiasing on one image, its lumas and second differences in f64, the line's mean and the mix each exact and rounded once.",
+            "Reference: directionally localised antialiasing on one image, its lumas and second differences exact, the line's mean and the mix each exact and rounded once.",
             mr_core::node_maker(|k| {
                 let step = crate::edges::field::knobs::step(&crate::edges::field::knobs::DIRECTIONAL_AA, "strength");
                 let q = mr_core::in_steps(k.get("strength").clamp(0.0, 1.0), step) as i32;
                 let reach = i64::from((k.get("reach") as u32).clamp(1, 4));
-                Box::new(Node { threshold: k.get("threshold"), reach, q })
+                Box::new(Node { threshold: Exactly::from(k.get("threshold")).times(1000.0), reach, q })
             }),
         )
     }

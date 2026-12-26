@@ -5,6 +5,7 @@
 //! of them.
 pub use crate::divide;
 pub mod knobs;
+pub(crate) mod exactly;
 pub mod focus;
 pub(crate) mod history;
 pub mod map;

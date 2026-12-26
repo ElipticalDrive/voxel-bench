@@ -1,11 +1,13 @@
 //! A map per pixel over a field, written once for the techniques that are one (tone curves,
 //! dithers) to draw on: its function ([`function`]), its run in Rust
-//! generic over the element function ([`run`]), the known answer of one ([`case`]), and in WGSL
+//! generic over the element function ([`run`]), the known answer of one ([`case`], of a pixel
+//! of greys [`greys`]), and in WGSL
 //! a colour mapped channel by channel ([`channels!`]).
 use std::any::Any;
 use std::sync::Arc;
 
 use super::{Field, Value};
+use crate::image::Rgb;
 use mr_core::known::{Expect, Frame, Known, given};
 use mr_core::{Access, Domain, Extent, FnDecl, Io, Out, Read, Write};
 
@@ -73,6 +75,18 @@ pub fn case<A: Any + Send + Sync, B: Any + Send + Sync, G: Any + Send + Sync>(
     let input: Value<A> = Arc::new(Field { values: input.into_iter().map(Into::into).collect() });
     let want: Value<B> = Arc::new(Field { values: want.into_iter().map(Into::into).collect() });
     Known { name, at: vec![], frames: vec![Frame { inputs: vec![given(input), given(grid)], expect: vec![Some(Expect::stored(want))] }] }
+}
+
+/// The case `name` of a reference of a node type taking a picture to one of its size: a picture
+/// over `grid` of the greys `values`, of whose pixels number `pixel` alone is asked, which is to be
+/// the grey `want`.
+pub(crate) fn greys<G: Any + Send + Sync>(name: &'static str, grid: G, values: &[f32], pixel: usize, want: f32) -> Known {
+    let input: Value<Rgb> = Arc::new(Field { values: values.iter().map(|&v| Rgb([v; 3])).collect() });
+    let asked = move |out: &Value<Rgb>| match out.values.get(pixel) {
+        Some(&c) if c == Rgb([want; 3]) => vec![],
+        got => vec![format!("pixel {pixel} is {got:?}, expected the grey {want}")],
+    };
+    Known { name, at: vec![], frames: vec![Frame { inputs: vec![given(input), given(grid)], expect: vec![Some(Expect::asked(asked))] }] }
 }
 
 /// The WGSL of a colour map channel by channel: `fn $self.NAME(px, screen, c: Rgb) -> Rgb` of

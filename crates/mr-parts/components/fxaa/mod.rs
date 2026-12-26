@@ -10,15 +10,20 @@
 //! of that mean from the pixel's luma, the pixel is blended toward its side's neighbour by 1/2 -
 //! d / (d1 + d2), d the nearer end's distance; otherwise it is given back. A pixel beyond the
 //! frame's edge is the edge's own; one past the colours' end is black. `contrast` 1 or `search`
-//! 0 gives the input back exactly. One function per pixel reading the 3x3 window and the
-//! search's (`Access::AtAny`), all in f32; it differs from its f64 reference by rounding steps
-//! (a few units in the last place). The rows' measure less the columns' is one sum over the nine
-//! lumas whose terms are exact (coefficients 0 or powers of two, in the reference's order); it
-//! and the six second differences giving its coefficients' signs are decided exactly
+//! 0 gives the input back exactly. One function per pixel reading the 3x3 window and the search's
+//! (`Access::AtAny`), all in f32, where its reference decides exactly. The rows' measure less the
+//! columns' is one sum over the nine lumas whose terms are exact (coefficients 0 or powers of
+//! two); it and the six second differences giving its coefficients' signs are decided exactly
 //! ([`field::sum_at_least_zero`]), so where two of them tie in real numbers of the lumas (a
-//! corner of two flat colours: the rows' and the columns' measures equal) the edge runs along
-//! the rows here, in the WGSL and in the reference alike. Lumas of equal colours are equal on
-//! both sides; lumas that tie only in real numbers of different colours may still fall apart.
+//! corner of two flat colours: the rows' and the columns' measures equal) the edge runs along the
+//! rows here, in the WGSL and in the reference alike. Lumas of equal colours are equal on both
+//! sides; lumas that tie only in real numbers of different colours may still fall apart. So on a
+//! ramp of even steps, whose lumas' differences are equal but for rounding (their exact values
+//! within two steps of the lumas), the f32 lumas may choose the other side of the edge or the
+//! other way it runs, or end it a pixel sooner or later: the pixel then goes toward another
+//! neighbour or by another share, differing by as much as the ramp climbs there, the more the
+//! longer the edge is followed, never by a colour that is not between the pixel's and a
+//! neighbour's.
 use crate::edges::{camera_data, field};
 use crate::image::Rgb;
 use mr_core::Component;
@@ -40,7 +45,7 @@ fn smooth(colours: &[Rgb], px: [u32; 2], size: [u32; 2], node: &Node) -> Rgb {
     }
     let (nw, ne, sw, se) = (l(-1, -1), l(1, -1), l(-1, 1), l(1, 1));
     // The rows' measure minus the columns', as one sum whose terms are exact (coefficients 0
-    // or powers of two), each sign and the sum decided exactly (the reference's form), so that
+    // or powers of two), each sign and the sum decided exactly, as the reference does, so that
     // a tie in real numbers of these lumas falls the same way here and there.
     let sign = |t: [f32; 3]| if field::sum_at_least_zero(t) { 1.0 } else { -1.0 };
     let (a1, a2, a3) = (sign([nw, sw, -2.0 * w]), sign([n, s, -2.0 * m]), sign([ne, se, -2.0 * e]));
@@ -185,6 +190,7 @@ pub fn component() -> Component {
         functions: vec![field::window::function("smoothed", &camera_data::PIXELS, vec!["scalar", "wgsl"])],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{smoothed}"))],
         meta: &[("is", "technique"), ("effect", "antialiasing")],
+        // The blend's rounding; a comparison turned (the module's note) moves a pixel by far more.
         loss: mr_core::Loss::Rounding(&[("cpu", 1), ("gpu", 1)]),
         ..Component::new(
             "Antialiasing after FXAA: where the luma range of a pixel and its neighbours passes the thresholds, a blend toward the side of the edge by the nearer end's distance.",

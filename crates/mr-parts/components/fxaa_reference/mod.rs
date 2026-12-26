@@ -1,76 +1,70 @@
-//! The reference of FXAA's antialiasing on one finished image, worked in f64 over the frame's
-//! lumas (0.299 r + 0.587 g + 0.114 b) computed once, a pixel beyond the frame's edge the edge's
-//! own and one past the colours' end black. A pixel whose luma range over itself and its four
-//! neighbours is at most max(`floor`, `contrast` · (|max| + |min|)) stays. Otherwise its edge
+//! The reference of FXAA's antialiasing on one finished image, over the frame's lumas
+//! (0.299 r + 0.587 g + 0.114 b) held exactly ([`exactly`]), and so every number made of them:
+//! each comparison is that of the real numbers, a tie falling as stated here. A pixel beyond the
+//! frame's edge is the edge's own, one past the colours' end black. A pixel whose luma range over
+//! itself and its four neighbours is at most max(`floor`, `contrast` · (|max| + |min|)) stays. Otherwise its edge
 //! runs along the rows where the 3x3 window's second differences across them (the middle column
 //! twice) are at least those along them, along the columns otherwise; its side is the neighbour
 //! across it with the larger luma step, and `mean` the mean of their lumas. Followed both ways
 //! up to `search` pixels, the edge ends where the mean of the lumas on its two sides differs
 //! from `mean` by at least a quarter of that step (at `search` pixels when it does not). Where
 //! the nearer end's difference has the other sign than the pixel's luma minus `mean`, the pixel
-//! is blended toward its side's neighbour by 1/2 - d / (d1 + d2), d the nearer end's distance;
-//! the result is rounded to f32 once.
+//! is blended toward its side's neighbour by 1/2 - d / (d1 + d2), d the nearer end's distance,
+//! worked in f64 and rounded to f32 once.
 mod known;
 
 use std::sync::Arc;
 
 use crate::edges::{
     camera_data,
-    field::{self, Field},
+    field::{self, Field, exactly::{self, Exactly}},
 };
 use crate::image::Rgb;
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, Out, Read, Write};
 
 struct Node {
     contrast: f64,
-    floor: f64,
+    /// In thousandths, as the lumas are.
+    floor: Exactly,
     search: i64,
 }
 
 impl Node {
     /// The colour of pixel `x`, `y` of `colours` in a frame `w` x `h` from the frame's `lumas`.
-    fn pixel(&self, colours: &[Rgb], lumas: &[f64], [w, h]: [i64; 2], x: i64, y: i64) -> [f64; 3] {
+    fn pixel(&self, colours: &[Rgb], lumas: &[Exactly], [w, h]: [i64; 2], x: i64, y: i64) -> [f64; 3] {
         let index = |x: i64, y: i64| (y.clamp(0, h - 1) * w + x.clamp(0, w - 1)) as usize;
         let colour = |x: i64, y: i64| field::any(colours, index(x, y)).map(f64::from);
-        let l = |x: i64, y: i64| lumas[index(x, y)];
+        let l = |x: i64, y: i64| &lumas[index(x, y)];
         let c = colour(x, y);
         let cross = [l(x, y), l(x, y - 1), l(x, y + 1), l(x - 1, y), l(x + 1, y)];
-        let hi = cross.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        let lo = cross.iter().copied().fold(f64::INFINITY, f64::min);
-        if self.search == 0 || hi - lo <= self.floor.max(self.contrast * (hi.abs() + lo.abs())) {
+        let (hi, lo) = cross[1..].iter().fold((cross[0], cross[0]), |(hi, lo), &v| (hi.max(v), lo.min(v)));
+        let range = hi - lo;
+        if self.search == 0 || range <= self.floor || range <= (&hi.abs() + &lo.abs()).times(self.contrast) {
             return c;
         }
-        // The rows' measure (second differences down the three columns, the middle twice)
-        // minus the columns' (across the three rows), as one sum over the nine lumas with their
-        // combined coefficients (0 or a power of two) in one order, so that where the two are
-        // equal in real numbers it is exactly 0: m a peak over both pairs and all four outer
-        // lines bending upward make every coefficient 0. Each second difference's sign and the
-        // sum are decided exactly (field::sum_at_least_zero), so a tie of real numbers (a corner
-        // of two flat colours) falls along the rows, as in the component.
+        // The rows' measure: the second differences down the three columns, the middle twice;
+        // the columns': those across the three rows.
         let (nw, n, ne) = (l(x - 1, y - 1), l(x, y - 1), l(x + 1, y - 1));
         let (w, m, e) = (l(x - 1, y), l(x, y), l(x + 1, y));
         let (sw, s, se) = (l(x - 1, y + 1), l(x, y + 1), l(x + 1, y + 1));
-        let sign = |t: [f64; 3]| if field::sum_at_least_zero(t) { 1.0 } else { -1.0 };
-        let (a1, a2) = (sign([nw, sw, -2.0 * w]), sign([n, s, -2.0 * m]));
-        let (a3, b1) = (sign([ne, se, -2.0 * e]), sign([nw, ne, -2.0 * n]));
-        let (b2, b3) = (sign([w, e, -2.0 * m]), sign([sw, se, -2.0 * s]));
-        let rows = field::sum_at_least_zero([
-            (a1 - b1) * nw, (a3 - b1) * ne, (a1 - b3) * sw, (a3 - b3) * se, 2.0 * (a2 + b1) * n,
-            2.0 * (a2 + b3) * s, -2.0 * (a1 + b2) * w, -2.0 * (a3 + b2) * e, 4.0 * (b2 - a2) * m,
-        ]);
+        let bend = |a: &Exactly, b: &Exactly, middle: &Exactly| (&(a + b) - &middle.times(2.0)).abs();
+        let measure = |a: Exactly, middle: Exactly, b: Exactly| &(&a + &middle.times(2.0)) + &b;
+        let rows = measure(bend(nw, sw, w), bend(n, s, m), bend(ne, se, e))
+            >= measure(bend(nw, ne, n), bend(w, e, m), bend(sw, se, s));
         let ((ax, ay), (cx, cy)) = if rows { ((1, 0), (0, 1)) } else { ((0, 1), (1, 0)) };
-        let (g1, g2) = (l(x - cx, y - cy) - m, l(x + cx, y + cy) - m);
-        let side = if g1.abs() >= g2.abs() { -1 } else { 1 };
+        let (g1, g2) = ((l(x - cx, y - cy) - m).abs(), (l(x + cx, y + cy) - m).abs());
+        let side = if g1 >= g2 { -1 } else { 1 };
         let (sx, sy) = (side * cx, side * cy);
-        let mean = (l(x + sx, y + sy) + m) / 2.0;
-        let step = g1.abs().max(g2.abs()) / 4.0;
+        let mean = (l(x + sx, y + sy) + m).times(0.5);
+        let step = g1.max(g2).times(0.25);
         let end = |way: i64| {
-            let mut last = (self.search, 0.0);
+            let mut last = (self.search, Exactly::default());
             for i in 1..=self.search {
                 let (px, py) = (x + way * i * ax, y + way * i * ay);
-                let v = (l(px, py) + l(px + sx, py + sy)) / 2.0 - mean;
+                let v = &(l(px, py) + l(px + sx, py + sy)).times(0.5) - &mean;
+                let ends = v.abs() >= step;
                 last = (i, v);
-                if v.abs() >= step {
+                if ends {
                     break;
                 }
             }
@@ -78,7 +72,7 @@ impl Node {
         };
         let ((d1, v1), (d2, v2)) = (end(-1), end(1));
         let (d, v) = if d1 < d2 { (d1, v1) } else { (d2, v2) };
-        if (v < 0.0) == (m < mean) {
+        if v.is_negative() == (*m < mean) {
             return c;
         }
         let o = 0.5 - d as f64 / (d1 + d2) as f64;
@@ -91,8 +85,7 @@ impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let colours: &field::Value<Rgb> = io.input(0);
         let [w, h] = io.extent;
-        let colour = |i: u32| field::any(&colours.values, i as usize).map(f64::from);
-        let lumas: Vec<f64> = (0..w * h).map(colour).map(|c| 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]).collect();
+        let lumas: Vec<Exactly> = (0..w * h).map(|i| exactly::luma(field::any(&colours.values, i as usize))).collect();
         let out = Field::from_fn(io, |[x, y]| {
             let c = self.pixel(&colours.values, &lumas, [w as i64, h as i64], x as i64, y as i64);
             Rgb(c.map(|c| c as f32))
@@ -117,11 +110,11 @@ pub fn component() -> Component {
         meta: &[("is", "reference"), ("effect", "antialiasing")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(
-            "Reference: FXAA's antialiasing on one image, its lumas, thresholds, edge search and blend in f64.",
+            "Reference: FXAA's antialiasing on one image, its lumas, thresholds, edge search exact, the blend in f64.",
             mr_core::node_maker(|k| {
                 Box::new(Node {
                     contrast: k.get("contrast"),
-                    floor: k.get("floor"),
+                    floor: Exactly::from(k.get("floor")).times(1000.0),
                     search: (k.get("search") as i64).min(64),
                 })
             }),

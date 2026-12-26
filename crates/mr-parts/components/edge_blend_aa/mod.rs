@@ -10,7 +10,7 @@
 //! rounded once to the nearest f32, ties to even; so the blend gives the same words in scalar
 //! code and in WGSL. `strength` 0 gives the input back bit for bit through the same arithmetic,
 //! but for -0 (an exact 0 is +0) and channels not finite (outside the accepted inputs). The
-//! lumas and the gradient are f32 in this order; the reference's are f64, so a comparison whose
+//! lumas and the gradient are f32 in this order; the reference's are exact, so a comparison whose
 //! operands lie within rounding steps of each other can turn (the threshold, or which pair is
 //! along the edge): a rounding loss, none in the blend itself.
 use crate::edges::{
