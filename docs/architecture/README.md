@@ -42,6 +42,7 @@ Files, in the document's order (`scripts/spec.py` reads this list):
 - [The boundary](boundary.md): input and output nodes, and what enters and leaves by them
 - [Post-processing](post-processing.md): the post effects the program runs after the structure
 - [The world's input](world-input.md): the world as one edge: geometry, materials, lighting, media
+- [Loading a world in parts](world-loading.md): how regions are asked for and provided while the renderer runs
 - [Colour](colour.md): the one form colour leaves the renderer in
 - [Timing](timing.md): when an edge's value arrives: groups, late and asynchronous edges
 - [Edge types](edge-types.md): data types on edges, their storage, splitting and conversion

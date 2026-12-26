@@ -1,7 +1,8 @@
 ## The structure
 
 In files of their own: [The boundary](boundary.md) · [Post-processing](post-processing.md) ·
-[The world's input](world-input.md) · [Colour](colour.md) · [Timing](timing.md).
+[The world's input](world-input.md) · [Loading a world in parts](world-loading.md) ·
+[Colour](colour.md) · [Timing](timing.md).
 
 **Wiring.**
 

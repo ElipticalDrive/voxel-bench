@@ -64,7 +64,7 @@ V5  o  must   goal(Project, "understanding how techniques behave") and not goal(
 V6  o  must   all r: Result | useful(r)                      -- a slow technique, a negative result
 V7  o  must   in_scope(Voxels) and in_scope(Meshes)          -- very large, mostly static worlds; fair amounts of mesh animation
 V8  o  must   all t: RendererTrait | in_scope(t)             -- OutOfCore: needs the disk or the network
-V8b o:12-13 must in_scope(WorldsBeyondMemory)                -- held whole by no renderer and no one machine; how its parts arrive: [G23]
+V8b o:12-13 must in_scope(WorldsBeyondMemory)                -- held whole by no renderer and no one machine; how its parts arrive: [G25]
 V9  o  never  in_scope(Splats) or in_scope(DistanceFields) or in_scope(NeuralFields)   -- as the world
 V10 o  must   all p: Platform | supported(p)
 V11 o  never  some c | knows(c, IntelIntegrated)             -- it runs through the standard APIs
@@ -264,7 +264,7 @@ G6b o:11-30 may  all n: OutputNode | sinks(n) in "one display or several, a file
 G6c o:11-30 default all n: OutputNode | sinks(n) = "the first display"
 G6d o:11-30 never some n: Node | knows(n, "where its inputs come from or what its outputs are used for")
 G7  o:11-30 must "analysis happens inside the structure, ahead of the output node"
-G7f o:12-09 must "the renderer only renders: the program using it talks to it through the input nodes and receives its results through the output nodes; the renderer does no post-processing, generates nothing and requests no loading"
+G7f o:12-09 must "the renderer only renders: the program using it talks to it through the input nodes and receives its results through the output nodes; an edge that carries both ways [G27] carries back through its input node; the renderer does no post-processing and generates nothing, and which parts of a world are loaded is the program's to decide [G28]"
 G8  o:11-30 must   all x | x in "camera, time, the world with its changes" => via_boundary(x)
 G8a o:11-30 never  some x, n: Node | reaches(x, n) and not via_boundary(x)
 G8b o:11-30 never some g: Structure | "g generates its own world" -- the world and the camera data are inputs to the renderer
@@ -320,11 +320,6 @@ G7n o:12-09 never "a structure is edited silently"
 
 # The world's input
 G7g o:12-09 must "the world's input only provides information: it states what exists and selects nothing for a view; choosing what matters for a view (which lights reach a pixel, how much detail) is rendering, done by components in the structure"
-G7h o:12-09 never "the structure chooses when a part of a world is loaded" -- at most it gives out, at an output node, information the decision uses
-G8w o:12-24 must   "every technique is agnostic to whether it reads part of a world or all of it, and is never told that something is missing"
-G8x o:12-24 must   "what stands in the place of an absent part of a world is decided by what supplies the world, written in the program's Rust"
-G8y o:12-23 may    "worlds larger than memory are queried and serialised by nodes and by the program's code"
-G23 o:12-26 must "the renderer knows of no server; the parts of a world arrive as changes of the world input, wherever they come from"   -- which are requested, and how: [X5]
 G22 o:12-26 must "saving a world is an operation in the contract of the world's storage: it gives out what the storage holds in a raw form, to memory or straight to a file in a format others can read; what is saved is what that storage holds"
 G22a p  must   "what is saved leaves by an output node and the program writes the file, so the renderer still changes no world; materials and lights are saved by the world's other parts"
 G8z o:12-24 may    "only what supplies an authoritative world gives a measure of completeness, and only where that world may be compared with another"
@@ -361,6 +356,27 @@ G21d p must "whether a cell lets light through is said by its material's number;
 G21e p must "media are met along a ray by distance, each over the stretch inside it; a body of touching cells of one material is one stretch [G21a]"
 G21f p is  "two node types realise media: one gives, over any stretch of a ray, the share of the light one medium keeps and the light it adds; the other walks the camera's ray and gives the colour seen through them [G8o]"
 G21g p is  "media between surfaces are a feature: with it a surface's light is dimmed by the media before that surface alone, the shading asking the same node over the stretches behind the first surface; without it the media of the whole ray are applied to the finished colour"
+
+# Loading a world in parts
+G25 o:12-26 must "every world can be loaded in parts while the renderer runs: this holds for every world edge, always, and is no mode and no kind of world"
+G26 o:12-26 must "what is asked for is that a region, any region and not necessarily a chunk, be part of the world: the wish goes back along the world edge until something can provide the region, by generating or retrieving it, and the region goes forward into the storage that lacks it; where nothing can provide it, the answer that comes back is that the region failed"
+G27 o:12-26 must "the storages, the nodes that take a world edge directly as their input, coordinate through that edge; it carries both ways, also where it is serialized: one pipe"
+G27a p must   "what travels is a state, never a single message: back, the regions wanted, each with its detail and its priority; between the storages, what each holds; the newest state counts"
+G27b p must   "a region stays while it is wanted; any other may go when space is needed"
+G27c p default "everything is wanted"                        -- where nobody states a wish; this costs nothing
+G27d p may    "a storage provides a region to another storage on the same edge, only at the detail asked for"
+G27e p is     "the providers behind the source (memory, disk, a generator, a server) are a chain, each passing on what it cannot give"
+G27f p must   "a region that cannot be given is marked cannot ever or not now, the second asked for again; empty space is a region given, no failure; the mark reaches whoever stated the wish, never a technique [G8w]"
+G28 o:12-26 must "the program's loader decides what is loaded; the renderer gives it a heuristic, computed from the view approximately and without rendering: what is visible and what affects the image"
+              -- so that whoever writes a loader need not find out what matters
+G28a p must   "the wish is stated by a replaceable node over the view and the world, or by the program; a storage knows no view"
+G28b p must   "that node counts an absent part as see-through, and takes in what lies towards the lights where shadows are requested and a radius around what is visible where bounces are"
+G29 p  never  "something waits for a region"                  -- it arrives in a later run, as an ordinary change of the world
+G29a p must   "what is made from a storage and not from the world edge follows that storage"
+G8w o:12-24 must   "every technique is agnostic to whether it reads part of a world or all of it, and is never told that something is missing"
+G8x o:12-24 must   "what stands in the place of an absent part of a world is decided by what supplies the world, written in the program's Rust"
+G8y o:12-23 may    "worlds larger than memory are queried and serialised by nodes and by the program's code"
+G23 o:12-26 must "the renderer knows of no server; the parts of a world arrive as changes of the world input, wherever they come from"
 
 # Colour
 G9m o:12-07 must "colour leaves the renderer in one form, stated by the colour type: linear signed fixed point, 1.0 being the full white of SDR"
@@ -1200,4 +1216,3 @@ K6  p  never  counted_by_cases("progress")                    -- never by cases 
 ## Open questions
 X2  o:12-21 open "how the API exposes data types"
 X3  p  open   "how a topology is written through the API"
-X5  o:12-26 open "which parts of a world larger than memory are requested, and how"

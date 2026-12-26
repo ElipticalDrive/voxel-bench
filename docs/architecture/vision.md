@@ -17,8 +17,8 @@ that are not real-time, or that need the disk or the network because their data 
 memory.
 
 Worlds larger than memory are in scope (owner, 2026-12-13): a world need not be held whole
-by the renderer or by any one machine. How its parts arrive: [The world's
-input](world-input.md).
+by the renderer or by any one machine. How its parts arrive:
+[Loading a world in parts](world-loading.md).
 
 **Out of scope.** Other scene representations as the world (splats, signed distance fields,
 neural fields).

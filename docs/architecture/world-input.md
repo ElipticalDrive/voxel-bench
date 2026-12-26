@@ -2,18 +2,8 @@
 
 - The world's input only provides information: it states what exists and selects nothing for
   a view (owner, 2026-12-09). Choosing what matters for a view (which lights reach a pixel,
-  how much detail) is rendering, done by components in the structure. When a part of a world is
-  loaded is never chosen by the structure: at most it gives out, at an output node, information
-  the decision uses.
-- Every technique is agnostic to whether it reads part of a world or all of it, and is never
-  told that something is missing. What stands in the place of an absent part is decided by
-  what supplies the world, written in the program's Rust (owner, 2026-12-24). Worlds larger
-  than memory may be queried and serialised by nodes and by the program's code (owner,
-  2026-12-23). A program's own supplier gives what changes and, to a reader made anew, all that
-  is held now, as a shipped world's does.
-- The renderer knows of no server: the parts of a world arrive as changes of the world input,
-  wherever they come from (owner, 2026-12-26). Which parts are requested, and how, is an [open
-  question](open-questions.md).
+  how much detail) is rendering, done by components in the structure. How its parts are
+  loaded: [Loading a world in parts](world-loading.md).
 - Saving a world is an operation in the contract of the world's storage: it gives out what the
   storage holds in a raw form, to memory or straight to a file in a format others can read. So
   what is saved is what that storage holds (owner, 2026-12-26). **◇** It leaves by an output

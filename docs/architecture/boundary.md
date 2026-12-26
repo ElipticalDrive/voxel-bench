@@ -8,8 +8,10 @@
   are used for; everything beyond the boundary is the editor's to decide (owner, 2026-11-30).
 - Analysis happens inside the structure, ahead of the output node (owner, 2026-11-30).
 - The renderer only renders (owner, 2026-12-09). The program that uses it talks to it through
-  the input nodes and receives its results through the output nodes; the renderer does no
-  post-processing, generates nothing and requests no loading.
+  the input nodes and receives its results through the output nodes; an edge that carries both
+  ways, as the world's does, carries back through its input node. The renderer does no
+  post-processing and generates nothing, and which parts of a world are loaded is the program's to
+  decide ([Loading a world in parts](world-loading.md)).
 - Camera, time and the world with its changes enter through the boundary, and nothing
   reaches a node by another route. A structure cannot and should not generate its own world: the
   world and the camera data are inputs to the renderer (owner, 2026-11-30). A renderer structure

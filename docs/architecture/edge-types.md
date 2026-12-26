@@ -158,7 +158,7 @@ needed so far.
   neighbours, and which piece answers a query that crosses pieces and what happens when the
   answer lies in another. A world larger than memory is this case: its pieces and the queries
   crossing them are the world type's own split's, and a part that is absent is answered for by
-  what supplies the world ([The world's input](world-input.md)).
+  what supplies the world ([Loading a world in parts](world-loading.md)).
 
 **Serialization.**
 
