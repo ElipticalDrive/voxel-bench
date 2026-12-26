@@ -612,7 +612,8 @@ fn uncompared(lib: &Library, c: &Component, r: &Component) -> Vec<&'static str> 
 /// a source with no input of `r` to take it, where `r` probes the contract of its outputs; and
 /// each part an output of `c` leaves to its type ([`crate::Follows`]) that the output paired
 /// with it gives itself: what `r` gives is then not what follows, and as `c` gives none the
-/// comparison would ask it of neither ([`unasked`]) while the readers of `c` are given another.
+/// comparison would ask it of neither ([`unasked`]) while the readers of `c` are given another;
+/// so too where `c` leaves it to an input it carries and `r`, carrying one as well, does not.
 /// A port one of the two lacks is one its type says only some have ([`crate::meta::refused`]): an
 /// input is fed to the one having it alone, an output compared with nothing ([`uncompared`]).
 fn unpaired(lib: &Library, name: &str, c: &Component, reference: &str, r: &Component) -> Result<(), String> {
@@ -624,9 +625,13 @@ fn unpaired(lib: &Library, name: &str, c: &Component, reference: &str, r: &Compo
         }
     } else {
         for (p, k) in c.outputs.iter().filter(|p| p.truth_of.is_none()).filter_map(|p| Some((p, pairing(p, &r.outputs)?))) {
-            let left = p.parts.as_ref().map_or(vec![], |t| t.names(p.given_bits(!0)));
-            said.extend(left.iter().filter(|q| r.outputs[k].gives.contains(q)).map(|q| {
-                format!("its output `{}` does not give the part `{q}`, which its reference `{reference}` gives itself: its type would give what follows from the rest, which is not the reference's; it gives the part too", p.name)
+            // Where both carry the parts of an input, one the reference gives itself is another
+            // than what is carried.
+            let carried = !p.carries.is_empty();
+            let left = if carried && r.outputs[k].carries.is_empty() { vec![] } else { p.follows.map_or(vec![], |f| f.parts.to_vec()) };
+            let gives = if carried { "what it carries is its input's" } else { "its type would give what follows from the rest" };
+            said.extend(left.iter().filter(|q| !p.gives.contains(q) && r.outputs[k].gives.contains(q)).map(|q| {
+                format!("its output `{}` does not give the part `{q}`, which its reference `{reference}` gives itself: {gives}, which is not the reference's; it gives the part too", p.name)
             }));
         }
     }
