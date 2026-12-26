@@ -32,7 +32,7 @@ Knobs, Inputs and Log panes with nothing to list say what they would list and ho
 | Ctrl+Z | undo | `undo` |
 | Ctrl+Shift+Z, Ctrl+Y | redo | `redo` |
 | F5 | restart the shown program's renderer | `restart` |
-| Ctrl+W | pick the world feeding the shown program's inputs | `world` |
+| Ctrl+E | pick the world feeding the shown program's inputs | `world` |
 | Ctrl+P | pause every renderer (no frames, edits wait), or run it again | `pause`, `run` |
 | F11 | the active pane (pressed in last) fullscreen, or not | `fullscreen` |
 | Ctrl+Plus, Ctrl+Equals | a larger interface | `scale` |

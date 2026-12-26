@@ -20,7 +20,7 @@ what to see. The [editor's reference](../editor/README.md) describes every pane 
 
 ## 1. Open the renderer
 
-Press Ctrl+W and pick `forest`.
+Press Ctrl+E and pick `forest`.
 
 The source stands on the left and the forest on the right. Beside each line stands
 [what it makes](../editor/beside-the-lines.md): a node with its component, its knobs, what it reads

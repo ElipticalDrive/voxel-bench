@@ -25,7 +25,7 @@ world's settings as rows and `paused` (P in the View holds every world's values)
 feeds every input of the types it offers, and the others say `fed by the same world`. An input
 nothing feeds, with no fields, says `empty value`; one the program does not read says `not read:
 dropped when compiled` and is dim.
-The toolbar's 🌍 button names the world chosen and opens the worlds' picker (so does Ctrl+W):
+The toolbar's 🌍 button names the world chosen and opens the worlds' picker (so does Ctrl+E):
 each world that feeds an input of the shown program, ✔ beside the one chosen, with its description and, at its right, a picture of it where a type it
 feeds is one an edge type shows (its first value at its settings' defaults, made at the first
 asking and kept; no type a world feeds is shown yet, so no world has one). Chips of the inputs each feeds, typing, the arrows and Enter as in the
