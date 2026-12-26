@@ -6,6 +6,7 @@
 //! panes moved, by commands and by the pointer; what is kept, drafts, the table of keys.
 use mr_testing::{unfed, edge_between, structure, rays, shown};
 use std::{
+    collections::BTreeMap,
     fs,
     path::PathBuf,
     time::{Duration, Instant},
@@ -436,6 +437,51 @@ fn switching_a_feature_restarts_the_chains_histories() {
         s.follow(&g, &drive);
         until(&mut s, &drive, "the lighting switched", |s| value(s, &bare).is_some_and(|b| b != before));
         assert!(value(&s, shown) == value(&s, &bare), "{effect}: lighting {lighting}, the last picture is left in the history");
+    }
+}
+
+/// The outputs of a session, each with its words, once the world it holds rests.
+fn at_rest(s: &mut Session, drive: &Drive) -> BTreeMap<String, Vec<u32>> {
+    another(s, drive);
+    s.outputs().iter().map(|o| (o.name.clone(), o.words.to_vec())).collect()
+}
+
+/// The spine, its edges carrying the world observed where `seen`, its lighting as said, in the
+/// switchable set.
+fn lit_spine(lighting: f64, seen: bool) -> BuiltStructure {
+    let mut g = structure("spine");
+    mr_testing::set_field(&mut g, "view", "lighting", Some(lighting));
+    mr_testing::set_field(&mut g, "view", &format!("{}lighting", mr_core::compile::SWITCHABLE), Some(1.0));
+    let world = mr_testing::world(&g).to_string();
+    let of_world = g.edges.iter_mut().filter(|e| e.from.node == world).take(usize::from(seen));
+    of_world.for_each(|e| e.observe = Some("seen".into()));
+    g
+}
+
+/// A member of the world the program begins to hold while the session runs, as an edge begins to
+/// be observed or a feature is switched on, is fed as in a session begun so: every output ends
+/// the same.
+#[test]
+fn a_member_first_held_while_a_session_runs_is_fed() {
+    let drive = Drive { held: true, launch: Launch::TestThread, ..Drive::default() };
+    let begun = |g: &BuiltStructure| {
+        let mut s = Session::start("spine", g, &chosen(g), &drive, Leaving::default());
+        s.shown_at([64, 40]);
+        until(&mut s, &drive, "a frame", |s| !s.outputs().is_empty());
+        s
+    };
+    let dark = lit_spine(0.0, false);
+    for (what, later) in [("observed", lit_spine(0.0, true)), ("switched", lit_spine(1.0, false))] {
+        let want = at_rest(&mut begun(&later), &drive);
+        let mut s = begun(&dark);
+        let before = at_rest(&mut s, &drive);
+        assert_ne!(before, want, "{what}: it shows nothing");
+        s.follow(&later, &drive);
+        until(&mut s, &drive, what, |s| s.outputs().len() != before.len() || s.outputs().iter().any(|o| before[&o.name] != *o.words));
+        let got = at_rest(&mut s, &drive);
+        assert_eq!(got.keys().collect::<Vec<_>>(), want.keys().collect::<Vec<_>>(), "{what}");
+        let differ: Vec<&String> = got.keys().filter(|k| got[*k] != want[*k]).collect();
+        assert!(differ.is_empty(), "{what}: {differ:?} differ from a session begun so");
     }
 }
 

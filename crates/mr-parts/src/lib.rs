@@ -300,13 +300,28 @@ pub fn inputs_of(structure: &mr_core::BuiltStructure) -> Vec<(String, String)> {
 /// inputs a world feeds before it is known what to ask for ([`Feeder::asked`]), one read only for
 /// a feature among them. Where the parts are not traced so, those of `structure` itself.
 pub fn inputs_asking(structure: &mr_core::BuiltStructure) -> Vec<(String, String)> {
-    let (lib, mut all) = (library(), structure.clone());
-    let Ok((_, outputs)) = mr_core::features::apply(structure, &lib) else { return inputs_of(structure) };
+    let Ok((_, outputs)) = mr_core::features::apply(structure, &library()) else { return inputs_of(structure) };
     let supported = |f: &str| outputs.iter().any(|o| o.supported.contains(&f));
+    inputs_with(structure, |i, f| supported(f) && !i.fields.iter().any(|g| g.0 == f))
+}
+
+/// [`inputs_of`] with every feature its views state switchable ([`mr_core::compile::SWITCHABLE`])
+/// asked for: the inputs any program it is switched to has. One only another combination has takes
+/// its values all the same, held for when a switch brings it ([`mr_core::Program::set_input`]).
+pub fn inputs_switched(structure: &mr_core::BuiltStructure) -> Vec<(String, String)> {
+    let said = |f: &(String, f64), feature: &str| f.1 == 1.0 && f.0.strip_prefix(mr_core::compile::SWITCHABLE) == Some(feature);
+    inputs_with(structure, |i, f| i.fields.iter().any(|g| said(g, f)))
+}
+
+/// [`inputs_of`] with every feature `asked` names of an input node asked for; those of `structure`
+/// itself where the parts are not traced so.
+fn inputs_with(structure: &mr_core::BuiltStructure, asked: impl Fn(&mr_core::structure::InputSpec, &str) -> bool) -> Vec<(String, String)> {
+    let (lib, mut all) = (library(), structure.clone());
     for i in &mut all.inputs {
         let parts = mr_core::input::stored_type(&lib, &i.ty).ok().and_then(|p| p.parts);
         for &f in parts.map_or(&[][..], |p| p.stated) {
-            if supported(f) && !i.fields.iter().any(|g| g.0 == f) {
+            if asked(i, f) {
+                i.fields.retain(|g| g.0 != f);
                 i.fields.push((f.into(), 1.0));
             }
         }

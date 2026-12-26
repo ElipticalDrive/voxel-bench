@@ -829,7 +829,8 @@ impl Boundary {
     /// Of the input nodes of `graph`; why its inputs cannot be given values, if they cannot
     /// (its compilation then gives the reasons too).
     pub fn of(graph: &BuiltStructure, lib: &Library, around: &Around) -> Result<Boundary, String> {
-        let feeder = feeder(graph, mr_parts::inputs_of(graph), around)?;
+        // A member only a feature switched on later reads is fed from the start.
+        let feeder = feeder(graph, mr_parts::inputs_switched(graph), around)?;
         // What each value holds is traced from its readers: the structure's edges kept.
         let read = BuiltStructure { inputs: graph.inputs.iter().filter(|i| is_read(graph, &i.name)).cloned().collect(), ..graph.clone() };
         let graph = BuiltStructure { inputs: read.inputs.clone(), ..BuiltStructure::default() };
