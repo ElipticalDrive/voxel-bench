@@ -4,7 +4,8 @@
 //! a little-endian u32), `NAME=none` drops it. Named several times, the output goes to every sink
 //! named. Unconnected: an output an observer shows goes
 //! to the first display when one exists, else to `NAME.ppm` in the directory given; any other
-//! goes nowhere.
+//! goes nowhere, as does what an output gave before a chain of post effects refined it
+//! ([`crate::chain::bare`]).
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -65,6 +66,7 @@ pub fn connect(outputs: &[(String, String)], given: &[(String, Sink)], display: 
         .iter()
         .map(|(name, ty)| {
             let shown = crate::shown(ty);
+            let bare = outputs.iter().any(|(of, _)| crate::chain::bare(of) == *name);
             let mut sinks = vec![];
             for (_, sink) in given.iter().filter(|(n, _)| n == name) {
                 let sink = match sink {
@@ -81,7 +83,7 @@ pub fn connect(outputs: &[(String, String)], given: &[(String, Sink)], display: 
                 return Err(format!("output `{name}`: named to go nowhere and somewhere: none stands alone"));
             }
             if sinks.is_empty() {
-                sinks.push(match (shown, display) {
+                sinks.push(match (shown && !bare, display) {
                     (true, true) => Sink::Window,
                     (true, false) => Sink::File(dir.join(format!("{name}.ppm"))),
                     (false, _) => Sink::Nowhere,

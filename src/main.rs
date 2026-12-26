@@ -11,7 +11,7 @@ use mr_core::{
     structure::Settings, worker,
 };
 use mr_parts::{
-    Asked, Fed, Feeder,
+    Asked, Fed, Feeder, chain,
     sink::{self, Sink},
 };
 
@@ -366,13 +366,28 @@ fn shipped(name: &str) -> Result<mr_parts::Written, String> {
 /// ([`asked`]).
 fn structure(name: &str) -> Result<BuiltStructure, String> {
     let made = shipped(name)?.assembled_with(&settings()?)?;
-    Ok(asked(&made.structure, &made.library)?.structure)
+    Ok(asked(&made.structure, &made.library)?.0.structure)
 }
 
-/// `structure`, of `library`, its views asking for what the worlds fed to it use where they say
-/// nothing ([`Feeder::asked`]): what is compiled, and what its inputs are fed by.
-fn asked(structure: &BuiltStructure, library: &Library) -> Result<Asked, String> {
-    Ok(feeder(&mr_parts::inputs_asking(structure))?.asked(structure, library))
+/// `structure`, of `library`, as compiled ([`readied`]), fed by the worlds the arguments choose.
+fn asked(structure: &BuiltStructure, library: &Library) -> Result<(Asked, Option<String>), String> {
+    Ok(readied(structure, library, &feeder(&mr_parts::inputs_asking(structure))?))
+}
+
+/// `structure`, of `library`, its views asking for what the worlds of `feeder` use where they say
+/// nothing ([`Feeder::asked`]), and the chain of post effects behind it ([`chain::appended`], as
+/// the editor's): no effect, the step alone that brings a picture of another size to the view's.
+/// It is what is compiled, and what its inputs are fed by. Where the chain is refused it stands
+/// without, and why is given beside.
+fn readied(structure: &BuiltStructure, library: &Library, feeder: &Feeder) -> (Asked, Option<String>) {
+    let mut asked = feeder.asked(structure, library);
+    match chain::appended(&asked.structure, library, &[], None, None) {
+        Ok(chained) => {
+            asked.structure = chained;
+            (asked, None)
+        }
+        Err(why) => (asked, Some(why)),
+    }
 }
 
 /// The structure of the renderer named `name` compiled with the options and knobs given, with the
@@ -390,8 +405,9 @@ fn compile_timed(name: &str, timed: bool) -> Result<(BuiltStructure, Program), U
     let at = words.next().unwrap_or_default();
     given.0.extend(Settings::parse(words)?.0);
     let made = shipped(at)?.assembled_with(&given)?;
-    let asked = asked(&made.structure, &made.library)?;
+    let (asked, unchained) = asked(&made.structure, &made.library)?;
     asked.said().iter().for_each(|l| eprintln!("{name}: {l}"));
+    unchained.iter().for_each(|why| eprintln!("{name}: the chain of post effects is not shown: {why}"));
     let program = compile_in(name, &asked.structure, &made.library, timed).map_err(|u| {
         let without = asked.without(&u.invalid).map_or(String::new(), |w| format!("\n  {w}"));
         Unmade::new(u.text + &without, u.invalid)
@@ -1084,5 +1100,44 @@ fn main() -> ExitCode {
             eprintln!("{e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A program making its picture at half the view's size is compiled with the step closing the
+    /// chain: the file its output is written to is of the view's size, and the picture as made
+    /// stays beside it, of its own size, going nowhere unless connected.
+    #[test]
+    fn a_picture_of_half_the_size_is_written_at_the_views() {
+        let (library, half) = mr_testing::scaled::scaled(&mr_testing::structure("spine"), 0.5);
+        let feeder = Feeder::of_world(&mr_parts::inputs_asking(&half), mr_testing::tests_world()).unwrap();
+        let (asked, unchained) = readied(&half, &library, &feeder);
+        assert_eq!(unchained, None);
+        let size = [64, 40];
+        let mut program = mr_testing::made(&asked.structure, &library, Options::default()).expect("the CPU alone");
+        let outputs = mr_testing::outputs_at(&mut program, size).unwrap();
+        let dir = std::env::temp_dir().join(format!("mr-half-{}", std::process::id()));
+        let named: Vec<(String, String)> = outputs.iter().map(|o| (o.name.clone(), o.ty.clone())).collect();
+        let written = |given: &[(String, Sink)]| -> Vec<Vec<u8>> {
+            let to = sink::connect(&named, given, false, &dir, false).unwrap();
+            let each = outputs.iter().zip(&to).flat_map(|(o, (_, sinks))| sinks.iter().map(move |to| (o, to)));
+            each.filter_map(|(o, to)| sink::deliver(o, to, Some(size)).unwrap()).map(|p| fs::read(p).unwrap()).collect()
+        };
+        let headed = |file: &[u8], head: &str| assert!(file.starts_with(head.as_bytes()), "{:?}", String::from_utf8_lossy(&file[..16]));
+        let alone = written(&[]);
+        headed(&alone[0], "P6\n64 40\n");
+        assert_eq!(alone.len(), 1, "the picture as made goes nowhere");
+        let both = written(&[(chain::bare(&half.outputs[0].0), Sink::File(dir.join("bare.ppm")))]);
+        assert_eq!(both.len(), 2);
+        headed(&both[1], "P6\n32 20\n");
+        let _ = fs::remove_dir_all(&dir);
+
+        // At the view's size there is nothing to bring, and no node.
+        let whole = mr_testing::structure("spine");
+        let (asked, _) = readied(&whole, &mr_parts::library(), &feeder);
+        assert_eq!(asked.structure.nodes, whole.nodes);
     }
 }
