@@ -490,6 +490,10 @@ T14f o:12-07 may "a part names the parts of the same value it is computed from (
 T14i p  may    "a type gives, once, the parts that follow from what each of its values holds; such a part is computed only where a reader reads it, and a node whose values differ states them itself"
 T14g p  may    "a type holds its parts as members, each a value of its own with its own stored form; a node reading a part is given that member alone; a member no node reads is neither fed, stored nor bound"
 T14h p  may    "a part has parts by the same rule: a member is a type with parts given on demand or with members of its own, read as PORT.PART.PART, to any depth"
+T14j o:12-24 is "the identity of what crosses an edge is a line of descent: the most recent place, going backwards, where the data was split into copies, what that was split from in turn, back to where it entered"
+T14k o:12-24 is "what is too coarse for another edge type to own it (a world, a view) has no identity; a type of named members [T14g] has none, its members have, to any depth [T14h]"
+T14l o:12-24 is "two walks over one storage give the same data; two storages of one world are two copies of it, which nothing guarantees the same"
+T14m p  must   "which inputs the data of an output comes from is stated once per node type, never by a component; an output of a type with one input needs no statement"
 T15 p  may    all v: Value | cursor(v) => not looks_inside("the caller", v)
               -- handed back, kept and passed in again: walks through hierarchies do not restart at the top
 
@@ -971,6 +975,8 @@ L4c o:12-08 must all g: Structure, n: Node | "component(n) is a generator" => Ge
 L4d p  must   "a group made only of input nodes, read asynchronously, is refused by name"   -- until a program needs it: then built [L2a]
 L4b o:12-01 must "late edges whose open functions call each other in a cycle are a self-reference error, of its own kind, not a type mismatch: each call around the cycle asks for a frame further back, without end"
 L4a p  never  some c: Component, x | refuses(c, x) and x in "a named partner, a pairing, a position, a count"
+L7  o:12-24 must "inputs of one node expected to be of the same data [Q11s] but given different copies of it, or one holding more than another, are shown as information when the structure is built, no warning and never a refusal; the node handles nothing itself; having several storages of one world shows nothing by itself [T14j]"
+L7a p  must   "the line names the node, its two inputs, where their lines of descent part and the features one side lacks; the command line and the editor both show it"
 L5  o  must   all x | fails(x) => shows(System, x) and lives_on("the program")
               -- defined behaviour: a build that errors, a device limit, a crash
 L5a o:11-30 may  all n: Node, x | "x is an input outside region(n), met while running" => refuses(n, x) and fails(compiled(g)) and shows(System, reason(x))
@@ -1081,6 +1087,7 @@ F6c o:12-07 is "a request is no rule of its own: the features requested are what
 F6q o:12-12 must "support is asked by the edge: an output is asked to support a feature only when the input on the other side asks for it, an input asking the features requested of it that concern a kind its type carries; an output asked a feature it does not support refuses the structure before compilation, naming the output and the edge into the reader where support is lost"
 F6r o:12-12 is "an edge type declares once, knowing no node, the kinds of information its values carry; a feature states the kinds it concerns; at a structure's output what shows or takes it asks, as any input does; an output nobody asks is asked nothing; nothing is stated per port [F6q]"
 F6s p  is "an input does not ask for a feature that its own node brings to that kind of information itself: a node adding the light of a medium to colours takes colours without it [F6q]"
+F6t o:12-24 is "where inputs expected to be of the same data hold different amounts of it, each feature is supported as far as the least accommodating of them supports it: by the rule of every edge, as each is asked [F6q]"
 F6d o:12-07 is "a feature is something a renderer takes as input and makes use of, or an effect it can be asked for (texturing; lighting, the world's lighting part read [G8i]; rendering voxels at all, definitional; shadows and ambient occlusion); the type of an edge is the category of information the user sees; a part is a sub-type of information within a type; a form is the low-level interface or data type by which a type's information is sent between nodes, one type having several (a stored form is one); a feature is requested (starting at the view), supported (asked at the edge [F6q]) and used (what a value holds)"
 F6e o:12-07 is "a type has one stored form, through which its values cross between devices: N types need N forms, never a converter per pair of forms"
 F6f o:12-07 never some n: Node | "n states or contains a conversion between forms"

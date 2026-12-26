@@ -94,6 +94,17 @@ needed so far.
     (derived from the world as one edge, 2026-12-08).
 - **◇** A function may hand back a position (a cursor) that the caller keeps and passes in
   again without looking inside, so walks through hierarchies do not restart at the top.
+- What crosses an edge has an identity: which data it refers to (owner, 2026-12-24). It is a line
+  of descent: the most recent place, going backwards, where the data was split into copies, what
+  that was split from in turn, and so on back to where it entered.
+  - What is too coarse for another edge type to own it (a world, a view) has no identity. A type
+    of named members has none, its members have, and a member may hold members itself.
+  - Two walks over one storage give the same data. Two storages of one world are two copies of it:
+    nothing guarantees them the same.
+  - **◇** Which inputs the data of an output comes from is stated once per node type, never by a
+    component; an output of a type with one input needs no statement.
+  - What is shown where different identities meet in a node: [Validity and
+    failure](validity-and-failure.md).
 
 - The placements of repeated meshes are an edge type of their own, an instance buffer (owner,
   2026-12-23). **◇** It places copies of one mesh; several meshes are several pairs of mesh

@@ -122,6 +122,9 @@
   stated per port: no port carries a list of features.
   **◇** An input does not ask for a feature that its own node brings to that kind of information
   itself: a node adding the light of a medium to colours takes colours without it.
+  Where inputs expected to be of the same data hold different amounts of it, each feature is
+  supported as far as the least accommodating of them supports it (owner, 2026-12-24): by the rule
+  above, as each of them is asked.
 - Nothing by silence (owner, 2026-12-07; worded since 2026-12-13 by the rule of 2026-12-12
   above): the type of an edge declares, in one place, the kinds of information its values carry, and
   every feature states the kinds it concerns, so whether support is asked at an edge is

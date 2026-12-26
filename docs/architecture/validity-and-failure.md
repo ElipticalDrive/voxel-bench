@@ -21,6 +21,13 @@
   cycle with no timing to break it, a statement of a function that its place in the structure cannot
   keep ([Nodes](nodes.md)). Each refusal names the place and the reason. A component cannot
   refuse a named partner, a pairing, a position or a count.
+- Inputs of one node expected to be of the same data ([Edge types](edge-types.md), its identity)
+  but given different copies of it, or one holding more than another (a mesh joined in), are shown
+  as information when the structure is built (owner, 2026-12-24). It is no warning and never a
+  refusal: the node works on what it is given and handles nothing itself. Having several storages
+  of one world shows nothing by itself.
+  - **◇** The line names the node, its two inputs, where their lines of descent part, and the
+    features one side lacks. The command line and the editor both show it.
 - A structure naming a generator as one of its nodes is invalid, by the generator's meaning alone:
   the refusal names the node and says it belongs outside the structure, feeding an input node
   (owner, 2026-12-08).
