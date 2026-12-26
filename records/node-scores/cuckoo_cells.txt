@@ -1,8 +1,8 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
-cuckoo_cells vs cell_map (scalar on cpu)	volume.samples	24552/24552
-cuckoo_cells vs cell_map (scalar on cpu)	volume.empty	24552/24552
-cuckoo_cells vs cell_map (scalar on cpu)	volume.cursor	24552/24552
-cuckoo_cells vs cell_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	volume.samples	24552/24552
-cuckoo_cells vs cell_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	volume.empty	24552/24552
-cuckoo_cells vs cell_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	volume.cursor	24552/24552
+cuckoo_cells vs cell_map (scalar on cpu)	volume.samples	36828/36828
+cuckoo_cells vs cell_map (scalar on cpu)	volume.empty	36828/36828
+cuckoo_cells vs cell_map (scalar on cpu)	volume.cursor	36828/36828
+cuckoo_cells vs cell_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	volume.samples	36828/36828
+cuckoo_cells vs cell_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	volume.empty	36828/36828
+cuckoo_cells vs cell_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	volume.cursor	36828/36828

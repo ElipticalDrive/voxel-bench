@@ -1,3 +1,3 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
-conservative_voxels vs triangle_box_changes (scalar on cpu)	changes	18958/18958
+conservative_voxels vs triangle_box_changes (scalar on cpu)	changes	19972/19972

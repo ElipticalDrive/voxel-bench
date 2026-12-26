@@ -1,5 +1,22 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
+# at=VALUE: the score of an end of a knob's range (`KNOB lowest`, `KNOB highest` in its key), the knob at VALUE; one at another VALUE is no record of it.
 # changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
-radial_blur vs radial_reference (scalar on cpu)	colour	24552/24552	changed=24336/24552 of colour
-radial_blur vs radial_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	colour	24552/24552	changed=24336/24552 of colour
+radial_blur vs radial_reference (scalar on cpu)	colour	61380/61380	changed=42612/61380 of colour
+radial_blur vs radial_reference (scalar on cpu; samples highest)	colour	61380/61380	at=16	changed=43128/61380 of colour
+radial_blur vs radial_reference (scalar on cpu; samples lowest)	colour	61380/61380	at=1	changed=0/61380 of colour
+radial_blur vs radial_reference (scalar on cpu; strength highest)	colour	61380/61380	at=1	changed=59184/61380 of colour
+radial_blur vs radial_reference (scalar on cpu; strength lowest)	colour	61380/61380	at=0	changed=0/61380 of colour
+radial_blur vs radial_reference (scalar on cpu; x highest)	colour	61380/61380	at=1	changed=49776/61380 of colour
+radial_blur vs radial_reference (scalar on cpu; x lowest)	colour	61380/61380	at=0	changed=51120/61380 of colour
+radial_blur vs radial_reference (scalar on cpu; y highest)	colour	61380/61380	at=1	changed=48756/61380 of colour
+radial_blur vs radial_reference (scalar on cpu; y lowest)	colour	61380/61380	at=0	changed=48084/61380 of colour
+radial_blur vs radial_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	colour	61380/61380	changed=42612/61380 of colour
+radial_blur vs radial_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; samples highest)	colour	61380/61380	at=16	changed=43128/61380 of colour
+radial_blur vs radial_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; samples lowest)	colour	61380/61380	at=1	changed=0/61380 of colour
+radial_blur vs radial_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; strength highest)	colour	61380/61380	at=1	changed=59184/61380 of colour
+radial_blur vs radial_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; strength lowest)	colour	61380/61380	at=0	changed=0/61380 of colour
+radial_blur vs radial_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; x highest)	colour	61380/61380	at=1	changed=49776/61380 of colour
+radial_blur vs radial_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; x lowest)	colour	61380/61380	at=0	changed=51120/61380 of colour
+radial_blur vs radial_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; y highest)	colour	61380/61380	at=1	changed=48756/61380 of colour
+radial_blur vs radial_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; y lowest)	colour	61380/61380	at=0	changed=48084/61380 of colour

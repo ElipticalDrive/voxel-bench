@@ -1,3 +1,7 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
-linear_screen_trace vs screen_walk (scalar on cpu)	query.hits	52365/61380	t=6382 largest 1027798240 by 0,265,344,373,400,419,439,472,656,583,557,362,127,86,73,82,168,181,256,223,130,96,43,15,12,2,0,0,0,0,18	wrong cell=2633
+# at=VALUE: the score of an end of a knob's range (`KNOB lowest`, `KNOB highest` in its key), the knob at VALUE; one at another VALUE is no record of it.
+linear_screen_trace vs screen_walk (scalar on cpu)	query.hits	129978/135036	t=4064 largest 1020198970 by 0,153,211,249,279,338,319,265,293,307,359,158,105,57,61,104,160,249,141,118,67,44,10,2,2,0,0,0,0,0,13	wrong cell=994
+linear_screen_trace vs screen_walk (scalar on cpu; stride highest)	query.hits	126795/135036	at=8	wrong cell=6400	t=1841 largest 1029878993 by 0,22,37,26,30,36,21,25,29,35,24,19,26,30,56,75,173,201,282,273,179,102,58,15,5,1,5,0,0,0,56
+linear_screen_trace vs screen_walk (scalar on cpu; thickness highest)	query.hits	109502/135036	at=4	t=23364 largest 1025271138 by 0,1107,1534,1693,1697,1698,1878,2088,2264,2208,2294,1326,619,194,172,183,337,443,612,441,240,139,74,41,8,2,2,0,0,0,70	wrong cell=2170
+linear_screen_trace vs screen_walk (scalar on cpu; thickness lowest)	query.hits	133617/135036	at=-4	t=766 largest 946167 by 0,39,40,35,46,46,49,44,46,42,61,27,17,16,32,37,48,77,32,25,7	wrong cell=653

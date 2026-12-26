@@ -1,8 +1,8 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
-k3_tree vs cell_map (scalar on cpu; changes cells within 2^29 of the origin)	volume.samples	24552/24552
-k3_tree vs cell_map (scalar on cpu; changes cells within 2^29 of the origin)	volume.empty	24552/24552
-k3_tree vs cell_map (scalar on cpu; changes cells within 2^29 of the origin)	volume.cursor	24552/24552
-k3_tree vs cell_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; changes cells within 2^29 of the origin)	volume.samples	24552/24552
-k3_tree vs cell_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; changes cells within 2^29 of the origin)	volume.empty	24552/24552
-k3_tree vs cell_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; changes cells within 2^29 of the origin)	volume.cursor	24552/24552
+k3_tree vs cell_map (scalar on cpu; changes cells within 2^29 of the origin)	volume.samples	36828/36828
+k3_tree vs cell_map (scalar on cpu; changes cells within 2^29 of the origin)	volume.empty	36828/36828
+k3_tree vs cell_map (scalar on cpu; changes cells within 2^29 of the origin)	volume.cursor	36828/36828
+k3_tree vs cell_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; changes cells within 2^29 of the origin)	volume.samples	36828/36828
+k3_tree vs cell_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; changes cells within 2^29 of the origin)	volume.empty	36828/36828
+k3_tree vs cell_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; changes cells within 2^29 of the origin)	volume.cursor	36828/36828

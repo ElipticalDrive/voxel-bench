@@ -1,3 +1,3 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
-error_diffusion_dither vs dither_reference (scalar on cpu)	colour	17604/24552	r=2592 largest 1 by 0,2592	g=2892 largest 1 by 0,2892	b=2772 largest 1 by 0,2772
+error_diffusion_dither vs dither_reference (scalar on cpu)	colour	51120/61380	r=5904 largest 1 by 0,5904	g=4092 largest 1 by 0,4092	b=3588 largest 1 by 0,3588

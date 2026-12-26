@@ -1,13 +1,22 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
-light_rays vs share_reference (scalar on cpu)	share.samples	94033/110484	share=16451 largest 4 by 0,15319,1121,11
-light_rays vs share_reference (scalar on cpu; coloured_shadows without)	share.samples	99797/110484	share=10687 largest 4 by 0,9730,946,11
-light_rays vs share_reference (scalar on cpu; extent without)	share.samples	97797/110484	share=12687 largest 4 by 0,11487,1199,1
-light_rays vs share_reference (scalar on cpu; fractional_coordinates without)	share.samples	94373/110484	share=16111 largest 4 by 0,15164,941,6
-light_rays vs share_reference (scalar on cpu; textures without)	share.samples	105293/110484	share=5191 largest 2 by 0,5088,103
-light_rays vs share_reference (scalar on cpu; transparency without)	share.samples	110484/110484
-light_rays vs share_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; coloured_shadows without; transparency without)	share.samples	85932/85932
-light_rays vs share_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; extent without; transparency without)	share.samples	85932/85932
-light_rays vs share_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fractional_coordinates without; transparency without)	share.samples	85932/85932
-light_rays vs share_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; textures without; transparency without)	share.samples	85932/85932
-light_rays vs share_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; transparency without)	share.samples	85932/85932
+# at=VALUE: the score of an end of a knob's range (`KNOB lowest`, `KNOB highest` in its key), the knob at VALUE; one at another VALUE is no record of it.
+light_rays vs share_reference (scalar on cpu)	share.samples	193493/196416	truth=14397 largest 1054212096 by 0,1221,144,3,0,0,0,1,1,3,1,2,0,0,8,8,175,354,598,757,1518,2452,2693,1954,867,235,85,42,37,6,1232	share=2923 largest 4 by 0,2561,348,14
+light_rays vs share_reference (scalar on cpu; coloured_shadows without)	share.samples	193563/196416	truth=14361 largest 1054212096 by 0,1209,144,3,0,0,0,1,1,3,2,4,4,6,16,39,291,449,901,1274,2151,2837,2150,1201,534,165,77,41,36,6,816	share=2853 largest 4 by 0,2493,346,14
+light_rays vs share_reference (scalar on cpu; extent without)	share.samples	194236/196416	share=2180 largest 4 by 0,1839,327,14	truth=2180 largest 4 by 0,1839,327,14
+light_rays vs share_reference (scalar on cpu; fractional_coordinates without)	share.samples	193521/196416	truth=14369 largest 1054212096 by 0,1203,140,3,0,0,0,1,1,3,1,2,0,0,6,9,178,353,600,756,1523,2435,2703,1935,883,232,88,41,36,6,1231	share=2895 largest 4 by 0,2540,341,14
+light_rays vs share_reference (scalar on cpu; layers highest)	share.samples	193485/196416	at=64	truth=14405 largest 1054212096 by 0,1225,148,3,0,0,0,1,1,3,1,2,0,0,8,8,175,353,599,760,1516,2448,2696,1956,872,231,86,43,38,6,1226	share=2931 largest 5 by 0,2564,355,12
+light_rays vs share_reference (scalar on cpu; layers lowest)	share.samples	196416/196416	at=1	truth=9609 largest 1053425664 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,240,454,534,964,1762,1714,1483,625,199,6,0,0,0,1628
+light_rays vs share_reference (scalar on cpu; rays highest)	share.samples	193400/196416	at=16	truth=14287 largest 1044643840 by 0,1185,144,3,0,0,0,1,1,3,1,1,1,1,13,13,153,353,667,1249,2078,2819,2510,1422,644,188,63,32,19,2,721	share=3016 largest 4 by 0,2647,361,8
+light_rays vs share_reference (scalar on cpu; rays lowest)	share.samples	194203/196416	at=1	truth=14490 largest 1064632320 by 0,1266,153,3,0,0,0,1,1,1,0,0,2,0,7,3,112,290,440,478,681,965,1255,1938,1374,521,149,91,101,24,4634	share=2213 largest 4 by 0,1850,343,20
+light_rays vs share_reference (scalar on cpu; textures without)	share.samples	195854/196416	truth=9792 largest 1057226752 by 0,513,1,0,0,0,0,1,1,3,1,2,0,1,8,27,194,365,627,818,1456,1779,1488,993,418,124,75,39,36,6,816	share=562 largest 2 by 0,556,6
+light_rays vs share_reference (scalar on cpu; transparency without)	share.samples	196416/196416	truth=9609 largest 1053425664 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,240,454,534,964,1762,1714,1483,625,199,6,0,0,0,1628
+light_rays vs share_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; coloured_shadows without; transparency without)	share.samples	171864/171864	truth=8269 largest 1053425664 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,204,382,458,822,1496,1458,1273,543,175,6,0,0,0,1452
+light_rays vs share_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; extent without; transparency without)	share.samples	171864/171864
+light_rays vs share_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; fractional_coordinates without; transparency without)	share.samples	171864/171864	truth=8269 largest 1053425664 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,204,382,458,822,1496,1458,1273,543,175,6,0,0,0,1452
+light_rays vs share_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; layers highest; transparency without)	share.samples	171864/171864	at=64	truth=8269 largest 1053425664 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,204,382,458,822,1496,1458,1273,543,175,6,0,0,0,1452
+light_rays vs share_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; layers lowest; transparency without)	share.samples	171864/171864	at=1	truth=8269 largest 1053425664 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,204,382,458,822,1496,1458,1273,543,175,6,0,0,0,1452
+light_rays vs share_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; rays highest; transparency without)	share.samples	171864/171864	at=16	truth=8198 largest 1046478848 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,163,410,688,1272,1871,1330,919,582,134,7,0,0,0,822
+light_rays vs share_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; rays lowest; transparency without)	share.samples	171864/171864	at=1	truth=8359 largest 1065156608 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,162,233,291,370,565,682,981,665,228,16,0,0,0,4166
+light_rays vs share_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; textures without; transparency without)	share.samples	171864/171864	truth=8269 largest 1053425664 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,204,382,458,822,1496,1458,1273,543,175,6,0,0,0,1452
+light_rays vs share_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; transparency without)	share.samples	171864/171864	truth=8269 largest 1053425664 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,204,382,458,822,1496,1458,1273,543,175,6,0,0,0,1452

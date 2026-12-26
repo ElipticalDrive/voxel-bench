@@ -1,5 +1,10 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
+# at=VALUE: the score of an end of a knob's range (`KNOB lowest`, `KNOB highest` in its key), the knob at VALUE; one at another VALUE is no record of it.
 # changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
-temporal_accumulate vs history_reference (scalar on cpu)	colour	36828/36828	changed=36828/36828 of colour	changed=36828/36828 of last
-temporal_accumulate vs history_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	colour	36828/36828	changed=36828/36828 of colour	changed=36828/36828 of last
+temporal_accumulate vs history_reference (scalar on cpu)	colour	98208/98208	changed=91100/98208 of colour	changed=90104/98208 of last
+temporal_accumulate vs history_reference (scalar on cpu; weight highest)	colour	98208/98208	at=1	changed=0/98208 of colour	changed=91100/98208 of last
+temporal_accumulate vs history_reference (scalar on cpu; weight lowest)	colour	98208/98208	at=0	changed=91100/98208 of colour	changed=0/98208 of last
+temporal_accumulate vs history_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	colour	98208/98208	changed=91100/98208 of colour	changed=90104/98208 of last
+temporal_accumulate vs history_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; weight highest)	colour	98208/98208	at=1	changed=0/98208 of colour	changed=91100/98208 of last
+temporal_accumulate vs history_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; weight lowest)	colour	98208/98208	at=0	changed=91100/98208 of colour	changed=0/98208 of last

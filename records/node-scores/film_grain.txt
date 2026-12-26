@@ -1,5 +1,12 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
+# at=VALUE: the score of an end of a knob's range (`KNOB lowest`, `KNOB highest` in its key), the knob at VALUE; one at another VALUE is no record of it.
 # changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
-film_grain vs film_grain_reference (scalar on cpu)	colour	24552/24552	changed=24534/24552 of colour
-film_grain vs film_grain_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	colour	24552/24552	changed=24534/24552 of colour
+film_grain vs film_grain_reference (scalar on cpu)	colour	61380/61380	changed=55136/61380 of colour
+film_grain vs film_grain_reference (scalar on cpu; seed highest)	colour	61380/61380	at=16777216	changed=55200/61380 of colour
+film_grain vs film_grain_reference (scalar on cpu; strength highest)	colour	61380/61380	at=1	changed=55136/61380 of colour
+film_grain vs film_grain_reference (scalar on cpu; strength lowest)	colour	61380/61380	at=0	changed=0/61380 of colour
+film_grain vs film_grain_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	colour	61380/61380	changed=55136/61380 of colour
+film_grain vs film_grain_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; seed highest)	colour	61380/61380	at=16777216	changed=55200/61380 of colour
+film_grain vs film_grain_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; strength highest)	colour	61380/61380	at=1	changed=55136/61380 of colour
+film_grain vs film_grain_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; strength lowest)	colour	61380/61380	at=0	changed=0/61380 of colour

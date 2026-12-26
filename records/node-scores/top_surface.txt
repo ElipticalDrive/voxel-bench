@@ -1,18 +1,18 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
-top_surface vs surface_map (scalar on cpu; update patch)	heightfield.samples	24552/24552
-top_surface vs surface_map (scalar on cpu; update patch)	filled.samples	24552/24552
-top_surface vs surface_map (scalar on cpu; update patch)	filled.empty	24552/24552
-top_surface vs surface_map (scalar on cpu; update patch)	filled.cursor	24552/24552
-top_surface vs surface_map (scalar on cpu; update rebuild)	heightfield.samples	24552/24552
-top_surface vs surface_map (scalar on cpu; update rebuild)	filled.samples	24552/24552
-top_surface vs surface_map (scalar on cpu; update rebuild)	filled.empty	24552/24552
-top_surface vs surface_map (scalar on cpu; update rebuild)	filled.cursor	24552/24552
-top_surface vs surface_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; update patch)	heightfield.samples	24552/24552
-top_surface vs surface_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; update patch)	filled.samples	24552/24552
-top_surface vs surface_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; update patch)	filled.empty	24552/24552
-top_surface vs surface_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; update patch)	filled.cursor	24552/24552
-top_surface vs surface_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; update rebuild)	heightfield.samples	24552/24552
-top_surface vs surface_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; update rebuild)	filled.samples	24552/24552
-top_surface vs surface_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; update rebuild)	filled.empty	24552/24552
-top_surface vs surface_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; update rebuild)	filled.cursor	24552/24552
+top_surface vs surface_map (scalar on cpu; update patch)	heightfield.samples	36828/36828
+top_surface vs surface_map (scalar on cpu; update patch)	filled.samples	36828/36828
+top_surface vs surface_map (scalar on cpu; update patch)	filled.empty	36828/36828
+top_surface vs surface_map (scalar on cpu; update patch)	filled.cursor	36828/36828
+top_surface vs surface_map (scalar on cpu; update rebuild)	heightfield.samples	36828/36828
+top_surface vs surface_map (scalar on cpu; update rebuild)	filled.samples	36828/36828
+top_surface vs surface_map (scalar on cpu; update rebuild)	filled.empty	36828/36828
+top_surface vs surface_map (scalar on cpu; update rebuild)	filled.cursor	36828/36828
+top_surface vs surface_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; update patch)	heightfield.samples	36828/36828
+top_surface vs surface_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; update patch)	filled.samples	36828/36828
+top_surface vs surface_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; update patch)	filled.empty	36828/36828
+top_surface vs surface_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; update patch)	filled.cursor	36828/36828
+top_surface vs surface_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; update rebuild)	heightfield.samples	36828/36828
+top_surface vs surface_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; update rebuild)	filled.samples	36828/36828
+top_surface vs surface_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; update rebuild)	filled.empty	36828/36828
+top_surface vs surface_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; update rebuild)	filled.cursor	36828/36828

@@ -1,6 +1,6 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
-fixed_step_march vs brute_walk (scalar on cpu)	query.hits	18548/36828	wrong cell=17568	t=712 largest 15863605 by 0,0,0,0,0,0,0,0,0,0,0,0,0,6,0,2,22,53,38,101,212,143,95,32,8
-fixed_step_march vs brute_walk (scalar on cpu; query contacts)	query.hits	20963/36828	wrong cell=15168	t=685 largest 32588809 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,14,6,8,27,19,129,159,135,115,64,8,1	orientation=14 largest 16777216 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,14
-fixed_step_march vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	query.hits	14358/24552	wrong cell=9575	t=619 largest 15863605 by 0,253,2,0,0,0,0,0,0,0,0,0,0,3,0,1,11,28,19,52,108,74,48,16,4
-fixed_step_march vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts)	query.hits	15714/24552	wrong cell=8277	t=556 largest 32588809 by 0,202,0,0,0,0,0,0,0,0,0,0,0,0,7,3,4,14,10,68,80,70,61,32,4,1	orientation=6 largest 16777216 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,6
+fixed_step_march vs brute_walk (scalar on cpu)	query.hits	35191/49104	wrong cell=13263	t=650 largest 15863605 by 0,0,0,0,0,0,0,0,0,0,0,0,0,6,0,11,11,35,56,93,228,121,69,16,4
+fixed_step_march vs brute_walk (scalar on cpu; query contacts)	query.hits	36811/49104	wrong cell=11650	t=637 largest 32588809 by 0,0,0,0,0,0,0,0,0,0,0,0,6,0,7,9,11,36,38,115,168,98,94,44,10,1	orientation=7 largest 16777216 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,7
+fixed_step_march vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	query.hits	24553/36828	wrong cell=11278	t=997 largest 15863605 by 0,479,2,0,0,0,0,0,0,0,0,0,0,5,0,7,11,32,39,72,173,99,58,16,4
+fixed_step_march vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts)	query.hits	26045/36828	wrong cell=9875	t=903 largest 32588809 by 0,404,0,0,0,0,0,0,0,0,0,0,0,0,7,6,9,25,22,93,131,83,77,38,7,1	orientation=6 largest 16777216 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,6

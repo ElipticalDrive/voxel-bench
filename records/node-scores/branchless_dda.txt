@@ -1,6 +1,6 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
-branchless_dda vs brute_walk (scalar on cpu; case contact step; case crossing xyz; volume offers no cursor)	query.hits	36828/36828
-branchless_dda vs brute_walk (scalar on cpu; query contacts; case contact step; case crossing xyz; volume offers no cursor)	query.hits	36828/36828
-branchless_dda vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case contact step; case crossing any; volume offers no cursor)	query.hits	21413/24552	t=3139 largest 2 by 0,3132,7
-branchless_dda vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; case contact step; case crossing any; volume offers no cursor)	query.hits	22123/24552	t=2429 largest 2 by 0,2425,4
+branchless_dda vs brute_walk (scalar on cpu; case contact step; case crossing xyz; volume offers no cursor)	query.hits	49104/49104
+branchless_dda vs brute_walk (scalar on cpu; query contacts; case contact step; case crossing xyz; volume offers no cursor)	query.hits	49104/49104
+branchless_dda vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case contact step; case crossing any; volume offers no cursor)	query.hits	32865/36828	t=3963 largest 2 by 0,3957,6
+branchless_dda vs brute_walk (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; query contacts; case contact step; case crossing any; volume offers no cursor)	query.hits	33700/36828	t=3128 largest 2 by 0,3124,4

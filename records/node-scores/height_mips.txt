@@ -1,10 +1,10 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
-height_mips vs surface_map (scalar on cpu)	heightfield.samples	24552/24552
-height_mips vs surface_map (scalar on cpu)	filled.samples	24552/24552
-height_mips vs surface_map (scalar on cpu)	filled.empty	24552/24552
-height_mips vs surface_map (scalar on cpu)	filled.cursor	24552/24552
-height_mips vs surface_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	heightfield.samples	24552/24552
-height_mips vs surface_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	filled.samples	24552/24552
-height_mips vs surface_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	filled.empty	24552/24552
-height_mips vs surface_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	filled.cursor	24552/24552
+height_mips vs surface_map (scalar on cpu)	heightfield.samples	36828/36828
+height_mips vs surface_map (scalar on cpu)	filled.samples	36828/36828
+height_mips vs surface_map (scalar on cpu)	filled.empty	36828/36828
+height_mips vs surface_map (scalar on cpu)	filled.cursor	36828/36828
+height_mips vs surface_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	heightfield.samples	36828/36828
+height_mips vs surface_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	filled.samples	36828/36828
+height_mips vs surface_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	filled.empty	36828/36828
+height_mips vs surface_map (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	filled.cursor	36828/36828

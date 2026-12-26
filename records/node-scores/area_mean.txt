@@ -1,5 +1,5 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
 # changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
-area_mean vs area_mean_reference (scalar on cpu)	colour	36467/39756	y=1592 largest 13 by 0,1571,19,0,2	x=1632 largest 5 by 0,1608,23,1	z=1558 largest 9 by 0,1533,24,0,1	changed=17592/44193 of colour
-area_mean vs area_mean_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	colour	36423/39756	x=1616 largest 5 by 0,1606,9,1	z=1608 largest 9 by 0,1590,17,0,1	y=1564 largest 13 by 0,1553,9,0,2	changed=17592/44193 of colour
+area_mean vs area_mean_reference (scalar on cpu)	colour	75650/76584	x=671 largest 4 by 0,667,3,1	y=810 largest 4 by 0,805,4,1	z=618 largest 6 by 0,614,3,1	changed=16714/81021 of colour
+area_mean vs area_mean_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	colour	75709/76584	x=618 largest 4 by 0,617,0,1	y=689 largest 4 by 0,687,1,1	z=563 largest 6 by 0,562,0,1	changed=16707/81021 of colour

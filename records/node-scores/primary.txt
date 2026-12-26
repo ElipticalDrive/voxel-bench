@@ -1,4 +1,4 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
-primary vs pixel_rays (scalar on cpu)	hits	61380/61380
-primary vs pixel_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	hits	14287/24552	direction=9392 largest 5 by 0,2650,6661,81	place=9026 largest 720 by 0,477,874,1924,3190,1855,586,95,19,3,3	t=6117 largest 45 by 0,4661,1348,93,9,3,3
+primary vs pixel_rays (scalar on cpu)	hits	110484/110484
+primary vs pixel_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	hits	47874/73656	place=15576 largest 16777214 by 0,2029,3658,5223,3726,808,106,14,6,3,0,0,0,0,0,0,0,0,0,0,0,0,0,1,2	direction=17019 largest 5 by 0,1273,15700,46	t=11929 largest 5 by 0,9642,2276,11	footprint=7029 largest 1 by 0,7029	wrong cell=23	weights=775 largest 6 by 0,467,273,35	exit=459 largest 5 by 0,328,125,6	orientation=320 largest 16777216 by 0,312,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3

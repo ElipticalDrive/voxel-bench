@@ -1,5 +1,12 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
+# at=VALUE: the score of an end of a knob's range (`KNOB lowest`, `KNOB highest` in its key), the knob at VALUE; one at another VALUE is no record of it.
 # changed=N/TOTAL of INPUT: of TOTAL values of the output, N differ bit for bit from those of its input INPUT (of the output's type and item count; one field per such input); 0 fails the check.
-sharpen vs sharpen_reference (scalar on cpu)	colour	24552/24552	truth=2892 largest 1 by 0,2892	changed=16892/24552 of colour
-sharpen vs sharpen_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	colour	24552/24552	truth=2892 largest 1 by 0,2892	changed=16892/24552 of colour
+sharpen vs sharpen_reference (scalar on cpu)	colour	61380/61380	truth=2952 largest 1 by 0,2952	changed=18200/61380 of colour
+sharpen vs sharpen_reference (scalar on cpu; adapt lowest)	colour	61380/61380	at=0	truth=6416 largest 1 by 0,6416	changed=25440/61380 of colour
+sharpen vs sharpen_reference (scalar on cpu; strength highest)	colour	61380/61380	at=4	truth=6448 largest 4 by 0,5500,936,12	changed=18488/61380 of colour
+sharpen vs sharpen_reference (scalar on cpu; strength lowest)	colour	61380/61380	at=0	changed=0/61380 of colour
+sharpen vs sharpen_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	colour	61380/61380	truth=2952 largest 1 by 0,2952	changed=18200/61380 of colour
+sharpen vs sharpen_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; adapt lowest)	colour	61380/61380	at=0	truth=6416 largest 1 by 0,6416	changed=25440/61380 of colour
+sharpen vs sharpen_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; strength highest)	colour	61380/61380	at=4	truth=6448 largest 4 by 0,5500,936,12	changed=18488/61380 of colour
+sharpen vs sharpen_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; strength lowest)	colour	61380/61380	at=0	changed=0/61380 of colour
