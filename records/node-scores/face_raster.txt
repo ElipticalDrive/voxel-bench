@@ -1,6 +1,6 @@
 # Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
-face_raster vs face_rays (scalar on cpu; camera between; view odd; case tie first)	hits	65340/65340
-face_raster vs face_rays (scalar on cpu; case tie first)	hits	61380/61380
-face_raster vs face_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; camera between; view odd; case tie any)	hits	32747/65340	direction=31805 largest 4 by 0,13088,18673,44	place=22797 largest 3815264 by 0,1270,4662,6836,7597,2108,299,21,0,0,0,0,0,0,0,0,0,0,0,0,0,0,4	t=14139 largest 6 by 0,10797,3279,63	wrong cell=41	footprint=2271 largest 1 by 0,2271	orientation=4 largest 16777216 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,4
-face_raster vs face_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case tie any)	hits	37070/61380	place=15414 largest 13993440 by 0,1918,3481,5235,3874,785,97,12,6,3,0,0,0,0,0,0,0,0,0,0,0,0,0,1,2	direction=15657 largest 5 by 0,1113,14504,40	t=12171 largest 5 by 0,9909,2256,6	footprint=6852 largest 1 by 0,6852	wrong cell=3	orientation=3 largest 16777216 by 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3
+face_raster vs face_rays (scalar on cpu; camera between; view odd; case edge cast; case tie first)	hits	65340/65340
+face_raster vs face_rays (scalar on cpu; case edge cast; case tie first)	hits	61380/61380
+face_raster vs face_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; camera between; view odd; case edge any; case tie any)	hits	32752/65340	direction=31841 largest 4 by 0,13098,18699,44	place=22829 largest 104 by 0,1270,4664,6847,7614,2110,303,21	t=14161 largest 6 by 0,10807,3291,63	footprint=2271 largest 1 by 0,2271
+face_raster vs face_rays (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; case edge any; case tie any)	hits	37070/61380	place=15416 largest 396 by 0,1918,3482,5236,3877,785,97,12,6,3	direction=15660 largest 5 by 0,1113,14507,40	t=12171 largest 5 by 0,9911,2254,6	footprint=6852 largest 1 by 0,6852
