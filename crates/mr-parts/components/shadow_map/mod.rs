@@ -24,7 +24,7 @@ use crate::edges::{
     camera_data::View,
     light_share::{self, Shares},
     ray_query::{self, Exiting, Finds, Hit, Orientation, Plain, laid, panes::Panes},
-    the_world::lighting::{lights::{self, Extended, Light}, sky::sun},
+    the_world::lighting::{lights::{self, Extended, Light}, sky::direct},
 };
 use crate::nodes::light_shares::{self, Around, panes};
 use map::{Knobs, Map};
@@ -41,7 +41,7 @@ pub struct Node {
 }
 
 /// Casts the frame's maps, for the points its hits are shaded at (the hit
-/// moved off its face, `sky::sun::point`), for scalar code built together and its node's own `call` alike.
+/// moved off its face, `sky::direct::point`), for scalar code built together and its node's own `call` alike.
 #[inline]
 pub fn maps<S: Members, H: laid::Indexed<S> + ?Sized, C: Camera + ?Sized, Q: Finds + ?Sized, F: Members>(
     node: &mut Node, hits: &H, view: &View, cam: &C, ls: &lights::Value, query: &Q, f: F,
@@ -51,7 +51,7 @@ pub fn maps<S: Members, H: laid::Indexed<S> + ?Sized, C: Camera + ?Sized, Q: Fin
         .each()
         .enumerate()
         .filter(|(_, h)| h.material != 0)
-        .map(|(i, h)| sun::point(sun::at(&cam.ray(place(i), [view.w, view.h]), h.t), h.part::<Orientation>()))
+        .map(|(i, h)| direct::point(direct::at(&cam.ray(place(i), [view.w, view.h]), h.t), h.part::<Orientation>()))
         .collect();
     let across = f.holds::<Extended>();
     let cast = |l: &Light| Map::cast::<Plain, _>(l, across, node.far, &points, query, &node.knobs);

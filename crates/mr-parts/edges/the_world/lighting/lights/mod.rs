@@ -211,14 +211,14 @@ pub fn shape(l: &Light) -> Shape {
 }
 
 impl Shape {
-    /// Place `i` of pixel `px` on the shape, in units of 1 / `sky::sun::HALF`: the disc's
-    /// `sky::sun::place`, the square's `sky::sun::square`, the point's (0, 0).
+    /// Place `i` of pixel `px` on the shape, in units of 1 / `sky::direct::HALF`: the disc's
+    /// `sky::direct::place`, the square's `sky::direct::square`, the point's (0, 0).
     pub fn place(self, px: [u32; 2], i: u32) -> [i32; 2] {
-        use crate::edges::the_world::lighting::sky::sun;
+        use crate::edges::the_world::lighting::sky::direct;
         match self {
             Shape::Point => [0, 0],
-            Shape::Disc => sun::place(px, i),
-            Shape::Square => sun::square(px, i),
+            Shape::Disc => direct::place(px, i),
+            Shape::Square => direct::square(px, i),
         }
     }
 

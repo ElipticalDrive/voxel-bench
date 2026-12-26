@@ -1,6 +1,0 @@
-# Scores recorded by the guard: KEY, OUTPUT, EQUAL/TOTAL, KIND=COUNT[ largest STEPS by N0,N1,...]..., tab-separated.
-# Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
-sunlit_medium vs sunlit_medium_reference (scalar on cpu)	stretch.samples	113737/171864	kept=21995 largest 141 by 0,15677,3341,1443,897,221,273,117,26	added=51925 largest 125 by 0,45001,6417,417,45,32,10,3
-sunlit_medium vs sunlit_medium_reference (scalar on cpu; coloured_shadows without)	stretch.samples	113737/171864	kept=21995 largest 141 by 0,15677,3341,1443,897,221,273,117,26	added=51925 largest 125 by 0,45001,6417,417,45,32,10,3
-sunlit_medium vs sunlit_medium_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU)	stretch.samples	39576/61380	kept=17788 largest 127055 by 0,11596,4104,1240,352,204,92,92,44,12,32,4,4,0,0,4,0,8	added=17253 largest 532 by 0,12755,3535,817,119,14,4,4,3,1,1
-sunlit_medium vs sunlit_medium_reference (wgsl on gpu; NVIDIA GeForce RTX 5060 Laptop GPU; coloured_shadows without; share holds no colour)	stretch.samples	39576/61380	kept=17788 largest 127055 by 0,11596,4104,1240,352,204,92,92,44,12,32,4,4,0,0,4,0,8	added=17253 largest 532 by 0,12755,3535,817,119,14,4,4,3,1,1

@@ -30,16 +30,16 @@ pub type Is<'s> = crate::nodes::light_list_source::LightListSource<'s>;
 pub fn component() -> Component {
     Component {
         outputs: vec![crate::edges::the_world::port("lights").gives("lighting.lights")],
-        knobs: vec![KnobDecl { name: "seed", default: Some(1.0), doc: "which sunlight", step: 1.0, ..Default::default() }],
+        knobs: vec![KnobDecl { name: "seed", default: Some(1.0), doc: "which light", step: 1.0, ..Default::default() }],
         functions: vec![FnDecl {
             reads: vec![Read::State],
             writes: vec![Write::State, Write::Output { port: 0, how: Out::One }],
             apis: vec!["scalar"],
-            ..FnDecl::new("sun", Domain::Once)
+            ..FnDecl::new("lights", Domain::Once)
         }],
         meta: &[("is", "generator")],
         ..Component::new(
-            "Random sunlight, a new one each frame, for the checks of components: a direction in the upper half of space, a strength from 0 to 1.",
+            "A random direction light, a new one each frame, for the checks of components: a direction in the upper half of space, a strength from 0 to 1.",
             mr_core::node_maker(|k| Box::new(Node { seed: k.get("seed") as u32, frame: 0 })),
         )
     }

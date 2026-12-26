@@ -25,7 +25,7 @@ use mr_core::{
 
 const SCREEN: [u32; 2] = [64, 48];
 /// The spine shaded through a medium: primary rays (`prim`) and shading, two nodes with knobs.
-const MEDIUM: &str = "spine-sunlit-medium";
+const MEDIUM: &str = "spine-lit-medium";
 /// The spine, every node on the GPU.
 const ON_GPU: &str = "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu";
 const FRAMES: usize = 3;
@@ -434,7 +434,7 @@ fn frames(r: &dyn Isolated) -> Frames {
 #[test]
 fn a_restarted_worker_starts_over_with_its_knobs() {
     // The spine shaded through a medium: shadow maps and shafts, two nodes with knobs.
-    let name = "spine-sunlit-medium share=shadow_map";
+    let name = "spine-lit-medium share=shadow_map";
     if compiled(&structure(name), &mr_parts::library(), Options::default()).is_none() {
         return;
     }

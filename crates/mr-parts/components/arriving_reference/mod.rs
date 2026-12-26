@@ -1,7 +1,7 @@
 //! The reference of the light arriving from other surfaces, as plainly as it is stated ([`Brought`]'s
 //! `arriving`): from the point along the direction drawn for the pixel and frame as densely as the
 //! cosine to its orientation ([`arriving_lights::drawn`]), up to the knob `reach`: the sky where it
-//! meets nothing, else what it meets, oriented as the hit states, lit as `sky::sun::lit` states it
+//! meets nothing, else what it meets, oriented as the hit states, lit as `sky::direct::lit` states it
 //! at p + d t moved off the face, each light by its share asked there, one number or
 //! with the feature `coloured_shadows` one per colour,
 //! bouncing no further. It is stopped by every surface, but with the feature `transparency` the
@@ -19,7 +19,7 @@ use crate::edges::{
     arriving_light::Arriving,
     light_share::{self, Coloured, Shares},
     ray_query::{self, Behind, Exiting, Finds, Full, Hit, MeshTextured, Orientation, panes::{layers, layers_knob, through}},
-    the_world::{lighting::{lights, sky::{knobs, sun, Lights}}, materials::{self, Kept, transmission::{self, Transparent}}},
+    the_world::{lighting::{lights, sky::{direct, knobs, Lights}}, materials::{self, Kept, transmission::{self, Transparent}}},
 };
 use crate::directions;
 use crate::image::Rgb;
@@ -91,12 +91,12 @@ fn back<Q: Finds, L: Shares, F: Members>(a: &Around<Q, L, F>, ray: &Ray, reach: 
         if met.material == 0 {
             return Rgb(a.sky.sky);
         }
-        let q = sun::at(ray, met.t);
+        let q = direct::at(ray, met.t);
         let m = met.part::<Orientation>();
         let spot = ray_query::spot_on(met, ray, m);
-        let (c, off) = (a.pictures.seen().surface(spot, &a.list), sun::point(q, m));
+        let (c, off) = (a.pictures.seen().surface(spot, &a.list), direct::point(q, m));
         let share = |which| light_share::per_colour(&a.share, a.features.holds::<Coloured>(), off, which, px);
-        sun::lit(c, m, &a.sky, 1.0, &a.lights, off, faintest, |which, _, _| share(which))
+        direct::lit(c, m, &a.sky, 1.0, &a.lights, off, faintest, |which, _, _| share(which))
     };
     let Some(panes) = a.panes() else {
         return gives(&a.met(ray, reach).map_or(Hit::MISS, |h| h.to()), ray).0;

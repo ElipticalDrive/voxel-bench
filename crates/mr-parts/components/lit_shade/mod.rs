@@ -1,4 +1,4 @@
-//! Shading with the world's lights, one surface as `sky::sun::lit` states it, each light's share
+//! Shading with the world's lights, one surface as `sky::direct::lit` states it, each light's share
 //! asked of the node giving them (`light_share::per_colour`: one number, or per colour with the feature
 //! `coloured_shadows`) at the hit point, only where the light counts there and the face looks
 //! towards it. With the feature `bounces` the material's colour times the light arriving there from
@@ -21,7 +21,7 @@ use crate::edges::{
     medium_stretch::{Between, Stretches},
     ray_query::{self, Behind, Hit, Orientation, RayQuery, Set, panes::{layers, layers_knob}},
     sky_openness::{Occluded, Openness},
-    the_world::lighting::{lights, sky::{self, sun, Lighted, Lights}},
+    the_world::lighting::{lights, sky::{self, direct, Lighted, Lights}},
     the_world::materials::{self, transmission::{self, Transparent}},
 };
 use crate::image::Rgb;
@@ -42,10 +42,10 @@ fn shade<S: Members, L: Shares + ?Sized, O: Openness + ?Sized, A: Arriving + ?Si
     let c = pics.surface(h, list);
     let Some(asks) = asks else { return Rgb(c) };
     let n = h.part::<Orientation>();
-    let p = sun::point(sun::at(ray, h.t), n);
+    let p = direct::point(direct::at(ray, h.t), n);
     // Bounced light brings what an open sky stands for: with it the sky's light is whole.
     let open = if asks.arriving.is_some() { 1.0 } else { asks.openness.map_or(1.0, |o| o.open(p, n, px)) };
-    let own = sun::lit(c, n, asks.sky, open, asks.lights, p, faintest, |which, _, _| light_share::per_colour(asks.share, asks.coloured, p, which, px));
+    let own = direct::lit(c, n, asks.sky, open, asks.lights, p, faintest, |which, _, _| light_share::per_colour(asks.share, asks.coloured, p, which, px));
     let Some(arriving) = asks.arriving else { return own };
     let brought = arriving.arriving(p, n, px);
     Rgb([0, 1, 2].map(|k| own[k] + c[k] * brought[k]))
@@ -54,7 +54,7 @@ fn shade<S: Members, L: Shares + ?Sized, O: Openness + ?Sized, A: Arriving + ?Si
 /// The same per pixel, in WGSL.
 const WGSL: &str = concat!(
     materials::seen_wgsl!("hits"),
-    sky::sun::shade_wgsl!("hits", "materials", "sky", "lights", "camera"),
+    sky::direct::shade_wgsl!("hits", "materials", "sky", "lights", "camera"),
     "
 $with lighting
 fn $self.open(px: vec2<u32>, origin: vec3<f32>, n: vec3<f32>) -> f32 {

@@ -2,7 +2,7 @@
 //! node how much of each light is seen from a point (`edges::light_share`), and where they are asked
 //! for how open the sky is there (`edges::sky_openness`) and the light arriving from other surfaces
 //! (`edges::arriving_light`), so any technique finding one goes with any finding the others. Its definition: the hit point is the camera's ray for the pixel at
-//! the hit's `t`, moved off the face along the hit's orientation (`sky::sun::point`); the ambient
+//! the hit's `t`, moved off the face along the hit's orientation (`sky::direct::point`); the ambient
 //! term is the material's colour times the sky's light on the face's side; the direct term of each
 //! light is the material's colour times the light's strength at the hit point times max(0, n .
 //! toward) times the share of it seen from there, one number, or with coloured shadows one per

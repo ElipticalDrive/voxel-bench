@@ -2,10 +2,10 @@
 //! ray meets nothing (the sky), and the light falling on a face by the axis direction it faces
 //! (+x, -x, +y, -y, +z, -z), a factor of the face's colour (1: its colour as it is). A plain value
 //! set at an input node by the world; read from no words, all zeros (a black sky, no light).
+pub mod direct;
 pub mod knobs;
 pub mod lit;
 pub mod seen_through;
-pub mod sun;
 
 use mr_core::{ApiType, Category, Difference, ElementPart, Field, Number, Port, Stored, TypePart, Value, Vec3, math::rounding_steps};
 

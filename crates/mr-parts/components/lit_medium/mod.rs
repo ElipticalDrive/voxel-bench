@@ -10,7 +10,7 @@
 //! e_i q_i of 1 - exp(-tau(a, S)), e_i = exp(-tau(a, S (i / steps))) and q_i =
 //! `sky::seen_through::share`(tau(t_i, S / steps)), what the part takes away, without cancellation;
 //! s the sum (`crate::mean::Exact`) over the parts, each times the share of the light seen from its
-//! middle, the ray at a + S ((i + 1/2) / steps) (`sky::sun::at`): asked of the node giving the
+//! middle, the ray at a + S ((i + 1/2) / steps) (`sky::direct::at`): asked of the node giving the
 //! shares (one number, or per colour with the feature `coloured_shadows`), so any technique for
 //! shadows goes with it. The parts' shares telescope: where every part sees the whole light s is
 //! 1 - exp(-tau(a, S)) up to rounding, the medium's closed form with the light scattered in. Without
@@ -144,7 +144,7 @@ pub fn component() -> Component {
     crate::featured::by_view(Component {
         inputs: medium_stretches::ports_lit(),
         outputs: vec![medium_stretches::stretch().carries("share")],
-        knobs: crate::edges::the_world::lighting::sky::knobs::SUNLIT_MEDIUM.to_vec(),
+        knobs: crate::edges::the_world::lighting::sky::knobs::LIT_MEDIUM.to_vec(),
         functions: vec![medium_stretches::function(vec!["scalar", "wgsl"], LIT)],
         code: vec![("wgsl", WGSL), ("scalar", crate::featured::featured_code!("stretch"; [coloured_shadows, lighting]))],
         meta: &[("is", "technique"), ("scattering", "seen_through")],

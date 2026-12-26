@@ -36,7 +36,7 @@ fn native_callers_make_no_indirect_call_of_open_functions_compiled_in() {
     let _keep = mr_core::Keep::new();
     let mut seen = 0;
     // Beside the shipped programs, the native callers of open functions a setting chooses.
-    for (name, g) in shipped_and(&["spine walk=brute_walk", "spine-sunlit view.extent=1"]) {
+    for (name, g) in shipped_and(&["spine walk=brute_walk", "spine-lit view.extent=1"]) {
         let (dynamic, through) = counted(&g, Options { fuse: false, ..Options::default() });
         if through == 0 {
             // No open function called natively (on a device, or none at all).
@@ -106,7 +106,7 @@ fn shadowed(query: &str) -> BuiltStructure {
         let plain = s.node("brute_walk").named("plain");
         let prim = s.node("primary").named("prim");
         let shade = s.node("lit_shade").named("shade");
-        let sun = s.node("random_sunlight").named("sun");
+        let light = s.node("random_direction_light").named("light");
         store.read("changes", world);
         walk.read("volume", store.out("volume"));
         plain.read("volume", store.out("volume"));
@@ -115,10 +115,10 @@ fn shadowed(query: &str) -> BuiltStructure {
         shade.read("hits", prim.out("hits"));
         shade.read("materials", world);
         shade.read("sky", world);
-        shade.read("lights", sun.out("lights"));
+        shade.read("lights", light.out("lights"));
         shade.read("camera", cam.out("camera"));
         let caster = if query == "walk" { walk } else { plain };
-        mr_testing::shared(s, "shadow_map", None, view, sun.out("lights"), [cam, caster, prim, shade]);
+        mr_testing::shared(s, "shadow_map", None, view, light.out("lights"), [cam, caster, prim, shade]);
         prim.read("view", view);
         shade.read("view", view);
         s.output(shade.out("colour")).named("image");

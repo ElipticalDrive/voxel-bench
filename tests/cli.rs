@@ -214,7 +214,7 @@ fn an_unknown_component_is_named() {
 fn a_feature_no_view_requests_is_said() {
     let out = std::env::temp_dir().join(format!("mr-cli-left-{}.ppm", std::process::id()));
     let image = format!("image=file:{}", out.display());
-    let (ok, _, why) = multirenderer(&["run", "spine-sunlit", "32x20", &image]);
+    let (ok, _, why) = multirenderer(&["run", "spine-lit", "32x20", &image]);
     let _ = std::fs::remove_file(&out);
     assert!(ok && why.contains("`extent`") && why.contains("`view`"), "{why}");
 }

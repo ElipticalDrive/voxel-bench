@@ -28,7 +28,7 @@ const MOST: u32 = 16;
 
 const WGSL: &str = concat!(
     crate::random::hash_wgsl!(),
-    sky::sun::place_wgsl!(),
+    sky::direct::place_wgsl!(),
     field::map::quotient_wgsl!(),
     light_shares::seen_wgsl!(),
     "

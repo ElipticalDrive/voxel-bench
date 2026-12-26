@@ -66,14 +66,14 @@ fn a_shipped_structure_gives_its_colour_clipped_at_its_headroom() {
     }
 }
 
-/// The sunlit writers too: spine-sunlit, its light reaching above 1, clipped at headroom 0
+/// The lit writers too: spine-lit, its light reaching above 1, clipped at headroom 0
 /// and not at 2, on the CPU and the GPU.
 #[test]
-fn a_sunlit_writer_gives_its_colour_clipped_at_its_headroom() {
-    let top = clipped_at_the_headroom("spine-sunlit").expect("the CPU");
-    assert!(top > 1.0, "spine-sunlit: nothing above 1 at headroom 2 ({top})");
-    if let Some(top) = clipped_at_the_headroom("spine-sunlit walk.place=gpu prim.place=gpu shade.place=gpu") {
-        assert!(top > 1.0, "spine-sunlit on the GPU: nothing above 1 at headroom 2 ({top})");
+fn a_lit_writer_gives_its_colour_clipped_at_its_headroom() {
+    let top = clipped_at_the_headroom("spine-lit").expect("the CPU");
+    assert!(top > 1.0, "spine-lit: nothing above 1 at headroom 2 ({top})");
+    if let Some(top) = clipped_at_the_headroom("spine-lit walk.place=gpu prim.place=gpu shade.place=gpu") {
+        assert!(top > 1.0, "spine-lit on the GPU: nothing above 1 at headroom 2 ({top})");
     }
 }
 

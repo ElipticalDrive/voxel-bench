@@ -17,7 +17,7 @@ use crate::edges::{
     arriving_light::Arriving,
     light_share::{self, Coloured, Shares},
     ray_query::{self, Finds, Hit, MeshTextured, Orientation, panes::{layers, layers_knob}},
-    the_world::{lighting::{lights, sky::{knobs, sun, Lights}}, materials::{self, Kept, transmission::{self, Transparent}}},
+    the_world::{lighting::{lights, sky::{direct, knobs, Lights}}, materials::{self, Kept, transmission::{self, Transparent}}},
 };
 use crate::image::Rgb;
 use crate::nodes::arriving_lights::{self, Around};
@@ -55,12 +55,12 @@ impl<Q: Finds, L: Shares, F: Members> Bounce<Q, L, F> {
     #[inline]
     fn given<S: Members>(&self, b: &Hit<S>, ray: &Ray, px: [u32; 2]) -> Rgb {
         let a = &self.around;
-        let at = sun::at(ray, b.t);
+        let at = direct::at(ray, b.t);
         let m = b.part::<Orientation>();
         // Along a bounce ray no camera made: read at a point.
         let spot = ray_query::spot_on(b, ray, m);
-        let (c, from, coloured) = (a.pictures.seen().surface(spot, &a.list), sun::point(at, m), a.features.holds::<Coloured>());
-        sun::lit(c, m, &a.sky, 1.0, &a.lights, from, self.faintest, |which, _, _| light_share::per_colour(&a.share, coloured, from, which, px))
+        let (c, from, coloured) = (a.pictures.seen().surface(spot, &a.list), direct::point(at, m), a.features.holds::<Coloured>());
+        direct::lit(c, m, &a.sky, 1.0, &a.lights, from, self.faintest, |which, _, _| light_share::per_colour(&a.share, coloured, from, which, px))
     }
 }
 

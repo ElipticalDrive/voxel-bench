@@ -182,7 +182,7 @@ fn media_beyond_their_reach_are_not_seen() {
     for between in [0.0, 1.0] {
         let at = |reach: f64| {
             let fields = [("media", 1.0), ("transparency", 1.0), ("media_between_surfaces", between), ("media_reach", reach)];
-            let of = |shade, seen| picture("spine-sunlit-medium", &fields, &[("shade", shade), ("seen", seen)], "lakes", false).expect("the CPU");
+            let of = |shade, seen| picture("spine-lit-medium", &fields, &[("shade", shade), ("seen", seen)], "lakes", false).expect("the CPU");
             let (technique, reference) = (of("lit_shade", "through_media"), of("lit_reference", "through_media_reference"));
             let off = apart(&technique, &reference);
             assert!(off < 1.0 / 4096.0, "between surfaces {between} at {reach}: {off} off the references");
@@ -336,12 +336,12 @@ fn a_change_of_a_reach_leaves_stale_the_nodes_reading_it_alone() {
         let p = compiled(&structure(name), &mr_parts::library(), options).expect("the CPU").unwrap_or_else(|e| panic!("{name}: {e:?}"));
         p.incomplete(knob, 512.0).into_iter().map(|n| n.to_string()).collect::<Vec<_>>()
     };
-    assert_eq!(stale("spine-sunlit-medium view.media=1", "light_reach"), ["share"]);
-    assert_eq!(stale("spine-sunlit-medium view.media=1", "media_reach"), ["seen"]);
+    assert_eq!(stale("spine-lit-medium view.media=1", "light_reach"), ["share"]);
+    assert_eq!(stale("spine-lit-medium view.media=1", "media_reach"), ["seen"]);
     for knob in ["light_reach", "media_reach"] {
         assert!(stale("spine", knob).is_empty(), "{knob}");
     }
-    for (name, reading) in [("spine", &["prim"][..]), ("spine-sunlit-medium view.media=1", &["prim"]), ("faces", &["raster"]), ("spine-transparency", &["rays"]), ("spine-transparency view.transparency=1", &["rays", "shade"])] {
+    for (name, reading) in [("spine", &["prim"][..]), ("spine-lit-medium view.media=1", &["prim"]), ("faces", &["raster"]), ("spine-transparency", &["rays"]), ("spine-transparency view.transparency=1", &["rays", "shade"])] {
         assert_eq!(stale(name, "view_reach"), reading, "{name}");
     }
 }

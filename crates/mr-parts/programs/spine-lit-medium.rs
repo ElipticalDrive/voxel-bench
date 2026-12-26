@@ -1,9 +1,9 @@
 //! The spine shaded under the world's lights, seen through the world's media lit by its lights: light
-//! shafts by sunlit_medium over the stretches of the camera's rays through_media walks. The share of each light a hit or a point of a medium sees is found by one
+//! shafts by lit_medium over the stretches of the camera's rays through_media walks. The share of each light a hit or a point of a medium sees is found by one
 //! node, by shadow rays through the same walk.
 use mr_core::structure::{Build, Structure};
 use mr_parts::parts::{
-    Dda, DenseGrid, LightRays, LitShade, PinholeCamera, Primary, SunlitMedium, ThroughMedia,
+    Dda, DenseGrid, LightRays, LitMedium, LitShade, PinholeCamera, Primary, ThroughMedia,
 };
 
 /// The renderer.
@@ -21,7 +21,7 @@ impl Build for Renderer {
         let prim = s.add(Primary).named("prim");
         let share = s.add(LightRays).named("share");
         let shade = s.add(LitShade).named("shade");
-        let shafts = s.add(SunlitMedium).named("shafts");
+        let shafts = s.add(LitMedium).named("shafts");
         let seen = s.add(ThroughMedia).named("seen");
         cam.view(view);
         store.changes(world);

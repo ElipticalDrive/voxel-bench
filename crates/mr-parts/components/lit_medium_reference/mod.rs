@@ -120,7 +120,7 @@ pub fn component() -> Component {
     crate::featured::by_view(Component {
         inputs: medium_stretches::ports_lit(),
         outputs: vec![medium_stretches::stretch().carries("share")],
-        knobs: crate::edges::the_world::lighting::sky::knobs::SUNLIT_MEDIUM.to_vec(),
+        knobs: crate::edges::the_world::lighting::sky::knobs::LIT_MEDIUM.to_vec(),
         functions: vec![medium_stretches::function(vec!["scalar"], LIT)],
         code: vec![("scalar", crate::featured::featured_code!("stretch"; [coloured_shadows, lighting]))],
         meta: &[("is", "reference"), ("scattering", "seen_through")],

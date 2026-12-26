@@ -1,5 +1,5 @@
 //! A generator of fields of colour like rendered ones, for the checks of components: per pixel
-//! and channel an albedo times a light, the light a sum of a sun's share and an ambient one,
+//! and channel an albedo times a light, the light a sum of a direct share and an ambient one,
 //! each factor drawn as [`crate::random`] says and every product and sum rounded in f32, so the
 //! values carry low bits as shading leaves them (where `random_colours` lies on a grid of
 //! 2^-22, on which sums and differences are often exact); in [0, 4), over the grid of the
@@ -18,12 +18,12 @@ struct Node {
     seed: u32,
 }
 
-/// Channel `k` of pixel `i` of seed word `s`: albedo times (sun times facing plus ambient),
+/// Channel `k` of pixel `i` of seed word `s`: albedo times (direct times facing plus ambient),
 /// below 4.
 pub(crate) fn shaded(s: u32, i: u32, k: u32) -> f32 {
     let draw = |n: u32, lo: f32, hi: f32| number(hash(s ^ (12 * i + 4 * k + n)), lo, hi, &[lo, hi.next_down()]);
-    let (albedo, sun, facing, ambient) = (draw(0, 0.0, 1.0), draw(1, 0.0, 3.0), draw(2, 0.0, 1.0), draw(3, 0.0, 1.0));
-    (albedo * (sun * facing + ambient)).min(4f32.next_down())
+    let (albedo, direct, facing, ambient) = (draw(0, 0.0, 1.0), draw(1, 0.0, 3.0), draw(2, 0.0, 1.0), draw(3, 0.0, 1.0));
+    (albedo * (direct * facing + ambient)).min(4f32.next_down())
 }
 
 impl DynNode for Node {

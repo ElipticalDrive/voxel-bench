@@ -36,7 +36,7 @@ fn asking(g: &BuiltStructure, extent: bool) -> BuiltStructure {
 fn sized_sun(g: &BuiltStructure) -> BuiltStructure {
     let mut g = g.clone();
     let knobs = vec![("hour".into(), 10.0), ("latitude".into(), 45.0), ("sun_size".into(), 0.3)];
-    let (component, id) = ("day_sunlight".into(), "sun".into());
+    let (component, id) = ("day_light".into(), "sun".into());
     g.nodes.push(NodeSpec { id, component, knobs, unit: None, api: None, on: vec![], by: None, places: Default::default() });
     for reader in ["share", "shade"] {
         edge_mut(&mut g, "world", &format!("{reader}.lights")).from = end("sun.lights");
@@ -79,7 +79,7 @@ fn third_fed(g: &BuiltStructure) -> Vec<u32> {
 #[test]
 fn rays_across_lights_made_without_the_extent_shade_as_one_ray_each_bit_for_bit() {
     let _keep = mr_core::Keep::new();
-    let soft = structure("spine-sunlit view.extent=1");
+    let soft = structure("spine-lit view.extent=1");
     assert!(asks_extent(&soft), "the soft structure asks the extent");
     let without = asking(&soft, false);
     // One ray towards each light's centre, by another component.
@@ -101,10 +101,10 @@ fn rays_across_lights_made_without_the_extent_shade_as_one_ray_each_bit_for_bit(
 fn a_view_asking_the_extent_is_refused_for_a_structure_holding_a_hard_reader() {
     let lib = with_one_ray();
     // The spine, each light's share found by one ray.
-    let mut hard = structure("spine-sunlit");
+    let mut hard = structure("spine-lit");
     mr_testing::node_mut(&mut hard, "share").component = "one_ray".into();
     // A medium's shares found so, those of the surfaces behind it by rays across the lights.
-    let mut medium = structure("spine-sunlit-medium");
+    let mut medium = structure("spine-lit-medium");
     medium.nodes.push(mr_testing::node_of("beams", "one_ray"));
     let read: Vec<_> = medium.edges.iter().filter(|e| e.to.node == "share").cloned().collect();
     medium.edges.extend(read.into_iter().map(|mut e| {

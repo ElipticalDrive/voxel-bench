@@ -1,6 +1,6 @@
 //! The correctly rounded weighted mean of f32 values, written once for the techniques whose
 //! output is a mean (Kuwahara's smoothing, the binomial blur), and their correctly rounded sum
-//! for those whose output is a sum (the sun-lit shaders): the exact sum `Σ w x` of the
+//! for those whose output is a sum (the lit shaders): the exact sum `Σ w x` of the
 //! values `x` times whole weights `w`, then one quotient by `Σ w` (by 1 for the sum) rounded to
 //! the nearest f32, ties to even ([`Exact`] in Rust, [`exact_wgsl!`] in WGSL, the same words;
 //! [`sum`] and `exact_sum2` for a few values). A sum so formed is what an f32 addition gives

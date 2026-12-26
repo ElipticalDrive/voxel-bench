@@ -13,7 +13,7 @@ const LIGHTS: &str = "world.lighting.lights";
 /// The shipped structure asking the lights' size, its view close above the top (at y = 1) of the
 /// middle one of the blocks at x = 0, 2, 4 and wholly on it.
 fn over_the_block() -> BuiltStructure {
-    let mut g = structure("spine-sunlit view.extent=1");
+    let mut g = structure("spine-lit view.extent=1");
     let eye = [("x", 2.5), ("y", 1.5), ("z", 0.49), ("tx", 2.5), ("ty", 1.0), ("tz", 0.5)];
     for (field, value) in eye.into_iter().chain([("w", f64::from(SIDE)), ("h", f64::from(SIDE))]) {
         set_field(&mut g, "view", field, Some(value));

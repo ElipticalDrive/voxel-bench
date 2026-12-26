@@ -1272,13 +1272,13 @@ fn a_structure_drawn_asks_for_the_light_and_the_media_it_holds() {
     let (lit, media) = (("lighting".to_string(), 1.0), ("media".to_string(), 1.0));
     let calls = |g: &BuiltStructure| mr_testing::compile_feeding(g, &lib, compared(false)).unwrap_or_else(|e| panic!("{e:?}")).calls();
     let finds = |g: &BuiltStructure, node: &str| calls(g).iter().any(|c| c.split('.').next() == Some(node));
-    let drawn = bare("spine-sunlit-medium");
+    let drawn = bare("spine-lit-medium");
     let (made, fields) = of(&drawn);
     assert_eq!(fields, [lit.clone(), media]);
     for node in ["share", "shafts"] {
         assert!(finds(&made, node) && !finds(&drawn, node), "{node}: {:?}, drawn {:?}", calls(&made), calls(&drawn));
     }
-    assert_eq!(of(&bare("spine-sunlit")).1, [lit]);
+    assert_eq!(of(&bare("spine-lit")).1, [lit]);
     let mut refused = drawn;
     refused.edges.retain(|e| e.to != end("seen.stretch"));
     assert!(of(&refused).1.iter().all(|(f, _)| f == "lighting"));

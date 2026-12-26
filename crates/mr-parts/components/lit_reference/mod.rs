@@ -1,5 +1,5 @@
 //! The reference of shading by the world's lights, the share of each seen from a point given by
-//! another node, as plainly as it is stated. One surface is shaded as `sky::sun::lit` states it
+//! another node, as plainly as it is stated. One surface is shaded as `sky::direct::lit` states it
 //! ([`Node::surface`]), a light's share asked at the hit point, one number or with the feature
 //! `coloured_shadows` one per colour. With the feature `bounces` its colour gains the material's
 //! colour times the light arriving at the hit point from other surfaces, with the feature
@@ -21,7 +21,7 @@ use crate::edges::{
     medium_stretch::{Between, Stretches},
     ray_query::{self, Behind, Full, Hit, Orientation, RayQuery, Set, panes::{layers, layers_knob, through}},
     sky_openness::{Occluded, Openness},
-    the_world::lighting::{lights, sky::{sun, Lighted, Lights}},
+    the_world::lighting::{lights, sky::{direct, Lighted, Lights}},
     the_world::materials::{self, transmission::{self, Transparent}},
 };
 use crate::image::Rgb;
@@ -61,8 +61,8 @@ impl Node {
             return Rgb(asks.sky.sky);
         }
         let (n, c) = (h.part::<Orientation>(), a.seen.surface(h, a.list));
-        let p = sun::point(sun::at(ray, h.t), n);
-        let lit = |open| sun::lit(c, n, asks.sky, open, asks.lights, p, self.faintest, |which, _, _| light_share::per_colour(asks.share, asks.coloured, p, which, a.px));
+        let p = direct::point(direct::at(ray, h.t), n);
+        let lit = |open| direct::lit(c, n, asks.sky, open, asks.lights, p, self.faintest, |which, _, _| light_share::per_colour(asks.share, asks.coloured, p, which, a.px));
         match (asks.arriving, asks.openness) {
             (Some(others), _) => {
                 let (own, brought) = (lit(1.0), others.arriving(p, n, a.px));

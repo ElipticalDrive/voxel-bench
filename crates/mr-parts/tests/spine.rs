@@ -520,7 +520,7 @@ fn knobs_change_live() {
     // A knob whose value the code of the rays into the open holds: rebuilt, and the picture is that
     // of the program compiled with it.
     for place in ["cpu", "gpu"] {
-        let of = |reach| structure(&format!("spine-sunlit view.occlusion=1 openness.place={place} openness.reach={reach}"));
+        let of = |reach| structure(&format!("spine-lit view.occlusion=1 openness.place={place} openness.reach={reach}"));
         let [mut p, mut want] = match [2, 8].map(|reach| Program::compile(&of(reach), &lib).map(mr_testing::fed)) {
             [Ok(p), Ok(want)] => [p, want],
             [Err(e), _] if unopened(&e) => continue,

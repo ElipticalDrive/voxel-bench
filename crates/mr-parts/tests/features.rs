@@ -177,7 +177,7 @@ fn done(p: &Program) -> [Vec<String>; 3] {
 fn unlit_the_world_s_lights_leave_no_trace() {
     for places in ["", " walk.place=gpu prim.place=gpu shade.place=gpu"] {
         for asked in ["", " view.occlusion=1", " view.bounces=1 view.coloured_shadows=1 view.extent=1"] {
-            let lit = format!("spine-sunlit{asked}{places}");
+            let lit = format!("spine-lit{asked}{places}");
             let Some((image, sources, p)) = rendered(&lit, Some(0.0)) else { continue };
             let mut plain = built(|s| by_side(s, !places.is_empty()));
             set_field(&mut plain, "view", "lighting", Some(0.0));
@@ -216,7 +216,7 @@ fn an_unlit_medium_takes_light_away_and_adds_none() {
         (worlds.iter().find(|w| w.0 == mr_testing::tests_world()).expect("the world").1.feed)(path)
     }
     let picture = |technique: &str, media: i32, gpu: bool| {
-        let mut g = mr_testing::structure(&format!("spine-sunlit-medium view.lighting=0 view.media={media}"));
+        let mut g = mr_testing::structure(&format!("spine-lit-medium view.lighting=0 view.media={media}"));
         mr_testing::node_mut(&mut g, "shafts").component = technique.into();
         show(&mut g, "hits", "prim.hits");
         if gpu {
@@ -240,7 +240,7 @@ fn an_unlit_medium_takes_light_away_and_adds_none() {
         let hits = mr_testing::hits8(&of("hits"), (SIZE[0] * SIZE[1]) as usize);
         Some((colours, hits, seen.recorded(), fed.program))
     };
-    let techniques = [("fog", true), ("sunlit_medium", true), ("froxel_medium", false), ("fog_reference", false), ("sunlit_medium_reference", false)];
+    let techniques = [("fog", true), ("lit_medium", true), ("froxel_medium", false), ("fog_reference", false), ("lit_medium_reference", false)];
     for (technique, gpu) in techniques.into_iter().flat_map(|(t, wgsl)| [(t, false), (t, true)].into_iter().filter(move |p| wgsl || !p.1)) {
         let (Some((clear, hits, ..)), Some((got, _, sources, p))) = (picture(technique, 0, gpu), picture(technique, 1, gpu)) else { continue };
         let at = format!("{technique}, gpu {gpu}");
@@ -335,7 +335,7 @@ fn every_shipped_structure_supports_per_output_what_its_views_request() {
     // Beside the shipped programs, the components a setting chooses in them.
     let set = &[
         "spine walk=brute_walk",
-        "spine-sunlit view.extent=1",
+        "spine-lit view.extent=1",
         "faces raster=hardware_face_raster raster.place=gpu shade.place=gpu",
         "blocks bvh=hardware_box_query prim.place=gpu shade.place=gpu",
     ];

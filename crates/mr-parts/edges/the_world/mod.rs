@@ -51,9 +51,9 @@ pub fn port(name: &'static str) -> Port {
 /// picked by hand first: the geometry (picked scripts, random cells growing and shrinking, a
 /// world held in part, its parts arriving and leaving), the colours, the pictures, the light let
 /// through, the sky (picked, random, a day's), the lights (a day's sun with a direction and a
-/// point light, before the sun alone and a random sun) and the media (of every shape, before one
-/// filling all of space). `stated_cells` is for tests planting a world by its knobs, no check's
-/// input.
+/// point light, before the sun alone and a random direction light) and the media (of every
+/// shape, before one filling all of space). `stated_cells` is for tests planting a world by its
+/// knobs, no check's input.
 const GENERATORS: &[&str] = &[
     "picked_changes",
     "random_changes",
@@ -68,8 +68,8 @@ const GENERATORS: &[&str] = &[
     "random_lights",
     "day_lights",
     "light_mix",
-    "day_sunlight",
-    "random_sunlight",
+    "day_light",
+    "random_direction_light",
     "varied_media",
     "one_medium",
 ];

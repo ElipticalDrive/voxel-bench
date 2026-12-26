@@ -4,7 +4,7 @@
 use crate::edges::{
     light_share,
     ray_query::{RayQuery, Set, panes::{Panes, Passes, exactly}},
-    the_world::lighting::{lights::{self, Light}, sky::sun},
+    the_world::lighting::{lights::{self, Light}, sky::direct},
 };
 use mr_core::Ray;
 
@@ -38,9 +38,9 @@ pub fn seen_fraction<I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?
     sampled(query, panes, origin, light, far, across, cells.into_iter())
 }
 
-/// Place `(x, y)` on a light's shape as the techniques draw it, in units of 1 / `sky::sun::HALF`.
+/// Place `(x, y)` on a light's shape as the techniques draw it, in units of 1 / `sky::direct::HALF`.
 pub fn drawn([x, y]: [i32; 2]) -> [f64; 2] {
-    [x, y].map(|c| f64::from(c) / f64::from(sun::HALF))
+    [x, y].map(|c| f64::from(c) / f64::from(direct::HALF))
 }
 
 /// The share of `light` seen from `origin`, in `N` numbers: the mean over rays up to it
@@ -76,7 +76,7 @@ mod tests {
     }
 
     /// A roof: the plane y = 1 where x is at least `edge` (every z), met within tmax. Seen from the
-    /// origin with the sun straight up (u = +x, v = -z), it blocks the disc of radius r where its x
+    /// origin with the light straight up (u = +x, v = -z), it blocks the disc of radius r where its x
     /// is at least edge / r: a straight outline.
     struct Roof {
         edge: f32,
@@ -144,13 +144,13 @@ mod tests {
             let sum: f64 = (0..m).map(|i| sampled::<_, _, _, _, _, 1>(&roof, None::<&Panes<Roof>>, [0.0; 3], &light(RADIUS), FAR, true, (0..rays).map(|k| drawn(place([i % 64, i / 64], k))))[0]).sum();
             sum / f64::from(m)
         };
-        let right = mean(&sun::place);
+        let right = mean(&direct::place);
         assert!((right - truth).abs() <= limit, "the technique's places: mean {right}, true {truth}, limit {limit}");
         let one_half = mean(&|px, k| {
-            let [a, b] = sun::place(px, k);
+            let [a, b] = direct::place(px, k);
             [-a.abs(), b]
         });
-        let halved = mean(&|px, k| sun::place(px, k).map(|c| c / 2));
+        let halved = mean(&|px, k| direct::place(px, k).map(|c| c / 2));
         for (name, wrong) in [("one half of the disc", one_half), ("the radius halved", halved)] {
             assert!((wrong - truth).abs() > 4.0 * limit, "{name}: mean {wrong}, true {truth}, limit {limit}");
         }

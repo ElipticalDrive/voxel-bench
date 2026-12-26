@@ -106,9 +106,9 @@ fn a_part_filling_a_box_is_a_ray_per_part() {
         let k = case % SLICES;
         let from = f() * 128.0;
         let query = Roof { from, to: from + f() * 64.0, ..far };
-        let sun = Light::direction(lights::unit([f() - 0.5, f() + 0.1, f() - 0.5]), [f(), f(), f()], 0.0);
+        let light = Light::direction(lights::unit([f() - 0.5, f() + 0.1, f() - 0.5]), [f(), f(), f()], 0.0);
         let lamp = Light::point([f() * 5.0, 2.0 + f() * 9.0, f() * 128.0], [f() * 50.0; 3]);
-        let ls = [sun, lamp, sun];
+        let ls = [light, lamp, light];
         let got = picture(1, 1, slice(k), &ls, &query);
         let want = asked(1, slice(k), &ls, |i, p| {
             let sees = medium_stretches::sees(&query, &ls[i], p);
@@ -145,13 +145,13 @@ fn a_light_blocked_for_half_the_slices_darkens_only_those() {
 /// beginning among them.
 #[test]
 fn beyond_the_last_slice_a_share_per_part() {
-    let sun = [Light::direction([0.0, 1.0, 0.0], [1.0, 0.5, 0.25], 0.0)];
+    let ls = [Light::direction([0.0, 1.0, 0.0], [1.0, 0.5, 0.25], 0.0)];
     let query = Roof { wall: 200.0, from: 160.0, to: 1000.0 };
     let m = (128.0, 72.0);
-    let got = picture(32, 9, m, &sun, &query);
-    assert_eq!(bits(&got), bits(&asked(9, m, &sun, |_, p| medium_stretches::sees(&query, &sun[0], p))));
+    let got = picture(32, 9, m, &ls, &query);
+    assert_eq!(bits(&got), bits(&asked(9, m, &ls, |_, p| medium_stretches::sees(&query, &ls[0], p))));
     for all in [1.0, 0.0] {
-        assert_ne!(bits(&got), bits(&asked(9, m, &sun, |_, _| [all; 3])), "of every part {all}");
+        assert_ne!(bits(&got), bits(&asked(9, m, &ls, |_, _| [all; 3])), "of every part {all}");
     }
 }
 

@@ -19,7 +19,7 @@ use crate::edges::{
     camera, camera_data,
     light_share::{self, COLOUR},
     medium_stretch::{self, Seen},
-    the_world::{self, lighting::{lights::{self, Light}, media::{self, Medium}, sky::{self, sun}}},
+    the_world::{self, lighting::{lights::{self, Light}, media::{self, Medium}, sky::{self, direct}}},
 };
 #[cfg(test)]
 use crate::edges::ray_query::{RayQuery, Set};
@@ -170,11 +170,11 @@ pub fn through(
     shared: impl Fn(usize, f32, [f32; 3]) -> [f32; 3],
 ) -> Seen {
     let n = steps as f32;
-    let added = lights::summed([0.0; 3], m.scattering, ls, sun::at(ray, from + length * 0.5), faintest, |light, _| {
+    let added = lights::summed([0.0; 3], m.scattering, ls, direct::at(ray, from + length * 0.5), faintest, |light, _| {
         let mut parts = [crate::mean::Exact::default(); 3];
         for i in 0..steps {
             let t = from + length * ((i as f32 + 0.5) / n);
-            let seen = shared(light, t, sun::at(ray, t));
+            let seen = shared(light, t, direct::at(ray, t));
             if seen != [0.0; 3] {
                 let before = m.depth(ray, from, length * (i as f32 / n));
                 let part = m.depth(ray, from + length * (i as f32 / n), length / n);

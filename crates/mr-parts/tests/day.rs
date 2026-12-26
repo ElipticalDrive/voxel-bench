@@ -1,6 +1,6 @@
 //! A day's light in a frame: the spine shaded by shadow rays under the sun and sky of the
-//! generators of an hour (`day_sunlight`, `day_lights`) renders, and two hours give different
-//! images. A world with a sky (one feeding lights and sky) feeds the sunlight of the same
+//! generators of an hour (`day_light`, `day_lights`) renders, and two hours give different
+//! images. A world with a sky (one feeding lights and sky) feeds the light of the same
 //! generator at its input's knobs of the same names.
 use mr_parts::image::Image;
 use mr_core::structure::Structure;
@@ -19,7 +19,7 @@ fn at(hour: f64) -> Image {
         let walk = s.node("dda").named("walk");
         let prim = s.node("primary").named("prim");
         let shade = s.node("lit_shade").named("shade");
-        let sun = s.node("day_sunlight").named("sun").knob("hour", hour).knob("latitude", 45);
+        let sun = s.node("day_light").named("sun").knob("hour", hour).knob("latitude", 45);
         let sky = s.node("day_lights").named("sky").knob("hour", hour).knob("latitude", 45);
         store.read("changes", world);
         walk.read("volume", store.out("volume"));
@@ -55,10 +55,10 @@ fn two_hours_of_a_day_give_two_images() {
     assert!(changed > 0, "two hours give the same image");
 }
 
-/// The stored sunlight the generator gives at `hour`, `latitude`, `day`.
+/// The stored light the generator gives at `hour`, `latitude`, `day`.
 fn generated(hour: f64, latitude: f64, day: f64) -> Vec<u32> {
     let g = mr_testing::built(|s| {
-        let sun = s.node("day_sunlight").named("sun");
+        let sun = s.node("day_light").named("sun");
         sun.knob("hour", hour).knob("latitude", latitude).knob("day", day);
         s.output(sun.out("lights")).named("sun");
     });
@@ -85,10 +85,10 @@ fn read_by(name: &str, input: &str) -> mr_core::Port {
 }
 
 #[test]
-fn a_world_with_a_sky_feeds_the_generators_sunlight_at_its_knobs() {
+fn a_world_with_a_sky_feeds_the_generators_light_at_its_knobs() {
     let _keep = mr_core::Keep::new();
     // The types of the world's lighting as the structure lit by the world's sun reads them.
-    let ty = |input: &str| read_by("spine-sunlit-medium", input);
+    let ty = |input: &str| read_by("spine-lit-medium", input);
     let (lights, sky) = (ty("world.lighting.lights"), ty("world.lighting.sky").ty);
     let sun = lights.ty;
     let all = mr_parts::worlds();
@@ -96,7 +96,7 @@ fn a_world_with_a_sky_feeds_the_generators_sunlight_at_its_knobs() {
     assert!(!lit.is_empty(), "no world has a sky");
     for (name, w) in &all {
         let feeds = w.member_of(sun).is_some();
-        assert_eq!(feeds, lit.iter().any(|l| l.0 == *name), "{name}: sunlight only with a sky");
+        assert_eq!(feeds, lit.iter().any(|l| l.0 == *name), "{name}: a day's light only with a sky");
     }
     let days = [(12.0, 45.0, 80.0), (8.5, 30.0, 172.0), (17.25, -20.0, 355.0), (2.0, 10.0, 0.0)];
     for (hour, latitude, day) in days {
@@ -115,13 +115,13 @@ fn a_world_with_a_sky_feeds_the_generators_sunlight_at_its_knobs() {
 }
 
 /// The world input's knob `hour` moves the sun of a world with one: fed at two hours, its
-/// light's two directions (words 1 to 3) differ, each that of the generator's sunlight at that
+/// light's two directions (words 1 to 3) differ, each that of the generator's light at that
 /// hour (the solar-position rule, `Day::sun`); a world with no sun (its lights a point light
 /// alone, kind 0) is fed unchanged by the knob.
 #[test]
 fn the_world_inputs_hour_moves_its_sun_and_leaves_a_world_without_one() {
     let _keep = mr_core::Keep::new();
-    let lights = read_by("spine-sunlit-medium", "world.lighting.lights");
+    let lights = read_by("spine-lit-medium", "world.lighting.lights");
     let (n, all) = (lights.stored.expect("stored").words, mr_parts::worlds());
     let (name, w) = all.iter().find(|w| w.1.member_of(lights.ty).is_some()).expect("a world with a sun");
     let values: Vec<f64> = w.defaults();
@@ -143,7 +143,7 @@ fn the_world_inputs_hour_moves_its_sun_and_leaves_a_world_without_one() {
 #[test]
 fn the_days_knobs_leave_the_worlds_own_direction_lights_unmoved() {
     let _keep = mr_core::Keep::new();
-    let lights = read_by("spine-sunlit", "world.lighting.lights");
+    let lights = read_by("spine-lit", "world.lighting.lights");
     let n = lights.stored.expect("stored").words;
     let nine = generated(9.0, 45.0, 80.0);
     let direction = |l: &[u32]| l[0] == nine[0];
@@ -169,7 +169,7 @@ fn the_days_knobs_leave_the_worlds_own_direction_lights_unmoved() {
 #[test]
 fn a_world_feeding_a_light_that_moves_changes_the_lit_frame() {
     let _keep = mr_core::Keep::new();
-    let lights = read_by("spine-sunlit", "world.lighting.lights");
+    let lights = read_by("spine-lit", "world.lighting.lights");
     let n = lights.stored.expect("stored").words;
     let moving: Vec<&str> = mr_parts::worlds()
         .iter()
@@ -183,7 +183,7 @@ fn a_world_feeding_a_light_that_moves_changes_the_lit_frame() {
         })
         .collect();
     assert!(!moving.is_empty(), "no world's lights move by its feed");
-    let (lib, g) = (mr_parts::library(), mr_testing::structure("spine-sunlit"));
+    let (lib, g) = (mr_parts::library(), mr_testing::structure("spine-lit"));
     let options = mr_core::Options { builds: mr_core::Builds::Wait, ..Default::default() };
     for &world in &moving {
         if let Some(program) = mr_testing::compiled(&g, &lib, options) {

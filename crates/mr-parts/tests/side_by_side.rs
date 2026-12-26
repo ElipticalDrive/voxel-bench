@@ -18,7 +18,7 @@ use mr_parts::planted::Through;
 
 const SCREEN: [u32; 2] = [64, 48];
 /// The spine shaded through a medium: primary rays (`prim`) and shading, two nodes with knobs.
-const MEDIUM: &str = "spine-sunlit-medium";
+const MEDIUM: &str = "spine-lit-medium";
 const FRAMES: usize = 3;
 const NAMES: [&str; 4] = ["spine", "faces.rs", "spine cam.place=gpu store.place=gpu walk.place=gpu prim.place=gpu shade.place=gpu", "faces raster.place=gpu shade.place=gpu"];
 
@@ -180,7 +180,7 @@ fn failing(make: MakeComponent, steer: Arc<Steer>) -> MakeComponent {
     })
 }
 
-/// spine-sunlit-medium (the spine shaded through a medium: primary rays and shading, two
+/// spine-lit-medium (the spine shaded through a medium: primary rays and shading, two
 /// nodes with knobs) with its node `prim`, rays with knobs, failing when told to, compiled unfused
 /// as `steer.making` says.
 fn failing_spine(steer: &Arc<Steer>) -> Result<Program, String> {

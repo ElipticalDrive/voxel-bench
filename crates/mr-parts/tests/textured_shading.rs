@@ -14,7 +14,7 @@ const SIDE: u32 = 33;
 const MIDDLE: usize = (SIDE / 2 * SIDE + SIDE / 2) as usize;
 
 /// The one light's strength in each colour, a direction light shining towards -z.
-const SUN: f32 = 0.4;
+const STRENGTH: f32 = 0.4;
 
 /// The ways of showing it: name, walk, rays, shares of the light, shading, whether on the GPU.
 const WAYS: [(&str, [&str; 4], bool); 3] = [
@@ -24,12 +24,12 @@ const WAYS: [(&str, [&str; 4], bool); 3] = [
 ];
 
 /// The feed of the world whose pictures differ by side (blocks at x = 0, 2, 4 of materials 1, 2,
-/// 3), its lights one direction light towards -z of strength [`SUN`], by members' paths.
+/// 3), its lights one direction light towards -z of strength [`STRENGTH`], by members' paths.
 fn lit(path: &str) -> Option<mr_parts::NewFeed> {
     if path == "lighting.lights" {
         // Kind, direction, strength, angular size, half-edges.
         return Some(|_| Box::new(|| {
-            let numbers = [0.0, 0.0, -1.0, SUN, SUN, SUN].into_iter().chain([0.0; 7]);
+            let numbers = [0.0, 0.0, -1.0, STRENGTH, STRENGTH, STRENGTH].into_iter().chain([0.0; 7]);
             std::iter::once(1).chain(numbers.map(f32::to_bits)).collect()
         }));
     }
@@ -91,12 +91,12 @@ fn close(a: [f32; 3], b: [f32; 3]) -> bool {
 }
 
 /// Each block's -z side straight on, facing the light: the texel at the place hit (the checker's
-/// white, the quarters' green, a flat colour) times the side's light 0.6 plus [`SUN`].
+/// white, the quarters' green, a flat colour) times the side's light 0.6 plus [`STRENGTH`].
 #[test]
 fn the_lights_light_the_texel_at_the_place_hit() {
     let _keep = mr_core::Keep::new();
     for (x, texel) in [(0.25, [1.0, 1.0, 1.0]), (2.25, [0.0, 1.0, 0.0]), (4.25, [0.3, 0.4, 0.75])] {
-        let want = texel.map(|c| c * (0.6 + SUN));
+        let want = texel.map(|c| c * (0.6 + STRENGTH));
         for (name, img, _) in &ways([x, 0.75, -5.0], [x, 0.75, 0.5], true, true) {
             assert!(close(img[MIDDLE], want), "{name} at x {x}: {:?}, expected {want:?}", img[MIDDLE]);
         }
@@ -279,7 +279,7 @@ const FLAT: [f32; 3] = [0.3, 0.4, 0.75];
 /// 1/8), column 1 and row 0, green. A second copy ten cells on shows what the first does; naming no
 /// picture the triangle has its material's colour. The block beside it, at (4.25, 0.75) of its -z
 /// side, shows the texel its own mapping says: (3/4, 1/4), green. Its side faces the light: 0.6 and
-/// [`SUN`], 1.
+/// [`STRENGTH`], 1.
 #[test]
 fn a_free_triangle_shows_its_texel_beside_voxels() {
     let _keep = mr_core::Keep::new();
@@ -297,7 +297,7 @@ fn a_free_triangle_shows_its_texel_beside_voxels() {
         ([4.25, 0.75], 1, &[], green),
     ];
     for ([x, y], picture, copies, texel) in cases {
-        let want = texel.map(|c| c * (0.6 + SUN));
+        let want = texel.map(|c| c * (0.6 + STRENGTH));
         for (name, img, _) in &(Meshed { eye: [x, y, -5.0], at: [x, y, 0.5], corners: LEANT, picture, copies, asked: true, also: "" }).ways() {
             assert!(close(img[MIDDLE], want), "{name} at ({x}, {y}), picture {picture}: {:?}, expected {want:?}", img[MIDDLE]);
         }
@@ -360,7 +360,7 @@ fn a_slanted_triangle_gives_back_the_light_on_its_own_side() {
 }
 
 /// A triangle seen through the block of material 1 shows its texel, blue: half the block's own
-/// colour, its side facing the light seen whole (0.6 and [`SUN`], 1), and half the triangle's, half
+/// colour, its side facing the light seen whole (0.6 and [`STRENGTH`], 1), and half the triangle's, half
 /// the light held off it by the block.
 #[test]
 fn a_free_triangle_behind_a_pane_shows_its_texel() {
@@ -370,7 +370,7 @@ fn a_free_triangle_behind_a_pane_shows_its_texel() {
     let ways = seen.ways();
     assert_eq!(ways.len(), BRINGING.len());
     for (name, img, _) in &ways {
-        let want = [0, 1, 2].map(|c| 0.5 * FIRST[c] * (0.6 + SUN) + 0.5 * [0.0, 0.0, 1.0][c] * (0.6 + 0.5 * SUN));
+        let want = [0, 1, 2].map(|c| 0.5 * FIRST[c] * (0.6 + STRENGTH) + 0.5 * [0.0, 0.0, 1.0][c] * (0.6 + 0.5 * STRENGTH));
         assert!(close(img[MIDDLE], want), "{name}: {:?}, expected {want:?}", img[MIDDLE]);
     }
 }

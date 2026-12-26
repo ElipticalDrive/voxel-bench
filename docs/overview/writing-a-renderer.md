@@ -28,7 +28,7 @@ at. The knobs of nodes are set the same way, as `NODE.KNOB=VALUE`. `target/relea
 
 ## Making your own
 
-Copy `spine-sunlit.rs`, which is `spine` with a shading lit by the world's lights and a node casting
+Copy `spine-lit.rs`, which is `spine` with a shading lit by the world's lights and a node casting
 rays to find how much of each a point sees, to a new file `toned.rs` in the same directory. Then give the picture a tone curve before it leaves:
 
 ```diff

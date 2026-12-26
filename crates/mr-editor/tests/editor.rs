@@ -227,7 +227,7 @@ fn edited(g: &BuiltStructure, e: &str) -> BuiltStructure {
 fn a_session_follows_its_program() {
     let drive = Drive { launch: Launch::TestThread, ..Drive::default() };
     // The rays into the open have a knob, and the picture shows it.
-    let g = structure("spine-sunlit view.occlusion=1");
+    let g = structure("spine-lit view.occlusion=1");
     let (prim, _, camera_edge, hits) = spine_ids();
     let mut s = Session::start("spine", &g, &chosen(&g), &drive, Leaving::default());
     s.shown_at([64, 40]);
@@ -859,8 +859,8 @@ fn a_knob_typed_beside_its_line_is_set_live_and_a_refused_one_shown() {
     let ctx = egui::Context::default();
     // One whose picture shows it: how far the rays into the open go, asked for.
     let node = "openness";
-    let steps = script::parse(&format!("{}front status\npick node {node}\nwait compiled", world_lines("spine-sunlit"))).unwrap();
-    let text = common::program_text("spine-sunlit").replacen(".field(\"h\", 200)", ".field(\"h\", 200).field(\"occlusion\", 1)", 1);
+    let steps = script::parse(&format!("{}front status\npick node {node}\nwait compiled", world_lines("spine-lit"))).unwrap();
+    let text = common::program_text("spine-lit").replacen(".field(\"h\", 200)", ".field(\"h\", 200).field(\"occlusion\", 1)", 1);
     let mut app = App::new(&[common::shared("spine-occluded-", &text)], Some(Script::new(steps)), Launch::TestThread);
     let t = Instant::now();
     let mut frame = frames(&ctx);
@@ -2935,7 +2935,7 @@ fn a_knob_stating_no_default_is_warned_of_in_the_log_once() {
 #[test]
 fn the_world_input_lists_the_day_as_its_knobs_with_their_hints() {
     let library = Described::new(&mr_parts::library());
-    let g = structure("spine-sunlit-medium");
+    let g = structure("spine-lit-medium");
     let world = g.inputs.iter().find(|i| i.ty == "world").unwrap();
     let fields = library.fields(world);
     let port = (mr_parts::worlds()[0].1.port)("world");
@@ -3081,7 +3081,7 @@ fn a_unit_added_is_written_before_what_uses_it() {
 #[test]
 fn a_feature_no_view_requests_is_said_in_the_log() {
     let drive = Drive { launch: Launch::TestThread, ..Drive::default() };
-    let g = structure("spine-sunlit");
+    let g = structure("spine-lit");
     let mut s = Session::start("unrequested", &g, &chosen(&g), &drive, Leaving::default());
     s.shown_at([32, 20]);
     let said = until(&mut s, &drive, "a frame", |s| !s.outputs().is_empty());

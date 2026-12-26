@@ -219,7 +219,7 @@ fn a_technique_goes_with_what_stands_for_the_rest_of_the_light() {
     }
     for (name, id, _) in planted {
         let picture = |feature: &str| {
-            let mut g = mr_testing::structure(&format!("spine-sunlit {feature}"));
+            let mut g = mr_testing::structure(&format!("spine-lit {feature}"));
             mr_testing::node_mut(&mut g, id).component = name.into();
             let made = mr_testing::compile_feeding(&g, &lib, Options { builds: Builds::Wait, swap_checks: 0, ..Options::default() });
             let mut p = made.map(mr_testing::fed).unwrap_or_else(|e| panic!("{name} {feature}: {e:?}"));
@@ -297,7 +297,7 @@ fn a_shadow_technique_reaches_the_points_of_a_medium() {
     let mut lib = mr_parts::library();
     let made = lib.component("stated_cells").expect("in the library");
     lib.components_mut().push(("no_cells", mr_core::component_maker(move || Component { meta: &[], ..made.clone() })));
-    let shipped = mr_testing::structure("spine-sunlit-medium view.media=1");
+    let shipped = mr_testing::structure("spine-lit-medium view.media=1");
     let picture = |technique: &str, cells: bool| {
         let mut g = shipped.clone();
         // The medium's shares by a node of their own, the surfaces' by the shipped one in each.
@@ -333,7 +333,7 @@ fn a_shadow_technique_reaches_the_points_of_a_medium() {
 fn a_medium_told_no_shares_is_refused() {
     let lib = mr_parts::library();
     let made = |media: i32, without: &str| {
-        let mut g = mr_testing::structure(&format!("spine-sunlit-medium view.media={media}"));
+        let mut g = mr_testing::structure(&format!("spine-lit-medium view.media={media}"));
         g.edges.retain(|e| e.to != end(without));
         mr_testing::compile_feeding(&g, &lib, Options { fuse: false, ..Options::default() })
     };
@@ -391,7 +391,7 @@ fn media_between_surfaces_are_asked_of_the_same_node() {
     let _keep = mr_core::Keep::new();
     let lib = mr_parts::library();
     let made = |between: i32, media: i32, [shade, seen]: [&str; 2], told: bool| {
-        let mut g = mr_testing::structure(&format!("spine-sunlit-medium view.media={media}"));
+        let mut g = mr_testing::structure(&format!("spine-lit-medium view.media={media}"));
         g.inputs.iter_mut().find(|i| i.name == "view").expect("a view").fields.extend([("transparency".into(), 1.0), ("media_between_surfaces".into(), between.into())]);
         g.edges.extend([link("walk.query", "shade.query"), link("world", "shade.transmission"), link("world", "share.transmission")]);
         g.edges.extend(told.then(|| link("shafts.stretch", "shade.stretch")));

@@ -17,7 +17,7 @@ use crate::edges::{
     light_share::{self, COLOUR},
     medium_stretch::Gathered,
     ray_query::{self, Asked, Behind, Exiting, Finds, Full, Hit, MeshTextured, Oriented, Placed, RayQuery, Set, panes::{Lets, Panes, Passes, Way, on}},
-    the_world::{self, lighting::{lights, sky::{self, Lights, sun}}, materials::{self, Kept, pictures, transmission::{self, Transparent}}},
+    the_world::{self, lighting::{lights, sky::{self, Lights, direct}}, materials::{self, Kept, pictures, transmission::{self, Transparent}}},
 };
 use crate::directions;
 use crate::featured::{COLOURED_SHADOWS, MESH_TEXTURES, TRANSPARENCY};
@@ -28,14 +28,14 @@ use mr_core::{Access, Domain, FnDecl, Io, Members, MetaField, Out, Port, Ray, Re
 /// The direction off a surface oriented `n` drawn for pixel `px` in frame `frame` by `seed`, one
 /// long: as dense as the cosine of its angle to n, so that the mean of the light along many is the
 /// light arriving; over the whole sphere evenly where there is no orientation. A place (x, y) even
-/// on the unit disc ([`sun::place`]), r from its centre, is lifted to the sphere's point
+/// on the unit disc ([`direct::place`]), r from its centre, is lifted to the sphere's point
 /// (2 x sqrt(1 - r^2), 2 y sqrt(1 - r^2), 1 - 2 r^2), as even there, and that turned about n
 /// ([`directions::turned`]): no step but a root and a quotient is one devices round apart.
 #[inline]
 pub(crate) fn drawn(seed: u32, px: [u32; 2], frame: u32, n: [f32; 3]) -> [f32; 3] {
-    let [x, y] = sun::place(px, hash(seed ^ hash(frame)));
+    let [x, y] = direct::place(px, hash(seed ^ hash(frame)));
     // Whole numbers below 2^23, so each step but the root and the product with it is exact.
-    let (half, r2) = (sun::HALF as f32, (x * x + y * y) as f32);
+    let (half, r2) = (direct::HALF as f32, (x * x + y * y) as f32);
     let up = 2.0 * (half * half - r2).sqrt() / (half * half);
     directions::turned(n, [x as f32 * up, y as f32 * up, 1.0 - 2.0 * r2 / (half * half)])
 }

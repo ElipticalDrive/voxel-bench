@@ -32,7 +32,7 @@ use crate::edges::{
     light_share::{self, Coloured, Shares},
     medium_stretch::{self, Seen, Stretches},
     ray_query::bodies,
-    the_world::lighting::{lights, media, sky::{self, sun, Lighted}},
+    the_world::lighting::{lights, media, sky::{self, direct, Lighted}},
 };
 use crate::nodes::medium_stretches::{self, CAMERA, LIGHTS, LIT, MEDIA, SHARE, VIEW};
 use mr_core::{Access, Component, Domain, DynNode, FnDecl, Io, KnobDecl, Members, Ray, Read, Spacing, Write};
@@ -80,7 +80,7 @@ impl Boxes {
                 let px = [pixel(x, extent[0]), pixel(y, extent[1])];
                 let ray: &Ray = &cam.ray(px, extent);
                 for k in 0..self.slices {
-                    let p = sun::at(ray, self.middle(k));
+                    let p = direct::at(ray, self.middle(k));
                     for which in 0..lights {
                         let share = light_share::per_colour(share, self.coloured, p, which, px);
                         seen.extend(&share[..if self.coloured { 3 } else { 1 }]);
@@ -187,7 +187,7 @@ pub fn component() -> Component {
         apis: vec!["scalar"],
         ..FnDecl::new("inject", Domain::Once)
     };
-    let mut knobs = sky::knobs::SUNLIT_MEDIUM.to_vec();
+    let mut knobs = sky::knobs::LIT_MEDIUM.to_vec();
     knobs.extend([
         knob("tile", 8.0, (4.0, 32.0), "how many pixels along each side of a box of the view's volume, whose lights are found once"),
         knob("slices", 32.0, (8.0, 64.0), "how many boxes one behind another, thinner near the eye"),

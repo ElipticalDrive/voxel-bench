@@ -2819,7 +2819,7 @@ fn a_history_of_the_picture_is_put_behind_a_running_spine() {
 #[test]
 fn a_node_that_cannot_run_where_it_stands_is_refused_only_with_the_feature_using_it() {
     let lib = mr_parts::library();
-    let mut g = mr_testing::structure("spine-sunlit");
+    let mut g = mr_testing::structure("spine-lit");
     set_field(&mut g, "view", "lighting", Some(1.0));
     mr_testing::on_gpu(&mut g, |_| true);
     let mut off = g.clone();

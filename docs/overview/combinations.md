@@ -4,15 +4,15 @@ Any node can be given another component of its type, from the command line and w
 `NODE=COMPONENT`. In all the pictures here the program stays as it is and a word or two of the
 command changes. No technique knows of the others.
 
-They begin from `spine-sunlit`. Its node `share` casts rays from each point towards the lights and
+They begin from `spine-lit`. Its node `share` casts rays from each point towards the lights and
 says how much of each is seen there; its node `shade` lights the point by that:
 
 ```sh
-target/release/multirenderer run spine-sunlit --world=forest \
-    view.x=-15 view.y=27 view.z=-15 view.tx=15 view.ty=5 view.tz=15 480x300 image=file:sunlit.ppm
+target/release/multirenderer run spine-lit --world=forest \
+    view.x=-15 view.y=27 view.z=-15 view.tx=15 view.ty=5 view.tz=15 480x300 image=file:lit.ppm
 ```
 
-| `spine-sunlit` as it is | `cam=orthographic_camera` |
+| `spine-lit` as it is | `cam=orthographic_camera` |
 |---|---|
 | ![The forest with lit and shaded sides](pictures/soft-shadows.webp) | ![The forest without perspective, filling the picture](pictures/orthographic-camera.webp) |
 
@@ -21,7 +21,7 @@ Other changes leave no trace in the picture, and that is their point. `walk=esvo
 pixel. So does moving the walk and the rays to the GPU, which is a setting as well:
 
 ```sh
-target/release/multirenderer run spine-sunlit --world=forest \
+target/release/multirenderer run spine-lit --world=forest \
     walk.place=gpu prim.place=gpu 480x300 image=file:gpu.ppm
 ```
 

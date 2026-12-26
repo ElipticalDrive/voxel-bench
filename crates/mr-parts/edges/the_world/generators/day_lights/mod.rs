@@ -1,6 +1,6 @@
 //! The sky and the light from it at an hour of a day, the same each frame: the sun's elevation
 //! by the solar-position rule of [`crate::edges::the_world::lighting::lights::day`] (knobs `hour`, `latitude`,
-//! `day`), the companion of the sunlight generator of the same knobs. With s the sine of the
+//! `day`), the companion of the generator `day_light` of the same knobs. With s the sine of the
 //! elevation, the sky is the dusk colour (0.9, 0.5, 0.3) turning into the day's
 //! (0.45, 0.65, 1.0) by smooth(0, 0.4, s), and the night's (0.02, 0.03, 0.06) turning into
 //! that by smooth(-0.15, 0.05, s), smooth the smooth step of `day::smooth`. The light on a

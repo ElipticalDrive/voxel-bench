@@ -36,8 +36,8 @@ pub(crate) const SOFT_SHADOWS: [KnobDecl; 1] = [
     },
 ];
 
-/// The knobs of a sunlit medium (its density the world's media's).
-pub(crate) const SUNLIT_MEDIUM: [KnobDecl; 1] = [
+/// The knobs of a lit medium (its density the world's media's).
+pub(crate) const LIT_MEDIUM: [KnobDecl; 1] = [
     KnobDecl {
         name: "steps",
         default: Some(8.0),

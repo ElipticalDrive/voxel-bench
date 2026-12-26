@@ -56,7 +56,7 @@ fn three_structures_give_the_same_words_folded_and_not() {
     post.knobs.push(("strength".into(), 0.0));
     let structures = [
         ("a post effect at its off value", off),
-        ("shadow rays on the device", on_the_device(structure("spine-sunlit"))),
+        ("shadow rays on the device", on_the_device(structure("spine-lit"))),
         ("the fused spine", structure("spine walk.place=gpu prim.place=gpu shade.place=gpu")),
     ];
     for (what, g) in &structures {

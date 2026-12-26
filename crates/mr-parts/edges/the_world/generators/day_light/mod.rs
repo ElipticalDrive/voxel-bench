@@ -33,7 +33,7 @@ pub fn component() -> Component {
         functions: vec![FnDecl {
             writes: vec![Write::Output { port: 0, how: Out::One }],
             apis: vec!["scalar"],
-            ..FnDecl::new("sun", Domain::Once)
+            ..FnDecl::new("lights", Domain::Once)
         }],
         meta: &[("is", "generator")],
         ..Component::new(
