@@ -1873,7 +1873,9 @@ fn a_listener_that_never_answers_is_lost_after_the_wait_set() {
 /// program with it written here gives. With none, it is refused.
 #[test]
 fn a_machine_silent_at_compile_runs_on_its_fallback_with_a_warning() {
-    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    // Port 1, which only the system may serve and nothing does: one opened and closed here would be
+    // free for the far side of another test to take.
+    let closed: std::net::SocketAddr = "127.0.0.1:1".parse().unwrap();
     far::reach("far-closed", closed, key("k"));
     let refused = compile(&program(Some("far-closed"), "counter", "plus")).err().expect("nothing serves the machine");
     assert!(refused.contains("machine `far-closed` at "), "{refused}");

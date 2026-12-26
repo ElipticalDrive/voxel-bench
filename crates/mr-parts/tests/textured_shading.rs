@@ -341,19 +341,19 @@ fn the_light_a_free_triangle_gives_back_is_its_texels() {
 
 /// The light a slanted triangle gives back is that on the side it looks most to, whatever cell it is
 /// met in: as in [`the_light_a_free_triangle_gives_back_is_its_texels`], the triangle now in the
-/// plane 0.8 (y - 0.5) + 0.6 (z + 1) = 0, looking towards the block along (0, 0.8, 0.6), so most to
-/// +y, whose light is 1; the light, falling along +z, meets its back. The ray drawn for the middle
-/// pixel, (0.56, 0.05, -0.79), meets it at t 1.38 at (1.27, 0.57, -1.09), nearest the +z bound of the
-/// cell there, whose light is 0.9.
+/// plane -0.8 (y - 0.5) + 0.6 (z + 1) = 0, looking towards the block along (0, -0.8, 0.6), so most to
+/// -y, whose light is 0.4; the light, falling along +z, meets its back. The ray drawn for the middle
+/// pixel, (0.13, 0.76, -0.64), meets it at t 0.61 at (0.58, 0.96, -0.39), nearest the +y bound of the
+/// cell there, whose light is 1.
 #[test]
 fn a_slanted_triangle_gives_back_the_light_on_its_own_side() {
     let _keep = mr_core::Keep::new();
-    let slanted = [[-5.0, -0.1, -0.2], [10.0, -0.1, -0.2], [-5.0, 2.3, -3.4]].map(|c| (c, [0.25, 0.75]));
+    let slanted = [[-5.0, 1.1, -0.2], [10.0, 1.1, -0.2], [-5.0, -1.3, -3.4]].map(|c| (c, [0.25, 0.75]));
     let seen = Meshed { eye: [0.5, 0.5, -0.5], at: [0.5, 0.5, 0.5], corners: slanted, picture: 1, copies: &[], asked: true, also: "bounces" };
     let ways = seen.ways();
     assert_eq!(ways.len(), BRINGING.len());
     for (name, img, _) in &ways {
-        let want = [0, 1, 2].map(|c| FIRST[c] * (0.6 + [0.0, 0.0, 1.0][c]));
+        let want = [0, 1, 2].map(|c| FIRST[c] * (0.6 + 0.4 * [0.0, 0.0, 1.0][c]));
         assert!(close(img[MIDDLE], want), "{name}: {:?}, expected {want:?}", img[MIDDLE]);
     }
 }

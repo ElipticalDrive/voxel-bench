@@ -128,7 +128,9 @@ fn carrying(lib: &Library, structures: &[(String, BuiltStructure)]) -> BTreeMap<
         let g = &structures[i].1;
         for (k, e) in g.edges.iter().enumerate().filter(|(_, e)| !e.iterated && !e.late && !e.asynchronous) {
             let Some(c) = g.nodes.iter().find(|n| n.id == e.to.node).and_then(|n| lib.component(&n.component)) else { continue };
-            let port = c.inputs.iter().find(|p| p.name == e.to.port).expect("an input of the node");
+            // Its type may take what this component has no input for (fog, the shares of the lights):
+            // the edge then carries nothing.
+            let Some(port) = c.inputs.iter().find(|p| mr_core::lists::enters(p, &e.to.port)) else { continue };
             by.entry(port.ty_name).or_default().push((i, k));
         }
     }
