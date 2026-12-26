@@ -48,7 +48,7 @@ use std::{
 use mr_core::of_system::OF_SYSTEM;
 use mr_core::{Failure, BuiltStructure, Invalid, Isolated, Knob, Library, Options, Program, Renderer, Shot, Status, SwapCheck, Worker, compile::{Format, Output, said}, features::Supported, requested::Judgement, worker::Reported, structure::{InputSpec, NodeSpec, Settings}};
 use mr_parts::{
-    chain::{appended, names},
+    chain::{Effect, appended},
     flown::Pose,
     host::{self, Diagnostic, Host},
     paced::Live,
@@ -927,9 +927,9 @@ pub struct Session {
     /// The chain of post effects run behind its programs' structures, and why it is not shown.
     chain: crate::chain::Setting,
     unchained: Option<String>,
-    /// The structure last looked at with the chain's nodes, without the knobs of its nodes, the
-    /// options, and why it is refused.
-    looked: Option<(BuiltStructure, Options, Option<String>)>,
+    /// The structures last looked at with the chain's nodes, or with its closing step alone, each
+    /// without the knobs of its nodes, the options, and why it is refused.
+    looked: Vec<(BuiltStructure, Options, Option<String>)>,
     /// What there is to say at the next look.
     unsaid: Vec<Said>,
     /// What was written last, per output.
@@ -1227,7 +1227,7 @@ impl Session {
             shared: vec![],
             chain: drive.chain.clone(),
             unchained: None,
-            looked: None,
+            looked: vec![],
             unsaid: vec![],
             written: vec![],
             leaving,
@@ -1238,35 +1238,52 @@ impl Session {
         }
     }
 
-    /// `graph` with the chain's nodes behind it and those nodes; where the chain is refused, `graph`
-    /// alone, the reason said once. One whose program would be refused is refused here, so a chain
-    /// never keeps a program from running.
+    /// `graph` with the chain's nodes behind it and those nodes; where the chain is refused, with
+    /// the step closing it alone, the reason said once; `graph` where that is refused too. One whose
+    /// program would be refused is refused here, so a chain never keeps a program from running.
     fn chained(&mut self, graph: &BuiltStructure, lib: &Library) -> (BuiltStructure, Vec<String>) {
-        let effects = &self.chain.effects;
-        let made = match effects.is_empty() {
-            true => Ok((graph.clone(), vec![])),
-            false => appended(graph, lib, effects, self.chain.refines.as_deref()).and_then(|g| {
-                let options = self.around.options;
-                let mut form = g.clone();
-                form.nodes.iter_mut().for_each(|n| n.knobs.clear());
-                if self.looked.as_ref().is_none_or(|l| (&l.0, l.1) != (&form, options)) {
-                    let mut refused = Program::refused(&g, lib, options);
-                    // Not for the chain: what the structure alone is refused for (it is the
-                    // program's to say), as a source's own components, which run in its worker.
-                    if !refused.is_empty() {
-                        let own = Program::refused(graph, lib, options);
-                        refused.retain(|r| !own.contains(r));
-                    }
-                    self.looked = Some((form, options, (!refused.is_empty()).then(|| said(&refused))));
-                }
-                match self.looked.as_ref().and_then(|l| l.2.clone()) {
-                    Some(why) => Err(why),
-                    None => Ok((g, names(graph, effects))),
-                }
-            }),
-        };
+        let effects = self.chain.effects.clone();
+        let mut made = self.behind(graph, lib, &effects);
         self.unshown(made.as_ref().err().cloned());
-        made.unwrap_or_else(|_| (graph.clone(), vec![]))
+        if made.is_err() && !effects.is_empty() {
+            made = self.behind(graph, lib, &[]);
+        }
+        let made = made.unwrap_or_else(|_| graph.clone());
+        let nodes = made.nodes[graph.nodes.len()..].iter().map(|n| n.id.clone()).collect();
+        (made, nodes)
+    }
+
+    /// `graph` with `effects` and the step closing the chain behind it, or why it is refused.
+    fn behind(&mut self, graph: &BuiltStructure, lib: &Library, effects: &[Effect]) -> Result<BuiltStructure, String> {
+        let g = appended(graph, lib, effects, self.chain.closing.as_ref(), self.chain.refines.as_deref())?;
+        if g == *graph {
+            return Ok(g);
+        }
+        let options = self.around.options;
+        let mut form = g.clone();
+        form.nodes.iter_mut().for_each(|n| n.knobs.clear());
+        if !self.looked.iter().any(|l| (&l.0, l.1) == (&form, options)) {
+            let mut refused = Program::refused(&g, lib, options);
+            // Not for the chain: what the structure alone is refused for (it is the
+            // program's to say), as a source's own components, which run in its worker.
+            if !refused.is_empty() {
+                let own = Program::refused(graph, lib, options);
+                refused.retain(|r| !own.contains(r));
+            }
+            self.looked.truncate(1);
+            self.looked.insert(0, (form.clone(), options, (!refused.is_empty()).then(|| said(&refused))));
+        }
+        match self.looked.iter().find(|l| (&l.0, l.1) == (&form, options)).and_then(|l| l.2.clone()) {
+            Some(why) => Err(why),
+            None => Ok(g),
+        }
+    }
+
+    /// Why a program of `of` that can be handed no structure is not all the user asked for, if so: the
+    /// chain holds effects, or its closing step is needed.
+    fn unhanded_chain(&self, of: &BuiltStructure, lib: &Library) -> Option<String> {
+        let closed = || appended(of, lib, &[], self.chain.closing.as_ref(), self.chain.refines.as_deref()).map_or(true, |g| g != *of);
+        (!self.chain.effects.is_empty() || closed()).then(|| UNHANDED.into())
     }
 
     /// Why the chain is not shown, said where it was not already.
@@ -1287,8 +1304,9 @@ impl Session {
     /// Every program runs the chain as it is now.
     fn rechain(&mut self) {
         if self.unhanded {
-            let none = self.chain.effects.is_empty();
-            return self.unshown((!none).then(|| UNHANDED.into()));
+            let of = self.next.as_ref().or(self.current.as_ref()).map(|r| r.of.clone());
+            let why = of.and_then(|of| self.unhanded_chain(&of, &self.lib));
+            return self.unshown(why);
         }
         let (mut current, mut next) = (self.current.take(), self.next.take());
         for run in current.iter_mut().chain(&mut next) {
@@ -1370,8 +1388,8 @@ impl Session {
         };
         if self.unhanded {
             (begun.chained, begun.nodes) = (begun.of.clone(), vec![]);
-            let none = self.chain.effects.is_empty();
-            self.unshown((!none).then(|| UNHANDED.into()));
+            let why = self.unhanded_chain(&begun.of, &self.lib);
+            self.unshown(why);
         }
         self.run(renderer, knobs, begun, drive);
     }

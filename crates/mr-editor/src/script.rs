@@ -39,6 +39,7 @@
 //! chain-add a_component
 //! chain-knob 0 a_knob 0.5
 //! chain-place 0 a_unit
+//! chain-closing a_component
 //! chain-refines an_output
 //! chain-move 0 0
 //! chain-remove 0
@@ -269,6 +270,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("chain-move", "N N", "the chain's post effect at the first place moved to the second"),
     ("chain-knob", "N NAME VALUE", "a knob of the chain's Nth post effect set (`-`: back at its default)"),
     ("chain-place", "N UNIT or -", "the unit the chain's Nth post effect runs on (`-`: that of what writes the output refined, where it has code there, else the default unit)"),
+    ("chain-closing", "NAME or -", "the component closing the chain, bringing the picture to the view's size (`-`: the first that can); its place, for a knob or a unit, is the one after the last effect's"),
     ("chain-refines", "OUTPUT or -", "the program output the chain refines (`-`: the only output of the type its first effect refines)"),
     ("pick", "ITEM or -", "select one item (`-`: none); `ITEM of PROGRAM` shows that program"),
     ("pick-also", "ITEM", "select another beside what is selected"),

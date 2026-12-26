@@ -9,6 +9,7 @@ pub mod exact;
 pub mod holders;
 pub mod ports;
 pub mod recorded;
+pub mod scaled;
 
 use std::collections::BTreeSet;
 

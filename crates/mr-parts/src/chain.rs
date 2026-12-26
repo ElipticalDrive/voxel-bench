@@ -13,7 +13,13 @@
 //! What an effect writes is in the form the view asks, as what the structure's nodes write is: it
 //! reads what is made of the view, or the view.
 //!
-//! Resampling to the display's resolution comes last in every chain; the library holds no resampling component yet, so nothing stands there.
+//! One step closes every chain, whatever it holds: a post effect like any, bringing the picture to
+//! the size of the view the program hands in. The components that can stand there are found by what
+//! they declare ([`closing`]): one of a node type stating the value refined to be of the same data as
+//! a view, its output over the grid of another view. The first view is the one whose grid the
+//! structure wrote the output over, followed back through its edges; every effect before the step
+//! reads that one too, and no value over the grid of another. Where it is the view handed in, the
+//! picture has its size already, and no node is added.
 use mr_core::structure::{EdgeSpec, End, INPUT_PORT, NodeSpec};
 use mr_core::{Component, BuiltStructure, Library, Port};
 
@@ -46,6 +52,80 @@ pub fn outputs(structure: &BuiltStructure, lib: &Library) -> Vec<(String, String
         whole.filter(|_| end.port == INPUT_PORT).cloned()
     };
     structure.outputs.iter().filter_map(|(name, end)| Some((name.clone(), ty(end)?))).collect()
+}
+
+/// What a component closing a chain declares ([`closes`]).
+struct Closes {
+    /// The type of the value it refines, and of the two views, by name.
+    refines: String,
+    view: String,
+    /// Its input taking the view whose grid its output is over; its other is of the value refined.
+    to: &'static str,
+}
+
+/// What `c` declares as a component closing a chain: its output carrying an input is over a grid
+/// one of its inputs states, and its node type states the value carried to be of the same data as
+/// another input of that input's type, not as that one. `None`: it closes none.
+fn closes(lib: &Library, c: &Component) -> Option<Closes> {
+    let out = carried(c)?;
+    let refined = c.inputs.iter().find(|i| i.name == out.carries[0])?;
+    let port = c.outputs.iter().position(|o| o.name == out.name)?;
+    let to = &c.inputs[c.functions.iter().find_map(|f| f.grid_written(port))?.input()?];
+    let (_, ty) = mr_core::meta::type_of(lib, c)?;
+    let same = ty.same.iter().find(|g| g.contains(&refined.name) && !g.contains(&to.name))?;
+    let viewed = c.inputs.iter().any(|i| i.name != refined.name && i.typed() == to.typed() && same.contains(&i.name));
+    viewed.then(|| Closes { refines: refined.category_name(), view: to.category_name(), to: to.name })
+}
+
+/// The components of `lib` that can close a chain, references left out, by name; the first closes
+/// one naming none.
+pub fn closing(lib: &Library) -> Vec<&'static str> {
+    let made = lib.made();
+    let technique = |m: Option<mr_core::Meaning>| m == Some(mr_core::Meaning::Compared);
+    made.parts.iter().filter(|p| technique(p.meaning) && closes(lib, &p.component).is_some()).map(|p| p.name).collect()
+}
+
+/// The value the grid of what `end` gives is stated by, and its type's name: that feeding the
+/// input the writer states its grid from; of a writer stating none, that of the value its output
+/// carries. `None`: no value states it.
+fn stated_by(structure: &BuiltStructure, lib: &Library, end: &End) -> Option<(String, End)> {
+    let (mut seen, mut todo) = (vec![], structure.sources(end));
+    while let Some(end) = todo.pop() {
+        if seen.contains(&end) {
+            continue;
+        }
+        if let Some(node) = structure.nodes.iter().find(|n| n.id == end.node)
+            && let Some(c) = lib.component(&node.component)
+            && let Some(port) = c.outputs.iter().position(|o| o.name == end.port)
+        {
+            let fed = |input: &str| structure.edges.iter().find(|e| e.to.node == node.id && e.to.port == input).map(|e| structure.sources(&e.from));
+            match c.functions.iter().find_map(|f| f.grid_written(port)) {
+                Some(grid) => {
+                    let input = &c.inputs[grid.input()?];
+                    return Some((input.category_name(), fed(input.name)?.into_iter().next()?));
+                }
+                None => todo.extend(c.outputs[port].carries.iter().filter_map(|i| fed(i)).flatten()),
+            }
+        }
+        seen.push(end);
+    }
+    None
+}
+
+/// The view an output over the grid of `view`, of type `ty`, is brought to: the input node of the
+/// type that view is made of; `None` where the view is one handed in itself. Refused where it is
+/// made of none, or of several.
+fn brought_to(structure: &BuiltStructure, view: &End, ty: &str) -> Result<Option<End>, String> {
+    let handed = |name: &String| structure.inputs.iter().any(|i| i.name == *name && i.ty == ty);
+    if handed(&view.node) {
+        return Ok(None);
+    }
+    let of: Vec<String> = reaching(structure, view.node.clone()).into_iter().filter(handed).collect();
+    match &of[..] {
+        [one] => Ok(Some(End { node: one.clone(), port: INPUT_PORT.into() })),
+        [] => Err(format!("the view `{view}` is made of no `{ty}` handed in, whose size its picture could be brought to")),
+        _ => Err(format!("the view `{view}` is made of several `{ty}` handed in ({}): which one's size its picture is brought to is not known", of.join(", "))),
+    }
 }
 
 /// Which of `outputs` (name, type) a chain of `effects` refines: the one `named`, or else the only
@@ -120,35 +200,87 @@ pub fn places<'a>(structure: &'a BuiltStructure, lib: &Library, c: &Component) -
     units.filter(|u| has_code_on(structure, lib, c, Some(u))).collect()
 }
 
-/// `structure` with the chain of `effects` behind the output it refines ([`refined`]): a copy to
-/// run, the structure itself as it is. Each effect is a node ([`names`]) on the unit it is given;
-/// the input its output carries reads the effect before's output, the first effect's the output
-/// refined; an input of the type its output gives, other than that one, is its history, its own
-/// output of the run before; every other input reads the value of its type among the structure's
-/// outputs and the input nodes feeding the output refined. The last effect's output takes the
-/// name of the output refined, whose own value follows as [`bare`]. No effects: the structure.
-/// Refused where a component is not in `lib` or carries no input to its output, where nothing or
-/// more than one value is of a type an effect needs, and where an effect has no code for its unit,
-/// each named.
-pub fn appended(structure: &BuiltStructure, lib: &Library, effects: &[Effect], refines: Option<&str>) -> Result<BuiltStructure, String> {
-    let mut made = structure.clone();
-    if effects.is_empty() {
-        return Ok(made);
+/// The output a chain of no effects is for: of those of `closes`' type over a grid of another size
+/// than the view's, the one `named`, or else the only one; `None` where there is none. Refused where
+/// several are and none of them is named.
+fn unsized_output(structure: &BuiltStructure, lib: &Library, given: &[(String, String)], closes: &Closes, named: Option<&str>) -> Result<Option<usize>, String> {
+    let mut at = vec![];
+    for (k, (name, _)) in given.iter().enumerate().filter(|(_, g)| g.1 == closes.refines) {
+        let view = stated_by(structure, lib, end_of(structure, name)).filter(|v| v.0 == closes.view);
+        if let Some((ty, view)) = view
+            && brought_to(structure, &view, &ty)?.is_some()
+        {
+            at.push(k);
+        }
     }
+    let of_name = at.iter().copied().find(|&k| Some(given[k].0.as_str()) == named);
+    match (of_name, &at[..]) {
+        (None, [_, _, ..]) => {
+            let names: Vec<String> = at.iter().map(|&k| format!("`{}`", given[k].0)).collect();
+            Err(format!("several outputs of the structure are of another size than the view ({}): name the one brought to it", names.join(", ")))
+        }
+        (of_name, _) => Ok(of_name.or(at.first().copied())),
+    }
+}
+
+/// Where output `name` of `structure`, which it has, comes from.
+fn end_of<'a>(structure: &'a BuiltStructure, name: &str) -> &'a End {
+    &structure.outputs.iter().find(|o| o.0 == name).expect("one of its outputs").1
+}
+
+/// `structure` with the chain of `effects` behind the output it refines ([`refined`]), closed by the
+/// step `last` (`None`: the first [`closing`] component of `lib`, its knobs at their defaults): a
+/// copy to run, the structure itself as it is. Each effect is a node ([`names`]) on the unit it is
+/// given; the input its output carries reads the effect before's output, the first effect's the
+/// output refined; an input of the type its output gives, other than that one, is its history, its
+/// own output of the run before; an input of a view's type reads the view whose grid the output
+/// refined is over; every other input reads the value of its type among the structure's outputs over
+/// that grid (or over none) and the input nodes feeding the output refined. The closing step brings
+/// the last effect's output from that view's size to that of the view handed in; it is no node where
+/// the two are one view. The last output takes the name of the output refined, whose own value
+/// follows as [`bare`]. No effects: the step alone, behind the output of another size than the view's;
+/// the structure, where there is none. Refused where a component is not in `lib` or carries no input
+/// to its output, where nothing or more than one value is of a type an effect needs, where an effect
+/// has no code for its unit, and where no step can close it, each named.
+pub fn appended(structure: &BuiltStructure, lib: &Library, effects: &[Effect], last: Option<&Effect>, refines: Option<&str>) -> Result<BuiltStructure, String> {
+    let last = last.cloned().or_else(|| closing(lib).first().map(|n| Effect::new(n, &[])));
+    let step = match &last {
+        Some(e) => {
+            let c = lib.component(&e.component).ok_or(format!("no component `{}`", e.component))?;
+            Some(closes(lib, &c).ok_or(format!("`{}` brings no picture from one view's size to another's", e.component))?)
+        }
+        None => None,
+    };
+    let mut made = structure.clone();
     let given = outputs(structure, lib);
-    let (name, mut ty) = given[refined(effects, lib, &given, refines)?].clone();
-    let end_of = |name: &str| structure.outputs.iter().find(|o| o.0 == name).expect("one of its outputs").1.clone();
-    let (shown, kept) = (end_of(&name), bare(&name));
+    let which = match (effects, &step) {
+        ([], None) => None,
+        ([], Some(step)) => unsized_output(structure, lib, &given, step, refines)?,
+        _ => Some(refined(effects, lib, &given, refines)?),
+    };
+    let Some(which) = which else { return Ok(made) };
+    let (name, mut ty) = given[which].clone();
+    let (shown, kept) = (end_of(structure, &name).clone(), bare(&name));
     if given.iter().any(|g| g.0 == kept) {
         return Err(format!("the structure gives an output `{kept}`, which is what `{name}` gives before the chain"));
     }
+    // The view whose grid an output is over, and the one the output refined is brought to.
+    let view_of = |end: &End| stated_by(structure, lib, end).filter(|v| step.as_ref().is_some_and(|s| s.view == v.0));
+    let view = view_of(&shown);
+    let to = match &view {
+        Some((ty, view)) => brought_to(structure, view, ty)?,
+        None => None,
+    };
     // What its effects may read besides the value refined, by type, each once.
     let mut values: Vec<(String, End)> = vec![];
+    let over_it = |end: &End| view.is_none() || view_of(end).is_none_or(|v| Some(v) == view);
+    let of_outputs = given.iter().map(|(name, ty)| (ty.clone(), end_of(structure, name).clone())).filter(|v| over_it(&v.1));
     let of_inputs = feeding(structure, &name).into_iter().filter_map(|n| {
         let i = structure.inputs.iter().find(|i| i.name == n)?;
         Some((i.ty.clone(), End { node: n, port: INPUT_PORT.into() }))
     });
-    for value in given.iter().map(|(name, ty)| (ty.clone(), end_of(name))).chain(of_inputs) {
+    let is_view = |v: &(String, End)| view.as_ref().is_some_and(|w| w.0 == v.0);
+    for value in of_outputs.chain(of_inputs).filter(|v| !is_view(v)).chain(view.clone()) {
         if !values.contains(&value) {
             values.push(value);
         }
@@ -162,10 +294,14 @@ pub fn appended(structure: &BuiltStructure, lib: &Library, effects: &[Effect], r
         }
     };
     let writer = structure.sources(&shown).into_iter().find_map(|e| structure.nodes.iter().find(|n| n.id == e.node));
+    let mut all = effects.to_vec();
+    all.extend(last.filter(|_| to.is_some()));
     let mut end = shown.clone();
-    for (effect, id) in effects.iter().zip(names(structure, effects)) {
+    for (k, (effect, id)) in all.iter().zip(names(structure, &all)).enumerate() {
         let c = lib.component(&effect.component).ok_or(format!("no component `{}`", effect.component))?;
         let out = carried(&c).ok_or(format!("`{}` gives no one output carrying an input", effect.component))?;
+        // The view the closing step brings the picture to.
+        let brought = |input: &str| to.as_ref().filter(|_| k == effects.len() && step.as_ref().is_some_and(|s| s.to == input));
         for input in &c.inputs {
             let wanted = input.category_name();
             let own = input.name != out.carries[0] && input.ty == out.ty;
@@ -173,7 +309,10 @@ pub fn appended(structure: &BuiltStructure, lib: &Library, effects: &[Effect], r
                 true if wanted == ty => end.clone(),
                 true => return Err(format!("`{}` refines a `{wanted}`, given a `{ty}`", effect.component)),
                 false if own => End { node: id.clone(), port: out.name.into() },
-                false => of_type(effect, &wanted)?,
+                false => match brought(input.name) {
+                    Some(to) => to.clone(),
+                    None => of_type(effect, &wanted)?,
+                },
             };
             let to = End { node: id.clone(), port: input.name.into() };
             let (fuse, observe, knobs, gates, places) = Default::default();
@@ -221,7 +360,12 @@ pub fn carried(c: &Component) -> Option<&Port> {
 /// The input nodes of `structure` whose values reach its output `output`, traced back by its edges
 /// (through groups to their members); none where it has no such output.
 pub fn feeding(structure: &BuiltStructure, output: &str) -> Vec<String> {
-    let mut seen: Vec<String> = structure.outputs.iter().filter(|(n, _)| n == output).map(|(_, e)| e.node.clone()).collect();
+    structure.outputs.iter().find(|(n, _)| n == output).map_or(vec![], |(_, e)| reaching(structure, e.node.clone()))
+}
+
+/// The input nodes whose values reach node `node` of `structure` (itself, where it is one).
+fn reaching(structure: &BuiltStructure, node: String) -> Vec<String> {
+    let mut seen = vec![node];
     let mut at = 0;
     while let Some(name) = seen.get(at).cloned() {
         at += 1;

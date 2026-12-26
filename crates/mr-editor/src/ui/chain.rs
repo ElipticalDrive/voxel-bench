@@ -1,7 +1,7 @@
 //! The chain of post effects, as the editor holds it ([`crate::chain`]): its effects in order,
 //! each with the unit it runs on, its knobs drawn by the rows every knob has
 //! ([`super::inspector::rows`]), buttons
-//! moving and removing it, and the components the chain may take after the shown program to add.
+//! moving and removing it, the step closing it last, exchanged but never moved nor removed, and the components the chain may take after the shown program to add.
 //! A change is a [`Command::Chain`], as a script's.
 use egui::{ComboBox, RichText, ScrollArea, Ui};
 use mr_core::Library;
@@ -9,7 +9,7 @@ use mr_parts::chain::places;
 
 use super::{inspector::rows, tip::Tip};
 use crate::{
-    chain::{Change, carriers, missing, offered, outputs},
+    chain::{Change, carriers, closing, missing, offered, outputs},
     command::{Command, Which},
     doc::Edit,
     editor::Editor,
@@ -17,16 +17,21 @@ use crate::{
 
 #[derive(Default)]
 pub struct Chain {
-    /// The library and every component a chain may hold, made at the first draw.
-    known: Option<(Library, Vec<(&'static str, String)>)>,
+    /// Made at the first draw.
+    known: Option<Known>,
 }
+
+/// The library, the components a chain may hold among its effects, each with the type it refines,
+/// and those that can close one.
+type Known = (Library, Vec<(&'static str, String)>, Vec<&'static str>);
 
 impl Chain {
     pub fn draw(&mut self, editor: &mut Editor, ui: &mut Ui) {
-        let (lib, all) = self.known.get_or_insert_with(|| {
+        let (lib, all, closers) = self.known.get_or_insert_with(|| {
             let lib = mr_parts::library();
             let all = carriers(&lib);
-            (lib, all)
+            let closers = closing(&lib);
+            (lib, all, closers)
         });
         let mut changes = vec![];
         ui.weak("Run behind the programs, in this order: the editor's setting, no program's.");
@@ -86,11 +91,23 @@ impl Chain {
         let last = editor.chain.effects.len().saturating_sub(1);
         ScrollArea::vertical().id_salt("chain").auto_shrink(false).show(ui, |ui| {
             if editor.chain.effects.is_empty() {
-                ui.weak("The chain holds no effect: the programs' outputs are shown as they are.");
+                ui.weak("The chain holds no effect: the programs' outputs are shown as they are, brought to the view's size.");
             }
-            for (at, effect) in editor.chain.effects.iter().enumerate() {
+            let closes = editor.chain.last(lib);
+            for (at, effect) in editor.chain.effects.iter().chain(&closes).enumerate() {
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
+                    if at == editor.chain.effects.len() {
+                        ui.label(format!("{at}. to the view's size by"));
+                        ComboBox::from_id_salt("chain closing").selected_text(&effect.component).show_ui(ui, |ui| {
+                            for name in closers.iter() {
+                                if ui.selectable_label(effect.component == *name, *name).clicked() {
+                                    changes.push(Change::Closing(Some(name.to_string())));
+                                }
+                            }
+                        });
+                        return;
+                    }
                     ui.label(RichText::new(format!("{at}. {}", effect.component)).strong());
                     if ui.add_enabled(at > 0, egui::Button::new("⏶")).tip("earlier").clicked() {
                         changes.push(Change::Move(at, at - 1));

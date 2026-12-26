@@ -819,7 +819,7 @@ fn a_conversion_of_the_program_is_shown_unchecked() {
 fn a_sources_program_shows_the_chain_or_says_it_does_not() {
     let file = scratch("chained");
     let effect = mr_editor::chain::Effect::new("temporal_accumulate", &[]);
-    let chain = mr_editor::chain::Setting { effects: vec![effect], refines: Some("image".into()) };
+    let chain = mr_editor::chain::Setting { effects: vec![effect], refines: Some("image".into()), ..Default::default() };
     let drive = Drive { chain: &chain, launch: Launch::TestThread, held: true, ..Drive::default() };
     for handed in [true, false] {
         let mut doc = Document::open(&file).unwrap();

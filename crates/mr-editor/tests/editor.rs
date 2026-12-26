@@ -339,7 +339,7 @@ fn the_chain_refines_the_shown_output_reading_the_frame_number() {
         let held = numbers.iter().filter(|f| f.ty == port.ty).any(|f| element.parts.iter().any(|p| p == f.part));
         assert!(!held, "the spine reads the frame's number at `{}`: the test shows nothing", i.name);
     }
-    let chain = mr_editor::chain::Setting { effects: vec![mr_editor::chain::Effect::new(effect, &[])], refines: None };
+    let chain = mr_editor::chain::Setting { effects: vec![mr_editor::chain::Effect::new(effect, &[])], ..Default::default() };
     let drive = Drive { chain: &chain, launch: Launch::TestThread, ..Drive::default() };
     let mut s = Session::start("chained", &g, &chosen(&g), &drive, Leaving::default());
     s.shown_at([64, 40]);
@@ -378,7 +378,7 @@ fn setting_the_camera_restarts_the_chains_histories() {
     let g = structure("spine");
     let ty = mr_editor::chain::offered(&mr_editor::chain::carriers(&lib), &g, &lib).first().unwrap().1.clone();
     let effect = with_a_history(&lib, &ty);
-    let chain = mr_editor::chain::Setting { effects: vec![mr_editor::chain::Effect::new(effect, &[])], refines: None };
+    let chain = mr_editor::chain::Setting { effects: vec![mr_editor::chain::Effect::new(effect, &[])], ..Default::default() };
     let level = mr_editor::boundary::pose(&g, &lib).unwrap();
     let drive = Drive { pose: Some(&level), chain: &chain, held: true, launch: Launch::TestThread, ..Drive::default() };
     // Started paused: the frame looked at is the first made, however late the look.
@@ -419,7 +419,7 @@ fn switching_a_feature_restarts_the_chains_histories() {
     view.fields.push((format!("{}lighting", mr_core::compile::SWITCHABLE), 1.0));
     let ty = mr_editor::chain::offered(&mr_editor::chain::carriers(&lib), &g, &lib).first().unwrap().1.clone();
     let effect = with_a_history(&lib, &ty);
-    let chain = mr_editor::chain::Setting { effects: vec![mr_editor::chain::Effect::new(effect, &[])], refines: None };
+    let chain = mr_editor::chain::Setting { effects: vec![mr_editor::chain::Effect::new(effect, &[])], ..Default::default() };
     let drive = Drive { chain: &chain, held: true, launch: Launch::TestThread, ..Drive::default() };
     let mut s = Session::start("chained", &g, &chosen(&g), &drive, Leaving::default());
     s.shown_at([64, 40]);
@@ -456,7 +456,7 @@ fn trailing_spine() -> BuiltStructure {
 
 /// A chain of one effect of `component` refining `image`.
 fn chain_of(component: &str, knobs: &[(&str, f64)]) -> mr_editor::chain::Setting {
-    mr_editor::chain::Setting { effects: vec![mr_editor::chain::Effect::new(component, knobs)], refines: Some("image".into()) }
+    mr_editor::chain::Setting { effects: vec![mr_editor::chain::Effect::new(component, knobs)], refines: Some("image".into()), ..Default::default() }
 }
 
 /// An effect added to what runs keeps the program: no other is started, so the world is not fed
@@ -537,6 +537,27 @@ fn an_effect_runs_on_the_unit_given_or_the_chain_is_not_shown() {
     assert!(s.reasons().is_empty() && s.counts().0 == 1, "{:?}", s.reasons());
 }
 
+/// A program making its picture for a view of half the size is shown at the view's, with no effect
+/// in the chain, and still where the chain's effects are refused.
+#[test]
+fn a_picture_of_another_size_is_shown_at_the_views() {
+    let (lib, g) = mr_testing::scaled::scaled(&structure("spine"), 0.5);
+    let none = mr_editor::chain::Setting::default();
+    let drive = Drive { chain: &none, launch: Launch::TestThread, ..Drive::default() };
+    let mut s = Session::with_library("halved", &g, lib, &chosen(&g), &drive, Leaving::default());
+    s.shown_at([64, 40]);
+    let extent = |s: &Session, name: &str| s.outputs().iter().find(|o| o.name == name).and_then(|o| o.extent);
+    let whole = |s: &Session| extent(s, "image") == Some([64, 40]) && extent(s, "image bare") == Some([32, 20]);
+    until(&mut s, &drive, "the picture at the view's size", whole);
+    let mut nowhere = chain_of("temporal_accumulate", &[]);
+    nowhere.effects[0].place = Some("no_such_unit".into());
+    let refused = Drive { chain: &nowhere, ..drive };
+    let n = s.counts().1;
+    let said = until(&mut s, &refused, "two more frames", |s| s.counts().1 >= n + 2);
+    assert!(said.iter().any(|w| w.text.contains("no_such_unit")), "{:?}", said.iter().map(|w| &w.text).collect::<Vec<_>>());
+    assert!(whole(&s), "the step went with the effects refused");
+}
+
 /// The headroom the user sets on the running program is the chain's too: a glow gives colours
 /// above full white from then on.
 #[test]
@@ -546,7 +567,7 @@ fn the_headroom_set_live_is_the_chains() {
     let glows = |c: &mr_core::Component| c.meta.contains(&("effect", "glow"));
     let all = mr_editor::chain::carriers(&lib);
     let effect = all.iter().find(|(n, _)| !n.ends_with("_reference") && lib.component(n).is_some_and(|c| glows(&c))).expect("a glow").0;
-    let chain = mr_editor::chain::Setting { effects: vec![mr_editor::chain::Effect::new(effect, &[("threshold", 0.0)])], refines: None };
+    let chain = mr_editor::chain::Setting { effects: vec![mr_editor::chain::Effect::new(effect, &[("threshold", 0.0)])], ..Default::default() };
     let drive = Drive { chain: &chain, held: true, launch: Launch::TestThread, ..Drive::default() };
     let mut s = Session::start("glowing", &g, &chosen(&g), &drive, Leaving::default());
     s.shown_at([64, 40]);
@@ -1394,7 +1415,7 @@ fn what_is_kept_survives_and_what_does_not_read_is_ignored() {
         text: Some("# A.\n\ntext\nnode n = c\n".into()),
     };
     assert_eq!(Was::parse_draft(&was.draft()).as_ref(), Ok(&was));
-    let kept = Kept { graphs: vec![Was { text: None, ..was }], pose: Some(Pose { eye: [0.1, 1e30, -5.0], yaw: 1.0 / 3.0, pitch: 0.0 }), speed: Some(2.5), cap: None, want: Some(1.0), list: true, sort: mr_editor::choose::Sort { by: mr_editor::choose::By::Nodes, down: true }, hints_off: true, chain: mr_editor::chain::Setting { effects: vec![mr_editor::chain::Effect::new("some", &[("k", 0.5), ("j", -2.0)]), mr_editor::chain::Effect::new("other", &[])], refines: Some("lit".into()) } };
+    let kept = Kept { graphs: vec![Was { text: None, ..was }], pose: Some(Pose { eye: [0.1, 1e30, -5.0], yaw: 1.0 / 3.0, pitch: 0.0 }), speed: Some(2.5), cap: None, want: Some(1.0), list: true, sort: mr_editor::choose::Sort { by: mr_editor::choose::By::Nodes, down: true }, hints_off: true, chain: mr_editor::chain::Setting { effects: vec![mr_editor::chain::Effect::new("some", &[("k", 0.5), ("j", -2.0)]), mr_editor::chain::Effect::new("other", &[])], refines: Some("lit".into()), ..Default::default() } };
     assert_eq!(Kept::parse(&kept.text()).as_ref(), Ok(&kept));
     // The directory is where the variable says.
     let only = |name: &'static str| move |v: &str| (v == name).then(|| "/there".into());
@@ -2896,6 +2917,19 @@ fn the_chain_is_the_editors_setting_changed_by_commands() {
     assert_eq!(Kept::parse(&kept.text()).unwrap().chain, app.editor.chain);
     run(&mut app, &["chain-place 0 -".into()]);
     assert_eq!(place(&app), None);
+    // The step closing it stands after its effects: chosen, given a unit, kept, never moved,
+    // removed or added among them.
+    let closes = mr_editor::chain::closing(&lib)[0];
+    assert!(offered.iter().all(|(n, _)| *n != closes));
+    run(&mut app, &["chain-place 1 its_unit".into(), "chain-remove 1".into(), "chain-move 1 0".into(), format!("chain-add {closes}"), format!("chain-closing {other}")]);
+    let step = mr_editor::chain::Effect { place: Some("its_unit".into()), ..mr_editor::chain::Effect::new(closes, &[]) };
+    assert_eq!((app.editor.chain.closing.as_ref(), app.editor.chain.effects.len()), (Some(&step), 1));
+    let kept = Kept { chain: app.editor.chain.clone(), ..Kept::default() };
+    assert_eq!(Kept::parse(&kept.text()).unwrap().chain, app.editor.chain);
+    run(&mut app, &[format!("chain-closing {closes}")]);
+    assert_eq!(app.editor.chain.closing, Some(mr_editor::chain::Effect::new(closes, &[])));
+    run(&mut app, &["chain-closing -".into()]);
+    assert_eq!(app.editor.chain.closing, None);
     // The output it refines is named, and named no more.
     run(&mut app, &["chain-refines lit".into()]);
     assert_eq!(app.editor.chain.refines.as_deref(), Some("lit"));

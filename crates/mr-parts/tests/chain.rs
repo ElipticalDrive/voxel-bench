@@ -11,11 +11,17 @@
 //! The effects as nodes behind the structure ([`appended`]): each as its divided form; a picture on
 //! the GPU stays there; a part of the view only an effect reads is given; an effect is on a unit it
 //! has code for, or refused by name; the nodes keep their names as others come and go.
+//!
+//! The step closing every chain: a picture made for a second view of another size comes out at the
+//! size of the view handed in, each pixel the mean over what it covers; at the view's size no
+//! node is added; the effects before it work on the picture as made, and are given nothing of
+//! another size; which component stands there is chosen among those declaring it.
 use mr_core::compile::Output;
 use mr_core::input::InputElement;
 use mr_core::{Component, BuiltStructure, Options};
-use mr_parts::chain::{Effect, appended, bare, names, places};
+use mr_parts::chain::{Effect, appended, bare, closing, names, places};
 use mr_testing::divided::Chain;
+use mr_testing::scaled::{SCALED, scaled};
 use mr_testing::{compiled, structure, outputs_at};
 
 const SIZE: [u32; 2] = [64, 40];
@@ -373,7 +379,7 @@ fn of_two_outputs_of_one_type_the_named_one_is_refined_with_its_own_view() {
 
 /// `effects` as nodes of `g` ([`appended`]), refining its only output of their type.
 fn behind(g: &BuiltStructure, lib: &mr_core::Library, effects: &[Effect]) -> BuiltStructure {
-    appended(g, lib, effects, None).unwrap_or_else(|e| panic!("{}: {e}", effects[0].component))
+    appended(g, lib, effects, None, None).unwrap_or_else(|e| panic!("{}: {e}", effects[0].component))
 }
 
 /// Options fusing and building nothing: many programs are compiled for a frame or two.
@@ -495,7 +501,7 @@ fn an_effect_is_on_a_unit_it_has_code_for_or_refused_by_name() {
     let mut g = structure("heights shade.place=gpu");
     let gpu = g.topology.units[0].name.clone();
     let on = |g: &BuiltStructure, effect: &str, place: Option<&str>| {
-        appended(g, &lib, &[Effect { place: place.map(Into::into), ..Effect::new(effect, &[]) }], None)
+        appended(g, &lib, &[Effect { place: place.map(Into::into), ..Effect::new(effect, &[]) }], None, None)
     };
     let unit = |g: Result<BuiltStructure, String>| g.unwrap().nodes.pop().unwrap().unit;
     assert_eq!(unit(on(&g, planted::HALVED, None)), Some(gpu.clone()));
@@ -536,7 +542,7 @@ fn the_nodes_of_a_chain_keep_their_names() {
     let end = g.outputs[0].1.to_string();
     let kept = bare(&g.outputs[0].0);
     mr_testing::show(&mut g, &kept, &end);
-    let refused = appended(&g, &lib, &[half()], Some("image")).unwrap_err();
+    let refused = appended(&g, &lib, &[half()], None, Some("image")).unwrap_err();
     assert!(refused.contains(&format!("`{kept}`")), "{refused}");
 }
 
@@ -567,4 +573,135 @@ fn a_view_given_whole_stays_given_as_an_effect_reads_more_of_it() {
     fresh.set_input(&input, &element, words).unwrap();
     let want = frame(&mut fresh);
     assert_eq!(of(shown), want.iter().find(|o| o.name == *shown).unwrap().words);
+}
+
+/// The colours `picture`, `from` large, brought to [`SIZE`] by hand where each side of the one is a
+/// whole number of times the other: the mean of the pixels a new one covers, or the one it lies in.
+fn brought(picture: &[f32], from: [u32; 2]) -> Vec<f32> {
+    let spans = [0, 1].map(|a| move |x: u32| {
+        assert!(from[a].is_multiple_of(SIZE[a]) || SIZE[a].is_multiple_of(from[a]));
+        let first = x * from[a] / SIZE[a];
+        first..first + (from[a] / SIZE[a]).max(1)
+    });
+    let mut made = vec![];
+    for y in 0..SIZE[1] {
+        for x in 0..SIZE[0] {
+            for k in 0..3 {
+                let met: Vec<f64> = spans[1](y).flat_map(|j| spans[0](x).map(move |i| (j * from[0] + i) * 3 + k)).map(|at| f64::from(picture[at as usize])).collect();
+                made.push((met.iter().sum::<f64>() / met.len() as f64) as f32);
+            }
+        }
+    }
+    made
+}
+
+/// Two pictures of one size, alike within a millionth.
+fn alike(made: &[f32], want: &[f32], what: &str) {
+    assert_eq!(made.len(), want.len(), "{what}: the size");
+    let off = made.iter().zip(want).position(|(a, b)| (a - b).abs() > 1e-6 * b.abs().max(1.0));
+    assert_eq!(off.map(|k| (k, made[k], want[k])), None, "{what}");
+}
+
+/// A structure making its picture for a view half as wide and high as the one it is handed, or
+/// twice, gives it at the size of the one handed in: each pixel the one it lies in, or the mean of
+/// its four samples; the picture as made stays beside it, and is the one the structure gives for
+/// a view of that size. So it is with no effect in the chain, the step being always there.
+#[test]
+fn a_picture_of_another_size_comes_out_at_the_views() {
+    let plain = structure("spine");
+    let shown = &plain.outputs[0].0;
+    for (by, from) in [(0.5, SIZE.map(|n| n / 2)), (2.0, SIZE.map(|n| n * 2))] {
+        let (lib, g) = scaled(&plain, by);
+        let made = appended(&g, &lib, &[], None, None).unwrap();
+        assert_eq!(made.nodes.len(), g.nodes.len() + 1, "one step");
+        let Some(picture) = run_whole(&made, &lib, shown, 1, 1) else { return };
+        let samples = run_whole(&made, &lib, &bare(shown), 1, 1).unwrap();
+        let mut p = compiled(&plain, &lib, unbuilt()).unwrap().unwrap();
+        assert_eq!(samples[0], outputs_at(&mut p, from).unwrap()[0].words.to_vec(), "{by}: not the picture of that size");
+        let [picture, samples] = [&picture[0], &samples[0]].map(|w| w.iter().map(|w| f32::from_bits(*w)).collect::<Vec<_>>());
+        assert!(samples.iter().any(|c| *c != samples[0]), "a picture of one colour shows nothing");
+        alike(&picture, &brought(&samples, from), &format!("{by} times the view's size"));
+    }
+}
+
+/// A picture over the view handed in has its size: no node is added for it, so its words are those
+/// of the structure alone, and behind effects those of the effects alone.
+#[test]
+fn at_the_views_size_no_step_is_added() {
+    use mr_parts::planted::bare as planted;
+    let lib = planted::library();
+    let g = structure("spine");
+    assert_eq!(appended(&g, &lib, &[], None, None).unwrap(), g);
+    let made = behind(&g, &lib, &[Effect::new(planted::HALVED, &[])]);
+    assert_eq!(made.nodes.len(), g.nodes.len() + 1);
+}
+
+/// The effects before the step work on the picture as made: each reads the view it was made for,
+/// the step alone the one handed in; and an output over the grid of another view is given to none
+/// of them, the type refused by name.
+#[test]
+fn effects_work_on_the_picture_as_made() {
+    use mr_parts::planted::bare as planted;
+    let plain = structure("spine");
+    let shown = &plain.outputs[0].0;
+    let (mut lib, g) = scaled(&plain, 0.5);
+    lib.components_mut().push((planted::HALVED, mr_core::component_maker(planted::half)));
+    let made = behind(&g, &lib, &[Effect::new(planted::HALVED, &[])]);
+    let step = made.nodes.last().unwrap();
+    let read = |node: &str| made.edges.iter().filter(|e| e.to.node == node).map(|e| e.from.node.clone()).collect::<Vec<_>>();
+    let ids = &names(&g, &[Effect::new(planted::HALVED, &[])])[0];
+    assert!(read(ids).contains(&SCALED.to_string()) && !read(ids).contains(&"view".to_string()), "{made}");
+    assert!(["view", SCALED, ids].iter().all(|n| read(&step.id).contains(&n.to_string())), "{made}");
+    let Some(picture) = run_whole(&made, &lib, shown, 1, 1) else { return };
+    let samples = run_whole(&made, &lib, &bare(shown), 1, 1).unwrap();
+    let [picture, samples] = [&picture[0], &samples[0]].map(|w| w.iter().map(|w| f32::from_bits(*w)).collect::<Vec<_>>());
+    let half: Vec<f32> = samples.iter().map(|c| c * 0.5).collect();
+    alike(&picture, &brought(&half, SIZE.map(|n| n / 2)), "halved, then brought to the view's size");
+
+    // The hits of a second query, over the view handed in, are given besides.
+    let rays = mr_testing::rays(&plain).clone();
+    let mut more = g.clone();
+    more.nodes.push(mr_core::structure::NodeSpec { id: "whole".into(), ..rays.clone() });
+    more.edges.extend(plain.edges.iter().filter(|e| e.to.node == rays.id).map(|e| {
+        let mut e = e.clone();
+        e.to.node = "whole".into();
+        e
+    }));
+    let hits = lib.component(&rays.component).unwrap().outputs[0].clone();
+    let (name, _) = fed_effects(&giving_more(&plain)).into_iter().find(|(_, c)| c.inputs.iter().any(|i| i.typed() == hits.typed())).expect("an effect reading hits");
+    let giving = |node: &str| {
+        let mut g = more.clone();
+        mr_testing::show(&mut g, "more", &format!("{node}.{}", hits.name));
+        appended(&g, &lib, &[Effect::new(name, &[])], None, None)
+    };
+    giving(&rays.id).unwrap_or_else(|e| panic!("{name}, given hits of the picture's size: {e}"));
+    let refused = giving("whole").unwrap_err();
+    assert!(refused.contains(&format!("needs a `{}`, which nothing given is", hits.category_name())), "{refused}");
+}
+
+/// Any component declaring that it brings a picture from one view's size to another's closes the
+/// chain where chosen; one that does not is refused by name. Of two pictures of another size and no
+/// effect, the one named is brought to the view's, and none named they are both named.
+#[test]
+fn the_step_is_chosen_among_those_declaring_it() {
+    let plain = structure("spine");
+    let (mut lib, mut g) = scaled(&plain, 0.5);
+    let first = closing(&lib)[0];
+    let make = lib.listed(first).unwrap().1.clone();
+    lib.components_mut().push(("another", make));
+    assert_eq!(closing(&lib).last(), Some(&"another"));
+    let component = |g: &BuiltStructure| g.nodes.last().unwrap().component.clone();
+    assert_eq!(component(&appended(&g, &lib, &[], None, None).unwrap()), first);
+    assert_eq!(component(&appended(&g, &lib, &[], Some(&Effect::new("another", &[])), None).unwrap()), "another");
+    let wrong = effect_where(curve);
+    let refused = appended(&g, &lib, &[], Some(&Effect::new(&wrong, &[])), None).unwrap_err();
+    assert!(refused.contains(&format!("`{wrong}`")), "{refused}");
+
+    let end = g.outputs[0].1.to_string();
+    mr_testing::show(&mut g, "again", &end);
+    let several = appended(&g, &lib, &[], None, None).unwrap_err();
+    assert!(several.contains(&format!("`{}`", g.outputs[0].0)) && several.contains("`again`"), "{several}");
+    let made = appended(&g, &lib, &[], None, Some("again")).unwrap();
+    assert_eq!(made.outputs[0], g.outputs[0]);
+    assert_eq!(made.outputs.last().unwrap().0, bare("again"));
 }
