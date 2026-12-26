@@ -26,11 +26,12 @@ pub const THIRD_PARTY: &[&str] = &["vendor"];
 /// licences, images.
 pub const NOT_CODE: &[&str] = &["md", "tour", "lock", "ppm", "png", "txt"];
 
-/// The renderers written as Rust programs: they say by
+/// The renderers written as Rust programs, those built into the library and the graphs kept as
+/// source: they say by
 /// name which components they are made of (a string handed to `mr_core::Structure`); a path into
 /// a part is no name and is held against them as against any code, but for an edge type's
 /// ([`SOURCES`]).
-pub const PROGRAMS: &[&str] = &["crates/mr-parts/programs"];
+pub const PROGRAMS: &[&str] = &["crates/mr-parts/programs", "graphs"];
 
 /// The renderers' sources besides [`PROGRAMS`]: those the tests build through a host. A source
 /// may define components of its own, which name the edge types of their ports and their node type
