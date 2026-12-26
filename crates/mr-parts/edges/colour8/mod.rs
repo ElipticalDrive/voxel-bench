@@ -1,27 +1,7 @@
-//! Colours as a display takes them: red, green and blue of 8 bits each (0 to 255 for 0 to 1),
-//! packed in one word, red in the low byte, then green, then blue; the high byte is 0. Carried
-//! as a field (one per pixel). Two differ per channel by how many levels apart.
+//! Colours as a display takes them, carried as a field (one per pixel): [`Rgb8`], declared with
+//! the other colour types; here what it is as an element of a value, and the dithering into it.
+pub use crate::image::Rgb8;
 use mr_core::{ApiType, Category, Difference, Element, Field, Number};
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Rgb8(pub u32);
-
-impl Rgb8 {
-    /// The colour of the levels `c` (red, green, blue).
-    pub const fn of(c: [u8; 3]) -> Rgb8 {
-        Rgb8(c[0] as u32 | (c[1] as u32) << 8 | (c[2] as u32) << 16)
-    }
-    /// The colour `c` dithered to 8 bits per channel by the threshold `t` in [0, 1): each channel
-    /// taken into [0, 1] becomes the level `floor(255 c + t)`.
-    #[inline]
-    pub fn dithered(c: &[f32; 3], t: f32) -> Rgb8 {
-        Rgb8::of(c.map(|c| (c.clamp(0.0, 1.0) * 255.0 + t).floor().min(255.0) as u8))
-    }
-    /// Its levels: red, green, blue.
-    pub const fn levels(self) -> [u8; 3] {
-        [self.0 as u8, (self.0 >> 8) as u8, (self.0 >> 16) as u8]
-    }
-}
 
 impl Element for Rgb8 {
     const CATEGORY: Category = Category::new(

@@ -20,7 +20,7 @@ pub mod window;
 use std::sync::Arc;
 
 use crate::bands::{BANDS, Interleaved, bands};
-use crate::image::{Rgb, Seen};
+use crate::image::{Rgb, Rgb8, Seen};
 use mr_core::{Across, Category, Cells, Element, Family, Io, Parts, Port, Split, Stored, split::joined};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -312,10 +312,12 @@ fn download<T: Element>(words: &[u32], reuse: Option<mr_core::Value>, _: u32) ->
     Box::new(Arc::new(Field { values: values.collect() }) as Value<T>)
 }
 
-/// What is seen of a field of colours over a grid of `extent`, in its stored form: its colours.
-fn seen(words: &[u32], [w, h]: [u32; 2]) -> Option<Seen<'_>> {
-    let (colours, rest) = words.as_chunks::<3>();
-    (rest.is_empty() && colours.len() == w as usize * h as usize).then(|| Seen { w, h, colours: Box::new(colours.iter().map(|c| Rgb::read(c))) })
+/// What is seen of a field of colours of element `T` over a grid of `extent`, in its stored form:
+/// each element's colour.
+fn seen<T: Element + Into<Rgb>>(words: &[u32], [w, h]: [u32; 2]) -> Option<Seen<'_>> {
+    let fills = words.len() == w as usize * h as usize * T::WORDS;
+    let colours = words.chunks_exact(T::WORDS).map(|e| T::read(e).into());
+    fills.then(|| Seen { w, h, colours: Box::new(colours) })
 }
 
 /// A colour's own red, green and blue: what [`seen`] gives of it.
@@ -325,8 +327,21 @@ const SHOWN: &[(&str, &str)] = &[(
      return vec3<f32>(bitcast<f32>(words[at]), bitcast<f32>(words[at + 1u]), bitcast<f32>(words[at + 2u]));\n}\n",
 )];
 
+/// What [`seen`] gives of a colour of 8 bits, one word.
+const SHOWN_8: &[(&str, &str)] = &[(
+    "wgsl",
+    "fn shown(at: u32) -> vec3<f32> {\n    \
+     let w = words[at];\n    \
+     return vec3<f32>(vec3<u32>(w, w >> 8u, w >> 16u) & vec3<u32>(255u)) / 255.0;\n}\n",
+)];
+
+/// The observer of the fields of `T`, showing one element by `code`.
+fn observer<T: Element + Into<Rgb>>(code: &'static [(&'static str, &'static str)]) -> crate::Observer {
+    crate::Observer { ty: std::any::TypeId::of::<Value<T>>(), seen: seen::<T>, code }
+}
+
 pub fn observers() -> Vec<crate::Observer> {
-    vec![crate::Observer { ty: std::any::TypeId::of::<Value<Rgb>>(), seen, code: SHOWN }]
+    vec![observer::<Rgb>(SHOWN), observer::<Rgb8>(SHOWN_8)]
 }
 
 /// The generators this type supplies: components making its values for the checks of its
@@ -336,3 +351,20 @@ pub mod generators {
     include!(concat!(env!("OUT_DIR"), "/generators/field.rs"));
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Of packed words, red in the low byte, then green, then blue, each level over 255 in linear
+    /// light; the high byte unseen; words not filling the grid are not seen.
+    #[test]
+    fn packed_words_are_seen_as_their_levels_of_linear_light() {
+        let words = [0x0000_00ff, 0x00ff_8000, 0xab33_2211, 0];
+        let colours: Vec<Rgb> = seen::<Rgb8>(&words, [2, 2]).expect("a filled grid").colours.collect();
+        let of = |r: f32, g: f32, b: f32| Rgb([r / 255.0, g / 255.0, b / 255.0]);
+        let stated = [of(255.0, 0.0, 0.0), of(0.0, 128.0, 255.0), of(17.0, 34.0, 51.0), of(0.0, 0.0, 0.0)];
+        assert_eq!(colours, stated);
+        assert!(seen::<Rgb8>(&words[..3], [2, 2]).is_none());
+    }
+}

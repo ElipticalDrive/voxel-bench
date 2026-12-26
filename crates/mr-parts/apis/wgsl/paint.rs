@@ -217,11 +217,21 @@ mod tests {
         ];
         let white = 250.0;
         let mut shown = 0;
+        let library = crate::library();
+        let ports: Vec<_> = library.components().iter().flat_map(|(_, make)| {
+            let c = make();
+            c.inputs.into_iter().chain(c.outputs)
+        }).collect();
         for observer in crate::observers() {
             let Some(code) = observer.code_for(super::super::NAME) else { continue };
+            // The words of one element of the type it shows.
+            let port = ports.iter().find(|p| p.ty == observer.ty).expect("a port of the type shown");
+            let stride = port.stored.as_ref().expect("a stored type").words;
+            let words = &words[..stride * extent[0] as usize * extent[1] as usize];
             for (display, words_each, codes, opaque) in &displays {
-                let expected = (observer.seen)(&words, extent).expect("an element of three words").on::<u16>(display, white);
-                let picture = picture(&window, &opened, code, 3, extent, (display, white)).unwrap();
+                let seen = |words| (observer.seen)(words, extent).expect("words filling the grid");
+                let expected = seen(words).on::<u16>(display, white);
+                let picture = picture(&window, &opened, code, stride, extent, (display, white)).unwrap();
                 let texels = texels(&window, &picture, *words_each);
                 assert_eq!(texels.len(), expected.rgb.len());
                 for (k, (t, e)) in texels.iter().zip(&expected.rgb).enumerate() {
@@ -229,9 +239,12 @@ mod tests {
                     let near = t.iter().zip(e).all(|(t, e)| t.abs_diff(u32::from(*e)) <= 1);
                     assert!(near && t[3] == *opaque, "{display:?}, element {k}: {t:?} on the device, {e:?} of the words");
                 }
-                // The ends of the curve are met, not neared: no number, both infinities.
-                let (low, high) = (display.code(white, f32::NEG_INFINITY), display.code(white, f32::INFINITY));
-                assert_eq!([codes(&texels[0])[..3].to_vec(), codes(&texels[1])[..1].to_vec()], [vec![0, 0, high], vec![low]], "{display:?}");
+                // The ends of the curve are met, not neared: what is no number or infinite.
+                for (k, (colour, (t, e))) in seen(words).colours.zip(texels.iter().zip(&expected.rgb)).enumerate() {
+                    for (j, _) in colour.iter().enumerate().filter(|(_, c)| !c.is_finite()) {
+                        assert_eq!(codes(t)[j], u32::from(e[j]), "{display:?}, element {k}");
+                    }
+                }
             }
             shown += 1;
         }

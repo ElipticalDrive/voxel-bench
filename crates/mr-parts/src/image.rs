@@ -8,7 +8,7 @@ use crate::display::Display;
 /// Colour: the kind of information a colour of any form carries, declared once here with the
 /// colour types ([`mr_core::Category::carrying`]); the features changing what is seen concern it
 /// ([`crate::featured`]).
-pub(crate) const COLOUR: mr_core::Kind =
+pub const COLOUR: mr_core::Kind =
     mr_core::Kind { name: "colour", doc: "what is seen at a place: red, green and blue, of any form" };
 
 /// A linear colour: red, green and blue in linear light, in the form colour leaves the renderer:
@@ -172,5 +172,37 @@ impl Image {
         }
         let same = self.rgb.iter().zip(&other.rgb).filter(|(a, b)| a == b).count();
         same as f64 / self.rgb.len() as f64
+    }
+}
+
+/// A colour of 8 bits each of red, green and blue (0 to 255), packed in one word, red in the low
+/// byte, then green, then blue; the high byte is 0. A level is a 255th of the full white of SDR in
+/// linear light, as the colour it is made of ([`Rgb8::dithered`]). Two differ per channel by how
+/// many levels apart.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rgb8(pub u32);
+
+impl Rgb8 {
+    /// The colour of the levels `c` (red, green, blue).
+    pub const fn of(c: [u8; 3]) -> Rgb8 {
+        Rgb8(c[0] as u32 | (c[1] as u32) << 8 | (c[2] as u32) << 16)
+    }
+    /// The colour `c` dithered to 8 bits per channel by the threshold `t` in [0, 1): each channel
+    /// taken into [0, 1] becomes the level `floor(255 c + t)`.
+    #[inline]
+    pub fn dithered(c: &[f32; 3], t: f32) -> Rgb8 {
+        Rgb8::of(c.map(|c| (c.clamp(0.0, 1.0) * 255.0 + t).floor().min(255.0) as u8))
+    }
+    /// Its levels: red, green, blue.
+    pub const fn levels(self) -> [u8; 3] {
+        [self.0 as u8, (self.0 >> 8) as u8, (self.0 >> 16) as u8]
+    }
+}
+
+/// The colour seen: each level over 255, in linear light.
+impl From<Rgb8> for Rgb {
+    #[inline]
+    fn from(c: Rgb8) -> Rgb {
+        Rgb(c.levels().map(|level| f32::from(level) / 255.0))
     }
 }

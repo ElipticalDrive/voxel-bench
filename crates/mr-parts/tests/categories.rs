@@ -92,3 +92,33 @@ fn every_port_type_says_what_it_is_in_a_sentence() {
     }
     assert!(types.len() > 20, "{} types", types.len());
 }
+
+/// Every field of the library whose elements carry colour is seen: an edge type offers an
+/// observer of it, holding any set of its elements' parts.
+#[test]
+fn every_field_of_colours_is_seen() {
+    let observers = mr_parts::observers();
+    let (mut unseen, mut fields) = (vec![], 0);
+    for (component, make) in mr_parts::library().components() {
+        let c = make();
+        for p in c.inputs.iter().chain(&c.outputs) {
+            let coloured = p.category.is_some_and(|k| {
+                k.name == "field" && k.of.is_some_and(|e| e.carries(&mr_parts::image::COLOUR))
+            });
+            if !coloured {
+                continue;
+            }
+            fields += 1;
+            let held = p.parts.as_ref().map_or(vec![0], |parts| parts.sets_checked());
+            for held in held {
+                let ty = if p.parts.is_some() { p.holding(held).ty } else { p.ty };
+                if !observers.iter().any(|o| o.ty == ty) {
+                    let name = p.ty_name;
+                    unseen.push(format!("{component}.{}: no observer of {name}", p.name));
+                }
+            }
+        }
+    }
+    assert!(unseen.is_empty(), "{}", unseen.join("\n"));
+    assert!(fields > 0, "no field of colours in the library");
+}
