@@ -304,6 +304,58 @@ fn a_free_triangle_shows_its_texel_beside_voxels() {
     }
 }
 
+/// A copy drawn out to a line has no area, so a place on it goes nowhere per unit of the world:
+/// the triangle (0, 0, -2), (4, 0, -2), (4, 4, -2) under an instance taking x to four times itself
+/// along a slanted line and y to nothing has two equal edges, whose products of components f32
+/// rounds: a device fusing one of two equal products into their difference gave an area of
+/// rounding alone, and hundreds of millions per unit.
+#[test]
+fn a_copy_drawn_out_to_a_line_goes_nowhere_per_unit() {
+    let [x, y, z] = [0.630_993_84, -0.876_678_65, -1.534_108_4f32].map(|v| v / 4.0);
+    let copy = [x, 0.0, 0.0, 0.0, y, 0.0, 0.0, 0.0, z, 0.0, 1.0, 0.0f32];
+    let corners = [0.0, 0.0, -2.0, 4.0, 0.0, -2.0, 4.0, 4.0, -2.0f32].map(f32::to_bits);
+    let coordinates = [0.0, 0.0, 1.0, 0.0, 0.0, 1.0f32].map(f32::to_bits);
+    let mesh: Vec<u32> = corners.into_iter().chain([7, 1]).chain(coordinates).collect();
+    for (name, gpu) in [("mapped_reference", false), ("mapped_by_weights", false), ("mapped_by_weights", true)] {
+        let g = built(|s| {
+            let unit = gpu.then(|| s.unit(&["gpu"]));
+            let pose = [("x", 3.0), ("y", 1.0), ("z", -5.0), ("tx", 3.0), ("ty", 1.0), ("tz", 0.5)];
+            let view = s.input("camera data").named("view").field("w", 1).field("h", 1);
+            let view = pose.into_iter().fold(view, |v, (name, x)| v.field(name, x));
+            view.field("mesh_textures", 1);
+            let mesh = s.input("triangles").named("mesh");
+            let cam = s.node("pinhole_camera").named("cam");
+            let tris = s.node("triangle_query").named("tris");
+            let [map, prim] = [(name, "map"), ("primary", "prim")].map(|(c, id)| placed(s.node(c).named(id), unit));
+            cam.read("view", view);
+            tris.read("triangles", mesh);
+            map.read("inner", tris.out("query"));
+            map.read("triangles", mesh);
+            map.read("instances", s.input("instances").named("copies"));
+            map.read("view", view);
+            prim.read("camera", cam.out("camera"));
+            prim.read("query", map.out("query"));
+            prim.read("view", view);
+            s.output(prim.out("hits")).named("hits");
+        });
+        let Some(made) = mr_testing::compiled(&g, &mr_parts::library(), mr_core::Options::default()) else {
+            eprintln!("{name}, gpu {gpu}: no device, skipped");
+            continue;
+        };
+        let mut p = made.unwrap_or_else(|e| panic!("{}", mr_core::compile::said(&e)));
+        for (input, words) in [("mesh", mesh.clone()), ("copies", copy.map(f32::to_bits).to_vec())] {
+            let element = p.input_element(input).unwrap().clone();
+            p.set_input(input, &element, words).unwrap();
+        }
+        let out = mr_testing::outputs_at(&mut p, [1, 1]).unwrap_or_else(|e| panic!("{e}"));
+        let words = &out.iter().find(|o| o.name == "hits").unwrap().words;
+        // The place in the map is the last part stated, the material after it.
+        let [picture, _, _, u, v, material] = *words.last_chunk().unwrap();
+        assert_eq!((picture, material), (2, 7), "{name}, gpu {gpu}: the triangle is met, its picture named");
+        assert_eq!([u, v].map(f32::from_bits), [0.0; 2], "{name}, gpu {gpu}");
+    }
+}
+
 /// Textures requested and textures on meshes not: a triangle shows its material's colour, and no
 /// built source names a hit's place in the map, a read of one or a triangle's coordinates.
 #[test]

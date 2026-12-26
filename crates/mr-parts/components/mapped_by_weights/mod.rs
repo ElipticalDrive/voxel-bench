@@ -47,10 +47,16 @@ impl<Q: Finds> Finds for Mapping<Q> {
 /// The same in WGSL.
 const WGSL: &str = "
 $with mesh_textures
+// a - b of two products, 0 where they round to the same number: a device may fuse one of them into
+// the difference, which then is what rounding took of it, and edges on one line had an area.
+fn $self.apart(a: f32, b: f32) -> f32 { return select(a - b, 0.0, bitcast<u32>(a) == bitcast<u32>(b)); }
 // How far u and v each go at most per unit of the world along the triangle of edges e1 and e2,
 // going up by d1 and d2 along them (triangles::stretch).
 fn $self.stretch(e1: vec3<f32>, e2: vec3<f32>, d1: vec2<f32>, d2: vec2<f32>) -> vec2<f32> {
-    let area = length(cross(e1, e2));
+    let x = $self.apart(e1.y * e2.z, e1.z * e2.y);
+    let y = $self.apart(e1.z * e2.x, e1.x * e2.z);
+    let z = $self.apart(e1.x * e2.y, e1.y * e2.x);
+    let area = length(vec3<f32>(x, y, z));
     if (area == 0.0) { return vec2<f32>(0.0); }
     return vec2<f32>(length(d1.x * e2 - d2.x * e1), length(d1.y * e2 - d2.y * e1)) / area;
 }
