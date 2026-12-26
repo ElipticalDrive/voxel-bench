@@ -209,7 +209,7 @@ fn structure(name: &str) -> BuiltStructure {
             e.from.node = "world_fed".into();
         }
     }
-    g.nodes.push(NodeSpec { id: "world".into(), component: "stream".into(), knobs: vec![("edits".into(), 24.0)], unit: None, api: None, on: vec![], by: None, places: Default::default() });
+    g.nodes.push(NodeSpec { id: "world".into(), component: "stream".into(), knobs: vec![("edits".into(), 24.0)], unit: None, api: None, on: vec![], by: None, of: None, places: Default::default() });
     g
 }
 
@@ -681,6 +681,7 @@ fn relayed(g: &BuiltStructure, lib: &mut Library, slow: &Arc<Slow>) -> (BuiltStr
         api: None,
         on: vec![],
         by: None,
+        of: None,
         places: Default::default(),
     });
     let mut to_relay = e.clone();

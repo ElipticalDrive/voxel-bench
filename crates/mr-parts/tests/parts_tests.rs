@@ -101,6 +101,7 @@
 #[path = "split_type.rs"] mod split_type;
 #[path = "state_reads.rs"] mod state_reads;
 #[path = "swaps.rs"] mod swaps;
+#[path = "streams.rs"] mod streams;
 #[path = "switching.rs"] mod switching;
 #[path = "textured_shading.rs"] mod textured_shading;
 #[path = "textures.rs"] mod textures;

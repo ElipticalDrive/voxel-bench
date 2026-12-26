@@ -177,6 +177,7 @@ impl Spine {
                 api: None,
                 on: vec![],
                 by: None,
+                of: None,
                 places: Default::default(),
             });
         }

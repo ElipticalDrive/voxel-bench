@@ -143,7 +143,7 @@ fn one(s: &Said, g: &mut BuiltStructure, lib: &Library, others: &[&str]) -> Resu
         return Err(format!("no node or input node `{}` (there are: {})", s.name, listed(nodes)));
     };
     let running = g.nodes[at].component.clone();
-    let decl = lib.component(&running);
+    let decl = crate::split::component_of(g, lib, &s.name);
     match s.key.as_deref() {
         None if is_output => Err(format!("`{}` names a node and an output", s.name)),
         None => {

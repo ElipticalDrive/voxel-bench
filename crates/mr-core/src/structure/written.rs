@@ -195,6 +195,7 @@ pub fn written(structure: &BuiltStructure, description: &str, typed: impl Fn(&st
             calls.push(format!(".on({})", list(&n.on)));
         }
         calls.extend(n.by.iter().map(|b| format!(".by({b:?})")));
+        calls.extend(n.of.iter().map(|t| format!(".of({t:?})")));
         calls.extend(sets(".knob", &n.knobs));
         let value = placed.get(n.id.as_str()).map(|t| t.path.rsplit("::").next().unwrap_or(&t.path));
         let made = value.map_or_else(|| format!("node({:?})", n.component), |value| format!("add({value})"));
@@ -281,7 +282,7 @@ mod tests {
         let more = s.node("other_walk").named("more");
         let odd = s.node("odd_walk").named("odd");
         let plain = s.node("plain").named("plain");
-        let cut = s.node("split").named("cut").by("some way");
+        let cut = s.node("split").named("cut").by("some way").of("some category");
         walk.read("rays", eye);
         walk.read("own", eye).late();
         more.read("rays", walk.out("hits")).asynchronous().knob("waiting", 2);
@@ -304,7 +305,7 @@ mod tests {
             "let more = s.add(OtherWalk).named(\"more\");",
             "let odd = s.node(\"odd_walk\").named(\"odd\");",
             "let plain = s.node(\"plain\").named(\"plain\");",
-            "let cut = s.node(\"split\").named(\"cut\").by(\"some way\");",
+            "let cut = s.node(\"split\").named(\"cut\").by(\"some way\").of(\"some category\");",
             "walk.rays(eye);",
             "walk.read(\"own\", eye).late();",
             "more.rays(walk.hits.asynchronous().knob(\"waiting\", 2));",

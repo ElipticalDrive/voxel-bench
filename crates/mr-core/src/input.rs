@@ -40,7 +40,7 @@ pub(crate) fn shortened(ty_name: &str) -> String {
 
 /// Every stored type the library's components carry, each once, by the name the user sees
 /// ([`Port::category_name`]), as the port of an input node of that type: the same whichever
-/// component carries it first.
+/// component carries it first; and the raw stream, the system's own ([`crate::stream`]).
 pub fn stored_types(lib: &Library) -> Vec<(String, Port)> {
     found(&lib.made()).to_vec()
 }
@@ -102,6 +102,11 @@ fn find(made: &crate::meta::Made) -> Vec<(String, Port)> {
                 out.push((port.category_name(), port));
             }
         }
+    }
+    // The system's own, which no component need carry: what a node `read` takes.
+    let stream = crate::stream::port(INPUT_PORT);
+    if !seen.contains(&stream.ty) {
+        out.push((stream.category_name(), stream));
     }
     out.sort_by(|a, b| a.0.cmp(&b.0));
     out
@@ -547,7 +552,7 @@ pub(crate) fn expand(structure: &BuiltStructure, lib: &Library) -> ((BuiltStruct
             }
         };
         let node = |g: &mut BuiltStructure| {
-            g.nodes.push(NodeSpec { id: spec.name.clone(), component: format!("input : {}", spec.ty), knobs: vec![], unit: None, api: None, on: vec![], by: None, places: spec.places.clone() });
+            g.nodes.push(NodeSpec { id: spec.name.clone(), component: format!("input : {}", spec.ty), knobs: vec![], unit: None, api: None, on: vec![], by: None, of: None, places: spec.places.clone() });
         };
         if opened.is_some() {
             node(&mut g);

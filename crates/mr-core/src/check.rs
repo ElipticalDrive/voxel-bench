@@ -1258,6 +1258,7 @@ pub(crate) fn node(id: &str, component: &str, c: &Component, unit: Option<&str>,
         api: api.map(Into::into),
         on: vec![],
         by: None,
+        of: None,
         places: Default::default(),
     }
 }
@@ -1366,33 +1367,117 @@ pub fn split_round_trips(lib: &Library) -> Vec<(&'static str, &'static str, Resu
     out
 }
 
-/// [`split_round_trips`] of the type of `port`, splitting as `split`. A type nothing gives is
-/// checked over values its stored form makes of drawn words, as those values hold them.
+/// [`split_round_trips`] of the type of `port`, splitting as `split`.
 fn round_trips(lib: &Library, port: &crate::Port, split: &crate::Splitting, place: &Place) -> Result<usize, String> {
-    let stored = port.stored_form().ok_or("it states a split and no stored form to compare its values by")?;
+    let (values, of) = values_of(lib, port, place).map_err(|e| format!("it states a split and {e}"))?;
+    for (from, form, words) in &values {
+        // Of a value holding other parts than the port, that split of the variant holding those.
+        let variant = port.holding(form.held);
+        let other = variant.splitting_named(split.name()).filter(|_| form.held != port.held);
+        back(other.unwrap_or(split), form, words).map_err(|e| format!("{from}, {e}"))?;
+    }
+    Ok(of)
+}
+
+/// A value to check what its type states by: where it is from, its stored form and its words.
+type Valued = (String, Stored, Vec<u32>);
+
+/// Values of the type of `port` to check what the type states by, and how many ways of providing
+/// one there were. Those the type's generators give (as a component's inputs are given theirs); of
+/// a type nothing gives, those its stored form makes of drawn words, as those values hold them.
+fn values_of(lib: &Library, port: &crate::Port, place: &Place) -> Result<(Vec<Valued>, usize), String> {
+    let stored = port.stored_form().ok_or("no stored form to compare its values by")?;
     let ways = providers(lib, port, &[], &[], place, 0, 4);
+    let mut out = vec![];
     if ways.is_empty() {
         let drawn = |len: usize| -> Vec<u32> { (0..len * stored.words).map(|i| (i as u32).wrapping_mul(2_654_435_761) % 1000).collect() };
         for len in [0, 1, 5, 37] {
             // As a value holds them: words of no value of the type are made one first.
             let words = (stored.upload)(&(stored.download)(&drawn(len), None, stored.held));
-            back(split, &stored, &words).map_err(|e| format!("{len} elements drawn: {e}"))?;
+            out.push((format!("{len} elements drawn"), stored, words));
         }
-        return Ok(1);
+        return Ok((out, 1));
     }
-    let mut checked = 0;
     for (k, ((mut fed, id, given), _)) in ways.into_iter().enumerate() {
         fed.output(lib, "value".into(), crate::structure::End { node: id, port: given.into() });
         let mut p = Program::compile_fed(&fed, lib, Options::default()).map_err(|e| format!("way {k}: {e:?}"))?;
         let outputs = p.next_stored().map_err(|f| format!("way {k}: a run failed: {f}"))?;
         let (_, words, form) = &outputs[0];
-        // Of a value holding other parts than the port, that split of the variant holding those.
-        let variant = port.holding(form.held);
-        let other = variant.splitting_named(split.name()).filter(|_| form.held != port.held);
-        back(other.unwrap_or(split), form, words).map_err(|e| format!("way {k}, {e}"))?;
-        checked += 1;
+        out.push((format!("way {k}"), *form, words.to_vec()));
     }
-    Ok(checked)
+    let count = out.len();
+    Ok((out, count))
+}
+
+/// Per stored type of the library's ports and each way it states of becoming a raw stream
+/// ([`crate::Way`]; the one its stored form gives among them), found by itself: how many values its
+/// generators gave (or its stored form made of drawn words) that written and read again are the
+/// value, or within what the way states it loses; or the first that was not, naming the values of
+/// the way's knobs. Each value is written at the knobs' defaults, and at each mode of each knob, or
+/// each end of its range, the others at theirs.
+pub fn way_round_trips(lib: &Library) -> Vec<(String, &'static str, Result<usize, String>)> {
+    let Some(&(api, _)) = lib.apis().iter().find(|(_, a)| a.facts.native) else { return vec![] };
+    let place = Place { unit: None, api, shown: String::new() };
+    let mut out = vec![];
+    for (ty, port) in crate::input::stored_types(lib).into_iter().filter(|(_, p)| p.stored.is_some()) {
+        let values = values_of(lib, &port, &place);
+        for way in port.ways() {
+            // What the type's own code panics of is a finding.
+            let tried = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let (values, of) = values.as_ref().map_err(String::clone)?;
+                values.iter().try_for_each(|(from, form, words)| written_back(&port, way.name(), form, words).map_err(|e| format!("{from}{e}")))?;
+                Ok(*of)
+            }));
+            let tried = tried.unwrap_or_else(|p| Err(format!("its way panicked: {}", crate::compile::panic_text(&*p))));
+            out.push((ty.clone(), way.name(), tried));
+        }
+    }
+    out
+}
+
+/// Whether the value of `words` (of form `form`) of the type of `port` is read back from the stream
+/// the way named `way` writes of it, at each setting of the way's knobs [`way_round_trips`] tries;
+/// else why not.
+fn written_back(port: &crate::Port, way: &str, form: &Stored, words: &[u32]) -> Result<(), String> {
+    // Of a value holding other parts than the port, that way of the variant holding those.
+    let port = port.holding(form.held);
+    let ways = port.ways();
+    let by = ways.iter().find(|w| w.name() == way).ok_or(": the variant of its type holding its parts states no such way")?;
+    let defaults: Vec<(&'static str, f64)> = by.knobs().iter().map(|k| (k.name, k.default_value())).collect();
+    let mut settings = vec![defaults.clone()];
+    for (at, k) in by.knobs().iter().enumerate() {
+        let ends = k.range.filter(|_| k.modes.is_empty()).map(|(low, high)| [low, high]);
+        for value in k.modes.iter().map(|m| m.value).chain(ends.into_iter().flatten()) {
+            let mut set = defaults.clone();
+            set[at].1 = k.rounded(value);
+            settings.push(set);
+        }
+    }
+    for values in settings {
+        let said: String = values.iter().map(|(n, v)| format!(", {n} {v}")).collect();
+        let knobs = crate::Knobs { values, ..crate::Knobs::default() };
+        let stream = by.write(&port, &(form.download)(words, None, form.held), &knobs);
+        let read = by.read(&port, stream.bytes(), &[], &knobs).map_err(|e| format!("{said}: not read back: {e}"))?;
+        lost(form, words, &(form.upload)(&read), by.loses()).map_err(|e| format!("{said}: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Whether the elements `read` (of form `form`) are those `written`, or within `loses` rounding
+/// steps of them in the type's own measure; else the first that is not.
+fn lost(form: &Stored, written: &[u32], read: &[u32], loses: Option<u64>) -> Result<(), String> {
+    if written.len() != read.len() {
+        return Err(format!("{} elements written, {} read back", written.len() / form.words, read.len() / form.words));
+    }
+    for (k, (a, b)) in written.chunks(form.words).zip(read.chunks(form.words)).enumerate().filter(|(_, (a, b))| a != b) {
+        let differs = form.measure.filter(|_| loses.is_some()).map(|m| m(a, b, form.held));
+        let within = |d: &crate::Difference| d.steps.is_some_and(|s| loses.is_some_and(|most| s <= most));
+        if !differs.is_some_and(|d| d.iter().all(within)) {
+            let states = loses.map_or("nothing".into(), |n| format!("{n} rounding steps"));
+            return Err(format!("element {k} is read back as another, and the way states that it loses {states}: {b:?} for {a:?}"));
+        }
+    }
+    Ok(())
 }
 
 /// Whether the value of `words` (of form `stored`) split as `split` joins back to it word for

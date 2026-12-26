@@ -362,8 +362,9 @@ const EDGE_TYPE: Kind = Kind {
                 let p = t.of::<Port>();
                 let said = |q: &Port| {
                     let splits: Vec<&str> = q.splittings.iter().map(|s| s.name()).collect();
+                    let ways: Vec<&str> = q.ways().iter().map(|w| w.name()).collect();
                     let stored = q.stored.as_ref().map(|s| (s.words, s.types));
-                    format!("{:?} {:?} {splits:?} {stored:?}", q.category, q.generators)
+                    format!("{:?} {:?} {splits:?} {ways:?} {stored:?}", q.category, q.generators)
                 };
                 let made = seen.library.made();
                 let other = made.parts.iter().find(|c| ports(c).any(|q| q.ty == p.ty && q.held == p.held && said(q) != said(p)));
@@ -397,6 +398,7 @@ const EDGE_TYPE: Kind = Kind {
             when: Declared, by: "mr_core::Port::offers", ask: refused, said: "states no optional function",
             planted: || passing(|c| c.outputs[0] = c.outputs[0].clone().offers("absent")),
         }),
+        says("a value written by a way it states and read back is that value, or within what the way states it loses", Author, Test("streams::every_way_of_every_type_gives_its_values_back")),
         says("having parts, it states how a value and an element are narrowed to some of them", Author, Test("declarations::a_type_with_parts_without_narrow_or_to_is_refused_with_its_name")),
         says("an optional function of it a component requires is given, or adapted from what is, else refused", Core, Test("optional::a_required_function_without_adapter_is_refused")),
         says("its empty value offers what it says one offers", Author, Test("optional::an_empty_value_offers_what_its_type_says")),

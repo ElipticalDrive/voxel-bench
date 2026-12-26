@@ -63,6 +63,8 @@ pub enum Call {
     On,
     /// [`Node::by`].
     By,
+    /// [`Node::of`].
+    Of,
     /// [`Edge::fuse`].
     Fuse,
     /// [`Edge::apart`].
@@ -89,7 +91,7 @@ pub enum Call {
 
 impl Call {
     /// Every call, each at its number (as a worker reports them).
-    pub(crate) const ALL: [Call; 21] = [
+    pub(crate) const ALL: [Call; 22] = [
         Call::Named,
         Call::Cores,
         Call::DrivenBy,
@@ -100,6 +102,7 @@ impl Call {
         Call::Api,
         Call::On,
         Call::By,
+        Call::Of,
         Call::Fuse,
         Call::Apart,
         Call::Iterated,

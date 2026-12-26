@@ -242,6 +242,7 @@ struct MadeNode {
     api: Option<String>,
     on: Vec<String>,
     by: Option<String>,
+    of: Option<String>,
     places: Places,
 }
 
@@ -475,7 +476,7 @@ impl Structure {
     pub fn node(&self, component: &str) -> Node<'_> {
         let all = &mut self.made.borrow_mut().nodes;
         let component = component.into();
-        all.push(MadeNode { name: None, component, knobs: vec![], unit: None, api: None, on: vec![], by: None, places: Places::made_at(Place::of_caller()) });
+        all.push(MadeNode { name: None, component, knobs: vec![], unit: None, api: None, on: vec![], by: None, of: None, places: Places::made_at(Place::of_caller()) });
         Node { of: self, at: all.len() - 1 }
     }
 
@@ -619,15 +620,19 @@ impl Structure {
         }
         for (n, name) in made.nodes.iter().zip(&nodes) {
             let own = lib.and_then(|l| Some((made.own.iter().find(|(c, _)| *c == n.component)?.1.make)(l)));
-            let decls = own.or_else(|| lib.and_then(|l| l.component(&n.component))).map_or(vec![], |c| c.knobs);
+            let decl = own.or_else(|| lib.and_then(|l| l.component(&n.component)));
+            // A generic node's knobs are of the type bound to it: known once the edges are.
+            let later = decl.is_none() && lib.is_some();
+            let decls = decl.map_or(vec![], |c| c.knobs);
             g.nodes.push(NodeSpec {
                 id: name.clone(),
                 component: n.component.clone(),
-                knobs: numbers(&n.knobs, &decls).map_err(|e| format!("node `{name}`: {e}"))?,
+                knobs: if later { vec![] } else { numbers(&n.knobs, &decls).map_err(|e| format!("node `{name}`: {e}"))? },
                 unit: n.unit.map(|k| units[k].clone()),
                 api: n.api.clone(),
                 on: n.on.clone(),
                 by: n.by.clone(),
+                of: n.of.clone(),
                 places: n.places.clone(),
             });
         }
@@ -656,6 +661,13 @@ impl Structure {
                 from,
                 to,
             });
+        }
+        for (k, n) in made.nodes.iter().enumerate().filter(|(_, n)| !n.knobs.is_empty()) {
+            let Some(lib) = lib.filter(|_| g.nodes[k].knobs.is_empty()) else { continue };
+            let word = n.knobs.iter().any(|(_, v)| matches!(v, Setting::Word(_)));
+            let decl = word.then(|| crate::split::component_of(&g, lib, &nodes[k])).flatten();
+            let decls = decl.map_or(vec![], |c| c.knobs);
+            g.nodes[k].knobs = numbers(&n.knobs, &decls).map_err(|e| format!("node `{}`: {e}", nodes[k]))?;
         }
         for (o, name) in made.outputs.iter().zip(outputs) {
             for (call, at) in [(Call::Output, o.places.made), (Call::Named, o.places.said(Call::Named, ""))] {
@@ -857,6 +869,13 @@ impl<'s> Node<'s> {
     #[track_caller]
     pub fn by(self, algorithm: &str) -> Self {
         self.with(Call::By, "", |n| n.by = Some(algorithm.into()))
+    }
+
+    /// Of a `read`: names the type of the value it reads back from its raw stream, as an input
+    /// node's is named ([`Structure::input`]).
+    #[track_caller]
+    pub fn of(self, ty: &str) -> Self {
+        self.with(Call::Of, "", |n| n.of = Some(ty.into()))
     }
 
     /// What its output port `port` gives.

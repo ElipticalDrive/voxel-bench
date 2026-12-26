@@ -299,6 +299,7 @@ pub fn refused(lib: &Library) -> Vec<String> {
     out.extend(of_unstated(types));
     out.extend(made.parts.iter().filter_map(|p| misfit(&made, lib, p.name, &p.component).or_else(|| undecided(lib, &made, p.name, &p.component))));
     out.extend(carried(&made).iter().filter_map(|p| named_twice(&edge_type(p), crate::input::settable(p))));
+    out.extend(carried(&made).iter().filter_map(|p| declared_twice(&ways_of(p), &crate::stream::knobs(p))));
     out.extend(core_knobs().iter().filter_map(|(of, knobs)| declared_twice(of, knobs)));
     out
 }
@@ -310,12 +311,14 @@ pub fn warned(lib: &Library) -> Vec<String> {
 }
 
 /// Every declaration of knobs of `lib`: what declares them, in words, with its knobs, of the
-/// components, the edge types (their input nodes'), an asynchronous edge, a gate and the options.
+/// components, the edge types (their input nodes', and their ways' into a raw stream), an asynchronous edge, a gate and the options.
 pub fn knobs(lib: &Library) -> Vec<(String, Vec<KnobDecl>)> {
     let made = lib.made();
     let components = made.parts.iter().map(|p| (format!("component `{}`", p.name), p.component.knobs.clone()));
     let of_type = |p: &Port| (edge_type(p), crate::input::declared(p).map(|k| k.knob).collect());
-    components.chain(carried(&made).iter().map(of_type)).chain(core_knobs()).collect()
+    let of_ways = |p: &Port| (ways_of(p), crate::stream::knobs(p));
+    let types = carried(&made);
+    components.chain(types.iter().map(of_type)).chain(types.iter().map(of_ways)).chain(core_knobs()).collect()
 }
 
 /// The declarations of [`knobs`] the core itself makes.
@@ -326,6 +329,11 @@ fn core_knobs() -> [(String, Vec<KnobDecl>); 4] {
         ("every node".into(), crate::model::NODE_KNOBS.to_vec()),
         ("the set of compile options".into(), crate::Options::KNOBS.iter().map(|o| o.knob).collect()),
     ]
+}
+
+/// The ways of the type of `port`, in words.
+fn ways_of(port: &Port) -> String {
+    format!("a node writing or reading {}", edge_type(port))
 }
 
 /// The type of `port`, in words.

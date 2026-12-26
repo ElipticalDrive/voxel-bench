@@ -12,6 +12,8 @@ use mr_core::{
 
 use crate::list;
 
+mod runs;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Change {
     pub cell: [i32; 3],
@@ -181,9 +183,10 @@ impl Element for Change {
     }
 }
 
-/// A port carrying world changes; stored, one `Change` per item.
+/// A port carrying world changes; stored, one `Change` per item, and written as runs of cells too
+/// (`runs`).
 pub fn port(name: &'static str) -> Port {
-    list::port::<Change>(name).changes(joined)
+    list::port::<Change>(name).changes(joined).streams::<runs::Runs>()
 }
 
 /// Changes made one after another as one: each cell's last change, where the cell first

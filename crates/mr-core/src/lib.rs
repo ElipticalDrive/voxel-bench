@@ -35,6 +35,7 @@ mod scheduler;
 pub mod source;
 pub mod speed;
 pub mod split;
+pub mod stream;
 pub mod structure;
 pub mod tally;
 pub(crate) mod topology;
@@ -48,6 +49,7 @@ pub use backend::{
 pub use compile::{Asking, BuildCost, BuildWhen, Builds, EdgeHow, EdgeShown, FnGiven, Failure, Given, Invalid, Keep, Merge, Options, Program, REPLACES, SwapCheck, refuse, unfinished};
 pub use open_calls::OpenCalls;
 pub use split::{Across, Cells, Joins, Split, Splitting, joining};
+pub use stream::{Stream, Streaming, Way};
 pub use structure::{BuiltStructure, Structure};
 pub use math::{Ray, Vec3};
 pub use model::{

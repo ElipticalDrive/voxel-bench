@@ -36,3 +36,9 @@ name of its own (`Split::NAME`) and one more `Port::splits` in the type's direct
 in a program names one (`.by("NAME")`), and the first stated is the type's default. The generic
 parts `split` and `join` then work on it, as does splitting a node across devices; a type stating
 none is not split.
+
+A type whose values can be written as a raw stream and read back states how: each way a
+`mr_core::Way` (a name, `write`, `read`, its knobs, what it loses, what it makes of missing
+pieces) and one more `Port::streams` in the type's directory, nothing elsewhere. A type with a
+stored form has the way `stored` without stating it. The generic nodes `write` and `read` then
+work on it, the ways the modes of their knob `way` and the ways' knobs their own.

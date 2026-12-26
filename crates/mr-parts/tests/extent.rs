@@ -37,7 +37,7 @@ fn sized_sun(g: &BuiltStructure) -> BuiltStructure {
     let mut g = g.clone();
     let knobs = vec![("hour".into(), 10.0), ("latitude".into(), 45.0), ("sun_size".into(), 0.3)];
     let (component, id) = ("day_light".into(), "sun".into());
-    g.nodes.push(NodeSpec { id, component, knobs, unit: None, api: None, on: vec![], by: None, places: Default::default() });
+    g.nodes.push(NodeSpec { id, component, knobs, unit: None, api: None, on: vec![], by: None, of: None, places: Default::default() });
     for reader in ["share", "shade"] {
         edge_mut(&mut g, "world", &format!("{reader}.lights")).from = end("sun.lights");
     }

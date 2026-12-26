@@ -47,7 +47,8 @@ pub(super) fn built_out(m: Out, structure: &BuiltStructure) -> Result<Out, Strin
     let m = count(m, nodes, |m, n| {
         let m = numbers_out(m.str(&n.id).str(&n.component), &n.knobs);
         let m = option(option(m, &n.unit, |m, u| m.str(u)), &n.api, |m, a| m.str(a));
-        places_out(option(strings_out(m, &n.on), &n.by, |m, b| m.str(b)), &n.places)
+        let m = option(option(strings_out(m, &n.on), &n.by, |m, b| m.str(b)), &n.of, |m, t| m.str(t));
+        places_out(m, &n.places)
     });
     let m = count(m, groups, |m, g| {
         let m = count(m.str(&g.name).str(&g.ty), &g.members, |m, (name, end)| end_out(m.str(name), end));
@@ -83,8 +84,8 @@ pub(super) fn built_in(m: &mut In) -> io::Result<BuiltStructure> {
     g.nodes = list(m, |m| {
         let (id, component, knobs) = (m.str()?, m.str()?, numbers_in(m)?);
         let (unit, api) = (optional(m, |m| m.str())?, optional(m, |m| m.str())?);
-        let (on, by) = (strings_in(m)?, optional(m, |m| m.str())?);
-        Ok(NodeSpec { id, component, knobs, unit, api, on, by, places: places_in(m)? })
+        let (on, by, of) = (strings_in(m)?, optional(m, |m| m.str())?, optional(m, |m| m.str())?);
+        Ok(NodeSpec { id, component, knobs, unit, api, on, by, of, places: places_in(m)? })
     })?;
     g.groups = list(m, |m| {
         let (name, ty) = (m.str()?, m.str()?);
@@ -336,7 +337,7 @@ mod tests {
         let all = s.work_group(&[k, both]);
         s.default_unit(k);
         let view = s.input("some category").named("view").field("x", 1);
-        let cam = s.node("some_camera").knob("tilt", 0.5).within(all).api("some_api").on(&["dev"]).by("some way");
+        let cam = s.node("some_camera").knob("tilt", 0.5).within(all).api("some_api").on(&["dev"]).by("some way").of("some category");
         let g = s.group("some members").member("a", view);
         cam.read("view", view).asynchronous().knob("latency", 2).observe("seen");
         cam.read("more", g).fuse().gate(crate::structure::Gate::default().knob("latency", 3));

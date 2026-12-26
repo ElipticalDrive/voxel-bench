@@ -66,6 +66,7 @@ use std::marker::PhantomData;
 use std::ops::Range;
 use std::sync::Arc;
 
+use crate::stream;
 use crate::structure::{EdgeSpec, End, BuiltStructure, NodeSpec};
 use crate::{Access, Component, Domain, DynNode, Field, FnDecl, Invalid, Io, Library, Need, Out, Port, Read, Stored, Value, Write};
 
@@ -467,13 +468,10 @@ impl DynNode for HandsOn {
         let v = io.value(0).expect("a value bound");
         // Its writer's holds every part some reader reads; what is handed on, those read here.
         let out = match (io.stored_in[0], io.stored_out[0]) {
-            (Some(gives), Some(takes)) if gives.held != takes.held => {
-                let words = gives.narrowed(takes, &(gives.upload)(v));
-                let words = words.expect("a type whose values hold parts names the fields of its elements, to be handed on without some");
-                (takes.download)(&words, None, takes.held)
-            }
-            _ => self.0.same(v),
+            (Some(gives), Some(takes)) => gives.handed_as(takes, v),
+            _ => None,
         };
+        let out = out.unwrap_or_else(|| self.0.same(v));
         io.put_value(0, out);
     }
     fn hands_on(&self) -> bool {
@@ -501,20 +499,7 @@ impl Side {
     /// where a program states one. The pieces' port states that split alone.
     fn component(self, of: &Port, by: Option<&Splitting>, lib: &Library, rejoin: Option<Rejoin>) -> Component {
         let [takes, gives] = self.ports();
-        let bare = |name| Port {
-            name,
-            need: Need::Always,
-            asynchronous: true,
-            within: vec![],
-            offers: vec![],
-            uses: vec![],
-            only_with: vec![],
-            carries: vec![],
-            reads: vec![],
-            gives: vec![],
-            truth_of: None,
-            ..of.clone()
-        };
+        let bare = |name| bare(of, name);
         let (doc, function) = match self {
             Side::Split => ("Divides a value into the pieces of a work group's members.", "split"),
             Side::Join => ("Joins the pieces a work group's members wrote into one value.", "join"),
@@ -555,6 +540,24 @@ impl Side {
     }
 }
 
+/// A port named `name` of the type of `of`, without what `of` states of its own node.
+pub(crate) fn bare(of: &Port, name: &'static str) -> Port {
+    Port {
+        name,
+        need: Need::Always,
+        asynchronous: true,
+        within: vec![],
+        offers: vec![],
+        uses: vec![],
+        only_with: vec![],
+        carries: vec![],
+        reads: vec![],
+        gives: vec![],
+        truth_of: None,
+        ..of.clone()
+    }
+}
+
 /// A name for the generic part `word` of the type of `of` by the split `by`: one per type and
 /// split.
 fn name(word: &str, of: &Port, by: Option<&Splitting>) -> &'static str {
@@ -565,10 +568,25 @@ fn name(word: &str, of: &Port, by: Option<&Splitting>) -> &'static str {
 /// A structure and the library its nodes are made from.
 type Made<'g, 'l> = (Cow<'g, BuiltStructure>, Cow<'l, Library>);
 
-/// Whether node `n` is a generic part no type is known for: refused where it is given its type
-/// ([`typed`]), or for what is bound to it, so by no check after.
+/// Whether node `n` is a generic part, or a generic node writing or reading a stream, no type is
+/// known for: refused where it is given its type ([`typed`]), or for what is bound to it, so by no
+/// check after.
 pub(crate) fn untyped(n: &NodeSpec, lib: &Library) -> bool {
-    GENERIC.iter().any(|g| g.0 == n.component) && lib.component(&n.component).is_none()
+    let generic = GENERIC.iter().map(|g| g.0).chain(stream::GENERIC).any(|g| g == n.component);
+    generic && lib.component(&n.component).is_none()
+}
+
+/// The component node `node` of `structure` is an instance of: `lib`'s, or for a generic node the
+/// one made for the type bound to it ([`typed`]), where that is known.
+pub fn component_of(structure: &BuiltStructure, lib: &Library, node: &str) -> Option<Component> {
+    let spec = structure.nodes.iter().find(|n| n.id == node)?;
+    if !untyped(spec, lib) {
+        return lib.component(&spec.component);
+    }
+    let (structure, _) = crate::meta::taken(structure, lib);
+    let (structure, listed, _) = crate::lists::listed(structure, lib);
+    let ((structure, lib), _) = typed(&structure, &listed);
+    lib.component(&structure.nodes.iter().find(|n| n.id == node)?.component)
 }
 
 /// The parts of `structure` that split a value or join its pieces, generic ([`GENERIC`]) or a
@@ -591,7 +609,9 @@ fn sides<'a>(structure: &'a BuiltStructure, lib: &Library) -> (HashMap<&'a str, 
 /// library returned; and what is refused, the checks after it going on. Refused: one bound to
 /// nothing (it stays [`untyped`]) or to a type stating no split, one naming a split its type does
 /// not state, a node naming one that is no `split`, and whatever is read in pieces
-/// where a whole value is taken, or the other way round ([`Pieces::refused`]).
+/// where a whole value is taken, or the other way round ([`Pieces::refused`]). The generic nodes
+/// writing a value as a raw stream and reading it back ([`crate::stream`]) are made here too, a
+/// `read` for the type the program names, refused where it names none of the library's.
 pub(crate) fn typed<'g, 'l>(structure: &'g BuiltStructure, lib: &'l Library) -> (Made<'g, 'l>, Vec<Invalid>) {
     let (sides, rejoins) = sides(structure, lib);
     let no_split_by = |n: &NodeSpec| {
@@ -599,7 +619,13 @@ pub(crate) fn typed<'g, 'l>(structure: &'g BuiltStructure, lib: &'l Library) -> 
         Some(Invalid::new(&n.id, format!("is to divide by `{by}`, and it is no `split`: only one divides a value")))
     };
     let mut errors: Vec<Invalid> = structure.nodes.iter().filter_map(no_split_by).collect();
-    if sides.is_empty() && !structure.topology.units.iter().any(|u| u.is_group()) {
+    let streams = |n: &NodeSpec| stream::GENERIC.contains(&n.component.as_str()) && untyped(n, lib);
+    for n in &structure.nodes {
+        if let Some(of) = n.of.as_ref().filter(|_| !(streams(n) && n.component == stream::READ)) {
+            errors.push(Invalid::new(&n.id, format!("is to read `{of}` back, and it is no `read`: only one is told its type")));
+        }
+    }
+    if sides.is_empty() && !structure.nodes.iter().any(streams) && !structure.topology.units.iter().any(|u| u.is_group()) {
         return ((Cow::Borrowed(structure), Cow::Borrowed(lib)), errors);
     }
     let direct = crate::groups::direct(structure);
@@ -622,9 +648,23 @@ pub(crate) fn typed<'g, 'l>(structure: &'g BuiltStructure, lib: &'l Library) -> 
         found
     };
     let (mut g, mut l) = (structure.clone(), lib.clone());
+    let made = |l: &mut Library, n: &mut NodeSpec, of: &Port| -> Result<(), Invalid> {
+        let (name, made) = stream::component(&n.component, of, lib).map_err(|why| Invalid::new(&n.id, why))?;
+        if l.listed(name).is_none() {
+            l.components_mut().push((name, crate::component_maker(move || made.clone())));
+        }
+        (n.component, n.of) = (name.into(), None);
+        Ok(())
+    };
+    // What a `read` gives waits for nothing: the program says its type.
+    for n in g.nodes.iter_mut().filter(|n| streams(n) && n.component == stream::READ) {
+        let of = n.of.as_ref().ok_or_else(|| "names no type to read back (`of`): bytes do not say what they are of".to_string());
+        let of = of.and_then(|of| crate::input::stored_type(lib, of));
+        errors.extend(of.map_err(|why| Invalid::new(&n.id, why)).and_then(|of| made(&mut l, n, &of)).err());
+    }
     // Per split made, the value it splits and the split it divides by.
     let mut wholes: HashMap<&str, (Port, Option<Splitting>)> = HashMap::new();
-    let mut left: Vec<usize> = (0..g.nodes.len()).filter(|&n| sides.contains_key(g.nodes[n].id.as_str())).collect();
+    let mut left: Vec<usize> = (0..g.nodes.len()).filter(|&n| sides.contains_key(g.nodes[n].id.as_str()) || streams(&g.nodes[n]) && g.nodes[n].component == stream::WRITE).collect();
     // Per part waiting, the part it waits for and the edge it waits through.
     let mut waits: HashMap<&str, (&str, &EdgeSpec)> = HashMap::new();
     while !left.is_empty() {
@@ -632,15 +672,16 @@ pub(crate) fn typed<'g, 'l>(structure: &'g BuiltStructure, lib: &'l Library) -> 
         let before = left.len();
         left.retain(|&n| {
             let NodeSpec { id, component, by: named, .. } = &structure.nodes[n];
-            let side = sides[id.as_str()];
-            let [takes, _] = side.ports();
+            // None: a `write`.
+            let side = sides.get(id.as_str()).copied();
+            let takes = side.map_or(stream::VALUE, |s| s.ports()[0]);
             let Some(e) = direct.edges.iter().find(|e| e.to.node == *id && e.to.port == takes) else {
                 errors.push(Invalid::new(id, format!("nothing is bound to its input `{takes}`")));
                 return false;
             };
             // A join waits for the splits upstream of its bundle.
             let splits = match side {
-                Side::Join if group_of(structure, &e.from.node).is_some() => upstream(&e.from.node),
+                Some(Side::Join) if group_of(structure, &e.from.node).is_some() => upstream(&e.from.node),
                 _ => vec![],
             };
             let mut first = std::iter::once((e.from.node.as_str(), e)).chain(splits.iter().copied());
@@ -659,6 +700,10 @@ pub(crate) fn typed<'g, 'l>(structure: &'g BuiltStructure, lib: &'l Library) -> 
                     return false;
                 }
                 Ok(port) => port,
+            };
+            let Some(side) = side else {
+                errors.extend(made(&mut l, &mut g.nodes[n], &port).err());
+                return false;
             };
             // What a split splits, by the one named; what a join joins into, by the join the bundle
             // carries: the type and the split of a split it reads itself, else of its own type's

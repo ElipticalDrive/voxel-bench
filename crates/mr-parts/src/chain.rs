@@ -344,7 +344,7 @@ fn placed(structure: &BuiltStructure, lib: &Library, effect: &Effect, c: &Compon
     let like = writer.filter(|w| w.unit.as_deref() == unit);
     let api = like.and_then(|w| w.api.clone()).filter(|a| lib.has_code(c, a));
     let on = like.map(|w| w.on.clone()).filter(|on| on.len() == 1).unwrap_or_default();
-    Ok(NodeSpec { id, component: effect.component.clone(), knobs: effect.knobs.clone(), unit: unit.map(Into::into), api, on, by: None, places: Default::default() })
+    Ok(NodeSpec { id, component: effect.component.clone(), knobs: effect.knobs.clone(), unit: unit.map(Into::into), api, on, by: None, of: None, places: Default::default() })
 }
 
 /// The output of `c` a chain takes as the effect's: its one output carrying an input, a

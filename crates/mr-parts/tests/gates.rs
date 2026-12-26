@@ -545,6 +545,7 @@ fn through_pass(gates: Vec<GateSpec>) -> (BuiltStructure, Library) {
         api: None,
         on: vec![],
         by: None,
+        of: None,
         places: Default::default(),
     });
     let mut out = g.edges[k].clone();

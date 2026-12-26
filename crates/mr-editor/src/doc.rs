@@ -455,7 +455,7 @@ fn make(c: &mut Content, edit: &Edit) -> Result<(), String> {
     match edit {
         Edit::AddNode { id, component } => {
             free(g, id)?;
-            g.nodes.push(NodeSpec { id: id.clone(), component: component.clone(), knobs: vec![], unit: None, api: None, on: vec![], by: None, places: Default::default() });
+            g.nodes.push(NodeSpec { id: id.clone(), component: component.clone(), knobs: vec![], unit: None, api: None, on: vec![], by: None, of: None, places: Default::default() });
         }
         Edit::RemoveNode { id } => {
             node(g, id)?;
@@ -482,9 +482,10 @@ fn make(c: &mut Content, edit: &Edit) -> Result<(), String> {
         Edit::SetDevices { id, on } => node(g, id)?.on = on.clone(),
         Edit::SetKnob { id, knob, value } => set(&mut node(g, id)?.knobs, knob, *value),
         Edit::SetKnobMode { id, knob, mode } => {
-            let spec = node(g, id)?;
             let lib = mr_parts::library();
-            let decls = lib.component(&spec.component).map_or(vec![], |c| lib.node_knobs(&c));
+            let declared = mr_core::split::component_of(g, &lib, id);
+            let spec = node(g, id)?;
+            let decls = declared.map_or(vec![], |c| lib.node_knobs(&c));
             let value = mr_core::model::knob_value(&decls, knob, mode)?;
             set(&mut spec.knobs, knob, Some(value));
         }
@@ -851,8 +852,8 @@ fn flat(c: &mut Content, edit: &Edit) -> Result<Vec<Edit>, (String, String)> {
             if mr_parts::library().component(&spec.component).is_none() {
                 return Err((id.clone(), format!("`{}` is the program's own component: duplicated in the source", spec.component)));
             }
-            if spec.by.is_some() {
-                return Err((id.clone(), "a split node: duplicated in the source".into()));
+            if spec.by.is_some() || spec.of.is_some() {
+                return Err((id.clone(), "a generic node: duplicated in the source".into()));
             }
             let nodes = vec![NodeSpec { id: to.clone(), ..spec }];
             made_by(&BuiltStructure { nodes, ..BuiltStructure::default() })
@@ -863,11 +864,11 @@ fn flat(c: &mut Content, edit: &Edit) -> Result<Vec<Edit>, (String, String)> {
     Ok(parts)
 }
 
-/// Whether the edits of a structure make all of `g`: no groups, no split naming how it divides, and
-/// units of devices alone, no fallback of a machine.
+/// Whether the edits of a structure make all of `g`: no groups, no generic node told how it divides
+/// or what it reads back, and units of devices alone, no fallback of a machine.
 fn plain(g: &BuiltStructure) -> bool {
     let unit = |u: &UnitSpec| u.cores.is_none() && u.driver.is_none() && u.members.is_empty() && u.machine == mr_core::Machine::This;
-    g.groups.is_empty() && g.nodes.iter().all(|n| n.by.is_none()) && g.topology.units.iter().all(unit) && g.topology.fallbacks.is_empty()
+    g.groups.is_empty() && g.nodes.iter().all(|n| n.by.is_none() && n.of.is_none()) && g.topology.units.iter().all(unit) && g.topology.fallbacks.is_empty()
 }
 
 /// The edits that make `g` ([`plain`]) beside what is there, in an order each finds

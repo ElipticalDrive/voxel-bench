@@ -34,6 +34,9 @@ pub struct Port {
     /// where it splits ([`crate::structure::Node::by`]), and the first is the type's default.
     /// None: a value of it is not split.
     pub splittings: Vec<crate::Splitting>,
+    /// The ways its type states of its own for a value to become a raw stream and be read back
+    /// ([`crate::Way`]); with the one its stored form gives, [`Port::ways`].
+    pub streamings: Vec<crate::Streaming>,
     /// For a type of open functions answering with elements of a stored type (a ray query's
     /// hits): the stored form of a container of them, so code names the element as a stored
     /// port's (its declarations are the port's).
@@ -253,6 +256,7 @@ impl Port {
             own_code: vec![],
             stored: None,
             splittings: vec![],
+            streamings: vec![],
             element: None,
             need: Need::Always,
             asynchronous: false,
@@ -321,6 +325,20 @@ impl Port {
     /// The way of dividing its type states by the name `name`.
     pub fn splitting_named(&self, name: &str) -> Option<&crate::Splitting> {
         self.splittings.iter().find(|s| s.name() == name)
+    }
+    /// A port of a type whose values become a raw stream and are read back as `W` states, beside
+    /// the ways stated before and the one its stored form, stated before, gives (for the edge
+    /// type's constructor).
+    pub fn streams<W: crate::Way>(mut self) -> Port {
+        assert!(self.stored.is_some(), "{} states a way into a raw stream and no stored form to compare values by", self.category_name());
+        assert!(!self.ways().iter().any(|w| w.name() == W::NAME), "{} states two ways named `{}`", self.category_name(), W::NAME);
+        self.streamings.push(crate::Streaming::of::<W>());
+        self
+    }
+    /// Every way a value of its type becomes a raw stream and is read back: the one its stored form
+    /// gives, first, and its own. None: a value of it is not serialized.
+    pub fn ways(&self) -> Vec<crate::Streaming> {
+        self.stored.map(crate::Streaming::as_stored).into_iter().chain(self.streamings.iter().cloned()).collect()
     }
     /// A port of a type whose providers give `parts` on demand ([`Parts`]; for the edge
     /// type's constructor, after the type's code). Panics past [`Parts::MOST`] of them.
@@ -448,6 +466,7 @@ impl Port {
             held,
             stored: v.stored.map(|s| Stored { held, ..s }),
             splittings: v.splittings,
+            streamings: v.streamings,
             element: v.element,
             type_fns: v.type_fns,
             empty: v.empty,
@@ -478,6 +497,7 @@ impl Port {
             held: 0,
             stored: v.stored,
             splittings: v.splittings,
+            streamings: v.streamings,
             element: v.element,
             type_fns: v.type_fns,
             empty: v.empty,

@@ -339,6 +339,15 @@ impl Stored {
         let at: Vec<usize> = to.fields.iter().map(word).collect::<Option<_>>()?;
         (at.len() == to.words).then(|| words.chunks(self.words).flat_map(|e| at.iter().map(|&w| e[w])).collect())
     }
+    /// The value `v` of this form as one of the form `to` of the same type, whose elements may hold
+    /// fewer parts; none where it holds the same.
+    pub(crate) fn handed_as(&self, to: &Stored, v: &Value) -> Option<Value> {
+        (self.held != to.held).then(|| {
+            let words = self.narrowed(to, &(self.upload)(v));
+            let words = words.expect("a type whose values hold parts names the fields of its elements, to be handed on without some");
+            (to.download)(&words, None, to.held)
+        })
+    }
     /// How code of `api` sees an element.
     pub fn element(&self, api: &'static str) -> Option<ApiType> {
         let shared = self.shared.map(|name| ApiType {
