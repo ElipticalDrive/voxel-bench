@@ -1,7 +1,8 @@
-//! Light followed by chance, gathered over frames: rays moved within their pixels, a ray to each
-//! light, one bounce to the light other surfaces send, how open the sky is, all drawn anew each
-//! frame and averaged with the frames before over a late edge. Lossy: one bounce and no more,
-//! noise that settles while view and world stand still, and a trail behind what moves.
+//! Light followed by chance, gathered over frames: rays moved within their pixels and one bounce to
+//! the light other surfaces send, both drawn anew each frame, a ray to each light, and without
+//! bounces how open the sky is along directions that stay, averaged with the frames before over a
+//! late edge. Lossy: one bounce and no more, noise that the averaging lessens and never ends (the
+//! less a new frame weighs in `kept`, the calmer), and a trail behind what moves.
 use mr_core::structure::{Build, Structure};
 use mr_parts::parts::{
     AmbientOcclusion, BounceRays, Dda, DenseGrid, JitteredRays, LightRays, LitShade,
@@ -47,7 +48,7 @@ impl Build for Renderer {
         arriving.share(share.share);
         arriving.view(view);
         share.hits(rays.hits);
-        share.camera(cam.camera);
+        share.camera(rays.camera);
         share.lights(world);
         share.query(walk.query);
         share.view(view);
@@ -55,7 +56,7 @@ impl Build for Renderer {
         shade.materials(world);
         shade.sky(world);
         shade.lights(world);
-        shade.camera(cam.camera);
+        shade.camera(rays.camera);
         shade.share(share.share);
         shade.query(walk.query);
         shade.view(view);

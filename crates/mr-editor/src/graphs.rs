@@ -64,6 +64,16 @@ pub struct Set {
     pub dir: PathBuf,
 }
 
+/// Whether `path` is a graph of a set, wherever that lies: of the repository's ([`set`]), or of one
+/// known by the index beside it naming it (another checkout's). Such a file is opened as a copy and
+/// never written.
+pub fn kept(path: &Path) -> bool {
+    let Some(name) = path.file_stem().and_then(|n| n.to_str()) else { return false };
+    let named = |dir: &Path| Set { dir: dir.into() }.read().is_ok_and(|all| all.contains_key(name));
+    let beside = |p: PathBuf| p.extension().is_some_and(|x| x == "rs") && p.parent().is_some_and(named);
+    set().holds(path) || path.canonicalize().is_ok_and(beside)
+}
+
 /// The set of the repository.
 pub fn set() -> Set {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).expect("the crate lies in crates/");

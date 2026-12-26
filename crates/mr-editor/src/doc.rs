@@ -928,8 +928,8 @@ fn made_at(g: &BuiltStructure, edit: &Edit) -> Option<mr_core::source::Place> {
 
 impl Document {
     /// Read from a file. A shipped program is read as a copy, edited as the user's own (its source
-    /// in a file of theirs, that is opened); a program's source run by its host is its file,
-    /// its text saved ([`Code`]).
+    /// in a file of theirs, that is opened), and so is a graph kept as source
+    /// ([`crate::graphs::kept`]); any other source run by its host is its file, its text saved ([`Code`]).
     pub fn open(path: impl Into<PathBuf>) -> Result<Document, String> {
         Document::open_with(path, &Settings::default())
     }
@@ -950,8 +950,10 @@ impl Document {
         let said = |e: String| format!("{}: {e}", path.display());
         let (content, source, code) = read_built(&path, settings, build).map_err(said)?;
         let hosted = source.as_ref().map(|s| s.file.clone());
-        // A source run by its host is its file; a shipped program is read as a copy.
-        let (path, from) = if is_program(&path) && hosted.is_none() { (None, Some(path)) } else { (Some(path), None) };
+        // A source run by its host is its file; a shipped program is read as a copy, and so is a
+        // graph kept as source.
+        let copy = is_program(&path) && hosted.is_none() || crate::graphs::kept(&path);
+        let (path, from) = if copy { (None, Some(path)) } else { (Some(path), None) };
         let stamp = hosted.as_deref().and_then(stamp);
         let code = code.map(|text| Code { saved: text.clone(), built: text.clone(), text, shipped: hosted.is_none(), stamp, ..Code::default() });
         let mut doc = Document { path, from, content, hosted, source, settings: settings.clone(), code, ..Document::default() };
@@ -1677,10 +1679,13 @@ impl Document {
         };
         let rust = path.extension().is_some_and(|x| x == "rs");
         if let Some(code) = &self.code {
-            // By its path alone: a save reads no file here.
+            // By its path, and a graph by the index beside it: a save reads no other file here.
             let shipped = is_shipped(&path) || mr_parts::program_file(&path).is_some();
             if shipped {
                 return Err(format!("{}: a shipped program; a copy never writes it", path.display()));
+            }
+            if crate::graphs::kept(&path) {
+                return Err(format!("{}: a graph kept as source; a copy never writes it", path.display()));
             }
             let own = self.path.as_ref().is_some_and(|p| same_file(p, &path));
             match (self.hosted.is_some(), rust) {

@@ -401,7 +401,7 @@ impl Store {
         } else {
             let was = |p: &String| {
                 let known = graphs.iter().find(|w| w.path.as_ref().is_some_and(|q| same_file(q, Path::new(p))));
-                Was { path: Some(p.into()), copy: false, shown: false, text: None, ..known.cloned().unwrap_or_default() }
+                Was { path: Some(p.into()), copy: crate::graphs::kept(Path::new(p)), shown: false, text: None, ..known.cloned().unwrap_or_default() }
             };
             graphs = paths.iter().map(was).collect();
         }

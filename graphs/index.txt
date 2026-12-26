@@ -84,7 +84,7 @@ mesh-to-cells
   inputs: camera data, triangles, world
 
 path-traced
-  source: 53a9a5205f9daa31
+  source: b0944845973e4c9b
   nodes: 9
   kinds: query_hits | dense_grid → dda | default unit | post, late
   node types: arriving_lights, changes_volume, colour_history, light_shares, lit_shading, query_hits, sky_opennesses, view_camera, volume_query

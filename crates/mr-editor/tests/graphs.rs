@@ -2,13 +2,15 @@
 //! rule (its picture is given no score), stands for a structure of its own, and is in the index
 //! as it stands; a set is listed from its index and its sources alone, nothing built, one the
 //! index is not of said so; and a graph opened is a copy, its file never written.
-use std::{fs, path::PathBuf, sync::OnceLock};
+use std::{fs, path::{Path, PathBuf}, sync::OnceLock};
 
-use mr_core::BuiltStructure;
+use mr_core::{BuiltStructure, structure::NodeSpec};
 use mr_editor::{
+    App,
     choose::{self, Of},
-    command::Command,
+    command::{Command, Which},
     describe::Described,
+    doc::{Document, Edit},
     editor::Editor,
     graphs::{self, Set},
     session::Launch,
@@ -126,4 +128,46 @@ fn a_graph_opened_is_a_copy_and_its_file_stays() {
     }
     assert_eq!(fs::read(&path).unwrap(), before);
     assert!(choose::head(&path).is_ok());
+}
+
+/// Named to the editor as it starts, by a path from another directory, with settings kept or none,
+/// a graph is a copy all the same: a knob set and saved writes nothing. Nor does any copy write a
+/// graph, of this set or of another known by its index.
+#[test]
+fn a_graph_named_at_the_start_is_a_copy_and_no_save_writes_a_graph() {
+    let library = mr_parts::library();
+    let knob = |n: &NodeSpec| {
+        let knobs = (library.listed(&n.component)?.1)().knobs;
+        let k = knobs.iter().find(|k| k.default.is_some())?;
+        Some((n.id.clone(), k.name.to_string(), k.default))
+    };
+    let of = |(name, graph): &(String, BuiltStructure)| graph.nodes.iter().find_map(knob).map(|k| (name.clone(), k));
+    let (name, (id, knob, value)) = built().iter().find_map(of).expect("a graph with a knob");
+    let path = Path::new("../../graphs").join(format!("{name}.rs"));
+    let before = fs::read(&path).unwrap();
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("graphs-kept");
+    let _ = fs::remove_dir_all(&dir);
+    let mut app = App::kept(&[path.display().to_string()], None, dir, Launch::TestThread);
+    let e = &mut app.editor;
+    assert!(e.settle().is_empty());
+    assert_eq!(e.shown().unwrap().doc.path, None);
+    e.push(Command::Edit(Which::Shown, Edit::SetKnob { id, knob, value }));
+    assert!(e.settle().is_empty());
+    assert!(e.shown().unwrap().doc.dirty());
+    e.push(Command::Save);
+    assert!(e.settle().iter().any(|r| r.contains("save it as one")));
+    let mut others = graphs::set().graphs().into_iter();
+    let another = others.find(|p| !p.ends_with(format!("{name}.rs"))).unwrap();
+    let kept = fs::read(&another).unwrap();
+    e.push(Command::SaveAs(another.display().to_string()));
+    assert!(e.settle().iter().any(|r| r.contains("a copy never writes it")));
+    assert_eq!((fs::read(&path).unwrap(), fs::read(&another).unwrap()), (before.clone(), kept));
+
+    let set = made("elsewhere");
+    let other = set.dir.join("one.rs");
+    fs::write(&other, &before).unwrap();
+    assert_eq!(Document::unbuilt(&other).unwrap().path, Some(other.clone()));
+    let index = set.index(&Described::new(&library), &[("one".into(), built()[0].1.clone())]);
+    fs::write(set.dir.join(graphs::FILE), index.unwrap()).unwrap();
+    assert_eq!(Document::unbuilt(&other).unwrap().path, None);
 }
