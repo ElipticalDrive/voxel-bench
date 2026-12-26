@@ -423,7 +423,8 @@ def cargo_now(args, log, env):
              "__GL_SHADER_DISK_CACHE_SIZE": str(4 << 30),
              # glibc keeps one arena per thread and does not give freed memory back; tests
              # spawning hundreds of short-lived threads held 11.5 GB where 4.6 GB was in use.
-             "MALLOC_ARENA_MAX": str(min(4, os.cpu_count() or 4))}
+             # With four, 32 test threads waited for the allocator's lock (2 to 5 times the time).
+             "MALLOC_ARENA_MAX": str(min(8, os.cpu_count() or 8))}
     progress(f"start {log.name}")
     began = time.monotonic()
     with open(log, "w") as f:

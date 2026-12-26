@@ -157,14 +157,17 @@ fn a_crash_in_an_item_is_raised_in_the_caller_after_the_others_end() {
 }
 
 /// A process gets its turn however many threads of another wait: two pools in one directory, as
-/// two processes have; 40 threads of the first always wanting a token for a piece of a few ms,
+/// two processes have; 160 threads of the first always wanting a token for a piece of a few ms,
 /// a chain of pieces on the second. Counted in turns, not time: the first's pieces ended while a
-/// piece of the chain waits. One queue over both would make that about 40.
+/// piece of the chain waits. One queue over both would make that about 160 each; at most half of
+/// that is allowed, since a waiting process finds a token by a look each millisecond, which a loaded
+/// machine makes late (up to 19 turns each seen, whatever the crowd).
 #[test]
 fn a_chain_of_pieces_waits_a_few_turns_however_many_threads_of_another_pool_wait() {
     const TOKENS: usize = 2;
-    const CROWD: usize = 40;
+    const CROWD: usize = 160;
     const CHAIN: usize = 50;
+    const MOST: usize = CROWD / 2 * CHAIN;
     let dir = std::env::temp_dir().join(format!("mr-cores-test-turns-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let (crowd, chain) = (Arc::new(Pool::at(&dir, TOKENS)), Arc::new(Pool::at(&dir, TOKENS)));
@@ -207,7 +210,7 @@ fn a_chain_of_pieces_waits_a_few_turns_however_many_threads_of_another_pool_wait
             };
             waited += got - asked;
             longest = longest.max(got - asked);
-            if done.load(Ordering::SeqCst) || waited > 20 * CHAIN {
+            if done.load(Ordering::SeqCst) || waited > MOST {
                 break;
             }
         }
@@ -217,7 +220,7 @@ fn a_chain_of_pieces_waits_a_few_turns_however_many_threads_of_another_pool_wait
     // One long wait and many short ones are told apart by the longest.
     println!("the chain's {CHAIN} pieces waited {waited} turns of the crowd, one {longest}");
     assert!(
-        waited <= 20 * CHAIN,
+        waited <= MOST,
         "the chain's {CHAIN} pieces waited {waited} turns of the crowd, one of them {longest}"
     );
 }
