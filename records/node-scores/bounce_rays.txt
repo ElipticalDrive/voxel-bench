@@ -2,4 +2,6 @@
 # Written only when asked (`multirenderer scores record`); a later score of a key is judged against it.
 bounce_rays vs arriving_reference (scalar on cpu)	arriving.samples	208692/208692
 bounce_rays vs arriving_reference (scalar on cpu; coloured_shadows without)	arriving.samples	208692/208692
+bounce_rays vs arriving_reference (scalar on cpu; fractional_coordinates without)	arriving.samples	208692/208692
+bounce_rays vs arriving_reference (scalar on cpu; mesh_textures without)	arriving.samples	208692/208692
 bounce_rays vs arriving_reference (scalar on cpu; textures without)	arriving.samples	208692/208692

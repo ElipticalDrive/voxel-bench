@@ -11,11 +11,11 @@ use crate::edges::{
     arriving_light::{self, Arriving},
     camera_data,
     light_share::{self, COLOUR},
-    ray_query::{self, Asked},
+    ray_query::{self, Asked, Finds, Hit, MeshTextured, Placed, Plain, RayQuery},
     the_world::{self, lighting::{lights, sky::{self, Lights}}, materials::{self, Kept, pictures}},
 };
-use crate::featured::COLOURED_SHADOWS;
-use mr_core::{Access, Domain, FnDecl, Io, Members, MetaField, Out, Port, Read, Write};
+use crate::featured::{COLOURED_SHADOWS, MESH_TEXTURES};
+use mr_core::{Access, Domain, FnDecl, Io, Members, MetaField, Out, Port, Ray, Read, Write};
 
 mr_core::node_type! {
     ArrivingLights: "The light arriving at any point of a surface from other surfaces, one bounce: what the surface met along a direction drawn per pixel and frame gives back, the sky where nothing is met.";
@@ -33,7 +33,8 @@ mr_core::node_type! {
 }
 
 /// The inputs of a component of this type, in this order: the view, the materials' colours, the
-/// sky's light, the lights, the query, the shares (per colour with coloured shadows) and the
+/// sky's light, the lights, the query (its hits holding their place in the texture map with textures
+/// on meshes), the shares (per colour with coloured shadows) and the
 /// pictures.
 pub(crate) fn ports() -> Vec<Port> {
     vec![
@@ -41,14 +42,14 @@ pub(crate) fn ports() -> Vec<Port> {
         the_world::port("materials").reads("materials.colours"),
         sky::lit::port("sky"),
         lights::reading("lights"),
-        ray_query::port("query"),
+        ray_query::port("query").reads_with(ray_query::MAPPED, MESH_TEXTURES),
         light_share::port("share").reads_with(COLOUR, COLOURED_SHADOWS),
         materials::pictures_port(),
     ]
 }
 
 /// The inputs of [`ports`] called, and the pictures'.
-const QUERY: usize = 4;
+pub(crate) const QUERY: usize = 4;
 pub(crate) const SHARE: usize = 5;
 pub(crate) const PICTURES: usize = 6;
 
@@ -81,6 +82,18 @@ pub struct Around<Q, L, F> {
     pub share: L,
     pub features: F,
     pub pictures: Kept,
+}
+
+impl<Q: Finds, L, F: Members> Around<Q, L, F> {
+    /// What `ray` meets up to `reach`, holding its place in the texture map with textures on meshes.
+    #[inline]
+    pub fn met(&self, ray: &Ray, reach: f32) -> Option<Hit<Placed>> {
+        if self.features.holds::<MeshTextured>() {
+            RayQuery::<Placed>::cast(&self.query, ray, reach)
+        } else {
+            RayQuery::<Plain>::cast(&self.query, ray, reach).map(|h| h.to())
+        }
+    }
 }
 
 /// The run of the function `arriving` of a node made with the features `f`: what `arriving` (its

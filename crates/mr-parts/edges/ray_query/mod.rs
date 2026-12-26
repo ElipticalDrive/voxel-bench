@@ -480,21 +480,34 @@ pub type Full = declared!(every, Has);
 /// No part held: a hit as declared.
 pub type Plain = declared!(every, Not);
 
-/// The set of the parts the orientation and the exit held, the others not.
-macro_rules! exiting {
-    ([$(($x:ty, $n:literal, $id:ident)),*]) => {
-        $crate::edges::ray_query::exiting!(@ $(($x, $id)),*)
+/// `declared!(chosen, SET)`: the set of the parts `SET` names held, the others not ([`Exiting`],
+/// [`Behind`], [`Placed`]).
+macro_rules! chosen {
+    ([$(($x:ty, $n:literal, $id:ident)),*], $set:ident) => {
+        $crate::edges::ray_query::chosen!(@ $set $(($x, $id)),*)
     };
-    (@) => { mr_core::Nil };
-    (@ ($x:ty, Orientation) $(, $r:tt)*) => { mr_core::Has<$x, $crate::edges::ray_query::exiting!(@ $($r),*)> };
-    (@ ($x:ty, Exit) $(, $r:tt)*) => { mr_core::Has<$x, $crate::edges::ray_query::exiting!(@ $($r),*)> };
-    (@ ($x:ty, $id:ident) $(, $r:tt)*) => { mr_core::Not<$x, $crate::edges::ray_query::exiting!(@ $($r),*)> };
+    (@ $set:ident) => { mr_core::Nil };
+    (@ Exiting ($x:ty, Orientation) $(, $r:tt)*) => { mr_core::Has<$x, $crate::edges::ray_query::chosen!(@ Exiting $($r),*)> };
+    (@ Exiting ($x:ty, Exit) $(, $r:tt)*) => { mr_core::Has<$x, $crate::edges::ray_query::chosen!(@ Exiting $($r),*)> };
+    (@ Behind ($x:ty, Orientation) $(, $r:tt)*) => { mr_core::Has<$x, $crate::edges::ray_query::chosen!(@ Behind $($r),*)> };
+    (@ Behind ($x:ty, Exit) $(, $r:tt)*) => { mr_core::Has<$x, $crate::edges::ray_query::chosen!(@ Behind $($r),*)> };
+    (@ Behind ($x:ty, Mapped) $(, $r:tt)*) => { mr_core::Has<$x, $crate::edges::ray_query::chosen!(@ Behind $($r),*)> };
+    (@ Placed ($x:ty, Mapped) $(, $r:tt)*) => { mr_core::Has<$x, $crate::edges::ray_query::chosen!(@ Placed $($r),*)> };
+    (@ $set:ident ($x:ty, $id:ident) $(, $r:tt)*) => { mr_core::Not<$x, $crate::edges::ray_query::chosen!(@ $set $($r),*)> };
 }
-pub(crate) use exiting;
+pub(crate) use chosen;
 
 /// Hits holding their orientation and where the ray leaves what it hit: what a query repeated
-/// behind a surface is read as.
-pub type Exiting = declared!(exiting);
+/// behind a surface is read as, asked only what lets light through.
+pub type Exiting = declared!(chosen, Exiting);
+
+/// Hits holding what [`Exiting`]'s do and their place in the texture map: what a query repeated
+/// behind a surface is read as where the surface met is shaded.
+pub type Behind = declared!(chosen, Behind);
+
+/// Hits holding their place in the texture map alone: what a ray no camera made is cast for where
+/// the surface met shows its texture ([`spot_on`]).
+pub type Placed = declared!(chosen, Placed);
 
 /// Where a ray first meets the world; `S`: the parts it holds ([`Set`]). Laid out as stated
 /// (`#[repr(C)]`, no padding: every field whole words), so a field of hits holding a set known at
@@ -639,6 +652,13 @@ impl<S: mr_core::Members> From<&Hit<S>> for Spot {
         let (place, dir, cone) = (h.part::<Place>(), h.part::<Direction>(), h.part::<Footprint>());
         Spot { material: h.material, side: side(n), place, t: h.t, dir, n, cone, mapped: h.part::<Mapped>() }
     }
+}
+
+/// Where `h`, met along `ray`, a ray no camera made, met its surface of orientation `m`: its place on
+/// that side of its cell or, where it holds one, in the texture map, read at a point.
+#[inline]
+pub(crate) fn spot_on<S: mr_core::Members>(h: &Hit<S>, ray: &Ray, m: [f32; 3]) -> Spot {
+    Spot { material: h.material, side: side(m), place: place(ray, h.t, h.cell, m), mapped: h.part::<Mapped>(), ..Spot::default() }
 }
 
 /// The same as [`cast_placed`] in WGSL, after the cast, for `concat!` into a caster's WGSL: the

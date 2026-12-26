@@ -86,7 +86,7 @@ pub const MEDIA: Feature = Feature {
 pub const MESH_TEXTURES: Feature = Feature {
     name: "mesh_textures",
     doc: "texture coordinates on the corners of triangles, into the world's one texture map, with textures a mesh showing its texels by them; without it: triangles hold none",
-    concerns: &[COLOUR],
+    concerns: &[COLOUR, LIGHT_ARRIVING],
 };
 
 /// Mip levels: with textures, a texture seen far away or aslant shows the mean of its texels

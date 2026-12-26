@@ -4,18 +4,18 @@
 //! what it meets, lit as `sky::sun::lit` states it at p + d t moved off the face ([`oriented`]), each
 //! light by its share asked there, one number or with the feature `coloured_shadows` one per colour,
 //! bouncing no further. It is stopped by every surface. With the feature `textures` the colour of
-//! what it meets is the texel at the place on the side met where its material has a picture there.
+//! what it meets is the texel at the place on the side met where its material has a picture there, with the
+//! feature `mesh_textures` of a triangle the texel at the place the hit states.
 mod known;
 
 use crate::edges::{
     arriving_light::Arriving,
     light_share::{self, Coloured, Shares},
-    ray_query::{self, Finds, Plain, RayQuery},
+    ray_query::{self, Finds, MeshTextured},
     the_world::{lighting::{lights, sky::{knobs, sun, Lights}}, materials::{self, Kept}},
 };
 use crate::nodes::arriving_lights::{self, Around};
 use crate::random::hash;
-use crate::spot::Spot;
 use mr_core::{Component, DynNode, Io, Members, Ray};
 
 /// How far a bounce ray goes, in units of its direction.
@@ -83,11 +83,10 @@ impl<Q: Finds, L: Shares, F: Members> Arriving for Drawn<Q, L, F> {
             dir = dir.map(|v| -v);
         }
         let ray = Ray { origin: p, dir };
-        let Some(met) = RayQuery::<Plain>::cast(&a.query, &ray, BOUNCE) else { return a.sky.sky };
+        let Some(met) = a.met(&ray, BOUNCE) else { return a.sky.sky };
         let q = sun::at(&ray, met.t);
         let m = oriented(q, met.cell);
-        let place = ray_query::place(&ray, met.t, met.cell, m);
-        let spot = Spot { material: met.material, side: ray_query::side(m), place, ..Spot::default() };
+        let spot = ray_query::spot_on(&met, &ray, m);
         let (c, off) = (a.pictures.seen().surface(spot, &a.list), sun::point(q, m));
         let share = |which| light_share::per_colour(&a.share, a.features.holds::<Coloured>(), off, which, px);
         sun::lit(c, m, &a.sky, 1.0, &a.lights, off, self.faintest, |which, _, _| share(which)).0
@@ -105,7 +104,7 @@ pub fn arriving<Q: Finds, L: Shares, F: Members>(
     Drawn { around, seed: node.seed, frame: node.frame, faintest: node.faintest }
 }
 materials::kept_featured!(arriving<Q: Finds, L: Shares>(node: &Node, list: &materials::Value, sky: &Lights, lights: &lights::Value, query: Q, share: L) -> Drawn<Q, L, F>;
-    []; [coloured_shadows: Coloured]);
+    []; [coloured_shadows: Coloured, mesh_textures: MeshTextured]);
 
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
@@ -124,7 +123,7 @@ pub fn component() -> Component {
         outputs: vec![arriving_lights::arriving()],
         knobs: knobs::BOUNCES.to_vec(),
         functions: arriving_lights::functions(vec!["scalar"]),
-        code: vec![("scalar", materials::kept_code!("arriving, advance"; []; [coloured_shadows]))],
+        code: vec![("scalar", materials::kept_code!("arriving, advance"; []; [coloured_shadows, mesh_textures]))],
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(

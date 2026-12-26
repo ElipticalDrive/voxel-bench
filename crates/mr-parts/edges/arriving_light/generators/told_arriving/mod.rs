@@ -8,7 +8,7 @@
 use crate::edges::{
     arriving_light::{self, Arriving},
     camera_data::View,
-    light_share,
+    light_share, ray_query,
 };
 use crate::nodes::arriving_lights;
 use mr_core::{Access, Component, DynNode, FnDecl, Io, Read};
@@ -52,9 +52,10 @@ pub type Is<'s> = crate::nodes::arriving_lights::ArrivingLights<'s>;
 
 pub fn component() -> Component {
     let told = arriving_lights::functions(vec!["scalar", "wgsl"]).pop().expect("the open function");
-    // It brings nothing with a feature: no pictures, the shares one number.
+    // It brings nothing with a feature: no pictures, no hit's place in the texture map, the shares one number.
     let mut inputs = arriving_lights::ports();
     inputs.truncate(arriving_lights::PICTURES);
+    inputs[arriving_lights::QUERY] = ray_query::port("query");
     inputs[arriving_lights::SHARE] = light_share::port("share");
     Component {
         inputs,

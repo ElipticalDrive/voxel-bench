@@ -16,7 +16,7 @@ use crate::edges::{
     arriving_light::{Arriving, Bounced},
     camera::Camera,
     light_share::{self, Coloured, Shares},
-    ray_query::{self, Exiting, Full, Hit, Orientation, RayQuery, Set, panes::{layers, layers_knob, through}},
+    ray_query::{self, Behind, Full, Hit, Orientation, RayQuery, Set, panes::{layers, layers_knob, through}},
     sky_openness::{Occluded, Openness},
     the_world::lighting::{lights::{self, Light}, sky::{sun, Lighted, Lights}},
     the_world::materials::{self, transmission::{self, Transparent}},
@@ -105,7 +105,7 @@ impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         lit_shading::run(io, self.features, |px, h, ray, i: &Inputs| {
             let a = Around { px, list: i.list, l: &i.sky, ls: i.lights, asks: &i.asks, seen: i.seen };
-            through::<_, Exiting, _, _>(h, ray, i.panes(self.layers).as_ref(), |h, ray| self.surface(h, ray, &a))
+            through::<_, Behind, _, _>(h, ray, i.panes(self.layers).as_ref(), |h, ray| self.surface(h, ray, &a))
         });
     }
 }

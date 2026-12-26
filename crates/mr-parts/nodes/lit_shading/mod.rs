@@ -30,7 +30,7 @@ use crate::edges::{
     sky_openness::{self, Openness},
     the_world::{self, lighting::{lights::{self, Light}, sky::{self, Lights}}, materials::{self, Seen, levels, pictures, transmission::{self, Transparent}}},
 };
-use crate::featured::{BOUNCES, COLOURED_SHADOWS, OCCLUSION, TRANSPARENCY};
+use crate::featured::{BOUNCES, COLOURED_SHADOWS, MESH_TEXTURES, OCCLUSION, TRANSPARENCY};
 use crate::image::Rgb;
 use mr_core::{Access, Domain, Extent, FnDecl, Io, Members, MetaField, Out, Port, Ray, Read, Write};
 
@@ -63,11 +63,12 @@ mr_core::node_type! {
 /// hit), the view, the materials' colours, the sky's light (it lights always), the lights, the
 /// camera, the shares (per colour with coloured shadows), how open the sky is (only with
 /// occlusion), the light arriving from other surfaces (only with bounces), the query (only with transparency, its hits holding their
-/// orientation and where the ray leaves them), the pictures' (`materials::seen_ports`) and the
+/// orientation, where the ray leaves them and with textures on meshes their place in the texture map), the pictures' (`materials::seen_ports`) and the
 /// light let through.
 pub(crate) fn ports() -> Vec<Port> {
     let hits = field::parted::<ray_query::Hits>("hits").reads(ray_query::ORIENTATION).reads_with(ray_query::EXIT, TRANSPARENCY);
-    let query = ray_query::port("query").reads_with(ray_query::ORIENTATION, TRANSPARENCY).reads_with(ray_query::EXIT, TRANSPARENCY);
+    let query = ray_query::port("query").reads_with(ray_query::ORIENTATION, TRANSPARENCY).reads_with(ray_query::EXIT, TRANSPARENCY)
+        .reads_with(ray_query::MAPPED, MESH_TEXTURES);
     let mine = [
         ray_query::seeing(hits),
         camera_data::port("view"),

@@ -7,17 +7,16 @@
 //! cell (the first of equally near ones), pointing out of the cell. With the feature `textures`
 //! (pictures fed on the port `pictures`) the material's colour is the texel at the place on the side
 //! hit where it has a picture there (its place: where the bounce ray meets the face given it,
-//! `ray_query::place`).
+//! `ray_query::place`), with the feature `mesh_textures` a triangle's at the place the hit states.
 
 use crate::edges::{
     arriving_light::Arriving,
     light_share::{self, Coloured, Shares},
-    ray_query::{self, Finds, Plain, RayQuery},
+    ray_query::{self, Finds, MeshTextured},
     the_world::{lighting::{lights, sky::{knobs, sun, Lights}}, materials::{self, Kept}},
 };
 use crate::nodes::arriving_lights::{self, Around};
 use crate::random::hash;
-use crate::spot::Spot;
 use mr_core::{Component, DynNode, Io, Members, Ray};
 
 /// How far a bounce ray goes, in units of its direction.
@@ -81,12 +80,11 @@ impl<Q: Finds, L: Shares, F: Members> Arriving for Bounce<Q, L, F> {
         let e = drawn(self.seed, px, self.frame);
         let dir = if n[0] * e[0] + n[1] * e[1] + n[2] * e[2] < 0.0 { e.map(|x| -x) } else { e };
         let ray = Ray { origin: p, dir };
-        let Some(b) = RayQuery::<Plain>::cast(&a.query, &ray, BOUNCE) else { return a.sky.sky };
+        let Some(b) = a.met(&ray, BOUNCE) else { return a.sky.sky };
         let at = sun::at(&ray, b.t);
         let m = face(at, b.cell);
         // Along a bounce ray no camera made: read at a point.
-        let place = ray_query::place(&ray, b.t, b.cell, m);
-        let spot = Spot { material: b.material, side: ray_query::side(m), place, ..Spot::default() };
+        let spot = ray_query::spot_on(&b, &ray, m);
         let (c, from, coloured) = (a.pictures.seen().surface(spot, &a.list), sun::point(at, m), a.features.holds::<Coloured>());
         sun::lit(c, m, &a.sky, 1.0, &a.lights, from, self.faintest, |which, _, _| light_share::per_colour(&a.share, coloured, from, which, px)).0
     }
@@ -103,7 +101,7 @@ pub fn arriving<Q: Finds, L: Shares, F: Members>(
     Bounce { around, seed: node.seed, frame: node.frame, faintest: node.faintest }
 }
 materials::kept_featured!(arriving<Q: Finds, L: Shares>(node: &Node, list: &materials::Value, sky: &Lights, lights: &lights::Value, query: Q, share: L) -> Bounce<Q, L, F>;
-    []; [coloured_shadows: Coloured]);
+    []; [coloured_shadows: Coloured, mesh_textures: MeshTextured]);
 
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
@@ -122,7 +120,7 @@ pub fn component() -> Component {
         outputs: vec![arriving_lights::arriving()],
         knobs: knobs::BOUNCES.to_vec(),
         functions: arriving_lights::functions(vec!["scalar"]),
-        code: vec![("scalar", materials::kept_code!("arriving, advance"; []; [coloured_shadows]))],
+        code: vec![("scalar", materials::kept_code!("arriving, advance"; []; [coloured_shadows, mesh_textures]))],
         meta: &[("is", "technique")],
         ..Component::new(
             "The shaded colour of what a bounce ray drawn per pixel and frame meets, the sky where it meets nothing.",

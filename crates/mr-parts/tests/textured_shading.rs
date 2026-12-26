@@ -125,8 +125,11 @@ fn without_textures_nothing_of_them_is_built() {
 const MESHED: [[&str; 2]; 3] = [["triangle_walk", "mapped_reference"], ["triangle_bvh", "mapped_by_weights"], ["triangle_bvh", "mapped_by_weights"]];
 
 /// The feed of [`lit`] with one texture of 2 by 2 texels, red, green, blue and white from its top
-/// left, on every side of material 3; the others show none.
+/// left, on every side of material 3; the others show none. Material 1 lets half the light through.
 fn quartered(path: &str) -> Option<mr_parts::NewFeed> {
+    if path == "materials.transmission" {
+        return Some(|_| Box::new(|| vec![0.5f32.to_bits()]));
+    }
     if path == "materials.pictures" {
         return Some(|_| Box::new(|| {
             // Per side its texture's number plus one, how it lies and its corners' coordinates.
@@ -145,17 +148,28 @@ fn quartered(path: &str) -> Option<mr_parts::NewFeed> {
     lit(path)
 }
 
-/// The world of [`quartered`] and one triangle of material 7, (0, 0, -2), (4, 0, -2), (0, 4, -2),
-/// showing at its corners the coordinates (0, 0), (1, 0), (0, 1) of the texture of number plus one
-/// `picture`; under `copies` where some are given (twelve numbers each).
+/// The world of [`quartered`] and one triangle of material 7, its corners and their coordinates in
+/// the texture of number plus one `picture`; under `copies` where some are given (twelve numbers each).
 struct Meshed<'a> {
     eye: [f32; 3],
     at: [f32; 3],
+    corners: [([f32; 3], [f32; 2]); 3],
     picture: u32,
     copies: &'a [f32],
     /// Whether the view requests textures on meshes.
     asked: bool,
+    /// What else it requests, casting rays after the view's: `bounces`, brought by the node of
+    /// [`BRINGING`] for each way, or `transparency`; or nothing.
+    also: &'a str,
 }
+
+/// The triangle (0, 0, -2), (4, 0, -2), (0, 4, -2), its corners showing (0, 0), (1, 0), (0, 1).
+const LEANT: [([f32; 3], [f32; 2]); 3] =
+    [([0.0, 0.0, -2.0], [0.0, 0.0]), ([4.0, 0.0, -2.0], [1.0, 0.0]), ([0.0, 4.0, -2.0], [0.0, 1.0])];
+
+/// What brings the light arriving from other surfaces in the ways of [`WAYS`] on the CPU, in order.
+/// Light and rays going on behind a surface have no WGSL, so these ways alone show them.
+const BRINGING: [&str; 2] = ["arriving_reference", "bounce_rays"];
 
 impl Meshed<'_> {
     /// Built by way `way` of [`WAYS`]: the walk and the mapped mesh's query joined.
@@ -167,6 +181,9 @@ impl Meshed<'_> {
             let side = f64::from(SIDE);
             let view = pose.fold(s.input("camera data").named("view").field("w", side).field("h", side), |v, (name, x)| v.field(name, x));
             view.field("textures", 1).field("mesh_textures", i32::from(self.asked));
+            if !self.also.is_empty() {
+                view.field(self.also, 1);
+            }
             let (cells, mesh) = (s.input("world").named("cells"), s.input("triangles").named("mesh"));
             let cam = s.node("pinhole_camera").named("cam");
             let store = s.node("dense_grid").named("store");
@@ -197,7 +214,22 @@ impl Meshed<'_> {
             }
             shade.read("view", view);
             shade.read("camera", cam.out("camera"));
-            mr_testing::shared(s, parts[2], unit, view, cells, [cam, join, prim, shade]);
+            let share = mr_testing::shared(s, parts[2], unit, view, cells, [cam, join, prim, shade]);
+            if self.also == "transparency" {
+                share.read("transmission", cells);
+                shade.read("transmission", cells);
+                shade.read("query", join.out("query"));
+            }
+            if self.also == "bounces" {
+                let brought = s.node(BRINGING[way]).named("brought");
+                for port in ["materials", "sky", "lights", "pictures"] {
+                    brought.read(port, cells);
+                }
+                brought.read("view", view);
+                brought.read("query", join.out("query"));
+                brought.read("share", share.out("share"));
+                shade.read("arriving", brought.out("arriving"));
+            }
             s.output(shade.out("colour")).named("image");
         })
     }
@@ -207,12 +239,10 @@ impl Meshed<'_> {
         let mut all = mr_parts::worlds();
         all.retain(|w| w.0 == mr_testing::pictured_by_side());
         all[0].1.feed = quartered;
-        let coordinates = [[0.0, 0.0], [1.0, 0.0], [0.0f32, 1.0]];
-        let corners = [[0.0, 0.0, -2.0], [4.0, 0.0, -2.0], [0.0f32, 4.0, -2.0]];
-        let mut mesh: Vec<u32> = corners.as_flattened().iter().map(|x| x.to_bits()).chain([7]).collect();
+        let mut mesh: Vec<u32> = self.corners.iter().flat_map(|c| c.0).map(f32::to_bits).chain([7]).collect();
         if self.asked {
             mesh.push(self.picture);
-            mesh.extend(coordinates.as_flattened().iter().map(|x| x.to_bits()));
+            mesh.extend(self.corners.iter().flat_map(|c| c.1).map(f32::to_bits));
         }
         let fed = |p: Program| {
             let own = |name: &str| ["mesh", "copies"].contains(&name);
@@ -230,7 +260,8 @@ impl Meshed<'_> {
             }
             p
         };
-        let shown = (0..WAYS.len()).filter_map(|way| {
+        let ways = if self.also.is_empty() { WAYS.len() } else { BRINGING.len() };
+        let shown = (0..ways).filter_map(|way| {
             let shown = recorded::image(&self.scene(way), [SIDE; 2], fed);
             if shown.is_none() {
                 eprintln!("{}: no device, skipped", WAYS[way].0);
@@ -268,7 +299,7 @@ fn a_free_triangle_shows_its_texel_beside_voxels() {
     ];
     for ([x, y], picture, copies, texel) in cases {
         let want = texel.map(|c| c * (0.6 + SUN));
-        for (name, img, _) in &(Meshed { eye: [x, y, -5.0], at: [x, y, 0.5], picture, copies, asked: true }).ways() {
+        for (name, img, _) in &(Meshed { eye: [x, y, -5.0], at: [x, y, 0.5], corners: LEANT, picture, copies, asked: true, also: "" }).ways() {
             assert!(close(img[MIDDLE], want), "{name} at ({x}, {y}), picture {picture}: {:?}, expected {want:?}", img[MIDDLE]);
         }
     }
@@ -279,10 +310,49 @@ fn a_free_triangle_shows_its_texel_beside_voxels() {
 #[test]
 fn without_textures_on_meshes_nothing_of_them_is_built() {
     let _keep = mr_core::Keep::new();
-    for (name, img, built) in &(Meshed { eye: [1.0, 2.0, -5.0], at: [1.0, 2.0, 0.5], picture: 1, copies: &[], asked: false }).ways() {
+    for (name, img, built) in &(Meshed { eye: [1.0, 2.0, -5.0], at: [1.0, 2.0, 0.5], corners: LEANT, picture: 1, copies: &[], asked: false, also: "" }).ways() {
         assert!(close(img[MIDDLE], FLAT), "{name}: {:?}", img[MIDDLE]);
         assert!(!built.is_empty(), "{name}: nothing built");
         let traces: Vec<_> = ["_mapped", "parts::Mapped", "stated_texel", "Triangle_coordinates"].iter().filter(|t| built.iter().any(|s| s.contains(**t))).collect();
         assert!(traces.is_empty(), "{name}: {traces:?} in the built sources");
+    }
+}
+
+/// The colour of material 1, which shows no picture, and the sky's light on a side facing +z.
+const FIRST: [f32; 3] = [0.6, 0.55, 0.5];
+const BACK: f32 = 0.9;
+
+/// The light a triangle gives back is its texel's: the block of material 1, showing no picture, seen
+/// at (0.5, 0.5) of its -z side from between it and a triangle one before it, wide enough that
+/// every ray leaving the side towards it within 8 meets it, blue all over. The triangle holds the
+/// light off the side, which has the sky's 0.6 there; what the ray of the pixel in the middle brings
+/// from the triangle's back is blue in the sky's light on +z, so only blue is added, that times the
+/// side's own. Without textures on meshes it brings the triangle's material's colour.
+#[test]
+fn the_light_a_free_triangle_gives_back_is_its_texels() {
+    let _keep = mr_core::Keep::new();
+    let wide = [[-100.0, -100.0, -1.0], [300.0, -100.0, -1.0], [-100.0f32, 300.0, -1.0]].map(|c| (c, [0.25, 0.75]));
+    for (asked, back) in [(true, [0.0, 0.0, 1.0]), (false, FLAT)] {
+        let seen = Meshed { eye: [0.5, 0.5, -0.5], at: [0.5, 0.5, 0.5], corners: wide, picture: 1, copies: &[], asked, also: "bounces" };
+        for (name, img, _) in &seen.ways() {
+            let want = [0, 1, 2].map(|c| FIRST[c] * (0.6 + BACK * back[c]));
+            assert!(close(img[MIDDLE], want), "{name}, asked {asked}: {:?}, expected {want:?}", img[MIDDLE]);
+        }
+    }
+}
+
+/// A triangle seen through the block of material 1 shows its texel, blue: half the block's own
+/// colour, its side facing the light seen whole (0.6 and [`SUN`], 1), and half the triangle's, half
+/// the light held off it by the block.
+#[test]
+fn a_free_triangle_behind_a_pane_shows_its_texel() {
+    let _keep = mr_core::Keep::new();
+    let wide = [[-100.0, -100.0, 1.5], [300.0, -100.0, 1.5], [-100.0f32, 300.0, 1.5]].map(|c| (c, [0.25, 0.75]));
+    let seen = Meshed { eye: [0.5, 0.5, -5.0], at: [0.5, 0.5, 0.5], corners: wide, picture: 1, copies: &[], asked: true, also: "transparency" };
+    let ways = seen.ways();
+    assert_eq!(ways.len(), BRINGING.len());
+    for (name, img, _) in &ways {
+        let want = [0, 1, 2].map(|c| 0.5 * FIRST[c] * (0.6 + SUN) + 0.5 * [0.0, 0.0, 1.0][c] * (0.6 + 0.5 * SUN));
+        assert!(close(img[MIDDLE], want), "{name}: {:?}, expected {want:?}", img[MIDDLE]);
     }
 }
