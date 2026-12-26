@@ -198,12 +198,13 @@ fn lint(code: &str) -> Vec<String> {
             match word.as_str() {
                 "if" | "holds" if bare && !after.trim().contains('.') => out.push(at("not `$if PORT.NAME` / `$holds PORT.PART`".into())),
                 "with" if bare && after.trim().is_empty() => out.push(at("`$with` names no feature".into())),
+                "each" if bare && after.trim().is_empty() => out.push(at("`$each` names no list".into())),
                 "else" | "end" if !after.trim().is_empty() => out.push(at(format!("`${word}` stands alone on its line"))),
-                "if" | "holds" | "with" | "else" | "end" => {}
-                _ if bare => out.push(at(format!("`${word}` is no directive (`$if`, `$with`, `$holds`, `$else`, `$end`)"))),
+                "if" | "holds" | "with" | "each" | "else" | "end" => {}
+                _ if bare => out.push(at(format!("`${word}` is no directive (`$if`, `$with`, `$holds`, `$each`, `$else`, `$end`)"))),
                 _ => {}
             }
-        } else if ["$if ", "$holds ", "$with "].iter().any(|d| t.contains(d)) || t.ends_with("$else") || t.ends_with("$end") {
+        } else if ["$if ", "$holds ", "$with ", "$each "].iter().any(|d| t.contains(d)) || t.ends_with("$else") || t.ends_with("$end") {
             out.push(at("a directive stands at the start of its own line".into()));
         }
         // At module scope a builtin's name is taken (a local may shadow one).
@@ -219,7 +220,7 @@ fn lint(code: &str) -> Vec<String> {
     }
     // Every combination is resolved by one function; all on and all off cover the nesting.
     for on in [true, false] {
-        match mr_core::chosen(code, |_, _| on, |_| on, |_, _| on, |_| Some(1.0)) {
+        match mr_core::chosen(code, |_, _| on, |_| on, |_, _| on, |_| if on { vec![0, 1] } else { vec![] }, |_| Some(1.0)) {
             Err(e) => out.push(format!("directives: {e}")),
             Ok(resolved) => {
                 if let Some(e) = syntax_error(&resolved) {
@@ -368,7 +369,7 @@ const KEYWORDS: &[&str] = &[
 fn top_level(code: &str) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     for on in [true, false] {
-        let Ok(resolved) = mr_core::chosen(code, |_, _| on, |_| on, |_, _| on, |_| Some(1.0)) else { continue };
+        let Ok(resolved) = mr_core::chosen(code, |_, _| on, |_| on, |_, _| on, |_| if on { vec![0, 1] } else { vec![] }, |_| Some(1.0)) else { continue };
         // Comments, what braces hold and `var`'s address space dropped.
         let mut plain = String::new();
         let mut depth = 0i64;

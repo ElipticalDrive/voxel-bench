@@ -220,6 +220,9 @@ pub struct Knobs {
     pub members_in: Vec<(usize, &'static str, usize)>,
     /// As [`Knobs::members_in`], per output.
     pub members_out: Vec<(usize, &'static str, usize)>,
+    /// Per list input with members ([`crate::Port::list`](fn@crate::Port::list)), its index and
+    /// the indices of the inputs that are its members ([`Knobs::list_in`]).
+    pub lists: Vec<(usize, std::ops::Range<usize>)>,
     /// The knobs needing recompilation ([`crate::InputKnob::recompiles`]) whose values reach
     /// its inputs, each name once with its value, as traced from the input nodes
     /// ([`crate::parts::Held::knobs`]).
@@ -301,6 +304,12 @@ impl Knobs {
     /// ([`crate::Parts::members`]); none where its value does not hold that part.
     pub fn member_in(&self, input: usize, part: &str) -> Option<usize> {
         self.input_holds(input, part).then(|| self.members_in.iter().find(|m| m.0 == input && m.1 == part).map(|m| m.2))?
+    }
+    /// The inputs that are the members of the list input `input`
+    /// ([`crate::Port::list`](fn@crate::Port::list)), in the order of their numbers; empty where it
+    /// has none.
+    pub fn list_in(&self, input: usize) -> std::ops::Range<usize> {
+        self.lists.iter().find(|l| l.0 == input).map_or(0..0, |l| l.1.clone())
     }
     /// The output that is the member `part` of output `output` (as [`Knobs::member_in`]).
     pub fn member_out(&self, output: usize, part: &str) -> Option<usize> {

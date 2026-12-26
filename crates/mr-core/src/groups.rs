@@ -272,7 +272,7 @@ fn refused(structure: &BuiltStructure, lib: &Library) -> Refused {
             inputs.push(e.to.clone());
             errors.push(Invalid::new(&at, no_member(structure, lib, g, &e.from.port)));
         } else if let Some(c) = structure.nodes.iter().find(|n| n.id == e.to.node).and_then(|n| lib.component(&n.component))
-            && !c.inputs.iter().any(|p| p.name == e.to.port)
+            && !c.inputs.iter().any(|p| crate::lists::enters(p, &e.to.port))
         {
             let names: Vec<&str> = c.inputs.iter().map(|p| p.name).collect();
             inputs.push(e.to.clone());

@@ -130,8 +130,10 @@ pub fn type_of(lib: &Library, c: &Component) -> Option<(&'static str, NodeType)>
 /// ([`taken`]). One into an input its type does not name stays, and is refused.
 pub fn does_without(lib: &Library, c: &Component, port: &str) -> bool {
     let made = lib.made();
-    let named = |t: usize| made.types[t].1.inputs.iter().any(|i| i.name == port && i.had == Among::Some);
-    !c.inputs.iter().any(|i| i.name == port) && made.type_at(c).is_some_and(named)
+    let list = crate::lists::member(port).map(|m| m.0);
+    let is = |i: &crate::InputOf| i.name == port || i.list && Some(i.name) == list;
+    let named = |t: usize| made.types[t].1.inputs.iter().any(|i| is(i) && i.had == Among::Some);
+    !c.inputs.iter().any(|i| crate::lists::enters(i, port)) && made.type_at(c).is_some_and(named)
 }
 
 /// `structure` without the edges into inputs its nodes' components do without ([`does_without`]),
@@ -345,8 +347,8 @@ fn with_members(port: &Port, types: &mut Vec<Port>) {
 }
 
 /// What is wrong with the groups of inputs node type `t` (named `name`) states to be of the same
-/// data ([`NodeType::same`]): a name that is no input of it, an input named twice, a group of
-/// fewer than two.
+/// data ([`NodeType::same`]): a name that is no input of it or a list, an input named twice, a
+/// group of fewer than two.
 fn same_misfit(name: &str, t: &NodeType) -> Vec<String> {
     let mut wrong = vec![];
     let mut named: Vec<&str> = vec![];
@@ -358,6 +360,9 @@ fn same_misfit(name: &str, t: &NodeType) -> Vec<String> {
         for i in g {
             if !t.inputs.iter().any(|n| n.name == *i) {
                 wrong.push(format!("{said}, but it has no input `{i}`"));
+            }
+            if t.inputs.iter().any(|n| n.name == *i && n.list) {
+                wrong.push(format!("{said}, but `{i}` is a list, whose members are values apart"));
             }
             if named.contains(i) {
                 wrong.push(format!("{said}, but names `{i}` twice: an input stands in one group, once"));
@@ -531,6 +536,9 @@ fn use_misfit(apis: &[(&'static str, ApiDecl)], name: &str, c: &Component) -> Op
             // An index past its ports is another check's to refuse.
             let &Read::Input { input, how } = r else { continue };
             let Some(port) = c.inputs.get(input) else { continue };
+            if port.list {
+                return Some(said(format!("reads its input `{}`, a list, whose members only its node's own object is handed", port.name)));
+            }
             match how {
                 Access::AtOwn if open => {
                     return Some(said(format!("reads its input `{}` at its own index though open: a build computes open functions only inside their callers, at no index of their own", port.name)));
@@ -566,7 +574,7 @@ fn use_misfit(apis: &[(&'static str, ApiDecl)], name: &str, c: &Component) -> Op
 }
 
 /// Why `code` (a component's code for an API, its choices unmade) lacks the element item
-/// `name` under some choice of its lines (`$if`, `$with`, `$holds`), if it does. Its conditions
+/// `name` under some choice of its lines (`$if`, `$with`, `$holds`, `$each`), if it does. Its conditions
 /// ([`conditions`]) are met none, each alone, and all: the code is made twice more than it has
 /// conditions. An item only a mix of some lacks is found where that mix is compiled.
 fn element_lacking(code: &str, name: &str) -> Option<String> {
@@ -581,6 +589,7 @@ fn element_lacking(code: &str, name: &str) -> Option<String> {
             |i, n| met(format!("$if {i}.{n}")),
             |f| met(format!("$with {f}")),
             |p, x| met(format!("$holds {p}.{x}")),
+            |list| if met(format!("$each {list}")) { vec![0] } else { vec![] },
             |_| None,
         );
         match made {
@@ -594,11 +603,12 @@ fn element_lacking(code: &str, name: &str) -> Option<String> {
 }
 
 /// The conditions of `code`'s choices (`$if INPUT.NAME`, `$with FEATURE`, `$holds PORT.PART`,
-/// each as its line states it, trimmed), each once, in line order.
+/// `$each LIST`, each as its line states it, trimmed, a member's as of the first), each once, in
+/// line order.
 fn conditions(code: &str) -> Vec<String> {
     let mut all: Vec<String> = vec![];
     for line in code.lines() {
-        let cond = ["$if ", "$with ", "$holds "].iter().find_map(|c| line.trim().strip_prefix(c).map(|r| format!("{c}{}", r.trim())));
+        let cond = ["$if ", "$with ", "$holds ", "$each "].iter().find_map(|c| line.trim().strip_prefix(c).map(|r| format!("{c}{}", r.trim().replace('#', "0"))));
         all.extend(cond.filter(|c| !all.contains(c)));
     }
     all
@@ -624,6 +634,14 @@ fn port_misfit(made: &Made, t: &str, ty: &NodeType, name: &str, c: &Component) -
     let given = c.outputs.iter().filter(|p| p.truth_of.is_none()).collect();
     let why = side("input", c.inputs.iter().collect(), ty.inputs.iter().map(|i| (i.name, i.edge, i.had, i.kind())).collect())
         .or_else(|| side("output", given, ty.outputs.iter().map(|o| (o.name, o.edge, o.given, o.kind())).collect()))
+        .or_else(|| {
+            let list = |p: &&Port| ty.inputs.iter().any(|i| i.name == p.name && i.list != p.list);
+            let p = c.inputs.iter().find(list)?;
+            Some(match p.list {
+                true => format!("its input `{}` is a list, which its type does not say", p.name),
+                false => format!("its input `{}` is no list, which its type says it is", p.name),
+            })
+        })
         .or_else(|| {
             let needed = |p: &Port| ty.inputs.iter().any(|i| i.name == p.name && i.needed == Among::All);
             let p = c.inputs.iter().find(|p| p.need != Need::Always && needed(p))?;

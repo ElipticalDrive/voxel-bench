@@ -303,9 +303,10 @@ fn joined_nodes(whole: &Whole, together: &[Together]) -> Vec<usize> {
 /// producer of its own and the caller's part takes what each finished. Outputs that must arrive
 /// together are one group's, whose makers are one part. A part made only of input nodes runs
 /// nothing: the caller sets its values. A far machine's part of a program is asked for all it
-/// gives by one run of the rest ([`crate::far`]): its outputs are the caller's part's.
+/// gives by one run of the rest ([`crate::far`]): its outputs are the caller's part's. So are a
+/// check's, which compares those of one run, whatever its nodes share.
 fn outputs_apart(whole: &Whole, roots: &[usize]) -> Vec<usize> {
-    if whole.structure.given.is_some() {
+    if whole.structure.given.is_some() || whole.structure.checked {
         return vec![];
     }
     let runs: HashSet<usize> = (0..roots.len()).filter(|&n| !whole.is_input(n)).map(|n| roots[n]).collect();

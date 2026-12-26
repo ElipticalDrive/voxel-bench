@@ -16,8 +16,9 @@
 //! caller's value is of the element held. A value read by several readers is one value: its
 //! output is asked what any of them reads, and its edges all hold that. An input starting as
 //! another ([`Port::starts_as`](fn@Port::starts_as)) and that one are asked alike, both being
-//! bound, so what the one starts as is of its element. Edges late, asynchronous, iterated or gated carry the demand as any other: it is
-//! traced over the structure's edges before anything is cut or stood on them.
+//! bound, so what the one starts as is of its element. Edges late, asynchronous, iterated or gated
+//! carry the demand as any other: it is traced over the structure's edges before anything is cut or
+//! stood on them.
 //!
 //! Each port of such a type is then declared as the type holding the parts its value holds
 //! ([`Port::holding`]): its Rust type, stored form and declarations per API, so everything
@@ -94,6 +95,7 @@ pub fn knobs(mut knobs: Knobs, decl: &Component, held: &Held) -> Knobs {
     knobs.members_in = crate::members::indices(&decl.inputs, |p| held.input(p));
     knobs.members_in.retain(|m| crate::members::asked(&decl.outputs, &decl.inputs[m.0], m.1));
     knobs.members_out = crate::members::indices(&decl.outputs, |p| held.output(p));
+    knobs.lists = crate::lists::ranges(&decl.inputs);
     knobs.recompiling = held.knobs.clone();
     knobs
 }

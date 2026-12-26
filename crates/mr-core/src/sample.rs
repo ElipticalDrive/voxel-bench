@@ -14,9 +14,10 @@
 //! closing one sometimes `late`, or `async` where its input takes that; an input carrying
 //! emitted items and stating what it starts as is sometimes bound by an `iterated` edge closing a
 //! cycle through its node within the run, what bound it given to the input it starts as (an
-//! iterated edge closing none is refused as a type mismatch). A generator is never a node: one with nothing to read, giving a stored value, is an input node
-//! instead, fed values of its kind by the caller ([`Feeds`]); any other is not drawn. The structure shows
-//! some of its stored outputs, unread ones first.
+//! iterated edge closing none is refused as a type mismatch). A generator is never a node: one with
+//! nothing to read, giving a stored value, is an input node instead, fed values of its kind by the
+//! caller ([`Feeds`]); any other is not drawn. The structure shows some of its stored outputs,
+//! unread ones first.
 //!
 //! Wired so, hardly two nodes run over one grid (each has an input node of its own stating it) or
 //! at one place, so hardly an edge is one the fusion rule fuses. The structure of an even seed is
@@ -208,7 +209,8 @@ fn parts_not_given(g: &BuiltStructure, lib: &Library) -> bool {
 /// One attempt at the structure of `seed`, grown from the component of index `from` where given.
 fn draw(lib: &Library, seed: u64, nodes: usize, attempt: u64, from: Option<usize>) -> BuiltStructure {
     let nodes = nodes.max(2);
-    let parts = components(lib);
+    // Each list with two members, the second bound as an input nobody needs is.
+    let parts: Vec<(&'static str, Component)> = components(lib).into_iter().map(|(n, c)| (n, crate::lists::fed(&c).into_owned())).collect();
     let meanings: Vec<Option<Meaning>> = lib.made().parts.iter().map(|p| p.meaning).collect();
     let generator = |p: usize| meanings[p] == Some(Meaning::Generator);
     // What an input node standing for a generator that `input` lists carries, if one can
@@ -263,12 +265,13 @@ fn draw(lib: &Library, seed: u64, nodes: usize, attempt: u64, from: Option<usize
             if let Need::OneOf(group) = input.need
                 && !chosen.iter().any(|(g, _)| *g == group)
             {
-                let of: Vec<usize> = c.inputs.iter().enumerate().filter(|(_, p)| p.need == input.need).map(|(j, _)| j).collect();
+                let of: Vec<usize> = c.inputs.iter().enumerate().filter(|(_, p)| p.need == input.need && !p.list).map(|(j, _)| j).collect();
                 chosen.push((group, of[rng.below(of.len())]));
             }
         }
-        for (i, input) in c.inputs.iter().enumerate() {
+        for (i, input) in c.inputs.iter().enumerate().filter(|(_, p)| !p.list) {
             let bind = match input.need {
+                _ if crate::lists::member(input.name).is_some_and(|m| m.1 > 0) => rng.one_in(2),
                 Need::Always => true,
                 Need::Optional => rng.one_in(2),
                 // The group's chosen one, another of it sometimes.
@@ -372,7 +375,7 @@ fn draw(lib: &Library, seed: u64, nodes: usize, attempt: u64, from: Option<usize
         let outs: Vec<(usize, usize)> = made.iter().enumerate().flat_map(|(n, m)| (0..parts[m.part].1.outputs.len()).map(move |o| (n, o))).collect();
         let &(n, o) = rng.pick(&outs).unwrap();
         let ty = parts[made[n].part].1.outputs[o].ty;
-        let readers: Vec<(usize, usize)> = (0..parts.len()).filter(|&p| !generator(p)).flat_map(|p| parts[p].1.inputs.iter().enumerate().filter(|(_, i)| i.ty == ty).map(move |(i, _)| (p, i))).collect();
+        let readers: Vec<(usize, usize)> = (0..parts.len()).filter(|&p| !generator(p)).flat_map(|p| parts[p].1.inputs.iter().enumerate().filter(|(_, i)| i.ty == ty && !i.list).map(move |(i, _)| (p, i))).collect();
         let own: Vec<(usize, usize)> = readers.iter().copied().filter(|&(p, i)| at_own(lib, &parts[p].1, i)).collect();
         let readers = if joined && over_grid(lib, &parts[made[n].part].1, o) && !rng.one_in(4) && !own.is_empty() { own } else { readers };
         let Some((part, i)) = rng.choose(&readers, |(p, i)| (name(p), i)) else { continue };

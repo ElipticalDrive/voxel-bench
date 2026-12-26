@@ -81,15 +81,20 @@ pub fn code_item(code: Option<&str>, name: &str) -> Option<String> {
 /// `$else` (or `$end`) when `offered(INPUT, NAME)` and those after `$else` up to `$end`
 /// otherwise (choices nest); the marking lines and the code not chosen are left out. A line
 /// `$with FEATURE` chooses alike by whether the node is made with that feature: every feature
-/// here (see [`chosen`] for a node's). No knob needing recompilation reaches it.
+/// here (see [`chosen`] for a node's). No list has members, no knob needing recompilation
+/// reaches it.
 pub fn chosen_code(src: &str, offered: impl Fn(&str, &str) -> bool) -> Result<String, String> {
-    chosen(src, offered, |_| true, |_, _| false, |_| None)
+    chosen(src, offered, |_| true, |_, _| false, |_| vec![], |_| None)
 }
 
 /// [`chosen_code`], a line `$with FEATURE` choosing by `with(FEATURE)`: whether the node is
 /// made with it ([`Knobs::with`]); a line `$holds PORT.PART` by `holds(PORT, PART)`: whether
 /// the value on its input or output `PORT` holds the part `PART` of its type
-/// ([`Knobs::input_holds`], [`Knobs::output_holds`]). In the lines kept, each `$knob.NAME`
+/// ([`Knobs::input_holds`], [`Knobs::output_holds`]). A line `$each LIST` repeats the lines up to
+/// its `$end` once per member of the list input `LIST` ([`crate::Port::list`](fn@crate::Port::list)),
+/// in the order of the numbers `each(LIST)` gives, `#` in them being the member's number: `LIST.#`
+/// is the member's port. Choices nest in it by what its member is; it stands in no other, and
+/// has no `$else`. In the lines kept, each `$knob.NAME`
 /// where `knob(NAME)` is a value is replaced by it: the value of the knob needing recompilation
 /// `NAME` reaching the node ([`Knobs::recompiled`]), written as a number (a whole one without a
 /// point); one of another name is left for the API (a knob of the node's own).
@@ -98,8 +103,10 @@ pub fn chosen(
     offered: impl Fn(&str, &str) -> bool,
     with: impl Fn(&str) -> bool,
     holds: impl Fn(&str, &str) -> bool,
+    each: impl Fn(&str) -> Vec<usize>,
     knob: impl Fn(&str) -> Option<f64>,
 ) -> Result<String, String> {
+    let src = &repeated(src, each)?;
     let mut out = String::with_capacity(src.len());
     // Per open choice: whether its condition held, whether in its `$else` part.
     let mut open: Vec<(bool, bool)> = vec![];
@@ -131,6 +138,40 @@ pub fn chosen(
         return Err("`$if` without `$end`".into());
     }
     Ok(out)
+}
+
+/// `src` with each block `$each LIST` repeated per number `each(LIST)` gives ([`chosen`]).
+fn repeated(src: &str, each: impl Fn(&str) -> Vec<usize>) -> Result<std::borrow::Cow<'_, str>, String> {
+    if !src.lines().any(|l| l.trim().starts_with("$each ")) {
+        return Ok(src.into());
+    }
+    let opens = |t: &str| ["$if ", "$with ", "$holds "].iter().any(|c| t.starts_with(c));
+    let mut out = String::with_capacity(src.len());
+    // The list and lines of the block open, and how many choices are open: in it, or outside.
+    let mut block: Option<(&str, String)> = None;
+    let mut open = 0;
+    for line in src.lines() {
+        let t = line.trim();
+        if let Some(list) = t.strip_prefix("$each ") {
+            if block.is_some() || open > 0 {
+                return Err(format!("`{t}` stands in another block"));
+            }
+            block = Some((list.trim(), String::new()));
+            continue;
+        }
+        if t == "$end" && open == 0 && let Some((list, lines)) = block.take() {
+            each(list).iter().for_each(|k| out.push_str(&lines.replace('#', &k.to_string())));
+            continue;
+        }
+        open = if opens(t) { open + 1 } else if t == "$end" { open.max(1) - 1 } else { open };
+        let into = block.as_mut().map_or(&mut out, |b| &mut b.1);
+        into.push_str(line);
+        into.push('\n');
+    }
+    match block {
+        Some((list, _)) => Err(format!("`$each {list}` without `$end`")),
+        None => Ok(out.into()),
+    }
 }
 
 /// `line` with each `$knob.NAME` replaced by the value `knob(NAME)` where it is one ([`chosen`]).

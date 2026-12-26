@@ -514,6 +514,9 @@ pub(crate) fn check_declaration(c: &crate::Component, lib: &Library) -> Result<(
     if let Some(k) = c.knobs.iter().find(|k| crate::model::NODE_KNOBS.iter().any(|d| d.name == k.name)) {
         return Err(format!("it declares a knob `{}`, which the system itself gives a node", k.name));
     }
+    if let Some(why) = crate::lists::misfit(c) {
+        return Err(why);
+    }
     for (p, port) in c.outputs.iter().enumerate() {
         let writers = c.functions.iter().filter(|f| f.writes_output(p)).count();
         if writers != 1 {

@@ -1,6 +1,6 @@
 //! Compiling: a structure and its library made into a program, step by step.
 
-use std::{collections::{BTreeSet, HashMap, HashSet}, panic::{AssertUnwindSafe, catch_unwind}, sync::Arc};
+use std::{borrow::Cow, collections::{BTreeSet, HashMap, HashSet}, panic::{AssertUnwindSafe, catch_unwind}, sync::Arc};
 
 use crate::{
     Library,
@@ -85,7 +85,7 @@ fn no_generator(structure: &BuiltStructure, lib: &Library) -> Result<(), Vec<Inv
 /// structure with its members traced (per edge the edge of `featured` it is of); what the stages
 /// refused, in their order, `lacking` of them refusals of support (given where no other masks them).
 pub(crate) struct Staged<'a> {
-    pub(crate) lib: std::borrow::Cow<'a, Library>,
+    pub(crate) lib: Cow<'a, Library>,
     pub(crate) featured: BuiltStructure,
     pub(crate) features: Vec<crate::features::Supported>,
     pub(crate) origins: Vec<usize>,
@@ -98,7 +98,7 @@ pub(crate) struct Staged<'a> {
 /// What the first of [`stages`] make, the prefix ending with features traced
 /// ([`crate::members::Through::Features`]); its fields as [`Staged`]'s.
 pub(crate) struct Featured<'a> {
-    pub(crate) lib: std::borrow::Cow<'a, Library>,
+    pub(crate) lib: Cow<'a, Library>,
     pub(crate) featured: BuiltStructure,
     pub(crate) features: Vec<crate::features::Supported>,
     pub(crate) origins: Vec<usize>,
@@ -107,11 +107,17 @@ pub(crate) struct Featured<'a> {
 }
 
 /// The first of [`stages`]: the edges into optional inputs its components do without left out
-/// ([`crate::meta::taken`]), its generic parts made for the types bound to them
+/// ([`crate::meta::taken`]), its nodes given the members of their lists
+/// ([`crate::lists::listed`]), its generic parts made for the types bound to them
 /// ([`crate::split::typed`]), its features traced; what each refuses gathered.
 pub(crate) fn featured<'a>(structure: &'a BuiltStructure, lib: &'a Library) -> Featured<'a> {
     let (structure, kept) = crate::meta::taken(structure, lib);
-    let ((typed, made_with), mut refused) = crate::split::typed(&structure, lib);
+    let (structure, listed_with, mut refused) = crate::lists::listed(structure, lib);
+    let ((typed, made_with), wrong) = crate::split::typed(&structure, &listed_with);
+    refused.extend(wrong);
+    // Parts made for types are in a library of their own, holding the lists' too.
+    let split_with = if let Cow::Owned(l) = made_with { Some(l) } else { None };
+    let made_with = split_with.map_or(listed_with, Cow::Owned);
     let ((featured, features, origins, lacking), wrong) = crate::features::gathered(&typed, &made_with);
     let origins = origins.into_iter().map(|k| kept[k]).collect();
     let count = lacking.len();

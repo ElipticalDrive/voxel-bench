@@ -711,6 +711,19 @@ fn text_code_is_chosen_by_what_is_offered() {
     }
 }
 
+/// Lines between `$each LIST` and its `$end` are repeated per member, `#` its number, the choices
+/// in them made per member; a block in another, or one not ended, is refused.
+#[test]
+fn text_code_is_repeated_per_member_of_a_list() {
+    let made = |src: &str, numbers: &[usize]| mr_core::chosen(src, |i, _| i == "x.4", |_| true, |_, _| false, |l| if l == "x" { numbers.to_vec() } else { vec![] }, |_| None);
+    let src = "a\n$each x\nv# of x.#\n$if x.#.f\nf#\n$else\ng\n$end\n$end\n$with s\nz\n$end\n";
+    assert_eq!(made(src, &[1, 4]).unwrap(), "a\nv1 of x.1\ng\nv4 of x.4\nf4\nz\n");
+    assert_eq!(made(src, &[]).unwrap(), "a\nz\n");
+    for bad in ["$each x\na\n", "$each x\n$each y\n$end\n$end\n", "$with s\n$each x\n$end\n$end\n", "$each x\n$else\n$end\n"] {
+        assert!(made(bad, &[0]).is_err(), "{bad:?}");
+    }
+}
+
 const SCREEN: [u32; 2] = [160, 100];
 
 /// Two frames of `g`'s image (the world arrives on the first).

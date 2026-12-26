@@ -109,7 +109,8 @@ gestures is under [Keys and gestures](keys-and-gestures.md):
   each edge there moved to another port it fits, or unbound.
 - *Binding two nodes there are* is typed as its line, or the command `connect A.out B.in`: one edge
   per input, what is bound there giving way; where the edge closes a cycle and the input states one
-  it starts as, what is bound there goes to that one, if it is free.
+  it starts as, what is bound there goes to that one, if it is free. A list input stands as its
+  members, one edge each, and one more with nothing bound, which the next edge enters.
 - *Selecting.* A click on a name selects, Shift+click adds or takes away; the caret in a line
   selects what it makes.
 - *Copy, paste, duplicate, delete.* Ctrl+C copies the lines of the program's source that made

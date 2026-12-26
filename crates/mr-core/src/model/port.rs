@@ -47,6 +47,8 @@ pub struct Port {
     /// before, over a late edge or an iterated one ([`Port::starts_as`](fn@Port::starts_as));
     /// none: over a late edge the empty value of its type, and no iterated edge feeds it.
     pub starts_as: Option<&'static str>,
+    /// For an input: whether it is a list ([`Port::list`](fn@Port::list)).
+    pub list: bool,
     /// Regions of its type's values ([`Region`]): on an input, the node accepts only values
     /// inside each region whose knob setting it is made with; on an output, it gives only
     /// values inside each region whose knob setting it is made with.
@@ -252,6 +254,7 @@ impl Port {
             need: Need::Always,
             asynchronous: false,
             starts_as: None,
+            list: false,
             within: vec![],
             type_fns: vec![],
             offers: vec![],
@@ -615,6 +618,14 @@ impl Port {
     /// may name is checked ([`crate::meta::refused`]).
     pub fn starts_as(mut self, input: &'static str) -> Port {
         self.starts_as = Some(input);
+        self
+    }
+    /// An input taking several edges, each a member of its own (`PORT.0`, `PORT.1`, ...) with its
+    /// own timing, all of this port's type and as this port states ([`crate::lists`]). Its need
+    /// is of the list as a whole, connected where it has a member. What its node does with the
+    /// members is its code's to decide.
+    pub fn list(mut self) -> Port {
+        self.list = true;
         self
     }
     /// A type of open functions with an empty value ([`Empty`]).

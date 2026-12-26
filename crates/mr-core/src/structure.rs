@@ -854,6 +854,35 @@ impl<'s> Node<'s> {
         self.take(port, Read { from: from.into(), how: How::default() })
     }
 
+    /// Hands its list input `port` ([`crate::Port::list`](fn@crate::Port::list)) a reference to each
+    /// of `values`, as members after those it has: the edges, in order.
+    #[track_caller]
+    pub fn read_each(self, port: &str, values: impl IntoIterator<Item = impl Into<Output<'s>>>) -> Vec<Edge<'s>> {
+        let mut made = vec![];
+        for from in values {
+            made.push(self.read(&self.next_member(port), from));
+        }
+        made
+    }
+
+    /// The name of the member of its list `port` after the last it is handed.
+    fn next_member(self, port: &str) -> String {
+        let made = self.of.made.borrow();
+        let into = made.edges.iter().filter(|e| e.to == self.at).filter_map(|e| crate::lists::member(&e.port));
+        format!("{port}.{}", into.filter(|m| m.0 == port).map(|m| m.1 + 1).max().unwrap_or(0))
+    }
+
+    /// Hands its input `port` the value `read`, marked as it says; of one of `lists`, its list
+    /// inputs, a member after those it has.
+    #[doc(hidden)]
+    #[track_caller]
+    pub fn take_among(self, lists: &[&str], port: &str, read: Read<'s>) -> Edge<'s> {
+        match lists.contains(&port) {
+            true => self.take(&self.next_member(port), read),
+            false => self.take(port, read),
+        }
+    }
+
     /// Hands its input port `port` the value `read`, marked as it says: the edge between them.
     #[track_caller]
     pub fn take(self, port: &str, read: Read<'s>) -> Edge<'s> {

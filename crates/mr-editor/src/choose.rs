@@ -854,7 +854,7 @@ pub fn pick(o: &Offer, choice: &Choice, key: &str) -> Result<Picked, String> {
             match bound {
                 Some(Loose::From(from)) => {
                     let p = about.and_then(|a| port(&a.inputs, ty(from, true).as_ref()));
-                    edits.extend(p.map(|p| Edit::Bind(EdgeId { from: from.clone(), to: new(p) })));
+                    edits.extend(p.map(|p| Edit::Bind(EdgeId { from: from.clone(), to: End { port: p.entered(o.graph, &id), ..new(p) } })));
                 }
                 Some(Loose::Into(to)) => {
                     let p = about.and_then(|a| port(&a.outputs, ty(to, false).as_ref()));

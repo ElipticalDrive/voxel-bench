@@ -165,12 +165,15 @@ pub struct InputOf {
     pub had: Among,
     /// Of those that have it, the ones that need it connected.
     pub needed: Among,
+    /// Whether it is a list of members of its edge type ([`crate::Port::list`](fn@crate::Port::list)):
+    /// its kind is then of the list as a whole, connected where it has a member.
+    pub list: bool,
 }
 
 impl InputOf {
     /// An input every component has and needs.
     pub fn new(name: &'static str, edge: EdgeOf) -> InputOf {
-        InputOf { name, edge, had: Among::All, needed: Among::All }
+        InputOf { name, edge, had: Among::All, needed: Among::All, list: false }
     }
     /// One only some components have.
     pub fn had_by_some(self) -> InputOf {
@@ -179,6 +182,10 @@ impl InputOf {
     /// One only some of the components that have it need.
     pub fn needed_by_some(self) -> InputOf {
         InputOf { needed: Among::Some, ..self }
+    }
+    /// One that is a list ([`crate::Port::list`](fn@crate::Port::list)).
+    pub fn list(self) -> InputOf {
+        InputOf { list: true, ..self }
     }
     /// Its kind in words, to follow its name; nothing of one every component has and needs.
     pub fn kind(&self) -> &'static str {

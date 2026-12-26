@@ -37,12 +37,33 @@ pub struct PortAbout {
     pub asynchronous: bool,
     /// Of an input, the one it starts as ([`mr_core::Port::starts_as`](field@mr_core::Port::starts_as)).
     pub starts_as: Option<&'static str>,
+    /// Of an input, whether it is a list ([`mr_core::Port::list`](field@mr_core::Port::list)),
+    /// each edge into it entering a member of its own ([`Described::node`]).
+    pub list: bool,
     /// Whether its type, or the one member it stands as, has a stored form (a value an output node can hand out).
     pub stored: bool,
     /// Whether its component declares it, or does without it ([`Described::unread`]).
     pub declared: bool,
     /// What else its declaration says, a line each.
     pub notes: Vec<String>,
+}
+
+impl PortAbout {
+    /// Whether an edge into the port named `end` enters it: it is that one, or a member of it,
+    /// a list.
+    pub fn takes(&self, end: &str) -> bool {
+        self.name == end || self.list && mr_core::lists::member(end).is_some_and(|m| m.0 == self.name)
+    }
+
+    /// The port an edge more into it at node `id` of `graph` enters: it, or of a list the member
+    /// after those there.
+    pub fn entered(&self, graph: &BuiltStructure, id: &str) -> String {
+        if !self.list {
+            return self.name.clone();
+        }
+        let there = graph.edges.iter().filter(|e| e.to.node == id).filter_map(|e| mr_core::lists::member(&e.to.port));
+        format!("{}.{}", self.name, there.filter(|m| m.0 == self.name).map(|m| m.1 + 1).max().unwrap_or(0))
+    }
 }
 
 /// A component.
@@ -262,6 +283,9 @@ fn port(p: &Port, name: String) -> PortAbout {
     if let Some(input) = p.starts_as {
         notes.push(format!("fed late or iterated, starts as this run's `{input}`"));
     }
+    if p.list {
+        notes.push(format!("a list: each edge enters a member of its own (`{0}.0`, `{0}.1`)", p.name));
+    }
     if !p.only_with.is_empty() {
         notes.push(format!("exists only with {}", mr_core::features::named(p.only_with.iter().map(|f| f.name))));
     }
@@ -282,7 +306,7 @@ fn port(p: &Port, name: String) -> PortAbout {
     if !stored && !p.has_members() {
         notes.push("an open value: functions, not stored".into());
     }
-    PortAbout { name: p.name.into(), ty: Some(name), ty_doc: p.category.map(|k| k.sentence()), need: p.need, asynchronous: p.asynchronous, starts_as: p.starts_as, stored, declared: true, notes }
+    PortAbout { name: p.name.into(), ty: Some(name), ty_doc: p.category.map(|k| k.sentence()), need: p.need, asynchronous: p.asynchronous, starts_as: p.starts_as, list: p.list, stored, declared: true, notes }
 }
 
 /// The types ports of `lib` carry, by name.
@@ -536,11 +560,11 @@ impl Described {
     pub fn unread(&self, name: &str, port: &str) -> Option<&PortAbout> {
         let c = self.component(name)?;
         let ty = c.node_type?.0;
-        if c.inputs.iter().any(|p| p.name == port) {
+        if c.inputs.iter().any(|p| p.takes(port)) {
             return None;
         }
         let of_type = self.components.values().chain(self.own.values()).filter(|o| o.node_type.is_some_and(|t| t.0 == ty));
-        of_type.flat_map(|o| &o.inputs).find(|p| p.name == port)
+        of_type.flat_map(|o| &o.inputs).find(|p| p.takes(port))
     }
 
     /// Whether the edge `e` stands unread: into an input the component there does without.
@@ -553,7 +577,7 @@ impl Described {
         if let Some(n) = graph.nodes.iter().find(|n| n.id == end.node) {
             let c = self.component(&n.component)?;
             let ports = if output { &c.outputs } else { &c.inputs };
-            return ports.iter().find(|p| p.name == end.port)?.ty.clone();
+            return ports.iter().find(|p| p.takes(&end.port))?.ty.clone();
         }
         // A group's whole; a member alone is the output it is given.
         if let Some(g) = graph.groups.iter().find(|g| output && g.name == end.node) {
@@ -570,17 +594,34 @@ impl Described {
         self.carried(graph, &e.from, true).or_else(|| self.carried(graph, &e.to, false))
     }
 
+    /// What there is to say of `node`, its ports as `graph` has them: a list stands as its members
+    /// bound, in the order of their numbers, and the one an edge more enters.
     pub fn node(&self, graph: &BuiltStructure, node: &NodeSpec) -> NodeAbout {
         let component = self.component(&node.component).cloned();
-        let (mut inputs, mut outputs) = component.as_ref().map_or((vec![], vec![]), |c| (c.inputs.clone(), c.outputs.clone()));
+        let (declared, mut outputs) = component.as_ref().map_or((vec![], vec![]), |c| (c.inputs.clone(), c.outputs.clone()));
+        let mut inputs = vec![];
+        for p in declared {
+            if !p.list {
+                inputs.push(p);
+                continue;
+            }
+            let of = |e: &&EdgeSpec| e.to.node == node.id && e.to.port != p.name && p.takes(&e.to.port);
+            let mut names: Vec<String> = graph.edges.iter().filter(of).map(|e| e.to.port.clone()).collect();
+            names.sort_by_key(|n| mr_core::lists::member(n).map(|m| m.1));
+            names.dedup();
+            // With a member the list is connected: one more is as may be.
+            let need = if names.is_empty() { p.need } else { Need::Optional };
+            names.push(p.entered(graph, &node.id));
+            inputs.extend(names.into_iter().map(|name| PortAbout { name, need, ..p.clone() }));
+        }
         let named = |list: &mut Vec<PortAbout>, end: &End, ty: Option<String>| {
             if end.node == node.id && !list.iter().any(|p| p.name == end.port) {
-                list.push(PortAbout { name: end.port.clone(), ty, ty_doc: None, need: Need::Optional, asynchronous: false, starts_as: None, stored: true, declared: false, notes: vec!["no such port is declared".into()] });
+                list.push(PortAbout { name: end.port.clone(), ty, ty_doc: None, need: Need::Optional, asynchronous: false, starts_as: None, list: false, stored: true, declared: false, notes: vec!["no such port is declared".into()] });
             }
         };
         for e in graph.edges.iter().filter(|e| e.to.node == node.id) {
-            if let Some(p) = self.unread(&node.component, &e.to.port).filter(|p| !inputs.iter().any(|i| i.name == p.name)) {
-                inputs.push(PortAbout { notes: vec![UNREAD.into()], ..p.clone() });
+            if let Some(p) = self.unread(&node.component, &e.to.port).filter(|_| !inputs.iter().any(|i| i.name == e.to.port)) {
+                inputs.push(PortAbout { name: e.to.port.clone(), notes: vec![UNREAD.into()], ..p.clone() });
             }
         }
         for e in &graph.edges {

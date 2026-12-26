@@ -117,7 +117,7 @@ fn element(plan: &Plan, n: usize, f: usize) -> Result<String, String> {
         let i = node.decl.inputs.iter().position(|p| p.name == input);
         i.is_some_and(|i| node.knobs.offered(i, name))
     };
-    let chosen = |c| mr_core::chosen(c, offered, |x| node.knobs.with(x), holds, |k| node.knobs.recompiled(k));
+    let chosen = |c| mr_core::chosen(c, offered, |x| node.knobs.with(x), holds, |l| mr_core::lists::numbers(&node.decl.inputs, l), |k| node.knobs.recompiled(k));
     let code = node.decl.code("scalar").map(chosen).transpose()?;
     if let Some(why) = node.knobs.undeclared(&node.decl) {
         return Err(why);
@@ -228,6 +228,10 @@ fn buildable(plan: &Plan, n: usize, f: usize, reader: bool, fused: Option<usize>
     }
     for r in &decl.reads {
         let Read::Input { input, how } = *r else { continue };
+        let port = node.decl.inputs[input].name;
+        if mr_core::lists::member(port).is_some_and(|(list, _)| node.decl.inputs.iter().any(|p| p.list && p.name == list)) {
+            return Err(format!("`{}` reads the list member `{port}`, which only its node's own object is handed", plan.name(n, f)));
+        }
         let Some(slot) = node.bound[input] else { continue };
         let (held, taken) = taken(node, input);
         if held != taken {

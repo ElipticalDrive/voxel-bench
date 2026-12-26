@@ -1120,8 +1120,13 @@ pub fn state_reads(lib: &Library, c: &Component) -> Result<crate::known::StateRe
     if !known.is_empty() {
         return crate::known::undeclared_state_reads(lib, c, &known, &seen);
     }
+    let c = &*crate::lists::fed(c);
     let mut inputs = vec![];
     for port in &c.inputs {
+        if port.list {
+            inputs.push(None);
+            continue;
+        }
         match (generated(&made, port), port.need) {
             (Some(v), _) => inputs.push(Some(v)),
             (None, crate::Need::Always) => {
@@ -1389,12 +1394,12 @@ fn ways_of(lib: &Library, port: &crate::Port, inside: &[Region], made: &[Region]
     let mut firsts: Vec<Provided> = vec![];
     let mut rest: Vec<Provided> = vec![];
     for (p, o, stay) in generators {
-        let c = &p.component;
+        let c = &*crate::lists::fed(&p.component);
         let lead = firsts.is_empty();
         // Its inputs, each with its ways; none where one it always needs has none.
         let mut inputs: Vec<(usize, Vec<Provided>)> = vec![];
         let mut fed = true;
-        for (i, input) in c.inputs.iter().enumerate() {
+        for (i, input) in c.inputs.iter().enumerate().filter(|(_, p)| !p.list) {
             let within: Vec<Region> = made.iter().filter(|m| (m.ty)() == input.typed()).copied().collect();
             let ways = ways_of(lib, input, &within, made, place, depth - 1, seed, cap, known);
             if !ways.is_empty() {
@@ -1785,8 +1790,8 @@ fn structures(lib: &Library, name: &str, c: &Component, reference: &str, r: &Com
     let c = &Component { inputs: c.inputs.iter().chain(lacked).cloned().collect(), ..c.clone() };
     let same = same_data(lib, c);
     let group = |i: usize| same.iter().position(|g| g.contains(&i));
-    // An input an iterated edge feeds is fed by nothing else.
-    let closed = |i: &usize| ci.iter().any(|p| p.1 == *i);
+    // An input an iterated edge feeds is fed by nothing else, a list by its members.
+    let closed = |i: &usize| c.inputs[*i].list || ci.iter().any(|p| p.1 == *i);
     for (i, input) in c.inputs.iter().enumerate().filter(|(i, _)| !closed(i)) {
         // None where the reference lacks it ([`unpaired`]).
         let ri = pairing(input, &r.inputs).map(|k| r.inputs[k].name);
@@ -1841,7 +1846,9 @@ fn structures(lib: &Library, name: &str, c: &Component, reference: &str, r: &Com
         let needed = pairing(input, &r.inputs).is_some_and(|k| r.inputs[k].need != Need::Optional);
         // What an input fed from round to round starts as is needed with it.
         let begins = ci.iter().any(|p| c.inputs[p.1].starts_as == Some(input.name));
-        let spare = input.need == Need::Optional && input.exists_with().is_empty() && !needed && !begins;
+        // A list is left unconnected whole: by its first member.
+        let listed = crate::lists::member(input.name).is_some_and(|m| m.1 > 0);
+        let spare = input.need == Need::Optional && input.exists_with().is_empty() && !needed && !begins && !listed;
         let member = input.standing().map(|_| input.reads[0].0.to_string());
         feeds.push(Feed { input: i, member, c: input.name, refs: ri.map_or(vec![], |r| refs.iter().map(|id| (id.clone(), r)).collect()), ways, own, cases, spare, lacked: i >= own_inputs });
     }
@@ -1876,7 +1883,7 @@ struct Feed {
     cases: Option<(usize, Vec<&'static str>)>,
     /// Whether it may be left unconnected in every structure alike: an optional input of no
     /// feature (one of a feature is left out where that is, [`left_out`]), which the reference does
-    /// without too.
+    /// without too. A member of a list stands for the list, left out whole.
     spare: bool,
 }
 
@@ -2057,7 +2064,9 @@ impl Candidates {
         let (s, picks) = self.locate(at.k);
         let (base, feeds, _) = &self.sets[s];
         let mut g = base.clone();
-        for (_, (feed, &w)) in feeds.iter().zip(&picks).enumerate().filter(|(f, _)| at.without != Some(*f)) {
+        let list = |f: usize| crate::lists::member(feeds[f].c).map(|m| m.0);
+        let left = |f: usize| at.without.is_some_and(|w| w == f || list(w).is_some() && list(w) == list(f));
+        for (_, (feed, &w)) in feeds.iter().zip(&picks).enumerate().filter(|(f, _)| !left(*f)) {
             let (way, id, port) = &feed.ways[w];
             let from = g.splice(lib, way, &way_prefix(feed.input, w), id);
             if !feed.lacked {
@@ -2157,6 +2166,8 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
     if places.is_empty() {
         return vec![unscored("-", format!("component `{name}`: {}", unplaced(lib, &c)))];
     }
+    // Its lists have members from here on, and its references' ([`crate::lists::fed`]).
+    let c = crate::lists::fed(&c).into_owned();
     let probes = lib.made();
     let mut scores = vec![];
     // Nothing is scored against a reference before its known answers passed in this run: each
@@ -2212,7 +2223,7 @@ fn check_untallied(lib: &Library, name: &str, sampling: &Sampling) -> Vec<Score>
         // A setting leaving out a feature is judged as a knob's end is: without it the technique
         // may rightly give its input back, its reference at the same setting judging that.
         let at_end = as_an_end(&c, modes, *i >= ended);
-        let r = decl(lib, policy.reference).expect("listed");
+        let r = crate::lists::fed(&decl(lib, policy.reference).expect("listed")).into_owned();
         let mut scores: Vec<Score> = vec![];
         {
             let own: Vec<(&'static str, &'static str)> = c.inputs.iter().enumerate().flat_map(|(i, p)| regions(&c, modes, i).into_iter().map(|r| (p.name, r.name))).collect();
@@ -3059,7 +3070,8 @@ fn first_way(lib: &Library, name: &str, fed: bool) -> Result<(crate::Program, Op
     }
     let place = placements(lib, &c).into_iter().next().ok_or_else(|| unplaced(lib, &c))?;
     let policy = policies(lib, &c, Some(place.api)).into_iter().next().ok_or("no reference of its type")?;
-    let r = decl(lib, policy.reference).ok_or("its reference is not listed")?;
+    let r = crate::lists::fed(&decl(lib, policy.reference).ok_or("its reference is not listed")?).into_owned();
+    let c = crate::lists::fed(&c).into_owned();
     let modes = mode_sets(&c).into_iter().next().unwrap_or_default();
     let setup = Setup { setting: &policy.setting, rank: policy.rank, ranks: 1, made: &[] };
     let candidates = structures(lib, name, &c, policy.reference, &r, &place, 0, Sampling::WAYS, true, &modes, &setup)?;

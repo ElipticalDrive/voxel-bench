@@ -83,7 +83,9 @@
 //!   it ([`mr_core::chosen_code`]); the other is left out of the shader. Alike, a line `$with
 //!   FEATURE` chooses by whether the node is made with a feature, and a line `$holds PORT.PART`
 //!   by whether the value on its input or output `PORT` holds the part `PART` of its type
-//!   ([`mr_core::chosen`]). Where a node calls
+//!   ([`mr_core::chosen`]). Lines `$each LIST` ... `$end` are repeated once per member of the
+//!   list input `LIST`, `#` in them the member's number: `$any.LIST.#(k)` reads the member,
+//!   `$count.LIST.#` counts it, `v#: $type.LIST.#,` takes it as an argument. Where a node calls
 //!   `$PORT.NAME` of an optional function its provider does not offer, the type's default is
 //!   compiled in as the provider's (its adapter where the node requires the function).
 //!   Where the type gives parts of what a provider's function answers itself
@@ -779,7 +781,7 @@ fn givers(plan: &Plan, followed: &[(usize, usize)]) -> Result<String, Invalid> {
         let bits = node.knobs.given_out(out, port);
         let text = follows.code.iter().find(|(a, _)| *a == API).map(|(_, t)| *t).expect("recorded as stated");
         let given = |_: &str, part: &str| parts.bits([part]) & bits != 0;
-        let text = chosen(text, |_, _| false, |_| true, given, |_| None).map_err(|e| invalid(&node.id, format!("its type's code giving parts: {e}")))?;
+        let text = chosen(text, |_, _| false, |_| true, given, |_| vec![], |_| None).map_err(|e| invalid(&node.id, format!("its type's code giving parts: {e}")))?;
         let text = text.replace("$self.PORT.", &format!("$self.{}.", port.name)).replace("$type.PORT", &format!("$type.{}", port.name));
         let element = port.stored.or(port.element).and_then(|s| s.element(API)).map(|t| t.name);
         let text = gpu::rewrite(&text, &dotted([port]), |head, n, sub| match (head, sub) {
@@ -855,7 +857,7 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
             Some(i) => node.knobs.input_holds(i, part),
             None => node.decl.outputs.iter().position(|p| p.name == port).is_some_and(|o| node.knobs.output_holds(o, part)),
         };
-        let src = chosen(src, offered, |f| node.knobs.with(f), holds, |k| node.knobs.recompiled(k)).map_err(|e| invalid(&node.id, format!("its WGSL: {e}")))?;
+        let src = chosen(src, offered, |f| node.knobs.with(f), holds, |l| mr_core::lists::numbers(&node.decl.inputs, l), |k| node.knobs.recompiled(k)).map_err(|e| invalid(&node.id, format!("its WGSL: {e}")))?;
         if let Some(why) = node.knobs.undeclared(&node.decl) {
             return Err(invalid(&node.id, why));
         }

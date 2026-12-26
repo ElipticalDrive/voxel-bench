@@ -1179,6 +1179,34 @@ fn edges_give_way_or_become_the_start() {
     assert!(apply(&Content { header: String::new(), graph: g.clone() }, &moved).is_ok());
 }
 
+/// A list input stands as its members bound and the one an edge more enters; an edge brought to
+/// that one is a member more, one brought to a member takes its place, and a node picked to read
+/// a value reads it as its list's first member.
+#[test]
+fn a_list_stands_as_its_members_and_one_more() {
+    let mut lib = mr_parts::library();
+    let reader = lib.components().iter().map(|c| (c.0, c.1())).find(|(_, c)| c.inputs.len() == 1 && !c.inputs[0].has_members()).expect("a node reading one value");
+    let list = reader.1.inputs[0].name;
+    lib.components_mut().push(("planted", mr_core::component_maker(move || {
+        let mut c = reader.1.clone();
+        c.inputs[0] = c.inputs[0].clone().list();
+        mr_core::Component { is: None, ..c }
+    })));
+    let library = Described::new(&lib);
+    let mut g = mr_testing::built(|s| _ = s.node("planted").named("n"));
+    let ports = |g: &BuiltStructure| -> Vec<(String, Need)> { library.node(g, &g.nodes[0]).inputs.into_iter().map(|p| (p.name, p.need)).collect() };
+    let member = |k: usize| format!("{list}.{k}");
+    assert_eq!(ports(&g), [(member(0), Need::Always)]);
+    let edge = |from: &str, k: usize| EdgeId { from: End { node: from.into(), port: "out".into() }, to: End { node: "n".into(), port: member(k) } };
+    for (from, k) in [("a", 0), ("b", 2)] {
+        assert_eq!(gesture::connect(&library, &g, edge(from, k)), Edit::Bind(edge(from, k)));
+        g.edges.push(mr_testing::link(&format!("{from}.out"), &format!("n.{}", member(k))));
+    }
+    assert_eq!(ports(&g), [0, 2, 3].map(|k| (member(k), Need::Optional)));
+    assert_eq!(library.carried(&g, &edge("a", 2).to, false), library.component("planted").expect("described").inputs[0].ty);
+    assert_eq!(gesture::connect(&library, &g, edge("c", 2)), Edit::Rebind { edge: edge("b", 2), to: edge("c", 2) });
+}
+
 #[test]
 fn copied_nodes_are_their_source_lines() {
     // Of a shipped program, what is copied is the lines of its source that made what is

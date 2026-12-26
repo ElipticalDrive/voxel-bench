@@ -99,7 +99,7 @@ pub fn connect(library: &Described, graph: &BuiltStructure, id: EdgeId) -> Edit 
         return Edit::Bind(id);
     };
     let closes = feeds(graph, &id.to.node, &id.from.node);
-    let input = |n: &NodeSpec| library.component(&n.component)?.inputs.iter().find(|p| p.name == id.to.port);
+    let input = |n: &NodeSpec| library.component(&n.component)?.inputs.iter().find(|p| p.takes(&id.to.port));
     let start = graph.nodes.iter().find(|n| n.id == id.to.node).and_then(input).and_then(|p| p.starts_as);
     let start = start.map(|port| End { node: id.to.node.clone(), port: port.into() });
     match start.filter(|s| closes && !there.iterated && !graph.edges.iter().any(|e| e.to == *s)) {
@@ -137,7 +137,7 @@ pub fn change_component(library: &Described, graph: &BuiltStructure, id: &str, c
     let mut said = vec![];
     if let (Some(about), Some(node)) = (library.component(component), graph.nodes.iter().find(|n| n.id == id)) {
         let was = library.component(&node.component);
-        let ty = |list: &[crate::describe::PortAbout], port: &str| list.iter().find(|p| p.name == port).map(|p| p.ty.clone());
+        let ty = |list: &[crate::describe::PortAbout], port: &str| list.iter().find(|p| p.takes(port)).map(|p| p.ty.clone());
         let same = |of: fn(&crate::describe::About) -> &[crate::describe::PortAbout], e: &End| {
             let is = ty(of(about), &e.port);
             // Of a port not described, the name alone tells.

@@ -33,13 +33,13 @@
 //! marked `apart` never is, and an unmarked edge is fused where the rules allow. The compiled
 //! program shows how every edge came out and why ([`crate::Program::edges`]).
 //!
-//! An input takes one edge. Every edge carries its value within the run. An edge marked `iterated` closes a cycle
-//! within the run: the input it binds takes the value of the input it states it starts as in
-//! the first round ([`crate::Port::starts_as`](fn@crate::Port::starts_as)) and this edge's value,
-//! written in the round before, in each round after; the system repeats the
-//! functions of the cycle until the edge carries nothing (see [`crate::Program`]). An edge
-//! marked `late` carries the value its output had at the end of the previous run, so a cycle
-//! it closes runs once per run; in the first run the input takes the empty value of its
+//! An input takes one edge. Every edge carries its value within the run. An edge marked `iterated`
+//! closes a cycle within the run: the input it binds takes the value of the input it states it
+//! starts as in the first round ([`crate::Port::starts_as`](fn@crate::Port::starts_as)) and this
+//! edge's value, written in the round before, in each round after; the system repeats the functions
+//! of the cycle until the edge carries nothing (see [`crate::Program`]). An edge marked `late`
+//! carries the value its output had at the end of the previous run, so a cycle it closes runs once
+//! per run; in the first run the input takes the empty value of its
 //! type (a grid: also when its grid changes size). An edge marked `async` is asynchronous: its producer (the
 //! nodes joined to its source by other edges) is run by the scheduler, at its own pace, and
 //! the input, which must declare it takes such an edge, holds each value the producer finished
@@ -258,7 +258,8 @@ pub struct BuiltStructure {
     /// no check after says anything of it or of its input left unbound; set by the compiler.
     pub refused: Vec<End>,
     /// A check's structure: a value made inside it says each knob needing recompilation of its type
-    /// at [`crate::InputKnob::checked`], not at its default; set by the checks.
+    /// at [`crate::InputKnob::checked`], not at its default, and its outputs are of one run, also
+    /// where nothing joins what makes them; set by the checks.
     pub checked: bool,
     /// The inputs given none of their providers' optional functions, as if their providers
     /// offered none: a check's run of the same value with them hidden; set by the checks.

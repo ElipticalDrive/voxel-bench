@@ -93,9 +93,9 @@ pub(crate) fn made_over(structure: &BuiltStructure, lib: &Library, from: &End) -
         for f in c.iter().flat_map(|c| &c.functions).filter(|f| f.domain == Domain::Open) {
             for r in &f.reads {
                 let Read::Input { input, how: Access::Calls } = *r else { continue };
-                let name = c.as_ref().expect("its function").inputs[input].name;
+                let port = &c.as_ref().expect("its function").inputs[input];
                 for (j, e) in structure.edges.iter().enumerate() {
-                    if e.to.node == nodes[k] && e.to.port == name && !edges.contains(&j) {
+                    if e.to.node == nodes[k] && crate::lists::enters(port, &e.to.port) && !edges.contains(&j) {
                         edges.push(j);
                         if !nodes.contains(&e.from.node) {
                             nodes.push(e.from.node.clone());

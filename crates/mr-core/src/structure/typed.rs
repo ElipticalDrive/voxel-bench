@@ -194,7 +194,9 @@ impl<'s> Node<'s> {
 /// have, by its kind ([`InputOf`](crate::InputOf)): `takes` those every component has and needs,
 /// `takes_if_given` those every component has and some need, `may_need` those some components have
 /// and all of these need, `may_take` those some components have and some of these need; and every
-/// output, `gives` those every component gives, `may_give` those some give. `same` lists the groups of inputs expected to be of the
+/// output, `gives` those every component gives, `may_give` those some give. `lists` names the
+/// inputs that are lists ([`Port::list`](fn@crate::Port::list)): the method of one hands it a
+/// member more each time it is called. `same` lists the groups of inputs expected to be of the
 /// same data ([`NodeType::same`](crate::NodeType::same)), `checked_by` the node types checking a source's
 /// contract ([`CheckedBy`](crate::CheckedBy)), each as `(what it takes) -> (what it gives)`.
 #[macro_export]
@@ -205,6 +207,7 @@ macro_rules! node_type {
         $(takes_if_given { $($spared:ident: $spares:ty),* $(,)? })?
         $(may_need { $($asked:ident: $asks:ty),* $(,)? })?
         $(may_take { $($more:ident: $may:ty),* $(,)? })?
+        $(lists { $($list:ident),* $(,)? })?
         $(same { $([$($of:ident),* $(,)?]),* $(,)? })?
         gives { $($output:ident: $gives:ty),* $(,)? }
         $(may_give { $($extra:ident: $given:ty),* $(,)? })?
@@ -221,7 +224,7 @@ macro_rules! node_type {
                     $($($crate::InputOf::new(stringify!($spared), $crate::EdgeOf::of::<$spares>()).needed_by_some(),)*)?
                     $($($crate::InputOf::new(stringify!($asked), $crate::EdgeOf::of::<$asks>()).had_by_some(),)*)?
                     $($($crate::InputOf::new(stringify!($more), $crate::EdgeOf::of::<$may>()).had_by_some().needed_by_some(),)*)?
-                ],
+                ].into_iter().map(|i: $crate::InputOf| if $name::LISTS.contains(&i.name) { i.list() } else { i }).collect(),
                 same: vec![$($(vec![$(stringify!($of)),*]),*)?],
                 outputs: vec![
                     $($crate::OutputOf::new(stringify!($output), $crate::EdgeOf::of::<$gives>()),)*
@@ -256,6 +259,9 @@ macro_rules! node_type {
         }
 
         impl<'s> $name<'s> {
+            /// Its inputs that are lists.
+            const LISTS: &'static [&'static str] = &[$($(stringify!($list)),*)?];
+
             $crate::node_type!(@inputs $($input: $takes,)* $($($spared: $spares,)*)? $($($asked: $asks,)*)? $($($more: $may,)*)?);
 
             /// Hands its input named `port` the value `from`: the edge between them.
@@ -311,7 +317,7 @@ macro_rules! node_type {
             #[doc = concat!("Hands its input `", stringify!($input), "` the value `from`.")]
             #[track_caller]
             pub fn $input(self, from: impl $crate::structure::Reads<'s, $takes>) -> Self {
-                self.node.take(stringify!($input), from.read());
+                self.node.take_among(Self::LISTS, stringify!($input), from.read());
                 self
             }
         )*

@@ -10,7 +10,8 @@
 - The type's contract names every input any component of it can have, and says of each which of
   four kinds it is (owner, 2026-12-25): in every component and needed by all; in every component
   and needed by some; in some components and needed by all that have it; in some components and
-  needed by some of those. Each component states which of these inputs it has and which of them
+  needed by some of those. A list input is of one of the four kinds as a whole; it is connected
+  where it has a member. Each component states which of these inputs it has and which of them
   it needs. **◇** A component whose statement does not fit the type's is refused by the input's
   name, and so is a structure leaving an input unconnected that its component needs.
   **◇** An output is named by the type in the same way, as given by every component or by some

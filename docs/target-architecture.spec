@@ -245,6 +245,7 @@ G1  o  may    all o: Output, i: Input | accepts(i, type(o)) => bound(o, i)
 G2  o  must   all e: Edge | wired_by(e, User)                 -- the user adds nodes and wires them freely
 G2a o  never  some g: Structure | alters(System, g)            -- nothing dropped, rewritten or filled in behind their back
 G2b o:12-25 never some i: Input | count(edges_into(i)) > 1      -- an input takes one edge
+G2c o:12-25 may "a node type declares a list input: its members are inputs of one stated type, each taking one edge; the node handles their timing and conflicts itself"
 G3  o  must   all x | casts_rays(x) => decides(x, method(x))
               -- primary, discovery, shadow, bounce, mesh shadows, later others: each its own method and
               -- data structure, independently or shared

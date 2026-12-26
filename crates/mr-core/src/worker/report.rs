@@ -137,6 +137,8 @@ pub struct DeclaredPort {
     pub asynchronous: bool,
     /// The input it starts as over a late edge ([`Port::starts_as`](field@Port::starts_as)).
     pub starts_as: Option<&'static str>,
+    /// Whether it is a list ([`Port::list`](field@Port::list)).
+    pub list: bool,
     /// The inputs whose features it carries ([`Port::carries`](field@Port::carries)).
     pub carries: Vec<&'static str>,
     /// The parts it gives on demand ([`Port::gives`]).
@@ -156,6 +158,7 @@ impl Declared {
             need: p.need,
             asynchronous: p.asynchronous,
             starts_as: p.starts_as,
+            list: p.list,
             carries: p.carries.clone(),
             gives: p.gives.clone(),
         };
@@ -180,7 +183,7 @@ impl Declared {
             let like = ports.iter().find(|p| p.ty_name == d.ty).map(|p| (*p).clone());
             let like = like.unwrap_or_else(|| Port { ty_name: d.ty, ..Port::of::<Unknown>(d.name) });
             let (need, asynchronous) = (d.need, d.asynchronous);
-            Port { name: d.name, need, asynchronous, starts_as: d.starts_as, carries: d.carries.clone(), gives: d.gives.clone(), within: vec![], only_with: vec![], reads: vec![], ..like }
+            Port { name: d.name, need, asynchronous, starts_as: d.starts_as, list: d.list, carries: d.carries.clone(), gives: d.gives.clone(), within: vec![], only_with: vec![], reads: vec![], ..like }
         };
         let name = self.name;
         Component {
@@ -234,7 +237,7 @@ fn names_in(m: &mut In) -> io::Result<Vec<&'static str>> {
 /// The declaration `d` reported.
 pub(super) fn declared_out(m: Out, d: &Declared) -> Out {
     let port = |m: Out, p: &DeclaredPort| {
-        let m = need_out(m.str(p.name).str(p.ty), &p.need).u32(p.asynchronous as u32);
+        let m = need_out(m.str(p.name).str(p.ty), &p.need).u32(p.asynchronous as u32).u32(p.list as u32);
         let m = option(m, &p.starts_as, |m, s| m.str(s));
         names_out(names_out(m, &p.carries), &p.gives)
     };
@@ -250,9 +253,9 @@ pub(super) fn declared_out(m: Out, d: &Declared) -> Out {
 /// A declaration reported ([`declared_out`]).
 pub(super) fn declared_in(m: &mut In) -> io::Result<Declared> {
     let port = |m: &mut In| {
-        let (name, ty, need, asynchronous) = (m.name()?, m.name()?, need_in(m)?, m.u32()? != 0);
+        let (name, ty, need, asynchronous, list) = (m.name()?, m.name()?, need_in(m)?, m.u32()? != 0, m.u32()? != 0);
         let starts_as = optional(m, In::name)?;
-        Ok(DeclaredPort { name, ty, need, asynchronous, starts_as, carries: names_in(m)?, gives: names_in(m)? })
+        Ok(DeclaredPort { name, ty, need, asynchronous, starts_as, list, carries: names_in(m)?, gives: names_in(m)? })
     };
     let (name, doc, node_type) = (m.name()?, m.name()?, optional(m, In::name)?);
     let (inputs, outputs) = (list(m, port)?, list(m, port)?);
