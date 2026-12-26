@@ -13,7 +13,10 @@
 //! The others are flat around. A tie of greys: the middle pixel 1, west 0, east and north 1, south
 //! 2; both second differences, 0 + 1 - 2 and 1 + 2 - 2, are 1 in size, so the line is its row, 0 0
 //! 1 1 1: 3/5 (its column, 1 1 1 2 2, would give 7/5). Only the middle pixel is asked. 2k/5 =
-//! (1/4, 1/2, 1/8) and 3k/5 = (3/8, 3/4, 3/16), exact in f32.
+//! (1/4, 1/2, 1/8) and 3k/5 = (3/8, 3/4, 3/16), exact in f32. A short edge at a reach of 4: beside
+//! a column of 0, a column of 0 0 1 1 1 1 1 0 0; its middle pixel, west 0, east itself, north and
+//! south 1: the row's second difference 1, the column's 0, so the line is its column, the five
+//! pixels 1 of the edge, as the reach is held to 2: 1 (nine pixels would give 5/9).
 use crate::edges::camera_data::View;
 use crate::edges::field;
 use crate::image::Rgb;
@@ -29,10 +32,13 @@ pub fn answers() -> Vec<Known> {
     let (k, z) = ([0.625, 1.25, 0.3125], [0.0; 3]);
     let (dark, lit) = ([0.25, 0.5, 0.125], [0.375, 0.75, 0.1875]);
     let g = [0.3, 0.6, 0.9];
+    let edge: Vec<f32> = [0, 0, 1, 1, 1, 1, 1, 0, 0].iter().flat_map(|&v| [0.0, v as f32]).collect();
+    let short = field::map::greys("a short edge at a long reach", View { w: 2, h: 9, ..View::EMPTY }, &edge, 9, 1.0);
     vec![
         case("a flat field", 3, 2, vec![g; 6], vec![g; 6]),
         case("a straight horizontal step", 4, 2, vec![z, z, z, z, k, k, k, k], vec![z, z, z, z, k, k, k, k]),
         case("a one-pixel stair", 4, 2, vec![z, z, k, k, z, k, k, k], vec![z, dark, k, k, z, lit, k, k]),
         field::map::greys("a tie of its row and its column", View { w: 3, h: 3, ..View::EMPTY }, &[1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 2.0, 1.0], 4, 0.6),
+        Known { at: vec![("reach", "4")], ..short },
     ]
 }

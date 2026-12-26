@@ -84,8 +84,8 @@ pub(crate) const DIRECTIONAL_AA: [KnobDecl; 3] = [
     KnobDecl {
         name: "reach",
         default: Some(2.0),
-        doc: "the blur's half length r, 1 to 4 (whole; held to 1 to 4, the lines its exact means are sized for): an edge pixel takes the mean of the 2 r + 1 pixels of its row (a horizontal edge) or column (a vertical one) centred on it",
-        range: Some((1.0, 4.0)),
+        doc: "the blur's half length r, 1 or 2 (whole; held to 1 to 2, as a longer blur takes in what lies beyond a short edge's ends): an edge pixel takes the mean of the 2 r + 1 pixels of its row (a horizontal edge) or column (a vertical one) centred on it",
+        range: Some((1.0, 2.0)),
         step: 1.0,
         ..KnobDecl::NONE
     },

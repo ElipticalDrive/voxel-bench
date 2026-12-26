@@ -6,7 +6,7 @@
 //! numbers they are, so that a tie falls as stated here: where the column's exceeds
 //! `threshold` and is at least the row's, the pixel's row is its edge; where the row's exceeds
 //! it and the column's, its column; else the pixel stays. Along the edge the window of reach r
-//! (the knob's whole part held to 1 ..= 4) gives the 2 r + 1 pixels centred on it, their mean
+//! (the knob's whole part held to 1 ..= 2) gives the 2 r + 1 pixels centred on it, their mean
 //! per channel exact by f64 expansions and rounded once ([`field::mean::rounded`]), then the mean
 //! of the pixel weighted 16384 - q and that mean weighted q, q = 16384 `strength` (its steps)
 //! (`strength` held to 0 ..= 1 in f32, as the knob is stated), rounded once again. Its loss
@@ -85,9 +85,21 @@ pub fn component() -> Component {
             mr_core::node_maker(|k| {
                 let step = crate::edges::field::knobs::step(&crate::edges::field::knobs::DIRECTIONAL_AA, "strength");
                 let q = mr_core::in_steps(k.get("strength").clamp(0.0, 1.0), step) as i32;
-                let reach = i64::from((k.get("reach") as u32).clamp(1, 4));
+                let reach = i64::from((k.get("reach") as u32).clamp(1, 2));
                 Box::new(Node { threshold: Exactly::from(k.get("threshold")).times(1000.0), reach, q })
             }),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{component, known};
+
+    #[test]
+    fn its_known_answers_hold() {
+        for k in known::answers() {
+            mr_core::known::run(&component(), &k).unwrap_or_else(|e| panic!("{e}"));
+        }
     }
 }

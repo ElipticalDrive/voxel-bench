@@ -1,14 +1,16 @@
-//! Post-processing: directionally localised antialiasing on one finished image (after DLAA):
-//! long edges found by a high-pass along rows and columns and blurred along their own
-//! direction. Each pixel's luma and those of its four edge neighbours (0.299 r + 0.587 g +
-//! 0.114 b, [`field::luma`]; a pixel beyond the frame's edge the edge's own, one past the
+//! Post-processing: directionally localised antialiasing on one finished image (after
+//! DLAA, its part for short edges): edges found by a high-pass along rows and columns and blurred
+//! along their own direction. Each pixel's luma and those of its four edge neighbours (0.299 r +
+//! 0.587 g + 0.114 b, [`field::luma`]; a pixel beyond the frame's edge the edge's own, one past the
 //! colours' end black) give the high-pass along the row h = |(west + east) - 2 centre| and along
 //! the column v = |(north + south) - 2 centre|. Where v exceeds `threshold` and v >= h the pixel
 //! lies on a horizontal edge and is blurred along its row; where h exceeds it and h > v, on a
 //! vertical edge, blurred along its column; otherwise it is given back bit for bit. The blur is
 //! per channel the exact mean ([`field::mean::Exact`] and its WGSL) of the 2 r + 1 pixels of the
 //! row or column centred on the pixel (clamped at the frame's edge as above), weights equal, r
-//! the whole part of `reach` held to 1 ..= 4, rounded once to the nearest f32, ties to even.
+//! the whole part of `reach` held to 1 ..= 2 (a longer blur takes in what lies beyond a short
+//! edge's ends: DLAA blends its long one across the edge, and only where a long edge is found,
+//! which is not done here), rounded once to the nearest f32, ties to even.
 //! The output is per channel the exact mean of the pixel with weight 16384 - q and the blur
 //! with weight q, q = 16384 `strength` for `strength` held to 0 ..= 1 (the blur's
 //! share, in steps of 1/16384), rounded once again; so the same words in scalar code and in WGSL.
@@ -28,8 +30,8 @@ use mr_core::Component;
 /// The weights' sum of the mix of the pixel and its blur.
 const WHOLE: i32 = field::mean::MOST_WEIGHT;
 
-/// The largest reach.
-const MOST: u32 = 4;
+/// The largest reach: DLAA's blur of short edges is five pixels long.
+const MOST: u32 = 2;
 
 /// The output at pixel `px` of `colours`, a frame `size` large, with the knobs of `node`.
 #[inline]
@@ -77,7 +79,7 @@ const WGSL: &str = concat!(
     } else if !(h > t && h > v) {
         return Rgb(c.x, c.y, c.z);
     }
-    let r = i32(clamp(f32($knob.reach), 1.0, 4.0));
+    let r = i32(clamp(f32($knob.reach), 1.0, 2.0));
     let q = i32(clamp(f32($knob.strength), 0.0, 1.0) * 16384.0);
     var o = vec3<f32>(0.0);
     for (var k = 0; k < 3; k++) {
@@ -147,8 +149,8 @@ pub fn component() -> Component {
 #[cfg(test)]
 mod tests {
     use crate::image::Rgb;
-    use super::{Node, WHOLE, share, smooth};
-    use crate::edges::field::{self, mean::rounded};
+    use super::{MOST, Node, WHOLE, share, smooth};
+    use crate::edges::{camera_data::View, field::{self, mean::rounded}};
     use crate::same_bits::Made;
 
     /// Over made frames (random colours, ties, flat patches) and knob settings: `strength` 0
@@ -170,7 +172,7 @@ mod tests {
                 (0..size[0] * size[1]).map(|_| Rgb(colour(&mut m))).collect();
             let on = Node {
                 threshold: [0.0, 0.0625, 0.5][m.below(3) as usize],
-                reach: 1 + m.below(4),
+                reach: 1 + m.below(MOST),
                 share: share(f64::from(m.below(11)) / 10.0),
             };
             let off = Node { share: 0, ..on };
@@ -216,5 +218,17 @@ mod tests {
         for (i, want) in want.iter().enumerate() {
             assert_eq!(&smooth(&colours, [i as u32 % 4, i as u32 / 4], [4, 2], &on), want, "pixel {i}");
         }
+    }
+
+    /// A reach past the short edges' two is held to it, as `reach` is stated: beside a column of
+    /// 0, the middle pixel of an edge five pixels long keeps its 1, where nine pixels along its
+    /// column, four of them 0 beyond the edge's ends, would give 5/9.
+    #[test]
+    fn a_long_reach_takes_nothing_from_beyond_a_short_edge() {
+        let edge: Vec<f32> = [0, 0, 1, 1, 1, 1, 1, 0, 0].iter().flat_map(|&v| [0.0, v as f32]).collect();
+        let view = View { w: 2, h: 9, ..View::EMPTY };
+        let known = field::map::greys("a short edge at a long reach", view, &edge, 9, 1.0);
+        let known = mr_core::known::Known { at: vec![("reach", "4")], ..known };
+        mr_core::known::run(&super::component(), &known).unwrap_or_else(|e| panic!("{e}"));
     }
 }
