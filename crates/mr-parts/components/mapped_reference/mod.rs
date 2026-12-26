@@ -6,16 +6,16 @@
 mod known;
 
 use crate::edges::{
-    instances::Instance,
+    instances::{self, Instance},
     ray_query::{self, Finds, Hit, Mapped, Members, Weighed, Weights},
-    triangles::{Triangle, reference},
+    triangles::{self, Triangle, reference},
 };
 use crate::nodes::mapped_query::{self, Mesh};
 use crate::spot::InPicture;
 use mr_core::{Component, DynNode, Io, Ray};
 
 /// The query of `inner`, over `mesh` (none without the feature).
-struct Exact<Q> {
+pub struct Exact<Q> {
     inner: Q,
     mesh: Option<Mesh>,
 }
@@ -48,15 +48,30 @@ impl<Q: Finds> Finds for Exact<Q> {
     }
 }
 
-/// Whether it is made with textures on meshes.
-struct Node(bool);
+/// The node: the features it is made with, and whether it is given what the mesh's corners hold.
+pub struct Node {
+    features: mr_core::Chosen<holds::Features>,
+    textured: bool,
+}
+
+/// Its query, for scalar code built together (`inner` compiled in where the build gives it as its
+/// provider's own value) and its node's own `call` alike.
+#[inline]
+pub fn cast<Q: Finds, F: Members>(
+    _: &Node, inner: Q, triangles: Option<&triangles::Value>, instances: Option<&instances::Value>, f: F,
+) -> Exact<Q> {
+    let triangles = if f.holds::<ray_query::MeshTextured>() { triangles } else { None };
+    Exact { inner, mesh: triangles.map(|t| Mesh::of(t, instances)) }
+}
+crate::featured::featured!(cast<Q: Finds>(node: &Node, inner: Q, triangles: Option<&triangles::Value>,
+    instances: Option<&instances::Value>) -> Exact<Q>;
+    [mesh_textures: ray_query::MeshTextured]; open);
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        let (triangles, instances) = mapped_query::mesh(io, self.0);
-        let mesh = triangles.map(|t| Mesh::of(t, instances));
-        let inner = ray_query::input(io, 0);
-        ray_query::put(io, 0, Exact { inner, mesh });
+        let (triangles, instances) = mapped_query::mesh(io, self.textured);
+        let query = cast(self, ray_query::input(io, 0), triangles, instances, self.features);
+        ray_query::put(io, 0, query);
     }
 }
 
@@ -67,11 +82,12 @@ pub fn component() -> Component {
         inputs: mapped_query::ports(),
         outputs: vec![mapped_query::query()],
         functions: vec![mapped_query::function(vec!["scalar"])],
+        code: vec![("scalar", crate::featured::featured_code!("cast"; [mesh_textures]))],
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(
             "Reference: a mesh's query, each hit's place in the texture map weighed in f64 from what its triangle's corners hold.",
-            mr_core::node_maker(|k| Box::new(Node(mapped_query::holds_corners(k)))),
+            mr_core::node_maker(|k| Box::new(Node { features: mr_core::made_with::<holds::Features>(k), textured: mapped_query::holds_corners(k) })),
         )
     })
 }
