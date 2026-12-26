@@ -95,8 +95,8 @@ fn the_status_lists_what_the_program_reports() {
 }
 
 /// A node given two storages of one world is told of for information: in the status, in the log
-/// once and in the words of the node, naming both inputs and storages; no reason names it, and
-/// no other node is told of.
+/// once, however many programs are made of it, and in the words of the node, naming both inputs and
+/// storages; no reason names it, and no other node is told of.
 #[test]
 fn a_node_given_two_storages_is_told_of_and_nothing_is_wrong() {
     let mut e = editor("discover-incremental-gpu", &[]);
@@ -113,6 +113,14 @@ fn a_node_given_two_storages_is_told_of_and_nothing_is_wrong() {
         assert_eq!(told, usize::from(n.id == a.node), "{}: {lines:?}", n.id);
     }
     assert!(open(&e).session.reasons().is_empty());
+    // Another program of the same structure has nothing new to say of it.
+    let compiled = said(&e, Kind::Compiled).len();
+    make(&mut e, &["restart"]);
+    until_shown(&mut e, SIZE, "frames of another program", |e| {
+        said(e, Kind::Compiled).len() > compiled && e.compiled() && open(e).session.status().is_some_and(|s| !s.ran.is_empty())
+    });
+    assert_eq!(open(&e).session.status().unwrap().apart, apart);
+    assert_eq!(said(&e, Kind::Other).iter().filter(|l| **l == a.to_string()).count(), 1);
 }
 
 #[test]

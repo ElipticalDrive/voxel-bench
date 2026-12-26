@@ -618,7 +618,7 @@ struct Begun {
     with_chain: bool,
 }
 
-/// What the log was told of a program's builds.
+/// What the log was told of a program: of its builds, and of its structure.
 #[derive(Default)]
 struct Told {
     builds: usize,
@@ -626,6 +626,14 @@ struct Told {
     swaps: Vec<SwapCheck>,
     features: Vec<String>,
     apart: Vec<mr_core::identity::Apart>,
+}
+
+impl Told {
+    /// What was told holds of the program taking its place too: what is said of the structure, not
+    /// of its builds, which are that program's own.
+    fn passed_on(&self) -> Told {
+        Told { features: self.features.clone(), apart: self.apart.clone(), ..Told::default() }
+    }
 }
 
 impl Run {
@@ -1697,7 +1705,7 @@ impl Session {
         }
         self.rebuild(drive, say);
         if let Some(refused) = self.next.as_mut().and_then(|next| next.take(&mut self.written, say)) {
-            let run = self.next.take().expect("just taken from");
+            let mut run = self.next.take().expect("just taken from");
             match &run.failure {
                 // Not compiled (or crashed while compiling): the old program stays.
                 Some(f) if run.unmade() => {
@@ -1722,6 +1730,9 @@ impl Session {
                         None => say.push(Said::new(Kind::Compiled, "", "compiled")),
                     }
                     self.frames += run.frames;
+                    if let Some(old) = &self.current {
+                        run.told = old.told.passed_on();
+                    }
                     if let Some(old) = self.current.replace(run) {
                         self.leaving.leave(old);
                     }
