@@ -75,7 +75,7 @@ pub fn openness<Q: Finds>(node: &Node, query: Q) -> Diagonals<Q> {
 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
-        sky_opennesses::run(io, |q| openness(self, q));
+        sky_opennesses::run(io, 0, |q| openness(self, q));
     }
 }
 

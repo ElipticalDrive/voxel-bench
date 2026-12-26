@@ -409,6 +409,7 @@ pub mod kd_tree;
 pub mod chain;
 pub mod cone;
 pub mod spot;
+pub(crate) mod directions;
 pub mod display;
 pub mod divide;
 pub mod mean;

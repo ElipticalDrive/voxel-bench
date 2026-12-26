@@ -34,6 +34,40 @@ fn look(name: &'static str, wall: Wall, asked: [([f32; 3], [f32; 3], f32); 4]) -
     Known { name, at: vec![], frames: vec![Frame { inputs, expect: vec![Some(expect)] }] }
 }
 
+/// What is met by the rays asked for the truth, as long as a diagonal of 2 is, 2 sqrt 3 in the
+/// world: nothing; all heading to +x, a wall at the point's side; a lid sqrt 3 above the origin,
+/// met where the way to it, sqrt 3 over the direction's height, is no longer than the ray.
+enum Shape {
+    Open,
+    Side,
+    Lid,
+}
+
+impl RayQuery<Full> for Shape {
+    fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<Full>> {
+        let met = match self {
+            Shape::Open => false,
+            Shape::Side => ray.dir[0] > 0.0,
+            Shape::Lid => ray.dir[1] > 0.0 && 3f32.sqrt() / ray.dir[1] <= tmax,
+        };
+        met.then_some(WALL)
+    }
+}
+
+/// The truth among `shape`, of a surface at the origin facing so, to within 1/128.
+fn truly(name: &'static str, shape: Shape, asked: Vec<([f32; 3], f32)>) -> Known {
+    let expect = Expect::asked(move |v: &Value| {
+        let wrong = |&(n, want): &([f32; 3], f32)| {
+            let got = v.open([0.0; 3], n, [3, 5]);
+            let near = (got - want).abs() <= 1.0 / 128.0 && got.to_bits() == v.open([0.0; 3], n, [8, 1]).to_bits();
+            (!near).then(|| format!("facing {n:?}: truly {got}, expected {want}"))
+        };
+        asked.iter().filter_map(wrong).collect()
+    });
+    let inputs = vec![given(View::EMPTY), given(Arc::new(ray_query::Kept(shape)) as ray_query::Value)];
+    Known { name, at: vec![], frames: vec![Frame { inputs, expect: vec![None, Some(expect)] }] }
+}
+
 pub fn answers() -> Vec<Known> {
     let (near, far) = ([0.5, 0.5, 4.0], [1.5, 0.5, 4.0]);
     let (back, up, none) = ([0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [0.0; 3]);
@@ -45,5 +79,12 @@ pub fn answers() -> Vec<Known> {
     vec![
         look("half, a quarter and nothing occluded, no orientation", Wall { everywhere: false }, wall),
         look("everything occluded, no orientation", Wall { everywhere: true }, closed),
+        truly("an open plane, truly", Shape::Open, vec![(up, 1.0), (back, 1.0), (none, 1.0)]),
+        // It fills half of what a surface along it looks to, all of what one before it does.
+        truly("a wall over half the hemisphere, truly", Shape::Side, vec![(up, 0.5), (back, 0.5), ([1.0, 0.0, 0.0], 0.0), ([-1.0, 0.0, 0.0], 1.0), (none, 1.0)]),
+        // The ray reaches the lid where its height is at least 1/2, within 60 degrees of straight
+        // up: 1 - cos^2 60 = 3/4 of the cosine's weight. Rays as long as their direction's length
+        // times 2 alone would reach another part.
+        truly("a lid reached by the steeper rays, truly", Shape::Lid, vec![(up, 0.25), ([0.0, -1.0, 0.0], 1.0)]),
     ]
 }

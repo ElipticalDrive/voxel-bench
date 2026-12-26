@@ -36,8 +36,8 @@ pub(crate) fn function(apis: Vec<&'static str>) -> FnDecl {
 }
 
 /// The run of a node: what `openness` (its element function) makes of the query of [`ports`],
-/// handed over as its dynamic form.
-pub fn run<S: Openness + Send + Sync + 'static>(io: &mut Io, openness: impl Fn(ray_query::Asked) -> S) {
+/// handed over on output `port` as its dynamic form.
+pub fn run<S: Openness + Send + Sync + 'static>(io: &mut Io, port: usize, openness: impl Fn(ray_query::Asked) -> S) {
     let query = ray_query::input(io, QUERY);
-    sky_openness::put(io, 0, openness(query));
+    sky_openness::put(io, port, openness(query));
 }
