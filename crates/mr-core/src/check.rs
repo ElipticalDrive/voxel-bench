@@ -1857,9 +1857,12 @@ fn structures(lib: &Library, name: &str, c: &Component, reference: &str, r: &Com
         let member = input.standing().map(|_| input.reads[0].0.to_string());
         feeds.push(Feed { input: i, member, c: input.name, refs: ri.map_or(vec![], |r| refs.iter().map(|id| (id.clone(), r)).collect()), ways, own, cases, spare, lacked: i >= own_inputs });
     }
-    let together = Together::of(&same, &feeds.iter().map(|f| (f.input, f.ways.iter().collect())).collect::<Vec<_>>());
+    // One a feature left out takes away is of no data: the others are fed as if it were not there.
+    let off = |f: &str| left_without(c, modes, f);
+    let there: Vec<Vec<usize>> = same.iter().map(|g| g.iter().copied().filter(|&i| c.inputs[i].exists(|f| !off(f))).collect()).collect();
+    let together = Together::of(&there, &feeds.iter().map(|f| (f.input, f.ways.iter().collect())).collect::<Vec<_>>());
     if !together.agree(&vec![0; feeds.len()]) {
-        let named: Vec<String> = same.iter().map(|g| g.iter().map(|&i| format!("`{}`", c.inputs[i].name)).collect::<Vec<_>>().join(", ")).collect();
+        let named: Vec<String> = there.iter().filter(|g| g.len() > 1).map(|g| g.iter().map(|&i| format!("`{}`", c.inputs[i].name)).collect::<Vec<_>>().join(", ")).collect();
         return Err(format!("its node type states its inputs {} to be of the same data, but the first generators of their types make them from no source in common", named.join(" and ")));
     }
     Ok(Candidates { sets: vec![(base, feeds, together)], shown, alike })
@@ -2336,10 +2339,15 @@ pub fn mode_sets(c: &Component) -> Vec<Vec<(&'static str, Mode)>> {
     sets
 }
 
+/// Whether `modes` leave out feature `f` of `c` (a mode naming no knob of `c`).
+fn left_without(c: &Component, modes: &[(&'static str, Mode)], f: &str) -> bool {
+    modes.iter().any(|(k, _)| *k == f) && !c.knobs.iter().any(|d| d.name == f)
+}
+
 /// `input` of `c` as `modes` leave it: without the reads only a feature they leave out takes
-/// (a mode naming no knob of `c`), so its providers are not asked for what nothing reads.
+/// ([`left_without`]), so its providers are not asked for what nothing reads.
 fn reads_kept(c: &Component, modes: &[(&'static str, Mode)], input: &crate::Port) -> crate::Port {
-    let off = |f: &crate::Feature| modes.iter().any(|(k, _)| *k == f.name && !c.knobs.iter().any(|d| d.name == *k));
+    let off = |f: &crate::Feature| left_without(c, modes, f.name);
     let mut kept = input.clone();
     kept.reads.retain(|(_, f)| !f.as_ref().is_some_and(off));
     kept

@@ -1453,20 +1453,9 @@ fn query_variant(held: u32) -> Port {
 /// ray misses. Its WGSL code: `cast` returns the port's element (`$type.PORT`), the hit holding
 /// what the port holds.
 pub fn port(name: &'static str) -> Port {
-    // A walk with code on every device; cells, whose hits have an exit; and triangles, whose
-    // faces lie along no axis and whose hits have weights.
-    declared_port(name).generators(&["dda_query", "cells_query", "mesh_query"])
-}
-
-/// A port reading a ray query over triangles, for a reader of the parts such a query alone gives
-/// ([`Weights`]): fed by the reference over a mesh, and by one with code on every device.
-pub(crate) fn over_triangles(name: &'static str) -> Port {
-    declared_port(name).generators(&["mesh_query", "tried_query"])
-}
-
-/// The type's port as declared, but for its generators, which [`port`] adds.
-fn declared_port(name: &'static str) -> Port {
-    Port { name, ..query_variant(0) }
+    // A walk with code on every device; cells, whose hits have an exit; triangles, whose faces
+    // lie along no axis and whose hits have weights; and triangles with code on every device.
+    Port { name, ..query_variant(0) }.generators(&["dda_query", "cells_query", "mesh_query", "tried_query"])
 }
 
 /// A query whose hits hold every part (a known answer's own query), asked with any set: each hit

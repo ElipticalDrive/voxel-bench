@@ -28,7 +28,7 @@ mr_core::node_type! {
 /// its request of the feature alone.
 pub(crate) fn ports() -> Vec<Port> {
     vec![
-        ray_query::over_triangles("inner").reads_with(ray_query::WEIGHTS, MESH_TEXTURES),
+        ray_query::port("inner").reads_with(ray_query::WEIGHTS, MESH_TEXTURES),
         triangles::port("triangles").reads_with(triangles::COORDINATES, MESH_TEXTURES).only_with(MESH_TEXTURES).optional(),
         instances::port("instances").only_with(MESH_TEXTURES).optional(),
         camera_data::port("view"),
