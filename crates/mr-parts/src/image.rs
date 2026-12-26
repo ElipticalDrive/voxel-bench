@@ -1,5 +1,6 @@
-//! An image the program outside shows or saves: 8-bit RGB, row by row from the top left; and
-//! the linear colour fields hold.
+//! An image the program outside shows or saves: the codes of a display, red, green and blue, row
+//! by row from the top left; what is seen of a value before it is one; and the linear colour
+//! fields hold.
 use std::{fs, io, path::Path};
 
 use crate::display::Display;
@@ -117,19 +118,40 @@ pub const HIGHEST: u32 = 4;
 /// The precision, in bits after the point, asked where nothing else is said.
 pub const ASKED: f64 = 8.0;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Image {
+/// What is seen of a value: linear colours over a grid, row by row from the top left, in the
+/// common form, before any display.
+pub struct Seen<'a> {
     pub w: u32,
     pub h: u32,
-    pub rgb: Vec<[u8; 3]>,
+    pub colours: Box<dyn Iterator<Item = Rgb> + 'a>,
+}
+
+impl Seen<'_> {
+    /// As `display` shows it, 1.0 being `white` cd/m2: each colour through the one mapping to a
+    /// display. A `C` holds one of the display's codes.
+    pub fn on<C: TryFrom<u32>>(self, display: &Display, white: f64) -> Image<C> {
+        Image { w: self.w, h: self.h, rgb: self.colours.map(|c| display.codes(white, c.0)).collect() }
+    }
+
+    /// As the program's SDR display shows it, [`Display::SDR`] at the default white point.
+    pub fn image(self) -> Image {
+        self.on(&Display::SDR, crate::display::WHITE_POINT)
+    }
+}
+
+/// An image in a display's codes, each held by a `C`: a byte for SDR, which alone is saved, 16
+/// bits for the wider codes of HDR.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Image<C = u8> {
+    pub w: u32,
+    pub h: u32,
+    pub rgb: Vec<[C; 3]>,
 }
 
 impl Image {
-    /// Of linear colours, row by row, as the program's display shows them: each through the one
-    /// mapping to a display, [`Display::SDR`] at the default white point.
+    /// Of linear colours, row by row, as the program's SDR display shows them ([`Seen::image`]).
     pub fn of(w: u32, h: u32, colours: impl Iterator<Item = Rgb>) -> Image {
-        let white = crate::display::WHITE_POINT;
-        Image { w, h, rgb: colours.map(|c| Display::SDR.rgb8(white, c.0)).collect() }
+        Seen { w, h, colours: Box::new(colours) }.image()
     }
 
     /// Saves as binary PPM.

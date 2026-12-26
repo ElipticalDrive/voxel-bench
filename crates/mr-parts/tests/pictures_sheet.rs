@@ -13,11 +13,11 @@ fn sheet() -> Image {
     let feed = world.member_of(ty).expect("pictures fed");
     let words = feed(&defaults)();
     let observer = mr_parts::observers().into_iter().find(|o| o.ty == ty).expect("an observer of pictures");
-    (observer.image)(&words, [1, 1]).expect("a sheet")
+    (observer.seen)(&words, [1, 1]).expect("a sheet").image()
 }
 
 fn byte(c: [f32; 3]) -> [u8; 3] {
-    mr_parts::display::Display::SDR.rgb8(mr_parts::display::WHITE_POINT, c)
+    mr_parts::display::Display::SDR.codes(mr_parts::display::WHITE_POINT, c)
 }
 
 fn at(image: &Image, x: u32, y: u32) -> [u8; 3] {
@@ -71,7 +71,7 @@ fn no_pictures_are_one_row_of_sides_of_none() {
     let ty = mr_core::input::stored_type(&mr_parts::library(), "pictures").expect("pictures").ty;
     let observer = mr_parts::observers().into_iter().find(|o| o.ty == ty).expect("an observer of pictures");
     for words in [vec![], vec![0, 0]] {
-        let s = (observer.image)(&words, [1, 1]).expect("a sheet");
+        let s = (observer.seen)(&words, [1, 1]).expect("a sheet").image();
         assert_eq!((s.w, s.h), (6 * 4 + 5, 4));
         assert_eq!([at(&s, 0, 0), at(&s, 1, 0)], [byte([0.25; 3]), byte([0.5; 3])]);
     }

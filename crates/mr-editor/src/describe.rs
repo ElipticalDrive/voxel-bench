@@ -210,7 +210,7 @@ impl WorldAbout {
             let observers = mr_parts::observers();
             self.made.iter().find_map(|(ty, feed)| {
                 let o = observers.iter().find(|o| o.ty == *ty)?;
-                (o.image)(&feed(&defaults)(), [0, 0]).map(std::sync::Arc::new)
+                (o.seen)(&feed(&defaults)(), [0, 0]).map(|s| std::sync::Arc::new(s.image()))
             })
         };
         self.picture.get_or_init(make).clone()

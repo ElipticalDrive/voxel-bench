@@ -2,11 +2,13 @@
 //! ([`mr_core::compile::Shared`]): nothing of them passes through the host. An API that can says
 //! so ([`Painting`], a `pub fn painting()` in its `mod.rs`), the types shown say each element's
 //! colour in its language ([`Observer::code`](crate::Observer)), and the display's one mapping
-//! ([`crate::display`]) is applied there as [`crate::show`] applies it here. A window drawn by wgpu
-//! opens its device as [`adapter`] and [`descriptor`] say, and asks [`Painters`].
+//! ([`crate::display`]) is applied there as [`crate::image::Seen::on`] applies it here. A window
+//! drawn by wgpu opens its device as [`adapter`] and [`descriptor`] say, and asks [`Painters`].
 use std::{collections::HashMap, sync::{Mutex, PoisonError}};
 
 use mr_core::compile::{Output, Shared};
+
+use crate::display::Display;
 
 /// Whether a window can be drawn by an adapter.
 pub type Draws<'a> = dyn Fn(&wgpu::Adapter) -> bool + 'a;
@@ -25,10 +27,12 @@ pub struct Painting {
 
 /// An API on a window's device. Both wait for the device: for a thread that is not the window's.
 pub trait Painter: Send + Sync {
-    /// The picture, in the display's codes (`Rgba8Unorm`, to be bound), of the value `shared`
-    /// holds over a grid of `extent`, row by row, elements of `stride` words; `code`: the colour of
-    /// one, in this API's language ([`crate::Observer::code`]). Or why there is none.
-    fn paint(&self, shared: &Shared, code: &str, stride: usize, extent: [u32; 2]) -> Result<wgpu::Texture, String>;
+    /// The picture of the value `shared` holds over a grid of `extent`, row by row, elements of
+    /// `stride` words; `code`: the colour of one, in this API's language
+    /// ([`crate::Observer::code`]). It is in the codes of the display `on` names, 1.0 being the
+    /// cd/m2 beside it, and to be bound: `Rgba8Unorm`, `Rgb10a2Unorm` or `Rgba16Float`, whichever
+    /// holds such codes. Or why there is none.
+    fn paint(&self, shared: &Shared, code: &str, stride: usize, extent: [u32; 2], on: (&Display, f64)) -> Result<wgpu::Texture, String>;
     /// The words `shared` holds, read back; or why they are not.
     fn words(&self, shared: &Shared) -> Result<Vec<u32>, String>;
 }
@@ -88,9 +92,9 @@ impl Painters {
         Ok((&**painter, shared))
     }
 
-    /// The picture [`crate::show`] makes of `output`'s words, on the window's device of its shared
-    /// memory; or why there is none.
-    pub fn paint(&self, output: &Output, extent: Option<[u32; 2]>) -> Result<wgpu::Texture, String> {
+    /// The picture of what is [`crate::seen`] of `output`, in the codes of `display`, 1.0 being
+    /// `white` cd/m2, made on the window's device of its shared memory; or why there is none.
+    pub fn paint(&self, output: &Output, extent: Option<[u32; 2]>, display: &Display, white: f64) -> Result<wgpu::Texture, String> {
         let (painter, shared) = self.of(output)?;
         let (stride, observer) = crate::observed(&output.ty, &output.parts).ok_or_else(|| format!("no observer shows {}", output.ty))?;
         let code = observer.code_for(&shared.api).ok_or_else(|| format!("the observer of {} has no code for the API {}", output.ty, shared.api))?;
@@ -99,7 +103,7 @@ impl Painters {
         if w == 0 || h == 0 || w as usize * h as usize * stride != shared.words {
             return Err(format!("its {} words do not fill a grid of {w} x {h}", shared.words));
         }
-        painter.paint(shared, code, stride, extent)
+        painter.paint(shared, code, stride, extent, (display, white))
     }
 
     /// `output` with its words, read back from its shared memory by the window's device: what is

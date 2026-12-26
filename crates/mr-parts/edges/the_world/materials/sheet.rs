@@ -6,11 +6,10 @@
 //! face shows it, the type's nearest texel at the middle of each pixel ([`Textures::texel`]), whole whatever its corners' coordinates. A face of none is marked by [`NONE`]: the observer sees the textures
 //! alone, not the materials' flat colours.
 //! No materials: one row of sides of none (material 1, past the end, has none).
-use crate::image::Rgb;
 use mr_core::Vec3;
 
 use super::pictures::Textures;
-use crate::image::Image;
+use crate::image::{Rgb, Seen};
 
 /// A side of no picture: mid grey, its two diagonals dark grey.
 pub const NONE: [Vec3; 2] = [[0.5; 3], [0.25; 3]];
@@ -27,11 +26,11 @@ pub fn cell(p: &Textures) -> [u32; 2] {
 }
 
 /// The sheet of `p`.
-pub(crate) fn sheet(p: &Textures) -> Image {
-    let [cw, ch] = cell(p);
+pub(crate) fn sheet(p: Textures) -> Seen<'static> {
+    let [cw, ch] = cell(&p);
     let rows = p.faces.len().max(1) as u32;
     let (w, h) = (6 * cw + 5, rows * ch + rows - 1);
-    let mark = |i: u32, j: u32| NONE[(j == i * ch / cw || j == (cw - 1 - i) * ch / cw) as usize];
+    let mark = move |i: u32, j: u32| NONE[(j == i * ch / cw || j == (cw - 1 - i) * ch / cw) as usize];
     let at = move |x: u32, y: u32| {
         let ([side, row], [i, j]) = ([x / (cw + 1), y / (ch + 1)], [x % (cw + 1), y % (ch + 1)]);
         if i == cw || j == ch {
@@ -41,10 +40,10 @@ pub(crate) fn sheet(p: &Textures) -> Image {
         let material = u16::try_from(row + 1).unwrap_or(u16::MAX);
         p.texel(material, side as usize, place).unwrap_or_else(|| mark(i, j))
     };
-    Image::of(w, h, (0..h).flat_map(|y| (0..w).map(move |x| Rgb(at(x, y)))))
+    Seen { w, h, colours: Box::new((0..w * h).map(move |k| Rgb(at(k % w, k / w)))) }
 }
 
 /// The textures in their stored form as a sheet; `extent` is not theirs (they are no grid).
-pub fn image(words: &[u32], _extent: [u32; 2]) -> Option<Image> {
-    Some(sheet(&Textures::of(words)))
+pub fn seen(words: &[u32], _extent: [u32; 2]) -> Option<Seen<'_>> {
+    Some(sheet(Textures::of(words)))
 }

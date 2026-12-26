@@ -447,16 +447,16 @@ pub struct Between {
     pub changes: fn(from: &[u32], to: &[u32]) -> Vec<u32>,
 }
 
-/// A way to show values of one stored type as an image, given in their stored form with the
-/// extent of the grid they were written over; edge types offer them (`observers()` in their
+/// A way to show values of one stored type: what is seen of one, given in its stored form with
+/// the extent of the grid it was written over; edge types offer them (`observers()` in their
 /// `mod.rs`), found by type. `None`: the words do not fill that grid.
 #[derive(Clone, Copy)]
 pub struct Observer {
     pub ty: std::any::TypeId,
-    pub image: fn(words: &[u32], extent: [u32; 2]) -> Option<image::Image>,
+    pub seen: for<'a> fn(words: &'a [u32], extent: [u32; 2]) -> Option<image::Seen<'a>>,
     /// The colour of one element in the languages of APIs, each by the API's name, for pictures made
     /// on a device ([`paint`]): the function `shown` of where its first word stands among the value's
-    /// `words`, giving red, green and blue in linear light as `image` shows them.
+    /// `words`, giving red, green and blue in linear light as `seen` does.
     pub code: &'static [(&'static str, &'static str)],
 }
 
@@ -475,11 +475,17 @@ pub(crate) fn observed(ty: &str, parts: &[String]) -> Option<(usize, Observer)> 
     Some((port.stored?.words, observer))
 }
 
-/// An output of a frame as an image, if an edge type's observer shows its type and its writer
-/// wrote it over a grid (else `extent`, when given, is taken as that grid).
-pub fn show(output: &mr_core::compile::Output, extent: Option<[u32; 2]>) -> Option<image::Image> {
+/// What is seen of an output of a frame, for any display ([`image::Seen::on`]), if an edge type's
+/// observer shows its type and its writer wrote it over a grid (else `extent`, when given, is
+/// taken as that grid).
+pub fn seen(output: &mr_core::compile::Output, extent: Option<[u32; 2]>) -> Option<image::Seen<'_>> {
     let (_, observer) = observed(&output.ty, &output.parts)?;
-    (observer.image)(&output.words, output.extent.or(extent)?)
+    (observer.seen)(&output.words, output.extent.or(extent)?)
+}
+
+/// What is [`seen`] of an output, as an image for the program's SDR display and for files.
+pub fn show(output: &mr_core::compile::Output, extent: Option<[u32; 2]>) -> Option<image::Image> {
+    seen(output, extent).map(image::Seen::image)
 }
 
 /// Whether an observer shows values of stored type `ty` (named as [`mr_core::Port::category_name`]

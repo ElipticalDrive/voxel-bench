@@ -9,6 +9,7 @@ use eframe::{
 };
 use egui::{TextureId, Vec2};
 use mr_core::compile::Output;
+use mr_parts::display::{Display, WHITE_POINT};
 use mr_parts::paint::{self, Painters};
 
 /// A window's device.
@@ -49,9 +50,9 @@ impl Window {
         self.painters.shows(ty)
     }
 
-    /// The picture of `output`, in shared memory, or why there is none; it waits for the device.
+    /// The picture of `output` for the editor's window, SDR, in shared memory, or why there is none; it waits for the device.
     pub(crate) fn paint(&self, output: &Output, extent: Option<[u32; 2]>) -> Result<wgpu::Texture, String> {
-        self.painters.paint(output, extent)
+        self.painters.paint(output, extent, &Display::SDR, WHITE_POINT)
     }
 }
 

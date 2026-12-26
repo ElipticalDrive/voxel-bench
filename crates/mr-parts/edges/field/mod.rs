@@ -19,7 +19,7 @@ pub mod window;
 use std::sync::Arc;
 
 use crate::bands::{BANDS, Interleaved, bands};
-use crate::image::{Image, Rgb};
+use crate::image::{Rgb, Seen};
 use mr_core::{Across, Category, Cells, Element, Family, Io, Parts, Port, Split, Stored, split::joined};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -311,13 +311,13 @@ fn download<T: Element>(words: &[u32], reuse: Option<mr_core::Value>, _: u32) ->
     Box::new(Arc::new(Field { values: values.collect() }) as Value<T>)
 }
 
-/// A field of colours over a grid of `extent`, in its stored form, as an image.
-fn to_image(words: &[u32], [w, h]: [u32; 2]) -> Option<Image> {
+/// What is seen of a field of colours over a grid of `extent`, in its stored form: its colours.
+fn seen(words: &[u32], [w, h]: [u32; 2]) -> Option<Seen<'_>> {
     let (colours, rest) = words.as_chunks::<3>();
-    (rest.is_empty() && colours.len() == w as usize * h as usize).then(|| Image::of(w, h, colours.iter().map(|c| Rgb::read(c))))
+    (rest.is_empty() && colours.len() == w as usize * h as usize).then(|| Seen { w, h, colours: Box::new(colours.iter().map(|c| Rgb::read(c))) })
 }
 
-/// A colour's own red, green and blue: what [`to_image`] shows of it.
+/// A colour's own red, green and blue: what [`seen`] gives of it.
 const SHOWN: &[(&str, &str)] = &[(
     "wgsl",
     "fn shown(at: u32) -> vec3<f32> {\n    \
@@ -325,7 +325,7 @@ const SHOWN: &[(&str, &str)] = &[(
 )];
 
 pub fn observers() -> Vec<crate::Observer> {
-    vec![crate::Observer { ty: std::any::TypeId::of::<Value<Rgb>>(), image: to_image, code: SHOWN }]
+    vec![crate::Observer { ty: std::any::TypeId::of::<Value<Rgb>>(), seen, code: SHOWN }]
 }
 
 /// The generators this type supplies: components making its values for the checks of its
