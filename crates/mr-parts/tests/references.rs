@@ -811,15 +811,18 @@ fn the_first_generator_of_each_type_gives_picked_cases_alone() {
 /// lists, the picked ones first, it scores worse.
 #[test]
 fn a_camera_wrong_only_on_a_corner_of_cells_scores_lower() {
-    use mr_parts::edges::camera_data::View;
     let lib = mr_parts::library();
     let made = lib.made();
     let native = |a: &&str| lib.apis().iter().any(|(n, d)| n == a && d.facts.native);
     let camera = lib.component("picked_camera").expect("a generator of cameras").outputs[0].typed();
+    let view = lib.component("random_pose").expect("a generator of views").outputs[0].clone();
+    // The eye, by its fields' names in the stored form.
+    let stored = view.stored_form().expect("a view is stored");
+    let eye = ["x", "y", "z"].map(|n| stored.fields.iter().find(|f| f.name == n).expect("a field of the eye").word);
     let technique = made.parts.iter().find(|p| {
         let c = &p.component;
         let alone = |f: &FnDecl| f.writes.len() == 1 && f.writes_state();
-        p.meaning == Some(Meaning::Compared) && has_reference(&lib, c) && c.inputs.len() == 1 && c.inputs[0].typed() == TypeId::of::<View>()
+        p.meaning == Some(Meaning::Compared) && has_reference(&lib, c) && c.inputs.len() == 1 && c.inputs[0].typed() == view.typed()
             && c.outputs[0].typed() == camera && c.functions.first().is_some_and(alone)
     });
     let mut right = technique.expect("a camera of a view alone").component.clone();
@@ -832,7 +835,10 @@ fn a_camera_wrong_only_on_a_corner_of_cells_scores_lower() {
             c.inputs[0].generators = &["random_pose"];
         }
         c.new = mr_core::node_maker(move |k| {
-            let on_corner = move |f: usize, io: &Io| wrong && f == 0 && io.input::<View>(0).eye.iter().all(|e| e.fract() == 0.0);
+            let on_corner = move |f: usize, io: &Io| {
+                let words = (stored.upload)(io.value(0).expect("a view"));
+                wrong && f == 0 && eye.iter().all(|&w| f32::from_bits(words[w]).fract() == 0.0)
+            };
             Box::new(Planted::dropping(new(k), on_corner))
         });
         c

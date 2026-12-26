@@ -334,7 +334,7 @@ mod tests {
 
     /// Given copies it answers every ray as over the triangles the reference listing them gives (the
     /// one taking instances and a mesh and giving triangles), its hits' ids theirs, over the meshes
-    /// and lists the types' own generators make.
+    /// and lists the types' own generators make, each of the one's with each of the other's.
     #[test]
     fn over_copies_placed_it_answers_as_over_the_copies_listed() {
         use crate::edges::ray_query::RayQuery;
@@ -346,8 +346,8 @@ mod tests {
         let lists = |c: &mr_core::Component| of(&c.inputs) == taken && of(&c.outputs) == given;
         let copies = made.parts.iter().find(|p| p.meaning == Some(Meaning::Reference) && lists(&p.component)).expect("one lists copies");
         let one = |mut out: Vec<Option<mr_core::Value>>| out.remove(0).expect("given");
-        let from = |port: Port, seed: u32| {
-            let mut c = made.part(port.generators[0]).expect("listed").component.clone();
+        let from = |generator: &str, seed: u32| {
+            let mut c = made.part(generator).expect("listed").component.clone();
             c.knobs.iter_mut().filter(|k| k.name == "seed").for_each(|k| k.default = Some(f64::from(seed)));
             one(call(&c, &[]).unwrap())
         };
@@ -357,16 +357,19 @@ mod tests {
             v.downcast_ref::<ray_query::Value>().expect("a query").clone()
         };
         let (mut met, mut s) = (0, 5u64);
-        for seed in 0..12 {
-            let (mesh, list) = (from(triangles::port(""), seed), from(instances::port(""), seed));
-            let listed = one(call(&copies.component, &[Some(&list), Some(&mesh)]).unwrap());
-            let (a, b) = (query(&mesh, Some(&list)), query(&listed, None));
-            for _ in 0..1000 {
-                let mut point = |by: f32| [0; 3].map(|_| (mr_seeded::unit(&mut s) - 0.5) * by);
-                let asked = ray(point(60.0), point(1.0));
-                let (ours, theirs): (Option<Hit<Full>>, Option<Hit<Full>>) = (a.cast(&asked, 1000.0), b.cast(&asked, 1000.0));
-                assert_eq!(ours, theirs, "seed {seed}, {asked:?}");
-                met += u32::from(ours.is_some());
+        let pairs = triangles::port("").generators.iter().flat_map(|m| instances::port("").generators.iter().map(move |l| (*m, *l)));
+        for (meshes, lists) in pairs {
+            for seed in 0..12 {
+                let (mesh, list) = (from(meshes, seed), from(lists, seed));
+                let listed = one(call(&copies.component, &[Some(&list), Some(&mesh)]).unwrap());
+                let (a, b) = (query(&mesh, Some(&list)), query(&listed, None));
+                for _ in 0..1000 {
+                    let mut point = |by: f32| [0; 3].map(|_| (mr_seeded::unit(&mut s) - 0.5) * by);
+                    let asked = ray(point(60.0), point(1.0));
+                    let (ours, theirs): (Option<Hit<Full>>, Option<Hit<Full>>) = (a.cast(&asked, 1000.0), b.cast(&asked, 1000.0));
+                    assert_eq!(ours, theirs, "{meshes}, {lists}, seed {seed}, {asked:?}");
+                    met += u32::from(ours.is_some());
+                }
             }
         }
         assert!(met > 500, "only {met} rays met");
