@@ -11,6 +11,11 @@
   than memory may be queried and serialised by nodes and by the program's code (owner,
   2026-12-23). A program's own supplier gives what changes and, to a reader made anew, all that
   is held now, as a shipped world's does.
+- Saving a world is an operation in the contract of the world's storage: it gives out what the
+  storage holds in a raw form, to memory or straight to a file in a format others can read. So
+  what is saved is what that storage holds (owner, 2026-12-26). **◇** It leaves by an output
+  node and the program writes the file, so the renderer still changes no world. Materials and
+  lights are saved by the world's other parts.
 - Only what supplies an authoritative world can give a measure of completeness, and only
   where that world may be compared with another (owner, 2026-12-24).
 - **◇** Which world feeds an input is chosen by the program around the structure (the editor, a

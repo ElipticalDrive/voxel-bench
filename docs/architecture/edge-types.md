@@ -159,3 +159,18 @@ needed so far.
   answer lies in another. A world larger than memory is this case: its pieces and the queries
   crossing them are the world type's own split's, and a part that is absent is answered for by
   what supplies the world ([The world's input](world-input.md)).
+
+**Serialization.**
+
+- An edge type provides its own ways of turning its data into a raw stream and back, the
+  handling of missing pieces included, since it alone knows the data. There may be any number of
+  ways, chosen by a knob whose values are the set of them; a way may have parameters, which are
+  knobs too (owner, 2026-12-26).
+- A generic node takes any edge whose type provides a way, calls it, and shows that way's knobs
+  as its own (owner, 2026-12-26). **◇** The node still knows nothing outside itself: it relies on
+  the type's interface alone, as a split does.
+- **◇** A stream is bytes, so the program names the type to read back. The stream begins with its
+  type, its way and the way's parameters; one beginning with others than those asked for is a
+  failure.
+- **◇** The one stored form by which values cross devices stays. It is the way every stored type
+  has without stating more, and the one a gate uses ([Gates](gates-and-isolation.md)).

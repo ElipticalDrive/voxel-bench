@@ -16,7 +16,7 @@
 # const c : A           one named thing
 # ID who mode formula   a rule; indented lines continue it
 #   who   o        the owner's statement (o:MM-DD: dated 2026-MM-DD)
-#         p        a proposal, the document's ◇: stands until the owner overrules it
+#         p        the agent's statement, the document's ◇: holds as the others do; the owner may overrule it
 #   mode  is       a definition: what a word means
 #         must     always holds
 #         never    never holds
@@ -29,7 +29,7 @@
 #   Words of one or two characters are variables. "Quoted text" is prose not made symbolic.
 #   [G12] names a rule. `--` starts a remark.
 sort Any, Bool, Nat, Percent, Value, Time
-const Owner, User, Project, Architecture, Core, Compiler, System, Host, Editor, Code : Any
+const Owner, Agent, User, Project, Architecture, Core, Compiler, System, Host, Editor, Code : Any
 rel knows(Any, Any)        -- x's code or data depends on y
 rel names(Any, Any)        -- x's text holds y's name
 rel decides(Any, Any)      -- x chooses y
@@ -324,6 +324,8 @@ G7h o:12-09 never "the structure chooses when a part of a world is loaded" -- at
 G8w o:12-24 must   "every technique is agnostic to whether it reads part of a world or all of it, and is never told that something is missing"
 G8x o:12-24 must   "what stands in the place of an absent part of a world is decided by what supplies the world, written in the program's Rust"
 G8y o:12-23 may    "worlds larger than memory are queried and serialised by nodes and by the program's code"
+G22 o:12-26 must "saving a world is an operation in the contract of the world's storage: it gives out what the storage holds in a raw form, to memory or straight to a file in a format others can read; what is saved is what that storage holds"
+G22a p  must   "what is saved leaves by an output node and the program writes the file, so the renderer still changes no world; materials and lights are saved by the world's other parts"
 G8z o:12-24 may    "only what supplies an authoritative world gives a measure of completeness, and only where that world may be compared with another"
 G8e p  must   "which world feeds an input is chosen by the program around the structure (the editor, a command, a test), never by the structure; there is no default world: where several worlds could feed an input and none is chosen, the input is refused, naming it and those worlds; where one could, it does"
 G8c o:11-30 must "the world keeps the data of what it ideally looks like (material colours, sky, lights), itself or in an entity it owns; a shading node's contract is to render that accurately"
@@ -420,7 +422,9 @@ G17g o:12-24 must "state is reset where anything it was made from, however far b
 G17h o:12-24 must "a history that starts over begins with the present frame's own colour"
 G17i o:12-24 must "a node swapped for another component: its own state in memory and what was made from it start over; the loaded world and the state of nodes not made from it stay"   -- [G17g]
 G17j o:12-24 must "what a node keeps on disk outlives the swap, under a label: the data it was made from, the component and settings that made it, its stored form"
-G17k o:12-24 must "data on disk is read again only where its label matches what is asked for now, by the same component or by another whose stored form is the same edge type; else it is left alone and made anew"
+G17k o:12-24 must "data on disk is read again only where it was made from the data asked for now; else it is left alone and made anew"
+G17m o:12-26 must "data on disk is written by the storage's operation that saves a world [G22], its input held in the same run as the data it is labelled by; the section may wait for the read, the picture never [G17b]"
+G17n o:12-26 may  "any component whose stored form is the same edge type reads what another left, a lossy maker's included; whoever chooses that is responsible for it"
 G17l o:12-24 must setting(kept_limit("data of nodes on disk")) and "a command clears it"   -- as [C17b] for builds
 
 G18c o:11-30 is "where the source of an asynchronous edge is joined to the structure's outputs the frame is the producer: each value reaches the input in the next frame, without the reset on a change of size"
@@ -531,6 +535,14 @@ T21a p is     "splitting and joining are generic parts over any type stating its
 T22 p  must   "a split type states how far a piece reads into its neighbours, which piece answers a query crossing pieces, and what happens when the answer lies in another"
 
 ## Nodes
+
+# Serialization
+T23 o:12-26 must "an edge type provides its own ways of turning its data into a raw stream and back, the handling of missing pieces included, since it alone knows the data"
+T23a o:12-26 may "an edge type has any number of ways, chosen by a knob whose values are the set of them; a way has parameters, knobs too"
+T23b o:12-26 may "a generic node takes any edge whose type provides a way, calls it, and shows that way's knobs as its own"
+T23c p  is     "such a node relies on the type's interface alone, as a split does, and still knows nothing outside itself [N3]"
+T23d p  must   "the program names the type to read back, a stream being bytes; the stream begins with its type, its way and the way's parameters; one beginning with others than those asked for is a failure"
+T23e p  is     "the one stored form by which values cross devices is the way every stored type has without stating more, and the one a gate uses [I1d]"
 enum Access = OwnIndex | AnyIndex | ByCall | ..
 enum Write = OwnState | OneAtOwnIndex | Scatter | Emit | ..
 enum Combine = Unique | Nearest | Stated | ..
@@ -556,6 +568,7 @@ N2  o  may    all f: Function | loops(f)
 N2a o  must   all f: Function | bounded(f) and ends(f)        -- every loop bounded, every call finite: control returns
 N3  p  never  some n: Node, i: Input | i in inputs(n) and knows(n, "which component is on the other end of i")
               -- it knows its inputs only as things to read or call through their types
+N3a o:12-26 must "a node expects good data and is faithful to what it is given: apart from the region it states [L5a], it neither doubts nor repairs its inputs"
 N4  p  must   all i: Input | declares(i, need(i))             -- Always, Optional, or one of a group of alternatives
 N4a p  must   all i: Input | need(i) = OneOfGroup => some u: Input | u in group(i) and connected(u)
 N4b p  may    all n: Node, i: Input | i in inputs(n) => knows(n, connected(i))
@@ -840,7 +853,7 @@ fn wanted : Any -> Any                     -- the speed, timing and consistency 
 # The scale
 Q1  o  never  some x: Result | pass_fail(x)
 Q1a o  must   all x: Result | idealness(x, y) in Percent and "x is valid"   -- everything in the range is valid; admits deliberate artifacts
-Q1b o:12-24 is "a technique lossy by design is held to no standard: its score measures the algorithm, whose correct implementation is verified before; passing is the judgement of whoever weighs the score against what the renderer is to achieve"
+Q1b o:12-24 is "a technique lossy by design has no standard it must reach: its score measures the algorithm, whose correct implementation is verified before; passing is the judgement of whoever weighs the score against what the renderer is to achieve"
 Q2  o  must   "an objective number of quality" and "it guards against quality regressions"   -- quality is subjective all the same
 Q2a p  is     "that number" = idealness(x, y)
 Q3  o:11-30 is all s: Score | s = (equal_fraction(s), distances(s))
@@ -909,6 +922,8 @@ Q11y p  must   "a component states cases of its own for an input, each with its 
 Q11z p  must   "which case of a list a frame feeds follows from the seed, the frame and the list, never from how much a check runs, so a case appended changes only the places that come to give it; a list holding more cases than a check has places (seeds times frames) is refused, with the advice to state on a component what it alone needs"
 Q11u p  must   "a type made from other types' values lists generators too, reading other generators' values: the function of a reference of a node type giving it or, read where no reference has code, the simplest technique's; the function stands in the type's directory and the component declares it from there, its known answers or check vouching for the generator; a type lists the fewest that together meet its corner cases and optional functions; but for a component's own cases in its own check [Q11y] nothing else feeds a check, so a part added feeds none until a type lists it; a type read by some input and listing no generator is refused by name with the library's metadata"
 Q11d o:12-10 may  "a reference states, beside the contract a component is held to, the truth it approximates; the component's record also says the largest distance from the truth, which never fails a check; one grown is said as any score worse than its record [Q4e]"
+Q11m o:12-26 must "techniques of antialiasing share one aim, so they are measured against one standard: supersampling, brought to the pixels by a good resampler; no algorithm of antialiasing is itself a standard"
+Q11n p must   "a technique's own exact form still shows that its code does what it says; the standard of [Q11m] is a measurement beside it"
 Q11b p may    "a function run once a frame states that the state it writes only chooses among samplings the checks hold equally good; no check demands that losing an update of it lower a score; the check runs the technique with that state at several values and requires their scores to agree within a spread the function states"
               -- a frame counter choosing a jitter, or the phase of a checkerboard
 Q12 p  must   all t, x | freedom(t, x) => "x scores fully"    -- a contract leaving freedom is judged by what it shows
@@ -992,7 +1007,9 @@ L4a p  never  some c: Component, x | refuses(c, x) and x in "a named partner, a 
 L7  o:12-24 must "inputs of one node expected to be of the same data [Q11s] but given different copies of it, or one holding more than another, are shown as information when the structure is built, no warning and never a refusal; the node handles nothing itself; having several storages of one world shows nothing by itself [T14j]"
 L7a p  must   "the line names the node, its two inputs, where their lines of descent part and the features one side lacks; the command line and the editor both show it"
 L7b p  is     "two inputs are of the same data where each line of either is a line of the other, or that line gone on [T14j]"
-L5  o  must   all x | fails(x) => shows(System, x) and lives_on("the program")
+L8  o:12-26 must "where a part of a renderer fails the renderer has failed; the system does not rescue the part: its duty is to say usefully what happened"
+L8a p  is     "a machine's fallback is no rescue: the program names it beforehand, and the system never chooses one"   -- [L6a]
+L5  o  must   all x | fails(x) => shows(System, x) and lives_on("the program around the renderer")
               -- defined behaviour: a build that errors, a device limit, a crash
 L5a o:11-30 may  all n: Node, x | "x is an input outside region(n), met while running" => refuses(n, x) and fails(compiled(g)) and shows(System, reason(x))
               -- a failure like any other, reading the same from every API
@@ -1002,7 +1019,7 @@ L6a o:12-25 must "a machine lost in the middle of a run is a live divert of its 
 ## Gates and isolation
 enum Isolation = WorkerProcess
 rel serialized(Any), through_network_stack(Gate), platform_specific(Any), needs_admin(Any)
-rel loss_safeguard(EdgeType), shared_server(Renderer, Renderer), forced_async(Edge)
+rel loss_safeguard(Gate), shared_server(Renderer, Renderer), forced_async(Edge)
 rel hangs(Any), timed_out_by(Any, Any), survives(Isolation, Any)
 fn gates : Edge -> {Gate}
 fn latency : Any -> Time
@@ -1021,7 +1038,7 @@ I2a p  must   "latency, bandwidth and loss are applied by a relay of the bench's
 I2b o:11-30 must "a gate really serializes everything sent through, sends it to itself through a local server and a local client, and deserializes it: a network with a loss emulator on it"
 I2c o:11-30 must "a lost piece leaves a hole of zeros; a type's encoding and decoding must work with those zeros"
 I2d p  may   "a knob of the gate chooses resending instead; jitter and reordering are added as wanted"
-I3  o  never  some t: EdgeType | loss_safeguard(t)
+I3  o:12-26 must "what loss does to a value is its type's to handle [T23]" and no g: Gate | loss_safeguard(g)
 I3a o  may    all r, s | not shared_server(r, s)             -- renderers need not share a server side
 I4  o:11-30 must all e: Edge | gated(e) => "timing(e) is unchanged"
 I4a o:11-30 must all e: Edge, f: Frame | gated(e) and timing(e) = InFrame => waits_for(f, e) and frame_time(f) >= latency(gates(e))
@@ -1146,15 +1163,15 @@ E11 o:12-22 is "renderers side by side serve visual quality, not speed: telling 
 E11a p must   "timings are taken one worker at a time: workers sharing a GPU disturb each other's timings"
 
 ## Keeping to this document
-rel changes(Any, Any), grants_exception(Any), differs(Any), violation(Any), by_design(Any)
-rel answered_by(Any, Any), clearer(Any), weakens(Any), asked_first(Any), binding_test(Any), judges(Any, Any)
+rel changes(Any, Any), differs(Any), violation(Any), by_design(Any)
+rel answered_by(Any, Any), binding_test(Any), judges(Any, Any)
 rel run_with_every_change(Any), counted_by_cases(Any)
 
-K1  p  must   all x | changes(x, "these rules") or grants_exception(x) => x = Owner
+K1  o:12-26 may  all x | changes(x, "the document") => x = Owner or x = Agent
+K1a o:12-26 never "a change by the agent is short-sighted"
+K1b o:12-26 must "the document looks forward, is concise and clear, and repeats nothing"
 K2  p  must   all x | "x is in the code" and differs(x) => violation(x) and recorded(x) and not by_design(x)
-K3  p  must   all x | "x is an open question" => "x stays open" unless answered_by(x, Owner)
-K4  o  may    all x | answered_by(x, Owner) and clearer(x) => "x is added to the document without asking"
-K4a o  must   all x | weakens(x) or "x removes something" => asked_first(x)
+K3  p  must   all x | "x is a question open to the owner" => "x stays open" unless answered_by(x, Owner)
 K5  p  must   all x | binding_test(x) => run_with_every_change(x)
 K5a p  is     binding_test([N5a]) and binding_test([T3]) and binding_test([N5b])
               -- adding a component of existing types touches only its own files; adding a new type of node or edge

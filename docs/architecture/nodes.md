@@ -20,6 +20,9 @@
   control returns to the caller.
 - **◇** It knows its inputs only as things it can read or call through their types, never which
   component is on the other end.
+- A node expects good data and is faithful to what it is given: apart from the region it states
+  ([Validity and failure](validity-and-failure.md)), it neither doubts nor repairs its inputs
+  (owner, 2026-12-26).
 - **◇** A node states what it needs of each input: always, optionally, or as one of a group of
   alternatives of which at least one must be connected. It can tell which of its inputs are
   connected, never what is on the other end.

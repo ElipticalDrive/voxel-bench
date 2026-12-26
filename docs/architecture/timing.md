@@ -107,11 +107,15 @@ Edges may run in both directions and form cycles.
     its own state and what was made from it start over, by the rule above; the loaded world and
     the state of nodes not made from it stay (owner, 2026-12-24).
   - What a node keeps on disk outlives the swap. It carries a label: the data it was made from,
-    the component and settings that made it, and its stored form. It is read again only where
-    the label matches what is asked for now, by the same component or by another whose stored
-    form is the same edge type; otherwise it is left alone and made anew, so nothing stale is
-    ever read as good. It has a size limit the user sets and a command that clears it, like the
-    builds on disk (owner, 2026-12-24).
+    the component and settings that made it, and its stored form. It has a size limit the user
+    sets and a command that clears it, like the builds on disk (owner, 2026-12-24).
+  - It is written by the storage's operation that saves a world ([The world's
+    input](world-input.md)), its input held in the same run as the data it is labelled by. The
+    section may wait for the read, the picture never (owner, 2026-12-26).
+  - It is read again only where it was made from the data asked for now; otherwise it is left
+    alone and made anew (owner, 2026-12-24). Any component whose stored form is the same edge
+    type may read what another left, a lossy maker's included: whoever chooses that is
+    responsible for it (owner, 2026-12-26).
   - Where the source of an asynchronous edge is joined to the structure's outputs, the frame
     itself is the producer: each value it finishes reaches the input in the next frame (as
     over a late edge, without the reset on a change of size) (owner, 2026-11-30).

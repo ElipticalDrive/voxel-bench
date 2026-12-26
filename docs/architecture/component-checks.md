@@ -64,6 +64,10 @@
   without that rounding); the component's record also says the largest distance from the
   truth, which never fails a check (owner, 2026-12-10); one grown is said, as any score worse
   than its record is (owner, 2026-12-23).
+- Techniques of antialiasing share one aim, so they are measured against one standard:
+  supersampling, brought to the pixels by a good resampler. No algorithm of antialiasing is
+  itself a standard (owner, 2026-12-26). **◇** A technique's own exact form still shows that its
+  code does what it says; the standard is a measurement beside it.
 - **◇** A function run once a frame may state that the state it writes only chooses among
   samplings the checks hold equally good (a frame counter choosing a jitter, or the phase of a
   checkerboard): losing an update of it samples a frame otherwise, not worse, so no check

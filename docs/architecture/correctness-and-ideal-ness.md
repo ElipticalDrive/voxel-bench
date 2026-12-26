@@ -9,7 +9,7 @@ In files of their own: [Node types and references](node-references.md) ·
 - Results are not graded pass or fail. They get a percentage scale of ideal-ness; everything in
   that range is valid, some further from ideal than others. The same scale admits algorithms
   that produce slight artifacts on purpose for gains elsewhere.
-- A technique lossy by design is held to no standard. Its score measures the algorithm, whose
+- A technique lossy by design has no standard it must reach. Its score measures the algorithm, whose
   correct implementation is verified before; whether it passes is the judgement of whoever
   weighs that measurement against what the renderer is to achieve (owner, 2026-12-24).
 - Quality is subjective, but an objective number is wanted, which also guards against quality

@@ -36,8 +36,12 @@
   (owner, 2026-12-08).
 - **◇** A group made only of input nodes, read asynchronously, is refused by name; to be built
   when a program needs it.
+- Where a part of a renderer fails, the renderer has failed. The system does not rescue the
+  part: its duty is to say usefully what happened (owner, 2026-12-26). **◇** A machine's fallback
+  ([Devices, APIs and kernels](devices-apis-and-kernels.md)) is no rescue: the program names it
+  beforehand, and the system never chooses one.
 - Failure is defined behaviour: a build that errors, a device limit or a crash is shown, and the
-  program lives on.
+  program around the renderer lives on.
 - A node may refuse an input outside the region it states, while running: the refusal is a
   failure like any other, shown with the node and its reason, and reads the same from every
   API (owner, 2026-11-30).

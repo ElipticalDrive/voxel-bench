@@ -6,11 +6,12 @@ For what the project is, with pictures, begin with the [overview](../overview/RE
 2026-11-30.** This is what the bench is meant to be. The code is being rebuilt to it from an
 empty skeleton; the earlier tree, with its own documents, is kept under the git tag `old-tree`.
 
-**How to read it.** Lines marked **◇** are proposals: they stand until the owner overrules
-them, which may happen at any time. Unmarked lines are the owner's statements, put into other
-words (dated where the date is known); the grouping and headings are editorial. Each statement
-is made once, in the section it belongs to. The document states the target only: plans,
-progress, measurements and the differences of today's code live elsewhere.
+**How to read it.** Lines marked **◇** are the agent's: they hold as the others do, and the
+owner may overrule them at any time. Who changes the document, and how, is said in [Keeping to
+this document](keeping-to-this-document.md). Unmarked lines are the owner's statements, put into
+other words (dated where the date is known); the grouping and headings are editorial. Each
+statement is made once, in the section it belongs to. The document states the target only:
+plans, progress, measurements and the differences of today's code live elsewhere.
 
 **Symbolic form.** [target-architecture.spec](../target-architecture.spec) restates every statement
 here as a numbered rule over declared symbols, in the same sections and order, so that a design

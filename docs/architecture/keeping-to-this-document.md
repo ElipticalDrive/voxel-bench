@@ -1,10 +1,10 @@
 ## Keeping to this document
 
-- **◇** Only the owner changes these rules or grants an exception. Anything in the code that
-  differs is recorded as a violation, never reclassified as "by design". An open question stays
-  open until the owner answers it.
-- Where a question to the owner makes the vision clearer, the answer may be added to this
-  document without asking. Removing or weakening anything in it is asked first.
+- The owner and the agent may both change this document. A change by the agent is never
+  short-sighted (owner, 2026-12-26).
+- The document looks forward, is concise and clear, and repeats nothing (owner, 2026-12-26).
+- **◇** Anything in the code that differs from it is recorded as a violation, never reclassified
+  as "by design". A question open to the owner stays open until the owner answers it.
 - **◇** Binding tests, run with every change:
   - adding a component of existing types touches only its own files;
   - adding a new type of node or edge touches only it and the components using it;

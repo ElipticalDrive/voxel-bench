@@ -13,8 +13,9 @@
 - Network emulation goes through the network stack itself, to emulate fully what networking is
   like: a local server and a local client actually run on the machine and talk over real
   connections, on any platform, not one operating system's stack in particular.
-- There are no per-type safeguards against what loss does. Renderers need not share a server
-  side.
+- What loss does to a value is its type's to handle ([Edge types](edge-types.md),
+  Serialization); a gate adds no safeguard of its own (owner, 2026-12-26). Renderers need not
+  share a server side.
 - A gate is, for all intents and purposes, a network with a loss emulator on it: everything
   sent through is really serialized, sent to itself through a local server and a local
   client, and deserialized, by standard network programming; latency, bandwidth and loss act on
