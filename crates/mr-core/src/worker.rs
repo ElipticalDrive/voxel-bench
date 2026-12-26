@@ -118,10 +118,7 @@ type Link = Result<TcpStream, Failure>;
 type Job = Box<dyn FnOnce(&mut Link, &mut Origin, &Mutex<Process>) + Send>;
 
 fn failure(reason: String) -> Failure {
-    Failure {
-        at: PROCESS.into(),
-        reason,
-    }
+    Failure::new(PROCESS, reason)
 }
 
 /// Starts the command of `from` with [`ADDRESS`] set as `process`, unless called off since

@@ -502,10 +502,7 @@ impl<T> Reply<T> {
 }
 
 fn ended() -> Failure {
-    Failure {
-        at: THREAD.into(),
-        reason: "ended before answering".into(),
-    }
+    Failure::new(THREAD, "ended before answering")
 }
 
 impl Renderer {
@@ -598,10 +595,8 @@ impl Renderer {
         let job: Job = Box::new(move |program| {
             let out = match program {
                 Err(f) => Err(f.clone()),
-                Ok(p) => catch_unwind(AssertUnwindSafe(|| work(p))).map_err(|panic| Failure {
-                    at: THREAD.into(),
-                    reason: format!("panicked: {}", panic_text(&*panic)),
-                }),
+                Ok(p) => catch_unwind(AssertUnwindSafe(|| work(p)))
+                    .map_err(|panic| Failure::new(THREAD, format!("panicked: {}", panic_text(&*panic)))),
             };
             if let Ok(p) = program {
                 keep(&mut lock(&record), p.knobs_set());
@@ -638,10 +633,7 @@ fn made(make: &Mutex<Make>, reasons: &Mutex<Vec<Invalid>>) -> Result<Program, Fa
         Err(panic) => Err(format!("panicked: {}", panic_text(&*panic)).into()),
     };
     *lock(reasons) = made.as_ref().err().map_or(vec![], |u| u.invalid.clone());
-    made.map_err(|u| Failure {
-        at: "making the program".into(),
-        reason: u.text,
-    })
+    made.map_err(|u| Failure::new("making the program", u.text))
 }
 
 /// Drops the program, leaving `why` there is none; a crash while dropping it changes nothing.
@@ -695,10 +687,8 @@ impl Isolated for Renderer {
         let reasons = self.reasons.clone();
         let job: Job = Box::new(move |program| {
             let status = match program {
-                Ok(p) => catch_unwind(AssertUnwindSafe(|| Status::of(p))).map_err(|panic| Failure {
-                    at: THREAD.into(),
-                    reason: format!("panicked: {}", panic_text(&*panic)),
-                }),
+                Ok(p) => catch_unwind(AssertUnwindSafe(|| Status::of(p)))
+                    .map_err(|panic| Failure::new(THREAD, format!("panicked: {}", panic_text(&*panic)))),
                 Err(f) => Ok(Status::unmade(Some(f.clone()), lock(&reasons).clone())),
             };
             let _ = tell.send(status);

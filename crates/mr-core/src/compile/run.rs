@@ -299,7 +299,7 @@ impl Program {
         // Made otherwise since the value before, what is made of it starts over.
         match self.contained(|p| p.arrived_since(taken)) {
             Ok(Ok(stale)) => self.feeds.iter().for_each(|f| f.forget(&stale)),
-            Ok(Err(reason)) => self.failed = Some(Failure { at: "what arrived made otherwise".into(), reason }),
+            Ok(Err(reason)) => self.failed = Some(Failure::new("what arrived made otherwise", reason)),
             Err(_) => {}
         }
     }

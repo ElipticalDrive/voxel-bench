@@ -196,6 +196,12 @@ options! {
         narrow_after: u32 = 30.0, words "narrow after runs", says ["", ""],
             doc "over how many runs fewer outputs must be asked for before a program computing only those is compiled; 0: at once",
             range Some((0.0, 600.0)), step 1.0;
+        /// How many seconds a far machine that says nothing is waited for, as it is connected to
+        /// and at each answer ([`crate::far`]): beyond it, it is lost. 0: without limit, only what
+        /// the system's network reports being a loss.
+        machine_wait: u32 = 0.0, words "machine wait", says ["", ""],
+            doc "how many seconds a far machine that says nothing is waited for, as it is connected to and at each answer; 0: without limit",
+            range Some((0.0, 600.0)), step 1.0;
     }
 }
 

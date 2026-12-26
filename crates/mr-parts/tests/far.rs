@@ -1162,6 +1162,8 @@ fn a_node_on_a_far_machine_gives_what_it_gives_here_and_its_death_is_reported() 
     drop(side);
     let lost = values(&mut two).expect_err("the far side is gone");
     assert!(lost.contains("machine `far-values` at ") && lost.contains("the connection failed"), "{lost}");
+    let lost = two.failure().and_then(|f| f.lost.as_deref().cloned()).expect("said as a machine lost");
+    assert_eq!((lost.machine.as_str(), lost.fallback), ("far-values", None));
 }
 
 #[test]
@@ -1652,6 +1654,21 @@ fn a_silent_machine_holds_up_no_program_that_does_not_name_it() {
     assert_eq!(ran.expect("held up by the silent machine"), Ok(vec![1001, 1002, 1007]));
     assert!(waits, "the silent machine was not waited for");
     assert!(refused.contains("machine `far-silent` at "), "{refused}");
+}
+
+/// A machine that takes the connection and says nothing is lost once it was waited for as long as
+/// is set, though the network reports nothing.
+#[test]
+fn a_listener_that_never_answers_is_lost_after_the_wait_set() {
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    far::reach("far-waited", silent.local_addr().unwrap(), key("k"));
+    let a = program(Some("far-waited"), "counter", "plus");
+    let options = Options { machine_wait: 1, ..Options::default() };
+    let start = std::time::Instant::now();
+    let refused = Program::compile_with(&a.structure, &a.library, options).err().expect("it never answers");
+    let took = start.elapsed();
+    assert!(refused[0].reason.contains("machine `far-waited` at ") && refused[0].reason.ends_with("did not answer within 1 s"), "{refused:?}");
+    assert!((1..20).contains(&took.as_secs()), "{took:?}");
 }
 
 /// [`program`] on far machine `machine`, its fallback a unit here living on `device`.

@@ -381,10 +381,7 @@ impl Program {
     fn knob_contained(&mut self, node: &str, knob: &str, change: impl FnOnce(&mut Program) -> Result<(), String>) -> Result<(), String> {
         let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| change(self)));
         out.unwrap_or_else(|panic| {
-            let failure = Failure {
-                at: node.to_string(),
-                reason: format!("panicked while knob `{knob}` changed: {}", panic_text(&*panic)),
-            };
+            let failure = Failure::new(node, format!("panicked while knob `{knob}` changed: {}", panic_text(&*panic)));
             let text = failure.to_string();
             self.failed = Some(failure);
             Err(text)

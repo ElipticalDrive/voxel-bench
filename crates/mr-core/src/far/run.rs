@@ -17,7 +17,7 @@ use crate::{
     structure::{BuiltStructure, EdgeSpec, End, INPUT_PORT, InputSpec, Opened},
     wire,
 };
-use super::{Session, identity};
+use super::{Fault, Lost, Session, identity};
 
 /// The machine of node `node` of `structure` (an input node's or a group's is this one).
 pub(crate) fn machine_of<'g>(structure: &'g BuiltStructure, node: &str) -> &'g crate::Machine {
@@ -505,6 +505,10 @@ pub(crate) struct Run {
     inputs: Vec<Entering>,
     outputs: Vec<Leaving>,
     told: Told,
+    /// The fallback its machine names, by the unit's name.
+    fallback: Option<String>,
+    /// The connection to its machine, once made ([`Run::connect`]).
+    session: Option<Arc<Session>>,
 }
 
 /// `port` as a far run's named `name`: its type's own facts, none of what its node states.
@@ -553,6 +557,8 @@ impl Run {
             inputs: vec![],
             outputs: vec![],
             told: Told::default(),
+            fallback: structure.topology.fallback(machine).map(|u| u.name.clone()),
+            session: None,
         }
     }
 
@@ -742,12 +748,28 @@ impl Run {
         open.enumerate().map(|(at, (k, over))| (k, over, Tap::Run(self.node(), at))).collect()
     }
 
-    /// Its node, the far machine connected to and told what the values hold.
-    pub(crate) fn running(&self, requests: &Arc<Requests>) -> Result<Box<dyn DynNode>, String> {
+    /// Connects to its machine, told what the values hold, waiting for each answer as long as
+    /// `wait` says ([`crate::Options::machine_wait`]).
+    pub(crate) fn connect(&mut self, wait: u32) -> Result<(), Fault> {
         // One held already is told what these hold as this program takes over, or runs first.
-        let session = Session::of(&self.machine, self.section, &self.identity, &self.told)?;
+        let session = Session::of(&self.machine, self.section, &self.identity, &self.told, wait);
+        self.session = Some(session.map_err(|f| self.named(f))?);
+        Ok(())
+    }
+
+    /// `fault`, a machine lost said with the fallback it names.
+    fn named(&self, fault: Fault) -> Fault {
+        match fault {
+            Fault::Lost(lost) => Fault::Lost(Lost { fallback: self.fallback.clone(), ..lost }),
+            refused => refused,
+        }
+    }
+
+    /// Its node, its machine connected to.
+    pub(crate) fn running(&self, requests: &Arc<Requests>) -> Box<dyn DynNode> {
+        let session = self.session.clone().expect("connected to before any code is made");
         let (run, requests) = (self.clone(), requests.clone());
-        Ok(Box::new(Running { run, session, requests, extents: vec![], entering: vec![], left: vec![] }))
+        Box::new(Running { run, session, requests, extents: vec![], entering: vec![], left: vec![] })
     }
 }
 
@@ -796,7 +818,7 @@ impl Running {
     /// values are made otherwise from now on ([`Session::tell`]).
     pub(crate) fn tell(&self, otherwise: &[usize]) -> Result<(), String> {
         let otherwise: Vec<String> = otherwise.iter().map(|&k| self.run.inputs[k].name.clone()).collect();
-        self.session.tell(&self.run.told, &otherwise)
+        self.session.tell(&self.run.told, &otherwise).map_err(|f| f.to_string())
     }
 
     /// Before it runs: the state words the open functions entering are made over
@@ -840,7 +862,11 @@ impl DynNode for Running {
             asked.map(|(name, on)| (view.clone(), name.to_string(), on)).collect::<Vec<Knob>>()
         };
         let knobs = self.run.views.iter().flat_map(asks).collect();
-        let shown = waiting(|| self.session.run(&self.run.told, given, knobs)).unwrap_or_else(|e| panic!("{e}"));
+        let shown = waiting(|| self.session.run(&self.run.told, given, knobs));
+        let shown = shown.unwrap_or_else(|fault| match self.run.named(fault) {
+            Fault::Lost(lost) => std::panic::resume_unwind(Box::new(lost)),
+            Fault::Refused(why) => panic!("{why}"),
+        });
         self.extents.clear();
         self.left.clear();
         for (k, o) in self.run.outputs.iter().enumerate() {

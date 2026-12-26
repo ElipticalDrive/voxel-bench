@@ -373,8 +373,16 @@ impl Program {
         if to != To::Make {
             return Ok(None);
         }
-        // What fails from here on is no validity fault of the structure: a build, what the
-        // machine gives, what the running program can take over.
+        // What fails from here on is no validity fault of the structure: a machine not reached, a
+        // build, what the machine gives, what the running program can take over.
+        let mut faults = vec![];
+        for run in gated.gates.iter_mut().filter_map(gate::Gate::far_mut) {
+            faults.extend(run.connect(options.machine_wait).err().map(|f| invalid(run.node(), f)));
+        }
+        if !faults.is_empty() {
+            return Err(faults);
+        }
+        let given = (&split.arrivals[..], &gated.gates[..], &inputs[..]);
         let mut program = (make_callers.make)(&split.callers, lib, given)?;
         program.counted.traffic = traffic;
         program.edge_of = origins;

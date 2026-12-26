@@ -659,7 +659,7 @@ impl Run {
         let driver = std::thread::Builder::new().name(format!("{name} driven")).spawn(move || self::drive(&own, &*renderer, &made, &lib, &fed));
         let (driver, failure) = match driver {
             Ok(d) => (Some(d), None),
-            Err(e) => (None, Some(Failure { at: "the renderer's driver".into(), reason: e.to_string() })),
+            Err(e) => (None, Some(Failure::new("the renderer's driver", e.to_string()))),
         };
         shared.lock().got.failure = failure;
         Run {

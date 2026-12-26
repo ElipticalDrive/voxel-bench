@@ -197,6 +197,15 @@ impl<T: Wire> Wire for Vec<T> {
     }
 }
 
+impl<T: Wire> Wire for Box<T> {
+    fn put(&self, m: Out) -> Out {
+        (**self).put(m)
+    }
+    fn take(m: &mut In) -> io::Result<Box<T>> {
+        T::take(m).map(Box::new)
+    }
+}
+
 impl<T: Wire> Wire for Option<T> {
     fn put(&self, m: Out) -> Out {
         match self {

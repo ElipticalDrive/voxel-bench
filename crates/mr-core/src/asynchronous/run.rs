@@ -114,10 +114,7 @@ impl Shared {
             let mut line = self.lock();
             line.in_run = false;
             line.has_program = false;
-            line.failed = Some(Failure {
-                at: "the producer's thread".into(),
-                reason: format!("panicked: {}", panic_text(&*panic)),
-            });
+            line.failed = Some(Failure::new("the producer's thread", format!("panicked: {}", panic_text(&*panic))));
             drop(line);
             drop_contained(program.take());
             self.joined();

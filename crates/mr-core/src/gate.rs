@@ -272,7 +272,7 @@ enum Crosses {
         open: bool,
     },
     /// The connection to a far machine, whose nodes run between what enters and what leaves.
-    Far(Run),
+    Far(Box<Run>),
 }
 
 /// The id of node `id` made again on the far side of gate `gate`, over the state words that
@@ -295,6 +295,14 @@ impl Gate {
     /// What it runs on a far machine, where it is no gate on an edge.
     pub(crate) fn far(&self) -> Option<&Run> {
         match &self.crosses {
+            Crosses::Far(run) => Some(run),
+            Crosses::Edge { .. } => None,
+        }
+    }
+
+    /// [`Gate::far`], to connect it.
+    pub(crate) fn far_mut(&mut self) -> Option<&mut Run> {
+        match &mut self.crosses {
             Crosses::Far(run) => Some(run),
             Crosses::Edge { .. } => None,
         }
@@ -364,7 +372,7 @@ impl Gate {
     pub(crate) fn crossing(&self) -> Result<Box<dyn DynNode>, String> {
         let (port, does, open) = match &self.crosses {
             Crosses::Edge { port, does, open, .. } => (port, *does, *open),
-            Crosses::Far(run) => return run.running(&self.requests),
+            Crosses::Far(run) => return Ok(run.running(&self.requests)),
         };
         let link = match does {
             Does::Send(setting) => Over::Link(Box::new(
@@ -798,7 +806,7 @@ pub(crate) fn expand(
         out.structure.nodes.push(NodeSpec::system(node.clone(), crate::source::Places::default()));
         let source = End { node: node.clone(), port: String::new() };
         out.structure.gated.push((node.clone(), Through { edge: node.clone(), source, gate: 0 }));
-        out.gates.push(Gate { node, crosses: Crosses::Far(run), traffic: Arc::default(), requests: Arc::default() });
+        out.gates.push(Gate { node, crosses: Crosses::Far(Box::new(run)), traffic: Arc::default(), requests: Arc::default() });
     }
     (out, errors)
 }

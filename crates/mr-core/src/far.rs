@@ -71,8 +71,10 @@
 //! machines does. Where a machine is said to run as one node, it is a section of it.
 //!
 //! The far side dying, or the connection dropping, is the failure of that machine's run,
-//! named with the machine and its address, as a worker's death is; the caller waits for nothing
-//! beyond the read that finds it, and no time limit is built in. A connection lost is given to no
+//! named with the machine and its address, as a worker's death is ([`Lost`]); the caller waits for
+//! nothing beyond the read that finds it. No time limit is built in: how long a machine that says
+//! nothing is waited for, as it is connected to and at each answer, is a setting
+//! ([`crate::Options::machine_wait`]). A connection lost is given to no
 //! program compiled from then on: that is said once, naming the machine, and the program connects
 //! anew, or is refused where nothing answers there. It takes over from no program whose nodes ran
 //! over the one lost: their state is gone, which is that program's failure.
@@ -104,9 +106,10 @@ pub(crate) use run::{Run, Running, StatedBy, There, Written, again, diverted, ma
 use run::Told;
 use std::{
     collections::HashMap,
+    time::Duration,
     io::{self, Read as _},
     net::{SocketAddr, TcpListener, TcpStream},
-    sync::{Arc, Mutex, PoisonError, TryLockError},
+    sync::{Arc, Mutex, PoisonError, TryLockError, atomic::{AtomicU32, Ordering}},
 };
 
 use crate::{
@@ -187,6 +190,50 @@ pub fn reach(machine: &str, address: SocketAddr, key: Key) {
 fn reached(machine: &str) -> Option<Reach> {
     let reached = REACHED.lock().unwrap_or_else(PoisonError::into_inner);
     reached.iter().find(|(m, _)| m == machine).map(|(_, r)| r.clone())
+}
+
+crate::wire::wired! {
+    /// A far machine lost: it does not answer, or the connection to it ended.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct Lost {
+        /// The machine, as the program names it.
+        pub machine: String,
+        /// Where it was.
+        pub address: String,
+        /// What was found of it.
+        pub why: String,
+        /// The fallback it names, by its unit's name ([`crate::Fallback`]).
+        pub fallback: Option<String>,
+    }
+}
+
+impl std::fmt::Display for Lost {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "machine `{}` at {}: {}", self.machine, self.address, self.why)
+    }
+}
+
+/// Why a far machine gives nothing.
+pub(crate) enum Fault {
+    /// It is lost.
+    Lost(Lost),
+    /// It answers, and refuses: said in its words, or why what it runs is not taken.
+    Refused(String),
+}
+
+impl std::fmt::Display for Fault {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Fault::Lost(lost) => lost.fmt(f),
+            Fault::Refused(why) => why.fmt(f),
+        }
+    }
+}
+
+impl From<Lost> for Fault {
+    fn from(lost: Lost) -> Fault {
+        Fault::Lost(lost)
+    }
 }
 
 /// What the code of a library's parts is, as the build derives it (a library's, [`Library::code`]):
@@ -433,14 +480,54 @@ fn differs(machine: &str, there: &str, here: &str) -> String {
 /// The caller's end of the connection to a far machine, shared by the far runs of it in every
 /// program holding it: one shot of the far side per run of the program running.
 pub(crate) struct Session {
+    at: At,
+    state: Mutex<State>,
+}
+
+/// A far machine and its address, as messages say them.
+struct At {
     machine: String,
     address: SocketAddr,
-    state: Mutex<State>,
+    /// How many seconds each answer is waited for, as the program connecting last says; 0: without
+    /// limit ([`crate::Options::machine_wait`]).
+    wait: AtomicU32,
+}
+
+impl std::fmt::Display for At {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "machine `{}` at {}", self.machine, self.address)
+    }
+}
+
+impl At {
+    /// It is lost, for `why`.
+    fn lost(&self, why: String) -> Lost {
+        Lost { machine: self.machine.clone(), address: self.address.to_string(), why, fallback: None }
+    }
+
+    /// It is lost by `e`: an answer waited for in vain, or as `said` says it.
+    fn lost_by(&self, e: &io::Error, said: impl FnOnce(&io::Error) -> String) -> Lost {
+        let timed_out = matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut);
+        self.lost(match self.waits() {
+            Some(wait) if timed_out => format!("did not answer within {} s", wait.as_secs()),
+            _ => said(e),
+        })
+    }
+
+    /// How long each answer is waited for, where there is a limit.
+    fn waits(&self) -> Option<Duration> {
+        Some(self.wait.load(Ordering::Relaxed)).filter(|w| *w > 0).map(|w| Duration::from_secs(w.into()))
+    }
+}
+
+/// What is said of a connection that failed by `e`.
+fn failed(e: &io::Error) -> String {
+    format!("the connection failed ({e}): the far side ended or is cut off")
 }
 
 struct State {
     /// The connection; why there is none, once it failed.
-    stream: Result<TcpStream, String>,
+    stream: Result<TcpStream, Lost>,
     /// What it runs as.
     holds: Told,
     /// The input nodes there filling state that started over, not yet asked
@@ -461,20 +548,25 @@ impl Session {
     /// The connection to far machine `machine` running `identity` (that of section `section`
     /// of its [`cut`], of this program): one a program holds already where there is one that
     /// goes on ([`Session::lives`]), told nothing yet
-    /// ([`Session::tell`]), else [`Session::open`], told `told`.
-    fn of(machine: &str, section: usize, identity: &str, told: &Told) -> Result<Arc<Session>, String> {
+    /// ([`Session::tell`]), else [`Session::open`], told `told`. From now on each answer is waited
+    /// for `wait` seconds.
+    fn of(machine: &str, section: usize, identity: &str, told: &Told, wait: u32) -> Result<Arc<Session>, Fault> {
+        let shared = |s: Arc<Session>| {
+            s.at.wait.store(wait, Ordering::Relaxed);
+            s
+        };
         let key = (machine.to_string(), identity.to_string());
         let open = || OPEN.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(s) = Session::held(&mut open(), &key) {
-            return Ok(s);
+            return Ok(shared(s));
         }
         // Waited for with nothing locked: a machine that does not answer holds up only what
         // names it.
-        let made = Arc::new(Session::open(machine, section, identity, told)?);
+        let made = Arc::new(Session::open(machine, section, identity, told, wait)?);
         let mut open = open();
         // Another program may have connected meanwhile: one connection is shared by all.
         if let Some(s) = Session::held(&mut open, &key) {
-            return Ok(s);
+            return Ok(shared(s));
         }
         open.push((key, Arc::downgrade(&made)));
         Ok(made)
@@ -486,7 +578,7 @@ impl Session {
         open.retain(|(_, s)| s.upgrade().is_some_and(|s| {
             let lives = s.lives();
             if !lives {
-                eprintln!("{}: the connection is lost: what is compiled from now on connects anew", s.at());
+                eprintln!("{}: the connection is lost: what is compiled from now on connects anew", s.at);
             }
             lives
         }));
@@ -497,45 +589,46 @@ impl Session {
     /// or waiting: one in the middle of a shot is not known to be lost.
     fn lives(&self) -> bool {
         match self.state.try_lock() {
-            Ok(mut state) => state.lives(&self.at()),
-            Err(TryLockError::Poisoned(e)) => e.into_inner().lives(&self.at()),
+            Ok(mut state) => state.lives(&self.at),
+            Err(TryLockError::Poisoned(e)) => e.into_inner().lives(&self.at),
             Err(TryLockError::WouldBlock) => true,
         }
     }
 
     /// Connects to far machine `machine`, as the run says where it is, shows it the key, names
     /// the section of its nodes it is to run, tells it `told`, and checks it runs what this program puts there (`identity`).
-    fn open(machine: &str, section: usize, identity: &str, told: &Told) -> Result<Session, String> {
+    fn open(machine: &str, section: usize, identity: &str, told: &Told, wait: u32) -> Result<Session, Fault> {
         let Some(reach) = reached(machine) else {
-            return Err(format!("the run says nowhere where machine `{machine}` is"));
+            return Err(Fault::Refused(format!("the run says nowhere where machine `{machine}` is")));
         };
-        let address = reach.address;
-        let at = format!("machine `{machine}` at {address}");
-        let failed = |e: io::Error| format!("{at}: {e}");
-        let mut stream = TcpStream::connect(address).map_err(failed)?;
-        stream.set_nodelay(true).map_err(failed)?;
-        Out::new().bytes(&reach.key.0).send(&mut stream).map_err(failed)?;
-        let mut m = In::receive(&mut stream).map_err(|e| format!("{at} refused the connection: {e}"))?;
-        let (taken, said) = (m.u32().map_err(failed)?, m.str().map_err(failed)?);
-        if taken == 0 {
-            return Err(format!("{at} refused the connection: {said}"));
-        }
-        told.put(Out::new().str(machine).u64(section as u64)).send(&mut stream).map_err(failed)?;
-        let mut m = In::receive(&mut stream).map_err(|e| format!("{at} refused the connection: {e}"))?;
-        let (runs, said) = (m.u32().map_err(failed)?, m.str().map_err(failed)?);
-        if runs == 0 {
-            return Err(format!("{at} refused the connection: {said}"));
-        }
-        if said != identity {
-            return Err(format!("{at}: {}", differs(machine, &said, identity)));
+        let at = At { machine: machine.into(), address: reach.address, wait: AtomicU32::new(wait) };
+        let lost = |e: io::Error| at.lost_by(&e, io::Error::to_string);
+        let wrong = |e: io::Error| Fault::Refused(format!("{at}: {e}"));
+        let connected = at.waits().map_or_else(|| TcpStream::connect(at.address), |w| TcpStream::connect_timeout(&at.address, w));
+        let mut stream = connected.map_err(lost)?;
+        stream.set_nodelay(true).and_then(|()| bounded(&stream, &at)).map_err(lost)?;
+        // What it says to `message`: whether it takes it, and its words.
+        let mut said = |message: Out| -> Result<(bool, String), Fault> {
+            let answer = message.send(&mut stream).and_then(|()| In::receive(&mut stream));
+            let mut m = answer.map_err(|e| at.lost_by(&e, |e| format!("refused the connection: {e}")))?;
+            Ok((m.u32().map_err(wrong)? != 0, m.str().map_err(wrong)?))
+        };
+        let mut taken = |message: Out| match said(message)? {
+            (true, said) => Ok(said),
+            (false, why) => Err(Fault::Refused(format!("{at} refused the connection: {why}"))),
+        };
+        taken(Out::new().bytes(&reach.key.0))?;
+        let runs = taken(told.put(Out::new().str(machine).u64(section as u64)))?;
+        if runs != identity {
+            return Err(Fault::Refused(format!("{at}: {}", differs(machine, &runs, identity))));
         }
         let state = State { stream: Ok(stream), holds: told.clone(), restarted: vec![], given: HashMap::new(), told: vec![] };
-        Ok(Session { machine: machine.into(), address, state: Mutex::new(state) })
+        Ok(Session { at, state: Mutex::new(state) })
     }
 
     /// The machine and its address, as messages say them.
     fn at(&self) -> String {
-        format!("machine `{}` at {}", self.machine, self.address)
+        self.at.to_string()
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
@@ -546,27 +639,28 @@ impl Session {
     /// told otherwise or values entering it are made otherwise from now on (`otherwise`, by the
     /// input nodes they are there: what is made of them starts over). Refused in its words, what
     /// it runs unchanged.
-    fn tell(&self, told: &Told, otherwise: &[String]) -> Result<(), String> {
-        self.state().tell(&self.at(), told, otherwise)
+    fn tell(&self, told: &Told, otherwise: &[String]) -> Result<(), Fault> {
+        self.state().tell(&self.at, told, otherwise)
     }
 
     /// Sets knob `knob` of node `node` there to `value`, answered at once: no run is made for it.
     /// Refused in the far side's words.
     fn set_knob(&self, node: &str, knob: &str, value: f64) -> Result<(), String> {
         let change = Out::new().u32(worker::KNOB).str(node).str(knob).f64(value);
-        self.state().change(&self.at(), change)
+        self.state().change(&self.at, change).map_err(|f| f.to_string())
     }
 
     /// Has node `node` there start over ([`Program::start_over`]), answered at once: no run is
     /// made for it. Refused in the far side's words; the input nodes filling its state are named
     /// with the next run.
     fn start_over(&self, node: &str) -> Result<(), String> {
-        let at = self.at();
+        let at = &self.at;
         let asked = worker::starting_over(&[node.to_string()]);
-        let answer = self.state().asking(&at, |stream| {
+        let answer = self.state().asking(at, |stream| {
             asked.send(stream)?;
             worker::done(&mut In::receive(stream)?)
-        })?;
+        });
+        let answer = answer.map_err(|lost| lost.to_string())?;
         answer.map_err(|f| format!("{at}: {}: {}", f.at, f.reason))?.map_err(|e| format!("{at}: {e}"))
     }
 
@@ -579,18 +673,18 @@ impl Session {
     /// One shot asked of the far side, running as `told`: given of `values` those whose words are
     /// others than it holds (of changes, marked so, every one: the same change given again is
     /// another), told what of `knobs` it was not told before. Its outputs.
-    fn run(&self, told: &Told, values: Vec<(InputValue, bool)>, knobs: Vec<Knob>) -> Result<Vec<crate::compile::Output>, String> {
-        let at = self.at();
+    fn run(&self, told: &Told, values: Vec<(InputValue, bool)>, knobs: Vec<Knob>) -> Result<Vec<crate::compile::Output>, Fault> {
+        let at = &self.at;
         let mut state = self.state();
-        state.tell(&at, told, &[])?;
+        state.tell(at, told, &[])?;
         let news: Vec<Knob> = knobs.iter().filter(|k| !state.told.contains(k)).cloned().collect();
         let other = |((name, _, words), changes): &(InputValue, bool)| {
             let last = state.given.get(name);
             last != Some(words) || (*changes && !words.is_empty())
         };
         let values: Vec<InputValue> = values.into_iter().filter(other).map(|v| v.0).collect();
-        let shot = state.asking(&at, |stream| shoot(stream, &news, &values))?;
-        let failed = |f: Failure| format!("{at}: {}: {}", f.at, f.reason);
+        let shot = state.asking(at, |stream| shoot(stream, &news, &values))?;
+        let failed = |f: Failure| Fault::Refused(format!("{at}: {}: {}", f.at, f.reason));
         let shot = shot.map_err(failed)?;
         let outputs = shot.outputs.map_err(failed)?;
         state.told = knobs;
@@ -602,28 +696,28 @@ impl Session {
 
 impl State {
     /// `talk` on the connection to the far side, `at`; broken, there is none from then on.
-    fn asking<T>(&mut self, at: &str, talk: impl FnOnce(&mut TcpStream) -> io::Result<T>) -> Result<T, String> {
-        let stream = self.stream.as_mut().map_err(|e| e.clone())?;
-        talk(stream).map_err(|e| self.lost(at, &e.to_string()))
+    fn asking<T>(&mut self, at: &At, talk: impl FnOnce(&mut TcpStream) -> io::Result<T>) -> Result<T, Lost> {
+        let stream = self.stream.as_mut().map_err(|lost| lost.clone())?;
+        bounded(stream, at).and_then(|()| talk(stream)).map_err(|e| self.lost(at, &e))
     }
 
-    /// There is no connection to the far side, `at`, from now on, for `why`: what is said of it.
-    fn lost(&mut self, at: &str, why: &str) -> String {
-        let lost = format!("{at}: the connection failed ({why}): the far side ended or is cut off");
+    /// There is no connection to the far side, `at`, from now on, by `e`: what is said of it.
+    fn lost(&mut self, at: &At, e: &io::Error) -> Lost {
+        let lost = at.lost_by(e, failed);
         self.stream = Err(lost.clone());
         lost
     }
 
     /// [`Session::lives`]. The far side speaks only when asked, so between two askings there is
     /// nothing to read of a connection that goes on; one that ended reads as its end.
-    fn lives(&mut self, at: &str) -> bool {
+    fn lives(&mut self, at: &At) -> bool {
         let Ok(stream) = &self.stream else { return false };
         let read = stream.set_nonblocking(true).and_then(|()| stream.peek(&mut [0]));
         let why = match (read, stream.set_nonblocking(false)) {
             (Err(e), Ok(())) if e.kind() == io::ErrorKind::WouldBlock => return true,
-            (Ok(0), _) => "closed there".into(),
-            (Ok(_), _) => "it spoke unasked".into(),
-            (Err(e), _) => e.to_string(),
+            (Ok(0), _) => io::Error::other("closed there"),
+            (Ok(_), _) => io::Error::other("it spoke unasked"),
+            (Err(e), _) => e,
         };
         self.lost(at, &why);
         false
@@ -631,7 +725,7 @@ impl State {
 
     /// `change` asked of the far side's program, between two of its runs, which may start state
     /// over ([`changed`]); refused in its words.
-    fn change(&mut self, at: &str, change: Out) -> Result<(), String> {
+    fn change(&mut self, at: &At, change: Out) -> Result<(), Fault> {
         let answer = self.asking(at, |stream| {
             change.send(stream)?;
             let mut m = In::receive(stream)?;
@@ -640,7 +734,7 @@ impl State {
                 _ => Ok(worker::list(&mut m, In::str)?),
             })
         })?;
-        self.restart(answer.map_err(|e| format!("{at}: {e}"))?);
+        self.restart(answer.map_err(|e| Fault::Refused(format!("{at}: {e}")))?);
         Ok(())
     }
 
@@ -654,7 +748,7 @@ impl State {
 
     /// [`Session::tell`]. An input node there may hold no value of the parts it now holds, so
     /// each is given its value again.
-    fn tell(&mut self, at: &str, told: &Told, otherwise: &[String]) -> Result<(), String> {
+    fn tell(&mut self, at: &At, told: &Told, otherwise: &[String]) -> Result<(), Fault> {
         if self.holds == *told && otherwise.is_empty() {
             return Ok(());
         }
@@ -664,6 +758,13 @@ impl State {
         self.given.clear();
         Ok(())
     }
+}
+
+/// Each answer on `stream`, the connection to `at`, and each message sent, waited for as long as is
+/// asked ([`At::waits`]).
+fn bounded(stream: &TcpStream, at: &At) -> io::Result<()> {
+    let wait = at.waits();
+    stream.set_read_timeout(wait).and_then(|()| stream.set_write_timeout(wait))
 }
 
 /// The far side's answer to a change of its program ([`State::change`]): the input nodes filling
@@ -689,7 +790,7 @@ fn shoot(stream: &mut TcpStream, knobs: &[Knob], values: &[InputValue]) -> io::R
     let mut m = In::receive(stream)?;
     Ok(worker::answered(&mut m)?.and_then(|shot| match shot.refused.is_empty() {
         true => Ok(shot),
-        false => Err(Failure { at: "what it is given".into(), reason: shot.refused.join("; ") }),
+        false => Err(Failure::new("what it is given", shot.refused.join("; "))),
     }))
 }
 

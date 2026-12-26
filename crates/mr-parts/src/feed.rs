@@ -553,7 +553,7 @@ impl Feeder {
 /// None of a failed program, which refuses every value: its frame says why.
 pub(crate) fn taken(set: Result<(), String>, program: &Program) -> Result<(), Failure> {
     match set {
-        Err(reason) if program.failure().is_none() => Err(Failure { at: "the program's inputs".into(), reason }),
+        Err(reason) if program.failure().is_none() => Err(Failure::new("the program's inputs", reason)),
         _ => Ok(()),
     }
 }

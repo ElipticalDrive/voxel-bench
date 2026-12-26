@@ -1,5 +1,6 @@
 //! Why a structure cannot run and why a run failed; crashes contained.
 
+use crate::far::Lost;
 use super::{Call, Program};
 
 crate::wire::wired! {
@@ -127,8 +128,17 @@ crate::wire::wired! {
         /// (`node.function`), or "the system"; of a device that did not finish, every call this
         /// part submitted to it since it last read it.
         pub at: String,
-        /// `panicked: ...`, `refused: ...` or `unfinished: ...`, with the text given.
+        /// `panicked: ...`, `refused: ...`, `unfinished: ...` or `lost: ...`, with the text given.
         pub reason: String,
+        /// The far machine lost, where that is why ([`crate::far`]).
+        pub lost: Option<Box<Lost>>,
+    }
+}
+
+impl Failure {
+    /// The failure at `at`, for `reason`; no machine lost.
+    pub fn new(at: impl Into<String>, reason: impl Into<String>) -> Failure {
+        Failure { at: at.into(), reason: reason.into(), lost: None }
     }
 }
 
@@ -210,15 +220,17 @@ impl Program {
                 // The device is shared: another part's work may be what it did not finish.
                 if submitted.is_empty() {
                     let none = "this part submitted no call since it last read it";
-                    Failure { at, reason: format!("unfinished: {why}; {none}") }
+                    Failure::new(at, format!("unfinished: {why}; {none}"))
                 } else {
                     let named = "named is what this part submitted since it last read it";
-                    Failure { at: submitted, reason: format!("unfinished: {why}; {named}") }
+                    Failure::new(submitted, format!("unfinished: {why}; {named}"))
                 }
+            } else if let Some(lost) = panic.downcast_ref::<Lost>() {
+                Failure { lost: Some(Box::new(lost.clone())), ..Failure::new(at, format!("lost: {lost}")) }
             } else if let Some(Refusal(why)) = panic.downcast_ref() {
-                Failure { at, reason: format!("refused: {why}") }
+                Failure::new(at, format!("refused: {why}"))
             } else {
-                Failure { at, reason: format!("panicked: {}", panic_text(&*panic)) }
+                Failure::new(at, format!("panicked: {}", panic_text(&*panic)))
             };
             self.failed = Some(failure.clone());
             failure
