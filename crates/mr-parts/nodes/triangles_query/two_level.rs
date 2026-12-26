@@ -187,10 +187,11 @@ pub fn query(node: &Node) -> Query {
 }
 
 /// The rounding of a query over a mesh's copies, as [`triangles::LOSS`]: more than in place, a copy
-/// being up to four times as large. The largest seen, on a copy 50 cells across met 0.002 cells
-/// from the ray's start. The triangles of a copy of no extent along an axis lie in one plane to
+/// being up to four times as large. The largest seen, on a copy four times as large met 0.00005 cells
+/// from the ray's start, is 0.0000001 cells, a rounding step of the coordinates it is worked from:
+/// many of so short a distance's own, and the more the shorter it is, without limit. The triangles of a copy of no extent along an axis lie in one plane to
 /// within the rounding of their corners, so there rounding decides which of them is nearest.
-const LOSS: mr_core::Loss = mr_core::Loss::Rounding(&[("cpu", 4138), ("gpu", 5424)]);
+const LOSS: mr_core::Loss = mr_core::Loss::Rounding(&[("cpu", 27137), ("gpu", 33608)]);
 
 /// The component `doc` whose tree over the mesh `rule` builds.
 pub fn component(doc: &'static str, rule: Rule<Tree>) -> Component {

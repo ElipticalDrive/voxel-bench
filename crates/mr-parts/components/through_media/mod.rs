@@ -141,7 +141,9 @@ pub fn component() -> Component {
         functions: vec![medium::function(vec!["scalar", "wgsl"])],
         code: vec![("wgsl", WGSL), ("scalar", crate::featured::featured_code!("through"; [media]))],
         meta: &[("is", "technique")],
-        loss: mr_core::Loss::Rounding(&[("cpu", 4), ("gpu", 5)]),
+        // Its sums from the eye on in f32, the reference's towards it in f64: the more stretches,
+        // the further, so most where the view has no media between surfaces and it sees them all.
+        loss: mr_core::Loss::Rounding(&[("cpu", 5), ("gpu", 5)]),
         ..Component::new(
             "The colour given seen through the world's media: along the camera's ray, up to the first cell letting no light through (the first at all without transparency or with media between surfaces) or the end of the media's reach, the space around the cells and each body of touching cells of one material a stretch of its own medium, the light times what it keeps plus what it adds.",
             mr_core::node_maker(|k| Box::new(Node { follows: Follows::of(k), features: mr_core::made_with::<holds::Features>(k) })),

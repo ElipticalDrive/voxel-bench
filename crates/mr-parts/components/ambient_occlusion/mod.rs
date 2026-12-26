@@ -100,7 +100,8 @@ pub fn component() -> Component {
         code: vec![("wgsl", WGSL), ("scalar", materials::kept_code!("openness"; []; [transparency]))],
         meta: &[("is", "technique")],
         // Of a ray through surfaces the product in f32 of what each lets through, and the mean of the
-        // rays' products: exact where every surface stops a ray.
+        // rays' products: exact where every surface stops a ray, and the farther a ray goes, the more
+        // surfaces it meets.
         loss: mr_core::Loss::RoundingAt(
             &[("cpu", 2), ("gpu", 3)],
             &[
@@ -109,7 +110,7 @@ pub fn component() -> Component {
                 (mr_core::Departs::Knob("occlusion_rays", 1.0), &[("cpu", 3), ("gpu", 3)]),
                 (mr_core::Departs::Knob("occlusion_rays", 8.0), &[("cpu", 1), ("gpu", 3)]),
                 (mr_core::Departs::Knob("reach", 0.25), &[("cpu", 1), ("gpu", 1)]),
-                (mr_core::Departs::Knob("reach", 64.0), &[("cpu", 2), ("gpu", 3)]),
+                (mr_core::Departs::Knob("reach", 64.0), &[("cpu", 3), ("gpu", 3)]),
                 (mr_core::Departs::Knob("layers", 1.0), &[("cpu", 0), ("gpu", 0)]),
                 (mr_core::Departs::Knob("layers", 64.0), &[("cpu", 2), ("gpu", 3)]),
             ],

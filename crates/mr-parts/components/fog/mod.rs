@@ -87,7 +87,11 @@ pub fn component() -> Component {
             ("scalar", concat!("$with extent\n$end\n$with transparency\n$end\n$with lighting\n$end\n", module_path!(), "::{stretch}")),
         ],
         meta: &[("is", "technique"), ("scattering", "sky_scattered")],
-        loss: mr_core::Loss::Rounding(&[("cpu", 141), ("gpu", 127055)]),
+        // Of the light kept: exp(-tau) is off by the share tau is off by times tau, so by the more
+        // steps the less is kept (tau some rounding steps off, at 70 a hundred times as many). A GPU
+        // gives 0 for a number below 2^-126, however many steps from 0 that is: 750552 seen, where
+        // 1.05e-39 is kept.
+        loss: mr_core::Loss::Rounding(&[("cpu", 212), ("gpu", 750552)]),
         ..Component::new(
             "The world's media lit by the sky over a stretch of a ray: per channel exp(-optical depth) of the light kept, and the sky times the medium's scattering share times the rest scattered in, nothing without lighting.",
             mr_core::node_maker(|_| Box::new(Node)),
