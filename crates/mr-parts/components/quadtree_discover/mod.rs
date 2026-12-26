@@ -205,6 +205,7 @@ pub fn component() -> Component {
             ("scalar", ray_query::holdings_code!("discover", ["sight"], "hits", "query")),
         ],
         meta: &[("is", "technique")],
+        cases: mr_core::Cases { keeps: camera::AS_ROUNDED.to_vec(), ..Default::default() },
         known: mr_core::known_maker(known::answers),
         loss: ray_query::CAST_ON_DEVICE,
         ..Component::new(

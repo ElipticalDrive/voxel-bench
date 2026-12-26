@@ -443,8 +443,10 @@ pub mod random;
 pub(crate) mod same_bits;
 mod setting;
 pub mod side;
+pub(crate) mod sides;
 pub mod sink;
 pub(crate) mod sphere;
+pub mod through;
 
 pub use feed::{Asked, Fed, Feeder, Supplier};
 

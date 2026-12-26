@@ -59,7 +59,7 @@ fn frame(tiles: Vec<Tile>, children: Vec<Tile>, hits: [Hit<Full>; 6]) -> Frame {
 }
 
 pub fn answers() -> Vec<Known> {
-    vec![
+    let rounds = vec![
         Known {
             name: "the whole frame, round by round",
             at: vec![],
@@ -91,5 +91,15 @@ pub fn answers() -> Vec<Known> {
                 frame(vec![], vec![], [M; 6]),
             ],
         },
-    ]
+    ];
+    // One pixel, one tile.
+    let edges = ray_query::beside::worked::edges().into_iter().map(|a| {
+        let camera: camera::Value = Arc::new(Rays(vec![a.ray]));
+        let tiles: tiles::Value = Arc::new(vec![t(0, 0, 1, 1)]);
+        let inputs = vec![given(camera), None, given(a.query), given(tiles), given(View { w: 1, h: 1, ..View::EMPTY }), None];
+        let none: tiles::Value = Arc::new(vec![]);
+        let expect = vec![Some(Expect::stored(none)), Some(Expect::stored(ray_query::laid::of(&[a.hit])))];
+        Known { name: a.name, at: a.at, frames: vec![Frame { inputs, expect }] }
+    });
+    rounds.into_iter().chain(edges).collect()
 }

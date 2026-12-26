@@ -1877,6 +1877,62 @@ pub(crate) fn allow_all<O: Members>(answers: &mut Vec<Option<Hit<O>>>, near: &[H
     near.iter().for_each(|h| allow(answers, Some(*h)));
 }
 
+/// What is hit of several things met at equal t: the answers of the corner case `tie` of hits of
+/// sets seen through a camera, by the names their node types give them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Equal {
+    /// The least by the things' own order.
+    Ordered,
+    /// The first or the last of the set as given.
+    First,
+    Last,
+    /// Any: the one of the rank, in the order of the set.
+    Any,
+}
+
+impl Equal {
+    /// The answer to `case` its knob's `value` picks.
+    pub fn of(case: &mr_core::Case, value: f64) -> Equal {
+        match case.answers.iter().chain(&case.any).find(|m| m.value == value).map(|m| m.name) {
+            Some("first") => Equal::First,
+            Some("last") => Equal::Last,
+            Some("any") => Equal::Any,
+            _ => Equal::Ordered,
+        }
+    }
+
+    /// The nearest of the things `met`, each with its t: of those equally near what it says, all of
+    /// them where any is right, none where none is met; `order` tells the lesser of two.
+    pub fn nearest<T: Copy, K: PartialOrd>(self, met: impl Iterator<Item = (f32, T)>, order: impl Fn(&T) -> K) -> Vec<(f32, T)> {
+        let mut near: Vec<(f32, T)> = vec![];
+        for (t, x) in met {
+            match near.first() {
+                Some(&(nt, _)) if t > nt => continue,
+                Some((nt, n)) if t == *nt => match self {
+                    Equal::Ordered if order(&x) < order(n) => near.clear(),
+                    Equal::Ordered | Equal::First => continue,
+                    Equal::Last => near.clear(),
+                    Equal::Any => {}
+                },
+                _ => near.clear(),
+            }
+            near.push((t, x));
+        }
+        near
+    }
+}
+
+/// The equally near hits `near` as answers: a miss where there is none.
+pub(crate) fn or_miss<O: Members>(near: Vec<Hit<O>>) -> Vec<Option<Hit<O>>> {
+    if near.is_empty() { vec![None] } else { near.into_iter().map(Some).collect() }
+}
+
+/// The distinct answers of a ray's hits with the case `edge` of its camera left free: `cast`, then
+/// those of its `sides` ([`crate::sides::allowed`]).
+pub(crate) fn allowed<O: Members>(cast: Vec<Option<Hit<O>>>, sides: impl Iterator<Item = Vec<Option<Hit<O>>>>) -> Vec<Option<Hit<O>>> {
+    crate::sides::allowed(cast, sides, |all, a| allow(all, a))
+}
+
 /// The same answer, 0 and -0 told apart.
 fn same<O: Members>(a: &Hit<O>, b: &Hit<O>) -> bool {
     a == b && a.t.to_bits() == b.t.to_bits()
@@ -1997,6 +2053,7 @@ pub(crate) mod mixed;
 pub(crate) mod batch;
 pub mod trees;
 pub mod laid;
+pub mod beside;
 pub mod bodies;
 pub mod panes;
 

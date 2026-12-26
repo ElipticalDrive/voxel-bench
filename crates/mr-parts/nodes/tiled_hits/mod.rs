@@ -15,5 +15,6 @@ mr_core::node_type! {
     same { [query, volume] }
     gives { children: tiles::Value, hits: ray_query::laid::Value }
     of { hits: [query] }
+    cases { camera::EDGE }
     form: &[MetaField::IS_COMPARED],
 }

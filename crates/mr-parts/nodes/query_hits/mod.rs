@@ -11,5 +11,6 @@ mr_core::node_type! {
     gives { hits: ray_query::laid::Value }
     may_give { camera: camera::Value }
     of { hits: [query] }
+    cases { camera::EDGE }
     form: &[MetaField::IS_COMPARED],
 }

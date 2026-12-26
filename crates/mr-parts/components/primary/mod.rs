@@ -82,6 +82,7 @@ pub fn component() -> Component {
             ("scalar", ray_query::holdings_code!("hits", "hits", "query")),
         ],
         meta: &[("is", "technique")],
+        cases: mr_core::Cases { keeps: camera::AS_ROUNDED.to_vec(), ..Default::default() },
         // More than casters meeting cells alone (`ray_query::CAST_ON_DEVICE`): over triangles the
         // query's distance rounds further, and the hit's place with it.
         loss: mr_core::Loss::Rounding(&[("gpu", 832)]),

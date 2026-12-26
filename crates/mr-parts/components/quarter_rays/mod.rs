@@ -3,16 +3,17 @@
 //! up to `view_reach` along it (a miss where nothing is met); any larger tile is quartered (halved
 //! where one pixel wide or high) and its quarters given back as children. Run round by round
 //! until no child is left, every pixel of the tiles first given has been cast once. The volume
-//! is not read: without culling nothing needs its bounds.
+//! is not read: without culling nothing needs its bounds. A ray meeting an edge of cells exactly (the
+//! corner case [`EDGE`]) falls on the side it is cast, or is answered on any.
 mod known;
 
 use std::sync::Arc;
 
 use crate::edges::{
-    camera::{self, Camera},
+    camera::{self, Camera, EDGE},
     camera_data,
     field,
-    ray_query::{self, Finds, Held, Hit, Members, laid},
+    ray_query::{self, Finds, Held, Hit, Members, beside, laid},
     tiles::{self, Tile},
     voxel_volume,
 };
@@ -20,6 +21,9 @@ use mr_core::{Access, Combine, Component, Domain, DynNode, Extent, FnDecl, Io, O
 
 pub struct Node {
     tmax: f32,
+    /// Whether a ray meeting an edge exactly is answered on any side of it, else as it is cast.
+    any_side: bool,
+    rank: usize,
     /// The parts its hits hold.
     held: u32,
 }
@@ -46,7 +50,9 @@ pub fn quarter<I: Members, O: Members, C: Camera + ?Sized, Q: Finds + ?Sized>(
         return;
     }
     if t.size() == [1, 1] {
-        let hit = ray_query::cast_placed(query, &cam.ray([t.x0, t.y0], screen), node.tmax, sets);
+        let ray = cam.ray([t.x0, t.y0], screen);
+        let free = if node.any_side { cam.exact([t.x0, t.y0], screen) } else { None };
+        let hit = beside::on_each_side(query, node.tmax, free, node.rank, |q| ray_query::cast_placed(q, &ray, node.tmax, sets));
         hits.push((t.y0 * screen[0] + t.x0, 0.0, hit));
     } else {
         children.extend(t.quarters());
@@ -81,6 +87,7 @@ pub fn component() -> Component {
     Component {
         inputs: vec![camera::port("camera"), voxel_volume::port("volume"), ray_query::port("query"), tiles::port("tiles").starts_as("first"), camera_data::port("view"), tiles::port("first").optional()],
         outputs: vec![tiles::port("children"), ray_query::casting(field::parted::<ray_query::Hits>("hits").carries("query"))],
+        knobs: vec![EDGE.knob(), ray_query::rank_knob()],
         functions: vec![FnDecl {
             reads: vec![
                 Read::Input { input: 0, how: Access::Calls },
@@ -97,9 +104,10 @@ pub fn component() -> Component {
         code: vec![("scalar", ray_query::holdings_code!("quarter", "hits", "query"))],
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),
+        cases: mr_core::Cases { covers: vec![mr_core::Covers::of(EDGE)], rank: Some(ray_query::RANK), ..Default::default() },
         ..Component::new(
             "Reference: tiles quartered down to pixels, every pixel cast; no culling.",
-            mr_core::node_maker(|k| Box::new(Node { tmax: camera_data::far(k), held: ray_query::held_out(k, 1) })),
+            mr_core::node_maker(|k| Box::new(Node { tmax: camera_data::far(k), any_side: k.get("edge") > 0.0, rank: k.get("rank") as usize, held: ray_query::held_out(k, 1) })),
         )
     }
 }

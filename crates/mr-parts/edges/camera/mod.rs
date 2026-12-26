@@ -9,9 +9,11 @@ use std::sync::Arc;
 
 use crate::indirect::Indirect;
 
-use mr_core::{ApiType, Category, Difference, Element, Field, Number, Port, Ray, Region, Takes, Vec3, math};
+use mr_core::{ApiType, Category, Difference, Element, Field, Keeps, Number, Port, Ray, Region, Takes, Vec3, math};
 
 pub use crate::cone::{Cast, Cone};
+pub use crate::sides::EDGE;
+use crate::through::Through;
 
 pub trait Camera {
     /// The ray through the centre of pixel `px` (x right, y down from the top left) of a frame
@@ -54,7 +56,7 @@ pub trait Camera {
     /// The ray [`Camera::ray`] gives rounded, without rounding, for references deciding what a ray
     /// meeting an edge exactly may see. The default says nothing (`None`): no ray of the camera
     /// is known to meet one.
-    fn exact(&self, px: [u32; 2], screen: [u32; 2]) -> Option<exact::Through> {
+    fn exact(&self, px: [u32; 2], screen: [u32; 2]) -> Option<Through> {
         let _ = (px, screen);
         None
     }
@@ -77,7 +79,7 @@ impl<T: Camera + ?Sized> Camera for &T {
     fn pixel(&self, p: Vec3, screen: [u32; 2]) -> Option<[f32; 2]> {
         (**self).pixel(p, screen)
     }
-    fn exact(&self, px: [u32; 2], screen: [u32; 2]) -> Option<exact::Through> {
+    fn exact(&self, px: [u32; 2], screen: [u32; 2]) -> Option<Through> {
         (**self).exact(px, screen)
     }
 }
@@ -96,7 +98,7 @@ impl<T: Camera + ?Sized> Camera for Arc<T> {
     fn pixel(&self, p: Vec3, screen: [u32; 2]) -> Option<[f32; 2]> {
         (**self).pixel(p, screen)
     }
-    fn exact(&self, px: [u32; 2], screen: [u32; 2]) -> Option<exact::Through> {
+    fn exact(&self, px: [u32; 2], screen: [u32; 2]) -> Option<Through> {
         (**self).exact(px, screen)
     }
 }
@@ -115,7 +117,7 @@ impl<T: Camera> Camera for Indirect<T> {
         self.tick();
         self.0.pixel(p, screen)
     }
-    fn exact(&self, px: [u32; 2], screen: [u32; 2]) -> Option<exact::Through> {
+    fn exact(&self, px: [u32; 2], screen: [u32; 2]) -> Option<Through> {
         self.tick();
         self.0.exact(px, screen)
     }
@@ -201,6 +203,11 @@ fn is_level(v: &mr_core::Value, in_plane: f64) -> bool {
     let cam = v.downcast_ref::<Value>().expect("a camera");
     [[32, 32], [7, 3]].into_iter().all(|s: [u32; 2]| (0..s[0]).all(|c| off_plane(&column(&**cam, c, s), in_plane as f32).is_none()))
 }
+
+/// The answers to [`EDGE`] of a technique casting the camera's rays as they are given: in scalar
+/// code they are rounded as the reference's; a GPU rounds them otherwise, so one meeting an edge
+/// falls on either side of it.
+pub(crate) const AS_ROUNDED: [Keeps; 2] = [Keeps { case: "edge", mode: "cast", apis: &["scalar"] }, Keeps { case: "edge", mode: "any", apis: &["wgsl"] }];
 
 /// Cameras whose middle column of a frame of odd width runs exactly in the plane between two
 /// layers of cells along x: its rays meet faces on edges they share.
@@ -313,12 +320,12 @@ impl Camera for Pinhole {
     }
     /// The formula of [`Pinhole::through`] times the frame's height, neither divided nor made
     /// length 1.
-    fn exact(&self, px: [u32; 2], screen: [u32; 2]) -> Option<exact::Through> {
+    fn exact(&self, px: [u32; 2], screen: [u32; 2]) -> Option<Through> {
         let ([x, y], [w, h]) = (px.map(f64::from), screen.map(f64::from));
         let half = f64::from(self.half);
         let across = (self.right, half, x * 2.0 + 1.0 - w);
         let up = [h - 1.0 - y * 2.0, f64::from(self.shift) * h].map(|by| (self.up, half, by));
-        Some(exact::Through::along(self.eye, &[(self.forward, 1.0, h), across, up[0], up[1]]))
+        Some(Through::along(self.eye, &[(self.forward, 1.0, h), across, up[0], up[1]]))
     }
 }
 
@@ -481,8 +488,8 @@ impl Camera for Rays {
     fn ray(&self, px: [u32; 2], screen: [u32; 2]) -> Cast {
         Cast::point(self.0[(px[1] * screen[0] + px[0]) as usize])
     }
-    fn exact(&self, px: [u32; 2], screen: [u32; 2]) -> Option<exact::Through> {
-        Some(exact::Through::of(&self.ray(px, screen).ray))
+    fn exact(&self, px: [u32; 2], screen: [u32; 2]) -> Option<Through> {
+        Some(Through::of(&self.ray(px, screen).ray))
     }
 }
 
@@ -568,7 +575,7 @@ mod tests {
                     let ray = c.exact(px, [17, 17]).expect("a pinhole's ray, unrounded");
                     // The middle of a cell is half a cell from the planes either way.
                     let plane = |k: usize| (k, (eye[k] + 0.5 * f32::from(ray.sign(k))) as i32);
-                    assert!(ray.meets_line(plane(across), plane(1)), "pixel {px:?} at {target:?}");
+                    assert!(ray.past(plane(across), plane(1)) == 0, "pixel {px:?} at {target:?}");
                 }
             }
         }

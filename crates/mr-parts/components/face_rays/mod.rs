@@ -1,25 +1,25 @@
 //! The reference of faces seen through a camera: each pixel's camera ray met with every face
 //! of the set from its front, up to `view_reach` along it; the nearest kept; a miss where none is met.
-//! It covers its type's corner cases ([`face_hits::TIE`], [`face_hits::EDGE`]) by knobs of their
+//! It covers its type's corner cases ([`face_hits::TIE`], [`EDGE`]) by knobs of their
 //! names; left free, those met at equal t by `rank` in the order of the set, and at an edge first
 //! the side the ray falls on as it is cast.
 mod known;
 
 use crate::edges::{
     camera_data,
-    camera::{self, Camera, exact::Through},
+    camera::{self, Camera, EDGE},
     faces::{self, Face},
     field,
-    ray_query::{self, Hit, Members, laid},
+    ray_query::{self, Equal, Hit, Members, laid},
 };
 use crate::nodes::face_hits;
-use mr_core::{Extent, Access, Component, Covers, Domain, DynNode, FnDecl, Io, Out, Ray, Read, Write};
+use crate::{sides::Turned, through::Through};
+use mr_core::{Extent, Access, Component, Covers, Domain, DynNode, FnDecl, Io, Out, Read, Write};
 
 pub struct Node {
     tmax: f32,
-    /// How a tie is decided: 0 by the shared order, 1 the first given, 2 the last given, else
-    /// free: the answer of the rank.
-    tie: u8,
+    /// How a tie is decided.
+    tie: Equal,
     /// Whether a ray meeting an edge exactly is answered on any side of it, else as it is cast.
     any_side: bool,
     rank: usize,
@@ -27,48 +27,12 @@ pub struct Node {
     held: u32,
 }
 
-/// The modes of the knob `tie`.
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         let cam = io.input::<camera::Value>(0).clone();
         let set = io.input::<faces::Value>(1).clone();
         laid::run(io, self.held, |px, screen, held| hits(self, px, screen, &*cam, &set, (held, held)));
     }
-}
-
-/// The nearest of the faces `met`, each with its t: what the knob `tie` says of those equally near,
-/// all of them where it is free, none where none is met.
-fn nearest<'f>(tie: u8, met: impl Iterator<Item = (f32, &'f Face)>) -> Vec<(f32, &'f Face)> {
-    let mut near: Vec<(f32, &Face)> = vec![];
-    for (t, f) in met {
-        match near.first() {
-            Some(&(nt, _)) if t > nt => continue,
-            Some(&(nt, nf)) if t == nt => match tie {
-                0 if faces::tie_key(f) < faces::tie_key(nf) => near.clear(),
-                0 | 1 => continue,
-                2 => near.clear(),
-                _ => {}
-            },
-            _ => near.clear(),
-        }
-        near.push((t, f));
-    }
-    near
-}
-
-/// A side of an edge a ray meets exactly: for each two axes (x and y, y and z, z and x) the sign
-/// of `d_a e_b - d_b e_a`, of the ray's direction `d` turned by a little `e`.
-type Side = [i8; 3];
-
-/// The sides a ray as `through` can fall on: all signs but those no `e` gives, the three products,
-/// each times the direction along the third axis, adding up to 0.
-fn sides(through: &Through) -> impl Iterator<Item = Side> {
-    let third = [2, 0, 1].map(|a| through.sign(a));
-    let all = (0..8).map(|k| [0, 1, 2].map(|i| if k >> i & 1 == 0 { 1 } else { -1 }));
-    all.filter(move |s: &Side| {
-        let along = |sign| (0..3).any(|i| s[i] * third[i] == sign);
-        third.iter().filter(|&&d| d != 0).count() < 2 || along(1) && along(-1)
-    })
 }
 
 /// Whether a ray that is `through` without rounding passes `f` a cell or more beside it: it meets
@@ -78,35 +42,6 @@ fn passes(f: &Face, through: &Through) -> bool {
     let a = f.axis();
     let plane = f.cell[a] + i32::from(f.normal[a] > 0);
     [(a + 1) % 3, (a + 2) % 3].into_iter().any(|b| (through.about((a, plane), b) - f64::from(f.cell[b]) - 0.5).abs() > 1.5)
-}
-
-/// Of a ray that is `through` without rounding and meets an edge of `f` exactly, from its front:
-/// the side it has to fall on to meet `f` (0: either). `None` where it meets no edge of `f`.
-fn grazed(f: &Face, through: &Through, ray: &Ray) -> Option<Side> {
-    let a = f.axis();
-    let front = f.normal[a] > 0;
-    if through.sign(a) as i32 * f.normal[a] as i32 >= 0 {
-        return None;
-    }
-    let plane = f.cell[a] + i32::from(front);
-    let mut needs = None;
-    for b in [(a + 1) % 3, (a + 2) % 3] {
-        let edges = [(f.cell[b], 1), (f.cell[b] + 1, -1)];
-        if let Some((_, inwards)) = edges.into_iter().find(|&(q, _)| through.meets_line((a, plane), (b, q))) {
-            // Where the turned ray meets the plane lies further along `b` by the sign of the
-            // product over `d_a`; the products are held of the axes in turn, those of the others
-            // with the opposite sign.
-            let turn = if b == (a + 1) % 3 { (a, 1) } else { (b, -1) };
-            needs.get_or_insert([0; 3])[turn.0] = inwards * through.sign(a) * turn.1;
-            continue;
-        }
-        // Not on an edge along `b`: as the ray cast finds it.
-        let from = |at: i32, k: usize| at as f32 - ray.origin[k];
-        if !crate::probe::within(from(plane, a), ray.dir[a], from(f.cell[b], b), from(f.cell[b] + 1, b), ray.dir[b]) {
-            return None;
-        }
-    }
-    needs
 }
 
 /// The nearest face along pixel `px`'s ray, for scalar code built together (the camera
@@ -122,37 +57,28 @@ pub fn hits<I: Members, O: Members, C: Camera + ?Sized>(
     (_, gives): (I, O),
 ) -> Hit<O> {
     let ray = cam.ray(px, screen);
-    let hit = |&(t, f): &(f32, &Face)| Hit::of(gives, t, f.cell, f.material).orientation(|| f.normal.map(f32::from)).placed(&ray);
-    let mut answers = vec![];
-    let mut allow = |near: Vec<(f32, &Face)>| ray_query::allow_all(&mut answers, &near.iter().map(hit).collect::<Vec<_>>());
-    let cast = |f: &Face| faces::meet(f, ray.origin, ray.dir).filter(|&t| t <= node.tmax);
-    let Some(through) = cam.exact(px, screen).filter(|_| node.any_side) else {
-        allow(nearest(node.tie, set.iter().filter_map(|f| Some((cast(f)?, f)))));
-        return ray_query::ranked(&answers, node.rank).flatten().unwrap_or(Hit::miss(gives));
+    let answers = |near: Vec<(f32, Face)>| {
+        let near = node.tie.nearest(near.into_iter(), faces::tie_key).into_iter();
+        ray_query::or_miss(near.map(|(t, f)| Hit::of(gives, t, f.cell, f.material).orientation(|| f.normal.map(f32::from)).placed(&ray)).collect())
     };
-    // The faces met as cast, and those some side meets, each with its t and the side it is met
-    // from (0: any).
-    let (mut own, mut meets, mut edge) = (vec![], vec![], false);
-    for f in set.iter().filter(|f| !passes(f, &through)) {
-        let t = cast(f);
-        own.extend(t.map(|t| (t, f)));
-        if let Some(needs) = grazed(f, &through, &ray) {
-            let a = f.axis();
-            let t = ((f.cell[a] + i32::from(f.normal[a] > 0)) as f32 - ray.origin[a]) / ray.dir[a];
-            if (0.0..=node.tmax).contains(&t) {
-                meets.push((t, f, needs));
-                edge = true;
-            }
-        } else {
-            meets.extend(t.map(|t| (t, f, [0; 3])));
+    let cast = |f: &Face| Some((faces::meet(f, ray.origin, ray.dir).filter(|&t| t <= node.tmax)?, *f));
+    let through = cam.exact(px, screen).filter(|_| node.any_side);
+    let all = match &through {
+        None => ray_query::allowed(answers(set.iter().filter_map(cast).collect()), std::iter::empty()),
+        Some(through) => {
+            let about: Vec<Face> = set.iter().filter(|f| !passes(f, through)).copied().collect();
+            let own = answers(about.iter().filter_map(cast).collect());
+            let edge = through.meets_an_edge(node.tmax);
+            ray_query::allowed(own, Turned::each(through).filter(|_| edge).map(|side| {
+                let met = about.iter().filter_map(|f| {
+                    let e = side.crosses(f.cell, [1; 3], f.axis())?;
+                    (e.normal == f.normal).then_some((*f, e.plane))
+                });
+                answers(side.nearest(met, &ray, node.tmax))
+            }))
         }
-    }
-    allow(nearest(node.tie, own.into_iter()));
-    for side in sides(&through).filter(|_| edge) {
-        let falls = |needs: &Side| (0..3).all(|k| needs[k] == 0 || needs[k] == side[k]);
-        allow(nearest(node.tie, meets.iter().filter(|m| falls(&m.2)).map(|m| (m.0, m.1))));
-    }
-    ray_query::ranked(&answers, node.rank).flatten().unwrap_or(Hit::miss(gives))
+    };
+    ray_query::ranked(&all, node.rank).flatten().unwrap_or(Hit::miss(gives))
 }
 ray_query::holdings!(hits<C: Camera>(node: &Node, px: [u32; 2], screen: [u32; 2], cam: &C,
     set: &faces::Value) -> Hit<O>; sets);
@@ -165,7 +91,7 @@ pub fn component() -> Component {
         outputs: vec![ray_query::casting(field::parted::<ray_query::Hits>("hits").gives(ray_query::ORIENTATION))],
         knobs: vec![
             face_hits::TIE.knob(),
-            face_hits::EDGE.knob(),
+            EDGE.knob(),
             ray_query::rank_knob(),
         ],
         functions: vec![FnDecl {
@@ -178,14 +104,14 @@ pub fn component() -> Component {
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),
         cases: mr_core::Cases {
-            covers: vec![Covers::of(face_hits::TIE), Covers::of(face_hits::EDGE)],
+            covers: vec![Covers::of(face_hits::TIE), Covers::of(EDGE)],
             rank: Some(ray_query::RANK),
             ..Default::default()
         },
         ..Component::new(
             "Reference: the nearest front face along each pixel's camera ray.",
             mr_core::node_maker(|k| {
-                let (tie, any_side) = (k.get("tie") as u8, k.get("edge") > 0.0);
+                let (tie, any_side) = (Equal::of(&face_hits::TIE, k.get("tie")), k.get("edge") > 0.0);
                 Box::new(Node { tmax: camera_data::far(k), tie, any_side, rank: k.get("rank") as usize, held: ray_query::held_out(k, 0) })
             }),
         )

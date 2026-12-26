@@ -168,12 +168,7 @@ pub fn component() -> Component {
         }],
         code: vec![("wgsl", WGSL), ("scalar", ray_query::holdings_code!("hits", "hits"))],
         meta: &[("is", "technique")],
-        cases: mr_core::Cases {
-            // A GPU rounds the camera's ray otherwise than the CPU, so one meeting an edge exactly
-            // falls on either side of it there.
-            keeps: [("cast", &["scalar"]), ("any", &["wgsl"])].map(|(mode, apis)| mr_core::Keeps { case: "edge", mode, apis }).to_vec(),
-            ..Default::default()
-        },
+        cases: mr_core::Cases { keeps: camera::AS_ROUNDED.to_vec(), ..Default::default() },
         loss: ray_query::CAST_ON_DEVICE,
         ..Component::new(
             "The nearest front face hit through each pixel, faces scattered into the screen.",

@@ -41,11 +41,16 @@ fn case(name: &'static str, screen: View, dirs: Vec<[f32; 3]>, hits: Vec<Hit<Ful
 }
 
 pub fn answers() -> Vec<Known> {
-    vec![
+    let hits = vec![
         // Pixel 0 along +z: the near cell (4 <= 1000). Pixel 1 along -z: nothing. Pixel 2 along
         // +x: the far cell lies beyond 1000, so a miss.
         case("a hit, a miss, beyond t = 1000", View { w: 3, h: 1, ..View::EMPTY }, vec![[0.0, 0.0, 1.0], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0]], vec![NEAR, Hit::MISS, Hit::MISS]),
         // Two rows of one pixel: the top along +x (a miss), the bottom along +z (the near cell).
         case("rows in order", View { w: 1, h: 2, ..View::EMPTY }, vec![[1.0, 0.0, 0.0], [0.0, 0.0, 1.0]], vec![Hit::MISS, NEAR]),
-    ]
+    ];
+    let edges = ray_query::beside::worked::edges().into_iter().map(|a| {
+        let inputs = vec![given(Arc::new(Rays(vec![a.ray])) as camera::Value), given(a.query), given(View { w: 1, h: 1, ..View::EMPTY })];
+        Known { name: a.name, at: a.at, frames: vec![Frame { inputs, expect: vec![Some(Expect::stored(ray_query::laid::of(&[a.hit])))] }] }
+    });
+    hits.into_iter().chain(edges).collect()
 }
