@@ -406,6 +406,58 @@ pub fn made(g: &BuiltStructure, lib: &Library, options: Options) -> Option<Progr
     compiled(g, lib, options).map(|m| m.unwrap_or_else(|e| panic!("{}\n{g}", mr_core::compile::said(&e))))
 }
 
+/// Each of `structures` (by name) compiled and run for three frames, the tests' world it is fed
+/// changing every frame: whether it ran (else its devices cannot be opened here), or what failed: a
+/// frame, or an output missing or holding nothing.
+pub fn run_changing(structures: &[(String, BuiltStructure)]) -> Vec<Result<bool, String>> {
+    const FRAMES: usize = 3;
+    let _keep = mr_core::Keep::new();
+    let lib = mr_parts::library();
+    mr_core::check::each_at_once(structures, |(name, g)| -> Result<bool, String> {
+        let wait = Options { builds: mr_core::Builds::Wait, ..Options::default() };
+        let Some(made) = compiled(g, &lib, wait) else {
+            println!("{name}: its devices cannot be opened here");
+            return Ok(false);
+        };
+        let mut fed = fed(made.map_err(|e| format!("{name}: {}", mr_core::compile::said(&e)))?);
+        if fed.feeder.feeds("world") {
+            fed.feeder.set("world", "edits", 24.0)?;
+        }
+        for f in 0..FRAMES {
+            let out = frame_stored(&mut fed, [64, 40]).map_err(|e| format!("{name}, frame {f}: {e}"))?;
+            if out.len() != g.outputs.len() || out.iter().any(|o| o.1.is_empty()) {
+                return Err(format!("{name}, frame {f}: an output is missing or holds nothing"));
+            }
+        }
+        Ok(true)
+    })
+}
+
+/// The pairs of `structures` (by name) that are one structure: the same nodes, by name and node
+/// type, joined by the same edges with the same marks, whatever components run them, where, and
+/// at what knobs and fields.
+pub fn same_structures(structures: &[(String, BuiltStructure)]) -> Vec<String> {
+    let lib = mr_parts::library();
+    let made = lib.made();
+    let mut stands = std::collections::BTreeMap::new();
+    let mut same = vec![];
+    for (name, g) in structures {
+        let of = |component: &str| made.part(component).and_then(|c| made.type_name(c)).unwrap_or_else(|| panic!("{name}: `{component}` is of no type"));
+        let mut nodes: Vec<(String, String)> = g.nodes.iter().map(|n| (n.id.clone(), of(&n.component).to_string())).collect();
+        nodes.extend(g.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())));
+        nodes.extend(g.groups.iter().map(|x| (x.name.clone(), x.ty.clone())));
+        let mut edges: Vec<_> = g.edges.iter().map(|e| (e.from.to_string(), e.to.to_string(), Some((e.timing(), e.fuse == Some(false))))).collect();
+        edges.extend(g.outputs.iter().map(|(name, from)| (from.to_string(), name.clone(), None)));
+        edges.extend(g.groups.iter().flat_map(|x| x.members.iter().map(|(m, from)| (from.to_string(), format!("{}.{m}", x.name), None))));
+        nodes.sort();
+        edges.sort();
+        if let Some(other) = stands.insert((nodes, edges), name) {
+            same.push(format!("{other} and {name}"));
+        }
+    }
+    same
+}
+
 /// Each output's words as `out` gives them, by name, in the collection the caller wants (a
 /// map, or a list in the order given).
 pub fn words<C: FromIterator<(String, Vec<u32>)>>(out: Vec<StoredOutput>) -> C {

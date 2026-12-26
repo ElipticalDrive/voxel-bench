@@ -1,0 +1,190 @@
+# What each graph here is made of, derived from the structure it builds.
+# Written by `multirenderer graphs index`, never by hand.
+
+boxes-raster
+  source: 2cd6f6ea9b63a401
+  nodes: 4
+  kinds: blocks_hits | octree_blocks | default unit + gpu | post
+  node types: blocks_hits, changes_blocks, shading, view_camera
+  components: box_raster, face_shade, octree_blocks, pinhole_camera
+  inputs: camera data, world
+  devices: gpu
+
+coarse-afar
+  source: 553a46a389eef56b
+  nodes: 6
+  kinds: volume_coarsened | dense_grid | default unit | post
+  node types: changes_volume, query_hits, shading, view_camera, volume_coarsened, volume_query
+  components: dda, dense_grid, face_shade, pinhole_camera, primary, volume_mips
+  inputs: camera data, world
+
+columns-lit
+  source: dd83602ffa7f3cbe
+  nodes: 7
+  kinds: height_hits | top_surface → height_march | default unit | post
+  node types: arriving_lights, changes_surface, height_hits, height_query, light_shares, lit_shading, view_camera
+  components: bounce_rays, column_march, height_march, light_rays, lit_shade, pinhole_camera, top_surface
+  inputs: camera data, world
+
+discover-lit
+  source: 410b79673916b4b5
+  nodes: 11
+  kinds: hits_tiles | pinhole_camera + dense_grid → dda | default unit | post, late, iterated
+  node types: changes_volume, face_hits, faces_triangles, hits_faces_kept, hits_tiles, light_shares, lit_shading, tiled_hits, triangles_query, view_camera, volume_query
+  components: corner_discover, dda, dense_grid, face_raster, faces_to_triangles, hole_tiles, kept_faces, light_rays, lit_shade, pinhole_camera, triangle_bvh
+  inputs: camera data, world
+
+faces-culled
+  source: a7ccef331aa23442
+  nodes: 5
+  kinds: faces_directed | exposed_faces | default unit + gpu | post
+  node types: changes_faces, face_hits, faces_directed, shading, view_camera
+  components: directed_faces, exposed_faces, face_shade, hardware_face_raster, pinhole_camera
+  inputs: camera data, world
+  devices: gpu
+
+half-filled
+  source: ba641869c560e9ad
+  nodes: 6
+  kinds: query_hits | dense_grid → dda | default unit | post
+  node types: changes_volume, hits_filled, query_hits, shading, view_camera, volume_query
+  components: checker_fill, dda, dense_grid, face_shade, pinhole_camera, primary
+  inputs: camera data, world
+
+last-distances
+  source: 3b26f6e545d2b38b
+  nodes: 5
+  kinds: query_hits | dense_grid → dda | default unit | post, late
+  node types: changes_volume, query_hits, shading, view_camera, volume_query
+  components: dda, dense_grid, face_shade, last_distance_rays, pinhole_camera
+  inputs: camera data, world
+
+mesh-copies
+  source: 27699b443ebdd207
+  nodes: 7
+  kinds: query_pair | dense_grid → dda | default unit | post
+  node types: changes_volume, query_hits, query_pair, shading, triangles_query, view_camera, volume_query
+  components: dda, dense_grid, face_shade, pinhole_camera, primary, query_join, triangle_sah_bvh
+  inputs: camera data, instances, triangles, world
+
+mesh-laid-out
+  source: 0a685f4072a09328
+  nodes: 4
+  kinds: triangles_hits | none | default unit | reference
+  node types: instances_triangles, shading, triangles_hits, view_camera
+  components: face_shade, instance_copies, pinhole_camera, tile_binned_triangles
+  inputs: camera data, instances, triangles, world
+
+mesh-to-cells
+  source: fd312ba7dbea5ef1
+  nodes: 9
+  kinds: query_pair | conservative_voxels → hashed_cells → dda + dense_grid → dda | default unit | post
+  node types: changes_volume, query_hits, query_pair, shading, triangles_changes, view_camera, volume_query
+  components: conservative_voxels, dda, dense_grid, face_shade, hashed_cells, pinhole_camera, primary, query_join
+  inputs: camera data, triangles, world
+
+path-traced
+  source: 53a9a5205f9daa31
+  nodes: 9
+  kinds: query_hits | dense_grid → dda | default unit | post, late
+  node types: arriving_lights, changes_volume, colour_history, light_shares, lit_shading, query_hits, sky_opennesses, view_camera, volume_query
+  components: ambient_occlusion, bounce_rays, dda, dense_grid, jittered_rays, light_rays, lit_shade, pinhole_camera, temporal_accumulate
+  inputs: camera data, world
+
+quads-hardware
+  source: 7fc7ce34aa520169
+  nodes: 6
+  kinds: query_hits | greedy_faces → quads_to_triangles → hardware_triangle_query | default unit + gpu | post
+  node types: changes_quads, quads_triangles, query_hits, shading, triangles_query, view_camera
+  components: face_shade, greedy_faces, hardware_triangle_query, pinhole_camera, primary, quads_to_triangles
+  inputs: camera data, world
+  devices: gpu
+
+raster-in-fog
+  source: a740a63c3147152b
+  nodes: 9
+  kinds: face_hits | exposed_faces → dense_grid → dda | default unit | post
+  node types: changes_faces, changes_volume, face_hits, light_shares, medium, medium_stretches, shading, view_camera, volume_query
+  components: dda, dense_grid, exposed_faces, face_raster, face_shade, fog, light_rays, pinhole_camera, through_media
+  inputs: camera data, world
+
+raster-lit
+  source: e59999b36dca3fe0
+  nodes: 8
+  kinds: triangles_hits | greedy_faces → quads_to_triangles → brick_map → dda | default unit + gpu | post
+  node types: changes_quads, changes_volume, light_shares, lit_shading, quads_triangles, triangles_hits, view_camera, volume_query
+  components: brick_map, dda, greedy_faces, hardware_triangle_raster, light_rays, lit_shade, pinhole_camera, quads_to_triangles
+  inputs: camera data, world
+  devices: gpu
+
+rays-and-raster
+  source: 9d59cbcea2de3088
+  nodes: 8
+  kinds: query_hits | dense_grid → dda → exposed_faces | default unit | post
+  node types: changes_faces, changes_volume, face_hits, query_hits, shading, view_camera, volume_query
+  components: dda, dense_grid, exposed_faces, face_raster, face_shade, pinhole_camera, primary
+  inputs: camera data, world
+
+reprojected
+  source: 2d562f9f7754ee6e
+  nodes: 8
+  kinds: query_hits | dense_grid → dda | default unit | post, late
+  node types: changes_volume, colour_history, history_moved, query_hits, shading, view_camera, volume_query
+  components: bilinear_reprojection, dda, dense_grid, face_shade, jittered_rays, pinhole_camera, variance_clip_history
+  inputs: camera data, world
+
+screen-shadows
+  source: f86201f9c389728e
+  nodes: 7
+  kinds: query_hits | dense_grid → dda | default unit | post
+  node types: changes_volume, hits_query, light_shares, lit_shading, query_hits, view_camera, volume_query
+  components: dda, dense_grid, light_rays, linear_screen_trace, lit_shade, pinhole_camera, primary
+  inputs: camera data, world
+
+shadows-behind
+  source: f788875881d3e900
+  nodes: 7
+  kinds: face_hits | exposed_faces → linear_octree → octree_stack_walk | default unit | post, asynchronous, gated
+  node types: changes_faces, changes_volume, face_hits, light_shares, lit_shading, view_camera, volume_query
+  components: exposed_faces, face_raster, light_rays, linear_octree, lit_shade, octree_stack_walk, pinhole_camera
+  inputs: camera data, world
+
+splat-lit
+  source: 53e5cc51588fe9f3
+  nodes: 7
+  kinds: points_hits | kept_points → dense_grid → dda | default unit | post
+  node types: changes_points, changes_volume, light_shares, lit_shading, points_hits, view_camera, volume_query
+  components: dda, dense_grid, kept_points, light_rays, lit_shade, pinhole_camera, point_splat
+  inputs: camera data, world
+
+textures-mipped
+  source: 8c4f5f20452fdb56
+  nodes: 6
+  kinds: query_hits | dense_grid → dda → picture_levels | default unit | reference, post
+  node types: changes_volume, pictures_levels, query_hits, shading, view_camera, volume_query
+  components: dda, dense_grid, face_shade, picture_levels, pinhole_camera, primary
+  inputs: camera data, world
+
+through-a-lens
+  source: 55a34327338224b7
+  nodes: 9
+  kinds: query_hits | dense_grid → dda | default unit | post
+  node types: changes_volume, distance_tone, quantised, query_hits, shading, tone, view_camera, volume_query
+  components: aces_tone, bloom, blue_noise_dither, dda, dense_grid, depth_of_field, face_shade, pinhole_camera, primary
+  inputs: camera data, world
+
+two-views
+  source: 72056c29ea4a5b24
+  nodes: 8
+  kinds: query_hits | dense_grid → dda + orthographic_camera | default unit | plain
+  node types: changes_volume, query_hits, shading, view_camera, volume_query
+  components: dda, dense_grid, face_shade, orthographic_camera, pinhole_camera, primary
+  inputs: camera data, world
+
+worlds-joined
+  source: e6a057385aedfb32
+  nodes: 8
+  kinds: query_pair | dense_grid → dda + sparse_octree → octree_stack_walk | default unit | post
+  node types: changes_volume, query_hits, query_pair, shading, view_camera, volume_query
+  components: dda, dense_grid, face_shade, octree_stack_walk, pinhole_camera, primary, query_join, sparse_octree
+  inputs: camera data, world

@@ -73,8 +73,7 @@ impl Written {
 
     /// What its head comment says it is.
     pub fn description(&self) -> String {
-        let lines = self.text.lines().map_while(|l| l.strip_prefix("//!"));
-        lines.map(|l| l.strip_prefix(' ').unwrap_or(l)).collect::<Vec<_>>().join("\n")
+        head_comment(self.text)
     }
 
     /// Its text as written anew from the structure it builds ([`mr_core::structure::written`]),
@@ -83,6 +82,12 @@ impl Written {
         let library = library();
         mr_core::structure::written(&self.built()?, &self.description(), |component| typed(&library, component))
     }
+}
+
+/// What the head comment of the program's source `text` (its `//!` lines) says, without its marks.
+pub fn head_comment(text: &str) -> String {
+    let lines = text.lines().map_while(|l| l.strip_prefix("//!"));
+    lines.map(|l| l.strip_prefix(' ').unwrap_or(l)).collect::<Vec<_>>().join("\n")
 }
 
 /// The component `component` of `library` as the Rust value a program places ([`parts`]), where it

@@ -17,6 +17,7 @@ use crate::{
     doc::{Content, EdgeId, Edit, Item},
     editor::same_file,
     gesture::{self, Loose},
+    graphs::{self, MadeOf},
 };
 
 /// A choice to be made.
@@ -234,13 +235,32 @@ pub struct Offer<'a> {
 /// What was read of each program, or why it does not read.
 pub type Heads = HashMap<PathBuf, Result<Head, String>>;
 
-/// What a program says of itself: its leading comment and its graph.
+/// What a program says of itself: its leading comment, and what it is made of.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Head {
     /// When the file last changed, if the system says.
     pub changed: Option<std::time::SystemTime>,
     pub description: String,
-    pub graph: BuiltStructure,
+    pub of: Of,
+}
+
+/// Where what a program is made of is known from.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Of {
+    /// The structure it builds.
+    Structure(BuiltStructure),
+    /// The index of the graphs kept as source ([`crate::graphs`]), nothing built.
+    Index(MadeOf),
+}
+
+impl Head {
+    /// What the program is made of.
+    pub fn made(&self, library: &Described) -> MadeOf {
+        match &self.of {
+            Of::Structure(graph) => MadeOf::of(library, graph),
+            Of::Index(made) => made.clone(),
+        }
+    }
 }
 
 /// What picking an entry makes.
@@ -268,23 +288,30 @@ pub(crate) fn stamp(path: &Path) -> Option<Stamp> {
     if crate::doc::is_shipped(path) {
         return Some((std::time::SystemTime::UNIX_EPOCH, 0));
     }
-    let m = std::fs::metadata(path).ok()?;
-    Some((m.modified().ok()?, m.len()))
+    let of = |p: &Path| std::fs::metadata(p).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
+    let own = of(path)?;
+    // What is shown of a graph is read from its index too.
+    let index = graphs::set().holds(path).then(|| of(&graphs::set().dir.join(graphs::FILE))).flatten();
+    Some(index.map_or(own, |i| (own.0.max(i.0), own.1 + i.1)))
 }
 
-/// What the program at `path` says of itself, or why it does not read; reads the file.
+/// What the program at `path` says of itself, or why it does not read; reads the file. A source
+/// is built for it, but for one of the graphs kept with their index.
 pub fn head(path: &Path) -> Result<Head, String> {
+    let set = graphs::set();
+    if set.holds(path) {
+        return set.head(path);
+    }
     let read = Content::read(path);
     let changed = std::fs::metadata(path).and_then(|m| m.modified()).ok();
-    read.map(|c| Head { changed, description: c.description(), graph: c.graph })
+    read.map(|c| Head { changed, description: c.description(), of: Of::Structure(c.graph) })
 }
 
 /// What a program is made of, as the library knows its parts: the node types of its nodes, their
 /// components, the types of its inputs, its units' devices and the APIs it states, each
 /// sorted, once.
 pub fn facts(library: &Described, graph: &BuiltStructure) -> String {
-    let said = facets_of(library, graph).into_iter().map(|(what, names)| format!("{what}: {}", names.join(", ")));
-    said.collect::<Vec<_>>().join("; ")
+    MadeOf::of(library, graph).said()
 }
 
 /// What a program is made of, by facet (as `facts` says it): each facet's values, sorted, once;
@@ -309,27 +336,29 @@ pub fn facets_of(library: &Described, graph: &BuiltStructure) -> Vec<(&'static s
 
 /// A program, once read: its leading comment, else what it is made of, first; then what it is
 /// made of (nothing shown before).
-fn file(path: &Path, heads: &Heads, library: &Described) -> Entry {
-    let kinds = match heads.get(path) {
-        Some(Ok(head)) => kinds(library, &head.graph),
-        _ => vec![],
-    };
-    let (nodes, changed) = match heads.get(path) {
-        Some(Ok(head)) => (Some(head.graph.nodes.len()), head.changed),
-        _ => (None, None),
-    };
-    let (doc, no, facts, description) = match heads.get(path) {
+pub(crate) fn file(path: &Path, heads: &Heads, library: &Described) -> Entry {
+    let key = path.to_string_lossy().into_owned();
+    let text = if graphs::set().holds(path) { graphs::named(path) } else { key.clone() };
+    let unread = Entry { key, text, tail: true, ..Entry::default() };
+    match heads.get(path) {
         Some(Ok(head)) => {
-            let said = facts(library, &head.graph);
+            let made = head.made(library);
+            let said = made.said();
             let doc = [head.description.as_str(), said.as_str()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>();
-            let facets = facets_of(library, &head.graph).into_iter().flat_map(|(what, names)| names.into_iter().map(move |n| (what.to_string(), n)));
-            (doc.join("\n"), None, facets.collect(), head.description.clone())
+            let facts = made.facets.iter().flat_map(|(what, names)| names.iter().map(move |n| (what.clone(), n.clone())));
+            Entry {
+                doc: doc.join("\n"),
+                facts: facts.collect(),
+                description: head.description.clone(),
+                kinds: made.kinds,
+                nodes: Some(made.nodes),
+                changed: head.changed,
+                ..unread
+            }
         }
-        Some(Err(e)) => (String::new(), Some(e.clone()), vec![], String::new()),
-        None => (String::new(), None, vec![], String::new()),
-    };
-    let text = path.to_string_lossy().into_owned();
-    Entry { key: text.clone(), text, doc, no, tail: true, facts, description, kinds, nodes, changed, ..Entry::default() }
+        Some(Err(e)) => Entry { no: Some(e.clone()), ..unread },
+        None => unread,
+    }
 }
 
 /// The ranks programs are classed by, the most telling first: how the image comes about

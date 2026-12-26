@@ -34,6 +34,7 @@ pub mod docks;
 pub mod editor;
 pub mod files;
 pub mod gesture;
+pub mod graphs;
 pub mod icon;
 pub mod kept;
 pub mod prefs;

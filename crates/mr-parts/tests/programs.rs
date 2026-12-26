@@ -19,28 +19,7 @@ mod every_statement;
 /// fails and no output is missing. What its picture is worth is nobody's to say here.
 #[test]
 fn every_shipped_program_runs() {
-    const FRAMES: usize = 3;
-    let _keep = mr_core::Keep::new();
-    let lib = mr_parts::library();
-    let shipped = mr_testing::shipped();
-    let ran = mr_core::check::each_at_once(&shipped, |(name, g)| -> Result<bool, String> {
-        let wait = Options { builds: mr_core::Builds::Wait, ..Options::default() };
-        let Some(made) = mr_testing::compiled(g, &lib, wait) else {
-            println!("{name}: its devices cannot be opened here");
-            return Ok(false);
-        };
-        let mut fed = mr_testing::fed(made.map_err(|e| format!("{name}: {}", mr_core::compile::said(&e)))?);
-        if fed.feeder.feeds("world") {
-            fed.feeder.set("world", "edits", 24.0)?;
-        }
-        for f in 0..FRAMES {
-            let out = mr_testing::frame_stored(&mut fed, [64, 40]).map_err(|e| format!("{name}, frame {f}: {e}"))?;
-            if out.len() != g.outputs.len() || out.iter().any(|o| o.1.is_empty()) {
-                return Err(format!("{name}, frame {f}: an output is missing or holds nothing"));
-            }
-        }
-        Ok(true)
-    });
+    let ran = mr_testing::run_changing(&mr_testing::shipped());
     let failed: Vec<&String> = ran.iter().filter_map(|r| r.as_ref().err()).collect();
     assert!(failed.is_empty(), "{failed:#?}");
     assert!(ran.iter().filter(|r| matches!(r, Ok(true))).count() >= 2, "hardly one ran");
@@ -75,25 +54,7 @@ fn every_shipped_program_builds_and_is_what_the_converter_writes_of_its_structur
 /// what knobs and fields.
 #[test]
 fn no_two_shipped_programs_stand_for_one_structure() {
-    let lib = mr_parts::library();
-    let made = lib.made();
-    let mut stands = std::collections::BTreeMap::new();
-    let mut same = vec![];
-    for p in mr_parts::programs() {
-        let g = p.built().unwrap();
-        let of = |component: &str| made.part(component).and_then(|c| made.type_name(c)).unwrap_or_else(|| panic!("{}: `{component}` is of no type", p.name));
-        let mut nodes: Vec<(String, String)> = g.nodes.iter().map(|n| (n.id.clone(), of(&n.component).to_string())).collect();
-        nodes.extend(g.inputs.iter().map(|i| (i.name.clone(), i.ty.clone())));
-        nodes.extend(g.groups.iter().map(|x| (x.name.clone(), x.ty.clone())));
-        let mut edges: Vec<_> = g.edges.iter().map(|e| (e.from.to_string(), e.to.to_string(), Some((e.timing(), e.fuse == Some(false))))).collect();
-        edges.extend(g.outputs.iter().map(|(name, from)| (from.to_string(), name.clone(), None)));
-        edges.extend(g.groups.iter().flat_map(|x| x.members.iter().map(|(m, from)| (from.to_string(), format!("{}.{m}", x.name), None))));
-        nodes.sort();
-        edges.sort();
-        if let Some(other) = stands.insert((nodes, edges), p.name) {
-            same.push(format!("{other} and {}", p.name));
-        }
-    }
+    let same = mr_testing::same_structures(&mr_testing::shipped());
     assert!(same.is_empty(), "one structure, two programs: {same:?}");
 }
 

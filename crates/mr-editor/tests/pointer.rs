@@ -773,6 +773,11 @@ fn tabs_are_dragged_into_another_order() {
     assert_eq!(names(&h, Group::Right), ["keys", "view"]);
 }
 
+/// The structure the shipped program `name` builds.
+fn built(name: &std::path::Path) -> mr_core::BuiltStructure {
+    mr_parts::program(name.to_str().unwrap()).unwrap().built().unwrap()
+}
+
 /// 📂 Open, a node type typed, Enter: the first program listed with a node of it opens (a
 /// shipped one, as a copy).
 #[test]
@@ -780,7 +785,7 @@ fn the_open_picker_opens_the_first_program_typed_for() {
     let library = mr_editor::describe::Described::new(&mr_parts::library());
     let ty_of = |n: &mr_core::structure::NodeSpec| library.component(&n.component).and_then(|a| a.node_type).map(|t| t.0.to_string());
     let shipped = shipped();
-    let graphs: Vec<(PathBuf, mr_core::BuiltStructure)> = shipped.iter().map(|p| (p.clone(), mr_editor::choose::head(p).unwrap().graph)).collect();
+    let graphs: Vec<(PathBuf, mr_core::BuiltStructure)> = shipped.iter().map(|p| (p.clone(), built(p))).collect();
     let has = |g: &mr_core::BuiltStructure, ty: &str| g.nodes.iter().any(|n| ty_of(n).as_deref() == Some(ty));
     // A node type the spine has not whose name no description of a file without it holds.
     let spine = mr_testing::unasked("spine");
@@ -1185,7 +1190,7 @@ fn a_tip_in_a_menu_covers_none_of_its_rows() {
 fn the_programs_are_a_window_of_their_own() {
     let shipped = shipped();
     let spine = mr_testing::unasked("spine");
-    let other = shipped.iter().map(|p| (p.clone(), mr_editor::choose::head(p).unwrap().graph)).find(|g| g.1 != spine).expect("a program not the spine's");
+    let other = shipped.iter().map(|p| (p.clone(), built(p))).find(|g| g.1 != spine).expect("a program not the spine's");
     let stem = other.0.file_stem().unwrap().to_string_lossy().into_owned();
     let mut h = Hand::new("spine", "");
     let open = |h: &mut Hand| {

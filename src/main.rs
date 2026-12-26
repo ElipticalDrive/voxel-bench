@@ -24,6 +24,8 @@ const USAGE: &str = "usage (RENDERER: a shipped renderer's name, as spine; edit 
   multirenderer parts                          list the library's parts, a component with its metadata;
                                                fails on a refused part or a component reading its
                                                state unsaid, names what that check cannot cover
+  multirenderer graphs index                   build them all, in one build, and write the index
+                                               the list and the picker read (graphs/index.txt)
   multirenderer run RENDERER... [WxH] [OUT_DIR] [OUTPUT=SINK...]
                                                make one frame and hand each output node to its
                                                sink: OUTPUT=window (shown live in a window, flying
@@ -791,6 +793,10 @@ fn run(args: &[String]) -> Result<(), String> {
             refused()?;
             state_reads()?;
         }
+        Some("graphs") => match args.get(1).map(String::as_str) {
+            Some("index") if args.len() == 2 => println!("indexed {} graphs", mr_editor::graphs::set().write()?),
+            _ => return Err("graphs: index".into()),
+        },
         Some("scores") => {
             let record = args.get(1).is_some_and(|a| a == "record");
             let skip = 1 + record as usize;

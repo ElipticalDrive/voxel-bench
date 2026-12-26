@@ -13,6 +13,9 @@ GUI, tools and documents) is kept under the git tag `old-tree`.
 - `crates/mr-parts`: the library. One directory per component (`components/<name>/`) and per
   edge type (`edges/<name>/`), found by its `build.rs`; adding one is adding its directory. The
   shipped renderers are Rust programs, one file each (`programs/<name>.rs`), known by that name.
+- `graphs/`: graphs kept as source, the same Rust programs, one file each, built into nothing: they
+  stand beside the crates because no crate is made of them ([Graphs kept as
+  source](overview/graphs.md)).
 - `crates/mr-editor`: the editor (`multirenderer` alone, or `multirenderer edit [RENDERER...]`):
   its [tour](overview/editor-tour.md) and its [reference](editor/README.md).
 - `crates/mr-yardsticks`: one pipeline written by hand, the yardstick for speed.

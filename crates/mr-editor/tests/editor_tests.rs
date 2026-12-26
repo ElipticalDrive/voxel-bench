@@ -11,6 +11,7 @@
 #[path = "boundary.rs"] mod boundary;
 #[path = "contract.rs"] mod contract;
 #[path = "editor.rs"] mod editor;
+#[path = "graphs.rs"] mod graphs;
 #[path = "hosted.rs"] mod hosted;
 #[path = "inside.rs"] mod inside;
 #[path = "palette.rs"] mod palette;

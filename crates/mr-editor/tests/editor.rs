@@ -2443,17 +2443,18 @@ fn the_open_picker_says_what_each_program_is_made_of() {
     for e in entries.iter().filter(|e| !e.key.ends_with(&bare_name)) {
         let head = heads[std::path::Path::new(e.key.strip_prefix(choose::COPY).unwrap())].as_ref().unwrap();
         assert!(!head.description.is_empty() && e.doc.starts_with(&head.description), "{}", e.key);
-        assert!(e.doc.ends_with(&choose::facts(&library, &head.graph)), "{}", e.key);
+        assert!(e.doc.ends_with(&head.made(&library).said()), "{}", e.key);
         // A program's description is its source's head comment.
-        let said = mr_parts::program(e.key.strip_prefix(choose::COPY).unwrap()).unwrap().description();
+        let key = e.key.strip_prefix(choose::COPY).unwrap();
+        let said = mr_parts::program(key).map_or_else(|| mr_parts::head_comment(&fs::read_to_string(key).unwrap()), |p| p.description());
         let said: Vec<&str> = said.lines().map(str::trim).collect();
         assert_eq!(head.description, said.join("\n").trim(), "{}", e.key);
     }
     // A node type narrows the list to the files with a node of it (or saying it).
     let count = |f: &str| choose::filtered(&groups, f).iter().flat_map(|g| &g.entries).count();
     for (path, head) in heads.iter().filter_map(|(p, h)| Some((p, h.as_ref().ok()?))) {
-        for n in &head.graph.nodes {
-            let ty = library.component(&n.component).unwrap().node_type.unwrap().0;
+        let made = head.made(&library);
+        for ty in made.facets.iter().filter(|f| f.0 == "node types").flat_map(|f| &f.1) {
             let kept = choose::filtered(&groups, ty);
             assert!(kept.iter().flat_map(|g| &g.entries).any(|e| e.key.ends_with(&*path.to_string_lossy())), "{ty} {path:?}");
         }
@@ -2480,14 +2481,14 @@ fn the_open_pickers_chips_are_the_facts_values_counted_and_filter() {
     let read: Vec<&choose::Head> = heads.values().filter_map(|h| h.as_ref().ok()).collect();
     let chips = choose::chips(&groups, &groups);
     // Exactly the values the facts give, each counted over the files having it.
-    let mut wanted: Vec<(String, String)> = read.iter().flat_map(|h| choose::facets_of(&library, &h.graph)).flat_map(|(f, vs)| vs.into_iter().map(move |v| (f.to_string(), v))).collect();
+    let mut wanted: Vec<(String, String)> = read.iter().flat_map(|h| h.made(&library).facets).flat_map(|(f, vs)| vs.into_iter().map(move |v| (f.clone(), v))).collect();
     wanted.sort();
     wanted.dedup();
     let mut got: Vec<(String, String)> = chips.iter().map(|c| (c.facet.clone(), c.value.clone())).collect();
     got.sort();
     assert_eq!(got, wanted);
     for c in &chips {
-        let having = read.iter().filter(|h| choose::facets_of(&library, &h.graph).iter().any(|(f, vs)| *f == c.facet && vs.contains(&c.value))).count();
+        let having = read.iter().filter(|h| h.made(&library).facets.iter().any(|(f, vs)| *f == c.facet && vs.contains(&c.value))).count();
         assert_eq!(c.count, having, "{c:?}");
     }
     let entries = |gs: &[choose::Group]| gs.iter().flat_map(|g| &g.entries).map(|e| e.key.clone()).collect::<Vec<_>>();
@@ -2532,7 +2533,7 @@ fn hovering_a_program_shows_a_card_of_its_description_and_facts() {
         described += !card.description.is_empty() as usize;
         let facts: Vec<(String, String)> = card.facets.iter().flat_map(|(f, vs)| vs.iter().map(move |v| (f.clone(), v.clone()))).collect();
         assert_eq!(facts, e.facts, "{}", e.key);
-        let wanted: Vec<(String, Vec<String>)> = choose::facets_of(&library, &head.graph).into_iter().map(|(f, vs)| (f.to_string(), vs)).collect();
+        let wanted: Vec<(String, Vec<String>)> = head.made(&library).facets;
         assert_eq!(card.facets, wanted, "{}", e.key);
     }
     assert!(described > 0, "some shipped program has a leading comment");
